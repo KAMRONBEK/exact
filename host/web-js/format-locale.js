@@ -101,12 +101,17 @@ function compact(r, n) {
   else if (int.length === 1) kept = frac.slice(0, 1);
   kept = kept.replace(/0+$/, "");
   if (!int) int = "0";
-  let template = "{#}";
+  let template = "{#}", own;
   if (shown !== null) {
     const c = category(r, int, kept);
-    template = parts.slice(2).find((p) => p[0] === c)?.slice(1) ?? parts[1];
+    const form = parts.slice(2).find((p) => p[0] === c);
+    template = form?.slice(1) ?? parts[1];
+    // `other`'s negative of its own (`sw`'s `elfu -{#}`), after `-`.
+    if (!form && n < 0) own = parts.slice(2).find((p) => p[0] === "-")?.slice(1);
   }
-  const positive = template.replace("{#}", body(r, int, kept, 2));
+  const digits = body(r, int, kept, 2);
+  if (own !== undefined) return own.replace("{#}", digits);
+  const positive = template.replace("{#}", digits);
   return n < 0 ? signed(r[F.decimalStyle], true).replace("{#}", positive) : positive;
 }
 

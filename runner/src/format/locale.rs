@@ -283,16 +283,22 @@ fn compact(r: &Record<'_>, n: f64) -> String {
     let kept = &kept[..kept.iter().rposition(|&d| d != b'0').map_or(0, |i| i + 1)];
     let int: &[u8] = if int.is_empty() { b"0" } else { &int };
     let body = r.body(int, kept, 2);
-    let template = match shown {
+    let (template, own) = match shown {
         Some(_) => {
             let other = parts.next().unwrap_or("{#}");
+            let rest: Vec<&str> = parts.collect();
             let category = category(r, int, kept);
-            parts
-                .find_map(|p| p.strip_prefix(category))
-                .unwrap_or(other)
+            match rest.iter().find_map(|p| p.strip_prefix(category)) {
+                Some(form) => (form, None),
+                // `other`'s negative of its own (`sw`'s `elfu -{#}`), after `-`.
+                None => (other, rest.iter().find_map(|p| p.strip_prefix('-'))),
+            }
         }
-        None => "{#}",
+        None => ("{#}", None),
     };
+    if let Some(own) = own.filter(|_| n < 0.0) {
+        return own.replace("{#}", &body);
+    }
     let positive = template.replace("{#}", &body);
     if n < 0.0 {
         r.signed(r.get(Field::DecimalStyle), true)
