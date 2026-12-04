@@ -89,6 +89,28 @@ test('track ending while stopping aborts the recognizer and resolves the pending
   expect(done.error).toBeNull();
 });
 
+test('the browser answering abort() after the track ended leaves the ended state as it was', async () => {
+  const instances = installBrowser();
+  const tracks = makeTracks();
+  const impl = implementation({ changed() {}, agent: false, now: () => 0, log() {}, tracks, files: {} });
+  const started = await impl.startSpeechRecognition({ track: 'audio-1' });
+  tracks.emitLive({ id: 'live-source' });
+  tracks.emitEnded();
+  expect(instances[0].aborts).toBe(1);
+  // Chrome answers abort() with an `aborted` error, a result it still had and its end.
+  instances[0].onerror({ error: 'aborted', message: 'late' });
+  instances[0].onresult({ results: [Object.assign([{ transcript: 'late', confidence: 1 }], { isFinal: true })] });
+  instances[0].onnomatch();
+  instances[0].onend();
+  const state = await impl.speechRecognitionState({ recognition: started.id });
+  expect(state.state).toBe('ended');
+  expect(state.error).toBeNull();
+  expect(state.message).toBeNull();
+  expect(state.finalCount).toBe(0);
+  const done = await impl.stopSpeechRecognition({ recognition: started.id });
+  expect(done.error).toBeNull();
+});
+
 test('abortSpeechRecognition while stopping resolves the waiting stop with aborted', async () => {
   const instances = installBrowser();
   const impl = implementation({ changed() {}, agent: false, now: () => 0, log() {}, tracks: makeTracks(), files: {} });
