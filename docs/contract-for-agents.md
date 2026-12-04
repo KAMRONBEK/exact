@@ -5651,7 +5651,10 @@ main navigationKey=`${top(nav).id}` navigationBack="close" navigate=follow displ
   button with `appearance="none"` stays authored in place while the rest
   of the header still projects. A title button keeps its contents; an authored Back
   replaces UIKit’s Back. Search or a header tablist can opt out on that element
-  (a tab button alone does not opt its parent out of segments). Tabs retain their
+  or on a box around it (a tab button alone does not opt its parent out of
+  segments). One that opts out stays in the page and takes no place in the bar:
+  the next search field (on iOS) or tablist (on iOS and tvOS) that does not opt
+  out is the bar's. Tabs retain their
   panels and stacks; other styling alone does not opt a header out. The `opacity`
   of the header's heading, a box around it, its avatar or its subtitle (written,
   bound, transitioned or driven by a scroll timeline) shows on the bar's title
@@ -5750,7 +5753,8 @@ main navigationKey=`${top(nav).id}` navigationBack="close" navigate=follow displ
     symbols, dots and at most one picture, readouts of words, symbols and dots, one
     search field and a tablist of two or more tabs that each show a title alone.
     Anything else (a readout holding a spinner, a pressable title, a tablist of one tab,
-    a second search field) sends the whole header to the page. For the targets your app
+    a second search field, a search field or tablist that writes `appearance="none"` or
+    sits in a box that does) sends the whole header to the page. For the targets your app
     ships, the compiler names each readout Android or tvOS leaves out and the first part
     the Mac has no place for, once a header (`header-item-left-out`, information); it
     does not name the title's own parts, and where an `if` or a `match` decides which

@@ -290,8 +290,8 @@ pub(super) enum Waiting {
 }
 
 /// Module calls' bodies and replies, handed over from the native slot's
-/// handler on any thread.
-type Inbox = std::sync::Arc<std::sync::Mutex<Vec<(Vec<u8>, exact_runner::Reply)>>>;
+/// handler on any thread, stamped by replacement generation.
+type Inbox = std::sync::Arc<std::sync::Mutex<packages::ModuleInbox>>;
 
 /// What the presenter keeps of its shell's requests.
 #[derive(Default)]
@@ -660,11 +660,13 @@ impl<D: DataSource> Presenter<D> {
     /// executor, the target and the bound extensions. The package instances
     /// already made announce into its slot.
     pub(super) fn modules_replaced(&mut self) {
+        let native = self.host.runner().native_slot();
+        self.requests.packages.slot(native);
+        self.packages_publish_to_images();
+        self.reset_package_registrations();
         if std::mem::take(&mut self.requests.handling) {
             self.handle_modules();
         }
-        let native = self.host.runner().native_slot();
-        self.requests.packages.slot(native);
         if let Some(target) = self.requests.target {
             self.host.runner_mut().set_module_target(target);
         }
@@ -689,14 +691,7 @@ impl<D: DataSource> Presenter<D> {
     }
 
     pub(crate) fn install_shell_handlers(&self) {
-        let (inbox, wake) = (self.requests.inbox.clone(), self.executor.waker());
-        let handler: exact_runner::NativeHandler = std::sync::Arc::new(move |body, reply| {
-            inbox
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .push((body, reply));
-            wake();
-        });
+        let handler = packages::inbox_handler(self.requests.inbox.clone(), self.executor.waker());
         let slot = self.host.runner().native_slot();
         #[cfg(target_os = "android")]
         install_android_handlers(
@@ -717,11 +712,12 @@ impl<D: DataSource> Presenter<D> {
         }
         let ready = self.requests.packages.take_ready();
         let calls = std::mem::take(
-            &mut *self
+            &mut self
                 .requests
                 .inbox
                 .lock()
-                .unwrap_or_else(|e| e.into_inner()),
+                .unwrap_or_else(|e| e.into_inner())
+                .queued,
         );
         if calls.is_empty() && ready.is_empty() {
             return;

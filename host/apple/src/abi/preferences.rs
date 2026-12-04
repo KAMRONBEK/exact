@@ -353,9 +353,9 @@ impl<D: DataSource> Bridge<D> {
     }
 
     /// The session's app module (LLP 1067.000): `later(ctx, body, len,
-    /// reply)` takes each long native call on the executor's thread and
-    /// answers it once ([`crate::app_module::reply`]); `call` answers a
-    /// `native.call` before it returns ([`crate::app_module::answer`]).
+    /// reply, generation)` takes each long native call on the executor's
+    /// thread and answers it once ([`crate::app_module::reply`]); `call`
+    /// answers a `native.call` before it returns ([`crate::app_module::answer`]).
     pub fn set_app_module(
         &mut self,
         later: Option<crate::app_module::LaterFn>,
@@ -369,7 +369,7 @@ impl<D: DataSource> Bridge<D> {
             self.binding_target = target;
             self.binding_observer = call.map(|call| crate::app_module::binding_observer(call, ctx));
         }
-        self.app_module = later.map(|later| crate::app_module::handler(later, ctx));
+        self.app_module.set(later, ctx);
         self.app_call = call.map(|call| crate::app_module::caller(call, ctx));
         self.adopt_app_module();
         if self.should_hold_modules() {
@@ -390,7 +390,7 @@ impl<D: DataSource> Bridge<D> {
     pub(super) fn should_hold_modules(&self) -> bool {
         !self.data_ready_called
             && self.bound.is_none()
-            && (self.app_module.is_some() || self.app_call.is_some())
+            && (self.app_module.installed() || self.app_call.is_some())
     }
 
     fn watches_view_bindings(&self) -> bool {

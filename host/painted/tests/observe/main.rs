@@ -21,6 +21,43 @@ mod android {
     }
 
     #[test]
+    fn the_apk_names_the_version_and_build_number() {
+        let dir = crate::TestDir::new("observe-android-version");
+        let service = Service::new(
+            Map::new(),
+            &json!({}),
+            false,
+            dir.to_path_buf(),
+            "session".into(),
+            0.,
+        );
+        let app = json!({ "id": "com.example.app", "version": "0.9" });
+        let attribute = |meta: Map<String, Value>, key: &str| {
+            service.resource(&Value::Object(meta))["attributes"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|a| a["key"] == key)
+                .map(|a| a["value"]["stringValue"].clone())
+        };
+        assert_eq!(
+            attribute(build_meta(&app, &json!({}), false), "service.version"),
+            Some(json!("0.9")),
+            "without the APK's version, app.json's"
+        );
+        std::env::set_var("EXACT_ANDROID_VERSION_NAME", "1.2.0");
+        std::env::set_var("EXACT_ANDROID_VERSION_CODE", "42");
+        let meta = build_meta(&app, &json!({}), false);
+        std::env::remove_var("EXACT_ANDROID_VERSION_NAME");
+        std::env::remove_var("EXACT_ANDROID_VERSION_CODE");
+        assert_eq!(
+            attribute(meta.clone(), "service.version"),
+            Some(json!("1.2.0"))
+        );
+        assert_eq!(attribute(meta, "expo.app.build_number"), Some(json!("42")));
+    }
+
+    #[test]
     fn replacing_the_android_apk_starts_a_cold_launch() {
         let dir = crate::TestDir::new("observe-android-build");
         let apk = dir.join("app.apk");

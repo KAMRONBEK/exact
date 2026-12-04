@@ -218,6 +218,45 @@ impl World {
         *self.journal.borrow_mut() = lines.into();
         self.journal_next.set(next);
     }
+    pub(crate) fn published_ref(
+        &self,
+    ) -> std::cell::Ref<'_, BTreeMap<String, crate::values::Stored>> {
+        self.published.borrow()
+    }
+    pub(crate) fn write_published(
+        &self,
+        p: &mut BTreeMap<String, crate::values::Stored>,
+        key: std::borrow::Cow<'_, str>,
+        value: crate::values::Stored,
+    ) {
+        let mut line = String::new();
+        value.append_json(&mut line, false);
+        // A large value (a whole inventory) journals its head and its size:
+        // 4,096 lines of a 16 MiB record would hold 64 GiB.
+        if line.len() > PUBLISH_LINE_BYTES {
+            let bytes = line.len();
+            line.truncate(line.floor_char_boundary(PUBLISH_LINE_BYTES));
+            line.push_str(&format!("… ({bytes} bytes)"));
+        }
+        self.log(format_args!("publish {key}: {line}"));
+        self.published_text.borrow_mut().remove(key.as_ref());
+        if let Some(stored) = p.get_mut(key.as_ref()) {
+            *stored = value;
+        } else {
+            p.insert(key.into_owned(), value);
+        }
+        self.published_pending.set(true);
+        self.mutated();
+    }
+    pub(crate) fn commit_published(&self, staged: BTreeMap<String, crate::values::Stored>) {
+        if staged.is_empty() {
+            return;
+        }
+        let mut p = self.published.borrow_mut();
+        for (key, value) in staged {
+            self.write_published(&mut p, std::borrow::Cow::Owned(key), value);
+        }
+    }
     pub(crate) fn publications(&self) -> BTreeMap<String, crate::values::Stored> {
         self.published.borrow().clone()
     }

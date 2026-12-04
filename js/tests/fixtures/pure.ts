@@ -133,6 +133,27 @@ export function exercise(source: string): string {
       String(Intl.NumberFormat.supportedLocalesOf().length + Intl.DateTimeFormat.supportedLocalesOf().length),
     ].map(text => text.replace(/\s/g, ' ')));
   }
+  if (source === 'currencyDigits') {
+    const outcome = (options: Intl.NumberFormatOptions) => {
+      try { return new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', ...options }).format(1234.5); }
+      catch (error) { return (error as Error).name; }
+    };
+    return JSON.stringify([
+      outcome({ maximumFractionDigits: 0 }),
+      outcome({ maximumFractionDigits: 1 }),
+      outcome({ minimumFractionDigits: 3, maximumFractionDigits: 1 }),
+    ]);
+  }
+  if (source === 'currencyNotation') {
+    const format = (value: number, options: Intl.NumberFormatOptions) =>
+      new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', ...options }).format(value);
+    return JSON.stringify([
+      format(1234.5, { notation: 'scientific' }),
+      format(12345.67, { notation: 'engineering' }),
+      format(1234.5, { notation: 'compact', minimumFractionDigits: 1 }),
+      format(1000, { notation: 'compact', maximumFractionDigits: 1 }),
+    ]);
+  }
   if (source === 'unnamedOrder') return ['z', 'ä'].sort((a, b) => a.localeCompare(b)).join('');
   if (source === 'streamBodyBrands') return streamBodyBrands() as unknown as string;
   if (source === 'streamUpload') return streamUpload() as unknown as string;

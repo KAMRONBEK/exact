@@ -255,7 +255,7 @@ fn check_argument(
             format!(
                 "`{}` expects `{expected}`, given `{given}`{}{}",
                 arg.name,
-                super::enums::rejection(expected, &arg.value),
+                super::enums::rejection(expected, &arg.value, &types.shapes),
                 super::records::nominal_note(expected, &given, &types.shapes)
             ),
             arg.span,

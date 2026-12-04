@@ -612,6 +612,10 @@ impl<D: DataSource> Presenter<D> {
             let started = self.executor.let_go_started(|_| false);
             self.executor = self.host.executor_with(self.start_executor);
             self.host.runner_mut().uploads_started(&started);
+            self.assets = assets;
+            images.enable_decode();
+            images.fit(self.viewport, self.brush.scale);
+            self.images = images;
             self.replaced();
             if self.display.new_session() {
                 self.painted = false;
@@ -620,11 +624,6 @@ impl<D: DataSource> Presenter<D> {
             self.module = module;
             self.text = text.clone();
             self.brush.text = text;
-            self.assets = assets;
-            images.enable_decode();
-            images.fit(self.viewport, self.brush.scale);
-            self.images = images;
-            self.packages_publish_to_images();
             self.restore_focus(kept);
             self.pointer = None;
             // The reader opens sounds, videos and pages by path: it resolves

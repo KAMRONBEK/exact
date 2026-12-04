@@ -418,7 +418,7 @@ fn assign_error(
         "type-assign",
         format!(
             "{}{}",
-            super::enums::assignment_error(target, want, expr, have),
+            super::enums::assignment_error(target, want, expr, have, shapes),
             super::records::nominal_note(want, have, shapes)
         ),
         span,

@@ -198,6 +198,8 @@ pub struct Event {
 
 /// The most of one published value a journal line holds.
 const PUBLISH_LINE_BYTES: usize = 4096;
+pub(crate) const PRESENTED_KEY_ERROR: &str =
+    "`presented` is the host's field in the canvas's record (whether its picture is on screen); publish under another name";
 
 /// Retained, opaque identity for derived caches. Moves keep it; new worlds differ.
 /// Holding a token prevents its identity from being recycled after the world drops.
@@ -1050,38 +1052,13 @@ impl World {
         self.publish_value(key, value.into().0);
     }
     pub(crate) fn publish_value(&self, key: &str, value: crate::values::Incoming<'_>) {
-        assert!(
-            key != "presented",
-            "`presented` is the host's field in the canvas's record (whether its picture is on screen); publish under another name"
-        );
+        assert!(key != "presented", "{}", PRESENTED_KEY_ERROR);
         self.sim_writes(format_args!("published `{key}`"));
         let mut p = self.published.borrow_mut();
-        let stored = p.get_mut(key);
-        if stored
-            .as_deref()
-            .is_some_and(|stored| value.matches(stored))
-        {
+        if p.get(key).is_some_and(|stored| value.matches(stored)) {
             return;
         }
-        let value = value.into_stored();
-        let mut line = String::new();
-        value.append_json(&mut line, false);
-        // A large value (a whole inventory) journals its head and its size:
-        // 4,096 lines of a 16 MiB record would hold 64 GiB.
-        if line.len() > PUBLISH_LINE_BYTES {
-            let bytes = line.len();
-            line.truncate(line.floor_char_boundary(PUBLISH_LINE_BYTES));
-            line.push_str(&format!("… ({bytes} bytes)"));
-        }
-        self.log(format_args!("publish {key}: {line}"));
-        self.published_text.borrow_mut().remove(key);
-        if let Some(stored) = stored {
-            *stored = value;
-        } else {
-            p.insert(key.into(), value);
-        }
-        self.published_pending.set(true);
-        self.mutated();
+        self.write_published(&mut p, std::borrow::Cow::Borrowed(key), value.into_stored());
     }
     /// Queue a string event for the canvas's `message=` handler, in order, once.
     pub fn emit(&self, text: impl Into<String>) {

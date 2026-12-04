@@ -330,6 +330,8 @@ public final class ExactPackageContext {
     /// `origin`: the one `cancel(_:)` names when the call is let go (LLP
     /// 1133.016 D15 item 2). Nil for a read.
     public var request: Int?
+    /// The current read or release's number. Event producers capture it at installation.
+    public var registration: UInt64?
     /// Whether the app is in the foreground, as the runner's admission reads
     /// it; the host sets it before `foreground(_:)` is told each change.
     public var foreground = true
@@ -343,7 +345,7 @@ public final class ExactPackageContext {
     private let orientationFn: () -> Double
     private let viewFn: () -> ExactPackagePlatformView?
     private let invokeFn: (String, String, [String: Any], @escaping ([String: Any]) -> Void) -> Void
-    private let emitFn: (String, [Any]) -> Void
+    private let emitFn: (String, [Any], UInt64?) -> Void
     private let stateFn: ([String: Any]) -> Void
     private let activationFn: (String, [Any], String?) -> [AnyHashable: Any]
     private let wakeFn: (String, [Any], String, @escaping (String) -> Void) -> Void
@@ -390,7 +392,7 @@ public final class ExactPackageContext {
                 surfaces: ExactSurfaces = ExactSurfaces { _ in nil }, orientation: @escaping () -> Double = { 0 },
                 view: @escaping () -> ExactPackagePlatformView? = { nil },
                 invoke: @escaping (String, String, [String: Any], @escaping ([String: Any]) -> Void) -> Void = { _, _, _, reply in reply(["error": "NotSupportedError"]) },
-                emit: @escaping (String, [Any]) -> Void = { _, _ in },
+                emit: @escaping (String, [Any], UInt64?) -> Void = { _, _, _ in },
                 activation: @escaping (String, [Any], String?) -> [AnyHashable: Any] = { _, _, _ in [:] },
                 wake: @escaping (String, [Any], String, @escaping (String) -> Void) -> Void = { _, _, _, _ in },
                 wakes: ExactWakes = ExactWakes { _, _ in },
@@ -451,7 +453,7 @@ public final class ExactPackageContext {
 
     /// Raise the interface's event `name` with `args` (LLP 1133.004 D6):
     /// delivered in order, once, with the device's origin. Any thread.
-    public func emit(_ name: String, _ args: [Any]) { emitFn(name, args) }
+    public func emit(_ name: String, _ args: [Any], registration: UInt64? = nil) { emitFn(name, args, registration) }
 
     /// The `userInfo` entry for a notification the implementation posts
     /// whose opening raises event `name` with `args`, or opens `navigate`

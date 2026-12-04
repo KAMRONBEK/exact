@@ -42,7 +42,7 @@ enum WireHarness {
         let app = fixture["app"] as! [String: Any]
         let config: [String: Any] = [
             "session": fixture["session"]!, "sessionStart": fixture["sessionStart"]!, "environment": fixture["environment"]!,
-            "app.CFBundleIdentifier": app["id"]!, "app.CFBundleName": app["name"]!,
+            "app.CFBundleIdentifier": app["id"]!, "app.CFBundleName": app["name"]!, "app.CFBundleShortVersionString": app["version"]!,
         ]
         // The handoff is length-prefixed JSON records. The device record holds the state at TTI.
         let record = try JSONSerialization.data(withJSONObject: ["kind": "device", "params": fixture["device"]!])

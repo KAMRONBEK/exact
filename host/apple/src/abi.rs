@@ -63,7 +63,7 @@ pub struct Bridge<D: DataSource> {
     start_on_frame: bool,
     /// The session's app module (LLP 1067.000 Q6): installed into each
     /// activated source's native slot, so it outlives activations.
-    app_module: Option<exact_runner::NativeHandler>,
+    app_module: crate::app_module::Later,
     app_call: Option<exact_runner::NativeCall>,
     binding_observer: Option<exact_runner::Announce>,
     binding_target: Option<(usize, usize)>,
@@ -133,7 +133,7 @@ impl<D: DataSource> Bridge<D> {
             no_io_waker: None,
             launch: None,
             start_on_frame: false,
-            app_module: None,
+            app_module: crate::app_module::Later::new(),
             app_call: None,
             binding_observer: None,
             binding_target: None,
@@ -545,7 +545,7 @@ impl<D: DataSource> Bridge<D> {
     fn adopt_app_module(&self) {
         if let Some(host) = &self.host {
             let slot = host.native_slot();
-            slot.host(self.app_module.clone());
+            slot.host(self.app_module.handler());
             slot.host_call(self.app_call.clone());
         }
     }
