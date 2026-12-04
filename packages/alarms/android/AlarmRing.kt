@@ -91,7 +91,7 @@ internal object AlarmRing {
 
     /**
      * The system alarm at `r.at` and a fresh anchor, and nothing else; false when the system refuses it, as it does once the
-     * app holds its most alarms (500 an app).
+     * app holds its most alarms (500 an app), or without the exact-alarm permission.
      */
     private fun hold(c: Context, r: AlarmRecord): Boolean {
         r.anchorWall = System.currentTimeMillis()
@@ -101,6 +101,9 @@ internal object AlarmRing {
             alarms(c).setAlarmClock(AlarmManager.AlarmClockInfo(r.at!!.toLong(), show(c, r)), fire(c, r))
             true
         } catch (e: IllegalStateException) {
+            false
+        } catch (e: SecurityException) {
+            // Revoked since the check, or a Samsung build's refusal at the limit ("Too many alarms (500)").
             false
         }
     }

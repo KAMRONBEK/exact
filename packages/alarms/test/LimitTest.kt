@@ -22,12 +22,18 @@ import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
 import org.robolectric.shadows.ShadowAlarmManager
 
-/** The system's alarm manager once the app holds its 500 alarms: every `setAlarmClock` is refused. */
+/** The system's alarm manager once the app holds its 500 alarms: every `setAlarmClock` is refused with [refusal]. */
 @Implements(AlarmManager::class)
 class Full : ShadowAlarmManager() {
     @Implementation
     override fun setAlarmClock(info: AlarmManager.AlarmClockInfo, operation: PendingIntent) {
-        throw IllegalStateException("Maximum limit of concurrent alarms 500 reached for uid: u0a99")
+        throw refusal()
+    }
+
+    companion object {
+        /** AOSP's refusal. */
+        val platform = { IllegalStateException("Maximum limit of concurrent alarms 500 reached for uid: u0a99") }
+        var refusal: () -> RuntimeException = platform
     }
 }
 
@@ -50,6 +56,7 @@ class LimitTest {
     }
 
     @After fun tearDown() {
+        Full.refusal = Full.platform
         app.createDeviceProtectedStorageContext().getSharedPreferences("exact.alarms", Context.MODE_PRIVATE).edit().clear().commit()
     }
 
@@ -108,6 +115,13 @@ class LimitTest {
         } finally {
             service.destroy()
         }
+    }
+
+    @Test fun aSamsungRefusalAtTheLimitIsAQuotaToo() {
+        Full.refusal = { SecurityException("!@Too many alarms (500) registered from uid 10099") }
+        val r = AlarmRecord("pill", "Pill", System.currentTimeMillis() + 3_600_000.0, null, null, null, "scheduled")
+        assertFalse("refused", AlarmRing.set(app, r))
+        assertNull(AlarmRecords.get(app, "pill")?.json()?.toString(), AlarmRecords.get(app, "pill"))
     }
 
     @Test fun aSnoozeAtTheLimitIsAStop() {
