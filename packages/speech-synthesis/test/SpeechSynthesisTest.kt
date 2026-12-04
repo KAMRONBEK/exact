@@ -19,16 +19,17 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
+import org.robolectric.annotation.RealObject
 import org.robolectric.shadows.ShadowTextToSpeech
 import org.robolectric.util.ReflectionHelpers
 import org.robolectric.util.ReflectionHelpers.ClassParameter
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], manifest = Config.NONE, shadows = [
-    SpeechSynthesisFocusTest.Host::class,
-    SpeechSynthesisFocusTest.FakeTts::class,
+    SpeechSynthesisTest.Host::class,
+    SpeechSynthesisTest.FakeTts::class,
 ])
-class SpeechSynthesisFocusTest {
+class SpeechSynthesisTest {
     @Implements(Native::class, isInAndroidSdk = false)
     class Host {
         companion object {
@@ -39,12 +40,17 @@ class SpeechSynthesisFocusTest {
         }
     }
 
+    /** Ready at once. `setPitch` and `setSpeechRate` are the platform's own, which keep what they accept. */
     @Implements(TextToSpeech::class)
     class FakeTts : ShadowTextToSpeech() {
         companion object {
             val spoken = ArrayList<String>()
-            fun reset() { spoken.clear() }
+            /** The pitch and rate, in percent, the engine held at each `speak`. */
+            val held = ArrayList<Pair<Int, Int>>()
+            fun reset() { spoken.clear(); held.clear() }
         }
+
+        @field:RealObject private lateinit var real: TextToSpeech
 
         @Implementation override fun __constructor__(
             context: android.content.Context,
@@ -59,13 +65,14 @@ class SpeechSynthesisFocusTest {
 
         @Implementation override fun speak(text: CharSequence, queueMode: Int, params: Bundle?, utteranceId: String?): Int {
             spoken += text.toString()
+            // `mParams` and its `Engine.KEY_PARAM_PITCH` and `KEY_PARAM_RATE` are hidden from the SDK.
+            val params = ReflectionHelpers.getField<Bundle>(real, "mParams")
+            held += params.getInt("pitch", 100) to params.getInt("rate", 100)
             return TextToSpeech.SUCCESS
         }
 
         @Implementation override fun stop(): Int = TextToSpeech.SUCCESS
         @Implementation override fun shutdown() {}
-        @Implementation fun setSpeechRate(speechRate: Float): Int = TextToSpeech.SUCCESS
-        @Implementation fun setPitch(pitch: Float): Int = TextToSpeech.SUCCESS
     }
 
     private lateinit var audioManager: AudioManager
@@ -186,5 +193,14 @@ class SpeechSynthesisFocusTest {
         module.foreground(true)
         shadowOf(Looper.getMainLooper()).idle()
         assertEquals(emptyList<String>(), reasons(ask("speechSynthesisState")))
+    }
+
+    /** `TextToSpeech` refuses a pitch or rate under 0.01 and keeps the one it last took, so pitch 0 (the web's lowest)
+     * and rate 0 (under the web's 0.1) are given as the engine's lowest pitch and the web's lowest rate. */
+    @Test fun pitchAndRateOfZeroAreTheLowestNotThePreviousUtterances() {
+        ask("speak", JSONObject().put("text", "high and fast").put("pitch", 2.0).put("rate", 2.0))
+        ask("cancelSpeech")
+        ask("speak", JSONObject().put("text", "lowest").put("pitch", 0.0).put("rate", 0.0))
+        assertEquals(listOf(200 to 200, 1 to 10), FakeTts.held)
     }
 }
