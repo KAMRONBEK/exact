@@ -180,8 +180,10 @@ class SpeechSynthesisModule(context: ExtensionContext) : ExactExtension(context)
             else -> { t.defaultVoice?.let { t.voice = it }; null }
         }
         if (refused != null) return end(u, "error", refused)
-        t.setSpeechRate(u.rate.toFloat())
-        t.setPitch(if (u.args.has("pitch")) u.args.optDouble("pitch", 1.0).toFloat() else 1f)
+        // `TextToSpeech` refuses a rate or pitch under 0.01 and keeps the last it took, the previous utterance's: the
+        // web's lowest rate, 0.1, and the engine's lowest pitch stand in for one below them.
+        t.setSpeechRate(maxOf(0.1f, u.rate.toFloat()))
+        t.setPitch(maxOf(0.01f, if (u.args.has("pitch")) u.args.optDouble("pitch", 1.0).toFloat() else 1f))
         val params = Bundle()
         if (u.args.has("volume")) params.putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, u.args.optDouble("volume", 1.0).toFloat().coerceIn(0f, 1f))
         u.attempts += 1
