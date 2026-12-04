@@ -57,13 +57,24 @@ pub(super) fn key_names(
     };
     let key = match logical {
         Key::Character(s) => s.to_string(),
-        Key::Named(k) => format!("{k:?}"),
+        Key::Named(k) => named(&format!("{k:?}")).to_owned(),
         // The DOM's name ([UI Events KeyboardEvent key
         // Values](https://www.w3.org/TR/uievents-key/#keys-composition)).
         Key::Dead(_) => "Dead".into(),
         _ => text.unwrap_or("Unidentified").to_owned(),
     };
     (code, key)
+}
+
+/// The DOM's name for a winit named key, given as its `Debug` name: winit
+/// names the Windows key `Super`, which the DOM and the other hosts call
+/// `Meta`.
+#[cfg(any(windows, test))]
+fn named(name: &str) -> &str {
+    match name {
+        "Super" => "Meta",
+        name => name,
+    }
 }
 
 /// What a pressed key types when that is not `key`, its logical key's name.
@@ -384,6 +395,37 @@ mod tests {
         );
         assert_eq!(super::typed("Enter", Some("\r")), None);
         assert_eq!(super::typed("Space", Some(" ")), None);
+    }
+
+    /// The Windows key, which winit names `Super`, reaches the `key`
+    /// handlers as `Meta`, as it does from the agent and on macOS.
+    #[test]
+    fn the_windows_key_is_meta() {
+        let plan = contract::compile(
+            "component App\n  state keys = \"\"\n  action heard(value: string)\n    keys = `${keys}[${value}]`\n  view\n    input testId=\"field\" value=\"\" key=heard width=200 height=40\n",
+        )
+        .unwrap()
+        .encode();
+        let (mut p, warning) = Presenter::boot_with(
+            &plan,
+            (),
+            (240., 80.),
+            1.,
+            Default::default(),
+            PainterChoice::Cpu,
+        )
+        .unwrap();
+        assert!(warning.is_none());
+        let k = p.host().kernel();
+        let field = k.node_by_key(k.find_by_test_id("field")[0]).unwrap().id;
+        p.tap(field).unwrap();
+        press(&mut p, ("MetaLeft", named("Super")), None, true, false);
+        press(&mut p, ("MetaLeft", named("Super")), None, false, false);
+        assert_eq!(
+            p.host().runner().slot("keys"),
+            Some(&exact_runner::Value::str("[Meta]"))
+        );
+        assert_eq!(named("Enter"), "Enter");
     }
 
     #[test]
