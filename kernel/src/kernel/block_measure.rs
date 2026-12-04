@@ -76,9 +76,7 @@ impl Kernel {
         }
         let refused =
             || -> KernelError { LayoutError::HostBlock("the host gave no candidate").into() };
-        // Up to the next unit, past what floating point leaves over a whole one
-        let up = |v: f32| (v / limits.pixel - 1e-3).ceil() * limits.pixel;
-        let snap = |v: f32| up(v).clamp(0.0, limits.most);
+        let snap = |v: f32| snap_fit(v, limits.most, limits.pixel);
         let first = candidate(snap(limits.seed)).ok_or_else(refused)?;
         self.check_host_block(slot, first.block)?;
         self.check_owner_update(view, &first.update)?;
@@ -133,43 +131,17 @@ impl Kernel {
                     if settled || spent >= crate::kernel::observe::MAX_ROUNDS {
                         break;
                     }
-                    // The step's history starts again where the segments' arrangement changed
                     let grid = c.update.segments.as_ref().map(|g| (g.cols, g.rows));
-                    if arranged.is_some_and(|a| a != grid) {
-                        last = None;
-                    }
-                    arranged = Some(grid);
-                    // A first sample, or the first since the arrangement changed, substitutes, whatever the round
-                    let substitutes = last.is_none();
-                    let stepped = match last {
-                        Some(_) => crate::kernel::observe::step(
-                            x,
-                            m,
-                            last,
-                            limits.most,
-                            limits.pixel / 2.0,
-                            spent,
-                        ),
-                        None => m,
-                    };
-                    last = Some((x, m - x));
-                    // The value measured where it substitutes or lies within a unit, and a step already at the
-                    // maximum, a maximum between whole points among them; otherwise the nearest unit, a tie going
-                    // the way the value measured lies, so a half step down a single unit is not rounded back up to
-                    // the candidate it left
-                    let units = stepped / limits.pixel;
-                    let toward = match (units - units.floor() - 0.5).abs() < 1e-3 {
-                        true if m > x => units.ceil(),
-                        true => units.floor(),
-                        false => units.round(),
-                    };
-                    let stepped = if substitutes || (m - x).abs() < limits.pixel {
-                        m
-                    } else if stepped >= limits.most {
-                        limits.most
-                    } else {
-                        (toward * limits.pixel).clamp(0.0, limits.most)
-                    };
+                    let stepped = next_fit_candidate(
+                        x,
+                        m,
+                        grid,
+                        limits.most,
+                        limits.pixel,
+                        spent,
+                        &mut last,
+                        &mut arranged,
+                    );
                     if tried
                         .iter()
                         .any(|t| (t - stepped).abs() < 1e-3 * limits.pixel)
@@ -184,31 +156,246 @@ impl Kernel {
                 if !result.settled {
                     result.natural = result.value;
                 }
-                let observations = &k.arena.observations;
-                let solved = (
-                    observations.inputs_under(&k.arena, slot),
-                    observations.takings.under(&k.arena, slot),
-                    (observations.bars.observed.iter())
-                        .filter(|(p, _)| crate::kernel::observe::within(&k.arena, **p, slot))
-                        .map(|(p, o)| (*p, *o))
-                        .collect::<Vec<_>>(),
-                );
-                Ok((result, solved))
+                Ok((result, solved_carry(k, slot)))
             })?;
-        let key = |s: u32| self.arena.key(s);
-        let inputs = (inputs.into_iter()).map(|(s, i)| (key(s), i)).collect();
-        let takings = (takings.into_iter()).map(|(s, t)| (key(s), t)).collect();
-        let slots = (slots.into_iter()).map(|(s, o)| (key(s), o)).collect();
-        Ok(FitResult {
-            carry: FitCarry {
-                key: Some(key(slot)),
-                inputs,
-                takings,
-                slots,
-                rounds: result.rounds,
-            },
-            ..result
+        let carry = self.finish_carry(slot, result.rounds, inputs, takings, slots);
+        Ok(FitResult { carry, ..result })
+    }
+
+    /// One candidate step of a multi-sample fitted transaction (iOS, LLP 1123 D7): evaluates `candidate`
+    /// at detent value `x` in D9's private copy, advancing `state` across UIKit's samples while sharing
+    /// `solve_owner_fit`'s rounding, step rule, `MAX_ROUNDS` cap, and `FitCarry` extraction.
+    ///
+    /// - When `!shown_fitted` (the fitted stop is not currently shown), one measurement decides the value.
+    /// - When `shown_fitted` and nothing under `view` reads its owner, the first step caches a fast match
+    ///   so UIKit's next sample at the same width, clearance, covers, and layout stamp accepts without a
+    ///   second trial layout; if UIKit's next sample changed width or clearance, it runs a fresh trial.
+    pub fn step_owner_fit(
+        &mut self,
+        view: ViewId,
+        x: f32,
+        limits: FitLimits,
+        shown_fitted: bool,
+        candidate: FitCandidate,
+        state: &mut FitState,
+    ) -> Result<FitStep, KernelError> {
+        let slot = (self.arena.slot_of(view)).ok_or(LayoutError::UnknownView(view))?;
+        let finite = [x, limits.most, limits.pixel].iter().all(|v| v.is_finite());
+        let lengths = [
+            candidate.block.width.length(),
+            candidate.block.height.length(),
+            candidate.below,
+        ];
+        if !finite
+            || x < 0.0
+            || limits.most < 0.0
+            || limits.pixel <= 0.0
+            || !lengths.iter().all(|l| l.is_finite() && *l >= 0.0)
+        {
+            return Err(LayoutError::InvalidOffer.into());
+        }
+        self.check_host_block(slot, candidate.block)?;
+        self.check_owner_update(view, &candidate.update)?;
+        let x = snap_fit(x, limits.most, limits.pixel);
+        let root = self.arena.local_id(slot);
+        let incoming_band = candidate
+            .update
+            .band
+            .map(|raw| crate::kernel::provenance::incoming(raw, &candidate.update.contributions));
+        let root_effect = (candidate.update.contributions.iter())
+            .find(|c| {
+                c.node == root
+                    && c.operation == crate::kernel::provenance::Operation::AdditionalInsets
+            })
+            .map(|c| c.effect);
+        // Single-measurement shortcut (D7, "The candidates"): where nothing under the route reads its
+        // owner and UIKit's next sample at the measured value kept the same width, limits, clearance,
+        // keyboard policy, covers, and layout stamp, accept without a second trial.
+        let keyboard_policy = self.arena.observations.keyboards.policy;
+        if shown_fitted {
+            if let Some(fast) = state.fast.as_ref() {
+                if (x - fast.value).abs() < 1e-3 * limits.pixel
+                    && (fast.most - limits.most).abs() < 1e-3
+                    && (fast.pixel - limits.pixel).abs() < 1e-6
+                    && fast.block == candidate.block
+                    && fast.incoming_band == incoming_band
+                    && fast.root_effect == root_effect
+                    && fast.keyboard == candidate.update.keyboard
+                    && fast.bounds == candidate.update.bounds
+                    && fast.paired == candidate.update.paired
+                    && fast.keyboard_policy == keyboard_policy
+                    && (fast.below - candidate.below).abs() < 1e-3
+                    && fast.covers == candidate.covers
+                    && fast.stamp == self.layout_stamp()
+                    && !self.reads_under(slot)
+                {
+                    let fast = state.fast.take().unwrap();
+                    state.carry = Some(fast.carry.clone());
+                    return Ok(FitStep {
+                        done: true,
+                        value: fast.value,
+                        natural: fast.natural,
+                        settled: fast.settled,
+                        rounds: fast.rounds,
+                        carry: fast.carry,
+                        fast_hit: true,
+                    });
+                }
+            }
+        }
+        state.fast = None;
+        let refused =
+            || -> KernelError { LayoutError::HostBlock("the host gave no candidate").into() };
+        let spent_before = state.spent;
+        let prev_carry = state.carry.clone();
+        let grid = candidate.update.segments.as_ref().map(|g| (g.cols, g.rows));
+        let fast_block = candidate.block;
+        let fast_keyboard = candidate.update.keyboard;
+        let fast_bounds = candidate.update.bounds;
+        let fast_paired = candidate.update.paired;
+        let fast_below = candidate.below;
+        let fast_covers = candidate.covers.clone();
+        let ((natural, m, spent, unsettled_under, reads), (inputs, takings, slots)) = self
+            .in_trial(view, None, |k, slot, node, placing| {
+                if let Some(carry) = prev_carry.as_ref() {
+                    k.seed_fit(slot, carry);
+                }
+                k.give(
+                    view,
+                    slot,
+                    candidate.block,
+                    candidate.update,
+                    &candidate.covers,
+                    placing,
+                )?;
+                k.arena.observations.starts.insert(slot, spent_before + 1);
+                let measure = k.measure_trial(slot, node, candidate.block)?;
+                let spent = spent_before + 1 + k.arena.observations.rounds;
+                let key = k.arena.key(slot);
+                let content = k.fit_content_height(key).ok_or_else(refused)?;
+                let clear = k.arena.blocks.cleared(slot);
+                let need = clear[0] + measure.margin[0] + content + measure.margin[2] + clear[2];
+                let natural = (need - candidate.below).max(0.0);
+                let m = snap_fit(natural, limits.most, limits.pixel);
+                let unsettled_under = k.arena.observations.unsettled_under(&k.arena, slot);
+                let reads = k.reads_under(slot);
+                Ok((
+                    (natural, m, spent, unsettled_under, reads),
+                    solved_carry(k, slot),
+                ))
+            })?;
+        let carry = self.finish_carry(slot, spent, inputs, takings, slots);
+        state.carry = Some(carry.clone());
+        if !shown_fitted {
+            let settled = !unsettled_under;
+            return Ok(FitStep {
+                done: true,
+                value: m,
+                natural: if settled { natural } else { m },
+                settled,
+                rounds: spent,
+                carry,
+                fast_hit: false,
+            });
+        }
+        state.spent = spent;
+        state.tried.push(x);
+        let settled = (m - x).abs() < 1e-3 * limits.pixel && !unsettled_under;
+        if settled {
+            return Ok(FitStep {
+                done: true,
+                value: x,
+                natural,
+                settled: true,
+                rounds: spent,
+                carry,
+                fast_hit: false,
+            });
+        }
+        if spent >= crate::kernel::observe::MAX_ROUNDS {
+            return Ok(FitStep {
+                done: true,
+                value: x,
+                natural: x,
+                settled: false,
+                rounds: spent,
+                carry,
+                fast_hit: false,
+            });
+        }
+        let stepped = next_fit_candidate(
+            x,
+            m,
+            grid,
+            limits.most,
+            limits.pixel,
+            spent,
+            &mut state.last,
+            &mut state.arranged,
+        );
+        if state
+            .tried
+            .iter()
+            .any(|t| (t - stepped).abs() < 1e-3 * limits.pixel)
+        {
+            return Ok(FitStep {
+                done: true,
+                value: x,
+                natural: x,
+                settled: false,
+                rounds: spent,
+                carry,
+                fast_hit: false,
+            });
+        }
+        if !reads && !unsettled_under && (stepped - m).abs() < 1e-3 * limits.pixel {
+            state.fast = Some(FitFast {
+                most: limits.most,
+                pixel: limits.pixel,
+                block: fast_block,
+                incoming_band,
+                root_effect,
+                keyboard: fast_keyboard,
+                bounds: fast_bounds,
+                paired: fast_paired,
+                keyboard_policy,
+                below: fast_below,
+                covers: fast_covers,
+                stamp: self.layout_stamp(),
+                value: m,
+                natural,
+                settled: true,
+                rounds: spent,
+                carry: carry.clone(),
+            });
+        }
+        Ok(FitStep {
+            done: false,
+            value: stepped,
+            natural,
+            settled: false,
+            rounds: spent,
+            carry,
+            fast_hit: false,
         })
+    }
+
+    fn finish_carry(
+        &self,
+        slot: u32,
+        rounds: usize,
+        inputs: Vec<(u32, crate::kernel::observe::Observed)>,
+        takings: Vec<(u32, crate::kernel::ignore::Holding)>,
+        slots: Vec<(u32, [f32; 4])>,
+    ) -> FitCarry {
+        let key = |s: u32| self.arena.key(s);
+        FitCarry {
+            key: Some(key(slot)),
+            inputs: inputs.into_iter().map(|(s, i)| (key(s), i)).collect(),
+            takings: takings.into_iter().map(|(s, t)| (key(s), t)).collect(),
+            slots: slots.into_iter().map(|(s, o)| (key(s), o)).collect(),
+            rounds,
+        }
     }
 
     /// Say that `view`, a fitted owner, ended its host's last fitted transaction unsettled, or settled it (LLP 1123 D7,
@@ -227,6 +414,45 @@ impl Kernel {
             self.reports.changed(false);
         }
         Ok(())
+    }
+
+    /// Seed a trial copy with the previous candidate's solved observation inputs, takings, and bar
+    /// slots without inserting into `starts` or `takings.adopted`, matching `solve_owner_fit`'s
+    /// single-trial continuity across candidates (LLP 1123 D7).
+    fn seed_fit(&mut self, slot: u32, carry: &FitCarry) {
+        if carry.is_empty() {
+            return;
+        }
+        let arena = &self.arena;
+        let inputs: Vec<_> = (carry.inputs.iter())
+            .filter_map(|(key, i)| Some((arena.resolve(*key)?, *i)))
+            .collect();
+        let takings: Vec<_> = (carry.takings.iter())
+            .filter_map(|(key, t)| Some((arena.resolve(*key)?, t.clone())))
+            .collect();
+        let slots: Vec<_> = (carry.slots.iter())
+            .filter_map(|(key, o)| Some((arena.resolve(*key)?, *o)))
+            .collect();
+        if inputs.is_empty() && takings.is_empty() && slots.is_empty() {
+            return;
+        }
+        let readers: Vec<u32> = inputs.iter().map(|(s, _)| *s).collect();
+        let boxes: Vec<u32> = (takings.iter().map(|(s, _)| *s))
+            .chain(slots.iter().map(|(p, _)| *p))
+            .collect();
+        let observations = &mut self.arena.observations;
+        observations.carry(inputs);
+        observations.takings.restore(takings);
+        observations.bars.observed.extend(slots);
+        // Each step starts from a fresh copy of the committed arena; invalidate carried readers
+        // and the owner's band/takings so returning to the committed band still checks them
+        // against this candidate's actual sample (already-settled ones spend 0 extra rounds).
+        observations.invalidate_band(Some(slot));
+        observations.forget_readouts(&readers);
+        let captured = crate::kernel::readers::Readers::captured(&mut self.arena, &readers);
+        self.restyle_readers(&readers);
+        self.restyle_readers(&captured);
+        self.restyle_measured(&boxes);
     }
 
     /// The readers' inputs a fit's last candidate laid out with taken as the kernel's, as its host publishes that
@@ -505,6 +731,122 @@ pub struct FitResult {
     pub rounds: usize,
     /// The readers' inputs of the candidate laid out last.
     pub carry: FitCarry,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct FitFast {
+    most: f32,
+    pixel: f32,
+    block: HostBlock,
+    incoming_band: Option<[f32; 4]>,
+    root_effect: Option<[f32; 4]>,
+    keyboard: crate::KeyboardReport,
+    bounds: Option<(f32, f32)>,
+    paired: Option<crate::PairedSearch>,
+    keyboard_policy: Option<crate::KeyboardPolicy>,
+    below: f32,
+    covers: Vec<(ViewId, Option<HostCover>)>,
+    stamp: (u64, u64, u64),
+    value: f32,
+    natural: f32,
+    settled: bool,
+    rounds: usize,
+    carry: FitCarry,
+}
+
+/// Progress across UIKit samples of a multi-sample fitted transaction ([`Kernel::step_owner_fit`]).
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct FitState {
+    spent: usize,
+    tried: Vec<f32>,
+    last: Option<(f32, f32)>,
+    arranged: Option<Option<(u8, u8)>>,
+    fast: Option<FitFast>,
+    carry: Option<FitCarry>,
+}
+
+/// What one candidate step of [`Kernel::step_owner_fit`] answers.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct FitStep {
+    /// Whether the transaction ended (`true`) or wants the host's next sample at `value` (`false`).
+    pub done: bool,
+    /// Accepted value when `done`, else next candidate value to sample.
+    pub value: f32,
+    /// Unrounded natural value (for terminal `fit-content` stop membership).
+    pub natural: f32,
+    /// Whether the fit settled (`true`) or ended unsettled (`false`).
+    pub settled: bool,
+    /// Rounds of D9's twenty-four spent so far.
+    pub rounds: usize,
+    /// Readers' inputs of the last candidate laid out.
+    pub carry: FitCarry,
+    /// Whether the single-measurement fast path accepted without running a second trial layout.
+    pub fast_hit: bool,
+}
+
+type SolvedCarry = (
+    Vec<(u32, crate::kernel::observe::Observed)>,
+    Vec<(u32, crate::kernel::ignore::Holding)>,
+    Vec<(u32, [f32; 4])>,
+);
+
+fn solved_carry(k: &Kernel, slot: u32) -> SolvedCarry {
+    let observations = &k.arena.observations;
+    (
+        observations.inputs_under(&k.arena, slot),
+        observations.takings.under(&k.arena, slot),
+        (observations.bars.observed.iter())
+            .filter(|(p, _)| crate::kernel::observe::within(&k.arena, **p, slot))
+            .map(|(p, o)| (*p, *o))
+            .collect::<Vec<_>>(),
+    )
+}
+
+/// Up to the next unit, past what floating point leaves over a whole one, clamped to `[0, most]`.
+fn snap_fit(v: f32, most: f32, pixel: f32) -> f32 {
+    ((v / pixel - 1e-3).ceil() * pixel).clamp(0.0, most)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn next_fit_candidate(
+    x: f32,
+    m: f32,
+    grid: Option<(u8, u8)>,
+    most: f32,
+    pixel: f32,
+    spent: usize,
+    last: &mut Option<(f32, f32)>,
+    arranged: &mut Option<Option<(u8, u8)>>,
+) -> f32 {
+    // The step's history starts again where the segments' arrangement changed
+    if arranged.is_some_and(|a| a != grid) {
+        *last = None;
+    }
+    *arranged = Some(grid);
+    // A first sample, or the first since the arrangement changed, substitutes, whatever the round
+    let substitutes = last.is_none();
+    let stepped = match *last {
+        Some(_) => crate::kernel::observe::step(x, m, *last, most, pixel / 2.0, spent),
+        None => m,
+    };
+    *last = Some((x, m - x));
+    // The value measured where it substitutes or lies within a unit, and a step already at the
+    // maximum, a maximum between whole points among them; otherwise the nearest unit, a tie going
+    // the way the value measured lies, so a half step down a single unit is not rounded back up to
+    // the candidate it left
+    let units = stepped / pixel;
+    let toward = match (units - units.floor() - 0.5).abs() < 1e-3 {
+        true if m > x => units.ceil(),
+        true => units.floor(),
+        false => units.round(),
+    };
+    if substitutes || (m - x).abs() < pixel {
+        m
+    } else if stepped >= most {
+        most
+    } else {
+        (toward * pixel).clamp(0.0, most)
+    }
 }
 
 /// What `Kernel::measure_block` answers: the used size, the border box, and

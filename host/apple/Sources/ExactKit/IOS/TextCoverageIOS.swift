@@ -99,6 +99,8 @@ extension TextRasterJob {
 final class CoverageImageView: UIImageView {
     private(set) var coverage: TextCoverage?
     var drawing: TextDrawing? { coverage?.drawing }
+    /// Set while a row parks inside a batch: cleared if the view is not repainted by batch end.
+    var needsDeferredClear = false
 
     init() {
         super.init(frame: .zero)
@@ -111,6 +113,7 @@ final class CoverageImageView: UIImageView {
     required init?(coder: NSCoder) { nil }
 
     func show(_ coverage: TextCoverage, scale: CGFloat) {
+        needsDeferredClear = false
         if self.coverage.map({ !CFEqual($0.color, coverage.color) }) ?? true {
             tintColor = UIColor(cgColor: coverage.color)
         }
@@ -121,7 +124,8 @@ final class CoverageImageView: UIImageView {
     }
 
     func clear() {
-        image = nil
+        needsDeferredClear = false
+        if image != nil { image = nil }
         coverage = nil
     }
 }

@@ -75,7 +75,7 @@ globalThis.exact.installListSelection = function ({ root, lists, index, text, ro
       } else if (el.matches(rowSelector)) {
         const key = rowKey(el);
         if (key === null) return null;
-        at = { fixed: null, key, row: Number(el.getAttribute('aria-posinset')) - 1, paragraph: paragraphs(el).indexOf(p) };
+        at = { fixed: null, key, row: Number(el.$listPosition?.[0] ?? el.getAttribute('aria-posinset')) - 1, paragraph: paragraphs(el).indexOf(p) };
       }
     }
     if (!at || at.paragraph < 0) return null;
@@ -143,7 +143,7 @@ globalThis.exact.installListSelection = function ({ root, lists, index, text, ro
     const [lo, hi] = all || compare(a, b) <= 0 ? [a, b] : [b, a], ranges = [];
     const regions = all ? [[0, paragraphs(list)]] : [[-1, fixedChildren(list, false).flatMap(paragraphs)],
       ...[...list.querySelectorAll(rowSelector)].filter(row => owner(row) === list)
-        .map(row => [Number(row.getAttribute('aria-posinset')) - 1, paragraphs(row)]),
+        .map(row => [Number(row.$listPosition?.[0] ?? row.getAttribute('aria-posinset')) - 1, paragraphs(row)]),
       [Infinity, fixedChildren(list, true).flatMap(paragraphs)]];
     for (const [ordinal, region] of regions) {
       for (const [i, p] of region.entries()) {

@@ -26,6 +26,7 @@ use super::element::{
     svg_props_of, tag_of,
 };
 use super::fonts::font_names_for_runner;
+use super::roles::{list_item_role, menu_for_children, virtual_row, RowProjection};
 use super::{layers, Host};
 
 #[path = "document_assets.rs"]
@@ -505,7 +506,7 @@ fn write<S: Source>(
         controls: Vec::new(),
     };
     for root in roots {
-        walk.element(*root, None, symbol_style, false)?;
+        walk.element(*root, None, symbol_style, false, None, false)?;
     }
     let rest = walk.out[walk.sent..].to_string();
     Ok((
@@ -771,6 +772,8 @@ impl<S: Source> Walk<'_, '_, S> {
         up: Option<ViewId>,
         symbol_style: SymbolStyle,
         folded: bool,
+        row: Option<RowProjection>,
+        in_menu: bool,
     ) -> Result<(), DocumentError> {
         let src = self.src;
         let node = src.facts(id).expect("the runner's tree names live views");
@@ -1014,6 +1017,14 @@ impl<S: Source> Walk<'_, '_, S> {
         if let (Some(computed), Some(css)) = (self.computed.as_mut(), kept) {
             computed.push((id, tag.into(), props, css));
         }
+        let row = if node.props.str(PropId::ListItemKey).is_some() {
+            above.as_ref().and_then(|owner| {
+                virtual_row(src, &node, owner, in_menu, self.buttons > 0, &mut attrs)
+            })
+        } else {
+            row
+        };
+        let row = row.and_then(|projection| projection.apply(id, &mut attrs));
         // `navigation.project`: routes other than the selected one (and the
         // one under a selected modal) are hidden; every route but the
         // selected one is inert.
@@ -1159,24 +1170,14 @@ impl<S: Source> Walk<'_, '_, S> {
         let only = children.len() == 1;
         let list = node.node_type == exact_kernel::NodeType::List
             && node.props.bool(PropId::Virtualized) != Some(true);
+        let child_menu = menu_for_children(&node, tag, in_menu);
         for child in children.iter().copied() {
             self.anchor(|anchors| anchors.before(child));
             let item = if list {
                 src.facts(child)
                     .filter(|c| !c.node_type.is_metadata())
                     .map(|c| {
-                        let role = if node
-                            .props
-                            .str(PropId::AccessibilityRole)
-                            .is_some_and(|r| !role_is(r, "list") && !role_is(r, "directory"))
-                            || c.props
-                                .str(PropId::AccessibilityRole)
-                                .is_some_and(|r| role_is(r, "listitem"))
-                        {
-                            "presentation"
-                        } else {
-                            "listitem"
-                        };
+                        let role = list_item_role(&node, Some(&c));
                         // Top layers do not count as modal-card body rows (navigation.js).
                         let layer = tag_of(&c, self.buttons > 0) == "dialog"
                             || c.props.str(PropId::Popover).is_some();
@@ -1195,7 +1196,7 @@ impl<S: Source> Walk<'_, '_, S> {
                 && src
                     .facts(child)
                     .is_some_and(|c| folds(&c, &node, above.as_ref(), true, handled));
-            self.element(child, Some(id), symbol_style, fold)?;
+            self.element(child, Some(id), symbol_style, fold, row, child_menu)?;
             if item.is_some() {
                 self.out.push_str("</div>");
             }
@@ -1453,32 +1454,6 @@ fn escape(out: &mut String, text: &str, attribute: bool) -> Result<(), &'static 
     }
     out.push_str(&text[run..]);
     Ok(())
-}
-
-// Resolve the first concrete ARIA role before supplying item semantics.
-fn role_is(value: &str, wanted: &str) -> bool {
-    let mut words = value
-        .split(['\t', '\n', '\x0c', '\r', ' '])
-        .filter(|r| !r.is_empty());
-    let Some(first) = words.next() else {
-        return false;
-    };
-    if first.eq_ignore_ascii_case(wanted) {
-        return true;
-    }
-    let Some(next) = words.next() else {
-        return false;
-    };
-    let known = |word: &str| {
-        exact_kernel::ARIA_ROLES
-            .iter()
-            .any(|r| r.eq_ignore_ascii_case(word))
-    };
-    !known(first)
-        && std::iter::once(next)
-            .chain(words)
-            .find(|r| known(r))
-            .is_some_and(|r| r.eq_ignore_ascii_case(wanted))
 }
 
 #[cfg(test)]

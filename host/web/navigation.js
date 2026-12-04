@@ -1,5 +1,5 @@
 export { liveById, sheetLeaves, panelsOf, overPage, pushingList, splitOf, unselected, unselectedForHead, routeFlags, historyURL, markBars, routeTitle, pageTitle, pageSaid, navigation, focusStack, shownStacks, holdRoutes } from "./navigation/routes.js";
-export { listRow, viewChildren, viewParent, listOwner, listItem, syncListItemRoles, unwrapListItem } from "./navigation/lists.js";
+export { listRow, viewChildren, viewParent, listOwner, listItem, syncListItemRoles, unwrapListItem, adoptVirtualRowPosition, syncVirtualRow, syncVirtualRowsFor, watchVirtualLists, virtualRowFor, virtualRowRoleAttr, menuItemSelector, syncMenuItem } from "./navigation/lists.js";
 export { afterPaint, afterPaintPieces, presenceLoader, animationClock, animationClocks } from "./navigation/motion.js";
 export { carry } from "./navigation/inputs.js";
 export { scrollFollowers, scrollDrag, scrollPadding, pageScroller, scrollPort, isDocumentScroll, syncDocumentScrollLock, isDocumentScrollLocked } from "./navigation/scroll.js";

@@ -140,8 +140,14 @@ extension NodeView {
 
     /// The 3D rows (LLP 1077 D8) go on again when any of them changed.
     func applySpace(changedFrom old: NodeStyle) {
-        let rows = ["rotate_axis", "translate_z", "perspective", "perspective_origin", "backface_visibility"]
-        if rows.contains(where: { style[$0] != old[$0] }) { applyTransform(); applyPerspective() }
+        if style.isEmpty && old.isEmpty { return }
+        if style["rotate_axis"] != old["rotate_axis"]
+            || style["translate_z"] != old["translate_z"]
+            || style["perspective"] != old["perspective"]
+            || style["perspective_origin"] != old["perspective_origin"]
+            || style["backface_visibility"] != old["backface_visibility"] {
+            applyTransform(); applyPerspective()
+        }
     }
 
     /// `perspective` on the box that holds the children, about

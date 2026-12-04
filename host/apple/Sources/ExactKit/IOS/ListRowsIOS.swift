@@ -99,25 +99,28 @@ extension Presenter {
                 return collections.owns(owner) && views[owner]?.scroll != nil
             }) else { return false }
         }
-        return batch.ops.allSatisfy { op in
-            if op.op == .collections { return true }
-            if op.op == .children {
-                for id in op.ids where views[id] != nil {
-                    guard let parent = views[op.id], views[id]?.superview === parent.container else { return false }
+        for i in batch.ops.indices {
+            let kind = batch.ops[i].op
+            if kind == .collections { continue }
+            let id = batch.ops[i].id
+            if kind == .children {
+                for child in batch.ops[i].ids where views[child] != nil {
+                    guard let parent = views[id], views[child]?.superview === parent.container else { return false }
                 }
             }
-            if collections.owns(op.id) {
-                return views[op.id]?.scroll != nil && (op.op == .content || op.op == .children)
+            if collections.owns(id) {
+                guard views[id]?.scroll != nil && (kind == .content || kind == .children) else { return false }
+                continue
             }
-            guard let owner = dependencies.rowOwners[op.id], collections.owns(owner), views[owner]?.scroll != nil else { return false }
-            if op.op == .create || op.op == .style {
-                if op.kind == "list" || op.kind == "scroll" { return false }
-                for key in ["overflow_x", "overflow_y"] {
-                    if let value = op.style[key]?.string, value == "auto" || value == "scroll" { return false }
-                }
+            guard let owner = dependencies.rowOwners[id], collections.owns(owner), views[owner]?.scroll != nil else { return false }
+            if kind == .create || kind == .style {
+                if batch.ops[i].kind == "list" || batch.ops[i].kind == "scroll" { return false }
+                let ox = batch.ops[i].style["overflow_x"]?.string
+                let oy = batch.ops[i].style["overflow_y"]?.string
+                if ox == "auto" || ox == "scroll" || oy == "auto" || oy == "scroll" { return false }
             }
-            return true
         }
+        return true
     }
 
     /// Whether every op in `batch` is a list snapshot or lands in a
@@ -157,15 +160,17 @@ extension Presenter {
         // reads, decided once: a fill's children ops name every row they
         // place, each asked again below.
         var placed: [UInt32: UInt32] = [:], created = Set<UInt32>(), createdProjected = Set<UInt32>()
-        for op in batch.ops {
-            if op.op == .children { for child in op.ids { placed[child] = op.id } }
-            if op.op == .layoutPromote, let parent = op.layoutParent { placed[op.id] = parent }
-            if op.op == .create {
-                dependencies.rows.removeValue(forKey: op.id)
-                dependencies.rowOwners.removeValue(forKey: op.id)
-                created.insert(op.id)
+        for i in batch.ops.indices {
+            let kind = batch.ops[i].op
+            let id = batch.ops[i].id
+            if kind == .children { for child in batch.ops[i].ids { placed[child] = id } }
+            else if kind == .layoutPromote, let parent = batch.ops[i].layoutParent { placed[id] = parent }
+            else if kind == .create {
+                dependencies.rows.removeValue(forKey: id)
+                dependencies.rowOwners.removeValue(forKey: id)
+                created.insert(id)
                 // The last create of an id is the one read, as before.
-                if projected(op.props, kind: op.kind) { createdProjected.insert(op.id) } else { createdProjected.remove(op.id) }
+                if projected(batch.ops[i].props, kind: batch.ops[i].kind) { createdProjected.insert(id) } else { createdProjected.remove(id) }
             }
         }
         /// A virtualized list, or a scroll view: what a page's changing
@@ -214,13 +219,14 @@ extension Presenter {
             if result { dependencies.rowOwners[id] = owner }
             return result
         }
-        func accepts(_ op: BatchOp) -> Bool {
+        func accepts(_ op: borrowing BatchOp) -> Bool {
             // It changes or removes what a header button invokes, a view or a paragraph's run.
-            if targets.contains(op.id) { return false }
+            let id = op.id
+            if targets.contains(id) { return false }
             if !invoked.isEmpty, op.op == .paragraph || op.op == .destroy {
                 // A paragraph's runs, as they were and as the op sets them,
                 // or the run it destroys (each node of a subtree has its own).
-                let runs = op.runs + (views[op.id]?.inlineText ?? []) + [inlineText(op.id)].compactMap { $0 }
+                let runs = op.runs + (views[id]?.inlineText ?? []) + [inlineText(id)].compactMap { $0 }
                 if runs.contains(where: { $0.props["id"].map(invoked.contains) == true }) { return false }
             }
             switch op.op {
@@ -228,35 +234,35 @@ extension Presenter {
                 return true
             case .children where op.ids.contains {
                 read.contains($0) || createdProjected.contains($0)
-                    || (views[$0].map(projected) == true && views[$0]?.superview !== views[op.id]?.container)
+                    || (views[$0].map(projected) == true && views[$0]?.superview !== views[id]?.container)
             }:
                 // It places something the projection reads (a named scroller, a tablist).
                 return false
             case .children, .content:
-                if let list = views[op.id], holdsRows(list) { return rowsList(list) }
-                return inRows(op.id)
+                if let list = views[id], holdsRows(list) { return rowsList(list) }
+                return inRows(id)
             case .frame, .rank, .fieldContent:
-                if let list = views[op.id], holdsRows(list) { return !projected(list) && rowsList(list) }
-                return inRows(op.id)
+                if let list = views[id], holdsRows(list) { return !projected(list) && rowsList(list) }
+                return inRows(id)
             case .create, .props:
                 // What it sets may make it projected: a route, a tab, the Back control.
-                var props = op.op == .props ? views[op.id]?.props ?? [:] : [:]
+                var props = op.op == .props ? views[id]?.props ?? [:] : [:]
                 for key in op.clear { props.removeValue(forKey: key) }
                 props.merge(op.props) { _, new in new }
-                return !projected(props, kind: op.kind) && inRows(op.id)
+                return !projected(props, kind: op.kind) && inRows(id)
             case .present:
                 // A presented value (a fade, a slide) is read only by a tab's
                 // face (a badge's opacity) and what a header or Back shows.
-                guard let view = views[op.id] else { return inRows(op.id) }
+                guard let view = views[id] else { return inRows(id) }
                 var up: UIView? = view
                 while let u = up { if let n = u as? NodeView, readsInside(n) { return false }; up = u.superview }
                 return true
-            case .destroy, .style, .paragraph, .flow, .animations, .layoutHits, .layoutHitsWithdrawn, .layoutPromote:
-                return inRows(op.id)
+            case .destroy, .style, .paragraph, .flow, .animations, .layoutHits, .layoutHitsWithdrawn, .layoutPromote, .svg:
+                return inRows(id)
             // Not taken as a list's rows: the projection reads some (`roots`, `router`, `command`), and the rest are
             // undecided (`QUEUE.md`). Each kind is named, so a new one does not compile until it is placed.
             case .roots, .renew, .roles, .surface, .surfaceWork, .command, .hold, .region, .router, .title, .language,
-                 .activity, .auth, .presence, .shareAck, .svg, .canvas2d, .heightDrag, .transformDrag, .retireMotion,
+                 .activity, .auth, .presence, .shareAck, .canvas2d, .heightDrag, .transformDrag, .retireMotion,
                  .reorder, .exit, .flight, .land, .sticky, .fragments, .table, .sound, .midi, .unknown:
                 return false
             }
@@ -264,7 +270,8 @@ extension Presenter {
         if batch.controls, let reads = batch.controlReads {
             guard reads.keys.allSatisfy({ !targets.contains($0) && inRows($0) }) else { return false }
         }
-        return batch.ops.allSatisfy(accepts)
+        for i in batch.ops.indices { if !accepts(batch.ops[i]) { return false } }
+        return true
     }
 
     /// Whether a `rowsOnly` batch touches or introduces any menu, popover,
@@ -272,20 +279,22 @@ extension Presenter {
     func rowBatchTouchesMenus(_ batch: Batch, dependencies: ListRowDependencies?) -> Bool {
         guard let dependencies else { return true }
         let menuNodes = dependencies.menuNodes, allInvoked = dependencies.allInvoked
-        for op in batch.ops {
-            if menuNodes.contains(op.id) { return true }
-            if let owner = dependencies.rowOwners[op.id], let list = views[owner],
+        for i in batch.ops.indices {
+            let id = batch.ops[i].id
+            if menuNodes.contains(id) { return true }
+            if let owner = dependencies.rowOwners[id], let list = views[owner],
                dependencies.listContainsMenus(list, views: views) { return true }
-            if let view = views[op.id], view.kind == "list" || view.kind == "scroll",
+            if let view = views[id], view.kind == "list" || view.kind == "scroll",
                dependencies.listContainsMenus(view, views: views) { return true }
-            if op.op == .create || op.op == .props {
-                let p = op.props
+            let kind = batch.ops[i].op
+            if kind == .create || kind == .props {
+                let p = batch.ops[i].props
                 if p["popover"] != nil || p["popovertarget"] != nil || p["commandfor"] != nil
                     || p["contextPopover"] != nil || p["href"] != nil
                     || p["semanticTag"] == "dialog" || p["accessibilityRole"] == "menu"
                     || p["id"].map(allInvoked.contains) == true { return true }
-            } else if op.op == .paragraph {
-                if op.runs.contains(where: {
+            } else if kind == .paragraph {
+                if batch.ops[i].runs.contains(where: {
                     $0.props["contextPopover"]?.isEmpty == false
                         || $0.props["href"].map(NodeView.hasLinkMenu) == true
                         || $0.props["id"].map(allInvoked.contains) == true

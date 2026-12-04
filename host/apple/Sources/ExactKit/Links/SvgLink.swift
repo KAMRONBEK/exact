@@ -32,8 +32,20 @@ package protocol SvgScenes: AnyObject {
     func target(_ id: UInt32, at point: CGPoint) -> UInt32?
     /// `id`'s view is gone.
     func forget(_ id: UInt32)
+    /// Detaches `id`'s scene for row recycling (`NodePool`): animations stop and the root hides, keeping shapes warm.
+    func park(_ id: UInt32) -> AnyObject?
+    /// Re-attaches a parked scene under a recycled view's new `id`.
+    func rebind(_ parked: AnyObject, as id: UInt32)
+    /// Destroys a parked scene when its recycled row leaves the pool.
+    func dropParked(_ parked: AnyObject)
     /// Every scene goes across a session restart, keeping the session's font resolver.
     func reset()
+}
+
+package extension SvgScenes {
+    func park(_ id: UInt32) -> AnyObject? { forget(id); return nil }
+    func rebind(_ parked: AnyObject, as id: UInt32) {}
+    func dropParked(_ parked: AnyObject) {}
 }
 
 /// What the core asks of SVG documents: an `image`'s file or an icon's.

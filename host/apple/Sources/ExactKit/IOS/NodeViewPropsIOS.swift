@@ -7,22 +7,32 @@ extension NodeView {
             syncMaterial()
             if textArea != nil { applyTextArea(value: nil) }
             if let f = field { applyField(f, value: nil) }
-            if a11yTouched {
-                if super.accessibilityElementsHidden != hidesAccessibility { super.accessibilityElementsHidden = hidesAccessibility }
-                if accessibilityTraits.contains(.notEnabled) != ariaUnavailable { accessibilityTraits.formSymmetricDifference(.notEnabled) }
-                if accessibilityIdentifier != nil { accessibilityIdentifier = nil }
-                if accessibilityLabel != nil { accessibilityLabel = nil }
+            if (a11yDirty & A11yDirty.hidden) != 0 || hidesAccessibility {
+                if super.accessibilityElementsHidden != hidesAccessibility {
+                    if hidesAccessibility { a11yDirty |= A11yDirty.hidden }
+                    super.accessibilityElementsHidden = hidesAccessibility
+                }
             }
-            if isParagraph { a11yTouched = true; updateTextAccessibility() }
+            if (a11yDirty & A11yDirty.traits) != 0 || ariaUnavailable {
+                if heldAccessibilityTraits.contains(.notEnabled) != ariaUnavailable {
+                    accessibilityTraits = heldAccessibilityTraits.symmetricDifference(.notEnabled)
+                }
+            }
+            if (a11yDirty & A11yDirty.labelOrId) != 0 {
+                if extras?.storedAccessibilityIdentifier != nil { accessibilityIdentifier = nil }
+                if !isParagraph, extras?.storedAccessibilityLabel != nil { accessibilityLabel = nil }
+            }
+            if isParagraph { updateTextAccessibility() }
             if actsAsButton {
-                a11yTouched = true
                 isAccessibilityElement = true
-                accessibilityTraits.insert(.button); accessibilityTraits.remove(.link)
-                accessibilityTraits.remove(.selected)
+                var t = heldAccessibilityTraits
+                t.insert(.button); t.remove(.link); t.remove(.selected)
+                accessibilityTraits = t
                 setAccessibilityToggle(nil)
-                if #available(iOS 18, tvOS 18, *) { accessibilityExpandedStatus = .unsupported }
+                if #available(iOS 18, tvOS 18, *) {
+                    if (a11yDirty & A11yDirty.expanded) != 0 { accessibilityExpandedStatus = .unsupported }
+                }
             } else if kind == "image" {
-                a11yTouched = true
                 updateImageAccessibility()
             }
             if kind == "image", imageSource != nil {
@@ -119,8 +129,11 @@ extension NodeView {
             if ownInert { endEditing(true) }
             isUserInteractionEnabled = !ownInert
         }
-        if a11yTouched || hidesAccessibility {
-            if super.accessibilityElementsHidden != hidesAccessibility { a11yTouched = true; super.accessibilityElementsHidden = hidesAccessibility }
+        if (a11yDirty & A11yDirty.hidden) != 0 || hidesAccessibility {
+            if super.accessibilityElementsHidden != hidesAccessibility {
+                if hidesAccessibility { a11yDirty |= A11yDirty.hidden }
+                super.accessibilityElementsHidden = hidesAccessibility
+            }
         }
         if kbDismissTouched { presenter?.keyboardDismissalCommitted(self) }
         syncMaterial(always: materialTouched)
@@ -132,43 +145,53 @@ extension NodeView {
         if value != nil { headerSearch?.valueWritten() }
         #endif
         let notEnabled = disabled || ariaUnavailable
-        if a11yTouched || notEnabled {
-            if accessibilityTraits.contains(.notEnabled) != notEnabled { a11yTouched = true; accessibilityTraits.formSymmetricDifference(.notEnabled) }
+        if (a11yDirty & A11yDirty.traits) != 0 || notEnabled {
+            if heldAccessibilityTraits.contains(.notEnabled) != notEnabled {
+                accessibilityTraits = heldAccessibilityTraits.symmetricDifference(.notEnabled)
+            }
         }
         let testId = storedProps["testId"]
-        if a11yTouched || testId != nil {
-            if accessibilityIdentifier != testId { a11yTouched = true; accessibilityIdentifier = testId }
+        if (a11yDirty & A11yDirty.labelOrId) != 0 || testId != nil {
+            if extras?.storedAccessibilityIdentifier != testId { accessibilityIdentifier = testId }
         }
-        let a11yLabel = storedProps["accessibilityLabel"]
-        if a11yTouched || a11yLabel != nil {
-            if accessibilityLabel != a11yLabel { a11yTouched = true; accessibilityLabel = a11yLabel }
+        if !isParagraph {
+            let a11yLabel = storedProps["accessibilityLabel"]
+            if (a11yDirty & A11yDirty.labelOrId) != 0 || a11yLabel != nil {
+                if extras?.storedAccessibilityLabel != a11yLabel { accessibilityLabel = a11yLabel }
+            }
         }
-        if isParagraph { a11yTouched = true; updateTextAccessibility() }
-        else if a11yTouched { updateTextAccessibility() }
+        if isParagraph { updateTextAccessibility() }
         if actsAsButton {
-            a11yTouched = true
-            isAccessibilityElement = true
+            if !heldAccessibilityElement { isAccessibilityElement = true }
             let link = storedProps["accessibilityRole"] == "link" && !listRow
-            accessibilityTraits.insert(link ? .link : .button); accessibilityTraits.remove(link ? .button : .link)
+            var t = heldAccessibilityTraits
+            t.insert(link ? .link : .button); t.remove(link ? .button : .link)
             let current = storedProps["accessibilityCurrent"].map { !["", "false"].contains($0) } ?? false
-            if storedProps["accessibilitySelected"] == "true" || current { accessibilityTraits.insert(.selected) } else { accessibilityTraits.remove(.selected) }
+            if storedProps["accessibilitySelected"] == "true" || current { t.insert(.selected) } else { t.remove(.selected) }
+            accessibilityTraits = t
             setAccessibilityToggle(pressedState)
             if let checked = checkedRole { setAccessibilityChecked(checked.role, checked.checked) }
             if #available(iOS 18, tvOS 18, *) {
-                accessibilityExpandedStatus = storedProps["accessibilityExpanded"].map { $0 == "true" ? .expanded : .collapsed } ?? .unsupported
+                let expanded = storedProps["accessibilityExpanded"]
+                if expanded != nil || (a11yDirty & A11yDirty.expanded) != 0 {
+                    if expanded != nil { a11yDirty |= A11yDirty.expanded }
+                    accessibilityExpandedStatus = expanded.map { $0 == "true" ? .expanded : .collapsed } ?? .unsupported
+                }
             }
         } else if rangeRole != nil {
-            a11yTouched = true
-            isAccessibilityElement = true
-            accessibilityTraits.remove(.image)
+            if !heldAccessibilityElement { isAccessibilityElement = true }
+            if heldAccessibilityTraits.contains(.image) {
+                var t = heldAccessibilityTraits; t.remove(.image); accessibilityTraits = t
+            }
             accessibilityValue = rangeValueText
         } else if kind == "image" || storedProps["accessibilityRole"] == "img" {
-            a11yTouched = true
             updateImageAccessibility()
         }
         let adj = adjustsRange && !actsAsButton
-        if a11yTouched || adj {
-            if accessibilityTraits.contains(.adjustable) != adj { a11yTouched = true; accessibilityTraits.formSymmetricDifference(.adjustable) }
+        if (a11yDirty & A11yDirty.traits) != 0 || adj {
+            if heldAccessibilityTraits.contains(.adjustable) != adj {
+                accessibilityTraits = heldAccessibilityTraits.symmetricDifference(.adjustable)
+            }
         }
         if kind == "image", let src = storedProps["imageSource"], src != imageSource { loadImage(src) }
         if kind == "image", storedProps["imageSource"] == nil, imageSource != nil {

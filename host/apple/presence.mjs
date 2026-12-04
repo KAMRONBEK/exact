@@ -12,7 +12,7 @@
 // reports; a release build with a line it cannot keep is refused.
 import { installedProfiles, decodeProfile, profilesFor, byExpiry, signedEnvironment, allowsEntitlement, profileMisfit, macHardwareID, METHODS, identity, profileIdentity, developmentIdentities } from './devices.mjs';
 import { widgetSigningTeam, macWidgetProfiles, macWidgetSigning, platformWidgetEntries, macWidgetGroup, kindPhrase, identityVariable } from './widgets.mjs';
-import { shareId } from './extensions.mjs';
+import { shareId, shareTargetOn } from './extensions.mjs';
 import { appleLinkDomains, webAuthCallback } from '../../scripts/links.mjs';
 import { appClip } from '../../scripts/app.mjs';
 
@@ -234,7 +234,7 @@ export function macSigning(app, compat, { unsigned = false, current, widgets = n
   signWidgets = macWidgetSigning, namedWidgetProfile, identities = developmentIdentities, adHoc = current === '-' && (!distribution || !!store),
   shareProfile = shareStoreProfile } = {}) {
   const wantsWidgets = app.manifest && platformWidgetEntries(app, 'macos').length > 0;
-  const wantsShare = !!app.manifest?.share_target;
+  const wantsShare = shareTargetOn(app.manifest?.share_target, 'macos');
   // Unsigned distribution input carries no profile or restricted entitlements. Keep the baked HTTPS
   // callback requirements in `compat` for the separate Developer ID signer to verify and sign.
   if (unsigned) {

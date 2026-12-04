@@ -21,6 +21,16 @@ package protocol DialogHosting: AnyObject {
     func framed(_ node: NodeView)
     func children(_ parent: UIView, _ wanted: [NodeView])
     func reset()
+    #if os(iOS)
+    func refreshFittedSheets()
+    func fittedPublication(for dialogID: UInt32, block: HostBlock) -> FittedPublication?
+    func ownerUpdate(for dialogID: UInt32) -> OwnerUpdateIOS?
+    func rollbackFittedPublications()
+    func commitFittedPublications()
+    func takeClearedFitUnsettled() -> [UInt32]
+    func rollbackClearedFitUnsettled()
+    func commitClearedFitUnsettled()
+    #endif
 
     /// Present `dialog` over `owner`; false when it cannot be now.
     func show(_ dialog: NodeView, from source: NodeView?, over owner: UIViewController) -> Bool
@@ -74,6 +84,16 @@ package final class NoDialogs: DialogHosting {
     package func framed(_ node: NodeView) {}
     package func children(_ parent: UIView, _ wanted: [NodeView]) {}
     package func reset() {}
+    #if os(iOS)
+    package func refreshFittedSheets() {}
+    package func fittedPublication(for dialogID: UInt32, block: HostBlock) -> FittedPublication? { nil }
+    package func ownerUpdate(for dialogID: UInt32) -> OwnerUpdateIOS? { nil }
+    package func rollbackFittedPublications() {}
+    package func commitFittedPublications() {}
+    package func takeClearedFitUnsettled() -> [UInt32] { [] }
+    package func rollbackClearedFitUnsettled() {}
+    package func commitClearedFitUnsettled() {}
+    #endif
     package func show(_ dialog: NodeView, from source: NodeView?, over owner: UIViewController) -> Bool { false }
     package func close(_ dialog: NodeView, animated: Bool) {}
     package func owns(_ node: NodeView) -> Bool { false }

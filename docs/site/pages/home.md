@@ -1,6 +1,6 @@
 # Exact Documentation
 
-Exact is an agent-native, all-platform app framework from Expo. Built for speed with no compromises on the web, iOS, macOS, Android, Linux, and more.
+Exact is an agent-native, all-platform app framework from Expo. Build fast, native apps for the web, iOS, macOS, Android, Linux, and more.
 
 ## Built on three principles
 
@@ -12,9 +12,9 @@ Built around the agent loop: coding agents build, run, see, operate, and verify 
 
 100 ms cold starts, 100 ms edit-to-present reloads, zero app JavaScript before first pixel, and a ~20 KB web runtime, held to hard budgets.
 
-### No compromises
+### Platform native
 
-Native platform controls with zero tells by default; full control over layout, motion, graphics, shaders, and native APIs whenever you want it.
+UIKit on iOS, AppKit on macOS, and the DOM on the web. Apps use each platform's native defaults, with full control over layout, motion, graphics, shaders, and native APIs whenever you want it.
 
 ## Set up Exact
 
