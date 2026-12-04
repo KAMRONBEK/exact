@@ -214,6 +214,17 @@ extension NavigationHost {
         return out
     }
 
+    /// Lifted header cover (`HostCover::Bar`, kind 26) for `dialog` before `deliverCovers` lands.
+    func dialogBarCovers(for dialog: NodeView) -> [(UInt32, UInt32)] {
+        if let lifted = dialogBars[dialog.id]?.lifted, presenter.views[lifted.id] === lifted {
+            return [(lifted.id, 26)]
+        }
+        if !ExactEnv.authoredChrome, let shape = HeaderShape.dialogBar(of: dialog), presenter.views[shape.header.id] === shape.header {
+            return [(shape.header.id, 26)]
+        }
+        return []
+    }
+
     /// The dialog bars on screen, for the agent's aim and taps.
     var shownDialogBars: [DialogBar] {
         dialogBars.values.filter { $0.controller?.viewIfLoaded?.window != nil && $0.navigationController?.isNavigationBarHidden == false }

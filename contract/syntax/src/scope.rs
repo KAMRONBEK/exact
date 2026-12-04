@@ -250,6 +250,7 @@ fn walk(file: &mut File, scope: &Scope, seen: Option<&mut Seen>) -> Result<(), S
         // The theme's names are the app's, as roles are (LLP 1095 D4).
         theme: _,
         design: _,
+        design_searched: _,
         package_designs: _,
         library: _,
         library_packages: _,

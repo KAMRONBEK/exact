@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -333,6 +333,8 @@ test.each(['ios', 'macos'])('repeated private %s drives reuse a validated build'
     writeFileSync(resolve(dir, 'app.contract'), 'component App\n  text "Ready"\n');
     const source = resolve(dir, 'native.swift'); writeFileSync(source, 'native source');
     const base = resolveApp(dir);
+    const withFrameworkLink = host === 'macos' && process.platform !== 'win32';
+    const frameworkVersions = 'Contents/Frameworks/Fixture.framework/Versions';
     const drive = async (plan = false, exit = 0, app = base) => {
       const module = { appId: app.id, abi: 1, grants: '', surfaces: {}, bytecodeVersion: 96 };
       const owned = privateNativeBuild(app, 'agent'); outputs.push(owned);
@@ -347,6 +349,12 @@ test.each(['ios', 'macos'])('repeated private %s drives reuse a validated build'
         const paths = appleArtifacts(app, { destination: host === 'ios' ? 'ios-simulator' : 'macos' });
         const bin = host === 'ios' ? resolve(paths.bundle, paths.executable) : resolve(paths.bundle, 'Contents/MacOS', paths.executable);
         mkdirSync(resolve(bin, '..'), { recursive: true }); writeFileSync(bin, 'executable');
+        if (withFrameworkLink) {
+          const versions = resolve(paths.bundle, frameworkVersions);
+          mkdirSync(resolve(versions, 'A'), { recursive: true });
+          const current = resolve(versions, 'Current');
+          if (!existsSync(current)) symlinkSync('A', current, 'dir');
+        }
         const generated = resolve(owned.env.EXACT_BAKE_OUTPUT, 'module.bin');
         mkdirSync(resolve(generated, '..'), { recursive: true }); writeFileSync(generated, 'captured input');
         const linked = linkedBakeDir(process.env, host, paths.target);
@@ -367,6 +375,7 @@ test.each(['ios', 'macos'])('repeated private %s drives reuse a validated build'
       if (plan) expect(planOverride(host, app, state)).not.toBeNull();
       else expect(state.changed).toEqual([]);
       const paths = appleArtifacts(app, { destination: host === 'ios' ? 'ios-simulator' : 'macos' });
+      if (withFrameworkLink) expect(readlinkSync(resolve(paths.bundle, frameworkVersions, 'Current'))).toBe('A');
       expect(readFileSync(host === 'ios' ? resolve(paths.bundle, 'receipt.json') : resolve(paths.bundle, 'Contents/Resources/receipt.json'), 'utf8')).toBe(receipts.get(app.id));
       owned.close(exit);
       expect(existsSync(owned.env.EXACT_APPLE_OUTPUT)).toBe(false);
@@ -375,6 +384,9 @@ test.each(['ios', 'macos'])('repeated private %s drives reuse a validated build'
     const cache = resolve(base.target, 'native-reuse', identity, host, 'development/current');
     await drive();
     const firstArtifact = readFileSync(resolve(cache, 'artifact.json'), 'utf8');
+    if (withFrameworkLink) {
+      expect(JSON.parse(firstArtifact).files.find(([path]) => path.endsWith(`/${frameworkVersions}/Current`))?.slice(1)).toEqual(['link', 'A']);
+    }
     await drive();
     expect(readFileSync(resolve(cache, 'artifact.json'), 'utf8')).toBe(firstArtifact);
     expect(builds).toBe(1);

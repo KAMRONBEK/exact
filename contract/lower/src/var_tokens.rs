@@ -243,17 +243,18 @@ pub fn undeclared_warning(found: &[(Span, Undeclared)]) -> Option<LowerError> {
 /// one such `var()` as the name (the module's order).
 pub fn rewrite(file: &mut File, tokens: &Tokens) -> Rewritten {
     let mut out = Rewritten::default();
+    let rewritten = &mut file.names.var_rewritten;
     for s in file
         .styles
         .iter_mut()
         .chain(&mut file.decorations)
         .chain(&mut file.atoms)
     {
-        rows(&mut s.attrs, tokens, &mut out);
+        rows(&mut s.attrs, tokens, &mut out, rewritten);
     }
     for k in &mut file.keyframes {
         for frame in &mut k.frames {
-            rows(&mut frame.attrs, tokens, &mut out);
+            rows(&mut frame.attrs, tokens, &mut out, rewritten);
         }
     }
     // A `fn`'s or a `derive`'s value that is one `var()` naming a token, through `?:` and `match`, is that token,
@@ -266,7 +267,7 @@ pub fn rewrite(file: &mut File, tokens: &Tokens) -> Rewritten {
         for d in &mut c.derives {
             value(&mut d.expr, tokens, Mode::Whole, &mut out, &mut refused);
         }
-        nodes(&mut c.view, tokens, &mut out);
+        nodes(&mut c.view, tokens, &mut out, rewritten);
     }
     out
 }
@@ -483,25 +484,30 @@ fn call_name(call: &str) -> &str {
     inner.split([',', ')']).next().unwrap_or_default().trim()
 }
 
-fn nodes(list: &mut [Node], tokens: &Tokens, out: &mut Rewritten) {
+fn nodes(
+    list: &mut [Node],
+    tokens: &Tokens,
+    out: &mut Rewritten,
+    rewritten: &mut std::collections::BTreeSet<Span>,
+) {
     for node in list {
         match node {
             Node::Element {
                 attrs, children, ..
             } => {
-                rows(attrs, tokens, out);
-                nodes(children, tokens, out);
+                rows(attrs, tokens, out, rewritten);
+                nodes(children, tokens, out, rewritten);
             }
             Node::Use { args, children, .. } => {
                 for a in args.iter_mut() {
                     let mut refused = None;
                     value(&mut a.value, tokens, Mode::Whole, out, &mut refused);
                 }
-                nodes(children, tokens, out);
+                nodes(children, tokens, out, rewritten);
             }
             node => {
                 for list in node.child_lists_mut() {
-                    nodes(list, tokens, out);
+                    nodes(list, tokens, out, rewritten);
                 }
             }
         }
@@ -510,7 +516,12 @@ fn nodes(list: &mut [Node], tokens: &Tokens, out: &mut Rewritten) {
 
 /// A list's style rows rewritten; one with a `var()` no token answers is
 /// refused and dropped, as is a custom property named as a token is.
-fn rows(list: &mut Vec<Attr>, tokens: &Tokens, out: &mut Rewritten) {
+fn rows(
+    list: &mut Vec<Attr>,
+    tokens: &Tokens,
+    out: &mut Rewritten,
+    rewritten: &mut std::collections::BTreeSet<Span>,
+) {
     list.retain_mut(|a| {
         if !tags::style(&a.name) {
             return true;
@@ -521,11 +532,23 @@ fn rows(list: &mut Vec<Attr>, tokens: &Tokens, out: &mut Rewritten) {
             out.refused.push(refusal(a, why, "", a.span, tokens));
             return false;
         }
+        let had_var = match &a.value {
+            Expr::Str(s, _) => s
+                .as_bytes()
+                .windows(4)
+                .any(|w| w.eq_ignore_ascii_case(b"var(")),
+            _ => false,
+        };
         let mut refused = None;
         let mode = row_mode(a);
         value(&mut a.value, tokens, mode, out, &mut refused);
         match refused {
-            None => true,
+            None => {
+                if had_var {
+                    rewritten.insert(a.span);
+                }
+                true
+            }
             Some((why, literal, span)) => {
                 out.refused.push(refusal(a, why, &literal, span, tokens));
                 false

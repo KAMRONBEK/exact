@@ -283,6 +283,10 @@ pub struct Host<D: DataSource> {
     /// Routes whose `navigationDetent` names `fit-content` (LLP 1075.003
     /// §9.11), each with its width, resolved padding, border and bottom cover when last measured.
     fit_routes: Vec<(ViewId, Option<[f32; 10]>)>,
+    /// Multi-sample fitted transactions in progress under the owner layout (LLP 1123 D7).
+    pub(super) fit_states: IdMap<ViewId, exact_kernel::FitState>,
+    /// Readers' inputs carried from each finished fitted transaction for `Kernel::adopt_fit` (D7).
+    pub(super) fit_carries: IdMap<ViewId, exact_kernel::FitCarry>,
     /// Each sticky node's constraint as the presenter last heard it (LLP 1083).
     stickies: IdMap<ViewId, exact_kernel::StickyConstraint>,
     reach_sent: reach::ReachSent,
@@ -702,6 +706,8 @@ impl<D: DataSource> Host<D> {
             layout_owed: false,
             inert_entry: false,
             fit_routes: Vec::new(),
+            fit_states: IdMap::default(),
+            fit_carries: IdMap::default(),
             stickies: IdMap::default(),
             reach_sent: Default::default(),
             timeline_scrolls: Default::default(),

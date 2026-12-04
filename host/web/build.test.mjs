@@ -1,6 +1,7 @@
 import { test, expect, setSystemTime } from 'bun:test';
+import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, relative, resolve } from 'node:path';
 import { chromium, webChanges, webInputDigests } from '../../scripts/agent-launch.mjs';
@@ -15,6 +16,567 @@ const write = (dir, file, text) => {
   mkdirSync(dirname(path), { recursive: true }); writeFileSync(path, text);
   return path;
 };
+
+function outputFixture() {
+  mkdirSync(resolve(root, 'target'), { recursive: true });
+  const dir = mkdtempSync(resolve(root, 'target/web-output-'));
+  const app = resolve(dir, 'app');
+  const contract = name => `routes nav\n  ${name} "/"\ncomponent App\n  view\n    text "${name}"\n`;
+  write(app, 'app.json', JSON.stringify({ name: 'Output', app: { id: 'test.web-output', name: 'Output' } }));
+  write(app, 'app.contract', contract('app'));
+  const build = (flags, { cwd = dir, entry = 'host/web-js/build.mjs', env = {}, umask } = {}) => {
+    const main = [resolve(root, entry), app, '--render', 'none', ...flags];
+    const command = umask === undefined ? main : ['-e', `process.umask(${umask}); await import(${JSON.stringify(main[0])});`, ...main];
+    const result = spawnSync(process.execPath, command, {
+      cwd, env: { ...process.env, EXACT_APP_DIR: '', EXACT_WEB_DIST: '', ...env }, encoding: 'utf8', timeout: 120_000,
+    });
+    if (result.error) throw result.error;
+    return result;
+  };
+  const built = (flags, options) => {
+    const result = build(flags, options);
+    expect(result.status, result.stdout + result.stderr).toBe(0);
+  };
+  return { dir, app, contract, build, built, close: () => rmSync(dir, { recursive: true, force: true }) };
+}
+
+const mkdirMode = (parent, name, umask) => {
+  const path = resolve(parent, name);
+  const previous = process.umask(umask);
+  try { mkdirSync(path); } finally { process.umask(previous); }
+  return statSync(path).mode & 0o777;
+};
+
+test('a web rebuild refuses a flag inside its own output before removing any files', () => {
+  const { dir, build, built, close } = outputFixture();
+  try {
+    built(['--out', 'dist']);
+    const plan = resolve(dir, 'dist/app.plan');
+    const before = readFileSync(plan);
+    symlinkSync(resolve(dir, 'dist'), resolve(dir, 'alias'), 'junction');
+    writeFileSync(resolve(dir, 'outside.plan'), before);
+    symlinkSync(plan, resolve(dir, 'linked.plan'));
+    symlinkSync(resolve(dir, 'outside.plan'), resolve(dir, 'dist/outside-link.plan'));
+    symlinkSync(resolve(dir, 'dist/outside-link.plan'), resolve(dir, 'hop.plan'));
+    symlinkSync('dist/../outside.plan', resolve(dir, 'escape.plan'));
+    symlinkSync(resolve(dir, 'missing.plan'), resolve(dir, 'dist/dangling.plan'));
+    symlinkSync(resolve(dir, 'dist/dangling.plan'), resolve(dir, 'hop-dangling.plan'));
+    symlinkSync(resolve(dir, 'missing.plan'), resolve(dir, 'dist/.gen/dangling.plan'));
+    symlinkSync(resolve(dir, 'missing.plan'), resolve(dir, 'outside-dangling.plan'));
+    const entries = readdirSync(resolve(dir, 'dist'));
+    for (const [flag, path] of [['--plan', 'dist/app.plan'], ['--contract', 'dist/app.plan'], ['--data', 'dist'],
+      ['--frame', '../dist/app.plan'], ['--plan', 'alias/app.plan'], ['--plan', 'linked.plan'],
+      ['--plan', 'dist/outside-link.plan'], ['--plan', 'hop.plan'],
+      ['--plan', 'dist/dangling.plan'], ['--plan', 'hop-dangling.plan'], ['--plan', 'dist/.gen/dangling.plan'],
+      ['--plan', 'dist/missing.plan'], ['--data', 'dist/dangling.plan']]) {
+      const result = build([flag, path, '--out', 'dist']);
+      expect(result.stderr).toContain(`${flag} ${path} is inside --out dist`);
+      expect(result.status).toBe(2);
+      expect(readFileSync(plan)).toEqual(before);
+      expect(readdirSync(resolve(dir, 'dist'))).toEqual(entries);
+    }
+    for (const [flag, path] of [['--plan', 'missing.plan'], ['--plan', 'outside-dangling.plan'], ['--contract', 'missing.contract']]) {
+      const result = build([flag, path, '--out', 'dist']);
+      expect(result.status).toBe(2);
+      expect(result.stderr).toContain(`${flag} ${path} does not exist`);
+      expect(readFileSync(plan)).toEqual(before);
+      expect(readdirSync(resolve(dir, 'dist'))).toEqual(entries);
+    }
+    const duplicate = build(['--plan', 'outside.plan', '--plan', 'dist/app.plan', '--out', 'dist', '--check']);
+    expect(duplicate.status).toBe(2);
+    expect(duplicate.stderr).toContain('--plan');
+    expect(readFileSync(plan)).toEqual(before);
+    expect(readdirSync(resolve(dir, 'dist'))).toEqual(entries);
+    built(['--plan', 'escape.plan', '--out', 'dist', '--check']);
+    expect(readFileSync(resolve(dir, 'outside.plan'))).toEqual(before);
+    // An optional --data path inside --out that does not exist succeeds on both the first build and rebuilds.
+    built(['--data', 'absent/fallback', '--out', 'absent', '--check']);
+    built(['--data', 'absent/fallback', '--out', 'absent', '--check']);
+    built(['--data', 'absent/.gen/fallback', '--out', 'absent', '--check']);
+    write(dir, 'absent/fallback/rust/wasm/app.module.wasm', 'wasm');
+    const existingData = build(['--data', 'absent/fallback', '--out', 'absent', '--check']);
+    expect(existingData.status).toBe(2);
+    expect(existingData.stderr).toContain('--data absent/fallback is inside --out absent');
+    expect(readFileSync(resolve(dir, 'absent/fallback/rust/wasm/app.module.wasm'), 'utf8')).toBe('wasm');
+  } finally { close(); }
+}, 180_000);
+
+test('a relative web plan names the same file for the compiler, routes, digest and output', () => {
+  const { dir, contract, built, close } = outputFixture();
+  try {
+    const caller = resolve(dir, 'caller');
+    const path = relative(root, resolve(dir, 'bake/app.plan'));
+    const decoy = write(dir, 'decoy.contract', contract('decoy'));
+    const actual = write(caller, 'actual.contract', contract('actual'));
+    built(['--contract', decoy, '--out', 'bake'], { cwd: dir });
+    built(['--contract', actual, '--out', dirname(path)], { cwd: caller });
+    built(['--plan', path, '--out', 'dist'], { cwd: caller });
+    const out = resolve(caller, 'dist');
+    const routes = JSON.parse(readFileSync(resolve(out, 'routes.json'), 'utf8'));
+    const plan = readFileSync(resolve(caller, path));
+    const entry = readFileSync(resolve(out, routes.files['app.js']), 'utf8');
+    expect(readFileSync(resolve(out, 'app.plan'))).toEqual(plan);
+    expect(routes.routes.map(route => route.name)).toEqual(['actual']);
+    expect(entry.includes('`actual`')).toBe(true);
+    expect(entry.includes('`decoy`')).toBe(false);
+    expect(entry).toContain(createHash('sha256').update(plan).digest('hex'));
+    built(['--contract', 'actual.contract', '--out', 'dist'], { cwd: caller });
+    expect(readFileSync(resolve(out, 'app.plan'))).toEqual(plan);
+  } finally { close(); }
+}, 180_000);
+
+test('the web builds refuse to replace source directories', () => {
+  const { dir, app, build, close } = outputFixture();
+  try {
+    write(app, 'app.json', JSON.stringify({
+      name: 'Output', app: { id: 'test.web-output', name: 'Output' },
+      rust: { module: { package: 'output-data' } },
+      watch: { source: 'watch.contract', component: 'Watch' },
+      typescript: { sources: { shared: '../shared' } },
+    }));
+    write(app, 'watch.contract', 'use Card from "./watch-ui/card.contract"\ncomponent Watch\n  view\n    Card()\n');
+    write(app, 'app.ts', 'import "./shared/data.ts";\n');
+    const sources = [
+      ['app/strings', 'en.json', '{"greeting":"Hello"}\n'],
+      ['app/logic', 'Cargo.toml', '[package]\nname = "output-data"\nversion = "0.1.0"\nworkspace = "../.exact/shells"\n'],
+      ['app/logic', 'src/lib.rs', ''],
+      ['app/watch-ui', 'card.contract', 'component Card\n  view\n    text "Watch"\n'],
+      ['app/dist', 'keep.txt', 'keep\n'],
+      ['shared', 'data.ts', 'export const data = "shared";\n'],
+      ['app/.exact/receipts/retained', '.exact-build.json', '{"exactBuild":1,"target":"js"}\n'],
+    ];
+    for (const [folder, file, contents] of sources) write(dir, `${folder}/${file}`, contents);
+    const options = { entry: 'host/web/build.mjs' };
+    for (const folder of new Set(sources.map(([folder]) => folder))) {
+      for (const result of [
+        build(['--out', folder]),
+        build(['--wasm'], { ...options, env: { EXACT_WEB_DIST: folder } }),
+      ]) {
+        expect(result.status).not.toBe(0);
+        expect(result.stderr).toContain(`--out ${folder} holds files this build did not write`);
+      }
+      const wrapped = build(['--out', folder], options);
+      expect(wrapped.status).not.toBe(0);
+      expect(wrapped.stderr).toContain(folder.startsWith('app/') && folder !== 'app/dist'
+        ? 'inside the app, the build goes in dist' : `--out ${folder} holds files this build did not write`);
+    }
+    for (const [folder, file, contents] of sources) expect(readFileSync(resolve(dir, folder, file), 'utf8')).toBe(contents);
+  } finally { close(); }
+}, 120_000);
+
+test.each(['host/web-js/build.mjs', 'host/web/build.mjs'])('%s accepts a new, empty or previously built output', entry => {
+  const { dir, built, close } = outputFixture();
+  try {
+    for (const out of ['new', 'empty']) {
+      if (out === 'empty') mkdirSync(resolve(dir, out));
+      built(['--out', out], { entry });
+      built(['--out', out], { entry });
+      expect(existsSync(resolve(dir, out, 'app.plan'))).toBe(true);
+    }
+    if (entry === 'host/web-js/build.mjs' && process.platform !== 'win32') {
+      const longOut = 'o'.repeat(240);
+      built(['--out', longOut, '--check'], { entry });
+      built(['--out', longOut, '--check'], { entry });
+      expect(existsSync(resolve(dir, longOut, '.gen/app.bind.plan'))).toBe(true);
+    }
+  } finally { close(); }
+}, 180_000);
+
+test('the web wrapper publishes static assets through a symlinked output parent and keeps its validated target', () => {
+  const { dir, app, built, close } = outputFixture();
+  try {
+    write(app, 'assets/static.txt', 'static asset');
+    mkdirSync(resolve(dir, 'real'));
+    symlinkSync(resolve(dir, 'real'), resolve(dir, 'alias'), 'junction');
+    built(['--out', 'alias/site'], { entry: 'host/web/build.mjs' });
+    expect(readFileSync(resolve(dir, 'real/site/assets/static.txt'), 'utf8')).toBe('static asset');
+    // Retargeting the parent link after validation must not redirect publication into the app.
+    const wrapper = resolve(root, 'host/web/build.mjs');
+    const retargeted = spawnSync(process.execPath, ['-e', `
+      import { mock } from 'bun:test';
+      import * as cp from 'node:child_process';
+      import { rmSync, symlinkSync } from 'node:fs';
+      const { spawnSync } = cp;
+      const [wrapper, alias, app] = process.argv.slice(1, 4);
+      process.argv = [process.execPath, wrapper, ...process.argv.slice(4)];
+      let swapped = false;
+      mock.module('node:child_process', () => ({ ...cp, spawnSync(cmd, args, options) {
+        if (!swapped && Array.isArray(args) && args.some(a => String(a).endsWith('web-js/build.mjs'))) {
+          swapped = true;
+          rmSync(alias);
+          symlinkSync(app, alias, 'junction');
+        }
+        return spawnSync(cmd, args, options);
+      } }));
+      await import(wrapper);
+    `, wrapper, resolve(dir, 'alias'), app, app, '--render', 'none', '--out', 'alias/site'], {
+      cwd: dir, env: { ...process.env, EXACT_APP_DIR: '', EXACT_WEB_DIST: '' }, encoding: 'utf8', timeout: 120_000,
+    });
+    expect(retargeted.status, retargeted.stdout + retargeted.stderr).toBe(0);
+    expect(existsSync(resolve(app, 'site'))).toBe(false);
+    expect(readFileSync(resolve(dir, 'real/site/assets/static.txt'), 'utf8')).toBe('static asset');
+  } finally { close(); }
+}, 180_000);
+
+test.skipIf(process.platform === 'win32')('a published build has mkdir permissions under the caller’s umask', () => {
+  const { dir, built, close } = outputFixture();
+  try {
+    const expected = mkdirMode(dir, 'expected-002', 0o002);
+    for (const name of ['dist', 'checked']) {
+      const path = resolve(dir, name);
+      mkdirSync(path);
+      chmodSync(path, 0o555);
+    }
+    built(['--out', 'dist'], { entry: 'host/web/build.mjs', umask: 0o002 });
+    built(['--out', 'checked', '--check'], { umask: 0o002 });
+    for (const name of ['dist', 'checked']) expect(statSync(resolve(dir, name)).mode & 0o777).toBe(expected);
+  } finally { close(); }
+}, 180_000);
+
+test('a direct JS check replaces legacy compiler output', () => {
+  const { dir, build, built, close } = outputFixture();
+  try {
+    const flags = ['--check', '--out', 'checked'];
+    built(flags);
+    expect(existsSync(resolve(dir, 'checked/.gen/app.bind.plan'))).toBe(true);
+    expect(existsSync(resolve(dir, 'checked/app.plan'))).toBe(false);
+    rmSync(resolve(dir, 'checked/.exact-web-output')); // A check before the ownership mark existed.
+    const source = write(dir, 'checked/source.ts', 'export const source = 1;\n');
+    const result = build(flags);
+    expect(result.status).toBe(2);
+    expect(result.stderr).toContain('--out checked holds files this build did not write');
+    expect(readFileSync(source, 'utf8')).toBe('export const source = 1;\n');
+    rmSync(source);
+    built(flags);
+  } finally { close(); }
+}, 180_000);
+
+test('the web builds refuse live and dangling output links', () => {
+  const { dir, build, built, close } = outputFixture();
+  try {
+    built(['--check', '--out', 'checked']);
+    const target = resolve(dir, 'checked'), alias = resolve(dir, 'alias');
+    const before = readdirSync(target);
+    write(dir, 'outside.plan', 'external input');
+    symlinkSync(resolve(dir, 'outside.plan'), resolve(target, 'input.plan'));
+    symlinkSync(target, alias, 'junction');
+    symlinkSync(resolve(dir, 'missing'), resolve(dir, 'dangling'), 'junction');
+    for (const entry of ['host/web-js/build.mjs', 'host/web/build.mjs']) {
+      const flags = entry.includes('web-js') ? ['--plan', 'checked/input.plan'] : [];
+      for (const out of ['alias', 'dangling']) {
+        const result = build(['--out', out, ...flags], { entry });
+        expect(result.status).toBe(2);
+        expect(result.stderr).toContain(`--out ${out} is a symbolic link; name the directory itself`);
+        expect(lstatSync(resolve(dir, out)).isSymbolicLink()).toBe(true);
+      }
+    }
+    expect(readdirSync(target).sort()).toEqual([...before, 'input.plan'].sort());
+    expect(readFileSync(resolve(target, 'input.plan'), 'utf8')).toBe('external input');
+    expect(existsSync(resolve(dir, 'missing'))).toBe(false);
+  } finally { close(); }
+}, 180_000);
+
+test.skipIf(process.platform === 'win32')('a direct JS rebuild sets the output mode from the current umask', () => {
+  const { dir, built, close } = outputFixture();
+  try {
+    const flags = ['--check', '--out', 'checked'];
+    const restricted = mkdirMode(dir, 'expected-077', 0o077);
+    const open = mkdirMode(dir, 'expected-022', 0o022);
+    built(flags, { umask: 0o077 });
+    expect(statSync(resolve(dir, 'checked')).mode & 0o777).toBe(restricted);
+    built(flags, { umask: 0o022 });
+    expect(statSync(resolve(dir, 'checked')).mode & 0o777).toBe(open);
+  } finally { close(); }
+}, 180_000);
+
+test.each(['directory', 'symlink'])('the wrapper refuses an unowned %s at .previous', type => {
+  const { dir, build, close } = outputFixture();
+  try {
+    const dist = resolve(dir, 'dist'), previous = dist + '.previous', unrelated = resolve(dir, 'unrelated');
+    mkdirSync(unrelated);
+    if (type === 'symlink') symlinkSync(unrelated, previous, 'junction');
+    else mkdirSync(previous);
+    const result = build(['--out', 'dist'], { entry: 'host/web/build.mjs' });
+    expect(result.status).toBe(2);
+    expect(result.stderr).toContain(previous);
+    expect(lstatSync(previous).isSymbolicLink()).toBe(type === 'symlink');
+    expect(readdirSync(previous)).toEqual([]);
+    expect(readdirSync(unrelated)).toEqual([]);
+    expect(existsSync(dist)).toBe(false);
+  } finally { close(); }
+}, 180_000);
+
+test.skipIf(process.platform === 'win32')('the wrapper refuses foreign default output after normal app setup', () => {
+  const { app, dir, build, close } = outputFixture();
+  try {
+    const keep = write(app, 'target/web-dist/keep.txt', 'keep');
+    const result = build([], { entry: 'host/web/build.mjs', env: { CARGO_TARGET_DIR: resolve(app, 'target') } });
+    expect(result.status).toBe(2);
+    expect(result.stderr).toContain(`--out ${resolve(dir, 'app/target/web-dist')} holds files this build did not write (keep.txt)`);
+    expect(readFileSync(keep, 'utf8')).toBe('keep');
+    expect(existsSync(resolve(app, 'target/.exact-app-use.lock'))).toBe(true);
+  } finally { close(); }
+});
+
+test('a direct JS build checks ownership when a directory appears before mkdir', () => {
+  const { dir, close } = outputFixture();
+  try {
+    const dist = resolve(dir, 'dist'), note = resolve(dist, 'notes.txt');
+    const probe = spawnSync(process.execPath, ['-e', `
+      import { mock } from 'bun:test';
+      import * as fs from 'node:fs';
+      const { mkdirSync, statSync, writeFileSync } = fs;
+      const [path, note, module] = process.argv.slice(1);
+      let appeared = false;
+      function createForeignDirectory() {
+        if (appeared) return;
+        appeared = true;
+        mkdirSync(path);
+        writeFileSync(note, 'keep');
+      }
+      mock.module('node:fs', () => ({ ...fs,
+        statSync(dir, options) {
+          const info = statSync(dir, options);
+          if (dir === path && !info) createForeignDirectory();
+          return info;
+        },
+        mkdirSync(dir, options) {
+          if (dir === path) createForeignDirectory();
+          return mkdirSync(dir, options);
+        },
+      }));
+      const { prepareWebOutput } = await import(module);
+      prepareWebOutput({ arg: 'dist', path });
+    `, dist, note, resolve(root, 'scripts/web-build.mjs')], { encoding: 'utf8', timeout: 5000 });
+    expect(probe.status, probe.stderr).toBe(2);
+    expect(probe.stderr).toContain('--out dist holds files this build did not write (notes.txt)');
+    expect(readFileSync(note, 'utf8')).toBe('keep');
+    // A directory that disappears after EEXIST and is replaced by foreign files must not be removed unchecked.
+    const raced = resolve(dir, 'raced'), racedNote = resolve(raced, 'notes.txt');
+    mkdirSync(raced);
+    const vanished = spawnSync(process.execPath, ['-e', `
+      import { mock } from 'bun:test';
+      import * as fs from 'node:fs';
+      const { lstatSync, mkdirSync, rmSync, writeFileSync } = fs;
+      const [path, note, module] = process.argv.slice(1);
+      let phase = 0;
+      mock.module('node:fs', () => ({ ...fs,
+        lstatSync(target, options) {
+          if (target === path && phase === 0) {
+            phase = 1;
+            rmSync(path, { recursive: true, force: true });
+            const info = lstatSync(target, options);
+            mkdirSync(path);
+            writeFileSync(note, 'keep');
+            return info;
+          }
+          return lstatSync(target, options);
+        },
+      }));
+      const { prepareWebOutput } = await import(module);
+      prepareWebOutput({ arg: 'raced', path });
+    `, raced, racedNote, resolve(root, 'scripts/web-build.mjs')], { encoding: 'utf8', timeout: 5000 });
+    expect(vanished.status, vanished.stderr).toBe(2);
+    expect(vanished.stderr).toContain('--out raced holds files this build did not write (notes.txt)');
+    expect(readFileSync(racedNote, 'utf8')).toBe('keep');
+  } finally { close(); }
+});
+
+test('the web output check retries if the directory moves during its inspection', () => {
+  const { dir, close } = outputFixture();
+  try {
+    const dist = resolve(dir, 'dist'), stage = resolve(dir, 'stage');
+    mkdirSync(dist);
+    write(stage, 'index.html', '<p>new');
+    write(stage, '.exact-web-output', '');
+    const probe = spawnSync(process.execPath, ['-e', `
+      import { mock } from 'bun:test';
+      import * as fs from 'node:fs';
+      const { readdirSync, renameSync } = fs;
+      const [dist, stage, module] = process.argv.slice(1);
+      let move;
+      mock.module('node:fs', () => ({ ...fs, readdirSync(path, options) {
+        if (path === dist && move) {
+          renameSync(dist, dist + '.previous');
+          if (move === 'replace') renameSync(stage, dist);
+          move = null;
+        }
+        return readdirSync(path, options);
+      } }));
+      const { webOutputRefusal } = await import(module);
+      for (const transition of ['remove', 'replace']) {
+        move = transition;
+        const refusal = webOutputRefusal({ arg: 'dist', path: dist });
+        if (move || refusal) throw new Error(refusal ?? 'directory was never moved');
+        if (transition === 'remove') renameSync(dist + '.previous', dist);
+      }
+    `, realpathSync(dist), stage, resolve(root, 'scripts/web-build.mjs')], { encoding: 'utf8', timeout: 5000 });
+    expect(probe.status, probe.stderr).toBe(0);
+  } finally { close(); }
+});
+
+test('the web output check handles case sensitivity, deep symlink walks, and survives killed cleanup', () => {
+  const { dir, built, close } = outputFixture();
+  try {
+    const dist = resolve(dir, 'dist');
+    built(['--out', 'dist']);
+    const planBytes = readFileSync(resolve(dist, 'app.plan'));
+    write(dist, 'keep.txt', 'keep-bytes');
+    writeFileSync(resolve(dir, 'outside.plan'), planBytes);
+    // 1. Simulated case-insensitive volume (DIST maps to dist's inode) and case-sensitive vs identity-less Windows paths.
+    symlinkSync('DIST/../outside.plan', resolve(dir, 'escape-ci.plan'));
+    const ciProbe = spawnSync(process.execPath, ['-e', `
+      import { mock } from 'bun:test';
+      import * as fs from 'node:fs';
+      import { join, sep } from 'node:path';
+      import assert from 'node:assert/strict';
+      const { lstatSync, readlinkSync } = fs;
+      const [dir, dist, module] = process.argv.slice(1);
+      const upper = join(dir, 'DIST');
+      const folded = p => typeof p === 'string' && (p === upper || p.startsWith(upper + sep)) ? dist + p.slice(upper.length) : p;
+      mock.module('node:fs', () => ({ ...fs,
+        lstatSync(p, options) { return lstatSync(folded(p), options); },
+        readlinkSync(p, options) { return readlinkSync(folded(p), options); },
+      }));
+      const { webOutputRefusal } = await import(module);
+      assert.equal(webOutputRefusal({ arg: 'dist', path: dist }, { '--plan': { arg: 'DIST/app.plan', path: join(upper, 'app.plan') } }), '--plan DIST/app.plan is inside --out dist');
+      assert.equal(webOutputRefusal({ arg: 'dist', path: dist }, { '--data': { arg: 'DIST', path: upper } }), '--data DIST is inside --out dist');
+      assert.equal(webOutputRefusal({ arg: 'dist', path: dist }, { '--data': { arg: 'DIST/missing', path: join(upper, 'missing') } }), null);
+      assert.equal(webOutputRefusal({ arg: 'dist', path: dist }, { '--plan': { arg: 'escape-ci.plan', path: join(dir, 'escape-ci.plan') } }), null);
+    `, dir, dist, resolve(root, 'scripts/web-build.mjs')], { encoding: 'utf8', timeout: 5000 });
+    expect(ciProbe.status, ciProbe.stderr).toBe(0);
+    const winCaseProbe = spawnSync(process.execPath, ['-e', `
+      import { mock } from 'bun:test';
+      import * as fs from 'node:fs';
+      import path from 'node:path';
+      import assert from 'node:assert/strict';
+      const win = path.win32;
+      mock.module('node:path', () => ({ ...win, default: win }));
+      const node = (ino, dir) => ({ dev: 1n, ino, ctimeNs: 1n, isDirectory: () => dir, isFile: () => !dir, isSymbolicLink: () => false });
+      let upperIno = 200n, distIno = 100n;
+      const lookup = p => new Map([
+        ['C:\\\\', node(1n, true)], ['C:\\\\dir', node(2n, true)],
+        ['C:\\\\dir\\\\dist', node(distIno, true)], ['C:\\\\dir\\\\dist\\\\.exact-web-output', node(101n, false)],
+        ['C:\\\\dir\\\\DIST', node(upperIno, true)], ['C:\\\\dir\\\\DIST\\\\app.plan', node(201n, false)],
+      ]).get(p);
+      mock.module('node:fs', () => ({ ...fs,
+        lstatSync(p) { const e = lookup(p); if (!e) { const err = new Error('ENOENT'); err.code = 'ENOENT'; throw err; } return e; },
+        realpathSync: Object.assign(p => p, { native: p => p }),
+      }));
+      const { webOutputRefusal } = await import(process.argv[1]);
+      const check = () => webOutputRefusal({ arg: 'dist', path: 'C:\\\\dir\\\\dist' }, { '--plan': { arg: 'DIST/app.plan', path: 'C:\\\\dir\\\\DIST\\\\app.plan' } });
+      assert.equal(check(), null); // Distinct inodes in a case-sensitive Windows directory.
+      upperIno = distIno;
+      assert.equal(check(), '--plan DIST/app.plan is inside --out dist'); // Same inode on case-insensitive NTFS.
+      distIno = 0n; upperIno = 0n;
+      assert.equal(check(), '--plan DIST/app.plan is inside --out dist'); // Spelling fallback when filesystem identity is unavailable.
+    `, resolve(root, 'scripts/web-build.mjs')], { encoding: 'utf8', timeout: 5000 });
+    expect(winCaseProbe.status, winCaseProbe.stderr).toBe(0);
+    // 2. Deep symlink chains (>4,096 components, keeping every link target well under Darwin's 1,024-byte PATH_MAX) and a 41-link chain.
+    const chain = (prefix, count, pad, leaf) => {
+      for (let i = count; i >= 1; i--) {
+        const target = pad + (i === count ? leaf : `${prefix}${i + 1}`);
+        expect(target.length).toBeLessThan(1024);
+        symlinkSync(target, resolve(dir, `${prefix}${i}`));
+      }
+    };
+    mkdirSync(resolve(dir, 'a'));
+    chain('d', 25, './'.repeat(200), 'dist/app.plan');
+    chain('b', 25, 'a/../'.repeat(90), 'dist/app.plan');
+    chain('e', 25, 'a/../'.repeat(90), 'outside.plan');
+    symlinkSync('e1', resolve(dir, 'external-deep.plan'));
+    symlinkSync('dist/app.plan', resolve(dir, 'c41'));
+    for (let i = 40; i >= 1; i--) symlinkSync(`c${i + 1}`, resolve(dir, `c${i}`));
+    for (const [name, expected] of [
+      ['d1', '--plan d1 is inside --out dist'],
+      ['b1', '--plan b1 is inside --out dist'],
+      ['c1', 'too many symbolic links'],
+    ]) {
+      const probe = spawnSync(process.execPath, ['-e', `
+        const [dist, plan, name, module] = process.argv.slice(1);
+        const { prepareWebOutput } = await import(module);
+        prepareWebOutput({ arg: 'dist', path: dist }, { '--plan': { arg: name, path: plan } });
+      `, dist, resolve(dir, name), name, resolve(root, 'scripts/web-build.mjs')], { encoding: 'utf8', timeout: 5000 });
+      expect(probe.status, name + ': ' + probe.stderr).toBe(2);
+      expect(probe.stderr, name).toContain(expected);
+      expect(readFileSync(resolve(dist, 'app.plan'))).toEqual(planBytes);
+      expect(readFileSync(resolve(dist, 'keep.txt'), 'utf8')).toBe('keep-bytes');
+    }
+    // A valid external plan reached across >4,096 components succeeds on both the first build and rebuilds.
+    built(['--plan', 'external-deep.plan', '--out', 'deep-out', '--check']);
+    built(['--plan', 'external-deep.plan', '--out', 'deep-out', '--check']);
+    // 3. Symlink disappearing mid-walk between lstat and readlink fails closed and deletes nothing.
+    symlinkSync('dist/app.plan', resolve(dir, 'vanish.plan'));
+    const vanishProbe = spawnSync(process.execPath, ['-e', `
+      import { mock } from 'bun:test';
+      import * as fs from 'node:fs';
+      const { readlinkSync, rmSync } = fs;
+      const [dist, link, module] = process.argv.slice(1);
+      mock.module('node:fs', () => ({ ...fs,
+        readlinkSync(p, options) {
+          if (p === link) { rmSync(link); }
+          return readlinkSync(p, options);
+        },
+      }));
+      const { prepareWebOutput } = await import(module);
+      prepareWebOutput({ arg: 'dist', path: dist }, { '--plan': { arg: 'vanish.plan', path: link } });
+    `, dist, resolve(dir, 'vanish.plan'), resolve(root, 'scripts/web-build.mjs')], { encoding: 'utf8', timeout: 5000 });
+    expect(vanishProbe.status, vanishProbe.stderr).toBe(2);
+    expect(vanishProbe.stderr).toContain('changed during check');
+    expect(readFileSync(resolve(dist, 'app.plan'))).toEqual(planBytes);
+    expect(readFileSync(resolve(dist, 'keep.txt'), 'utf8')).toBe('keep-bytes');
+    // 4. Hard kill mid-way through cleanup keeps .exact-web-output on disk, leaves no stray sibling, and recovers cleanly (both marked and legacy outputs).
+    for (const legacy of [false, true]) {
+      const target = resolve(dir, legacy ? 'legacy-kill' : 'marked-kill');
+      mkdirSync(target);
+      if (legacy) {
+        write(target, '.exact-build.json', '{"exactBuild":1}\n');
+        writeFileSync(resolve(target, 'app.plan'), planBytes);
+      } else {
+        write(target, '.exact-web-output', '');
+      }
+      for (let i = 0; i < 40; i++) write(target, `entry-${i}.txt`, String(i));
+      const killed = spawnSync(process.execPath, ['-e', `
+        import { mock } from 'bun:test';
+        import * as fs from 'node:fs';
+        import { basename, resolve } from 'node:path';
+        const { existsSync, readdirSync, rmSync } = fs;
+        const [dist, module] = process.argv.slice(1);
+        let removed = 0;
+        mock.module('node:fs', () => ({ ...fs,
+          rmSync(target, options) {
+            if (target === dist && readdirSync(dist).some(n => n !== '.exact-web-output')) {
+              throw new Error('removed output directory while non-marker entries remained');
+            }
+            if (basename(target) === '.exact-web-output' && existsSync(target) && readdirSync(dist).some(n => n !== '.exact-web-output')) {
+              throw new Error('removed ownership marker before remaining entries');
+            }
+            rmSync(target, options);
+            if (++removed === 10) {
+              if (process.platform === 'win32') process.exit(137);
+              process.kill(process.pid, 'SIGKILL');
+            }
+          },
+        }));
+        const { prepareWebOutput } = await import(module);
+        prepareWebOutput({ arg: basename(dist), path: dist });
+      `, target, resolve(root, 'scripts/web-build.mjs')], { encoding: 'utf8', timeout: 5000 });
+      if (process.platform === 'win32') expect(killed.status, killed.stderr).toBe(137);
+      else expect(killed.signal, killed.stderr).toBe('SIGKILL');
+      expect(existsSync(resolve(target, '.exact-web-output'))).toBe(true);
+      expect(readdirSync(dir).filter(n => n.startsWith(`${legacy ? 'legacy-kill' : 'marked-kill'}.stage-`))).toEqual([]);
+      const recover = spawnSync(process.execPath, ['-e', `
+        import { basename } from 'node:path';
+        const [dist, module] = process.argv.slice(1);
+        const { prepareWebOutput } = await import(module);
+        prepareWebOutput({ arg: basename(dist), path: dist });
+      `, target, resolve(root, 'scripts/web-build.mjs')], { encoding: 'utf8', timeout: 5000 });
+      expect(recover.status, recover.stderr).toBe(0);
+      expect(readdirSync(target)).toEqual(['.exact-web-output']);
+      expect(readdirSync(dir).filter(n => n.startsWith(`${legacy ? 'legacy-kill' : 'marked-kill'}.stage-`))).toEqual([]);
+    }
+  } finally { close(); }
+}, 120_000);
 
 test('a declarative web roster needs the page ABI and checks the current artifact', async () => {
   const { webModuleTags } = await import('../web-js/module.mjs');

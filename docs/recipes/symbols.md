@@ -37,8 +37,8 @@ build with a `lower-symbol-alias` warning naming the role.
   text that says the same is decoration: `aria-hidden=true`, so VoiceOver reads it once.
 - `activity` is an ECG trace (heart, workouts). Done or not done is `DoneMark` (`exact:content`).
 - Leave a symbol's colour unsaid: in a plain button it is the tint, and it follows dark mode.
-  A `color` written on the symbol is its colour, as `currentcolor` paints an icon on the
-  web; a row's `forward-chevron` is already grey.
+  A `color` on the symbol sets its colour, as `currentcolor` paints an icon on the web;
+  a grouped row's `forward-chevron` is already grey.
   Emoji and characters (▦ ☏) aren't icons: they ignore the tint and differ by browser.
 - `font` sets natural size; `font="-exact-title1"` follows text size.
   A template without `sf` uses its viewBox's aspect, its longer side at one em.

@@ -411,6 +411,66 @@ extension Paragraph {
     }
 }
 
+private enum HyphenationCache {
+    private static let lock = NSLock()
+    private static var locales: [String: (locale: CFLocale, available: Bool)] = [:]
+    private static var words: [String: [String: [UInt16]]] = [:]
+    private static let maxWordsPerLocale = 4_096
+
+    static func locale(for language: String) -> (key: String, locale: CFLocale)? {
+        let key = language.isEmpty ? "en" : language
+        lock.lock()
+        if let cached = locales[key] {
+            lock.unlock()
+            return cached.available ? (key, cached.locale) : nil
+        }
+        lock.unlock()
+        let canonical = CFLocaleCreateCanonicalLocaleIdentifierFromString(nil, key as CFString)
+        guard let loc = CFLocaleCreate(nil, canonical) else { return nil }
+        let available = CFStringIsHyphenationAvailableForLocale(loc)
+        lock.lock()
+        if locales.count >= 64 { locales.removeAll(keepingCapacity: true) }
+        locales[key] = (loc, available)
+        lock.unlock()
+        return available ? (key, loc) : nil
+    }
+
+    static func appendBreaks(for word: String, offset: Int, localeKey: String, locale: CFLocale, into out: inout [Int]) {
+        let cacheable = word.utf16.count <= 128
+        if cacheable {
+            lock.lock()
+            if let hit = words[localeKey]?[word] {
+                lock.unlock()
+                for r in hit { out.append(offset + Int(r)) }
+                return
+            }
+            lock.unlock()
+        }
+        let ns = word as NSString
+        let len = ns.length
+        let range = CFRange(location: 0, length: len)
+        var points: [Int] = []
+        var limit = len - 2
+        while limit > 2 {
+            let point = CFStringGetHyphenationLocationBeforeIndex(ns, limit, range, 0, locale, nil)
+            guard point != kCFNotFound, point >= 2, point <= len - 2 else { break }
+            points.append(point)
+            limit = point
+        }
+        points.reverse()
+        for r in points { out.append(offset + r) }
+        if cacheable {
+            let stored = points.map(UInt16.init)
+            lock.lock()
+            if (words[localeKey]?.count ?? 0) >= maxWordsPerLocale {
+                words[localeKey]?.removeAll(keepingCapacity: true)
+            }
+            words[localeKey, default: [:]][word] = stored
+            lock.unlock()
+        }
+    }
+}
+
 extension Spec {
     package var emergencyHyphens: Bool { hyphens == 0 && automaticHyphens }
     package var automaticHyphens: Bool { Self.insertsHyphens(hyphens, wrap: overflowWrap) }
@@ -423,6 +483,15 @@ extension Spec {
         #endif
     }
 
+    @inline(__always)
+    private static func isHyphenationLetter(_ unit: unichar) -> Bool {
+        if unit < 128 {
+            return (unit >= 0x41 && unit <= 0x5A) || (unit >= 0x61 && unit <= 0x7A)
+        }
+        guard let scalar = UnicodeScalar(unit) else { return false }
+        return CharacterSet.letters.contains(scalar)
+    }
+
     /// CSS `hyphens: auto`: a soft hyphen at each of the language's own
     /// hyphenation points (CoreFoundation's dictionaries, as Safari's), which
     /// then break and show as authored ones do. Chrome's limits: a word of 5
@@ -432,37 +501,52 @@ extension Spec {
     /// `manual`. The source map takes the inserted characters back out.
     package mutating func hyphenateAuto(allowEmergency: Bool = true) {
         guard automaticHyphens, allowEmergency || !emergencyHyphens, source.inserted.isEmpty else { return }
-        let locale = CFLocaleCreate(nil, CFLocaleCreateCanonicalLocaleIdentifierFromString(nil, (language.isEmpty ? "en" : language) as CFString))
-        guard CFStringIsHyphenationAvailableForLocale(locale) else { return }
+        guard let (localeKey, locale) = HyphenationCache.locale(for: language) else { return }
         var shaped = 0
         var inserted: [Int] = []
+        var utf16Buf: [unichar] = []
+        var outBuf: [unichar] = []
+        var points: [Int] = []
         for i in runs.indices {
-            let text = runs[i].text as NSString
-            var points: [Int] = []
+            let runText = runs[i].text
+            let len = runText.utf16.count
+            guard len >= 5 else { shaped += len; continue }
+            utf16Buf.removeAll(keepingCapacity: true)
+            utf16Buf.append(contentsOf: runText.utf16)
+            points.removeAll(keepingCapacity: true)
             var at = 0
-            while at < text.length {
-                guard let scalar = UnicodeScalar(text.character(at: at)), CharacterSet.letters.contains(scalar) else { at += 1; continue }
-                var end = at
-                while end < text.length, let s = UnicodeScalar(text.character(at: end)), CharacterSet.letters.contains(s) || s.value == 0xAD { end += 1 }
-                let word = CFRange(location: at, length: end - at)
-                if word.length >= 5, text.range(of: "\u{AD}", range: NSRange(location: at, length: end - at)).location == NSNotFound {
-                    var limit = end - 2
-                    while limit > at + 2 {
-                        let point = CFStringGetHyphenationLocationBeforeIndex(text, limit, word, 0, locale, nil)
-                        guard point != kCFNotFound, point >= at + 2, point <= end - 2 else { break }
-                        points.append(point)
-                        limit = point
+            while at < len {
+                guard Self.isHyphenationLetter(utf16Buf[at]) else { at += 1; continue }
+                var end = at + 1
+                var sawSoftHyphen = false
+                while end < len {
+                    let u = utf16Buf[end]
+                    if u == 0xAD { sawSoftHyphen = true; end += 1 }
+                    else if Self.isHyphenationLetter(u) { end += 1 }
+                    else { break }
+                }
+                let wordLen = end - at
+                if wordLen >= 5 && !sawSoftHyphen {
+                    let word = utf16Buf.withUnsafeBufferPointer { buf in
+                        String(utf16CodeUnits: buf.baseAddress! + at, count: wordLen)
                     }
+                    HyphenationCache.appendBreaks(for: word, offset: at, localeKey: localeKey, locale: locale, into: &points)
                 }
                 at = end
             }
-            guard !points.isEmpty else { shaped += text.length; continue }
-            points.sort()
-            let value = NSMutableString(string: text)
-            for p in points.reversed() { value.insert("\u{AD}", at: p) } // last first, so earlier points hold
-            for (k, p) in points.enumerated() { inserted.append(shaped + p + k) }
-            runs[i].text = value as String
-            shaped += value.length
+            guard !points.isEmpty else { shaped += len; continue }
+            outBuf.removeAll(keepingCapacity: true)
+            outBuf.reserveCapacity(len + points.count)
+            var prev = 0
+            for (k, p) in points.enumerated() {
+                if p > prev { outBuf.append(contentsOf: utf16Buf[prev..<p]) }
+                outBuf.append(0xAD)
+                inserted.append(shaped + p + k)
+                prev = p
+            }
+            if prev < len { outBuf.append(contentsOf: utf16Buf[prev..<len]) }
+            runs[i].text = outBuf.withUnsafeBufferPointer { String(utf16CodeUnits: $0.baseAddress!, count: $0.count) }
+            shaped += outBuf.count
         }
         source.inserted = inserted
         emergencyBreaks = emergencyHyphens ? inserted : []

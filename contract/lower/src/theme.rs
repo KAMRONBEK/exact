@@ -20,6 +20,8 @@ pub mod rows;
 pub(crate) mod scan;
 mod scheme;
 pub(crate) use scheme::one_scheme_tokens;
+mod whole;
+pub(crate) use whole::{whole_token_error, WholeLiterals};
 
 use crate::{LowerError, Lowerer};
 use contract_syntax::{Attr, Component, Expr, File, Span};
@@ -242,7 +244,9 @@ impl Lowerer<'_> {
         // The components' params, tokens of the design (D15): an app with
         // params and no design has one of them alone.
         PARAMS.with(|p| *p.borrow_mut() = params.clone());
-        let found = self.design(file).or_else(|| {
+        let designed = self.design(file);
+        whole::record_known(file, &params, designed.as_ref().map(|(d, _)| d));
+        let found = designed.or_else(|| {
             (!params.is_empty()).then(|| (forma::Design::default(), Origin::Inline(Vec::new())))
         });
         let Some((mut design, origin)) = found else {
@@ -1198,6 +1202,13 @@ pub(crate) fn measure_row(
     Ok(())
 }
 
+fn name_like(text: &str) -> bool {
+    text.starts_with(|c: char| c.is_ascii_alphabetic() || c == '-')
+        && text
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c))
+}
+
 /// `forma-unknown-token` and `forma-kind` (LLP 1121 D3) for a row's
 /// literal the kernel refused, while a theme is bound: a name no token has,
 /// in a colour row; a token's name in a row that takes no colour.
@@ -1221,10 +1232,7 @@ pub(crate) fn token_error(a: &Attr, rows: &[exact_kernel::StyleId], e: LowerErro
         return e;
     };
     let text = text.trim();
-    let name_like = text.starts_with(|c: char| c.is_ascii_alphabetic() || c == '-')
-        && text
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c));
+    let name_like = name_like(text);
     // A word among others: a shadow's, a border's, a gradient's (stage 12 B3).
     if e.id == "lower-attr-value" && !name_like {
         if let Some(e) = scan::literal_word(&a.name, text, rows, span) {

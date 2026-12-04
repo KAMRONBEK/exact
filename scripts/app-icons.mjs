@@ -2,7 +2,7 @@
 // what each file is, which file a host's slot takes, and the web's head.
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, readdirSync, realpathSync, statSync, writeFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { isAbsolute, resolve } from 'node:path';
 import { decodePng, encodePng, shrink } from './png.mjs';
 import { within } from './paths.mjs';
 import { schemeColours } from './scheme-colours.mjs';
@@ -382,4 +382,24 @@ export function windowsIconRes(source) {
   });
   // RT_ICON is 3 and RT_GROUP_ICON 14; a .res file starts with an empty entry.
   return Buffer.concat([resource(0, 0, 0, Buffer.alloc(0), 0), ...pngs.map((png, i) => resource(3, i + 1, 0x1010, png)), resource(14, 1, 0x1030, group)]);
+}
+
+/** Check launch pictures wherever a build reads the manifest: each is a PNG
+ * file inside the app directory, a link out of it refused like a path (#1595). */
+export function launchImageProblems(manifest, dir) {
+  const root = resolve(dir);
+  const picture = (key, src) => {
+    const path = resolve(root, src);
+    if (isAbsolute(src) || !within(root, path) || (existsSync(path) && !within(realpathSync(root), realpathSync(path)))) {
+      return [`${key}: ${src} must name a PNG inside the app directory`];
+    }
+    if (!existsSync(path)) return [`${key}: ${src}, the launch screen's picture, does not exist`];
+    return statSync(path).isFile() ? [] : [`${key}.src: ${src} must be a PNG file`];
+  };
+  return ['ios', 'android', 'web'].flatMap((host) => {
+    const launch = manifest.host?.[host]?.launchImage, key = `host.${host}.launchImage`, dark = launch?.color_scheme_dark?.src;
+    if (launch === true) return [`${key}: true is not a picture; false shows no icon, { "src", "width" } a picture`];
+    const base = launch?.src ? picture(key, launch.src) : [];
+    return base.length || !dark ? base : picture(`${key}.color_scheme_dark`, dark);
+  });
 }

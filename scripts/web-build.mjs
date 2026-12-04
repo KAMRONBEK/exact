@@ -1,7 +1,247 @@
 import { createHash } from 'node:crypto';
 import { copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
-import { basename, dirname, isAbsolute, relative, resolve, sep } from 'node:path';
+import { basename, dirname, isAbsolute, join, parse, relative, resolve, sep } from 'node:path';
 import { takeLock } from '../host/web/build-lock.mjs';
+import { within } from './paths.mjs';
+
+export const WEB_OUTPUT_MARK = '.exact-web-output';
+const MISSING = Symbol('missing');
+const MAX_SYMLINK_HOPS = 40;
+export const webBuildPath = (cwd, arg) => ({ arg, path: resolve(cwd, arg) });
+
+/** Resolve existing ancestor links without dereferencing the leaf output entry. */
+export function resolveOutputParent(at) {
+  const rest = [];
+  if (dirname(at) !== at) { rest.unshift(basename(at)); at = dirname(at); }
+  while (!existsSync(at) && dirname(at) !== at) { rest.unshift(basename(at)); at = dirname(at); }
+  return resolve(realpathSync.native(at), ...rest);
+}
+
+export function webPathArgument(args, cwd, flag) {
+  const index = args.indexOf(flag);
+  if (index < 0) return null;
+  const arg = args[index + 1];
+  if (!arg || arg.startsWith('--')) { console.error(`${flag} needs a path`); process.exit(2); }
+  if (args.includes(flag, index + 1)) { console.error(`${flag} may be given only once`); process.exit(2); }
+  return webBuildPath(cwd, arg);
+}
+
+function lstatOptional(path) {
+  try { return lstatSync(path, { bigint: true }); }
+  catch (error) { if (error.code === 'ENOENT' || error.code === 'ENOTDIR') return null; throw error; }
+}
+
+const hasNodeId = info => Boolean(info && info.ino);
+
+function splitComponents(tail, slash) {
+  const parts = tail.split(slash).filter(Boolean);
+  const collapsed = [];
+  for (let i = 0; i < parts.length; i++) {
+    if (parts[i] === '.' && i < parts.length - 1) continue;
+    collapsed.push(parts[i]);
+  }
+  return collapsed;
+}
+
+// Whether opening `inputPath` reaches `out` itself or any existing entry inside it (which cleanup deletes).
+// Traversing `out/..` stays safe because cleanup recreates `out` before the compiler runs.
+// Returns null when verified safe, 'inside' when it touches `out`, or a reason when traversal cannot finish.
+function checkInputPath(inputPath, outReal, outInfo, { optional = false } = {}) {
+  const isOut = (path, info) => hasNodeId(info) && hasNodeId(outInfo)
+    ? info.dev === outInfo.dev && info.ino === outInfo.ino
+    : within(outReal, path) && within(path, outReal);
+  const { root } = parse(inputPath);
+  let current = root;
+  let currentInfo = lstatOptional(current);
+  if (!currentInfo) return null;
+  let atOutput = isOut(current, currentInfo);
+  let depthInOut = 0;
+  let touchedInsideOut = false;
+  let symlinkInsideOut = false;
+  const slash = sep === '\\' ? /[\\/]+/ : /\/+/;
+  const pending = splitComponents(inputPath.slice(root.length), slash).reverse();
+  let hops = 0;
+  // Bounded by MAX_SYMLINK_HOPS expansions of finite OS paths and symlink targets.
+  let stepBudget = pending.length;
+  const onMissing = () => (symlinkInsideOut || (!optional && (atOutput || depthInOut > 0 || touchedInsideOut)) ? 'inside' : null);
+  for (let steps = 0; pending.length && steps < stepBudget; steps++) {
+    const part = pending.pop();
+    if (part === '.') {
+      if (!currentInfo.isDirectory()) return onMissing();
+      continue;
+    }
+    if (part === '..') {
+      if (!currentInfo.isDirectory()) return onMissing();
+      current = dirname(current);
+      currentInfo = lstatOptional(current);
+      if (!currentInfo || currentInfo.isSymbolicLink()) return 'changed during check';
+      if (depthInOut > 0) depthInOut--;
+      atOutput = isOut(current, currentInfo);
+      continue;
+    }
+    if (!currentInfo.isDirectory()) return onMissing();
+    const next = join(current, part);
+    const info = lstatOptional(next);
+    if (!info) return onMissing();
+    if (atOutput) touchedInsideOut = true;
+    if (info.isSymbolicLink()) {
+      if (atOutput || depthInOut > 0) symlinkInsideOut = true;
+      if (++hops > MAX_SYMLINK_HOPS) return 'too many symbolic links';
+      let link;
+      try { link = readlinkSync(next); }
+      catch (error) {
+        if (error.code === 'ENOENT' || error.code === 'EINVAL' || error.code === 'ENOTDIR') return 'changed during check';
+        throw error;
+      }
+      const parsed = parse(link);
+      if (parsed.root) {
+        current = resolve(current, parsed.root);
+        currentInfo = lstatOptional(current);
+        if (!currentInfo) return onMissing();
+        depthInOut = 0;
+        atOutput = isOut(current, currentInfo);
+      }
+      const added = splitComponents(link.slice(parsed.root.length), slash);
+      for (let i = added.length - 1; i >= 0; i--) pending.push(added[i]);
+      stepBudget += added.length;
+    } else {
+      const enteredOut = atOutput;
+      current = next;
+      currentInfo = info;
+      atOutput = isOut(current, currentInfo);
+      if (atOutput) depthInOut = 0;
+      else if (enteredOut) depthInOut = 1;
+      else if (depthInOut > 0) depthInOut++;
+    }
+  }
+  if (pending.length) return 'path exceeds traversal limit';
+  return atOutput || touchedInsideOut ? 'inside' : null;
+}
+
+export function webOutputRefusal({ arg, path }, inputs = {}, { requireExisting = false } = {}) {
+  const shown = `--out ${arg}`;
+  if (dirname(path) === path) return `${shown} cannot be a filesystem root`;
+  const stat = () => {
+    try { return lstatSync(path, { bigint: true, throwIfNoEntry: false }); }
+    catch (error) { if (error.code === 'ENOTDIR') return 'not-dir'; throw error; }
+  };
+  // Publication may move the inspected tree to .previous between filesystem calls.
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const before = stat();
+    if (!before) return requireExisting ? MISSING : null;
+    if (before === 'not-dir') return `${shown} is not a directory`;
+    if (before.isSymbolicLink()) return `${shown} is a symbolic link; name the directory itself`;
+    if (!before.isDirectory()) return `${shown} is not a directory`;
+    let refusal, missing;
+    try { refusal = inspectWebOutput(shown, path, before, inputs); }
+    catch (error) {
+      if (error.code !== 'ENOENT' && error.code !== 'ENOTDIR') throw error;
+      missing = error;
+    }
+    const after = stat();
+    if (after && after !== 'not-dir' && after.dev === before.dev && after.ino === before.ino && after.ctimeNs === before.ctimeNs) {
+      if (missing) throw missing;
+      return refusal;
+    }
+  }
+  return `${shown} changed during the output check; retry the build`;
+}
+
+function inspectWebOutput(shown, path, outInfo, inputs) {
+  const file = name => lstatOptional(resolve(path, name))?.isFile();
+  // Evidence archives also hold receipts, without a plan. Old direct checks wrote only .gen at the root.
+  if (!file(WEB_OUTPUT_MARK) && !(file('.exact-build.json') && file('app.plan'))) {
+    const entries = readdirSync(path).sort();
+    const oldJs = (entries.length === 1 && entries[0] === '.gen' ||
+      ['app.plan', 'app.version.json', 'routes.json', 'shell.html'].every(file)) &&
+      lstatOptional(resolve(path, '.gen'))?.isDirectory() &&
+      ['.gen/app.js', '.gen/app.css', '.gen/app.bind.plan'].every(file);
+    if (entries.length && !oldJs) {
+      return `${shown} holds files this build did not write (${entries[0]}); remove it or name another directory`;
+    }
+  }
+  const supplied = Object.entries(inputs).filter(([, input]) => input);
+  if (!supplied.length) return null;
+  const real = realpathSync.native(path);
+  for (const [flag, input] of supplied) {
+    const optional = input.optional ?? flag === '--data';
+    const problem = checkInputPath(input.path, real, outInfo, { optional });
+    if (problem === 'inside') return `${flag} ${input.arg} is inside ${shown}`;
+    if (problem) return `${flag} ${input.arg} could not be checked against ${shown} (${problem})`;
+  }
+  return null;
+}
+
+export function requireWebOutput(output, inputs) {
+  const refusal = webOutputRefusal(output, inputs);
+  if (refusal) { console.error(refusal); process.exit(2); }
+}
+
+export function requireWebInputs(inputs = {}) {
+  for (const [flag, input] of Object.entries(inputs)) {
+    if (!input || (input.optional ?? flag === '--data')) continue;
+    let info;
+    try { info = statSync(input.path); }
+    catch (error) {
+      if (error.code === 'ENOENT' || error.code === 'ENOTDIR') {
+        console.error(`${flag} ${input.arg} does not exist`);
+        process.exit(2);
+      }
+      if (error.code === 'ELOOP') {
+        console.error(`${flag} ${input.arg} cannot be opened (too many symbolic links)`);
+        process.exit(2);
+      }
+      throw error;
+    }
+    if (info.isDirectory()) {
+      console.error(`${flag} ${input.arg} is a directory`);
+      process.exit(2);
+    }
+  }
+}
+
+function clearOwnedWebOutput(out) {
+  let entries;
+  try { entries = readdirSync(out); }
+  catch (error) { if (error.code === 'ENOENT') return; throw error; }
+  if (entries.length) {
+    // Keep the ownership mark on disk until every other entry is gone so a hard kill leaves neither a foreign tree nor a stray sibling.
+    const mark = resolve(out, WEB_OUTPUT_MARK);
+    const markInfo = lstatOptional(mark);
+    if (!markInfo?.isFile()) {
+      if (markInfo) rmSync(mark, { recursive: true, force: true });
+      try { writeFileSync(mark, '', { flag: 'wx' }); }
+      catch (error) { if (error.code === 'ENOENT' || error.code === 'EEXIST') return; throw error; }
+    }
+    for (const name of entries) {
+      if (name === WEB_OUTPUT_MARK) continue;
+      rmSync(resolve(out, name), { recursive: true, force: true });
+    }
+  }
+  rmSync(out, { recursive: true, force: true });
+}
+
+export function prepareWebOutput(output, inputs) {
+  const { arg, path: out } = output;
+  if (dirname(out) === out) { console.error(`--out ${arg} cannot be a filesystem root`); process.exit(2); }
+  mkdirSync(dirname(out), { recursive: true });
+  for (let attempt = 0; attempt < 4; attempt++) {
+    try { mkdirSync(out); }
+    catch (error) {
+      if (error.code !== 'EEXIST') throw error;
+      const refusal = webOutputRefusal(output, inputs, { requireExisting: true });
+      if (refusal === MISSING) continue;
+      if (refusal) { console.error(refusal); process.exit(2); }
+      requireWebInputs(inputs);
+      clearOwnedWebOutput(out);
+      continue;
+    }
+    writeFileSync(resolve(out, WEB_OUTPUT_MARK), '', { flag: 'wx' });
+    return;
+  }
+  console.error(`--out ${arg} changed during the output check; retry the build`);
+  process.exit(2);
+}
 
 // LLP 1172.010 E11: a frontend owns its publication; checks own one per invocation.
 export function loopWebDist(app, target) {

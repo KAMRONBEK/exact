@@ -282,7 +282,7 @@ package struct OwnerUpdateIOS: Equatable {
     /// on an iPhone Duo, iOS 27.1). The extent changes only the region's depth, which a bar's slot does
     /// not take from it: UIKit gives a 50- and a 120-point bottom region the same insets.
     @available(iOS 27.1, *)
-    private static func barRegions(of view: UIView) -> [BarRegion?] {
+    package static func barRegions(of view: UIView) -> [BarRegion?] {
         let edges: [UIRectEdge] = [.top, .right, .bottom, .left]
         return edges.map { edge in
             let i = view.edgeInsets(for: .bar(onEdge: edge, extent: 50))

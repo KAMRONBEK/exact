@@ -42,7 +42,7 @@ import { runnerOwnedSource, sourceMissing } from './source-compat.mjs';
 import { installProblems } from './install-page.mjs';
 import { gameCargoEnv, gameDefaults, lintGame, prepareGame } from '../game/app/shells.mjs';
 import { generatedInputFiles } from '../game/inputs.mjs';
-import { shareTargetProblems, webShareTarget } from './share-target.mjs';
+import { shareTargetOn, shareTargetProblems, webShareTarget } from './share-target.mjs';
 import { bakedSettings, noteBunLoaded, settingChanges } from '../js/bake/src/__exact_env.mjs';
 noteBunLoaded(); // before this script starts a process: the settings Bun loaded from `.env` files (LLP 1153 D4)
 cargoOnPath(); process.env.HERMES_LEAN_SYS_OFFLINE = '1';
@@ -579,29 +579,10 @@ import { DOCUMENT_UTIS, ownDocumentType, documentTypeProblems, canonicalizeDocum
 import { launchModules, moduleDirectory, moduleRoster } from './launch-modules.mjs';
 export { moduleDirectory } from './launch-modules.mjs';
 import { webManifestAtBase, webCspProblems, webHeadProblems } from './web-head.mjs';
-import { appIconProblems, missingMediaArtwork, mediaArtworkProblems, publishedIcons } from './app-icons.mjs';
+import { appIconProblems, launchImageProblems, missingMediaArtwork, mediaArtworkProblems, publishedIcons } from './app-icons.mjs';
 import { claimVariant, resolveVariant, selectedVariant, variantProblems } from './variants.mjs';
 import { REMOVED_DOMAINS, appleLinkDomains, androidLinkFilters, linkProblems, protocolHandlerProblems, isWebScheme, rawAppleDomains } from './links.mjs';
 export { DOCUMENT_UTIS, isWebScheme, ownDocumentType };
-
-// Check both launch pictures wherever a build reads the manifest: each is a PNG
-// file inside the app directory, a link out of it refused like a path (#1595).
-function launchImageProblems(manifest, dir) {
-  const picture = (key, src) => {
-    const path = resolve(dir, src);
-    if (isAbsolute(src) || !under(dir, path) || (existsSync(path) && !under(realpathSync(dir), realpathSync(path)))) {
-      return [`${key}: ${src} must name a PNG inside the app directory`];
-    }
-    if (!existsSync(path)) return [`${key}: ${src}, the launch screen's picture, does not exist`];
-    return statSync(path).isFile() ? [] : [`${key}.src: ${src} must be a PNG file`];
-  };
-  return ['ios', 'android', 'web'].flatMap((host) => {
-    const launch = manifest.host?.[host]?.launchImage, key = `host.${host}.launchImage`, dark = launch?.color_scheme_dark?.src;
-    if (launch === true) return [`${key}: true is not a picture; false shows no icon, { "src", "width" } a picture`];
-    const base = launch?.src ? picture(key, launch.src) : [];
-    return base.length || !dark ? base : picture(`${key}.color_scheme_dark`, dark);
-  });
-}
 
 /** The W3C keys of `app.json`, as the web builds write `manifest.json`
  * (LLP 1030 D2/D10; 1030.000 D7). A browser opens files only, so
@@ -619,7 +600,8 @@ export function webAppManifest(manifest, name, notes = [], dir = null) {
   if (web.protocol_handlers) web.protocol_handlers = web.protocol_handlers.filter((h) => !isWebScheme(h.protocol));
   // A shortcut's `apple` and `android` words are the native bakes' (LLP 1133.023 D11).
   if (web.shortcuts) web.shortcuts = web.shortcuts.map(({ apple, android, ...item }) => item);
-  if (manifest.share_target) web.share_target = webShareTarget(manifest.share_target, notes);
+  const shareTarget = webShareTarget(manifest.share_target, notes);
+  if (shareTarget) web.share_target = shareTarget;
   for (const member of ['background_color', 'theme_color']) {
     delete web[member];
     const { light, dark } = schemeColours(manifest, member), value = (text) => text && (member === 'background_color' ? parseColour(text, member).hex : text);
@@ -636,7 +618,11 @@ export function webAppManifest(manifest, name, notes = [], dir = null) {
   web.lang ??= 'en';
   return web;
 }
-export function nativeManifestMetadata(manifest, platform, target = '', env = process.env, development) { return {...(platform !== 'web' ? nativePackageConfig(manifest, configTarget(platform, target), env, development) : {}),app:manifest.app,host:platform === 'android' ? androidHostMetadata(manifest.host?.android) : manifest.host?.[platform]??{},icons:manifest.icons??[],...(platform === 'ios' && manifest.color_scheme_dark?.icons ? {dark_icons:manifest.color_scheme_dark.icons} : {}),...(platform === 'ios' && manifest.alternate_icons?.length ? {alternate_icons:manifest.alternate_icons} : {}),...(manifest.frame_health ? {frame_health:manifest.frame_health} : {}),...(['macos','ios','android'].includes(platform) && manifest.protocol_handlers?.length ? {protocol_handlers:manifest.protocol_handlers} : {}),...(['ios','android'].includes(platform) && manifest.orientation ? {orientation:manifest.orientation} : {}),...(['macos','ios'].includes(platform) && ['light','dark'].includes(manifest.userInterfaceStyle) ? {userInterfaceStyle:manifest.userInterfaceStyle} : {}),...(['macos','ios'].includes(platform) && manifest.categories ? {categories:manifest.categories} : {}),...linkMetadata(manifest, platform)}; }
+export function nativeManifestMetadata(manifest, platform, target = '', env = process.env, development) {
+  // Absent `share_target` preserves origin/main's Android receipt encoding; record `false` only when `hosts` explicitly excludes Android (LLP 1133.024 D1).
+  const androidShareExcluded = platform === 'android' && manifest.share_target && !shareTargetOn(manifest.share_target, 'android');
+  return {...(platform !== 'web' ? nativePackageConfig(manifest, configTarget(platform, target), env, development) : {}),app:manifest.app,host:platform === 'android' ? androidHostMetadata(manifest.host?.android) : manifest.host?.[platform]??{},icons:manifest.icons??[],...(platform === 'ios' && manifest.color_scheme_dark?.icons ? {dark_icons:manifest.color_scheme_dark.icons} : {}),...(platform === 'ios' && manifest.alternate_icons?.length ? {alternate_icons:manifest.alternate_icons} : {}),...(manifest.frame_health ? {frame_health:manifest.frame_health} : {}),...(['macos','ios','android'].includes(platform) && manifest.protocol_handlers?.length ? {protocol_handlers:manifest.protocol_handlers} : {}),...(['ios','android'].includes(platform) && manifest.orientation ? {orientation:manifest.orientation} : {}),...(['macos','ios'].includes(platform) && ['light','dark'].includes(manifest.userInterfaceStyle) ? {userInterfaceStyle:manifest.userInterfaceStyle} : {}),...(['macos','ios'].includes(platform) && manifest.categories ? {categories:manifest.categories} : {}),...(androidShareExcluded ? {share_target:false} : {}),...linkMetadata(manifest, platform)};
+}
 /** The link claims a binary bakes in (LLP 1038 D8): Apple's derived `applinks:` as signed, so a changed scope alone
  * changes only the origin's file; each Android filter's host and path, so a changed scope is a new APK. */
 const linkMetadata = (manifest, platform) => {
@@ -658,7 +644,7 @@ export function swiftPackagesProblems(value, at, implementation) {
   if (!implementation || !Array.isArray(value)) return value === undefined ? [] : validate(value, remote, at, root);
   return value.flatMap((item, i) => validate(item, item && Object.hasOwn(item, 'path') ? root.$defs.shippedSwiftPackage : remote.items, `${at}[${i}]`, root));
 }
-/** The subset of JSON Schema the manifest's schema uses — type, required, properties, additionalProperties, items, minItems, enum, pattern, minLength, oneOf, $ref into $defs — checked by hand so the reader needs no dependency. Every problem in one pass. */
+/** The subset of JSON Schema the manifest's schema uses — type, required, properties, additionalProperties, items, minItems, maxItems, uniqueItems, enum, pattern, minLength, oneOf, $ref into $defs — checked by hand so the reader needs no dependency. Every problem in one pass. */
 export function validate(value, node, at, root) {
   const problems = [];
   const where = at || '(root)';
@@ -683,6 +669,14 @@ export function validate(value, node, at, root) {
   if (actual === 'number' && (!Number.isFinite(value) || (node.minimum != null && value < node.minimum) || (node.exclusiveMinimum != null && value <= node.exclusiveMinimum) || (node.maximum != null && value > node.maximum))) problems.push(`${where}: outside the allowed numeric range`);
   if (actual === 'array' && node.minItems != null && value.length < node.minItems) problems.push(`${where}: fewer than ${node.minItems} items`);
   if (actual === 'array' && node.maxItems != null && value.length > node.maxItems) problems.push(`${where}: more than ${node.maxItems} items`);
+  if (actual === 'array' && node.uniqueItems && !node['x-uniqueModuleTag']) {
+    const seen = new Set();
+    value.forEach((v, i) => {
+      const key = canonicalBuild(v);
+      if (seen.has(key)) problems.push(`${at}[${i}]: duplicate item ${JSON.stringify(v)}`);
+      else seen.add(key);
+    });
+  }
   if (actual === 'array' && node['x-uniqueModuleTag']) moduleRoster(value, problems);
   if (actual === 'array' && node.items) value.forEach((v, i) => problems.push(...validate(v, node.items, `${at}[${i}]`, root)));
   if (actual === 'object') {

@@ -437,7 +437,7 @@ export const NO_SCROLLBARS = '--hide-scrollbars';
  * headless shell: WebGPU and WebGL on the GPU (the shell has only SwiftShader, whose fallback adapter a GPU app takes
  * silently and then draws wrong), the PDF viewer, HEVC, the back/forward cache (the shell restores no page
  * from it), and timings that should match a person's browser. */
-export const CHROMIUM_NEEDS = ['gpu', 'pdf', 'hevc', 'bfcache', 'perf'];
+export const CHROMIUM_NEEDS = ['gpu', 'pdf', 'hevc', 'bfcache', 'perf', 'accessibility'];
 const SHELL = { 'darwin-arm64': 'chrome-headless-shell-mac-arm64', 'darwin-x64': 'chrome-headless-shell-mac-x64',
   'linux-x64': 'chrome-headless-shell-linux64', 'linux-arm64': 'chrome-headless-shell-linux-arm64', 'win32-x64': 'chrome-headless-shell-win64' };
 /** Playwright's two Chromium builds, from its full build's path: the headless shell is the same revision, beside it in

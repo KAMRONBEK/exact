@@ -559,7 +559,7 @@ export function sessionInput(s, { carrier, host, timing, touch, app }) {
     /** A share another app sends (LLP 1133.024 D9): `type <root> "share:?text=…&files=<path>"`, handed with the
      * app's `share_target` to the host's claim path; the web takes its text as its GET share target's location. */
     async share(target, href) {
-      const shareTarget = appShareTarget(app),
+      const shareTarget = appShareTarget(app, host),
         share = driverShare(href, process.cwd());
       if (host === 'web') return s.type(target, webShareLocation(shareTarget, share));
       const node = await s.find(target);

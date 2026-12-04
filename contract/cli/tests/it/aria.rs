@@ -1041,3 +1041,58 @@ fn custom_action_targets_resolve_on_the_owners_conditional_arm() {
         .to_string()
         .contains("names no element"));
 }
+
+/// Issue #2780 (landing 1): literal `""` is accepted for string-valued ARIA
+/// token attributes that omit empty on the web, while non-empty invalid words
+/// and deferred `aria-invalid=""` remain refused with `lower-attr-value`.
+#[test]
+fn empty_literal_is_accepted_on_omitted_aria_token_attributes() {
+    let r = boot(
+        r#"component App
+  view
+    column
+      link href="/" aria-current="" testId="link"
+        text "Home"
+      button "Toggle" aria-pressed="" aria-haspopup="" testId="btn"
+      text "Status" aria-live="" testId="live"
+      text "Col" role="columnheader" aria-sort="" testId="sort"
+"#,
+    );
+    assert_eq!(
+        prop(&r, "link", PropId::AccessibilityCurrent).as_deref(),
+        Some("")
+    );
+    assert_eq!(
+        prop(&r, "btn", PropId::AccessibilityPressed).as_deref(),
+        Some("")
+    );
+    assert_eq!(
+        prop(&r, "btn", PropId::AccessibilityHasPopup).as_deref(),
+        Some("")
+    );
+    assert_eq!(
+        prop(&r, "live", PropId::AccessibilityLive).as_deref(),
+        Some("")
+    );
+    assert_eq!(
+        prop(&r, "sort", PropId::AccessibilitySort).as_deref(),
+        Some("")
+    );
+
+    for (attr, value) in [
+        ("aria-current", "\"here\""),
+        ("aria-live", "\"loud\""),
+        ("aria-sort", "\"up\""),
+        ("aria-pressed", "\"yes\""),
+        ("aria-haspopup", "\"popup\""),
+        ("aria-invalid", "\"\""),
+        ("aria-invalid", "\"wrong\""),
+    ] {
+        let e = contract::compile(&format!(
+            "component App\n  view\n    button \"X\" {attr}={value}\n"
+        ))
+        .unwrap_err()
+        .to_string();
+        assert!(e.contains("lower-attr-value"), "{attr}={value}: {e}");
+    }
+}

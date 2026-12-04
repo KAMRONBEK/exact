@@ -206,6 +206,13 @@ impl Observations {
         self.takings.measured.clear();
     }
 
+    /// Forget cached readouts for `readers` so the next layout checks them against the current candidate.
+    pub(super) fn forget_readouts(&mut self, readers: &[u32]) {
+        for s in readers {
+            self.readouts.remove(s);
+        }
+    }
+
     /// Measure again the boxes that read the keyboard and whose owner,
     /// `None` outside every owner, is `of`: a change to the keyboard or the
     /// policy moves their readings, though it lays nothing out. `observed`

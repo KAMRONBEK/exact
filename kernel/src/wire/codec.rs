@@ -146,6 +146,7 @@ impl<'a> Reader<'a> {
     }
 
     /// Read the line-height tag: 0 normal, 1 ratio plus f32, 2 length plus f32.
+    #[inline(never)]
     pub fn line_height(&mut self) -> Result<crate::style::LineHeight, DecodeError> {
         use crate::style::LineHeight;
         let value = match self.u8()? {
@@ -171,6 +172,7 @@ impl<'a> Reader<'a> {
     /// after the `f32` (LLP 1078 D3); a calculation tree the other forms do
     /// not hold carries itself after a zero `f32` (`style::calc`, LLP 1116
     /// D5).
+    #[inline(never)]
     pub fn dimension(
         &mut self,
         style: StyleId,
@@ -248,6 +250,7 @@ impl<'a> Reader<'a> {
     /// (`0`) or a light/dark pair (`1`). Tagged the way `dimension` is —
     /// a kind byte then its payload — because a colour row may now hold
     /// either. @ref LLP 1034 D1
+    #[inline(never)]
     pub fn color_value(&mut self) -> Result<ColorValue, DecodeError> {
         match self.u8()? {
             0 => Ok(ColorValue::Fixed(self.color()?)),
@@ -276,6 +279,7 @@ impl<'a> Reader<'a> {
     }
 
     /// A row-specific keyword (0), or an explicit colour value (1 and its codec).
+    #[inline(never)]
     pub fn optional_color(&mut self) -> Result<Option<ColorValue>, DecodeError> {
         match self.u8()? {
             0 => Ok(None),
@@ -285,6 +289,7 @@ impl<'a> Reader<'a> {
     }
 
     /// An `auto` keyword (0), or an integer (1 followed by i32).
+    #[inline(never)]
     pub fn auto_i32(&mut self) -> Result<Option<i32>, DecodeError> {
         match self.u8()? {
             0 => Ok(None),
@@ -318,6 +323,7 @@ impl<'a> Reader<'a> {
     }
 
     /// Read a timing function (grammar: `schema.json` `_transitions`).
+    #[inline(never)]
     pub(crate) fn timing_function(&mut self) -> Result<TimingFunction, DecodeError> {
         Ok(match self.u8()? {
             0 => TimingFunction::Easing(Easing::Linear),
@@ -366,6 +372,7 @@ impl<'a> Reader<'a> {
     /// Read a `transition` row (grammar: `schema.json` `_transitions`) and
     /// validate it the way the evaluator will, so an invalid declaration is a
     /// decode rejection, never a later surprise.
+    #[inline(never)]
     pub fn transitions(&mut self) -> Result<Transitions, DecodeError> {
         let count = self.u8()?;
         if count as usize > MAX_TRANSITIONS {
@@ -510,6 +517,7 @@ impl Writer {
     }
 
     /// Append a length-prefixed string.
+    #[inline(never)]
     pub fn string(&mut self, s: &str) {
         self.u32(s.len() as u32);
         self.bytes(s.as_bytes());
@@ -521,6 +529,7 @@ impl Writer {
     }
 
     /// Append a tagged CSS line height.
+    #[inline(never)]
     pub fn line_height(&mut self, value: crate::style::LineHeight) {
         use crate::style::LineHeight;
         match value {
@@ -543,6 +552,12 @@ impl Writer {
 
     /// Append a dimension.
     pub fn dimension(&mut self, d: Dimension) {
+        self.dimension_ref(&d);
+    }
+
+    /// Append a dimension without cloning `Compare` boxes.
+    #[inline(never)]
+    pub fn dimension_ref(&mut self, d: &Dimension) {
         match d {
             Dimension::Auto => {
                 self.u8(0);
@@ -550,36 +565,36 @@ impl Writer {
             }
             Dimension::Viewport(unit, v) => {
                 self.u8(unit.kind());
-                self.f32(v);
+                self.f32(*v);
             }
             Dimension::Points(v) => {
                 self.u8(1);
-                self.f32(v);
+                self.f32(*v);
             }
             Dimension::Env(edge, v) => {
-                self.u8(3 + edge as u8);
-                self.f32(v);
+                self.u8(3 + *edge as u8);
+                self.f32(*v);
             }
             Dimension::Region(region, edge, v) => {
                 self.u8(25);
-                self.f32(v);
-                self.u8(region as u8);
-                self.u8(edge as u8);
+                self.f32(*v);
+                self.u8(*region as u8);
+                self.u8(*edge as u8);
             }
             Dimension::Segment(var, x, y, v) => {
-                self.u8(8 + var as u8);
-                self.f32(v);
-                self.u8(x);
-                self.u8(y);
+                self.u8(8 + *var as u8);
+                self.f32(*v);
+                self.u8(*x);
+                self.u8(*y);
             }
             Dimension::Percent(v) => {
                 self.u8(2);
-                self.f32(v);
+                self.f32(*v);
             }
             Dimension::Calc(p, v) => {
                 self.u8(7);
-                self.f32(p);
-                self.f32(v);
+                self.f32(*p);
+                self.f32(*v);
             }
             Dimension::Compare(c) => {
                 self.u8(24);
@@ -587,7 +602,7 @@ impl Writer {
                 c.encode(self);
             }
             Dimension::Keyword(k) => {
-                self.u8(26 + k as u8);
+                self.u8(26 + *k as u8);
                 self.f32(0.0);
             }
         }
@@ -605,6 +620,7 @@ impl Writer {
     }
 
     /// Write a colour as a row holds it (see `Reader::color_value`).
+    #[inline(never)]
     pub fn color_value(&mut self, c: ColorValue) {
         match c {
             ColorValue::Fixed(one) => {
@@ -652,6 +668,7 @@ impl Writer {
     }
 
     /// Write a colour keyword separately from transparent paint.
+    #[inline(never)]
     pub fn optional_color(&mut self, c: Option<ColorValue>) {
         self.u8(u8::from(c.is_some()));
         if let Some(c) = c {
@@ -660,6 +677,7 @@ impl Writer {
     }
 
     /// Write `auto` separately from every integer, including zero.
+    #[inline(never)]
     pub fn auto_i32(&mut self, n: Option<i32>) {
         self.u8(u8::from(n.is_some()));
         if let Some(n) = n {
@@ -673,6 +691,7 @@ impl Writer {
     }
 
     /// Append a timing function.
+    #[inline(never)]
     pub(crate) fn timing_function(&mut self, timing: &TimingFunction) {
         match timing {
             TimingFunction::Easing(Easing::Linear) => self.u8(0),
@@ -713,6 +732,7 @@ impl Writer {
     }
 
     /// Append a `transition` row.
+    #[inline(never)]
     pub fn transitions(&mut self, t: &Transitions) {
         debug_assert!(t.0.len() <= MAX_TRANSITIONS);
         self.u8(t.0.len() as u8);
@@ -764,7 +784,7 @@ mod tests {
         // Recomputed when the schema changes; the digest test prints the value.
         // Apple JSON record and inline style declarations participate (LLP 1172.001 E4),
         // even when the EXWF codec bytes above stay unchanged.
-        assert_eq!(SCHEMA_DIGEST, 0x9577666f10462576);
+        assert_eq!(SCHEMA_DIGEST, 0x3227d3b27417fca4);
     }
 
     #[test]

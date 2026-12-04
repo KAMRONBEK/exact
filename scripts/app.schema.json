@@ -705,10 +705,15 @@
     },
     "share_target": {
       "type": "object",
-      "description": "The Web App Manifest's share target: this app in other apps' share sheets (LLP 1133.024 D1). A share arrives as one location, `action` with the shared members under the names `params` gives them; files by a token that `sharedFiles(entry, name)` reads. The Apple bake derives a share extension, Android intent filters; the published web member is always GET with the text members only.",
+      "description": "The Web App Manifest's share target: this app in other apps' share sheets (LLP 1133.024 D1). A share arrives as one location, `action` with the shared members under the names `params` gives them; files by a token that `sharedFiles(entry, name)` reads. The Apple bake derives a share extension, Android intent filters; the published web member is always GET with the text members only. Set `hosts` to register only on named hosts.",
       "required": ["action", "params"],
       "properties": {
         "action": { "type": "string", "pattern": "^/", "description": "A path one of the app's routes matches, as the router matches a location: `/share/` matches no route `/share`." },
+        "hosts": {
+          "type": "array", "minItems": 1, "uniqueItems": true,
+          "items": { "enum": ["ios", "macos", "android", "web"] },
+          "description": "Hosts that register this share target (LLP 1133.024 D1). Absent: every host that supports one."
+        },
         "method": { "enum": ["GET", "POST"] },
         "enctype": { "enum": ["application/x-www-form-urlencoded", "multipart/form-data"] },
         "claim": {

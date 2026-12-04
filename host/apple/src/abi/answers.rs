@@ -11,8 +11,7 @@ impl<D: DataSource> Bridge<D> {
     /// The input buffer's first `len` bytes, answered by `f` on the booted
     /// host, with what [`Bridge::agent`] does around every operation.
     fn answer(&mut self, len: usize, f: impl FnOnce(&mut Host<D>, &str) -> String) -> u32 {
-        let request =
-            String::from_utf8_lossy(&self.input[..len.min(self.input.len())]).into_owned();
+        let request = self.answer_request(len);
         let out = match self.host.as_mut() {
             Some(h) => {
                 h.runner_mut().take_fault_logs();
@@ -20,6 +19,16 @@ impl<D: DataSource> Bridge<D> {
             }
             None => json::error("not booted"),
         };
+        self.finish_answer(out)
+    }
+
+    #[inline(never)]
+    fn answer_request(&self, len: usize) -> String {
+        String::from_utf8_lossy(&self.input[..len.min(self.input.len())]).into_owned()
+    }
+
+    #[inline(never)]
+    fn finish_answer(&mut self, out: String) -> u32 {
         // An answered auth hold is delivered by the next pump (LLP 1069.006 D7).
         if out.contains("\"capability\":\"auth\"") {
             self.executor.as_deref().inspect(|x| x.notify());

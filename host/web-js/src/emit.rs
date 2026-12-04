@@ -12,7 +12,7 @@ use crate::code::{self, Scope, Uses};
 use crate::style;
 use exact_kernel::{NodeType, PropId};
 use exact_plan::{BindingKind, EventKind, NodesId, Plan, Value};
-use exact_web::host::template::Parts;
+use exact_web::host::template::{omits_empty, Parts};
 use std::collections::HashMap;
 use std::fmt::Write as _;
 
@@ -1104,7 +1104,7 @@ impl Em<'_> {
             let register = self.uses.rt(register);
             let _ = write!(self.out, "{register}({e});");
         }
-        self.element_extras(&parts.tag, &e, &attrs, &parts.props);
+        self.element_extras(i, node_type, &parts.tag, &e, &attrs, &parts.props);
         if !virtualized {
             self.end_follow(i, &e, parts.props.get("scrollFollowEnd"));
         }
@@ -1249,6 +1249,8 @@ impl Em<'_> {
                         ",\"lazy\""
                     } else if prop == PropId::Href && commands::link_role(plan, row, &parts) {
                         ",\"link\""
+                    } else if omits_empty(prop, &name) {
+                        ",1"
                     } else {
                         ""
                     };

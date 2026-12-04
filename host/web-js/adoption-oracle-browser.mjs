@@ -54,7 +54,7 @@ export function installBrowserRunner({ mdBuiltData, realmDocuments, stateField }
     : n.nodeType === 3 ? `#text(${JSON.stringify(n.data)})` : n.nodeType === 8 ? `<!--${n.data}-->` : `nodeType=${n.nodeType}`;
 
   function virtualRowView(el, views) {
-    if (!views || !el.matches('[data-listitemkey][role="listitem"]')) return false;
+    if (!views || !el.hasAttribute('data-listitemkey')) return false;
     const id = Number(el.getAttribute('data-view'));
     return Number.isSafeInteger(id) && id > 0 && views.get(id) === el ? true : null;
   }
@@ -161,7 +161,7 @@ export function installBrowserRunner({ mdBuiltData, realmDocuments, stateField }
         const a1 = n.a1 !== null ? (p2 => buildNodes(rt, p2, n.a1, signals, rec, { ...ctx, prefix: `${key}/a1` })) : undefined;
         rt.match(parent, () => signals.opts[n.slot](), a0, a1);
       } else if (n.kind === 'virtual') {
-        const port = rt.h(parent, 'div', 0, { style: 'height:100px;overflow:auto' }, 0);
+        const port = rt.h(parent, 'div', 0, { style: 'height:100px;overflow:auto', ...(n.attrs ?? {}) }, 0);
         rec.vl(port, signals.lists[n.slot], item => item(), (p2, item, index) =>
           buildNodes(rt, p2, n.row, signals, rec, { ...ctx, prefix: `${key}/r:${JSON.stringify(item())}`, item, index }),
         { est: 20, pw: [], ph: [100], init: 2, alignEnd: true, fixed: [

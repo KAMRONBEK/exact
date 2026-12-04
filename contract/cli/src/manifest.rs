@@ -241,6 +241,7 @@ impl Manifest {
         };
         manifest.widgets()?;
         manifest.live_activities()?;
+        manifest.share_target_on("")?;
         Ok(manifest)
     }
 
@@ -460,6 +461,20 @@ impl Manifest {
         }
     }
 
+    /// `share_target` when it registers on `platform` (LLP 1133.024 D1); always
+    /// validates `share_target.hosts` when present.
+    pub fn share_target_on(&self, platform: &str) -> Result<Option<&serde_json::Value>, String> {
+        let Some(target) = self.json.get("share_target").filter(|t| !t.is_null()) else {
+            return Ok(None);
+        };
+        let Some(hosts) = target.get("hosts") else {
+            return Ok(Some(target));
+        };
+        let allowed = &["ios", "macos", "android", "web"];
+        let list = host_list(hosts, allowed, true, true, "share_target.hosts")?;
+        Ok(list.contains(&platform).then_some(target))
+    }
+
     /// `deploy.store.<platform>`: `"A"` (an update store) or `"0"` (none);
     /// Native defaults to `"A"`; the web host links no updater (LLP 1030 D4).
     pub fn store(&self, platform: &str) -> String {
@@ -559,6 +574,36 @@ impl RustData {
             packages,
         })
     }
+}
+
+/// Validate a manifest host/platform allowlist (`modules[].hosts`, `hatches`,
+/// `share_target.hosts`).
+pub(crate) fn host_list<'a>(
+    value: &'a serde_json::Value,
+    allowed: &[&str],
+    non_empty: bool,
+    unique: bool,
+    label: &str,
+) -> Result<Vec<&'a str>, String> {
+    let kind = if non_empty { " non-empty" } else { "" };
+    let items = value
+        .as_array()
+        .filter(|l| !non_empty || !l.is_empty())
+        .ok_or_else(|| format!("{label} names its platforms as a{kind} list"))?;
+    let mut out = Vec::with_capacity(items.len());
+    for item in items {
+        let Some(host) = item.as_str().filter(|p| allowed.contains(p)) else {
+            return Err(format!(
+                "{label} names {item}, which is not a platform ({})",
+                allowed.join(", ")
+            ));
+        };
+        if unique && out.contains(&host) {
+            return Err(format!("{label} lists `{host}` twice"));
+        }
+        out.push(host);
+    }
+    Ok(out)
 }
 
 fn valid_package_name(name: &str) -> bool {
@@ -1171,5 +1216,54 @@ mod rust_data_tests {
                 .unwrap(),
             "off"
         );
+    }
+}
+
+#[cfg(test)]
+mod share_target_tests {
+    use super::Manifest;
+    use serde_json::json;
+
+    fn manifest(hosts: Option<serde_json::Value>) -> Manifest {
+        let mut target = json!({"action": "/share", "params": {"text": "text"}});
+        if let Some(hosts) = hosts {
+            target["hosts"] = hosts;
+        }
+        Manifest {
+            json: json!({"share_target": target}),
+            id: "test.app".into(),
+            name: "Test".into(),
+            declared: true,
+        }
+    }
+
+    #[test]
+    fn share_target_on_validates_and_filters_supported_unique_host_lists() {
+        assert!(manifest(None).share_target_on("ios").unwrap().is_some());
+        let all = manifest(Some(json!(["ios", "macos", "android", "web"])));
+        for host in ["ios", "macos", "android", "web"] {
+            assert!(all.share_target_on(host).unwrap().is_some(), "{host}");
+        }
+        assert!(all.share_target_on("tvos").unwrap().is_none());
+        let ios_only = manifest(Some(json!(["ios"])));
+        assert!(ios_only.share_target_on("ios").unwrap().is_some());
+        assert!(ios_only.share_target_on("macos").unwrap().is_none());
+        for (bad, needle) in [
+            (json!("ios"), "non-empty list"),
+            (serde_json::Value::Null, "non-empty list"),
+            (json!([]), "non-empty list"),
+            (json!(["windows"]), "\"windows\""),
+            (json!(["tvos"]), "\"tvos\""),
+            (json!(["ios", "ios"]), "lists `ios` twice"),
+            (json!([1]), "is not a platform"),
+        ] {
+            let err = manifest(Some(bad.clone()))
+                .share_target_on("ios")
+                .unwrap_err();
+            assert!(
+                err.contains("share_target.hosts") && err.contains(needle),
+                "{bad}: {err}"
+            );
+        }
     }
 }

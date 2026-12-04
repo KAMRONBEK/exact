@@ -68,8 +68,8 @@ async function browserPlacement(engine, run) {
         gpu.gpu_placement_opacity = (_,i) => names[i] === name ? factor : 1;
       };
       // The wasm glue's `children` operation (wasm/commit.js) setting the host's children to `labels`.
-      const apply = new Function('op', 'viewFor', 'lists', 'listItem', 'settleValue', `switch (op.op) { ${childrenCase} }`);
-      window.setChildren = labels => apply({op:'children',id:0,ids:labels.map((_,i)=>i+1)}, (_,id)=>[host,...labels][id], new Set(), el=>el, ()=>{});
+      const apply = new Function('op', 'viewFor', 'lists', 'listItem', 'settleValue', 'rowChanged', `switch (op.op) { ${childrenCase} }`);
+      window.setChildren = labels => apply({op:'children',id:0,ids:labels.map((_,i)=>i+1)}, (_,id)=>[host,...labels][id], new Set(), el=>el, ()=>{}, ()=>{});
     }, {styleHooks, childrenCase});
     await run(page);
   } finally {await browser.close();server.stop(true);}

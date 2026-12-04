@@ -591,6 +591,8 @@ package protocol NavigationHosting: AnyObject {
     func projectDialogBar(_ dialog: NodeView, on controller: UIViewController) -> Bool
     /// `dialog`'s sheet has gone: its header shows in the page again.
     func endDialogBar(_ dialog: NodeView)
+    /// Lifted header cover (`HostCover::Bar`, kind 26) for `dialog` before `deliverCovers` lands.
+    func dialogBarCovers(for dialog: NodeView) -> [(UInt32, UInt32)]
     #endif
     #if EXACT_INSPECT
     func barSegment(_ tab: NodeView) -> (control: UIControl, segment: CGRect)?
@@ -733,6 +735,18 @@ package protocol ModalHosting: AnyObject {
     func unmounted()
     #if os(iOS)
     func statusBarChanged()
+    /// Fitted-sheet publication decision for route `routeID` under the owner layout (LLP 1123 D7).
+    func fittedPublication(for routeID: UInt32, view: UIView, block: CGRect) -> FittedPublication?
+    /// Restore any consumed fitted publication flags when `exact_host_covers` is refused.
+    func rollbackFittedPublications()
+    /// Confirm consumed fitted publication flags after `exact_host_covers` succeeds.
+    func commitFittedPublications()
+    /// Re-check fitted sheets after a non-`OwnersIOS.tell()` batch lands (LLP 1123 D7).
+    func refreshFittedSheets()
+    /// Live routes whose fitted modal retired and need a one-shot `fitUnsettled = false` clear.
+    func takeClearedFitUnsettled() -> [UInt32]
+    func rollbackClearedFitUnsettled()
+    func commitClearedFitUnsettled()
     #endif
     var defersFocus: Bool { get }
     var inTransition: Bool { get }
@@ -946,6 +960,7 @@ package final class NoNavigation: NavigationHosting {
         return false
     }
     package func endDialogBar(_ dialog: NodeView) {}
+    package func dialogBarCovers(for dialog: NodeView) -> [(UInt32, UInt32)] { [] }
     #endif
     #if EXACT_INSPECT
     package func barSegment(_ tab: NodeView) -> (control: UIControl, segment: CGRect)? { nil }
@@ -1011,6 +1026,13 @@ package final class NoModals: ModalHosting {
     package func unmounted() {}
     #if os(iOS)
     package func statusBarChanged() {}
+    package func fittedPublication(for routeID: UInt32, view: UIView, block: CGRect) -> FittedPublication? { nil }
+    package func rollbackFittedPublications() {}
+    package func commitFittedPublications() {}
+    package func refreshFittedSheets() {}
+    package func takeClearedFitUnsettled() -> [UInt32] { [] }
+    package func rollbackClearedFitUnsettled() {}
+    package func commitClearedFitUnsettled() {}
     #endif
     package var defersFocus: Bool { false }
     package var inTransition: Bool { false }
