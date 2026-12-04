@@ -6,8 +6,10 @@
 //! colour arithmetic, so host libm rounding cannot change Forma's IR or digests.
 //! Cubes use explicit multiplication rather than `powi`'s unspecified precision.
 
+mod function;
 mod mix;
 mod named;
+pub use function::{function_args, light_dark};
 pub use mix::{hue_arc, mix, HueMethod, Interpolation, MixSpace};
 
 /// A legacy colour: sRGB channels 0–255 and alpha 0–1, non-premultiplied.
@@ -1070,11 +1072,7 @@ pub const PROFILES: [(&str, &str, usize); 12] = [
 /// in CSS: an app's `--Brand` keeps its case. A standard space (`PROFILES`)
 /// is matched in any case and named in lowercase.
 pub fn parse_profiled(input: &str) -> Option<(String, Vec<f64>, f64)> {
-    let s = trim(input);
-    if !s.get(..6)?.eq_ignore_ascii_case("color(") {
-        return None;
-    }
-    let body = s[6..].strip_suffix(')')?.trim_start_matches(SPACE);
+    let body = function_args(trim(input), "color")?.trim_start_matches(SPACE);
     if !body.starts_with("--") || body.contains(',') {
         return None;
     }

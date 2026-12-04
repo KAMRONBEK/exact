@@ -741,14 +741,7 @@ fn keyframe_values(
     };
     let colour = |text: &str| -> Result<(Value, Option<Value>), ParseError> {
         let text = text.trim();
-        if let Some(body) = text
-            .strip_prefix("light-dark(")
-            .and_then(|b| b.strip_suffix(')'))
-        {
-            let parts = split_top_level(body, ',');
-            let [light, night] = parts.as_slice() else {
-                return Err(bad());
-            };
+        if let Some((light, night)) = exact_color::light_dark(text) {
             let light = crate::color::parse(light).ok_or_else(bad)?;
             let night = crate::color::parse(night).ok_or_else(bad)?;
             return Ok((light, Some(night)));

@@ -50,7 +50,7 @@ impl ClipPath {
                 ..Self::default()
             });
         }
-        let inner = css.strip_prefix("path(")?.strip_suffix(')')?.trim();
+        let inner = exact_color::function_args(css, "path")?.trim();
         let (rule, inner) = match inner.split_once(',') {
             Some((rule, rest)) if !rule.trim_start().starts_with(['"', '\'']) => {
                 (FillRule::from_name(rule.trim())?, rest.trim())

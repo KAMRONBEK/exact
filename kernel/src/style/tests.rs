@@ -376,7 +376,7 @@ fn a_colour_row_holds_a_light_dark_pair_and_the_host_resolves_it() {
 }
 
 #[test]
-fn light_dark_is_a_function_name_in_any_case() {
+fn a_function_is_named_in_any_case() {
     // CSS function names are ASCII case-insensitive, as a browser reads them.
     for (upper, lower) in [
         ("Light-Dark(#000, #fff)", "light-dark(#000, #fff)"),
@@ -401,6 +401,9 @@ fn light_dark_is_a_function_name_in_any_case() {
         "linear-gradient(Light-Dark(#000, #fff), red)"
     )
     .is_ok());
+    let path = crate::clip::ClipPath::parse("PATH('M0 0 L10 10')");
+    assert!(path.is_some());
+    assert_eq!(path, crate::clip::ClipPath::parse("path('M0 0 L10 10')"));
 }
 
 #[test]

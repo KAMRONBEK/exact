@@ -165,9 +165,7 @@ fn intern(text: &str, legacy: bool) -> Option<ColorValue> {
         Some(exact_color::Parsed::Legacy(..)) => t.to_ascii_lowercase(),
         _ => w.css(),
     };
-    let (light, dark, canonical, modern) = if let Some(inner) = super::light_dark_args(text) {
-        let comma = super::top_level_comma(inner)?;
-        let (a, b) = (inner[..comma].trim(), inner[comma + 1..].trim());
+    let (light, dark, canonical, modern) = if let Some((a, b)) = exact_color::light_dark(text) {
         let wanted = if legacy {
             !modern(a) && !modern(b) && (unrounded(a) || unrounded(b))
         } else {
