@@ -182,13 +182,53 @@ final class SvgScene {
     /// every frame of the animation inside it, and redrawing its unchanged
     /// gradient card was most of that (467 ms/s on the M1 iPad Pro).
     private var drawn: [Int: Int] = [:]
+    /// Plain `CAShapeLayer`s kept across `park()` so recycled rows with identical shapes skip `CGPath` and layer rebuilds.
+    private var recycledShapes: [(digest: Int, layer: CAShapeLayer, painted: (fill: Bool, stroke: Bool))] = []
+
+    private static let lineCaps: [CAShapeLayerLineCap] = [.butt, .round, .square]
+    private static let lineJoins: [CAShapeLayerLineJoin] = [.miter, .round, .bevel]
+
+    private static func hashTint(_ tint: PlatformColor?, into h: inout Hasher) {
+        guard let tint else { h.combine(0 as UInt8); return }
+        h.combine(1 as UInt8)
+        let cg = tint.cgColor
+        h.combine(cg.colorSpace?.name as String?)
+        if let comps = cg.components {
+            h.combine(comps.count)
+            for c in comps { h.combine(c) }
+        } else {
+            h.combine(cg.hashValue)
+        }
+    }
+
+    private static let knownShapeKeys = [
+        "bl", "cap", "cl", "cs", "dash", "f", "fl", "h", "hp", "inv",
+        "iso", "join", "mk", "ml", "o", "p", "ph", "pn", "po", "pos",
+        "rule", "s", "tf", "w",
+    ]
+
+    private func shapeDigest(_ e: [String: Any], dark: Bool, hitOnly: Bool) -> Int {
+        var h = Hasher()
+        let ignored = (e["a"] != nil ? 1 : 0) + (e["id"] != nil ? 1 : 0) + (e["n"] != nil ? 1 : 0)
+        var matched = 0
+        for k in Self.knownShapeKeys {
+            if let v = e[k] {
+                h.combine(k)
+                CssAnimations.digest(v, into: &h)
+                matched += 1
+            }
+        }
+        if matched != e.count - ignored {
+            h = Hasher()
+            for k in e.keys.sorted() where k != "a" && k != "id" && k != "n" { h.combine(k); CssAnimations.digest(e[k], into: &h) }
+        }
+        h.combine(dark); h.combine(scale); Self.hashTint(tint, into: &h); h.combine(hitOnly)
+        return h.finalize()
+    }
 
     /// Whether shape `id` must be drawn from `e`: it changed, or is new.
     private func drew(_ id: Int, _ e: [String: Any], dark: Bool, hitOnly: Bool) -> Bool {
-        var h = Hasher()
-        for k in e.keys.sorted() where k != "a" { h.combine(k); CssAnimations.digest(e[k], into: &h) }
-        h.combine(dark); h.combine(scale); h.combine(tint.map { "\($0)" }); h.combine(hitOnly)
-        let d = h.finalize()
+        let d = shapeDigest(e, dark: dark, hitOnly: hitOnly)
         if drawn[id] == d { return false }
         drawn[id] = d
         return true
@@ -231,11 +271,15 @@ final class SvgScene {
             painted.removeValue(forKey: id)
             filterShapes.removeValue(forKey: id)?.removeFromSuperlayer()
         }
+        if !recycledShapes.isEmpty {
+            for entry in recycledShapes { entry.layer.removeFromSuperlayer() }
+            recycledShapes.removeAll(keepingCapacity: true)
+        }
         #if os(iOS) || os(tvOS)
         if !rasterizing, blends.contains(content) {
             var h = Hasher()
             CssAnimations.digest(scene, into: &h)
-            h.combine(scale); h.combine(dark); h.combine(tint.map { "\($0)" })
+            h.combine(scale); h.combine(dark); Self.hashTint(tint, into: &h)
             let key = h.finalize()
             if blendKey != key {
                 blended.contents = nil; blendKey = nil
@@ -332,8 +376,54 @@ final class SvgScene {
         #endif
     }
 
+    /// Parked (`NodePool`): stop animations and hide the root while keeping
+    /// plain shape layers and their `drawn` digests warm for the next recycled row.
+    func park() {
+        recycledShapes.removeAll(keepingCapacity: true)
+        for (id, layer) in layers {
+            layer.removeAllAnimations()
+            if let shape = layer as? CAShapeLayer, shape.superlayer === content, shape.mask == nil,
+               shape.sublayers?.isEmpty != false, wrappers[id] == nil, shadows[id] == nil,
+               islands[id] == nil, pictures[id] == nil, filterShapes[id] == nil,
+               let digest = drawn[id], let p = painted[id] {
+                recycledShapes.append((digest, shape, p))
+            } else {
+                layer.removeFromSuperlayer()
+            }
+        }
+        for pair in wrappers.values { pair.outer.removeAllAnimations(); pair.outer.removeFromSuperlayer() }
+        for pair in shadows.values { pair.clip.removeFromSuperlayer() }
+        for f in filterShapes.values { f.removeFromSuperlayer() }
+        layers.removeAll(keepingCapacity: true)
+        drawn.removeAll(keepingCapacity: true)
+        painted.removeAll(keepingCapacity: true)
+        installed.removeAll(keepingCapacity: true)
+        specs.removeAll(keepingCapacity: true)
+        wrappers.removeAll(keepingCapacity: true)
+        wrapSpecs.removeAll(keepingCapacity: true)
+        wrapInstalled.removeAll(keepingCapacity: true)
+        islands.removeAll(keepingCapacity: true)
+        pictures.removeAll(keepingCapacity: true)
+        shadows.removeAll(keepingCapacity: true)
+        filterShapes.removeAll(keepingCapacity: true)
+        #if os(iOS) || os(tvOS)
+        blended.removeFromSuperlayer(); blended.contents = nil; blendKey = nil; blends.styles.removeAll(keepingCapacity: true)
+        for l in live.values { l.stop() }
+        live.removeAll(keepingCapacity: true)
+        #endif
+        pressable.removeAll(keepingCapacity: true)
+        passes.removeAll(keepingCapacity: true)
+        parentOf.removeAll(keepingCapacity: true)
+        nodeOf.removeAll(keepingCapacity: true)
+        node.removeAll(keepingCapacity: true)
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        root.isHidden = true
+        CATransaction.commit()
+    }
+
     /// Everything off (the view is destroyed or parked).
     func reset() {
+        recycledShapes.removeAll()
         for layer in layers.values { layer.removeAllAnimations() }
         content.sublayers?.forEach { $0.removeFromSuperlayer() }
         #if os(iOS) || os(tvOS)
@@ -392,11 +482,27 @@ final class SvgScene {
                 filterShapes.removeValue(forKey: id)?.removeFromSuperlayer()
             }
             let layer: CALayer
+            var precomputedDigest: Int?
             if let existing = layers[id], (existing is CAShapeLayer) != group { layer = existing } else {
                 layers[id]?.removeFromSuperlayer()
-                layer = group ? still(CALayer()) : still(CAShapeLayer())
+                if !group, !recycledShapes.isEmpty, e["fl"] == nil {
+                    let digest = shapeDigest(e, dark: dark, hitOnly: hitOnly)
+                    precomputedDigest = digest
+                    if let hit = recycledShapes.firstIndex(where: { $0.digest == digest }) {
+                        let reused = recycledShapes.remove(at: hit)
+                        layer = reused.layer
+                        drawn[id] = digest
+                        painted[id] = reused.painted
+                    } else {
+                        let reused = recycledShapes.removeLast()
+                        layer = reused.layer
+                        drawn.removeValue(forKey: id)
+                    }
+                } else {
+                    layer = group ? still(CALayer()) : still(CAShapeLayer())
+                    drawn.removeValue(forKey: id)
+                }
                 layers[id] = layer
-                drawn.removeValue(forKey: id)
             }
             layer.opacity = Float(num(e["o"]))
             if let text {
@@ -461,7 +567,7 @@ final class SvgScene {
                     if let old = pictures.removeValue(forKey: id) { old.layer.removeFromSuperlayer(); forget(id) }
                     if let pair = shadows.removeValue(forKey: id) { pair.clip.removeFromSuperlayer() }
                 }
-            } else if let shape = layer as? CAShapeLayer, drew(id, e, dark: dark, hitOnly: hitOnly) {
+            } else if let shape = layer as? CAShapeLayer, (precomputedDigest != nil ? (drawn[id] != precomputedDigest ? { drawn[id] = precomputedDigest; return true }() : false) : drew(id, e, dark: dark, hitOnly: hitOnly)) {
                 shape.path = path(e["p"])
                 let pos = nums(e["pos"])
                 shape.position = pos.count == 2 ? CGPoint(x: pos[0], y: pos[1]) : .zero
@@ -475,8 +581,8 @@ final class SvgScene {
                     : (shape.fillColor != nil || SvgPaint.server(e["f"]) != nil,
                        shape.strokeColor != nil || SvgPaint.server(e["s"]) != nil)
                 shape.lineWidth = CGFloat(num(e["w"]))
-                shape.lineCap = [CAShapeLayerLineCap.butt, .round, .square][min(Int(num(e["cap"])), 2)]
-                shape.lineJoin = [CAShapeLayerLineJoin.miter, .round, .bevel][min(Int(num(e["join"])), 2)]
+                shape.lineCap = Self.lineCaps[min(Int(num(e["cap"])), 2)]
+                shape.lineJoin = Self.lineJoins[min(Int(num(e["join"])), 2)]
                 shape.miterLimit = CGFloat(num(e["ml"]))
                 shape.fillRule = num(e["rule"]) == 1 ? .evenOdd : .nonZero
                 let dash = nums(e["dash"])
@@ -493,11 +599,13 @@ final class SvgScene {
             if let shape = layer as? CAShapeLayer {
                 // A non-scaling stroke: the path is in the content box's
                 // space, and the layer undoes its parents' transforms.
-                shape.setAffineTransform(affine(e["inv"]) ?? .identity)
+                let inv = affine(e["inv"]) ?? .identity
+                if shape.affineTransform() != inv { shape.setAffineTransform(inv) }
             }
             // @ref LLP 1055.000 D10 — a clip is the layer's mask; a mask
             // is an island inside it.
-            layer.mask = SvgPaint.clip(e["cl"]) { path($0) }
+            let nextMask = e["cl"] != nil ? SvgPaint.clip(e["cl"]) { path($0) } : nil
+            if layer.mask !== nextMask { layer.mask = nextMask }
             if !hitOnly, let mk = e["mk"] as? [String: Any] {
                 var h = Hasher()
                 CssAnimations.digest(mk, into: &h)
@@ -523,7 +631,10 @@ final class SvgScene {
             #if os(macOS)
             SvgIsland.blend(placed, mode: Int(num(e["bl"])), isolate: e["iso"] != nil, scale: scale)
             #else
-            blends.styles[ObjectIdentifier(placed)] = SvgBlend.Style(mode: Int(num(e["bl"])), isolate: e["iso"] != nil)
+            let blMode = Int(num(e["bl"])), blIsolate = e["iso"] != nil
+            if blMode != 0 || blIsolate {
+                blends.styles[ObjectIdentifier(placed)] = SvgBlend.Style(mode: blMode, isolate: blIsolate)
+            }
             #endif
             order.append(placed)
         }
@@ -624,6 +735,24 @@ final class SvgHost: SvgScenes {
     func forget(_ id: UInt32) {
         if let scene = scenes.removeValue(forKey: id) { scene.reset(); scene.root.removeFromSuperlayer() }
         payloads.removeValue(forKey: id)
+    }
+
+    func park(_ id: UInt32) -> AnyObject? {
+        payloads.removeValue(forKey: id)
+        guard let scene = scenes.removeValue(forKey: id) else { return nil }
+        scene.park()
+        return scene
+    }
+
+    func rebind(_ parked: AnyObject, as id: UInt32) {
+        guard let scene = parked as? SvgScene else { return }
+        scenes[id] = scene
+    }
+
+    func dropParked(_ parked: AnyObject) {
+        guard let scene = parked as? SvgScene else { return }
+        scene.reset()
+        scene.root.removeFromSuperlayer()
     }
 
     func reset() {

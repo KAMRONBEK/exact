@@ -212,6 +212,9 @@ impl<D: DataSource> Bridge<D> {
         tactic: u32,
     ) -> u32 {
         self.output.clear();
+        if policies[0] == 7 {
+            return self.step_owner_fit(view, lengths[0], lengths[1], policies[1] as usize, tactic);
+        }
         let Some(tactic) = block_tactic(tactic) else {
             return 0;
         };
@@ -233,6 +236,104 @@ impl<D: DataSource> Bridge<D> {
             .flat_map(|v| v.to_le_bytes())
             .collect()
         });
+        self.output.len() as u32
+    }
+
+    /// One candidate step of a multi-sample fitted transaction via `exact_measure_block`
+    /// (`width_policy == 7`, LLP 1123 D7): reads `below`, candidate `HostBlock`, lifted covers,
+    /// and `OwnerUpdate` bytes from `self.input[..len]`, and writes 5 LE words `[value, natural,
+    /// flags, rounds, 0]` to `self.output`. Returns 20 on success or 0 when refused/malformed.
+    fn step_owner_fit(&mut self, view: u32, x: f32, most: f32, len: usize, flags: u32) -> u32 {
+        let Some(bytes) = self.input.get(..len) else {
+            return 0;
+        };
+        if bytes.len() < 28 {
+            return 0;
+        }
+        let u32_at = |off: usize| -> Option<u32> {
+            bytes
+                .get(off..off + 4)
+                .map(|b| u32::from_le_bytes(b.try_into().unwrap()))
+        };
+        let f32_at = |off: usize| u32_at(off).map(f32::from_bits);
+        let (Some(below), Some(bw), Some(bh), Some(bwp), Some(bhp), Some(bt), Some(cover_count)) = (
+            f32_at(0),
+            f32_at(4),
+            f32_at(8),
+            u32_at(12),
+            u32_at(16),
+            u32_at(20),
+            u32_at(24),
+        ) else {
+            return 0;
+        };
+        if bwp > 6 || bhp > 6 {
+            return 0;
+        }
+        let Some(tactic) = block_tactic(bt) else {
+            return 0;
+        };
+        let block = exact_kernel::HostBlock {
+            tactic,
+            width: block_axis(bw, bwp as f32),
+            height: block_axis(bh, bhp as f32),
+        };
+        let mut at = 28usize;
+        let Some(covers_bytes) = (cover_count as usize).checked_mul(8) else {
+            return 0;
+        };
+        if at.checked_add(covers_bytes).is_none_or(|e| e > bytes.len()) {
+            return 0;
+        }
+        let mut covers = Vec::with_capacity(cover_count as usize);
+        for _ in 0..cover_count {
+            let (Some(cid), Some(ckind)) = (u32_at(at), u32_at(at + 4)) else {
+                return 0;
+            };
+            let cover = match ckind {
+                0 => None,
+                2 => Some(exact_kernel::HostCover::Whole),
+                26 => Some(exact_kernel::HostCover::Bar),
+                _ => return 0,
+            };
+            covers.push((cid, cover));
+            at += 8;
+        }
+        let Some(update_len) = u32_at(at).map(|n| n as usize) else {
+            return 0;
+        };
+        at += 4;
+        if at.checked_add(update_len) != Some(bytes.len()) {
+            return 0;
+        }
+        let Ok(update) = exact_kernel::OwnerUpdate::decode(&bytes[at..]) else {
+            return 0;
+        };
+        let shown_fitted = (flags & 1) != 0;
+        let reset = (flags & 2) != 0;
+        let candidate = exact_kernel::FitCandidate {
+            block,
+            update,
+            covers,
+            below,
+        };
+        let Some(step) = self
+            .host
+            .as_mut()
+            .and_then(|h| h.step_owner_fit(view, x, most, shown_fitted, reset, candidate))
+        else {
+            return 0;
+        };
+        let out_flags: u32 =
+            u32::from(step.done) | (u32::from(step.settled) << 1) | (u32::from(step.fast_hit) << 2);
+        let words = [
+            step.value.to_bits(),
+            step.natural.to_bits(),
+            out_flags,
+            step.rounds as u32,
+            0u32,
+        ];
+        self.output = words.iter().flat_map(|w| w.to_le_bytes()).collect();
         self.output.len() as u32
     }
 
@@ -514,6 +615,8 @@ impl BlockChanges {
                 }
                 self.reports.side_bars.push((view, sides));
             }
+            33 => self.reports.fit_unsettled.push((view, edge(8) == 1.0)),
+            34 => self.reports.fit_adopts.push((view, edge(8) == 1.0)),
             _ => return Ok(false),
         }
         Ok(true)

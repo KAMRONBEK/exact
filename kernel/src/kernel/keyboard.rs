@@ -112,7 +112,7 @@ pub(crate) struct Keyboards {
     owners: IdMap<u32, (Keyboard, (f32, f32))>,
     /// The policy; `None` until the host reports one, when the keyboard lays
     /// nothing out, as a host that gives no block lays out as before.
-    policy: Option<KeyboardPolicy>,
+    pub(crate) policy: Option<KeyboardPolicy>,
     /// The session's keyboard, in the document's space, which the boxes
     /// outside every owner read (D7).
     session: Option<Keyboard>,

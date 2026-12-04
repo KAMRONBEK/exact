@@ -15,13 +15,36 @@ struct TextRasterKey: Hashable {
     /// its own, the view's bounds; nil means the box, which is then the
     /// view's bounds.
     var room: CGRect? = nil
-    func hash(into h: inout Hasher) {
-        h.combine(spec)
+    /// Precomputed hash of `(spec, size, box, scale)` so dictionary probes and
+    /// equality checks avoid re-hashing and deep-comparing every `Run` field.
+    private let baseHash: Int
+
+    init(spec: Spec, size: CGSize, box: CGRect, scale: CGFloat, clip: CGRect? = nil, room: CGRect? = nil, specHash: Int? = nil) {
+        self.spec = spec
+        self.size = size
+        self.box = box
+        self.scale = scale
+        self.clip = clip
+        self.room = room
+        var h = Hasher()
+        if let specHash { h.combine(specHash) } else {
+            var sh = Hasher(); sh.combine(spec); h.combine(sh.finalize())
+        }
         h.combine(size.width); h.combine(size.height)
         h.combine(box.minX); h.combine(box.minY); h.combine(box.width); h.combine(box.height)
         h.combine(scale)
+        self.baseHash = h.finalize()
+    }
+
+    func hash(into h: inout Hasher) {
+        h.combine(baseHash)
         if let clip { h.combine(clip.minX); h.combine(clip.minY); h.combine(clip.width); h.combine(clip.height) }
         if let room { h.combine(room.minX); h.combine(room.minY); h.combine(room.width); h.combine(room.height) }
+    }
+
+    static func == (lhs: TextRasterKey, rhs: TextRasterKey) -> Bool {
+        lhs.baseHash == rhs.baseHash && lhs.size == rhs.size && lhs.box == rhs.box && lhs.scale == rhs.scale
+            && lhs.clip == rhs.clip && lhs.room == rhs.room && lhs.spec == rhs.spec
     }
 
     /// This key whatever its room: the kept-pixel cache's (`TextRasterizer.keep`).

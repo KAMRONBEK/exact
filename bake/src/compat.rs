@@ -681,6 +681,8 @@ pub(crate) fn compatibility_with_trust(
             inputs["capabilities"]["defaultMediaArtwork"] = cover.clone();
         }
     }
+    let share_target = manifest.share_target_on(module_platform)?;
+    let raw_share_target = manifest.json.get("share_target").filter(|t| !t.is_null());
     if platform == "android" {
         if let Some(schemes) = manifest.json.pointer("/open_url/schemes") {
             inputs["capabilities"]["openUrlSchemes"] = schemes.clone();
@@ -694,6 +696,9 @@ pub(crate) fn compatibility_with_trust(
         if let Some(locales) = host.get("locales") {
             inputs["androidLocales"] = locales.clone();
         }
+        if raw_share_target.is_some() && share_target.is_none() {
+            inputs["shareTarget"] = Value::Bool(false);
+        }
     }
     // A variant's base identity, which a Rust source naming its own id names
     // (LLP 1030.008 D2); absent otherwise, so no other app's id moves.
@@ -701,9 +706,16 @@ pub(crate) fn compatibility_with_trust(
         inputs["variant"] = variant.clone();
     }
     if matches!(platform, "macos" | "ios") {
-        // A share target's claim is `ExactSharing`'s (LLP 1133.024), which
-        // the composition links for it; an app without one has no key.
-        if let Some(target) = manifest.json.get("share_target").filter(|t| !t.is_null()) {
+        // Absent `shareTarget` keeps origin/main's meaning on every target (none on Apple,
+        // default registration on Android): `hosts` changes compatibility only when it excludes
+        // `ios`/`macos` (dropping `shareTarget`) or `android` (recording `shareTarget: false`),
+        // and leaves `tvos`/`watchos` on their base encoding (LLP 1133.024 D1).
+        let effective = if matches!(module_platform, "ios" | "macos") {
+            share_target
+        } else {
+            raw_share_target
+        };
+        if let Some(target) = effective {
             inputs["shareTarget"] = Value::Bool(true);
             if target.get("claim").and_then(Value::as_str) == Some("acknowledged") {
                 inputs["shareTargetClaim"] = Value::String("acknowledged".into());
@@ -1339,6 +1351,9 @@ mod alternate_icons_tests;
 #[cfg(test)]
 #[path = "compat_file_handlers_tests.rs"]
 mod file_handlers_tests;
+#[cfg(test)]
+#[path = "compat_share_target_tests.rs"]
+mod share_target_tests;
 #[cfg(test)]
 #[path = "compat_watch_sync_tests.rs"]
 mod watch_sync_tests;

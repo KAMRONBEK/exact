@@ -3085,7 +3085,13 @@ any drawn gradient does there.
 
 For scrolling, provide a bound and inspect measured layout. For virtualized
 lists, use `list virtualized=true` (no other tag takes it), one direct keyed
-`for`, and one flow root per row. A vertical list with `appearance="none"`
+`for`, and one flow root per row. On the web, give each row of a
+`role="listbox"` list `role="option"`, on the row itself or on the element named
+by its `swipeContent`. The option reports its position and the size of the full
+list while mounted; native HTML item roles (such as a radio in a `radiogroup`)
+and plain buttons in a menu report the same values. Under a non-list role, an
+element authored with `role="none"` or `role="presentation"` receives no
+generated position. A vertical list with `appearance="none"`
 may also hold fixed content before and after that `for`; a second direct `for`
 needs an element around it (all its rows mount). Fixed content cannot hold a
 virtualized list. Fixed roots require nonnegative margin lengths, including percentages and

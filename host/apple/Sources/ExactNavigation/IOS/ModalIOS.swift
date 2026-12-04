@@ -19,7 +19,26 @@ final class ModalController: UIViewController, UIGestureRecognizerDelegate {
     }
     let routeID: UInt32
     /// The route a `fit-content` detent measures (LLP 1075.003 §9.11).
-    private weak var route: NodeView?
+    weak var route: NodeView?
+    #if os(iOS)
+    /// The presentation's navigation controller (or root route controller), used by `ModalFittedIOS`.
+    weak var sheetNavigation: UIViewController?
+    /// Fitted-sheet transaction state when `usesOwnerLayout && SheetDetents.hasFitContent(detentValue)`.
+    var fitted: FittedSheetTransaction?
+    /// One-shot clear of kernel unsettled state when `fit-content` is removed from a sheet's detents.
+    var clearFittedOnPublish = false
+    var rolledBackClearFitted = false
+    var settlingInitialFit = false
+    var steppingFit = false
+    var sawLayoutDuringStep = false
+    var layingOutMountForFit = false
+    var initialFitRetries = 0
+    var lastInitialFitRefusalInputs: FittedSheetTransaction.Inputs?
+    var fitRefusalRetries = 0
+    var lastFitRefusalInputs: FittedSheetTransaction.Inputs?
+    var waitingForMaximumRefresh = false
+    var lastContainerSize = CGSize.zero
+    #endif
     var retiringRoot: NodeView?
     var retiringNavigation: UIViewController?
     /// The keyboard probe and a freeze's pixels: what this controller adds
@@ -65,7 +84,7 @@ final class ModalController: UIViewController, UIGestureRecognizerDelegate {
         #endif
     }
     /// Presented as a sheet, at whichever of its sizings
-    private var isSheet: Bool { modalPresentationStyle != .overFullScreen }
+    var isSheet: Bool { modalPresentationStyle != .overFullScreen }
     /// The sheet rests at or below its undimmed detent, so it dims nothing and is no modal dialog: the screen under it
     /// stays live (LLP 1123 D7). Its detents ascend, as Exact keeps them.
     var restsUndimmed: Bool {
@@ -86,15 +105,16 @@ final class ModalController: UIViewController, UIGestureRecognizerDelegate {
         guard route.wrote("border_radius_top_left") else { return nil }
         return BorderPaint.radii(route.style, in: route.bounds)[0].width
     }
-    private var detentValue: String?, cornerRadius: CGFloat?, grabberValue: String?
+    var detentValue: String?, grabberValue: String?
+    private var cornerRadius: CGFloat?
     #if !os(tvOS)
-    private var observedMaximum: CGFloat?
+    var observedMaximum: CGFloat?
     private var lastTerminalSync: (CGFloat?, CGFloat?, UIUserInterfaceSizeClass, UIUserInterfaceSizeClass)?
     #endif
     /// The route's other sheet choices as last applied (LLP 1123 D7): the detent it holds the sheet at, its edge
     /// attachment in a compact height, whether it then takes its content's preferred width, and its scroll expansion.
-    private var choices = SheetChoices()
-    private struct SheetChoices: Equatable {
+    var choices = SheetChoices()
+    struct SheetChoices: Equatable {
         var selected: String?, undimmed: String?, edgeAttached: String?, widthFollows: String?, scrollExpands: String?
         init(_ props: [String: String]? = nil) {
             selected = props?["navigationSelectedDetent"].flatMap { $0.isEmpty ? nil : $0 }
@@ -123,6 +143,17 @@ final class ModalController: UIViewController, UIGestureRecognizerDelegate {
         cornerRadius = radius
         grabberValue = grabber
         choices = next
+        var clearedFit = false
+        if usesOwnerLayout {
+            if SheetDetents.hasFitContent(value) {
+                if fitted == nil { fitted = FittedSheetTransaction() }
+                clearFittedOnPublish = false
+            } else if fitted != nil {
+                fitted = nil
+                clearFittedOnPublish = true
+                clearedFit = true
+            }
+        }
         let configure = {
             var activeCount: Int?
             if let route = self.route {
@@ -133,10 +164,11 @@ final class ModalController: UIViewController, UIGestureRecognizerDelegate {
                         node: route,
                         owner: owner,
                         maximum: self.observedMaximum,
-                        observedMaximum: { [weak self] max in self?.observedMaximum = max }
+                        observedMaximum: { [weak self] max in self?.observedMaximum = max },
+                        fitted: self.fitted
                     )
                 }
-                let active = SheetDetents.activeSummary(for: route, on: sheet, maximum: self.observedMaximum)
+                let active = SheetDetents.activeSummary(for: route, on: sheet, maximum: self.observedMaximum, fitted: self.fitted)
                 activeCount = active.activeCount
                 if let held { SheetDetents.hold(sheet, at: held, node: route, owner: owner, active: active) }
                 sheet.largestUndimmedDetentIdentifier = SheetDetents.undimmed(next.undimmed, node: route, owner: owner, active: active)
@@ -150,12 +182,20 @@ final class ModalController: UIViewController, UIGestureRecognizerDelegate {
         }
         if viewIfLoaded?.window != nil { sheet.animateChanges(configure) }
         else { configure() }
+        if usesOwnerLayout, viewIfLoaded?.window != nil {
+            if clearedFit {
+                host?.presenter.owners.publish()
+            } else if fitted != nil {
+                refreshFittedSheet()
+            }
+        }
         #endif
     }
     /// The route's content extent changed: a `fit-content` detent resolves
     /// again, animated as UIKit animates a detent change, in the same sheet.
     func contentChanged() {
         #if !os(tvOS)
+        guard fitted == nil else { return }
         guard isSheet, let sheet = sheetPresentationController,
               (detentValue ?? "").split(separator: " ").contains("fit-content") else { return }
         let update = {
@@ -181,6 +221,7 @@ final class ModalController: UIViewController, UIGestureRecognizerDelegate {
     }
     #if !os(tvOS)
     private func scheduleTerminalSyncIfNeeded() {
+        guard fitted == nil else { return }
         guard isSheet, let sheet = sheetPresentationController, SheetDetents.hasTerminalContent(detentValue) else { return }
         let maxH = observedMaximum ?? sheet.containerView?.safeAreaLayoutGuide.layoutFrame.height
         let key = (maxH, route?.fitContentHeight, traitCollection.horizontalSizeClass, traitCollection.verticalSizeClass)
@@ -252,9 +293,13 @@ final class ModalController: UIViewController, UIGestureRecognizerDelegate {
         // Its presenter's tint, as the root's (LLP 1095 D4): a sheet sits outside it.
         if let tint = ThemeRoles.color("AccentColor", in: view) { view.tintColor = tint }
         paintSurface()
-        registerForTraitChanges([UITraitHorizontalSizeClass.self, UITraitVerticalSizeClass.self]) { (controller: ModalController, _: UITraitCollection) in
+        registerForTraitChanges([UITraitHorizontalSizeClass.self, UITraitVerticalSizeClass.self, UITraitPreferredContentSizeCategory.self, UITraitDisplayScale.self]) { (controller: ModalController, _: UITraitCollection) in
             controller.paintSurface()
-            controller.scheduleTerminalSyncIfNeeded()
+            if controller.usesOwnerLayout, controller.fitted != nil {
+                controller.invalidateMaximumForFit()
+            } else {
+                controller.scheduleTerminalSyncIfNeeded()
+            }
         }
         let probe = UIView()
         probe.isHidden = true
@@ -313,6 +358,17 @@ final class ModalController: UIViewController, UIGestureRecognizerDelegate {
     #endif
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
+        #if os(iOS)
+        if usesOwnerLayout, fitted != nil {
+            if !layingOutMountForFit {
+                layingOutMountForFit = true
+                defer { layingOutMountForFit = false }
+                mount.layoutIfNeeded()
+            }
+            fittedDidLayoutSubviews()
+            if settlingInitialFit { return }
+        }
+        #endif
         // The keyboard probe lays the sheet out as its keyboard layout guide
         // moves, where its routes end (`OwnerBlocks.block`)
         host?.presenter.owners.publish()
@@ -355,7 +411,7 @@ final class ModalController: UIViewController, UIGestureRecognizerDelegate {
 
 // Each boundary owns its native controller and the navigation it mounts;
 // covered owners remain mounted, inert.
-private final class Presentation {
+final class Presentation {
     let controller: ModalController
     let route: NodeView
     let kind: String
@@ -422,7 +478,12 @@ final class ModalHost: NSObject, UIAdaptivePresentationControllerDelegate {
     /// The presenter while allocated; nil if UIKit or a queued block outlived it.
     var livePresenter: Presenter? { presenterRef }
     var presenter: Presenter { presenterRef! }
-    private var layers: [Presentation] = []
+    var layers: [Presentation] = []
+    #if os(iOS)
+    /// Live routes whose fitted modal retired and need a one-shot `fitUnsettled = false` clear (D7).
+    var pendingUnsettledClears: Set<UInt32> = []
+    var rolledBackUnsettledClears: Set<UInt32> = []
+    #endif
     /// Each presentation's controller, bottom first.
     var controllers: [UIViewController] { layers.map(\.controller) }
     // Native dismissal outlives logical removal and reload. Retire from the
@@ -823,6 +884,9 @@ final class ModalHost: NSObject, UIAdaptivePresentationControllerDelegate {
         #endif
         let guarded = zoomGuard === controller
         zoomGuard = nil
+        #if os(iOS)
+        controller.sheetNavigation = navigation
+        #endif
         HostLog.note(presenter.session, "presentation: presenting the \(layer.kind) \(layer.route.props["navigationKey"] ?? "?")")
         owner.present(controller, animated: !ExactEnv.agentFreezes && !presenter.navigation.crossFading) { [weak self, weak presenter = presenterRef, weak layer, weak controller] in
             if guarded { UIView.performWithoutAnimation { controller?.view.alpha = 1 } }
@@ -835,6 +899,7 @@ final class ModalHost: NSObject, UIAdaptivePresentationControllerDelegate {
             if layer.popover != nil { controller?.paintSurface() }
             // Up: what the bar sits over now (LLP 1105 D5).
             presenter.resolveStatusBar()
+            if layers.contains(where: { $0 === layer }) { controller?.refreshFittedSheet() }
             #endif
             DispatchQueue.main.async { [weak self, weak presenter, weak layer] in
                 guard let self, let presenter, let layer else { return }
@@ -876,6 +941,9 @@ final class ModalHost: NSObject, UIAdaptivePresentationControllerDelegate {
             let taken = controller.transitionCoordinator?.animate(alongsideTransition: { _ in show() }, completion: { _ in show() }) ?? false
             if !taken { show() }
         }
+        #if os(iOS)
+        controller.settleInitialFit()
+        #endif
         fit()
         return true
     }
@@ -893,6 +961,14 @@ final class ModalHost: NSObject, UIAdaptivePresentationControllerDelegate {
         if !layer.alreadyDismissed { presenter.cancelPendingFocus() }
         presenter.elementScrolls.cancel(inside: layer.controller.view)
         let controller = layer.controller
+        #if os(iOS)
+        if !resetting,
+           controller.usesOwnerLayout,
+           controller.fitted != nil || controller.clearFittedOnPublish,
+           presenter.views[layer.route.id] === layer.route {
+            pendingUnsettledClears.insert(layer.route.id)
+        }
+        #endif
         layer.presentationsDidDismiss = presenter.menus.retire(over: controller, removing: layer.route)
         presenter.navigationHost.retireNavigation(layer.navigation, preserving: controller.retiringNavigation != nil)
         layers.removeLast()
@@ -1010,7 +1086,11 @@ final class ModalHost: NSObject, UIAdaptivePresentationControllerDelegate {
     /// The sheet went, or never came: its press hands nothing on through it.
     private func endPress(_ layer: Presentation) { presenter.pressHandoff?.drop(layer.route) }
 
+    private var resetting = false
+
     func reset() {
+        resetting = true
+        defer { resetting = false }
         refusedRoute = nil
         zoomGuard = nil
         // Dismiss native owners from the top down, each keeping what it shows
@@ -1022,6 +1102,10 @@ final class ModalHost: NSObject, UIAdaptivePresentationControllerDelegate {
             layer.controller.retiringNavigation = presenter.navigationHost.preserveModalContent(in: layer.controller)
             closeTop(animated: false, refit: false)
         }
+        #if os(iOS)
+        pendingUnsettledClears.removeAll()
+        rolledBackUnsettledClears.removeAll()
+        #endif
     }
 }
 #endif
@@ -1039,6 +1123,7 @@ extension ModalHost: UISheetPresentationControllerDelegate {
         layer.controller.paintSurface()
         // Dragged past its undimmed detent, the sheet begins or ends its modality
         syncBackground(layer)
+        layer.controller.selectedDetentChangedForFit()
     }
 }
 #endif

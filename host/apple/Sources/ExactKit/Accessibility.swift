@@ -20,7 +20,27 @@ extension NodeView {
             guard said?.isEmpty ?? true, actsAsButton || isReorderAccessibilityButton, !isNativeButton, authoredLabel == nil else { return said }
             return onlySymbol?.image?.accessibilityLabel ?? said
         }
-        set { super.accessibilityLabel = newValue; if newValue != nil { a11yTouched = true } }
+        set {
+            super.accessibilityLabel = newValue
+            if newValue != nil {
+                a11yDirty |= A11yDirty.labelOrId
+                more.storedAccessibilityLabel = newValue
+            } else {
+                extras?.storedAccessibilityLabel = nil
+            }
+        }
+    }
+    package override var accessibilityIdentifier: String? {
+        get { super.accessibilityIdentifier }
+        set {
+            super.accessibilityIdentifier = newValue
+            if newValue != nil {
+                a11yDirty |= A11yDirty.labelOrId
+                more.storedAccessibilityIdentifier = newValue
+            } else {
+                extras?.storedAccessibilityIdentifier = nil
+            }
+        }
     }
     /// Its one shown symbol, when it holds no words and no other picture.
     private var onlySymbol: UIImageView? {
@@ -65,9 +85,11 @@ extension NodeView {
         guard !actsAsButton, rangeRole == nil, kind == "image" || props["accessibilityRole"] == "img" else { return }
         let labelled = authoredLabel != nil
         // The getter masks CSS-hidden nodes; their stored exposure still changes.
-        isAccessibilityElement = labelled
-        if accessibilityTraits.contains(.image) != labelled { accessibilityTraits.formSymmetricDifference(.image) }
-        if accessibilityValue != nil { accessibilityValue = nil }
+        if heldAccessibilityElement != labelled { isAccessibilityElement = labelled }
+        if heldAccessibilityTraits.contains(.image) != labelled {
+            accessibilityTraits = heldAccessibilityTraits.symmetricDifference(.image)
+        }
+        if (a11yDirty & A11yDirty.value) != 0, accessibilityValue != nil { accessibilityValue = nil }
     }
     #endif
     /// ARIA disabled applies to focusable descendants, without changing input.
@@ -868,8 +890,8 @@ extension Presenter {
                 if node.accessibilityLabel() != name { node.setAccessibilityLabel(name) }
                 node.lastAccessibilityWrite.hasButtonName = true
                 #else
-                node.accessibilityLabel = node.accessibleName
-                node.a11yTouched = true
+                let name = node.accessibleName
+                if node.extras?.storedAccessibilityLabel != name { node.accessibilityLabel = name }
                 #endif
             }
             if let live = node.livePoliteness {

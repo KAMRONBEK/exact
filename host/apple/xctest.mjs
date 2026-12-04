@@ -364,6 +364,7 @@ export function compileFixtures(root, run, env, dir, prefix, appId) {
   contract([resolve(root, 'host/apple/tests/fixtures/intersect-route.contract'), '-o', env[`${prefix}_INTERSECT_ROUTE_PLAN`] = resolve(dir, 'intersect-route.plan')]);
   // KeyboardSheetIOSTests': a sheet's field, its keyboard toolbar and the keyboard's overlap as a value.
   contract([resolve(root, 'host/apple/tests/fixtures/keyboard-sheet.contract'), '-o', env[`${prefix}_KEYBOARD_SHEET_PLAN`] = resolve(dir, 'keyboard-sheet.plan')]);
+  contract([resolve(root, 'host/apple/tests/fixtures/fitted-sheet-owner.contract'), '-o', env[`${prefix}_FITTED_SHEET_OWNER_PLAN`] = resolve(dir, 'fitted-sheet-owner.plan')]);
   contract([resolve(root, 'host/apple/tests/fixtures/keyboard-toolbar.contract'), '-o', env[`${prefix}_KEYBOARD_TOOLBAR_PLAN`] = resolve(dir, 'keyboard-toolbar.plan')]);
   // PushedNoticeIOSTests': a pushed route whose row above navigationScroll mounts mid-push (#2055).
   contract([resolve(root, 'host/apple/tests/fixtures/pushed-notice.contract'), '-o', env[`${prefix}_PUSHED_NOTICE_PLAN`] = resolve(dir, 'pushed-notice.plan')]);

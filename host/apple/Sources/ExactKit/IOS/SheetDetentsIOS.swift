@@ -19,6 +19,18 @@ package enum SheetDetents {
         isTerminalContent(keptDetents(value, refused: nil))
     }
 
+    /// Whether `value` keeps a `fit-content` stop.
+    package static func hasFitContent(_ value: String?) -> Bool {
+        keptDetents(value, refused: nil).contains { $0.kind == .content }
+    }
+
+    /// The identifier UIKit uses for the `fit-content` stop in `value`, or `nil` when absent.
+    package static func fitContentIdentifier(in value: String?) -> UISheetPresentationController.Detent.Identifier? {
+        let kept = keptDetents(value, refused: nil)
+        let terminal = isTerminalContent(kept)
+        return kept.first(where: { $0.kind == .content }).map { identifier($0, terminalContent: terminal) }
+    }
+
     /// Replacing the resting heights also chooses the initial one. Updating a
     /// grabber on its own preserves the height the person dragged the sheet to.
     /// `above` is what the sheet shows over the node's content: a dialog's bar.
@@ -28,18 +40,19 @@ package enum SheetDetents {
         owner: String,
         maximum: CGFloat? = nil,
         observedMaximum: ((CGFloat) -> Void)? = nil,
+        fitted: FittedSheetTransaction? = nil,
         above: @escaping () -> CGFloat = { 0 }
     ) {
         let value = node.props["navigationDetent"]
         var refused: [(Substring, DetentRefusal)] = []
-        let heights = detents(value, refused: { refused.append(($0, $1)) }, observedMaximum: observedMaximum) { [weak node] in
+        let heights = detents(value, refused: { refused.append(($0, $1)) }, observedMaximum: observedMaximum, fitted: fitted) { [weak node] in
             node?.fitContentHeight.map { $0 > 0 ? $0 + above() : $0 }
         }
         sheet.detents = heights.isEmpty ? [.large()] : heights
         if !refused.isEmpty {
             node.presenter?.session?.log(refusal(detent: value ?? "", words: refused, owner: owner, kept: !heights.isEmpty))
         }
-        let active = activeSummary(for: node, on: sheet, maximum: maximum, above: above())
+        let active = activeSummary(for: node, on: sheet, maximum: maximum, fitted: fitted, above: above())
         let initial = node.props["navigationInitialDetent"] ?? ""
         let opening = resolveIdentifier(of: initial, in: heights.isEmpty ? "large" : value, active: active)
         if !initial.isEmpty, opening == nil {
@@ -107,6 +120,7 @@ package enum SheetDetents {
         for node: NodeView,
         on sheet: UISheetPresentationController,
         maximum: CGFloat?,
+        fitted: FittedSheetTransaction? = nil,
         above: CGFloat = 0
     ) -> ActiveSummary {
         let kept = keptDetents(node.props["navigationDetent"], refused: nil)
@@ -121,7 +135,7 @@ package enum SheetDetents {
             return ActiveSummary(activeCount: kept.count, terminalContentIdentifier: fitId, droppedIdentifiers: [], droppedWords: [])
         }
         let content = node.fitContentHeight.map { $0 > 0 ? $0 + above : $0 }
-        let rawCeiling = rawCeilingHeight(content, maximum: maxH)
+        let rawCeiling = fitted?.membershipValue(maximum: maxH, above: above) ?? rawCeilingHeight(content, maximum: maxH)
         let verticalSizeClass = sheet.containerView?.traitCollection.verticalSizeClass
             ?? sheet.presentedViewController.traitCollection.verticalSizeClass
         var droppedIds: Set<UISheetPresentationController.Detent.Identifier> = []
@@ -154,9 +168,10 @@ package enum SheetDetents {
         scrollExpands: String? = nil,
         undimmed undimmedWord: String? = nil,
         syncUndimmed: Bool = true,
+        fitted: FittedSheetTransaction? = nil,
         above: CGFloat = 0
     ) {
-        let active = activeSummary(for: node, on: sheet, maximum: maximum, above: above)
+        let active = activeSummary(for: node, on: sheet, maximum: maximum, fitted: fitted, above: above)
         updateGrabber(grabber, on: sheet, activeCount: active.activeCount, scrollExpands: scrollExpands)
         if syncUndimmed {
             sheet.largestUndimmedDetentIdentifier = undimmed(undimmedWord, node: node, owner: owner, active: active)
@@ -188,6 +203,7 @@ package enum SheetDetents {
         _ value: String?,
         refused: ((Substring, DetentRefusal) -> Void)? = nil,
         observedMaximum: ((CGFloat) -> Void)? = nil,
+        fitted: FittedSheetTransaction? = nil,
         content: @escaping () -> CGFloat?
     ) -> [UISheetPresentationController.Detent] {
         let kept = keptDetents(value, refused: refused)
@@ -198,19 +214,23 @@ package enum SheetDetents {
             if terminal {
                 if word.kind == .content {
                     return .custom(identifier: id) { context in
-                        observedMaximum?(context.maximumDetentValue)
+                        observeMaximum(context, observedMaximum)
+                        if let fitted {
+                            return MainActor.assumeIsolated { fitted.detentValue(maximum: context.maximumDetentValue) }
+                        }
                         return ceilingHeight(content(), maximum: context.maximumDetentValue)
                     }
                 }
                 // Returning `nil` from a UIKit `.custom` resolver marks that detent inactive.
                 return .custom(identifier: id) { context in
-                    observedMaximum?(context.maximumDetentValue)
+                    observeMaximum(context, observedMaximum)
                     guard let base = resolvedHeight(
                         word,
                         maximum: context.maximumDetentValue,
                         verticalSizeClass: context.containerTraitCollection.verticalSizeClass
                     ) else { return nil }
-                    let rawCeiling = rawCeilingHeight(content(), maximum: context.maximumDetentValue)
+                    let rawCeiling = fitted.map { f in MainActor.assumeIsolated { f.membershipValue(maximum: context.maximumDetentValue) } }
+                        ?? rawCeilingHeight(content(), maximum: context.maximumDetentValue)
                     return base < rawCeiling - 0.5 ? base : nil
                 }
             }
@@ -235,11 +255,25 @@ package enum SheetDetents {
                 // box (the sheet) does not change; before it is measured,
                 // the sheet's maximum.
                 return .custom(identifier: id) { context in
-                    observedMaximum?(context.maximumDetentValue)
+                    observeMaximum(context, observedMaximum)
+                    if let fitted {
+                        return MainActor.assumeIsolated { fitted.detentValue(maximum: context.maximumDetentValue) }
+                    }
                     return ceilingHeight(content(), maximum: context.maximumDetentValue)
                 }
             }
         }
+    }
+
+    private static let uiKitBundle = Bundle(for: UISheetPresentationController.self)
+
+    /// Record UIKit's real `maximumDetentValue`, ignoring synthetic probe contexts (`resolvedValue(in:)`).
+    private static func observeMaximum(
+        _ context: any UISheetPresentationControllerDetentResolutionContext,
+        _ observer: ((CGFloat) -> Void)?
+    ) {
+        guard let observer, let cls = type(of: context) as? AnyClass, Bundle(for: cls) == uiKitBundle else { return }
+        observer(context.maximumDetentValue)
     }
 
     private static func resolveIdentifier(

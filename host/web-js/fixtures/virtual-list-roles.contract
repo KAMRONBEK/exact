@@ -1,0 +1,175 @@
+// Each item comment gives: list test ID, owner role, item role, role element, and position bearer.
+routes nav
+  home "/" render=build activate=idle
+    fresh "/fresh" render=client
+
+shape Viewport
+  width: number
+
+component Page
+  resource viewport = exactViewport() as shape Viewport
+  derive wide = viewport.width >= 640
+  state swapped = false
+  state opened = true
+  state size = 200
+  state start = 0
+  state unknownRole = "future-role"
+  action noop
+    let unchanged = 0
+  action ignoreKey(name: string)
+    let unchanged = name
+  action replaceRows
+    swapped = true
+  action prepend
+    size = 201
+    start = -1
+  view
+    column
+      button "Replace" press=replaceRows testId="replace-rows"
+      button "Prepend" press=prepend testId="prepend"
+      // item inferred-menu menu menuitem item item
+      list virtualized=true appearance="none" role=(swapped ? "group" : "menu") key=ignoreKey height=96 width="20rem" estimated-item-height=32 testId="inferred-menu"
+        for n in range(size) key=(n + start)
+          button `Row ${n + start}` press=noop testId="item" height=32
+      column role=(swapped ? "region" : "menu")
+        // item menu-group group menuitem item -
+        list virtualized=true appearance="none" role="group" key=ignoreKey height=96 width="20rem" estimated-item-height=32 testId="menu-group"
+          for n in range(size) key=(n + start)
+            button `Row ${n + start}` press=noop testId="item" height=32
+        if opened
+          // item conditional-menu-group group menuitem item -
+          list virtualized=true appearance="none" role="group" key=ignoreKey height=96 width="20rem" estimated-item-height=32 testId="conditional-menu-group"
+            for n in range(size) key=(n + start)
+              button `Row ${n + start}` press=noop testId="item" height=32
+      // item plain listbox option item item
+      list virtualized=true appearance="none" role="listbox" aria-label="Virtual options" key=ignoreKey height=96 width="20rem" estimated-item-height=32 testId="plain"
+        for n in range(size) key=(n + start)
+          text `Virtual option ${n + start}` role="option" testId="item" height=32
+      // item delete listbox option item item
+      list virtualized=true role="listbox" key=ignoreKey height=96 width="20rem" estimated-item-height=32 testId="delete"
+        for n in range(size) key=(n + start)
+          row role="option" delete=noop testId="item" height=32
+            text `Row ${n + start}`
+      // item swipe listbox option item item
+      list virtualized=true appearance="none" role="listbox" key=ignoreKey height=96 width="20rem" estimated-item-height=32 testId="swipe"
+        for n in range(size) key=(n + start)
+          scroll role="option" testId="item" height=32 swipeContent=`swipe-body-${n + start}` swipeTrailing=`swipe-action-${n + start}` display="flex" overflow-x="scroll" overflow-y="hidden"
+            row id=`swipe-body-${n + start}` width="100%" flex-shrink=0
+              text `Row ${n + start}`
+            button id=`swipe-action-${n + start}` press=noop
+              text "Delete"
+      // item missing listbox - - -
+      list virtualized=true appearance="none" role="listbox" key=ignoreKey height=96 width="20rem" estimated-item-height=32 testId="missing"
+        for n in range(size) key=(n + start)
+          column testId="item" height=32
+            text `Row ${n + start}`
+      // item list list listitem wrapper wrapper
+      list virtualized=true appearance="none" key=ignoreKey height=96 width="20rem" estimated-item-height=32 testId="list"
+        for n in range(size) key=(n + start)
+          text `Row ${n + start}` testId="item" height=32
+      // item replace listbox option part part
+      list virtualized=true appearance="none" role="listbox" key=ignoreKey height=96 width="20rem" estimated-item-height=32 testId="replace"
+        for n in range(size) key=(n + start)
+          scroll height=32 swipeContent=`replace-body-${n + start}` swipeTrailing=`replace-action-${n + start}` display="flex" overflow-x="scroll" overflow-y="hidden"
+            if swapped
+              row id=`replace-body-${n + start}` width="100%" flex-shrink=0 role="option" testId="replacement"
+                text `Row ${n + start}`
+            else
+              row id=`replace-body-${n + start}` width="100%" flex-shrink=0 role="option" testId="part"
+                text `Row ${n + start}`
+            button id=`replace-action-${n + start}` press=noop
+              text "Delete"
+      // item nested listbox option part part
+      list virtualized=true appearance="none" role="listbox" key=ignoreKey height=96 width="20rem" estimated-item-height=32 testId="nested"
+        for n in range(size) key=(n + start)
+          scroll height=32 swipeContent=`nested-body-${n + start}` swipeTrailing=`nested-action-${n + start}` overflow-x="scroll" overflow-y="hidden"
+            row
+              if swapped
+                row id=`nested-body-${n + start}` role="option" testId="replacement"
+                  text `Row ${n + start}`
+              else
+                row id=`nested-body-${n + start}` role="option" testId="part"
+                  text `Row ${n + start}`
+              button id=`nested-action-${n + start}` press=noop
+                text "Delete"
+      // item transfer listbox option scroller scroller
+      list virtualized=true appearance="none" role="listbox" key=ignoreKey height=96 width="20rem" estimated-item-height=32 testId="transfer"
+        for n in range(size) key=(n + start)
+          scroll role=(wide ? "presentation" : "option") testId="scroller" height=32 swipeContent=`transfer-body-${n + start}` swipeTrailing=`transfer-action-${n + start}` display="flex" overflow-x="scroll" overflow-y="hidden"
+            row id=`transfer-body-${n + start}` role=(wide ? "option" : "presentation") testId="content" width="100%" flex-shrink=0
+              text `Row ${n + start}`
+            button id=`transfer-action-${n + start}` press=noop
+              text "Delete"
+      // item menu menu menuitemcheckbox item item
+      list virtualized=true appearance="none" role="menu" key=ignoreKey height=96 width="20rem" estimated-item-height=32 testId="menu"
+        for n in range(size) key=(n + start)
+          text `Row ${n + start}` role="menuitemcheckbox" aria-checked=false testId="item" height=32
+      // item grid grid row item item
+      list virtualized=true appearance="none" role="grid" key=ignoreKey height=96 width="20rem" estimated-item-height=32 testId="grid"
+        for n in range(size) key=(n + start)
+          row role="row" testId="item" height=32
+            text `Row ${n + start}` role="gridcell"
+      // item native-radio radiogroup radio item item
+      list virtualized=true appearance="none" role="radiogroup" key=ignoreKey height=96 width="20rem" estimated-item-height=32 testId="native-radio"
+        for n in range(size) key=(n + start)
+          input type="radio" aria-label=`Row ${n + start}` testId="item" height=32
+      // item presentational-radio radiogroup - - -
+      list virtualized=true appearance="none" role="radiogroup" key=ignoreKey height=96 width="20rem" estimated-item-height=32 testId="presentational-radio"
+        for n in range(size) key=(n + start)
+          input type="radio" role="presentation" disabled=swapped testId="item" height=32
+      // item native-article feed article item item
+      list virtualized=true appearance="none" role="feed" key=ignoreKey height=96 width="20rem" estimated-item-height=32 testId="native-article"
+        for n in range(size) key=(n + start)
+          article testId="item" height=32
+            text `Row ${n + start}`
+      // item named-article feed - - -
+      list virtualized=true appearance="none" role="feed" key=ignoreKey height=96 width="20rem" estimated-item-height=32 testId="named-article"
+        for n in range(size) key=(n + start)
+          article role="none" aria-label=`Row ${n + start}` testId="item" height=32
+            text `Row ${n + start}`
+      // item presentational-article feed - - -
+      list virtualized=true appearance="none" role="feed" key=ignoreKey height=96 width="20rem" estimated-item-height=32 testId="presentational-article"
+        for n in range(size) key=(n + start)
+          article role="none" testId="item" height=32
+            text `Row ${n + start}`
+      // item overridden-article feed - - -
+      list virtualized=true appearance="none" role="feed" key=ignoreKey height=96 width="20rem" estimated-item-height=32 testId="overridden-article"
+        for n in range(size) key=(n + start)
+          article role="region" testId="item" height=32
+            text `Row ${n + start}`
+      // item unknown-owner future-role - - -
+      list virtualized=true appearance="none" role=unknownRole key=ignoreKey height=96 width="20rem" estimated-item-height=32 testId="unknown-owner"
+        for n in range(size) key=(n + start)
+          text `Row ${n + start}` testId="item" height=32
+      // item tree tree treeitem item -
+      list virtualized=true appearance="none" role="tree" key=ignoreKey height=96 width="20rem" estimated-item-height=32 testId="tree"
+        for n in range(size) key=(n + start)
+          text `Row ${n + start}` role="treeitem" aria-level=2 testId="item" height=32
+      // item keyed-article feed - - -
+      list virtualized=true appearance="none" role="feed" key=ignoreKey height=96 width="20rem" estimated-item-height=32 testId="keyed-article"
+        for n in range(size) key=(n + start)
+          article role="none" key=ignoreKey testId="item" height=32
+            text `Row ${n + start}`
+      // item unhidden-article feed - - -
+      list virtualized=true appearance="none" role="feed" key=ignoreKey height=96 width="20rem" estimated-item-height=32 testId="unhidden-article"
+        for n in range(size) key=(n + start)
+          article role="none" aria-hidden=false testId="item" height=32
+            text `Row ${n + start}`
+      // item presentational-list-row list listitem wrapper wrapper
+      list virtualized=true appearance="none" key=ignoreKey height=96 width="20rem" estimated-item-height=32 testId="presentational-list-row"
+        for n in range(size) key=(n + start)
+          text `Row ${n + start}` role="presentation" tabindex=-1 testId="item" height=32
+      // item button-article feed - - -
+      list virtualized=true appearance="none" role="feed" key=ignoreKey height=96 width="20rem" estimated-item-height=32 testId="button-article"
+        for n in range(size) key=(n + start)
+          scroll height=32 swipeContent=`button-article-body-${n + start}` swipeTrailing=`button-article-action-${n + start}` overflow-x="scroll" overflow-y="hidden"
+            button press=noop
+              article id=`button-article-body-${n + start}` testId="item"
+                text `Row ${n + start}`
+            button id=`button-article-action-${n + start}` press=noop
+              text "Delete"
+      // item presentational-list-delete list listitem wrapper wrapper
+      list virtualized=true key=ignoreKey height=96 width="20rem" estimated-item-height=32 testId="presentational-list-delete"
+        for n in range(size) key=(n + start)
+          row role="presentation" delete=noop testId="item" height=32
+            text `Row ${n + start}`

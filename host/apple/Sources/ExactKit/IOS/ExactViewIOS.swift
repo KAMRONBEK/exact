@@ -920,6 +920,7 @@ public final class ExactView: UIView {
         change.blocks = presenter.owners.takeChanges()
         // The runtime took none of the blocks a refused change carried
         if session.view(change, fold: keyed) { presenter.owners.callRefused() }
+        else { presenter.owners.callCommitted() }
         // Scale reports also lay out the native container, so size goes first.
         fitDisplay()
         if change.insets != nil || resized { session.natives.scopesChanged() }
@@ -929,6 +930,9 @@ public final class ExactView: UIView {
         }
         if keyboard.changed || resized {
             presenter.menus.rehostPopovers()
+            #if os(iOS)
+            if session.ownerLayout { presenter.dialogs.refreshFittedSheets() }
+            #endif
             if session.fillInFlight { presenter.owners.revealOnceTold() }
             if presenter.revealEditorAsTheKeysMove() { presenter.owners.clearDeferredTermsChanged() }
         }

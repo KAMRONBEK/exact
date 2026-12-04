@@ -5,6 +5,7 @@ import { applyProps, nativeCreate, listView, appSource, syncMedia, forgetList, s
 import { attach, rootStop } from "./input.js";
 import { flowBatch } from "./flow.js";
 import { loadOnce } from '../load-once.js';
+import { adoptVirtualRowPosition, syncVirtualRow, virtualRowFor, virtualRowRoleAttr } from "../navigation.js";
 
 // The page's storage service for a Rust source's requests, made at the first one, for this incarnation's requests.
 async function storageService(requestIncarnation) {
@@ -62,7 +63,7 @@ function move(parent, child, ref) {
 }
 /** Before the batch's exit ghosts, destroys and lists, each mover whose shown parent changed waits in the holder,
  * where one shown nowhere stays; `later` takes the ones this batch has yet to make. */
-function holdMovers(op, later) {
+function holdMovers(op, later, rowChanged) {
   for (const [id, parent] of op.movers) {
     const el = views.get(id);
     if (!el) {
@@ -70,6 +71,7 @@ function holdMovers(op, later) {
         later.push(id);
       }
     } else if (el.parentNode !== holder && el.parentNode !== (parent === null ? portalHolder() : views.get(parent))) {
+      rowChanged?.(el.parentElement);
       move(portalHolder(), el, null);
     }
   }
@@ -96,11 +98,17 @@ function apply(batch) {
   // Hidden movers this batch makes: to the holder once it has made them.
   const hiddenLater = [];
   let holding = false;
+  let virtualRows;
+  const rowChanged = (el) => {
+    if (!el || (!lists.size && !el.$listPosition)) return;
+    const wrapper = virtualRowFor(el);
+    if (wrapper) (virtualRows ??= new Set()).add(wrapper);
+  };
   // Retire before teardown blur. Keep removed descendants attached to their removed parent for the outgoing focusout; presence reads leaving boxes before any op (LLP 1063).
   for (const op of batch.ops ?? []) {
     if (op.op === "hold") {
       holding = true;
-      holdMovers(op, hiddenLater);
+      holdMovers(op, hiddenLater, rowChanged);
     }
     if (op.op === "destroy") {
       const el = views.get(op.id);
@@ -187,6 +195,7 @@ function apply(batch) {
           // Canvas overlays use a div; data-surface is the host-owned drawing leaf.
           const adopted = host.page?.adopting?.get(op.id);
           const el = adopted ?? (op.ns ? document.createElementNS(op.ns, op.tag) : document.createElement(op.tag === "canvas" ? "div" : op.tag));
+          if (adopted) adoptVirtualRowPosition(el);
           // an adopted document's element (LLP 1048.000 D6); SVG in its namespace (LLP 1055 D4)
           if (op.tag === "canvas" && el.firstElementChild?.dataset.surface === undefined) {
             const surface = document.createElement("canvas");
@@ -212,17 +221,25 @@ function apply(batch) {
             nativeCreate(el, op.id);
           }
           listView(el, op.id, collectionOp?.items.some((item) => item.view === op.id));
+          if (el.$listPosition) rowChanged(el);
           break;
         }
         case "props": {
           const el = viewFor("props", op.id);
           if (el) {
             applyProps(el, op.set, op.clear);
-            if (op.set?.role !== undefined || op.clear?.includes("role")) {
-              syncListItemRoles(el);
-            } else if ((op.set?.popover !== undefined || op.clear?.includes("popover")) && el.parentElement?.hasAttribute("data-exact-list-item")) {
-              listItem(el);
+            const roleChanged = op.set?.role !== undefined || op.clear?.includes("role");
+            const popoverChanged = op.set?.popover !== undefined || op.clear?.includes("popover");
+            const hrefChanged = op.set?.href !== undefined || op.clear?.includes("href");
+            if (roleChanged) syncListItemRoles(el);
+            else if (popoverChanged && el.parentElement?.hasAttribute("data-exact-list-item")) listItem(el);
+            if (roleChanged || popoverChanged || hrefChanged) {
+              for (const list of lists.keys()) if (list === el || el.contains(list)) {
+                for (const child of list.children) if (child.$listPosition) rowChanged(child);
+              }
             }
+            if (el.$listPosition || (lists.size && ((op.set && Object.keys(op.set).some(virtualRowRoleAttr))
+                || op.clear?.some(virtualRowRoleAttr)))) rowChanged(el);
             if (el.hasAttribute("data-time-reservation") || el.exactLiveTime) {
               loadLiveTime(el);
             }
@@ -275,6 +292,12 @@ function apply(batch) {
               cursor = skip(cursor.nextElementSibling);
               continue;
             }
+            if (child.$listPosition && child.parentElement !== el) rowChanged(child);
+            if (lists.size && child.parentElement !== el) {
+              for (const list of lists.keys()) if (list === child || child.contains(list)) {
+                for (const row of list.children) if (row.$listPosition) rowChanged(row);
+              }
+            }
             if (child.parentElement?.hasAttribute("data-exact-portals")) {
               move(el, child, cursor);
             } else {
@@ -287,6 +310,7 @@ function apply(batch) {
             cursor = next;
           }
           settleValue(el);
+          rowChanged(el);
           // a select shows its committed value among its new options
           break;
         }
@@ -1002,6 +1026,7 @@ function apply(batch) {
       console.error(`exact: ${String(op?.op ?? "unknown")} op failed`, e);
     }
   }
+  if (virtualRows) for (const wrapper of virtualRows) syncVirtualRow(wrapper);
   if (agentKeepsStore) {
     pendingStore.flush();
   }

@@ -1395,19 +1395,7 @@ public final class ExactSession {
         if view.error == nil, let screen = geometry.screen { screenSize = screen }
         return view.error == nil && segments.error == nil
     }
-    /// What changed of the view (`Runtime.ViewChange`); the window's size is what every viewport unit resolves against everywhere (LLP 1075.003 §9.11).
-    /// `fold`: a fold on the kernel's grid whose rects go with the change (a keyboard's), kept as `segments` keeps one. True where the runtime refused the change whole (`Batch.refused`).
-    @discardableResult func view(_ change: Runtime.ViewChange, fold: ViewportFold? = nil) -> Bool {
-        var change = change; change.segments = fold?.rects
-        guard booted, state != .destroyed, !change.isEmpty else { return false }
-        if let screen = change.screen { screenSize = screen }
-        let batch = runtime.view(change); let refused = batch.refused || batch.held || batch.busy || batch.error != nil
-        if let fold, batch.error == nil { presenter.fold = fold }
-        applyUnlessEmpty(batch, scrolled: true, resized: change.size != nil)
-        if let kb = change.keyboard { recordKeyboardCommit(Double(kb), refused: refused) }
-        return refused
-    }
-    private(set) var screenSize: CGSize? // the screen last told, for the agent's synthetic segments
+    var screenSize: CGSize? // the screen last told, for the agent's synthetic segments
     /// The appearance last reported for the session, and each node view found painting motion in another (a sheet's override, say), by id.
     var schemeDark: Bool?
     var viewDark: [UInt32: Bool] = [:]

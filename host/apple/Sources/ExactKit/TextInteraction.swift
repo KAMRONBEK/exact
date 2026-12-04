@@ -179,12 +179,17 @@ extension NodeView {
         // UIKit does not visit a container's children when it is itself an
         // accessibility element. Expose the paragraph plus its link/atom targets.
         // An image in the text is read in its words (LLP 1011.002 D4): no run of its own.
-        isAccessibilityElement = interactiveRuns.isEmpty && !hasReaderAtoms
-        accessibilityTraits.insert(.staticText)
+        let wantElement = interactiveRuns.isEmpty && !hasReaderAtoms
+        if heldAccessibilityElement != wantElement { isAccessibilityElement = wantElement }
+        let currentTraits = heldAccessibilityTraits
+        var nextTraits = currentTraits
+        nextTraits.insert(.staticText)
         // A heading says so, as on the web and macOS (found by `tree --ax` parity, LLP 1080.002).
-        if headingLevel != nil { accessibilityTraits.insert(.header) } else { accessibilityTraits.remove(.header) }
-        accessibilityLabel = label
-        accessibilityValue = spokenValue
+        if headingLevel != nil { nextTraits.insert(.header) } else { nextTraits.remove(.header) }
+        if nextTraits != currentTraits { accessibilityTraits = nextTraits }
+        if extras?.storedAccessibilityLabel != label { accessibilityLabel = label }
+        let value = spokenValue
+        if value != nil || (a11yDirty & A11yDirty.value) != 0 { accessibilityValue = value }
         #endif
     }
     func textAccessibilityChildren() -> [Any]? {
