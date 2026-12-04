@@ -318,11 +318,40 @@ fn unbase64(text: &str) -> Option<Vec<u8>> {
     Some(out)
 }
 
+/// Ends an open: its reader, then its handle.
+fn end(mut o: Open) {
+    o.stop.store(true, Ordering::Relaxed);
+    let handle = o.handle.0;
+    if let Some(reader) = o.reader.take() {
+        // SAFETY: the handle stays open until the reader has returned.
+        stop_reader(reader, || unsafe {
+            CancelIoEx(handle, std::ptr::null_mut());
+        });
+    }
+    // SAFETY: no reader is left to use the handle; closed once.
+    unsafe { CloseHandle(handle) };
+}
+
+/// Ends the open of device `id` once its reader saw the device go, as macOS drops it at the removal: the device
+/// plugged in again opens afresh, and the connections the old open served read closed, so their close gives back
+/// no lease of the new one.
+fn reap(opens: &mut BTreeMap<String, Open>, connections: &mut BTreeMap<String, Connection>, id: &str) {
+    if opens.get(id).is_some_and(|o| o.log.lock().unwrap_or_else(|e| e.into_inner()).gone) {
+        if let Some(o) = opens.remove(id) {
+            end(o);
+        }
+        for c in connections.values_mut().filter(|c| c.device.id == id) {
+            c.open = false;
+        }
+    }
+}
+
 impl Hid {
     fn open(&mut self, id: &str) -> Json {
         let Some(device) = devices().into_iter().find(|d| d.id == id) else {
             return json!({ "error": "NotFoundError" });
         };
+        reap(&mut self.opens, &mut self.connections, id);
         if !self.opens.contains_key(id) {
             let Some(h) = open_path(&device.path, GENERIC_READ | GENERIC_WRITE) else {
                 return json!({ "error": "NetworkError", "message": std::io::Error::last_os_error().to_string() });
@@ -395,17 +424,9 @@ impl Hid {
         if let Some(o) = self.opens.get_mut(&id) {
             o.leases -= 1;
             if o.leases == 0 {
-                o.stop.store(true, Ordering::Relaxed);
-                let handle = o.handle.0;
-                if let Some(reader) = o.reader.take() {
-                    // SAFETY: the handle stays open until the reader has returned.
-                    stop_reader(reader, || unsafe {
-                        CancelIoEx(handle, std::ptr::null_mut());
-                    });
+                if let Some(o) = self.opens.remove(&id) {
+                    end(o);
                 }
-                // SAFETY: no reader is left to use the handle; closed once.
-                unsafe { CloseHandle(handle) };
-                self.opens.remove(&id);
             }
         }
         self.context.changed("hid.hidConnection");
@@ -490,6 +511,27 @@ mod tests {
         log.lock().unwrap().gone = true;
         assert_eq!(c.state(), json!({ "open": false, "connected": false }));
         assert_eq!(c.reports(&all)["interrupted"], json!(true));
+    }
+
+    /// A device unplugged under a connection and plugged in again opens afresh: the open its reader saw go is
+    /// ended, and its connection reads closed; an open whose device is still there is kept.
+    #[test]
+    fn a_device_that_went_is_opened_afresh() {
+        use std::os::windows::io::IntoRawHandle;
+        let id = r"\\?\hid#vid_1234&pid_5678#1&2&0&0000#{4d1e55b2-f16f-11cf-88cb-111111000030}";
+        let log = Arc::new(Mutex::new(Log::default()));
+        let handle = std::fs::File::open(std::env::current_exe().unwrap()).unwrap().into_raw_handle();
+        let open = Open { handle: Arc::new(Shared(handle)), log: log.clone(), stop: Arc::new(AtomicBool::new(false)), reader: None, leases: 1 };
+        let mut opens = BTreeMap::from([(id.to_owned(), open)]);
+        let connection = Connection { device: Device { id: id.into(), ..device() }, open: true, log: log.clone(), readers: BTreeMap::new() };
+        let mut connections = BTreeMap::from([("hid-1".to_owned(), connection)]);
+        reap(&mut opens, &mut connections, id);
+        assert!(opens.contains_key(id) && connections["hid-1"].open, "still plugged in");
+        log.lock().unwrap().gone = true;
+        reap(&mut opens, &mut connections, id);
+        assert!(opens.is_empty(), "the next open opens the device again");
+        assert!(!connections["hid-1"].open, "a close of the old connection gives back nothing");
+        assert_eq!(connections["hid-1"].state(), json!({ "open": false, "connected": false }));
     }
 
     /// A reader that enters its read after the first cancel was made, as one between its `stop` check and its
