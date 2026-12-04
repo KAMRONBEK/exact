@@ -26,6 +26,14 @@ export function acceptUTI(entry) {
 
 /** Reserved query parameter name carrying a launch-bound share token under `claim: "acknowledged"` (LLP 1133.024 D1, D3). */
 export const RESERVED_SHARE_ID_PARAM = '_exact_share';
+/** Hosts that register a `share_target` (LLP 1133.024 D6). */
+export const SHARE_TARGET_HOSTS = ['ios', 'macos', 'android', 'web'];
+
+/** Whether `target` registers on `host`. Omitting `hosts` registers on every supporting host. */
+export function shareTargetOn(target, host) {
+  if (!SHARE_TARGET_HOSTS.includes(host)) throw new Error(`share_target: unknown host ${host}`);
+  return Boolean(target && (target.hosts === undefined || (Array.isArray(target.hosts) && target.hosts.includes(host))));
+}
 
 /** What the bake refuses in a manifest's `share_target`: an `accept` entry no host maps, files without
  * `POST` and multipart, a parameter name used twice or reserved, `claim: "acknowledged"` beside `handle`,
@@ -64,7 +72,7 @@ export const appleSharePage = target => !!target.params?.url;
 /** The web's member (D6): always GET with the text members, since a POST share needs a service worker (LLP 1030
  * D1); `notes` says what was rewritten, for the build to print. */
 export function webShareTarget(target, notes = []) {
-  if (!target) return null;
+  if (!shareTargetOn(target, 'web')) return null;
   const { title, text, url, files } = target.params ?? {};
   if (target.method === 'POST') notes.push('share_target: the web member is published as GET; a POST share needs a service worker (LLP 1133.024 D6)');
   if (files?.length) notes.push('share_target: the web member leaves out params.files; file shares on the web wait for a service worker (LLP 1133.024 §19 question 4)');
@@ -99,10 +107,17 @@ export function appleActivationRule(target) {
 export const appleShareMembers = target => (target.params?.files ?? []).map(f => ({ name: f.name, types: [...new Set(list(f.accept).map(acceptUTI))] }));
 
 /** The app's `share_target`, which the driver hands the host with each share. */
-export function appShareTarget(app) {
-  const { dir } = resolveApp(app);
-  const target = JSON.parse(readFileSync(join(dir, 'app.json'), 'utf8')).share_target;
-  if (!target) throw new Error(`share: ${join(dir, 'app.json')} declares no share_target (LLP 1133.024 D1)`);
+export function appShareTarget(app, host = null) {
+  const manifest = join(resolveApp(app).dir, 'app.json');
+  const target = JSON.parse(readFileSync(manifest, 'utf8')).share_target;
+  if (!target) throw new Error(`share: ${manifest} declares no share_target (LLP 1133.024 D1)`);
+  const platform = host === 'mac' || host === 'host' ? 'macos' : host === 'host-ios' ? 'ios' : host;
+  if (platform === 'linux' || platform === 'windows') {
+    if (!['ios', 'macos', 'android'].some(h => shareTargetOn(target, h)))
+      throw new Error(`share: ${manifest} share_target.hosts includes no native host (LLP 1133.024 D1)`);
+  } else if (platform && !shareTargetOn(target, platform)) {
+    throw new Error(`share: ${manifest} share_target.hosts does not include ${platform} (LLP 1133.024 D1)`);
+  }
   return target;
 }
 
@@ -120,6 +135,8 @@ export function driverShare(href, base) {
  * shares") and the runner's `location` does: the members, form-encoded, replace the action's query, and its fragment
  * is kept. A file is refused: web file shares wait for a service worker. */
 export function webShareLocation(target, share) {
+  if (!shareTargetOn(target, 'web'))
+    throw new Error('share: app.json share_target.hosts does not include web (LLP 1133.024 D1)');
   if (share.files?.length) throw new Error('share: the web takes text and links only; a file share waits for a service worker (LLP 1133.024 §19 question 4)');
   const { title, text, url } = target.params ?? {};
   let body = share.text;
@@ -145,7 +162,7 @@ export function androidShareTypes(target) {
  * sender's, and carries the member as `dev.exact.share_target` meta-data, which the reader hands exact2 with each
  * share (`Shares.kt`). The platform words stay out of it. Null when the app declares no target. */
 export function androidShareActivity(target) {
-  if (!target) return null;
+  if (!shareTargetOn(target, 'android')) return null;
   if (target.claim === 'acknowledged')
     throw new Error('share_target.claim: "acknowledged" is not yet supported on Android; Android delivers shares directly from the sender\'s intent without a durable inbox (LLP 1133.024 D5)');
   const { text, files } = androidShareTypes(target);

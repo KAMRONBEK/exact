@@ -1,0 +1,131 @@
+// FittedSheetOwnerIOSTests (LLP 1123 D7): iOS fitted-sheet transactions under
+// the owner layout — pure `fit-content`, `fit-content large`, terminal
+// `medium fit-content`, a safe-area reader inside a barred sheet, dynamic
+// detent changes onto and off `fit-content`, `navigationSelectedDetent`,
+// unsettled fitted routes in `exactSafeAreaUnsettled()`, a docked keyboard
+// under `resizes-content`, and a barred `<dialog>` with `fit-content large`.
+routes nav
+  home "/"
+    fit "/fit"
+    fitLarge "/fit-large"
+    terminal "/terminal"
+    reader "/reader"
+    keys "/keys"
+    startLarge "/start-large"
+    osc "/osc"
+
+shape Unsettled
+  available: bool
+  count: number
+  ids: string[]
+
+component App
+  resource unsettled = exactSafeAreaUnsettled() as shape Unsettled
+  state height = 180
+  state fitOnly = true
+  state startLargeFit = false
+  state oscFit = true
+  state selectedDetent = ""
+  state dialogHeight = 140
+  state textValue = ""
+  action follow(url: string)
+    nav = go(nav, url)
+  action back
+    nav = back(nav)
+  action setHeight(h: number)
+    height = h
+  action switchToLarge
+    fitOnly = false
+  action switchStartLargeToFit
+    startLargeFit = true
+  action setOscFit(on: bool)
+    oscFit = on
+  action setSelectedDetent(d: string)
+    selectedDetent = d
+  action setDialogHeight(h: number)
+    dialogHeight = h
+  action edit(v: string)
+    textValue = v
+  view
+    main navigationKey=`${top(nav).id}` navigate=follow width="100%" height="100%"
+      for e in stack(nav) key=e.id
+        if e.name == "home"
+          column navigationKey=`${e.id}` position="absolute" inset=0 padding=16
+            text `${unsettled.count}` testId="unsettled-count"
+            for uid in unsettled.ids key=uid
+              text uid testId=`unsettled-${uid}`
+            link href="/fit" testId="open-fit"
+              text "Fit"
+            link href="/fit-large" testId="open-fit-large"
+              text "Fit Large"
+            link href="/terminal" testId="open-terminal"
+              text "Terminal"
+            link href="/reader" testId="open-reader"
+              text "Reader"
+            link href="/keys" testId="open-keys"
+              text "Keys"
+            link href="/start-large" testId="open-start-large"
+              text "Start Large"
+            link href="/osc" testId="open-osc"
+              text "Osc"
+            dialog id="barred-fitted-dialog" testId="barred-fitted-dialog" navigationDetent="fit-content large" -exact-preserves-superview-layout-margins="true"
+              header
+                text "Dialog Bar" role="heading" aria-level=2
+              box testId="barred-dialog-body" height=dialogHeight -exact-preserves-superview-layout-margins="true" padding-top="var(--exact-layout-margins-inset-top, 0px)" padding-left="var(--exact-layout-margins-inset-left, 0px)"
+                button press=setDialogHeight(260) testId="barred-dialog-grow"
+                  text "Grow Dialog"
+        if e.name == "fit"
+          column id="route-fit" testId="route-fit" navigationKey=`${e.id}` navigationPresentation="modal" navigationDetent=(fitOnly ? "fit-content" : "large")
+            box testId="fit-body" height=height
+              row
+                button press=setHeight(320) testId="grow-320"
+                  text "Grow 320"
+                button press=setHeight(120) testId="shrink-120"
+                  text "Shrink 120"
+                button press=switchToLarge testId="switch-large"
+                  text "Switch Large"
+        if e.name == "fitLarge"
+          column id="route-fit-large" testId="route-fit-large" navigationKey=`${e.id}` navigationPresentation="modal" navigationDetent="fit-content large" navigationSelectedDetent=selectedDetent
+            box testId="fit-large-body" height=height
+              row
+                button press=setHeight(320) testId="large-grow-320"
+                  text "Grow 320"
+                button press=setSelectedDetent("large") testId="select-large"
+                  text "Hold Large"
+                button press=setSelectedDetent("fit-content") testId="select-fit"
+                  text "Hold Fit"
+        if e.name == "terminal"
+          column id="route-terminal" testId="route-terminal" navigationKey=`${e.id}` navigationPresentation="modal" navigationDetent="medium fit-content" navigationInitialDetent="medium"
+            box testId="terminal-body" height=height
+              button press=setHeight(540) testId="terminal-grow-540"
+                text "Grow 540"
+              button press=setHeight(160) testId="terminal-shrink-160"
+                text "Shrink 160"
+        if e.name == "reader"
+          column id="route-reader" testId="route-reader" navigationKey=`${e.id}` navigationPresentation="modal" navigationDetent="fit-content" -exact-safe-area-ignore="container top"
+            header
+              text "Sheet" role="heading" aria-level=2
+            box testId="reader-box" padding-top="var(--exact-safe-area-corners-inset-top, 0px)"
+              box testId="reader-inner" height=140
+              text `${unsettled.count}` testId="reader-unsettled"
+        if e.name == "keys"
+          column id="route-keys" testId="route-keys" navigationKey=`${e.id}` navigationPresentation="modal" navigationDetent="fit-content"
+            box testId="keys-body" height=220
+              input value=textValue input=edit placeholder="Field" aria-label="Field" testId="keys-field"
+        if e.name == "startLarge"
+          column id="route-start-large" testId="route-start-large" navigationKey=`${e.id}` navigationPresentation="modal" navigationDetent=(startLargeFit ? "fit-content" : "large")
+            box testId="start-large-body" height=180
+              button press=switchStartLargeToFit testId="switch-to-fit"
+                text "Switch To Fit"
+        if e.name == "osc"
+          column id="route-osc" testId="route-osc" navigationKey=`${e.id}` navigationPresentation="modal" navigationDetent=(oscFit ? "fit-content" : "large") -exact-safe-area-ignore="container top"
+            header
+              text "Osc" role="heading" aria-level=2
+            row flex-wrap="wrap" width=100
+              box width=60 height=100 flex-shrink=0
+              box id="osc-box" testId="osc-box" width="calc(30px + var(--exact-safe-area-corners-inset-top, 0px) * 2)" height=50 flex-shrink=0
+            row
+              button press=setOscFit(false) testId="osc-to-large"
+                text "Leave Fit"
+              button press=back testId="osc-back"
+                text "Back"

@@ -52,7 +52,7 @@ import { prepareRustBundle, nativeSource } from '../../scripts/rust.mjs';
 import { bakeOutside, bakedEntryAssets, linkedInputs } from '../../scripts/linked-plan.mjs';
 import { bakedSettings } from '../../js/bake/src/__exact_env.mjs';
 import { copyWidgetFonts, hasEntries, platformWidgetEntries, widgetExtensionInfo, widgetId, widgetsDigest } from './widgets.mjs';
-import { EXTENSION_KINDS, extensionKinds, notificationService, withoutExtensions } from './extensions.mjs';
+import { EXTENSION_KINDS, extensionKinds, notificationService, shareTargetOn, withoutExtensions } from './extensions.mjs';
 import { appleAssetsKey, bakedAssetInputs, frameworkInfo, frameworkVersions, iosAssets, plistFile } from './assets.mjs';
 import { buildInfo } from './buildinfo.mjs';
 import { ENTITLEMENTS_SECTION, fitEntitlements, fitLinkedSections, occurrencesOutsideLinked, readLinkedSections } from './sections.mjs';
@@ -182,7 +182,7 @@ export async function repack(args) {
   // What only a full build makes.
   if (app.manifest.game) refuse('a game builds in full');
   if (appClip(app)) refuse('an App Clip is a second bundle');
-  if (app.manifest.share_target) refuse('a share extension is a second bundle');
+  if (shareTargetOn(app.manifest.share_target, 'ios')) refuse('a share extension is a second bundle');
   if (app.hasGpu || gpuModules(app.manifest).length) refuse('a GPU crate is part of the bundle\'s native build');
   if (existsSync(resolve(app.dir, 'data/Cargo.toml'))) refuse('an app with a Rust data crate bakes with its own compiled code');
   if (existsSync(resolve(app.dir, 'library')) || app.manifest.library) refuse('a package framework builds in full');

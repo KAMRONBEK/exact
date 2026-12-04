@@ -2695,6 +2695,15 @@ port that many pixels into the keyed row wrapper, overriding that list's
 `block`/`inline` alignment and scroll-padding, clamped to the scroll range.
 
 A virtualized list mounts the rows near its port and unmounts the rest.
+On the web, virtualized lists use the same wrapper roles as ordinary lists.
+When the wrapper keeps `role="listitem"`, it carries `aria-posinset` and
+`aria-setsize`; otherwise each mounted item reports its position and the full
+collection size on the first element with an eligible item role (the row root
+or its swipe scroller's named `swipeContent` descendant). That role can come
+from HTML, as it does for `input type="radio"` in a `radiogroup` and `article`
+in a `feed`, or from Exact, as it does for a plain button in a menu. An element
+authored as `none` or `presentation` is not an eligible item role. Tree items
+keep their authored hierarchy.
 `keep-mounted=` names rows that stay mounted wherever the window is: a list of
 up to 64 keys as the `for`'s `key=` gives them, each possibly an `option`
 (`none` names no row), computed or literal. A screen reader moves only through

@@ -1,7 +1,7 @@
 // The element tree: elements built or adopted from a rendered page, their props and styles, and view ids.
 import { markdownText } from './markdown.js';
 import { oneActivation, suppressedInvocation, releaseAsset as rel, assetUrl } from './elements.js';
-import { listRow, listOwner, fieldText, renderMarkup, linkHref } from './navigation.js';
+import { listRow, listOwner, fieldText, renderMarkup, adoptVirtualRowPosition, linkHref } from './navigation.js';
 import { Refusal } from './shape.js';
 import { regions } from './regions.js';
 import { declare } from './declarations.js';
@@ -92,6 +92,7 @@ function adopt(p, tag, cls, attrs) {
   if (e?.hasAttribute('data-exact-list-item')) e = listRow(e);
   if (!e || e.localName.toLowerCase() !== tag.toLowerCase())
     throw new Mismatch(`adoption: expected <${tag}>, found ${e ? '<' + e.localName + '>' : 'nothing'}`);
+  adoptVirtualRowPosition(e);
   p.$n = shell.nextSibling;
   e.$exactTree = true;
   e.authoredInert = attrs?.inert !== undefined;
@@ -331,6 +332,7 @@ export function P(e, name, f, fallback) {
     }
     if (name === 'role') Hooks.listRoles?.(e);
     else if (name === 'popover' && e.parentElement?.hasAttribute('data-exact-list-item')) Hooks.listItem(e);
+    Hooks.virtualRowChanged?.(e, name);
   });
   if (name === 'data-shared-element') fx.$sharedProp = [e, f];
   else if (name === 'scrollTop' || name === 'scrollLeft') fx.$scroll = e;

@@ -293,3 +293,115 @@ fn logical_text_leaves_out_unselectable_text() {
         ""
     );
 }
+
+#[test]
+fn virtualized_list_positions_follow_the_row_role() {
+    let source = include_str!("../../../web-js/fixtures/virtual-list-roles.contract");
+    let root = super::document::document(source);
+    const ITEM_ROLES: &[&str] = &[
+        "option",
+        "listitem",
+        "menuitem",
+        "menuitemcheckbox",
+        "row",
+        "radio",
+        "article",
+        "treeitem",
+    ];
+    fn attr<'a>(tag: &'a str, name: &str) -> Option<&'a str> {
+        tag.split_once(&format!(" {name}=\""))?.1.split('"').next()
+    }
+    fn item_role(tag: &str) -> Option<&str> {
+        let name = tag.split_whitespace().next().unwrap_or("");
+        let r = attr(tag, "role").or_else(|| match name {
+            "input" if attr(tag, "type") == Some("radio") => Some("radio"),
+            "article" => Some("article"),
+            _ => None,
+        })?;
+        ITEM_ROLES.contains(&r).then_some(r)
+    }
+    let mut failures = Vec::new();
+    for spec in source
+        .lines()
+        .filter_map(|line| line.trim().strip_prefix("// item "))
+    {
+        let fields: Vec<_> = spec.split_whitespace().collect();
+        let [list, owner, role, role_el, bearer] = fields[..] else {
+            panic!("bad row expectation: {spec}");
+        };
+        let (_, html) = root.split_once(&format!("data-testid=\"{list}\"")).unwrap();
+        let html = html
+            .split_once(" data-exact-list ")
+            .map_or(html, |(part, _)| part);
+        let tags: Vec<_> = html
+            .split('<')
+            .filter_map(|s| s.split_once('>').map(|(tag, _)| tag))
+            .collect();
+        let wrappers: Vec<_> = tags
+            .iter()
+            .enumerate()
+            .filter(|(_, tag)| attr(tag, "data-listitemkey").is_some())
+            .collect();
+        assert!(!wrappers.is_empty(), "{list} has no prerendered rows");
+        for (i, &(start, wrapper)) in wrappers.iter().enumerate() {
+            let key = attr(wrapper, "data-listitemkey").unwrap();
+            let pos = (key.trim_start_matches("n:").parse::<u32>().unwrap() + 1).to_string();
+            let end = wrappers.get(i + 1).map_or(tags.len(), |&(index, _)| index);
+            let roles: Vec<_> = tags[start..end]
+                .iter()
+                .enumerate()
+                .filter_map(|(index, tag)| {
+                    if tag.starts_with('/') {
+                        return None;
+                    }
+                    let id = if index == 0 {
+                        "wrapper"
+                    } else {
+                        attr(tag, "data-testid").unwrap_or(tag)
+                    };
+                    Some((id, item_role(tag)?))
+                })
+                .collect();
+            let projected: Vec<_> = tags[start..end]
+                .iter()
+                .enumerate()
+                .filter_map(|(index, tag)| {
+                    let pair = (attr(tag, "aria-posinset"), attr(tag, "aria-setsize"));
+                    (pair != (None, None)).then(|| {
+                        let id = if index == 0 {
+                            "wrapper"
+                        } else {
+                            attr(tag, "data-testid").unwrap_or(tag)
+                        };
+                        (id, pair)
+                    })
+                })
+                .collect();
+            let expected_roles = if role == "-" {
+                vec![]
+            } else {
+                vec![(role_el, role)]
+            };
+            let expected_positions = if bearer == "-" {
+                vec![]
+            } else {
+                vec![(bearer, (Some(pos.as_str()), Some("200")))]
+            };
+            let wrapper_role = if owner == "list" {
+                "listitem"
+            } else {
+                "presentation"
+            };
+            if roles != expected_roles
+                || projected != expected_positions
+                || attr(wrapper, "role") != Some(wrapper_role)
+            {
+                failures.push(format!(
+                    "{list} {key}: wrapper={:?} (want {wrapper_role}), roles={roles:?} (want {expected_roles:?}), positions={projected:?} (want {expected_positions:?})",
+                    attr(wrapper, "role")
+                ));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}

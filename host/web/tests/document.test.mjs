@@ -253,13 +253,13 @@ browserCheck('Markdown adoption keeps every document element and later source ch
     '/web/load-once.js': readFileSync(resolve(ROOT, 'host/web/load-once.js'), 'utf8'),
     '/navigation.js': readFileSync(resolve(ROOT, 'host/web/navigation.js'), 'utf8'),
     '/atoms.js': readFileSync(resolve(ROOT, 'host/web/atoms.js'), 'utf8'),
-    '/glue.js': `import { renderMarkup } from './navigation.js';
+    '/glue.js': `import { adoptVirtualRowPosition, renderMarkup } from './navigation.js';
       import { markdownText } from './markdown.js';
       globalThis.exact = {};
       const root = document.getElementById('exact-root'), el = root.firstElementChild;
       const before = [...root.querySelectorAll('*')];
       const host = { inputReady: true, page: { adopting: new Map([[1, el]]) } }, views = new Map();
-      const syncMedia = () => {}, syncMarkup = () => {}, noteFit = () => {}, noteSymbolEffect = () => {}, attach = () => {}, listView = () => {};
+      const syncMedia = () => {}, syncMarkup = () => {}, noteFit = () => {}, noteSymbolEffect = () => {}, attach = () => {}, listView = () => {}, rowChanged = () => {};
       const collectionOp = null;
       ${glueDeclarations(wasmSource, ['applyProps', 'loadAfterPaint'])}
       const create = op => { switch (op.op) { ${glueCase(wasmSource, 'create')} } return views.get(op.id); };

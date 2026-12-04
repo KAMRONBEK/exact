@@ -12,7 +12,7 @@ import { fitLinkedSections, reserveLinkedPlan } from './sections.mjs';
 import { appleLinkArgs } from '../../scripts/package-libraries.mjs';
 import { constValueArgs, intentsMetadata } from './intents.mjs';
 import { controlWidgetsSource } from './controls.mjs';
-import { appexArgs, keepMain, extensionModuleCache, shareId } from './extensions.mjs';
+import { appexArgs, keepMain, extensionModuleCache, shareId, shareTargetOn } from './extensions.mjs';
 import { coveringProfiles, missingDevelopmentProfile, installedProfiles, decodeProfile, profilesFor, profileMisfit, byExpiry, METHODS, iosProfile, allowsEntitlement, macHardwareID } from './devices.mjs';
 import { fileURLToPath } from 'node:url';
 const root = resolve(fileURLToPath(new URL('../..', import.meta.url))), pkg = resolve(root, 'host/apple');
@@ -166,7 +166,7 @@ export function entryProfiles({ app, udid, required = [], values = {}, installed
     if (!coveringProfiles(udid, app.id, installed).length) throw missingDevelopmentProfile(udid, app.id, team, phoneName);
   }
   const group = widgetGroup(app), widgets = hasEntries(app), push = activityEntries(app).some(entry => entry.push === true);
-  const extensions = [...(widgets ? [['extension', widgetId(app)]] : []), ...(app.manifest.share_target ? [['share', shareId(app)]] : [])];
+  const extensions = [...(widgets ? [['extension', widgetId(app)]] : []), ...(shareTargetOn(app.manifest.share_target, 'ios') ? [['share', shareId(app)]] : [])];
   const shared = prefix => `${prefix}.${app.id}`;
   const wants = (id, prefix) => [
     { has: p => p.groups.includes(group), missing: `the App Group ${group}`, portal: `App Groups (${group})` },

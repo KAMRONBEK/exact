@@ -55,6 +55,11 @@ test('the share inbox requires an App Group profile for each bundle and one cert
   expect(choose([owner, widgetA, widgetB, share], { app: widgets })).toEqual({ app: owner, extension: widgetB, share });
   const store = p => ({ ...p, devices: [], dev: false, method: 'appstore' });
   expect(choose([store(share)], { udid: null, named: store(parent) }).share).toEqual(store(share));
+  // Excluding ios from share_target.hosts requires no .share profile; including ios behaves identically.
+  const webOnly = { ...app, manifest: { share_target: { action: '/receive', hosts: ['web'] } } };
+  expect(choose([parent], { app: webOnly })).toEqual({ app: parent });
+  const nativeOnly = { ...app, manifest: { share_target: { action: '/receive', hosts: ['ios', 'android'] } } };
+  expect(choose([parent, share], { app: nativeOnly })).toEqual({ app: parent, share });
 });
 
 // LLP 1133.024 D4, D6 (amended 2026-11-15): an extension compiles one presentation, so an app that declares none

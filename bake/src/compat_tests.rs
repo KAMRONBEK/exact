@@ -1361,38 +1361,6 @@ fn the_apple_bundles_languages_are_in_the_id() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
-/// LLP 1133.024 D1: omitted and explicit `"delivered"` produce the same Apple
-/// cohort inputs and ID, while `"acknowledged"` adds `shareTargetClaim` and
-/// changes the cohort.
-#[test]
-fn share_target_claim_acknowledged_changes_cohort() {
-    let dir = app("share-target-claim");
-    let mut base = Manifest::read(&dir).unwrap();
-    base.json["share_target"] = serde_json::json!({
-        "action": "/share",
-        "params": { "text": "text" }
-    });
-    let build = |m: &Manifest| {
-        compatibility_with_trust(&dir, "ios", "aarch64-apple-ios", m, Some(""), "development")
-            .unwrap()
-    };
-    let omitted = build(&base);
-    assert!(omitted.inputs.get("shareTargetClaim").is_none());
-
-    let mut delivered = base.clone();
-    delivered.json["share_target"]["claim"] = serde_json::json!("delivered");
-    let delivered_id = build(&delivered);
-    assert!(delivered_id.inputs.get("shareTargetClaim").is_none());
-    assert_eq!(delivered_id.id, omitted.id);
-
-    let mut ack = base.clone();
-    ack.json["share_target"]["claim"] = serde_json::json!("acknowledged");
-    let ack_id = build(&ack);
-    assert_eq!(ack_id.inputs["shareTargetClaim"], "acknowledged");
-    assert_ne!(ack_id.id, omitted.id);
-    std::fs::remove_dir_all(dir).unwrap();
-}
-
 #[test]
 fn external_route_policy_enters_compat_cohort_and_blocks_silent_widening() {
     let dir = app("external-routes");

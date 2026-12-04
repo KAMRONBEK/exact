@@ -48,6 +48,11 @@ pub struct OwnerReports {
     pub side_bars: Vec<(ViewId, [f32; 2])>,
     /// The session's updates (LLP 1123 D2), of which a call carries at most one.
     pub sessions: Vec<exact_kernel::SessionUpdate>,
+    /// Fitted owners whose last transaction ended unsettled (`true`) or settled (`false`) (D7).
+    pub fit_unsettled: Vec<(ViewId, bool)>,
+    /// Finished fitted transactions whose carried inputs the publication adopts (`true`) or
+    /// discards (`false`) (D7).
+    pub fit_adopts: Vec<(ViewId, bool)>,
 }
 
 impl<D: DataSource> Host<D> {
@@ -89,6 +94,73 @@ impl<D: DataSource> Host<D> {
     pub fn measure_block(&mut self, view: ViewId, block: HostBlock) -> Option<BlockMeasure> {
         self.runner.count_kernel_layout();
         self.runner.kernel_mut().measure_block(view, block).ok()
+    }
+
+    /// One candidate step of a multi-sample fitted transaction (`Kernel::step_owner_fit`, LLP 1123 D7).
+    pub fn step_owner_fit(
+        &mut self,
+        view: ViewId,
+        x: f32,
+        most: f32,
+        shown_fitted: bool,
+        reset: bool,
+        candidate: exact_kernel::FitCandidate,
+    ) -> Option<exact_kernel::FitStep> {
+        if reset {
+            self.fit_states.remove(&view);
+            self.fit_carries.remove(&view);
+        }
+        let mut state = self.fit_states.remove(&view).unwrap_or_default();
+        let limits = exact_kernel::FitLimits {
+            seed: x,
+            most,
+            pixel: 1.0,
+            invariant: false,
+        };
+        let step = self.runner.kernel_mut().step_owner_fit(
+            view,
+            x,
+            limits,
+            shown_fitted,
+            candidate,
+            &mut state,
+        );
+        match step {
+            Ok(step) => {
+                if !step.fast_hit {
+                    self.runner.count_kernel_layout();
+                }
+                if step.done {
+                    if !step.carry.is_empty() {
+                        self.fit_carries.insert(view, step.carry.clone());
+                    } else {
+                        self.fit_carries.remove(&view);
+                    }
+                } else {
+                    self.fit_states.insert(view, state);
+                    self.fit_carries.remove(&view);
+                }
+                Some(step)
+            }
+            Err(err) => {
+                if matches!(
+                    err,
+                    exact_kernel::KernelError::Layout(exact_kernel::LayoutError::UnknownView(_))
+                ) {
+                    self.fit_states.remove(&view);
+                    self.fit_carries.remove(&view);
+                } else if !reset {
+                    self.fit_states.insert(view, state);
+                }
+                None
+            }
+        }
+    }
+
+    pub(super) fn prune_fit_maps(&mut self) {
+        let kernel = self.runner.kernel();
+        self.fit_states.retain(|id, _| kernel.node(*id).is_some());
+        self.fit_carries.retain(|id, _| kernel.node(*id).is_some());
     }
 
     /// Several subtrees' containing blocks (`None` takes one back) under one
@@ -260,6 +332,11 @@ impl<D: DataSource> Host<D> {
         let mut refused = Vec::new();
         for &(view, block) in blocks {
             let captured = self.native_captured_id(view);
+            if block.is_none() {
+                self.fit_states.remove(&view);
+                self.fit_carries.remove(&view);
+                let _ = self.runner.kernel_mut().set_fit_unsettled(view, false);
+            }
             match self.runner.kernel_mut().set_host_block(view, block) {
                 // Its frame is in another space now: sent whatever it is.
                 Ok(()) => self.queue_layout(view),
@@ -312,6 +389,30 @@ impl<D: DataSource> Host<D> {
             match self.runner.kernel_mut().update_session(update) {
                 Ok(o) => owed |= o,
                 Err(e) => drop(error.get_or_insert(format!("session update: {e:?}"))),
+            }
+        }
+        for (view, unsettled) in owners.fit_unsettled {
+            if refused.contains(&view) {
+                continue;
+            }
+            if let Err(e) = self.runner.kernel_mut().set_fit_unsettled(view, unsettled) {
+                if !matches!(e, KernelError::Layout(LayoutError::UnknownView(_))) {
+                    error.get_or_insert(format!("fit unsettled: {e:?}"));
+                }
+            }
+        }
+        // Adopt carried trial inputs after `update_owner` so band invalidation does not clear them (D7).
+        for (view, adopt) in owners.fit_adopts {
+            if refused.contains(&view) {
+                continue;
+            }
+            self.fit_states.remove(&view);
+            if adopt {
+                if let Some(carry) = self.fit_carries.remove(&view) {
+                    owed |= self.runner.kernel_mut().adopt_fit(carry);
+                }
+            } else {
+                self.fit_carries.remove(&view);
             }
         }
         if owed {

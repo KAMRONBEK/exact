@@ -533,6 +533,8 @@ test('only an explicit Mac --unsigned distribution input defers HTTPS callback p
   for (const change of [{ release: false }, { distribution: false }, { current: 'identity' }, { store: 'appstore' }, { sandboxed: true }])
     expect(() => macSigning(app, compat, { ...options, ...change })).toThrow(/Mac --unsigned/);
   expect(() => macSigning({ ...app, manifest: { share_target: {} } }, compat, options)).toThrow(/without extensions/);
+  expect(macSigning({ ...app, manifest: { share_target: { hosts: ['ios', 'android'] } } }, compat, options)).toEqual({ provisioning: null, widgets: null, sha1: '-' });
+  expect(() => macSigning({ ...app, manifest: { share_target: { hosts: ['macos'] } } }, compat, options)).toThrow(/without extensions/);
   expect(() => macSigning({ ...app, manifest: { widgets: [{ families: ['systemSmall'] }] } }, compat, options)).toThrow(/without extensions/);
 
   // Every other mandatory or optional profile need is refused post-bake, naming all rejected lines at once.
