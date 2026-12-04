@@ -3,9 +3,9 @@
 // both. A successful commit keeps the choice beside persisted state under
 // "#locale", as runner/src/runner/time.rs does. The next launch reads it
 // before state initializes; failed writes retry after successful commits.
-import { After, Chosen, Kept, W, bindLocale, locale, refused, say, stood } from './rt.js';
+import { After, Chosen, statePrefix, W, bindLocale, locale, refused, say, stood } from './rt.js';
 
-const KEY = Kept('state') + '#locale', TAG = /^[A-Za-z0-9-]{1,64}$/;
+const KEY = statePrefix() + '#locale', TAG = /^[A-Za-z0-9-]{1,64}$/;
 let slot = null, kept, unsaved = false;
 // A render has no store (LLP 1048.000 D9): its page starts at the base table.
 if (!globalThis.__exactRender) try { const v = JSON.parse(localStorage.getItem(KEY)); if (typeof v === 'string' && TAG.test(v)) Chosen.tag = v; } catch {}

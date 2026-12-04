@@ -29,7 +29,7 @@ import { copyGpuCache } from './gpu-cache.mjs';
 import { absent, analyze, planRules, rootOf, tokens as pageTokens, written } from './page-style.mjs';
 import { writers } from './writers.mjs';
 import { namesStream } from './stream-names.mjs';
-import { bundleHostModule, copyBytes, localImports, stageHostGlue, writeFalse } from './glue.mjs';
+import { bindRuntimeConstants, bundleHostModule, copyBytes, developmentStatePrefix, localImports, releaseStatePrefix, stageHostGlue, writeFalse } from './glue.mjs';
 import { gateAgent } from './agent-gate.mjs';
 import { collectMediaAssetHashes, contentName, contentNames, createAssetHasher, inlineScript, languageHead, noopAssetHasher, rewriteCssAssets, rewriteHtmlHrefAssets, rewriteManifestAssets, rewriteSoundTable, splitLanguages } from './content-names.mjs';
 import { buildEditor, buildFlow, buildMarkdown, buildModule, buildMotion, moduleSources, undeclaredRustData, fresh, recordFrameAssets, frameAnswer, frameFixture, frameURL, leafTaken, givenModule, moduleGrants, moduleHostImports, webCompiler, inspectHooked, withInspectHooks, withoutDev, withRuntimeStamp, sizeWarning, entrySizeReport } from './module.mjs';
@@ -358,8 +358,10 @@ export { canonical };`],
     writeFileSync(path, source.replace(from, to));
   }
 }
-const mediaHashes = collectMediaAssetHashes(plan, assets); // written into the runtime, as the manifest's origin is: a head's URLs are absolute against it, as a render's (head-tags.js)
-for (const [file, name, value] of [['document.js', 'ORIGIN', manifest.app?.origin], ['elements.js', 'ASSET_HASHES', mediaHashes]]) if (value) writeFileSync(resolve(gen, file), readFileSync(resolve(gen, file), 'utf8').replace(`const ${name} = null;`, () => `const ${name} = ${JSON.stringify(value)};`));
+const mediaHashes = collectMediaAssetHashes(plan, assets);
+const releasePrefix = production ? releaseStatePrefix(opt('--resolved-app-id') ?? selected.app.id) : null;
+bindRuntimeConstants(gen, [['document.js', 'ORIGIN', manifest.app?.origin], ['elements.js', 'ASSET_HASHES', mediaHashes],
+  ['rt.js', 'RELEASE_STATE', releasePrefix]]);
 // The live table's runtime is the dev loop's build's alone.
 if (!devReload) writeFileSync(resolve(gen, 'modes.js'), withoutDev(readFileSync(resolve(here, 'modes.js'), 'utf8')));
 // Inspect mode's hooks in the runtime are the dev loop's build's alone (module.mjs `withInspectHooks`).
@@ -630,8 +632,8 @@ writeFileSync(resolve(gen, 'main.js'), [
   // its own lines below use and what production glue reads from `globalThis.exact` (`journal`, `clock`: arrange.js;
   // `views`: media-glue.js; `viewId`: navigation.js; `After`: motion.js); the agent adapter, inspect and the dev
   // loop read the rest, so a development page names them too.
-  `import { data, journal, clock, commit, inflight, Views, viewId, After, Clocked, R, resolvedLocale, Resources${pageModules && !ts ? ', painted' : ''}${once.length || pictures ? ', ahead' : ''}${production ? '' : ', DEVELOPMENT_STORE, Kept, agentMode, advance, heldAsks, heldReplies, Mutations, writeRecords, goTo'} } from './rt.js';`,
-  ...(!production ? [`if (DEVELOPMENT_STORE) globalThis.__exactSeedStored?.(Kept('state'), Kept('secret'), ${JSON.stringify(plainSecretNames)});`] : []),
+  `import { data, journal, clock, commit, inflight, Views, viewId, After, Clocked, R, resolvedLocale, Resources${pageModules && !ts ? ', painted' : ''}${once.length || pictures ? ', ahead' : ''}${production ? '' : ', DEVELOPMENT_STORE, Kept, statePrefix, agentMode, advance, heldAsks, heldReplies, Mutations, writeRecords, goTo'} } from './rt.js';`,
+  ...(!production ? [`if (DEVELOPMENT_STORE) globalThis.__exactSeedStored?.(statePrefix(), Kept('secret'), ${JSON.stringify(plainSecretNames)});`] : []),
   `data.appId = ${JSON.stringify(readManifest(appDir, app).app.id)};`,
   ...(secretNames.length ? [`import { install as secrets } from './store-reader.js'; secrets(${JSON.stringify(secretNames)});`] : []),
   ...(production ? [] : ["import { develop } from './perf.js';"]),
@@ -979,9 +981,7 @@ if (production) for (const f of readdirSync(gen).filter(f => f.endsWith('.js')))
   const code = readFileSync(resolve(gen, f), 'utf8');
   writeFileSync(resolve(gen, f), gateAgent(code, f, { host: !appFiles.has(f) }));
 }
-// A development page's storage is its app's (LLP 1116.004 D8): every app the dev server serves
-// shares its origin, so the app directory's digest (agent-launch.mjs `appDigest`) keys its files,
-// databases and kept keys (storage-environment.js) and its `localStorage` (rt.js `Kept`). A release keeps the id alone.
+// Development apps share the dev server's origin, so the app directory's digest keys their storage (LLP 1116.004 D8).
 if (!production) for (const f of readdirSync(gen).filter(f => f.endsWith('.js'))) {
   const code = readFileSync(resolve(gen, f), 'utf8'), scoped = developmentStore(code, realpathSync(appDir), selected.variant?.name);
   if (scoped !== code) writeFileSync(resolve(gen, f), scoped);
@@ -1277,7 +1277,7 @@ const prepareChunks = { name: 'exact-prepare-chunks', renderChunk(code, chunk, _
 
 // The host bootstrap can restore appearance while the app module waits for activation.
 const { choosesScheme } = await import(pathToFileURL(resolve(gen, 'names.js')).href);
-const schemeKey = `exact.state.${production ? '' : '@' + appDigest(realpathSync(appDir)) + '/'}#scheme`;
+const schemeKey = (releasePrefix ?? developmentStatePrefix(appDigest(realpathSync(appDir)))) + '#scheme';
 const schemeMeta = schemeHead(choosesScheme ? schemeKey : null, { development: !production });
 // A development build admits agent mode (LLP 1069.007 D2) and says so before the title, which both renderers keep: the capture script, the same
 // text in every build, starts a page that waits for the reader under `?agent` only then, and connects the page module the head names (`exact-native`).
@@ -1299,7 +1299,7 @@ writeFileSync(resolve(out, contentFiles['style.css']), sheet);
 writeFileSync(resolve(gen, 'page-style.json'), JSON.stringify(rules.map(rule => rule.slice(0, 3))));
 writeFileSync(resolve(gen, 'sheet-cut.json'), JSON.stringify([...unused].sort()));
 // The app's part of the render server's CSP (LLP 1048.000 D11), which it reads at start.
-const storeKey = production ? "exact.state.#locale" : `exact.state.@${appDigest(selected.variant?.name ? realpathSync(appDir) + "#" + selected.variant.name : realpathSync(appDir))}/#locale`;
+const storeKey = (releasePrefix ?? developmentStatePrefix(appDigest(selected.variant?.name ? realpathSync(appDir) + '#' + selected.variant.name : realpathSync(appDir)))) + '#locale';
 const languageScript = languages ? await languageHead(gen, languages.names, languages.choosesLocale ? storeKey : null, contentFiles['app.js']) : '';
 const cspFile = webCspFile(manifest);
 if (cspFile) writeFileSync(resolve(gen, 'csp.json'), cspFile);

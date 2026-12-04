@@ -1194,10 +1194,12 @@ export const data = {
 // A development build's app directory, as storage-environment.js's (host/web-js/build.mjs writes both).
 export const DEVELOPMENT_STORE = null;
 /** The page's `localStorage` keys of a kind: "exact.<kind>.<name>", or in a development build
- * "exact.<kind>.@<digest>/<name>", its app's own on the origin the dev server's apps share (LLP 1116.004 D8). Persisted
- * state's kind is "state" (persist.js); the durable store's (LLP 1018, `Store`: name → text, kept after a commit
- * stands) is "secret". */
+ * "exact.<kind>.@<digest>/<name>", its app's own on the origin the dev server's apps share (LLP 1116.004 D8).
+ * The durable store's kind is "secret" (LLP 1018). */
 export const Kept = kind => `exact.${kind}.${DEVELOPMENT_STORE ? `@${DEVELOPMENT_STORE}/` : ''}`;
+// Release builds bind the same prefix for persisted slots, the kept scheme, and the kept locale.
+const RELEASE_STATE = null;
+export const statePrefix = () => RELEASE_STATE ?? Kept("state");
 export const Store = {
   map: new Map(),
   writes: [],

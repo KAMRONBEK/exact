@@ -467,9 +467,10 @@ if (target !== '--wasm' && !game && !bakeOnly) {
   // changed since then, so a source changed or gone while it compiles, or a build published over it
   // meanwhile, is a change, never taken as built. A site to host is no drive's, and its marker names no source.
   const inputsAt = Date.now(), inputs = outDir ? null : webInputDigests(app, true, inputRoots), sources = appSources(app.dir, dist).digest;
-  // A site to host is a release, as delivery builds one (`--production`): agent mode refused, the app's storage its id
-  // alone, its install pages a release's.
-  const release = outDir ? { flags: ['--production'], env: { EXACT_UPDATE_TRUST: 'production' } } : { flags: [], env: {} };
+  // A hosted release's storage uses the ID in its receipt. The crate name can differ from the app selector.
+  const release = outDir
+    ? { flags: ['--production', '--resolved-app-id', app.id], env: { EXACT_UPDATE_TRUST: 'production' } }
+    : { flags: [], env: {} };
   const js = spawnSync(process.execPath, [fileURLToPath(new URL('../web-js/build.mjs', import.meta.url)), app.name, '--out', stage, ...render, ...release.flags, ...(sizes ? ['--sizes'] : [])], { stdio: ['ignore', 'pipe', 'pipe'], encoding: 'utf8', maxBuffer: 64 << 20, env: { ...process.env, EXACT_APP_DIR: app.dir, EXACT_WEB_DIST:dist, ...release.env } });
   // What it says names the output, not the stage.
   const said = (text) => (text ?? '').replaceAll(stage, dist);

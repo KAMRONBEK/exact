@@ -740,9 +740,17 @@ component App
   one of another shape (the state's type changed since), which `logs` names
   (`persisted state units: the stored value does not fit string: …`).
 - After a commit changes the state, a value within the limit is saved to the page's
-  `localStorage` (`exact.state.<name>`), the app's `UserDefaults` domain on Apple
-  (never the Keychain), or a file under the app's data directory on Linux. The key
-  is the state's name, so renaming the state forgets what was kept.
+  `localStorage`, the app's `UserDefaults` domain on Apple, or a file under the app's
+  data directory on Linux. Renaming the state forgets what was kept.
+- A release JS web build uses `exact.app/<app-id>/state.<name>`, or
+  `exact.app/<app-id>/state.#window.<name>` in `sessionStorage` for `persist window`.
+  `setScheme` saves the colour scheme under `exact.app/<app-id>/state.#scheme`, and
+  `setLocale` saves the chosen language under `exact.app/<app-id>/state.#locale`.
+  Apps with the same ID on one origin share their stored settings. Set distinct
+  `app.id` values to keep them separate. Without a manifest, the build resolves
+  `com.exact.<name>` from the app selector. A path uses the selected directory's name.
+  Values saved under the old release keys stay in storage. The app starts with its
+  defaults when its new keys are empty.
 - Small settings only: a number, string (an `enum<…>` too) or bool, or an option or
   list of one, at most 16 KB as JSON. A kept enum member a later version dropped is
   of another shape: the initializer's value stands. A longer value leaves the last stored value intact, and
@@ -4707,10 +4715,18 @@ entry, built-in inputs only, one `@location(0) vec4f` output and at most one
 resource: a uniform struct at group 0, binding 0. Members may be `f32`, `i32`,
 `u32` or `vec2f`–`vec4f`, without aliases,
 `@align` or `@size`. `time` and `devicePixelRatio` must be `f32`; `resolution` must
-be `vec2f`. `src`, `maxFps`, `animationPlayState` and `alphaMode` are reserved surface
-arguments, and the compiler refuses a literal value of the last three that the surface would
-refuse. `alphaMode` is `"opaque"` (the default) or `"premultiplied"`, whose fragment returns
-colour already multiplied by alpha.
+be `vec2f`. `src`, `maxFps`, `animationPlayState`, `alphaMode` and `renderScale` are reserved
+surface arguments, and the compiler refuses a literal value of the last four that the surface
+would refuse. `alphaMode` is `"opaque"` (the default) or `"premultiplied"`, whose fragment returns
+colour already multiplied by alpha. `renderScale` is a number above 0 and at most 1 (the
+default): the picture is drawn at that fraction of the canvas's device pixels each way and
+stretched to the canvas, and `resolution` is the drawn picture's size. The uniform
+`devicePixelRatio` is the drawn picture's pixels per CSS pixel, which is the display's ratio
+at scale 1. `exactCanvasPerformance` calls that number `effectivePixelRatio`, and its
+`devicePixelRatio` is the display's. A shader that needs the display's ratio binds a member
+of its own from `exactViewport().devicePixelRatio`. Linux and Windows draw the shader at full
+size whatever the scale, as Apple does for a canvas inside a canvas whose surface draws its
+children, so `renderScale` saves no GPU time there.
 Other named arguments bind members, with a CSS colour accepted for a `vec4f`.
 The compiler checks literal values and compares the uniform reader's layout with
 naga. Failures report `analyze-surface-shader` at the shader declaration or canvas,

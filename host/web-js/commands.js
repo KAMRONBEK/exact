@@ -8,7 +8,7 @@
 // (emit.rs, LLP 1047.002 D1), so a command no action names is never linked.
 // The compiler reads this file's `export const` names as it is built.
 import { modalCommand, popoverCommand, appRootFontSize, liveById, declaredScheme, setFieldSelection, setFieldRangeText } from "./navigation.js";
-import { Kept, DEVELOPMENT_STORE, Hosts, KeyEvent, Propagating, clock } from './rt.js';
+import { statePrefix, DEVELOPMENT_STORE, Hosts, KeyEvent, Propagating, clock } from './rt.js';
 // A launch service can install its handlers before app() links the commands (LLP 1172.011 E1).
 export const observe = say => Hosts.observe ?? (name => say(`observe ${name}`));
 export const observeAttributes = () => Hosts.observeAttributes ?? (() => {});
@@ -36,7 +36,7 @@ export const blur = () => id => {
 };
 // The scheme the app chose is kept beside persisted state under "#scheme", as runner/src/runner/held.rs keeps it
 // ("system" forgets it), and asked again as this command is installed, before the plan's first render.
-const keptScheme = () => Kept("state") + "#scheme";
+const keptScheme = () => statePrefix() + "#scheme";
 const scheme = s => () => { document.documentElement.style.colorScheme = s === "system" ? "" : s; globalThis.exact?.syncThemeColor?.(); };
 export const setScheme = say => {
   if (!globalThis.__exactRender) try {

@@ -7,6 +7,7 @@ import { resolve } from 'node:path';
 import { networkInterfaces } from 'node:os';
 import { pollUntil, suiteBrowser } from '../../../scripts/agent-launch.mjs';
 import { serveBuildTree } from '../../../host/web/serve.mjs';
+import { releaseStatePrefix } from '../../../host/web-js/glue.mjs';
 import { site } from '../constants/site.ts';
 import { markdownHeadings } from '../tools/markdown-headings.ts';
 
@@ -133,9 +134,10 @@ test('in landscape the sidebar and its rail keep their controls clear of the lef
 }));
 
 test('the sidebar can be shown after a full reload with it hidden', () => withPage({}, async page => {
+  const { app } = JSON.parse(readFileSync(resolve(dist, '.exact-build.json'), 'utf8'));
   await visit(page, '/start');
   await page.getByTestId('sidebar-hide').click();
-  await page.waitForFunction(() => localStorage.getItem('exact.state.sidebar') === 'false');
+  await page.waitForFunction(key => localStorage.getItem(key) === 'false', releaseStatePrefix(app.id) + 'sidebar');
   await page.reload();
   await page.waitForSelector('#exact-root[data-boot-ms]');
   await page.getByTestId('sidebar-show').click();
@@ -303,6 +305,34 @@ test('the theme buttons are at least 24 by 24 px before the footer scrolls into 
     .filter(([, box]) => box.width < 24 || box.height < 24)
     .map(([id, box]) => `${id} ${box.width}x${box.height}`));
   expect(small).toEqual([]);
+}));
+
+test('the release theme agrees with the scheme before and after boot', () => withPage({ colorScheme: 'light' }, async page => {
+  const { app } = JSON.parse(readFileSync(resolve(dist, '.exact-build.json'), 'utf8'));
+  const prefix = releaseStatePrefix(app.id), legacy = ['exact.state.theme', 'exact.state.#scheme'];
+  await page.goto(origin + '/llms.txt');
+  await page.evaluate(keys => keys.forEach(key => localStorage.setItem(key, '"dark"')), legacy);
+
+  async function check(choice, scheme) {
+    await page.route('**/*.js', route => route.abort());
+    await visit(page, '/start', false);
+    expect(await page.locator('#exact-root').getAttribute('data-boot-ms')).toBeNull();
+    expect(await page.evaluate(() => document.documentElement.style.colorScheme)).toBe(scheme);
+    await page.unroute('**/*.js');
+
+    await visit(page, '/start');
+    expect(await page.getByTestId(`theme-${choice}`).getAttribute('aria-checked')).toBe('true');
+    expect(await page.evaluate(() => document.documentElement.style.colorScheme)).toBe(scheme);
+  }
+
+  await check('system', '');
+  await page.getByTestId('theme-dark').click();
+  await page.waitForFunction(key => localStorage.getItem(key) === '"dark"', prefix + '#scheme');
+  await check('dark', 'dark');
+  await page.getByTestId('theme-system').click();
+  await page.waitForFunction(key => localStorage.getItem(key) === null, prefix + '#scheme');
+  await check('system', '');
+  expect(await page.evaluate(keys => keys.map(key => localStorage.getItem(key)), legacy)).toEqual(['"dark"', '"dark"']);
 }));
 
 test('a late Copy markdown answer copies nothing after a later copy or a page change', () => withPage({}, async page => {

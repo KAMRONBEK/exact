@@ -2,6 +2,7 @@ import { test, expect } from 'bun:test';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { webCompiler } from './module.mjs';
+import { releaseStatePrefix } from './glue.mjs';
 import { pageServer } from './render.mjs';
 import { createHash } from 'node:crypto';
 import { chromium, suiteBrowser, webkitHome } from '../../scripts/agent-launch.mjs';
@@ -164,10 +165,11 @@ ${Array.from({length: 256}, (_, i) => `      text t("key${i}")`).join('\n')}
       await requested;
       expect(await page.getByTestId('hello').textContent()).toBe('en');
       await page.getByTestId('en').click();
+      const localeKey = releaseStatePrefix('test.language') + '#locale';
       const cold = await context.newPage();
       const entry = Promise.withResolvers();
       await cold.route('**/app-*.js', async route => { await entry.promise; await route.continue(); });
-      await cold.addInitScript(() => localStorage.setItem('exact.state.#locale', '"de-DE"'));
+      await cold.addInitScript(key => localStorage.setItem(key, '"de-DE"'), localeKey);
       await cold.goto(url, {waitUntil: 'domcontentloaded'});
       expect(await cold.evaluate(() => getComputedStyle(document.documentElement).opacity)).toBe('0');
       entry.resolve();
@@ -185,7 +187,7 @@ ${Array.from({length: 256}, (_, i) => `      text t("key${i}")`).join('\n')}
       expect(await cold.getByTestId('field').inputValue()).toBe('x');
       await cold.close();
       const missing = await context.newPage();
-      await missing.addInitScript(() => localStorage.setItem('exact.state.#locale', '"fr"'));
+      await missing.addInitScript(key => localStorage.setItem(key, '"fr"'), localeKey);
       await missing.goto(url + '/shell.html');
       await missing.waitForFunction(() => globalThis.exact?.journal?.some(line => line.includes('language fr failed:')));
       expect(await missing.getByTestId('first').textContent()).toBe('en');
@@ -225,10 +227,11 @@ for (const delayed of ['cache', 'stylesheet']) engineTest.chromium(`the chosen l
     const browser = await suiteBrowser();
     try {
       const page = await browser.newPage({locale: 'en-US'});
-      await page.addInitScript(delayed => {
-        localStorage.setItem('exact.state.#locale', '"de"');
+      const localeKey = releaseStatePrefix('test.language') + '#locale';
+      await page.addInitScript(([delayed, key]) => {
+        localStorage.setItem(key, '"de"');
         if (delayed === 'cache') CacheStorage.prototype.open = () => new Promise(() => {});
-      }, delayed);
+      }, [delayed, localeKey]);
       if (delayed === 'stylesheet') await page.route('**/style-*.css', () => {});
       await page.goto(`http://127.0.0.1:${server.port}`, {waitUntil: 'domcontentloaded'});
       await page.waitForFunction(() => !document.documentElement.inert && globalThis.exact?.ready === true,
@@ -395,3 +398,92 @@ for (const scenario of ['two stalled tables', 'three stalled tables', 'a table r
       } finally { entry.resolve(); release.resolve(); await browser.close(); server.stop(true); }
     }, ['--production']);
   }, 60000);
+
+engineTest.chromium('split-strings release apps keep separate #locale entries and ignore legacy keys on upgrade', async () => {
+  if (webCompiler().cmd === 'cargo') throw new Error('build the compiler first: cargo build -p exact-web-js');
+  const root = resolve(import.meta.dir, '../..'), fixture = mkdtempSync(resolve(root, 'target/render-language-scope-'));
+  const apps = [['alpha', 'com.exact.alpha'], ['alpha-web', 'com.exact.alpha-web']];
+  const strings = (lang, hello) => Object.fromEntries([['hello', hello], ...Array.from({ length: 256 }, (_, i) =>
+    [`key${i}`, createHash('sha256').update(lang + i).digest('hex')])]);
+  const source = `routes nav
+  home "/" render=build
+
+component App
+  state language = "system" persist
+  action choose(tag: string)
+    language = tag
+    setLocale(tag)
+  view
+    column
+      text language testId="language"
+      text t("hello") testId="hello"
+      button "German" press=choose("de") testId="de"
+${Array.from({ length: 256 }, (_, i) => `      text t("key${i}")`).join('\n')}
+`;
+  let holdEntry = null;
+  const site = Bun.serve({
+    hostname: '127.0.0.1', port: 0,
+    async fetch({ url }) {
+      const path = new URL(url).pathname;
+      if (path === '/') return new Response('<!doctype html>', { headers: { 'Content-Type': 'text/html' } });
+      if (apps.some(([name]) => path === `/${name}/dist/`)) {
+        const html = await Bun.file(resolve(fixture, '.' + path, 'index.html')).text();
+        return new Response(html.replace('<base href="/">', `<base href="${path}">`), {
+          headers: { 'Content-Type': 'text/html' },
+        });
+      }
+      if (holdEntry && /^\/alpha\/dist\/app-.*\.js$/.test(path)) await holdEntry.promise;
+      const file = Bun.file(resolve(fixture, '.' + path));
+      return await file.exists() ? new Response(file) : new Response(null, { status: 404 });
+    },
+  });
+  try {
+    for (const [name, id] of apps) {
+      const dir = resolve(fixture, name), dist = resolve(dir, 'dist');
+      mkdirSync(resolve(dir, 'strings'), { recursive: true });
+      writeFileSync(resolve(dir, 'package.json'), JSON.stringify({ name: 'starter' }));
+      writeFileSync(resolve(dir, 'app.contract'), source);
+      writeFileSync(resolve(dir, 'strings/en.json'), JSON.stringify(strings('en', 'Hello')));
+      writeFileSync(resolve(dir, 'strings/de.json'), JSON.stringify(strings('de', 'Hallo')));
+      const build = Bun.spawn([process.execPath, 'host/web/build.mjs', dir, '--render', 'js', '--out', dist], {
+        cwd: root, stdout: 'pipe', stderr: 'pipe',
+      });
+      const [status, stdout, stderr] = await Promise.all([build.exited, new Response(build.stdout).text(), new Response(build.stderr).text()]);
+      expect({ status, error: status ? stdout + stderr : '' }).toEqual({ status: 0, error: '' });
+      expect(JSON.parse(readFileSync(resolve(dist, '.exact-build.json'), 'utf8')).app.id).toBe(id);
+      expect(Object.keys(JSON.parse(readFileSync(resolve(dist, 'routes.json'), 'utf8')).files)).toContain('strings-de.json');
+    }
+    const browser = await suiteBrowser();
+    const context = await browser.newContext({ locale: 'en-US' });
+    try {
+      const page = await context.newPage();
+      await page.goto(site.url.href);
+      await page.evaluate(() => {
+        localStorage.setItem('exact.state.language', '"de"');
+        localStorage.setItem('exact.state.#locale', '"de"');
+      });
+      const visit = async name => {
+        await page.goto(new URL(`${name}/dist/`, site.url).href);
+        await page.waitForFunction(() => globalThis.exact?.ready === true);
+        return [await page.getByTestId('language').textContent(), await page.getByTestId('hello').textContent(),
+          await page.evaluate(() => globalThis.exact?.languageKey ?? null)];
+      };
+      expect(await visit('alpha')).toEqual(['system', 'Hello', releaseStatePrefix('com.exact.alpha') + '#locale']);
+      await page.getByTestId('de').click();
+      await page.waitForFunction(() => document.querySelector('[data-testid=hello]')?.textContent === 'Hallo');
+
+      holdEntry = Promise.withResolvers();
+      await page.goto(new URL('alpha/dist/', site.url).href, { waitUntil: 'domcontentloaded' });
+      expect(await page.evaluate(() => getComputedStyle(document.documentElement).opacity)).toBe('0');
+      holdEntry.resolve();
+      holdEntry = null;
+      await page.waitForFunction(() => globalThis.exact?.ready === true);
+      expect([await page.getByTestId('language').textContent(), await page.getByTestId('hello').textContent(),
+        await page.evaluate(() => getComputedStyle(document.documentElement).opacity)]).toEqual(['de', 'Hallo', '1']);
+
+      expect(await visit('alpha-web')).toEqual(['system', 'Hello', releaseStatePrefix('com.exact.alpha-web') + '#locale']);
+      expect(await page.evaluate(() => [localStorage.getItem('exact.state.language'), localStorage.getItem('exact.state.#locale')]))
+        .toEqual(['"de"', '"de"']);
+    } finally { holdEntry?.resolve(); await context.close(); }
+  } finally { site.stop(true); rmSync(fixture, { recursive: true, force: true }); }
+}, 180000);

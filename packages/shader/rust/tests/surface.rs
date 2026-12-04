@@ -20,6 +20,7 @@ fn inputs(play: Option<&str>, values: &[(&str, Value)]) -> Vec<Value> {
         Value::Number(30.0),
         play.map(Value::str).unwrap_or(Value::Unit),
         Value::Unit,
+        Value::Unit,
         Value::List(
             values
                 .iter()
@@ -129,7 +130,7 @@ fn premultiplied_alpha_reaches_the_page_and_a_switch_blends_until_its_picture_dr
 #[test]
 fn clearing_a_loaded_source_discards_retained_pixels_until_a_new_frame() {
     static REGISTRY: exact_gpu::Registry = exact_gpu::Registry {
-        surfaces: &[("shader", 4, exact_shader::surface)],
+        surfaces: &[("shader", 5, exact_shader::surface)],
         shaders: &[],
     };
     let Some(gpu) = fixture::device_or_skip(fixture::device()) else {
@@ -297,6 +298,41 @@ fn resolution_and_scale_follow_the_frame_and_author_values_win() {
         draw(&gpu, surface.as_mut(), &scaled).0.at(20, 10),
         [128, 64, 255, 255],
     );
+}
+
+#[test]
+fn render_scale_draws_a_smaller_picture_and_the_shader_reads_its_size() {
+    use exact_gpu::native;
+    static REGISTRY: exact_gpu::Registry = exact_gpu::Registry {
+        surfaces: &[("shader", 5, exact_shader::surface)],
+        shaders: &[],
+    };
+    if fixture::device_or_skip(fixture::device()).is_none() {
+        return;
+    }
+    assert_eq!(native::load(&REGISTRY, "", &[]), 0);
+    let id = native::create_headless("shader");
+    let text = "struct U { resolution: vec2f, devicePixelRatio: f32 }
+        @group(0) @binding(0) var<uniform> u: U;
+        @fragment fn sizes() -> @location(0) vec4f {
+            return vec4f(u.resolution / 100., u.devicePixelRatio / 4., 0.);
+        }";
+    for (bound, size, colour) in [
+        (r#"{"src":"assets/test.wgsl","renderScale":0.5}"#, [20, 10], [51, 26, 64, 255]),
+        (r#"{"src":"assets/test.wgsl","renderScale":1}"#, [40, 20], [102, 51, 128, 255]),
+        (r#"{"src":"assets/test.wgsl","renderScale":0.25}"#, [10, 5], [26, 13, 32, 255]),
+        (r#"{"src":"assets/test.wgsl"}"#, [40, 20], [102, 51, 128, 255]),
+    ] {
+        assert_eq!(native::bind(id, bound), 0, "{bound}");
+        if native::assets(id).contains("test.wgsl") {
+            assert!(native::asset(id, "test.wgsl", Some(text.as_bytes())));
+        }
+        assert_eq!(native::capture(id, 20., 10., 2., 0., None), 0, "{bound}");
+        let (info, pixels) = native::sampled_frame(id).unwrap();
+        assert_eq!(info[..2], size, "{bound}");
+        near(pixels[..4].try_into().unwrap(), colour);
+    }
+    native::unload();
 }
 
 const TIME: &str = "struct U { time: f32 }
@@ -585,7 +621,7 @@ fn a_retained_animation_is_presentable_while_its_replacement_is_not_ready() {
 #[test]
 fn device_lost_re_requests_pending_shader_asset_through_module() {
     static REGISTRY: exact_gpu::Registry = exact_gpu::Registry {
-        surfaces: &[("shader", 4, exact_shader::surface)],
+        surfaces: &[("shader", 5, exact_shader::surface)],
         shaders: &[],
     };
     let mut module = exact_gpu::Module::new(&REGISTRY);

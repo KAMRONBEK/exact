@@ -25,6 +25,26 @@ export const HOST_WEB_GLUE = [
   'drag-out.js', 'drag-input.js', 'drag-in.js', 'page-drag.js',
 ];
 
+export const releaseStatePrefix = appId => {
+  if (typeof appId !== 'string' || !appId) throw new Error('releaseStatePrefix requires a non-empty app ID');
+  return `exact.app/${encodeURIComponent(appId)}/state.`;
+};
+
+export const developmentStatePrefix = digest => {
+  if (typeof digest !== 'string' || !digest) throw new Error('developmentStatePrefix requires a non-empty digest');
+  return `exact.state.@${digest}/`;
+};
+
+export function bindRuntimeConstants(dir, bindings) {
+  for (const [file, name, value] of bindings) {
+    if (!value) continue;
+    const path = resolve(dir, file), source = readFileSync(path, 'utf8');
+    const declaration = `const ${name} = null;`;
+    if (!source.includes(declaration)) throw new Error(`${file}: missing runtime constant ${name}`);
+    writeFileSync(path, source.replace(declaration, () => `const ${name} = ${JSON.stringify(value)};`));
+  }
+}
+
 /** `code`, the source of `file`, with each constant in `names` that it declares true written false, so the bundler
  * drops what the constant gates; one it no longer declares fails the build by name. */
 export function writeFalse(code, file, names) {

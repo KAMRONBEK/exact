@@ -4,14 +4,16 @@
 // development build writes the app directory's digest into the host files
 // that name a store (scripts/agent-launch.mjs `developmentStore`): its files,
 // databases and kept keys (storage-environment.js `storageKey`), its persisted
-// state (persist.js) and its durable store (rt.js `Store`); a release ships
-// them as written, keyed by the id alone. rt.js runs beside stand-ins for the
-// modules it imports, as js-link-press.test.mjs runs it.
+// state (persist.js) and its durable store (rt.js `Store`). A release uses
+// the resolved app ID for persisted state, scheme, and locale.
 import { afterAll, test, expect } from 'bun:test';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
-import { appDigest, developmentStore } from '../../../scripts/agent-launch.mjs';
+import { parseSync, Visitor } from 'rolldown/utils';
+import { appDigest, developmentStore, suiteBrowser } from '../../../scripts/agent-launch.mjs';
+import { drivable } from '../../../scripts/coverage.mjs';
+import { developmentStatePrefix, releaseStatePrefix } from '../../web-js/glue.mjs';
 import { runtimeSource, standIns } from './stand-ins.mjs';
 import { fileURLToPath } from 'node:url';
 
@@ -19,7 +21,7 @@ const web = fileURLToPath(new URL('../', import.meta.url));
 const REAL = ['rt.js', 'clock.js', 'resources.js', 'tree.js', 'events.js', 'pieces.js', 'mount.js', 'strings.js', 'held.js', 'font-family.js', 'observers.js', 'grid.js', 'overlay.js', 'roster.js', 'router.js', 'route-pattern.js', 'schedule.js', 'budget.js', 'shape.js', 'persist.js', 'store.js'];
 const root = mkdtempSync(resolve(tmpdir(), 'exact-js-storage-'));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
-/** The runtime as a build lays it out for the app at `appDir`, or as written (a release) when it is null. */
+/** The development runtime for the app at `appDir`, or the unbound source when it is null. */
 function runtime(name, appDir) {
   const dir = resolve(root, name), ship = code => appDir ? developmentStore(code, appDir) : code;
   mkdirSync(dir);
@@ -53,15 +55,15 @@ test('a development build keys its files, databases and kept keys by its app dir
 test('persisted state and the durable store are the app\'s own on a shared origin', async () => {
   kept.clear();
   const apps = [];
-  for (const [name, dir] of [['one', one], ['two', two], ['release', null]]) {
+  for (const [name, dir] of [['one', one], ['two', two], ['unbound', null]]) {
     const at = runtime(name, dir);
     const rt = await import(resolve(at, 'rt.js')), persist = await import(resolve(at, 'persist.js'));
     await import(resolve(at, 'store.js'));
     apps.push({ rt, persist, prefix: dir ? `@${appDigest(dir)}/` : '' });
   }
-  const [a, b, release] = apps;
+  const [a, b, unbound] = apps;
   expect(a.rt.Kept('state')).toBe(`exact.state.@${appDigest(one)}/`);
-  expect(release.rt.Kept('state')).toBe('exact.state.');
+  expect(unbound.rt.Kept('state')).toBe('exact.state.');
   // The first app keeps a goal of 2500 and a token (bake-off water-tracker: an earlier app's goal read as its own).
   const signal = v => ({ n: { v } });
   expect(a.persist.stored('goal', 2000, 'n')).toBe(2000);
@@ -77,10 +79,174 @@ test('persisted state and the durable store are the app\'s own on a shared origi
   expect(a.persist.stored('goal', 2000, 'n')).toBe(2500);
   a.rt.Store.map.clear(); a.rt.Store.load();
   expect(a.rt.Store.get('token')).toBe('abc');
-  // A release's keys are the runner's: "exact.state.<name>".
+  // The differential driver's unbound runtime uses the runner's keys.
   kept.set('exact.state.goal', '1500');
-  expect(release.persist.stored('goal', 2000, 'n')).toBe(1500);
+  expect(unbound.persist.stored('goal', 2000, 'n')).toBe(1500);
 });
+
+test('every JS-target state key uses one naming function', () => {
+  const webJs = resolve(web, '../web-js');
+  const files = readdirSync(webJs)
+    .filter(f => /\.(?:m?js)$/.test(f) && !f.includes('.test.') && f !== 'glue.mjs')
+    .sort();
+  const violations = [];
+  const stateArg = node => node?.type === 'Literal' && node.value === 'state'
+    || node?.type === 'TemplateLiteral' && node.expressions.length === 0 && node.quasis[0]?.value?.cooked === 'state';
+  let rtStateCalls = 0;
+  for (const file of files) {
+    const code = readFileSync(resolve(webJs, file), 'utf8');
+    const { program, errors } = parseSync(file, code);
+    expect(errors, file).toEqual([]);
+    const keptNames = new Set(['Kept']);
+    new Visitor({
+      ImportDeclaration(node) {
+        if (node.source?.value !== './rt.js') return;
+        for (const spec of node.specifiers ?? []) {
+          if (spec.type === 'ImportSpecifier' && (spec.imported?.name ?? spec.imported?.value) === 'Kept') {
+            keptNames.add(spec.local.name);
+          }
+        }
+      },
+      Literal(node) {
+        if (typeof node.value !== 'string') return;
+        if (/exact\.state\.|exact\.app\//.test(node.value)) violations.push(`${file}: literal ${JSON.stringify(node.value)}`);
+        if (file === 'build.mjs' && /\bKept\(\s*['"`]state['"`]\s*\)/.test(node.value)) violations.push(`${file}: generated Kept('state')`);
+      },
+      TemplateElement(node) {
+        const text = node.value?.raw ?? '';
+        if (/exact\.state\.|exact\.app\//.test(text)) violations.push(`${file}: template ${JSON.stringify(text)}`);
+        if (file === 'build.mjs' && /\bKept\(\s*['"`]state['"`]\s*\)/.test(text)) violations.push(`${file}: generated Kept('state')`);
+      },
+      CallExpression(node) {
+        const name = node.callee?.type === 'Identifier' ? node.callee.name : null;
+        if (!name || !keptNames.has(name) || !stateArg(node.arguments?.[0])) return;
+        if (file === 'rt.js') rtStateCalls++;
+        else violations.push(`${file}: ${name}('state')`);
+      },
+    }).visit(program);
+  }
+  expect(violations).toEqual([]);
+  expect(rtStateCalls).toBe(1);
+  expect(releaseStatePrefix('com.exact.alpha')).toBe('exact.app/com.exact.alpha/state.');
+  expect(developmentStatePrefix('abc')).toBe('exact.state.@abc/');
+  expect(() => releaseStatePrefix('')).toThrow();
+  expect(() => developmentStatePrefix('')).toThrow();
+});
+
+test('release JS apps use the receipt ID to keep their own settings on one origin', async () => {
+  const checkout = resolve(import.meta.dir, '../../..');
+  const fixture = mkdtempSync(resolve(root, 'release-'));
+  const apps = [
+    ['alpha', 'com.exact.alpha', 'dark', 'de', 'Hallo'],
+    ['alpha-web', 'com.exact.alpha-web', 'light', 'fr', 'Bonjour'],
+  ];
+  const site = Bun.serve({
+    hostname: '127.0.0.1', port: 0,
+    async fetch({ url }) {
+      const path = new URL(url).pathname;
+      if (path === '/') return new Response('<!doctype html>', { headers: { 'Content-Type': 'text/html' } });
+      if (apps.some(([name]) => path === `/${name}/dist/`)) {
+        const html = await Bun.file(resolve(fixture, '.' + path, 'index.html')).text();
+        // A manifestless build uses `/` as its asset base. Mount each build under its own path on this origin.
+        return new Response(html.replace('<base href="/">', `<base href="${path}">`), {
+          headers: { 'Content-Type': 'text/html', 'Content-Security-Policy': "script-src 'self'" }
+        });
+      }
+      const file = Bun.file(resolve(fixture, '.' + path));
+      return await file.exists() ? new Response(file) : new Response(null, { status: 404 });
+    }
+  });
+  try {
+    for (const [name, id, scheme, lang] of apps) {
+      const dir = resolve(fixture, name), dist = resolve(dir, 'dist');
+      mkdirSync(resolve(dir, 'strings'), { recursive: true });
+      writeFileSync(resolve(dir, 'package.json'), JSON.stringify({ name: 'starter' }));
+      writeFileSync(resolve(dir, 'strings/en.json'), '{"hello":"Hello"}');
+      writeFileSync(resolve(dir, 'strings/de.json'), '{"hello":"Hallo"}');
+      writeFileSync(resolve(dir, 'strings/fr.json'), '{"hello":"Bonjour"}');
+      writeFileSync(resolve(dir, 'app.contract'), `component App
+  state tone = "default" persist
+  state draft = "blank" persist window
+  state language = "system" persist
+  action pick()
+    tone = "${name}"
+    draft = "${name} draft"
+    language = "${lang}"
+    setScheme("${scheme}")
+    setLocale("${lang}")
+  action resetLanguage()
+    language = "system"
+    setLocale("")
+  view
+    column
+      text tone testId="tone"
+      text draft testId="draft"
+      text language testId="language"
+      text t("hello") testId="hello"
+      button "Pick" press=pick
+      button "Reset language" press=resetLanguage
+`);
+      const build = Bun.spawn([process.execPath, 'host/web/build.mjs', dir, '--render', 'none', '--out', dist], {
+        cwd: checkout, stdout: 'pipe', stderr: 'pipe'
+      });
+      const [code, out, err] = await Promise.all([
+        build.exited, new Response(build.stdout).text(), new Response(build.stderr).text()
+      ]);
+      expect(code, out + err).toBe(0);
+      expect(JSON.parse(readFileSync(resolve(dist, '.exact-build.json'), 'utf8')).app.id).toBe(id);
+    }
+    for (const engine of await drivable(['chromium', 'firefox', 'webkit'])) {
+      const browser = await suiteBrowser(engine);
+      const context = await browser.newContext({ locale: 'en-US' });
+      try {
+        const page = await context.newPage();
+        const visit = async name => {
+          await page.goto(new URL(`${name}/dist/`, site.url).href);
+          await page.waitForSelector('#exact-root[data-boot-ms]');
+          return [await page.getByTestId('tone').textContent(), await page.getByTestId('draft').textContent(),
+            await page.evaluate(() => document.documentElement.style.colorScheme),
+            await page.getByTestId('language').textContent(), await page.getByTestId('hello').textContent()];
+        };
+        await page.goto(site.url.href);
+        await page.evaluate(() => {
+          localStorage.setItem('exact.state.tone', '"legacy tone"');
+          sessionStorage.setItem('exact.state.#window.draft', '"legacy draft"');
+          localStorage.setItem('exact.state.#scheme', '"light"');
+          localStorage.setItem('exact.state.language', '"de"');
+          localStorage.setItem('exact.state.#locale', '"de"');
+        });
+        for (const [name] of apps) {
+          expect(await visit(name), engine).toEqual(['default', 'blank', '', 'system', 'Hello']);
+          await page.getByRole('button', { name: 'Pick' }).click();
+        }
+        for (const [name, id, scheme, lang, hello] of apps) {
+          expect(await visit(name), engine).toEqual([name, `${name} draft`, scheme, lang, hello]);
+          const prefix = releaseStatePrefix(id);
+          expect(await page.locator('meta[name="exact-scheme"]').getAttribute('content'), engine).toBe(prefix + '#scheme');
+          expect(await page.evaluate(prefix => [localStorage.getItem(prefix + 'tone'),
+            sessionStorage.getItem(prefix + '#window.draft'), localStorage.getItem(prefix + '#scheme'),
+            localStorage.getItem(prefix + 'language'), localStorage.getItem(prefix + '#locale')], prefix), engine)
+            .toEqual([JSON.stringify(name), JSON.stringify(`${name} draft`), JSON.stringify(scheme),
+              JSON.stringify(lang), JSON.stringify(lang)]);
+        }
+        await visit('alpha');
+        await page.getByRole('button', { name: 'Reset language' }).click();
+        expect(await visit('alpha'), engine).toEqual(['alpha', 'alpha draft', 'dark', 'system', 'Hello']);
+        expect(await page.evaluate(prefix => localStorage.getItem(prefix + '#locale'), releaseStatePrefix('com.exact.alpha')), engine).toBeNull();
+        expect(await visit('alpha-web'), engine).toEqual(['alpha-web', 'alpha-web draft', 'light', 'fr', 'Bonjour']);
+        expect(await page.evaluate(() => [localStorage.getItem('exact.state.tone'),
+          sessionStorage.getItem('exact.state.#window.draft'), localStorage.getItem('exact.state.#scheme'),
+          localStorage.getItem('exact.state.language'), localStorage.getItem('exact.state.#locale')]),
+        engine).toEqual(['"legacy tone"', '"legacy draft"', '"light"', '"de"', '"de"']);
+      } finally {
+        await context.close();
+      }
+    }
+  } finally {
+    site.stop(true);
+    rmSync(fixture, { recursive: true, force: true });
+  }
+}, 300000);
 
 test("a window restores its own slot even when shared storage holds a value of the same name", async () => {
   const at = runtime("window", one);
