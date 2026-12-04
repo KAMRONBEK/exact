@@ -9,8 +9,8 @@ import { Readable } from 'node:stream';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { encodePng } from './png.mjs';
-import { join } from 'node:path';
-import { failureMark, backendFetchPrefixes, churnLines, disabledExpectation, focusedExpectation, layoutExpectation, nativeFetchOrigins, NO_FAILURES, perfExpectation, pickHint, propertyHolds, testMutationClock, refusalExpectation, refuseDisabled, reloadWeb, runTests, serverRequest, testScope, textExpectation, treeExpectation, unarranged } from './agent-test.mjs';
+import { basename, dirname, join, relative, resolve, sep } from 'node:path';
+import { failureMark, backendFetchPrefixes, churnLines, disabledExpectation, focusedExpectation, layoutExpectation, nativeFetchOrigins, NO_FAILURES, perfExpectation, pickHint, testMutationClock, refusalExpectation, refuseDisabled, reloadWeb, runTests, serverRequest, testScope, textExpectation, treeExpectation, unarranged } from './agent-test.mjs';
 import { axFindings } from './agent-ax.mjs';
 import { cargoEnvironment } from './cargo-check.mjs';
 import { withEpoch } from './agent-launch.mjs';
@@ -24,26 +24,6 @@ const engineTest = await engineTests();
 const scratches = [];
 const scratch = (prefix) => { const dir = mkdtempSync(join(tmpdir(), prefix)); scratches.push(dir); return dir; };
 afterAll(() => { for (const dir of scratches) rmSync(dir, { recursive: true, force: true }); });
-
-test('always predicates preserve JSON types, option kinds and the previous state', () => {
-  const state = { slots: { n: 2, flag: false, absent: null, answer: { ok: true }, empty: [], text: '2' }, derives: { doubled: 4 } };
-  const check = (name, test, rest = {}, previous) => propertyHolds({ name, test, ...rest }, state, previous);
-  expect(check('n', 'whole')).toBe(true);
-  expect(check('text', 'whole')).toBe(false);
-  expect(check('doubled', 'at-least', { number: 4 })).toBe(true);
-  expect(check('doubled', 'at-most', { number: 3 })).toBe(false);
-  expect(check('text', 'at-least', { number: 1 })).toBe(false);
-  expect(check('n', 'in', { values: [{ kind: 'number', value: 2 }] })).toBe(true);
-  expect(check('text', 'in', { values: [{ kind: 'number', value: 2 }] })).toBe(false);
-  expect(check('absent', 'in', { values: [{ kind: 'none' }] })).toBe(true);
-  expect(check('answer', 'in', { values: [{ kind: 'some' }] })).toBe(true);
-  expect(check('absent', 'in', { values: [{ kind: 'some' }] })).toBe(false);
-  expect(check('empty', 'equal', { value: { kind: 'empty-list' } })).toBe(true);
-  expect(check('missing', 'in', { values: [{ kind: 'some' }] })).toBe(false);
-  expect(check('flag', 'stays', { value: { kind: 'bool', value: true } }, { slots: { flag: true } })).toBe(false);
-  expect(check('flag', 'stays', { value: { kind: 'bool', value: true } }, { slots: { flag: false } })).toBe(true);
-  expect(check('flag', 'stays', { value: { kind: 'bool', value: true } })).toBe(true);
-});
 
 test('device properties see boot, typing and clock changes, and reset stays between tests', async () => {
   const dir = scratch('exact-properties-'), contract = join(dir, 'app.contract'), file = join(dir, 'app.test.contract');
@@ -177,11 +157,13 @@ test "wrong paint"
   } finally { server.close(); rmSync(dir, { recursive: true, force: true }); }
 }, 180_000);
 
-test('the fetch-loading-error recipe passes its own test', async () => {
-  const root = fileURLToPath(new URL('..', import.meta.url));
-  const dir = mkdtempSync(join(root, 'target/fetch-recipe-'));
-  const previousApp = process.env.EXACT_APP_DIR;
-  const dist = join(dir, 'dist'), file = join(dir, 'app.test.contract');
+engineTest.chromium.each([
+  ['docs/recipes/fetch-loading-error.md', 2],
+  ['docs/recipes/feature-sources.md', 0],
+])('%s passes its own test', async (recipeFile, expectedRequests) => {
+  const root = fileURLToPath(new URL('..', import.meta.url)), name = basename(recipeFile, '.md');
+  const dir = mkdtempSync(join(root, `target/${name}-recipe-`));
+  const dist = join(dir, 'dist'), testFiles = [];
   const posts = Array.from({ length: 10 }, (_, i) => ({ title: `Post ${i}` }));
   let requests = 0;
   const server = createServer((req, res) => {
@@ -194,29 +176,41 @@ test('the fetch-loading-error recipe passes its own test', async () => {
   try {
     await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
     const origin = `http://127.0.0.1:${server.address().port}`;
-    const recipe = readFileSync(join(root, 'docs/recipes/fetch-loading-error.md'), 'utf8')
-      .replaceAll('https://jsonplaceholder.typicode.com', origin);
-    for (const [language, name] of [['contract', 'app.contract'], ['ts', 'app.ts'], ['contract-test', 'app.test.contract']]) {
-      const blocks = [...recipe.matchAll(new RegExp('^```' + language + '\\n([\\s\\S]*?)^```$', 'gm'))];
-      expect(blocks.length, language).toBe(1);
-      writeFileSync(join(dir, name), blocks[0][1]);
+    const recipe = readFileSync(join(root, recipeFile), 'utf8').replaceAll('https://jsonplaceholder.typicode.com', origin);
+    const defaults = { contract: 'app.contract', ts: 'app.ts', 'contract-test': 'app.test.contract' };
+    const files = new Map(), conflicts = [];
+    for (const match of recipe.matchAll(/^```(contract-test|contract|ts)(?:[ \t]+([^\n]*))?\n([\s\S]*?)^```$/gm)) {
+      const [, language, name, body] = match;
+      const at = `${recipeFile}:${recipe.slice(0, match.index).split('\n').length}`;
+      const path = resolve(dir, name?.trim() || defaults[language]);
+      expect(path.startsWith(dir + sep), `${at}: recipe file must stay inside the fixture: ${name}`).toBe(true);
+      const previous = files.get(path);
+      if (previous) conflicts.push(`${at} and ${previous.at} both write ${relative(dir, path)}`);
+      else files.set(path, { at, body });
+      if (language === 'contract-test') testFiles.push(path);
     }
+    expect(conflicts, conflicts.join('\n')).toEqual([]);
+    for (const name of [defaults.contract, defaults.ts]) {
+      expect(files.has(join(dir, name)), `${recipeFile}: missing ${name}`).toBe(true);
+    }
+    for (const [path, { body }] of files) {
+      mkdirSync(dirname(path), { recursive: true });
+      writeFileSync(path, body);
+    }
+    expect(testFiles).toHaveLength(1);
     writeFileSync(join(dir, 'app.json'), JSON.stringify({
-      name: 'Fetch Recipe', app: { id: 'test.fetch-recipe', name: 'Fetch Recipe' }, host: { web: {} }, rust: false,
+      name, app: { id: `test.${name}`, name }, host: { web: {} }, rust: false,
     }));
-    const build = spawnSync(process.execPath, ['host/web-js/build.mjs', 'fetch-recipe', '--out', dist, '--render', 'none'], {
+    const build = spawnSync(process.execPath, ['host/web-js/build.mjs', name, '--out', dist, '--render', 'none'], {
       cwd: root, env: { ...process.env, EXACT_APP_DIR: dir }, encoding: 'utf8',
     });
     expect(build.status, build.stdout + build.stderr).toBe(0);
     const result = await runTests({
-      host: 'web', app: dir, file, webDist: dist, url: `${origin}/`, env: { XDG_CACHE_HOME: join(dir, 'cache') },
+      host: 'web', app: dir, file: testFiles[0], webDist: dist, url: `${origin}/`, env: { XDG_CACHE_HOME: join(dir, 'cache') },
     });
-    expect(result.results.map(t => t.failures)).toEqual([[]]);
-    expect([result.passed, result.failed]).toEqual([1, 0]);
-    expect(requests).toBe(2);
+    expect(result).toMatchObject({ passed: 1, failed: 0, results: [{ failures: [] }] });
+    expect(requests).toBe(expectedRequests);
   } finally {
-    if (previousApp === undefined) delete process.env.EXACT_APP_DIR;
-    else process.env.EXACT_APP_DIR = previousApp;
     await new Promise(resolve => server.close(resolve));
     rmSync(dir, { recursive: true, force: true });
   }

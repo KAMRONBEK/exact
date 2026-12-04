@@ -766,6 +766,12 @@ impl<D: DataSource> Presenter<D> {
         if repeat && code == "Select" && self.page_inert() {
             return;
         }
+        if self.back_key(name) && self.live_select_list_owner().is_some() {
+            if !repeat {
+                self.close_menu();
+            }
+            return;
+        }
         // An open select's menu or native shape surface takes every key.
         if self.menu_key(name) || self.surface_key(name, now_ms) {
             return;

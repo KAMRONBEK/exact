@@ -340,6 +340,7 @@ pub fn displays() -> Option<Rc<dyn Displays>> {
 
 /// A press the host heard, waiting for the presenter's turn.
 struct Activation {
+    registration: Option<u64>,
     extension: &'static str,
     event: &'static str,
     args: String,
@@ -348,12 +349,14 @@ struct Activation {
 /// A watcher of the displays: its session, and what to call.
 type Watcher = (String, Box<dyn Fn() + Send>);
 
+const ACTIVATIONS_MAX: usize = 256;
+
 thread_local! {
     static SERVICES: RefCell<Option<Rc<dyn Services>>> = const { RefCell::new(None) };
     static DISPLAYS: RefCell<Option<Rc<dyn Displays>>> = const { RefCell::new(None) };
     static SURFACE: Cell<Surface> = const { Cell::new(Surface { viewport: (0., 0.), scale: 0., pointer: None }) };
     static WATCHERS: RefCell<Vec<Watcher>> = const { RefCell::new(Vec::new()) };
-    static ACTIVATIONS: RefCell<Vec<Activation>> = const { RefCell::new(Vec::new()) };
+    static ACTIVATIONS: RefCell<std::collections::VecDeque<Activation>> = const { RefCell::new(std::collections::VecDeque::new()) };
 }
 
 /// The host's services, from now on, for every session on this thread.
@@ -370,12 +373,41 @@ pub fn services() -> Option<Rc<dyn Services>> {
 /// `event`: raised on the next turn with a person's origin. `args` is a
 /// JSON array. The host wakes its loop after.
 pub fn activate(extension: &'static str, event: &'static str, args: String) {
-    ACTIVATIONS.with(|a| {
-        a.borrow_mut().push(Activation {
-            extension,
-            event,
-            args,
-        })
+    enqueue_activation(Activation {
+        registration: None,
+        extension,
+        event,
+        args,
+    });
+}
+
+/// Queue a platform callback with the registration captured when it was installed.
+pub fn activate_for(registration: u64, extension: &'static str, event: &'static str, args: String) {
+    assert!((1..(1 << 53)).contains(&registration));
+    enqueue_activation(Activation {
+        registration: Some(registration),
+        extension,
+        event,
+        args,
+    });
+}
+
+fn enqueue_activation(activation: Activation) {
+    ACTIVATIONS.with(|queued| {
+        let mut queued = queued.borrow_mut();
+        if queued.len() == ACTIVATIONS_MAX {
+            queued.pop_front();
+        }
+        queued.push_back(activation);
+    });
+}
+
+/// Discard callbacks from a registration the adapter closed.
+pub(crate) fn purge_activation(registration: u64) {
+    ACTIVATIONS.with(|queued| {
+        queued
+            .borrow_mut()
+            .retain(|a| a.registration != Some(registration))
     });
 }
 
@@ -383,6 +415,13 @@ pub fn activate(extension: &'static str, event: &'static str, args: String) {
 pub(crate) fn raise<D: exact_runner::DataSource>(runner: &mut exact_runner::Runner<D>) {
     let heard = ACTIVATIONS.with(|a| std::mem::take(&mut *a.borrow_mut()));
     for a in heard {
+        if a.registration.is_some() {
+            runner.log(format!(
+                "{}.{}: the runner cannot receive numbered activations",
+                a.extension, a.event
+            ));
+            continue;
+        }
         let origin = exact_runner::CallOrigin::App;
         if let Err(e) = runner.raise_module_event(a.extension, a.event, &a.args, origin) {
             runner.log(e);

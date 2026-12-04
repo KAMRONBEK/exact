@@ -635,6 +635,7 @@
     :where(#exact-root [popover][data-exact-context-point][data-exact-popover-lower]) { position-try-fallbacks: --exact-context-start, --exact-context-up, --exact-context-up-start, --exact-context-up-clamp-x, --exact-context-clamp-bottom; }
     :where(#exact-root [popover][data-exact-inset-point]) { margin-inline: 0; position-area: none; position-try-fallbacks: --exact-inset-start, --exact-inset-up, --exact-inset-up-start, --exact-inset-up-clamp-x, --exact-inset-clamp-bottom; }
     :where(#exact-root [popover][data-exact-inset-author]:is(:not([role="alertdialog"]), [data-exact-chooser])) { margin: 0; position-area: none; position-try-fallbacks: none; }
+    :where(#exact-root [popover][data-exact-anchor-inset]) { margin: 0; position-area: none; position-try-fallbacks: none; }
     /* Closed, a popover has no fallback, its author's included: WebKit holds a document's first paint until `load`
        while an element it does not render has one (measured in WebKit 27.2). A sheet that lays a closed popover out,
        on hover or through a close transition, declares that popover's fallbacks there with `!important`. */

@@ -130,10 +130,16 @@ class AlarmsModule(context: ExtensionContext) : ExactExtension(context) {
         val set = {
             when (state()) {
                 "granted" -> {
-                    AlarmRing.set(app, AlarmRecord(tag, title, at ?: (System.currentTimeMillis() + duration!!), duration, snooze,
-                        null, if (duration != null) "countdown" else "scheduled"))
+                    val held = AlarmRing.set(app, AlarmRecord(tag, title, at ?: (System.currentTimeMillis() + duration!!), duration,
+                        snooze, null, if (duration != null) "countdown" else "scheduled"))
+                    // Refused at the system's limit, as Apple's `maximumLimitReached`, the tag keeps what it had; a
+                    // permission revoked since the read ended it.
                     changed()
-                    reply(JSONObject())
+                    reply(when {
+                        held -> JSONObject()
+                        exact() -> JSONObject().put("error", "QuotaExceededError")
+                        else -> JSONObject().put("error", "NotAllowedError")
+                    })
                 }
                 else -> reply(JSONObject().put("error", "NotAllowedError"))
             }
@@ -154,7 +160,8 @@ class AlarmsModule(context: ExtensionContext) : ExactExtension(context) {
         val r = AlarmRecords.get(app, tag)
         if (r == null || r.state != "paused") return JSONObject().put("error", "InvalidStateError")
         if (state() != "granted") return JSONObject().put("error", "NotAllowedError")
-        AlarmRing.resume(app, r)
+        // Refused at the system's limit (or revoked since the read), the countdown stays paused and nothing changed.
+        if (!AlarmRing.resume(app, r)) return JSONObject().put("error", if (exact()) "QuotaExceededError" else "NotAllowedError")
         changed()
         return JSONObject()
     }

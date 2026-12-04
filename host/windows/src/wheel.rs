@@ -50,10 +50,14 @@ pub(super) fn deadline<D: DataSource>(
 pub(super) fn service_deadline<D: DataSource>(
     p: &Presenter<D>,
     deferred_native: Option<f64>,
+    agent: bool,
 ) -> Option<f64> {
     // Non-idle service wakes include gamepad rumble stops, delayed motion,
     // image turns and canvas performance timers alongside runner deadlines.
-    p.non_idle_wake_due_ms()
+    // Agent drives advance virtual time explicitly rather than on wall time.
+    (!agent)
+        .then(|| p.non_idle_wake_due_ms())
+        .flatten()
         .into_iter()
         .chain(deferred_native)
         .reduce(f64::min)

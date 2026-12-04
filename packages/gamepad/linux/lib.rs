@@ -96,6 +96,17 @@ fn shape(pad: &Pad, read: Option<f64>) -> Json {
     out
 }
 
+/// The connected pad a send names: its `index`, or without one the pad in
+/// use when it arrives (D2). An index that is no pad's slot names none, a
+/// negative or fractional one too, as on macOS and the web.
+fn named(index: &Json, pads: &[Pad], current: Option<u8>) -> Option<u8> {
+    let index = match index.as_f64() {
+        Some(i) => pads.iter().map(|p| p.index).find(|p| f64::from(*p) == i),
+        None => current,
+    };
+    index.filter(|i| pads.iter().any(|p| p.index == *i))
+}
+
 pub struct Gamepad {
     context: Context,
     pads: Pads,
@@ -125,9 +136,7 @@ impl Package for Gamepad {
 
     fn later(&mut self, name: &str, args: &Json, _preferred: Option<&Json>, reply: Reply) {
         let (pads, current) = self.pads.list();
-        // A send without `index` is for the pad in use when it arrives (D2).
-        let index = args["index"].as_f64().map(|i| i as u8).or(current);
-        let named = index.filter(|i| pads.iter().any(|p| p.index == *i));
+        let named = named(&args["index"], &pads, current);
         match name {
             "getGamepads" => {
                 let read = (!args["interval"].is_null()).then(|| self.context.now());
@@ -201,5 +210,36 @@ mod tests {
         assert_eq!(read["buttons"].as_array().map(Vec::len), Some(17));
         let told = shape(&pad, None);
         assert!(told["timestamp"].is_null() && told["buttons"].is_null());
+    }
+
+    /// An index names the pad in its slot and nothing else: -1 or 0.5 is not
+    /// pad 0, as on macOS and the web. No index names the pad in use.
+    #[test]
+    fn an_index_names_only_its_own_slot() {
+        let pad = |index| Pad {
+            index,
+            identity: Identity::default(),
+            reading: Default::default(),
+            rumble: true,
+        };
+        let pads = [pad(0), pad(2)];
+        assert_eq!(named(&json!(2), &pads, Some(0)), Some(2));
+        assert_eq!(named(&json!(0.0), &pads, Some(2)), Some(0));
+        assert_eq!(named(&Json::Null, &pads, Some(2)), Some(2));
+        assert_eq!(
+            named(&Json::Null, &pads, Some(1)),
+            None,
+            "the pad in use went"
+        );
+        for index in [
+            json!(-1),
+            json!(-0.4),
+            json!(0.5),
+            json!(1),
+            json!(255.9),
+            json!(256),
+        ] {
+            assert_eq!(named(&index, &pads, Some(0)), None, "index {index}");
+        }
     }
 }

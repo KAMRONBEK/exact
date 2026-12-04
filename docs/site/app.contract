@@ -84,6 +84,7 @@ routes nav
   recipeErrorAlert "/recipes/error-alert" render=build activate=idle
   recipeExpoBuildAndroid "/recipes/expo-build-android" render=build activate=idle
   recipeExpoBuildIos "/recipes/expo-build-ios" render=build activate=idle
+  recipeFeatureSources "/recipes/feature-sources" render=build activate=idle
   recipeFetchLoadingError "/recipes/fetch-loading-error" render=build activate=idle
   recipeFilesAndGrants "/recipes/files-and-grants" render=build activate=idle
   recipeFirstLaunch "/recipes/first-launch" render=build activate=idle
@@ -187,6 +188,7 @@ routes nav
   referenceDeveloperGroupedSectionShadows "/reference/developer/grouped-section-shadows" render=build activate=idle
   referenceDeveloperAPortalElementOnEachHost "/reference/developer/a-portal-element-on-each-host" render=build activate=idle
   referenceDeveloperServeRealworld "/reference/developer/serve-realworld" render=build activate=idle
+  referenceDeveloperKeepACardUnderItsSource "/reference/developer/keep-a-card-under-its-source" render=build activate=idle
   referenceDeveloperInspectAndFormatContract "/reference/developer/inspect-and-format-contract" render=build activate=idle
   referenceDeveloperContractEvaluationLimits "/reference/developer/contract-evaluation-limits" render=build activate=idle
   referenceDeveloperRunATerminalApp "/reference/developer/run-a-terminal-app" render=build activate=idle
@@ -493,14 +495,14 @@ component App
             head title=(page.path == "/" ? site.homeTitle : `${page.headTitle} - ${site.siteName}`) description=page.description image=site.shareImage canonical=page.canonical
           // A heading a link scrolls to, and the focused control, stop below the top bar, or in the wide layout below the frame
           scroll document id=`page-${e.id}` flex=1 min-width=0 -exact-layout-transition=(sliding ? "220ms ease" : "none")
-            scroll-padding-top=`max(5px, ${below(wideFrom(), "58px")})`
-            margin=`${atLeast(wideFrom(), "4px")} ${atLeast(wideFrom(), "16px")} ${atLeast(wideFrom(), "16px")} 0`
+            scroll-padding-top=`max(17px, ${below(wideFrom(), "58px")})`
+            margin=`${atLeast(wideFrom(), "16px")} ${atLeast(wideFrom(), "16px")} ${atLeast(wideFrom(), "16px")} 0`
             Article(page=page, nav=site, missing=(e.name == "notfound"), failed=failed(page), retry=retryPage, url=top(nav).url, moved=moved.to, suggestions=moved.suggestions, from=from, opened=opened, toggle=toggle, pick=pick, seen=seen, active=active, copyMarkdown=copyMarkdown, copied=copied, copyLink=copyLink, linked=linked, copiedId=copiedId, copyBlock=copyBlock, voted=voted, vote=vote, roomy=roomy, year=site.year, theme=theme, chooseTheme=chooseTheme)
       // The article's border and corners, and the screen's background outside them, fixed over the page. The page's
       // background is the article's, so scrolling past either end moves only the article's text. In the narrow layout
       // the box is larger than the window, so its edges, and what lies outside them, are off-screen.
-      view pointer-events="none" position="fixed" border="1px solid var(--color-border-secondary)" border-radius="var(--radius-xl)" box-shadow="0 0 0 10000px var(--color-background-screen)" -exact-layout-transition="220ms ease"
-        top=`calc(4px - ${below(wideFrom(), "100vh")})` right=`calc(16px - ${below(wideFrom(), "100vw")})` bottom=`calc(16px - ${below(wideFrom(), "100vh")})`
+      view pointer-events="none" position="fixed" border="1px solid var(--color-border-secondary)" border-radius="var(--radius-xl)" box-shadow="0 0 0 10000px var(--color-background-screen)" -exact-layout-transition="220ms ease" testId="page-frame"
+        top=`calc(16px - ${below(wideFrom(), "100vh")})` right=`calc(16px - ${below(wideFrom(), "100vw")})` bottom=`calc(16px - ${below(wideFrom(), "100vh")})`
         left=`calc(${sidebar ? 266 : 56}px + var(--exact-safe-area-inset-left) - ${below(wideFrom(), "100vw")})`
       // The bar pads no top inset: Safari reports one only while its toolbar along the window's top is collapsed over
       // the page (31 points on an open iPhone Duo), so a bar padded by it would grow and jump as the reader scrolls. The

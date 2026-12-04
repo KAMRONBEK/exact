@@ -341,7 +341,7 @@ mod tests {
         let r = AnimationRange::parse("0px 300px").unwrap();
         assert_eq!(r.css(), "0px 300px");
         assert_eq!(r.lengths(), Some([0.0, 300.0]));
-        assert_eq!(AnimationRange::parse("10 10"), None);
+        assert_eq!(AnimationRange::parse("10px 10px"), None);
         let s = TimelineScope::parse(" --a,--b ").unwrap();
         assert_eq!(s.css(), "--a, --b");
         assert_eq!(TimelineScope::parse(&s.css()), Some(s));
@@ -364,13 +364,15 @@ mod tests {
         for (text, css) in [
             ("auto", "auto"),
             ("10px", "10px"),
-            ("10 20%", "10px 20%"),
+            ("0 20%", "0px 20%"),
             ("auto 4px", "auto 4px"),
             ("5% 5%", "5%"),
+            ("10PX", "10px"),
+            ("auto 10Px", "auto 10px"),
         ] {
             assert_eq!(ViewTimelineInset::parse(text).unwrap().css(), css, "{text}");
         }
-        for bad in ["", "1px 2px 3px", "1em", "auto, auto"] {
+        for bad in ["", "1px 2px 3px", "1em", "auto, auto", "5.px", "10 20%"] {
             assert_eq!(ViewTimelineInset::parse(bad), None, "{bad:?}");
         }
         // Anonymous timelines, either argument order, defaults left out.
@@ -382,6 +384,7 @@ mod tests {
             ("view()", "view()"),
             ("view(10px x)", "view(x 10px)"),
             ("view(y auto 20%)", "view(y auto 20%)"),
+            ("view(10PX)", "view(10px)"),
         ] {
             let t = AnimationTimeline::parse(text).unwrap();
             assert_eq!(t.css(), css, "{text}");
@@ -403,6 +406,7 @@ mod tests {
             "view(10px x 20px)",
             "view(1px 2px 3px)",
             "view(x y)",
+            "view(10)",
             "scroll(",
         ] {
             assert_eq!(AnimationTimeline::parse(bad), None, "{bad:?}");
@@ -426,7 +430,9 @@ mod tests {
                 "ENTRY-CROSSING 20px exit-crossing",
                 "entry-crossing 20px exit-crossing 100%",
             ),
-            ("contain 50", "contain 50px contain 100%"),
+            ("contain 0", "contain 0px contain 100%"),
+            ("ENTRY 10PX", "entry 10px entry 100%"),
+            ("10Px 20PX", "10px 20px"),
         ] {
             let r = AnimationRange::parse(text).unwrap_or_else(|| panic!("{text}"));
             assert_eq!(r.css(), css, "{text}");
@@ -440,6 +446,10 @@ mod tests {
             "1px 2px 3px",
             "entry exit cover",
             "1em",
+            "entry 5.px",
+            "1.%",
+            "contain 50",
+            "10 20px",
         ] {
             assert_eq!(AnimationRange::parse(bad), None, "{bad:?}");
         }

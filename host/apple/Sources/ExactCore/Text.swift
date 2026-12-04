@@ -977,31 +977,30 @@ package final class TextEngine {
     }
 
     /// The measurer's answer for `identity` at an offer, for both engines.
-    private func publish(_ identity: TextIdentity, offer: UInt64, _ p: Paragraph, lines: LineGeometry?) {
+    private func publish(_ identity: TextIdentity, offer: UInt64, _ p: Paragraph, lines: LineGeometry?, metrics: ExactMetrics? = nil, glyphsWidth: CGFloat? = nil) {
         guard publishes, let answers else { return }
         let hash = TextAnswerKey.write(identity.geometry, into: &answerKey)
         guard answers.metrics(hash: hash, key: answerKey, offer: offer) == nil else { return }
-        let width = CGFloat(Double(bitPattern: offer))
-        answers.put(hash: hash, key: answerKey, offer: offer,
-                    metrics: ExactMetrics(width: Float(p.width), height: Float(p.height), baseline: Float(p.firstBaseline)),
-                    lines: lines, glyphs: MeasuredGlyphs(p, spec: identity.geometry, width: width))
+        let width = glyphsWidth ?? CGFloat(Double(bitPattern: offer))
+        let out = metrics ?? ExactMetrics(width: CSSLineBox.ceilFloatWidth(p.width), height: Float(p.height), baseline: Float(p.firstBaseline))
+        answers.put(hash: hash, key: answerKey, offer: offer, metrics: out, lines: lines,
+                    glyphs: width.isFinite ? MeasuredGlyphs(p, spec: identity.geometry, width: width) : nil)
     }
     private func publish(_ identity: TextIdentity, offer: UInt64, _ metrics: ExactMetrics, lines: LineGeometry?) {
         guard publishes, let answers else { return }
         let hash = TextAnswerKey.write(identity.geometry, into: &answerKey)
         answers.put(hash: hash, key: answerKey, offer: offer, metrics: metrics, lines: lines)
     }
-    /// The line breaks the measurer published for `identity` at `width`.
     private func publishedLines(_ identity: TextIdentity, width: CGFloat) -> LineGeometry? {
         guard let answers else { return nil }
-        let hash = TextAnswerKey.write(identity.geometry, into: &answerKey)
-        return answers.lines(hash: hash, key: answerKey, width: width)
+        let g = identity.geometry
+        let hash = TextAnswerKey.write(g, into: &answerKey)
+        return answers.lines(hash: hash, key: answerKey, width: width, greedy: !g.balance && g.lineClamp == 0 && g.align != 3 && !g.ellipsis)
     }
-
     package func measuredGlyphs(_ spec: Spec, width: CGFloat) -> MeasuredGlyphs? {
         guard spec.reusesMeasuredGlyphs, let answers else { return nil }
         let hash = TextAnswerKey.write(spec, into: &answerKey)
-        return answers.takeGlyphs(hash: hash, key: answerKey, width: width)
+        return answers.takeGlyphs(hash: hash, key: answerKey, width: width, fixedOrigin: !spec.balance && spec.align == 0 && spec.direction == 0 && !spec.natural)
     }
 
     /// Wrap the complete source synchronously. Views/checkpoints keep accepted
@@ -1426,7 +1425,12 @@ package final class TextEngine {
         if !intrinsic { keepBreaks(p, identity: identity, width: width) }
         let metrics = ExactMetrics(width: CSSLineBox.ceilFloatWidth(p.width), height: Float(p.height), baseline: Float(p.firstBaseline))
         if intrinsic {
-            if publishes { publish(identity, offer: offer, metrics, lines: nil) } else { residency.put(identity, kind: kind, metrics: metrics) }
+            if publishes {
+                if request.width != EXACT_MIN_CONTENT && spec.lineClamp == 0 && !spec.balance {
+                    publish(identity, offer: offer, p, lines: LineGeometry(p), metrics: metrics,
+                            glyphsWidth: spec.align == 0 && spec.direction == 0 && !spec.natural ? p.width : .infinity)
+                } else { publish(identity, offer: offer, metrics, lines: nil) }
+            } else { residency.put(identity, kind: kind, metrics: metrics) }
         }
         if spec.emergencyHyphens, publishes, request.markup == 0, let answers {
             // Raw callbacks reuse scalar answers; prepared keys retain their synthetic line offsets.

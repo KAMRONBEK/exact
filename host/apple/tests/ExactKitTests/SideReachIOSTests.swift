@@ -181,6 +181,25 @@ final class SideReachIOSTests: XCTestCase {
         XCTAssertTrue(scroll.alwaysBounceHorizontal, "a row bounces sideways whatever its content's width")
     }
 
+    /// A `swipeContent` row inside a reaching vertical scroller keeps its laid-out box (`nestedSideReach` returns
+    /// `.zero`), so its off-edge leading and trailing action controls stay clipped instead of leaking into the side
+    /// clearance (iPhone Duo's right rail or landscape safe-area margins).
+    func testASwipeRowDoesNotReachIntoTheSideClearance() throws {
+        guard let scene = hostedWindowScene() else { throw missing("scene", "a route's side clearance is a scene window's safe area") }
+        let (band, route) = try booted(scene)
+        let strip = try node("strip"), stripScroll = try XCTUnwrap(strip.scroll)
+        let swipe = try node("swipe-row"), swipeScroll = try XCTUnwrap(swipe.scroll)
+        func frame(_ v: UIView) -> CGRect { v.convert(v.bounds, to: route) }
+        waitFor("the sibling strip reaches") { frame(stripScroll).minX <= 0.5 && frame(stripScroll).maxX >= route.bounds.width - 0.5 }
+        XCTAssertTrue(swipe.swipeOwner)
+        XCTAssertEqual(session?.presenter.nestedSideReach(of: swipe, in: route), .zero)
+        XCTAssertEqual(swipe.reach, .zero)
+        XCTAssertEqual(swipeScroll.frame, swipe.bounds)
+        XCTAssertEqual(frame(swipeScroll).minX, band.left, accuracy: 0.5)
+        XCTAssertEqual(frame(swipeScroll).maxX, route.bounds.width - band.right, accuracy: 0.5)
+        XCTAssertEqual([swipeScroll.contentInset.left, swipeScroll.contentInset.right], [0, 0])
+    }
+
     /// A picture that mirrors itself on its sides (`-exact-safe-area-extend`), laid out clear of the side clearance in
     /// the scroller that reaches across it, mirrors to the route's edge (`sideExtension`) while the kernel gives it none.
     func testAPictureThatMirrorsItselfMirrorsAcrossTheSideClearance() throws {

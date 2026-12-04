@@ -197,3 +197,165 @@ theme
   expect(third.out).toMatch(/app\.forma:\d+:\d+: .*`paper`/);
   expect(third.design).toBe(second.design);
 });
+
+const SCOPE_HINT =
+  '`forma import css` reads only `:root` (or `html`) declarations outside other selectors, layers, and at-rules (with optional `@media (prefers-color-scheme: dark)`); for scoped themes, see `forma import shadcn` and `forma import tailwind` (`contract vocab css`, docs/contract-for-agents.md#importing-a-shadcn-or-tailwind-theme).';
+
+function hintLines(out) {
+  return out.split('\n').filter((line) => line === SCOPE_HINT);
+}
+
+test('a scope refusal prints one fixed scoped-theme sentence once after the refusals', () => {
+  // Unlayered :root + .dark (the issue's reproduction): written design and exit code stay main's,
+  // and the refusal list ends with the fixed hint printed once (not once per refused declaration).
+  const [shadcnInline] = imported({
+    'tokens.css': `:root { --background: white; --foreground: #111; --primary: #222; --radius: 8px; }
+.dark { --background: black; --foreground: #eee; --primary: #ddd; }
+`,
+  });
+  expect(shadcnInline.status).toBe(1);
+  expect(shadcnInline.design).toBe(`forma app
+
+theme
+  // forma:import tokens.css
+  background = white  scheme=fixed
+  foreground = #111  scheme=fixed
+  primary = #222  scheme=fixed
+  radius = 8px
+  // forma:end
+`);
+  expect(hintLines(shadcnInline.out)).toHaveLength(1);
+  expect(shadcnInline.out.trimEnd().endsWith(SCOPE_HINT)).toBe(true);
+
+  // Every scoped CSS fixture in forma/tests/import/ triggers the fixed hint once.
+  for (const fixture of [
+    'shadcn-neutral.css',
+    'shadcn-blue.css',
+    'shadcn-neutral-themes.css',
+    'tailwind-project.css',
+    'tailwind-theme.css',
+  ]) {
+    const css = readFileSync(resolve(ROOT, 'forma/tests/import', fixture), 'utf8');
+    const [r] = imported({ 'tokens.css': css });
+    expect(r.status).toBe(1);
+    expect(hintLines(r.out)).toHaveLength(1);
+    expect(r.out.trimEnd().endsWith(SCOPE_HINT)).toBe(true);
+  }
+
+  // Selector, layer, and at-rule refusals each print the fixed hint once.
+  for (const css of [
+    ':root { --ink: white }\n[data-theme="dark"] { --ink: black }\n',
+    '@layer base { :root { --ink: white } }\n',
+    '@theme { --color-rose: red }\n',
+    ':root { --ink: white }\n@variant dark { --ink: black }\n',
+    ':root { --ink: white }\n@media (min-width: 600px) { :root { --ink: black } }\n',
+    ':root { --radius: 8px }\nbutton.compact { --radius: 2px }\n',
+  ]) {
+    const [r] = imported({ 'tokens.css': css });
+    expect(r.status).toBe(1);
+    expect(hintLines(r.out)).toHaveLength(1);
+    expect(r.out.trimEnd().endsWith(SCOPE_HINT)).toBe(true);
+  }
+
+  // Outside-marker refusal alongside a scoped refusal still leaves app.forma untouched and prints the hint once.
+  const existing = `forma shop
+
+theme
+  card = light-dark(paper, #1c1c1e)
+  // forma:import tokens.css
+  paper = #ffffff  scheme=fixed
+  // forma:end
+`;
+  const [leftAlone] = imported({
+    'app.forma': existing,
+    'tokens.css': ':root { --ink: #111; }\n.dark { --ink: #eee; }\n',
+  });
+  expect(leftAlone.status).toBe(1);
+  expect(leftAlone.design).toBe(existing);
+  expect(leftAlone.out).toContain("is refused outside the import's markers, so it is left as it was");
+  expect(hintLines(leftAlone.out)).toHaveLength(1);
+});
+
+test('non-scope refusals and empty ignored blocks do not print the scoped-theme hint', () => {
+  const [clean] = imported({ 'tokens.css': SUBSET });
+  expect(clean.status).toBe(0);
+  expect(hintLines(clean.out)).toHaveLength(0);
+
+  const [emptyDark] = imported({ 'tokens.css': ':root { --ink: #111111; }\n.dark { color: red; }\n' });
+  expect(emptyDark.status).toBe(0);
+  expect(hintLines(emptyDark.out)).toHaveLength(0);
+
+  const [nonScope] = imported({
+    'app.forma': 'forma app\n\ntheme\n  taken = #000000  scheme=fixed\n',
+    'tokens.css': `:root {
+  --taken: #111111;
+  --1x: 4px;
+  --h: 220;
+  --brand: hsl(var(--h) 50% 40%);
+  --orphan: var(--missing);
+}
+@media (prefers-color-scheme: dark) { :root { --only-dark: #000000; } }
+`,
+  });
+  expect(nonScope.status).toBe(1);
+  expect(nonScope.out).toContain('refused --taken:');
+  expect(nonScope.out).toContain('refused --only-dark:');
+  expect(hintLines(nonScope.out)).toHaveLength(0);
+});
+
+test('contract vocab css and var name the scoped-theme import verbs, supported selectors, and renamed tokens', () => {
+  for (const topic of ['css', 'var']) {
+    const r = spawnSync(compiler, ['vocab', topic], { cwd: ROOT, encoding: 'utf8' });
+    expect(r.status).toBe(0);
+    expect(r.stdout).toContain('forma import css');
+    expect(r.stdout).toContain('forma import shadcn');
+    expect(r.stdout).toContain('forma import tailwind');
+    expect(r.stdout).toContain('.dark');
+    expect(r.stdout).toContain('.theme-blue');
+    expect(r.stdout).toContain('[data-theme=blue]');
+    expect(r.stdout).toContain('var(--shadcn.ink)');
+    expect(r.stdout).toContain('var(--tw.ink)');
+  }
+
+  // `css` never recommends bare `[data-theme]` (which `forma import shadcn` reports unmapped).
+  const cssVocab = spawnSync(compiler, ['vocab', 'css'], { cwd: ROOT, encoding: 'utf8' });
+  expect(cssVocab.stdout).not.toContain('[data-theme]');
+  // In `var`, bare `[data-theme]` appears only in `forma import css`'s refusal sentence, not for `forma import shadcn`.
+  const varVocab = spawnSync(compiler, ['vocab', 'var'], { cwd: ROOT, encoding: 'utf8' });
+  const afterCssRefusal = varVocab.stdout.slice(varVocab.stdout.indexOf('is refused by name'));
+  expect(afterCssRefusal).not.toContain('[data-theme]');
+
+  // Every selector and `var(--...)` token name those topics document imports cleanly and compiles.
+  const dir = mkdtempSync(resolve(tmpdir(), 'forma-vocab-examples-'));
+  try {
+    const shadcnCss = resolve(dir, 'shadcn.css');
+    writeFileSync(
+      shadcnCss,
+      ':root { --ink: white; --accent: #111 }\n.dark { --ink: black }\n[data-theme=blue] { --ink: #00f }\n.theme-blue { --accent: #00f }\n',
+    );
+    const sh = spawnSync(compiler, ['forma', 'import', 'shadcn', shadcnCss], { cwd: dir, encoding: 'utf8' });
+    expect(sh.status).toBe(0);
+    const shJson = JSON.parse(sh.stdout);
+    expect(shJson.unmapped).toEqual([]);
+    expect(shJson.ops.some((op) => op.op === 'add-token' && op.name === 'shadcn.ink' && op.value === 'light-dark(white, black)')).toBe(true);
+
+    const twCss = resolve(dir, 'tailwind.css');
+    writeFileSync(twCss, '@theme { --color-ink: white }\n.dark { --color-ink: black }\n');
+    const tw = spawnSync(compiler, ['forma', 'import', 'tailwind', twCss], { cwd: dir, encoding: 'utf8' });
+    expect(tw.status).toBe(0);
+    const twJson = JSON.parse(tw.stdout);
+    expect(twJson.unmapped).toEqual([]);
+    expect(twJson.ops.some((op) => op.op === 'add-token' && op.name === 'tw.ink' && op.value === 'light-dark(white, black)')).toBe(true);
+
+    writeFileSync(
+      resolve(dir, 'app.forma'),
+      'forma app\n\ntheme\n  shadcn.ink = light-dark(white, black)\n  tw.ink = light-dark(white, black)\n',
+    );
+    writeFileSync(
+      resolve(dir, 'app.contract'),
+      'component App\n  view\n    column\n      text "a" color="var(--shadcn.ink)"\n      text "b" color="var(--tw.ink)"\n',
+    );
+    const built = spawnSync(compiler, ['build', 'app.contract', '-o', 'app.plan'], { cwd: dir, encoding: 'utf8' });
+    expect(built.status).toBe(0);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});

@@ -15,7 +15,7 @@ use std::fmt::Write;
 /// from its start, or a percentage of its length.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Offset {
-    /// Points (`px`, or a bare number).
+    /// Points (`px`, or a bare `0`).
     Px(f32),
     /// A percentage, as written (`50` for `50%`).
     Percent(f32),
@@ -23,16 +23,26 @@ pub enum Offset {
 
 impl Offset {
     pub(super) fn parse(token: &str) -> Option<Self> {
-        let (n, percent) = match token.strip_suffix('%') {
-            Some(n) => (n, true),
-            None => (token.strip_suffix("px").unwrap_or(token), false),
+        let (n, unit): (_, Option<fn(f32) -> Self>) = match token.strip_suffix('%') {
+            Some(n) => (n, Some(Self::Percent)),
+            // CSS units match in any case (`10PX`).
+            None => {
+                let split = token
+                    .len()
+                    .checked_sub(2)
+                    .and_then(|i| token.split_at_checked(i));
+                match split {
+                    Some((n, unit)) if unit.eq_ignore_ascii_case("px") => (n, Some(Self::Px)),
+                    _ => (token, None),
+                }
+            }
         };
-        let v: f32 = n.parse().ok()?;
-        v.is_finite().then_some(if percent {
-            Self::Percent(v)
-        } else {
-            Self::Px(v)
-        })
+        let v = crate::style::parse_css_number(n)? as f32;
+        match unit {
+            Some(unit) => v.is_finite().then(|| unit(v)),
+            // A length needs its unit; only zero may go without (CSS Values 4 §6.1).
+            None => (v == 0.0).then_some(Self::Px(0.0)),
+        }
     }
 
     /// The point `self` names on a stretch from `start` to `end`.

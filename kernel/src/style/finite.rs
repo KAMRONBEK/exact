@@ -32,6 +32,7 @@ impl RowValue<'_> {
             | RowValue::AspectRatio(_)
             | RowValue::AspectFit(_)
             | RowValue::PositionTryFallbacks(_)
+            | RowValue::AnchorInset(_)
             | RowValue::DragTimeline(_)
             | RowValue::AnimationTimeline(_)
             | RowValue::TimelineScope(_)

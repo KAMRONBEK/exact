@@ -234,6 +234,7 @@ For Expo Build, use [iOS](recipes/expo-build-ios.md) or [Android](recipes/expo-b
 |a chat header with an avatar, and day pills|`chat-header`|
 |a voice note's waveform, a bubble's tail (SVG in a row)|`waveform-and-tail`|
 |data the app ships and only reads (a JSON file `app.ts` imports)|`shipped-data`|
+|keeping each feature's data sources in its own file|[`feature-sources`](recipes/feature-sources.md)|
 |a floating button, a pinned row, a scroll bar's place, the keyboard, an iPhone Duo's hinge|`edges`|
 |a long list or grid that loads more|`long-lists`|
 |a large local history with live arrivals and offline sends|[`large-live-list`](recipes/large-live-list.md)|
@@ -405,6 +406,7 @@ works (`new Date(ms)`, `Intl.DateTimeFormat`). `console.log` appears in the agen
 where anyone with the device can read it: keep tokens and personal data out of it. It imports its own `.ts`/`.js` and pure-JS npm
 packages (ESM or CommonJS, a `browser` build first); one needing Node (`fs`, `Buffer`), the DOM or a native
 addon — or calling forbidden globals such as `Date.now`, `setInterval`, `window`, `document`, `navigator`, or `process` anywhere in `node_modules` — is refused by name. Type an untyped one with `@types/<name>` or `declare module '<name>';` in a `.d.ts`.
+Use [feature sources](recipes/feature-sources.md) to compose `app.ts`'s answer table from feature files.
 
 ```ts
 import type { Answer, Result, Sources, Storage } from './app.contract.d.ts';

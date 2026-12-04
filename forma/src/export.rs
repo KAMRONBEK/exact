@@ -1433,20 +1433,5 @@ pub(crate) fn branch(t: &Token, under: &[&str], modes: &Modes, dark: bool) -> Op
 
 /// The two sides of a top-level `light-dark(a, b)`, as written.
 fn sides_of(text: &str) -> Option<[String; 2]> {
-    let inner = text.strip_prefix("light-dark(")?.strip_suffix(')')?;
-    let mut depth = 0;
-    for (i, c) in inner.char_indices() {
-        match c {
-            '(' => depth += 1,
-            ')' => depth -= 1,
-            ',' if depth == 0 => {
-                return Some([
-                    inner[..i].trim().to_string(),
-                    inner[i + 1..].trim().to_string(),
-                ])
-            }
-            _ => {}
-        }
-    }
-    None
+    exact_color::light_dark(text).map(|(light, dark)| [light.to_string(), dark.to_string()])
 }

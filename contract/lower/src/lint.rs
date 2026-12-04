@@ -781,6 +781,11 @@ fn known_arms(v: &Expr, names: &Substituted, budget: &mut usize) -> Option<Expr>
 /// tag or a bad colour is reported in the same run as a type error.
 pub fn lint(file: &File) -> Vec<LowerError> {
     let mut out = lint_components(file, |_| true, &Default::default());
+    for s in &file.styles {
+        for a in &s.attrs {
+            out.extend(crate::anchor_inset::style(a).err());
+        }
+    }
     // The written views' swipe rules, which lowering checks beside the anatomy (LLP 1057.001 §8)
     out.extend(crate::handlers::swipe::judge_written(file));
     out
@@ -858,17 +863,84 @@ pub fn lint_unused(file: &File, shapes: &contract_types::Shapes) -> Vec<LowerErr
         }
     }
     let mut spans = Vec::new();
+    let mut any_unused = false;
     for (i, c) in file.components.iter().enumerate() {
         if unused(i) {
+            any_unused = true;
             literal(&c.view, &mut spans);
         }
     }
-    if spans.is_empty() {
+    if !any_unused {
         return Vec::new();
     }
     let mut errors = lint_components(file, unused, shapes);
-    errors.retain(|e| e.id == "lower-attr-value" && spans.contains(&e.span));
+    errors.retain(|e| {
+        (e.id == "lower-attr-value" && spans.contains(&e.span)) || e.id == "lower-anchor-inset"
+    });
     errors
+}
+
+fn is_substituted(e: &Expr, names: &Substituted) -> bool {
+    match e {
+        Expr::Ident(n, _) => {
+            !names.hidden.contains(&n.as_str()) && names.values.contains(&n.as_str())
+        }
+        Expr::Unary(contract_syntax::UnOp::Neg, inner, _) => is_substituted(inner, names),
+        Expr::Template(parts, _) => parts.iter().any(|p| match p {
+            contract_syntax::TemplatePart::Expr(inner) => is_substituted(inner, names),
+            contract_syntax::TemplatePart::Text(_) => false,
+        }),
+        _ => false,
+    }
+}
+
+fn expr_mentions_substituted(e: &Expr, names: &Substituted) -> bool {
+    match e {
+        Expr::Ident(n, _) => {
+            !names.hidden.contains(&n.as_str()) && names.values.contains(&n.as_str())
+        }
+        Expr::Unary(_, inner, _)
+        | Expr::Some(inner, _)
+        | Expr::NamedArg(_, inner, _)
+        | Expr::Typed(inner, _, _) => expr_mentions_substituted(inner, names),
+        Expr::Member(inner, _, _) => expr_mentions_substituted(inner, names),
+        Expr::Binary(_, a, b, _) => {
+            expr_mentions_substituted(a, names) || expr_mentions_substituted(b, names)
+        }
+        Expr::Ternary(c, a, b, _) => {
+            expr_mentions_substituted(c, names)
+                || expr_mentions_substituted(a, names)
+                || expr_mentions_substituted(b, names)
+        }
+        Expr::Match {
+            subject,
+            var,
+            some,
+            none,
+            ..
+        } => {
+            expr_mentions_substituted(subject, names)
+                || expr_mentions_substituted(some, &names.hiding([var.as_str()]))
+                || expr_mentions_substituted(none, names)
+        }
+        Expr::Let {
+            name, value, body, ..
+        } => {
+            expr_mentions_substituted(value, names)
+                || expr_mentions_substituted(body, &names.hiding([name.as_str()]))
+        }
+        Expr::Call(_, args, _) | Expr::List(args, _) => {
+            args.iter().any(|a| expr_mentions_substituted(a, names))
+        }
+        Expr::Template(parts, _) => parts.iter().any(|p| match p {
+            contract_syntax::TemplatePart::Expr(inner) => expr_mentions_substituted(inner, names),
+            contract_syntax::TemplatePart::Text(_) => false,
+        }),
+        Expr::Arrow { params, body, .. } => {
+            expr_mentions_substituted(body, &names.hiding(params.iter().map(String::as_str)))
+        }
+        Expr::Number(..) | Expr::Str(..) | Expr::Bool(..) | Expr::None(_) => false,
+    }
 }
 
 fn lint_components(
@@ -882,6 +954,8 @@ fn lint_components(
     let _theme = crate::theme::lint_scope(file);
     fn walk(
         nodes: &[Node],
+        parent: crate::anchor_inset::Parent<'_>,
+        styles: &[contract_syntax::StyleDecl],
         names: &Substituted,
         errors: &mut Vec<LowerError>,
         constants: &crate::keyframes::Context,
@@ -895,37 +969,59 @@ fn lint_components(
                     span,
                     ..
                 } => {
-                    let mut attrs = std::borrow::Cow::Borrowed(attrs.as_slice());
-                    values::fold_attr_templates(&mut attrs, &|e, string_only| {
+                    let mut folded = std::borrow::Cow::Borrowed(attrs.as_slice());
+                    values::fold_attr_templates(&mut folded, &|e, string_only| {
                         constants.template_constant(e, string_only)
                     });
-                    let attrs = attrs.as_ref();
+                    errors.extend(crate::anchor_inset::filter_folded(
+                        attrs,
+                        &mut folded,
+                        &Default::default(),
+                    ));
+                    let attrs = folded.as_ref();
                     if tags::tag(tag).is_none() && !native::is_module_tag(tag) {
                         errors.push(unknown_tag(tag, *span));
                     } else {
                         let coerced = svg::coerce_lengths(tag, false, attrs, None);
                         let attrs = coerced.as_deref().unwrap_or(attrs);
+                        let anchor = crate::anchor_inset::check_lint(
+                            attrs,
+                            styles,
+                            parent,
+                            |e| is_substituted(e, names),
+                            |e| expr_mentions_substituted(e, names),
+                        );
+                        errors.extend(anchor.errors);
                         // Activity compilation consumes `slot` before lowering (LLP 1126.001 WP8).
                         // `delete=` is lowering's, a list row's swipe (`swipe_rows.rs`), and `disclosure=` a
                         // row's chevron (`disclosure.rs`).
-                        for a in attrs.iter().filter(|a| {
-                            a.name != "class"
-                                && a.name != "delete"
-                                && a.name != "disclosure"
-                                && a.name != "slot"
-                                // A swipe's selectors, which the written-view walk judges (LLP 1057.001 §8)
-                                && !(matches!(a.name.as_str(), "swipe-flick" | "swipe-follow") && !native::is_module_tag(tag))
-                                && a.name != crate::row_look::ROW_LOOK
-                                && !native::leftover(tag, a)
-                                && !native::declared(tag, a)
-                                && !names.imported.contains(&a.name.as_str())
-                        }) {
+                        for a in attrs
+                            .iter()
+                            .enumerate()
+                            .filter(|(idx, a)| {
+                                !anchor.skip.contains(idx)
+                                    && a.name != "class"
+                                    && a.name != "delete"
+                                    && a.name != "disclosure"
+                                    && a.name != "slot"
+                                    // A swipe's selectors, which the written-view walk judges (LLP 1057.001 §8)
+                                    && !(matches!(a.name.as_str(), "swipe-flick" | "swipe-follow") && !native::is_module_tag(tag))
+                                    && a.name != crate::row_look::ROW_LOOK
+                                    && !native::leftover(tag, a)
+                                    && !native::declared(tag, a)
+                                    && !names.imported.contains(&a.name.as_str())
+                            })
+                            .map(|(_, a)| a)
+                        {
                             if let Some(e) = native::refused(tag, a) {
                                 errors.push(e);
                                 continue;
                             }
                             if dataset::word(&a.name).is_some() {
                                 errors.extend(dataset::refused(a));
+                                continue;
+                            }
+                            if crate::anchor_inset::row(a).is_some() {
                                 continue;
                             }
                             // A state part's row (`:hover opacity`, LLP 1121 D8) or `@media` row.
@@ -1029,14 +1125,33 @@ fn lint_components(
                             }
                         }
                     }
-                    walk(children, names, errors, constants);
+                    walk(
+                        children,
+                        crate::anchor_inset::Parent::Tag(tag),
+                        styles,
+                        names,
+                        errors,
+                        constants,
+                    );
                 }
                 node => {
+                    let child_parent = if matches!(node, Node::Use { .. }) {
+                        crate::anchor_inset::Parent::Unknown
+                    } else {
+                        parent
+                    };
                     for (list, binds) in node.scoped_child_lists() {
                         if binds.is_empty() {
-                            walk(list, names, errors, constants);
+                            walk(list, child_parent, styles, names, errors, constants);
                         } else {
-                            walk(list, &names.hiding(binds.iter()), errors, constants);
+                            walk(
+                                list,
+                                child_parent,
+                                styles,
+                                &names.hiding(binds.iter()),
+                                errors,
+                                constants,
+                            );
                         }
                     }
                 }
@@ -1077,7 +1192,19 @@ fn lint_components(
         };
         let scope = Scope::default();
         let constants = crate::keyframes::Context::new(&file.fns, &scope, shapes);
-        walk(&c.view, &names, &mut errors, &constants);
+        let root_parent = if i == 0 {
+            crate::anchor_inset::Parent::Root
+        } else {
+            crate::anchor_inset::Parent::Unknown
+        };
+        walk(
+            &c.view,
+            root_parent,
+            &file.styles,
+            &names,
+            &mut errors,
+            &constants,
+        );
     }
     // A component's anatomy, which no type is needed to check (LLP 1139 D2).
     for (_, c) in

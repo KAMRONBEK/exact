@@ -1891,6 +1891,7 @@ A mixed app imports `TypeScriptSources` and `TypeScriptAnswer` from
 Run `bun exact.mjs contract build app.contract` to generate and check that narrowed
 declaration. Standalone `contract types` has no Rust roster; `Sources` always
 describes the complete seam. See [the provider types](reference.md#generate-typescript-data-source-types).
+Use [feature sources](recipes/feature-sources.md) to compose `app.ts`'s answer table from feature files.
 A shape has no exported name in the `.d.ts`: name one by its source,
 `type Recipe = Result<'recipe'>` (a list's element: `Result<'recipes'>[number]`;
 an optional answer is `… | null`, so `NonNullable<Result<'find'>>`).
@@ -3454,6 +3455,14 @@ another option wins. Flips transform margins before percentages resolve there;
 `flip-start` also exchanges `width`/`height`,
 `min-width`/`min-height` and `max-width`/`max-height`.
 
+For a viewport-wide card that follows its source vertically on the web, leave
+`position-area` unset and write `left=14 right=14 top="anchor(bottom)"`. Open
+it with `showPopover(id, source=wordId)`, use `position-try-fallbacks="flip-block"`
+to flip above the source when it overflows below, and use `margin-top` or
+`margin-bottom` for a gap that follows the flip. Both web targets place these
+insets; native builds emit `style-undrawn` (LLP 1159.000) and terminal entries
+refuse them. See [Literal popover anchor insets](contract-grammar.md#literal-popover-anchor-insets).
+
 A route with `navigationPresentation="modal"` is the same sheet on the Mac
 (LLP 1115.002 D7.4), as large as its content (an authored `width` or `height`
 is used; its `inset` is not), under the window's content area. Its `header`
@@ -4524,9 +4533,15 @@ device's wallpaper palette (LLP 1115.001 D4); a root `accent-color` only tints.
 Keep `id` and `testId` separate:
 
 - `id`: host command target, geometry, cross-node references.
-- `testId`: driver/test target and stable inspection name. On the web it is
-  `data-testid`, not the DOM `id`: a brief that asks for element ids wants `id=`
-  (and `testId=` too where tests target the node).
+- `testId`: driver/test target and platform automation identifier. On the web it
+  is `data-testid`, not the DOM `id` (a brief that asks for element ids wants
+  `id=`, and `testId=` too where tests target the node); on Apple hosts
+  (iOS, macOS, tvOS) it is `accessibilityIdentifier` (XCUITest and Maestro);
+  on Android it is `AccessibilityNodeInfo.viewIdResourceName` formatted as
+  `<package>:id/<testId>`, matching a native view with `android:id`
+  (UI Automator's `By.res(package, testId)` and Maestro's `id:`); on Linux
+  (AT-SPI) and Windows (UI Automation) it is not yet published on the
+  accessibility tree, and on the terminal host it is a driver target only.
 - `for` key: data identity for row lifetime, not either node id.
 
 Events bind actions (`press=save`, `input=edit(item.id)`). Captured arguments come
@@ -5643,7 +5658,10 @@ main navigationKey=`${top(nav).id}` navigationBack="close" navigate=follow displ
   button with `appearance="none"` stays authored in place while the rest
   of the header still projects. A title button keeps its contents; an authored Back
   replaces UIKit’s Back. Search or a header tablist can opt out on that element
-  (a tab button alone does not opt its parent out of segments). Tabs retain their
+  or on a box around it (a tab button alone does not opt its parent out of
+  segments). One that opts out stays in the page and takes no place in the bar:
+  the next search field (on iOS) or tablist (on iOS and tvOS) that does not opt
+  out is the bar's. Tabs retain their
   panels and stacks; other styling alone does not opt a header out. The `opacity`
   of the header's heading, a box around it, its avatar or its subtitle (written,
   bound, transitioned or driven by a scroll timeline) shows on the bar's title
@@ -5742,7 +5760,8 @@ main navigationKey=`${top(nav).id}` navigationBack="close" navigate=follow displ
     symbols, dots and at most one picture, readouts of words, symbols and dots, one
     search field and a tablist of two or more tabs that each show a title alone.
     Anything else (a readout holding a spinner, a pressable title, a tablist of one tab,
-    a second search field) sends the whole header to the page. For the targets your app
+    a second search field, a search field or tablist that writes `appearance="none"` or
+    sits in a box that does) sends the whole header to the page. For the targets your app
     ships, the compiler names each readout Android or tvOS leaves out and the first part
     the Mac has no place for, once a header (`header-item-left-out`, information); it
     does not name the title's own parts, and where an `if` or a `match` decides which
@@ -7367,10 +7386,11 @@ installed cohort (dropping or reordering fields is admitted, while reading a
 field or type absent from the installed binary is refused and requires a new
 binary).
 
-`exactViewport().displayMode` is a string: the current CSS display
-mode on the web, `fullscreen`, `window-controls-overlay` (the tall title row
-`display_override` asks for) or `standalone` on macOS, `standalone` on other
-native hosts. Declare it on the resource's shape; `state.device.displayMode`
+`exactViewport().displayMode` reads the current CSS display mode on the web.
+macOS and Windows report `fullscreen` while the window is in full screen,
+`window-controls-overlay` when the overlay is enabled, and `standalone`
+otherwise. Other native hosts report `standalone`. Declare the string on the
+resource's shape. `state.device.displayMode`
 reports it too. `prefer display-mode standalone` substitutes it on Apple and
 in Chrome, from a page's boot and through a reload, so a test on the web
 reaches an app's standalone branch; the browser's own `display-mode` media

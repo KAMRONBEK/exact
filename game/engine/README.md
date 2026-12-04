@@ -181,8 +181,8 @@ Publication delivers and journals only changed values. Numbers compare by bits,
 with all NaNs equal and signed zeros distinct, as in saves and hashes. Non-finite
 numbers deliver and journal as `null`. In records, unit and `None`
 publish as `null`; `Some(())` refuses because it is indistinguishable from `None` in
-Contract JSON. Record publication rejects enum variants and integers outside
-±9,007,199,254,740,991 before publishing any field. Ordinary scalar integer
+Contract JSON. Record publication rejects enum variants, the host-owned `presented`
+field, and integers outside ±9,007,199,254,740,991 before publishing any field. Ordinary scalar integer
 publication accepts u8/u16/u32 and i8/i16/i32; larger integers can use the checked
 record path. See the [HUD example](../README.md#publications-and-events).
 

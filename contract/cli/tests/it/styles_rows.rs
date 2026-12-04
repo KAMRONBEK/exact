@@ -919,3 +919,558 @@ component App
         "to=/next muted=false again",
     );
 }
+
+#[test]
+fn popover_anchor_insets_admit_literal_block_queries_and_refuse_unbuilt_forms() {
+    use exact_kernel::{position_try::anchor::AnchorInset, StyleId};
+
+    let reader_card = r##"component App
+  state picked = ""
+  action define(word: string)
+    picked = word
+    showPopover("card", source=`w-${word}`)
+  view
+    main viewport-fit="cover" width="100%" height="100%"
+      column padding="80px 24px" gap=20
+        text width=300 font-size=20 line-height=2
+          for w, n in ["Slowing", "down", "can"] key=w
+            if n > 0
+              text " "
+            text w id=`w-${w}` press=define(w)
+        column id="card" testId="card" popover="auto" left=14 right=14 top="anchor(bottom)" position-try-fallbacks="flip-block" margin-top=8 padding=16 background-color="#ccddee"
+          text picked
+"##;
+    let plan = contract::bake(contract::compile(reader_card).unwrap(), boxed(NoData)).unwrap();
+    let runner = Runner::boot(
+        plan,
+        boxed(NoData),
+        Kernel::with_monospace(),
+        Default::default(),
+        "/",
+    )
+    .unwrap();
+    let k = runner.kernel();
+    let node = k.node_by_key(k.find_by_test_id("card")[0]).unwrap();
+    assert!(node.style.mask.has(StyleId::AnchorTop));
+    assert!(!node.style.mask.has(StyleId::Top));
+    assert_eq!(node.style.anchor_top, AnchorInset::Bottom);
+    assert_eq!(node.style.position_try_fallbacks.css(), "flip-block");
+
+    // Admitted forms: all 3 block queries, case/whitespace normalization,
+    // accompanying plain lengths/unset/auto, bound popover, class override,
+    // inset cascade in both orders, comments inside calc(), non-anchor ternary.
+    let admitted = r#"style Base
+  position="absolute"
+  left="10%"
+component App
+  state on = false
+  state word = "other"
+  view
+    column
+      column testId="top-center" popover="auto" top="ANCHOR( center )" left="1in" right="0" bottom="unset" position-try-fallbacks="none"
+      column testId="bottom-top" popover="manual" bottom="anchor(top)" left="auto" position="fixed" position-try-fallbacks="flip-block"
+      column testId="bound-pop" popover=(on ? some("auto") : none) left=14 right=14 top="anchor(bottom)"
+      column testId="override-class" class=Base popover="auto" position="fixed" left=14 top="anchor(bottom)"
+      column testId="anchor-wins" popover="auto" inset=14 top="anchor(bottom)"
+      column testId="inset-wins" popover="auto" top="anchor(bottom)" inset=14
+      column testId="base-scale" popover="auto" left="space.md" right="space.md" top="anchor(bottom)"
+      column testId="base-scale-inset" popover="auto" inset="0 space.md" top="anchor(bottom)"
+      box testId="comment-calc" position="fixed" top="calc(1px /* anchor(top) */ + 2px)"
+      box testId="ternary-non-anchor" position="fixed" top=(word == "anchor(bottom)" ? 10 : 20)
+"#;
+    let plan = contract::bake(contract::compile(admitted).unwrap(), boxed(NoData)).unwrap();
+    let runner = Runner::boot(
+        plan,
+        boxed(NoData),
+        Kernel::with_monospace(),
+        Default::default(),
+        "/",
+    )
+    .unwrap();
+    let style_of = |id: &str| {
+        let k = runner.kernel();
+        k.node_by_key(k.find_by_test_id(id)[0])
+            .unwrap()
+            .style
+            .clone()
+    };
+    let tc = style_of("top-center");
+    assert_eq!(tc.anchor_top, AnchorInset::Center);
+    assert!(tc.mask.has(StyleId::AnchorTop));
+    let bt = style_of("bottom-top");
+    assert_eq!(bt.anchor_bottom, AnchorInset::Top);
+    assert!(bt.mask.has(StyleId::AnchorBottom));
+    let aw = style_of("anchor-wins");
+    assert!(aw.mask.has(StyleId::AnchorTop));
+    assert!(!aw.mask.has(StyleId::Top));
+    assert!(aw.mask.has(StyleId::Left) && aw.mask.has(StyleId::Bottom));
+    let iw = style_of("inset-wins");
+    assert!(!iw.mask.has(StyleId::AnchorTop));
+    assert!(iw.mask.has(StyleId::Top));
+    let bs = style_of("base-scale");
+    assert!(
+        bs.mask.has(StyleId::AnchorTop)
+            && bs.mask.has(StyleId::Left)
+            && bs.mask.has(StyleId::Right)
+    );
+    let bsi = style_of("base-scale-inset");
+    assert!(
+        bsi.mask.has(StyleId::AnchorTop)
+            && bsi.mask.has(StyleId::Left)
+            && bsi.mask.has(StyleId::Right)
+    );
+    // Lint admits valid literal anchor() popovers without false errors.
+    let parsed = contract_syntax::parse(reader_card).unwrap();
+    assert!(
+        contract_lower::lint(&parsed).is_empty(),
+        "{:?}",
+        contract_lower::lint(&parsed)
+    );
+
+    // Every unbuilt form is refused with `lower-anchor-inset`.
+    let refused_cases: &[(&str, &str)] = &[
+        (
+            "inline left (issue tip)",
+            r#"component App
+  view
+    column
+      column popover="auto" left="anchor(center)"
+"#,
+        ),
+        (
+            "inline right",
+            r#"component App
+  view
+    column
+      column popover="auto" right="anchor(left)"
+"#,
+        ),
+        (
+            "inset shorthand",
+            r#"component App
+  view
+    column
+      column popover="auto" inset="anchor(bottom)"
+"#,
+        ),
+        (
+            "calc around anchor",
+            r#"component App
+  view
+    column
+      column popover="auto" top="calc(anchor(bottom) + 12px)"
+"#,
+        ),
+        (
+            "fallback argument",
+            r#"component App
+  view
+    column
+      column popover="auto" top="anchor(bottom, 12px)"
+"#,
+        ),
+        (
+            "percentage side",
+            r#"component App
+  view
+    column
+      column popover="auto" top="anchor(50%)"
+"#,
+        ),
+        (
+            "logical side",
+            r#"component App
+  view
+    column
+      column popover="auto" top="anchor(end)"
+"#,
+        ),
+        (
+            "unclosed delimiter",
+            r#"component App
+  view
+    column
+      column popover="auto" top="anchor(bottom"
+"#,
+        ),
+        (
+            "named anchor",
+            r#"component App
+  view
+    column
+      column popover="auto" top="anchor(--a bottom)"
+"#,
+        ),
+        (
+            "missing popover",
+            r#"component App
+  view
+    column
+      box top="anchor(bottom)"
+"#,
+        ),
+        (
+            "literal popover=none",
+            r#"component App
+  view
+    column
+      column popover=none top="anchor(bottom)"
+"#,
+        ),
+        (
+            "descendant inside popover",
+            r#"component App
+  view
+    column
+      column popover="auto"
+        box position="absolute" top="anchor(bottom)"
+"#,
+        ),
+        (
+            "app root",
+            r#"component App
+  view
+    column popover="auto" top="anchor(bottom)"
+"#,
+        ),
+        (
+            "position absolute",
+            r#"component App
+  view
+    column
+      column popover="auto" position="absolute" top="anchor(bottom)"
+"#,
+        ),
+        (
+            "position sticky",
+            r#"component App
+  view
+    column
+      column popover="auto" position="sticky" top="anchor(bottom)"
+"#,
+        ),
+        (
+            "position-area combined",
+            r#"component App
+  view
+    column
+      column popover="auto" position-area="bottom" top="anchor(bottom)"
+"#,
+        ),
+        (
+            "unsupported fallback",
+            r#"component App
+  view
+    column
+      column popover="auto" top="anchor(bottom)" position-try-fallbacks="flip-inline"
+"#,
+        ),
+        (
+            "bound fallback",
+            r#"component App
+  state f = "flip-block"
+  view
+    column
+      column popover="auto" top="anchor(bottom)" position-try-fallbacks=f
+"#,
+        ),
+        (
+            "accompanying percent inset",
+            r#"component App
+  view
+    column
+      column popover="auto" left="10%" top="anchor(bottom)"
+"#,
+        ),
+        (
+            "accompanying percent via inset shorthand",
+            r#"component App
+  view
+    column
+      column popover="auto" inset="10%" top="anchor(bottom)"
+"#,
+        ),
+        (
+            "accompanying bound inset",
+            r#"component App
+  state x = 14
+  view
+    column
+      column popover="auto" left=x top="anchor(bottom)"
+"#,
+        ),
+        (
+            "state look anchor",
+            r#"component App
+  view
+    column
+      column popover="auto"
+        :hover
+          top="anchor(bottom)"
+"#,
+        ),
+        (
+            "media rule anchor",
+            r#"component App
+  view
+    column
+      column popover="auto"
+        @media (min-width: 600px)
+          top="anchor(bottom)"
+"#,
+        ),
+        (
+            "class-supplied anchor",
+            r#"style Card
+  top="anchor(bottom)"
+component App
+  view
+    column
+      column popover="auto" class=Card
+"#,
+        ),
+        (
+            "template-folded anchor",
+            r#"component App
+  view
+    column
+      column popover="auto" top=`anchor(bottom)`
+"#,
+        ),
+        (
+            "component prop substituted into top=pos",
+            r#"component App
+  view
+    column
+      Card(pos="anchor(bottom)")
+component Card
+  props
+    pos: string
+  view
+    column popover="auto" left=14 right=14 top=pos
+"#,
+        ),
+        (
+            "inline run under p",
+            "component App\n  view\n    column\n      p\n        text \"Card\" popover=\"auto\" top=\"anchor(bottom)\"\n",
+        ),
+        (
+            "inline run under strong",
+            "component App\n  view\n    column\n      strong\n        text \"Card\" popover=\"auto\" top=\"anchor(bottom)\"\n",
+        ),
+        (
+            "inline run under em",
+            "component App\n  view\n    column\n      em\n        text \"Card\" popover=\"auto\" top=\"anchor(bottom)\"\n",
+        ),
+        (
+            "inline run under time",
+            "component App\n  view\n    column\n      time datetime=0\n        text \"Card\" popover=\"auto\" top=\"anchor(bottom)\"\n",
+        ),
+        (
+            "inline run under option",
+            "component App\n  view\n    column\n      select\n        option \"x\"\n          text \"Card\" popover=\"auto\" top=\"anchor(bottom)\"\n",
+        ),
+        (
+            "match branch anchor",
+            "component App\n  state p: option<string> = none\n  view\n    column\n      column popover=\"auto\" top=match p { case some(_) => \"anchor(bottom)\", case none => \"4px\" }\n",
+        ),
+        (
+            "conditional inset shorthand anchor",
+            "component App\n  state on = false\n  view\n    column\n      column popover=\"auto\" inset=(on ? \"anchor(bottom) 14px\" : \"4px\")\n",
+        ),
+    ];
+    for (label, src) in refused_cases {
+        let err = contract::compile(src).expect_err(label);
+        assert_eq!(
+            err.id, "lower-anchor-inset",
+            "{label}: expected lower-anchor-inset, got {err}"
+        );
+    }
+    // Conditional branch reports `lower-anchor-inset` at the literal branch, not `lower-attr-value`.
+    let cond = "component App\n  state on = false\n  view\n    column\n      column popover=\"auto\" top=(on ? \"anchor(bottom)\" : \"4px\")\n";
+    let err = contract::compile(cond).unwrap_err();
+    assert_eq!(err.id, "lower-anchor-inset", "{err}");
+    assert_eq!((err.span.line, err.span.col), (5, 39), "{err:?}");
+    assert!(
+        err.message.contains("directly") && !err.message.contains("expected anchor("),
+        "{err}"
+    );
+    let cond_else = "component App\n  state on = false\n  view\n    column\n      column popover=\"auto\" bottom=(on ? \"4px\" : \"anchor(top)\")\n";
+    let err = contract::compile(cond_else).unwrap_err();
+    assert_eq!(err.id, "lower-anchor-inset", "{err}");
+    assert_eq!((err.span.line, err.span.col), (5, 50), "{err:?}");
+
+    // Refused anchor declarations accumulate without hiding sibling attributes or children.
+    let multi = "component App\n  view\n    column\n      column popover=\"auto\" left=14 right=14 top=\"calc(anchor(bottom) + 8px)\" height=\"bogus\"\n        box position=\"absolute\" top=-6 left=\"anchor(center)\" width=12 height=12\n";
+    let errs =
+        contract::compile_path_source_all(std::path::Path::new("app.contract"), multi, false)
+            .err()
+            .expect("refused");
+    let got: Vec<_> = errs.iter().map(|e| (e.id.as_str(), e.span.line)).collect();
+    assert_eq!(
+        got,
+        [
+            ("lower-anchor-inset", 4),
+            ("lower-attr-value", 4),
+            ("lower-anchor-inset", 5),
+        ],
+        "{errs:?}"
+    );
+    let multi_pos = "component App\n  view\n    column\n      column popover=\"auto\" position=\"absolute\" top=\"anchor(bottom)\" height=\"bogus\"\n        box position=\"absolute\" left=\"anchor(center)\"\n";
+    let errs =
+        contract::compile_path_source_all(std::path::Path::new("app.contract"), multi_pos, false)
+            .err()
+            .expect("refused");
+    let got: Vec<_> = errs.iter().map(|e| (e.id.as_str(), e.span.line)).collect();
+    assert_eq!(
+        got,
+        [
+            ("lower-anchor-inset", 4),
+            ("lower-attr-value", 4),
+            ("lower-anchor-inset", 5),
+        ],
+        "{errs:?}"
+    );
+}
+
+#[test]
+fn popover_anchor_insets_refuse_bound_runtime_values_and_warn_unbuilt_hosts() {
+    use exact_kernel::StyleId;
+
+    // Runtime refusal backstop on the kernel/runner for bound expressions.
+    let src = r#"fn edge(): string = "ANCHOR(bottom)"
+component App
+  state dynTop = "10px"
+  action poison
+    dynTop = "\\61 nchor(top)"
+  view
+    column
+      box testId="from-fn" position="fixed" top=edge()
+      for v in ["8px", "anchor(bottom)"] key=v
+        box testId=v position="fixed" top=v
+      box testId="from-state" position="fixed" top=dynTop
+"#;
+    let plan = contract::bake(contract::compile(src).unwrap(), boxed(NoData)).unwrap();
+    let mut runner = Runner::boot(
+        plan,
+        boxed(NoData),
+        Kernel::with_monospace(),
+        Default::default(),
+        "/",
+    )
+    .unwrap();
+    let has_top = |runner: &Runner<Source>, id: &str| {
+        let k = runner.kernel();
+        k.node_by_key(k.find_by_test_id(id)[0])
+            .unwrap()
+            .style
+            .mask
+            .has(StyleId::Top)
+    };
+    assert!(!has_top(&runner, "from-fn"));
+    assert!(!has_top(&runner, "anchor(bottom)"));
+    assert!(has_top(&runner, "8px"));
+    let count_notes = |runner: &Runner<Source>| {
+        runner
+            .journal()
+            .filter(|n| n.contains(exact_kernel::position_try::anchor::BOUND_ANCHOR))
+            .count()
+    };
+    assert_eq!(count_notes(&runner), 2);
+    runner.act("poison", vec![]).unwrap();
+    assert!(!has_top(&runner, "from-state"));
+    assert_eq!(count_notes(&runner), 3);
+
+    // Terminal refusal (`terminal-anchor-inset`) and non-web host warning (`popover-anchor-inset`).
+    let dir = std::env::temp_dir().join(format!("exact-anchor-hosts-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let app = dir.join("app.contract");
+    std::fs::write(
+        &app,
+        "component App\n  view\n    column\n      column popover=\"auto\" height=30 left=14 right=14 top=\"anchor(bottom)\"\n",
+    )
+    .unwrap();
+    let term_err = contract::compile_path_terminal(&app).unwrap_err();
+    let term_ids: Vec<_> = term_err.iter().map(|e| e.id.as_str()).collect();
+    assert_eq!(
+        term_ids,
+        [
+            "terminal-length",
+            "terminal-length",
+            "terminal-length",
+            "terminal-anchor-inset"
+        ],
+        "{term_err:?}"
+    );
+    // Design length tokens resolve across all modes: plain lengths and base aliases pass;
+    // a mode whose resolved value is not a valid inset length is refused.
+    std::fs::write(
+        dir.join("app.forma"),
+        "forma t\n\naxes\n  size = compact | wide\n\ntheme\n  card.inset: length = 14px\n    when size=wide: 24px\n  card.alias: length = space.md\n  bad.inset: length = 14px\n    when size=wide: -exact-body\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("app.json"),
+        r#"{"app":{"id":"com.example.anchor","name":"T"},"host":{"web":{}}}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        &app,
+        "component App\n  view\n    column\n      column popover=\"auto\" left=\"card.inset\" right=\"card.alias\" top=\"anchor(bottom)\"\n",
+    )
+    .unwrap();
+    let (res, _) = contract::compile_path_all_warned(&app, false);
+    assert!(res.is_ok(), "{:?}", res.err());
+    std::fs::write(
+        &app,
+        "component App\n  view\n    column\n      column popover=\"auto\" left=\"bad.inset\" right=\"card.inset\" top=\"anchor(bottom)\"\n",
+    )
+    .unwrap();
+    let bad_err = contract::compile_path_all_warned(&app, false)
+        .0
+        .err()
+        .expect("mode-varying invalid length token refused");
+    assert_eq!(bad_err[0].id, "lower-anchor-inset", "{bad_err:?}");
+    let _ = std::fs::remove_file(dir.join("app.forma"));
+    std::fs::write(
+        &app,
+        "component App\n  view\n    column\n      column popover=\"auto\" left=14 right=14 top=\"anchor(bottom)\"\n",
+    )
+    .unwrap();
+    // Web-only manifest: no style-undrawn warning.
+    std::fs::write(
+        dir.join("app.json"),
+        r#"{"app":{"id":"com.example.anchor","name":"T"},"host":{"web":{}}}"#,
+    )
+    .unwrap();
+    let (res, warnings) = contract::compile_path_all_warned(&app, false);
+    assert!(res.is_ok(), "{:?}", res.err());
+    assert!(
+        !warnings.iter().any(|w| w.id == "style-undrawn"),
+        "{warnings:?}"
+    );
+    // Cross-platform manifest: emits LLP 1159.000 `style-undrawn` from schema `hosts`
+    // for ios, tvos, macos, linux, android, windows (not web).
+    std::fs::write(
+        dir.join("app.json"),
+        r#"{"app":{"id":"com.example.anchor","name":"T"},"host":{"web":{},"ios":{},"tvos":{},"linux":{},"android":{},"macos":{},"windows":{}}}"#,
+    )
+    .unwrap();
+    let (res, warnings) = contract::compile_path_all_warned(&app, false);
+    assert!(res.is_ok(), "{:?}", res.err());
+    let host_warns: Vec<_> = warnings
+        .iter()
+        .filter(|w| w.id == "style-undrawn")
+        .collect();
+    assert_eq!(host_warns.len(), 1, "{warnings:?}");
+    let msg = &host_warns[0].message;
+    for host in ["ios", "tvos", "macos", "linux", "windows", "android"] {
+        assert!(msg.contains(host), "missing {host} in {msg}");
+    }
+    assert!(
+        msg.contains("contract vocab top") && !msg.contains("host.web"),
+        "unexpected message: {msg}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

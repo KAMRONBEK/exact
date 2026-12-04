@@ -376,6 +376,34 @@ fn a_colour_row_holds_a_light_dark_pair_and_the_host_resolves_it() {
 }
 
 #[test]
+fn a_function_is_named_in_any_case() {
+    // CSS function names are ASCII case-insensitive, as a browser reads them.
+    for (upper, lower) in [
+        ("Light-Dark(#000, #fff)", "light-dark(#000, #fff)"),
+        (
+            "LIGHT-DARK(oklch(0.9 0.05 200), #000)",
+            "light-dark(oklch(0.9 0.05 200), #000)",
+        ),
+    ] {
+        let want = ColorValue::parse_light_dark(lower);
+        assert!(want.is_some(), "{lower}");
+        assert_eq!(ColorValue::parse_light_dark(upper), want, "{upper}");
+    }
+    StyleProps::default()
+        .set_dynamic(
+            StyleId::TextColor,
+            &StyleValue::Text("LIGHT-DARK(#000,#fff)".into()),
+        )
+        .expect("a colour row takes the function in capitals");
+    assert!(BoxShadows::check("0 1px 2px Light-Dark(#000, #fff)").is_ok());
+    assert!(TextShadow::check("0 1px 2px Light-Dark(#000, #fff)").is_ok());
+    assert!(crate::gradient::BackgroundImage::check(
+        "linear-gradient(Light-Dark(#000, #fff), red)"
+    )
+    .is_ok());
+}
+
+#[test]
 fn a_colour_row_takes_a_pair_dynamically_as_a_dimension_takes_env() {
     let mut s = StyleProps::default();
     s.set_dynamic(

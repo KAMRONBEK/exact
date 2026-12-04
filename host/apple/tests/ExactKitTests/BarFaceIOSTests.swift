@@ -197,6 +197,117 @@ final class BarFaceIOSTests: XCTestCase {
         XCTAssertLessThan(withTextCentre.2, 15)
     }
 
+    /// A route title group's avatar photo is marked `drawnByBar` by `NavigationHost` when projected into the bar,
+    /// loads although its authored header is hidden, and redraws `HeaderTitleView` when it arrives. A tablist that
+    /// claims the title view clears `drawnByBar` on the unpresented title avatar.
+    func testATitleAvatarsPictureLoadsInAHeaderTheBarDraws() throws {
+        let format = UIGraphicsImageRendererFormat(); format.scale = 1
+        let png = try XCTUnwrap(UIGraphicsImageRenderer(size: CGSize(width: 20, height: 20), format: format).image { context in
+            UIColor.red.setFill(); context.fill(CGRect(x: 0, y: 0, width: 20, height: 20))
+        }.pngData())
+        let source = "data:image/png;base64," + png.base64EncodedString()
+        let session = ExactApp.shared.makeSession(label: "title-avatar-picture")
+        _ = session.boot(plan: Data(), size: CGSize(width: 390, height: 844))
+        let view = ExactView(session: session)
+        let host = UIViewController()
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        window.rootViewController = host
+        defer { session.destroy(); window.isHidden = true }
+        view.frame = host.view.bounds; host.view.addSubview(view); window.makeKeyAndVisible()
+        let p = session.presenter
+        let round: [String: Any] = ["border_radius_top_left": 16, "border_radius_top_right": 16, "border_radius_bottom_left": 16, "border_radius_bottom_right": 16]
+        p.apply(wireBatch([
+            ["op": "create", "id": 10, "kind": "view", "props": ["navigationKey": "chat", "navigationBack": "back"]],
+            ["op": "create", "id": 20, "kind": "view", "props": ["navigationKey": "chat"]],
+            ["op": "create", "id": 100, "kind": "view", "props": ["semanticTag": "header"]],
+            ["op": "create", "id": 101, "kind": "button", "handlers": ["press"], "props": ["testId": "title-group"]],
+            ["op": "create", "id": 102, "kind": "view", "props": ["faceBoxSize": "32x32"],
+             "style": round.merging(["background_color": [0, 0, 255, 255], "width": 32, "height": 32]) { $1 }],
+            ["op": "create", "id": 103, "kind": "image", "props": ["imageSource": source, "accessibilityLabel": "Maya photo"],
+             "style": ["object_fit": "cover", "width": 32, "height": 32]],
+            ["op": "create", "id": 104, "kind": "text", "props": ["text": "Maya", "accessibilityRole": "heading", "accessibilityHeadingLevel": "2"]],
+            ["op": "children", "id": 102, "ids": [103]],
+            ["op": "children", "id": 101, "ids": [102, 104]],
+            ["op": "children", "id": 100, "ids": [101]],
+            ["op": "children", "id": 20, "ids": [100]],
+            ["op": "children", "id": 10, "ids": [20]],
+            ["op": "roots", "ids": [10]],
+            ["op": "frame", "id": 10, "x": 0.0, "y": 0.0, "w": 390.0, "h": 844.0],
+            ["op": "frame", "id": 20, "x": 0.0, "y": 0.0, "w": 390.0, "h": 844.0],
+            ["op": "frame", "id": 100, "x": 0.0, "y": 0.0, "w": 390.0, "h": 44.0],
+            ["op": "frame", "id": 101, "x": 120.0, "y": 0.0, "w": 150.0, "h": 44.0],
+            ["op": "frame", "id": 102, "x": 0.0, "y": 6.0, "w": 32.0, "h": 32.0],
+            ["op": "frame", "id": 103, "x": 0.0, "y": 0.0, "w": 32.0, "h": 32.0],
+            ["op": "frame", "id": 104, "x": 40.0, "y": 10.0, "w": 80.0, "h": 24.0],
+        ]))
+        let header = try XCTUnwrap(p.views[100]), image = try XCTUnwrap(p.views[103])
+        let route = try XCTUnwrap(p.navigationHost.activeRoute)
+        let titleView = try XCTUnwrap(route.navigationItem.titleView as? HeaderTitleView)
+        XCTAssertTrue(header.isHidden, "the projected header is hidden")
+        XCTAssertTrue(image.drawnByBar, "the title avatar photo is marked drawnByBar")
+
+        waitFor("the title avatar photo loads") { image.raster != nil }
+        XCTAssertNotNil(image.raster, "the hidden title avatar photo decodes")
+
+        let drawn = try XCTUnwrap(titleView.avatar.image?.cgImage)
+        let centre = try XCTUnwrap(SharePictureCase.rgba(drawn, x: drawn.width / 2, y: drawn.height / 2))
+        XCTAssertGreaterThan(centre.0, 240, "barPictureArrived redraws HeaderTitleView with the loaded photo")
+        XCTAssertLessThan(centre.2, 15)
+        let corner = try XCTUnwrap(SharePictureCase.rgba(drawn, x: 0, y: 0))
+        XCTAssertEqual(corner.3, 0, "the avatar's rounded corners clip the photo")
+
+        // Replacing the avatar's child with fallback initials, then mounting a new unloaded photo
+        // node alongside those initials without changing title text, must invalidate BarSource so
+        // drawnByBar tracks the new node and barPictureArrived redraws the new photo.
+        let greenPng = try XCTUnwrap(UIGraphicsImageRenderer(size: CGSize(width: 20, height: 20), format: format).image { context in
+            UIColor.green.setFill(); context.fill(CGRect(x: 0, y: 0, width: 20, height: 20))
+        }.pngData())
+        let greenSource = "data:image/png;base64," + greenPng.base64EncodedString()
+        p.apply(wireBatch([
+            ["op": "create", "id": 105, "kind": "text", "props": ["text": "M"]],
+            ["op": "children", "id": 102, "ids": [105]],
+            ["op": "frame", "id": 105, "x": 0.0, "y": 0.0, "w": 32.0, "h": 32.0],
+        ]))
+        XCTAssertFalse(image.drawnByBar, "removing the photo node clears drawnByBar")
+
+        p.apply(wireBatch([
+            ["op": "create", "id": 106, "kind": "image", "props": ["imageSource": greenSource, "accessibilityLabel": "Maya updated photo"],
+             "style": ["width": 32, "height": 32]],
+            ["op": "children", "id": 102, "ids": [105, 106]],
+            ["op": "frame", "id": 106, "x": 0.0, "y": 0.0, "w": 32.0, "h": 32.0],
+        ]))
+        let image2 = try XCTUnwrap(p.views[106])
+        XCTAssertTrue(image2.drawnByBar, "mounting an unloaded photo node alongside initials invalidates BarSource and marks drawnByBar")
+        waitFor("the updated title avatar photo loads") { image2.raster != nil }
+        let updatedTitle = try XCTUnwrap(route.navigationItem.titleView as? HeaderTitleView)
+        let drawn2 = try XCTUnwrap(updatedTitle.avatar.image?.cgImage)
+        let centre2 = try XCTUnwrap(SharePictureCase.rgba(drawn2, x: drawn2.width / 2, y: drawn2.height / 2))
+        XCTAssertGreaterThan(centre2.1, 240, "barPictureArrived redraws HeaderTitleView with the newly mounted photo")
+        XCTAssertLessThan(centre2.0, 15)
+
+        // When a tablist takes the title view, HeaderShape.presented suppresses the drawn title group,
+        // so the unpresented title avatar no longer stays marked drawnByBar; removing it restores it.
+        p.apply(wireBatch([
+            ["op": "create", "id": 200, "kind": "view", "props": ["accessibilityRole": "tablist"]],
+            ["op": "create", "id": 201, "kind": "button", "handlers": ["press"], "props": ["accessibilityRole": "tab", "accessibilitySelected": "true"]],
+            ["op": "create", "id": 202, "kind": "text", "props": ["text": "All"]],
+            ["op": "create", "id": 203, "kind": "button", "handlers": ["press"], "props": ["accessibilityRole": "tab"]],
+            ["op": "create", "id": 204, "kind": "text", "props": ["text": "Unread"]],
+            ["op": "children", "id": 201, "ids": [202]],
+            ["op": "children", "id": 203, "ids": [204]],
+            ["op": "children", "id": 200, "ids": [201, 203]],
+            ["op": "children", "id": 100, "ids": [101, 200]],
+        ]))
+        XCTAssertTrue(route.navigationItem.titleView is UISegmentedControl)
+        XCTAssertFalse(image2.drawnByBar, "an unpresented title avatar is cleared from drawnByBar")
+
+        p.apply(wireBatch([
+            ["op": "children", "id": 100, "ids": [101]],
+        ]))
+        XCTAssertTrue(route.navigationItem.titleView is HeaderTitleView)
+        XCTAssertTrue(image2.drawnByBar, "removing segments restores drawnByBar on the title avatar")
+    }
+
     /// A native button's title size and weight, written on it or on its
     /// text, are its bar item's title font (LLP 1069.011.001 D4): the "●
     /// Clock" glass chip at 12 pt, in every state UIKit draws it in. A

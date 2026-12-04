@@ -59,7 +59,8 @@ internal class Projection(private val send: (String, String) -> Unit) {
     fun ready() {
         val was = readyState
         readyState = 4
-        if (restoring) { restoring = false; reached = true; if (was < 3) send("canplay", ""); return }
+        // A seek asked while restoring sent no `seeking`, so it sends no `seeked`; it lands here all the same.
+        if (restoring) { restoring = false; reached = true; seekTarget = null; if (was < 3) send("canplay", ""); return }
         if (seeking) seekDone()
         if (was < 3) send("canplay", "")
         reached = true

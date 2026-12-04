@@ -824,10 +824,10 @@ test('indexOf and split are the web methods, on the caller\'s list steps', async
   expect(B.x_split('a,b', ',', 65534, 6)).toEqual(['a', 'b']);
 });
 
-// `requestFullscreen` in a plan with no video or audio, where media.js is not installed
-// (`useMedia`): the same refusal media.js journals for an id that names no video.
-test('requestFullscreen without media refuses as media.js does', async () => {
+test('requestFullscreen names the refusal for the window and for a missing video', async () => {
   const { Hosts, journal } = await import(resolve(dir, 'rt.js'));
+  Hosts.requestFullscreen();
+  expect(journal.at(-1).replace(/^t=\S+ /, '')).toBe('requestFullscreen refused: not built on this host yet');
   Hosts.requestFullscreen('player');
   expect(journal.at(-1).replace(/^t=\S+ /, '')).toBe('requestFullscreen: refused: no video with id "player"');
 });

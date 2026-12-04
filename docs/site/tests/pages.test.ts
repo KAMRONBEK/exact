@@ -193,6 +193,16 @@ test("a font file has a cache lifetime, so the browser does not request it again
   expect([font.status, font.headers.get('Cache-Control')]).toEqual([200, 'public, max-age=604800']);
 });
 
+test("a root script and style sheet, named by their content, are cached for a year, and files under /assets/ get the host's default", async () => {
+  const files: string[] = Object.values((await Bun.file(resolve(site, 'dist.pages/routes.json')).json()).files);
+  const cacheControlOf = async (path: string) => (await fetch(`${origin}/${path}`, { method: 'HEAD' })).headers.get('Cache-Control');
+  const immutable = 'public, max-age=31536000, immutable';
+  expect(await cacheControlOf(files.find(f => f.endsWith('.js'))!)).toBe(immutable);
+  expect(await cacheControlOf(files.find(f => f.endsWith('.css'))!)).toBe(immutable);
+  expect(await cacheControlOf('assets/analytics.js')).toBeNull();
+  expect(await cacheControlOf('assets/scrollbar.css')).toBeNull();
+});
+
 test.if(existsSync(resolve(site, 'dist.pages/sitemap.xml')))('the agent catalog answers at /.well-known/ard.json and /.well-known/ai-catalog.json with the same entries, each at a URL on the site', async () => {
   const [ard, catalog] = await Promise.all(['/.well-known/ard.json', '/.well-known/ai-catalog.json'].map(path => fetch(origin + path)));
   expect([ard.status, ard.headers.get('Content-Type'), catalog.status, catalog.headers.get('Content-Type')]).toEqual([200, 'application/ai-catalog+json', 200, 'application/ai-catalog+json']);

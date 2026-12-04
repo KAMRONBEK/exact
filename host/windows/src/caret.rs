@@ -78,6 +78,12 @@ impl Caret {
     pub fn activity(&mut self, now: Instant) {
         self.clock.reset(now);
     }
+    #[cfg(test)]
+    pub(crate) fn arm_for_test(&mut self, due: Instant) {
+        self.clock.active = true;
+        self.clock.interval = Some(Duration::from_millis(500));
+        self.clock.next = Some(due);
+    }
     /// A full repaint replaces this picture before another blink can run.
     pub fn take_previous_frame(&mut self) -> Option<Arc<Pixmap>> {
         self.frame.take()

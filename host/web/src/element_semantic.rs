@@ -109,6 +109,10 @@ pub(super) fn popover_insets(
     out: &mut exact_kernel::SortedMap<String, String>,
     node: &NodeFacts<'_>,
 ) {
+    if exact_kernel::position_try::anchor::uses_anchor(node.style) {
+        out.insert("data-exact-anchor-inset".into(), String::new());
+        return;
+    }
     if node.props.str(PropId::Popover).is_none() {
         return;
     }
@@ -170,6 +174,7 @@ pub(super) fn not_block(tag: &str) -> bool {
 pub fn attributes_by_data(node_type: NodeType) -> Vec<&'static str> {
     let mut names = vec![
         "allow",
+        "data-exact-anchor-inset",
         "data-exact-inset",
         "data-exact-list",
         "data-exact-said",

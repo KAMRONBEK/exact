@@ -54,6 +54,31 @@ fn a_held_quit_s_window_commands() {
 }
 
 #[test]
+fn full_screen_takes_an_optional_video_id() {
+    let src = "component App\n  action enter(id: string)\n    requestFullscreen()\n    requestFullscreen(id)\n  view\n    button press=enter(\"clip\")\n      text \"Full Screen\"\n";
+    let mut r = boot(src);
+    r.act("enter", vec![Value::from("clip")]).unwrap();
+    let commands = r.take_commands();
+    assert_eq!(commands.len(), 2);
+    assert_eq!(commands[0].name, "requestFullscreen");
+    assert!(commands[0].args.is_empty());
+    assert_eq!(commands[1].name, "requestFullscreen");
+    assert_eq!(commands[1].args, [Value::from("clip")]);
+
+    for bad in [
+        "requestFullscreen(1)",
+        "requestFullscreen(\"a\", \"b\")",
+        "requestFullscreen(screen=\"primary\")",
+    ] {
+        let error = contract::compile(&src.replace("requestFullscreen()", bad)).unwrap_err();
+        assert!(
+            format!("{error:?}").contains("type-request-fullscreen"),
+            "{bad}: {error:?}"
+        );
+    }
+}
+
+#[test]
 fn a_window_takes_one_rectangle_and_an_optional_animation() {
     let src = r#"component App
   action dock(x: number)

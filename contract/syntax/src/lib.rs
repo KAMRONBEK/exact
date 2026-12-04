@@ -124,13 +124,11 @@ pub const HOST_COMMANDS: &[&str] = &[
     "haptic",
     "openURL",
     "load",
-    // `requestFullscreen("id")`: the `video` with that HTML id takes the
-    // screen, as HTML's Element.requestFullscreen(); `fullscreenchange` says
-    // when it did and when it left.
+    // @ref LLP 1069.010, LLP 1042 §3 — `requestFullscreen()` takes the window
+    // full screen. With a video id it asks the element to take the screen.
     "requestFullscreen",
-    // @ref LLP 1069.010 — `exitFullscreen()`: the document leaves full
-    // screen, as the web's `document.exitFullscreen()`; on the Mac the
-    // session's window leaves its full-screen space.
+    // @ref LLP 1069.010 — `exitFullscreen()` leaves the window's full screen
+    // on macOS and Windows, or the document's full screen on the web.
     "exitFullscreen",
     // `requestPictureInPicture("id")`: the `image` with that HTML id floats
     // in the platform's picture-in-picture window, which shows each picture

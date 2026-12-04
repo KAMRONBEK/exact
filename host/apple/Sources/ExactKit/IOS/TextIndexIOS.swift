@@ -186,6 +186,7 @@ final class TextIndex {
         /// bounds' origin is in that scroller's bounds space; nil when a
         /// transform or a view other than a node comes between.
         var origins: [ObjectIdentifier: (port: Port, shift: CGPoint)?] = [:]
+        origins.reserveCapacity(views.count * 2)
         func identity(_ view: UIView) -> Bool { view.transform.isIdentity && CATransform3DIsIdentity(view.layer.transform) }
         func origin(_ view: UIView) -> (port: Port, shift: CGPoint)? {
             let key = ObjectIdentifier(view)

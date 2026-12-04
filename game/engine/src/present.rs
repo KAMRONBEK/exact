@@ -314,6 +314,70 @@ mod tests {
     }
 
     #[test]
+    fn publish_record_honors_presenting_guard_and_presented_precedence() {
+        #[derive(Default, Data)]
+        struct Hud {
+            zeta: u32,
+            alpha: u32,
+        }
+        #[derive(Default, Data)]
+        struct Empty {}
+        #[derive(Default, Data)]
+        struct WithPresentedAfterAlpha {
+            alpha: u32,
+            presented: bool,
+        }
+        #[derive(Default, Data)]
+        struct WithPresentedBeforeZeta {
+            zeta: u32,
+            presented: bool,
+        }
+
+        let w = World::new(60, 1);
+        let hud = Hud { zeta: 1, alpha: 2 };
+        w.publish_record(&hud);
+        w.presenting.set(true);
+
+        // Even an unchanged record panics with the lexicographically smallest key.
+        let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            w.publish_record(&hud);
+        }))
+        .unwrap_err();
+        let message = caught.downcast_ref::<String>().unwrap();
+        assert!(
+            message.contains("Game::present changed simulation state")
+                && message.contains("published `alpha`"),
+            "{message}"
+        );
+        assert!(w.presenting.get());
+
+        // Empty records publish no keys and do not trip the guard.
+        w.publish_record(&Empty {});
+
+        // Lexicographical key order decides whether `presented` or `sim_writes` fires first.
+        let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            w.publish_record(&WithPresentedAfterAlpha::default());
+        }))
+        .unwrap_err();
+        let message = caught.downcast_ref::<String>().unwrap();
+        assert!(
+            message.contains("Game::present changed simulation state")
+                && message.contains("published `alpha`"),
+            "{message}"
+        );
+
+        let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            w.publish_record(&WithPresentedBeforeZeta::default());
+        }))
+        .unwrap_err();
+        let message = caught.downcast_ref::<String>().unwrap();
+        assert!(
+            message.contains("`presented` is the host's field"),
+            "{message}"
+        );
+    }
+
+    #[test]
     fn unchanged_presentation_rows_keep_revisions_and_membership_idle() {
         #[derive(Default, Component)]
         struct Weight(f32);

@@ -658,6 +658,22 @@ pub(crate) fn css_text_in(
                     sign
                 );
             }
+            (StyleId::AnchorTop | StyleId::AnchorBottom, RowValue::AnchorInset(r)) => {
+                let plain = if id == StyleId::AnchorTop {
+                    StyleId::Top
+                } else {
+                    StyleId::Bottom
+                };
+                if style.mask.has(id) {
+                    property(&mut out, id);
+                    out.push(':');
+                    out.push_str(r.css());
+                    out.push(';');
+                } else if !style.mask.has(plain) {
+                    property(&mut out, id);
+                    out.push_str(":unset;");
+                }
+            }
             _ if lowered(id, &value) => {
                 match unsaid_side(style, id) {
                     Some(logical) => out.push_str(logical),
@@ -674,6 +690,11 @@ pub(crate) fn css_text_in(
                 reason: "no CSS lowering for this row's codec",
             }),
         }
+    }
+    if exact_kernel::position_try::anchor::uses_anchor(style) {
+        out.push_str("position-anchor:auto;");
+    } else if style.written.has(StyleId::AnchorTop) || style.written.has(StyleId::AnchorBottom) {
+        out.push_str("position-anchor:unset;");
     }
     press::write_timing(&mut out, style, bound_press);
     (out, skipped)
@@ -999,6 +1020,8 @@ fn spell_property(out: &mut String, id: StyleId) {
         StyleId::TextStrokeColor => return out.push_str("-webkit-text-stroke-color"),
         // @ref LLP 1019 D12 — WebKit's and Chromium's name.
         StyleId::FontSmoothing => return out.push_str("-webkit-font-smoothing"),
+        StyleId::AnchorTop => return out.push_str("top"),
+        StyleId::AnchorBottom => return out.push_str("bottom"),
         id => id.name(),
     };
     for (prefix, suffix) in [
@@ -1072,6 +1095,7 @@ fn declared(out: &mut String, id: StyleId, value: &RowValue<'_>) {
         RowValue::AspectRatio(r) => out.push_str(&r.css()),
         RowValue::AspectFit(r) => out.push_str(&r.css()),
         RowValue::PositionTryFallbacks(r) => out.push_str(&r.css()),
+        RowValue::AnchorInset(r) => out.push_str(r.css()),
         RowValue::DragTimeline(d) => out.push_str(&d.css()),
         RowValue::AnimationTimeline(t) => out.push_str(&t.css()),
         RowValue::AnimationRange(r) => out.push_str(&r.css()),

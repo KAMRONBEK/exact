@@ -118,6 +118,27 @@ for (const interactive of [true, false]) test(`at a phone's width a fragment ope
   expect(await pollUntil(below, ([clear, close]) => clear && close, { bound: 5000 })).toEqual([true, true]);
 }));
 
+test('the main container keeps equal top, right and bottom margins in the wide layout, and fragments clear its top border', () => withPage({}, async page => {
+  await visit(page, '/recipes/website#the-markup');
+  const read = () => page.evaluate(() => {
+    const frame = document.querySelector('[data-testid="page-frame"]').getBoundingClientRect();
+    const heading = document.querySelector('[data-testid="h-the-markup"]').getBoundingClientRect();
+    return {
+      margins: [Math.round(frame.top), Math.round(innerWidth - frame.right), Math.round(innerHeight - frame.bottom)],
+      headingClear: Math.round(heading.top - (frame.top + 1)) >= 0,
+      scrollPaddingTop: getComputedStyle(document.documentElement).scrollPaddingTop,
+    };
+  });
+  expect(await pollUntil(read, ({ headingClear }) => headingClear, { bound: 5000 })).toEqual({
+    margins: [16, 16, 16],
+    headingClear: true,
+    scrollPaddingTop: '17px',
+  });
+  await page.getByTestId('sidebar-hide').click();
+  await page.waitForFunction(() => Math.round(document.querySelector('[data-testid="page-frame"]').getBoundingClientRect().left) === 56);
+  expect((await read()).margins).toEqual([16, 16, 16]);
+}));
+
 // An iPhone in landscape, its sensor housing on the left (insets emulated through the Chrome DevTools Protocol): the
 // sidebar's links and the rail's Show control lie clear of the left inset, and the article beside them does not add it.
 test('in landscape the sidebar and its rail keep their controls clear of the left safe area', () => withPage({ viewport: { width: 874, height: 390 } }, async page => {
@@ -196,6 +217,35 @@ test("a sidebar group's title and chevron each show a focus ring from the keyboa
   }
   expect(rings).toEqual([['nav-contractForAgents', true], ['nav-toggle-contractForAgents', true]]);
 }));
+
+test('the sidebar divider sits centered between the section tabs and the navigation list', async () => {
+  const gaps = (page, prefix) => page.evaluate(prefix => {
+    const lastTab = document.querySelector(`[data-testid="${prefix}tab-reference"]`);
+    const tabs = lastTab.parentElement;
+    const firstItem = document.querySelector(`[data-testid="${prefix}sidebar"] nav`).firstElementChild.firstElementChild.firstElementChild;
+    const border = parseFloat(getComputedStyle(tabs).borderBottomWidth);
+    const dividerTop = tabs.getBoundingClientRect().bottom - border;
+    const dividerBottom = tabs.getBoundingClientRect().bottom;
+    return [
+      Math.round((dividerTop - lastTab.getBoundingClientRect().bottom) * 10) / 10,
+      Math.round((firstItem.getBoundingClientRect().top - dividerBottom) * 10) / 10,
+    ];
+  }, prefix);
+
+  await withPage({}, async page => {
+    for (const path of ['/reference/contract-grammar', '/start']) {
+      await visit(page, path);
+      expect([path, await gaps(page, '')]).toEqual([path, [10, 10]]);
+    }
+  });
+
+  await withPage({ viewport: { width: 390, height: 844 } }, async page => {
+    await visit(page, '/reference/contract-grammar');
+    await page.getByTestId('menu').click();
+    await page.getByTestId('site-menu').waitFor({ state: 'visible' });
+    expect(await gaps(page, 'menu-')).toEqual([10, 10]);
+  });
+});
 
 // The sidebar shows from `WIDE` and "On this page" beside the article from `ROOMY` (components/widths.contract)
 const widths = readFileSync(resolve(import.meta.dir, '../components/widths.contract'), 'utf8');

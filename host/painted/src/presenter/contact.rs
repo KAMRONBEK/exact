@@ -443,7 +443,7 @@ impl<D: DataSource> Presenter<D> {
         // A hatch observes after this dispatch, and claims nothing
         // (LLP 1075.003.000.001 §2.2.2); so for a move, an up and a cancel.
         // Under an open surface of the top layer the page takes no touch.
-        if self.alert_pointer(x, y, now_ms) || self.top_takes_pointer(now_ms) {
+        if self.top_takes_pointer(now_ms) || self.alert_pointer(x, y, now_ms) {
             return Ok(false);
         }
         let mark = self.hatch_pointer_mark(crate::hatches::Phase::Down, x, y);
@@ -1228,7 +1228,7 @@ impl<D: DataSource> Presenter<D> {
             }
         } else if !self.contact_is_direct() && contact.retained.is_none() {
             if let Some(hit) = click
-                .filter(|_| self.menu_press(x, y).is_none())
+                .filter(|_| self.menu.is_none())
                 .and_then(|key| self.host.kernel().node_by_key(key))
             {
                 let (id, key) = (hit.id, hit.key);
@@ -1326,7 +1326,7 @@ impl<D: DataSource> Presenter<D> {
             }
             Ok(false)
         } else if let Some(key) = contact.activation {
-            if self.menu_press(x, y).is_none() {
+            if self.menu.is_none() {
                 let at = self
                     .hit(x, y)
                     .and_then(|id| self.host.kernel().node(id).map(|n| n.key));
@@ -1352,7 +1352,7 @@ impl<D: DataSource> Presenter<D> {
                     if let Some(target) = &retained.press {
                         self.retained_press_target(target, now_ms);
                     }
-                } else {
+                } else if self.menu.is_none() {
                     self.press_at_after_down(x, y, now_ms, contact.focus_before_down);
                 }
             }

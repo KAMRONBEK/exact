@@ -97,7 +97,7 @@ package struct BadgeFace: Equatable {
     // every batch builds each route's source.
     package var source: String {
         let rgba = { (c: [[Double]]) in c.map { $0.map { String($0) }.joined(separator: ",") }.joined(separator: ";") }
-        var source = "\(text)|\(symbol ?? "")|\(picture.map { "\(ObjectIdentifier($0))" } ?? "")|\(fit)|\(rgba(light))|\(rgba(dark))|\(corners.map { "\($0.width)x\($0.height)" }.joined(separator: ","))|\(size)"
+        var source = "\(text)|\(symbol ?? "")|\(pictureNode.map(String.init) ?? "")|\(picture.map { "\(ObjectIdentifier($0))" } ?? "")|\(fit)|\(rgba(light))|\(rgba(dark))|\(corners.map { "\($0.width)x\($0.height)" }.joined(separator: ","))|\(size)"
         #if !os(macOS)
         source += "|\(darkScheme)|\(textSize)|\(textWeight)|\(shares.map { $0.map { String($0) } ?? "" }.joined(separator: ","))"
         source += "|\(accents.map { $0.map { "\(ObjectIdentifier($0))" } ?? "" }.joined(separator: ","))"

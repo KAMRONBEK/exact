@@ -87,7 +87,7 @@ try {
     document.documentElement.dataset.sidebar = "hidden";
 } catch {}
 </script>`;
-const PREPAINT = `${BASE}${preferences}<style>html{scroll-padding-top:max(5px,clamp(0px,(${WIDE}px - 100vw)*1000,58px))}[data-sidebar=hidden] #exact-root:not([data-boot-ms]) [data-testid=sidebar-shown]{width:0!important;visibility:hidden}[data-sidebar=hidden] #exact-root:not([data-boot-ms]) [data-testid=sidebar-rail]{width:calc(48px + var(--exact-safe-area-inset-left) - clamp(0px,(${WIDE}px - 100vw)*1000,calc(48px + var(--exact-safe-area-inset-left))))!important;padding-left:calc(var(--exact-safe-area-inset-left) - clamp(0px,(${WIDE}px - 100vw)*1000,var(--exact-safe-area-inset-left)))!important}</style>`;
+const PREPAINT = `${BASE}${preferences}<style>html{scroll-padding-top:max(17px,clamp(0px,(${WIDE}px - 100vw)*1000,58px))}[data-sidebar=hidden] #exact-root:not([data-boot-ms]) [data-testid=sidebar-shown]{width:0!important;visibility:hidden}[data-sidebar=hidden] #exact-root:not([data-boot-ms]) [data-testid=sidebar-rail]{width:calc(48px + var(--exact-safe-area-inset-left) - clamp(0px,(${WIDE}px - 100vw)*1000,calc(48px + var(--exact-safe-area-inset-left))))!important;padding-left:calc(var(--exact-safe-area-inset-left) - clamp(0px,(${WIDE}px - 100vw)*1000,var(--exact-safe-area-inset-left)))!important}</style>`;
 
 const json = (value: unknown) => JSON.stringify(value).replace(/</g, '\\u003c');
 const EXPO = {
@@ -220,6 +220,13 @@ writeFileSync(
   `# Page not found\n\nNo page has this path. The pages are listed in [llms.txt](${ORIGIN}/llms.txt), and the home page is [${site.name}](${ORIGIN}/).\n`
 );
 
+const contentNamed = new Set(Object.values(JSON.parse(readFileSync(join(DIST, 'routes.json'), 'utf8')).files as Record<string, string>));
+const unhashedCachedAssets = readdirSync(DIST, { recursive: true, encoding: 'utf8' })
+  .map(f => f.split('\\').join('/'))
+  .filter(f => /\.(js|css)$/.test(f) && !f.startsWith('assets/') && !contentNamed.has(f));
+if (unhashedCachedAssets.length) throw new Error(`_headers caches every .js and .css file outside /assets/ as immutable, and routes.json does not list ${unhashedCachedAssets.join(', ')} as named by its content`);
+const CACHE_CONTENT_NAMED = '  Cache-Control: public, max-age=31536000, immutable';
+
 writeFileSync(
   join(DIST, '_headers'),
   [
@@ -231,6 +238,12 @@ writeFileSync(
     `  Origin-Trial: ${site.webmcpOriginTrialToken}`,
     '/*.md',
     '  Content-Type: text/markdown; charset=utf-8',
+    '/*.js',
+    CACHE_CONTENT_NAMED,
+    '/*.css',
+    CACHE_CONTENT_NAMED,
+    '/assets/*',
+    '  ! Cache-Control',
     "# A font the browser must revalidate is requested again when the runtime replaces the page's sheet, and the text falls back when that answer is late.",
     '/assets/fonts/*',
     '  Cache-Control: public, max-age=604800',

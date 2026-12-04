@@ -868,8 +868,9 @@ impl<D: DataSource> Presenter<D> {
         focus_before_down: Option<Option<ViewId>>,
     ) -> Option<ViewId> {
         // An open select menu takes the press: a row, or light dismiss.
-        if let Some(select) = self.menu_press(x, y) {
-            return Some(select);
+        if self.live_painted_menu().is_some() {
+            let choice = self.menu_choice_at(x, y);
+            return self.menu_press(choice);
         }
         let hit = self.hit(x, y)?;
         self.press_hit_after_down(hit, (x, y), now_ms, focus_before_down, false)

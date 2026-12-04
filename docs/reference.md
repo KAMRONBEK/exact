@@ -290,6 +290,42 @@ instead of 238.6. Versioned builds, stage files whose names match their content,
 and the files a JavaScript build names by content (`routes.json` `files`, LLP
 1153.004) are cached as immutable; other files revalidate.
 
+## Keep a card under its source
+
+Open the card with `showPopover("card", source="word")`. Give it independent
+inline insets so its width follows the viewport.
+
+```text
+column id="card" popover="auto" left=14 right=14 top="anchor(bottom)" position-try-fallbacks="flip-block"
+  text definition
+```
+
+`top="anchor(bottom)"` places the card below the source. The flip tries the
+card above the source when its margin box overflows below. Add `margin-top=8`
+for an 8 px gap; the flip applies it as a bottom margin. The source's laid-out
+bounds track scrolling, viewport size, and layout, and a plain opposite inset
+stays fixed to its viewport edge as the anchor moves. When `display="none"`
+removes the source's box, the queried inset becomes `auto`. Removing the source
+element or switching away from its route dismisses the card.
+
+Both web targets (JS and wasm) place these block insets with native CSS and log
+`popover-anchor-inset` if the browser cannot position a popover against its
+implicit source. Chrome shipped
+[`anchor()` in 125](https://developer.chrome.com/release-notes/125) and
+[implicit popover anchors in 133](https://developer.chrome.com/release-notes/133);
+[Firefox 147](https://www.firefox.com/en-US/firefox/147.0/releasenotes/) and
+[Safari 26](https://webkit.org/blog/17333/webkit-features-in-safari-26-0/) also
+ship CSS anchor positioning, and the web host opts into the implicit source
+with `position-anchor: auto` as required by
+[Firefox 151](https://www.firefox.com/en-US/firefox/151.0/releasenotes/) and
+[Safari 27](https://webkit.org/blog/18325/webkit-features-for-safari-27-0/).
+Apps shipping Apple or painted native targets receive an LLP 1159.000
+`style-undrawn` build note (`contract vocab top` and `contract vocab bottom`
+list the native gaps) until those hosts implement block anchor insets; terminal
+entries refuse them with `terminal-anchor-inset`. See
+[the grammar](contract-grammar.md#literal-popover-anchor-insets) for the
+admitted forms.
+
 ## Inspect and format Contract
 
 The author guide shows how to [compose copied parts](contract-for-agents.md#compound-parts-and-copied-components)
@@ -2422,6 +2458,27 @@ The JSON object has `version: 1`, `status`, `dryRun`, `target` and three lists.
 `lock` or `unlisted`), and `held` names busy locks or leases. The exit code is
 0 for `ok`, 2 for `refused`, and 1 for `busy` or `failed`. On failure,
 `error` gives the cause and `remove` lists the paths already moved.
+
+### Native builds at once
+
+Development native builds on one machine share a few slots, whichever
+checkout or app they build, so that builds in several worktrees do not run
+out of memory together. The Apple, Android and Linux builds take a
+`native-build` slot for the compile and packaging and free it before a
+`--run` or `--logs` launch. A cold simulator boot takes a `sim-boot` slot.
+
+| Variable | Default | |
+| --- | --- | --- |
+| `EXACT_MAX_NATIVE_BUILDS` | one per 16 GB of memory, 1 to 3 | `0` turns the limit off |
+| `EXACT_MAX_SIM_BOOTS` | 1 with 16 GB or less, else 2 | `0` turns the limit off |
+| `EXACT_SLOTS_DIR` | `~/.cache/exact/slots` | where the slot locks are |
+
+A build that waits says which builds hold the slots. It gives up when no slot
+has changed hands for 30 minutes (15 for a simulator boot), naming the
+holders. While several builds hold slots, each gets the machine's CPUs
+divided among them as `CARGO_BUILD_JOBS` and SwiftPM's `-j`, unless
+`CARGO_BUILD_JOBS` is set. A build script that a holder starts shares its
+slot.
 
 ### Import an iOS signing identity on a CI worker
 

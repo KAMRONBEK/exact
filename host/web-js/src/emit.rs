@@ -1168,7 +1168,7 @@ impl Em<'_> {
                 continue;
             }
             let admitted = b.kind == BindingKind::Prop && admitted_on_the_page(b.id);
-            if let Some(v) = style::literal(plan, plan.code(b.expr)).filter(|_| !admitted) {
+            if let Some(v) = style::binding_literal(plan, &b).filter(|_| !admitted) {
                 let defer_img_src =
                     defer_src && b.kind == BindingKind::Prop && b.id == PropId::ImageSource as u16;
                 if markdown && b.kind == BindingKind::Prop && b.id == PropId::Text as u16 {

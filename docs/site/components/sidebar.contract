@@ -20,7 +20,7 @@ component Tabs
     raised: bool
   view
     nav aria-label="Sections" flex=1 min-width=0
-      column gap=2 margin="0 16px" padding-bottom="9.5px" border-bottom="0.5px solid var(--color-border-default)"
+      column gap=2 margin="0 16px" padding-bottom=10 border-bottom="0.5px solid var(--color-border-default)"
         position="relative" z-index=1 box-shadow=(raised ? "0 4px 4px -4px rgba(0, 0, 0, 0.14)" : "none")
         for t in nav.tabs key=t.id
           link href=t.href id=`${prefix}tab-${t.id}` testId=`${prefix}tab-${t.id}` aria-current=(t.id == tab ? "true" : "false") padding="8px 12px" border-radius="var(--radius-lg)" background-color=(t.id == tab ? "var(--color-background-selected)" : "transparent")
@@ -53,7 +53,7 @@ component Sidebar
     toggle: action
     prefix: string
   view
-    column padding=16 testId=`${prefix}sidebar`
+    column padding="10px 16px 16px" testId=`${prefix}sidebar`
       nav aria-label="Docs"
         column gap=16
           for g in nav.groups.filter(x => x.tab == tab) key=g.id

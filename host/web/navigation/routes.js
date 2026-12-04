@@ -68,6 +68,14 @@ export const liveById = (id, root = document) => {
   return !el ? null : live(el) && root.contains(el) ? el : [...root.querySelectorAll("[id]")].find((n) => n.id === id && live(n)) ?? null;
 };
 // a command by id means the live element: one leaving keeps its ids for its own references
+const inactive = new WeakSet();
+const setRouteInactive = (route, off) => off ? inactive.add(route) : inactive.delete(route);
+export function routeInactive(source) {
+  for (let el = source; el; el = viewParent(el)) {
+    if (inactive.has(el)) return true;
+  }
+  return false;
+}
 const shownRoutes = new WeakMap();
 // @ref LLP 1013.001 D2, D6 — while a route transition plays (shared.js), the route beneath a pushed route stays shown
 // and the pushed route inert; the projection keeps both so until the transition ends.
@@ -1265,6 +1273,7 @@ export const navigation = {
         for (const panel of previous) {
           if (!panels.includes(panel) && live(panel)) {
             SHEETS && setScrim(panel, false);
+            setRouteInactive(panel, false);
             panel.style.visibility = "";
             setInert(panel, !!panel.authoredInert);
             panel.removeAttribute("data-exact-split-empty");
@@ -1291,6 +1300,7 @@ export const navigation = {
         for (const [index, panel] of panels.entries()) {
           const active = index === at;
           panel.style.visibility = active ? "" : "hidden";
+          setRouteInactive(panel, !active);
           setInert(panel, !active || !!panel.authoredInert);
         }
       }
@@ -1323,7 +1333,9 @@ export const navigation = {
           // a sheet shows what it sits over: the page (in the strip above a narrow sheet) and any sheets between, which only the top one dims
           route.style.visibility = active || covered || heldRoutes.has(route) ? "" : "hidden";
           route.toggleAttribute("data-exact-covered", covered && !popover);
-          setInert(route, !active && !(popover && covered) || arrivingRoutes.has(route) || !!route.authoredInert);
+          const off = !active && !(popover && covered);
+          setRouteInactive(route, !active);
+          setInert(route, off || arrivingRoutes.has(route) || !!route.authoredInert);
           const column = !split ? null : index === 0 ? "list" : index === inspector ? "inspector" : sheet(route) || shownIn[index] >= 0 ? null : "detail";
           if (route.getAttribute("data-exact-split") !== column) {
             column ? route.setAttribute("data-exact-split", column) : route.removeAttribute("data-exact-split");

@@ -89,6 +89,11 @@ internal object Setup {
         val videoPiP = meta?.getBoolean("dev.exact.video_pip") == true && app.packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_PICTURE_IN_PICTURE)
         android.system.Os.setenv("EXACT_ANDROID_VIDEO_PIP", if (videoPiP) "1" else "0", true)
         android.system.Os.setenv("EXACT_ANDROID_APK", app.applicationInfo.sourceDir, true)
+        // The store's version and build number, which Observe reports as `service.version` and
+        // `expo.app.build_number` (`modules/observe/android/launch.rs`).
+        val info = app.packageManager.getPackageInfo(app.packageName, 0)
+        info.versionName?.let { android.system.Os.setenv("EXACT_ANDROID_VERSION_NAME", it, true) }
+        android.system.Os.setenv("EXACT_ANDROID_VERSION_CODE", info.longVersionCode.toString(), true)
         android.system.Os.setenv("EXACT_MOVE_TRACKS", "1", true)
         // The logcat tag of the app's `console` lines, in every build (`host/painted/src/android.rs`, `console`): the
         // package name, as Apple's subsystem is the bundle identifier. A label can be localized and hold spaces.

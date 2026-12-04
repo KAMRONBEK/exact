@@ -95,6 +95,8 @@ pub enum DecodeError {
     BadViewTimelineInset,
     /// Invalid invoker-popover flip fallback list.
     BadPositionTryFallbacks,
+    /// Invalid literal anchor inset (LLP 1021 D2).
+    BadAnchorInset,
     /// Invalid SVG paint (LLP 1055 D2).
     BadPaint,
     /// Invalid SVG `stroke-dasharray` (LLP 1055 D2).
@@ -642,6 +644,10 @@ pub enum StyleValueError {
     },
     /// Not none or a list of flip-block/flip-inline/flip-start combinations.
     BadPositionTryFallbacks {
+        style: StyleId,
+    },
+    /// Not one of `anchor(top)`, `anchor(center)`, or `anchor(bottom)` (LLP 1021 D2).
+    BadAnchorInset {
         style: StyleId,
     },
     /// Not a CSS `rotate` (LLP 1077 D8).

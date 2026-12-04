@@ -107,10 +107,35 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
         storedProps.removeAll(keepingCapacity: true)
         if hadAriaDisabled, let p = presenter { AriaCarriers.note(self, of: p) }
     }
-    /// Set once any UIKit accessibility property has been written on this view, so `NodePool.rebind` skips ObjC associated-object lookups on plain boxes.
-    var a11yTouched = false
+    /// Per-property dirty bits for UIKit accessibility storage, so `NodePool.rebind`
+    /// and `applyProps` skip ObjC associated-object lookups on untouched fields.
+    enum A11yDirty {
+        static let element: UInt8 = 1 << 0
+        static let traits: UInt8 = 1 << 1
+        static let value: UInt8 = 1 << 2
+        static let hint: UInt8 = 1 << 3
+        static let modal: UInt8 = 1 << 4
+        static let expanded: UInt8 = 1 << 5
+        static let labelOrId: UInt8 = 1 << 6
+        static let hidden: UInt8 = 1 << 7
+    }
+    var a11yDirty: UInt8 = 0
+    var a11yTouched: Bool { a11yDirty != 0 }
+    var storedAccessibilityElement = false
+    /// Cached overflow flags updated in `style.didSet`: bit0=clipsOneAxis, bit1=clips, bit2=scrollsX, bit3=scrollsY.
+    var overflowFlags: UInt8 = 0
     package var style: NodeStyle = [:] {
-        didSet { if oldValue["display"] != style["display"] { Self.scrollLayoutEpoch &+= 1 } }
+        didSet {
+            if oldValue["display"] != style["display"] { Self.scrollLayoutEpoch &+= 1 }
+            if style.isEmpty { overflowFlags = 0; return }
+            let ox = style["overflow_x"]?.string ?? "visible", oy = style["overflow_y"]?.string ?? "visible"
+            var f: UInt8 = 0
+            if kind != "text" && ((ox == "clip" && oy == "visible") || (ox == "visible" && oy == "clip")) { f |= 1 }
+            if ox == "hidden" || ox == "clip" || oy == "hidden" || oy == "clip" { f |= 2 }
+            if ox == "scroll" || ox == "auto" { f |= 4 }
+            if oy == "scroll" || oy == "auto" { f |= 8 }
+            overflowFlags = f
+        }
     }
     /// Whether the host hid this view, whatever CSS's `display` says: what a
     /// projection or a placement saves and restores, since `isHidden` also
@@ -310,7 +335,7 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
     /// The actual scroll port; a native list supplies its collection view.
     /// `scroll` remains the plain scroller that holds authored children.
     package var scrollView: UIScrollView? { extras?.nativeScrollView ?? scroll }
-    package var scrollsVertically: Bool { ["scroll", "auto"].contains(style["overflow_y"]?.string ?? "") }
+    package var scrollsVertically: Bool { (overflowFlags & 8) != 0 }
     package var ownsScrollDelegate: Bool {
         guard let sv = scrollView else { return false }
         return sv.delegate === (extras?.nativeScrollView == nil ? self : extras?.nativeScrollDelegate)
@@ -342,7 +367,7 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
     package var storedAccessibilityElementsHidden: Bool { super.accessibilityElementsHidden }
     package override var accessibilityElementsHidden: Bool {
         get { super.accessibilityElementsHidden || isEmptyPanelPlaceholder || presenter?.navigation.searchCovers(self) == true }
-        set { super.accessibilityElementsHidden = newValue }
+        set { if newValue { a11yDirty |= A11yDirty.hidden }; super.accessibilityElementsHidden = newValue }
     }
     /// Marked before `becomeFirstResponder` runs: its `focus` handler can
     /// mount an autofocus field, whose pass must see the mark.
@@ -417,24 +442,33 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
             // when its view has some; else the box, named by the Contract.
             return accessibilityExposed && (super.isAccessibilityElement || authoredLabel != nil) && presenter?.session?.natives.speaksForItself(self) != true
         }
-        set { super.isAccessibilityElement = newValue; if newValue { a11yTouched = true } } // as `accessibilityValue`'s
+        set {
+            super.isAccessibilityElement = newValue
+            storedAccessibilityElement = newValue
+            if newValue { a11yDirty |= A11yDirty.element }
+        }
     }
     /// What UIKit holds, which the getter hides for a node that is hidden or native: what a pool rebind clears
-    var heldAccessibilityElement: Bool { super.isAccessibilityElement }
-    // Every writer of what a reused view must not keep marks the view (`a11yTouched`) in its setter, whichever path
+    var heldAccessibilityElement: Bool { storedAccessibilityElement }
+    /// Cached `accessibilityTraits` avoiding UIKit AX runtime lookups on hot paths.
+    var heldAccessibilityTraits: UIAccessibilityTraits {
+        let base: UIAccessibilityTraits = (a11yDirty & A11yDirty.traits) != 0 ? (extras?.storedAccessibilityTraits ?? []) : []
+        return base.union(derivedAccessibilityTraits)
+    }
+    // Every writer of what a reused view must not keep marks its bit in `a11yDirty` in its setter, whichever path
     // writes it (the props, a referenced name, a description's hint, the modal pass), so the props path and a pool
     // rebind clear it: these, `isAccessibilityElement`'s above, and `accessibilityLabel`'s and `accessibilityTraits`'s
     package override var accessibilityValue: String? {
         get { super.accessibilityValue }
-        set { super.accessibilityValue = newValue; if newValue != nil { a11yTouched = true } }
+        set { super.accessibilityValue = newValue; if newValue != nil { a11yDirty |= A11yDirty.value } }
     }
     package override var accessibilityHint: String? {
         get { super.accessibilityHint }
-        set { super.accessibilityHint = newValue; if newValue != nil { a11yTouched = true } }
+        set { super.accessibilityHint = newValue; if newValue != nil { a11yDirty |= A11yDirty.hint } }
     }
     package override var accessibilityViewIsModal: Bool {
         get { super.accessibilityViewIsModal }
-        set { super.accessibilityViewIsModal = newValue; if newValue { a11yTouched = true } }
+        set { super.accessibilityViewIsModal = newValue; if newValue { a11yDirty |= A11yDirty.modal } }
     }
     /// Semantic groups name their contents without combining their accessible elements.
     package override var accessibilityContainerType: UIAccessibilityContainerType {
@@ -635,6 +669,10 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
         invalidateText()
         cachedTextLayout = nil
         dropTextRaster()
+        if let parked = paintExtras?.parkedSvgScene {
+            paintExtras?.parkedSvgScene = nil
+            presenter?.svg?.dropParked(parked)
+        }
         loadGeneration += 1
         presenter?.session?.rasters?.cancel(id)
         buttonRasterView = nil
@@ -1188,16 +1226,13 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
     /// Whether the style clips the children (`overflow: hidden` or `clip`); a waiting
     /// scroll clips as its scroll view would. Without a clip box, it is the
     /// layer's `masksToBounds`, except on a scroller drawn into a band (`clipsItself`).
-    package var overflowClips: Bool {
-        let ox = style["overflow_x"]?.string ?? "visible", oy = style["overflow_y"]?.string ?? "visible"
-        return ox == "hidden" || ox == "clip" || oy == "hidden" || oy == "clip" || scrollDormant
-    }
+    package var overflowClips: Bool { (overflowFlags & 2) != 0 || scrollDormant }
 
     func syncScroll() {
-        let ox = style["overflow_x"]?.string ?? "visible", oy = style["overflow_y"]?.string ?? "visible"
-        let scrolls = !isTextControl && ((ox == "scroll" || ox == "auto") || (oy == "scroll" || oy == "auto"))
+        let sx = (overflowFlags & 4) != 0, sy = (overflowFlags & 8) != 0
+        let scrolls = !isTextControl && (sx || sy)
         if scrolls { syncClipBox(false) }
-        ScrollportBars.raise(in: self) // its bars' holder at its padding box as its border moves
+        if extras?.scrollportHolder != nil { ScrollportBars.raise(in: self) }
         if scrolls && scroll == nil && !scrollWaits && !groupedOwner {
             if pageBand != .zero, extras?.nativeScrollView != nil { setPageBand(.zero) } // the list leaving keeps its scrollTop
             if reach != .zero { setReach(.zero) } // the box's own reach, or a native list's, goes as the scroll view comes
@@ -1234,39 +1269,32 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
             }
             forgetReach()
         }
-        scroll?.scrollsX = (ox == "scroll" || ox == "auto")
-        scroll?.scrollsY = (oy == "scroll" || oy == "auto")
-        // UIKit's default indicator is already thin. CSS permits `thin`
-        // to match `auto` on such platforms; `none` only hides the track.
-        // Indicators and deceleration are the app's once a hatch sets them
-        // (LLP 1075.003 §3.5): written when what the style says changes.
-        let snap = snapDeceleration == .fast
-        let sx = ox == "scroll" || ox == "auto"
-        let sy = oy == "scroll" || oy == "auto"
-        let indicators = (style["scrollbar_width"]?.string ?? "auto") != "none"
-        let scrollKey: UInt8 = (snap ? 1 : 0) | (sx ? 2 : 0) | (sy ? 4 : 0) | (indicators ? 8 : 0)
-        if let sv = scrollView, scrollWritten != scrollKey {
-            scrollWritten = scrollKey
-            sv.decelerationRate = snap ? .fast : .normal
-            sv.showsHorizontalScrollIndicator = sx && indicators
-            sv.showsVerticalScrollIndicator = sy && indicators
+        if let sv = scroll { sv.scrollsX = sx; sv.scrollsY = sy }
+        // Indicators and deceleration are the app's once a hatch sets them (LLP 1075.003 §3.5).
+        if let sv = scrollView {
+            let snap = snapDeceleration == .fast
+            let indicators = (style["scrollbar_width"]?.string ?? "auto") != "none"
+            let scrollKey: UInt8 = (snap ? 1 : 0) | (sx ? 2 : 0) | (sy ? 4 : 0) | (indicators ? 8 : 0)
+            if scrollWritten != scrollKey {
+                scrollWritten = scrollKey
+                sv.decelerationRate = snap ? .fast : .normal
+                sv.showsHorizontalScrollIndicator = sx && indicators
+                sv.showsVerticalScrollIndicator = sy && indicators
+            }
+            bindKeyboardDismissal()
         }
-        bindKeyboardDismissal()
-        fitScroll()
+        if scroll != nil { fitScroll() }
         syncShadowClip()
-        syncScrollCorner()
-        // A scroll's children, back out, go where a material holds them.
+        if scroll != nil { syncScrollCorner() }
         if materialView != nil, scroll == nil { rehomeMaterialChildren() }
-        syncGlassGroup()
+        if glassGroupView != nil || storedProps["glassGroup"] != nil { syncGlassGroup() }
         settleVibrancy()
         if columnRecord?.columns.isEmpty == false { layoutColumnRules() }
     }
 
     var scrollWaits: Bool { swipeOwner && !scrollNeeded && !handlers.contains("scroll") && !handlers.contains("scrollend") }
     /// The node's overflow scrolls, and its scroll view is still waiting.
-    package var scrollDormant: Bool {
-        !groupedOwner && !isTextControl && scrollView == nil && (["scroll", "auto"].contains(style["overflow_x"]?.string ?? "") || ["scroll", "auto"].contains(style["overflow_y"]?.string ?? ""))
-    }
+    package var scrollDormant: Bool { !groupedOwner && !isTextControl && scrollView == nil && (overflowFlags & 12) != 0 }
 
     package func needScroll() {
         guard scrollDormant else { return }

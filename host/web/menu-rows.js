@@ -13,7 +13,7 @@
 // dialog, a menu or a popover (host/web-js/build.mjs `dialogs.flag`). A page
 // rendered ahead loads either when it activates, so a menu may already be
 // open.
-import { inertAncestor, knowsPopoverOpen, openPopover, popoverSource, menuItemSelector, syncMenuItem } from "./navigation.js";
+import { inertAncestor, knowsPopoverOpen, live, openPopover, popoverSource, routeInactive, menuItemSelector, syncMenuItem } from "./navigation.js";
 
 /** HTML's popover commands, and what each does. */
 const POPOVER_COMMANDS = new Map([["show-popover", "show"], ["hide-popover", "hide"], ["toggle-popover", "toggle"]]);
@@ -172,7 +172,15 @@ function menuRows() {
     opened.delete(pop);
     if (source && ![...opened].some(([p, s]) => s === source && marks(p, s))) source.removeAttribute("data-exact-open");
   };
-  // A route switched away from is `visibility: hidden` (navigation.js), so visibility counts as not shown.
+  // An anchor-inset popover stays open while its source stays live in an active route
+  // (authored `visibility: hidden`, `display: none`, or `inert` do not dismiss it);
+  // ordinary popovers keep the existing visibility check.
+  const sourceShown = (source, pop) => {
+    if (!pop.hasAttribute("data-exact-anchor-inset")) {
+      return source.checkVisibility({ visibilityProperty: true });
+    }
+    return source.isConnected && live(source) && !routeInactive(source);
+  };
   let sweeping = false;
   const sweep = () => {
     for (const [pop, source] of opened) {
@@ -182,7 +190,9 @@ function menuRows() {
         if (state) state.restore ??= pop.contains(focused);
         menuFocus(pop, false);
         forget(pop);
-      } else if (source && !source.checkVisibility({ visibilityProperty: true })) pop.hidePopover(); // its `toggle` forgets it
+      } else if (source && !sourceShown(source, pop)) {
+        pop.hidePopover(); // its `toggle` forgets it
+      }
     }
     sweeping = opened.size > 0;
     if (sweeping) requestAnimationFrame(sweep);

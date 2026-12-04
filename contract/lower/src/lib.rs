@@ -20,6 +20,7 @@
 mod alert_parts;
 mod alert_role;
 pub mod anatomy;
+mod anchor_inset;
 mod aspect_fit;
 mod atoms;
 mod box_transform;
@@ -228,6 +229,8 @@ pub(crate) struct Lowerer<'a> {
     pub actions: Vec<exact_plan::ActionsId>,
     /// The file's `style` declarations, by name (LLP 1017 P6).
     pub styles: BTreeMap<String, Vec<Attr>>,
+    /// Inset attribute spans whose unexpanded authored value is not a string literal.
+    non_literal_insets: std::collections::BTreeSet<Span>,
     /// Literal decoration rows and the aliases visible to each source file.
     pub decorations: BTreeMap<String, serde_json::Value>,
     pub decoration_scopes: BTreeMap<u32, Vec<(String, String)>>,
@@ -471,6 +474,7 @@ fn lower_with_sites(
         mutation_names: root_names::first(root.mutations.iter().map(|m| m.name.as_str())),
         actions: Vec::new(),
         styles: BTreeMap::new(),
+        non_literal_insets: anchor_inset::non_literal_insets(checked),
         decorations: BTreeMap::new(),
         decoration_scopes: file.decoration_scopes.clone(),
         atoms: BTreeMap::new(),
@@ -586,75 +590,7 @@ fn lower_body(
         .extend(disclosure::find_row_disclosures(l, checked));
     l.declare_decorations(file)?;
     l.declare_atoms(file)?;
-    // Styles: rows only, literal only (the parser holds the second), by name.
-    for s in &file.styles {
-        for a in &s.attrs {
-            if let Some((query, row)) = contract_syntax::media::media_of(&a.name) {
-                if !media_rules::is_admitted_style(row, &a.value) {
-                    l.errors.push(LowerError {
-                        id: "lower-media-attr",
-                        message: format!(
-                            "`{row}` cannot be used inside `@media {query}` in `style {}`: `@media` sets CSS style properties only{}",
-                            s.name,
-                            lint::css_hint(row).unwrap_or_default()
-                        ),
-                        span: a.span,
-                    });
-                }
-                continue;
-            }
-            // A state part's row is checked as the row it is; which rows a
-            // state takes is the fold's (`states`, LLP 1121 D8).
-            let name =
-                contract_syntax::state::state_of(&a.name).map_or(a.name.as_str(), |(_, row)| row);
-            // Lowering's own row for `:active`'s opacity (LLP 1121 D8).
-            let name = if name == states::PRESS_OPACITY_TO {
-                ""
-            } else {
-                name
-            };
-            match tags::attr_valued(name, &a.value) {
-                Some(tags::AttrTarget::Styles(_) | tags::AttrTarget::Flex | tags::AttrTarget::Shorthand) => {}
-                Some(tags::AttrTarget::Prop(p)) if p.styleable() => {} // LLP 1069.011 D12, 1081 Q3
-                Some(_) => l.errors.push(LowerError {
-                    id: "lower-style-attr",
-                    message: format!(
-                        "`{}` cannot be in `style {}`: a style holds style rows and styleable props (`backgroundMaterial`, `glassGroup`, `buttonStyle`) only — no `testId`, no handlers, no other props",
-                        a.name, s.name
-                    ),
-                    span: a.span,
-                }),
-                None if a.name.starts_with("--exact-") => {
-                    l.errors.extend(lint::host_name_declared(a));
-                }
-                None => {
-                    let hint = (name.is_empty() && !a.name.is_empty())
-                        .then(|| "; the press's opacity is `opacity` in an `:active` part (LLP 1121 D8)".to_string())
-                        .or_else(|| fields::part_hint(&a.name))
-                        .or_else(|| route_parts::hint(&a.name))
-                        .or_else(|| lint::css_hint(name))
-                        .or_else(|| tags::renamed(&a.name).map(|n| {
-                            if n.starts_with(":active ") { lint::active_migration_hint(&a.name, n) }
-                            else { format!("; `{}` is spelled `{n}` here", a.name) }
-                        }))
-                        .or_else(|| tags::similar_attr(&a.name, true).map(|n| format!("; did you mean `{n}`?")))
-                        .unwrap_or_default();
-                    l.errors.push(LowerError {
-                        id: "lower-unknown-attr",
-                        message: format!("`style {}` has no attribute `{}`{hint}", s.name, a.name),
-                        span: a.span,
-                    });
-                }
-            }
-        }
-        if l.styles.insert(s.name.clone(), s.attrs.clone()).is_some() {
-            l.errors.push(LowerError {
-                id: "lower-style-duplicate",
-                message: format!("`style {}` is declared twice", s.name),
-                span: s.span,
-            });
-        }
-    }
+    l.declare_styles(file);
     {
         let mut refusals = error::Refusals::new();
         lint::action_targets(checked, &mut refusals);
@@ -1145,6 +1081,10 @@ impl<'a> Lowerer<'a> {
             "atomFaces" => return self.bind_atom_faces(a, scope, locals, bindings),
             "keep-mounted" => return self.bind_keep_mounted(a, scope, locals, bindings),
             _ => {}
+        }
+        if let Some((row, css)) = anchor_inset::row(a) {
+            bindings.push(style_row(row, self.b.constant(&Value::str(css)), true));
+            return Ok(());
         }
         let Some(mut target) = handlers::swipe::attr_valued(tag, a) else {
             return Err(unknown_attr(tag, a));

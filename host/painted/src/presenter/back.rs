@@ -359,9 +359,23 @@ impl<D: DataSource> Presenter<D> {
     /// control refused it (journaled, as a key's is). `None` with nowhere
     /// to go back to.
     pub(crate) fn agent_back(&mut self, now_ms: f64) -> Option<serde_json::Value> {
+        self.live_painted_menu();
         let (what, refused) = if self.surface_takes_back() {
+            let layer = (
+                self.menu,
+                self.surface_mark().0,
+                self.dismissible_alert().map(|a| a.serial),
+            );
             self.system_back(now_ms);
-            ("dialog", self.surface_takes_back().then_some("the surface stayed open: its closedby is \"none\", it is a manual popover, or a `cancel` handler prevented the close"))
+            let stayed_open = match layer {
+                (Some(menu), _, _) => self.menu == Some(menu),
+                (_, Some(window), _) => self.surface_mark().0 == Some(window),
+                (_, _, Some(alert)) => self.alerts.iter().any(|a| a.serial == alert),
+                _ => unreachable!("a surface takes Back"),
+            };
+            let reason = "the surface stayed open: its closedby is \"none\", it is a manual \
+                          popover, or a `cancel` handler prevented the close";
+            ("dialog", stayed_open.then_some(reason))
         } else if let Some(back) = self.back() {
             let refused = matches!(back, Back::Refused);
             self.system_back(now_ms);
@@ -390,6 +404,7 @@ impl<D: DataSource> Presenter<D> {
         // D6 step 2: an open select's menu, or an open surface of the top
         // layer (D10), closes before any route is asked, where its own rule
         // lets Back close it.
+        self.live_painted_menu();
         if self.close_menu() || self.dismiss_surface(now_ms) {
             return true;
         }

@@ -1,6 +1,7 @@
 //! The generated seam is checked by the actual pinned TypeScript compiler.
 //! @ref LLP 1027 D5 — a wrong-shaped answer is a build refusal.
 
+use crate::docs::{blocks, ENTRY};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -106,6 +107,10 @@ impl Fixture {
 
     fn check(&self, text: &str) -> Output {
         self.write("app.ts", text);
+        self.tsc()
+    }
+
+    fn tsc(&self) -> Output {
         Command::new(std::env::var_os("BUN").unwrap_or_else(|| "bun".into()))
             .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../node_modules/.bin/tsc"))
             .args([
@@ -117,6 +122,7 @@ impl Fixture {
                 "ESNext",
                 "--moduleResolution",
                 "bundler",
+                "--allowImportingTsExtensions",
                 "--lib",
                 // The seam names the platform-standard URL and CryptoKeyPair.
                 "ES2022,DOM",
@@ -337,27 +343,47 @@ answer('save', rustArgs, {} as any, {} as any);
 fn every_typescript_example_in_the_guides_checks_against_its_contracts_types() {
     // LLP 1086 D10: each `ts` block after a `contract` block in the same
     // section is checked against that Contract's `contract types` output.
-    let mut failures = Vec::new();
+    let (blocks, mut failures) = blocks();
+    let [entry, declarations, app_ts] = [ENTRY, "app.contract.d.ts", "app.ts"].map(Path::new);
     let mut checked = 0;
-    for block in crate::docs::blocks() {
+    for block in blocks {
         let Some(source) = block.contract.as_deref().filter(|_| block.info == "ts") else {
             continue;
         };
         checked += 1;
         let fixture = Fixture::new();
-        fixture.write("app.contract", source);
-        let plan = match contract::compile_path(&fixture.0.join("app.contract")) {
+        let errors = block.write_files(&fixture.0, &[entry, declarations, app_ts]);
+        if !errors.is_empty() {
+            failures.extend(errors);
+            continue;
+        }
+        if let Err(error) = block.write_generated(&fixture.0, entry, source.as_bytes()) {
+            failures.push(error);
+            continue;
+        }
+        let plan = match contract::compile_path(&fixture.0.join(entry)) {
             Ok(plan) => plan,
             Err(e) => {
                 failures.push(format!("{}: its contract: {e}", block.at()));
                 continue;
             }
         };
-        fixture.write("app.contract.d.ts", &contract::typescript(&plan).unwrap());
-        for (name, body) in &block.files {
-            fixture.write(name, body);
+        let types = contract::typescript(&plan).unwrap();
+        let before = failures.len();
+        for (name, body) in [
+            (declarations, types.as_str()),
+            (app_ts, block.body.as_str()),
+        ] {
+            failures.extend(
+                block
+                    .write_generated(&fixture.0, name, body.as_bytes())
+                    .err(),
+            );
         }
-        let output = fixture.check(&block.body);
+        if failures.len() != before {
+            continue;
+        }
+        let output = fixture.tsc();
         if !output.status.success() {
             failures.push(format!(
                 "{}:\n{}{}",

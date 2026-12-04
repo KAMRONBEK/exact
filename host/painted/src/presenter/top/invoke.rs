@@ -470,17 +470,22 @@ impl<D: DataSource> Presenter<D> {
     pub(super) fn revalidate_surface(
         &mut self,
         key: NodeKey,
-        modal: bool,
+        mode: super::select::SurfaceOpen,
         restore_key: Option<NodeKey>,
         request: Option<u32>,
         mark: (Option<u32>, Option<u32>),
         now_ms: f64,
     ) -> Option<(ViewId, super::Plan)> {
+        let modal = mode == super::select::SurfaceOpen::Modal;
         let unchanged = self.surface_mark() == mark;
         let valid = unchanged
             .then(|| {
                 let node = self.host.kernel().node_by_key(key)?;
-                if node.parent.is_some_and(|p| self.host.route_visibility(p).1) {
+                if mode == super::select::SurfaceOpen::SelectList {
+                    if self.shape_surface_open() || !self.select_list_allowed(node.id) {
+                        return None;
+                    }
+                } else if node.parent.is_some_and(|p| self.host.route_visibility(p).1) {
                     return None;
                 }
                 let plan = self.surface_plan(node.id, modal)?;

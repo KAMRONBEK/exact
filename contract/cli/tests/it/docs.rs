@@ -12,7 +12,16 @@
 
 use crate::scratch::Scratch;
 use crate::source::{boxed, Read};
-use std::path::{Path, PathBuf};
+use std::collections::BTreeMap;
+use std::path::{Component, Path, PathBuf};
+
+#[derive(Clone)]
+struct Companion {
+    line: usize,
+    body: String,
+}
+
+pub(crate) const ENTRY: &str = "app.contract";
 
 /// One fenced block: its document, the line of its opening fence, its info
 /// string, its body, and the nearest `contract` block before it in the same
@@ -30,16 +39,113 @@ pub(crate) struct Block {
     /// `app`, `route <name>` or `file`. Marked blocks are parts of one app
     /// and are compiled assembled, not one by one.
     pub(crate) check: Option<String>,
-    /// The JSON files shown before it in the same section, each a fence that
-    /// names it after the language (```` ```json cities.json ````): what a
-    /// `ts` block imports beside `app.ts`.
-    pub(crate) files: Vec<(String, String)>,
+    /// Companion files shown before this block in the same section, with the
+    /// path after the fence language (for example, `contract feature/ui.contract`).
+    files: BTreeMap<PathBuf, Companion>,
 }
 
 impl Block {
     pub(crate) fn at(&self) -> String {
-        format!("{}:{}", self.doc.display(), self.line)
+        self.at_line(self.line)
     }
+
+    fn at_line(&self, line: usize) -> String {
+        format!("{}:{line}", self.doc.display())
+    }
+
+    fn at_diagnostic(&self, dir: &Path, diagnostic: &contract::CompileError) -> String {
+        // The compiler may report a canonical path even when the fixture is under a symlink.
+        let canonical = dir.canonicalize().unwrap();
+        let fence = diagnostic
+            .file
+            .as_deref()
+            .map(|path| {
+                path.strip_prefix(dir)
+                    .or_else(|_| path.strip_prefix(&canonical))
+                    .unwrap_or(path)
+            })
+            .filter(|path| *path != Path::new(ENTRY))
+            .and_then(|path| self.files.get(path))
+            .map_or(self.line, |file| file.line);
+        self.at_line(fence + diagnostic.span.line as usize)
+    }
+
+    pub(crate) fn write_files(&self, dir: &Path, generated: &[&Path]) -> Vec<String> {
+        let entry = Path::new(ENTRY);
+        debug_assert!(generated.contains(&entry));
+        // The selected Contract supplies the entry even if an earlier fence names it.
+        let companions = self
+            .files
+            .iter()
+            .filter(|(name, _)| name.as_path() != entry);
+        let mut failures = Vec::new();
+        for (name, file) in companions.clone() {
+            let at = self.at_line(file.line);
+            for parent in name.ancestors().skip(1).filter(|path| *path != entry) {
+                if let Some(other) = self.files.get(parent) {
+                    failures.push(format!(
+                        "{at}: companion file `{}` conflicts with companion file `{}` at {}",
+                        name.display(),
+                        parent.display(),
+                        self.at_line(other.line)
+                    ));
+                }
+            }
+            for path in generated {
+                if name.starts_with(path) || path.starts_with(name) {
+                    failures.push(format!(
+                        "{at}: companion file `{}` conflicts with fixture file `{}`",
+                        name.display(),
+                        path.display()
+                    ));
+                }
+            }
+        }
+        if failures.is_empty() {
+            for (name, file) in companions {
+                if let Err(error) = write_fixture_file(dir, name, file.body.as_bytes()) {
+                    failures.push(format!(
+                        "{}: could not write companion file `{}`: {error}",
+                        self.at_line(file.line),
+                        name.display()
+                    ));
+                }
+            }
+        }
+        failures
+    }
+
+    pub(crate) fn write_generated(
+        &self,
+        dir: &Path,
+        name: &Path,
+        body: &[u8],
+    ) -> Result<(), String> {
+        write_fixture_file(dir, name, body).map_err(|error| {
+            format!(
+                "{}: could not write fixture file `{}`: {error}",
+                self.at(),
+                name.display()
+            )
+        })
+    }
+}
+
+fn write_fixture_file(dir: &Path, name: &Path, body: &[u8]) -> std::io::Result<()> {
+    let path = dir.join(name);
+    std::fs::create_dir_all(path.parent().unwrap())?;
+    std::fs::write(path, body)
+}
+
+fn companion_path(name: &str) -> Option<PathBuf> {
+    let path = Path::new(name);
+    let path = path.strip_prefix(".").unwrap_or(path);
+    if path.as_os_str().is_empty() || !path.components().all(|c| matches!(c, Component::Normal(_)))
+    {
+        return None;
+    }
+    // Pushing a component on its own can reinterpret it as a Windows drive prefix.
+    Some(path.to_path_buf())
 }
 
 /// `README.md`, `docs/*.md` and the recipes in `docs/recipes` and `game/recipes`.
@@ -70,86 +176,222 @@ fn copied(doc: &Path) -> bool {
 /// ends a section, so a `ts` block never pairs with an earlier section's
 /// Contract. A `ts` block after a split app's marked blocks pairs with the
 /// app they assemble, not with the last fragment.
-pub(crate) fn blocks() -> Vec<Block> {
+pub(crate) fn blocks() -> (Vec<Block>, Vec<String>) {
     let mut out = Vec::new();
+    let mut failures = Vec::new();
     for doc in documents() {
         let text = std::fs::read_to_string(&doc).unwrap();
         let shown = doc
             .strip_prefix(Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))
-            .unwrap_or(&doc)
-            .to_path_buf();
-        let mut open: Option<(usize, String, String)> = None;
-        let mut contract: Option<String> = None;
-        let mut design: Option<String> = None;
-        let mut marker: Option<String> = None;
-        let mut pending: Option<String> = None;
-        let mut files: Vec<(String, String)> = Vec::new();
-        let mut split: Vec<(String, String)> = Vec::new();
-        let mut after_split = false;
-        for (index, line) in text.lines().enumerate() {
-            match &mut open {
-                Some((start, info, body)) => {
-                    if line.trim() == "```" {
-                        let mut block = Block {
-                            doc: shown.clone(),
-                            line: *start,
-                            info: std::mem::take(info),
-                            body: std::mem::take(body),
-                            contract: contract.clone(),
-                            design: design.clone(),
-                            check: pending.take(),
-                            files: files.clone(),
-                        };
-                        if let Some(name) = block.info.strip_prefix("json ") {
-                            files.push((name.trim().to_string(), block.body.clone()));
+            .unwrap_or(&doc);
+        collect_blocks(shown, &text, &mut out, &mut failures);
+    }
+    (out, failures)
+}
+
+fn collect_blocks(doc: &Path, text: &str, out: &mut Vec<Block>, failures: &mut Vec<String>) {
+    let mut open: Option<(usize, String, String)> = None;
+    let mut contract: Option<String> = None;
+    let mut design: Option<String> = None;
+    let mut marker: Option<String> = None;
+    let mut pending: Option<String> = None;
+    let mut files = BTreeMap::new();
+    let mut split: Vec<(String, String)> = Vec::new();
+    let mut after_split = false;
+    for (index, line) in text.lines().enumerate() {
+        match &mut open {
+            Some((start, info, body)) => {
+                if line.trim() == "```" {
+                    let mut block = Block {
+                        doc: doc.to_path_buf(),
+                        line: *start,
+                        info: std::mem::take(info),
+                        body: std::mem::take(body),
+                        contract: contract.clone(),
+                        design: design.clone(),
+                        check: pending.take(),
+                        files: files.clone(),
+                    };
+                    if let Some(("contract" | "ts" | "json", name)) =
+                        block.info.split_once(char::is_whitespace)
+                    {
+                        let name = name.trim();
+                        if let Some(path) = companion_path(name) {
+                            files.insert(
+                                path,
+                                Companion {
+                                    line: block.line,
+                                    body: block.body.clone(),
+                                },
+                            );
+                        } else {
+                            failures.push(format!(
+                                "{}: companion file name `{name}` must stay relative inside the fixture",
+                                block.at()
+                            ));
                         }
-                        if block.info == "ts" && after_split {
-                            let parts: Vec<(&str, &str)> = split
-                                .iter()
-                                .map(|(c, b)| (c.as_str(), b.as_str()))
-                                .collect();
-                            block.contract = Some(assemble(&parts).0);
-                        }
-                        if block.info == "forma" {
-                            design = Some(block.body.clone());
-                        }
-                        if block.info == "contract" {
-                            contract = Some(block.body.clone());
-                            after_split = block.check.is_some();
-                            if let Some(check) = &block.check {
-                                split.push((check.clone(), block.body.clone()));
-                            }
-                        }
-                        out.push(block);
-                        open = None;
-                    } else {
-                        body.push_str(line);
-                        body.push('\n');
                     }
-                }
-                None => {
-                    if let Some(info) = line.strip_prefix("```") {
-                        pending = marker.take();
-                        open = Some((index + 1, info.trim().to_string(), String::new()));
-                    } else {
-                        marker = line
-                            .trim()
-                            .strip_prefix("<!-- check:")
-                            .and_then(|rest| rest.strip_suffix("-->"))
-                            .map(|m| m.trim().to_string());
-                        if line.starts_with('#') {
-                            contract = None;
-                            design = None;
-                            files.clear();
-                            after_split = false;
+                    if block.info == "ts" && after_split {
+                        let parts: Vec<(&str, &str)> = split
+                            .iter()
+                            .map(|(c, b)| (c.as_str(), b.as_str()))
+                            .collect();
+                        block.contract = Some(assemble(&parts).0);
+                    }
+                    if block.info == "forma" {
+                        design = Some(block.body.clone());
+                    }
+                    if block.info == "contract" {
+                        contract = Some(block.body.clone());
+                        after_split = block.check.is_some();
+                        if let Some(check) = &block.check {
+                            split.push((check.clone(), block.body.clone()));
                         }
+                    }
+                    out.push(block);
+                    open = None;
+                } else {
+                    body.push_str(line);
+                    body.push('\n');
+                }
+            }
+            None => {
+                if let Some(info) = line.strip_prefix("```") {
+                    pending = marker.take();
+                    open = Some((index + 1, info.trim().to_string(), String::new()));
+                } else {
+                    marker = line
+                        .trim()
+                        .strip_prefix("<!-- check:")
+                        .and_then(|rest| rest.strip_suffix("-->"))
+                        .map(|m| m.trim().to_string());
+                    if line.starts_with('#') {
+                        contract = None;
+                        design = None;
+                        files.clear();
+                        after_split = false;
                     }
                 }
             }
         }
-        assert!(open.is_none(), "{}: unclosed fence", shown.display());
     }
-    out
+    if let Some((line, ..)) = open {
+        failures.push(format!("{}:{line}: unclosed fence", doc.display()));
+    }
+}
+
+#[test]
+fn companion_fences_keep_the_latest_file_and_its_diagnostic_location() {
+    let text = r#"```contract ./feature/ui.contract
+first version
+```
+```json ../escape.json
+{}
+```
+```ts /outside.ts
+export {};
+```
+```contract feature/ui.contract
+component Feature
+  view
+    text "new version" width=100
+```
+```contract app.contract
+an earlier entry
+```
+```contract
+use Feature from "./feature/ui.contract"
+component App
+  view
+    Feature()
+```
+"#;
+    let mut blocks = Vec::new();
+    let mut failures = Vec::new();
+    collect_blocks(Path::new("example.md"), text, &mut blocks, &mut failures);
+    assert_eq!(
+        failures,
+        [
+            "example.md:4: companion file name `../escape.json` must stay relative inside the fixture",
+            "example.md:7: companion file name `/outside.ts` must stay relative inside the fixture",
+        ]
+    );
+    let app = blocks.last().unwrap();
+    assert_eq!(app.files.len(), 2);
+    let dir = Scratch::new(format!("exact-companion-fences-{}", std::process::id()));
+    let entry = dir.join(ENTRY);
+    let entry_path = Path::new(ENTRY);
+    assert!(app.write_files(&dir, &[entry_path]).is_empty());
+    assert!(!entry.exists());
+    app.write_generated(&dir, entry_path, app.body.as_bytes())
+        .unwrap();
+    let (result, warnings) = contract::compile_path_all_warned(&entry, false);
+    result.unwrap();
+    let warning = warnings
+        .iter()
+        .find(|e| e.id == "lower-text-px-width")
+        .unwrap();
+    assert_eq!(app.at_diagnostic(&dir, warning), "example.md:13");
+
+    let companion = dir.join("feature/ui.contract");
+    let broken = std::fs::read_to_string(&companion)
+        .unwrap()
+        .replace("width=100", "width=true");
+    std::fs::write(companion, broken).unwrap();
+    let Err(errors) = contract::compile_path_all(&entry, false) else {
+        panic!("invalid companion compiled");
+    };
+    assert_eq!(errors[0].id, "lower-attr-value");
+    assert_eq!(app.at_diagnostic(&dir, &errors[0]), "example.md:13");
+}
+
+#[test]
+fn conflicting_companion_paths_report_every_conflict() {
+    let text = r#"```ts feature.ts
+export {};
+```
+```ts feature.ts/./data.ts
+export {};
+```
+```ts other.ts/data.ts
+export {};
+```
+```ts other.ts
+export {};
+```
+```ts app.ts/data.ts
+export {};
+```
+```ts app.contract.d.ts
+export {};
+```
+```json assets
+{}
+```
+```contract
+component App
+  view
+    text "ok"
+```
+"#;
+    let mut blocks = Vec::new();
+    let mut failures = Vec::new();
+    collect_blocks(Path::new("example.md"), text, &mut blocks, &mut failures);
+    assert!(failures.is_empty(), "{failures:?}");
+    let dir = Scratch::new(format!("exact-companion-conflict-{}", std::process::id()));
+    let generated = [ENTRY, "app.ts", "app.contract.d.ts", "assets/icon.svg"].map(Path::new);
+    let errors = blocks.last().unwrap().write_files(&dir, &generated);
+    assert_eq!(
+        errors,
+        [
+            "example.md:16: companion file `app.contract.d.ts` conflicts with fixture file `app.contract.d.ts`",
+            "example.md:13: companion file `app.ts/data.ts` conflicts with fixture file `app.ts`",
+            "example.md:19: companion file `assets` conflicts with fixture file `assets/icon.svg`",
+            "example.md:4: companion file `feature.ts/./data.ts` conflicts with companion file `feature.ts` at example.md:1",
+            "example.md:7: companion file `other.ts/data.ts` conflicts with companion file `other.ts` at example.md:10",
+        ]
+    );
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
 }
 
 #[test]
@@ -159,6 +401,7 @@ fn the_paging_columns_recipe_ignores_leave_and_loads_until_the_last_page() {
     use exact_runner::{Event, Runner};
 
     let source = blocks()
+        .0
         .into_iter()
         .find(|block| {
             block.doc.ends_with("recipes/responsive-columns.md")
@@ -250,6 +493,7 @@ fn the_long_list_recipe_appends_pages_and_stops_at_the_last() {
         }
     }
     let source = blocks()
+        .0
         .into_iter()
         .find(|b| b.doc.ends_with("recipes/long-lists.md") && b.info == "contract")
         .expect("long list example")
@@ -272,7 +516,7 @@ fn the_long_list_recipe_appends_pages_and_stops_at_the_last() {
 
 #[test]
 fn every_contract_example_in_the_guides_compiles_and_every_test_parses() {
-    let dir = Scratch::new(format!("exact-docs-{}", std::process::id()));
+    let root = Scratch::new(format!("exact-docs-{}", std::process::id()));
     let packages = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages");
     for (name, from, files) in [
         (
@@ -307,23 +551,25 @@ fn every_contract_example_in_the_guides_compiles_and_every_test_parses() {
             ][..],
         ),
     ] {
-        let package = dir.join("node_modules").join(name);
+        let package = root.join("node_modules").join(name);
         for file in files {
             std::fs::create_dir_all(package.join(file).parent().unwrap()).unwrap();
             std::fs::copy(packages.join(from).join(file), package.join(file)).unwrap();
         }
     }
-    let path = dir.join("app.contract");
     let (mut compiled, mut parsed) = (0, 0);
-    let mut failures = Vec::new();
-    for block in blocks() {
-        // A diagnostic's line is the block's, so the document line is the
-        // fence's plus it.
-        let at = |line: u32| format!("{}:{}", block.doc.display(), block.line + line as usize);
+    let (blocks, mut failures) = blocks();
+    let sound = wav();
+    for block in blocks {
         match block.info.as_str() {
             "contract" if block.check.is_some() => {}
             "contract" => {
                 compiled += 1;
+                // Package lookup reaches the common install above each example.
+                let dir = root.join(compiled.to_string());
+                std::fs::create_dir(&dir).unwrap();
+                let path = dir.join(ENTRY);
+                let mut generated = vec![(PathBuf::from(ENTRY), block.body.as_bytes())];
                 // A declared sound the example names is a short WAV here
                 // (LLP 1096 D1: the compiler reads it).
                 for line in block.body.lines() {
@@ -331,41 +577,54 @@ fn every_contract_example_in_the_guides_compiles_and_every_test_parses() {
                         .strip_prefix("sound \"")
                         .and_then(|r| r.strip_suffix('"'))
                     {
-                        let file = dir.join(src);
-                        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
-                        std::fs::write(&file, wav()).unwrap();
+                        generated.push((PathBuf::from(src), sound.as_slice()));
                     }
                 }
                 // A design shown before it in its section is the app's.
-                let forma = dir.join("app.forma");
-                match &block.design {
-                    Some(design) => {
-                        std::fs::write(&forma, design).unwrap();
-                        // An icon's SVG the design names is a one-colour
-                        // triangle here (the compiler reads it).
-                        for src in design.split("svg \"").skip(1) {
-                            let file = dir.join("assets").join(src.split('"').next().unwrap());
-                            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
-                            std::fs::write(&file, ICON_SVG).unwrap();
-                        }
+                if let Some(design) = &block.design {
+                    generated.push((PathBuf::from("app.forma"), design.as_bytes()));
+                    // An icon's SVG the design names is a one-colour
+                    // triangle here (the compiler reads it).
+                    for src in design.split("svg \"").skip(1) {
+                        let file = Path::new("assets").join(src.split('"').next().unwrap());
+                        generated.push((file, ICON_SVG.as_bytes()));
                     }
-                    None => {
-                        let _ = std::fs::remove_file(&forma);
-                    }
+                }
+                let paths: Vec<&Path> = generated.iter().map(|(name, _)| name.as_path()).collect();
+                let errors = block.write_files(&dir, &paths);
+                if !errors.is_empty() {
+                    failures.extend(errors);
+                    continue;
+                }
+                let before = failures.len();
+                for (name, body) in generated {
+                    failures.extend(block.write_generated(&dir, &name, body).err());
+                }
+                if failures.len() != before {
+                    continue;
                 }
                 if let Err(all) = contract::compile_path_source_all(&path, &block.body, false) {
                     for e in all {
-                        failures.push(format!("{}: [{}] {}", at(e.span.line), e.id, e.message));
+                        failures.push(format!(
+                            "{}: [{}] {}",
+                            block.at_diagnostic(&dir, &e),
+                            e.id,
+                            e.message
+                        ));
                     }
                 }
                 // `verify` counts a warning as a problem, so an example a
                 // builder copies as written must draw none; information it
                 // only says. The reference guides show some warnings on purpose.
                 if copied(&block.doc) {
-                    std::fs::write(&path, &block.body).unwrap();
                     let warnings = contract::compile_path_all_warned(&path, false).1;
                     for e in warnings.iter().filter(|w| !contract::information(w)) {
-                        failures.push(format!("{}: [{}] {}", at(e.span.line), e.id, e.message));
+                        failures.push(format!(
+                            "{}: [{}] {}",
+                            block.at_diagnostic(&dir, e),
+                            e.id,
+                            e.message
+                        ));
                     }
                 }
             }
@@ -373,20 +632,25 @@ fn every_contract_example_in_the_guides_compiles_and_every_test_parses() {
                 parsed += 1;
                 if let Err(all) = exact_forma::check(&block.body, &contract_lower::forma_vocab()) {
                     for d in all {
-                        failures.push(format!("{}: [{}] {}", at(d.line), d.id, d.message));
+                        let at = block.at_line(block.line + d.line as usize);
+                        failures.push(format!("{at}: [{}] {}", d.id, d.message));
                     }
                 }
             }
             "contract-test" => {
                 parsed += 1;
                 if let Err(e) = contract::tests(&block.body) {
-                    failures.push(format!("{}: [{}] {}", at(e.span.line), e.id, e.message));
+                    failures.push(format!(
+                        "{}: [{}] {}",
+                        block.at_line(block.line + e.span.line as usize),
+                        e.id,
+                        e.message
+                    ));
                 }
             }
             _ => {}
         }
     }
-    std::fs::remove_dir_all(&dir).unwrap();
     assert!(compiled > 0 && parsed > 0, "no examples found");
     assert!(
         failures.is_empty(),
@@ -406,7 +670,8 @@ fn every_split_app_in_the_guides_compiles_assembled() {
     let dir = Scratch::new(format!("exact-docs-app-{}", std::process::id()));
     let path = dir.join("app.contract");
     let mut docs: Vec<(PathBuf, Vec<Block>)> = Vec::new();
-    for block in blocks() {
+    let (blocks, mut failures) = blocks();
+    for block in blocks {
         if block.info != "contract" || block.check.is_none() {
             continue;
         }
@@ -419,7 +684,6 @@ fn every_split_app_in_the_guides_compiles_assembled() {
         !docs.is_empty(),
         "no split apps found (docs/recipes/navigation-stack.md has one)"
     );
-    let mut failures = Vec::new();
     for (doc, list) in &docs {
         let parts: Vec<(&str, &str)> = list
             .iter()
@@ -700,6 +964,7 @@ fn wav() -> Vec<u8> {
 #[test]
 fn content_design_readout_has_no_width_ceiling_warning() {
     let block = blocks()
+        .0
         .into_iter()
         .find(|b| b.doc.ends_with("recipes/content-design.md") && b.info == "contract")
         .expect("content design readout");

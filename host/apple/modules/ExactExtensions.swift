@@ -7,10 +7,12 @@
 // own module never sees it:
 //
 // - `{"extension", "source"|"send", "args", "preferred"?, "origin"?,
-//   "request"?}`: a call of one of its names, `origin` when a tool or a
-//   wake made it, `request` a send's number, which `cancel` names;
-// - `{"extension", "release", "args"?}`: a live source with no reader left,
-//   or, with `args`, an argument group of one (LLP 1133.009 D10 item 12);
+//   "request"?, "registration"?}`: a call of one of its names. `origin`
+//   identifies its caller, `request` names a cancellable send and
+//   `registration` identifies a live read;
+// - `{"extension", "release", "args"?, "registration"?}`: a live source with
+//   no reader left, or, with `args`, an argument group of one (LLP 1133.009
+//   D10 item 12). A numbered release closes that registration;
 // - `{"extension", "preferred", "permissions"}`: the agent's preferred
 //   values and the runner's permission states, for an implementation bound
 //   under the agent;
@@ -37,24 +39,161 @@
 // `NotSupportedError` (`ExactReply.refuse`). At the session's end each
 // adapter's `destroy` is called and waited for, a second at most (item 1).
 // An interface that declares events (LLP 1133.004 D6) gives its init two
-// more: `emit: @escaping (String, [Any]) -> Void`, which raises one with the
-// device's origin, and `activation: @escaping (String, [Any], String?) ->
+// more: `emit: @escaping (String, [Any], UInt64?) -> Void`, which raises one
+// with the device's origin and its optional registration number, and
+// `activation: @escaping (String, [Any], String?) ->
 // [AnyHashable: Any]`, the `userInfo` entry for content whose opening
 // raises one (or opens the location given) through the host's delegate.
 //
 import Foundation
+import CoreFoundation
 import CoreGraphics
 import Security
 #if canImport(ExactPackage)
 import ExactPackage
 #endif
 
+/// Holds the admission callback until the package answers or lets it go.
+private final class AdmissionReply {
+    private let lock = NSLock()
+    private var finish: (([String: Any]?) -> Void)?
+
+    init(_ finish: @escaping ([String: Any]?) -> Void) { self.finish = finish }
+
+    func send(_ answer: [String: Any]) { settle(answer) }
+
+    private func settle(_ answer: [String: Any]?) {
+        lock.lock()
+        let callback = finish
+        finish = nil
+        lock.unlock()
+        callback?(answer)
+    }
+
+    deinit { settle(nil) }
+}
+
 /// One extension's adapter, as the build writes it.
 open class ExactExtensionAdapter {
     public init() {}
-    open func later(_ name: String, _ args: [String: Any], preferred: Any?, origin: String, request: Int?, reply: ExactReply) {
+    open func later(_ name: String, _ args: [String: Any], preferred: Any?, origin: String, request: Int?, registration: UInt64?, reply: ExactReply) {
         reply.refuse("NotSupportedError")
     }
+    private static let registrationsMax = 64
+    private struct PendingAdmit {
+        let isSource: Bool
+        let name: String
+        let args: [String: Any]
+        let preferred: Any?
+        let origin: String
+        let request: Int?
+        let generation: UInt64?
+        let registration: UInt64?
+        let field: String
+        let denied: String
+        let reply: ExactReply
+    }
+    private var registrations: Set<UInt64> = []
+    private var nextAdmit: UInt64 = 1
+    private var pendingAdmits: [UInt64: PendingAdmit] = [:]
+
+    func read(_ name: String, _ args: [String: Any], isSource: Bool, request body: [String: Any], generation: UInt64?, registration: UInt64?, reply: ExactReply) {
+        precondition(Thread.isMainThread)
+        if let registration {
+            guard registrations.contains(registration) || registrations.count < Self.registrationsMax else {
+                return reply.send(["error": "QuotaExceededError", "message": "too many open registrations"])
+            }
+            registrations.insert(registration)
+            assert(registrations.count <= Self.registrationsMax)
+        }
+        let admit = body["admit"] as? [String: Any]
+        let origin = body["origin"] as? String
+        let request = body["request"] as? Int
+        guard let status = admit?["status"] as? String, let field = admit?["field"] as? String else {
+            return later(name, args, preferred: body["preferred"], origin: origin ?? "app",
+                         request: request, registration: registration, reply: reply)
+        }
+        let ticket = nextAdmit
+        nextAdmit &+= 1
+        pendingAdmits[ticket] = PendingAdmit(
+            isSource: isSource, name: name, args: args, preferred: body["preferred"],
+            origin: origin ?? "device", request: request,
+            generation: generation, registration: registration,
+            field: field, denied: admit?["denied"] as? String ?? "NotAllowedError",
+            reply: reply
+        )
+        // Main-thread completions run inline so a following release or cancel
+        // cannot overtake installation, matching main; off-main completions hop
+        // onto main because package callbacks are main-thread only.
+        let probe = AdmissionReply { [weak self] answer in
+            if Thread.isMainThread {
+                self?.finishAdmit(ticket, answer: answer)
+            } else {
+                DispatchQueue.main.async { [weak self] in
+                    self?.finishAdmit(ticket, answer: answer)
+                }
+            }
+        }
+        ask(status, [:], answer: probe.send)
+    }
+
+    private func finishAdmit(_ ticket: UInt64, answer: [String: Any]?) {
+        precondition(Thread.isMainThread)
+        guard let entry = pendingAdmits.removeValue(forKey: ticket) else { return }
+        guard let answer else { return entry.reply.fail("the module dropped the reply") }
+        if let registration = entry.registration, !registrations.contains(registration) {
+            return entry.reply.send(["error": "AbortError", "message": "registration closed"])
+        }
+        guard answer[entry.field] as? String != "prompt" else {
+            return entry.reply.send(["error": entry.denied, "message": "person-required"])
+        }
+        later(entry.name, entry.args, preferred: entry.preferred, origin: entry.origin,
+              request: entry.request, registration: entry.registration, reply: entry.reply)
+    }
+
+    @discardableResult
+    private func abortAdmits(where withdrawn: (PendingAdmit) -> Bool, message: String) -> Bool {
+        precondition(Thread.isMainThread)
+        let tickets = pendingAdmits.keys.filter { ticket in
+            guard let entry = pendingAdmits[ticket] else { return false }
+            return withdrawn(entry)
+        }.sorted()
+        guard !tickets.isEmpty else { return false }
+        let removed = tickets.compactMap { pendingAdmits.removeValue(forKey: $0) }
+        for entry in removed {
+            entry.reply.send(["error": "AbortError", "message": message])
+        }
+        return true
+    }
+
+    func close(_ name: String, args: [String: Any]?, hasArgs: Bool, registration: UInt64?) {
+        precondition(Thread.isMainThread)
+        if let registration {
+            registrations.remove(registration)
+            abortAdmits(where: { $0.registration == registration }, message: "registration closed")
+        } else if !hasArgs {
+            abortAdmits(
+                where: { $0.isSource && $0.registration == nil && $0.name.utf8.elementsEqual(name.utf8) },
+                message: "source released"
+            )
+        }
+        if let args { release(name, args: args, registration: registration) } else { release(name) }
+    }
+
+    func cancelRequest(_ request: Int, generation: UInt64?) {
+        precondition(Thread.isMainThread)
+        if abortAdmits(where: { $0.request == request && $0.generation == generation }, message: "request cancelled") {
+            return
+        }
+        cancel(request)
+    }
+
+    func resetRegistrations(ending: Bool = false) {
+        precondition(Thread.isMainThread)
+        registrations.removeAll()
+        abortAdmits(where: { ending || $0.registration != nil }, message: "package call ended before admission")
+    }
+
     /// The implementation's own answer to `name`, read by the host itself
     /// (the permission's status, before a call not the app's).
     open func ask(_ name: String, _ args: [String: Any], answer: @escaping ([String: Any]) -> Void) {
@@ -64,7 +203,7 @@ open class ExactExtensionAdapter {
         ["error": "NotSupportedError"]
     }
     open func release(_ name: String) {}
-    open func release(_ name: String, args: [String: Any]) {}
+    open func release(_ name: String, args: [String: Any], registration: UInt64?) {}
     open func preferred(_ values: [String: Any]) {}
     open func dispose(_ ids: [String]) {}
     open func cancel(_ request: Int) {}
@@ -220,12 +359,54 @@ enum ExactExtensions {
         return AppFileWalk.replaceDirectory(root, Array(parts.dropFirst()))
     }
 
-    /// A request of the runner's; `false` for one that names no extension.
-    static func later(_ m: ExactModule, _ request: [String: Any], reply: ExactReply) -> Bool {
+    static func resetRegistrations(_ m: ExactModule) {
+        for adapter in (made[ObjectIdentifier(m)] ?? [:]).values { adapter.resetRegistrations() }
+    }
+
+    static func replace(_ m: ExactModule?, body: UnsafePointer<UInt8>?, length: Int, ctx: UnsafeMutableRawPointer?) {
+        precondition(body == nil && length == 0 && ctx == nil)
+        if let m { resetRegistrations(m) }
+    }
+
+    static func moduleLater(_ m: ExactModule?, body: UnsafePointer<UInt8>?, length: Int, generation: UInt64?, ctx: UnsafeMutableRawPointer?, fn: ExactModuleReplyFn?) {
+        guard let fn else { return replace(m, body: body, length: length, ctx: ctx) }
+        let reply = ExactReply(ctx: ctx, fn: fn)
+        guard let m else { return reply.fail("no module instance") }
+        let data = body.map { Data(bytes: $0, count: length) } ?? Data()
+        guard let request = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            return reply.fail("the request was not a JSON object")
+        }
+        if !later(m, request, generation: generation, reply: reply) { m.later(request, reply: reply) }
+    }
+
+    /// A runner request. Returns `false` for app-owned calls.
+    static func later(_ m: ExactModule, _ request: [String: Any], generation: UInt64? = nil, reply: ExactReply) -> Bool {
         guard let extensionName = request["extension"] as? String else { return false }
         guard exactExtensions[extensionName] != nil else {
             reply.refuse("NotSupportedError")
             return true
+        }
+        let args = request["args"] as? [String: Any]
+        var registration: UInt64?
+        if let raw = request["registration"] {
+            guard let number = raw as? NSNumber,
+                  CFGetTypeID(number) != CFBooleanGetTypeID(),
+                  !CFNumberIsFloatType(number),
+                  let id = raw as? UInt64, id > 0, id < (1 << 53) else {
+                reply.refuse("TypeError", "registration must be an integer from 1 through 2^53 - 1")
+                return true
+            }
+            let validReadArgs = request["args"] == nil || args != nil
+            let read = (request["source"] as? String)?.isEmpty == false && request["release"] == nil && validReadArgs
+            let close = (request["release"] as? String)?.isEmpty == false && request["source"] == nil && args != nil && request["preferred"] == nil
+            let conflicting = request["send"] != nil || request["view"] != nil || request["surface"] != nil
+                || request["dispose"] != nil || request["cancel"] != nil || request["woke"] != nil
+                || request["foreground"] != nil || request["permissions"] != nil
+            guard !conflicting, read || close else {
+                reply.refuse("TypeError", "registration requires a named source or grouped release")
+                return true
+            }
+            registration = id
         }
         let key = ObjectIdentifier(m)
         let existing = made[key]?[extensionName]
@@ -262,7 +443,6 @@ enum ExactExtensions {
             reply.refuse("NotSupportedError")
             return true
         }
-        let args = request["args"] as? [String: Any]
         if let name = request["send"] as? String {
             for option in (args ?? [:]).keys where !(args?[option] is NSNull) {
                 if let member = exactCredentialMembers["\(extensionName)#\(name).\(option)"] {
@@ -279,30 +459,19 @@ enum ExactExtensions {
             a.displayed(surface: surface, shown, origin: request["origin"] as? String ?? "app")
             reply.send([:])
         } else if let name = request["release"] as? String {
-            if let args { a.release(name, args: args) } else { a.release(name) }
+            a.close(name, args: args, hasArgs: request["args"] != nil, registration: registration)
             reply.send([:])
         } else if let ids = request["dispose"] as? [String] {
             a.dispose(ids)
             reply.send([:])
         } else if let cancelled = request["cancel"] as? Int {
-            a.cancel(cancelled)
+            a.cancelRequest(cancelled, generation: generation)
             reply.send([:])
         } else if let id = request["woke"] as? String {
             ended.removeValue(forKey: "\(ObjectIdentifier(m).hashValue) \(extensionName) \(id)")?(request["outcome"] as? String ?? "completed")
             reply.send([:])
-        } else if let name = (request["source"] ?? request["send"]) as? String, let admit = request["admit"] as? [String: Any],
-                  let status = admit["status"] as? String, let field = admit["field"] as? String {
-            // A call not the app's that would ask (LLP 1133.002 D12, LLP 1133.004 D6): refused while the
-            // implementation's own status reads `prompt`, since only a person may answer the prompt.
-            let origin = request["origin"] as? String ?? "device"
-            a.ask(status, [:]) { answer in
-                guard answer[field] as? String != "prompt" else {
-                    return reply.send(["error": admit["denied"] as? String ?? "NotAllowedError", "message": "person-required"])
-                }
-                a.later(name, args ?? [:], preferred: request["preferred"], origin: origin, request: request["request"] as? Int, reply: reply)
-            }
         } else if let name = (request["source"] ?? request["send"]) as? String {
-            a.later(name, args ?? [:], preferred: request["preferred"], origin: request["origin"] as? String ?? "app", request: request["request"] as? Int, reply: reply)
+            a.read(name, args ?? [:], isSource: request["source"] is String, request: request, generation: generation, registration: registration, reply: reply)
         } else {
             reply.refuse("NotSupportedError")
         }
@@ -358,6 +527,7 @@ enum ExactExtensions {
         let key = ObjectIdentifier(m)
         modules.removeAll { $0.module == nil || $0.module === m }
         let adapters = made.removeValue(forKey: key) ?? [:]
+        for a in adapters.values { a.resetRegistrations(ending: true) }
         #if canImport(ExactPackage)
         if let session = sessions[key] { ExactCredentialMembers.cancelSession(session) }
         #endif
@@ -370,7 +540,9 @@ enum ExactExtensions {
         angles[key] = nil
         guard !adapters.isEmpty else { return }
         var waiting = Set(adapters.keys)
-        for (name, a) in adapters { a.destroy { waiting.remove(name) } }
+        for (name, a) in adapters {
+            a.destroy { waiting.remove(name) }
+        }
         let deadline = Date().addingTimeInterval(1)
         while !waiting.isEmpty, Thread.isMainThread, Date() < deadline {
             _ = RunLoop.main.run(mode: .default, before: deadline)
@@ -506,7 +678,7 @@ extension ExactExtensions {
                 let body: [String: Any] = ["extension": name, "handle": handle, "handler": handler, "args": args]
                 Invocations.invoke(m?.hatches, body, reply: reply)
             },
-            emit: { [weak module] event, args in module?.emit(name, event, args) },
+            emit: { [weak module] event, args, registration in module?.emit(name, event, args, registration: registration) },
             activation: { [weak module] event, args, navigate in
                 module?.activation(name, event, args, navigate: navigate) ?? [:]
             },
@@ -587,13 +759,17 @@ extension ExactModuleContext {
     /// to the runner is `changed`; the sequence number keeps two alike from
     /// coalescing as two announcements of one topic do. Any thread: the
     /// count is the main thread's, so a call from elsewhere hops there.
-    public func emit(_ extensionName: String, _ name: String, _ args: [Any]) {
+    public func emit(_ extensionName: String, _ name: String, _ args: [Any], registration: UInt64? = nil) {
         guard Thread.isMainThread else {
             let boxed = ExactEmitted(args)
-            return DispatchQueue.main.async { [weak self] in self?.emit(extensionName, name, boxed.args) }
+            return DispatchQueue.main.async { [weak self] in self?.emit(extensionName, name, boxed.args, registration: registration) }
         }
         emitted &+= 1
-        let body: [String: Any] = ["extension": extensionName, "event": name, "args": args, "seq": emitted]
+        var body: [String: Any] = ["extension": extensionName, "event": name, "args": args, "seq": emitted]
+        if let registration {
+            precondition(registration > 0 && registration < (1 << 53))
+            body["registration"] = registration
+        }
         guard let json = exactJSON(body) else {
             diagnostics.log("\(extensionName).\(name): its arguments are not JSON")
             return

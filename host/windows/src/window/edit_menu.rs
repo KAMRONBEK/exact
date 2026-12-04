@@ -20,9 +20,8 @@ impl<D: DataSource + Default + 'static> App<D> {
             return;
         };
         let picked = crate::edit_menu::show(handle.hwnd.get(), &menu, self.scale as f32);
-        p.advance(self.started.elapsed().as_secs_f64() * 1000.);
+        let now = Self::input_time(p, self.started, self.config.agent);
         crate::keyboard::sync(p, None);
-        let now = p.host().now();
         match picked {
             // A choice from the edit menu is the person's act
             Ok(Some(action)) => p.person(now, |p| p.edit_menu_action(&menu, action)),

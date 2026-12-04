@@ -126,6 +126,61 @@ extension Agent {
             }
             return false
         }
+        /// Whether a box that scrolls sideways holds `v` clipped at rest, its middle `mx` past the box's edge,
+        /// with room to scroll that middle into view without another horizontal clip blocking it (the web's `slides`,
+        /// host/web-js/check.js).
+        let nodeByView = Dictionary(uniqueKeysWithValues: presenter.views.values.map { (ObjectIdentifier($0), $0) })
+        func slides(_ v: UIView, _ mx: CGFloat) -> Bool {
+            var lo = mx, hi = mx, clipped = false
+            func clip(_ box: CGRect) -> Bool {
+                guard box.width > 1 else { return false }
+                if mx >= box.maxX {
+                    clipped = true
+                    guard lo < box.maxX - 0.5 else { return false }
+                } else if mx < box.minX {
+                    clipped = true
+                    guard hi > box.minX + 0.5 else { return false }
+                }
+                lo = max(lo, box.minX); hi = min(hi, box.maxX)
+                return clipped ? lo < hi - 0.5 : lo <= hi
+            }
+            var at = v.superview
+            while let cur = at {
+                if let sv = cur as? UIScrollView, sv.clipsToBounds, !sv.isHidden {
+                    let box = sv.convert(sv.bounds, to: nil)
+                    if sv.isScrollEnabled && sv.allowsHorizontalScroll && movesWith(v, sv) {
+                        let i = sv.adjustedContentInset
+                        let start = -i.left, end = max(start, sv.contentSize.width + i.right - sv.bounds.width)
+                        if end - start > 1 {
+                            lo -= max(0, end - sv.contentOffset.x)
+                            hi += max(0, sv.contentOffset.x - start)
+                        }
+                    }
+                    if !clip(box) { return false }
+                } else if let sup = cur.superview, let owner = nodeByView[ObjectIdentifier(sup)], owner.clipBox === cur {
+                    if !owner.scrollDormant && (!owner.clipsOneAxis || owner.style["overflow_x"]?.string == "clip") &&
+                       (cur.clipsToBounds || cur.layer.masksToBounds) {
+                        if !clip(cur.convert(cur.bounds, to: nil)) { return false }
+                    }
+                } else if let n = nodeByView[ObjectIdentifier(cur)], n.scrollDormant, !n.isHidden {
+                    let box = n.convert(n.bounds, to: nil)
+                    if ["scroll", "auto"].contains(n.style["overflow_x"]?.string ?? ""), !pinned(v, upTo: n) {
+                        let leftRoom = max(0, -n.contentOrigin.x)
+                        let rightRoom = max(0, n.content.width - leftRoom - n.bounds.width)
+                        if leftRoom + rightRoom > 1 {
+                            lo -= rightRoom
+                            hi += leftRoom
+                        }
+                    }
+                    if !clip(box) { return false }
+                } else if cur.clipsToBounds || cur.layer.masksToBounds {
+                    let yOnly = nodeByView[ObjectIdentifier(cur)].map { $0.clipsOneAxis && $0.style["overflow_x"]?.string != "clip" } ?? false
+                    if !yOnly && !clip(cur.convert(cur.bounds, to: nil)) { return false }
+                }
+                at = cur.superview
+            }
+            return clipped
+        }
         // The views that hold a safe area (a route's, a pane's, a sheet's, the session's own), each with its area in the
         // window; an item names its own by its place here.
         var owners: [(view: UIView, rects: [String: Any])] = []
@@ -167,11 +222,17 @@ extension Agent {
                     ["safe": rect(view.convert(view.bounds.inset(by: view.safeAreaInsets), to: nil))]) { x, _ in x }))
             }
         }
-        /// The part of the screen `v` can show in: each scroller holding it cuts its content at its edges.
-        func shown(_ v: UIView) -> CGRect {
-            var r = port
-            Self.scrollClips(of: v) { _, box in r = r.intersection(box) }
-            return r
+        /// The part of the screen `v` can show in: each scroller holding it cuts its content at its edges, with the
+        /// vertical span kept independent of horizontal clip disjointness so a nested scroller past an outer
+        /// horizontal scroller's edge still reaches `slides`.
+        func shown(_ v: UIView) -> (rect: CGRect, y: (min: CGFloat, max: CGFloat)?) {
+            var r = port, loY = port.minY, hiY = port.maxY
+            Self.scrollClips(of: v) { _, box in
+                r = r.intersection(box)
+                loY = max(loY, box.minY)
+                hiY = min(hiY, box.maxY)
+            }
+            return (r, loY < hiY ? (loY, hiY) : nil)
         }
         /// The part of box `b` (`v`'s, in the window) that is presented: each clipping view above it (a scroller, a list,
         /// a box that hides its overflow) cuts it at its edges (LLP 1116.006 D5), and a bar over the screen's edge cuts
@@ -258,13 +319,13 @@ extension Agent {
             // Past the screen's top or bottom, or its scroller's, where nothing scrolls it in: a column taller than
             // the screen, a row past a scroller's end. Whatever is over that point covers nothing the scroller cut
             // away: a row past a tab's scroller, under the tab bar the agent paints there, was one (LLP 1116.003).
-            let seen = shown(v)
+            let (seen, seenY) = shown(v)
             let p = CGPoint(x: min(max(b.midX, port.minX + 1), port.maxX - 1), y: min(max(b.midY, port.minY + 1), port.maxY - 1))
             // A card's row over keys its cover holds clear is over no keyboard (KeysCoverIOS.swift)
             let overClearedKeys = KeysCover.takes(v, at: p)
-            if !overClearedKeys, seen.isNull || b.midY >= seen.maxY || b.midY < seen.minY {
-                let up = seen.isNull ? b.midY < port.midY : b.midY < seen.minY
-                let screen = seen.isNull || b.midY >= port.maxY || b.midY < port.minY
+            if !overClearedKeys, seenY == nil || b.midY >= seenY!.max || b.midY < seenY!.min {
+                let up = seenY.map { b.midY < $0.min } ?? (b.midY < port.midY)
+                let screen = seenY == nil || b.midY >= port.maxY || b.midY < port.minY
                 return reachable(v, hit: nil, above: up) ? nil : ["kind": "offscreen", "name": "the \(up ? "top" : "bottom") of \(screen ? "the screen" : "its scroller")"]
             }
             if let top = keyboard, p.y >= top, !overClearedKeys {
@@ -306,8 +367,11 @@ extension Agent {
                 beneath = rect(top.convert(top.bounds, to: nil)).merging(["by": Int(top.id)]) { x, _ in x }
             }
             let cb = barBox ?? whole.convert(whole.bounds, to: nil), side = bar != nil && cb.height > cb.width
-            let above = side ? cb.midX < seen.midX : cb.midY < seen.midY
+            let midX = seen.isNull ? port.midX : seen.midX
+            let midY = seenY.map { ($0.min + $0.max) / 2 } ?? port.midY
+            let above = side ? cb.midX < midX : cb.midY < midY
             if reachable(v, hit: hit, above: above, by: side ? (above ? cb.maxX - p.x : p.x - cb.minX) : above ? cb.maxY - p.y : p.y - cb.minY, across: side) { return nil }
+            if slides(v, b.midX) { return nil }
             let sheet = presenter.surface(containing: hit).map { ($0.kind == .route || $0.kind == .dialog) && !v.isDescendant(of: $0.view) } ?? false
             let barName = bar.map { Agent.isFloatingBar($0) ? "UIKit's floating bar" : String(describing: Swift.type(of: $0)) }
             var c: [String: Any] = ["kind": barName != nil ? "bar" : sheet ? "sheet" : "node", "name": barName ?? String(describing: Swift.type(of: hit))]

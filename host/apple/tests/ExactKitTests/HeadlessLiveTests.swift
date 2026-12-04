@@ -19,7 +19,7 @@ private final class HeadlessReplyModule {
         session.core.runtime.bindExtensions(["device"])
     }
 
-    private static let later: ExactAppLaterFn = { ctx, body, length, reply in
+    private static let later: ExactAppLaterFn = { ctx, body, length, reply, _ in
         guard let ctx, let body, let reply else { return }
         let module = Unmanaged<HeadlessReplyModule>.fromOpaque(ctx).takeUnretainedValue()
         let request = try? JSONSerialization.jsonObject(with: Data(bytes: body, count: length)) as? [String: Any]

@@ -83,6 +83,37 @@ impl<D: DataSource> Presenter<D> {
         out
     }
 
+    /// The window's size, scale, display mode or title-bar area changed by the person or the
+    /// system, as [`Self::person_changed`] says: no change, or a refused update, renews nothing.
+    pub fn person_window_display(
+        &mut self,
+        now_ms: f64,
+        viewport: (f32, f32),
+        scale: f32,
+        mode: exact_runner::viewport::DisplayMode,
+        area: Option<exact_kernel::Rect>,
+    ) -> Option<String> {
+        let state = |p: &Self| {
+            (
+                p.viewport,
+                p.brush.scale,
+                p.host.runner().viewport().preferences.display_mode,
+                p.host.kernel().env().titlebar_area,
+            )
+        };
+        let (before, ends) = (state(self), self.host.may_open_act());
+        if !ends {
+            return self.set_window_display(viewport, scale, mode, area);
+        }
+        self.host.renew_at_end(true);
+        let out = self.set_window_display(viewport, scale, mode, area);
+        match out.is_none() && state(self) != before {
+            true => self.end_act(now_ms),
+            false => self.host.renew_at_end(false),
+        }
+        out
+    }
+
     /// Run `f`, work within the person's act that is not theirs, as a followed link's or a Back's
     /// navigation (LLP 1123 D6): its dispatches, and what their receipts dispatch, carry no mark.
     pub(crate) fn not_the_persons<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {

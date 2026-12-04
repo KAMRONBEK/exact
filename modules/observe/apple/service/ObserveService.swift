@@ -21,6 +21,8 @@ final class ObserveService {
     var globals: [String: Any] = [:]
     var gate: (after: Date?, failures: Int) = (nil, 0)
     var sending = false
+    /// Called when the dispatch in progress, or the next one, ends: an iOS background task waits on it.
+    var finished: [() -> Void] = []
     var scheduled = false
 
     static let logEnabled = ProcessInfo.processInfo.environment["EXACT_OBSERVE_LOG"] == "1"
@@ -284,31 +286,45 @@ final class ObserveService {
         store.setCursor("logs", next.map { $0 - 1 } ?? store.maxId("logs"))
     }
 
-    func dispatch() {
-        guard let store, !sending else { return }
+    func dispatch(then done: (() -> Void)? = nil) {
+        if let done { finished.append(done) }
+        guard !sending else { return }
+        guard let store else { return finish() }
         if let after = gate.after, after > Date() {
             scheduleDispatch(after: after.timeIntervalSinceNow)
-            return
+            return finish()
         }
         guard mayDispatch, let project = config["projectId"] as? String else {
             store.setCursor("metrics", store.maxId("metrics"))
             store.setCursor("logs", store.maxId("logs"))
-            return
+            return finish()
         }
         only = inSample ? nil : ObserveRules.feedbackName
         if only != nil { store.setCursor("metrics", store.maxId("metrics")) }
         let base = (config["endpoint"] as? String ?? "https://o.expo.dev").trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         gate.after = nil
         sending = true
+        let from = (store.cursor("metrics"), store.cursor("logs"))
         send("metrics", url: "\(base)/\(project)/v1/metrics", limit: ObserveWire.chunk) { [self] in
             send("logs", url: "\(base)/\(project)/v1/logs", limit: ObserveWire.chunk) { [self] in
                 sending = false
                 if only != nil { skipToFeedback() }
                 if store.cursor("metrics") < store.maxId("metrics") || store.cursor("logs") < store.maxId("logs") {
+                    // A background task that joined this pass waits for rows stored during it,
+                    // while a pass still sends something.
+                    let moved = (store.cursor("metrics"), store.cursor("logs")) != from
+                    if !finished.isEmpty && gate.after == nil && moved { return dispatch() }
                     scheduleDispatch(after: gate.after?.timeIntervalSinceNow ?? 5)
                 }
+                finish()
             }
         }
+    }
+
+    func finish() {
+        let done = finished
+        finished = []
+        for f in done { f() }
     }
 
     /// Sends one signal's rows chunk by chunk until none are left or a send must wait.
@@ -463,7 +479,23 @@ public func exactServiceEvent(_ state: UnsafeMutableRawPointer?, _ json: UnsafeP
 public func exactServiceBackground(_ state: UnsafeMutableRawPointer?) {
     guard let state else { return }
     let service = Unmanaged<ObserveService>.fromOpaque(state).takeUnretainedValue()
+    #if os(iOS)
+    // Called on the main thread as the app leaves the foreground. Without a background task,
+    // iOS can suspend the app mid-send, and the rows wait until the app runs again.
+    var task = UIBackgroundTaskIdentifier.invalid
+    let end = {
+        let finish = {
+            guard task != .invalid else { return }
+            UIApplication.shared.endBackgroundTask(task)
+            task = .invalid
+        }
+        if Thread.isMainThread { finish() } else { DispatchQueue.main.async(execute: finish) }
+    }
+    task = UIApplication.shared.beginBackgroundTask(withName: "Observe", expirationHandler: end)
+    service.queue.async { service.dispatch(then: end) }
+    #else
     service.queue.async { service.dispatch() }
+    #endif
 }
 
 @_cdecl("exact_service_query")

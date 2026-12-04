@@ -313,7 +313,8 @@ click.
 On Windows, the manifest can enable the overlay if the first plan loaded into
 the window declares an app region. The app extends into the title bar beside the native caption buttons.
 Windows reports the overlay display mode after the native window negotiates it,
-before the first frame. Mark ground that moves the window with
+before the first frame. While the window is full screen, the title-bar area is
+zero and `exactViewport().displayMode` reads `fullscreen`. Mark ground that moves the window with
 `app-region="drag"`. A nested control can take input with
 `app-region="no-drag"`. The closest declaration wins. Keep a usable drag area
 on every screen that shows the overlay.
@@ -1941,9 +1942,11 @@ neither refuses the commit because it has no value to display.
 
 Finite string parameters are written `enum<"draft", "published">`. Members must be
 quoted, distinct strings, with at least one member. A literal call argument must be a
-member. A dynamic argument must have a compatible declared enum type. In `==` and
-`!=`, a string literal compared with an enum must be a member, in either operand
-order. This includes literals inside `some(…)` and list literals when comparing
+member. A dynamic argument must have a compatible declared enum type. A list call
+that keeps its list's items (`concat`, `slice`, `filter`, `sortBy`, `flat`, `first`,
+`at`) is checked by those items, so `ks.concat(["a"])` is a `Kind[]` when `"a"` is a
+member of `Kind`. In `==` and `!=`, a string literal compared with an enum must be a
+member, in either operand order. This includes literals inside `some(…)` and list literals when comparing
 options and lists. The same rule applies to item comparisons in a list’s `includes` and
 `indexOf`. A dynamic string can be compared with any enum. Shapes may use enums
 too. A source answer outside the declared vocabulary fails its shape check.
@@ -4059,7 +4062,8 @@ argument validation. Use the working implementation when selecting arguments:
 | `setMode(axis, value)`: sets one of the window's app modes, an axis of the app's design (`app.forma`) to one of its values, as `setMode("dark-style", "dim")`; a subtree pins its own with `-exact-mode` (LLP 1121 D5) | [Forma recipe](recipes/forma.md), [compiler tests](../contract/cli/tests/it/forma.rs) |
 | `setRootFontSize(px)`, `setRootFontSize("125%")`, `setRootFontSize("medium")`: CSS's `:root { font-size }`, the root font size every `rem` follows, in px above 0, laid out in the action's own commit; `px` lengths stay. It stands over the host's own size (the browser's setting, iOS Dynamic Type, 16 on macOS and Linux), as an author's `html { font-size: 20px }` stands over a browser's font-size setting, and `"medium"` hands the size back to the host. A percentage (CSS's number syntax, above 0) is that share of the host's size and follows it as the host's changes (LLP 1121 D6). A literal of 0 or less is refused here, a computed one in the log when it runs. Not kept across a launch: set it again from a mount task (LLP 1069.000 D3) | [rem tests](../contract/cli/tests/it/rem.rs) |
 | `setPageZoom(factor)`: the window's page zoom, as View ▸ Zoom In sets it and Electron's `webContents.setZoomFactor`: a CSS px is `factor` points, so the viewport, media queries, `px` and `rem` all follow; `setPageZoom(1)` is Actual Size, and a factor is clamped to 0.25–5. For an app whose own ⌘0, ⌘= and ⌘- commands keep their own steps ([The Mac's menu bar](#keys)). The Mac's; iOS, Linux, Windows and the web refuse it in the journal (LLP 1021 §5.3.1) | [`PageZoomMacTests`](../host/apple/tests/ExactKitTests/PageZoomMacTests.swift) |
-| `exitFullscreen()`, `setWindowOpacity(opacity)`: what a quit the app holds does to its window before it quits, as Electron's `setFullScreen(false)` and `setOpacity(0)`. `exitFullscreen()` is the web's `document.exitFullscreen()`: on the Mac the session's window leaves its full-screen space (a video's own full screen is `requestFullscreen(id)`'s); nothing happens when nothing is full screen. `setWindowOpacity` draws the session's window at an opacity from 0 (unseen, still key and still hearing keys) to 1 (`NSWindow.alphaValue`); a literal outside 0–1 is refused here (`type-window-opacity`). The Mac's; the web refuses `setWindowOpacity`, and iOS and Linux refuse both, in the journal. The agent's `state.windows` shows each window's `fullScreen` and `opacity` (LLP 1069.010) | [calls tests](../contract/cli/tests/it/calls.rs), [`WindowCommandsMacTests`](../host/apple/tests/ExactKitTests/WindowCommandsMacTests.swift) |
+| `requestFullscreen()` asks the session's window to enter full screen. On Windows the borderless window uses the entire current monitor, including the taskbar area. A hidden or minimized window refuses entry in the journal. Other hosts journal a refusal for bare entry. `requestFullscreen(id)` takes one string and keeps the video's element-level full screen where supported (LLP 1042 §3). `exitFullscreen()` restores the previous window frame and state on Windows, leaves the session's full-screen space on macOS and calls `document.exitFullscreen()` on the web. On Windows, an exit requested while the window is hidden or minimized restores the frame once the window returns. Repeated entry or exit is a no-op (LLP 1069.010). | [window command tests](../contract/cli/tests/it/window_commands.rs) |
+| `setWindowOpacity(opacity[, duration])` draws the macOS session's window at an opacity from 0 (unseen, still key and still hearing keys) to 1 (`NSWindow.alphaValue`). It can take a fade duration in milliseconds. A literal opacity outside 0–1 is refused (`type-window-opacity`). Other hosts refuse the command in the journal (LLP 1069.010). | [`WindowCommandsMacTests`](../host/apple/tests/ExactKitTests/WindowCommandsMacTests.swift) |
 | `setWindowAlwaysOnTop(flag)`, `setWindowIgnoreMouseEvents(flag)`: one boolean each (`type-window-flag`). The session's window floats above ordinary windows on the current Space, or passes clicks to the window underneath. The Mac's; every other host refuses them in the journal | [floating window recipe](recipes/floating-window.md), [window command tests](../contract/cli/tests/it/window_commands.rs) |
 | `setBounds(bounds[, animate])`, `setAspectRatio(ratio)`: the session's window takes the outer frame a `DOMRect` gives, in one step or, with `true`, animated (`type-window-bounds`), and keeps its content to a width-to-height ratio, which 0 unlocks (`type-window-aspect`). The Mac's; every other host refuses them in the journal | [window bounds recipe](recipes/window-bounds.md), [window command tests](../contract/cli/tests/it/window_commands.rs) |
 | `hideWindow()`: the session's window put away with the app still running, as Electron's `BrowserWindow.hide`, for a menu-bar utility whose window goes once its work is done. On the Mac it is what the person's ⌘W does under `host.macos.window.keepRunning` or while a status item is placed: the window is ordered out, its session kept, `exactPage().visibilityState` reads `hidden` and `persisted` `true`, and the next bare `focus()`, Dock click or status-item press shows it as a restore (`restores`). Where the app would end without its window (neither, or a `navigate-new` app), it is refused in the journal and the window stays; `close()` still closes the window and ends the app. On Windows and Wayland Linux it is what the close button does under `host.windows.window.keepRunning` / `host.linux.window.keepRunning`, and refused in the journal without it. iOS, Android, DRM/headless Linux, and the web refuse it in the journal (LLP 1133.025 D4) | [window command tests](../contract/cli/tests/it/window_commands.rs), [`WindowCommandsMacTests`](../host/apple/tests/ExactKitTests/WindowCommandsMacTests.swift) |
@@ -4083,6 +4087,35 @@ argument validation. Use the working implementation when selecting arguments:
 | `deliveryCheck`, `deliveryActivate` | [delivery corpus](../contract/corpus/delivery.contract) |
 | `playSound(src, at=, gain=, group=, playbackRate=, pan=)`: a new voice of a declared sound (a literal `src` must be declared, `type-sound-undeclared`), starting at `at` on the runner's clock (`performanceNow()`'s milliseconds; the past and the default are the commit's time), at a linear `gain` 0–1 (default 1; a literal outside is refused, a computed one clamped), in a `group` that is monophonic by start time, read at `playbackRate` 0.25–4 (default 1; pitch and length move together, so the voice lasts its file's length divided by it) and placed at `pan` −1 to 1 (default 0, centred; Web Audio's equal-power `StereoPannerNode`), each refused as a literal outside its range and clamped when computed, as `gain` is (LLP 1125 D10). `playSounds(hits)`: one voice per item of a list of a shape whose fields are, in order, `src: string`, `at: number`, `gain: number`, `group: string`, then optionally `playbackRate: number` and then `pan: number`. `stopSounds()`, `stopSounds(group=)`: what sounds stops, what waits is cancelled. `setSounds(group=, gain=, playbackRate=, pan=, ramp=)`: what sounds and waits (in `group` when given; a sequence's next steps keep theirs) moves to each value given, at least one of the three, ranges and clamping as `playSound`'s, linearly over `ramp` ms from the commit's time (default 20, a literal below 0 refused, a computed one clamped); one not yet started, or made by the same commit, takes them outright (LLP 1096 D14). The runner keeps the voice table (`state sounds`); the web and Apple play it, Linux and Windows keep the record (LLP 1096) | [sound tests](../contract/cli/tests/it/sound.rs), [sounds conformance](../host/web-js/conformance/sounds/app.contract) |
 | `requestMIDIAccess()`, `sendMIDI(output, data, at=)`: ask for the MIDI ports `exactMIDI()` answers; send whole MIDI 1.0 messages to an output by `id` at `at` on the runner's clock. The runner keeps the queue (`state midi`); a host hands each message to its output 50 ms before it is due ([MIDI](#midi-exactmidi-sendmidi-midimessage), LLP 1125 D6, D7) | [MIDI tests](../contract/cli/tests/it/midi.rs), [MIDI conformance](../host/web-js/conformance/midi/app.contract), [Metronome](../apps/metronome/app.contract) |
+
+Derive a viewer's full-screen state from the host's confirmed display mode.
+On Windows the new mode, viewport size, display scale and title-bar area take
+effect together.
+
+```contract
+shape Viewport
+  displayMode: string
+component App
+  resource viewport = exactViewport() as shape Viewport
+  derive full = viewport.displayMode == "fullscreen"
+  action toggle
+    if full
+      exitFullscreen()
+    else
+      requestFullscreen()
+  action shortcut(key: string, event: KeyboardEvent)
+    if key == "f" and not event.repeat
+      toggle()
+  view
+    column key=shortcut
+      button press=toggle testId="f"
+        text (full ? "Exit Full Screen" : "Full Screen")
+```
+
+The Windows agent reads the same bit at `state.windows[].fullScreen` with
+`EXACT_DISPLAY=window bun exact.mjs agent windows` from the app directory.
+That drive follows the native window's size and display scale, refusing
+`tap resize` and mismatched `prefer display-scale`.
 
 The web (its JS target) and the Apple hosts carry every command whose row above
 does not say otherwise. The
@@ -4112,6 +4145,32 @@ Element-targeted commands use `id`, not `testId`. File pickers publish handles
 through the target's `change` event; cancellation uses `cancel`. Permissions,
 accepted file types, app identity, and platform support remain part of the app
 integration. A recognized command name alone does not prove those prerequisites.
+
+### Literal popover anchor insets
+
+On a viewport-fixed element with `popover`, write literal `anchor(top)`,
+`anchor(bottom)`, or `anchor(center)` in `top` or `bottom`. The element passed
+as `source=` when the popover opens supplies the implicit anchor, including
+laid-out fragments under a clip or with `visibility="hidden"`. Accompanying
+insets must be plain lengths or unset (including the winning longhands of an
+`inset` shorthand). Leave `position-area` unset.
+
+`position-try-fallbacks="flip-block"` reflects the insets, queried edge, and
+margins when the margin box overflows its inset-modified containing block;
+`center` stays the centre. Use `margin-top` or `margin-bottom` for a gap that
+follows the flip. Omitting `position-try-fallbacks` or writing `"none"` keeps
+only the authored option.
+
+`lower-anchor-inset` names unsupported literal forms: `calc()` around
+`anchor()`, inline-axis (`left`/`right`) and `inset` shorthand queries,
+fallback arguments, percentages, logical sides, class, state, and media rules,
+component-prop or bound values, queries outside the popover's own box,
+positions other than `fixed`, and combinations with `position-area`. A computed
+inset that evaluates to `anchor()` at run time is unset and journaled as
+`popover-anchor-inset`. Both web targets (JS and wasm) place these insets;
+Apple and painted native builds emit `style-undrawn` from the schema's `hosts`
+record (LLP 1159.000), and terminal entries refuse them with
+`terminal-anchor-inset`.
 
 ### Frame trace fields
 

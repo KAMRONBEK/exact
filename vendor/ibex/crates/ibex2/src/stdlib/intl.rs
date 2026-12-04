@@ -421,13 +421,16 @@ impl NumberFormat {
         };
 
         let currency_default = currency.as_deref().map(currency_digits).unwrap_or(0);
-        let (minimum_fraction_default, maximum_fraction_default) = if style == Style::Currency {
-            (currency_default, currency_default)
-        } else if style == Style::Percent {
-            (0, 0)
-        } else {
-            (0, 3)
-        };
+        // ECMA-402 InitializeNumberFormat: the currency's digits are the
+        // defaults only in standard notation.
+        let (minimum_fraction_default, maximum_fraction_default) =
+            if style == Style::Currency && notation == "standard" {
+                (currency_default, currency_default)
+            } else if style == Style::Percent {
+                (0, 0)
+            } else {
+                (0, 3)
+            };
         let precision = if minimum_significant.is_some() || maximum_significant.is_some() {
             let minimum = minimum_significant.unwrap_or(1);
             let maximum = maximum_significant.unwrap_or(21);
@@ -436,9 +439,11 @@ impl NumberFormat {
             }
             Precision::Significant { minimum, maximum }
         } else if minimum_fraction.is_some() || maximum_fraction.is_some() {
-            let minimum = minimum_fraction.unwrap_or(minimum_fraction_default);
-            let default_maximum = maximum_fraction_default.max(minimum);
-            let maximum = maximum_fraction.unwrap_or(default_maximum);
+            // ECMA-402 2023 SetNumberFormatDigitOptions, as the binding resolves
+            // the pair: an absent end follows the given one past its default.
+            let minimum = minimum_fraction
+                .unwrap_or_else(|| minimum_fraction_default.min(maximum_fraction.unwrap_or(20)));
+            let maximum = maximum_fraction.unwrap_or(maximum_fraction_default.max(minimum));
             if maximum < minimum {
                 return range("maximumFractionDigits is less than minimumFractionDigits");
             }

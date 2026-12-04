@@ -64,6 +64,7 @@ impl<D: DataSource> Presenter<D> {
             name: String::new(),
             value: String::new(),
             hint: String::new(),
+            test_id: String::new(),
             action_owner: 0,
             actions: Vec::new(),
         });
@@ -83,6 +84,7 @@ impl<D: DataSource> Presenter<D> {
                 flags |= flag::SELECTED;
             }
             let id = b.unique(identity(kernel, choice.view));
+            let option_node = kernel.node(choice.view);
             b.out.push(Node {
                 id,
                 parent: list,
@@ -96,9 +98,9 @@ impl<D: DataSource> Presenter<D> {
                 name: choice.label,
                 value: String::new(),
                 hint: String::new(),
+                test_id: option_node.as_ref().map(access_test_id).unwrap_or_default(),
                 action_owner: choice.view,
-                actions: kernel
-                    .node(choice.view)
+                actions: option_node
                     .map(|n| self.access_actions(&n))
                     .unwrap_or_default(),
             });

@@ -396,13 +396,19 @@ impl<D: DataSource> Presenter<D> {
     /// menu longer than the room on either side takes the roomier and
     /// scrolls, as WinUI's `ComboBox` and Android's `Spinner` hold theirs to
     /// the window.
-    fn menu_geometry(&self) -> Option<(ViewId, crate::paint::control::MenuPaint)> {
+    pub(super) fn menu_geometry(
+        &self,
+    ) -> Option<(crate::paint::control::MenuPaint, display_frame::WitnessMenu)> {
         use crate::paint::control::{accent, MenuPaint, MENU_PAD};
         let id = self.menu?;
-        let node = self.host.kernel().node(id)?;
+        if !self.select_list_allowed(id) {
+            return None;
+        }
+        let kernel = self.host.kernel();
+        let node = kernel.node(id)?;
         let b = self.boxes.iter().find(|b| b.id == id)?;
         let style = node.computed_style(exact_kernel::StyleMask::INHERITED);
-        let choices = self.host.kernel().select_choices(id);
+        let choices = kernel.select_choices(id);
         let mut text = self.text.borrow_mut();
         let mut width = b.rect.2;
         let mut row = 0f32;
@@ -434,46 +440,44 @@ impl<D: DataSource> Presenter<D> {
             height = full.min(self.viewport.1);
         }
         let top = top.clamp(0.0, (self.viewport.1 - height).max(0.0));
-        Some((
-            id,
-            MenuPaint {
-                rect: (x.min(self.viewport.0 - width).max(0.0), top, width, height),
-                row,
-                offset: self.menu_scroll.clamp(0.0, full - height),
-                chosen: self.menu_row.or_else(|| self.selected_row(id)),
-                rows: choices.into_iter().map(|c| (c.label, c.disabled)).collect(),
-                // In the select's scheme (LLP 1034 §8), else the app's.
-                accent: accent(&node, node.color_scheme_dark().unwrap_or(self.brush.dark)),
-                style,
-            },
-        ))
+        let left = x.min(self.viewport.0 - width).max(0.0);
+        let offset = self.menu_scroll.clamp(0.0, full - height);
+        let rect = (left, top, width, height);
+        let witness = display_frame::WitnessMenu {
+            select: id,
+            key: node.key,
+            rect,
+            row,
+            offset,
+            rows: choices
+                .iter()
+                .map(|c| (c.view, kernel.node(c.view).expect("choice node exists").key))
+                .collect(),
+        };
+        let paint = MenuPaint {
+            rect,
+            row,
+            offset,
+            chosen: self.menu_row.or_else(|| self.selected_row(id)),
+            rows: choices.into_iter().map(|c| (c.label, c.disabled)).collect(),
+            // In the select's scheme (LLP 1034 §8), else the app's.
+            accent: accent(&node, node.color_scheme_dark().unwrap_or(self.brush.dark)),
+            style,
+        };
+        Some((paint, witness))
     }
 
     pub(crate) fn menu_paint(&self) -> Option<crate::paint::control::MenuPaint> {
-        self.menu_geometry().map(|(_, m)| m)
+        self.menu_geometry().map(|(menu, _)| menu)
     }
 
-    /// A press while a menu is open: a row chooses it, anywhere else only
-    /// closes the menu, as a light-dismiss popup does. `None` when no menu
-    /// is open.
-    pub(crate) fn menu_press(&mut self, x: f32, y: f32) -> Option<ViewId> {
-        let (id, menu) = self.menu_geometry().or_else(|| {
-            self.close_menu();
-            None
-        })?;
+    /// Activate a painted option or dismiss its list.
+    pub(crate) fn menu_press(&mut self, choice: Option<exact_kernel::Choice>) -> Option<ViewId> {
+        let id = self.live_painted_menu()?;
         self.close_menu();
-        let (mx, my, mw, mh) = menu.rect;
-        let row = ((y - my - crate::paint::control::MENU_PAD + menu.offset) / menu.row).floor();
-        let inside = x >= mx && x < mx + mw && y >= my && y < my + mh;
-        if inside && row >= 0.0 && (row as usize) < menu.rows.len() {
-            let (_, disabled) = &menu.rows[row as usize];
-            if !disabled {
-                let value = self.host.kernel().select_choices(id)[row as usize]
-                    .value
-                    .clone();
-                if let Err(e) = self.set_control_value(id, &value) {
-                    self.host.log(format!("select: {e}"));
-                }
+        if let Some(choice) = choice {
+            if let Err(e) = self.set_control_value(id, &choice.value) {
+                self.host.log(format!("select: {e}"));
             }
         }
         Some(id)
@@ -1016,7 +1020,7 @@ mod material_type_tests;
 
 #[cfg(test)]
 #[path = "range_tests.rs"]
-mod range_tests;
+pub(super) mod range_tests;
 
 #[cfg(test)]
 #[path = "select_tests.rs"]

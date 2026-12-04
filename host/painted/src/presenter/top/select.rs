@@ -16,6 +16,14 @@
 use super::*;
 use exact_kernel::ControlKind;
 
+/// How [`Presenter::open_surface`] is opening a top-layer surface.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum SurfaceOpen {
+    Popover,
+    Modal,
+    SelectList,
+}
+
 impl<D: DataSource> Presenter<D> {
     /// Whether `id` is a select.
     pub(in crate::presenter) fn is_select(&self, id: ViewId) -> bool {
@@ -73,20 +81,139 @@ impl<D: DataSource> Presenter<D> {
         self.box_of(id).map(|b| b.rect.2)
     }
 
+    /// The select whose option list is the open shape surface.
+    pub(in crate::presenter) fn select_list_surface(&self) -> Option<ViewId> {
+        self.top
+            .open
+            .as_ref()
+            .filter(|o| o.select_list)
+            .map(|o| o.node)
+    }
+
+    /// Whether `id` owns the currently open shape surface as a select option list.
+    pub(in crate::presenter) fn select_list_surface_of(&self, id: ViewId) -> bool {
+        self.select_list_surface() == Some(id)
+    }
+
+    /// Whether `id` is a live, enabled, interactive `<select>` whose option
+    /// list may open or stay open (not hidden, inert under a modal, or inside
+    /// a closed dialog/popover).
+    pub(in crate::presenter) fn select_list_allowed(&self, id: ViewId) -> bool {
+        self.is_select(id) && self.focusable(id) && self.focus_refusal(id).is_none()
+    }
+
+    /// The select whose option list is the open surface, retiring it without
+    /// refocusing if the select is no longer eligible.
+    pub(in crate::presenter) fn live_select_surface(&mut self) -> Option<ViewId> {
+        let id = self.select_list_surface()?;
+        if !self.select_list_allowed(id) {
+            self.close_shape_surface(self.host.now(), false);
+            return None;
+        }
+        Some(id)
+    }
+
+    /// Close any prior shape surface and any unrelated non-manual popover
+    /// before opening select `id`'s option list. Holders of `id` and manual
+    /// popovers stay open.
+    pub(in crate::presenter) fn close_unrelated_for_select(&mut self, id: ViewId, now_ms: f64) {
+        if self.top.open.is_some() {
+            self.close_shape_surface(now_ms, false);
+        }
+        let unrelated: Vec<NodeKey> = self
+            .alerts
+            .iter()
+            .rev()
+            .filter(|a| !a.modal && !self.manual_popover(a) && !self.open_holds_key(a.key, id))
+            .map(|a| a.key)
+            .collect();
+        for key in unrelated {
+            self.alert_close_key(key, now_ms);
+        }
+    }
+
+    /// Retire an open select list owned by a descendant of `holder_key` without
+    /// refocusing the select inside its closing holder.
+    pub(in crate::presenter) fn retire_select_list_in(&mut self, holder_key: NodeKey, now_ms: f64) {
+        if self
+            .menu
+            .is_some_and(|id| self.open_holds_key(holder_key, id))
+        {
+            self.close_painted_menu();
+        }
+        if self
+            .top
+            .open
+            .as_ref()
+            .is_some_and(|o| o.select_list && self.open_holds_key(holder_key, o.node))
+        {
+            self.close_shape_surface(now_ms, false);
+        }
+    }
+
+    /// A select's option list belongs to its control, so the control's dialog or
+    /// popover stays open while unrelated auto popovers still close. An authored
+    /// `showPopover()`/`showModal()` replaces prior non-manual surfaces even
+    /// when its target is a `<select>`.
+    pub(super) fn replace_for_open(
+        &mut self,
+        id: ViewId,
+        key: NodeKey,
+        mode: SurfaceOpen,
+        invoker: Option<ViewId>,
+        now_ms: f64,
+    ) -> Option<NodeKey> {
+        if mode == SurfaceOpen::SelectList {
+            debug_assert!(self.is_select(id));
+            self.close_unrelated_for_select(id, now_ms);
+            Some(key)
+        } else {
+            self.replace_surface(invoker, now_ms)
+        }
+    }
+
+    /// The outermost closing holder recorded where focus returns after replacement.
+    pub(super) fn select_holder_to_replace(
+        &self,
+        id: ViewId,
+    ) -> Option<&crate::presenter::alert::Open> {
+        if !self
+            .top
+            .open
+            .as_ref()
+            .is_some_and(|o| o.select_list && o.node == id)
+        {
+            return None;
+        }
+        self.alerts
+            .iter()
+            .find(|a| !self.manual_popover(a) && self.open_holds_key(a.key, id))
+    }
+
     /// Open select `id`'s menu as the top layer's, scrolled to its chosen
     /// row. `keyboard`: a key opened it, and the surface's focus starts at
     /// the chosen row, as it does on a TV.
     pub(in crate::presenter) fn present_select(&mut self, id: ViewId, keyboard: bool) {
-        let (Some(plan), Some(node)) = (self.select_plan(id), self.host.kernel().node(id)) else {
+        if !self.select_list_allowed(id) {
+            return;
+        }
+        let (Some(_), Some(node)) = (self.select_plan(id), self.host.kernel().node(id)) else {
             return;
         };
         let key = node.key;
         let now = self.host.now();
-        self.open_surface((id, key), plan, false, (Some(id), None), None, now);
-        let keys = keyboard || self.remote();
-        let Some(open) = self.top.open.as_mut() else {
+        if !self.open_surface(
+            (id, key),
+            SurfaceOpen::SelectList,
+            (Some(id), None),
+            None,
+            now,
+        ) {
             return;
-        };
+        }
+        let keys = keyboard || self.remote();
+        let open = self.top.open.as_mut().expect("opened select surface");
+        debug_assert_eq!(open.key, key);
         let chosen = open.plan.rows().position(|row| row.checked);
         if let Some(at) = chosen {
             open.layout.reveal_menu_target(at);

@@ -950,3 +950,20 @@ fn a_profile_name_keeps_its_case() {
         Some(("--Brand".to_string(), vec![0.5, 0.0, 1.0], 0.5))
     );
 }
+
+/// A function's name is read in any ASCII case, as a browser reads it; the
+/// `(` follows it with no space.
+#[test]
+fn a_function_is_named_in_any_case() {
+    assert_eq!(
+        function_args("Light-Dark(#000, #fff)", "light-dark"),
+        Some("#000, #fff")
+    );
+    assert_eq!(function_args("light-dark (#000, #fff)", "light-dark"), None);
+    assert_eq!(function_args("light-dar", "light-dark"), None);
+    assert_eq!(
+        light_dark("LIGHT-DARK( rgb(0, 0, 0) , oklch(0.9 0.05 200) )"),
+        Some(("rgb(0, 0, 0)", "oklch(0.9 0.05 200)"))
+    );
+    assert_eq!(light_dark("light-dark(#000)"), None);
+}

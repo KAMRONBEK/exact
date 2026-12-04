@@ -377,3 +377,6 @@ export function systemChrome({ environment = process.env, platform = process.pla
 }
 /** How "…, or set CHROME" ends: with the browser `systemChrome` found, or as advice to name one. */
 export const chromeHere = (here) => (here ? `='${here}' to use the Chrome installed here (not the pinned revision)` : ' to a browser');
+
+/** Wait for `stream.write` to flush buffered pipe bytes before an immediate `process.exit`, leaving write errors unchanged. */
+export const writeStream = (stream, text) => (!text?.length ? Promise.resolve() : new Promise((done) => stream.write(text, () => done())));

@@ -357,3 +357,21 @@ fn a_full_screen_display_is_the_viewport_and_tells_its_watchers_of_a_resize() {
     surface((800., 600.), 2., None);
     assert_eq!(told.load(std::sync::atomic::Ordering::Relaxed), 1);
 }
+
+#[test]
+fn numbered_activations_are_bounded_and_purged_by_number() {
+    use super::{activate_for, purge_activation, ACTIVATIONS, ACTIVATIONS_MAX};
+
+    for registration in 1..=ACTIVATIONS_MAX as u64 + 1 {
+        activate_for(registration, "fixture", "press", "[]".into());
+    }
+    purge_activation(3);
+    let queued = ACTIVATIONS.with(std::cell::RefCell::take);
+    assert_eq!(queued.len(), ACTIVATIONS_MAX - 1);
+    assert_eq!(queued[0].registration, Some(2));
+    assert_eq!(queued[1].registration, Some(4));
+    assert_eq!(
+        queued.back().unwrap().registration,
+        Some(ACTIVATIONS_MAX as u64 + 1)
+    );
+}

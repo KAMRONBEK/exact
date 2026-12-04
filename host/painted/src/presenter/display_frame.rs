@@ -44,6 +44,18 @@ struct Witness {
     scale: u32,
     #[cfg(any(target_os = "linux", target_os = "macos", target_os = "android", test))]
     model_scroll: BTreeMap<ViewId, collection::ModelScroll>,
+    menu: Option<WitnessMenu>,
+}
+/// The painted select menu shown in one frame: its select identity, panel geometry,
+/// scroll offset, and each painted row's option identity in row order.
+#[derive(Clone, PartialEq)]
+pub(super) struct WitnessMenu {
+    pub select: ViewId,
+    pub key: NodeKey,
+    pub rect: crate::paint::Rect4,
+    pub row: f32,
+    pub offset: f32,
+    pub rows: Vec<(ViewId, NodeKey)>,
 }
 /// What a picture showed of one node.
 struct Seen {
@@ -244,6 +256,9 @@ impl State {
         self.active
             .then(|| self.witness().map_or((0., 0.), |a| a.viewport))
     }
+    pub(super) fn menu_witness(&self) -> Option<&WitnessMenu> {
+        self.witness().and_then(|a| a.menu.as_ref())
+    }
     pub(super) fn contains(&self, x: f32, y: f32) -> bool {
         self.viewport().is_none_or(|(w, h)| {
             x.is_finite() && y.is_finite() && x >= 0. && y >= 0. && x < w && y < h
@@ -355,6 +370,7 @@ impl<D: DataSource> Presenter<D> {
             && next.viewport == shown.viewport
             && next.scale == shown.scale
             && next.model_scroll.is_empty()
+            && next.menu == shown.menu
             && self
                 .scroll
                 .keys()
@@ -441,7 +457,9 @@ impl<D: DataSource> Presenter<D> {
         // Keep A's owners alive for replay/failure during B's paint; swapping
         // afterward moves B into its receipt, without deep-copying any payload.
         let old_paint = self.brush.presentation();
-        self.display.menu = self.menu_paint();
+        let menu_snapshot = self.menu_geometry();
+        self.display.menu = menu_snapshot.as_ref().map(|(paint, _)| paint.clone());
+        let menu_witness = menu_snapshot.map(|(_, witness)| witness);
         let old_boxes = std::mem::take(&mut self.boxes);
         let old_page = self.boxes_page;
         let old_shown = self.ranges.shown.get();
@@ -458,6 +476,7 @@ impl<D: DataSource> Presenter<D> {
         }
         let pixels = render(self);
         self.display.rendering = false;
+        self.display.menu = None;
         let limits = self.collection_scroll_limits();
         let kernel = self.host.kernel();
         let mut witness = Witness {
@@ -471,6 +490,11 @@ impl<D: DataSource> Presenter<D> {
             viewport: self.viewport,
             scale: self.brush.scale.to_bits(),
             model_scroll: self.painted_collection_scroll(&self.boxes),
+            menu: if self.last_frame_succeeded {
+                menu_witness
+            } else {
+                None
+            },
         };
         if self.last_frame_succeeded {
             let split_active = self.host.navigation.split.active.as_ref();
@@ -709,6 +733,14 @@ impl<D: DataSource> Presenter<D> {
                 self.ranges.shown.set(picture.session);
                 self.publish_ranges();
                 self.display.acknowledged = Some(picture.witness);
+                // A menu opened before its select's first box existed needs one
+                // more frame once that box is acknowledged.
+                if self.menu.is_some()
+                    && self.acknowledged_painted_menu().is_none()
+                    && self.menu_paint().is_some()
+                {
+                    self.dirty = true;
+                }
                 self.scrollbars_shown();
                 self.retire_acknowledged_pointer();
                 self.retire_pointer();

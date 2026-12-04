@@ -913,3 +913,23 @@ fn a_bound_popovers_implied_position_is_written_as_a_popovers() {
         assert!(css(id).contains("position:relative;"), "{}", css(id));
     }
 }
+
+#[test]
+fn anchor_insets_map_to_top_and_bottom_and_refuse_dynamic_style_row() {
+    use exact_kernel::{StyleId, StyleProps, StyleValue};
+    assert_eq!(super::css_property(StyleId::AnchorTop), "top");
+    assert_eq!(super::css_property(StyleId::AnchorBottom), "bottom");
+    assert!(super::style_row(StyleId::AnchorTop as u16, true).is_err());
+    assert!(super::style_row(StyleId::AnchorBottom as u16, true).is_err());
+
+    let mut s = StyleProps::default();
+    s.set_dynamic(
+        StyleId::AnchorTop,
+        &StyleValue::Text("anchor(bottom)".into()),
+    )
+    .unwrap();
+    let (css, skipped) = exact_web::css::css_text_relative(&s, &[]);
+    assert!(skipped.is_empty(), "{skipped:?}");
+    assert!(css.contains("top:anchor(bottom);"), "{css}");
+    assert!(css.contains("position-anchor:auto;"), "{css}");
+}

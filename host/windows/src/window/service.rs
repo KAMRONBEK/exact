@@ -1,6 +1,10 @@
 //! Service scheduled work and choose the next window wake.
 use super::*;
-use crate::wheel::{Delivery, Delta, Report, Run};
+use crate::{
+    accessibility::Event,
+    fullscreen,
+    wheel::{Delivery, Delta, Report, Run},
+};
 use std::cell::{Cell, OnceCell, RefCell};
 use std::rc::Weak;
 use winit::event::{MouseScrollDelta, TouchPhase};
@@ -56,6 +60,203 @@ fn is_editor_input(raw: *const std::ffi::c_void) -> bool {
 }
 
 impl<D: DataSource + Default + 'static> App<D> {
+    pub(super) fn service_event<const DEVELOPMENT: bool>(
+        &mut self,
+        events: &ActiveEventLoop,
+        event: crate::accessibility::Event,
+    ) {
+        let _span = crate::probe::Span::new("user event", 0);
+        if self.ended {
+            return;
+        }
+        if !matches!(event, crate::accessibility::Event::ModalWake) {
+            self.flush_wheel_and_sync();
+        }
+        if matches!(event, crate::accessibility::Event::Close) {
+            self.closing = true;
+            if let Some(window) = &self.window {
+                self.window_event::<DEVELOPMENT>(events, window.id(), WindowEvent::CloseRequested);
+            }
+            return;
+        }
+        match event {
+            crate::accessibility::Event::TrayAccess(request) => {
+                return self.tray_access::<DEVELOPMENT>(events, request)
+            }
+            crate::accessibility::Event::DisplayChanged(display_change) => {
+                let source = if display_change {
+                    fullscreen::UpdateSource::DisplayChange
+                } else {
+                    fullscreen::UpdateSource::External
+                };
+                self.sync_fullscreen(None, source);
+                if let Some(p) = self.presenter.as_mut() {
+                    let mut prefs = p.host().runner().viewport().preferences;
+                    let orientation = crate::displays::orientation();
+                    if prefs.orientation != orientation {
+                        prefs.orientation = orientation;
+                        if let Some(error) = p.set_preferences(prefs) {
+                            eprintln!("exact-windows: {error}");
+                        }
+                    }
+                }
+            }
+            Event::Focus => {
+                self.bring_forward();
+            }
+            Event::Hide => {
+                self.hide_by_app();
+            }
+            Event::Fullscreen(enter) => {
+                self.sync_fullscreen(Some(enter), fullscreen::UpdateSource::Command)
+            }
+            Event::Agent(ref line, ref reply) if DEVELOPMENT => {
+                // The stdio thread closes the loop after it flushes the final reply.
+                drop(reply.send(self.agent_answer(line)));
+            }
+            Event::AgentClosed if DEVELOPMENT => {
+                self.end();
+                events.exit();
+                return;
+            }
+            _ => {}
+        }
+        if let crate::accessibility::Event::Timer(fired) = event {
+            if counters::enabled() {
+                self.service_causes |= counters::TIMER;
+            }
+            self.deliver_timer(fired, self.now());
+            self.serve_if_ready::<DEVELOPMENT>(events, self.modal.active());
+            return;
+        }
+        if matches!(event, crate::accessibility::Event::ModalWake) {
+            if counters::enabled() {
+                self.service_causes |= counters::TIMER;
+            }
+            if self.wheel.waiting() && self.reconcile_wheel_wait(events, None) {
+                self.serve::<DEVELOPMENT>(events, false);
+                if self.ended {
+                    return;
+                }
+            }
+            // Requesting another WM_PAINT is insufficient inside a native
+            // modal loop. Consume its deadline in this dispatched callback.
+            let result = self.draw::<DEVELOPMENT>(events);
+            if counters::enabled() {
+                self.service_causes &= !counters::TIMER;
+                self.service_causes |= counters::DRAW;
+            }
+            let modal_served = match result {
+                Ok(served) => served,
+                Err(error) => {
+                    self.fail(events, error);
+                    return;
+                }
+            };
+            self.serve_if_ready::<DEVELOPMENT>(events, self.modal.active() && !modal_served);
+            return;
+        }
+        // Service executor, image, tray, appearance and hatch wakes before the next input.
+        if matches!(event, crate::accessibility::Event::Wake) && counters::enabled() {
+            self.service_causes |= counters::WORKER;
+        }
+        if let crate::accessibility::Event::Access(event) = event {
+            if let (Some(access), Some(p), Some(window)) =
+                (&mut self.accessibility, &mut self.presenter, &self.window)
+            {
+                if event.window_id != window.id() {
+                    return;
+                }
+                Self::input_time(p, self.started, self.config.agent);
+                access.event(
+                    p,
+                    window,
+                    self.title.caption(&self.name),
+                    event.window_event,
+                );
+            }
+        }
+        self.serve_if_ready::<DEVELOPMENT>(events, self.modal.active());
+    }
+
+    pub(super) fn sync_fullscreen(
+        &mut self,
+        request: Option<bool>,
+        source: fullscreen::UpdateSource,
+    ) {
+        let now = self.now();
+        let (Some(window), Some(presenter)) = (&self.window, &mut self.presenter) else {
+            return;
+        };
+        let Some(native) = fullscreen::native::NativeWindow::new(
+            window,
+            self.hidden,
+            self.titlebar.as_ref().is_some_and(|bar| bar.enabled()),
+            self.min_size,
+        ) else {
+            return;
+        };
+        let bar = self.titlebar.as_ref();
+        let caret = &mut self.caret;
+        let scale = &mut self.scale;
+        let rolled_back = self.fullscreen.sync(
+            &native,
+            presenter,
+            request,
+            self.pending_show.is_some(),
+            source,
+            |fullscreen, presenter, source| {
+                fit_window_viewport(
+                    fullscreen, window, bar, caret, scale, presenter, now, source,
+                )
+            },
+        );
+        if rolled_back {
+            presenter.repaint();
+            window.request_redraw();
+        }
+    }
+
+    pub(super) fn fit_viewport(
+        &mut self,
+        source: fullscreen::UpdateSource,
+    ) -> Result<bool, String> {
+        debug_assert_eq!(source, fullscreen::UpdateSource::Draw);
+        let now = self.now();
+        let (Some(window), Some(presenter)) = (&self.window, &mut self.presenter) else {
+            return Ok(true);
+        };
+        fit_draw_viewport(
+            &mut self.fullscreen,
+            window,
+            self.titlebar.as_ref(),
+            &mut self.caret,
+            &mut self.scale,
+            presenter,
+            now,
+        )
+    }
+
+    /// Announce agent readiness once first pixel has activated the presenter (and after the first
+    /// presented frame on a visible launch), never before hatches connect.
+    pub(super) fn maybe_start_agent<const DEVELOPMENT: bool>(&mut self, events: &ActiveEventLoop) {
+        if !DEVELOPMENT || self.ended || self.failed || self.agent_ready.is_none() {
+            return;
+        }
+        if !agent::ready_to_announce(self.presenter.as_ref(), self.hidden, self.frames) {
+            return;
+        }
+        if self.hidden {
+            if let Some(p) = &mut self.presenter {
+                p.sync_surfaces();
+            }
+        }
+        let boot_error = self.agent_ready.take().flatten();
+        if let Err(error) = agent::start(self, boot_error.as_deref()) {
+            self.fail(events, error);
+        }
+    }
+
     pub(super) fn queue_wheel(&mut self, delta: MouseScrollDelta, phase: TouchPhase) {
         let at_ms = self.now();
         self.sync_wheel_input();
@@ -120,11 +321,8 @@ impl<D: DataSource + Default + 'static> App<D> {
     }
 
     fn frame_schedule(&self) -> FrameSchedule {
-        let continuous = self.frame_limit.is_some()
-            || self
-                .presenter
-                .as_ref()
-                .is_some_and(|p| p.wants_display_frames() || p.needs_animation_frame());
+        let continuous =
+            agent::continuous_frames(self.presenter.as_ref(), self.frame_limit, self.config.agent);
         let unpaced =
             self.frame_limit.is_some() && std::env::var_os("EXACT_AGENT_WINDOW_UNPACED").is_some();
         // A task can wake the loop from its own frame. Keep the next tick at
@@ -139,11 +337,14 @@ impl<D: DataSource + Default + 'static> App<D> {
         }
     }
 
-    pub(super) fn admit_frame(&mut self, events: &ActiveEventLoop) -> Option<Instant> {
-        self.admit_frame_with(events, Instant::now)
+    pub(super) fn admit_frame<const DEVELOPMENT: bool>(
+        &mut self,
+        events: &ActiveEventLoop,
+    ) -> Option<Instant> {
+        self.admit_frame_with::<DEVELOPMENT>(events, Instant::now)
     }
 
-    pub(super) fn admit_frame_with(
+    pub(super) fn admit_frame_with<const DEVELOPMENT: bool>(
         &mut self,
         events: &ActiveEventLoop,
         mut clock: impl FnMut() -> Instant,
@@ -157,7 +358,7 @@ impl<D: DataSource + Default + 'static> App<D> {
         if schedule.defer(now, &mut self.redraw_pending) {
             if self.wheel.waiting() && self.reconcile_wheel_wait(events, Some(schedule.admit(now)))
             {
-                self.serve(events, false);
+                self.serve::<DEVELOPMENT>(events, false);
             }
             return None;
         }
@@ -178,10 +379,10 @@ impl<D: DataSource + Default + 'static> App<D> {
         Some(now)
     }
 
-    pub(super) fn wake_wheel(&mut self, events: &ActiveEventLoop) {
+    pub(super) fn wake_wheel<const DEVELOPMENT: bool>(&mut self, events: &ActiveEventLoop) {
         if self.wheel.waiting() {
             if self.reconcile_wheel_wait(events, None) {
-                self.serve(events, false);
+                self.serve::<DEVELOPMENT>(events, false);
             } else {
                 if let Some(window) = &self.window {
                     window.request_redraw();
@@ -223,13 +424,14 @@ impl<D: DataSource + Default + 'static> App<D> {
         }
         let pads_active = self.focused && !self.minimized && p.has_gamepad_input();
         let instant = |ms: f64| self.started + Duration::from_secs_f64((ms / 1000.).max(0.));
-        self.service_wake = crate::wheel::service_deadline(p, self.timers.next_delivery())
-            .map(instant)
-            .into_iter()
-            .chain(pads_active.then(|| self.pads.next_poll(now)))
-            .chain(p.collect_painter_retirement(now))
-            .chain(self.presents.next_poll())
-            .min();
+        self.service_wake =
+            crate::wheel::service_deadline(p, self.timers.next_delivery(), self.config.agent)
+                .map(instant)
+                .into_iter()
+                .chain(pads_active.then(|| self.pads.next_poll(now)))
+                .chain(p.collect_painter_retirement(now))
+                .chain(self.presents.next_poll())
+                .min();
         if self.service_wake_due() {
             return true;
         }
@@ -237,10 +439,14 @@ impl<D: DataSource + Default + 'static> App<D> {
         false
     }
 
-    pub(super) fn serve_if_ready(&mut self, events: &ActiveEventLoop, before_sleep: bool) {
+    pub(super) fn serve_if_ready<const DEVELOPMENT: bool>(
+        &mut self,
+        events: &ActiveEventLoop,
+        before_sleep: bool,
+    ) {
         // An empty message queue can occur between reports even before a paint.
         if !self.wheel.waiting() {
-            self.serve(events, before_sleep);
+            self.serve::<DEVELOPMENT>(events, before_sleep);
             return;
         }
         let now = Instant::now();
@@ -253,7 +459,7 @@ impl<D: DataSource + Default + 'static> App<D> {
             }
         }
         if self.reconcile_wheel_wait(events, frame) {
-            self.serve(events, before_sleep);
+            self.serve::<DEVELOPMENT>(events, before_sleep);
         }
     }
 
@@ -294,7 +500,11 @@ impl<D: DataSource + Default + 'static> App<D> {
     }
 
     /// Once the app starts to end, its timers and commands can no longer run.
-    pub(super) fn serve(&mut self, events: &ActiveEventLoop, before_sleep: bool) {
+    pub(super) fn serve<const DEVELOPMENT: bool>(
+        &mut self,
+        events: &ActiveEventLoop,
+        before_sleep: bool,
+    ) {
         if self.ended {
             return;
         }
@@ -307,6 +517,7 @@ impl<D: DataSource + Default + 'static> App<D> {
             return;
         }
         self.unshown_first_pixel();
+        self.maybe_start_agent::<DEVELOPMENT>(events);
         self.wait(events, before_sleep, |p| {
             (p.painter_retry_deadline(), p.painter_present_deadline())
         });
@@ -333,17 +544,20 @@ impl<D: DataSource + Default + 'static> App<D> {
         self.field_edits(self.now());
         if let Some(p) = self.presenter.as_mut() {
             p.timer_visibility(self.minimized || self.occluded || self.hidden);
-            if let Some(e) = p.follow_local_offset() {
-                eprintln!("exact-windows: {e}");
-            }
-            let now = self.started.elapsed().as_secs_f64() * 1000.0;
-            if p.wake_due_ms().is_some_and(|due| due <= now) {
-                if let Some(e) = p.advance(now) {
+            if !self.config.agent {
+                if let Some(e) = p.follow_local_offset() {
                     eprintln!("exact-windows: {e}");
+                }
+                let now = self.started.elapsed().as_secs_f64() * 1000.0;
+                if p.wake_due_ms().is_some_and(|due| due <= now) {
+                    if let Some(e) = p.advance(now) {
+                        eprintln!("exact-windows: {e}");
+                    }
                 }
             }
             // Deliver nonvisual effects even when this turn needs no presentation
-            if let Some(e) = p.pump(self.started.elapsed().as_secs_f64() * 1000.0) {
+            let pump_now = agent::service_now_ms(p, self.started, self.config.agent);
+            if let Some(e) = p.pump(pump_now) {
                 eprintln!("exact-windows: {e}");
             }
             p.run_commands(D::default);
@@ -359,7 +573,7 @@ impl<D: DataSource + Default + 'static> App<D> {
             crate::orientation::apply(p);
             p.hatch_turn();
             p.poll_images();
-            if before_sleep {
+            if before_sleep && !self.config.agent {
                 if let Some(e) = p.admit_idle_timer(self.started.elapsed().as_secs_f64() * 1000.0) {
                     eprintln!("exact-windows: {e}");
                 }
@@ -392,7 +606,7 @@ impl<D: DataSource + Default + 'static> App<D> {
             p.forget_pads();
         }
         if pads_active {
-            let at = self.started.elapsed().as_secs_f64() * 1000.;
+            let at = agent::service_now_ms(p, self.started, self.config.agent);
             self.pads.poll(
                 Instant::now(),
                 crate::pads::read,
@@ -410,16 +624,16 @@ impl<D: DataSource + Default + 'static> App<D> {
                 }
             }
         }
+        let timers_now = agent::service_now_ms(p, self.started, self.config.agent);
         if let Err(e) = self.timers.update(
             p.native_timer_generation(),
             p.host().runner().native_timers(),
-            self.started.elapsed().as_secs_f64() * 1000.0,
+            timers_now,
         ) {
             self.fail(events, e);
             return;
         }
-        let animated = p.wants_display_frames() || p.needs_animation_frame();
-        let continuous = self.frame_limit.is_some() || animated;
+        let continuous = agent::continuous_frames(Some(p), self.frame_limit, self.config.agent);
         let unpaced =
             self.frame_limit.is_some() && std::env::var_os("EXACT_AGENT_WINDOW_UNPACED").is_some();
         let (retry, present) = deadlines(p);
@@ -429,17 +643,24 @@ impl<D: DataSource + Default + 'static> App<D> {
             present,
         };
         let now = Instant::now();
-        let redraw = visible
-            .then(|| schedule.redraw(now, p.dirty() || continuous || self.redraw_pending))
+        let draw_refused = self.fullscreen.draw_refused(p);
+        let retry_refused = !draw_refused && self.fullscreen.has_refused_draw();
+        let redraw = (visible && !draw_refused)
+            .then(|| {
+                schedule.redraw(
+                    now,
+                    p.dirty() || continuous || self.redraw_pending || retry_refused,
+                )
+            })
             .flatten();
         // Only an app with an input canvas needs controller discovery wakes.
         let pad_poll = pads_active.then(|| self.pads.next_poll(now));
-        let caret = (self.focused && visible && !p.dirty() && !animated)
+        let caret = agent::caret_eligible(p, self.focused, visible)
             .then(|| self.caret.deadline())
             .flatten();
         let instant = |ms: f64| self.started + Duration::from_secs_f64((ms / 1000.).max(0.));
-        self.service_wake = p
-            .wake_due_ms()
+        let live_due = (!self.config.agent).then(|| p.wake_due_ms()).flatten();
+        self.service_wake = live_due
             .map(instant)
             .into_iter()
             .chain(self.timers.next_delivery().map(instant))
@@ -518,5 +739,84 @@ impl<D: DataSource> App<D> {
                 self.cursor = CursorIcon::Default;
             }
         }
+    }
+}
+
+fn window_frame(window: &Window, bar: Option<&titlebar::TitleBar>) -> fullscreen::WindowFrame {
+    let size = window.inner_size();
+    fullscreen::WindowFrame {
+        pixel_size: (size.width, size.height),
+        scale: window.scale_factor(),
+        minimized: window.is_minimized() == Some(true),
+        overlay: bar.is_some_and(|bar| bar.enabled()),
+        measured_area: bar.and_then(|bar| bar.area()),
+    }
+}
+
+fn apply_published_scale<D: DataSource>(
+    window: &Window,
+    caret: &mut crate::caret::Caret,
+    current_scale: &mut f64,
+    presenter: &mut Presenter<D>,
+    scale: f64,
+) {
+    caret.clear();
+    *current_scale = scale;
+    presenter.set_drag_slop(file_drop::drag_slop(scale));
+    window.request_redraw();
+}
+
+#[allow(clippy::too_many_arguments)]
+fn fit_window_viewport<D: DataSource>(
+    fullscreen: &mut WindowFullscreen<fullscreen::native::Placement>,
+    window: &Window,
+    bar: Option<&titlebar::TitleBar>,
+    caret: &mut crate::caret::Caret,
+    current_scale: &mut f64,
+    presenter: &mut Presenter<D>,
+    now: f64,
+    source: fullscreen::UpdateSource,
+) -> Result<(), String> {
+    let size = window.inner_size();
+    if window.is_minimized() == Some(true) || size.width == 0 || size.height == 0 {
+        return Ok(());
+    }
+    if let Some(bar) = bar {
+        bar.fit(window, presenter)?;
+    }
+    let frame = window_frame(window, bar);
+    if let Some(scale) =
+        fullscreen.publish_display(presenter, now, *current_scale, frame, source)?
+    {
+        apply_published_scale(window, caret, current_scale, presenter, scale);
+    }
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn fit_draw_viewport<D: DataSource>(
+    fullscreen: &mut WindowFullscreen<fullscreen::native::Placement>,
+    window: &Window,
+    bar: Option<&titlebar::TitleBar>,
+    caret: &mut crate::caret::Caret,
+    current_scale: &mut f64,
+    presenter: &mut Presenter<D>,
+    now: f64,
+) -> Result<bool, String> {
+    let size = window.inner_size();
+    if window.is_minimized() == Some(true) || size.width == 0 || size.height == 0 {
+        return Ok(true);
+    }
+    if let Some(bar) = bar {
+        bar.fit(window, presenter)?;
+    }
+    let frame = window_frame(window, bar);
+    match fullscreen.publish_draw(presenter, now, *current_scale, frame) {
+        fullscreen::DrawFit::Ready(Some(scale)) => {
+            apply_published_scale(window, caret, current_scale, presenter, scale);
+            Ok(true)
+        }
+        fullscreen::DrawFit::Ready(None) => Ok(true),
+        fullscreen::DrawFit::Refused => Ok(false),
     }
 }

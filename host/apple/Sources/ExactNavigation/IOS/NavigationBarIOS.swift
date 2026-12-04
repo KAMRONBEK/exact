@@ -829,8 +829,9 @@ extension NavigationHost {
                 c.barNodes = shape.placed
                 for node in c.barNodes { node.isHidden = true }
             }
-            // A picture a face draws (an avatar's photo) loads although its header is hidden.
-            c.barPictures = (shape.leading + shape.trailing).compactMap { $0.badge?.pictureNode }
+            // A picture a face draws (a bar item's or title avatar's photo) loads although its header is hidden.
+            let titlePicture = HeaderShape.presented(shape.group, segments: shape.segments)?.avatar?.pictureNode
+            c.barPictures = (shape.leading + shape.trailing).compactMap { $0.badge?.pictureNode } + (titlePicture.map { [$0] } ?? [])
             for id in c.barPictures { presenter.views[id]?.drawnByBar = true }
             if !c.barPictures.isEmpty { presenter.session?.rasters?.visibilityChanged() }
         }

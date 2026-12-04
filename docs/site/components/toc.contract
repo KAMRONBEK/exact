@@ -105,7 +105,7 @@ component Rail
     voted: string
     vote: action
   view
-    nav aria-label="Page" inert=(not roomy) width=atLeast(roomyFrom(), "13rem") overflow="hidden" flex-shrink=0 margin-left=atLeast(roomyFrom(), "56px") padding=`${atLeast(roomyFrom(), "4px")} 0 0 ${atLeast(roomyFrom(), "8px")}` position="sticky" top=24 align-self="flex-start" testId="toc"
+    nav aria-label="Page" inert=(not roomy) width=atLeast(roomyFrom(), "13rem") overflow="hidden" flex-shrink=0 margin-left=atLeast(roomyFrom(), "56px") padding=`${atLeast(roomyFrom(), "4px")} 0 0 ${atLeast(roomyFrom(), "8px")}` position="sticky" top=36 align-self="flex-start" testId="toc"
       column gap=24
         Helpful(href=page.feedbackUrl, voted=voted, vote=vote, place="")
         if page.toc.length > 0

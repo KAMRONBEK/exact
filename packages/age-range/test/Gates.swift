@@ -6,7 +6,7 @@ import Foundation
 @main
 private struct GateTests {
     static func main() {
-        let context = ExactPackageContext(agent: true, session: "gates", changed: { _ in }, log: { _ in }, now: { 0 }, emit: { _, _ in })
+        let context = ExactPackageContext(agent: true, session: "gates", changed: { _ in }, log: { _ in }, now: { 0 }, emit: { _, _, _ in })
         let module = AgeRangeModule(context: context)
         let cases: [([Double], String?)] = [
             ([13], nil),

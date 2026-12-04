@@ -517,6 +517,10 @@ impl StyleValue<'_> {
         style: StyleId,
         admits_auto: bool,
     ) -> Result<Dimension, StyleValueError> {
+        if matches!(self, StyleValue::Text(text) if crate::position_try::anchor::refuses_bound(style, text))
+        {
+            return Err(StyleValueError::BadAnchorInset { style });
+        }
         let value = match self {
             StyleValue::Number(n) if (*n as f32).is_finite() => Ok(Dimension::Points(*n as f32)),
             StyleValue::Percent(p) if (*p as f32).is_finite() => Ok(Dimension::Percent(*p as f32)),
@@ -931,27 +935,12 @@ impl ColorValue {
     /// `light-dark()` of two legacy colours; a reference is not valid inside
     /// one (LLP 1095 D1).
     pub(crate) fn parse_pair(text: &str) -> Option<ColorValue> {
-        let inner = text.trim().strip_prefix("light-dark(")?.strip_suffix(')')?;
-        let comma = top_level_comma(inner)?;
+        let (light, dark) = exact_color::light_dark(text.trim())?;
         Some(ColorValue::LightDark(
-            Color::parse(&inner[..comma])?,
-            Color::parse(&inner[comma + 1..])?,
+            Color::parse(light)?,
+            Color::parse(dark)?,
         ))
     }
-}
-
-/// The comma between two colours, not one inside an `rgb()`.
-pub(crate) fn top_level_comma(inner: &str) -> Option<usize> {
-    let mut depth = 0;
-    inner.find(|c| {
-        match c {
-            '(' => depth += 1,
-            ')' => depth -= 1,
-            ',' if depth == 0 => return true,
-            _ => {}
-        }
-        false
-    })
 }
 
 impl From<Color> for ColorValue {

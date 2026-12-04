@@ -1,10 +1,25 @@
 //! What data can give the plan's elements (LLP 1047.003 D1).
 
 use super::{decides_tag, literal};
-use exact_kernel::{NodeType, PropId};
+use exact_kernel::{NodeType, PropId, StyleId};
 use exact_plan::{BindingKind, Plan};
 use exact_web::host::template::{attributes_by_data, tags_by_data};
 use std::collections::BTreeSet;
+
+/// A folded anchor query in a plain inset row still requires a runtime effect to journal its refusal.
+pub(crate) fn binding_literal(
+    plan: &Plan,
+    b: &exact_plan::BindingsRow,
+) -> Option<exact_plan::Value> {
+    literal(plan, plan.code(b.expr)).filter(|v| {
+        b.kind != BindingKind::Style
+            || !StyleId::from_bit(b.id as u32)
+                .zip(v.as_str())
+                .is_some_and(|(row, text)| {
+                    exact_kernel::position_try::anchor::refuses_bound(row, text)
+                })
+    })
+}
 
 /// Page-style tokens for every tag a bound prop can select and every attribute
 /// the web host can derive from a bound row. The build keeps their CSS whether
@@ -18,7 +33,7 @@ pub fn bound_tokens(plan: &Plan) -> BTreeSet<String> {
         let mut bound = false;
         for row in node.bindings.iter().map(|b| plan.binding(b)) {
             if !matches!(row.kind, BindingKind::Prop | BindingKind::Style)
-                || literal(plan, plan.code(row.expr)).is_some()
+                || binding_literal(plan, &row).is_some()
             {
                 continue;
             }

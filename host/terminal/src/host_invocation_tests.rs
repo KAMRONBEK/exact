@@ -218,6 +218,23 @@ fn a_unicode_url_is_checked_without_slicing_a_character() {
 }
 
 #[test]
+fn the_terminal_refuses_window_full_screen_by_name() {
+    let plan = contract::compile(
+        "component App\n  action enter\n    requestFullscreen()\n    exitFullscreen()\n  view\n    button press=enter id=\"full\"\n      text \"Full Screen\"\n",
+    )
+    .unwrap();
+    let mut host = Host::boot(plan, (), Mode::Fullscreen, 80, 24).unwrap();
+    press(&mut host, "full");
+    for name in ["requestFullscreen", "exitFullscreen"] {
+        let refusal = format!("{name} refused: this host has no window");
+        assert!(
+            host.runner.journal().any(|line| line.contains(&refusal)),
+            "{refusal}"
+        );
+    }
+}
+
+#[test]
 fn a_route_panel_reports_which_presentation_the_terminal_cannot_open() {
     let plan = contract::compile(
         r#"component App

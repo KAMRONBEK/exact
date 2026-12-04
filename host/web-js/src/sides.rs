@@ -36,7 +36,7 @@ impl Em<'_> {
         else {
             return Ok(());
         };
-        let fixed = |o: &BindingsRow| style::literal(plan, plan.code(o.expr)).is_some();
+        let fixed = |o: &BindingsRow| style::binding_literal(plan, o).is_some();
         'pair: {
             if b.written && other.is_none_or(fixed) {
                 let getter = self.bound(i, e, b, scope)?;

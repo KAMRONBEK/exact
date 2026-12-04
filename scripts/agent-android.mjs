@@ -22,8 +22,8 @@ import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync,
 import { createConnection } from 'node:net';
 import { homedir, tmpdir, userInfo } from 'node:os';
 import { basename, dirname, resolve } from 'node:path';
-import { adbInstallError, pushDrops, readerReply, readerScreenshotReply } from './agent-android-requests.mjs';
-import { within } from './paths.mjs';
+import { adbInstallError, relaySession } from './agent-android-requests.mjs';
+import { within, writeStream } from './paths.mjs';
 import { packageDirectories } from './cargo-dep-info.mjs';
 import { parseColour, schemeColours } from './scheme-colours.mjs';
 import { missingDependencies } from './package-libraries.mjs';
@@ -49,6 +49,7 @@ import { decodePng, encodePng } from './png.mjs';
 import { LAYER, MASKABLE, iconBackgroundOverride, writeIconBackground } from './android-icon-background.mjs';
 import { packageStaticTrees } from '../host/web/serve.mjs';
 import { takeLock } from '../host/web/build-lock.mjs';
+import { applyScaledBuildJobs, withSlotSync } from './build-slots.mjs';
 
 /** The oldest Android the binary runs on (the NDK's clang wrapper names it). */
 const API = ANDROID_MIN_API;
@@ -668,8 +669,9 @@ async function relay([serial, id, vars, encodedLease]) {
   const tool = adb(), sh = (...args) => spawnSync(tool, ['-s', serial, ...args], { encoding: 'utf8' });
   const name = `exact-agent-${process.pid}`, lease = JSON.parse(encodedLease);
   const drops = `/data/local/tmp/exact/${id}/drops-${process.pid}`; // a drag in's files, where the app reads a plan
-  let port, logs, cleaned = false, released = true, connected = false, turn = Promise.resolve(), buffered = '';
-  let input = data => { buffered += data; };
+  let port, logs, socket, cleaned = false, released = true, buffered = '', exiting = false;
+  const pendingWrites = new Set();
+  let input = data => { buffered += data; }, onEnd = () => done(0);
   const cleanup = () => {
     if (cleaned) return released;
     cleaned = true;
@@ -680,10 +682,26 @@ async function relay([serial, id, vars, encodedLease]) {
     if (!releaseReverse(tool, serial, lease)) released = false;
     return released;
   };
-  const done = code => { process.exit(cleanup() ? (code === 0 ? 0 : RELAY_CLEANED_ERROR) : 1); };
+  const say = (line) => {
+    if (exiting) return;
+    const writing = writeStream(process.stdout, `${line}\n`);
+    pendingWrites.add(writing);
+    writing.finally(() => { pendingWrites.delete(writing); });
+  };
+  const done = (code) => {
+    if (exiting) return;
+    exiting = true;
+    let status;
+    try { status = cleanup() ? (code === 0 ? 0 : RELAY_CLEANED_ERROR) : 1; }
+    catch (error) { exiting = false; throw error; }
+    process.stdin.pause();
+    socket?.destroy();
+    if (!pendingWrites.size) process.exit(status);
+    Promise.all([...pendingWrites]).then(() => process.exit(status));
+  };
   process.stdin.setEncoding('utf8');
   process.stdin.on('data', data => input(data));
-  process.stdin.on('end', () => { if (connected) turn.then(() => done(0)); else done(0); });
+  process.stdin.on('end', () => onEnd());
   if (process.stdin.readableEnded) return done(0);
   try {
     // EXACT_AGENT_INTENT: `am start` words the launch carries besides the drive's, for a drive that starts the app
@@ -709,44 +727,21 @@ async function relay([serial, id, vars, encodedLease]) {
     trackAdbPipe(logs);
     logs.stdout.pipe(process.stderr);
     // The app opens its socket as its activity is made; the forward connects when it is there.
-    let socket;
     for (let tries = 0; !socket; tries++) {
       socket = await new Promise((r) => { const c = createConnection(port, '127.0.0.1', () => r(c)); c.once('error', () => r(null)); });
       if (!socket && tries > 50) throw new Error(`the reader opened no agent socket (${name}): is the APK built from a tree that has AgentDrive?`);
       if (!socket) await new Promise((r) => setTimeout(r, 100));
     }
-    // Lines from the app, in order: each goes to whoever waits for one.
-    const waiting = [], ready = [];
-    let rest = '';
-    socket.setEncoding('utf8');
-    socket.on('data', (d) => { const lines = (rest + d).split('\n'); rest = lines.pop(); for (const l of lines) (waiting.shift() ?? ((x) => ready.push(x)))(l); });
-    socket.on('close', () => done(1));
-    socket.on('error', () => done(1));
-    const answer = () => ready.length ? Promise.resolve(ready.shift()) : new Promise((r) => waiting.push(r));
-    if (storedSeed) socket.write(JSON.stringify({ op: 'seed', stored: storedSeed }) + '\n');
-    const say = (line) => process.stdout.write(line + '\n');
-    say(await answer()); // the app's `ready`
-    connected = true;
-    let pending = '';
-    const one = async (line) => {
-      let req = null;
-      try { req = JSON.parse(line); } catch {}
-      if (req?.op === 'quit') return done(0);
-      const dropped = pushDrops(req, drops, sh);
-      if (dropped.error) return say(JSON.stringify(dropped));
-      if (dropped.request) line = JSON.stringify(dropped.request);
-      if (req?.op !== 'screenshot') return say(await readerReply(req, (next = line) => {
-        socket.write(next + '\n');
-        return answer();
-      }, Bun.sleep, sh));
-      if (req.film) return say(JSON.stringify({ error: 'the reader carrier films nothing: its picture is a screencap of the device' }));
-      await new Promise((r) => setTimeout(r, SHOT_SETTLE_MS));
-      const shot = sh('shell', `screencap -p ${quote(req.path)}`);
-      say(JSON.stringify(await readerScreenshotReply(req.path, shot, (next) => { socket.write(next + '\n'); return answer(); })));
-    };
-    input = d => { const lines = (pending + d).split('\n'); pending = lines.pop(); for (const l of lines) if (l.trim()) turn = turn.then(() => one(l)); };
-    input(buffered); buffered = '';
-    await new Promise(() => {}); // The socket or stdin ends the relay through done().
+    await relaySession({
+      socket, storedSeed, drops, sh, quote, say, done, settleMs: SHOT_SETTLE_MS,
+      onReady: (push, endInput) => {
+        input = push;
+        onEnd = endInput;
+        const seed = buffered;
+        buffered = '';
+        return seed;
+      },
+    });
   } catch (error) { console.error(error.message); done(1); }
   finally { cleanup(); }
 }
@@ -807,13 +802,13 @@ const planUses = (out) => out && existsSync(resolve(out, 'uses.txt')) ? readFile
 /** How the reader's Gradle wrapper starts on `platform`. Windows cannot run the POSIX `gradlew`, and Bun starts a `.bat`
  * only through cmd.exe, which would reparse every argument: there the JDK runs the wrapper jar with the arguments
  * `gradlew` gives it, JAVA_OPTS and GRADLE_OPTS among them (JAVA_HOME's java, else the one on PATH). */
-export function gradleWrapper(platform = process.platform, env = process.env) {
-  if (platform !== 'win32') return [resolve(READER, 'gradlew')];
+export function gradleWrapper(platform = process.platform, env = process.env, reader = READER) {
+  if (platform !== 'win32') return [resolve(reader, 'gradlew')];
   // gradlew.bat drops the quotes a `set JAVA_HOME="C:\Program Files\…"` stores in the variable.
   const home = env.JAVA_HOME?.replaceAll('"', '');
   const java = home ? resolve(home, 'bin', 'java.exe') : 'java.exe';
   return [java, '-Xmx64m', '-Xms64m', ...jvmOptions(env.JAVA_OPTS, 'JAVA_OPTS'), ...jvmOptions(env.GRADLE_OPTS, 'GRADLE_OPTS'),
-    '-Dorg.gradle.appname=gradlew', '-jar', resolve(READER, 'gradle/wrapper/gradle-wrapper.jar')];
+    '-Dorg.gradle.appname=gradlew', '-jar', resolve(reader, 'gradle/wrapper/gradle-wrapper.jar')];
 }
 
 /** A JVM options variable as java.exe sees it under gradlew.bat, which expands `%JAVA_OPTS% %GRADLE_OPTS%` unquoted onto
@@ -1237,13 +1232,13 @@ export function mavenLocksPresent(app, maven) {
 
 /** Gradle reads verification metadata only from its root project. A build or a lock report holds that
  * location until Gradle exits. The writer resolves cold so a fresh build can verify every download. */
-export function mavenGraph(app, writeLocks, maven, env, repos = []) {
-  const placed = resolve(READER, 'gradle/verification-metadata.xml');
+export function mavenGraph(app, writeLocks, maven, env, repos = [], reader = READER) {
+  const placed = resolve(reader, 'gradle/verification-metadata.xml');
   if (!maven.length) return { args: [], env: {}, kept() {}, done() {} };
   if (writeLocks && repos.length) console.error(mavenRepositoryProvenance(repos));
   const lock = resolve(app.dir, 'gradle.lockfile'), checksums = resolve(app.dir, 'gradle-verification.xml');
-  mkdirSync(resolve(READER, '.gradle'), { recursive: true });
-  const release = takeLock(resolve(READER, '.gradle/verification.lock'), { waitMs: Infinity });
+  mkdirSync(resolve(reader, '.gradle'), { recursive: true });
+  const release = takeLock(resolve(reader, '.gradle/verification.lock'), { waitMs: Infinity });
   let home;
   const done = () => {
     try { rmSync(placed, { force: true }); if (home) rmSync(home, { recursive: true, force: true }); }
@@ -1257,7 +1252,7 @@ export function mavenGraph(app, writeLocks, maven, env, repos = []) {
   return {
     args: [`-Pmaven=${maven.join(',')}`, ...(repos.length ? [`-PmavenRepositories=${JSON.stringify(repos)}`] : []), `-PmavenLock=${lock}`, `-PandroidLockCommand=${androidLockCommand(app)}`, ...(writeLocks ? ['--write-locks', '--write-verification-metadata', 'sha256'] : ['--dependency-verification=strict'])],
     env: home ? { GRADLE_USER_HOME: home } : {},
-    kept() { if (writeLocks && existsSync(placed)) copyFileSync(placed, checksums); },
+    kept() { if (writeLocks && existsSync(placed)) writeFileSync(checksums, readFileSync(placed, 'utf8').replaceAll('\r\n', '\n')); },
     done,
   };
 }
@@ -1483,7 +1478,7 @@ if (import.meta.main && process.argv[2] === 'reverse') {
     if (absent.length) { console.error(`${app.name} depends on ${absent.join(', ')}, which ${absent.length > 1 ? 'are' : 'is'} not installed: run bun install`); process.exit(1); }
     if (install) try { androidDevice(); } catch (error) { if (!/^no Android device/.test(error.message)) { console.error(error.message); process.exit(1); } }
     const started = Date.now(), opt = args.indexOf('--optimize'), prod = androidProduction(app, opt >= 0 ? args[opt + 1] : undefined);
-    const apk = buildApk(app, env, bundle || args.includes('--release') ? prod.profile : HOST_DEV, args.includes('--write-locks'), bundle, abis, args.includes('--split-bake'));
+    const apk = withSlotSync('native-build', { label: `${app.name} (android)`, worktree: app.dir }, () => buildApk(app, applyScaledBuildJobs(env).env, bundle || args.includes('--release') ? prod.profile : HOST_DEV, args.includes('--write-locks'), bundle, abis, args.includes('--split-bake')));
     if (!apk) process.exit(1);
     console.log(apk);
     // `--json`'s object once the install is done: `installed` names the device, or is null when none was ready.
@@ -1493,7 +1488,7 @@ if (import.meta.main && process.argv[2] === 'reverse') {
     process.exit(code);
   }
   const [cmd, ...rest] = androidBuild(app, hostBin), binary = androidBinary(app, hostBin, false);
-  const built = spawnSync(...androidCargo(cmd, rest, { cwd: app.workspace ?? app.dir, env, stdio: 'inherit' }));
+  const built = withSlotSync('native-build', { label: `${app.name} (android-headless)`, worktree: app.dir }, () => spawnSync(...androidCargo(cmd, rest, { cwd: app.workspace ?? app.dir, env: applyScaledBuildJobs(env).env, stdio: 'inherit' })));
   if (built.status === 0 && !existsSync(binary)) { console.error(`the Android build did not make ${binary}`); process.exit(1); }
   if (built.status === 0) { recordBuiltSettings(binary, app); console.log(binary); if (args.includes('--json')) reportBuilt({ path: binary, target: 'android', trust: process.env.EXACT_UPDATE_TRUST ?? 'development' }); }
   process.exit(built.status ?? 1);

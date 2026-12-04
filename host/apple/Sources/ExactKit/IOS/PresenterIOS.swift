@@ -28,6 +28,7 @@ package final class Presenter {
     #endif
     var autofocusProcessed: Set<ObjectIdentifier> = []
     weak var autofocusedThisTurn: NodeView? // taken out of the window this turn, it has not had its autofocus (NodeViewIOS)
+    weak var svgFontsText: AnyObject?
     package var pressHandoff: PressHandoff? // the press whose work may hand its control's focus on (PressHandoffIOS)
     /// While a batch a person's input caused is presented, when it was marked
     /// (`Batch.input`): a glass that joins a group then materializes.
@@ -886,7 +887,8 @@ package final class Presenter {
         let anchorFocus = scrollers.isEmpty ? nil : focusedNode
         if capturedScrolls { for id in scrollers where !collections.owns(id) { views[id]?.captureScrollPosition(focused: anchorFocus) } }
         if let e = batch.error { FileHandle.standardError.write(Data("exact: \(e)\n".utf8)) }
-        if let text = session?.text {
+        if let text = session?.text, svgFontsText !== text {
+            svgFontsText = text
             // SVG text shapes with the session's fonts (LLP 1055.000 D11).
             svg?.useFonts { [weak text] size, weight, family, italic in
                 (text?.font(size: size, weight: weight, family: family, italic: italic)).map { $0 as CTFont }
@@ -926,6 +928,7 @@ package final class Presenter {
                 }
                 reaimFixedGradients()
                 ApplyProfile.time("pass.text") { paintPresentedText(); paintChangedText() }
+                pool.finishDeferredClears()
                 landShownCanvases()
                 if let boxFilters, !boxFilters.isEmpty { boxFilters.render() }
                 ImageLink.pixelated?.refresh(in: self)
@@ -957,14 +960,11 @@ package final class Presenter {
         let anewFrom = placedAnew.count
         if let reads = batch.controlReads { controls.took(reads) } else if batch.controls { controls.facesChanged() }
         #if os(iOS)
-        var contextReferencesChanged = batch.ops.contains {
-            let source = views[$0.id] ?? leaving[$0.id]?.view
-            return $0.props["contextPopover"] != nil || $0.clear.contains("contextPopover")
-                || $0.op == .destroy && (source?.props["contextPopover"] != nil || source?.hasInlineContextPopover == true)
-        }
+        var contextReferencesChanged = false
         #endif
+        var ariaProps: [UInt32] = []
         // An op inside an animation UIKit has open only if its view showed in the last frame (`moveOrPlace`).
-        func applyOp(_ op: BatchOp, _ kind: BatchOp.Kind, _ id: UInt32) {
+        func applyOp(_ op: borrowing BatchOp, _ kind: BatchOp.Kind, _ id: UInt32) {
             switch kind {
             case .transformDrag, .heightDrag:
                 let nodes = drags.bind(kind, op.payload)
@@ -978,23 +978,21 @@ package final class Presenter {
                     session?.transformInputHold?.retire(runtime: runtime, token: token)
                 }
             case .create:
-                // An inert leaf box is a layer in its parent's (LLP 1068 §6.1).
+                #if os(iOS)
+                if op.props["contextPopover"] != nil { contextReferencesChanged = true }
+                #endif
                 if flats.create(op) { return }
                 let reused = pool.take(id)
                 if let reused, !fieldsWaiting.contains(id) { reused.makeWaitingField() }
                 let v = reused ?? NodeView(id: id, kind: op.kind, presenter: self)
-                made(v) // a reused view too: it is another node
+                made(v)
                 #if os(iOS)
                 v.groupedOwner = op.kind == "list" && op.props["listStyle"] != nil
                 #endif
-                v.handlers = op.handlers
-                // Before the style makes it a scroll container: a swipe row's waits.
-                v.swipeOwner = op.props["swipeContent"] != nil
-                v.applyStyle(v.presented(op.style))
-                v.applyProps(set: op.props, clear: [])
+                v.handlers = op.handlers; v.swipeOwner = op.props["swipeContent"] != nil
+                v.applyStyle(v.presented(op.style)); v.applyProps(set: op.props, clear: [])
                 if reused != nil { v.finishReuse() } else { v.embedFrame(self) }
-                views[id] = v
-                elements.created(v)
+                views[id] = v; elements.created(v)
                 if v.kind == "video" { leaves?.created(v) }
                 if v.kind == "list" { listViews[id] = v }
                 if v.isParagraph { textViews[id] = v; noteOwedText(v) }
@@ -1004,6 +1002,10 @@ package final class Presenter {
                 #endif
                 applyParagraph(id, op.runs)
             case .props:
+                #if os(iOS)
+                if op.props["contextPopover"] != nil || op.clear.contains("contextPopover") { contextReferencesChanged = true }
+                #endif
+                if op.props["accessibilityDisabled"] != nil || op.clear.contains("accessibilityDisabled") { ariaProps.append(id) }
                 fragmentOffsetsWritten(op)
                 if flats.isFlat(id) { if flats.props(id, op) { return }; flats.promote(id) }
                 if let view = views[id] { anchorChanges.noteProps(op, on: view) }
@@ -1083,6 +1085,9 @@ package final class Presenter {
                 views[id]?.applyColumns(op.payload)
             case .table: tableGrid.apply(id, op.payload)
             case .destroy:
+                #if os(iOS)
+                if let src = views[id] ?? leaving[id]?.view, src.props["contextPopover"] != nil || src.hasInlineContextPopover { contextReferencesChanged = true }
+                #endif
                 owners.applied(op)
                 if let v = viewport as? Viewport { v.authoredBars[id] = nil; v.scrollportBars.remove(id); v.childLists[id] = nil }
                 listRowDependencies?.rows.removeValue(forKey: id)
@@ -1133,40 +1138,39 @@ package final class Presenter {
             default: dialogs.applied(op); owners.applied(op)
             }
         }
-        for op in batch.ops {
-            let kind = op.op
-            let opBegan = ApplyProfile.on ? CACurrentMediaTime() : 0
-            defer { if ApplyProfile.on { ApplyProfile.add("op.\(kind)", since: opBegan) } }
-            switch kind {
-            case .create, .props, .style, .children, .paragraph, .flow:
-                touchedIDs.append(op.id); reshapedIDs.append(op.id)
-                if batch.controlReads == nil { controls.faceChanged(op.id) }
-            case .frame:
-                touchedIDs.append(op.id)
-                if batch.controlReads == nil { controls.faceChanged(op.id) }
-            default: break
-            }
-            if kind == .props || kind == .style { restyledIDs.append(op.id) }
-            if kind == .create || kind == .frame || kind == .content { moved = true }
-            if !beganGeometry && (kind == .frame || kind == .content) {
-                beganGeometry = true
-                // Mount the native owner under the root's available box before
-                // content geometry lets UIKit settle its scroll relationship.
-                if let first = root.subviews.first as? NodeView {
-                    for frame in batch.ops where frame.op == .frame && frame.id == first.id {
-                        ApplyProfile.time("geom.first") { applyGeometry(frame) }
-                    }
+        func runOps() {
+            for i in batch.ops.indices {
+                let kind = batch.ops[i].op, id = batch.ops[i].id
+                let opBegan = ApplyProfile.on ? CACurrentMediaTime() : 0
+                defer { if ApplyProfile.on { ApplyProfile.add("op.\(kind)", since: opBegan) } }
+                switch kind {
+                case .create, .props, .style, .children, .paragraph, .flow:
+                    touchedIDs.append(id); reshapedIDs.append(id)
+                    if batch.controlReads == nil { controls.faceChanged(id) }
+                case .frame:
+                    touchedIDs.append(id); if batch.controlReads == nil { controls.faceChanged(id) }
+                default: break
                 }
-                ApplyProfile.time("nav.install") { navigation.installInitialOwner(batch) }
+                if kind == .props || kind == .style { restyledIDs.append(id) }
+                if kind == .create || kind == .frame || kind == .content { moved = true }
+                if !beganGeometry && (kind == .frame || kind == .content) {
+                    beganGeometry = true
+                    if let first = root.subviews.first as? NodeView {
+                        for j in batch.ops.indices where batch.ops[j].op == .frame && batch.ops[j].id == first.id {
+                            ApplyProfile.time("geom.first") { applyGeometry(batch.ops[j]) }
+                        }
+                    }
+                    ApplyProfile.time("nav.install") { navigation.installInitialOwner(batch) }
+                }
+                if kind == .children { touched(id, children: true) } else if kind != .roots && kind != .create && kind != .fieldContent {
+                    let wordsOnly = kind == .props && batch.ops[i].props.keys.allSatisfy { $0 == "text" } && batch.ops[i].clear.allSatisfy { $0 == "text" }
+                    touched(id, textChanged: kind == .props || kind == .style || kind == .destroy, boxChanged: kind != .paragraph && kind != .present && !wordsOnly)
+                }
+                if animating { moveOrPlace(kind == .create ? nil : views[id] ?? leaving[id]?.view) { applyOp(batch.ops[i], kind, id) } } else { applyOp(batch.ops[i], kind, id) }
             }
-            let id = op.id
-            if kind == .children { touched(id, children: true) } else if ![.roots, .create, .fieldContent].contains(kind) {
-                let wordsOnly = kind == .props && op.props.keys.allSatisfy { $0 == "text" } && op.clear.allSatisfy { $0 == "text" }
-                touched(id, textChanged: [.props, .style, .destroy].contains(kind), boxChanged: kind != .paragraph && kind != .present && !wordsOnly)
-            }
-            if animating { moveOrPlace(kind == .create ? nil : views[id] ?? leaving[id]?.view) { applyOp(op, kind, id) } } else { applyOp(op, kind, id) }
         }
-        for id in placedAnew[anewFrom...] { views[id]?.promotedLayoutHit?.finishTransfers() }
+        if rowsOnly && !animating { Presenter.withoutAnimation(runOps) } else { runOps() }
+        pool.hideNewlyParked(); for id in placedAnew[anewFrom...] { views[id]?.promotedLayoutHit?.finishTransfers() }
         fixedOverlay.sync(in: self); schemes.end(); regridMoved() // every override and move made: the traits before anything reads them
         #if os(iOS)
         // A reference changes default corners and shadow even when the material stays the same.
@@ -1243,9 +1247,8 @@ package final class Presenter {
         // A view a `children` op moved within its parent keeps its ancestors.
         let ariaMoved = Set(placedAnew[anewFrom...].filter { id in
             guard let node = views[id] else { return false }
-            return node.accessibilityTraits.contains(.notEnabled) != (node.disabled || node.ariaUnavailable)
+            return node.heldAccessibilityTraits.contains(.notEnabled) != (node.disabled || node.ariaUnavailable)
         })
-        let ariaProps = batch.ops.filter { $0.op == .props && ($0.props["accessibilityDisabled"] != nil || $0.clear.contains("accessibilityDisabled")) }.map(\.id)
         let disabledRoots = Set(ariaProps).union(ariaMoved)
         NodeView.inkPlaced(placedAnew[anewFrom...].compactMap { views[$0] })
         placedAnew.removeSubrange(anewFrom...)
@@ -1274,7 +1277,7 @@ package final class Presenter {
     /// parked row, `NodePool`). An `exiting` view stays to play its exit
     /// (LLP 1063), so its `svg` scene stays drawn until `endExit`.
     @discardableResult
-    func release(_ id: UInt32, exiting: Bool = false, _ leaving: (NodeView) -> Void) -> NodeView? {
+    func release(_ id: UInt32, exiting: Bool = false, recycling: Bool = false, _ leaving: (NodeView) -> Void) -> NodeView? {
         #if os(iOS)
         if #available(iOS 27.1, *) { arrangements.remove(id) }
         #endif
@@ -1285,7 +1288,9 @@ package final class Presenter {
         focusEvents.removed(id)
         if session?.canvases.isEmpty == false { session?.canvases.destroy(view: id) }
         let view = views[id]
-        if !exiting, view?.kind == "svg" { svg?.forget(id) }
+        if !exiting, view?.kind == "svg" {
+            if recycling, let view { view.paintMore.parkedSvgScene = svg?.park(id) } else { svg?.forget(id) }
+        }
         boxAnimations.forget(id)
         if view?.kind == "canvas2d" { canvas2d.forget(id) }
         if let view {
@@ -1382,13 +1387,13 @@ package final class Presenter {
 
     /// A frame, content box or scene, in a batch or after one (a flight
     /// landing, FlightsIOS.swift; a route's edge moving, EdgeFramesIOS.swift).
-    package func applyGeometry(_ op: BatchOp) {
+    package func applyGeometry(_ op: borrowing BatchOp) {
         // Outside a batch, only the carried rows this op must read at home go back, by a batch's
         // rule: a box moved under a carried row is placed in its cell (`cellFrame`), and the
         // projections remount on the next turn. Every row sent home showed its cell empty and the
         // list's hidden sections over it for a frame, each time a sheet's bar moved its edge.
         if !applying {
-            groupedLists?.prepare([op])
+            groupedLists?.prepare([copy op])
             requestProjectionSync()
         }
         let id = op.id

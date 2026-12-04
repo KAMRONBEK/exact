@@ -11,6 +11,9 @@ fn platform_meta() -> Map<String, Value> {
         "deviceModel": property(c"ro.product.model"),
         "deviceName": property(c"ro.product.manufacturer"),
         "clientVersion": CLIENT_VERSION,
+        // The APK's versionName and versionCode, which the Kotlin shell sets (`Headless.environment`).
+        "appVersion": std::env::var("EXACT_ANDROID_VERSION_NAME").ok(),
+        "appBuildNumber": std::env::var("EXACT_ANDROID_VERSION_CODE").ok(),
     }))
 }
 

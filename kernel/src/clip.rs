@@ -50,12 +50,9 @@ impl ClipPath {
                 ..Self::default()
             });
         }
-        // The function name and fill rule are ASCII case-insensitive; the
-        // path data is not (`m` and `M` differ).
-        if !css.get(..5)?.eq_ignore_ascii_case("path(") {
-            return None;
-        }
-        let inner = css[5..].strip_suffix(')')?.trim();
+        // The fill rule is a keyword, in any case; the path data keeps its
+        // case (`m` and `M` differ).
+        let inner = exact_color::function_args(css, "path")?.trim();
         let (rule, inner) = match inner.split_once(',') {
             Some((rule, rest)) if !rule.trim_start().starts_with(['"', '\'']) => (
                 FillRule::from_name(&rule.trim().to_ascii_lowercase())?,

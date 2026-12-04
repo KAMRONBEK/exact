@@ -51,11 +51,21 @@ function heldCommit(host, holding = true, apply = noop) {
   return { applyBatch, release() { holding = false; for (const batch of held) applyBatch(batch); } };
 }
 
-function commandDispatcher() {
+function commandDispatcher(log = noop, views = new Map()) {
   const source = readFileSync(new URL('../wasm/commit.js', import.meta.url), 'utf8');
   const command = glueCase(source, 'command');
-  return new Function('batch', 'host', `const AGENT_ADMITTED = false, focusCommands = []; for (const op of batch.ops ?? []) { switch (op.op) { ${command} } }`);
+  const dispatch = new Function('batch', 'host', 'log', 'views', `const AGENT_ADMITTED = false, focusCommands = []; for (const op of batch.ops ?? []) { switch (op.op) { ${command} } }`);
+  return (batch, host) => dispatch(batch, host, log, views);
 }
+
+test('wasm refuses a full-screen window and still sends a video request to its element', () => {
+  const journal = [], entered = [];
+  const views = new Map([[1, { id: 'clip', exactMedia: {}, requestFullscreen: () => { entered.push('clip'); return Promise.resolve(); } }]]);
+  const command = commandDispatcher(line => journal.push(line), views);
+  command({ ops: [[], ['clip']].map(args => ({ op: 'command', name: 'requestFullscreen', args })) }, {});
+  expect(journal).toEqual(['requestFullscreen refused: not built on this host yet']);
+  expect(entered).toEqual(['clip']);
+});
 
 function documentHolder() {
   const source = readFileSync(new URL('../document-glue.js', import.meta.url), 'utf8');

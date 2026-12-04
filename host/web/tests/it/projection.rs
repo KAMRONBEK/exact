@@ -245,3 +245,111 @@ fn a_lone_plain_text_is_its_boxs_text_content() {
         "{grown}"
     );
 }
+
+/// Both live wasm projection and SSR HTML emit `data-exact-anchor-inset`,
+/// `top:anchor(bottom)`, `position-anchor:auto;`, and `flip-block` for literal
+/// block anchor insets (including bound `popover`), while bound `anchor()`
+/// strings are stripped from CSS and journaled on boot and action updates.
+#[test]
+fn popover_anchor_inset_projects_css_and_refuses_bound_queries_on_wasm() {
+    let src = r#"fn edge(): string = "ANCHOR(bottom)"
+component App
+  state enabled = false
+  state dynTop = "10px"
+  action poison
+    dynTop = "\\61 nchor(top)"
+  view
+    column
+      column id="card" testId="card" popover="auto" left=14 right=14 top="anchor(bottom)" position-try-fallbacks="flip-block"
+        text "hello"
+      column id="bound" testId="bound" popover=(enabled ? some("auto") : none) left=14 right=14 bottom="anchor(top)"
+      box testId="from-fn" position="fixed" top=edge()
+      for v in ["8px", "anchor(bottom)"] key=v
+        box testId=v position="fixed" top=v
+      box testId="from-state" position="fixed" top=dynTop
+      button "Poison" testId="poison" press=poison
+"#;
+    let plan = contract::compile(src).unwrap();
+    exact_web::link(exact_web_capabilities::ALL);
+    let (mut host, first) = Host::boot(&plan.encode(), (), Default::default(), "/").unwrap();
+    let doc = host.document().unwrap().root;
+    let create_op = |batch: &str, id: u32| -> String {
+        batch
+            .split("{\"op\":\"create\",")
+            .find(|op| op.starts_with(&format!("\"id\":{id},")))
+            .unwrap()
+            .split("{\"op\":")
+            .next()
+            .unwrap()
+            .to_string()
+    };
+    let id_of = |host: &Host<()>, name: &str| {
+        let k = host.runner().kernel();
+        k.node_by_key(k.find_by_test_id(name)[0]).unwrap().id
+    };
+    let css_of = |batch: &str, id: u32| -> Option<String> {
+        let parsed: serde_json::Value = serde_json::from_str(batch).unwrap();
+        parsed
+            .as_array()
+            .or_else(|| parsed["ops"].as_array())?
+            .iter()
+            .rev()
+            .find(|op| op["id"] == id && op["css"].is_string())
+            .and_then(|op| op["css"].as_str().map(str::to_owned))
+    };
+    let card_id = id_of(&host, "card");
+    let card_css = css_of(&first, card_id).expect("card css");
+    assert!(card_css.contains("top:anchor(bottom);"), "{card_css}");
+    assert!(card_css.contains("position-anchor:auto;"), "{card_css}");
+    assert!(
+        card_css.contains("position-try-fallbacks:flip-block;"),
+        "{card_css}"
+    );
+    assert!(
+        create_op(&first, card_id).contains("\"data-exact-anchor-inset\":\"\""),
+        "{first}"
+    );
+    // Bound popover still receives `data-exact-anchor-inset` before opening.
+    let bound_id = id_of(&host, "bound");
+    assert!(
+        create_op(&first, bound_id).contains("\"data-exact-anchor-inset\":\"\""),
+        "{first}"
+    );
+    assert!(
+        css_of(&first, bound_id)
+            .expect("bound css")
+            .contains("bottom:anchor(top);"),
+        "{first}"
+    );
+    // SSR HTML carries the marker and CSS without leaking bound anchor queries.
+    assert!(doc.contains("data-exact-anchor-inset"), "{doc}");
+    assert!(!doc.contains("ANCHOR(bottom)"), "{doc}");
+    // Bound anchor queries never reach CSS and are journaled.
+    for id_name in ["from-fn", "anchor(bottom)"] {
+        let vid = id_of(&host, id_name);
+        assert!(
+            !css_of(&first, vid).unwrap_or_default().contains("anchor"),
+            "{id_name}: {first}"
+        );
+    }
+    let boot_refusals = host
+        .runner()
+        .journal()
+        .filter(|l| l.contains(exact_kernel::position_try::anchor::BOUND_ANCHOR))
+        .count();
+    assert_eq!(boot_refusals, 2);
+    let poisoned = host.dispatch(id_of(&host, "poison"), Event::Press);
+    let state_id = id_of(&host, "from-state");
+    assert!(
+        !css_of(&poisoned, state_id)
+            .unwrap_or_default()
+            .contains("anchor"),
+        "{poisoned}"
+    );
+    let total_refusals = host
+        .runner()
+        .journal()
+        .filter(|l| l.contains(exact_kernel::position_try::anchor::BOUND_ANCHOR))
+        .count();
+    assert_eq!(total_refusals, 3);
+}

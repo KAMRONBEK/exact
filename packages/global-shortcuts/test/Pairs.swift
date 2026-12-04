@@ -18,7 +18,7 @@ private extension HotKeys {
                     let registry = HotKeys()
                     var received: [String] = []
                     let context = ExactPackageContext(agent: false, session: "pairs", changed: { _ in }, log: { _ in }, now: { 0 },
-                        emit: { name, args in
+                        emit: { name, args, _ in
                             let detail = args.last as? [String: String] ?? [:]
                             received.append("\(name) \(args.first as? String ?? "") \(detail["id"] ?? "") \(detail["keys"] ?? "")")
                         })
@@ -80,7 +80,7 @@ private extension HotKeys {
             let registry = HotKeys(), chord = Chord(number: 1)
             var events: [String] = []
             let reader = GlobalShortcutsModule(context: ExactPackageContext(agent: false, session: "side",
-                changed: { _ in }, log: { _ in }, now: { 0 }, emit: { name, args in
+                changed: { _ in }, log: { _ in }, now: { 0 }, emit: { name, args, _ in
                     events.append("\(name) \(args[0])")
                 }))
             registry.chords[side] = chord
@@ -114,7 +114,7 @@ private extension HotKeys {
         var events: [String] = []
         func reader(_ session: String) -> GlobalShortcutsModule {
             GlobalShortcutsModule(context: ExactPackageContext(agent: false, session: session, changed: { _ in },
-                log: { _ in }, now: { 0 }, emit: { name, args in events.append("\(session) \(name) \(args[0])") }))
+                log: { _ in }, now: { 0 }, emit: { name, args, _ in events.append("\(session) \(name) \(args[0])") }))
         }
         let a = reader("a"), b = reader("b")
         let chord = Chord(number: 1), keys = "Meta+Meta"

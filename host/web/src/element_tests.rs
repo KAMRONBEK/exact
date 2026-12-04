@@ -1025,3 +1025,47 @@ fn decoding_prop_projects_valid_words_and_defaults_others_to_async() {
         assert_eq!(out.get("decoding").map(String::as_str), Some(expected));
     }
 }
+
+#[test]
+fn anchor_inset_marks_popover_even_before_bound_popover_prop_is_set() {
+    use exact_kernel::{StyleId, StyleValue};
+    let mut style = StyleProps::default();
+    style
+        .set_dynamic(
+            StyleId::AnchorTop,
+            &StyleValue::Text("anchor(bottom)".into()),
+        )
+        .unwrap();
+    style
+        .set_dynamic(StyleId::Left, &StyleValue::Number(14.0))
+        .unwrap();
+    let mut props = PropList::new();
+    let bound = super::props_of(&NodeFacts {
+        id: 1,
+        node_type: NodeType::View,
+        style: &style,
+        props: &props,
+        is_root: false,
+        inline_run: false,
+        symbol_color: false,
+        has_looks: false,
+    });
+    assert!(bound.contains_key("data-exact-anchor-inset"), "{bound:?}");
+    assert!(!bound.contains_key("data-exact-inset"), "{bound:?}");
+    props.set(PropId::Popover, PropValue::Str("auto".into()));
+    let literal = super::props_of(&NodeFacts {
+        id: 1,
+        node_type: NodeType::View,
+        style: &style,
+        props: &props,
+        is_root: false,
+        inline_run: false,
+        symbol_color: false,
+        has_looks: false,
+    });
+    assert!(
+        literal.contains_key("data-exact-anchor-inset"),
+        "{literal:?}"
+    );
+    assert!(!literal.contains_key("data-exact-inset"), "{literal:?}");
+}

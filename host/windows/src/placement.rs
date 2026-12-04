@@ -125,7 +125,7 @@ pub(crate) fn shown(frame: &Frame, minimum: (f32, f32)) -> Shown {
     ))
 }
 
-fn fit_rect(rect: Rect, work: Rect, minimum: (i32, i32)) -> Rect {
+pub(crate) fn fit_rect(rect: Rect, work: Rect, minimum: (i32, i32)) -> Rect {
     let width = (rect[2] - rect[0]).min((work[2] - work[0]).max(minimum.0));
     let height = (rect[3] - rect[1]).min((work[3] - work[1]).max(minimum.1));
     let left = rect[0].clamp(work[0], (work[2] - width).max(work[0]));

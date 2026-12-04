@@ -163,7 +163,10 @@ impl<D: DataSource> Host<D> {
             }
         }
         let told = size.map(|(w, h)| (f64::from(w), f64::from(h)));
-        let receipt = match self.runner.set_view(told, keyboard.map(f64::from), fold) {
+        let receipt = match self
+            .runner
+            .set_view(told, keyboard.map(f64::from), fold, None)
+        {
             Ok(receipt) => receipt,
             Err(e) => {
                 let _ = self.runner.kernel_mut().set_env(before.clone());
@@ -252,6 +255,66 @@ impl<D: DataSource> Host<D> {
             }
             false => Ok(false),
         }
+    }
+
+    /// Publish the size, scale, display mode and title-bar area of one window frame.
+    pub(crate) fn set_window_display(
+        &mut self,
+        width: f32,
+        height: f32,
+        scale: f32,
+        mode: exact_runner::viewport::DisplayMode,
+        area: Option<exact_kernel::Rect>,
+    ) -> Option<String> {
+        let before = self.runner.kernel().env().titlebar_area;
+        if before != area {
+            let kernel = self.runner.kernel_mut();
+            if let Err(error) = kernel.set_env(kernel.env().with_titlebar_area(area)) {
+                return Some(format!("title bar: {error:?}"));
+            }
+        }
+        let receipt = self.runner.set_view(
+            Some((f64::from(width), f64::from(height))),
+            None,
+            None,
+            Some((mode, scale)),
+        );
+        if receipt.is_err() && before != area {
+            let kernel = self.runner.kernel_mut();
+            kernel
+                .set_env(kernel.env().with_titlebar_area(before))
+                .expect("the previous title-bar area was valid");
+            let _ = self.layout_unauthored();
+        }
+        self.fit_viewport(width, height, receipt)
+    }
+
+    pub(super) fn fit_viewport(
+        &mut self,
+        width: f32,
+        height: f32,
+        receipt: Result<Option<exact_kernel::CommitReceipt>, exact_runner::RunnerError>,
+    ) -> Option<String> {
+        // @ref LLP 1039 D2 — merge re-answer and relayout, once.
+        let receipt = match receipt {
+            Ok(receipt) => receipt,
+            Err(e) => return Some(format!("viewport: {e:?}")),
+        };
+        self.viewport = (width, height);
+        self.safe_area.owner_snapshot = None;
+        self.presence.snap = true;
+        if let Some(receipt) = receipt {
+            return self.commit(
+                &[Timed {
+                    at_ms: self.now_ms,
+                    receipt,
+                }],
+                None,
+            );
+        }
+        let error = self.layout().err();
+        self.observe_layout();
+        error
     }
 
     /// Tell the runner the display's scale: a relayout in one commit where a

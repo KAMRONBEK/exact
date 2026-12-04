@@ -74,7 +74,7 @@ private final class RefusedPackageAdapter: ExactExtensionAdapter {
     let message: String
     init(_ message: String) { self.message = message }
     private var answer: [String: Any] { ["error": "NotSupportedError", "message": message] }
-    override func later(_ name: String, _ args: [String: Any], preferred: Any?, origin: String, request: Int?, reply: ExactReply) { reply.refuse("NotSupportedError", message) }
+    override func later(_ name: String, _ args: [String: Any], preferred: Any?, origin: String, request: Int?, registration: UInt64?, reply: ExactReply) { reply.refuse("NotSupportedError", message) }
     override func ask(_ name: String, _ args: [String: Any], answer: @escaping ([String: Any]) -> Void) { answer(self.answer) }
     override func call(_ name: String, _ args: [String: Any]) throws -> [String: Any] { answer }
     override func view(_ tag: String, id: String, props: [String: String], events: ExactNativeEvents) throws -> ExactNativeInstance {
@@ -91,39 +91,72 @@ private final class LoadedPackageAdapter: ExactExtensionAdapter {
         self.implementation = implementation
         self.context = context
     }
-    override func later(_ name: String, _ args: [String: Any], preferred: Any?, origin: String, request: Int?, reply: ExactReply) {
+    private func withRegistration<T>(_ registration: UInt64? = nil, _ call: () throws -> T) rethrows -> T {
+        let previous = context.registration
+        context.registration = registration
+        defer { context.registration = previous }
+        return try call()
+    }
+    private func withCallContext(origin: String = "device", request: Int? = nil, registration: UInt64? = nil, _ call: () -> Void) {
+        let previous = (context.origin, context.request)
+        defer { (context.origin, context.request) = previous }
         context.origin = origin
         context.request = request
-        impl.later(name, args, preferred: preferred) { reply.send($0) }
+        withRegistration(registration, call)
     }
-    override func ask(_ name: String, _ args: [String: Any], answer: @escaping ([String: Any]) -> Void) { impl.later(name, args, preferred: nil, reply: answer) }
-    override func call(_ name: String, _ args: [String: Any]) throws -> [String: Any] { try impl.call(name, args) }
-    override func release(_ name: String) { impl.release(name) }
-    override func release(_ name: String, args: [String: Any]) { impl.release(name, args: args) }
-    override func preferred(_ values: [String: Any]) { impl.preferred(values) }
-    override func dispose(_ ids: [String]) { impl.dispose(ids) }
-    override func cancel(_ request: Int) { impl.cancel(request) }
+    override func later(_ name: String, _ args: [String: Any], preferred: Any?, origin: String, request: Int?, registration: UInt64?, reply: ExactReply) {
+        withCallContext(origin: origin, request: request, registration: registration) {
+            impl.later(name, args, preferred: preferred) { reply.send($0) }
+        }
+    }
+    override func ask(_ name: String, _ args: [String: Any], answer: @escaping ([String: Any]) -> Void) {
+        withCallContext { impl.later(name, args, preferred: nil, reply: answer) }
+    }
+    override func call(_ name: String, _ args: [String: Any]) throws -> [String: Any] {
+        try withRegistration { try impl.call(name, args) }
+    }
+    override func release(_ name: String) {
+        withCallContext { impl.release(name) }
+    }
+    override func release(_ name: String, args: [String: Any], registration: UInt64?) {
+        withCallContext(registration: registration) { impl.release(name, args: args) }
+    }
+    override func preferred(_ values: [String: Any]) { withRegistration { impl.preferred(values) } }
+    override func dispose(_ ids: [String]) { withRegistration { impl.dispose(ids) } }
+    override func cancel(_ request: Int) { withRegistration { impl.cancel(request) } }
     override func foreground(_ shown: Bool) {
         context.foreground = shown
-        impl.foreground(shown)
+        withRegistration { impl.foreground(shown) }
     }
-    override func destroy(_ done: @escaping () -> Void) { impl.destroy(done) }
+    override func destroy(_ done: @escaping () -> Void) { withRegistration { impl.destroy(done) } }
     override func view(_ tag: String, id: String, props: [String: String], events: ExactNativeEvents) throws -> ExactNativeInstance {
         let sent = ExactPackageEvents(send: { kind, text in events.send(kind, text) }, size: { events.intrinsicSize($0) })
-        return PackageView(try impl.view(tag, id: id, props: props, events: sent), events: events)
+        let view = try withRegistration { try impl.view(tag, id: id, props: props, events: sent) }
+        return PackageView(view, events: events)
     }
-    override func displayed(_ id: String, _ shown: Bool, origin: String) { impl.displayed(id, shown, origin: origin) }
-    override func bound(_ id: String, _ prop: String, origin: String) { impl.bound(id, prop, origin: origin) }
-    override func image(_ source: String, width: Int, height: Int, fit: String, owned: Bool, reply: @escaping (CGImage?, String?) -> Void) { impl.image(source, width: width, height: height, fit: fit, owned: owned, reply: reply) }
-    override func permissions(_ states: [String: String]) { impl.permissions(states) }
-    override func displayed(surface: String, _ shown: Bool, origin: String) { impl.displayed(surface: surface, shown, origin: origin) }
-    override func orientation(_ angle: Double) { impl.orientation(angle) }
-    override func due(_ wake: [String: Any], done: @escaping (Bool) -> Void) { impl.woke(ExactWake(wake, context: context, done: done)) }
+    override func displayed(_ id: String, _ shown: Bool, origin: String) {
+        withRegistration { impl.displayed(id, shown, origin: origin) }
+    }
+    override func bound(_ id: String, _ prop: String, origin: String) {
+        withRegistration { impl.bound(id, prop, origin: origin) }
+    }
+    override func image(_ source: String, width: Int, height: Int, fit: String, owned: Bool, reply: @escaping (CGImage?, String?) -> Void) {
+        withRegistration { impl.image(source, width: width, height: height, fit: fit, owned: owned, reply: reply) }
+    }
+    override func permissions(_ states: [String: String]) { withRegistration { impl.permissions(states) } }
+    override func displayed(surface: String, _ shown: Bool, origin: String) {
+        withRegistration { impl.displayed(surface: surface, shown, origin: origin) }
+    }
+    override func orientation(_ angle: Double) { withRegistration { impl.orientation(angle) } }
+    override func due(_ wake: [String: Any], done: @escaping (Bool) -> Void) {
+        withRegistration { impl.woke(ExactWake(wake, context: context, done: done)) }
+    }
     override func evaluate(_ accessControl: SecAccessControl, _ request: [String: Any], reply: @escaping (AnyObject?, [String: Any]?) -> Void) {
         guard let authenticator = implementation.authenticator else { return super.evaluate(accessControl, request, reply: reply) }
         let origin = request["origin"] as? String ?? "app"
-        context.origin = origin
-        authenticator.evaluate(accessControl: accessControl, reason: request["reason"] as? String ?? "", policy: request["policy"] as? String ?? "", origin: origin, reply: reply)
+        withCallContext(origin: origin) {
+            authenticator.evaluate(accessControl: accessControl, reason: request["reason"] as? String ?? "", policy: request["policy"] as? String ?? "", origin: origin, reply: reply)
+        }
     }
 }
 

@@ -418,6 +418,7 @@ impl<D: DataSource> Presenter<D> {
             return;
         };
         let open = self.alerts.remove(pos);
+        self.retire_select_list_in(key, now);
         let mark_before_cancel = self.surface_mark();
         self.update_hosted_back();
         self.queue_surface_closed(open.key, open.modal);
@@ -973,8 +974,12 @@ impl<D: DataSource> Presenter<D> {
         true
     }
     /// Whether a press outside the open box closes it: a modal dialog's only
-    /// under `closedby="any"`, a popover's unless it is `manual`.
+    /// under `closedby="any"`, a popover's unless it is `manual`. An open
+    /// select list takes the press first, including a mouse's Back button.
     pub(super) fn alert_light_dismiss(&self) -> bool {
+        if self.select_list_owner().is_some() {
+            return false;
+        }
         let Some(open) = self.dismissible_alert() else {
             return false;
         };

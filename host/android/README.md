@@ -866,7 +866,12 @@ Each entry requires an `https://` URL (without credentials, query, or fragment) 
   user home of their own with nothing resolved in it, as a fresh machine's is: from a warm cache Gradle fetches fewer
   files than a fresh machine verifies (a BOM's `.module` beside its `.pom`), so checksums written there fail a fresh
   build. That home keeps the user home's `gradle.properties` and init scripts and links its wrapper distributions; the
-  write downloads the graph once, without a daemon, and the home is removed after. Without the two files, an app whose
+  write downloads the graph once, without a daemon, and the home is removed after. AGP resolves
+  `com.android.tools.build:aapt2` with only the running host's OS classifier (`linux`, `osx` or `windows`), and Gradle's
+  `--write-verification-metadata` records only artifacts resolved during that run ([Verifying dependencies](https://docs.gradle.org/current/userguide/dependency_verification.html)).
+  While writing verification metadata, `:app` resolves all three `aapt2` classifiers in detached, unlocked configurations
+  so Gradle downloads, checks and writes every host's jar checksum (sorted by artifact name, with LF line endings) without
+  adding `aapt2` to `gradle.lockfile`; locks written on Linux, macOS or Windows verify on all three. Without the two files, an app whose
   modules or own Kotlin name libraries is refused before Gradle runs. The refusal and `exact add` name the directory and
   command: `in <app dir>: bun exact.mjs android --write-locks` when the app has its own launcher, otherwise
   the repository directory and command above, with `EXACT_APP_DIR` set to the app's directory unless it is
@@ -1269,7 +1274,7 @@ trailing buttons), then the page's, then the navigation bar's.
 | the Up arrow | `android.widget.ImageButton` | the framework's own words for it (`action_bar_up_description`: "Navigate up"), in the device's language |
 | a hosted text field | none: the field's own `EditText` | below |
 
-Hidden, inert and `aria-hidden` subtrees, and what a scroller does not show, are no nodes. A node's description (`aria-description`, `aria-describedby`) is its tooltip text. A live region (`aria-live`, `role="status"`, `role="alert"`) is a node with Android's live-region mode.
+Hidden, inert and `aria-hidden` subtrees, and what a scroller does not show, are no nodes. A node's description (`aria-description`, `aria-describedby`) is its tooltip text. A node's `testId` is its `AccessibilityNodeInfo.viewIdResourceName` when the service requests view IDs (`FLAG_REPORT_VIEW_IDS`), formatted as `<package>:id/<testId>` to match a native view with `android:id`. A live region (`aria-live`, `role="status"`, `role="alert"`) is a node with Android's live-region mode.
 
 **Identity.** A node's virtual id is exact2's identity for it: the view's own id, which the runner keeps while the
 view lives; under a list's row, a hash of the list's identity, the row's item key and the node's place in the row, since a row's views may be given to another item. So it is the same node after a commit, a scroll, and a row that leaves and returns (`presenter/access_tests.rs`). The Up arrow, an alert's headline and its text, and a page that scrolls as a whole have fixed ids of their own.
@@ -1291,7 +1296,7 @@ view lives; under a list's row, a hash of the list's identity, the row's item ke
 
 | Call | Direction | What it says |
 |---|---|---|
-| `Native.access(again)` (`CanvasHost::access`, `Presenter::reader_access`) | exact2 tells, with each stream, only while a service is on | Null while nothing changed. Else the statement's number; the surface whose window the nodes are in (0: the page's); 1 when the tree is told whole; the route that shows and its title; a count of changes, four words each (a node, 0 for the view; what changed: bit 0 its subtree, bit 1 its text, bit 2 its state, bit 3 it scrolled, bit 4 it is a live region that speaks; how far a scroller moved, x and y as float bits); a count of nodes and for each, in reading order: its id, its parent's, its view, its role, its flags, its box in pixels, its range as float bits, its place in its set and the set's size, and three strings (name, value, description). `again`: the reader holds nothing and is told the tree whole |
+| `Native.access(again)` (`CanvasHost::access`, `Presenter::reader_access`) | exact2 tells, with each stream, only while a service is on | Null while nothing changed. Else the statement's number; the surface whose window the nodes are in (0: the page's); 1 when the tree is told whole; the route that shows and its title; a count of changes, four words each (a node, 0 for the view; what changed: bit 0 its subtree, bit 1 its text, bit 2 its state, bit 3 it scrolled, bit 4 it is a live region that speaks, bit 5 its testId; how far a scroller moved, x and y as float bits); a count of nodes and for each, in reading order: its id, its parent's, its view, its role, its flags, its box in pixels, its range as float bits, its place in its set and the set's size, its table placement, and four strings (name, value, description, testId). `again`: the reader holds nothing and is told the tree whole |
 | `Native.accessAct(id, action, value)` (`CanvasHost::access_act`, `Presenter::access_act`) | reader asks, on exact2's thread, and waits | A service acts on a node: 1 press (the presenter's own press at the node, the path a driver's `tap` takes), 2 hold (its context menu, as a held finger opens it), 3 scroll a scroller on by what it shows less a line, or step a range up, 4 back or down, 5 set a range to `value`, 6 start the node's drag out of the app (`ACTION_DRAG_START`, LLP 1094.000 D9). Whether anything took it |
 | `Native.accessOff()` (`CanvasHost::access_off`, `Presenter::access_reset`) | reader tells | No service is on any more: exact2 forgets what it told |
 

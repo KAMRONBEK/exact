@@ -4,6 +4,8 @@
 // counts only `anywhere`'s extra breaks (CSS Text 3 §5.5).
 import XCTest
 import CoreText
+import CExact
+@testable import ExactCore
 @testable import ExactKit
 
 final class OverflowWrapTests: XCTestCase {
@@ -203,6 +205,36 @@ final class OverflowWrapTests: XCTestCase {
         let (content, _) = TextEngine.breakEnds(text, boundaries: boundaries, length: text.length)
         XCTAssertEqual(content.count, boundaries.count)
         XCTAssertLessThan(Date().timeIntervalSince(started), 1)
+    }
+
+    func testHyphenationCacheAndMaxContentShrinkWrapPublish() {
+        var first = spec("internationalization café antidisestablishmentarianism", wrap: 1)
+        first.hyphens = 2; first.language = "en"
+        var second = first
+        first.hyphenateAuto()
+        second.hyphenateAuto()
+        XCTAssertEqual(first.runs[0].text, second.runs[0].text, "cached hyphenation matches first run")
+        XCTAssertEqual(first.source.inserted, second.source.inserted)
+
+        let painter = TextEngine(resolve: { _ in nil })
+        let measuring = TextEngine(resolve: { _ in nil })
+        painter.connect(measurer: measuring, answerBytes: 1 << 20)
+        var plain = spec("Short chat bubble", wrap: 0)
+        plain.strut = plain.runs[0]
+        var req = ExactMeasureRequest()
+        let utf8 = Array(plain.runs[0].text.utf8)
+        let metrics = utf8.withUnsafeBufferPointer { buf -> ExactMetrics in
+            var run = ExactTextRun()
+            run.text = buf.baseAddress; run.len = buf.count
+            run.font_size = 17; run.font_weight = 400; run.font_stretch = 100; run.has_line_height = 1; run.line_height = 20
+            return withUnsafePointer(to: run) { ptr in
+                req.runs = ptr; req.count = 1; req.strut = run; req.width = EXACT_MAX_CONTENT
+                return measuring.measure(req)
+            }
+        }
+        let published = painter.measuredBreaks(plain, width: CGFloat(metrics.width) + 2)
+        XCTAssertNotNil(published, "maxContent publish satisfies greedy shrink-wrap width")
+        XCTAssertEqual(published?.ranges.count, 1)
     }
 
     #if os(macOS)

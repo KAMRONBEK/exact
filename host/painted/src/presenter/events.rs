@@ -439,7 +439,7 @@ impl<D: DataSource> Presenter<D> {
     /// Focus uses the current tree, without requiring a painted box. Region
     /// pictures and window-backed surfaces have separate input boundaries.
     pub(crate) fn focus_refusal(&self, id: ViewId) -> Option<&'static str> {
-        if self.shape_surface_open() {
+        if self.shape_surface_open() && !self.select_list_surface_of(id) {
             return Some("page under surface is inert");
         }
         if !self.alert_allows(id) {
@@ -489,7 +489,9 @@ impl<D: DataSource> Presenter<D> {
             if shown.contains(&node.id) {
                 return None;
             }
-            if node.props.str(PropId::SemanticTag) == Some("dialog") {
+            if node.props.str(PropId::SemanticTag) == Some("dialog")
+                || node.props.str(PropId::Popover).is_some()
+            {
                 return Some("not rendered");
             }
             at = node.parent.and_then(|parent| kernel.node(parent));
@@ -1165,7 +1167,7 @@ impl<D: DataSource> Presenter<D> {
             }
             None => {
                 let inline_frags = self.inline_fragment_boxes(id);
-                self.default_target_point(id, &b, &inline_frags)
+                self.default_target_point(id, &b, &inline_frags, PaintHit::Published, None)
             }
         };
         if x < 0. || y < 0. || x >= self.viewport.0 || y >= self.viewport.1 {

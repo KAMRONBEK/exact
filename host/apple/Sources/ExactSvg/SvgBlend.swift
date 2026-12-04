@@ -13,9 +13,18 @@ final class SvgBlend {
             // Only scene elements have numeric ids. Text chunks also use
             // "bl", for dominant-baseline rather than a blend mode.
             if d["id"] is NSNumber, let mode = d["bl"] as? NSNumber, mode.intValue != 0 { return true }
-            return d.values.contains { requested($0) }
+            if let els = d["els"], requested(els) { return true }
+            if let c = d["c"], requested(c) { return true }
+            if let fl = d["fl"], requested(fl) { return true }
+            if let mk = d["mk"], requested(mk) { return true }
+            if let f = d["f"] as? [String: Any], requested(f) { return true }
+            if let s = d["s"] as? [String: Any], requested(s) { return true }
+            return false
         }
-        return (value as? [Any])?.contains { requested($0) } ?? false
+        if let a = value as? [Any] {
+            for item in a { if requested(item) { return true } }
+        }
+        return false
     }
 
     private static var saidUnavailable = false
@@ -34,7 +43,8 @@ final class SvgBlend {
     ]
 
     func contains(_ layer: CALayer) -> Bool {
-        (styles[ObjectIdentifier(layer)]?.mode ?? 0) != 0
+        guard !styles.isEmpty else { return false }
+        return (styles[ObjectIdentifier(layer)]?.mode ?? 0) != 0
             || (layer.sublayers ?? []).contains { contains($0) }
     }
 

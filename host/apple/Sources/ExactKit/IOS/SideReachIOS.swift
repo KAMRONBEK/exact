@@ -104,14 +104,15 @@ extension Presenter {
     /// How far `v`, a row that scrolls only sideways inside a route's vertical scroller, reaches past its left and right
     /// edges: as far as that scroller reaches (`sideReach`) on each side the row's edge meets the scroller's, so its
     /// items scroll under the side and its first and last rest clear of it, as a collection view nested in a vertical
-    /// scroll view does (LLP 1123 C33). Its scroll view takes the reach as its content inset (`setSideReach`), as the
-    /// vertical scroller does, since the vertical one's inset leaves it none of UIKit's safe area there. Nothing between
-    /// the two may turn, mask, border or clip that strip off.
+    /// scroll view does (LLP 1123 C33). A `swipeContent` row (`swipeOwner`) keeps its box so its off-edge actions stay
+    /// hidden at rest. Its scroll view takes the reach as its content inset (`setSideReach`), as the vertical scroller
+    /// does, since the vertical one's inset leaves it none of UIKit's safe area there. Nothing between the two may turn,
+    /// mask, border or clip that strip off.
     func nestedSideReach(of v: NodeView, in route: NodeView) -> UIEdgeInsets {
         #if os(tvOS)
         return .zero
         #else
-        guard let scroll = v.scroll, scroll.scrollsX, !scroll.scrollsY, v.zoomRange == nil,
+        guard let scroll = v.scroll, scroll.scrollsX, !scroll.scrollsY, v.zoomRange == nil, !v.swipeOwner,
               let outer = sequence(first: v.superview, next: { $0?.superview }).lazy.compactMap({ $0 as? NodeView }).first(where: { $0.scroll != nil }),
               outer !== route, outer.isDescendant(of: route) else { return .zero }
         let around = sideReach(of: outer, in: route)

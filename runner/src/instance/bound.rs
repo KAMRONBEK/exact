@@ -178,7 +178,7 @@ impl NodeInst {
                 }
             }
             Ok(_) => {}
-            Err(bridge::BridgeError::Style(_) | bridge::BridgeError::StyleKind { .. }) => {
+            Err(e @ (bridge::BridgeError::Style(_) | bridge::BridgeError::StyleKind { .. })) => {
                 let style = exact_kernel::StyleId::from_bit(binding.id as u32)
                     .expect("known to the bridge");
                 let mut mask = exact_kernel::StyleMask::default();
@@ -189,7 +189,20 @@ impl NodeInst {
                     written: binding.written,
                 });
                 let name = style.name().replace('_', "-");
-                u.notes.push(super::invalid(self.view, &name, value));
+                let line = super::invalid(self.view, &name, value);
+                if matches!(
+                    e,
+                    bridge::BridgeError::Style(
+                        exact_kernel::StyleValueError::BadAnchorInset { .. }
+                    )
+                ) {
+                    u.notes.push(format!(
+                        "{}: {line}",
+                        exact_kernel::position_try::anchor::BOUND_ANCHOR
+                    ));
+                } else {
+                    u.notes.push(line);
+                }
             }
             Err(e) => return Err(InstanceError::Bridge(e)),
         }

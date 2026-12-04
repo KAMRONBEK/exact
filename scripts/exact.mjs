@@ -53,7 +53,7 @@ import { basename, delimiter, dirname, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { webCompilesRust } from './app-shells.mjs';
 import { grantAdvice } from './grant-advice.mjs';
-import { checkoutPath, contractLauncherEnv, launcherRuns, linkCheckout, modulesMissing, modulesRefusal, writtenPath } from './paths.mjs';
+import { checkoutPath, contractLauncherEnv, launcherRuns, linkCheckout, modulesMissing, modulesRefusal, writeStream, writtenPath } from './paths.mjs';
 import { installedFileDependencies } from './file-dependencies.mjs';
 import { addOutside, installIn, outsideSpecifier } from './package-manager.mjs';
 import { builtContract, compilerCargo, contractTool, hostTriple, launch, prebuildCompilerSpawn, prebuiltWebTools, rustMissing, sweepCompilerTarget } from './tools.mjs';
@@ -663,18 +663,18 @@ export async function contract(args, env = process.env, { debug } = {}) {
     const built = typed ? source : writtenPath(input);
     const checked = typed ? checkTypes(dir, {capture: json || errorsOnly}) : jsTargetBuilds(args, built) ? await checkWebTarget(built) : null;
     if (checked) {
-      if (!json && (errorsOnly || !typed)) process.stderr.write(errorsOnly ? checked.report.split(/(?<=\n)/).filter((line) => !checkWarningLine(line)).join('') : checked.report);
+      if (!json && (errorsOnly || !typed)) await writeStream(process.stderr, errorsOnly ? checked.report.split(/(?<=\n)/).filter((line) => !checkWarningLine(line)).join('') : checked.report);
       if (!json) return checked.status;
       const diagnostics = JSON.parse(result.stdout);
       if (checked.status) diagnostics.push(...typeDiagnostics(checked.report, built, {target: !typed}));
       // The type check's warnings, after every refusal as the compiler's are (LLP 1116 D6), unless `--errors-only`.
       if (typed && !errorsOnly) diagnostics.push(...checkWarnings(checked.report, source));
       diagnostics.sort((a, b) => (a.severity === 'warning') - (b.severity === 'warning'));
-      process.stdout.write(`${JSON.stringify(diagnostics)}\n`);
+      await writeStream(process.stdout, `${JSON.stringify(diagnostics)}\n`);
       return checked.status;
     }
   }
-  if (json) process.stdout.write(result.stdout ?? '');
+  if (json) await writeStream(process.stdout, result.stdout ?? '');
   return result.status ?? 1;
 }
 /** A path as a shell reads it back: bare when it is plain, else single-quoted (a space in a folder's name). */

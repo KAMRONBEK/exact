@@ -51,6 +51,50 @@ fn a_trace_command_is_refused_in_the_journal() {
     }
 }
 
+#[test]
+fn window_full_screen_reaches_the_owner_or_names_the_refusal() {
+    let app = APP
+        .replace("startTrace_EXPERIMENTAL()", "requestFullscreen()")
+        .replace("stopTrace_EXPERIMENTAL(7500)", "exitFullscreen()");
+    for (window, reason) in [
+        (false, "this host has no window"),
+        (true, "not built on this host yet"),
+    ] {
+        let (mut p, error) = Presenter::boot_with(
+            &crate::test_plan(&app),
+            (),
+            (400., 800.),
+            1.,
+            PathBuf::new(),
+            PainterChoice::Cpu,
+        )
+        .unwrap();
+        assert!(error.is_none(), "{error:?}");
+        if window {
+            p.refuse_window_fullscreen();
+        }
+        tap(&mut p, "start");
+        tap(&mut p, "stop");
+        let journal = crate::agent::handle(&mut p, r#"{"op":"logs"}"#);
+        for name in ["requestFullscreen", "exitFullscreen"] {
+            assert!(
+                journal.contains(&format!("{name} refused: {reason}")),
+                "{journal}"
+            );
+        }
+
+        let commands = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let seen = commands.clone();
+        p.set_window_fullscreen(move |enter| {
+            seen.borrow_mut().push(enter);
+            Ok(())
+        });
+        tap(&mut p, "start");
+        tap(&mut p, "stop");
+        assert_eq!(*commands.borrow(), [true, false]);
+    }
+}
+
 // `openURL(url, id)`: `change` at `id` hears whether the URL opened; the
 // headless host opens nothing, so it hears `failed`.
 #[test]
