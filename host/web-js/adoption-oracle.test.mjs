@@ -410,13 +410,20 @@ function generateScenario(rng, className, caseIndex = 0) {
       case 'virtual-row-update':
       case 'virtual-window-shells': {
         const stale = className === 'stale-virtual-window';
-        const single = stale || className === 'virtual-row-update';
-        nodes = (single ? [['live']] : [[1e21, 2, 3, 4], ['short']]).map((keys, index) => ({
-          kind: 'virtual', id: b.id(), slot: b.addList(keys), slack: index === 1,
-          row: [elem(b.id(), 'span', { bindRow: true })],
-        }));
+        const update = className === 'virtual-row-update';
+        nodes = update
+          ? [
+            { kind: 'virtual', id: b.id(), slot: b.addList(['live']), slack: false,
+              row: [elem(b.id(), 'span', { bindRow: true })] },
+            { kind: 'virtual', id: b.id(), slot: b.addList(['opt-live']), slack: false, attrs: { role: 'listbox' },
+              row: [elem(b.id(), 'span', { bindRow: true, attrs: { role: 'option' } })] },
+          ]
+          : (stale ? [['live']] : [[1e21, 2, 3, 4], ['short']]).map((keys, index) => ({
+            kind: 'virtual', id: b.id(), slot: b.addList(keys), slack: index === 1,
+            row: [elem(b.id(), 'span', { bindRow: true })],
+          }));
         if (stale) clientEdit = { kind: 'list', slot: 0, value: [] };
-        if (className === 'virtual-row-update') firstCommit = { kind: 'list', slot: 0, value: ['next'] };
+        if (update) firstCommit = [{ kind: 'list', slot: 0, value: ['next'] }, { kind: 'list', slot: 1, value: ['opt-next'] }];
         virtual = true;
         break;
       }
@@ -424,8 +431,9 @@ function generateScenario(rng, className, caseIndex = 0) {
     const server = cloneState(b.state), client = cloneState(server);
     if (clientEdit) client[stateField[clientEdit.kind]][clientEdit.slot] = clientEdit.value;
     const afterFirst = cloneState(client);
-    if (firstCommit) afterFirst[stateField[firstCommit.kind]][firstCommit.slot] = firstCommit.value;
-    const commits = firstCommit ? [[firstCommit], ...makeLaterCommits(rng, afterFirst, 2)] : makeLaterCommits(rng, client);
+    const firstOps = Array.isArray(firstCommit) ? firstCommit : firstCommit ? [firstCommit] : null;
+    if (firstOps) for (const op of firstOps) afterFirst[stateField[op.kind]][op.slot] = op.value;
+    const commits = firstOps ? [firstOps, ...makeLaterCommits(rng, afterFirst, 2)] : makeLaterCommits(rng, client);
     return { nodes, server, client, commits, earlyAct, deferRows, impliedBody, virtual, draftTarget: impliedBody };
   }
 

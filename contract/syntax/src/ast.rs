@@ -5,7 +5,7 @@ pub use crate::test_steps::{
     DragLeg, DuringOp, LayoutOperand, StateComparison, StateOperand, Step, TestDecl, TicketAnswer,
 };
 use crate::Span;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 /// Identifier ranges that are distinct from their AST construct's diagnostic
 /// span, and the names scoping replaced. Compiler tooling and diagnostics
@@ -24,6 +24,8 @@ pub struct NameSpans {
     pub view_ranges: BTreeMap<Span, (Span, Span)>,
     /// Authored margin values for diagnostics on windowed flow roots.
     pub margin_values: BTreeMap<Span, (Span, Box<str>)>,
+    /// Style-row attribute spans whose literal text was rewritten from `var(...)`.
+    pub var_rewritten: BTreeSet<Span>,
 }
 impl NameSpans {
     /// The exact identifier range, or the construct when it already names a token.
@@ -87,6 +89,9 @@ pub struct File {
     pub theme: Option<ThemeDecl>,
     /// The app's design, `app.forma` (LLP 1121 D2), set by the driver.
     pub design: Option<DesignSource>,
+    /// Whether default design discovery searched for `app.forma` beside the
+    /// entry (`app.contract`), set by the driver.
+    pub design_searched: bool,
     /// The designs of the packages the app's sources link (LLP 1121 D11),
     /// each `<name>.forma` beside its package's entry, set by the driver.
     pub package_designs: Vec<DesignSource>,

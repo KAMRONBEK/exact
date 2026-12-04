@@ -1,9 +1,9 @@
 // Virtualized lists on the JS target (LLP 1071 D5): runner collection port over collection-glue.js.
 // Imported only when a plan has a virtualized list; reorder.js installs Arrange previews on demand.
-import { scrollPadding } from "./navigation.js";
+import { adoptVirtualRowPosition, scrollPadding, syncVirtualRow, syncVirtualRowsFor, watchVirtualLists } from "./navigation.js";
 import { inactive } from "./document.js";
 import { rt as runtime } from './rt-link.js';
-import { sig, effect, scope, end, untracked, write, writeItem, catchUp, owner, onEnd, viewId, reserveViewId, Views, inflight, Before, After, rev, ticket, journal, Resources, Mutations, unadopted, adopting, adoptRow, settled, Refusal, Hosts, exitView, clock, eq, presentRows } from "./rt.js";
+import { sig, effect, scope, end, untracked, write, writeItem, catchUp, owner, onEnd, viewId, reserveViewId, Views, inflight, Before, After, rev, ticket, journal, Resources, Mutations, unadopted, adopting, adoptRow, settled, Refusal, Hosts, exitView, clock, eq, presentRows, Hooks } from "./rt.js";
 import { loadOnce } from '../web/load-once.js';
 import { underflowSlack, syncSlack } from "./list-slack.js";
 import { listKeyText as keyText, servedKeyText } from './served-keys.js';
@@ -681,10 +681,9 @@ class Collection {
   }
   reposition(m, p) { m.position = p; writeItem(m.item.n, this.items[p]); write(m.index.n, p); }
   settle(m) {
-    const count = this.index.len;
-    if (m.published[0] !== m.position || m.published[1] !== count) {
-      m.wrapper.setAttribute("aria-posinset", m.position + 1); m.wrapper.setAttribute("aria-setsize", count);
-      m.published = [m.position, count];
+    const count = this.index.len, position = m.position + 1, published = m.wrapper.$listPosition;
+    if (published?.[0] !== position || published[1] !== count) {
+      m.wrapper.$listPosition = [position, count]; syncVirtualRow(m.wrapper, this.el);
     }
     const t = this.index.token(m.key);
     if (t !== m.token) { m.token = t; m.epoch = ++this.nextEpoch; }
@@ -697,6 +696,8 @@ class Collection {
     const servedKey = servedKeyText(this.keys[p], duplicate), served = this.served?.get(servedKey);
     if (served) this.served.delete(servedKey);
     const w = served ?? document.createElement("div");
+    w.$parent = this.el;
+    if (served) adoptVirtualRowPosition(w);
     w.$exactTree = true;
     w.style.cssText = WRAP[this.axis];
     // LLP 1055 D13: bootstrap rows wait for the first port report too.
@@ -704,13 +705,12 @@ class Collection {
       const g = this.geometry, offset = this.viewOffset ?? g?.offset, start = this.index.prefix(p), size = this.index.h[p];
       if (!g || !(start < offset + g.port_main && start + size > offset)) w.setAttribute("data-exact-await-view", "");
     }
-    w.setAttribute("role", "listitem");
-    w.setAttribute("data-listitemkey", servedKey);
+    if (!served) w.setAttribute("data-listitemkey", servedKey);
     w.$listItemKey = key;
     const position = sig(p);
     // Retain position dependencies after unmount because the size index keeps those measurements
     const index = Object.assign(() => { this.positionDependentKeys.add(key); return position(); }, { n: position.n });
-    const m = { key, position: p, wrapper: w, item: sig(this.items[p]), index, published: [-1, -1], inner: [], list: this };
+    const m = { key, position: p, wrapper: w, item: sig(this.items[p]), index, inner: [], list: this };
     // The row's scope names its row, for a list inside it (at any time).
     const build = () => scope(() => {
       owner().$row = m;
@@ -738,7 +738,7 @@ class Collection {
   retire(m, left) {
     end(m.s);
     if (!(left && exitView(m.wrapper, m.wrapper.firstElementChild))) m.wrapper.remove();
-    Views.delete(m.view); Views.delete(m.root);
+    Views.delete(m.view); Views.delete(m.root); m.wrapper.$parent = null;
   }
   revealAt(offset, port) {
     if (!this.o.animations) return;
@@ -1217,6 +1217,8 @@ class Collection {
 /** A virtualized `list`'s rows: `o` carries the key and row builders, the
  * edges' handlers, and what the runner reads when the list is created. */
 export function vl(el, subject, key, row, o) {
+  Hooks.virtualRowChanged = (el, name) => syncVirtualRowsFor(el, name, Lists);
+  Hooks.virtualListsIn = frag => watchVirtualLists(frag, Lists);
   if (o.animations && !document.getElementById("exact-animation-view")) {
     const style = document.head.appendChild(document.createElement("style"));
     style.id = "exact-animation-view";
@@ -1247,7 +1249,7 @@ export function vl(el, subject, key, row, o) {
   // take) leaves at that window's `emit`.
   if (adopting()) {
     c.served = new Map();
-    for (const n of el.children) { const k = n.getAttribute("data-listitemkey"); if (k !== null && n.getAttribute("role") === "listitem") c.served.set(k, n); }
+    for (const n of el.children) { const k = n.getAttribute("data-listitemkey"); if (k !== null) c.served.set(k, n); }
   } else while (el.firstChild) el.firstChild.remove();
   if (o.fixed) {
     let a, b; o.fixed[0](el);

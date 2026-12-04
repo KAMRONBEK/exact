@@ -292,6 +292,7 @@ impl Read {
         declaration_arms: &HashSet<(u32, u8)>,
     ) -> Read {
         let constants = typing.constants(&file.fns);
+        let whole_literals = super::WholeLiterals::collect_file(file);
         let mut literals: Vec<(String, Span, bool)> = Vec::new();
         let mut computed = false;
         let mut computed_measure = false;
@@ -499,6 +500,7 @@ impl Read {
                                 .get(&(node as *const Node as usize))
                                 .copied()
                                 .unwrap_or(0),
+                            authored_whole: whole_literals.contains(r),
                         });
                     }
                     // The element's rows as written, where lowering rewrites
@@ -611,6 +613,7 @@ impl Read {
                                 .get(&(node as *const Node as usize))
                                 .copied()
                                 .unwrap_or(0),
+                            authored_whole: whole_literals.contains(r),
                         });
                     }
                     style_judged.extend(pushed.iter().copied());

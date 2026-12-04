@@ -389,25 +389,22 @@ fn generate(schema: &Schema, digest: u64) -> String {
         .iter()
         .map(|r| (u64::from(r.id), r.name.as_str()))
         .collect();
+    let (names, ends) = packed_table("NodeType", &rows);
+    writeln!(w, "    const NAMES: &'static str = {names:?};").unwrap();
+    writeln!(w, "    const ENDS: &'static [u16] = &{ends:?};").unwrap();
     writeln!(
         w,
-        "    pub fn name(self) -> &'static str {{ {} }}",
-        packed_name("NodeType", &rows)
+        "    pub fn name(self) -> &'static str {{ packed_name(Self::NAMES, Self::ENDS, self as usize) }}"
     )
     .unwrap();
     writeln!(w, "    /// Look a tag name up; unknown names are `None`.").unwrap();
     writeln!(w, "    pub fn from_name(name: &str) -> Option<Self> {{").unwrap();
-    writeln!(w, "        match name {{").unwrap();
-    for row in &schema.node_types {
-        writeln!(
-            w,
-            "            \"{}\" => Some(NodeType::{}),",
-            row.name, row.name
-        )
-        .unwrap();
-    }
-    writeln!(w, "            _ => None,").unwrap();
-    writeln!(w, "        }}").unwrap();
+    writeln!(w, "        if name.is_empty() {{ return None; }}").unwrap();
+    writeln!(
+        w,
+        "        packed_find(Self::NAMES, Self::ENDS, name).and_then(|i| Self::from_wire(i as u8))"
+    )
+    .unwrap();
     writeln!(w, "    }}").unwrap();
     writeln!(w, "}}").unwrap();
     let rows: Vec<(&str, &str)> = schema
@@ -482,26 +479,18 @@ fn generate(schema: &Schema, digest: u64) -> String {
         .iter()
         .map(|r| (u64::from(r.id), r.name.as_str()))
         .collect();
+    let (names, ends) = packed_table("PropId", &rows);
+    writeln!(w, "    const NAMES: &'static str = {names:?};").unwrap();
+    writeln!(w, "    const ENDS: &'static [u16] = &{ends:?};").unwrap();
     writeln!(
         w,
-        "    pub fn name(self) -> &'static str {{ {} }}",
-        packed_name("PropId", &rows)
+        "    pub fn name(self) -> &'static str {{ packed_name(Self::NAMES, Self::ENDS, self as usize) }}"
     )
     .unwrap();
     writeln!(w, "    /// Look a prop name up; unknown names are `None`.").unwrap();
     writeln!(w, "    pub fn from_name(name: &str) -> Option<Self> {{").unwrap();
-    writeln!(w, "        match name {{").unwrap();
-    for row in &schema.props {
-        writeln!(
-            w,
-            "            \"{}\" => Some(PropId::{}),",
-            row.name,
-            pascal(&row.name)
-        )
-        .unwrap();
-    }
-    writeln!(w, "            _ => None,").unwrap();
-    writeln!(w, "        }}").unwrap();
+    writeln!(w, "        if name.is_empty() {{ return None; }}").unwrap();
+    writeln!(w, "        packed_find(Self::NAMES, Self::ENDS, name).and_then(|i| Self::from_wire(i as u16))").unwrap();
     writeln!(w, "    }}").unwrap();
     writeln!(w, "    /// The declared value kind.").unwrap();
     writeln!(
@@ -1060,9 +1049,7 @@ fn generate(schema: &Schema, digest: u64) -> String {
     )
     .unwrap();
     writeln!(w, "    pub fn clear(&mut self, mask: StyleMask) {{").unwrap();
-    writeln!(w, "        let before = self.mask;").unwrap();
-    writeln!(w, "        self.copy_rows(&StyleProps::default(), mask);").unwrap();
-    w.push_str("        self.mask = before.minus(mask);\n        self.written = self.written.minus(mask);\n");
+    w.push_str("        if mask.is_empty() { return; }\n        let before = self.mask;\n        self.copy_rows(&StyleProps::default(), mask);\n        self.mask = before.minus(mask);\n        self.written = self.written.minus(mask);\n");
     writeln!(w, "    }}").unwrap();
     writeln!(
         w,
@@ -1071,24 +1058,30 @@ fn generate(schema: &Schema, digest: u64) -> String {
     .unwrap();
     writeln!(
         w,
-        "    pub fn copy_rows(&mut self, from: &StyleProps, mask: StyleMask) {{"
+        "    pub fn copy_rows(&mut self, from: &StyleProps, mask: StyleMask) {{\n        if mask.is_empty() {{ return; }}"
     )
     .unwrap();
     emit_rare_copy(w, schema);
     emit_cold_copy(w, schema);
     for row in schema.styles.iter().filter(|r| !r.rare && !r.cold) {
         let id = pascal(&row.field);
-        let clone = if parse_codec(&row.codec).is_copy() {
-            ""
+        let codec = parse_codec(&row.codec);
+        if matches!(codec, Codec::Dimension) {
+            writeln!(
+                w,
+                "        if mask.has(StyleId::{id}) {{ self.{f}.copy_from(&from.{f}); }}",
+                f = row.field
+            )
+            .unwrap();
         } else {
-            ".clone()"
-        };
-        writeln!(
-            w,
-            "        if mask.has(StyleId::{id}) {{ self.{f} = from.{f}{clone}; }}",
-            f = row.field
-        )
-        .unwrap();
+            let clone = if codec.is_copy() { "" } else { ".clone()" };
+            writeln!(
+                w,
+                "        if mask.has(StyleId::{id}) {{ self.{f} = from.{f}{clone}; }}",
+                f = row.field
+            )
+            .unwrap();
+        }
     }
     writeln!(w, "        self.relative.copy(&from.relative, mask);").unwrap();
     writeln!(w, "        self.mask = self.mask.union(mask);").unwrap();

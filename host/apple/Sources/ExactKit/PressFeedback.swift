@@ -28,6 +28,9 @@ package struct PressFeedback {
     /// When the platform's dim (LLP 1115, `dimPress`) went down; nil while
     /// none is held.
     var dimmedAt: CFTimeInterval?
+    /// True once a `pressDim` Core Animation has been added to the layer, so
+    /// unpressed recycled views skip `layer.animationKeys()` inspection.
+    var hasDim = false
     #endif
     /// In and back alike: a fast settle that reads as a physical give.
     package static let duration: CFTimeInterval = 0.12
@@ -549,11 +552,13 @@ extension NodeView {
 
     /// Dim (`down`) or lift it. `instantly` drops it without moving.
     package func dimPress(_ down: Bool, instantly: Bool = false) {
+        if !down && press.dimmedAt == nil && !press.hasDim { return }
         let now = CACurrentMediaTime()
         let depth = dimOpacityDepth
         if down {
             guard press.dimmedAt == nil else { return }
             press.dimmedAt = now
+            press.hasDim = true
             // A release deferred a frame (item 3) is dropped: the dim shows still.
             let deferred = dimAnimations().filter { $0.key.hasPrefix("pressDim.out.") && $0.animation.beginTime > layer.convertTime(now, from: nil) }
             for (key, _) in deferred { layer.removeAnimation(forKey: key) }
@@ -570,13 +575,17 @@ extension NodeView {
             return
         }
         guard let at = press.dimmedAt else {
-            if instantly { for (key, _) in dimAnimations() { layer.removeAnimation(forKey: key) } }
+            if instantly {
+                for (key, _) in dimAnimations() { layer.removeAnimation(forKey: key) }
+                press.hasDim = false
+            }
             return
         }
         press.dimmedAt = nil
         // A view taken for another node or flying, and the agent's clock, drop the dim at once (items 4, 5).
         if instantly || ExactEnv.agentFreezes {
             for (key, _) in dimAnimations() { layer.removeAnimation(forKey: key) }
+            press.hasDim = false
             return
         }
         layer.removeAnimation(forKey: "pressDim")

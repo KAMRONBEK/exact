@@ -23,18 +23,36 @@ final class FourFingerGate {
     /// The moment after a touch the rest of the four may still land in, and
     /// how far a touch may travel before they have.
     static let landing: TimeInterval = 0.1, slop: CGFloat = 8
-    private var starts: [ObjectIdentifier: CGPoint] = [:]
+    private var starts: [(key: ObjectIdentifier, point: CGPoint)] = []
     /// The most touches down at once this attempt (the event's: a recognizer
     /// waiting for four counts none as its own): four, and it is a landing,
     /// a double tap's pause between its taps included.
     private(set) var peak = 0
     private var attempt = 0
     static func down(_ event: UIEvent) -> Int {
-        event.allTouches?.filter { $0.phase != .ended && $0.phase != .cancelled }.count ?? 0
+        guard let all = event.allTouches else { return 0 }
+        var n = 0
+        for t in all where t.phase != .ended && t.phase != .cancelled { n += 1 }
+        return n
+    }
+    private func recordStart(_ key: ObjectIdentifier, _ p: CGPoint) {
+        for i in starts.indices where starts[i].key == key { starts[i].point = p; return }
+        starts.append((key, p))
+    }
+    private func startPoint(for key: ObjectIdentifier) -> CGPoint? {
+        for entry in starts where entry.key == key { return entry.point }
+        return nil
     }
     /// Touches landed (`points`, where each is), `down` touching in all.
     func began(_ r: UIGestureRecognizer, _ points: [ObjectIdentifier: CGPoint], down: Int) {
-        for (key, p) in points { starts[key] = p }
+        for (key, p) in points { recordStart(key, p) }
+        finishBegan(r, down: down)
+    }
+    func began(_ r: UIGestureRecognizer, touches: Set<UITouch>, down: Int) {
+        for t in touches { recordStart(ObjectIdentifier(t), t.location(in: nil)) }
+        finishBegan(r, down: down)
+    }
+    private func finishBegan(_ r: UIGestureRecognizer, down: Int) {
         peak = max(peak, down)
         guard r.state == .possible, peak < 4 else { return }
         let this = attempt
@@ -47,24 +65,30 @@ final class FourFingerGate {
         peak = max(peak, down)
         guard r.state == .possible, peak < 4 else { return }
         for (key, p) in points {
-            guard let start = starts[key] else { starts[key] = p; continue }
+            guard let start = startPoint(for: key) else { recordStart(key, p); continue }
             if hypot(p.x - start.x, p.y - start.y) > Self.slop { r.state = .failed; return }
         }
     }
-    func reset() { starts.removeAll(); peak = 0; attempt += 1 }
-}
-private func points(_ touches: Set<UITouch>) -> [ObjectIdentifier: CGPoint] {
-    Dictionary(uniqueKeysWithValues: touches.map { (ObjectIdentifier($0), $0.location(in: nil)) })
+    func moved(_ r: UIGestureRecognizer, touches: Set<UITouch>, down: Int) {
+        peak = max(peak, down)
+        guard r.state == .possible, peak < 4 else { return }
+        for t in touches {
+            let key = ObjectIdentifier(t), p = t.location(in: nil)
+            guard let start = startPoint(for: key) else { recordStart(key, p); continue }
+            if hypot(p.x - start.x, p.y - start.y) > Self.slop { r.state = .failed; return }
+        }
+    }
+    func reset() { starts.removeAll(keepingCapacity: true); peak = 0; attempt += 1 }
 }
 final class FourFingerTap: UITapGestureRecognizer {
     private let gate = FourFingerGate()
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
         super.touchesBegan(touches, with: event)
-        gate.began(self, points(touches), down: FourFingerGate.down(event))
+        gate.began(self, touches: touches, down: FourFingerGate.down(event))
     }
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
         super.touchesMoved(touches, with: event)
-        gate.moved(self, points(touches), down: FourFingerGate.down(event))
+        gate.moved(self, touches: touches, down: FourFingerGate.down(event))
     }
     override func reset() { super.reset(); gate.reset() }
 }
@@ -72,11 +96,11 @@ final class FourFingerHold: UILongPressGestureRecognizer {
     private let gate = FourFingerGate()
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
         super.touchesBegan(touches, with: event)
-        gate.began(self, points(touches), down: FourFingerGate.down(event))
+        gate.began(self, touches: touches, down: FourFingerGate.down(event))
     }
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
         super.touchesMoved(touches, with: event)
-        gate.moved(self, points(touches), down: FourFingerGate.down(event))
+        gate.moved(self, touches: touches, down: FourFingerGate.down(event))
     }
     override func reset() { super.reset(); gate.reset() }
 }

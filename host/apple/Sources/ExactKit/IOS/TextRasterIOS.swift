@@ -119,8 +119,12 @@ final class TextRasterizer {
     private static let keptEntryLimit = 64 * 1024
     private func keptImage(_ key: TextRasterKey, namespace: Int) -> TextRasterImage? {
         if namespace != keptNamespace { kept.removeAll(); keptBytes = 0; keptNamespace = namespace; return nil }
-        guard var hit = kept[key.anyRoom], hit.key.serves(key, ink: hit.image.ink, shadows: hit.image.shadows) else { return nil }
-        keptClock += 1; hit.used = keptClock; kept[key.anyRoom] = hit
+        let any = key.anyRoom
+        guard let idx = kept.index(forKey: any) else { return nil }
+        let hit = kept.values[idx]
+        guard hit.key.serves(key, ink: hit.image.ink, shadows: hit.image.shadows) else { return nil }
+        keptClock += 1
+        kept.values[idx].used = keptClock
         return hit.image
     }
     private func sharedImage(_ image: TextRasterImage?, for key: TextRasterKey, namespace: Int) -> TextRasterImage? {
@@ -178,7 +182,15 @@ final class TextRasterizer {
     private func key(_ node: NodeView, urgent: () -> Bool) -> TextRasterKey? {
         let scale = max(1, node.window?.screen.scale ?? node.traitCollection.displayScale)
         let box = node.paragraphBox(), room = node.textRasterRoom(box)
-        var key = TextRasterKey(spec: node.paragraphSpec(), size: box.size, box: CGRect(origin: .zero, size: box.size), scale: scale, room: room)
+        let spec = node.paragraphSpec()
+        let specHash: Int
+        if let cached = node.specs?.cachedHash {
+            specHash = cached
+        } else {
+            var sh = Hasher(); sh.combine(spec); specHash = sh.finalize()
+            node.textMore.cachedHash = specHash
+        }
+        var key = TextRasterKey(spec: spec, size: box.size, box: CGRect(origin: .zero, size: box.size), scale: scale, room: room, specHash: specHash)
         // Whole ordinary paragraphs, viewport bands for tall ones. Never allocate
         // to an unbreakable line's advance; the shared painter clips its ink.
         if room.height > 4096 || room.width * room.height * scale * scale * 4 > Self.maximumBytes {
@@ -264,6 +276,10 @@ final class TextRasterizer {
         if key.clip == nil, let image = keptImage(key, namespace: engine.namespace) {
             if let pending { _ = pending.abandon() }
             node.textRasterKey = key; node.textRasterReady = false; node.textRasterFailed = false
+            if firstPixels, urgentBatch != nil, let drawing = image.drawing, MainActor.assumeIsolated({ drawing.liveCoverage == nil }) {
+                urgentBatch?.append(UrgentPaint(node: node, key: key, job: nil, cachedImage: image, reusedLines: nil, namespace: engine.namespace))
+                return true
+            }
             node.showTextRaster(image, for: key)
             return true
         }
@@ -274,18 +290,19 @@ final class TextRasterizer {
             if take(pending), node.textRasterReady { return true }
         }
         guard firstPixels || hasRoom else { return false }
-        guard let job = job(node, key: key, engine: engine) else { return true }
+        guard let built = jobWithLines(node, key: key, engine: engine) else { return true }
+        let job = built.job
         // A job for the paragraph's previous text or box paints nothing now.
         if let pending { _ = pending.abandon() }
         node.textRasterKey = key; node.textRasterReady = false; node.textRasterFailed = false
         if firstPixels, urgentBatch != nil {
-            urgentBatch?.append(UrgentPaint(node: node, key: key, job: job, namespace: engine.namespace))
+            urgentBatch?.append(UrgentPaint(node: node, key: key, job: job, cachedImage: nil, reusedLines: built.lines, namespace: engine.namespace))
         } else if firstPixels {
             let signpostsOn = Presenter.signpostLog.signpostsEnabled
             let post = signpostsOn ? Presenter.signposts.beginInterval("text-raster-urgent") : nil
             let phase = HostPhases.shared.begin(.text)
             defer { HostPhases.shared.end(phase) }
-            let image = job.renderDiagnosed(node: node.id)
+            let image = job.renderDiagnosed(node: node.id, lines: built.lines)
             node.showTextRaster(image, for: key)
             if key.clip == nil { keep(image, for: key, namespace: engine.namespace) }
             if let post { Presenter.signposts.endInterval("text-raster-urgent", post) }
@@ -314,6 +331,10 @@ final class TextRasterizer {
     /// it lays out only the band's lines: laying out all of a long paragraph's
     /// lines would make each band cost as much as the whole paragraph.
     func job(_ node: NodeView, key: TextRasterKey, engine: TextEngine) -> TextRasterJob? {
+        jobWithLines(node, key: key, engine: engine)?.job
+    }
+
+    private func jobWithLines(_ node: NodeView, key: TextRasterKey, engine: TextEngine) -> (job: TextRasterJob, lines: [CTLine]?)? {
         let measured = engine.measuredBreaks(key.spec, width: key.box.width)
         let paragraph = measured == nil ? node.paragraphLayout() : nil
         guard let geometry = measured ?? paragraph.map(LineGeometry.init) else { return nil }
@@ -336,13 +357,16 @@ final class TextRasterizer {
         }
         // The measured glyphs' fast path pairs each of its lines with a baseline, so it takes them all
         let lines = glyphs == nil ? Self.lines(geometry, in: key) : (geometry.ranges, geometry.baselines)
-        return TextRasterJob(source: copiedSource, ranges: lines.0, baselines: lines.1,
+        let reused: [CTLine]? = !fastGlyphs && key.clip == nil && geometry.clamped == nil && !justifies
+            ? paragraph?.lines : nil
+        let built = TextRasterJob(source: copiedSource, ranges: lines.0, baselines: lines.1,
             flush: key.spec.align == 1 ? 0.5 : key.spec.align == 2 ? 1 : 0, whiteSpace: key.spec.whiteSpace, justifies: justifies, insets: insets,
             box: key.box, size: key.size, scale: key.scale, clip: key.clip, room: key.room,
             ellipsis: key.spec.ellipsis, crop: true, clamped: geometry.clamped, shadow: shadow,
             antialiased: key.spec.antialiased,
             measuredGlyphs: glyphs,
             measuredColor: measuredColor)
+        return (built, reused)
     }
 
     /// A band's lines: those whose baselines lie within reach of its rows.
@@ -370,15 +394,17 @@ final class TextRasterizer {
     private struct UrgentPaint {
         let node: NodeView
         let key: TextRasterKey
-        let job: TextRasterJob
+        let job: TextRasterJob?
+        let cachedImage: TextRasterImage?
+        let reusedLines: [CTLine]?
         let namespace: Int
         var diagnosticNode: UInt32 { node.id }
     }
     /// The paragraphs `ensureUrgent` prepares together, while it runs.
     private var urgentBatch: [UrgentPaint]?
 
-    /// Start urgent preparation serially to limit contention on shared glyph caches.
-    private static let urgentAlone: CFTimeInterval = 0.002
+    /// Start urgent preparation serially to avoid dispatch overhead on single-label batches.
+    private static let urgentAlone: CFTimeInterval = 0.0003
 
     /// `ensure(urgent: true)` for each of `nodes`. Prepare results in turn
     /// for `urgentAlone`, then the rest at once, the main thread among the
@@ -397,22 +423,70 @@ final class TextRasterizer {
             if let post { Presenter.signposts.endInterval("text-raster-urgent", post) }
             HostPhases.shared.end(phase)
         }
+        // Deduplicate identical keys within the batch so repeated labels render once.
+        var leader: [TextRasterKey: Int] = [:]
+        var unique: [Int] = []
+        var sourceOf = [Int](repeating: -1, count: batch.count)
+        for i in batch.indices {
+            if batch[i].key.clip == nil {
+                if let first = leader[batch[i].key], batch[first].namespace == batch[i].namespace {
+                    sourceOf[i] = first
+                    continue
+                }
+                leader[batch[i].key] = i
+            }
+            unique.append(i)
+        }
+        func renderCachedCoverage(_ image: TextRasterImage, node: UInt32) -> TextRasterImage {
+            guard let drawing = image.drawing else { return image }
+            let paint = TextRenderMetrics.shared.begin()
+            let coverage = drawing.coverage()
+            TextRenderMetrics.shared.end(paint, kind: .coveragePaint, node: node,
+                width: drawing.pixelWidth, height: drawing.pixelHeight, bytes: coverage?.bytes ?? 0)
+            return coverage.map { image.replacingInk(with: .coverage($0)) } ?? image
+        }
         var images = [TextRasterImage?](repeating: nil, count: batch.count)
         images.withUnsafeMutableBufferPointer { slots in
             let start = CACurrentMediaTime()
             var next = 0
-            while next < batch.count && CACurrentMediaTime() - start < Self.urgentAlone {
-                slots[next] = batch[next].job.renderDiagnosed(node: batch[next].diagnosticNode)
+            while next < unique.count && (next == 0 || CACurrentMediaTime() - start < Self.urgentAlone) {
+                let idx = unique[next]
+                if let job = batch[idx].job {
+                    slots[idx] = job.renderDiagnosed(node: batch[idx].diagnosticNode, lines: batch[idx].reusedLines)
+                } else if let cached = batch[idx].cachedImage {
+                    slots[idx] = renderCachedCoverage(cached, node: batch[idx].diagnosticNode)
+                }
                 next += 1
             }
             let first = next
-            guard first < batch.count else { return }
-            let identifiers = batch.map(\.diagnosticNode)
-            DispatchQueue.concurrentPerform(iterations: batch.count - first) {
-                slots[first + $0] = batch[first + $0].job.renderDiagnosed(node: identifiers[first + $0])
+            guard first < unique.count else { return }
+            let remaining = Array(unique[first...])
+            let identifiers = remaining.map { batch[$0].diagnosticNode }
+            DispatchQueue.concurrentPerform(iterations: remaining.count) {
+                let idx = remaining[$0]
+                if let job = batch[idx].job {
+                    slots[idx] = job.renderPrepared(node: identifiers[$0])
+                } else if let cached = batch[idx].cachedImage {
+                    slots[idx] = renderCachedCoverage(cached, node: identifiers[$0])
+                }
             }
         }
-        for (paint, image) in zip(batch, images) { publishUrgent(paint, image: image) }
+        let publishAll = {
+            for i in batch.indices {
+                let paint = batch[i]
+                if sourceOf[i] >= 0, let image = self.keptImage(paint.key, namespace: paint.namespace) {
+                    paint.node.showTextRaster(image, for: paint.key)
+                    continue
+                }
+                let rendered = images[i] ?? (sourceOf[i] >= 0 ? images[sourceOf[i]] : nil)
+                if paint.job == nil {
+                    paint.node.showTextRaster(rendered, for: paint.key)
+                } else {
+                    self.publishUrgent(paint, image: rendered)
+                }
+            }
+        }
+        if !Presenter.animationMayBeOpen { Presenter.withoutAnimation(publishAll) } else { publishAll() }
     }
 
     private func publishUrgent(_ paint: UrgentPaint, image rendered: TextRasterImage?) {
@@ -742,7 +816,12 @@ extension NodeView {
         ink.dropTextCast()
         if ink.shadowOpacity != 0 || ink.shadowPath != nil { TextShadowLayer.apply(nil, to: ink) }
         ink.applyTextRange(headroom: 0, limit: nil)
-        view.clear()
+        if let presenter, presenter.applying {
+            view.needsDeferredClear = true
+            presenter.pool.notePendingClear(view)
+        } else {
+            view.clear()
+        }
         textRaster = nil; textRasterKey = nil; textRasterReady = false; textRasterFailed = false; textRasterSpec = nil
         textMore.rasterCovered = .null; textMore.rasterRoom = .null; textMore.rasterBand = false
         textMore.rasterInk = (.null, .null); textMore.paintedSize = .zero; textMore.rasterFrame = .zero; textMore.rasterScale = 1
@@ -864,7 +943,7 @@ extension NodeView {
                UIView.areAnimationsEnabled, Presenter.animationMayBeOpen, presenter?.showed(self) == true {
                 promoteTextToBox()
             } else if ink.frame != frame {
-                UIView.performWithoutAnimation {
+                Presenter.withoutAnimation {
                     ink.frame = frame
                     ink.textCast?.frame = frame
                 }
@@ -1091,10 +1170,13 @@ extension Presenter {
         // (a log's hundred rows, each given its neighbour's words).
         textClips = TextClips(viewport, soon: 0, reach: 0)
         defer { textClips = nil }
-        textRasters.ensureUrgent(ids.compactMap { id in
-            guard let node = views[id], node.canRasterText, !node.bounds.isEmpty, textIsVisible(node) else { return nil }
-            return node
-        })
+        let run = {
+            self.textRasters.ensureUrgent(ids.compactMap { id in
+                guard let node = self.views[id], node.canRasterText, !node.bounds.isEmpty, self.textIsVisible(node) else { return nil }
+                return node
+            })
+        }
+        if !Presenter.animationMayBeOpen { Presenter.withoutAnimation(run) } else { run() }
     }
 
     func paintPresentedText() {

@@ -318,31 +318,32 @@ package final class Runtime {
         return true
     }
     /// `layout`: an entry that is no event (a layout report, a page fact), which admits nothing (`beforeEvent`)
+    @inline(never)
     package func enter(_ caller: String = #function, layout: Bool = false) -> Bool {
         if !layout, Thread.isMainThread, !held { beforeEvent?() }
         return holds(caller)
     }
     package func on(layout: Bool = false, _ body: () -> Batch, caller: String = #function) -> Batch {
         if enter(caller, layout: layout) { return Runtime.heldBatch }
-        // Host views are read on main only. A call on another thread (one of `later`'s on the owner, a headless
-        // session's turn) installs nothing: the top layer last installed stands.
-        guard Thread.isMainThread else { return Owner.shared.sync(body, busy: Runtime.busy) }
+        return withoutActuallyEscaping(body) { escaped in withUnsafePointer(to: escaped) { runOn($0) } }
+    }
+    @inline(never)
+    private func runOn(_ body: UnsafePointer<() -> Batch>) -> Batch {
+        guard Thread.isMainThread else { return Owner.shared.sync({ body.pointee() }, busy: Runtime.busy) }
         entered &+= 1
         let (open, modal, backdrop) = topLayer?() ?? ([], nil, nil)
-        return Owner.shared.sync({
-            installTopLayer(open, modal: modal, backdrop: backdrop)
-            return body()
-        }, busy: Runtime.busy)
+        return Owner.shared.sync({ installTopLayer(open, modal: modal, backdrop: backdrop); return body.pointee() }, busy: Runtime.busy)
     }
     package func postWithTopLayer(caller: String = #function, layout: Bool = false,
                                   done: @escaping (RuntimeCompletion) -> Void, _ body: @escaping () -> Batch) {
         var top: TopLayerGeometry = ([], nil, nil)
         post(caller: caller, layout: layout, prepare: { top = self.topLayer?() ?? ([], nil, nil) }, done: done) { [self] _ in
-            installTopLayer(top.frames, modal: top.modal, backdrop: top.backdrop)
-            return body()
+            installTopLayer(top.frames, modal: top.modal, backdrop: top.backdrop); return body()
         }
     }
+    @inline(never)
     private func installTopLayer(_ open: [TopLayerFrame], modal: Int?, backdrop: TopLayerBackdrop?) {
+        if open.isEmpty, modal == nil, backdrop == nil { exact_top_layer(rt, nil, nil, nil, 0, .max, 0, nil); return }
         let ids = open.map(\.0)
         let rects = open.flatMap { [Double($0.1.minX), Double($0.1.minY), Double($0.1.width), Double($0.1.height)] }
         let clips = open.flatMap { entry -> [Double] in

@@ -90,7 +90,7 @@ pub const MAX_GRID_TRACKS: usize = 10_000;
 /// viewport plus points — `env(safe-area-inset-<edge>)` and
 /// `calc(env(safe-area-inset-<edge>) + <n>px)`, resolved against the
 /// kernel's [`Env`] at layout.
-#[derive(Debug, Clone, PartialEq, Default)]
+#[derive(Debug, PartialEq, Default)]
 pub enum Dimension {
     /// Let the engine decide.
     #[default]

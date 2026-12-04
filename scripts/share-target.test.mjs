@@ -4,7 +4,10 @@
 // Safari's page details (D4): asked for when the app maps `url`.
 import { test } from 'bun:test';
 import assert from 'node:assert/strict';
-import { androidShareActivity, appleActivationRule, applePresentation, appleSharePage, shareTargetProblems, webShareLocation, webShareTarget } from './share-target.mjs';
+import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { androidShareActivity, appShareTarget, appleActivationRule, applePresentation, appleShareMembers, appleSharePage, shareTargetOn, shareTargetProblems, webShareLocation, webShareTarget } from './share-target.mjs';
 
 const fieldnotes = {
   action: '/share', method: 'POST', enctype: 'multipart/form-data',
@@ -45,6 +48,127 @@ test("a share's fields replace the action's query and stay before its fragment, 
   assert.equal(at('/share', {}), '/share');
   for (const action of ['/share', '/share?from=sheet', '/share#preview'])
     assert.equal(new URL(at(action, { text: 'hello' }), 'https://example.test').searchParams.get('text'), 'hello');
+});
+
+test('share_target.hosts scopes registration per host while keeping included native output identical', async () => {
+  const { nativeManifestMetadata, validate, webAppManifest } = await import('./app.mjs');
+  const { binaryInputChanges } = await import('./publisher.mjs');
+  const { shareInfo } = await import('../host/apple/extensions.mjs');
+  const schema = await Bun.file(new URL('./app.schema.json', import.meta.url)).json();
+  const member = schema.properties.share_target;
+  const nativeOnly = { ...fieldnotes, hosts: ['ios', 'macos', 'android'] };
+  for (const hosts of [['ios', 'macos', 'android'], ['ios', 'android'], ['ios'], ['web']]) {
+    assert.deepEqual(validate({ ...fieldnotes, hosts }, member, 'share_target', schema), [], JSON.stringify(hosts));
+    assert.deepEqual(shareTargetProblems({ share_target: { ...fieldnotes, hosts } }), [], JSON.stringify(hosts));
+  }
+  for (const bad of [[], ['windows'], ['ios', 'windows'], ['tvos'], ['linux'], ['apple'], ['phone'], ['ios', 'ios'], 'ios', null, false])
+    assert.ok(validate({ ...fieldnotes, hosts: bad }, member, 'share_target', schema).length, JSON.stringify(bad));
+  assert.match(validate({ ...fieldnotes, hosts: ['windows'] }, member, 'share_target', schema).join('\n'), /"windows".*is not one of/);
+  assert.deepEqual(validate({ ...fieldnotes, hosts: ['ios', 'ios'] }, member, 'share_target', schema), ['share_target.hosts[1]: duplicate item "ios"']);
+  assert.ok(validate({ ...fieldnotes, web: false }, member, 'share_target', schema).length);
+  assert.equal(shareTargetOn({ ...fieldnotes, hosts: 'web' }, 'web'), false);
+  assert.equal(shareTargetOn({ ...fieldnotes, hosts: null }, 'web'), false);
+  assert.throws(() => shareTargetOn(fieldnotes, 'apple'), /unknown host apple/);
+
+  // Omitting web removes share_target from the web manifest and skips web rewrite notes.
+  const notes = [];
+  assert.equal(webShareTarget(nativeOnly, notes), null);
+  assert.deepEqual(notes, []);
+  const webManifest = webAppManifest({ share_target: nativeOnly, host: { web: { base: '/app/' } } }, 'Fixture', notes);
+  assert.ok(!Object.hasOwn(webManifest, 'share_target'));
+  assert.deepEqual(notes, []);
+
+  // Omitting hosts keeps the default web manifest; explicit web produces the same manifest without leaking hosts.
+  assert.deepEqual(webAppManifest({ share_target: fieldnotes }, 'Fixture').share_target, webShareTarget(fieldnotes));
+  assert.deepEqual(webAppManifest({ share_target: { ...fieldnotes, hosts: ['web'] } }, 'Fixture').share_target, webShareTarget(fieldnotes));
+
+  // Apple and Android derived output is byte-for-byte identical with and without hosts when the host is included.
+  assert.deepEqual(appleActivationRule(nativeOnly), appleActivationRule(fieldnotes));
+  assert.equal(applePresentation(nativeOnly), applePresentation(fieldnotes));
+  assert.equal(appleSharePage(nativeOnly), appleSharePage(fieldnotes));
+  assert.deepEqual(appleShareMembers(nativeOnly), appleShareMembers(fieldnotes));
+  const owner = target => ({ id: 'dev.exact.fixture', manifest: { share_target: target } });
+  assert.deepEqual(shareInfo(owner(nativeOnly), 'group.dev.exact.fixture', 'ios'), shareInfo(owner(fieldnotes), 'group.dev.exact.fixture', 'ios'));
+  assert.deepEqual(shareInfo(owner(nativeOnly), 'group.dev.exact.fixture', 'macos'), shareInfo(owner(fieldnotes), 'group.dev.exact.fixture', 'macos'));
+  assert.deepEqual(shareInfo(owner({ ...fieldnotes, hosts: ['web'] }), 'group.dev.exact.fixture', 'ios'), {});
+  assert.deepEqual(shareInfo(owner({ ...fieldnotes, hosts: ['ios'] }), 'group.dev.exact.fixture', 'macos'), {});
+  assert.deepEqual(androidShareActivity(nativeOnly), androidShareActivity(fieldnotes));
+  assert.equal(androidShareActivity({ ...fieldnotes, hosts: ['ios', 'macos'] }), null);
+  assert.equal(androidShareActivity({ ...fieldnotes, hosts: ['ios', 'macos'], claim: 'acknowledged' }), null);
+  assert.throws(() => androidShareActivity({ ...fieldnotes, hosts: ['android'], claim: 'acknowledged' }), /not yet supported on Android/);
+
+  // Android preserves base-commit receipt encoding (no share_target key) for absent, omitted, and included targets,
+  // and records `share_target: false` only when `hosts` explicitly excludes Android.
+  const androidManifest = share_target => ({ app: { id: 'dev.exact.fixture', name: 'Fixture' }, ...(share_target ? { share_target } : {}) });
+  const androidCompat = { target: 'aarch64-linux-android', delivery: {}, inputs: { platform: 'android', store: { L: 'A' }, keys: {} } };
+  const androidEvidence = manifest => ({
+    version: 1,
+    metadata: { ...nativeManifestMetadata(manifest, 'android'), delivery: androidCompat.delivery, store: androidCompat.inputs.store, keys: androidCompat.inputs.keys },
+    files: [], directories: [], absent: [], links: [],
+  });
+  const mNone = androidManifest(null), mOmitted = androidManifest(fieldnotes), mIncluded = androidManifest({ ...fieldnotes, hosts: ['android', 'web'] }), mExcluded = androidManifest({ ...fieldnotes, hosts: ['web'] }), mIosOnly = androidManifest({ ...fieldnotes, hosts: ['ios'] });
+  const baseCommitReceipt = {
+    version: 1,
+    metadata: { app: mOmitted.app, host: {}, icons: [], delivery: androidCompat.delivery, store: androidCompat.inputs.store, keys: androidCompat.inputs.keys },
+    files: [], directories: [], absent: [], links: [],
+  };
+  assert.equal(nativeManifestMetadata(mNone, 'android').share_target, undefined);
+  assert.equal(nativeManifestMetadata(mOmitted, 'android').share_target, undefined);
+  assert.equal(nativeManifestMetadata(androidManifest({ ...fieldnotes, claim: 'acknowledged' }), 'android').share_target, undefined);
+  assert.deepEqual(nativeManifestMetadata(mIncluded, 'android'), nativeManifestMetadata(mOmitted, 'android'));
+  assert.equal(nativeManifestMetadata(mExcluded, 'android').share_target, false);
+  assert.equal(nativeManifestMetadata(mIosOnly, 'android').share_target, false);
+  // Base-commit Android receipt transitions: untouched omitted and explicit Android-included stay compatible;
+  // narrowing to exclude Android flags a required APK rebuild.
+  assert.deepEqual(binaryInputChanges(null, { dir: '.', manifest: mOmitted }, androidCompat, [], baseCommitReceipt), []);
+  assert.deepEqual(binaryInputChanges(null, { dir: '.', manifest: mIncluded }, androidCompat, [], baseCommitReceipt), []);
+  assert.deepEqual(binaryInputChanges(null, { dir: '.', manifest: androidManifest(nativeOnly) }, androidCompat, [], baseCommitReceipt), []);
+  assert.deepEqual(binaryInputChanges(null, { dir: '.', manifest: mExcluded }, androidCompat, [], baseCommitReceipt), ['share_target']);
+  assert.deepEqual(binaryInputChanges(null, { dir: '.', manifest: mExcluded }, androidCompat, [], androidEvidence(mIncluded)), ['share_target']);
+  assert.deepEqual(binaryInputChanges(null, { dir: '.', manifest: mIncluded }, androidCompat, [], androidEvidence(mExcluded)), ['share_target']);
+  assert.deepEqual(binaryInputChanges(null, { dir: '.', manifest: androidManifest({ ...fieldnotes, hosts: ['ios', 'macos'] }) }, androidCompat, [], androidEvidence(mExcluded)), []);
+
+  // Simulated shares obey hosts on registrable hosts; painted hosts (linux/windows) allow any native host or omitted hosts.
+  assert.throws(() => webShareLocation(nativeOnly, { text: 'hello' }), /app\.json.*share_target\.hosts.*web/);
+  const dir = mkdtempSync(join(tmpdir(), 'share-target-hosts-linux-windows-'));
+  const saved = Object.fromEntries(['CARGO_TARGET_DIR', 'EXACT_VARIANT', 'EXACT_VARIANT_APP', 'EXACT_APP_SPELLING', 'EXACT_CHECKOUT_SPELLING'].map(k => [k, process.env[k]]));
+  try {
+    process.env.CARGO_TARGET_DIR = join(dir, 'target');
+    delete process.env.EXACT_VARIANT;
+    delete process.env.EXACT_VARIANT_APP;
+    writeFileSync(join(dir, 'app.contract'), 'component App\n  view\n    text "hi"\n');
+    const write = share_target => writeFileSync(join(dir, 'app.json'), JSON.stringify({ name: 'Fixture', app: { id: 'dev.exact.fixture', name: 'Fixture' }, share_target }));
+    const manifestPrefix = `share: ${join(realpathSync(dir), 'app.json')} `;
+    write({ action: '/share', hosts: ['ios', 'android'], params: { text: 'text' } });
+    assert.throws(() => appShareTarget(dir, 'web'), /app\.json.*share_target\.hosts.*web/);
+    assert.throws(() => appShareTarget(dir, 'mac'), /app\.json.*share_target\.hosts.*macos/);
+    assert.throws(() => appShareTarget(dir, 'macos'), /app\.json.*share_target\.hosts.*macos/);
+    assert.throws(() => appShareTarget(dir, 'host'), /app\.json.*share_target\.hosts.*macos/);
+    assert.equal(appShareTarget(dir, 'linux').action, '/share');
+    assert.equal(appShareTarget(dir, 'windows').action, '/share');
+    assert.equal(appShareTarget(dir, 'ios').action, '/share');
+    assert.equal(appShareTarget(dir, 'host-ios').action, '/share');
+    assert.equal(appShareTarget(dir, 'android').action, '/share');
+    write({ action: '/share', hosts: ['ios', 'macos', 'android', 'web'], params: { text: 'text' } });
+    assert.equal(appShareTarget(dir, 'linux').action, '/share');
+    assert.equal(appShareTarget(dir, 'windows').action, '/share');
+    write({ action: '/share', hosts: ['web'], params: { text: 'text' } });
+    for (const painted of ['linux', 'windows']) {
+      assert.throws(() => appShareTarget(dir, painted), (err) => {
+        assert.ok(err.message.startsWith(manifestPrefix), err.message);
+        const detail = err.message.slice(manifestPrefix.length);
+        return /share_target\.hosts/.test(detail) && !/linux|windows/i.test(detail);
+      });
+    }
+    assert.equal(appShareTarget(dir, 'web').action, '/share');
+    write({ action: '/share', params: { text: 'text' } });
+    assert.equal(appShareTarget(dir, 'linux').action, '/share');
+    assert.equal(appShareTarget(dir, 'windows').action, '/share');
+    assert.equal(appShareTarget(dir, 'web').action, '/share');
+  } finally {
+    for (const [k, v] of Object.entries(saved)) if (v === undefined) delete process.env[k]; else process.env[k] = v;
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("Apple's extension shows the compose sheet unless the app declares the confirmation, which has no post button to name", async () => {

@@ -3,7 +3,7 @@ import { writePrivacyManifest } from './privacy.mjs';
 // @ref LLP 1126 D2/D8 — an extension is packaged inside its app's cohort.
 import { packageActivityArm, assertActivityRefusals } from './activities.mjs';
 import { packageWidgets, packageAlarmExtension, widgetId, entryProfiles, activityEntries, platformWidgetEntries, macWidgetGroup, macWidgetEntitlements, widgetGroup, widgetAppKeys } from './widgets.mjs';
-import { packageNotificationService, packageShareExtension, notificationServiceEntitlements, notificationServiceProfile, shareInfo, shareId, macShareEntitlements } from './extensions.mjs';
+import { packageNotificationService, packageShareExtension, notificationServiceEntitlements, notificationServiceProfile, shareInfo, shareId, shareTargetOn, macShareEntitlements } from './extensions.mjs';
 import { createHash } from 'node:crypto';
 import { spawnSync } from './toolchain.mjs';
 import { repackBase } from './native-extras.mjs';
@@ -57,9 +57,10 @@ export function assembleMac({intents, shared, library, moduleLibraries = [], pac
     const { team: widgetTeam = null, profiles = null } = macWidgets ?? {};
     // The share extension's group is the team's, as the widgets' is (LLP 1133.024 D4): ad hoc, the app has no inbox.
     const team = widgetTeam ?? shareTeam;
-    if (app.manifest.share_target && !team) console.log('Mac share extension: this build is signed ad hoc (EXACT_IDENTITY=-); building without it (LLP 1133.024 D4).');
-    const shareGroup = app.manifest.share_target && team ? macWidgetGroup(app, team) : null;
-    const widgetKeys = { ...shareInfo(app, shareGroup), ...(shared ? widgetAppKeys(app, 'macos', {
+    const macShare = shareTargetOn(app.manifest.share_target, 'macos');
+    if (macShare && !team) console.log('Mac share extension: this build is signed ad hoc (EXACT_IDENTITY=-); building without it (LLP 1133.024 D4).');
+    const shareGroup = macShare && team ? macWidgetGroup(app, team) : null;
+    const widgetKeys = { ...shareInfo(app, shareGroup, 'macos'), ...(shared ? widgetAppKeys(app, 'macos', {
       group: macWidgetGroup(app, team), keychain: profiles?.keychain,
       generation: createHash('sha256').update(JSON.stringify([bakedCompat.id, buildReceipt.graph.artifacts])).digest('hex'),
     }) : {}) };
@@ -319,7 +320,8 @@ export function assembleIOS({intents, shared, library, moduleLibraries = [], pac
   const required = appleReach?.entitlements ?? [], appRequired = [...required, ...browserEntitlements({ ...app, widgetTV: tv }, distribution), ...memoryEntitlements({ ...app, widgetTV: tv })];
   const values = grantEntitlementValues(app, appleReach);
   // With entries, the app's and the extension's profiles together, each granting the shared groups (LLP 1126.001 WP13).
-  const provisioned = device && !unsigned && (shared || (!tv && app.manifest.share_target)) ? entryProfiles({ app, udid: ph?.udid, required: appRequired, values }) : null;
+  const iosShare = !tv && shareTargetOn(app.manifest.share_target, 'ios');
+  const provisioned = device && !unsigned && (shared || iosShare) ? entryProfiles({ app, udid: ph?.udid, required: appRequired, values }) : null;
   const appProfile = device && !unsigned ? provisioned?.app ?? (allows(prof, appRequired, values) ? prof : profile(ph?.udid, app.id, appRequired, { values })) : null;
   if (distribution && clip && appProfile && !namedClip(app, appProfile)) console.error(`host/apple: the app's profile "${appProfile.name}" does not let the app name its App Clip ${clip.id}, as App Store Connect asks (ITMS-90876). A profile made before the clip's App ID was registered cannot: make it again.`);
   // The clip's profile is for its own App ID, of the app's profile's team, prefix and method, as the extension's is.
@@ -375,10 +377,10 @@ export function assembleIOS({intents, shared, library, moduleLibraries = [], pac
       // an extension of controls alone shares neither.
       entitlements: entitlements(shared ? { ...app, id: widgetId(app), widgetAppId: app.id } : { id: widgetId(app), manifest: {} }, signingProfile?.team, signingProfile?.dev ?? !unsigned, null, { simulator: !device, prefix: provisioned?.extension?.prefix ?? signingProfile?.prefix }),
       sign: (extension, ent) => run('codesign', ['--force', '--sign', signingIdentity, '--timestamp=none', ...(device ? ['--entitlements', ent] : []), extension], { stdio: 'ignore' }) });
-    if (kind === 'app' && tv && app.manifest.share_target) console.log('Share extension: not built for tvOS, which has no share sheet (LLP 1133.024 D4).');
-    if (kind === 'app' && !tv && app.manifest.share_target) {
+    if (kind === 'app' && tv && app.manifest.share_target && app.manifest.share_target.hosts === undefined) console.log('Share extension: not built for tvOS, which has no share sheet (LLP 1133.024 D4).');
+    if (kind === 'app' && iosShare) {
       const group = widgetGroup(app), share = provisioned?.share;
-      for (const [key, value] of Object.entries(shareInfo(app, group))) runApple('plutil', ['-replace', key, '-string', value, resolve(assembled, 'Info.plist')]);
+      for (const [key, value] of Object.entries(shareInfo(app, group, 'ios'))) runApple('plutil', ['-replace', key, '-string', value, resolve(assembled, 'Info.plist')]);
       // The extension writes the inbox. Only the app and its widgets use the app's Keychain group.
       const owner = { id: shareId(app), manifest: {} };
       packageShareExtension({ app, bundle: assembled, directory: linkRoot, sdk, triple, device, group, runApple, production: production || distribution, symbols: keptSymbols ?? linkRoot, profile: share,

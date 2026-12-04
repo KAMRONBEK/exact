@@ -120,6 +120,47 @@ pub fn refusal_ptr() -> *const u8 {
     REFUSAL.with(|r| r.borrow().as_ptr())
 }
 
+#[inline(never)]
+fn lookup_runtime<D: DataSource>(
+    registry: &'static std::thread::LocalKey<RefCell<Registry<D>>>,
+    rt: u32,
+    agent: bool,
+) -> Result<Rc<RefCell<Entry<D>>>, u32> {
+    if let Some(entry) = registry.with(|r| r.borrow().get(rt)) {
+        return Ok(entry);
+    }
+    let why = "no such runtime (destroyed, or never created)";
+    Err(if agent {
+        refuse_agent(rt, why)
+    } else {
+        refuse(rt, why, false)
+    })
+}
+
+#[cold]
+#[inline(never)]
+fn refuse_busy(rt: u32, agent: bool) -> u32 {
+    let why = "busy: a call is already in progress on this runtime";
+    if agent {
+        refuse_agent(rt, why)
+    } else {
+        refuse(rt, why, true)
+    }
+}
+
+struct RuntimeScopes {
+    _wire: crate::batch::BinaryWireGuard,
+    _roles: Option<exact_kernel::style::roles::RolesScope>,
+}
+
+#[inline(never)]
+fn bind_runtime_scopes<D: DataSource>(bridge: &Bridge<D>, agent: bool) -> RuntimeScopes {
+    let roles = bridge.roles();
+    let _roles = roles.as_ref().map(exact_kernel::style::roles::bind);
+    let _wire = crate::batch::bind_binary_wire(!agent && bridge.binary_wire());
+    RuntimeScopes { _wire, _roles }
+}
+
 /// Run `f` on runtime `rt`'s bridge, or refuse: no such runtime, or one
 /// already inside a call on this thread (`busy`). `refused` gets the
 /// refusal's length; `agent` chooses the agent API's `{"error":…}` shape
@@ -131,37 +172,38 @@ pub fn with_runtime<D: DataSource, T>(
     f: impl FnOnce(&mut Bridge<D>, Hooks) -> T,
     refused: impl FnOnce(u32) -> T,
 ) -> T {
-    let refusal = |why: &str, busy: bool| {
-        if agent {
-            refuse_agent(rt, why)
-        } else {
-            refuse(rt, why, busy)
-        }
-    };
-    let entry = registry.with(|r| r.borrow().get(rt));
-    let Some(entry) = entry else {
-        return refused(refusal(
-            "no such runtime (destroyed, or never created)",
-            false,
-        ));
+    let entry = match lookup_runtime(registry, rt, agent) {
+        Ok(entry) => entry,
+        Err(len) => return refused(len),
     };
     let mut guard = match entry.try_borrow_mut() {
         Ok(guard) => guard,
-        Err(_) => {
-            return refused(refusal(
-                "busy: a call is already in progress on this runtime",
-                true,
-            ))
-        }
+        Err(_) => return refused(refuse_busy(rt, agent)),
     };
     let hooks = guard.hooks;
     // Its session's role overrides, as `with_entry`'s (LLP 1121 stage 5).
-    let roles = guard.bridge.roles();
-    let _roles = roles.as_ref().map(exact_kernel::style::roles::bind);
-    let _wire = crate::batch::bind_binary_wire(!agent && guard.bridge.binary_wire());
+    let _scopes = bind_runtime_scopes(&guard.bridge, agent);
     let out = f(&mut guard.bridge, hooks);
     drop(guard);
     out
+}
+
+#[inline(never)]
+fn lookup_entry<D: DataSource>(
+    registry: &'static std::thread::LocalKey<RefCell<Registry<D>>>,
+    rt: u32,
+) -> Option<Rc<RefCell<Entry<D>>>> {
+    registry.with(|r| r.borrow().get(rt))
+}
+
+#[inline(never)]
+fn bind_entry_roles<D: DataSource>(
+    bridge: &Bridge<D>,
+) -> Option<exact_kernel::style::roles::RolesScope> {
+    bridge
+        .roles()
+        .as_ref()
+        .map(exact_kernel::style::roles::bind)
 }
 
 /// Run `f` on runtime `rt`'s entry (a setter); silently nothing for a dead
@@ -171,13 +213,11 @@ pub fn with_entry<D: DataSource>(
     rt: u32,
     f: impl FnOnce(&mut Entry<D>),
 ) {
-    let entry = registry.with(|r| r.borrow().get(rt));
-    if let Some(entry) = entry {
+    if let Some(entry) = lookup_entry(registry, rt) {
         if let Ok(mut e) = entry.try_borrow_mut() {
             // Its session's role overrides, not another's on this thread
             // (LLP 1121 stage 5): an embedded session's resolve as its own.
-            let roles = e.bridge.roles();
-            let _roles = roles.as_ref().map(exact_kernel::style::roles::bind);
+            let _roles = bind_entry_roles(&e.bridge);
             f(&mut e);
         }
     }

@@ -1,3 +1,4 @@
+import CoreText
 import Foundation
 import QuartzCore
 
@@ -79,9 +80,9 @@ final class TextRenderMetrics {
 
 #if os(iOS) || os(tvOS)
 extension TextRasterJob {
-    func renderDiagnosed(node: UInt32) -> TextRasterImage? {
+    func renderDiagnosed(node: UInt32, lines reused: [CTLine]? = nil) -> TextRasterImage? {
         let stamp = TextRenderMetrics.shared.begin()
-        let result = render()
+        let result = render(lines: reused)
         let kind: TextRenderMetrics.Kind
         switch result?.content {
         case .drawn?: kind = .prepareGlyphs

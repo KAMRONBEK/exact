@@ -41,21 +41,13 @@ pub(super) fn fixed(s: &taffy::Style) -> bool {
 /// boundary no other change reached (`placing`, `resizing`) keeps its flow's
 /// layout: only what it holds absolutely, or its `resized` items' cross
 /// sizes, changed (`place_with_measure`). Returns the replays that held.
-pub(super) fn replay<F>(
+pub(super) fn replay(
     taffy: &mut TaffyTree<MeasureContext>,
     baselines_unread: &IdSet<NodeId>,
     changes: &mut absolute::Changes,
     boundaries: Vec<(NodeId, LayoutInput, taffy::tree::LayoutOutput)>,
-    measure: &mut F,
-) -> Result<usize, LayoutError>
-where
-    F: FnMut(
-        LayoutInput,
-        NodeId,
-        Option<&mut MeasureContext>,
-        &taffy::Style,
-    ) -> taffy::tree::LayoutOutput,
-{
+    measure: &mut MeasureFn<'_>,
+) -> Result<usize, LayoutError> {
     let (mut held, mut kept) = (0, 0);
     // In debug, every box placed so in a small tree is checked, the first in
     // a large one (each check copies the tree).
@@ -147,19 +139,12 @@ where
 /// In debug, each box that does not clip kept as its replay left it, in a
 /// tree of up to 512 boxes, against its tree laid out from nothing, after
 /// the root pass.
-pub(super) fn check<F>(
+pub(super) fn check(
     taffy: &TaffyTree<MeasureContext>,
     (root, available): (NodeId, taffy::Size<taffy::AvailableSpace>),
     changes: &mut absolute::Changes,
-    measure: &mut F,
-) where
-    F: FnMut(
-        LayoutInput,
-        NodeId,
-        Option<&mut MeasureContext>,
-        &taffy::Style,
-    ) -> taffy::tree::LayoutOutput,
-{
+    measure: &mut MeasureFn<'_>,
+) {
     #[cfg(debug_assertions)]
     {
         let kept = std::mem::take(&mut changes.kept_fixed);

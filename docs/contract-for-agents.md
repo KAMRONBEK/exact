@@ -3085,7 +3085,13 @@ any drawn gradient does there.
 
 For scrolling, provide a bound and inspect measured layout. For virtualized
 lists, use `list virtualized=true` (no other tag takes it), one direct keyed
-`for`, and one flow root per row. A vertical list with `appearance="none"`
+`for`, and one flow root per row. On the web, give each row of a
+`role="listbox"` list `role="option"`, on the row itself or on the element named
+by its `swipeContent`. The option reports its position and the size of the full
+list while mounted; native HTML item roles (such as a radio in a `radiogroup`)
+and plain buttons in a menu report the same values. Under a non-list role, an
+element authored with `role="none"` or `role="presentation"` receives no
+generated position. A vertical list with `appearance="none"`
 may also hold fixed content before and after that `for`; a second direct `for`
 needs an element around it (all its rows mount). Fixed content cannot hold a
 virtualized list. Fixed roots require nonnegative margin lengths, including percentages and
@@ -9883,7 +9889,22 @@ A row's own value may be a `calc()`, `min()`, `max()` or `clamp()` over length
 tokens (`margin-top="calc(var(--space-2) * -1)"`, or `calc(space-2 * -1)`):
 each token is read where the row is drawn, so a `rem` token stays `rem` and
 one that varies by mode follows it. A value computed from state or data
-names a token only whole.
+names a token only whole. When an ordinary length or colour row written directly
+as a whole string literal names an unknown dotted Forma token
+(`width="space.missing"`, `background-color="surface.muted"`), Contract reports
+`forma-unknown-token` at that literal. An unknown undotted Forma colour name
+(`color="brnad"`) gets `forma-unknown-token` only when a non-empty theme table
+is bound (for example from `app.forma`, an inline `theme`, a linked package
+design, or a theme-bound component param such as `color` or `length`; a
+`duration`- or `easing`-only param binds no table, leaving undotted colour typos
+as `lower-attr-value`); when the app supplied neither `app.forma` nor an inline
+`theme`, that `forma-unknown-token` is reworded to name the missing app design.
+When building `app.contract` with no design, the diagnostic directs you to
+`app.forma`'s `theme` block; when building any other entry that loaded no app
+design, it states that no app design was loaded for this entry. Malformed
+values, rows rewritten from `var(...)`, substituted component arguments,
+specific authoring refusals, state-part rows, pre-fold declared names and names
+under a loaded library or unparsed package namespace keep their own diagnostics.
 A component's argument may hold a token among other words
 (`Card(shadow="0 1px 3px var(--ink)")`, where `Card` writes
 `box-shadow=shadow`): the row reads it as the same value written in the row,

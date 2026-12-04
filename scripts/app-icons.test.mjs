@@ -4,11 +4,11 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { resolve } from 'node:path';
+import { relative, resolve } from 'node:path';
 import { crc32, deflateSync } from 'node:zlib';
 import { alternateIcons, appIconProblems, mediaArtworkProblems, iconDigests, iconFile, opaque, pickIcon, pickWindowsIcons, placeRgba, pngAlpha, readPng, resize, webIconLinks, webThemeColors, WINDOWS_ICON_SIZES, windowsIconRes, writeTinted } from './app-icons.mjs';
 import { decodePng, encodePng } from './png.mjs';
-import { validate } from './app.mjs';
+import { readManifest, validate } from './app.mjs';
 
 // An async body's directory goes when its promise settles, not when it returns one.
 const inDir = (body) => {
@@ -445,3 +445,22 @@ test.skipIf(process.platform !== 'darwin')('the watch icon is the square icon, o
   assert.ok(assets.some((asset) => asset.Name === 'Primary' && asset.AssetType === 'IconImageStack' && asset.Idiom === 'watch'));
   assert.ok(!assets.some((asset) => asset.Name === 'AppIcon'), "the manifest's icon is not compiled beside it");
 }), 60000);
+
+test('launchImageProblems accepts relative app directories while still refusing symlinks outside the app', () => inDir((dir) => {
+  const appDir = resolve(dir, 'app'), outside = resolve(dir, 'outside-launch.png');
+  mkdirSync(appDir, { recursive: true });
+  writeFileSync(resolve(appDir, 'launch.png'), 'png');
+  writeFileSync(outside, 'png');
+  symlinkSync(outside, resolve(appDir, 'escape.png'));
+  const write = (src) => writeFileSync(resolve(appDir, 'app.json'), JSON.stringify({
+    name: 'Launch', app: { id: 'dev.exact.launch', name: 'Launch' },
+    host: { ios: { launchImage: { src, width: 128 } } },
+  }));
+  const rel = relative(process.cwd(), appDir);
+  write('launch.png');
+  assert.equal(readManifest(appDir, 'launch').host.ios.launchImage.src, 'launch.png');
+  assert.equal(readManifest(rel, 'launch').host.ios.launchImage.src, 'launch.png');
+  write('escape.png');
+  assert.throws(() => readManifest(appDir, 'launch'), /must name a PNG inside the app directory/);
+  assert.throws(() => readManifest(rel, 'launch'), /must name a PNG inside the app directory/);
+}));

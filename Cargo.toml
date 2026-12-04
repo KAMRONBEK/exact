@@ -79,35 +79,35 @@ lto = "fat"
 strip = false
 
 # The iOS, tvOS and Android app default (LLP 1047.001 D9, "balanced"): size,
-# except the crates LLP 1167's chat replay spent the most time in, plus
-# tiny-skia (2026-12-02, #2804: ARM64 845×845 radial-gradient Canvas 2D
-# 49.8 → 20.5 ms vs speed 19.2 ms, +75.3 KiB / +0.36% on arm64-v8a
-# libcaltrain_android.so, 0 B on Apple), exact-painted (2026-12-02:
-# 801-node card list paint, 390×844 @2x CPU Raster, 2.20 → 1.24 ms, −44%;
-# +2.37 MiB / +13.0% on stripped arm64-v8a libcaltrain_android.so and
-# +984 KiB / +6.3% on caltrain app-release.apk, 0 B on Apple), and the
-# painted text/glyph/Ink crates harfrust, parley, swash, skrifa, read-fonts,
-# and exact-ink (2026-12-03: 200-glyph cold swash raster 1,132 → 561 us,
-# −50.5%; 200-paragraph cold Parley/HarfRust shaping 4,153 → 3,408 us,
-# −17.9%; Ink encoder 22.8 → 17.6 us, −23.0%; +245.5 KiB / +1.11% on
-# stripped arm64-v8a libcaltrain_android.so, 0 B on Apple), at opt-level 3;
-# ExactKit builds with -O. A crate joins the list only with a measurement.
+# except the crates LLP 1167's chat replay spent the most time in (taffy at
+# opt-level 3; exact-kernel and exact-runner at opt-level 2; exact-apple at
+# opt-level "s"; exact-data inherits "z"), plus tiny-skia (2026-12-02, #2804:
+# ARM64 845×845 radial-gradient Canvas 2D 49.8 → 20.5 ms vs speed 19.2 ms,
+# +75.3 KiB / +0.36% on arm64-v8a libcaltrain_android.so, 0 B on Apple),
+# exact-painted (2026-12-02: 801-node card list paint, 390×844 @2x CPU Raster,
+# 2.20 → 1.24 ms, −44%; +2.37 MiB / +13.0% on stripped arm64-v8a
+# libcaltrain_android.so and +984 KiB / +6.3% on caltrain app-release.apk,
+# 0 B on Apple), and the painted text/glyph/Ink crates harfrust, parley, swash,
+# skrifa, read-fonts, and exact-ink (2026-12-03: 200-glyph cold swash raster
+# 1,132 → 561 us, −50.5%; 200-paragraph cold Parley/HarfRust shaping
+# 4,153 → 3,408 us, −17.9%; Ink encoder 22.8 → 17.6 us, −23.0%; +245.5 KiB /
+# +1.11% on stripped arm64-v8a libcaltrain_android.so, 0 B on Apple), at
+# opt-level 3; hot Apple Swift targets build with -O and cold capabilities
+# with -Osize. A crate joins the list only with a measurement.
 [profile.balanced]
 inherits = "size"
 
 [profile.balanced.package.exact-kernel]
-opt-level = 3
+opt-level = 2
 # Cargo ranks package.<name> above build-override; keep exact-kernel's build.rs unstripped (exact-kernel itself is an rlib).
 strip = false
 [profile.balanced.package.exact-runner]
-opt-level = 3
+opt-level = 2
 [profile.balanced.package.taffy]
 opt-level = 3
 [profile.balanced.package.exact-apple]
-opt-level = 3
+opt-level = "s"
 [profile.balanced.package.exact-painted]
-opt-level = 3
-[profile.balanced.package.exact-data]
 opt-level = 3
 [profile.balanced.package.tiny-skia]
 opt-level = 3

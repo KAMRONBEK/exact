@@ -117,6 +117,9 @@ pub struct Row {
     /// lowering reads them before any row (`fonts::font_use`): one it can't
     /// read under a design leaves the row to the build there.
     pub within: Option<Arc<Vec<Fonts>>>,
+    /// Whether this row's authored value was one whole literal, rather than an
+    /// arm split from a choice (`?:` or `match`).
+    pub whole: bool,
 }
 
 /// The scope lowering judges a computed row in and the file's shapes
@@ -292,7 +295,7 @@ impl Place {
 /// a row of its own; those alike, with alike fonts, as one.
 pub(crate) fn grouped(attrs: Vec<Said>) -> Vec<Row> {
     let mut out: Vec<Row> = Vec::new();
-    let mut at: std::collections::HashMap<(String, bool, String, usize), usize> =
+    let mut at: std::collections::HashMap<(String, bool, bool, String, usize), usize> =
         Default::default();
     let mut whole: std::collections::HashMap<(String, Span, usize), Vec<usize>> =
         Default::default();
@@ -307,6 +310,7 @@ pub(crate) fn grouped(attrs: Vec<Said>) -> Vec<Row> {
         element,
         order,
         index,
+        authored_whole,
     } in attrs
     {
         let node = match (&fonts, &within) {
@@ -348,11 +352,13 @@ pub(crate) fn grouped(attrs: Vec<Said>) -> Vec<Row> {
             let alike = whole.entry(k).or_default();
             let same = |r: &Row| {
                 r.attr.value == a.value
+                    && r.whole == (authored_whole && matches!(a.value, Expr::Str(..)))
                     && r.computed.as_ref().map(|(t, _)| t) == computed.as_ref().map(|(t, _)| t)
             };
             match alike.iter().copied().find(|&i| same(&out[i])) {
                 Some(i) => out[i].places.push(place),
                 None => {
+                    let is_whole = authored_whole && matches!(a.value, Expr::Str(..));
                     alike.push(out.len());
                     out.push(Row {
                         attr: a,
@@ -360,6 +366,7 @@ pub(crate) fn grouped(attrs: Vec<Said>) -> Vec<Row> {
                         fonts,
                         computed,
                         within,
+                        whole: is_whole,
                     });
                 }
             }
@@ -385,7 +392,8 @@ pub(crate) fn grouped(attrs: Vec<Said>) -> Vec<Row> {
                 order,
                 index,
             };
-            let k = (a.name.clone(), plain, key, node);
+            let is_whole = authored_whole && plain;
+            let k = (a.name.clone(), plain, is_whole, key, node);
             match at.get(&k) {
                 Some(&i) => out[i].places.push(place),
                 None => {
@@ -400,6 +408,7 @@ pub(crate) fn grouped(attrs: Vec<Said>) -> Vec<Row> {
                         fonts: fonts.clone(),
                         computed: None,
                         within: within.clone(),
+                        whole: is_whole,
                     });
                 }
             }
@@ -623,6 +632,9 @@ pub(crate) struct Said {
     pub order: usize,
     /// Its row's place among the element's rows (`Place::index`).
     pub index: usize,
+    /// Whether this attribute is an unmodified authored whole string literal
+    /// (not synthesized by `box_transform::lower` or a `:state` part).
+    pub authored_whole: bool,
 }
 
 /// Leave `rows` for [`rows`] (the design server's build reads it).
@@ -922,6 +934,7 @@ fn judged(
     exprs: &[(String, bool)],
     params: &[crate::params::ParamToken],
 ) -> Option<Vec<Result<bool, LowerError>>> {
+    let original = design;
     let mut design = design.clone();
     let origin = Origin::Inline(Vec::new());
     let profiled = profiles(&mut Quiet, &mut design, &origin);
@@ -946,6 +959,15 @@ fn judged(
     let names: Vec<String> = synthetic.iter().map(|s| s.expr.clone()).collect();
     // The server thread's tables as they were, put back however this ends.
     let _kept = Kept::take();
+    let mut declared: std::collections::HashSet<String> =
+        params.iter().map(|p| p.token.clone()).collect();
+    super::whole::note_design_names(&mut declared, original);
+    super::whole::set_known(super::whole::KnownTokens {
+        state: super::whole::DesignState::Present,
+        declared: Some(declared),
+        unparsed_package_namespaces: Default::default(),
+        library_namespaces: Default::default(),
+    });
     super::set_shown(params.to_vec());
     super::PARAMS.with(|p| *p.borrow_mut() = params.to_vec());
     let (_, _scope) = bind(&mut Quiet, folding, &names, &profiled, &origin);
@@ -1007,7 +1029,12 @@ fn judge(
         (None, true) => (contract_types::Ty::Number, scope, shapes),
         (None, false) => (contract_types::Ty::String, scope, shapes),
     };
-    crate::values::check_style_value(a, &rows, &ty, &uses, scope, shapes).map(|()| true)
+    let checked = if r.whole {
+        crate::values::check_whole_style_value(a, &rows, &ty, &uses, scope, shapes, || true)
+    } else {
+        crate::values::check_style_value(a, &rows, &ty, &uses, scope, shapes)
+    };
+    checked.map(|()| true)
 }
 
 /// The tables [`bind`] and the params set, as they were before a check,
@@ -1020,6 +1047,7 @@ struct Kept {
     axes: Vec<(String, Vec<String>)>,
     roles: Vec<(String, Span)>,
     declared: Vec<String>,
+    known: super::whole::KnownTokens,
 }
 
 impl Kept {
@@ -1032,6 +1060,7 @@ impl Kept {
             axes: super::AXES.with(|c| std::mem::take(&mut *c.borrow_mut())),
             roles: super::ROLES.with(|c| std::mem::take(&mut *c.borrow_mut())),
             declared: crate::scale::declared(),
+            known: super::whole::take_known(),
         }
     }
 }
@@ -1045,6 +1074,7 @@ impl Drop for Kept {
         super::AXES.with(|c| *c.borrow_mut() = std::mem::take(&mut self.axes));
         super::ROLES.with(|c| *c.borrow_mut() = std::mem::take(&mut self.roles));
         crate::scale::declare(std::mem::take(&mut self.declared));
+        super::whole::set_known(std::mem::take(&mut self.known));
     }
 }
 
@@ -1063,6 +1093,7 @@ mod tests {
         )];
         super::super::MEASURES.with(|m| *m.borrow_mut() = sentinel.clone());
         super::super::ROLES.with(|r| *r.borrow_mut() = vec![("label".into(), Span::default())]);
+        super::super::whole::set_known(super::super::whole::KnownTokens::default());
         crate::scale::declare(vec!["kept".into()]);
         let design = forma::parse("forma t\n\ntheme\n  gap = 10px\n").unwrap();
         let folded = forma::check_design(design.clone(), &super::super::vocab()).unwrap();
@@ -1077,6 +1108,7 @@ mod tests {
             fonts: None,
             computed: None,
             within: None,
+            whole: true,
         };
         let broken = check(&[row], &["gap"], &design, &folded, || None, &[], &[]);
         assert!(broken.is_empty());
@@ -1085,7 +1117,71 @@ mod tests {
             sentinel
         );
         assert_eq!(super::super::ROLES.with(|r| r.borrow().len()), 1);
+        assert!(super::super::whole::with_known(|k| {
+            k.state == super::super::whole::DesignState::NotLoaded && k.declared.is_none()
+        }));
         assert_eq!(crate::scale::declared(), vec!["kept".to_string()]);
+        // Removing a dotted length token refuses the ordinary row as `forma-unknown-token`,
+        // while a conditional arm stays `lower-attr-value` as `contract build` reports it.
+        let before = forma::parse("forma t\n\ntheme\n  space.row = 10px\n").unwrap();
+        let after = forma::parse("forma t\n\ntheme\n  ink = #111111\n").unwrap();
+        let after_folded = forma::check_design(after.clone(), &super::super::vocab()).unwrap();
+        let width_row = Row {
+            attr: Attr {
+                name: "width".into(),
+                value: Expr::Str("space.row".into(), Span::default()),
+                span: Span::default(),
+                written: true,
+            },
+            places: vec![Place::plain(Span::default())],
+            fonts: None,
+            computed: None,
+            within: None,
+            whole: true,
+        };
+        let removed = check(
+            &[width_row],
+            &["space.row"],
+            &after,
+            &after_folded,
+            || Some(before.clone()),
+            &[],
+            &[],
+        );
+        assert_eq!(removed.len(), 1);
+        assert_eq!(removed[0].error.id, "forma-unknown-token");
+        assert!(
+            removed[0]
+                .error
+                .message
+                .contains("`space.row` is no token of this app's design"),
+            "{}",
+            removed[0].error.message
+        );
+        let arm_row = Row {
+            attr: Attr {
+                name: "width".into(),
+                value: Expr::Str("space.row".into(), Span::default()),
+                span: Span::default(),
+                written: true,
+            },
+            places: vec![Place::plain(Span::default())],
+            fonts: None,
+            computed: None,
+            within: None,
+            whole: false,
+        };
+        let removed_arm = check(
+            &[arm_row],
+            &["space.row"],
+            &after,
+            &after_folded,
+            || Some(before.clone()),
+            &[],
+            &[],
+        );
+        assert_eq!(removed_arm.len(), 1);
+        assert_eq!(removed_arm[0].error.id, "lower-attr-value");
     }
 
     /// A style's row is keyed by the element applying it too (theme2's
@@ -1116,6 +1212,7 @@ mod tests {
             fonts: None,
             computed: None,
             within: None,
+            whole: true,
         };
         let design = |gap: &str| {
             forma::parse(&format!(
@@ -1218,6 +1315,7 @@ mod tests {
             }),
             computed: None,
             within: None,
+            whole: true,
         };
         let rows = [row];
         let check = || {
@@ -1299,6 +1397,7 @@ mod tests {
             }),
             computed: None,
             within: None,
+            whole: true,
         };
         let broken = check(
             &[row],

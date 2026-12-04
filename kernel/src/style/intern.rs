@@ -67,6 +67,8 @@ pub(super) struct Value<K: Clone + Eq + Hash + 'static, V: 'static> {
 }
 
 impl<K: Clone + Eq + Hash, V> Drop for Value<K, V> {
+    #[cold]
+    #[inline(never)]
     fn drop(&mut self) {
         let mut t = self.table.lock().unwrap_or_else(|e| e.into_inner());
         // Another thread may have interned the key after our last owner dropped.
@@ -77,6 +79,38 @@ impl<K: Clone + Eq + Hash, V> Drop for Value<K, V> {
             t.keys.remove(&self.key);
         }
         t.ids.remove(&self.id);
+    }
+}
+
+impl Clone for super::Dimension {
+    #[inline]
+    fn clone(&self) -> Self {
+        use super::Dimension;
+        match *self {
+            Dimension::Auto => Dimension::Auto,
+            Dimension::Points(v) => Dimension::Points(v),
+            Dimension::Percent(v) => Dimension::Percent(v),
+            Dimension::Calc(p, v) => Dimension::Calc(p, v),
+            Dimension::Env(e, v) => Dimension::Env(e, v),
+            Dimension::Region(r, e, v) => Dimension::Region(r, e, v),
+            Dimension::Segment(s, x, y, v) => Dimension::Segment(s, x, y, v),
+            Dimension::Viewport(u, v) => Dimension::Viewport(u, v),
+            Dimension::Keyword(k) => Dimension::Keyword(k),
+            Dimension::Compare(ref c) => Self::clone_compare(c),
+        }
+    }
+}
+
+impl super::Dimension {
+    #[cold]
+    #[inline(never)]
+    fn clone_compare(c: &super::Comparison) -> Self {
+        Self::Compare(c.clone())
+    }
+
+    #[inline(never)]
+    pub(crate) fn copy_from(&mut self, src: &Self) {
+        *self = src.clone();
     }
 }
 

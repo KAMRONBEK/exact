@@ -23,18 +23,32 @@ pub(super) fn compute(
             None,
         );
     }
+    compute_grid_text_item(inputs, style, &mut measure)
+}
+
+#[cold]
+#[inline(never)]
+fn compute_grid_text_item(
+    inputs: LayoutInput,
+    style: &taffy::Style,
+    measure: &mut dyn FnMut(Size<Option<f32>>, Size<taffy::AvailableSpace>) -> Size<f32>,
+) -> (LayoutOutput, Option<Frame>) {
     // The grid algorithm sizes and places the anonymous item; the arena
-    // still owns one paragraph, with no authored child box.
-    let mut tree = taffy::TaffyTree::<()>::by_use();
+    // still owns one paragraph, with no authored child box. Shares the
+    // main tree's `MeasureContext` and `&mut MeasureFn<'_>` so Taffy's
+    // algorithms compile once (LLP 1047.001).
+    let mut tree = taffy::TaffyTree::<super::MeasureContext>::by_use();
     tree.disable_rounding();
     tree.set_calc_resolver(crate::style::resolve_calc);
     let item = tree.new_leaf(taffy::Style::default()).unwrap();
     let root = tree.new_with_children(style.clone(), &[item]).unwrap();
+    let mut item_measure = |input, _, _: Option<&mut super::MeasureContext>, s: &taffy::Style| {
+        taffy::compute_leaf_layout(input, s, crate::style::resolve_calc, &mut *measure)
+    };
+    let item_measure: &mut super::MeasureFn<'_> = &mut item_measure;
     // Its output keeps the grid's own overflow, which holds the item where
     // the grid placed it, so a scrolling ancestor reaches its lines.
-    let output = tree.compute_boundary_with_measure(root, inputs, |input, _, _, style| {
-        taffy::compute_leaf_layout(input, style, crate::style::resolve_calc, &mut measure)
-    });
+    let output = tree.compute_boundary_with_measure(root, inputs, item_measure);
     use taffy::util::ResolveOrZero;
     let padding = style
         .padding

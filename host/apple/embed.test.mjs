@@ -45,6 +45,9 @@ describe('LLP 1031.000 embed packaging helpers', () => {
     expect(ent.widget['com.apple.security.application-groups']).toEqual(['group.com.example.shop']);
     expect(ent.widget['keychain-access-groups']).toEqual(['$(AppIdentifierPrefix)com.example.shop']);
     expect(ent.widget['com.apple.developer.associated-domains']).toBeUndefined();
+    const shareOnly = hosts => embedEntitlements({ app: { id: 'com.example.shop', manifest: { share_target: { action: '/share', params: { text: 'text' }, ...(hosts ? { hosts } : {}) } } }, reach: null, hasWidgets: false, ios: true, claimedDomains: [] });
+    expect(shareOnly(['ios', 'android'])).toEqual(shareOnly(null));
+    expect(shareOnly(['web']).app['com.apple.security.application-groups']).toBeUndefined();
   });
 
   test('writeEmbedPrivacyManifest declares ExactKit/Rust reasons and merges app manifests without nm/otool', () => {

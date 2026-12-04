@@ -83,6 +83,17 @@ fn emit_grid_seam(w: &mut String, id: &str, seam: GridSeam) -> bool {
 }
 
 fn emit_style_encoding(w: &mut String, schema: &Schema) {
+    let is_grid = |id: &str| {
+        matches!(
+            id,
+            "GridAutoFlow"
+                | "GridTemplateColumns"
+                | "GridTemplateRows"
+                | "GridColumn"
+                | "GridRow"
+                | "JustifyItems"
+        )
+    };
     w.push_str(
         "    /// Encode value rows and the resulting declaration mask, taking patched values from `patch`.\n\
          pub(crate) fn encode_overlaid(&self, mask: StyleMask, written: StyleMask, patch: &StyleProps, w: &mut Writer) {\n\
@@ -92,21 +103,36 @@ fn emit_style_encoding(w: &mut String, schema: &Schema) {
                  let source = if patch.mask.has(id) { patch } else { self };\n\
                  match id {\n",
     );
-    for row in &schema.styles {
+    for row in schema.styles.iter().filter(|r| !r.rare && !r.cold) {
         let id = pascal(&row.field);
         // Keep grid's optional wasm codec behind its existing linked seam.
-        let encode = if matches!(
-            id.as_str(),
-            "GridAutoFlow" | "GridTemplateColumns" | "GridTemplateRows"
-                | "GridColumn" | "GridRow" | "JustifyItems"
-        ) {
+        let encode = if is_grid(&id) {
             "crate::style::encode_grid_rows(source, StyleMask::of(id), w);".into()
         } else {
             parse_codec(&row.codec).encode_stmt(&format!("source.{}", at(row)))
         };
         writeln!(w, "                    StyleId::{id} => {{ {encode} }}").unwrap();
     }
-    w.push_str("                }\n            }\n        }\n");
+    w.push_str(
+        "                    _ => source.encode_rare_cold_row(id, w),\n\
+                 }\n\
+             }\n\
+         }\n\
+         #[cold]\n\
+         #[inline(never)]\n\
+         fn encode_rare_cold_row(&self, id: StyleId, w: &mut Writer) {\n\
+             match id {\n",
+    );
+    for row in schema.styles.iter().filter(|r| r.rare || r.cold) {
+        let id = pascal(&row.field);
+        let encode = if is_grid(&id) {
+            "crate::style::encode_grid_rows(self, StyleMask::of(id), w);".into()
+        } else {
+            parse_codec(&row.codec).encode_stmt(&format!("self.{}", at(row)))
+        };
+        writeln!(w, "                StyleId::{id} => {{ {encode} }}").unwrap();
+    }
+    w.push_str("                _ => unreachable!(),\n            }\n        }\n");
 }
 
 enum Codec {
@@ -500,7 +526,7 @@ impl Codec {
     }
     fn encode_stmt(&self, access: &str) -> String {
         match self {
-            Codec::Dimension => format!("w.dimension({access}.clone());"),
+            Codec::Dimension => format!("w.dimension_ref(&{access});"),
             Codec::LineHeight => format!("w.line_height({access});"),
             Codec::F32 => format!("w.f32({access});"),
             Codec::U8 => format!("w.u8({access});"),

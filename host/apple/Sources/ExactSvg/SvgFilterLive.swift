@@ -144,13 +144,23 @@ final class SvgFilterLive {
     }
 
     /// Whether `els` hold any animation at all (the picture then follows
-    /// them from its first frame).
+    /// them from its first frame). Only traverses structural container keys,
+    /// skipping path coordinates and paint payloads.
     static func animated(_ v: Any) -> Bool {
         if let d = v as? [String: Any] {
             if let specs = d["a"] as? [Any], !specs.isEmpty { return true }
-            return d.values.contains(where: animated)
+            if let els = d["els"], animated(els) { return true }
+            if let c = d["c"], animated(c) { return true }
+            if let tf = d["tf"], animated(tf) { return true }
+            if let fl = d["fl"], animated(fl) { return true }
+            if let mk = d["mk"], animated(mk) { return true }
+            if let f = d["f"] as? [String: Any], animated(f) { return true }
+            if let s = d["s"] as? [String: Any], animated(s) { return true }
+            return false
         }
-        if let a = v as? [Any] { return a.contains(where: animated) }
+        if let a = v as? [Any] {
+            for item in a { if animated(item) { return true } }
+        }
         return false
     }
 

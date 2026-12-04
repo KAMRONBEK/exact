@@ -18,13 +18,13 @@ box (emphasis is a part: [content design](content-design.md)).
 | `dialog role="alertdialog"` | an alert, its `aria-label` the title |
 | a checkbox, radio, range; `switch` | in the accent; a switch (in a sheet, a checkbox) |
 | `input`, `select`, a date or time | 36 px fields (44 on touch); the browser's picker |
-| `listStyle="inset-grouped"` | edged cards on the page, 720 px wide at most |
-| a row's `forward-chevron` | nothing |
+| `listStyle="inset-grouped"` | edged cards, 720 px wide at most |
+| a row's semantic `forward-chevron` | nothing (`disclosure="always"` or unmarked chevrons draw) |
 
 What you write wins: a heading's `font-weight`, an `accent-color` on a button or the root.
-The one colour to write is that accent, a role or a `light-dark(light, dark)` pair; a page,
-card or text colour is a role (a card on a plain page `-exact-secondary-background`) or
-unsaid: a hex stays the same in dark mode while the controls change.
+Write only that accent, a role or a `light-dark(light, dark)` pair; keep page, card and
+text colours as roles (`-exact-secondary-background` for a card) or unsaid, since a hex
+stays fixed in dark mode while controls change.
 
 - `destructive=true` on anything that deletes, asked first with a `dialog
   role="alertdialog"`. An icon is `image "symbol:<role>"` ([symbols](symbols.md)), never a
@@ -32,8 +32,8 @@ unsaid: a hex stays the same in dark mode while the controls change.
 - **Compose for a wide window by what the content is.** One number and its actions: a
   centred column, `max-width` a phone's width or a little more. A list and its detail, or a
   dashboard of cards: two columns. A root tab bar is a sidebar ([tabs](tabs.md)), and a list
-  sits beside its detail where its route asks, `navigationSplit="split"`, on a route placed
-  as the patterns place it (`pattern list-detail`); a layout chosen by width
+  sits beside its detail where the route sets `navigationSplit="split"`, placed
+  as in `pattern list-detail`; a layout chosen by width
   (`exactViewport()`): [columns that wrap on a phone](responsive-columns.md).
 - **A route is a page.** Its title is the `head` title, else the selected route's
   `header` heading, else the app's name, before startup too. Focus follows a push and

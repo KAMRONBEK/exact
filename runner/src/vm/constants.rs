@@ -209,8 +209,9 @@ mod tests {
         let bytes = plan.code(code);
         let (cache, base) = Constants::for_code(&environment, bytes).unwrap();
         assert!(cache.get(base, 0, bytes.len()).is_none());
-        let mut run = vm::Run::<false> {
+        let mut run = vm::Run {
             observer: None,
+            constant: false,
             env: &environment,
             code: bytes,
             allowed_writes: &[],

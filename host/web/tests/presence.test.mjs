@@ -53,12 +53,12 @@ const page = `<style>
   window.exact = {};
   const { shownClip } = await import('./presence-glue.js');
   window.shownClip = shownClip;
-  const root = document.getElementById('exact-root'), views = new Map();
+  const root = document.getElementById('exact-root'), views = new Map(), lists = new Map();
   const presence = presenceLoader(async () => exact.presence, root, batch => applyBatch(batch), () => {});
   presence.hold({ ops:[{ op:'style', css:'--exact-layout-transition:1000 0 linear' }] });
   await Promise.resolve();
   const clock = animationClock(() => 0, () => 0, () => presence.live.sync?.());
-  const viewFor = (_, id) => views.get(id);
+  const viewFor = (_, id) => views.get(id), rowChanged = () => {};
   function applyBatch(batch) {
     presence.live.before(batch, views);
     for (const op of batch.ops ?? []) {

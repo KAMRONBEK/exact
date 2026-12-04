@@ -225,6 +225,31 @@ extension ExactSession {
         }
     }
 
+    /// What changed of the view (`Runtime.ViewChange`); the window's size is what every viewport unit resolves against everywhere (LLP 1075.003 §9.11).
+    /// `fold`: a fold on the kernel's grid whose rects go with the change (a keyboard's), kept as `segments` keeps one. True where the runtime refused the change whole (`Batch.refused`).
+    @discardableResult func view(_ change: Runtime.ViewChange, fold: ViewportFold? = nil) -> Bool {
+        var change = change; change.segments = fold?.rects
+        guard booted, state != .destroyed, !change.isEmpty else { return false }
+        if let screen = change.screen { screenSize = screen }
+        let batch = runtime.view(change)
+        let refused = batch.refused || batch.held || batch.busy
+        let kbRefused = refused || batch.error != nil
+        if let fold, batch.error == nil { presenter.fold = fold }
+        #if os(iOS) || os(tvOS)
+        let blocksOnly = change.screen == nil && change.insets == nil && change.regions == nil
+            && change.size == nil && change.segments == nil && change.keyboard == nil && change.aspectFit == nil
+        if blocksOnly {
+            presenter.owners.applyFromOwners { applyUnlessEmpty(batch, scrolled: true, resized: false) }
+        } else {
+            applyUnlessEmpty(batch, scrolled: true, resized: change.size != nil)
+        }
+        #else
+        applyUnlessEmpty(batch, scrolled: true, resized: change.size != nil)
+        #endif
+        if let kb = change.keyboard { recordKeyboardCommit(Double(kb), refused: kbRefused) }
+        return refused
+    }
+
     #if os(iOS) || os(tvOS)
     private func hasAppearanceOverride(_ id: UInt32, dark: Bool) -> Bool {
         let node = presenter.views[id] ?? presenter.flats.host(of: id)
