@@ -451,8 +451,9 @@ change the native state inside that pair, then wait for the runner to apply it
   SwiftShader, whose fallback adapter a GPU app takes and then draws wrong),
   `pdf` (the PDF viewer), `hevc`, `bfcache` (the shell restores no page from the
   back/forward cache) and `perf` (timings that should match a person's
-  browser). A web drive of an app with a GPU module asks for `gpu` itself
-  (`webNeeds`).
+  browser). The tree inspector at `chrome://accessibility/` uses the
+  `accessibility` need. A web drive of an app with a GPU module asks for
+  `gpu` itself (`webNeeds`).
 - **A Playwright test takes `suiteBrowser()`.** It shares one browser in the
   process for each engine, build and set of launch options. `newPage` and
   `newContext` each make a browser context that belongs to the suite; `close`

@@ -162,7 +162,10 @@ export function implementation({ changed, agent, now, log, tracks, files, foregr
     for (const [event, field, on] of [['audiostart', 'audio', true], ['audioend', 'audio', false], ['soundstart', 'sound', true], ['soundend', 'sound', false], ['speechstart', 'speech', true], ['speechend', 'speech', false]]) {
       s.addEventListener(event, () => { r[field] = on; announce(); });
     }
+    // An ended recognition is sticky (D7): what the browser says after it, such as the `aborted` error that
+    // answers our own abort(), changes nothing, as on Apple.
     s.onresult = e => {
+      if (r.state === 'ended') return;
       let interim = [];
       for (let i = r.seen; i < e.results.length; i++) {
         const res = e.results[i], alternatives = [...res].map(a => ({ transcript: a.transcript, confidence: a.confidence }));
@@ -171,8 +174,8 @@ export function implementation({ changed, agent, now, log, tracks, files, foregr
       r.interim = interim.length && r.interimResults ? { index: r.finalCount, alternatives: [{ transcript: interim.join(''), confidence: 0 }], start: null, end: null, apple: null } : null;
       announce();
     };
-    s.onnomatch = () => { final(r, []); announce(); };
-    s.onerror = e => { r.error = e.error ?? 'aborted'; r.message = e.message || null; announce(); };
+    s.onnomatch = () => { if (r.state === 'ended') return; final(r, []); announce(); };
+    s.onerror = e => { if (r.state === 'ended') return; r.error = e.error ?? 'aborted'; r.message = e.message || null; announce(); };
     s.onend = () => { finish(r); };
     return s;
   }

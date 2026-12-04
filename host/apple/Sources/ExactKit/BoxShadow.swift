@@ -80,8 +80,18 @@ package final class ShadowCaster: CALayer {
         let extent = box.insetBy(dx: -reach, dy: -reach)
         if frame != extent { frame = extent }
         var local = CGAffineTransform(translationX: -extent.minX, y: -extent.minY)
+        var localOutline: CGPath?
+        func translated(_ shape: CGPath) -> CGPath? {
+            if shape === outline {
+                if let cached = localOutline { return cached }
+                let copy = shape.copy(using: &local)
+                localOutline = copy
+                return copy
+            }
+            return shape.copy(using: &local)
+        }
         func cast(_ layer: CALayer, _ shape: CGPath, _ spec: BoxShadowSpec) {
-            layer.shadowPath = shape.copy(using: &local)
+            layer.shadowPath = translated(shape)
             if layer.shadowColor != spec.color { layer.shadowColor = spec.color }
             if layer.shadowOffset != spec.offset { layer.shadowOffset = spec.offset }
             if layer.shadowRadius != spec.blur / 2 { layer.shadowRadius = spec.blur / 2 }
@@ -116,7 +126,7 @@ package final class ShadowCaster: CALayer {
             fill = f
             if f.superlayer !== self { addSublayer(f) }
             if f.frame != bounds { f.frame = bounds }
-            f.path = outline.copy(using: &local)
+            f.path = translated(outline)
             if f.fillColor != cover { f.fillColor = cover }
             return
         }
@@ -129,7 +139,7 @@ package final class ShadowCaster: CALayer {
             hole.addRect(extended.applying(local))
             hole.addRect(box.applying(local))
         }
-        if let path = outline.copy(using: &local) { hole.addPath(path) }
+        if let path = translated(outline) { hole.addPath(path) }
         outside.frame = CGRect(origin: .zero, size: extent.size)
         outside.path = hole
     }
@@ -288,7 +298,7 @@ extension NodeView {
     /// the border box; the inset ones over the box's paint; or gone.
     /// `cover` is the box's opaque fill over its whole border box, which the
     /// outer shadows then paint over themselves instead of a mask.
-    func applyShadow(outline makeOutline: @autoclosure () -> CGPath, cover: CGColor? = nil) {
+    func applyShadow(outline makeOutline: @autoclosure () -> CGPath, radii precomputedRadii: [CGSize]? = nil, cover: CGColor? = nil) {
         #if os(macOS)
         let hadShadow = shadowCaster != nil || insetCaster != nil
         defer { if materialView != nil, hadShadow != (shadowCaster != nil || insetCaster != nil) { applyTransform() } }
@@ -326,7 +336,7 @@ extension NodeView {
             insetCaster?.removeFromSuperlayer(); insetCaster = nil
             return
         }
-        var sizes = BorderPaint.reduced(BorderPaint.radii(style, in: bounds), in: bounds)
+        var sizes = precomputedRadii ?? BorderPaint.reduced(BorderPaint.radii(style, in: bounds), in: bounds)
         // A default surface's corner where its author wrote none, its shadow cast from it.
         var outline = makeOutline()
         if let r = defaultSurfaceRadius, !writesCorner {
@@ -467,9 +477,13 @@ extension NodeView {
     /// Whether the overflow clips one axis and leaves the other visible
     /// (`clip` beside `visible`, CSS Overflow 3 §3.1).
     var clipsOneAxis: Bool {
+        #if os(iOS) || os(tvOS)
+        return (overflowFlags & 1) != 0
+        #else
         guard kind != "text" else { return false }
         let ox = style["overflow_x"]?.string ?? "visible", oy = style["overflow_y"]?.string ?? "visible"
         return (ox == "clip" && oy == "visible") || (ox == "visible" && oy == "clip")
+        #endif
     }
 
     /// Overflow clips at the padding edge; a one-axis clip has square corners.
@@ -532,7 +546,11 @@ extension NodeView {
     /// The children into a clipping box of their own, or back out of it, as
     /// a scroll view takes them.
     func syncClipBox(_ wanted: Bool) {
+        #if os(iOS) || os(tvOS)
+        let scrolls = (overflowFlags & 12) != 0
+        #else
         let scrolls = ["overflow_x", "overflow_y"].contains { ["auto", "scroll"].contains(style[$0]?.string ?? "") }
+        #endif
         if scrolls { surface?.madeClipBox = false }
         let wanted = wanted || surface?.madeClipBox == true
         #if os(iOS) || os(tvOS)

@@ -216,3 +216,71 @@ pub fn attributes_by_data(node_type: NodeType) -> Vec<&'static str> {
     });
     names
 }
+
+/// Whether an empty string on `prop` (written as DOM attribute `name`) means
+/// the attribute is absent on the web rather than written as `name=""`.
+///
+/// Follows `kernel/tables/schema.json` (`PropId::kind`): `Str` `aria-*`
+/// attributes omit `""` except `aria-invalid` (deferred alongside bool ARIA)
+/// and those a host, sheet or kernel reads back (`aria-controls` in tab lookup
+/// and `[aria-controls]` selectors: `routes.js`, `web-js/document.js`,
+/// `document.rs`, `answers.rs`, `runner/src/{head,instance/tabs}.rs`,
+/// `kernel/src/{bars,segmented,arena/button,arena/defaults}.rs`, `index.html`,
+/// `neutral.css`; `aria-labelledby` in `input-glue.js` `dialog`; `aria-label`
+/// in `input-glue.js` `dialog`/`typeAhead`, `[aria-label]` in `index.html`/
+/// `neutral.css`, `page-checkpoint.js`, `list-text.js`, `runner/src/desktop.rs`,
+/// `kernel/src/{control,arena/button,layout/alert}.rs`; `aria-orientation` in
+/// `input-glue.js`, `navigation/tab-bar.js`, `neutral.css`,
+/// `kernel/src/{control,segmented,bars}.rs`). `Bool`/`Int` ARIA and decorative
+/// `<img alt="">` (HTML §4.8.4.4.4) stay written.
+///
+/// WAI-ARIA 1.2 §6.6 treats `""` as undefined/false (`aria-current`,
+/// `aria-activedescendant`, `aria-keyshortcuts`, `aria-valuenow` where Chromium
+/// exposes `""` as `0`). HTML §6.10.1 (`spellcheck`) and §6.9.2 (`autocorrect`)
+/// map `""` to true/on; §6.8.1 (`inputmode`), §6.8.2 (`enterkeyhint`) and §6.9
+/// (`autocapitalize`) map `""` to their default states; `writingsuggestions`
+/// (§6.10.2) stays written so `""` overrides an ancestor's `false`.
+pub fn omits_empty(prop: PropId, name: &str) -> bool {
+    debug_assert!(!name.is_empty(), "DOM attribute name must be non-empty");
+    let omit = (name.starts_with("aria-")
+        && prop.kind() == exact_kernel::PropKind::Str
+        && !matches!(
+            prop,
+            PropId::AccessibilityInvalid
+                | PropId::AccessibilityControls
+                | PropId::AccessibilityLabelledBy
+                | PropId::AccessibilityLabel
+                | PropId::AccessibilityOrientation
+        ))
+        || matches!(
+            prop,
+            PropId::Spellcheck
+                | PropId::Autocapitalize
+                | PropId::Autocorrect
+                | PropId::EnterKeyHint
+                | PropId::InputMode
+        );
+    debug_assert!(!omit || prop.kind() == exact_kernel::PropKind::Str);
+    omit
+}
+
+/// `None` when `(prop, name, value)` is omitted on mount/SSR and removed on update.
+pub fn attr_value<'a>(prop: PropId, name: &str, value: &'a str) -> Option<&'a str> {
+    (!(value.is_empty() && omits_empty(prop, name))).then_some(value)
+}
+
+pub(super) fn datetime_text(n: f64) -> Option<String> {
+    if !exact_kernel::time::instant(n) {
+        return None;
+    }
+    let n = n.trunc();
+    let (year, month, day) = exact_num::date::civil((n / 86_400_000.0).floor() as i64);
+    let ms = n.rem_euclid(86_400_000.0) as u64;
+    Some(format!(
+        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}.{:03}Z",
+        ms / 3_600_000,
+        ms / 60_000 % 60,
+        ms / 1000 % 60,
+        ms % 1000
+    ))
+}

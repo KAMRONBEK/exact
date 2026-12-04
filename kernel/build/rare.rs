@@ -78,26 +78,39 @@ fn emit_rare(w: &mut String, schema: &Schema) {
     writeln!(w, "    /// The rows [`RareRows`] holds.").unwrap();
     writeln!(w, "    pub fn rare() -> StyleMask {{ let mut m = StyleMask::EMPTY; {mask}m }}").unwrap();
     writeln!(w, "}}").unwrap();
+    writeln!(w, "impl StyleProps {{").unwrap();
+    writeln!(w, "    #[cold]\n    #[inline(never)]\n    fn copy_rare_rows(&mut self, from: &StyleProps, mask: StyleMask) {{").unwrap();
+    writeln!(w, "        let (to, from) = (&mut *self.rare, &*from.rare);").unwrap();
+    for row in schema.styles.iter().filter(|r| r.rare) {
+        let codec = parse_codec(&row.codec);
+        if matches!(codec, Codec::Dimension) {
+            writeln!(
+                w,
+                "        if mask.has(StyleId::{id}) {{ to.{f}.copy_from(&from.{f}); }}",
+                id = pascal(&row.field),
+                f = row.field
+            )
+            .unwrap();
+        } else {
+            let clone = if codec.is_copy() { "" } else { ".clone()" };
+            writeln!(
+                w,
+                "        if mask.has(StyleId::{id}) {{ to.{f} = from.{f}{clone}; }}",
+                id = pascal(&row.field),
+                f = row.field
+            )
+            .unwrap();
+        }
+    }
+    writeln!(w, "    }}\n}}").unwrap();
 }
 
 /// `copy_rows`' rare rows: nothing to do, and no allocation, when neither
 /// style holds any (both read the initial values).
-fn emit_rare_copy(w: &mut String, schema: &Schema) {
+fn emit_rare_copy(w: &mut String, _schema: &Schema) {
     writeln!(
         w,
-        "        if mask.intersects(StyleMask::rare()) && !(self.rare.is_initial() && from.rare.is_initial()) {{"
+        "        if mask.intersects(StyleMask::rare()) && !(self.rare.is_initial() && from.rare.is_initial()) {{ self.copy_rare_rows(from, mask); }}"
     )
     .unwrap();
-    writeln!(w, "            let (to, from) = (&mut *self.rare, &*from.rare);").unwrap();
-    for row in schema.styles.iter().filter(|r| r.rare) {
-        let clone = if parse_codec(&row.codec).is_copy() { "" } else { ".clone()" };
-        writeln!(
-            w,
-            "            if mask.has(StyleId::{id}) {{ to.{f} = from.{f}{clone}; }}",
-            id = pascal(&row.field),
-            f = row.field
-        )
-        .unwrap();
-    }
-    writeln!(w, "        }}").unwrap();
 }

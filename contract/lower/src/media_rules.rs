@@ -129,6 +129,7 @@ impl Lowerer<'_> {
                     &mut handlers,
                     &mut surface,
                     font,
+                    true,
                 )?;
                 if !handlers.is_empty() || surface.is_some() {
                     return err(

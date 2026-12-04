@@ -91,8 +91,9 @@ extension Runtime {
     /// place (kind 32, LLP 1123, "A route in place of another").
     static func blockRecords(_ blocks: [(UInt32, HostBlock?)], placements: [(UInt32, BlockPlacement?)] = [], shows: [(UInt32, Bool)] = [],
                              shown: [(UInt32, BlockShown)] = [], inPlace: [(UInt32, Bool)] = [], barItems: [(UInt32, Bool)] = [],
-                             sideBars: [(UInt32, (CGFloat, CGFloat))] = []) -> Data {
-        var bytes = Data(capacity: (blocks.count + placements.count + shows.count + shown.count + inPlace.count + barItems.count + sideBars.count) * 36)
+                             sideBars: [(UInt32, (CGFloat, CGFloat))] = [],
+                             fitUnsettled: [(UInt32, Bool)] = [], fitAdopts: [(UInt32, Bool)] = []) -> Data {
+        var bytes = Data(capacity: (blocks.count + placements.count + shows.count + shown.count + inPlace.count + barItems.count + sideBars.count + fitUnsettled.count + fitAdopts.count) * 36)
         let append = { (words: [UInt32]) in
             for word in words { withUnsafeBytes(of: word.littleEndian) { bytes.append(contentsOf: $0) } }
         }
@@ -116,6 +117,9 @@ extension Runtime {
         for (root, on) in inPlace { append([root, 32, Float(on ? 1 : 0).bitPattern, 0, 0, 0]) }
         // Whether a given block is a navigation bar's item (LLP 1141.004 D3), after the blocks
         for (view, item) in barItems { append([view, 27, Float(item ? 1 : 0).bitPattern, 0, 0, 0]) }
+        // Fitted owner unsettled flag and trial carry adoption (LLP 1123 D7), applied after owner updates
+        for (view, unsettled) in fitUnsettled { append([view, 33, Float(unsettled ? 1 : 0).bitPattern, 0, 0, 0]) }
+        for (view, adopt) in fitAdopts { append([view, 34, Float(adopt ? 1 : 0).bitPattern, 0, 0, 0]) }
         return bytes
     }
 }
@@ -135,6 +139,71 @@ extension Runtime {
             return HostBlock.Measurement(used: CGSize(width: f(0), height: f(1)),
                                          box: PositionArea.Measured(size: CGSize(width: f(2), height: f(3)),
                                               margins: PositionArea.Margins(top: f(4), right: f(5), bottom: f(6), left: f(7))))
+        }
+    }
+
+    /// Result of one fitted-sheet candidate step (`exact_measure_block` with policy 7, LLP 1123 D7).
+    package struct FitStepResult: Equatable {
+        package var value: CGFloat
+        package var natural: CGFloat
+        package var done: Bool
+        package var settled: Bool
+        package var fastHit: Bool
+        package var rounds: UInt32
+    }
+
+    /// Outcome of a synchronous fitted-sheet candidate step (`stepOwnerFit`).
+    package enum FitStepCall: Equatable {
+        /// The runtime is currently serving a worker slice; retry via `session.whenIdle`.
+        case busy
+        /// The kernel refused the step (e.g. view destroyed or malformed input).
+        case refused
+        case ok(FitStepResult)
+    }
+
+    /// Evaluates one fitted candidate in D9's private copy (`Kernel::step_owner_fit`, LLP 1123 D7)
+    /// without mutating the live kernel.
+    package func stepOwnerFit(
+        _ view: UInt32,
+        candidate: CGFloat,
+        maximum: CGFloat,
+        below: CGFloat,
+        block: HostBlock,
+        covers: [(UInt32, UInt32)],
+        update: Data,
+        shownFitted: Bool,
+        reset: Bool
+    ) -> FitStepCall {
+        return on(busy: .busy) {
+            var payload = Data(capacity: 32 + covers.count * 8 + update.count)
+            let putU32 = { (w: UInt32) in withUnsafeBytes(of: w.littleEndian) { payload.append(contentsOf: $0) } }
+            let putF32 = { (v: CGFloat) in putU32(Float(v).bitPattern) }
+            let bw = block.width.wire, bh = block.height.wire
+            putF32(below)
+            putF32(bw.length)
+            putF32(bh.length)
+            putU32(UInt32(bw.policy))
+            putU32(UInt32(bh.policy))
+            putU32(block.tactic.sides)
+            putU32(UInt32(covers.count))
+            for (cid, ckind) in covers { putU32(cid); putU32(ckind) }
+            putU32(UInt32(update.count))
+            payload.append(update)
+            let written = write(payload)
+            let flags: UInt32 = (shownFitted ? 1 : 0) | (reset ? 2 : 0)
+            let len = exact_measure_block(rt, view, Float(candidate), Float(maximum), 7, UInt32(written), flags)
+            guard len == 20, let out = UnsafeRawPointer(exact_out(rt)) else { return .refused }
+            let u = { (i: Int) in UInt32(littleEndian: out.loadUnaligned(fromByteOffset: 4 * i, as: UInt32.self)) }
+            let f = { (i: Int) in CGFloat(Float(bitPattern: u(i))) }
+            let outFlags = u(2)
+            return .ok(FitStepResult(
+                value: f(0),
+                natural: f(1),
+                done: (outFlags & 1) != 0,
+                settled: (outFlags & 2) != 0,
+                fastHit: (outFlags & 4) != 0,
+                rounds: u(3)
+            ))
         }
     }
 

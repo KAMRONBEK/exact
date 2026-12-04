@@ -306,6 +306,13 @@ final class RouteController: UIViewController, UIScrollViewDelegate {
             safeAreaNeedsLayout = false
             host?.coversChanged()
         }
+        #if os(iOS)
+        if let modal = (parent?.parent as? ModalController ?? parent as? ModalController),
+           modal.usesOwnerLayout, modal.fitted != nil, !modal.layingOutMountForFit {
+            modal.fittedDidLayoutSubviews()
+            if modal.settlingInitialFit { return }
+        }
+        #endif
         // The route's covers are reported for its safe area: a side kept while they were not is read again
         host?.presenter.releaseHeldSides()
         host?.presenter.owners.publish()

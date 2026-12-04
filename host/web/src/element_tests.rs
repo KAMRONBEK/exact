@@ -892,16 +892,84 @@ fn a_frame_grants_its_guest_fullscreen() {
 
 #[test]
 fn an_active_descendant_is_written_as_the_aria_attribute() {
-    for value in ["option-apple", ""] {
-        let out = written(
-            NodeType::TextInput,
-            PropId::AccessibilityActiveDescendant,
-            PropValue::Str(value.into()),
-        );
-        assert_eq!(
-            out.get("aria-activedescendant").map(String::as_str),
-            Some(value)
-        );
+    let set = written(
+        NodeType::TextInput,
+        PropId::AccessibilityActiveDescendant,
+        PropValue::Str("option-apple".into()),
+    );
+    assert_eq!(
+        set.get("aria-activedescendant").map(String::as_str),
+        Some("option-apple")
+    );
+    let empty = written(
+        NodeType::TextInput,
+        PropId::AccessibilityActiveDescendant,
+        PropValue::Str("".into()),
+    );
+    assert_eq!(empty.get("aria-activedescendant"), None);
+}
+
+#[test]
+fn empty_aria_and_field_hints_are_omitted_by_schema_kind() {
+    use exact_kernel::PropKind;
+    let hints = [
+        PropId::Spellcheck,
+        PropId::Autocapitalize,
+        PropId::Autocorrect,
+        PropId::EnterKeyHint,
+        PropId::InputMode,
+    ];
+    let kept = [
+        PropId::AccessibilityInvalid,
+        PropId::AccessibilityControls,
+        PropId::AccessibilityLabelledBy,
+        PropId::AccessibilityLabel,
+        PropId::AccessibilityOrientation,
+        PropId::WritingSuggestions,
+    ];
+    let (mut str_aria, mut bool_aria) = (0, 0);
+    for prop in PropId::ALL {
+        if prop.kind() == PropKind::Str {
+            let sample = written(NodeType::TextInput, prop, PropValue::Str("x".into()));
+            let Some((name, _)) = sample.iter().find(|(_, v)| v.as_str() == "x") else {
+                continue;
+            };
+            if kept.contains(&prop) {
+                assert!(!super::omits_empty(prop, name), "{prop:?} ({name})");
+                assert_eq!(super::attr_value(prop, name, ""), Some(""));
+                let empty = written(NodeType::TextInput, prop, PropValue::Str("".into()));
+                assert_eq!(
+                    empty.get(name.as_str()).map(String::as_str),
+                    Some(""),
+                    "{prop:?} ({name})"
+                );
+            } else if name.starts_with("aria-") || hints.contains(&prop) {
+                str_aria += usize::from(name.starts_with("aria-"));
+                assert!(super::omits_empty(prop, name), "{prop:?} ({name})");
+                assert_eq!(super::attr_value(prop, name, ""), None);
+                assert_eq!(super::attr_value(prop, name, "0"), Some("0"));
+                let empty = written(NodeType::TextInput, prop, PropValue::Str("".into()));
+                assert_eq!(empty.get(name.as_str()), None, "{prop:?} ({name})");
+            }
+        } else if prop.kind() == PropKind::Bool {
+            let sample = written(NodeType::TextInput, prop, PropValue::Bool(false));
+            if let Some((name, _)) = sample.iter().find(|(k, _)| k.starts_with("aria-")) {
+                bool_aria += 1;
+                assert!(!super::omits_empty(prop, name), "{prop:?} ({name})");
+                assert_eq!(sample.get(name.as_str()).map(String::as_str), Some("false"));
+            };
+        }
+    }
+    assert!(str_aria >= 13 && bool_aria >= 6, "{str_aria}/{bool_aria}");
+    let img = written(
+        NodeType::Image,
+        PropId::AccessibilityLabel,
+        PropValue::Str("".into()),
+    );
+    assert_eq!(img.get("alt").map(String::as_str), Some(""));
+    for prop in [PropId::Value, PropId::Placeholder, PropId::Title] {
+        let out = written(NodeType::TextInput, prop, PropValue::Str("".into()));
+        assert!(out.values().any(|v| v.is_empty()), "{prop:?}: {out:?}");
     }
 }
 

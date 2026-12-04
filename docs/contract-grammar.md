@@ -251,7 +251,16 @@ other absolute length, a percentage, a viewport length, `auto`,
 `env(-exact-<region>-inset-*)`, the safe area where the box is,
 `var(--exact-safe-area-inset-*)` (LLP 1123 D9), or a `calc()`, `min()`, `max()`
 or `clamp()` of these (`clamp(15px, env(safe-area-inset-bottom), 60px)`; LLP
-1001 §2). Anything else is `lower-attr-value`, with the kernel's reason.
+1001 §2). When an ordinary length row written directly as a whole string literal
+names an unknown dotted Forma token (`width="space.missing"`,
+`padding="space.card"`), the compiler reports `forma-unknown-token` at that
+literal; when building `app.contract` with neither `app.forma` nor an inline
+`theme`, the message directs you to `app.forma`'s `theme` block, and when
+building any other entry that loaded no app design, it states that no app design
+was loaded for this entry. Any other invalid length, row rewritten from
+`var(...)`, substituted component argument, specific authoring refusal, pre-fold
+declared name (such as a colour token refused as `forma-kind`), or name under a
+loaded library or unparsed package namespace keeps its own diagnostic.
 
 Viewport lengths are quoted CSS strings (`width="100vw"`), not Contract numbers.
 The ten supported spellings are `vw`, `vh`, `vmin`, `vmax`, `svw`, `svh`,
@@ -2686,6 +2695,15 @@ port that many pixels into the keyed row wrapper, overriding that list's
 `block`/`inline` alignment and scroll-padding, clamped to the scroll range.
 
 A virtualized list mounts the rows near its port and unmounts the rest.
+On the web, virtualized lists use the same wrapper roles as ordinary lists.
+When the wrapper keeps `role="listitem"`, it carries `aria-posinset` and
+`aria-setsize`; otherwise each mounted item reports its position and the full
+collection size on the first element with an eligible item role (the row root
+or its swipe scroller's named `swipeContent` descendant). That role can come
+from HTML, as it does for `input type="radio"` in a `radiogroup` and `article`
+in a `feed`, or from Exact, as it does for a plain button in a menu. An element
+authored as `none` or `presentation` is not an eligible item role. Tree items
+keep their authored hierarchy.
 `keep-mounted=` names rows that stay mounted wherever the window is: a list of
 up to 64 keys as the `for`'s `key=` gives them, each possibly an `option`
 (`none` names no row), computed or literal. A screen reader moves only through

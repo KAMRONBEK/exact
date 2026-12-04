@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import { assertAppleIdentity, entitlements, moduleTripleFor } from './build.mjs';
 import { nativeExtras } from './native-extras.mjs';
-import { copyWidgetFonts, widgetExtensionInfo } from './widgets.mjs';
+import { copyWidgetFonts, prepareWidgetCore, widgetExtensionInfo } from './widgets.mjs';
 
 test('apps of one scratch share the widget core: another archive relinks it, leaves its modules, and each copy names its app', async () => {
   if (process.platform !== 'darwin') return;
@@ -101,4 +101,19 @@ test('nativeExtras hashes app.forma rather than retired app.tamber (LLP 1156.008
     const second = nativeExtras(app, 'ios', [], []);
     assert.notEqual(first, second);
   } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('prepareWidgetCore strips -internalize-at-link from dynamic ExactCore framework args', () => {
+  const prepared = prepareWidgetCore({
+    directory: '/tmp/widget-core',
+    swiftBuildRoot: '/tmp/swift',
+    swiftArgs: ['build', '-c', 'release', '--scratch-path', '/tmp/swift', '-Xswiftc', '-Osize', '-Xswiftc', '-Xfrontend', '-Xswiftc', '-internalize-at-link'],
+    swiftc: 'swift-6',
+    triple: 'arm64-apple-ios17.0-simulator',
+    device: false,
+    platform: 'ios',
+  });
+  assert.ok(!prepared.args.includes('-internalize-at-link'));
+  assert.ok(prepared.args.includes('-Osize'));
+  assert.ok(prepared.args.includes('/tmp/swift/core'));
 });

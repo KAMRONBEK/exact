@@ -21,7 +21,8 @@ const { unavailable } = chromium();
 const check = need('chrome', unavailable);
 
 const style = withLook(readFileSync(resolve(WEB, 'index.html'), 'utf8')).match(/<style>[\s\S]*?<\/style>/)[0];
-const chevron = '<img data-symbol-source="symbol:forward-chevron" alt="" style="width:17px;height:17px">';
+const rawChevron = '<img data-symbol-source="symbol:forward-chevron" alt="" style="width:17px;height:17px">';
+const chevron = '<img data-symbol-source="symbol:forward-chevron" data-rowdisclosure="semantic" alt="" style="width:17px;height:17px">';
 const abs = 'position:absolute;inset:0;display:flex;flex-direction:column';
 // A route of rows (`rows` true: each row writes the router and draws the disclosure), as the hosts write a `list` of `button`s; `inner` after it.
 // It asks for the split (LLP 1127 D1) where its rows push, unless `extra` says its own `navigationSplit`.
@@ -905,7 +906,7 @@ check('the split\'s list is found from list and outer press facts, not roles or 
     ['link without a chevron', `<div data-exact-list role="presentation">${link}</div>`, true],
     ['link beside decoration', `<div data-exact-list>${link}<button data-exact-on="press" data-exact-router-press="false">Decorative${chevron}</button></div>`, true],
     ['decorative list', `<div data-exact-list><button data-exact-on="press" data-exact-router-press="false">Decorative${chevron}</button></div>`, false],
-    ['press outside a list', `<button data-exact-on="press" data-exact-router-press="true">Open${chevron}</button>`, false],
+    ['press outside a list', `<button data-exact-on="press" data-exact-router-press="true">Open${rawChevron}</button>`, false],
     ['handler beats href', `<div data-exact-list><a href="/item/a" data-exact-on="press" data-exact-router-press="false">Pick${chevron}</a></div>`, false],
     ['outer press beats inner press', '<div data-exact-list><div data-exact-on="press" data-exact-router-press="false"><button data-exact-on="press" data-exact-router-press="true">Open</button></div></div>', false],
     ['another route before a list', `<div navigationKey="nested"><div data-exact-list>${link}</div></div>`, false],

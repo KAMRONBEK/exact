@@ -439,6 +439,11 @@ export function writeDraggable(el, value) {
 
 export function applyProps(el, set, clear, adopting = false) {
   syncMedia(el, set, clear);
+  const row = set?.["data-listitemkey"] !== undefined || el.$listPosition !== undefined;
+  if (row && (!el.$listPosition || set?.["aria-posinset"] !== undefined || set?.["aria-setsize"] !== undefined)) {
+    const [position, count] = el.$listPosition ?? [];
+    el.$listPosition = [set?.["aria-posinset"] ?? position, set?.["aria-setsize"] ?? count];
+  }
   if (set && "data-scrolldocument" in set) {
     scrollDocs.add(el);
   }
@@ -506,6 +511,7 @@ export function applyProps(el, set, clear, adopting = false) {
     }
   }
   for (const [name, value] of Object.entries(set || {})) {
+    if (row && (name === "role" || name === "aria-posinset" || name === "aria-setsize")) continue;
     if (el instanceof HTMLImageElement && (name === "decoding" || name === "loading")) {
       continue;
     }
@@ -573,7 +579,7 @@ export function applyProps(el, set, clear, adopting = false) {
       }
     } else if (name === "aria-keyshortcuts") {
       const chord = resolveShortcuts(value);
-      if (chord == null) el.removeAttribute(name);
+      if (!chord) el.removeAttribute(name);
       else el.setAttribute(name, chord);
     } else if (name === "data-action") {
       el.setAttribute(name, value);

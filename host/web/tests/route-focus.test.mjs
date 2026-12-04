@@ -35,8 +35,8 @@ const page = withLook(readFileSync(resolve(WEB, 'index.html'), 'utf8')).match(/<
       <div navigationKey="list" id="list" navigationSplit="split" style="position:absolute;inset:0;display:flex;flex-direction:column">
         <header><h1 id="list-title">Books</h1><button id="add">Add</button><input id="search" data-native></header>
         <div id="scroller" data-exact-list style="flex:1;min-height:0;overflow-y:auto">
-          <button id="row-1" data-exact-router-press="true" style="height:60px"><img data-symbol-source="symbol:forward-chevron" alt="">One</button>
-          <a id="row-2" data-view href="/item/2" style="height:60px"><div><img data-symbol-source="symbol:forward-chevron" alt="">Two</div></a>
+          <button id="row-1" data-exact-router-press="true" style="height:60px"><img data-symbol-source="symbol:forward-chevron" data-rowdisclosure="semantic" alt="">One</button>
+          <a id="row-2" data-view href="/item/2" style="height:60px"><div><img data-symbol-source="symbol:forward-chevron" data-rowdisclosure="semantic" alt="">Two</div></a>
           <button id="bare" data-exact-router-press="true" style="height:60px">Bare</button>
           <div style="height:2000px"></div>
           <button id="row-far" data-exact-router-press="true" style="height:60px">Far</button>

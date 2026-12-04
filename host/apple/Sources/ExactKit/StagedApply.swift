@@ -562,6 +562,9 @@ extension ExactSession {
             return
         }
         entry.cause = coversCause
+        #if os(iOS) || os(tvOS)
+        entry.fromOwners = presenter.owners.isInTell
+        #endif
         takeEventResults(&entry.batch)
         if entry.batch.sequence == 0 { entry.batch.sequence = runtime.sequence.next() }
         let made = entry.batch.sequence
@@ -672,12 +675,19 @@ extension ExactSession {
             plan.passed(entry.batch)
             entry.batch = plan.withheld(entry.batch) { [unowned self] in presenter.views[$0]?.style }
         }
-        inCoversChain(entry.cause) {
+        let run = {
             if entry.presentation == .full {
-                applyNow(entry.batch, beside: stage, barrier: entry.barrier, landed: entry.landed, dropped: entry.dropped)
+                self.applyNow(entry.batch, beside: self.stage, barrier: entry.barrier, landed: entry.landed, dropped: entry.dropped)
             } else {
-                applyUnlessEmptyNow(entry.batch, presentation: entry.presentation, scrolled: entry.scrolled, resized: entry.resized, beside: stage, barrier: entry.barrier, landed: entry.landed, dropped: entry.dropped)
+                self.applyUnlessEmptyNow(entry.batch, presentation: entry.presentation, scrolled: entry.scrolled, resized: entry.resized, beside: self.stage, barrier: entry.barrier, landed: entry.landed, dropped: entry.dropped)
             }
+        }
+        inCoversChain(entry.cause) {
+            #if os(iOS) || os(tvOS)
+            if entry.fromOwners { presenter.owners.applyFromOwners(run) } else { run() }
+            #else
+            run()
+            #endif
         }
     }
     /// Whether a tick's or an advance's batch waits. The next advance is held
@@ -783,6 +793,7 @@ struct PendingBatch {
     var footprint = BatchFootprint()
     /// A navigation correction keeps its chain across the wait. An owner publication has none.
     var cause: AnyObject?
+    var fromOwners = false
     var epoch = 0
 }
 

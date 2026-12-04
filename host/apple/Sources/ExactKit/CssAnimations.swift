@@ -69,18 +69,20 @@ package func svgCircle(_ r: Double) -> CGPath {
 package enum CssAnimations {
     /// A spec's values, hashed: describing them as text was most of a
     /// scene's cost on a list's rows.
-    /// A batch's numbers arrive as `NSNumber`: that case goes first, as a
-    /// class cast, because `as Double` bridges and was most of a list
-    /// row's animation cost.
+    /// Binary-wire values arrive as native Swift types (`Double`, `String`,
+    /// `PreparedPath`, `Int`, `Bool`); checking them before `NSNumber` avoids
+    /// `_ObjectiveCBridgeable` witness lookups on every coordinate.
     package static func digest(_ v: Any?, into h: inout Hasher) {
         switch v {
-        case let n as NSNumber: h.combine(n.doubleValue.bitPattern)
         case let n as Double: h.combine(n.bitPattern)
         case let s as String: h.combine(s)
-        case let p as ProfileSpaces.Handle: h.combine(p.key)
-        case let a as [Any]: h.combine(a.count); for x in a { digest(x, into: &h) }
         // A prepared path hashes as the numbers it was built from.
         case let p as PreparedPath: h.combine(p.digest)
+        case let i as Int: h.combine(Double(i).bitPattern)
+        case let b as Bool: h.combine((b ? 1.0 : 0.0).bitPattern)
+        case let n as NSNumber: h.combine(n.doubleValue.bitPattern)
+        case let p as ProfileSpaces.Handle: h.combine(p.key)
+        case let a as [Any]: h.combine(a.count); for x in a { digest(x, into: &h) }
         case let d as [String: Any]:
             // A spec's prepared parts ("#") are made from the rest.
             let keys = d.keys.filter { $0 != "#" }.sorted()

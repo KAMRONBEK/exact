@@ -13,6 +13,7 @@ use exact_motion::{
 
 impl Reader<'_> {
     /// Read an `animation` row and validate it as the sampler will.
+    #[inline(never)]
     pub fn animations(&mut self) -> Result<Animations, DecodeError> {
         let count = self.u8()? as usize;
         if count > MAX_ANIMATIONS {
@@ -106,6 +107,7 @@ impl Reader<'_> {
 
 impl Writer {
     /// Append an `animation` row.
+    #[inline(never)]
     pub fn animations(&mut self, a: &Animations) {
         debug_assert!(a.0.len() <= MAX_ANIMATIONS);
         self.u8(a.0.len() as u8);

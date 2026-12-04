@@ -336,6 +336,15 @@ fn the_bake_refuses_a_share_target_no_route_matches() {
         "{}",
         refused[0].1
     );
+    // `share_target.hosts` still requires a matching route.
+    for (action, ok) in [("/share", true), ("/inbox", false)] {
+        let manifest = format!(
+            r#"{{"app": {{"id": "dev.test.share", "name": "Share"}}, "share_target": {{"action": "{action}", "hosts": ["ios", "macos", "android"], "params": {{"text": "text"}}}}}}"#
+        );
+        std::fs::write(dir.join("app.json"), manifest).unwrap();
+        let res = contract::compile_path_all(&dir.join("app.contract"), false);
+        assert_eq!(res.is_ok(), ok, "{action}");
+    }
     std::fs::remove_dir_all(&dir).unwrap();
 }
 

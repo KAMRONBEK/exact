@@ -6,7 +6,8 @@ import { relative, resolve } from 'node:path';
 import { mkdirSync, mkdtempSync, writeFileSync, copyFileSync, existsSync, readFileSync, rmSync } from 'node:fs';
 import { plistFile } from './assets.mjs';
 import { stripProductionExecutable } from './link.mjs';
-import { appleActivationRule, applePresentation, appleShareMembers, appleSharePage } from '../../scripts/share-target.mjs';
+import { appleActivationRule, applePresentation, appleShareMembers, appleSharePage, shareTargetOn } from '../../scripts/share-target.mjs';
+export { shareTargetOn };
 import { embeddedProfile } from './devices.mjs';
 import { swiftOptimization } from './toolchain.mjs';
 import { notificationServiceDirectoryExists, notificationServiceSourceRoot, snapshotNotificationService } from '../../scripts/notification-service.mjs';
@@ -137,9 +138,11 @@ export function notificationServiceProfile({ service, appProfile, udid, entitlem
 
 /** The app's Info.plist keys for the claim (`ShareReceive.swift`): its `share_target`, and the group its inbox
  * is in when the extension was built (no group, no inbox). */
-export const shareInfo = (app, group = null) => app.manifest.share_target
-  ? { ExactShareTarget: JSON.stringify(app.manifest.share_target), ExactAppIdentifier: app.id, ...(group ? { ExactShareGroup: group } : {}) }
-  : {};
+export function shareInfo(app, group = null, platform = 'ios') {
+  if (!shareTargetOn(app.manifest.share_target, platform)) return {};
+  const { hosts: _, ...target } = app.manifest.share_target;
+  return { ExactShareTarget: JSON.stringify(target), ExactAppIdentifier: app.id, ...(group ? { ExactShareGroup: group } : {}) };
+}
 
 /** The share extension (D4 and D6, amended 2026-11-15) in `bundle`'s `PlugIns/ExactShare.appex`: the host's one Swift
  * extension, parameterized by its Info.plist (the group, the app's id, the mapped members, each files member's UTIs,
@@ -150,6 +153,7 @@ export const shareInfo = (app, group = null) => app.manifest.share_target
 export function packageShareExtension({ app, bundle, directory, sdk, triple, device = false, platform = 'ios', group, entitlements, sign, runApple, production, symbols = directory, profile = null }) {
   const mac = platform === 'macos', contents = mac ? resolve(bundle, 'Contents') : bundle;
   const target = app.manifest.share_target;
+  if (!shareTargetOn(target, platform)) throw new Error(`share extension: app.json share_target.hosts does not include ${platform}`);
   const extension = resolve(contents, 'PlugIns/ExactShare.appex');
   rmSync(extension, { recursive: true, force: true });
   const extensionContents = mac ? resolve(extension, 'Contents') : extension;

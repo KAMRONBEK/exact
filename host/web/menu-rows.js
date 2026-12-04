@@ -13,7 +13,7 @@
 // dialog, a menu or a popover (host/web-js/build.mjs `dialogs.flag`). A page
 // rendered ahead loads either when it activates, so a menu may already be
 // open.
-import { inertAncestor, knowsPopoverOpen, openPopover, popoverSource } from "./navigation.js";
+import { inertAncestor, knowsPopoverOpen, openPopover, popoverSource, menuItemSelector, syncMenuItem } from "./navigation.js";
 
 /** HTML's popover commands, and what each does. */
 const POPOVER_COMMANDS = new Map([["show-popover", "show"], ["hide-popover", "hide"], ["toggle-popover", "toggle"]]);
@@ -61,24 +61,9 @@ function act(row, menu, clicked) {
   } catch {}
 }
 
-// WAI-ARIA's `menu` requires its items to have a menu item role, as NSMenu's and UIMenu's rows are menu items, but
-// HTML keeps a `button` a button and an `a[href]` a link. So a row the arrows move among (input-glue.js `roversOf`)
-// with no role of its own takes `menuitem` while a menu is the nearest layer or row around it. The mark says the role
-// is the host's: a role the author writes replaces it, and the agent's tree leaves it out (agent.js).
-const ITEM = "button, a[href]", MARK = "data-exact-menuitem";
-const AROUND = '[role="menu"], [popover], dialog, [role^="menuitem"], button, a[href]';
-function menuItem(el) {
-  if (el.hasAttribute(MARK) && el.getAttribute("role") !== "menuitem") el.removeAttribute(MARK);
-  const ours = el.hasAttribute(MARK);
-  if (!ours && el.hasAttribute("role")) return;
-  const item = el.matches(ITEM) && !!el.parentElement?.closest(AROUND)?.matches('[role="menu"]');
-  if (item && !ours) { el.setAttribute("role", "menuitem"); el.setAttribute(MARK, ""); }
-  else if (!item && ours) { el.removeAttribute("role"); el.removeAttribute(MARK); }
-}
-/** Gives each row in `scope` (itself included) its role, as `menuItem` decides. */
 function menuItems(scope) {
-  if (scope.matches(`${ITEM}, [${MARK}]`)) menuItem(scope);
-  for (const el of scope.querySelectorAll(`${ITEM}, [${MARK}]`)) menuItem(el);
+  if (scope.matches(menuItemSelector)) syncMenuItem(scope);
+  for (const el of scope.querySelectorAll(menuItemSelector)) syncMenuItem(el);
 }
 
 /** Installs the rule on the document, once. */

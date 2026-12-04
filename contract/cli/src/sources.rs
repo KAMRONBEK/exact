@@ -5,6 +5,7 @@ pub(crate) mod data;
 mod home;
 mod library;
 mod load;
+use load::digest;
 mod members;
 pub(crate) use members::standalone_members;
 pub(crate) mod packages;
@@ -323,6 +324,7 @@ impl Loader<'_> {
                 file.library = library.components;
                 file.library_packages = library.packages;
                 file.design = design;
+                file.design_searched = searches_app_design(path);
                 file.package_designs = package_designs;
                 crate::modules::desugar(&mut file, &scopes)
                     .map_err(|all| resolve(&self.sources, all))?;
@@ -341,6 +343,11 @@ fn unnamed(package: &str) -> String {
     format!("the package `{package}` is outside the app and its `package.json` has no `name`: a package outside the app needs a name in its package.json")
 }
 
+/// Whether default design discovery looks for `app.forma` beside `root`.
+fn searches_app_design(root: &Path) -> bool {
+    root.file_name().is_some_and(|name| name == "app.contract")
+}
+
 /// Where the app's design is (LLP 1121 D2): the file `app.json`'s
 /// `"forma"` names, else `app.forma` beside the app's `app.contract`.
 pub fn design_path(root: &Path) -> Option<PathBuf> {
@@ -351,7 +358,7 @@ pub fn design_path(root: &Path) -> Option<PathBuf> {
         .and_then(|app| app.get("forma")?.as_str().map(|p| dir.join(p)));
     named.or_else(|| {
         let beside = dir.join("app.forma");
-        (root.file_name()? == "app.contract" && beside.is_file()).then_some(beside)
+        (searches_app_design(root) && beside.is_file()).then_some(beside)
     })
 }
 
@@ -1294,6 +1301,7 @@ impl Loader<'_> {
             names.sources.extend(from.sources);
             names.written.extend(from.written);
             names.margin_values.extend(from.margin_values);
+            names.var_rewritten.extend(from.var_rewritten);
         }
         let faces = |font: &contract_syntax::FontDecl| {
             let mut faces: Vec<_> = font
@@ -1371,6 +1379,7 @@ impl Loader<'_> {
             theme: files[0].theme.take(),
             // The design is the app's, read beside its root (`design`).
             design: None,
+            design_searched: false,
             package_designs: Vec::new(),
             library: Vec::new(),
             library_packages: Vec::new(),
@@ -1488,13 +1497,4 @@ fn name_error(id: &str, message: String, span: Span) -> CompileError {
 
 fn use_error(id: &str, message: String, u: &UseDecl) -> CompileError {
     name_error(id, message, u.span)
-}
-
-/// The SHA-256 of a source's text, hex.
-fn digest(text: &str) -> String {
-    use sha2::{Digest, Sha256};
-    Sha256::digest(text.as_bytes())
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect()
 }

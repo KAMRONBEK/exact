@@ -390,14 +390,21 @@ extension NodeView {
         guard isTableCellElement else { return [] }
         return semanticTag == "th" ? [.staticText, .header] : .staticText
     }
-    private var derivedAccessibilityTraits: UIAccessibilityTraits {
+    var derivedAccessibilityTraits: UIAccessibilityTraits {
         tableCellTraits.union(isReorderAccessibilityButton ? .button : [])
     }
     package override var accessibilityTraits: UIAccessibilityTraits {
         get { super.accessibilityTraits.union(derivedAccessibilityTraits) }
         set {
-            super.accessibilityTraits = newValue.subtracting(derivedAccessibilityTraits)
-            if newValue != [] { a11yTouched = true } // as `accessibilityValue`'s
+            let base = newValue.subtracting(derivedAccessibilityTraits)
+            super.accessibilityTraits = base
+            if base != [] {
+                a11yDirty |= A11yDirty.traits
+                more.storedAccessibilityTraits = base
+            } else if (a11yDirty & A11yDirty.traits) != 0 {
+                extras?.storedAccessibilityTraits = []
+                a11yDirty &= ~A11yDirty.traits
+            }
         }
     }
     /// A table's children as it draws them, when that is not as written:

@@ -358,6 +358,28 @@ pub(crate) fn check_style_value(
     scope: &Scope,
     shapes: &Shapes,
 ) -> Result<(), LowerError> {
+    check_style_inner(a, rows, ty, fonts, scope, shapes, || false)
+}
+pub(crate) fn check_whole_style_value(
+    a: &Attr,
+    rows: &[StyleId],
+    ty: &Ty,
+    fonts: &[FontUse],
+    scope: &Scope,
+    shapes: &Shapes,
+    is_whole: impl FnOnce() -> bool,
+) -> Result<(), LowerError> {
+    check_style_inner(a, rows, ty, fonts, scope, shapes, is_whole)
+}
+fn check_style_inner(
+    a: &Attr,
+    rows: &[StyleId],
+    ty: &Ty,
+    fonts: &[FontUse],
+    scope: &Scope,
+    shapes: &Shapes,
+    is_whole: impl FnOnce() -> bool,
+) -> Result<(), LowerError> {
     // The compiler checks every row's grammar (LLP 1053.000 §2).
     exact_kernel::style::link_all();
     if rows.contains(&StyleId::PressTranslate) {
@@ -365,7 +387,7 @@ pub(crate) fn check_style_value(
         for leaf in leaves.filter(|v| matches!(v, Expr::Str(..))) {
             let mut literal = a.clone();
             literal.value = leaf.clone();
-            style_value(&literal, rows, ty, fonts, scope, shapes)?;
+            style_value(&literal, rows, ty, fonts, scope, shapes, &mut false)?;
         }
     }
     if let Some(error) = numeric_template_error(a, scope, shapes, || {
@@ -389,11 +411,18 @@ pub(crate) fn check_style_value(
             Expr::Number(..) => Ty::Number,
             _ => Ty::String,
         };
-        style_value(alt, rows, &ty, fonts, scope, shapes)
+        style_value(alt, rows, &ty, fonts, scope, shapes, &mut false)
     })?;
     // A name the design lacks, or a colour token in another row (LLP 1121 D3).
-    style_value(a, rows, ty, fonts, scope, shapes)
-        .map_err(|e| crate::theme::token_error(a, rows, e))
+    let mut whole_grammar = false;
+    style_value(a, rows, ty, fonts, scope, shapes, &mut whole_grammar).map_err(|e| {
+        let e = crate::theme::token_error(a, rows, e);
+        if whole_grammar && is_whole() {
+            crate::theme::whole_token_error(a, rows, e)
+        } else {
+            e
+        }
+    })
 }
 fn style_value(
     a: &Attr,
@@ -402,6 +431,7 @@ fn style_value(
     fonts: &[FontUse],
     scope: &Scope,
     shapes: &Shapes,
+    whole_grammar: &mut bool,
 ) -> Result<(), LowerError> {
     if rows
         .iter()
@@ -416,7 +446,7 @@ fn style_value(
                     span: value.span(),
                     ..a.clone()
                 };
-                style_value(&literal, rows, ty, fonts, scope, shapes)?;
+                style_value(&literal, rows, ty, fonts, scope, shapes, &mut false)?;
             }
             return Ok(());
         }
@@ -600,7 +630,7 @@ fn style_value(
                 return err("lower-attr-value", format!("`text-indent=\"{v}\"`: exact2 implements a length (a number of pixels, or `rem` or `em`; negative hangs the first line); a percentage of the containing block and the `hanging` and `each-line` keywords are not implemented. For a hanging indent write a negative length with the same `padding-left`"), span);
             }
             // @ref LLP 1093 §1 — each refused by what it would need.
-            if let Some(why) = multicol_value(rows, v.trim()) {
+            if let Some(why) = multicol::refusal(rows, v.trim()) {
                 return err(
                     "lower-attr-value",
                     format!("`{}=\"{v}\"`: {why}", a.name),
@@ -720,6 +750,7 @@ fn style_value(
                             }),
                             _ => None,
                         };
+                        *whole_grammar = std::ptr::eq(value, &a.value);
                         return err(
                             "lower-attr-value",
                             format!(
@@ -958,6 +989,7 @@ pub(crate) fn aria_words(prop: PropId) -> Option<(&'static str, &'static [&'stat
             &["true", "false", "page", "step", "location", "date", "time"],
         ),
         PropId::AccessibilitySort => ("aria-sort", &["ascending", "descending", "none", "other"]),
+        PropId::AccessibilityLive => ("aria-live", &["off", "polite", "assertive"]),
         _ => return None,
     })
 }
@@ -1172,7 +1204,6 @@ pub(crate) fn check_prop_value(
         PropId::MenuOrder => Some((&["fixed", "priority", "automatic"], "`menuOrder` takes \"fixed\" (the rows as written, wherever the menu opens), \"priority\" (the first row nearest the finger) or \"automatic\" (the default: the platform's order, which on iOS shows a menu that opens upward last row first)")),
         PropId::Wakelock => Some((&["screen", "none"], "`wakelock` takes \"screen\" (the display stays awake while this element is displayed) or \"none\" (the default)")),
         PropId::Orientationlock => Some((&["portrait", "landscape", "portrait-primary", "portrait-secondary", "landscape-primary", "landscape-secondary", "natural", "any", "current", "none"], "`orientationlock` takes a Screen Orientation API lock type (\"portrait\", \"landscape\", \"portrait-primary\", \"portrait-secondary\", \"landscape-primary\", \"landscape-secondary\", \"natural\", \"any\"), \"current\" (the orientation the window has when the lock begins) or \"none\" (the default)")),
-        PropId::AccessibilityLive => Some((&["off", "polite", "assertive"], "`aria-live` takes \"off\", \"polite\" or \"assertive\"")),
         PropId::TransformDragAxis => Some((crate::transform_drag::AXIS_WORDS, crate::transform_drag::AXIS_MSG)),
         PropId::Decoding => Some((&["async", "sync", "auto"], "`decoding` takes \"async\" (the default), \"sync\" or \"auto\"")),
         _ => None,
@@ -1221,10 +1252,11 @@ pub(crate) fn check_prop_value(
             }
         }
     }
-    // ARIA's word-valued states (`aria-pressed`'s `mixed`), or a bool.
+    // ARIA's word-valued states, or a bool; literal `""` omits on the web (except `aria-invalid`).
     if let Some((attr, words)) = aria_words(prop) {
         let takes_bool = aria_takes_bool(words);
-        if matches!(value, Expr::Str(s, _) if !words.contains(&s.as_str())) {
+        let omitted = |s: &str| s.is_empty() && prop != PropId::AccessibilityInvalid;
+        if matches!(value, Expr::Str(s, _) if !omitted(s) && !words.contains(&s.as_str())) {
             let (last, rest) = words.split_last().unwrap();
             let rest: Vec<String> = rest.iter().map(|w| format!("\"{w}\"")).collect();
             let bool = if takes_bool { "a bool or " } else { "" };
@@ -1451,45 +1483,7 @@ pub(crate) fn flex_basis_bounds(basis: &str) -> bool {
         .is_some_and(|n| n.trim().parse::<f64>().is_ok_and(|n| n == 0.0));
     !(intrinsic || zero_percent)
 }
-/// Why a multi-column or break value is refused (LLP 1093 §1), if it is.
-fn multicol_value(rows: &[StyleId], v: &str) -> Option<&'static str> {
-    let has = |row| rows.contains(&row);
-    if has(StyleId::ColumnRuleStyle)
-        && matches!(
-            v,
-            "dashed" | "dotted" | "double" | "groove" | "ridge" | "inset" | "outset"
-        )
-    {
-        return Some("the native hosts paint only `none`, `hidden` and `solid` column rules; Chrome would paint this one and they would not");
-    }
-    if (has(StyleId::BreakBefore) || has(StyleId::BreakAfter))
-        && matches!(
-            v,
-            "page"
-                | "left"
-                | "right"
-                | "recto"
-                | "verso"
-                | "always"
-                | "all"
-                | "region"
-                | "avoid-page"
-                | "avoid-region"
-        )
-    {
-        return Some("is a page or region break, and exact2 fragments only into columns (pages and regions stay out, LLP 1093 §5); use `column`, `avoid-column`, `avoid` or `auto`");
-    }
-    if has(StyleId::BreakInside) && matches!(v, "avoid-page" | "avoid-region") {
-        return Some("is a page or region value, and exact2 fragments only into columns; use `avoid-column`, `avoid` or `auto`");
-    }
-    if has(StyleId::ColumnFill) && v == "balance-all" {
-        return Some("balances every fragment of paged media, which exact2 does not have; use `balance` or `auto`");
-    }
-    if has(StyleId::ColumnWidth) && v.ends_with('%') {
-        return Some("CSS `column-width` is a length or `auto`, never a percentage; use `column-count` to divide the width");
-    }
-    None
-}
+mod multicol;
 mod sizing;
 #[cfg(test)]
 mod tests;

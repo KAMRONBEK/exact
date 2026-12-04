@@ -58,7 +58,7 @@ import { hostingNotes } from './hosting-rule.mjs';
 import { foreignBeside } from './generations.mjs';
 import { writeLinkFiles } from './association.mjs';
 import { cargoInputPaths, compilerPaths, rustBindingInputs } from '../../scripts/cargo-dep-info.mjs';
-import { captureWebProducts, contractReadReceipt, recordLinkedSources } from '../../scripts/web-build.mjs';
+import { captureWebProducts, contractReadReceipt, recordLinkedSources, requireWebOutput, resolveOutputParent, WEB_OUTPUT_MARK, webBuildPath, webOutputRefusal, webPathArgument } from '../../scripts/web-build.mjs';
 
 const SDK_ROOT = fileURLToPath(new URL('../..', import.meta.url));
 const metadataCache = new Map();
@@ -392,35 +392,42 @@ const target = ['--js', '--wasm'].find((flag) => process.argv.includes(flag));
 const bakeOnly = process.argv.includes('--bake');
 const checkOnly = process.argv.includes('--check');
 const sizes = process.argv.includes('--sizes');
+const callerCwd = process.cwd(), args = process.argv.slice(2);
+const explicitOut = webPathArgument(args, callerCwd, '--out');
+if (explicitOut) process.argv.splice(2 + args.indexOf('--out'), 2);
 process.argv = process.argv.filter((a) => !['--js', '--wasm', '--bake', '--check', '--sizes'].includes(a));
 // `--render <rust|js|none>`: the JS target's pages at build (host/web-js/build.mjs).
 const renderFlag = process.argv.indexOf('--render');
 const render = renderFlag < 0 ? [] : process.argv.splice(renderFlag, 2);
 // `--out <dir>`: the JS target's build written there, a site to host (LLP 1153 D3), in place of target/web-dist.
-const outFlag = process.argv.indexOf('--out');
-const outDir = outFlag < 0 ? null : process.argv.splice(outFlag, 2)[1];
-if (outFlag >= 0 && (!outDir || outDir.startsWith('--'))) { console.error('web-build: --out names a directory'); process.exit(2); }
+const outDir = explicitOut?.arg;
+const envOut = process.env.EXACT_WEB_DIST;
+const outOption = explicitOut ?? (envOut ? webBuildPath(callerCwd, envOut) : null);
+if (!explicitOut && outOption && !checkOnly) requireWebOutput(outOption);
 const app = resolveApp(process.argv[2]);
 if ((app.manifest.host?.web?.base ?? '/') !== '/' && (target === '--wasm' || bakeOnly || app.manifest.game)) {
   throw new Error('host.web.base: the wasm target and native update store require /; build a standalone JS site');
 }
-const outRoot = outDir && outPath(outDir);
-/** `--out`'s directory, its links resolved, once it is one the build may replace whole: never the app, this checkout or
- * a directory holding either; inside the app, `dist` or a path under `dist/` or `target/`, which no source scan reads,
- * nor the builds kept beside it (`dist.gen`), and the scaffold's .gitignore lists; and, when it is there already, a
- * web build. */
-function outPath(given) {
-  let at = resolve(given);
-  const rest = [];
-  while (!existsSync(at)) { rest.unshift(basename(at)); at = dirname(at); }
-  const path = resolve(realpathSync(at), ...rest), within = (dir, p) => p === dir || p.startsWith(dir.endsWith(sep) ? dir : dir + sep);
-  const refuse = (why) => { console.error(`web-build: --out ${given}: ${why}`); process.exit(2); };
+const outRoot = explicitOut && outPath(explicitOut);
+const dist = outRoot ?? (outOption ? resolveOutputParent(outOption.path) : webDist(app));
+const output = { arg: outOption?.arg ?? dist, path: dist };
+if (!explicitOut && !checkOnly && (!outOption || dist !== outOption.path)) requireWebOutput(output);
+const checkOutput = () => {
+  const refusal = webOutputRefusal(output);
+  if (refusal) throw new Error(refusal);
+};
+const publish = stage => replaceBuild(stage, dist, checkOutput);
+/** Resolve ancestor links in an explicit site destination and return its physical path.
+ * Within the app, `dist` and `target` stay out of source scans. */
+function outPath({ arg, path: at }) {
+  const path = resolveOutputParent(at);
+  const target = existsSync(path) ? realpathSync.native(path) : path;
+  const refuse = (why) => { console.error(`web-build: --out ${arg}: ${why}`); process.exit(2); };
   const appDir = realpathSync(app.dir), checkout = realpathSync(fileURLToPath(new URL('../..', import.meta.url)));
-  for (const [dir, what] of [[appDir, 'the app'], [checkout, 'this exact2 checkout']]) if (within(path, dir)) refuse(`it is or holds ${what} (${dir}), which the build would replace`);
-  const first = within(appDir, path) ? relative(appDir, path).split(sep)[0] : null;
+  for (const [dir, what] of [[appDir, 'the app'], [checkout, 'this exact2 checkout']]) if (within(target, dir)) refuse(`it is or holds ${what} (${dir}), which the build would replace`);
+  const first = within(appDir, target) ? relative(appDir, target).split(sep)[0] : null;
   if (first !== null && !['dist', 'target'].includes(first)) refuse('inside the app, the build goes in dist (or under dist/ or target/), which no source scan of the app reads');
-  if (existsSync(path) && !statSync(path).isDirectory()) refuse('it is not a directory');
-  if (existsSync(path) && readdirSync(path).length && !existsSync(resolve(path, '.exact-build.json'))) refuse('it holds files that are not a web build, which the build would replace: name a new or empty directory');
+  requireWebOutput({ arg, path });
   // And what a build there keeps beside it, which it would replace or reap: absent, or a build's own (generations.mjs).
   const foreign = foreignBeside(path);
   if (foreign) refuse(foreign);
@@ -459,9 +466,8 @@ if (target !== '--wasm' && !game && !bakeOnly) {
   // An app outside apps/ reaches it through EXACT_APP_DIR, as here. It builds in a stage of its own beside the
   // output, which replaces the output only when complete (`replaceBuild`), so builds run at once never mix, and the
   // build replaced is kept by its generation while a page `serve` sent may still ask for its files.
-  const dist = outRoot || webDist(app);
   mkdirSync(dirname(dist), { recursive: true });
-  let stage = mkdtempSync(`${dist}.stage-`);
+  let stage = realpathSync(mkdtempSync(`${dist}.stage-`));
   process.on('exit', () => { if (stage) rmSync(stage, { recursive: true, force: true }); });
   // What this build reads, and when, as it starts: the next check (webChanges) compares every input
   // changed since then, so a source changed or gone while it compiles, or a build published over it
@@ -512,7 +518,7 @@ if (target !== '--wasm' && !game && !bakeOnly) {
       if (kept.length) mkdirSync(resolve(stage, '.gen'));
       for (const [name, bytes] of kept) writeFileSync(resolve(stage, '.gen', name), bytes);
     }
-    replaceBuild(stage, dist);
+    publish(stage);
     stage = null;
     if (outDir) console.log(hostingNotes(dist, existsSync(resolve(app.dir, 'exact.mjs')) ? 'bun exact.mjs serve' : 'bun host/web/serve.mjs').join('\n'));
     // A release is `--out`'s alone: without it the JS target builds for development, whatever EXACT_UPDATE_TRUST says.
@@ -530,9 +536,6 @@ if (target !== '--wasm' && !game && !bakeOnly) {
 const crate = app.crate('web');
 const kib = (n) => `${(n / 1024).toFixed(0)} KiB`;
 const root = resolve(fileURLToPath(new URL('../..', import.meta.url)));
-// `EXACT_WEB_DIST` names another output directory: `exact deploy` bakes into a
-// run-specific one and never publishes from the dev server's shared dist/.
-const dist = webDist(app);
 const previous = `${dist}.previous`;
 // A hard stop can land after dist moved aside but before the completed stage
 // took its place. Restore the prior complete build before doing slow work;
@@ -587,6 +590,7 @@ mkdirSync(stages, { recursive: true });
 // retain its physical name before the strict filesystem reader inventories it.
 let stage = realpathSync(mkdtempSync(resolve(stages, `${app.name.replace(/[^a-zA-Z0-9_-]/g, '_')}-`)));
 process.on('exit', () => { if (stage) rmSync(stage, { recursive: true, force: true }); });
+writeFileSync(resolve(stage, WEB_OUTPUT_MARK), '', { flag: 'wx' });
 const out = resolve(stage, 'app.wasm');
 
 // Keep small single-caller functions inline, but bound large expansions: -Oz's
@@ -955,7 +959,7 @@ writeFileSync(resolve(stage, '.exact-build.json'), JSON.stringify({
   ...builtSettings(stage),
 }) + '\n');
 // In place in one step where the system has one (serve.mjs `replaceBuild`).
-publishWarmGame(app, stage, dist, warmInputs, buildReceipt, {...buildEnv, EXACT_GAME_PROOF_PROFILE:proofProfile});
+publishWarmGame(app, stage, dist, warmInputs, buildReceipt, {...buildEnv, EXACT_GAME_PROOF_PROFILE:proofProfile}, publish);
 stage = null;
 if (bakeOnly && process.argv.includes('--json')) reportBuilt({ path: dist, target: 'web', trust: buildEnv.EXACT_UPDATE_TRUST });
 if (bakeOnly) { console.log(`${relative(process.cwd(), dist) || "."}: the bake (no wasm): app.plan ${kib(planBytes.length)}, ${sealed.report}, index.html; documents: ${documentNote}${authNote}; modules: ${moduleNote}`); process.exit(0); }

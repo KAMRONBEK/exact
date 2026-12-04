@@ -1,7 +1,7 @@
 // The element tree: elements built or adopted from a rendered page, their props and styles, and view ids.
 import { markdownText } from './markdown.js';
 import { oneActivation, suppressedInvocation, releaseAsset as rel, assetUrl } from './elements.js';
-import { listRow, listOwner, fieldText, renderMarkup, linkHref } from './navigation.js';
+import { listRow, listOwner, fieldText, renderMarkup, adoptVirtualRowPosition, linkHref } from './navigation.js';
 import { Refusal } from './shape.js';
 import { regions } from './regions.js';
 import { declare } from './declarations.js';
@@ -92,6 +92,7 @@ function adopt(p, tag, cls, attrs) {
   if (e?.hasAttribute('data-exact-list-item')) e = listRow(e);
   if (!e || e.localName.toLowerCase() !== tag.toLowerCase())
     throw new Mismatch(`adoption: expected <${tag}>, found ${e ? '<' + e.localName + '>' : 'nothing'}`);
+  adoptVirtualRowPosition(e);
   p.$n = shell.nextSibling;
   e.$exactTree = true;
   e.authoredInert = attrs?.inert !== undefined;
@@ -245,13 +246,21 @@ export function Pf(e, k, f) {
     Paint?.facts(e);
   });
 }
-/** A dynamic prop, by the DOM name the live host uses (`applyProps`). */
+/** Clear stale DOM attributes for literal `""` props stripped by `omits_empty`
+ * when adoption reuses a served element from another branch. */
+export function Po(e, names) {
+  if (Adopt) for (const name of names) if (e.hasAttribute(name)) e.removeAttribute(name);
+}
+/** A dynamic prop, by the DOM name the live host uses (`applyProps`).
+ * `fallback` is a fallback string for `tabindex`/`decoding`, or `1` (`element_semantic.rs`
+ * `omits_empty`) so `""` removes the DOM attribute. */
 export function P(e, name, f, fallback) {
   if (PrepareTasks && ['navigationKey', 'navigationBack', 'aria-selected', 'aria-controls', 'id'].includes(name))
     (e.$taskProps ??= {})[name] = f;
   if (name === 'data-scrolldocument') Hooks.documentScroll.track(e);
   const fx = effect(() => {
     let v = f();
+    if (fallback === 1 && v === '') v = null;
     const raw = propURL(name, v == null ? null : String(v));
     v = assetUrl(e.localName, name, raw, e);
     if (name === 'tabindex') {
@@ -323,6 +332,7 @@ export function P(e, name, f, fallback) {
     }
     if (name === 'role') Hooks.listRoles?.(e);
     else if (name === 'popover' && e.parentElement?.hasAttribute('data-exact-list-item')) Hooks.listItem(e);
+    Hooks.virtualRowChanged?.(e, name);
   });
   if (name === 'data-shared-element') fx.$sharedProp = [e, f];
   else if (name === 'scrollTop' || name === 'scrollLeft') fx.$scroll = e;

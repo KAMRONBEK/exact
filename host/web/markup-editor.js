@@ -165,7 +165,7 @@ function installMarkupEditor(textarea, host) {
   const el = document.createElement('div');
   for (const attr of textarea.attributes) el.setAttribute(attr.name, attr.value);
   el.classList.add('exact-markdown-editor');
-  const h = wasm.mde_new(), defaults = new Set(), ours = ['contenteditable', 'role', 'aria-multiline', 'aria-readonly', 'aria-disabled', 'aria-placeholder'];
+  const h = wasm.mde_new(), ours = ['contenteditable', 'role', 'aria-multiline', 'aria-readonly', 'aria-disabled', 'aria-placeholder'];
   let source = '', lines = [], records = [], starts = [0], index = new WeakMap(), payload = '', placed = null;
   let destroyed = false, composing = false, notifying = false, pointer = false, pendingValue, pendingSync = false;
   let nativeHidden = null, direction = 'none', told = null, reported = '', moving = false, reread = false, atomStyles = {}, atomKinds = {}, atomed = null;
@@ -569,9 +569,6 @@ function installMarkupEditor(textarea, host) {
     el.setAttribute('role', 'textbox'); el.setAttribute('aria-multiline', 'true');
     el.setAttribute('aria-readonly', String(readonly)); el.setAttribute('aria-disabled', String(disabled));
     if (el.hasAttribute('placeholder')) el.setAttribute('aria-placeholder', el.getAttribute('placeholder')); else el.removeAttribute('aria-placeholder');
-    for (const [name, value] of [['spellcheck', String(textarea.spellcheck)], ['autocorrect', 'on'], ['autocapitalize', textarea.autocapitalize || 'sentences'], ['writingsuggestions', textarea.writingSuggestions === false ? 'false' : (textarea.getAttribute('writingsuggestions') ?? 'true')]]) {
-      if (!el.hasAttribute(name)) { el.setAttribute(name, value); defaults.add(name); }
-    }
     if (disabled && document.activeElement === el) el.blur();
   }
   function sync() {
@@ -580,7 +577,7 @@ function installMarkupEditor(textarea, host) {
     if (el.getAttribute('markup') === 'markdown') { configure(); showPlaceholder(); if (directions()) queueMicrotask(placeNewWords); const bits = atoms(); if (bits & SOURCE) { render(); if (bits & PLACE) place(false); emit(); } return; }
     // Markdown off: the same source in a plain textarea, the explicit source mode.
     const native = document.createElement('textarea'), [from, to] = sel(), focused = document.activeElement === el;
-    for (const attr of el.attributes) if (!ours.includes(attr.name) && !defaults.has(attr.name)) native.setAttribute(attr.name, attr.value);
+    for (const attr of el.attributes) if (!ours.includes(attr.name)) native.setAttribute(attr.name, attr.value);
     if (tabIndex !== null) native.setAttribute('tabindex', tabIndex);
     native.classList.remove('exact-markdown-editor', 'md-empty');
     if (!native.classList.length) native.removeAttribute('class');

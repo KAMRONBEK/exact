@@ -208,6 +208,8 @@ pub(crate) struct Lowerer<'a> {
     pub types: &'a Types,
     sharing: sharing::Sharing,
     pub root: &'a contract_syntax::Component,
+    file: &'a File,
+    whole_literals: std::cell::OnceCell<theme::WholeLiterals<'a>>,
     picture_ids: std::cell::OnceCell<stmts::PictureIds<'a>>,
     pub canvas_targets: std::collections::BTreeSet<String>,
     pub ty_ids: BTreeMap<String, TypesId>,
@@ -450,6 +452,8 @@ fn lower_with_sites(
         types,
         sharing: sharing::Sharing::new(ex),
         root,
+        file,
+        whole_literals: Default::default(),
         picture_ids: Default::default(),
         canvas_targets: file
             .components
@@ -1133,6 +1137,7 @@ impl<'a> Lowerer<'a> {
         handlers: &mut Vec<(EventKind, exact_plan::ActionsId, Vec<Code>)>,
         surface: &mut Option<exact_plan::SurfacesId>,
         font: &[FontUse],
+        whole: bool,
     ) -> Result<(), LowerError> {
         match a.name.as_str() {
             "decorations" => return self.bind_decorations(tag, a, scope, locals, bindings),
@@ -1316,7 +1321,9 @@ impl<'a> Lowerer<'a> {
                 }
             }
             tags::AttrTarget::Styles(rows) => {
-                let a = &*values::fallback_tokens(a, rows)?;
+                let fallback = values::fallback_tokens(a, rows)?;
+                let unchanged_fallback = matches!(fallback, std::borrow::Cow::Borrowed(_));
+                let a = &*fallback;
                 if rows == [StyleId::FontFamily] {
                     if self.family_token(a, scope, locals, bindings)? {
                         return Ok(());
@@ -1376,7 +1383,21 @@ impl<'a> Lowerer<'a> {
                 let pressed = rows
                     .contains(&StyleId::PressTranslate)
                     .then(|| crate::lint::press_translation_arms(a, self.root, scope));
-                self.check_style(pressed.as_ref().unwrap_or(a), rows, &ty, font, scope)?;
+                values::check_whole_style_value(
+                    pressed.as_ref().unwrap_or(a),
+                    rows,
+                    &ty,
+                    font,
+                    scope,
+                    &self.types.shapes,
+                    || {
+                        whole
+                            && unchanged_fallback
+                            && written.is_none()
+                            && pressed.is_none()
+                            && self.is_authored_whole(a)
+                    },
+                )?;
                 for &row in rows {
                     bindings.push(style_row(row, code, a.written));
                 }

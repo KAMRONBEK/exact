@@ -256,14 +256,18 @@ extension Presenter {
     /// placed it before its parent's, and each box is then placed from its
     /// parent's final origin once, not once for each ancestor that moved.
     func regridMoved() {
+        guard !gridMoved.isEmpty else { flightHost.regridSlots(); return }
         func depth(_ v: UIView) -> Int { var d = 0, s = layoutParent(of: v); while let x = s { d += 1; s = layoutParent(of: x) }; return d }
-        while !gridMoved.isEmpty {
-            var seen = Set<ObjectIdentifier>()
-            let round = gridMoved.filter { seen.insert(ObjectIdentifier($0)).inserted }.map { ($0, depth($0)) }.sorted { $0.1 < $1.1 }
-            gridMoved = []
-            for (v, _) in round where v.grid != nil { regridChildren(of: v) }
+        let run = {
+            while !self.gridMoved.isEmpty {
+                var seen = Set<ObjectIdentifier>()
+                let round = self.gridMoved.filter { seen.insert(ObjectIdentifier($0)).inserted }.map { ($0, depth($0)) }.sorted { $0.1 < $1.1 }
+                self.gridMoved = []
+                for (v, _) in round where v.grid != nil { self.regridChildren(of: v) }
+            }
+            self.flightHost.regridSlots()
         }
-        flightHost.regridSlots()
+        if !Presenter.animationMayBeOpen { Presenter.withoutAnimation(run) } else { run() }
     }
 
 
