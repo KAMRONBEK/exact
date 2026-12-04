@@ -175,9 +175,17 @@ class PaymentsModule(context: ExtensionContext) : ExactExtension(context) {
             request.put("shippingOptionRequired", true)
             shippingOptions(details.optJSONArray("shippingOptions"))?.let { request.put("shippingOptionParameters", it) }
         }
-        if (options.optBoolean("requestBillingAddress")) {
+        // Without shipping, the payer's name and phone come with the card's billing address (its `MIN` format has the
+        // name), as Apple Pay's contact fields give them whatever the shipping.
+        val payer = !shipping && (options.optBoolean("requestPayerName") || options.optBoolean("requestPayerPhone"))
+        if (options.optBoolean("requestBillingAddress") || payer) {
             val methods = request.optJSONArray("allowedPaymentMethods") ?: JSONArray()
-            for (i in 0 until methods.length()) methods.getJSONObject(i).optJSONObject("parameters")?.put("billingAddressRequired", true)
+            for (i in 0 until methods.length()) methods.getJSONObject(i).optJSONObject("parameters")?.let { p ->
+                p.put("billingAddressRequired", true)
+                if (!shipping && options.optBoolean("requestPayerPhone")) {
+                    p.put("billingAddressParameters", (p.optJSONObject("billingAddressParameters") ?: JSONObject()).put("phoneNumberRequired", true))
+                }
+            }
         }
         val intents = JSONArray().put("PAYMENT_AUTHORIZATION")
         if (shipping && !args.isNull("onshippingaddresschange")) intents.put("SHIPPING_ADDRESS")
@@ -282,10 +290,16 @@ class PaymentsModule(context: ExtensionContext) : ExactExtension(context) {
         }
         val ship = payment.optJSONObject("shippingAddress")
         val info = payment.optJSONObject("paymentMethodData")
+        // The billing address stands in for the payer only when the call asked for the payer: a billing address asked
+        // for alone leaves payerName and payerPhone null, as the spec and the runner's sheet do.
+        val o = s.args.optJSONObject("options") ?: JSONObject()
+        val billing = info?.optJSONObject("info")?.optJSONObject("billingAddress")
+        val name = billing?.takeIf { o.optBoolean("requestPayerName") }?.text("name")
+        val phone = billing?.takeIf { o.optBoolean("requestPayerPhone") }?.text("phoneNumber")
         val response = JSONObject().put("requestId", s.id).put("methodName", GOOGLE).put("details", payment)
             .put("shippingAddress", address(ship) ?: JSONObject.NULL).put("shippingOption", s.option ?: JSONObject.NULL)
-            .put("payerName", ship?.text("name") ?: JSONObject.NULL).put("payerEmail", payment.text("email") ?: JSONObject.NULL)
-            .put("payerPhone", ship?.text("phoneNumber") ?: JSONObject.NULL)
+            .put("payerName", ship?.text("name") ?: name ?: JSONObject.NULL).put("payerEmail", payment.text("email") ?: JSONObject.NULL)
+            .put("payerPhone", ship?.text("phoneNumber") ?: phone ?: JSONObject.NULL)
         s.authorizing = true
         ask(s, "onpaymentauthorized", response) { value ->
             s.authorizing = false
