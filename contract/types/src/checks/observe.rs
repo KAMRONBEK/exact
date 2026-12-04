@@ -34,9 +34,9 @@ pub(super) fn args(
             );
         }
         let ok = if record {
-            !matches!(ty, Ty::String | Ty::Number | Ty::Bool)
+            !matches!(ty, Ty::String | Ty::Enum(_) | Ty::Number | Ty::Bool)
         } else {
-            matches!(ty, Ty::String)
+            ty.is_string()
         };
         if !ok {
             return err(
@@ -62,8 +62,10 @@ fn feedback(args: &[Expr], scope: &Scope, shapes: &Shapes, span: Span) -> Result
     for (i, arg) in args.iter().enumerate() {
         let ty = infer(arg, scope, shapes)?;
         let ok = match i {
-            0 | 1 => matches!(ty, Ty::String),
-            _ if shape && i == args.len() - 1 => !matches!(ty, Ty::String | Ty::Number | Ty::Bool),
+            0 | 1 => ty.is_string(),
+            _ if shape && i == args.len() - 1 => {
+                !matches!(ty, Ty::String | Ty::Enum(_) | Ty::Number | Ty::Bool)
+            }
             _ => matches!(ty, Ty::Number),
         };
         if !ok && matches!(ty, Ty::Record(_)) {

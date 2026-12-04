@@ -987,7 +987,7 @@ pub(super) fn check_command(
             return err("type-set-mode", "`setMode(axis, value)` takes an axis of the app's design and one of its values: `setMode(\"dark-style\", \"dim\")`", span);
         };
         for a in [axis, value] {
-            if !matches!(infer(a, scope, shapes)?, Ty::String) {
+            if !infer(a, scope, shapes)?.is_string() {
                 return err(
                     "type-set-mode",
                     "`setMode(axis, value)` takes two strings: `setMode(\"dark-style\", \"dim\")`",
@@ -1056,7 +1056,10 @@ fn root_font_size_args(
     let fits = match args {
         [Expr::Str(s, _)] => s == "medium" || exact_num::css_percent(s).is_some(),
         [Expr::Number(n, _)] => *n > 0.0,
-        [arg] => matches!(infer(arg, scope, shapes)?, Ty::Number | Ty::String),
+        [arg] => matches!(
+            infer(arg, scope, shapes)?,
+            Ty::Number | Ty::String | Ty::Enum(_)
+        ),
         _ => false,
     };
     if fits {
@@ -1491,6 +1494,76 @@ mod tests {
         for a in &types {
             for b in &types {
                 assert_eq!(can_unify(a, b), a.unify(b).is_some(), "{a:?} / {b:?}");
+            }
+        }
+    }
+}
+
+/// The commands that take a string take an enum's value too, as the rest
+/// do: an enum is a string when it runs. A number or bool stays refused.
+#[cfg(test)]
+mod string_commands {
+    const CALLS: [(&str, &str); 9] = [
+        ("setRangeText(v, v)", "type-set-range-text"),
+        ("setRangeText(v, v, 0, 0, v)", "type-set-range-text"),
+        ("showPopover(v)", "type-popover-command"),
+        ("togglePopover(v, source=v)", "type-popover-command"),
+        ("hidePopover(v)", "type-popover-command"),
+        ("setMode(v, v)", "type-set-mode"),
+        ("setRootFontSize(v)", "type-root-font-size"),
+        ("observe(v, A(k=\"x\"), v)", "type-observe"),
+        ("observeFeedback(v, v)", "type-observe"),
+    ];
+
+    fn check(ty: &str, init: &str, call: &str) -> Result<(), String> {
+        let src = format!(
+            "shape A
+  k: string
+
+component App
+  state v: {ty} = {init}
+  action go
+    {call}
+  view
+    button press=go
+      text \"go\"
+"
+        );
+        let file = contract_syntax::parse(&src).unwrap();
+        crate::check(&file, |_| false)
+            .map(|_| ())
+            .map_err(|e| e.id.to_string())
+    }
+
+    #[test]
+    fn an_enum_is_a_string_argument() {
+        let mut refused = Vec::new();
+        for (call, _) in CALLS {
+            for (ty, init) in [
+                ("string", "\"end\""),
+                ("enum<\"end\", \"medium\">", "\"end\""),
+            ] {
+                if let Err(id) = check(ty, init, call) {
+                    refused.push(format!("{call} with {ty}: {id}"));
+                }
+            }
+        }
+        assert!(refused.is_empty(), "{refused:#?}");
+    }
+
+    #[test]
+    fn a_number_or_bool_is_still_refused() {
+        for (call, id) in CALLS {
+            if call.starts_with("setRootFontSize") {
+                assert_eq!(check("bool", "true", call), Err(id.to_string()), "{call}");
+                continue;
+            }
+            for (ty, init) in [("number", "1"), ("bool", "true")] {
+                assert_eq!(
+                    check(ty, init, call),
+                    Err(id.to_string()),
+                    "{call} with {ty}"
+                );
             }
         }
     }
