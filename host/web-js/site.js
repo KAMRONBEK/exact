@@ -16,7 +16,6 @@ export const siteHref = value => mountedHref(value, base);
 
 /** Bundled media belongs to the document's asset base, which may pin a generation. */
 export function siteAsset(key, value) {
-  if (key === 'href') return siteHref(value);
   if (key === 'src' || key === 'poster') {
     const url = siteHref(value), path = url && withoutBase(url, base);
     return /^\/(assets|deck|shaders)\//.test(path ?? '') ? '.' + path : url;

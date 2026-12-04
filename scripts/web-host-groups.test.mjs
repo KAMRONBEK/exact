@@ -20,12 +20,14 @@ const GROUPS = ['base', 'module', 'storage', 'rust', 'gpu', 'gpuModules', 'nativ
 // Groups that always ship with another: storage ships whenever module does (an app with app.ts; scripts/app.mjs).
 const WITH = { module: ['storage'] };
 
-test('staged JS motion glue links its contact policy without the source tree', async () => {
+test('staged JS motion and fault glue link without the source tree', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'exact-web-motion-'));
   try {
     stageHostGlue(ROOT, dir);
     const { reorderPress } = await import(join(dir, 'motion-glue.js'));
     expect(reorderPress({ pointerType: 'mouse' }).move()).toBe(true);
+    const { faultOp } = await import(join(dir, 'faults.js'));
+    expect(faultOp({ holdSource: 'feedWindow' })).toEqual({ error: 'fault operation `holdSource` is unavailable on the web' });
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -191,14 +193,18 @@ test('static imports: import, export and side-effect forms, with comments, not d
   expect(staticImports(`function h(require) { return require('./h.js'); }`)).toEqual([]);
 });
 
-test('the shipped wasm drag-out and GPU host modules have no static imports for a retry to reuse', async () => {
+test('the shipped wasm drag-out, faults and GPU host modules have no static imports for a retry to reuse', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'exact-web-drag-out-'));
   try {
     await buildHostGlue(ROOT, { out: dir });
-    const files = webHostFiles('base'), source = files['drag-out.js'];
-    const code = readFileSync(source.startsWith('target/web-host/') ? join(dir, 'drag-out.js') : join(ROOT, source), 'utf8');
-    expect(new Bun.Transpiler({ loader: 'js' }).scanImports(code)).toEqual([]);
+    const files = webHostFiles('base');
+    for (const name of ['drag-out.js', 'faults.js']) {
+      const source = files[name];
+      const code = readFileSync(source.startsWith('target/web-host/') ? join(dir, name) : join(ROOT, source), 'utf8');
+      expect(new Bun.Transpiler({ loader: 'js' }).scanImports(code), name).toEqual([]);
+    }
     expect(files).not.toHaveProperty('drag-input.js');
+    expect(files).not.toHaveProperty('agent-parameters.js');
     expect(Object.keys(webHostFiles('gpu'))).toEqual(['gpu-glue.js']);
     for (const name of ['gpu-glue.js', 'gpu-modules.js']) {
       const built = readFileSync(join(dir, name), 'utf8');
@@ -247,6 +253,7 @@ test('concurrent host builds preserve modules already opened by a reader', async
       'navigation.js': "export { grant } from './grant-admission.js';\nexport const value = 'complete';\n",
       'grant-admission.js': 'export const grant = true;\n',
       'drag-out.js': 'export const drag = true;\n',
+      'faults.js': 'export const faults = true;\n',
       'gpu-glue.js': 'export const gpu = true;\n',
       'gpu-modules.js': 'export const router = true;\n',
     };
@@ -281,6 +288,7 @@ test('a host build fails when navigation.js lacks a grant-admission name', async
       'navigation.js': "export { grant } from './grant-admission.js';\n",
       'grant-admission.js': 'export const grant = true, loopback = true, cloud = false;\n',
       'drag-out.js': 'export const drag = true;\n',
+      'faults.js': 'export const faults = true;\n',
       'gpu-glue.js': 'export const gpu = true;\n',
       'gpu-modules.js': 'export const router = true;\n',
     });

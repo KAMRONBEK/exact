@@ -4,7 +4,8 @@ export { afterPaint, afterPaintPieces, presenceLoader, animationClock, animation
 export { carry } from "./navigation/inputs.js";
 export { scrollFollowers, scrollDrag, scrollPadding, pageScroller, scrollPort, isDocumentScroll, syncDocumentScrollLock, isDocumentScrollLocked } from "./navigation/scroll.js";
 export { PAGE, pageOffer, holdPage, onPageOffer, placeOf, keepPlace } from "./navigation/page-scroll.js";
-export { declaredScheme, navigableURL, navigates, opaqueSandbox, dataURL, frameURL, pageGivenFiles, refuseURL, commitGuestOrigin, guestMessageAuthorized } from "./navigation/urls.js";
+export { canonical, cleanURL, dec, enc, fragmentOf, leavesApp, locationOf, mountedHref, withBase } from "./navigation/urls.js";
+export { linkHref, declaredScheme, navigableURL, navigates, opaqueSandbox, dataURL, frameURL, pageGivenFiles, refuseURL, commitGuestOrigin, guestMessageAuthorized } from "./navigation/urls.js";
 export { renderMarkup } from "./navigation/markup.js";
 export { releaseAssets, devFirst } from "./navigation/assets.js";
 export { deferredFulfill, refusal } from "./navigation/requests.js";
@@ -21,3 +22,4 @@ export { grantOrigins } from "./navigation/grant-origins.js";
 export { isCloudMetadata, isLocalNetwork, isLoopback } from "./grant-admission.js";
 export { bundledAsset, socketProtocols, createGrantSet, grantError, trimGrant, grantWords, rawGrantText, hasGrant, sameGrantDeclaration, scopedGrantSet, unionGrantSets, admittingGrant, admitsFetchHop, isSelfGrant, sameOriginRequest, fetchConnectSrc, selfWithoutPage, admitsNetwork, admitsSecret, coversPath, knownFolderPath } from "./grant-admission.js";
 export { textSource, textPosition, onSelection } from "./navigation/selection.js";
+export { faultOperationError } from "./agent-parameters.js";

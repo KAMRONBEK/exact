@@ -93,6 +93,13 @@ final class RasterImageTests: XCTestCase {
         }
         p.landFlight(flight)
         XCTAssertEqual(to.imageLayer?.frame, CGRect(x: 50, y: 10, width: 60, height: 20))
+        // Landed without its place, its picture is drawn as landed too.
+        p.apply(wireBatch([["op": "flight", "id": 3, "from": 2], ["op": "present", "id": 3, "property": "flight", "x": 0.5, "y": 0.0]]))
+        let again = try XCTUnwrap(p.flights[3])
+        XCTAssertEqual(to.imageLayer?.frame, CGRect(x: 45, y: 5, width: 70, height: 20))
+        again.slot?.removeFromSuperview()
+        p.landFlight(again)
+        XCTAssertEqual(to.imageLayer?.frame, CGRect(x: 50, y: 10, width: 60, height: 20))
     }
 
     #if os(iOS)

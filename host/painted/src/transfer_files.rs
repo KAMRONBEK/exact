@@ -225,7 +225,7 @@ mod tests {
         let binary = [0, 255, 13, 10];
         let source = files.0.join("data/clip.bin");
         fs::write(&source, binary).unwrap();
-        let form = json!([{"name":"tag","value":"one\ntwo"}, {"name":"q\"\n雪","from":"app:/data/clip.bin"}, {"name":"tag","value":""}]);
+        let form = json!([{"name":"tag","value":"one\ntwo"}, {"name":"a\rb\nc\r\nd\"雪","from":"app:/data/clip.bin","filename":"a\rb\nc\r\nd\"雪.bin"}, {"name":"tag","value":""}]);
         let mut wire = Vec::new();
         write_form(
             "fixed-boundary",
@@ -239,8 +239,16 @@ mod tests {
         .unwrap();
         let mut reference = FormData::new();
         reference.append_text("tag", "one\ntwo");
-        reference.append_file("q\"\n雪", binary.to_vec(), "clip.bin", "");
+        reference.append_file(
+            "a\rb\nc\r\nd\"雪",
+            binary.to_vec(),
+            "a\rb\nc\r\nd\"雪.bin",
+            "",
+        );
         reference.append_text("tag", "");
+        let header =
+            "name=\"a%0D%0Ab%0D%0Ac%0D%0Ad%22雪\"; filename=\"a%0Db%0Ac%0D%0Ad%22雪.bin\"\r\n";
+        assert!(String::from_utf8_lossy(&wire).contains(header));
         assert_eq!(
             wire,
             EncodedMultipart::with_boundary(&reference, "fixed-boundary")

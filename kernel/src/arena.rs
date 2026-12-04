@@ -887,7 +887,7 @@ impl NodeArena {
         self.readers.forget(slot);
         self.observations.forget(slot);
         self.frag.forget(slot);
-        self.relative.forget(slot);
+        self.relative.forget(slot, Some(self.key(slot)));
         self.symbols_owed.remove(slot);
         self.measured_symbols.remove(slot);
         self.forget_segments(slot);

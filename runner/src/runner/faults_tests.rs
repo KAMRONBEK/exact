@@ -52,6 +52,104 @@ fn failure_counts_survive_replacement_and_reload() {
 }
 
 #[test]
+fn a_fetch_failure_prefix_with_delimiters_survives_replacement_and_reload() {
+    let plan = || contract::compile("component App\n  view\n    text \"feed\"\n").unwrap();
+    for prefix in [
+        "/feed\rcursor",
+        "/feed\tsegment",
+        "/feed\nsegment",
+        "/feed\r\nsegment",
+    ] {
+        let runner = Runner::boot(
+            plan(),
+            (),
+            exact_kernel::Kernel::with_monospace(),
+            Default::default(),
+            "/",
+        )
+        .unwrap();
+        runner.faults().arm(prefix, Some(2)).unwrap();
+        let before = runner.faults().json();
+        let spec = runner.faults().spec();
+        if prefix == "/feed\rcursor" {
+            assert_eq!(spec, "/feed\rcursor\t2\t2\t0\t1\t\t0\n");
+        }
+        assert_eq!(Faults::parse(&spec).unwrap().json(), before);
+        let carried = runner.carry();
+        let reloaded = Runner::boot_carrying(
+            plan(),
+            (),
+            exact_kernel::Kernel::with_monospace(),
+            &carried,
+            Default::default(),
+            "/",
+        )
+        .unwrap();
+        assert_eq!(reloaded.faults().json(), before);
+        assert!(reloaded.faults().take(&format!("{prefix}/item")));
+    }
+    assert_eq!(
+        Faults::parse("/feed\t-\t-\t0\t1\t{\"prefix\":true}\t0").unwrap_err(),
+        "fault entry kind `prefix` is unavailable"
+    );
+    assert_eq!(
+        Faults::parse("\t-\t-\t0\t1\t{\"prefix\":\"/feed\\tsegment\",\"sourceHold\":true}\t0")
+            .unwrap_err(),
+        "fault entry kind `sourceHold` is unavailable"
+    );
+    for non_delimiter in [
+        "\t-\t-\t0\t1\t{\"prefix\":\"/api\"}\t0",
+        "\t-\t-\t0\t1\t{\"prefix\":\"/feed\\rcursor\"}\t0",
+    ] {
+        assert_eq!(
+            Faults::parse(non_delimiter).unwrap_err(),
+            "fail fetch: each line names a non-empty prefix"
+        );
+    }
+}
+
+#[test]
+fn escaped_prefix_tables_reserve_hit_count_growth_within_the_64_kib_budget() {
+    let second = "https://example.test/";
+    let probe = Faults::default();
+    probe.arm("/a\t", None).unwrap();
+    probe.arm(second, None).unwrap();
+    let base_bytes = probe.spec().len();
+
+    // Exact 65,536-byte spec with trailing newline leaves no room for two zero-hit rows to grow.
+    let full_prefix = format!("/a\t{}", "b".repeat(65536 - base_bytes));
+    let full_spec = format!(
+        "\t-\t-\t0\t1\t{}\t0\n{second}\t-\t-\t0\t1\t\t0\n",
+        serde_json::json!({ "prefix": full_prefix })
+    );
+    assert_eq!(full_spec.len(), 65536);
+    assert_eq!(
+        Faults::parse(&full_spec).unwrap_err(),
+        "answer fetch: launch fixtures exceed 64 KiB"
+    );
+    let faults = Faults::default();
+    faults.arm(second, None).unwrap();
+    let before = faults.json();
+    assert_eq!(
+        faults.arm(&full_prefix, None).unwrap_err(),
+        "answer fetch: launch fixtures exceed 64 KiB"
+    );
+    assert_eq!(faults.json(), before);
+
+    // Two zero-hit rows reserve 36 growth bytes; 10 hits on the second rule still reload cleanly.
+    let fit_prefix = format!("/a\t{}", "b".repeat(65536 - base_bytes - 36));
+    let fitting = Faults::default();
+    fitting.arm(&fit_prefix, None).unwrap();
+    fitting.arm(second, None).unwrap();
+    for _ in 0..10 {
+        assert!(fitting.take(second));
+    }
+    let carried = fitting.spec();
+    assert!(carried.len() <= 65536);
+    assert_eq!(Faults::parse(&carried).unwrap().json(), fitting.json());
+}
+
+#[test]
 fn a_live_drive_loads_launch_faults_before_boot() {
     const CHILD: &str = "EXACT_FAULT_PARSE_CHILD";
     const PREFIX: &str = "https://api.test/";
@@ -357,6 +455,100 @@ fn a_reload_carries_the_table_as_it_is() {
     assert!(launch
         .json()
         .contains("\"prefix\":\"https://d.test/\",\"times\":2,\"left\":2"));
+}
+
+#[test]
+fn a_reload_refuses_an_unknown_fault_without_losing_the_live_table() {
+    let plan = || contract::compile("component App\n  view\n    text \"feed\"\n").unwrap();
+    let runner = Runner::boot(
+        plan(),
+        (),
+        exact_kernel::Kernel::with_monospace(),
+        Default::default(),
+        "/",
+    )
+    .unwrap();
+    runner
+        .faults()
+        .arm_source("feedWindow", None, None)
+        .unwrap();
+    let before = runner.faults().json();
+    let mut carried = runner.carry();
+    carried
+        .faults
+        .as_mut()
+        .unwrap()
+        .push_str("\nfeedWindow\t-\t-\t0\t1\t{\"sourceHold\":true}\t0");
+    let replacement = Runner::boot_carrying(
+        plan(),
+        (),
+        exact_kernel::Kernel::with_monospace(),
+        &carried,
+        Default::default(),
+        "/",
+    );
+    assert!(matches!(replacement,
+        Err(super::super::RunnerError::InvalidFaults(message))
+            if message == "fault entry kind `sourceHold` is unavailable"));
+    assert_eq!(runner.faults().json(), before);
+}
+
+#[test]
+fn launch_checks_for_unknown_keys_before_selecting_the_fixture_kind() {
+    let head = "/feed\t-\t-\t0\t1\t";
+    let unknown = format!("{head}{{\"message\":\"waiting\",\"sourceHold\":true}}");
+    assert_eq!(
+        Faults::parse(&unknown).unwrap_err(),
+        "fault entry kind `sourceHold` is unavailable"
+    );
+    let response = r#""status":201,"headers":{},"body":"ok""#;
+    let table = Faults::parse(&format!("{head}{{{response},\"source\":false}}")).unwrap();
+    assert_eq!(
+        table.json(),
+        Faults::parse(&format!("{head}{{{response}}}"))
+            .unwrap()
+            .json()
+    );
+}
+
+#[test]
+fn source_fault_operation_replies_match_the_wire_snapshots() {
+    let plan = contract::compile(
+        "component App\n  resource feed = feedWindow() when false as shape string else empty()\n  view\n    text feed\n",
+    ).unwrap();
+    let runner = Runner::boot(
+        plan,
+        (),
+        exact_kernel::Kernel::with_monospace(),
+        Default::default(),
+        "/",
+    )
+    .unwrap();
+    for (faults, entry) in [
+        (
+            r#"{"failSource":"feedWindow","times":2,"message":"down"}"#,
+            r#"{"prefix":"feedWindow","family":"source","message":"down","times":2,"left":2,"hits":0,"armed":true,"failureHits":0}"#,
+        ),
+        (
+            r#"{"answerSource":"feedWindow","value":"ready"}"#,
+            r#"{"prefix":"feedWindow","family":"source","times":null,"left":null,"hits":0,"armed":true,"failureHits":0,"hasAnswer":true,"answer":"ready"}"#,
+        ),
+        (
+            r#"{"failSource":"feedWindow"}"#,
+            r#"{"prefix":"feedWindow","family":"source","times":null,"left":null,"hits":0,"armed":true,"failureHits":0}"#,
+        ),
+        (
+            r#"{"passSource":"feedWindow"}"#,
+            r#"{"prefix":"feedWindow","family":"source","times":null,"left":null,"hits":0,"armed":false,"failureHits":0}"#,
+        ),
+    ] {
+        let reply =
+            crate::agent::handle(&runner, &format!(r#"{{"op":"prefer","faults":{faults}}}"#));
+        assert_eq!(
+            reply,
+            format!(r#"{{"faults":[{entry}],"generation":1,"epoch":1,"incarnation":1,"clock":0}}"#)
+        );
+    }
 }
 
 #[test]

@@ -80,6 +80,8 @@ package final class Owner: @unchecked Sendable {
         }
         worker.name = "exact.owner"
         worker.qualityOfService = .userInteractive
+        // Owner-thread stack size (8 MiB), matching Android (`host/android/canvas/src/main/java/dev/exact/canvas/Owner.kt`)
+        // and Windows (`host/windows/src/lib.rs`, `exact_runner::OWNER_STACK_BYTES`) so view nesting depth does not depend on the host.
         worker.stackSize = 8 << 20
         worker.start()
         started.wait()

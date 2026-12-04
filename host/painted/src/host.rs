@@ -1407,13 +1407,33 @@ impl<D: DataSource> Host<D> {
         self.retire_transform_binding();
         let seek = self.engine.advance(self.now_ms / 1000.0);
         debug_assert!(seek.is_ok(), "the clock never runs backwards here");
-        let layout = crate::traced(c"exact layout", || {
+        let mut layout = crate::traced(c"exact layout", || {
             if receipts.is_empty() {
                 self.layout_motion()
             } else {
                 self.layout()
             }
         });
+        if layout.is_ok()
+            && self
+                .navigation
+                .bars
+                .authored_tablist
+                .is_some_and(|(id, was)| {
+                    self.runner
+                        .kernel()
+                        .node(id)
+                        .is_some_and(|n| n.frame != was)
+                })
+            && self.project_bars()
+        {
+            layout = self.layout().map(|_| true);
+            if let Some((id, frame)) = &mut self.navigation.bars.authored_tablist {
+                if let Some(n) = self.runner.kernel().node(*id) {
+                    *frame = n.frame;
+                }
+            }
+        }
         self.observe_layout();
         paint |= self.reclaim_timeline_bound();
         paint |= layout.as_ref().copied().unwrap_or(true);

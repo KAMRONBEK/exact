@@ -7,6 +7,29 @@ use super::*;
 /// times the loop passes the host.
 pub type Wall = std::rc::Rc<dyn Fn() -> f64>;
 
+/// The presenter's live clock and optional arrival-time anchor for buffered
+/// wheel gestures (`snap.rs`, `zoom.rs`).
+#[derive(Default)]
+pub(super) struct LiveClock {
+    wall: Option<Wall>,
+    wheel_time: Option<f64>,
+}
+
+impl LiveClock {
+    pub(super) fn is_some(&self) -> bool {
+        self.wall.is_some()
+    }
+    pub(super) fn is_none(&self) -> bool {
+        self.wall.is_none()
+    }
+    pub(super) fn as_ref(&self) -> Option<&Wall> {
+        self.wall.as_ref()
+    }
+    pub(super) fn wheel_time(&self) -> Option<f64> {
+        self.wheel_time
+    }
+}
+
 /// The live clock of a loop that started at `started`.
 pub fn wall_since(started: std::time::Instant) -> Wall {
     std::rc::Rc::new(move || started.elapsed().as_secs_f64() * 1000.0)
@@ -239,12 +262,22 @@ impl<D: DataSource> Presenter<D> {
         if wall.is_none() && self.live_clock.is_some() {
             self.driven_presented();
         }
-        self.live_clock = wall;
+        self.live_clock.wall = wall;
         self.give_clock();
     }
 
     pub(crate) fn live_time(&self) -> Option<f64> {
         self.live_clock.as_ref().map(|wall| wall())
+    }
+
+    /// Run `f` with wheel snap and zoom quiet deadlines anchored at `at_ms`
+    /// while the runner's live clock keeps advancing.
+    pub fn with_wheel_time<T>(&mut self, at_ms: f64, f: impl FnOnce(&mut Self) -> T) -> T {
+        debug_assert!(at_ms.is_finite());
+        let previous = self.live_clock.wheel_time.replace(at_ms);
+        let out = f(self);
+        self.live_clock.wheel_time = previous;
+        out
     }
 
     /// Delegate ordinary live timers to per-task OS timers.
@@ -294,7 +327,7 @@ impl<D: DataSource> Presenter<D> {
         }
         self.refresh_presentable();
         self.host.runner_mut().use_native_timers(self.native_timers);
-        let wall = self.live_clock.clone();
+        let wall = self.live_clock.wall.clone();
         let sample = wall.map(|wall| Box::new(move || wall()) as Box<dyn FnMut() -> f64>);
         self.host
             .runner_mut()

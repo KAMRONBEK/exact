@@ -1424,3 +1424,14 @@ differed. Replay on a refresh unless upstream calls `url::quirks` itself.
 comma-joined `Set-Cookie` string with RFC-6265-aware `split_set_cookie_header`
 (using Apple public API only). Replay on refresh unless upstream adopts it
 (LLP 1195.000 D5, LLP 1162, expo/exact#2721).
+
+## Local patch 58, a multipart filename keeps its line breaks
+
+`stdlib/multipart.rs` makes a field name's lone CR and lone LF CRLF before it
+escapes CR, LF and `"` as `%0D`, `%0A` and `%22`, and escapes a filename without
+that step, as HTML's multipart/form-data encoding algorithm does: a filename
+`n\nm` goes out as `n%0Am`, as Chrome sends it. Upstream normalized both. The
+`names_and_filenames_follow_the_html_escaping_algorithm` test pins a name and a
+filename holding a lone CR, a lone LF, a CRLF and a quote; Exact's
+`host/painted/src/transfer_files.rs` checks the same through a background-transfer
+form. Replay on a refresh unless upstream escapes filenames alone.

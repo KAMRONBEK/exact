@@ -204,12 +204,19 @@ fn parse_response(value: &serde_json::Value) -> Result<(Response, u32), String> 
     ))
 }
 
+const PAYLOAD_KEYS: &[&str] = &[
+    "status", "headers", "body", "afterMs", "hold", "source", "answer", "message", "stream",
+];
+
 fn table_spec(entries: &[Fault]) -> String {
     let n = |c: Option<u32>| c.map_or("-".to_string(), |n| n.to_string());
     entries
         .iter()
         .map(|f| {
-            let payload = if f.family == FaultFamily::Hold {
+            let escape_prefix = f.escapes_prefix();
+            let payload = if escape_prefix {
+                serde_json::json!({ "prefix": f.prefix }).to_string()
+            } else if f.family == FaultFamily::Hold {
                 r#"{"hold":true}"#.to_string()
             } else if f.family == FaultFamily::Source {
                 if let Some(answer) = &f.source_value {
@@ -232,7 +239,7 @@ fn table_spec(entries: &[Fault]) -> String {
             };
             format!(
                 "{}\t{}\t{}\t{}\t{}\t{}\t{}{}\n",
-                f.prefix,
+                if escape_prefix { "" } else { f.prefix.as_str() },
                 n(f.times),
                 n(f.left),
                 f.hits,
@@ -261,11 +268,19 @@ fn table_fits(entries: &[Fault]) -> Result<(), String> {
 }
 
 impl Fault {
+    fn escapes_prefix(&self) -> bool {
+        self.family == FaultFamily::Fetch
+            && self.response.is_none()
+            && self.stream.is_none()
+            && self.prefix.contains(['\t', '\n'])
+    }
+
     fn has_payload(&self) -> bool {
         self.family == FaultFamily::Hold
             || self.response.is_some()
             || self.stream.is_some()
             || self.source_value.is_some()
+            || self.escapes_prefix()
     }
 
     fn matches(&self, url: &str, method: &str, answers: bool) -> bool {
@@ -325,7 +340,7 @@ impl Faults {
     /// else `EXACT_AGENT_FAIL_FETCH`.
     pub(crate) fn for_boot(carried: Option<&str>) -> Result<Faults, String> {
         if let Some(spec) = carried {
-            Ok(Faults::parse(spec).unwrap_or_default())
+            Faults::parse(spec)
         } else if let Some(spec) = crate::time::launch_faults() {
             Faults::parse(&spec)
         } else {
@@ -363,25 +378,60 @@ impl Faults {
         let mut faults: Vec<Fault> = Vec::new();
         for line in spec.lines().filter(|l| !l.trim().is_empty()) {
             let mut fields = line.split('\t');
-            let prefix = fields.next().unwrap_or_default();
+            let mut prefix = fields.next().unwrap_or_default().to_string();
+            let times_field = fields.next();
+            let left_field = fields.next();
+            let hits_field = fields.next();
+            let armed_field = fields.next();
+            let mut payload_field = fields.next().filter(|s| !s.is_empty());
+            if prefix.is_empty() {
+                let Some(raw) = payload_field else {
+                    return Err("fail fetch: each line names a non-empty prefix".into());
+                };
+                let value: serde_json::Value =
+                    serde_json::from_str(raw).map_err(|e| e.to_string())?;
+                if let Some(object) = value.as_object() {
+                    if let Some(key) = object.keys().find(|key| {
+                        key.as_str() != "prefix" && !PAYLOAD_KEYS.contains(&key.as_str())
+                    }) {
+                        return Err(format!("fault entry kind `{key}` is unavailable"));
+                    }
+                    if object.len() == 1 {
+                        if let Some(decoded) = object
+                            .get("prefix")
+                            .and_then(serde_json::Value::as_str)
+                            .filter(|s| s.contains(['\t', '\n']))
+                        {
+                            prefix = decoded.to_string();
+                            payload_field = None;
+                        }
+                    }
+                }
+            }
             if prefix.is_empty() {
                 return Err("fail fetch: each line names a non-empty prefix".into());
             }
-            let times = count(fields.next())?;
+            let times = count(times_field)?;
             if times == Some(0) {
                 return Err("fail fetch: `times` is a positive integer".into());
             }
-            let left = match fields.next() {
+            let left = match left_field {
                 Some(field) => count(Some(field))?,
                 None => times,
             };
-            let hits = count(fields.next())?.unwrap_or(0);
-            let armed = fields.next() != Some("0");
-            let payload = fields
-                .next()
-                .filter(|s| !s.is_empty())
+            let hits = count(hits_field)?.unwrap_or(0);
+            let armed = armed_field != Some("0");
+            let payload = payload_field
                 .map(|s| serde_json::from_str::<serde_json::Value>(s).map_err(|e| e.to_string()))
                 .transpose()?;
+            if let Some(object) = payload.as_ref().and_then(serde_json::Value::as_object) {
+                if let Some(key) = object
+                    .keys()
+                    .find(|key| !PAYLOAD_KEYS.contains(&key.as_str()))
+                {
+                    return Err(format!("fault entry kind `{key}` is unavailable"));
+                }
+            }
             let (family, response, after_ms, stream, message, source_value) = match payload {
                 None => (FaultFamily::Fetch, None, 0, None, None, None),
                 Some(v) if v.get("hold") == Some(&serde_json::Value::Bool(true)) => {

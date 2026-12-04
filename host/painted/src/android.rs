@@ -564,6 +564,7 @@ pub fn start<D: DataSource + Default + 'static>(launch: Launch) -> Handle {
     let insets = launch.insets;
     let thread = std::thread::Builder::new()
         .name("exact-render".into())
+        .stack_size(crate::OWNER_STACK_BYTES)
         .spawn(move || {
             let window = window;
             // A display thread (Android's THREAD_PRIORITY_DISPLAY and below):

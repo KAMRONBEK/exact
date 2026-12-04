@@ -109,6 +109,9 @@ A route's entry `e` (from `for e in stack(nav)`) has `e.name`, `e.id` and `e.par
 a link, `replace(nav, url)` changes the location in place, `searchParam(top(nav), "q")` reads
 the query and `fragment(top(nav))` what follows `#`.
 
+An `href` such as `"about"` or `"./about"` points to `/about` from every page.
+If the site is mounted at `/app/`, both point to `/app/about`.
+
 - **Syntax.** Indent with spaces. Subtract with spaces (`a - b`): names hold hyphens. A view
   chooses with `if`/`else` and repeats with `for x in xs key=x.id`; there is no `form` (a
   field's Enter is its `submit`).

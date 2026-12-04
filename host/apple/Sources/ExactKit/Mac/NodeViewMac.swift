@@ -964,8 +964,8 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
     }
 
     /// Whether the style clips the children (`overflow: hidden` or `clip`; a paragraph's
-    /// any overflow but `visible`; line-clamp, LLP 1054 P3). Without a clip box
-    /// it is `clipsToBounds` (`applyStyle`; a landing flight, `FlightsMac`).
+    /// any overflow but `visible`; line-clamp, LLP 1054 P3). Whether the node's
+    /// own bounds do the clipping is `clipsItself`.
     package var overflowClips: Bool {
         let ox = style["overflow_x"]?.string ?? "visible", oy = style["overflow_y"]?.string ?? "visible"
         return kind == "text" ? ox != "visible" || oy != "visible" || number("line_clamp") > 0

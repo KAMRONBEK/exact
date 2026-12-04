@@ -6,6 +6,7 @@ import { focusController } from './navigation/focus.js';
 import { placeReporter, timeReporter, launchLocation, shortcutKeyboard } from './navigation/environment.js';
 import { backButton } from './input-glue.js';
 import { viewBox, layoutBoxes, scrollRange } from './agent-input.js';
+import { faultOperationError } from './agent-parameters.js';
 
 // Like http-body/request-refusal.test.mjs, run the actual glue with host doubles.
 // Include the real public object and nodeDetail so registration and flow facts
@@ -28,7 +29,7 @@ export function fixture(agentMode = true) {
     getBoundingClientRect: () => box, getClientRects: () => [box], hasAttribute: () => false };
   const root = { dataset: {}, replaceChildren() { events.push('replace'); } };
   // glue.js: `agentKeepsStore = !agentMode || ?storage`; the fixture's drive names no store.
-  const context = vm.createContext({ events, agentMode, agentKeepsStore: !agentMode, root, views: new Map([[1, el]]),
+  const context = vm.createContext({ events, agentMode, agentKeepsStore: !agentMode, root, faultOperationError, views: new Map([[1, el]]),
     state, outline, logs, textflow: null, flowLoading: null, flowContexts: [], flowDue: null, flowLanding: false, flowFrames: false, flowWaits: [], flowTolerance: 0, present() {}, lists: new Map(),
     Date: class extends Date { static now() { return 123; } }, performance: { now: () => 10 }, TextEncoder, Uint8Array,
     HTMLInputElement: class {}, HTMLTextAreaElement: class {}, HTMLIFrameElement: class {}, HTMLVideoElement: class {}, HTMLMediaElement: class {},

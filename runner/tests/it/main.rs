@@ -49,6 +49,7 @@ mod now_screen;
 mod owned;
 mod owned_sends;
 mod owned_tasks;
+mod owner_stack;
 mod page_geometry_facts;
 mod queue_drain;
 mod queued_then_origin;

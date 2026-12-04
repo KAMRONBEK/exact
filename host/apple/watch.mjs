@@ -2,14 +2,14 @@ import { writePrivacyManifest } from './privacy.mjs';
 // @ref LLP 1126.001 WP17 — watch complications use the snapshot driver and their own store.
 import { resolve, relative } from 'node:path';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, writeFileSync, copyFileSync, cpSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, writeFileSync, copyFileSync, rmSync } from 'node:fs';
 import { buildBake, bakeOutput, developmentBuildEnv, HOST_DEV, appleExecutableName, awaitBuildOutput } from '../../scripts/app.mjs';
 import { appleAssets, plistFile } from './assets.mjs';
 import { unclaimedNote } from '../../scripts/links.mjs';
 import { WATCH_MINIMUM_OS } from './toolchain.mjs';
 import { appleProduction, stripProductionExecutable } from './link.mjs';
 import { reportBuilt } from '../../scripts/help.mjs';
-import { copyStaticTreeIfPresent } from '../web/serve.mjs';
+import { packageStaticTrees } from '../web/serve.mjs';
 import { ensureWatchSDK, distributionToolchain } from './sdk.mjs';
 import { platformWidgetEntries, prepareWidgetCore, sharedWidgetCore, placeCoreFramework, packageWidgets, widgetId } from './widgets.mjs';
 import { installedProfiles, profilesFor, iosProfile, byExpiry, profileMisfit, METHODS } from './devices.mjs';
@@ -191,7 +191,7 @@ export function embedWatch(app, { parent, namespace, device = false, production,
     mkdirSync(resolve(bundle, 'plans'), { recursive: true });
     for (const entry of entries) copyFileSync(resolve(output, `plans/${entry.kind}.plan`), resolve(bundle, `plans/${entry.kind}.plan`));
     if (live) copyFileSync(resolve(output, 'plans/watch.plan'), resolve(bundle, 'plans/watch.plan'));
-    for (const name of ['assets', 'deck']) copyStaticTreeIfPresent(resolve(app.dir, name), resolve(bundle, name));
+    packageStaticTrees(app.dir, bundle, ['assets', 'deck']);
     const appInfo = JSON.parse(runApple('plutil', ['-convert', 'json', '-o', '-', resolve(parent, 'Info.plist')], { read: true }).stdout);
     const icon = appleAssets(app, bundle, { platform: 'watchos', device, kept: { dir: resolve(directory, 'assets'), stamp: swiftc } });
     const info = watchInfo(app, { appInfo, group, entries, live, generation: createHash('sha256').update(JSON.stringify([baked.compat.id, baked.graph.artifacts])).digest('hex'), icon,

@@ -1174,6 +1174,37 @@ final class NativeButtonsIOSTests: XCTestCase {
         XCTAssertTrue(fade.superview === node)
     }
 
+    /// LLP 1053.000.000 D4: a fade on a glass button, or on a box between it
+    /// and its group, isolates it in the batch that carries the fade, and the
+    /// batch that ends the fade joins it again. The batch is presentation
+    /// alone, without the control reads a runtime's batch carries and with
+    /// them, or it restyles a node too.
+    func testAFadeOnAGlassButtonsPathIsolatesItInAnyBatch() throws {
+        guard #available(iOS 26.0, *) else { throw XCTSkip("Liquid Glass is iOS 26") }
+        let faces: [UInt32: ButtonFace] = [2: face("Lock", style: "glass", ios: "glass"), 4: face("Fade", style: "glass", ios: "glass")]
+        let p = presenter(box(1, ["glassGroup": "24"]) + native(2, x: 130) + box(3, w: 120) + native(4)
+                          + [["op": "children", "id": 3, "ids": [4]], ["op": "children", "id": 1, "ids": [2, 3]], ["op": "roots", "ids": [1]]], faces: faces)
+        let slot = try XCTUnwrap(p.views[4]?.glassSlot), neighbour = try XCTUnwrap(p.views[2]?.glassSlot)
+        XCTAssertFalse(slot.isolates, "joined")
+        let restyle: [String: Any] = ["op": "style", "id": 1, "style": ["text_color": [0, 0, 0, 255]]]
+        let kinds: [(name: String, others: [[String: Any]], runtime: Bool)] = [
+            ("presentation alone", [], false), ("a runtime's presentation alone", [], true), ("with a restyle", [restyle], false)]
+        for (faded, name) in [(4, "the button"), (3, "the box above it")] {
+            for (kind, others, runtime) in kinds {
+                func fade(_ opacity: Double) {
+                    var batch = wireBatch([["op": "present", "id": faded, "property": "opacity", "x": opacity, "y": 0.0, "w": 0.0, "h": 0.0]] + others)
+                    if runtime { batch.controlReads = [:] }
+                    p.apply(batch)
+                }
+                fade(0.3)
+                XCTAssertTrue(slot.isolates, "\(name) fades, \(kind): isolated")
+                XCTAssertFalse(neighbour.isolates, "\(name) fades, \(kind): its neighbour stays joined")
+                fade(1)
+                XCTAssertFalse(slot.isolates, "\(name) at full opacity, \(kind): joined")
+            }
+        }
+    }
+
     func testALeavingButtonKeepsItsControlUntilItsExitEnds() throws {
         let p = presenter(box(1) + native(2) + [["op": "children", "id": 1, "ids": [2]], ["op": "roots", "ids": [1]]], faces: [2: face("Bye")])
         let b = try button(p, 2)

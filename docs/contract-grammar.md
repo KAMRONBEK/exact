@@ -1644,7 +1644,10 @@ on the web and macOS, the alert's Cancel on iOS), else the top sheet dismissed
 (a `navigationPresentation="modal"` route: iOS's swipe down), else the pushed
 route popped (iOS's Back button, the browser's Back, ⌘[ on macOS, Alt+Left on
 Linux). A route goes back as those do: its Back control pressed, else the root's
-`navigate` with the location beneath, else the router's own `back`. One the app
+`navigate` with the location beneath, else the router's own `back`. On Android,
+with nothing beneath at the root of another `routes` tab, Back returns to the
+first declared tab with its retained stack (through the root's `navigate`, else
+`select`). One the app
 refuses (a disabled Back control, `closedby="none"`) is a note, and the test
 goes on; with nothing to go back from the step fails. It names no target: `tap`
 the app's own control to press it.

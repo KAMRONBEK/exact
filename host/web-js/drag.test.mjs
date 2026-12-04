@@ -8,6 +8,7 @@ import vm from 'node:vm';
 import { admit, admitEntries, admitUrl, decodeEntries, install, nameRefusal, offeredName, shipped } from './drag.js';
 import { createDocument } from './dom.js';
 import { listOwner, viewChildren } from '../web/navigation/lists.js';
+import { linkHref } from '../web/navigation/urls.js';
 import { glueDeclarations } from '../web/tests/glue-fixture.mjs';
 import { dragExpectation } from '../../scripts/agent-drag-out.mjs';
 
@@ -208,8 +209,8 @@ test.each(['created', 'adopted'])('a literal draggable node goes through the pro
     serverNode.setAttribute('draggable', 'true');
     root.append(serverNode);
   }
-  const ctx = vm.createContext({ document, Adopt, listOwner, Paint: null, Links: null, rel: (_, value) => value, assetUrl: (_, __, value) => value });
-  vm.runInContext(declarations('./tree.js', ['h', 'at', 'adopt', 'NOT_DOM', 'PropHooks']) + '\nthis.PropHooks = PropHooks;', ctx);
+  const ctx = vm.createContext({ document, Adopt, listOwner, Paint: null, Links: null, rel: (_, value) => value, linkHref, assetUrl: (_, __, value) => value });
+  vm.runInContext(declarations('./tree.js', ['LINK_HREFS', 'propURL', 'h', 'at', 'adopt', 'NOT_DOM', 'PropHooks']) + '\nthis.PropHooks = PropHooks;', ctx);
   installOn(document, ctx.PropHooks);
   const card = ctx.h(root, 'div', 0, attrs, 0);
   expect(card).toBe(root.firstChild);

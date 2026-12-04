@@ -205,7 +205,7 @@ class ExactViewDetachTest {
         val view = view()
         val owner = Owner(false, false, 0) { "0" }
         val thread = Owner::class.java.getDeclaredField("thread").apply { isAccessible = true }
-            .get(owner) as android.os.HandlerThread
+            .get(owner) as LooperThread
         try {
             view.owner = owner
             val width = 200f.toBits()

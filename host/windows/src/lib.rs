@@ -167,8 +167,10 @@ pub fn run_baked<D: exact_runner::DataSource + Default + 'static, const DEVELOPM
     }
 }
 
-/// Match the Apple host's runner thread (`ExactCore/Owner.swift`).
-const DESKTOP_STACK: usize = 8 << 20;
+/// Owner-thread stack size (8 MiB), matching Apple (`host/apple/Sources/ExactCore/Owner.swift`)
+/// and Android (`host/android/canvas/src/main/java/dev/exact/canvas/Owner.kt`) so view nesting
+/// depth does not depend on the host.
+const DESKTOP_STACK: usize = exact_runner::OWNER_STACK_BYTES;
 
 /// Runs `body` on a thread with [`DESKTOP_STACK`] and answers what it
 /// returns, resuming its panic. A Windows main thread defaults to a 1 MiB

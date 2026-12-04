@@ -779,6 +779,8 @@ impl<D: DataSource> Presenter<D> {
     /// and visible detent height (on a shell with no bars, the box its own
     /// route was laid out in); the rest given back theirs.
     pub(super) fn place_sheets(&mut self, stack: &[ViewId], kinds: &[Presented]) {
+        let split = self.host.navigation.split.active.clone();
+        let preplaced = super::super::owners::preplace_page_routes(self, split.as_ref());
         let kernel = self.host.kernel();
         let (span_x, width) = self.sheet_span();
         let mut blocks: Vec<(ViewId, HostBlock)> = Vec::new();
@@ -911,6 +913,8 @@ impl<D: DataSource> Presenter<D> {
             self.stage_laid_out();
             self.sync_reach();
             self.dirty = true;
+        } else if preplaced {
+            self.stage_laid_out();
         }
     }
 }

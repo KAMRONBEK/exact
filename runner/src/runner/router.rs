@@ -16,6 +16,9 @@ use exact_route::{Destination, Entry, Router, Tab, Table};
 use router_context::{element, integer, list, primitive, record, shape};
 use std::cell::RefCell;
 
+#[path = "router_back.rs"]
+mod back;
+pub use back::TabBackTarget;
 #[path = "router_change.rs"]
 mod change;
 pub use change::{InputCommit, RouterChange};
@@ -45,6 +48,14 @@ pub trait Routing {
     fn read(&self, value: &Value) -> Option<Router>;
     /// Return to an earlier visit in the selected stack, only from its current top.
     fn back_to(&self, value: &Value, source: u64, destination: u64) -> Option<Value>;
+    /// Android's cached start-destination Back target for the committed router revision.
+    fn tab_back_target(&self) -> Option<&TabBackTarget>;
+    /// Arm tab-Back commit resolution for one `navigate` action body.
+    fn begin_tab_back(&mut self, location: &str, selection: Value);
+    /// Drop any recorded `go` results from before the action body starts.
+    fn clear_tab_back_returns(&self);
+    /// Resolve an accepted tab-Back router assignment and clear pending tab-Back state.
+    fn take_tab_back(&mut self, written: Option<&Value>) -> Option<Value>;
     /// `location`'s screen as the only visit ([`exact_route::root`]); `None`
     /// when no route matches it.
     fn root(&self, value: &Value, location: &str) -> Option<Value>;
@@ -160,9 +171,11 @@ pub struct RouterContext {
     router_ty: TypesId,
     entry_ty: TypesId,
     param_names: Vec<String>,
+    first_tab: Option<usize>,
     table: Table,
     committed: Option<Value>,
     revision: u64,
+    tab_back_target: Option<TabBackTarget>,
     pending: Option<RouterChange>,
     /// What [`Routing::take_opened`] gives
     opened: Option<(u64, String)>,
@@ -175,6 +188,7 @@ pub struct RouterContext {
     /// native host's Forward goes (`history.rs`).
     ahead: Vec<String>,
     forward: bool,
+    tab_back: Option<back::TabBack>,
     /// What each `open`, `push`, `replace` or `go` to a location with a
     /// fragment returned in the commit being made, with the visit and
     /// fragment it left on top: an explicit navigation, which scrolls even
@@ -289,15 +303,18 @@ impl RouterContext {
             router_ty,
             entry_ty,
             param_names,
+            first_tab: table.routes.iter().position(|route| route.tab),
             table,
             committed: None,
             revision: 0,
+            tab_back_target: None,
             pending: None,
             opened: None,
             fragment: None,
             activations: 0,
             ahead: Vec::new(),
             forward: false,
+            tab_back: None,
             navigations: RefCell::new(Vec::new()),
             refusals: RefCell::new(Vec::new()),
             reads: RefCell::new(None),
@@ -726,7 +743,41 @@ impl Routing for RouterContext {
     }
 
     fn read(&self, value: &Value) -> Option<Router> {
+        if let Some(reads) = self.reads.borrow().as_ref() {
+            if crate::compare::same(&reads.value, value) {
+                return Some(reads.router.clone());
+            }
+        }
         self.router(value)
+    }
+
+    fn tab_back_target(&self) -> Option<&TabBackTarget> {
+        self.tab_back_target.as_ref()
+    }
+
+    fn begin_tab_back(&mut self, location: &str, selection: Value) {
+        debug_assert!(self.tab_back.is_none());
+        self.tab_back = Some(back::TabBack {
+            location: location.to_owned(),
+            selection,
+            returns: RefCell::new(Vec::new()),
+        });
+    }
+
+    fn clear_tab_back_returns(&self) {
+        if let Some(back) = &self.tab_back {
+            back.returns.borrow_mut().clear();
+        }
+    }
+
+    fn take_tab_back(&mut self, written: Option<&Value>) -> Option<Value> {
+        let back = self.tab_back.take()?;
+        let written = written?;
+        let returns = back.returns.borrow();
+        returns
+            .iter()
+            .any(|returned| crate::compare::same(returned, written))
+            .then_some(back.selection)
     }
 
     fn back_to(&self, value: &Value, source: u64, destination: u64) -> Option<Value> {
@@ -874,8 +925,22 @@ impl Routing for RouterContext {
             })
         });
         self.navigations.borrow_mut().clear();
-        if let Some(after) = self.router(&value) {
-            let before = self.committed.as_ref().and_then(|v| self.router(v));
+        let revised = self
+            .committed
+            .as_ref()
+            .is_none_or(|old| !crate::compare::same(old, &value));
+        let after = self.read(&value);
+        if revised {
+            self.revision += 1;
+            self.tab_back_target =
+                self.first_tab
+                    .zip(after.as_ref())
+                    .and_then(|(index, router)| {
+                        back::tab_back_target(&self.table.routes[index], router)
+                    });
+        }
+        if let Some(after) = after {
+            let before = self.committed.as_ref().and_then(|v| self.read(v));
             // Record the top as opened, or moved, when the router committed
             // before this held no visit of its id at its location in any tab
             if let Some(change) = &change {
@@ -893,10 +958,19 @@ impl Routing for RouterContext {
                     .as_ref()
                     .is_some_and(|old| !crate::compare::same(old, &value));
             super::history::step(before.as_ref(), &after, &mut self.ahead, forward);
+            let mut reads = self.reads.borrow_mut();
+            if !reads
+                .as_ref()
+                .is_some_and(|r| crate::compare::same(&r.value, &value))
+            {
+                *reads = Some(Reads {
+                    value: value.clone(),
+                    router: after,
+                    stack: None,
+                    top: None,
+                });
+            }
         }
-        // A successful assignment may keep every visit and location unchanged.
-        let old = self.committed.as_ref();
-        self.revision += u64::from(old.is_none_or(|old| !crate::compare::same(old, &value)));
         self.committed = Some(value);
         if let Some(mut change) = change {
             change.due = due;
@@ -1236,35 +1310,6 @@ impl<D: DataSource> Runner<D> {
         self.carry_router().map(|(_, router)| router.tab)
     }
 
-    /// The location of the visit beneath visit `id` on the stack that holds
-    /// it, or `None` (no router, no such visit, or a stack's root). A host's
-    /// own Back for a route with no authored Back control delivers it to the
-    /// navigation root's `navigate`, as the web's history Back does (LLP
-    /// 1115 D5; LLP 1038 D11 as amended 2026-10-03).
-    pub fn location_beneath(&self, id: u64) -> Option<String> {
-        let (_, router) = self.carry_router()?;
-        router.tabs.iter().find_map(|tab| {
-            let at = tab.stack.iter().position(|e| e.id == id)?;
-            at.checked_sub(1).map(|below| tab.stack[below].url.clone())
-        })
-    }
-
-    /// Where the platform's own Back goes from the selected visit, or
-    /// `None` (no router, or the stack's root): the location of the visit
-    /// beneath the selected stack's top, without its fragment, as
-    /// [`Runner::location_beneath`] gives it. A host asks it for a
-    /// navigation root with no routes that hears `navigate`, whose Back
-    /// steps the router's visits as a browser steps session history (LLP
-    /// 1115.000 D5.5).
-    pub fn location_behind(&self) -> Option<String> {
-        let (_, router) = self.carry_router()?;
-        let stack = exact_route::stack(&router);
-        stack
-            .len()
-            .checked_sub(2)
-            .map(|below| stack[below].url.clone())
-    }
-
     /// The location ahead of the selected top on native hosts (`None` with
     /// nothing ahead): the nearest location Back left on the selected
     /// stack, as a browser's session history keeps it. A native host
@@ -1290,50 +1335,6 @@ impl<D: DataSource> Runner<D> {
         };
         self.router.as_mut().unwrap().set_forward(false);
         result
-    }
-
-    /// The platform's own Back from the selected visit `id`, for a route
-    /// with no authored Back control under a navigation root with no
-    /// `navigate` handler (LLP 1115 D5): the router's `back`, written by the
-    /// runner as one commit of its own, as the app's `nav = back(nav)`
-    /// would be — journaled as `host back`, refused like any commit. `None`
-    /// (nothing done) without a router, or when `id` is not the selected
-    /// top or is its stack's root: a Back the app already took, or one
-    /// with nowhere to go.
-    pub fn host_back(&mut self, id: u64) -> Result<Option<CommitReceipt>, RunnerError> {
-        let Some(context) = self.router.as_deref() else {
-            return Ok(None);
-        };
-        let slot = context.slot().0 as usize;
-        let current = self.slots[slot].clone();
-        let Some(router) = context.read(&current) else {
-            return Ok(None);
-        };
-        if exact_route::top(&router).map(|e| e.id) != Some(id) || exact_route::depth(&router) < 2 {
-            return Ok(None);
-        }
-        let Some(next) = context.call(&self.plan, Stdlib::Back, &[current]) else {
-            return Ok(None);
-        };
-        self.host_commit(slot, next, "host back")
-    }
-
-    /// Complete a platform Back-history jump in one commit. Both endpoints are
-    /// visit identities: repeated URLs must retain the visit UIKit selected.
-    /// A stale source or a destination outside the selected stack does nothing.
-    pub fn host_back_to(
-        &mut self,
-        source: u64,
-        destination: u64,
-    ) -> Result<Option<CommitReceipt>, RunnerError> {
-        let Some(context) = self.router.as_deref() else {
-            return Ok(None);
-        };
-        let slot = context.slot().0 as usize;
-        let Some(next) = context.back_to(&self.slots[slot], source, destination) else {
-            return Ok(None);
-        };
-        self.host_commit(slot, next, "host back to")
     }
 
     /// A link that targets this window from elsewhere at another location

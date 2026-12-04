@@ -11,6 +11,19 @@ mod held_fetches;
 mod inputs;
 pub(in crate::runner) mod stream_fixtures;
 
+/// Navigation a native host delivers to the root at the input's time.
+pub enum NativeNavigation {
+    /// Forward to the nearest location Back left.
+    Forward(ViewId),
+    /// Android Back from another declared tab's root to the first declared tab.
+    BackToFirstTab {
+        /// The navigation root that can receive `navigate`.
+        root: ViewId,
+        /// The selected visit when Back arrived.
+        from: u64,
+    },
+}
+
 /// Which due work [`Runner::land_due`] runs with the clock unmoved.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DueMode {
@@ -124,10 +137,10 @@ impl<D: DataSource> Runner<D> {
         self.hold_event(view, event, now_ms)
     }
 
-    /// Native Forward at the host's time, as [`Runner::dispatch_at`] runs
-    /// an event.
-    pub fn host_forward_at(&mut self, root: ViewId, now_ms: f64) -> Advanced {
-        self.hold_forward(root, now_ms)
+    /// A native navigation input at the host's time, after work due by its
+    /// arrival, as [`Runner::dispatch_at`] runs an event.
+    pub fn host_navigation_at(&mut self, input: NativeNavigation, now_ms: f64) -> Advanced {
+        self.hold_navigation(input, now_ms)
     }
 
     /// Move the clock to `now_ms`, firing every timer due, in order, each at

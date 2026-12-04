@@ -47,6 +47,15 @@ pub(crate) struct RevealState {
     pub(crate) last_waited: usize,
     pub(crate) last_landed: usize,
     pub(crate) misses: Vec<(ViewId, String)>,
+    /// A test's allowance in place of [`REVEAL_WAIT_LIMIT_MS`]. One that waits for a
+    /// picture to land sets a limit only a hang reaches: whether a decode lands within
+    /// 4 ms depends on the machine's load.
+    #[cfg(test)]
+    pub(crate) wait_limit: Option<Duration>,
+    /// A test's clock in place of the machine's, for reveals that no thread decodes for.
+    /// It stands still, and a wait that would block moves it to that wait's deadline.
+    #[cfg(test)]
+    pub(crate) clock: Option<Instant>,
 }
 
 impl RevealState {
@@ -78,11 +87,22 @@ impl RevealState {
         self.frame_output_pixels = 0;
     }
 
+    fn now(&self) -> Instant {
+        #[cfg(test)]
+        if let Some(now) = self.clock {
+            return now;
+        }
+        Instant::now()
+    }
+
     pub(crate) fn arm_allowance(&mut self, now: Instant) -> Instant {
         if let Some(end) = self.frame_allowance_end {
             return end;
         }
-        let max_wait = now + Duration::from_millis(REVEAL_WAIT_LIMIT_MS);
+        let limit = Duration::from_millis(REVEAL_WAIT_LIMIT_MS);
+        #[cfg(test)]
+        let limit = self.wait_limit.unwrap_or(limit);
+        let max_wait = now + limit;
         let end = match self.frame_deadline {
             Some(deadline) => max_wait.min(deadline),
             None => max_wait,
@@ -253,7 +273,7 @@ impl Images {
         }
 
         // 4. Arm the single 4 ms frame allowance (clamped to host frame deadline).
-        let started = Instant::now();
+        let started = self.reveal.now();
         let deadline = self.reveal.arm_allowance(started);
         if started >= deadline {
             for pic in &sync_pics {
@@ -537,9 +557,14 @@ impl Images {
                 if remaining_entries == 0 {
                     break;
                 }
-                let now = Instant::now();
+                let now = self.reveal.now();
                 if now >= deadline {
                     break;
+                }
+                #[cfg(test)]
+                if self.reveal.clock.is_some() {
+                    self.reveal.clock = Some(deadline);
+                    continue;
                 }
                 self.backend
                     .session
@@ -574,7 +599,8 @@ impl Images {
         self.reveal.frame_output_pixels = frame_output_pixels.load(Ordering::Acquire);
         if waited_count > 0 {
             self.reveal.waits += 1;
-            self.reveal.last_wait_ms = started.elapsed().as_secs_f64() * 1000.0;
+            let waited = self.reveal.now().saturating_duration_since(started);
+            self.reveal.last_wait_ms = waited.as_secs_f64() * 1000.0;
             self.reveal.last_waited = waited_count;
             self.reveal.last_landed = landed_count;
         }

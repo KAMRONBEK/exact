@@ -7,48 +7,90 @@ import { cargoBakeInputs } from './cargo-dep-info.mjs';
 import { cargoDiagnosticFilter, cargoDiagnosticsCommand } from './cargo-check.mjs';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { basename, delimiter, dirname, relative, resolve } from 'node:path';
 import { classifyArtifacts, buildBake, bakeOutput, bakeTarget, pendingBuildInputs } from './app.mjs';
 import { pinned } from './test-workspace.mjs';
 import { fileURLToPath } from 'node:url';
-import { copyStaticTreeIfPresent, syncStaticTree } from '../host/web/serve.mjs';
+import { packageStaticTrees } from '../host/web/serve.mjs';
 
-test.each([
-  ['host/web-js/build.mjs', "for (const tree of ['assets', 'deck']) copyStaticTreeIfPresent", '\nif (devReload)', '', ['assets', 'deck'], false],
-  ['host/windows/build.mjs', "  for (const name of ['assets','deck'])", '\n  copyShaders', '', ['assets', 'deck'], true],
-  ['host/apple/watch.mjs', '    for (const entry of entries) copyFileSync', '\n    const appInfo', '', ['assets', 'deck'], false],
-  ['host/apple-painted/build.mjs', "  writeFileSync(resolve(bundle, 'Contents/Info.plist')", "\n  run('codesign'", 'Contents/Resources', ['assets'], true],
-  ['scripts/agent-android.mjs', "  copyStaticTreeIfPresent(resolve(app.dir, 'assets')", "\n  // The modules' shader text", 'assets/app', ['assets'], false],
-])('%s packages static files without Finder metadata', async (file, start, end, prefix, folders, reused) => {
-  const root = mkdtempSync(resolve(import.meta.dir, '../target/static-package-'));
+test('a package takes the app\'s named static trees whole, without Finder metadata', () => {
+  const root = realpathSync(mkdtempSync(resolve(tmpdir(), 'exact-static-package-')));
   const appDir = resolve(root, 'app'), output = resolve(root, 'output');
   try {
-    mkdirSync(resolve(output, 'Contents/Resources'), { recursive: true });
-    for (const folder of folders) {
+    for (const folder of ['assets', 'deck']) {
       const tree = resolve(appDir, folder);
       mkdirSync(resolve(tree, 'nested'), { recursive: true });
-      for (const name of ['.DS_Store', 'nested/.DS_Store', 'nested/.config', 'image.png']) writeFileSync(resolve(tree, name), name);
-      if (reused) {
-        mkdirSync(resolve(output, prefix, folder, 'nested'), { recursive: true });
-        for (const name of ['.DS_Store', 'nested/.DS_Store']) writeFileSync(resolve(output, prefix, folder, name), 'old metadata');
-      }
+      for (const name of ['.DS_Store', 'nested/.DS_Store', 'nested/.config', 'image.png']) writeFileSync(resolve(tree, name), `${folder}:${name}`);
     }
-    // Run the packaging step itself; the native toolchains are outside this test.
-    const source = readFileSync(resolve(import.meta.dir, '..', file), 'utf8');
-    const from = source.indexOf(start), to = source.indexOf(end, from);
-    assert.ok(from >= 0 && to > from, `${file}: packaging step`);
-    const bindings = { cpSync, copyFileSync, existsSync, mkdirSync, writeFileSync, resolve, dirname, copyStaticTreeIfPresent, syncStaticTree,
-      app: { dir: appDir }, appDir, output, out: output, bundle: output, staged: output,
-      launchWeb: [], entries: [], live: false, gpu: null, ts: false, macInfoPlist: () => '' };
-    await new (async function () {}).constructor(...Object.keys(bindings), source.slice(from, to))(...Object.values(bindings));
-    for (const folder of folders) {
-      const tree = resolve(output, prefix, folder);
+    mkdirSync(resolve(appDir, 'unnamed'), { recursive: true });
+    writeFileSync(resolve(appDir, 'unnamed/ignored.txt'), 'skip');
+
+    // Fresh output: named trees copy without Finder metadata; unnamed and absent trees do not appear.
+    packageStaticTrees(appDir, output, ['assets', 'deck', 'absent']);
+    for (const folder of ['assets', 'deck']) {
+      const tree = resolve(output, folder);
       assert.equal(existsSync(resolve(tree, '.DS_Store')), false);
       assert.equal(existsSync(resolve(tree, 'nested/.DS_Store')), false);
-      for (const name of ['nested/.config', 'image.png']) assert.equal(readFileSync(resolve(tree, name), 'utf8'), name);
+      for (const name of ['nested/.config', 'image.png']) assert.equal(readFileSync(resolve(tree, name), 'utf8'), `${folder}:${name}`);
     }
+    assert.equal(existsSync(resolve(output, 'unnamed')), false);
+    assert.equal(existsSync(resolve(output, 'absent')), false);
+
+    // Reused output: stale metadata, dropped files and a tree the app removed all leave the output.
+    for (const name of ['.DS_Store', 'nested/.DS_Store', 'dropped.txt']) writeFileSync(resolve(output, 'assets', name), 'stale');
+    writeFileSync(resolve(appDir, 'assets/image.png'), 'assets:updated.png');
+    rmSync(resolve(appDir, 'deck'), { recursive: true });
+    packageStaticTrees(appDir, output, ['assets', 'deck']);
+    for (const name of ['.DS_Store', 'nested/.DS_Store', 'dropped.txt']) assert.equal(existsSync(resolve(output, 'assets', name)), false);
+    assert.equal(readFileSync(resolve(output, 'assets/nested/.config'), 'utf8'), 'assets:nested/.config');
+    assert.equal(readFileSync(resolve(output, 'assets/image.png'), 'utf8'), 'assets:updated.png');
+    assert.equal(existsSync(resolve(output, 'deck')), false);
+    assert.equal(existsSync(resolve(output, 'unnamed')), false);
+
+    // Preconditions check every name first; refused calls and links leave the last-good output untouched.
+    const outputSnapshot = () => readdirSync(output, { recursive: true }).sort().map((file) => {
+      const path = resolve(output, file);
+      return [file, statSync(path).isFile() ? readFileSync(path, 'utf8') : null];
+    });
+    const kept = outputSnapshot();
+    const refuses = (call, expected) => {
+      assert.throws(call, (error) => error instanceof TypeError && error.message.includes(expected));
+      assert.deepEqual(outputSnapshot(), kept);
+    };
+    refuses(() => packageStaticTrees(appDir, output), 'undefined');
+    for (const bad of ['assets', ['../escape'], ['nested/tree'], ['C:/photos']]) {
+      refuses(() => packageStaticTrees(appDir, output, bad), JSON.stringify(bad));
+    }
+    writeFileSync(resolve(appDir, 'assets/image.png'), 'assets:Updated.png');
+    refuses(() => packageStaticTrees(appDir, output, ['assets', 'C:/photos']), '["assets","C:/photos"]');
+    assert.equal(readFileSync(resolve(output, 'assets/image.png'), 'utf8'), 'assets:updated.png');
+    writeFileSync(resolve(appDir, 'assets/image.png'), 'assets:updated.png');
+    if (process.platform !== 'win32') {
+      const outside = resolve(root, 'outside.txt');
+      writeFileSync(outside, 'private');
+      symlinkSync(outside, resolve(appDir, 'assets/link.txt'));
+      assert.throws(() => packageStaticTrees(appDir, output, ['assets']), /cannot be symlinks/);
+      assert.equal(readFileSync(resolve(output, 'assets/image.png'), 'utf8'), 'assets:updated.png');
+      assert.deepEqual(outputSnapshot(), kept);
+      rmSync(resolve(appDir, 'assets/link.txt'));
+    }
+
+    // Each entry is read once: the name checked is the name packaged, or the name the refusal quotes.
+    writeFileSync(resolve(appDir, 'assets/image.png'), 'assets:Updated.png');
+    let reads = 0;
+    const changing = ['assets'];
+    Object.defineProperty(changing, 0, { enumerable: true, get: () => (++reads === 1 ? 'assets' : 'nested/tree') });
+    packageStaticTrees(appDir, output, changing);
+    assert.equal(reads, 1);
+    assert.equal(readFileSync(resolve(output, 'assets/image.png'), 'utf8'), 'assets:Updated.png');
+    assert.equal(existsSync(resolve(output, 'nested')), false);
+    let refusedReads = 0;
+    const refused = ['nested/tree'];
+    Object.defineProperty(refused, 0, { enumerable: true, get: () => (++refusedReads === 1 ? 'nested/tree' : 'assets') });
+    assert.throws(() => packageStaticTrees(appDir, output, refused), (error) => error instanceof TypeError && error.message.includes('["nested/tree"]'));
+    assert.equal(refusedReads, 1);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
@@ -1284,8 +1326,6 @@ test('game web, release and unwired gpu-dev bakes never open registry generation
       import {readFileSync} from 'node:fs';
       let calls=0, lints=0, receipts=0;
       const builds=[];
-      mock.module(${JSON.stringify(resolve(import.meta.dir,'../game/app/crates.mjs'))},()=>({keptGameCrates(){calls++;return {take(){calls++;},keep(){calls++;}};}}));
-      mock.module(${JSON.stringify(resolve(import.meta.dir,'../game/app/shells.mjs'))},()=>({gameCargoEnv(e){return e;},gameDefaults(){},prepareGame(){},lintGame(){lints++;}}));
       const appPath=${JSON.stringify(resolve(import.meta.dir,'app.mjs'))}, checkPath=${JSON.stringify(resolve(import.meta.dir,'cargo-check.mjs'))};
       // Each stub is written into the module that defines its function, and the check refuses a run without both.
       const stubbed=new Set();
@@ -1308,6 +1348,10 @@ test('game web, release and unwired gpu-dev bakes never open registry generation
           return {contents:source,loader:'js'};
         });
       }});
+      const cratesPath=${JSON.stringify(resolve(import.meta.dir,'../game/app/crates.mjs'))}, shellsPath=${JSON.stringify(resolve(import.meta.dir,'../game/app/shells.mjs'))};
+      const crates={...await import(cratesPath)}, shells={...await import(shellsPath)};
+      mock.module(cratesPath,()=>({...crates,keptGameCrates(){calls++;return {take(){calls++;},keep(){calls++;}};}}));
+      mock.module(shellsPath,()=>({...shells,gameCargoEnv(e){return e;},gameDefaults(){},prepareGame(){},lintGame(){lints++;}}));
       const {buildBake}=await import(appPath);
       assert.deepEqual([...stubbed].sort(),['buildCommand','completeBuild']);
       const dir=${JSON.stringify(dir)};

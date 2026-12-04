@@ -1,7 +1,7 @@
 package exact.push
 
 import android.content.Context
-import android.os.HandlerThread
+import dev.exact.canvas.LooperThread
 import android.os.Looper
 import com.google.firebase.messaging.RemoteMessage
 import dev.exact.canvas.Exact
@@ -70,7 +70,7 @@ class PushServiceTest {
         worker.shutdownNow()
         worker.awaitTermination(5, TimeUnit.SECONDS)
         Exact.owner?.let { owner ->
-            val thread = Owner::class.java.getDeclaredField("thread").apply { isAccessible = true }.get(owner) as HandlerThread
+            val thread = Owner::class.java.getDeclaredField("thread").apply { isAccessible = true }.get(owner) as LooperThread
             thread.quitSafely(); thread.join(5000)
         }
         Exact.owner = null; Exact.live = false; Exact.unshown = false

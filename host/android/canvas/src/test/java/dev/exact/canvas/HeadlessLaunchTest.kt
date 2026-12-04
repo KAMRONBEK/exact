@@ -8,7 +8,6 @@ import android.graphics.Color
 import android.graphics.Rect
 import android.net.Uri
 import android.os.Bundle
-import android.os.HandlerThread
 import android.os.Looper
 import android.view.View
 import android.widget.FrameLayout
@@ -168,7 +167,7 @@ class HeadlessLaunchTest {
     @After fun finish() {
         made.forEach { it.pause().stop().destroy() }
         Exact.owner?.let { owner ->
-            val thread = Owner::class.java.getDeclaredField("thread").apply { isAccessible = true }.get(owner) as HandlerThread
+            val thread = Owner::class.java.getDeclaredField("thread").apply { isAccessible = true }.get(owner) as LooperThread
             thread.quitSafely(); thread.join(5000)
         }
         Exact.owner = null; Exact.reader = null; Exact.live = false; Exact.unshown = false

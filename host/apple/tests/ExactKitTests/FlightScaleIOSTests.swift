@@ -194,13 +194,10 @@ final class FlightScaleIOSTests: XCTestCase {
     }
 
     /// Its place gone before it lands: it goes back to the parent it flew
-    /// from, at its layout's place, unscaled, and the clip goes (LLP
+    /// from, where it lay at lift, unscaled, and the clip goes (LLP
     /// 1156.008.001 A2), so it takes touches there again.
     func testALandingWithoutItsPlaceDropsTheClipAndTheScale() throws {
         let scene = Scene()
-        var placed = BatchOp(op: .frame, nodeID: 2)
-        placed.x = 0; placed.y = 62; placed.w = 402; placed.h = 714
-        scene.p.applyGeometry(placed)
         scene.fly(0.5)
         let flight = try XCTUnwrap(scene.p.flights[2]), clip = try XCTUnwrap(flight.clip)
         flight.slot?.removeFromSuperview()

@@ -140,6 +140,10 @@ impl Changes {
             .map(|scale| scale as f32)
     }
 
+    pub(super) fn pending(&self) -> bool {
+        self.sent.get() || self.text_changed.load(Ordering::Acquire)
+    }
+
     pub(super) fn take(&self) -> bool {
         let sent = self.sent.replace(false);
         self.text_changed.swap(false, Ordering::AcqRel) || sent
@@ -216,16 +220,20 @@ mod tests {
                 SetWindowSubclass(window, Some(changed), 0, state as usize),
                 0
             );
+            assert!(!changes.pending());
             for (message, wparam, lparam) in [
                 (WM_SETTINGCHANGE, 0, w!("intl") as isize),
                 (WM_TIMECHANGE, 0, 0),
                 (WM_POWERBROADCAST, PBT_APMRESUMEAUTOMATIC as usize, 0),
             ] {
                 SendMessageW(window, message, wparam, lparam);
+                assert!(changes.pending(), "message {message}");
                 assert!(changes.take(), "message {message}");
+                assert!(!changes.pending());
                 assert!(!changes.take());
             }
             SendMessageW(window, WM_NULL, 0, 0);
+            assert!(!changes.pending());
             assert!(!changes.take());
             assert_ne!(DestroyWindow(window), 0);
             assert_eq!(Rc::strong_count(&changes.sent), 1);

@@ -126,6 +126,7 @@ pub use app::Composed;
 /// thread, its folder held (LLP 1094.001 D8).
 #[cfg(target_os = "linux")]
 pub use exact_data::documents::Checked;
+pub use exact_runner::OWNER_STACK_BYTES;
 pub use hatches::Hatches;
 pub use host::{Host, HostError};
 pub use presenter::{Dropped, Presenter};

@@ -544,6 +544,7 @@ test('keep takes the native executable and dep-info despite an inherited cross t
       import { EXE } from './scripts/paths.mjs';
       import { depInfoOf } from './scripts/cargo-dep-info.mjs';
       import * as filesystem from './scripts/filesystem.mjs';
+      import * as webModule from './host/web-js/module.mjs';
       const { CARGO_TARGET_DIR: target, CARGO_BUILD_TARGET: inherited } = process.env;
       const host = ${JSON.stringify(triple)};
       const make = (path, body, input) => {
@@ -555,7 +556,7 @@ test('keep takes the native executable and dep-info despite an inherited cross t
       };
       const helper = make(resolve(target, 'debug', 'exact-filesystem' + EXE), 'helper', 'README.md');
       mock.module('./scripts/filesystem.mjs', () => ({ ...filesystem, builtFilesystemHelper: () => ({ directory: target, path: helper }) }));
-      mock.module('./host/web-js/module.mjs', () => ({ leafRecipes: async () => [] }));
+      mock.module('./host/web-js/module.mjs', () => ({ ...webModule, leafRecipes: async () => [] }));
       const packages = ${JSON.stringify([...WEB_CRATES, 'contract', 'exact-filesystem', 'exact-web-capabilities'])}.map(name => ({ id: name, name, source: 'registry:fixture' }));
       const output = stdout => ({ status: 0, stdout, stderr: '' });
       mock.module('node:child_process', () => ({ ...children, spawnSync(command, args) {

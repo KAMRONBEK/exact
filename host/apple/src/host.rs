@@ -1171,7 +1171,10 @@ impl<D: DataSource> Host<D> {
     /// Native Forward through the root's handler or the runner's own `go`.
     pub fn host_forward(&mut self, root: ViewId, now_ms: f64) -> String {
         self.now_ms = now_ms.max(self.now_ms);
-        let a = self.runner.host_forward_at(root, self.now_ms);
+        let a = self.runner.host_navigation_at(
+            exact_runner::runner::NativeNavigation::Forward(root),
+            self.now_ms,
+        );
         self.commit(&a.receipts, a.error.map(|e| format!("{e:?}")))
     }
 

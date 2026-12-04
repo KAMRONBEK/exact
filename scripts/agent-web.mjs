@@ -163,6 +163,26 @@ export const webFrame = (evaluate, ms = 250) =>
   const timer = setTimeout(() => finish(false), ${ms});
   const first = requestAnimationFrame(() => { second = requestAnimationFrame(() => finish(true)); });
 })`);
+// Serialize req.faults as a JS expression so own keys (including __proto__ and undefined-valued
+// keys) and non-JSON numbers (NaN, Infinity) reach the page intact for host validation.
+function jsFaultValue(value, depth = 0) {
+  if (depth > 64) throw new Error('agent fault request exceeds nesting bound');
+  if (value === undefined) return 'void 0';
+  if (typeof value === 'number') {
+    if (Number.isNaN(value)) return 'NaN';
+    if (value === Infinity) return 'Infinity';
+    if (value === -Infinity) return '-Infinity';
+    return Object.is(value, -0) ? '-0' : String(value);
+  }
+  if (value === null || typeof value === 'boolean' || typeof value === 'string') return JSON.stringify(value);
+  if (Array.isArray(value)) return `[${Array.from(value, item => jsFaultValue(item, depth + 1)).join(',')}]`;
+  if (typeof value === 'object') {
+    const entries = Object.entries(value).map(([k, v]) => `[${JSON.stringify(k)},${jsFaultValue(v, depth + 1)}]`);
+    return `Object.fromEntries([${entries.join(',')}])`;
+  }
+  throw new TypeError(`unsupported agent fault value: ${typeof value}`);
+}
+
 async function openWebUnlocked({
   browser = 'chrome',
   plan,
@@ -616,9 +636,14 @@ async function openWebUnlocked({
       // timer; a settle or `data`, across its rounds); 60 s is headroom past it and CDP's default 15 s (ios21 t3: one
       // never answered).
       const timeout = req.op === 'clock' ? 60000 : req.op === 'perf' && req.live > 0 ? req.live + 30000 : undefined;
+      const hasFaults = req.faults && typeof req.faults === 'object' && !Array.isArray(req.faults);
+      // JSON.parse keeps own __proto__ keys; jsFaultValue also keeps undefined-valued keys and non-JSON numbers.
+      const expr = hasFaults
+        ? `{...JSON.parse(${JSON.stringify(JSON.stringify({ ...req, faults: null }))}),faults:${jsFaultValue(req.faults)}}`
+        : `JSON.parse(${JSON.stringify(JSON.stringify(req))})`;
       return JSON.parse(
         await evaluate(
-          `(typeof globalThis.exact?.agentSettled === 'function' ? exact.agentSettled(${JSON.stringify(req)}) : Promise.reject(new Error('the page has no agent adapter: open a development build with ?agent=1'))).then((r) => JSON.stringify(r))`,
+          `(typeof globalThis.exact?.agentSettled === 'function' ? exact.agentSettled(${expr}) : Promise.reject(new Error('the page has no agent adapter: open a development build with ?agent=1'))).then((r) => JSON.stringify(r))`,
           timeout,
         ),
       );

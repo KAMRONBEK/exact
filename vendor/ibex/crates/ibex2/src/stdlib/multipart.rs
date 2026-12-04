@@ -315,15 +315,23 @@ pub fn normalized_newlines(value: &str) -> Vec<u8> {
     result
 }
 
-fn escaped_parameter(value: &str) -> Vec<u8> {
-    let normalized = normalized_newlines(value);
-    let extra = normalized
+/// HTML's multipart/form-data encoding algorithm makes a name's line breaks CRLF, as a text
+/// value's, but not a filename's; then "for field names and filenames for file fields, the result
+/// of the encoding in the previous bullet point must be escaped by replacing any 0x0A (LF) bytes
+/// with the byte sequence `%0A`, 0x0D (CR) with `%0D` and 0x22 (") with `%22`."
+/// <https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#multipart-form-data>
+fn escaped_name(name: &str) -> Vec<u8> {
+    escaped_parameter(&normalized_newlines(name))
+}
+
+fn escaped_parameter(value: &[u8]) -> Vec<u8> {
+    let extra = value
         .iter()
         .filter(|byte| matches!(byte, b'\r' | b'\n' | b'"'))
         .count()
         * 2;
-    let mut escaped = Vec::with_capacity(normalized.len() + extra);
-    for byte in normalized {
+    let mut escaped = Vec::with_capacity(value.len() + extra);
+    for &byte in value {
         match byte {
             b'\r' => escaped.extend_from_slice(b"%0D"),
             b'\n' => escaped.extend_from_slice(b"%0A"),
@@ -363,7 +371,7 @@ fn encoded_len<'a>(
             &mut length,
             b"Content-Disposition: form-data; name=\"".len(),
         )?;
-        checked_add(&mut length, escaped_parameter(entry.name).len())?;
+        checked_add(&mut length, escaped_name(entry.name).len())?;
         match entry.value {
             ValueRef::Text(value) => {
                 checked_add(&mut length, b"\"\r\n\r\n".len())?;
@@ -376,7 +384,7 @@ fn encoded_len<'a>(
             } => {
                 let content_type = file_content_type(content_type)?;
                 checked_add(&mut length, b"\"; filename=\"".len())?;
-                checked_add(&mut length, escaped_parameter(filename).len())?;
+                checked_add(&mut length, escaped_parameter(filename.as_bytes()).len())?;
                 checked_add(&mut length, b"\"\r\nContent-Type: ".len())?;
                 checked_add(&mut length, content_type.len())?;
                 checked_add(&mut length, b"\r\n\r\n".len())?;
@@ -400,10 +408,10 @@ pub fn part_header(
     output.extend_from_slice(b"--");
     output.extend_from_slice(boundary.as_bytes());
     output.extend_from_slice(b"\r\nContent-Disposition: form-data; name=\"");
-    output.extend_from_slice(&escaped_parameter(name));
+    output.extend_from_slice(&escaped_name(name));
     if let Some((filename, content_type)) = file {
         output.extend_from_slice(b"\"; filename=\"");
-        output.extend_from_slice(&escaped_parameter(filename));
+        output.extend_from_slice(&escaped_parameter(filename.as_bytes()));
         output.extend_from_slice(b"\"\r\nContent-Type: ");
         output.extend_from_slice(file_content_type(content_type)?.as_bytes());
     } else {
@@ -474,11 +482,16 @@ last\r\n\
     #[test]
     fn names_and_filenames_follow_the_html_escaping_algorithm() {
         let mut form = FormData::new();
-        form.append_file("na\"me\rline\n雪", b"x".to_vec(), "fi\"le\r\n雪.txt", "");
+        form.append_file(
+            "a\rb\nc\r\nd\"雪",
+            b"x".to_vec(),
+            "a\rb\nc\r\nd\"雪.txt",
+            "",
+        );
         let encoded = EncodedMultipart::with_boundary(&form, "b").unwrap();
         let text = String::from_utf8(encoded.into_bytes()).unwrap();
-        assert!(text.contains("name=\"na%22me%0D%0Aline%0D%0A雪\""));
-        assert!(text.contains("filename=\"fi%22le%0D%0A雪.txt\""));
+        assert!(text.contains("; name=\"a%0D%0Ab%0D%0Ac%0D%0Ad%22雪\";"));
+        assert!(text.contains("; filename=\"a%0Db%0Ac%0D%0Ad%22雪.txt\"\r\n"));
         assert!(text.contains("Content-Type: application/octet-stream\r\n"));
         assert!(
             !text.contains("%E9%9B%AA"),
@@ -493,6 +506,7 @@ last\r\n\
             {
                 let mut form = FormData::new();
                 form.append_text("a\r\nb", "x\ry\nz");
+                form.append_file("c\rd", vec![1], "e\nf", "");
                 form
             },
             {

@@ -107,7 +107,7 @@ pub struct Snap {
 
 /// Quiet window (ms) after the last fine wheel tick before a snapping scroller
 /// settles, matching macOS's `ScrollEnd.quiet` and Chromium's wheel-end timer.
-const WHEEL_SNAP_QUIET_MS: f64 = 100.0;
+pub const WHEEL_SNAP_QUIET_MS: f64 = 100.0;
 
 /// Reverse travel (pt) from the farthest offset reached during a fine wheel run
 /// that cancels its forward flick direction.
@@ -815,7 +815,10 @@ impl<D: DataSource> Presenter<D> {
     }
 
     pub(super) fn wheel_now(&self) -> f64 {
-        self.live_time().unwrap_or_else(|| self.host.now())
+        self.live_clock
+            .wheel_time()
+            .or_else(|| self.live_time())
+            .unwrap_or_else(|| self.host.now())
     }
 
     fn wheel_snap_preempted(&self, id: ViewId) -> bool {

@@ -175,28 +175,33 @@ internal class BackHandoff(private val update: (IntArray) -> Unit) {
     }
 
     /** Service just the registration, which never calls back into the borrowed presenter. */
-    fun <T> awaitOwner(owner: Handler, waitMs: Long? = null, work: () -> T): T {
+    fun <T> awaitOwner(owner: Handler, waitMs: Long? = null, waiters: MutableSet<FutureTask<*>>? = null, work: () -> T): T {
         val result = object : FutureTask<T>(Callable { work() }) {
             override fun done() { synchronized(monitor) { monitor.notifyAll() } }
         }
         val deadline = waitMs?.let { System.nanoTime() + it * 1_000_000 }
-        owner.post(result)
-        while (!result.isDone) {
-            val request = synchronized(monitor) {
-                while (pending == null && !result.isDone) {
-                    if (deadline == null) monitor.wait() else {
-                        val remaining = deadline - System.nanoTime()
-                        if (remaining <= 0) throw java.util.concurrent.TimeoutException()
-                        java.util.concurrent.TimeUnit.NANOSECONDS.timedWait(monitor, remaining)
+        waiters?.add(result)
+        return try {
+            if (!owner.post(result)) error("owner handler rejected synchronous task")
+            while (!result.isDone) {
+                val request = synchronized(monitor) {
+                    while (pending == null && !result.isDone) {
+                        if (deadline == null) monitor.wait() else {
+                            val remaining = deadline - System.nanoTime()
+                            if (remaining <= 0) throw java.util.concurrent.TimeoutException()
+                            java.util.concurrent.TimeUnit.NANOSECONDS.timedWait(monitor, remaining)
+                        }
                     }
+                    if (!result.isDone && deadline != null && System.nanoTime() >= deadline) {
+                        throw java.util.concurrent.TimeoutException()
+                    }
+                    pending.also { pending = null }
                 }
-                if (!result.isDone && deadline != null && System.nanoTime() >= deadline) {
-                    throw java.util.concurrent.TimeoutException()
-                }
-                pending.also { pending = null }
+                request?.run()
             }
-            request?.run()
-        }
-        return result.get()
+            result.get()
+        } catch (e: java.util.concurrent.CancellationException) {
+            throw IllegalStateException("owner thread exited before running task", e)
+        } finally { waiters?.remove(result) }
     }
 }

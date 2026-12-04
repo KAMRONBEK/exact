@@ -26,13 +26,15 @@ final class Flight {
     let source: FlightSource
     var progress: CGFloat = 0
     weak var view: NodeView?
+    /// The parent it was lifted from, where it lands when its slot has left it.
     weak var parent: NSView?
+    /// Its empty place in its parent, set with `view` at lift, where the
+    /// flight flies to: the view's frame at lift, then each frame op's.
     var slot: NSView?
     var container: NSView?
     /// A view that is not an image flies scaled inside this: the shown box,
     /// its radius and its clip (D4.4).
     var clip: NSView?
-    var frame: NSRect?
     /// Tree position snapshotted before lifting so nested flights order outer-to-inner (LLP 1156.008.001 A2).
     var ancestorDepth: Int = 0
     var preOrder: [Int] = []
@@ -138,9 +140,8 @@ extension Presenter {
 
     /// A flying view's frame op waits in its slot until it lands.
     func flightFrame(_ id: UInt32, _ frame: NSRect) -> Bool {
-        guard let f = flights[id], f.view != nil else { return false }
-        f.frame = frame
-        f.slot?.frame = frame
+        guard let f = flights[id], f.view != nil, let slot = f.slot else { return false }
+        slot.frame = frame
         return true
     }
 
@@ -197,37 +198,42 @@ extension Presenter {
         }
     }
 
+    /// Ends a flight: its view goes back where it lays out, with the look
+    /// its style gives it.
     func landFlight(_ f: Flight) {
         flights.removeValue(forKey: f.id)
-        guard let view = f.view, let slot = f.slot, let parent = slot.superview else {
-            // Its slot went (e.g. a roots change): never leave a landed view
-            // orphaned inside the pass-through FlightLayer (LLP 1156.008.001 A2).
-            if let view = f.view {
-                view.flightLook = nil
-                if view.superview === f.clip || view.superview === f.container {
-                    view.removeFromSuperview()
-                    if views[f.id] === view, let original = f.parent, original.window != nil {
-                        original.addSubview(view)
-                        view.frame = f.frame ?? view.grid?.drawn ?? view.frame
-                    }
-                }
-                restore(view, f)
-                view.applyTransform()
-            }
-            f.clip?.removeFromSuperview()
-            f.slot?.removeFromSuperview(); f.container.map(Self.dropEmptyLayer); return
+        defer { f.container.map(Self.dropEmptyLayer) }
+        // With no view it never lifted, or its view is gone: only the
+        // flight's own views are left.
+        guard let view = f.view, let slot = f.slot else {
+            assert(f.view == nil, "lifting sets a flight's view and its slot together")
+            f.slot?.removeFromSuperview(); f.clip?.removeFromSuperview()
+            return
         }
         view.flightLook = nil
-        view.removeFromSuperview()
-        parent.addSubview(view, positioned: .above, relativeTo: slot)
+        var home = slot.superview
+        if let home {
+            view.removeFromSuperview()
+            home.addSubview(view, positioned: .above, relativeTo: slot)
+        } else if view.superview === f.clip || view.superview === f.container {
+            // Its slot left its parent, so nothing says where among its
+            // siblings it stood: it goes on top of the parent it was lifted
+            // from, if the presenter still holds it and that parent is in a
+            // window. Either way it leaves the flight layer, which takes no
+            // clicks (LLP 1156.008.001 A2).
+            view.removeFromSuperview()
+            if views[f.id] === view, let parent = f.parent, parent.window != nil {
+                parent.addSubview(view)
+                home = parent
+            }
+        }
         slot.removeFromSuperview()
         f.clip?.removeFromSuperview()
-        view.frame = f.frame ?? slot.frame
-        restore(view, f)
+        if home != nil { view.frame = slot.frame }
+        restore(view)
         view.applyTransform()
         if view.kind == "image" { view.applyImageLayer() }
         view.needsDisplay = true
-        f.container.map(Self.dropEmptyLayer)
     }
 
     /// Its clip and corners as its style says now (`FlightsIOS.restore`): an
@@ -235,9 +241,8 @@ extension Presenter {
     /// layer, clipped too; a box pass in flight left the layer's radius to
     /// the flight, so the one it lifted with may be stale. The clip first:
     /// the box pass puts a radius on the layer only where it clips.
-    private func restore(_ view: NodeView, _ f: Flight) {
-        view.flightLook = nil
-        view.clipsToBounds = view.overflowClips && view.clipBox == nil
+    private func restore(_ view: NodeView) {
+        view.clipsToBounds = view.clipsItself
         view.layer?.masksToBounds = view.clipsToBounds
         view.applyBoxLayer()
     }

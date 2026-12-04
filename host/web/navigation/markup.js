@@ -1,14 +1,31 @@
-import { navigableURL } from "./urls.js";
+import { leavesApp, linkHref, navigableURL } from "./urls.js";
+
+function linkTarget(link, href) {
+  const external = leavesApp(href);
+  if (external === link.hasAttribute("target")) return;
+  if (external) {
+    link.target = "_blank";
+    link.rel = "external noopener";
+  } else {
+    link.removeAttribute("target");
+    link.removeAttribute("rel");
+  }
+}
+
 // LLP 1045 D4: a list marker ends at the paragraph indent, like an outside HTML list marker.
 export function renderMarkup(el, json, adopting = false) {
   let pieces;
   try {
-    pieces = JSON.parse(json);
+    pieces = json == null ? [] : JSON.parse(json);
   } catch {
     pieces = [];
   }
   // Atom pills need activation even when an empty label left no server placeholder.
-  if (adopting && !pieces.some(piece => piece[6])) return false;
+  if (adopting && !pieces.some(piece => piece[6])) {
+    // A built page can be served under a different scheme from the one it was rendered for.
+    for (const link of el.querySelectorAll("a[href]")) linkTarget(link, link.getAttribute("href"));
+    return false;
+  }
   // Build the pieces off the page and insert them once: WebKit checks the look's `:has()` rules again on each
   // insertion into the page
   const content = document.createDocumentFragment();
@@ -54,13 +71,10 @@ export function renderMarkup(el, json, adopting = false) {
         span.style.opacity = "0.62";
       }
       if (destination) {
-        span.href = href.trim();
+        const written = linkHref(href);
+        span.href = written;
+        linkTarget(span, written);
       }
-      if (destination && /^(https?:)?\/\//i.test(href.trim())) {
-        span.target = "_blank";
-        span.rel = "external noopener";
-      }
-      // it leaves the app, as natively (element.rs `leaves_app`)
       return paragraph(indent).appendChild(span);
     };
     if (flags & 32) {

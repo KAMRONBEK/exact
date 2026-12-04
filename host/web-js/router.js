@@ -4,7 +4,7 @@ import { Refusal, effect, After, Before, journal, clock, commit, W, fact, Hosts,
 import { Counting } from "./held.js";
 import { navigationRoots, History, Navigate, dispatchNavigation, useExternalNavigation } from "./document.js";
 import { sampleBefore, putBack, waitFor, projected, fragmentPlaced } from "./document-scroll.js";
-import { canonical, fragmentOf, dec, matchPattern, segmentOf } from "./route-pattern.js";
+import { canonical, fragmentOf, cleanURL, dec, matchPattern, segmentOf } from "./route-pattern.js";
 import { loadOnce } from '../web/load-once.js';
 
 const loads = {};
@@ -111,7 +111,7 @@ const SHARE_ID_PARAM = "_exact_share";
  * (matching `route-pattern.js::clean`) so normalization can never reassemble `_exact_share`. `launch`, `navigating`
  * and `navigateExternal` strip; the verbs beneath them take a stripped location. */
 function stripShareIdParam(location) {
-  const cleaned = location.replace(/^[\0- ]+|[\0- ]+$/g, "").replace(/[\t\n\r]/g, "");
+  const cleaned = cleanURL(location);
   const hashAt = cleaned.indexOf("#");
   const beforeFrag = hashAt < 0 ? cleaned : cleaned.slice(0, hashAt);
   const qAt = beforeFrag.indexOf("?");
@@ -333,7 +333,7 @@ export function router(slot, history) {
     if (!a || !root?.contains(a) || ev.defaultPrevented) return;
     const press = (a.dataset.exactOn ?? "").split(" ").includes("press");
     if (ev.button !== 0 || ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey || (a.target && a.target !== "_self") || a.hasAttribute("download")) { if (press) ev.stopPropagation(); return; }
-    const r = RouterSlot.n?.v, shown = r && validRouter(r) ? top_(r) : null, href = a.getAttribute("href") ?? "";
+    const r = RouterSlot.n?.v, shown = r && validRouter(r) ? top_(r) : null, href = cleanURL(a.getAttribute("href") ?? "");
     const url = new URL(href[0] === "#" && shown ? shown[2] + href : a.href, location.href), to = url.pathname + url.search, m = matchRoute(canonical(to));
     const here = canonical(to) === shown?.[2];
     if (url.origin !== location.origin || !m || Routes[m[0]].notfound) return;

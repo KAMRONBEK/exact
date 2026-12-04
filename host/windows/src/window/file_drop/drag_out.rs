@@ -214,6 +214,7 @@ fn drag<D: DataSource + Default + 'static>(
     if own_lift.get().is_some() || buttons_down() & 1 == 0 {
         if let Some(app) = app.upgrade() {
             if let Ok(mut app) = app.try_borrow_mut() {
+                app.flush_wheel_from_callback();
                 if let Some(p) = app.presenter.as_mut() {
                     p.lift_ended(id, false, held());
                     if p.dirty() {
@@ -238,6 +239,7 @@ fn drag<D: DataSource + Default + 'static>(
     own_lift.set(Some(id));
     let modal = app.upgrade().and_then(|app| {
         let mut app = app.try_borrow_mut().ok()?;
+        app.flush_wheel_from_callback();
         if let Some(p) = app.presenter.as_mut() {
             p.lift_began(id, held());
             if p.dirty() || p.needs_animation_frame() {
@@ -258,6 +260,7 @@ fn drag<D: DataSource + Default + 'static>(
     let lines = journal.take();
     if let Some(app) = app.upgrade() {
         if let Ok(mut app) = app.try_borrow_mut() {
+            app.flush_wheel_from_callback();
             let now_down = buttons_down();
             let released = app.buttons & !now_down;
             app.buttons = now_down;

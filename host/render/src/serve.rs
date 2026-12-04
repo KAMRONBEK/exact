@@ -30,6 +30,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
+#[path = "serve_faults.rs"]
+mod faults;
 #[path = "serve_files.rs"]
 mod files;
 
@@ -913,7 +915,7 @@ fn respond<D: DataSource + 'static>(
     if policy != Some(RenderPolicy::Cached)
         || shared.serve.lifetime.is_zero()
         || request.no_store
-        || driven(request, shared)
+        || faults::driven(request, shared)
     {
         return document(request, policy, notfound, shared, data, early);
     }
@@ -1193,17 +1195,6 @@ fn stream_file(path: &Path, kind: &str, request: &Request) -> Option<Response> {
     })
 }
 
-fn driven(request: &Request, shared: &Shared) -> bool {
-    let query = request
-        .target
-        .split_once('?')
-        .map_or("", |(_, query)| query);
-    !shared.delivery.production
-        && asks_agent(query)
-        && url::form_urlencoded::parse(query.as_bytes())
-            .any(|(key, value)| key == "failFetch" && value == "1")
-}
-
 /// Whether a query asks for agent mode: its first `agent`, as
 /// `URLSearchParams.get` reads it, is empty or `1` (LLP 1069.007 D2).
 fn asks_agent(query: &str) -> bool {
@@ -1220,21 +1211,9 @@ fn document<D: DataSource + 'static>(
     data: fn() -> D,
     early: Option<&mut TcpStream>,
 ) -> Response {
-    let faults = if driven(request, shared) {
-        let parsed = request
-            .faults
-            .as_deref()
-            .and_then(exact_data::envelope::unbase64)
-            .filter(|bytes| !bytes.is_empty() && bytes.len() <= 65536)
-            .and_then(|bytes| String::from_utf8(bytes).ok())
-            .and_then(|spec| exact_runner::runner::faults::Faults::parse(&spec).ok());
-        let Some(faults) = parsed else {
-            return Response::text(400, "Invalid fetch fixtures.\n")
-                .header("Cache-Control", "no-store");
-        };
-        Some(faults)
-    } else {
-        None
+    let faults = match faults::launch(request, shared) {
+        Ok(table) => table,
+        Err(reply) => return reply,
     };
     let serve = &shared.serve;
     let started = Instant::now();

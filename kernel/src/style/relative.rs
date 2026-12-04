@@ -31,7 +31,10 @@ use crate::generated::{StyleCodec, StyleId, StyleProps};
 use crate::style::calc::nonnegative_row;
 use crate::style::StyleValue;
 
+mod translate;
 pub(crate) mod wire;
+
+pub use translate::TranslateLength;
 
 /// CSS's initial root font size: `medium`, 16 px.
 pub const MEDIUM: f32 = 16.0;
@@ -255,6 +258,9 @@ pub enum LengthSpec {
     /// A CSS length math function (`calc()`, `min()`, `max()`, `clamp()`) on an
     /// `admits_math` row (`line-height`, `font-size`, `border-*-width`, etc.).
     Math(crate::style::calc::Comparison),
+    /// Retained x/y lengths for `Translate` or `PressTranslate` where at least
+    /// one axis reads a non-container viewport unit (LLP 1001 §1).
+    Translate([TranslateLength; 2]),
 }
 
 impl LengthSpec {
@@ -268,6 +274,13 @@ impl LengthSpec {
         match self {
             Self::Scaled(unit, _) => unit.is_container(),
             Self::Math(c) => c.reads_container(),
+            Self::Translate(axes) => {
+                debug_assert!(!axes.iter().any(|a| matches!(
+                    a,
+                    TranslateLength::Viewport(u, _) if u.is_container()
+                )));
+                false
+            }
         }
     }
 
@@ -277,6 +290,18 @@ impl LengthSpec {
             Self::Scaled(Unit::Viewport(u), _) => u.basis(old) != u.basis(new),
             Self::Scaled(..) => false,
             Self::Math(c) => c.reads_viewport_change(old, new),
+            Self::Translate(axes) => axes.iter().any(|a| a.reads_viewport_change(old, new)),
+        }
+    }
+
+    /// Resolve a retained `Translate` pair to pixel offsets under `env`.
+    pub fn vec2(&self, env: &crate::Env) -> Option<crate::Vec2> {
+        match self {
+            Self::Translate([x, y]) => Some(crate::Vec2 {
+                x: x.px(env),
+                y: y.px(env),
+            }),
+            _ => None,
         }
     }
 
@@ -286,7 +311,7 @@ impl LengthSpec {
     pub fn px(&self, id: StyleId, root: f32, reference: f32, device: f32, env: &crate::Env) -> f32 {
         match self {
             Self::Scaled(Unit::Viewport(u), n) if id == StyleId::LineHeight => {
-                crate::style::calc::narrow(f64::from(u.basis(env)) * f64::from(*n) / 100.0).max(0.0)
+                u.resolve_px(*n, env).max(0.0)
             }
             Self::Scaled(unit, n) => unit.px(*n, root, reference, device, env),
             Self::Math(c) => {
@@ -303,6 +328,10 @@ impl LengthSpec {
                 } else {
                     px
                 }
+            }
+            Self::Translate(_) => {
+                debug_assert!(false, "LengthSpec::Translate resolves via vec2");
+                0.0
             }
         }
     }
@@ -326,7 +355,7 @@ impl Relative {
             .find(|(row, _)| *row == id)
             .and_then(|(_, spec)| match spec {
                 LengthSpec::Scaled(unit, n) => Some((*unit, *n)),
-                LengthSpec::Math(_) => None,
+                LengthSpec::Math(_) | LengthSpec::Translate(_) => None,
             })
     }
 
@@ -342,7 +371,7 @@ impl Relative {
     pub fn iter(&self) -> impl Iterator<Item = (StyleId, Unit, f32)> + '_ {
         self.0.iter().filter_map(|(row, spec)| match spec {
             LengthSpec::Scaled(unit, n) => Some((*row, *unit, *n)),
-            LengthSpec::Math(_) => None,
+            LengthSpec::Math(_) | LengthSpec::Translate(_) => None,
         })
     }
 
@@ -402,6 +431,23 @@ impl Relative {
                     let mut w = crate::wire::codec::Writer::new();
                     c.encode(&mut w);
                     out.extend_from_slice(w.as_slice());
+                }
+                LengthSpec::Translate(axes) => {
+                    out.push(8);
+                    for axis in axes {
+                        match axis {
+                            TranslateLength::Points(px) => {
+                                out.push(0);
+                                out.extend_from_slice(&px.to_bits().to_le_bytes());
+                            }
+                            TranslateLength::Viewport(unit, n) => {
+                                debug_assert!(!unit.is_container());
+                                out.push(1);
+                                out.push(*unit as u8);
+                                out.extend_from_slice(&n.to_bits().to_le_bytes());
+                            }
+                        }
+                    }
                 }
             }
         }

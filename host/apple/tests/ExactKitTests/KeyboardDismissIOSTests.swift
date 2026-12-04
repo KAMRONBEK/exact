@@ -277,8 +277,7 @@ final class KeyboardDismissIOSTests: XCTestCase {
             defer { window.endEditing(true); window.isHidden = true }
             let sampler = KeyboardSampleIOS.install(in: window)
             waitFor("the list shows", cap: 5) { list.viewIfLoaded?.window != nil }
-            search.isActive = true
-            let field = try focusSearch(search, within: nav.view, in: window, sampler: sampler, touch: touch)
+            let field = try focusSearch(of: list, within: nav.view, in: window, sampler: sampler, touch: touch)
             let keys = try XCTUnwrap(sampler.sample).frame
             let carried = KeyboardDrag.carriedOnKeys(field, item: list.navigationItem, keys: keys, in: window)
             let shown = "realized \(list.navigationItem.searchBarPlacement.rawValue), in a navigation bar \(sequence(first: field as UIView, next: { $0.superview }).contains { $0 is UINavigationBar }), field \(field.convert(field.bounds, to: window)), keys \(keys)"
@@ -366,7 +365,7 @@ final class KeyboardDismissIOSTests: XCTestCase {
             throw missing("touch", "the keys follow a real drag of the scroller")
         }
         let (session, window, sampler, touch) = try booted("BAR_FIELD_DRAG", in: scene)
-        let p = session.presenter, item = try barSearch(p)
+        let p = session.presenter, route = try barSearch(p), item = route.navigationItem
         // The field that edits, which the search bar may replace as its search opens (`focus`)
         var field: UITextField = try XCTUnwrap(item.searchController).searchBar.searchTextField
         let list = try scroller(p, "list")
@@ -384,8 +383,7 @@ final class KeyboardDismissIOSTests: XCTestCase {
         // 200 points above the field to 2 points above its bottom, which is above the keys
         func dragged() throws -> (followed: CGFloat, held: CGFloat, offset: CGFloat, crossed: CGFloat, fieldFollowed: CGFloat) {
             list.setContentOffset(CGPoint(x: 0, y: -list.adjustedContentInset.top), animated: false)
-            item.searchController?.isActive = true
-            field = try focusSearch(try XCTUnwrap(item.searchController), within: window, in: window, sampler: sampler, touch: touch)
+            field = try focusSearch(of: route, within: window, in: window, sampler: sampler, touch: touch)
             let keys = try XCTUnwrap(sampler.sample).frame, shown = field.convert(field.bounds, to: window)
             XCTAssertTrue(KeyboardDrag.carriedOnKeys(field, keys: keys, in: window),
                           "realized \(item.searchBarPlacement.rawValue), field \(shown), keys \(keys)")
@@ -424,10 +422,9 @@ final class KeyboardDismissIOSTests: XCTestCase {
             throw missing("touch", "two real fingers drag two scrollers")
         }
         let (session, window, sampler, touch) = try booted("BAR_FIELD_DRAG", in: scene)
-        let p = session.presenter, item = try barSearch(p), list = try scroller(p, "list"), strip = try scroller(p, "strip")
+        let p = session.presenter, route = try barSearch(p), list = try scroller(p, "list"), strip = try scroller(p, "strip")
         XCTAssertEqual(strip.keyboardDismissMode, UIScrollView.KeyboardDismissMode.none, "unsaid: UIKit's")
-        item.searchController?.isActive = true
-        let field = try focusSearch(try XCTUnwrap(item.searchController), within: window, in: window, sampler: sampler, touch: touch)
+        let field = try focusSearch(of: route, within: window, in: window, sampler: sampler, touch: touch)
         let keys = try XCTUnwrap(sampler.sample).frame, shown = field.convert(field.bounds, to: window)
         XCTAssertTrue(KeyboardDrag.carriedOnKeys(field, keys: keys, in: window), "field \(shown), keys \(keys)")
         let gap = keys.minY - shown.minY, across = strip.convert(strip.bounds, to: window), x = window.bounds.midX, stop = shown.maxY - 2
@@ -543,11 +540,11 @@ final class KeyboardDismissIOSTests: XCTestCase {
         return (session, window, sampler, touch)
     }
 
-    /// The navigation item of the route on top, once its search is the bar's.
-    private func barSearch(_ p: Presenter) throws -> UINavigationItem {
+    /// The route on top, once its search is the bar's.
+    private func barSearch(_ p: Presenter) throws -> RouteController {
         let route = { p.navigationHost.primaryNavigation?.topViewController as? RouteController }
         waitFor("the route's search is the bar's", cap: 5) { route()?.search != nil }
-        return try XCTUnwrap(route()).navigationItem
+        return try XCTUnwrap(route())
     }
 
     private func scroller(_ p: Presenter, _ testId: String) throws -> UIScrollView {

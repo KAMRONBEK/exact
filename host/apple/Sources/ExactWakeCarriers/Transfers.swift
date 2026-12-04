@@ -297,8 +297,13 @@ public enum TransferCarrier {
         func lines(_ s: String) -> String {
             s.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n").replacingOccurrences(of: "\n", with: "\r\n")
         }
+        // HTML's multipart/form-data encoding makes a name's line breaks CRLF, as a text value's,
+        // but not a filename's; then "for field names and filenames for file fields, the result of
+        // the encoding in the previous bullet point must be escaped by replacing any 0x0A (LF) bytes
+        // with the byte sequence `%0A`, 0x0D (CR) with `%0D` and 0x22 (") with `%22`."
+        // https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#multipart-form-data
         func quoted(_ s: String) -> String {
-            lines(s).replacingOccurrences(of: "\r", with: "%0D").replacingOccurrences(of: "\n", with: "%0A").replacingOccurrences(of: "\"", with: "%22")
+            s.replacingOccurrences(of: "\r", with: "%0D").replacingOccurrences(of: "\n", with: "%0A").replacingOccurrences(of: "\"", with: "%22")
         }
         try Data().write(to: file, options: .withoutOverwriting)
         let output = try FileHandle(forWritingTo: file)
@@ -313,7 +318,7 @@ public enum TransferCarrier {
             guard let name = try string("name") else { throw InvalidForm() }
             let value = try string("value"), from = try string("from")
             let filename = try string("filename"), type = try string("contentType")
-            try write("--\(boundary)\r\nContent-Disposition: form-data; name=\"\(quoted(name))\"")
+            try write("--\(boundary)\r\nContent-Disposition: form-data; name=\"\(quoted(lines(name)))\"")
             if let value, from == nil, filename == nil, type == nil {
                 try write("\r\n\r\n\(lines(value))\r\n")
             } else if let from, value == nil {

@@ -167,6 +167,7 @@ macro_rules! canvas_jni_start {
             let store = string(env, store);
             std::thread::Builder::new()
                 .name("exact-boot".into())
+                .stack_size($crate::OWNER_STACK_BYTES)
                 .spawn(move || {
                     let booted = $crate::android::trace(c"exact boot", || {
                         boot((width as u32, height as u32), scale, &store).map(|mut h| {

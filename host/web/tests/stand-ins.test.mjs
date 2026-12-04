@@ -30,11 +30,12 @@ test('every web host import in the JS runtime has a real helper or a complete st
   for (const file of readdirSync(webJs).filter(file => file.endsWith('.js'))) {
     const source = readFileSync(resolve(webJs, file), 'utf8');
     const imports = parseSync(file, source).program.body.filter(entry => entry.type === 'ImportDeclaration'
-      && /^\.\.\/web\/[^/]+\.js$/.test(entry.source.value));
+      && /^\.\.\/web\/(?:[\w-]+\/)*[\w-]+\.js$/.test(entry.source.value));
     if (!imports.length) continue;
     const staged = fixtures.runtimeSource(file), standIns = fixtures.standIns([file]);
     for (const entry of imports) {
-      const name = entry.source.value.split('/').at(-1);
+      const rel = entry.source.value.slice('../web/'.length);
+      const name = rel === 'navigation/urls.js' ? 'navigation.js' : rel;
       expect(staged, `${file}: ${name}`).not.toContain(entry.source.raw);
       if (fixtures.ALWAYS_REAL.includes(name)) {
         expect(standIns.get(name), `${file}: ${name}`).toBe(fixtures.hostHelperSource(name));
@@ -43,8 +44,12 @@ test('every web host import in the JS runtime has a real helper or a complete st
       const stub = standIns.get(name);
       expect(stub, `${file}: ${name}`).toBeDefined();
       const exports = new Set(parseSync(name, stub).program.body.flatMap(entry => {
-        const declaration = entry.type === 'ExportNamedDeclaration' && entry.declaration;
-        return declaration?.id ? [declaration.id.name] : declaration?.declarations?.map(d => d.id.name) ?? [];
+        if (entry.type !== 'ExportNamedDeclaration') return [];
+        if (entry.declaration) {
+          const declaration = entry.declaration;
+          return declaration.id ? [declaration.id.name] : declaration.declarations?.map(d => d.id.name) ?? [];
+        }
+        return entry.specifiers?.map(s => s.exported.name) ?? [];
       }));
       for (const specifier of entry.specifiers) {
         expect(specifier.type, `${file}: ${name}`).toBe('ImportSpecifier');
@@ -52,6 +57,18 @@ test('every web host import in the JS runtime has a real helper or a complete st
       }
     }
   }
+});
+
+test('staged navigation stand-ins re-export the real URL helpers', async () => {
+  const staged = mkdtempSync(resolve(tmpdir(), 'exact-nav-urls-'));
+  try {
+    fixtures.stageRuntime(staged, ['route-pattern.js', 'links.js', 'shape.js']);
+    const { canonical, cleanURL, locationOf, mountedHref } = await import(resolve(staged, 'route-pattern.js'));
+    expect(canonical('about')).toBe('/about');
+    expect(cleanURL(' \t#help\n ')).toBe('#help');
+    expect(locationOf('https://example.invalid/guide/7#sec')).toBe('/guide/7#sec');
+    expect(mountedHref('about', '/app/')).toBe('/app/about');
+  } finally { rmSync(staged, { recursive: true, force: true }); }
 });
 
 test('extracted declarations and script VMs retain pure imports and supplied wrappers', async () => {

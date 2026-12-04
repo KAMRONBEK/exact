@@ -17,12 +17,13 @@ const target=resolve(process.env.CARGO_TARGET_DIR||resolve(ROOT,'target'),`debug
 const built=spawnSync('cargo',['build','-q','-p','exact-web-js'],{cwd:ROOT,encoding:'utf8'});
 if(built.status!==0)throw new Error(built.stderr||'grant normalizer build failed');
 const engineTest = await engineTests(['chromium']);
+const hostPaths = ['/grant-admission.js', '/navigation/network.js', '/http-body.js', '/faults.js', '/agent-parameters.js', '/address-space.js'];
 engineTest.chromium('net.fetch self follows the document origin across tenants', async () => {
   const browser = await suiteBrowser(), page = await browser.newPage();
   const hits = [];
   const sites = [0, 1].map(i => Bun.serve({ hostname: '127.0.0.1', port: 0, fetch(request) {
     const { pathname } = new URL(request.url), other = sites[1 - i].url.origin;
-    if (['/grant-admission.js', '/navigation/network.js', '/http-body.js', '/faults.js', '/address-space.js'].includes(pathname))
+    if (hostPaths.includes(pathname))
       return new Response(Bun.file(resolve(import.meta.dir, pathname.slice(1))), { headers: { 'content-type': 'application/javascript' } });
     if (pathname === '/') return new Response('<base href="' + other + '/">', { headers: { 'content-type': 'text/html' } });
     if (pathname === '/favicon.ico') return new Response(null, { status: 204 });
@@ -59,7 +60,7 @@ engineTest.chromium('browser progress uploads stop before ungranted redirects an
   const browser = await suiteBrowser(), page = await browser.newPage();
   const cors = { 'access-control-allow-origin': '*', 'access-control-allow-methods': 'GET, POST', 'access-control-allow-headers': '*' };
   const hits = { A: [], B: [], C: [] };
-  const files = new Map(await Promise.all(['/grant-admission.js', '/navigation/network.js', '/http-body.js', '/faults.js', '/address-space.js']
+  const files = new Map(await Promise.all(hostPaths
     .map(async path => [path, Buffer.from(await Bun.file(resolve(import.meta.dir, path.slice(1))).arrayBuffer())])));
   let B, C;
   // Raw HTTP/1.1 origin A so early 413 can close the socket after reading 16,375 bytes.

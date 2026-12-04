@@ -301,6 +301,16 @@ final class GlassGroupIOSTests: XCTestCase {
         // Its own clip does not isolate it: its bounds hold its glass.
         p.apply(wireBatch([["op": "style", "id": 4, "style": ["border_radius": 20.0, "overflow_x": "hidden", "overflow_y": "hidden", "text_color": [0, 0, 0, 255]]]]))
         XCTAssertEqual(isolated(inner), [])
+        // A layout transition's mask stands in for that clip, and isolates it while the box resizes.
+        func resize(_ width: Double) {
+            p.apply(wireBatch([["op": "present", "id": 4, "property": "layout", "x": 0.0, "y": 0.0, "w": width, "h": 0.0]]))
+        }
+        resize(20)
+        XCTAssertEqual(isolated(inner), ["mask"])
+        XCTAssertTrue(slot.isolates, "resizing under its own clip")
+        resize(0)
+        XCTAssertEqual(isolated(inner), [])
+        XCTAssertFalse(slot.isolates, "resized")
         // Out of every group, a slot holds no container.
         present(3, 0.5)
         p.apply(wireBatch([["op": "props", "id": 1, "set": [:], "clear": ["glassGroup"]]]))

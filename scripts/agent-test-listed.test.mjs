@@ -84,8 +84,10 @@ test "missing shortcut fails cleanly"
     writeFileSync(script, `
       import assert from 'node:assert/strict';
       import { mock } from 'bun:test';
+      import * as agent from ${JSON.stringify(fileURLToPath(new URL('./agent.mjs', import.meta.url)))};
       let sessionInput;
       mock.module(${JSON.stringify(fileURLToPath(new URL('./agent.mjs', import.meta.url)))}, () => ({
+        ...agent,
         open: async () => {
           let presses = 0, lifts = 0;
           const s = {

@@ -23,10 +23,12 @@ final class TransferCarrierTests: XCTestCase {
         let file = root.appendingPathComponent("clip.bin"), body = root.appendingPathComponent("snapshot")
         let binary = Data([0, 255, 13, 10])
         try binary.write(to: file)
-        try TransferCarrier.writeForm([["name": "tag", "value": "one\ntwo"], ["name": "q\"\n雪", "from": "app:/data/clip.bin"],
+        // HTML's multipart/form-data encoding makes a name's lone CR and LF CRLF, not a filename's.
+        try TransferCarrier.writeForm([["name": "tag", "value": "one\ntwo"],
+                                       ["name": "a\rb\nc\r\nd\"雪", "from": "app:/data/clip.bin", "filename": "a\rb\nc\r\nd\"雪.bin"],
                                        ["name": "tag", "value": ""]], boundary: "fixed-boundary", roots: ["data": root], to: body)
         var expected = Data("--fixed-boundary\r\nContent-Disposition: form-data; name=\"tag\"\r\n\r\none\r\ntwo\r\n".utf8)
-        expected += Data("--fixed-boundary\r\nContent-Disposition: form-data; name=\"q%22%0D%0A雪\"; filename=\"clip.bin\"\r\nContent-Type: application/octet-stream\r\n\r\n".utf8)
+        expected += Data("--fixed-boundary\r\nContent-Disposition: form-data; name=\"a%0D%0Ab%0D%0Ac%0D%0Ad%22雪\"; filename=\"a%0Db%0Ac%0D%0Ad%22雪.bin\"\r\nContent-Type: application/octet-stream\r\n\r\n".utf8)
         expected += binary
         expected += Data("\r\n--fixed-boundary\r\nContent-Disposition: form-data; name=\"tag\"\r\n\r\n\r\n--fixed-boundary--\r\n".utf8)
         try Data("changed".utf8).write(to: file)

@@ -51,8 +51,9 @@ test "typed property"
   writeFileSync(script, `
     import assert from 'node:assert/strict';
     import { mock } from 'bun:test';
+    import * as agent from ${JSON.stringify(fileURLToPath(new URL('./agent.mjs', import.meta.url)))};
     let sessionInput, inputs = [];
-    mock.module(${JSON.stringify(fileURLToPath(new URL('./agent.mjs', import.meta.url)))}, () => ({ open: async () => {
+    mock.module(${JSON.stringify(fileURLToPath(new URL('./agent.mjs', import.meta.url)))}, () => ({ ...agent, open: async () => {
       let queued = null, pending = [], last = '', ticket = 10;
       const s = {
         host: 'web', now: 0,

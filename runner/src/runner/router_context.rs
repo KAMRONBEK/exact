@@ -351,9 +351,10 @@ impl RouterContext {
             _ => {}
         }
         let r = reads.router.clone();
+        let raw_arg = arg();
         let sanitized = match f {
             Stdlib::Open | Stdlib::Push | Stdlib::Replace | Stdlib::Go => {
-                Some(self.sanitize_location(arg()?))
+                Some(self.sanitize_location(raw_arg?))
             }
             _ => None,
         };
@@ -362,7 +363,7 @@ impl RouterContext {
             Stdlib::Push => exact_route::push(&self.table, r, sanitized.as_deref()?),
             Stdlib::Replace => exact_route::replace(&self.table, r, sanitized.as_deref()?),
             Stdlib::Back => exact_route::back(&self.table, r),
-            Stdlib::Select => exact_route::select(&self.table, r, arg()?),
+            Stdlib::Select => exact_route::select(&self.table, r, raw_arg?),
             Stdlib::Go => exact_route::go(&self.table, r, sanitized.as_deref()?),
             _ => return None,
         };
@@ -378,6 +379,20 @@ impl RouterContext {
             if let Some(top) = exact_route::top(&after) {
                 let navigation = (value.clone(), top.id, top.fragment.clone());
                 self.navigations.borrow_mut().push(navigation);
+            }
+        }
+        // Record pure `go(r, location)` results during an Android tab-Back
+        // `navigate` action so commit selects the first tab when the handler
+        // assigns that result, while `go` keeps its LLP 1038 value in expressions.
+        if f == Stdlib::Go {
+            if let Some(back) = self.tab_back.as_ref().filter(|back| {
+                raw_arg == Some(back.location.as_str())
+                    && self
+                        .committed
+                        .as_ref()
+                        .is_some_and(|v| crate::compare::equivalent(v, first))
+            }) {
+                back.returns.borrow_mut().push(value.clone());
             }
         }
         Some(value)

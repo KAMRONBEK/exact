@@ -10,7 +10,8 @@
 //! (`requests.rs`, LLP 1115.001 D5). System Back goes where the presenter's order sends it
 //! (LLP 1115.001 D6, [`crate::presenter::Presenter::system_back`]): the
 //! navigation root's authored Back control, else its `navigate`, else the
-//! runner's own `back`. The reader takes Back only while the presenter says
+//! runner's `back` for a pop or `select` to return to the first declared tab.
+//! The reader takes Back only while the presenter says
 //! it has somewhere to go, so at the first screen the system's own Back
 //! leaves the app; a Back that arrives and is not taken finishes the
 //! activity, as it did.

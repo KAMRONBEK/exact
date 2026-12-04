@@ -5,8 +5,8 @@
 //! was due by its arrival; [`Runner::timer_due_ms`] counts it, so a
 //! wall-clock host advances again at once.
 use super::super::{
-    Advanced, CommitReceipt, DataSource, Event, InputCommit, Runner, RunnerError, Timed, ViewId,
-    TIMER_FIRE_LIMIT,
+    Advanced, CommitReceipt, DataSource, Event, InputCommit, NativeNavigation, Runner, RunnerError,
+    Timed, ViewId, TIMER_FIRE_LIMIT,
 };
 
 /// An input waiting on the work due by its arrival.
@@ -21,7 +21,7 @@ enum Input {
     /// commits nothing, which its receipt callback is told ([`InputCommit::Refused`]) when it
     /// runs.
     Complete(Option<Box<dyn FnOnce(InputCommit) + Send>>),
-    Forward(ViewId),
+    Navigation(NativeNavigation),
     ReorderTarget(exact_kernel::NodeKey, bool),
 }
 
@@ -49,9 +49,9 @@ impl<D: DataSource> Runner<D> {
         self.hold_input(Input::of(view, event, Some(Box::new(committed))), now_ms)
     }
 
-    /// [`Runner::host_forward_at`]'s input, likewise.
-    pub(super) fn hold_forward(&mut self, root: ViewId, now_ms: f64) -> Advanced {
-        self.hold_input(Input::Forward(root), now_ms)
+    /// [`Runner::host_navigation_at`]'s input, likewise.
+    pub(super) fn hold_navigation(&mut self, input: NativeNavigation, now_ms: f64) -> Advanced {
+        self.hold_input(Input::Navigation(input), now_ms)
     }
 
     fn hold_input(&mut self, input: Input, at: f64) -> Advanced {
@@ -175,7 +175,10 @@ impl<D: DataSource> Runner<D> {
                     }
                     Ok(None)
                 }
-                Input::Forward(root) => self.host_forward(root),
+                Input::Navigation(NativeNavigation::Forward(root)) => self.host_forward(root),
+                Input::Navigation(NativeNavigation::BackToFirstTab { root, from }) => {
+                    self.host_tab_back(root, from)
+                }
                 Input::ReorderTarget(list, on) => {
                     let view = self.kernel.node_by_key(list).map(|n| n.id);
                     view.map(|id| self.dispatch(id, Event::ReorderTargetChange(on)))

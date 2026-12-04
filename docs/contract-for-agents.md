@@ -5578,6 +5578,15 @@ main navigationKey=`${top(nav).id}` navigationBack="close" navigate=follow displ
   are the root component's and run whichever tab shows. A drive or a test taps a tab
   before it reads or presses anything inside it; a target in an unopened tab is
   refused with the tap that opens it (LLP 1075.003 §9.14).
+- On Android, when no dismissible layer, authored Back control, pushed route or
+  Android TV Escape shortcut takes system Back, Back at the root of another `routes`
+  tab returns to the first declared tab with its retained stack intact (LLP 1115.001 D6).
+  The navigation root's `navigate` receives the first tab's retained top URL (or its
+  root URL if unopened), and assigning `go(nav, url)` with that URL commits the first
+  tab's selection even if both stacks hold the same URL (while `go` keeps its ordinary
+  value in expressions); without a `navigate` handler, the runner applies `select`
+  directly. Hand-built tabs with no `routes` tabs, and the first tab's root, stay
+  unchanged.
 - Each route starts with a `header` (its heading, and on a pushed route the
   `id="close"` control), which iOS makes the navigation bar. Leave the tablist's and the
   routes' backgrounds, heights and colours unsaid: the platform draws the bars and the
@@ -6001,7 +6010,9 @@ main navigationKey=`${top(nav).id}` navigationBack="close" navigate=follow displ
   1038 D11), which calls the root's `navigate`. `back`, an operation and a test
   step, is the platform's Back on every host (LLP 1116.006 D4): an open dialog's
   cancel, else the top sheet dismissed, else the pushed route popped, as iOS's Back
-  button, the browser's Back or ⌘[ goes; with nothing to go back from it fails. On
+  button, the browser's Back or ⌘[ goes — and on Android, at another declared tab's
+  root, returning to the first declared tab with its stack intact; with nothing to go
+  back from it fails. On
   the web `tap <root> history -1` is the browser's history alone (native hosts
   refuse it).
 
@@ -8755,7 +8766,8 @@ the Linux host on Android and accepts both. See
 `close` (the window's close button, as ⌘W: a `beforeunload` that
 calls `preventDefault()` keeps it open and the test goes on to the app's "Save
 changes?"; macOS and the web), `back` (the platform's Back: a dialog's cancel,
-a sheet's dismissal, the pushed route popped; a refusal is a note, nothing to
+a sheet's dismissal, the pushed route popped, or on Android a return from another
+declared tab's root to the first declared tab; a refusal is a note, nothing to
 go back from fails),
 `screenshot "file"`, `expect tree has|missing "id"`, `expect disabled|enabled "id"` (a control's
 `disabled`; a `tap` on a disabled one fails its step on every host), `expect focused "id"` (the

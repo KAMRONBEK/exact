@@ -1,5 +1,5 @@
 import { views, ask, shownValue, host, INHERITED_CSS, now, root, iframeLoading, waiting, httpHelpers, loadGpuIfNeeded, heldNamed, loadAfterPaint, stageLoaded, loadStage, agentMode, gpuInPlay, register, seek, postSurface, deferFulfill, documentsGlue, picker, t0, log, readOut, presence, byTicket, writeIn, pageFacts, pageChanged, notifyKeyboardGeometry, foldChanged, followOffset, pieces, moduleReady, SETTLE_DEADLINE_MS, mediaAttached, GLIDE_BOUND_MS, collections, settleCandidate } from "../glue.js";
-import { inertAncestor, routeFlags, navigation, environment, keyboardInset, preferKeyboardHeight, preferFold, FOLD_EVENT, preferDisplayMode, foldEnv, typedControl, settleValue } from "../navigation.js";
+import { inertAncestor, routeFlags, navigation, environment, keyboardInset, preferKeyboardHeight, preferFold, FOLD_EVENT, preferDisplayMode, foldEnv, typedControl, settleValue, faultOperationError } from "../navigation.js";
 import { applyBatch, sendBatch } from "./commit.js";
 import { replacements } from "./boot.js";
 import { loadOnce } from '../load-once.js';
@@ -509,18 +509,21 @@ function agentReply(request) {
       }
       case "midi":
       case "prefer": {
-        if (request.faults && "dropStream" in request.faults) {
-          const reply = ask(request);
-          if (!Array.isArray(reply.ops)) return { error: reply.error ?? "drop stream is unavailable on this wasm host" };
-          const { batch } = applyBatch(reply);
-          return batch.error == null ? tagged({ dropped: true }) : { error: batch.error };
-        }
         if (request.faults) {
-          if ("hold" in request.faults || "release" in request.faults) {
+          const faults = request.faults;
+          const refused = faultOperationError(faults, true);
+          if (refused) return tagged(refused);
+          if ("dropStream" in faults) {
+            const reply = ask(request);
+            if (!Array.isArray(reply.ops)) return { error: reply.error ?? "drop stream is unavailable on this wasm host" };
+            const { batch } = applyBatch(reply);
+            return batch.error == null ? tagged({ dropped: true }) : { error: batch.error };
+          }
+          if ("hold" in faults || "release" in faults) {
             return { error: "hold fetch / release fetch is not supported on the wasm web host; use the JS web host or a native host" };
           }
-          if ("failSource" in request.faults || "passSource" in request.faults || "answerSource" in request.faults) return tagged(ask(request));
-          return loadAfterPaint("./faults.js", "faults").then((m) => tagged(m.faultOp(request.faults)));
+          if ("failSource" in faults || "passSource" in faults || "answerSource" in faults) return tagged(ask(request));
+          return loadAfterPaint("./faults.js", "faults").then((m) => tagged(m.faultOp(faults)));
         }
         /* LLP 1103 D3: a fetch fault, a form of `prefer` */
         if (request.op === "midi" || request.midi) {

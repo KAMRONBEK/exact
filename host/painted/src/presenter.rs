@@ -243,7 +243,7 @@ pub struct Presenter<D: DataSource> {
     /// The snap geometry each scroller last had a chance to settle in.
     snap_layout: snap::Layouts,
     /// The display's clock while it owns time, given to every host (`clock.rs`)
-    live_clock: Option<clock::Wall>,
+    live_clock: clock::LiveClock,
     /// Pictures reach a display whose presents the host hears (`present.rs`).
     presents: bool,
     native_timers: bool,
@@ -748,7 +748,7 @@ impl<D: DataSource> Presenter<D> {
             image_paint_pending: false,
             deferred_collections: None,
             media: Default::default(),
-            live_clock: None,
+            live_clock: Default::default(),
             presents: false,
             native_timers: false,
             timers_hidden: false,
@@ -763,7 +763,7 @@ impl<D: DataSource> Presenter<D> {
             window: Default::default(),
             reader: Default::default(),
             colors: Default::default(),
-            requests: Default::default(),
+            requests: requests::State::new(),
             hosted: Default::default(),
             top: Default::default(),
             alerts: Vec::new(),

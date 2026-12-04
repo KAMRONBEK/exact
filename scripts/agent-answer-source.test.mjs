@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -15,6 +15,7 @@ import {
   takeSourceFault,
 } from '../host/web/faults.js';
 import { stageRuntime } from '../host/web/tests/stand-ins.mjs';
+import { hostFixtureFile } from '../host/web/tests/glue-fixture.mjs';
 
 const ROOT = resolve(import.meta.dir, '..');
 
@@ -90,7 +91,7 @@ test('web-js resources and mutations settle from answer source without calling d
   const dir = mkdtempSync(resolve(tmpdir(), 'exact-answer-source-rt-'));
   const REAL = ['rt.js', 'clock.js', 'resources.js', 'tree.js', 'events.js', 'pieces.js', 'mount.js', 'strings.js', 'held.js', 'font-family.js', 'observers.js', 'grid.js', 'overlay.js', 'roster.js', 'router.js', 'route-pattern.js', 'schedule.js', 'budget.js', 'shape.js', 'persist.js', 'store.js'];
   stageRuntime(dir, REAL);
-  writeFileSync(resolve(dir, 'faults.js'), readFileSync(resolve(ROOT, 'host/web/faults.js'), 'utf8'));
+  writeFileSync(resolve(dir, 'faults.js'), hostFixtureFile(resolve(ROOT, 'host/web/faults.js')));
   const prevFaults = globalThis.__exactFaults;
   const prevTypes = globalThis.__exactSourceTypes;
   try {
@@ -134,7 +135,7 @@ test('web-js answer source intercepts reserved sources like exactTime before dat
   const dir = mkdtempSync(resolve(tmpdir(), 'exact-answer-reserved-rt-'));
   const REAL = ['rt.js', 'clock.js', 'resources.js', 'tree.js', 'events.js', 'pieces.js', 'mount.js', 'strings.js', 'held.js', 'font-family.js', 'observers.js', 'grid.js', 'overlay.js', 'roster.js', 'router.js', 'route-pattern.js', 'schedule.js', 'budget.js', 'shape.js', 'persist.js', 'store.js'];
   stageRuntime(dir, REAL);
-  writeFileSync(resolve(dir, 'faults.js'), readFileSync(resolve(ROOT, 'host/web/faults.js'), 'utf8'));
+  writeFileSync(resolve(dir, 'faults.js'), hostFixtureFile(resolve(ROOT, 'host/web/faults.js')));
   const prevFaults = globalThis.__exactFaults;
   const prevTypes = globalThis.__exactSourceTypes;
   try {
@@ -179,9 +180,11 @@ test('leading launch lines do not advance testMutationClock before the first del
     `
     import assert from 'node:assert/strict';
     import { mock } from 'bun:test';
+    import * as agent from ${JSON.stringify(fileURLToPath(new URL('./agent.mjs', import.meta.url)))};
     let now = 0, requests = 1;
     const tapTimes = [];
     mock.module(${JSON.stringify(fileURLToPath(new URL('./agent.mjs', import.meta.url)))}, () => ({
+      ...agent,
       open: async () => ({
         host: 'web',
         session: 'main',

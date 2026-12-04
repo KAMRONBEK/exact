@@ -6,10 +6,11 @@ import { homedir, tmpdir } from 'node:os';
 import { createHash } from 'node:crypto';
 import { resolve } from 'node:path';
 import { decodePng, encodePng } from '../../scripts/png.mjs';
-import { chooseSimulator, crashReports, crashSummary, crashWatch, displayAsIs, forwardedEnv, phoneLaunch, installedAlready, simulator, simulatorAsync, forgetSimulator, simulatorTempDirectory, withDisplay, withMaterials, phoneBridge, phoneStartupFailure, softwareKeyboard, replacedNote, keepInstalledRelease } from './devices.mjs';
+import { need, notApplicable } from '../../scripts/coverage.mjs';
+import { chooseSimulator, crashReports, crashSummary, crashWatch, developerDir, displayAsIs, forwardedEnv, phoneLaunch, installedAlready, simulator, simulatorAsync, forgetSimulator, simulatorTempDirectory, withDisplay, withMaterials, phoneBridge, phoneStartupFailure, softwareKeyboard, replacedNote, keepInstalledRelease } from './devices.mjs';
 import { spawn, spawnSync } from 'node:child_process';
 import { createConnection } from 'node:net';
-import { once } from 'node:events';
+import { EventEmitter, once } from 'node:events';
 
 test('simulator launches resolve the installed app bundle without touching its website data', async () => {
   const { simulatorAppContainer } = await import('./devices.mjs');
@@ -157,6 +158,70 @@ test('phone startup failures distinguish reported locks from possible prompts an
   const crash = phoneStartupFailure('launch failed', ['app: custom failure']);
   expect(crash).toContain('custom failure');
   expect(crash).not.toContain('local-network prompt may be waiting');
+});
+
+// `runnerKey` selects Xcode for the whole process (`useXcode`), and a stand-in tool goes on PATH: both are put back.
+async function keepingToolchain(body) {
+  const saved = { PATH: process.env.PATH, DEVELOPER_DIR: process.env.DEVELOPER_DIR };
+  try { return await body(); } finally {
+    process.env.PATH = saved.PATH;
+    if (saved.DEVELOPER_DIR === undefined) delete process.env.DEVELOPER_DIR; else process.env.DEVELOPER_DIR = saved.DEVELOPER_DIR;
+  }
+}
+
+// The phone's runner is built from the iPhoneOS platform of the Xcode a drive uses.
+const XCODE = '/Applications/Xcode.app/Contents/Developer';
+const phoneSdk = () => spawnSync('xcrun', ['--sdk', 'iphoneos', '--show-sdk-path'], { encoding: 'utf8', env: { ...process.env, DEVELOPER_DIR: developerDir() } }).status === 0;
+const phoneRunnerTest = process.platform !== 'darwin' ? notApplicable('Darwin only')
+  : need('iPhoneOS SDK', !phoneSdk() && 'need Xcode with its iPhoneOS platform: `xcrun --sdk iphoneos --show-sdk-path` fails.');
+phoneRunnerTest("a phone's touch runner has the test bundle's architecture alone, from an XCTRunner with several or with one", () => keepingToolchain(async () => {
+  const { compiledTouchRunner, runnerKey, thinTo } = await import('./touches.mjs');
+  const { app } = compiledTouchRunner(runnerKey(true));
+  const architectures = file => spawnSync('lipo', ['-archs', resolve(app, file)], { encoding: 'utf8' }).stdout.trim();
+  expect(architectures('PlugIns/ExactTouches.xctest/ExactTouches')).toBe('arm64');
+  expect(architectures('XCTRunner')).toBe('arm64');
+  const dir = mkdtempSync(resolve(tmpdir(), 'exact-thin-')), copy = resolve(dir, 'XCTRunner');
+  try {
+    writeFileSync(copy, readFileSync(resolve(app, 'XCTRunner')));
+    thinTo(copy, 'arm64');
+    expect(architectures(copy)).toBe('arm64');
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+}), 120000);
+
+notApplicable(process.platform !== 'darwin' ? 'Darwin only' : !existsSync(XCODE) && `no ${XCODE}, the one installation useXcode falls back to`)('a touch runner is built with Xcode when xcode-select names the Command Line Tools', () => keepingToolchain(async () => {
+  const { runnerKey } = await import('./touches.mjs');
+  const dir = mkdtempSync(resolve(tmpdir(), 'exact-xcode-select-'));
+  try {
+    // `xcrun` stands in too: `runnerKey` asks it for the SDK's version where the SDK has no settings file.
+    for (const [tool, script] of [['xcode-select', 'echo "${DEVELOPER_DIR:-/Library/Developer/CommandLineTools}"'], ['xcrun', 'echo 27.2']]) {
+      writeFileSync(resolve(dir, tool), `#!/bin/sh\n${script}\n`);
+      chmodSync(resolve(dir, tool), 0o755);
+    }
+    process.env.PATH = `${dir}:${process.env.PATH}`;
+    delete process.env.DEVELOPER_DIR;
+    expect(runnerKey(true).platform).toBe(`${XCODE}/Platforms/iPhoneOS.platform/Developer`);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+}));
+
+test("a phone's touch runner that stays silent names the sheet the phone may show", async () => {
+  const { runnerStartFailure } = await import('./touches.mjs');
+  expect(runnerStartFailure('timeout', true, 'log')).toBe('the touch runner did not start (no hello in 30 s):\nlog\nThe phone may be showing Enable UI Automation: allow it there, then run again.');
+  expect(runnerStartFailure('timeout', false, 'log')).toBe('the touch runner did not start (no hello in 30 s):\nlog');
+  expect(runnerStartFailure({ code: 65, signal: null }, true, 'log')).toBe('the touch runner did not start (xcodebuild exited 65):\nlog');
+  expect(runnerStartFailure({ code: null, signal: 'SIGTERM' }, true, 'log')).toBe('the touch runner did not start (xcodebuild was ended by SIGTERM):\nlog');
+  expect(runnerStartFailure({ error: new Error('spawn xcodebuild EAGAIN') }, true, 'log')).toBe('the touch runner did not start (xcodebuild did not start: spawn xcodebuild EAGAIN):\nlog');
+});
+
+test("a touch runner's xcodebuild ends at its exit or at a failed spawn, not at a signal that could not be sent", async () => {
+  const { childEnd } = await import('./touches.mjs');
+  const started = Object.assign(new EventEmitter(), { pid: 7 }), end = childEnd(started);
+  started.emit('error', new Error('kill EPERM'));
+  expect(await Promise.race([end, 'pending'])).toBe('pending');
+  started.emit('exit', null, 'SIGKILL');
+  expect(await end).toEqual({ code: null, signal: 'SIGKILL' });
+  const unstarted = new EventEmitter(), failure = new Error('spawn xcodebuild EAGAIN'), failed = childEnd(unstarted);
+  unstarted.emit('error', failure);
+  expect(await failed).toEqual({ error: failure });
 });
 
 // Native startup retries do not change the per-launch authentication boundary.

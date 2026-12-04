@@ -162,7 +162,7 @@ class ComposeModuleTest {
 
     @After fun finish() {
         Reader.publication?.let { owner ->
-            val thread = ReflectionHelpers.getField<HandlerThread>(owner, "thread")
+            val thread = ReflectionHelpers.getField<LooperThread>(owner, "thread")
             thread.quitSafely(); thread.join(5000)
             assertFalse(thread.isAlive)
         }
@@ -430,7 +430,7 @@ class ComposeModuleTest {
             })
         } finally {
             Exact.backHandoff!!.flush()
-            val thread = ReflectionHelpers.getField<HandlerThread>(owner, "thread")
+            val thread = ReflectionHelpers.getField<LooperThread>(owner, "thread")
             thread.quitSafely()
             thread.join(5000)
             assertFalse(thread.isAlive)

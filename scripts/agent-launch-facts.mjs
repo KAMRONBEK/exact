@@ -1,6 +1,6 @@
 // Launch facts shared by the agent CLI, programmatic driver and test runner.
-import { faultSpecOf, fixtureResponse, fixtureStream, parseFaults } from '../host/web/faults.js';
-import { editQuery } from '../host/web/navigation/agent-parameters.js';
+import { faultPayloadKind, faultPrefixPayload, faultSpecOf, fixtureResponse, fixtureStream, parseFaults } from '../host/web/faults.js';
+import { editQuery } from '../host/web/agent-parameters.js';
 
 export const AGENT_EPOCH = '2026-01-01T00:00:00Z';
 /** The executor names `exactPage().platform` reports (`runner/src/page.rs` `Platform::name`). */
@@ -10,20 +10,25 @@ export const AGENT_PLATFORMS = ['android', 'ios', 'linux', 'macos', 'terminal', 
 export function faultSpec(spec) {
   const lines = String(spec ?? '').split('\n').filter(l => l.trim());
   for (const line of lines) {
-    const [prefix, ...fields] = line.split('\t'), counts = fields.slice(0, 4);
+    let [prefix, ...fields] = line.split('\t');
+    const counts = fields.slice(0, 4);
+    if (!prefix && fields[4]) {
+      const encodedPrefix = faultPrefixPayload(prefix, JSON.parse(fields[4]));
+      if (encodedPrefix !== null) { prefix = encodedPrefix; fields[4] = ''; }
+    }
+    if (!prefix) throw new Error('fail fetch: each fault names a non-empty URL prefix');
     if (fields[4]) {
       const o = JSON.parse(fields[4]);
-      if (o && typeof o === 'object' && o.hold === true) {
+      const kind = faultPayloadKind(o);
+      if (kind === 'hold') {
         if (fields[6] !== undefined && !/^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/.test(fields[6])) throw new Error('hold fetch: method must be an HTTP token');
-      } else if (o && typeof o === 'object' && o.source === true) {
+      } else if (kind === 'source') {
         if (o.message !== undefined && o.message !== null && typeof o.message !== 'string') throw new Error('fail source: message must be a string');
       } else {
-        const st = o && typeof o === 'object' && o.stream !== undefined && o.status === undefined;
-        if (st) { const s = fixtureStream(o.stream); if (fields[6]?.toUpperCase() === 'HEAD' && s.steps !== undefined) throw new Error('answer stream: explicit `method HEAD` cannot declare a streaming 2xx schedule'); }
+        if (kind === 'stream') { const s = fixtureStream(o.stream); if (fields[6]?.toUpperCase() === 'HEAD' && s.steps !== undefined) throw new Error('answer stream: explicit `method HEAD` cannot declare a streaming 2xx schedule'); }
         else fixtureResponse(o);
       }
     }
-    if (!prefix) throw new Error('fail fetch: each fault names a non-empty URL prefix');
     if (fields.length > 7 || (fields[5] !== undefined && !/^\d+$/.test(fields[5])) || counts.some((c, i) => !(c === '-' || /^\d+$/.test(c)) && !(i === 3 && /^[01]$/.test(c)))) throw new Error(`fail fetch: an unreadable fault line: ${JSON.stringify(line)}`);
     if (counts[0] === '0') throw new Error('fail fetch: `times` is a positive integer');
   }

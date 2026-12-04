@@ -17,7 +17,7 @@ import { guardFlags, reportBuilt } from '../../scripts/help.mjs';
 import { unclaimedNote } from '../../scripts/links.mjs';
 import { pickWindowsIcons, windowsIconRes } from '../../scripts/app-icons.mjs';
 import { decodePng } from '../../scripts/png.mjs';
-import { syncStaticTree } from '../web/serve.mjs';
+import { packageStaticTrees } from '../web/serve.mjs';
 
 const quote = (s) => `'${String(s).replaceAll("'", "''")}'`;
 const powershell = (command) => spawnSync('powershell', ['-NoProfile', '-NonInteractive', '-Command', command], { encoding: 'utf8', windowsHide: true });
@@ -392,9 +392,7 @@ if (import.meta.main) {
     const exe = build.products.find((product) => product.path.endsWith(`${app.crate('windows')}.exe`));
     if (!exe) throw new Error('Windows bake produced no executable');
     executable = resolve(output, windowsFile(app, exe.path));
-    for (const name of ['assets','deck']) {
-      syncStaticTree(resolve(app.dir, name), resolve(output, name));
-    }
+    packageStaticTrees(app.dir, output, ['assets', 'deck']);
     copyShaders(app, resolve(output, 'shaders'), {replace:true});
     writeAtomic(resolve(output, 'compat.json'), JSON.stringify(build.compat, null, 2) + '\n');
     // Remove stale DLLs while the prior receipt still records their ownership so a retry after EBUSY/EPERM

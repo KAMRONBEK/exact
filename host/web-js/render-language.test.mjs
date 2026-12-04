@@ -4,7 +4,7 @@ import { dirname, resolve } from 'node:path';
 import { webCompiler } from './module.mjs';
 import { pageServer } from './render.mjs';
 import { createHash } from 'node:crypto';
-import { chromium, suiteBrowser } from '../../scripts/agent-launch.mjs';
+import { chromium, suiteBrowser, webkitHome } from '../../scripts/agent-launch.mjs';
 import * as playwright from 'playwright-core';
 import { engineTests } from '../../scripts/coverage.mjs';
 
@@ -148,9 +148,12 @@ ${Array.from({length: 256}, (_, i) => `      text t("key${i}")`).join('\n')}
       return new Response(Bun.file(resolve(dist, path)), { headers: { 'Cache-Control': 'public, max-age=31536000, immutable' } });
     } });
     // WebKit discards an ephemeral site's Cache Storage when its last page leaves. Exercise an ordinary profile.
-    const context = await playwright[engine].launchPersistentContext('', {headless: true, locale: 'en-US',
-      ...(engine === 'chromium' ? {executablePath: chromium().executable} : {})});
+    let context;
     try {
+      // WebKit's home is in the test's directory, which `renderedPages` removes.
+      context = await playwright[engine].launchPersistentContext('', {headless: true, locale: 'en-US',
+        ...(engine === 'chromium' ? {executablePath: chromium().executable} : {}),
+        ...(engine === 'webkit' ? webkitHome(mkdtempSync(resolve(dist, '../webkit-'))) : {})});
       const page = await context.newPage(), url = `http://127.0.0.1:${server.port}`;
       page.setDefaultTimeout(6000);
       const shows = lang => page.waitForFunction(lang => document.querySelector('[data-testid=hello]')?.textContent === lang, lang);
@@ -206,7 +209,7 @@ ${Array.from({length: 256}, (_, i) => `      text t("key${i}")`).join('\n')}
       await missing.reload();
       await missing.waitForFunction(() => document.querySelector('[data-testid=first]')?.textContent === 'fr');
       await missing.close();
-    } finally { release(); await context.close(); server.stop(true); }
+    } finally { release(); try { await context?.close(); } finally { server.stop(true); } }
   }, ['--production']);
 }, 60000);
 

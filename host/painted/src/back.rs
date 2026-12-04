@@ -2,6 +2,7 @@
 //! 1115.001 D6; LLP 1115.000 D5.5): the router's `back` or `go`, written by
 //! the runner as one commit.
 use super::*;
+use exact_runner::runner::NativeNavigation;
 
 impl<D: DataSource> Host<D> {
     /// The platform's own Back from the selected visit `id`, at `now_ms`:
@@ -46,7 +47,22 @@ impl<D: DataSource> Host<D> {
     /// Timers run before the delivery acquires its Forward direction.
     pub fn host_forward(&mut self, root: ViewId, now_ms: f64) -> Option<String> {
         self.now_ms = now_ms.max(self.now_ms);
-        let a = self.runner.host_forward_at(root, self.now_ms);
+        let a = self
+            .runner
+            .host_navigation_at(NativeNavigation::Forward(root), self.now_ms);
         self.commit(&a.receipts, a.error.map(|e| format!("host forward: {e:?}")))
+    }
+
+    /// Android Back to the first declared tab through the root's `navigate`
+    /// handler or the runner's `select` (LLP 1115.001 D6).
+    pub(crate) fn host_tab_back(&mut self, root: ViewId, from: u64, now_ms: f64) -> Option<String> {
+        self.now_ms = now_ms.max(self.now_ms);
+        let a = self
+            .runner
+            .host_navigation_at(NativeNavigation::BackToFirstTab { root, from }, self.now_ms);
+        self.commit(
+            &a.receipts,
+            a.error.map(|e| format!("host tab back: {e:?}")),
+        )
     }
 }

@@ -1,10 +1,13 @@
 // Group-scoped HTTPS Maven repositories for Android builds (LLP 1133.001 D9, LLP 1030.003 D8, #2720).
 import { test, expect } from 'bun:test';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { resolve } from 'node:path';
+import { dirname, resolve } from 'node:path';
 import {
+  androidDependencyNotice,
+  APP_ANDROID_LOCK_COMMAND,
+  isAndroidDependencyPath,
   mavenRepositories,
   mavenRepositoryProblems,
   mavenRepositoryProvenance,
@@ -221,3 +224,229 @@ gradleTest('host/android/settings.gradle.kts validates -PmavenRepositories and r
     rmSync(dir, { recursive: true, force: true });
   }
 }, 120000);
+
+function fixtureGitEnv(dir) {
+  const home = resolve(dir, '.git-home'), xdg = resolve(home, '.config'), config = resolve(home, 'fixture.gitconfig');
+  mkdirSync(xdg, { recursive: true });
+  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^GIT_/i.test(key)));
+  const safeRoot = process.platform === 'win32' ? realpathSync(ROOT).replaceAll('\\', '/') : realpathSync(ROOT);
+  const configured = spawnSync('git', ['config', '--file', config, '--add', 'safe.directory', safeRoot], { cwd: dir, env, encoding: 'utf8' });
+  expect(configured.status, configured.stderr).toBe(0);
+  return {
+    ...env,
+    HOME: home,
+    USERPROFILE: home,
+    XDG_CONFIG_HOME: xdg,
+    GIT_CONFIG_GLOBAL: config,
+    GIT_CONFIG_SYSTEM: config,
+    GIT_CONFIG_NOSYSTEM: '1',
+  };
+}
+
+function withEnv(env, fn) {
+  const saved = { ...process.env };
+  for (const key of Object.keys(process.env)) if (!Object.hasOwn(env, key)) delete process.env[key];
+  Object.assign(process.env, env);
+  try {
+    return fn();
+  } finally {
+    for (const key of Object.keys(process.env)) if (!Object.hasOwn(saved, key)) delete process.env[key];
+    Object.assign(process.env, saved);
+  }
+}
+
+function runFixtureGit(cwd, env, ...args) {
+  const result = spawnSync(
+    'git',
+    ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', '-c', 'commit.gpgsign=false', '-c', 'core.excludesFile=', '-c', 'core.hooksPath=', ...args],
+    { cwd, env, encoding: 'utf8' },
+  );
+  expect(result.status, result.stderr).toBe(0);
+  return result.stdout.trim();
+}
+
+test('isAndroidDependencyPath covers every Maven coordinate and Android Gradle file in this checkout', () => {
+  const mavenCoord = /['"][a-z][a-z0-9_.-]+\.[a-z0-9_.-]+:[a-zA-Z][a-zA-Z0-9_.-]*:[0-9][a-zA-Z0-9_.+-]*['"]/;
+  const scratch = mkdtempSync(resolve(tmpdir(), 'exact-android-inventory-'));
+  let files;
+  try {
+    const listed = spawnSync(
+      'git',
+      ['-C', ROOT, '--git-dir=.git', 'ls-files', '-z', '--', 'host/android', 'packages', 'scripts', 'js/bake/src'],
+      { env: fixtureGitEnv(scratch), encoding: 'utf8', maxBuffer: 64 << 20 },
+    );
+    expect(listed.status, listed.stderr).toBe(0);
+    files = listed.stdout.split('\0').filter(Boolean);
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
+  expect(files.length).toBeGreaterThan(0);
+  expect(files).toContain('host/android/settings.gradle.kts');
+  expect(files).toContain('packages/camera/android/exact.json');
+  expect(files).toContain('scripts/agent-android.mjs');
+  const missedGradle = [], missedManifests = [], missedCoords = [];
+  for (const rel of files) {
+    if (/\.test\.|Test\.kt$|\.md$|lockfile|verification|(?:^|\/)(?:tests?|fixtures?)\//.test(rel)) continue;
+    if (/^host\/android\/(?:.*\/)?(?:[^/]+\.(?:gradle(?:\.kts)?|toml)|gradle(?:-wrapper)?\.properties)$/.test(rel)) {
+      if (!isAndroidDependencyPath(rel)) missedGradle.push(rel);
+      continue;
+    }
+    if (/^packages\/.+\/android\/exact\.json$/.test(rel)) {
+      if (!isAndroidDependencyPath(rel)) missedManifests.push(rel);
+      continue;
+    }
+    // Scan only the Android host, bundled package manifests/Android dirs, and SDK packaging scripts.
+    const inScope = rel.startsWith('host/android/')
+      || /^packages\/[^/]+\/exact\.json$/.test(rel)
+      || /^packages\/.+\/android\//.test(rel)
+      || (/^scripts\/(?:[^/]+|android[^/]*\/.+)\.mjs$/.test(rel) && !/(?:-fixture\.mjs$|^scripts\/test-)/.test(rel))
+      || /^js\/bake\/src\/.+\.mjs$/.test(rel);
+    if (!inScope) continue;
+    const ext = rel.split('.').pop();
+    if (!['mjs', 'js', 'ts', 'json', 'kts', 'gradle', 'toml', 'properties'].includes(ext)) continue;
+    const abs = resolve(ROOT, rel);
+    if (!existsSync(abs) || !statSync(abs).isFile()) continue;
+    if (mavenCoord.test(readFileSync(abs, 'utf8')) && !isAndroidDependencyPath(rel)) missedCoords.push(rel);
+  }
+  expect(missedGradle).toEqual([]);
+  expect(missedManifests).toEqual([]);
+  expect(missedCoords).toEqual([]);
+  for (const ignored of [
+    'host/android/canvas/src/Player.kt',
+    'host/android/README.md',
+    'host/other/build.gradle.kts',
+    'game/twins/three/android/app/build.gradle.kts',
+    'packages/camera/package.json',
+    'packages/camera/android/Camera.kt',
+    'scripts/paths.mjs',
+  ]) {
+    expect(isAndroidDependencyPath(ignored), ignored).toBe(false);
+  }
+});
+
+test('androidDependencyNotice checks every watched file kind, eligibility guard, and hostile Git environment', () => {
+  const refresh = `so run \`${APP_ANDROID_LOCK_COMMAND}\` to refresh the app's Gradle lock.`;
+  const changedNotice = `Exact's Android dependency files changed, ${refresh}`;
+  const unknownNotice = `Exact could not compare Android dependency files with the previous checkout, ${refresh}`;
+
+  const parent = realpathSync(mkdtempSync(resolve(tmpdir(), 'exact-android-notice-')));
+  const repo = resolve(parent, 'sdk'), app = resolve(parent, 'app');
+  const gitEnv = fixtureGitEnv(parent);
+  const write = (file, text) => { mkdirSync(dirname(file), { recursive: true }); writeFileSync(file, text); };
+  const commit = (file, contents) => {
+    write(resolve(repo, file), contents);
+    runFixtureGit(repo, gitEnv, 'add', '-f', '--', file);
+    runFixtureGit(repo, gitEnv, 'commit', '-qm', `Edit ${file}`);
+    return runFixtureGit(repo, gitEnv, 'rev-parse', 'HEAD');
+  };
+  const files = [
+    ['host/android/settings.gradle.kts', '// a\n', true],
+    ['host/android/build.gradle.kts', '// a\n', true],
+    ['host/android/nested/build.gradle', '// a\n', true],
+    ['host/android/nested/settings.gradle', '// a\n', true],
+    ['host/android/gradle/libs.versions.toml', '# a\n', true],
+    ['host/android/gradle/custom-catalog.toml', '# a\n', true],
+    ['host/android/gradle.properties', '# a\n', true],
+    ['host/android/gradle/wrapper/gradle-wrapper.properties', '# a\n', true],
+    ['packages/camera/android/exact.json', '{"maven":["androidx.camera:camera-camera2:1.6.2"]}\n', true],
+    ['scripts/agent-android.mjs', "const car = 'androidx.car.app:app:1.7.0';\n", true],
+    ['scripts/android-manifest.mjs', '// a\n', true],
+    ['scripts/android-maven.mjs', '// a\n', true],
+    ['host/android/canvas/src/Player.kt', '// a\n', false],
+    ['host/other/build.gradle.kts', '// a\n', false],
+    ['packages/camera/package.json', '{"version":"0.1.0"}\n', false],
+    ['scripts/paths.mjs', '// a\n', false],
+  ];
+  try {
+    withEnv(gitEnv, () => {
+      mkdirSync(repo); mkdirSync(app);
+      runFixtureGit(repo, gitEnv, 'init', '-q');
+      for (const [file, contents] of files) write(resolve(repo, file), contents);
+      runFixtureGit(repo, gitEnv, 'add', '-f', '--', ...files.map(([file]) => file));
+      runFixtureGit(repo, gitEnv, 'commit', '-qm', 'Initial');
+      const before = runFixtureGit(repo, gitEnv, 'rev-parse', 'HEAD');
+      const blobSha = runFixtureGit(repo, gitEnv, 'rev-parse', 'HEAD:scripts/paths.mjs');
+      const manifest = resolve(app, 'app.json'), lock = resolve(app, 'gradle.lockfile');
+      const androidManifest = { name: 'App', app: { id: 'dev.exact.app', name: 'App' }, host: { android: {} } };
+      writeFileSync(manifest, JSON.stringify(androidManifest));
+      writeFileSync(lock, 'empty=\n');
+
+      let current = before;
+      for (const [file, contents, watched] of files) {
+        const next = commit(file, contents.includes('1.7.0') ? contents.replace('1.7.0', '1.7.1')
+          : contents.includes('1.6.2') ? contents.replace('1.6.2', '1.6.3')
+          : contents.includes('0.1.0') ? contents.replace('0.1.0', '0.1.1')
+          : contents.replace('a', 'b'));
+        expect(androidDependencyNotice(app, repo, current, next), file).toBe(watched ? changedNotice : null);
+        current = next;
+      }
+
+      // Eligibility and unknown-pin guards.
+      expect(androidDependencyNotice(app, repo, current, current)).toBeNull();
+      expect(androidDependencyNotice(app, repo, null, current)).toBe(unknownNotice);
+      expect(androidDependencyNotice(app, repo, 'f'.repeat(40), current)).toBe(unknownNotice);
+      expect(androidDependencyNotice(app, repo, '--stat', current)).toBe(unknownNotice);
+      expect(androidDependencyNotice(app, repo, blobSha, current)).toBe(unknownNotice);
+      expect(androidDependencyNotice(app, repo, before, null)).toBe(unknownNotice);
+
+      // An SDK copy without .git nested inside an enclosing Git repo cannot silently borrow the enclosing history.
+      const nestedCopy = resolve(repo, 'nested/copy');
+      mkdirSync(nestedCopy, { recursive: true });
+      const unrelated = commit('scripts/paths.mjs', '// c\n');
+      expect(androidDependencyNotice(app, nestedCopy, current, unrelated)).toBe(unknownNotice);
+
+      writeFileSync(manifest, JSON.stringify({ ...androidManifest, host: { linux: {} } }));
+      expect(androidDependencyNotice(app, repo, before, current)).toBeNull();
+      writeFileSync(manifest, '{not json');
+      expect(androidDependencyNotice(app, repo, before, current)).toBeNull();
+      writeFileSync(manifest, JSON.stringify(androidManifest));
+      rmSync(lock);
+      expect(androidDependencyNotice(app, repo, before, current)).toBeNull();
+      writeFileSync(lock, 'empty=\n');
+
+      // Hostile Git environment matrix: local replacement, pathspec/diff overrides, broken ~/.gitconfig with
+      // GIT_CONFIG_GLOBAL disabled, and XDG ignores cannot suppress the notice.
+      runFixtureGit(repo, gitEnv, 'replace', before, current);
+      const badHome = resolve(parent, 'bad-home');
+      mkdirSync(resolve(badHome, '.config/git'), { recursive: true });
+      writeFileSync(resolve(badHome, '.gitconfig'), '[core]\n\tabbrev = 3\n[diff]\n\texternal = /bin/false\n');
+      writeFileSync(resolve(badHome, '.config/git/ignore'), '*.kts\n*.toml\n*.json\n*.mjs\n*.txt\ngradle.properties\n');
+      const disabledConfig = process.platform === 'win32' ? resolve(parent, '.git-home/disabled.gitconfig') : '/dev/null';
+      if (process.platform === 'win32') writeFileSync(disabledConfig, '');
+      const probeScript = `import { androidDependencyNotice } from ${JSON.stringify(import.meta.resolve('./android-maven.mjs'))};
+        console.log(JSON.stringify(androidDependencyNotice(${JSON.stringify(app)}, ${JSON.stringify(repo)}, ${JSON.stringify(before)}, ${JSON.stringify(current)})));`;
+      try {
+        for (const extra of [
+          { GIT_LITERAL_PATHSPECS: '1' },
+          { GIT_NOGLOB_PATHSPECS: '1' },
+          { GIT_ICASE_PATHSPECS: '1' },
+          { GIT_DIFF_OPTS: '-w', GIT_EXTERNAL_DIFF: '/bin/false' },
+          { GIT_DIFF_OPTS: '--quiet' },
+          { HOME: badHome, USERPROFILE: badHome, XDG_CONFIG_HOME: resolve(badHome, '.config'), GIT_CONFIG_GLOBAL: disabledConfig },
+        ]) {
+          const probe = spawnSync(process.execPath, ['-e', probeScript], {
+            encoding: 'utf8',
+            timeout: 5_000,
+            env: { ...gitEnv, ...extra },
+          });
+          expect(probe.status, `${JSON.stringify(extra)}: ${probe.stderr}`).toBe(0);
+          expect(JSON.parse(probe.stdout), JSON.stringify(extra)).toBe(changedNotice);
+        }
+      } finally {
+        runFixtureGit(repo, gitEnv, 'replace', '-d', before);
+      }
+
+      // Real repository history checks when the checkout is not shallow.
+      const hasCommit = ref => spawnSync('git', ['-C', ROOT, '--git-dir=.git', 'cat-file', '-e', `${ref}^{commit}`], { env: gitEnv }).status === 0;
+      const rev = ref => runFixtureGit(ROOT, gitEnv, '--git-dir=.git', 'rev-parse', ref);
+      if (hasCommit('805ebb52') && hasCommit('a2198f057')) {
+        expect(androidDependencyNotice(app, ROOT, rev('805ebb52'), rev('a2198f057'))).toBe(changedNotice);
+      }
+      if (hasCommit('80b1a2613~1') && hasCommit('80b1a2613')) {
+        expect(androidDependencyNotice(app, ROOT, rev('80b1a2613~1'), rev('80b1a2613'))).toBe(changedNotice);
+      }
+    });
+  } finally {
+    rmSync(parent, { recursive: true, force: true });
+  }
+});

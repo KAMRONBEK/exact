@@ -22,6 +22,7 @@ import { drivable, engineTests } from '../../scripts/coverage.mjs';
 import { declaration, deferred, fixture, requestClock, source, timedRequests } from './glue-fixture.mjs';
 import { inputFixtureSource } from './tests/glue-fixture.mjs';
 import { parseSync } from 'rolldown/utils';
+import { parseFaults } from './faults.js';
 
 const engineTest = await engineTests();
 const compiler = resolve(process.env.CARGO_TARGET_DIR ?? fileURLToPath(new URL('../../target', import.meta.url)), 'debug', process.platform === 'win32' ? 'contract.exe' : 'contract');
@@ -919,7 +920,7 @@ test('a pressable that is no button activates by Enter or Space', () => {
 
 // @ref LLP 1043.000 §3 D7/D8 — optional host code cannot gate data readiness.
 const checkpoint = () => new Promise(resolve => setImmediate(resolve));
-async function startupFixture(rustOnly = false, served = null, timerFirst = false, refuseWindowRead = false) {
+async function startupFixture(rustOnly = false, served = null, timerFirst = false, refuseWindowRead = false, launchFaults) {
   const windowKey = WINDOW_STATE + 'selection', stored = [];
   const sessionStorage = { length: 1, key: () => windowKey, getItem(key) {
     if (refuseWindowRead) throw new Error('storage unavailable');
@@ -936,7 +937,8 @@ async function startupFixture(rustOnly = false, served = null, timerFirst = fals
     root: { dataset: {}, setAttribute(key, value) { this[key] = value; } },
     views: new Map(), retiredViews: new WeakSet(), authoredDisabled: new WeakMap(),
     inputReady: false, inputHandlers: null, wasm: null, memory: null, logicInfo: null,
-    moduleLoader: null, activeModule: null, timerFactory: null, agentMode: false, agentKeepsStore: true, // glue.js: !agentMode || ?storage
+    moduleLoader: null, activeModule: null, timerFactory: null, agentMode: launchFaults !== undefined, agentKeepsStore: true, // glue.js: !agentMode || ?storage
+    launchURL: () => new URL('https://fixture.invalid/?agent=1&failFetch=1'),
     performance: { now: () => 1 }, t0: 0, URL, localStorage: { length: 0 }, WINDOW_STATE, sessionStorage, writeIn: value => value, AbortController,
     document: { querySelectorAll: () => [] }, // no preload: the glue fetches ./app.wasm
     fetch: async () => ({}), WebAssembly: { instantiateStreaming: async () => ({ instance: { exports } }), Module: { customSections: () => [], imports: () => [] } },
@@ -948,6 +950,7 @@ async function startupFixture(rustOnly = false, served = null, timerFirst = fals
     resolveModuleReady: () => events.push('ready'), page: served && { holding: true, early: [] }, pageNative: undefined, track: promise => promise, log() {}, // the input piece's journal (a cancelled pan's line)
     loadAfterPaint(file) {
       loads.push(file);
+      if (file === './faults.js') return Promise.resolve({ faultsJson: () => parseFaults(launchFaults) });
       if (file === './input-glue.js') return input.promise;
       if (file === './timer-glue.js') return timer.promise;
       if (file === './module-glue.js') return Promise.resolve({ baked: () => data.promise, prepare: async () => ({ id: 0 }) });
@@ -971,6 +974,11 @@ async function startupFixture(rustOnly = false, served = null, timerFirst = fals
   const activation = frames.shift()(); expect(timeouts.map(([, ms]) => ms)).toEqual([1000]); expect(timeouts[0][0]()).toBe(activation); if (early) expect(activation).toBe(early); // one activation, whichever comes first
   return { f, data, input, timer, activation };
 }
+
+test('wasm startup refuses an unknown launch fault before boot', async () => {
+  const table = '/feed\t-\t-\t0\t1\t{"sourceHold":true}\t0';
+  await expect(startupFixture(true, null, false, false, table)).rejects.toThrow('fault entry kind `sourceHold` is unavailable');
+});
 
 test('a window storage read failure warns and boot reaches the first frame', async () => {
   await startupFixture(true, null, false, true);

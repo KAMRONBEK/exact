@@ -4,7 +4,44 @@
 // bidirectional reserved-group denylist; no overlapping groups across distinct repository URLs; and
 // non-empty merged `maven` coordinates.
 
+import { spawnSync } from 'node:child_process';
+import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+
+export const APP_ANDROID_LOCK_COMMAND = 'bun exact.mjs android --write-locks';
+
+// Every checkout file that declares Android Gradle/Maven dependencies or selects which dependencies an APK links:
+// Gradle build, settings, version catalog, and properties files under host/android/; bundled package Android manifests
+// (`packages/**/android/exact.json`); and Exact's Android packager and dependency-selection scripts.
+const ANDROID_DEPENDENCY_PATH = /^(?:host\/android\/(?:.*\/)?(?:[^/]+\.(?:gradle(?:\.kts)?|toml)|gradle(?:-wrapper)?\.properties)|packages\/.+\/android\/exact\.json|scripts\/(?:agent-android|android-manifest|android-maven)\.mjs)$/;
+const COMMIT_SHA = /^[0-9a-f]{40}$/;
+
+export const isAndroidDependencyPath = path => typeof path === 'string' && ANDROID_DEPENDENCY_PATH.test(path);
+
+export function androidDependencyNotice(dir, checkout, previous, current) {
+  const validPrevious = typeof previous === 'string' && COMMIT_SHA.test(previous);
+  const validCurrent = typeof current === 'string' && COMMIT_SHA.test(current);
+  if ((validPrevious && previous === current) || !existsSync(resolve(dir, 'gradle.lockfile'))) return null;
+  let manifest;
+  try { manifest = JSON.parse(readFileSync(resolve(dir, 'app.json'), 'utf8')); }
+  catch { return null; } // An unreadable manifest cannot establish Android eligibility.
+  if (!manifest?.host || typeof manifest.host !== 'object' || !Object.hasOwn(manifest.host, 'android')) return null;
+
+  let changed = null;
+  if (validPrevious && validCurrent) {
+    // Plumbing `diff-tree` compares commit trees by OID without pathspecs or porcelain diff drivers,
+    // and `--git-dir=.git` keeps an SDK copy without `.git` from silently reading an enclosing repo.
+    const diff = spawnSync(
+      'git',
+      ['-C', checkout, '--git-dir=.git', '--no-replace-objects', 'diff-tree', '-r', '--no-renames', '--name-only', '-z', `${previous}^{commit}`, `${current}^{commit}`],
+      { encoding: 'utf8', timeout: 5_000, maxBuffer: 64 << 20, env: { ...process.env, GIT_NO_LAZY_FETCH: '1' } },
+    );
+    if (diff.status === 0) changed = diff.stdout.split('\0').some(isAndroidDependencyPath);
+  }
+  if (changed === false) return null;
+  const reason = changed === true ? "Exact's Android dependency files changed" : 'Exact could not compare Android dependency files with the previous checkout';
+  return `${reason}, so run \`${APP_ANDROID_LOCK_COMMAND}\` to refresh the app's Gradle lock.`;
+}
 
 /** Platform and host Maven groups that custom repositories can never match or cover as a super-prefix. */
 export const RESERVED_MAVEN_GROUPS = [

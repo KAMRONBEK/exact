@@ -267,6 +267,9 @@ pub struct Projection {
     pub(crate) sheet_modals: BTreeMap<ViewId, SheetModal>,
     /// True while `project_navigation` runs `project_bars` before a commit's layout.
     pub(crate) from_commit: bool,
+    /// Authored custom tablist (`appearance="none"` under `whole_auto`) and the frame its edge
+    /// cover was last projected from, so a post-layout frame change re-projects it.
+    pub(crate) authored_tablist: Option<(ViewId, exact_kernel::Frame)>,
 }
 
 /// Modal route metadata captured during bar projection for a route presented in a sheet.
