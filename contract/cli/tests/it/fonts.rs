@@ -564,6 +564,42 @@ fn runner_interns_a_runtime_family_above_plan_stacks() {
     assert_eq!(family(&runner) as usize, count);
 }
 
+/// An enum family is a string at run time, so it is interned as a string
+/// state's is, and an option of one is admitted as an option of a string.
+#[test]
+fn runner_interns_an_enum_family_as_a_string_one() {
+    let plan = contract::compile(
+        "component App\n  state family: enum<\"Arial\", \"Menlo\"> = \"Arial\"\n  action pick(name: enum<\"Arial\", \"Menlo\">)\n    family = name\n  view\n    text \"Mmmm\" font-family=family testId=\"sample\"\n",
+    )
+    .unwrap();
+    let count = plan.stacks.len();
+    let mut runner = Runner::boot(
+        plan,
+        boxed(NoData),
+        Kernel::with_monospace(),
+        Default::default(),
+        "/",
+    )
+    .unwrap();
+    let family = |runner: &Runner<Source>| {
+        let kernel = runner.kernel();
+        kernel
+            .node_by_key(kernel.find_by_test_id("sample")[0])
+            .unwrap()
+            .style
+            .font_family
+    };
+    assert_eq!(family(&runner) as usize, count);
+    assert_eq!(runner.runtime_font_stacks(), ["Arial"]);
+    runner.act("pick", vec![Value::str("Menlo")]).unwrap();
+    assert_eq!(family(&runner) as usize, count + 1);
+    assert_eq!(runner.runtime_font_stacks(), ["Arial", "Menlo"]);
+    contract::compile(
+        "component App\n  state f: option<enum<\"serif\", \"monospace\">> = none\n  view\n    text \"x\" font-family=f\n",
+    )
+    .unwrap();
+}
+
 #[test]
 fn invalid_runtime_family_values_leave_the_inherited_family() {
     let plan = contract::compile(

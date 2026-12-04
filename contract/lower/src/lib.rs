@@ -1272,9 +1272,9 @@ impl<'a> Lowerer<'a> {
                     let (code, ty) = self.typed_code(&stacks, scope, locals)?;
                     // Validated literal choices contain stack ids or string clears.
                     let literal = Self::literal_family_arms(&a.value);
-                    if ty != Ty::String
+                    if !ty.is_string()
                         && !(literal && matches!(ty, Ty::Number | Ty::Unknown))
-                        && !matches!(ty, Ty::Option(ref inner) if **inner == Ty::String)
+                        && !matches!(ty, Ty::Option(ref inner) if inner.is_string())
                     {
                         return err("lower-attr-type", "`font-family` needs a string", a.span);
                     }
@@ -1381,7 +1381,7 @@ impl<'a> Lowerer<'a> {
                 let mut ty = expr::compile(self, &mut asm, value, scope, &mut depth)?;
                 // @ref LLP 1125 D8 — `midiinputs=[…]` as the prop carries it, joined by newlines.
                 if prop == exact_kernel::PropId::MidiInputs
-                    && matches!(&ty, Ty::List(t) if matches!(**t, Ty::String | Ty::Unknown))
+                    && matches!(&ty, Ty::List(t) if matches!(**t, Ty::String | Ty::Enum(_) | Ty::Unknown))
                 {
                     asm.str(self.b.str("\n"));
                     asm.call(exact_plan::Stdlib::Join);

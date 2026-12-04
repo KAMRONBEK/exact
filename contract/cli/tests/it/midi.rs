@@ -49,6 +49,32 @@ fn midi_commands_events_and_inputs_compile() {
     }
 }
 
+/// An enum list is joined for `midiinputs=` as a string list is: an enum is
+/// a string at run time.
+#[test]
+fn an_enum_list_of_midi_inputs_joins_as_a_string_list() {
+    let inputs = |ins: &str| {
+        let src = format!("component A\n  state out = \"\"\n  state ins{ins} = [\"in-1\", \"in-2\"]\n  action heard(e: MIDIMessageEvent)\n    out = e.input\n  view\n    column midimessage=heard midiinputs=ins testId=\"m\"\n");
+        let plan = contract::compile(&src).unwrap_or_else(|e| panic!("{ins}: {e}"));
+        let runner = exact_runner::Runner::boot(
+            plan,
+            boxed(NoData),
+            exact_kernel::Kernel::with_monospace(),
+            Default::default(),
+            "/",
+        )
+        .unwrap();
+        let kernel = runner.kernel();
+        let node = kernel.node_by_key(kernel.find_by_test_id("m")[0]).unwrap();
+        node.props
+            .str(exact_kernel::PropId::MidiInputs)
+            .map(str::to_owned)
+    };
+    let strings = inputs("");
+    assert_eq!(strings.as_deref(), Some("in-1\nin-2"));
+    assert_eq!(inputs(": enum<\"in-1\", \"in-2\">[]"), strings);
+}
+
 #[test]
 fn clock_out_and_clock_in_compile_with_and_without_bpm() {
     let seq = |opts: &str| {
