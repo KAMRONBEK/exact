@@ -13,6 +13,95 @@ use std::collections::BTreeSet;
 type ClassRowsWithFallbacks = (String, Vec<Attr>, BTreeSet<(String, Span)>);
 
 impl Lowerer<'_> {
+    /// Validate and record `file.styles` by name: style rows and styleable
+    /// props only, literal only (the parser holds the second).
+    pub(crate) fn declare_styles(&mut self, file: &contract_syntax::File) {
+        for s in &file.styles {
+            let mut attrs = Vec::with_capacity(s.attrs.len());
+            for a in &s.attrs {
+                if let Err(e) = crate::anchor_inset::style(a) {
+                    self.errors.push(e);
+                    continue;
+                }
+                attrs.push(a.clone());
+                if let Some((query, row)) = media_of(&a.name) {
+                    if !crate::media_rules::is_admitted_style(row, &a.value) {
+                        self.errors.push(LowerError {
+                            id: "lower-media-attr",
+                            message: format!(
+                                "`{row}` cannot be used inside `@media {query}` in `style {}`: `@media` sets CSS style properties only{}",
+                                s.name,
+                                crate::lint::css_hint(row).unwrap_or_default()
+                            ),
+                            span: a.span,
+                        });
+                    }
+                    continue;
+                }
+                // A state part's row is checked as the row it is; which rows a
+                // state takes is the fold's (`states`, LLP 1121 D8).
+                let name = state_of(&a.name).map_or(a.name.as_str(), |(_, row)| row);
+                // Lowering's own row for `:active`'s opacity (LLP 1121 D8).
+                let name = if name == crate::states::PRESS_OPACITY_TO {
+                    ""
+                } else {
+                    name
+                };
+                match tags::attr_valued(name, &a.value) {
+                    Some(AttrTarget::Styles(_) | AttrTarget::Flex | AttrTarget::Shorthand) => {}
+                    Some(AttrTarget::Prop(p)) if p.styleable() => {} // LLP 1069.011 D12, 1081 Q3
+                    Some(_) => self.errors.push(LowerError {
+                        id: "lower-style-attr",
+                        message: format!(
+                            "`{}` cannot be in `style {}`: a style holds style rows and styleable props (`backgroundMaterial`, `glassGroup`, `buttonStyle`) only — no `testId`, no handlers, no other props",
+                            a.name, s.name
+                        ),
+                        span: a.span,
+                    }),
+                    None if a.name.starts_with("--exact-") => {
+                        self.errors.extend(crate::lint::host_name_declared(a));
+                    }
+                    None => {
+                        let hint = (name.is_empty() && !a.name.is_empty())
+                            .then(|| {
+                                "; the press's opacity is `opacity` in an `:active` part (LLP 1121 D8)"
+                                    .to_string()
+                            })
+                            .or_else(|| crate::fields::part_hint(&a.name))
+                            .or_else(|| crate::route_parts::hint(&a.name))
+                            .or_else(|| crate::lint::css_hint(name))
+                            .or_else(|| {
+                                tags::renamed(&a.name).map(|n| {
+                                    if n.starts_with(":active ") {
+                                        crate::lint::active_migration_hint(&a.name, n)
+                                    } else {
+                                        format!("; `{}` is spelled `{n}` here", a.name)
+                                    }
+                                })
+                            })
+                            .or_else(|| {
+                                tags::similar_attr(&a.name, true)
+                                    .map(|n| format!("; did you mean `{n}`?"))
+                            })
+                            .unwrap_or_default();
+                        self.errors.push(LowerError {
+                            id: "lower-unknown-attr",
+                            message: format!("`style {}` has no attribute `{}`{hint}", s.name, a.name),
+                            span: a.span,
+                        });
+                    }
+                }
+            }
+            if self.styles.insert(s.name.clone(), attrs).is_some() {
+                self.errors.push(LowerError {
+                    id: "lower-style-duplicate",
+                    message: format!("`style {}` is declared twice", s.name),
+                    span: s.span,
+                });
+            }
+        }
+    }
+
     /// A node's class rows as attributes ([`rows`]), from this file's styles.
     pub(crate) fn class_rows(
         &self,

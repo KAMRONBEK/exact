@@ -688,6 +688,8 @@ function apply(batch) {
                 }
               });
             }
+          } else if (op.name === "requestFullscreen" && !op.args?.length) {
+            log("requestFullscreen refused: not built on this host yet");
           } else if (op.name === "requestFullscreen") {
             const el = [...views.values()].find((el) => el.id === op.args?.[0] && el.exactMedia);
             if (!el) {

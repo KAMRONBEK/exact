@@ -105,6 +105,18 @@ extension Presenter {
         return true
     }
 
+    nonisolated(unsafe) private static var suppressingAnimation = false
+
+    /// Runs `body` without UIKit animations, avoiding nested `UIView.performWithoutAnimation`
+    /// overhead when already inside a suppressed block.
+    package static func withoutAnimation(_ body: () -> Void) {
+        if suppressingAnimation && !UIView.areAnimationsEnabled { body(); return }
+        let outer = suppressingAnimation
+        suppressingAnimation = true
+        defer { suppressingAnimation = outer }
+        UIView.performWithoutAnimation(body)
+    }
+
     /// Makes `change` to `view` (its op, its frame, its parts' layout) inside
     /// the animation UIKit has open around it only if the last frame showed
     /// the view; otherwise, an animation open or not, with UIKit's animations
@@ -112,7 +124,7 @@ extension Presenter {
     package func moveOrPlace(_ view: @autoclosure () -> NodeView?, _ change: () -> Void) {
         if Presenter.animationMayBeOpen, view().map(showed) == true { return change() }
         // With no animation open too: a UIKit control laid out with animations on animates its own parts
-        UIView.performWithoutAnimation(change)
+        Presenter.withoutAnimation(change)
     }
 
     /// Whether UIKit has an animation open, or may (`inPaneLayout`).

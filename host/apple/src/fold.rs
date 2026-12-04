@@ -153,7 +153,7 @@ impl<D: DataSource> Host<D> {
         let _roles = self.runner.bind_roles(); // Its own (LLP 1121 stage 5).
                                                // @ref LLP 1039 D2 — merge re-answer and relayout, once.
         let size = Some(self.read_size((width, height)));
-        let receipt = match self.runner.set_view(size, keyboard, None) {
+        let receipt = match self.runner.set_view(size, keyboard, None, None) {
             Ok(receipt) => receipt,
             Err(e) => {
                 return self.geometry_refused(
@@ -345,7 +345,7 @@ impl<D: DataSource> Host<D> {
             None => {
                 // A window that widened beside a page that did not: the width read follows it
                 let read = screen.is_some().then(|| self.read_size(self.viewport));
-                match self.runner.set_view(read, keyboard, None) {
+                match self.runner.set_view(read, keyboard, None, None) {
                     Ok(Some(receipt)) => {
                         return self.commit_into(
                             &[Timed {

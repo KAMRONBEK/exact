@@ -1,6 +1,6 @@
 use exact_kernel::Rect;
 use exact_painted::Presenter;
-use exact_runner::{viewport::DisplayMode, DataSource};
+use exact_runner::DataSource;
 use std::{cell::Cell, mem::size_of, rc::Rc};
 use windows_sys::Win32::{
     Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
@@ -24,11 +24,12 @@ use windows_sys::Win32::{
             GetClientRect, GetWindowLongW, GetWindowRect, IsWindowVisible, IsZoomed, SendMessageW,
             SetWindowPos, GWL_EXSTYLE, GWL_STYLE, HTCAPTION, HTCLIENT, HTCLOSE, HTMAXBUTTON,
             HTMINBUTTON, HTTOP, HTTOPLEFT, HTTOPRIGHT, NCCALCSIZE_PARAMS, SM_CXPADDEDBORDER,
-            SM_CXSIZE, SM_CXSIZEFRAME, SM_CYCAPTION, SM_CYSIZEFRAME, SWP_FRAMECHANGED,
+            SM_CXSIZE, SM_CXSIZEFRAME, SM_CYCAPTION, SM_CYSIZEFRAME, STYLESTRUCT, SWP_FRAMECHANGED,
             SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, TITLEBARINFOEX, WINDOWPOS,
             WM_ACTIVATE, WM_DPICHANGED, WM_DWMCOMPOSITIONCHANGED, WM_GETTITLEBARINFOEX,
             WM_NCCALCSIZE, WM_NCDESTROY, WM_NCHITTEST, WM_SETTINGCHANGE, WM_SHOWWINDOW, WM_SIZE,
-            WM_THEMECHANGED, WM_WINDOWPOSCHANGING, WS_EX_LAYOUTRTL, WS_EX_NOREDIRECTIONBITMAP,
+            WM_STYLECHANGED, WM_THEMECHANGED, WM_WINDOWPOSCHANGING, WS_CAPTION, WS_EX_LAYOUTRTL,
+            WS_EX_NOREDIRECTIONBITMAP,
         },
     },
 };
@@ -49,6 +50,7 @@ struct Frame {
     repaint: Cell<bool>,
     dpi_caption: Cell<i32>,
     enabled: Cell<bool>,
+    caption: Cell<bool>,
 }
 
 impl Frame {
@@ -57,7 +59,11 @@ impl Frame {
     }
 
     unsafe fn refresh(&self, hwnd: HWND) {
-        let next = unsafe { geometry(hwnd) };
+        let next = self
+            .caption
+            .get()
+            .then(|| unsafe { geometry(hwnd) })
+            .flatten();
         if self.geometry.replace(next).and_then(|g| g.buttons) != next.and_then(|g| g.buttons) {
             self.repaint.set(true);
         }
@@ -140,6 +146,9 @@ impl TitleBar {
             repaint: Cell::new(false),
             dpi_caption: Cell::new(0),
             enabled: Cell::new(false),
+            caption: Cell::new(
+                unsafe { GetWindowLongW(hwnd, GWL_STYLE) } as u32 & WS_CAPTION == WS_CAPTION,
+            ),
         });
         let source = frame.clone();
         let bar = Self {
@@ -177,28 +186,15 @@ impl TitleBar {
         if self.frame.repaint.replace(false) {
             presenter.repaint();
         }
-        let area = self.frame.geometry.get().map(Geometry::logical_area);
-        let kernel = presenter.host_mut().runner_mut().kernel_mut();
-        let changed_area = kernel.env().titlebar_area != area;
-        if changed_area {
-            let env = kernel.env().with_titlebar_area(area);
-            kernel
-                .set_env(env)
-                .map_err(|error| format!("title bar: {error:?}"))?;
-        }
-        let mut preferences = presenter.host().runner().viewport().preferences;
-        let mode = if self.frame.enabled.get() {
-            DisplayMode::WindowControlsOverlay
-        } else {
-            DisplayMode::Standalone
-        };
-        if preferences.display_mode != mode {
-            preferences.display_mode = mode;
-            if let Some(error) = presenter.set_preferences(preferences) {
-                return Err(error);
-            }
-        }
-        Ok(changed_frame || changed_area)
+        Ok(changed_frame)
+    }
+
+    pub(super) fn area(&self) -> Option<Rect> {
+        self.frame.geometry.get().map(Geometry::logical_area)
+    }
+
+    pub(super) fn enabled(&self) -> bool {
+        self.frame.enabled.get()
     }
 
     pub(super) fn clear_gdi(&self, pixels: &mut [u32], width: usize) {
@@ -244,12 +240,12 @@ pub(super) fn refit_replacement(
     let Some(bar) = titlebar.as_ref() else {
         return Ok(false);
     };
-    let changed =
-        previous != presenter.host().runner().generation() && bar.fit(window, presenter)?;
-    if changed {
+    if previous != presenter.host().runner().generation() {
+        bar.fit(window, presenter)?;
         window.request_redraw();
+        return Ok(true);
     }
-    Ok(changed)
+    Ok(false)
 }
 
 fn hwnd(window: &Window) -> Option<HWND> {
@@ -520,7 +516,19 @@ unsafe extern "system" fn message(
             return DefSubclassProc(hwnd, msg, wparam, lparam);
         }
         let frame = &*(data as *const Frame);
-        if !frame.enabled.get() {
+        if msg == WM_STYLECHANGED && wparam as i32 == GWL_STYLE {
+            let caption = (*(lparam as *const STYLESTRUCT)).styleNew & WS_CAPTION == WS_CAPTION;
+            frame.caption.set(caption);
+            if !caption && frame.geometry.replace(None).is_some() {
+                frame.repaint.set(true);
+            } else if caption && frame.enabled.get() {
+                let result = DefSubclassProc(hwnd, msg, wparam, lparam);
+                extend_frame(hwnd);
+                frame.refresh(hwnd);
+                return result;
+            }
+        }
+        if !frame.enabled.get() || !frame.caption.get() {
             return DefSubclassProc(hwnd, msg, wparam, lparam);
         }
         if msg == WM_NCCALCSIZE && wparam != 0 {

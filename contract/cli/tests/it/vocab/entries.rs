@@ -185,3 +185,51 @@ fn listed_keywords_compile_and_refused_ones_are_named() {
         contract::compile(&at("buttonStyle", v)).unwrap_or_else(|e| panic!("{v}: {e}"));
     }
 }
+
+#[test]
+fn top_and_bottom_vocab_list_anchor_rows_and_native_host_gaps() {
+    for (attr, anchor_row) in [("top", "anchor_top"), ("bottom", "anchor_bottom")] {
+        let one: Value = serde_json::from_str(&stdout(&vocab(&["--json", attr]))).unwrap();
+        let rows = one["attribute"]["rows"].as_array().unwrap();
+        assert_eq!(rows.len(), 2, "{one}");
+        assert_eq!(rows[0]["row"], attr, "{one}");
+        assert!(rows[0].get("hosts").is_none(), "{one}");
+        assert_eq!(rows[1]["row"], anchor_row, "{one}");
+        assert_eq!(rows[1]["codec"], "anchorInset", "{one}");
+        assert_eq!(
+            rows[1]["values"],
+            serde_json::json!(["anchor(top)", "anchor(center)", "anchor(bottom)"]),
+            "{one}"
+        );
+        let hosts: Vec<_> = rows[1]["hosts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|h| (h["host"].as_str().unwrap(), h["fidelity"].as_str().unwrap()))
+            .collect();
+        assert_eq!(
+            hosts,
+            [
+                ("ios", "none"),
+                ("macos", "none"),
+                ("linux", "none"),
+                ("windows", "none"),
+                ("android", "none"),
+            ],
+            "{one}"
+        );
+        let text = stdout(&vocab(&[attr]));
+        assert!(
+            text.contains(anchor_row)
+                && text.contains("ios, macos, linux, windows, android: not drawn:")
+                && text.contains("no gap is recorded for the other hosts"),
+            "{text}"
+        );
+    }
+    let val: Value = serde_json::from_str(&stdout(&vocab(&["--json", "anchor(bottom)"]))).unwrap();
+    assert_eq!(
+        val["valueOf"],
+        serde_json::json!(["bottom", "top"]),
+        "{val}"
+    );
+}

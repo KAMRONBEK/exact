@@ -146,8 +146,7 @@ fn deliver_document<D: DataSource>(p: &mut Presenter<D>, path: String) {
     }
 }
 
-/// The app's bare `focus()` and `hideWindow()`, carried to the loop's next
-/// turn, since the presenter asks them from inside its own.
+/// Window commands go to the loop's next turn so native messages land outside the presenter borrow.
 pub(super) fn window_commands<D: DataSource>(
     p: &mut Presenter<D>,
     proxy: &EventLoopProxy<crate::accessibility::Event>,
@@ -156,6 +155,12 @@ pub(super) fn window_commands<D: DataSource>(
     p.set_window_focuser(move || drop(focus.send_event(crate::accessibility::Event::Focus)));
     let hide = proxy.clone();
     p.set_window_hider(move || drop(hide.send_event(crate::accessibility::Event::Hide)));
+    let fullscreen = proxy.clone();
+    p.set_window_fullscreen(move |enter| {
+        fullscreen
+            .send_event(crate::accessibility::Event::Fullscreen(enter))
+            .map_err(|_| "the window's event loop has ended".to_owned())
+    });
 }
 
 impl<D: DataSource + Default + 'static> App<D> {
@@ -191,8 +196,7 @@ impl<D: DataSource + Default + 'static> App<D> {
             return self.hide();
         }
         if let Some(p) = self.presenter.as_mut().filter(|_| !self.closing) {
-            p.advance(self.started.elapsed().as_secs_f64() * 1000.);
-            let now = p.host().now();
+            let now = Self::input_time(p, self.started, self.config.agent);
             if !p.before_unload(now) {
                 // What the handler committed (its question) is drawn.
                 if let Some(window) = &self.window {
@@ -260,8 +264,7 @@ impl<D: DataSource + Default + 'static> App<D> {
         let Some(p) = self.presenter.as_mut() else {
             return false;
         };
-        p.advance(self.started.elapsed().as_secs_f64() * 1000.);
-        let now = p.host().now();
+        let now = Self::input_time(p, self.started, self.config.agent);
         if p.before_unload(now) {
             return false;
         }
@@ -279,6 +282,7 @@ impl<D: DataSource + Default + 'static> App<D> {
         }
         window.set_visible(false);
         self.hidden = true;
+        self.sync_fullscreen(None, crate::fullscreen::UpdateSource::Command);
         self.caret.clear();
         self.tooltip.clear();
         self.tell_page(|page| {
@@ -310,6 +314,8 @@ impl<D: DataSource + Default + 'static> App<D> {
             if self.pending_show.is_none() {
                 window.set_visible(true);
             }
+            // Restore the saved placement while DWM still conceals this first frame.
+            self.sync_fullscreen(None, crate::fullscreen::UpdateSource::Command);
             // A page put away comes back (`pageshow` with `persisted`); a
             // hidden launch's window shows for the first time, no restore.
             self.tell_page(|page| {
@@ -328,6 +334,7 @@ impl<D: DataSource + Default + 'static> App<D> {
         }
         if window.is_minimized() == Some(true) {
             window.set_minimized(false);
+            self.sync_fullscreen(None, crate::fullscreen::UpdateSource::Command);
         }
         window.focus_window();
         window.request_redraw();
@@ -376,7 +383,7 @@ impl<D: DataSource + Default + 'static> App<D> {
                 Handed::Open(items) => {
                     self.bring_forward();
                     if let Some(p) = &mut self.presenter {
-                        p.advance(self.started.elapsed().as_secs_f64() * 1000.);
+                        Self::input_time(p, self.started, self.config.agent);
                         for item in items {
                             match item {
                                 Activation::Document(path) => deliver_document(p, path),
@@ -406,21 +413,9 @@ impl<D: DataSource + Default + 'static> App<D> {
             self.minimized || self.occluded || self.hidden,
             !self.focused,
         );
-        self.scale = window.scale_factor();
         if !self.minimized {
-            if let Some(bar) = &self.titlebar {
-                if let Err(error) = bar.fit(window, p) {
-                    eprintln!("exact-windows: {error}");
-                }
-            }
-            // A resize of the window is a native change, which renews the budget (LLP 1123 D6)
-            let scale = self.scale as f32;
-            let viewport = (size.width as f32 / scale, size.height as f32 / scale);
-            let now = self.started.elapsed().as_secs_f64() * 1000.;
-            if let Some(error) = p.person_resized(now, viewport, scale) {
-                eprintln!("exact-windows: resize: {error}");
-            }
             window.request_redraw();
         }
+        self.sync_fullscreen(None, crate::fullscreen::UpdateSource::External);
     }
 }

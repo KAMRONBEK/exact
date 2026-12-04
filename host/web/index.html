@@ -402,6 +402,9 @@
      `popover_position`). Open, the popover is the browser's `fixed`, as one with no position is. */
   @property --exact-popover-position { syntax: "*"; inherits: false; }
   #exact-root [popover]:popover-open { --exact-popover-position: fixed; }
+  #exact-root [popover][data-exact-anchor-inset] { position-anchor: auto; position-visibility: always; inset: auto; margin: 0; width: auto; height: auto; }
+  /* Open anchor-inset popovers stay viewport-fixed over control resets and `-exact-hit-slop`. */
+  #exact-root [popover][data-exact-anchor-inset]:popover-open { position: fixed !important; }
   dialog:not([open]) { display: none !important; }
   #exact-root dialog[data-exact-dismissing]:not([data-exiting]) { animation: none !important; }
   @media (prefers-reduced-motion: no-preference) {

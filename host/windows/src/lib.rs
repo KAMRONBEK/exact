@@ -23,6 +23,9 @@ mod displays;
 mod edit_menu;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod file_dialog;
+#[cfg(any(windows, test))]
+#[cfg_attr(windows, allow(unsafe_code))]
+mod fullscreen;
 #[cfg(windows)]
 mod icon;
 #[cfg(windows)]
@@ -61,6 +64,9 @@ mod url;
 mod wheel;
 #[cfg(windows)]
 mod window;
+#[cfg(all(test, not(windows)))]
+#[path = "window/agent.rs"]
+mod window_agent;
 
 #[cfg(windows)]
 fn shell_path(path: &std::path::Path) -> windows::core::Result<windows::core::HSTRING> {

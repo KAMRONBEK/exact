@@ -866,7 +866,12 @@ Each entry requires an `https://` URL (without credentials, query, or fragment) 
   user home of their own with nothing resolved in it, as a fresh machine's is: from a warm cache Gradle fetches fewer
   files than a fresh machine verifies (a BOM's `.module` beside its `.pom`), so checksums written there fail a fresh
   build. That home keeps the user home's `gradle.properties` and init scripts and links its wrapper distributions; the
-  write downloads the graph once, without a daemon, and the home is removed after. Without the two files, an app whose
+  write downloads the graph once, without a daemon, and the home is removed after. AGP resolves
+  `com.android.tools.build:aapt2` with only the running host's OS classifier (`linux`, `osx` or `windows`), and Gradle's
+  `--write-verification-metadata` records only artifacts resolved during that run ([Verifying dependencies](https://docs.gradle.org/current/userguide/dependency_verification.html)).
+  While writing verification metadata, `:app` resolves all three `aapt2` classifiers in detached, unlocked configurations
+  so Gradle downloads, checks and writes every host's jar checksum (sorted by artifact name, with LF line endings) without
+  adding `aapt2` to `gradle.lockfile`; locks written on Linux, macOS or Windows verify on all three. Without the two files, an app whose
   modules or own Kotlin name libraries is refused before Gradle runs. The refusal and `exact add` name the directory and
   command: `in <app dir>: bun exact.mjs android --write-locks` when the app has its own launcher, otherwise
   the repository directory and command above, with `EXACT_APP_DIR` set to the app's directory unless it is

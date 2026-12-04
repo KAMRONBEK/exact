@@ -101,8 +101,7 @@ impl<D: DataSource + Default + 'static> App<D> {
         if heard.is_empty() && inputs.is_empty() {
             return;
         }
-        p.advance(self.started.elapsed().as_secs_f64() * 1000.);
-        let now = p.host().now();
+        let now = Self::input_time(p, self.started, self.config.agent);
         for heard in heard {
             match heard {
                 Heard::TaskbarCreated => {
@@ -155,19 +154,19 @@ impl<D: DataSource + Default + 'static> App<D> {
         self.tray_exit(events);
     }
 
-    pub(super) fn tray_access(
+    pub(super) fn tray_access<const DEVELOPMENT: bool>(
         &mut self,
         events: &ActiveEventLoop,
         request: accesskit::ActionRequest,
     ) {
         if let (Some(tray), Some(p)) = (&mut self.tray, &mut self.presenter) {
-            p.advance(self.started.elapsed().as_secs_f64() * 1000.);
+            Self::input_time(p, self.started, self.config.agent);
             if let Some(flyout) = &mut tray.flyout {
                 flyout.access_action(p, request);
             }
         }
         self.tray_exit(events);
-        self.about_to_wait(events);
+        self.about_to_wait::<DEVELOPMENT>(events);
     }
 
     /// The icons and the menu's window as the tree now stands.
@@ -309,11 +308,11 @@ impl<D: DataSource + Default + 'static> App<D> {
     /// The status menu's Exit: `beforeunload` is asked, as for a window's
     /// close, and its question shows in the window; otherwise the app ends.
     fn tray_exit(&mut self, events: &ActiveEventLoop) {
+        let now = self.now();
         let Some(p) = &mut self.presenter else {
             return;
         };
         let flyout = self.tray.as_mut().and_then(|tray| tray.flyout.as_mut());
-        let now = self.started.elapsed().as_secs_f64() * 1000.;
         match tray::exit_status_menu(p, now, || {
             if let Some(flyout) = flyout {
                 flyout.hide();

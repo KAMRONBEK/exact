@@ -10,6 +10,8 @@ use exact_kernel::{NodeKey, NodeType, PropId, ViewId};
 use exact_plan::EventKind;
 use exact_runner::{DataSource, Event};
 
+pub(super) type WindowFullscreen = Box<dyn Fn(bool) -> Result<(), String>>;
+
 /// An iframe's command: its name, arguments, frame and whether its commit carries an identified
 /// input's lineage.
 type FrameCommand = (
@@ -38,6 +40,16 @@ impl<D: DataSource> Presenter<D> {
     /// would end without its window.
     pub fn set_window_hider(&mut self, hide: impl Fn() + 'static) {
         self.window_hider = Some(Box::new(hide));
+    }
+
+    /// Ask the session's window owner to enter or leave full screen.
+    pub fn set_window_fullscreen(&mut self, change: impl Fn(bool) -> Result<(), String> + 'static) {
+        self.window_fullscreen = Some(Box::new(change));
+    }
+
+    /// Declare a window whose owner has yet to implement the commands.
+    pub fn refuse_window_fullscreen(&mut self) {
+        self.set_window_fullscreen(|_| Err("not built on this host yet".into()));
     }
 
     /// Run the last commits' commands (LLP 1005 §3): delivery belongs to the
@@ -286,6 +298,16 @@ impl<D: DataSource> Presenter<D> {
             // The shell's clipboard, and its browser, mail app and dialer.
             "copyText" if self.clipboard.is_some() || self.has_shell() => self.copy_text(&c.args),
             "openURL" if self.has_shell() || self.url_opener.is_some() => self.open_url(&c.args),
+            name @ ("requestFullscreen" | "exitFullscreen") if c.args.is_empty() => {
+                let result = if let Some(change) = &self.window_fullscreen {
+                    change(name == "requestFullscreen")
+                } else {
+                    Err("this host has no window".into())
+                };
+                if let Err(reason) = result {
+                    self.host.log(format!("{name} refused: {reason}"));
+                }
+            }
             // A reader's players take them (LLP 1042.001 §5, piece 4).
             name @ ("fastSeek" | "load" | "requestFullscreen") if cfg!(target_os = "android") => {
                 self.media_command(name, &c.args)
@@ -330,12 +352,12 @@ impl<D: DataSource> Presenter<D> {
                     floats.push((id.to_owned(), reason, c.lineage));
                 }
             }
-            // A window that fades or leaves full screen is the Mac's so far (LLP 1069.010).
+            // A window that fades is the Mac's (LLP 1069.010).
             "panel" => self.host.log("panel unsupported: route panels are available on macOS only"),
             name @ ("setBounds" | "setAspectRatio" | "setWindowAlwaysOnTop" | "setWindowIgnoreMouseEvents") => self.host.log(format!("{name} refused: supported on macOS only")),
-            name @ ("exitFullscreen" | "setWindowOpacity") => self
+            "setWindowOpacity" => self
                 .host
-                .log(format!("{name} refused: the window's full screen and opacity are on the Mac host only")),
+                .log("setWindowOpacity refused: the window's opacity is on the Mac host only"),
             // A window put away with the app still running is a desktop host's
             // (`set_window_hider`, LLP 1133.025 D4).
             "hideWindow" => self.host.log(

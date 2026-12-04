@@ -807,13 +807,13 @@ const planUses = (out) => out && existsSync(resolve(out, 'uses.txt')) ? readFile
 /** How the reader's Gradle wrapper starts on `platform`. Windows cannot run the POSIX `gradlew`, and Bun starts a `.bat`
  * only through cmd.exe, which would reparse every argument: there the JDK runs the wrapper jar with the arguments
  * `gradlew` gives it, JAVA_OPTS and GRADLE_OPTS among them (JAVA_HOME's java, else the one on PATH). */
-export function gradleWrapper(platform = process.platform, env = process.env) {
-  if (platform !== 'win32') return [resolve(READER, 'gradlew')];
+export function gradleWrapper(platform = process.platform, env = process.env, reader = READER) {
+  if (platform !== 'win32') return [resolve(reader, 'gradlew')];
   // gradlew.bat drops the quotes a `set JAVA_HOME="C:\Program Files\…"` stores in the variable.
   const home = env.JAVA_HOME?.replaceAll('"', '');
   const java = home ? resolve(home, 'bin', 'java.exe') : 'java.exe';
   return [java, '-Xmx64m', '-Xms64m', ...jvmOptions(env.JAVA_OPTS, 'JAVA_OPTS'), ...jvmOptions(env.GRADLE_OPTS, 'GRADLE_OPTS'),
-    '-Dorg.gradle.appname=gradlew', '-jar', resolve(READER, 'gradle/wrapper/gradle-wrapper.jar')];
+    '-Dorg.gradle.appname=gradlew', '-jar', resolve(reader, 'gradle/wrapper/gradle-wrapper.jar')];
 }
 
 /** A JVM options variable as java.exe sees it under gradlew.bat, which expands `%JAVA_OPTS% %GRADLE_OPTS%` unquoted onto
@@ -1237,13 +1237,13 @@ export function mavenLocksPresent(app, maven) {
 
 /** Gradle reads verification metadata only from its root project. A build or a lock report holds that
  * location until Gradle exits. The writer resolves cold so a fresh build can verify every download. */
-export function mavenGraph(app, writeLocks, maven, env, repos = []) {
-  const placed = resolve(READER, 'gradle/verification-metadata.xml');
+export function mavenGraph(app, writeLocks, maven, env, repos = [], reader = READER) {
+  const placed = resolve(reader, 'gradle/verification-metadata.xml');
   if (!maven.length) return { args: [], env: {}, kept() {}, done() {} };
   if (writeLocks && repos.length) console.error(mavenRepositoryProvenance(repos));
   const lock = resolve(app.dir, 'gradle.lockfile'), checksums = resolve(app.dir, 'gradle-verification.xml');
-  mkdirSync(resolve(READER, '.gradle'), { recursive: true });
-  const release = takeLock(resolve(READER, '.gradle/verification.lock'), { waitMs: Infinity });
+  mkdirSync(resolve(reader, '.gradle'), { recursive: true });
+  const release = takeLock(resolve(reader, '.gradle/verification.lock'), { waitMs: Infinity });
   let home;
   const done = () => {
     try { rmSync(placed, { force: true }); if (home) rmSync(home, { recursive: true, force: true }); }
@@ -1257,7 +1257,7 @@ export function mavenGraph(app, writeLocks, maven, env, repos = []) {
   return {
     args: [`-Pmaven=${maven.join(',')}`, ...(repos.length ? [`-PmavenRepositories=${JSON.stringify(repos)}`] : []), `-PmavenLock=${lock}`, `-PandroidLockCommand=${androidLockCommand(app)}`, ...(writeLocks ? ['--write-locks', '--write-verification-metadata', 'sha256'] : ['--dependency-verification=strict'])],
     env: home ? { GRADLE_USER_HOME: home } : {},
-    kept() { if (writeLocks && existsSync(placed)) copyFileSync(placed, checksums); },
+    kept() { if (writeLocks && existsSync(placed)) writeFileSync(checksums, readFileSync(placed, 'utf8').replaceAll('\r\n', '\n')); },
     done,
   };
 }

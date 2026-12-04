@@ -19,6 +19,8 @@ pub enum RowValue<'a> {
     AspectFit(&'a crate::ratio::AspectFit),
     /// Ordered invoker-popover flip attempts (LLP 1021 D2).
     PositionTryFallbacks(&'a crate::position_try::PositionTryFallbacks),
+    /// A literal block-axis anchor inset on a popover (LLP 1021 D2).
+    AnchorInset(&'a crate::position_try::anchor::AnchorInset),
     /// `-exact-drag-timeline` (LLP 1057.003).
     DragTimeline(&'a crate::timeline::DragTimeline),
     /// CSS `animation-timeline` (LLP 1057.003).

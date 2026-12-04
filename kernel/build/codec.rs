@@ -335,6 +335,11 @@ fn parse_codec(s: &str) -> Codec {
             variant: "PositionTryFallbacks",
             error: "BadPositionTryFallbacks",
         },
+        "anchor-inset" => Codec::CssValue {
+            path: "crate::position_try::anchor::AnchorInset",
+            variant: "AnchorInset",
+            error: "BadAnchorInset",
+        },
         "timeline-scope" => Codec::CssValue {
             path: "crate::timeline::TimelineScope",
             variant: "TimelineScope",

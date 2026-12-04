@@ -1005,6 +1005,7 @@ fn every_row_writes_its_own_field_and_no_other() {
         StyleValue::Text("y 30deg".into()),
         StyleValue::Text("blur(12px) saturate(1.14)".into()),
         StyleValue::Text("flip-block, flip-inline".into()),
+        StyleValue::Text("anchor(bottom)".into()),
         StyleValue::Text("\"wght\" 650".into()),
         StyleValue::Text("--gap: 8px".into()),
     ];

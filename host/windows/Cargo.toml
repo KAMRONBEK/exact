@@ -8,6 +8,7 @@ publish = false
 
 [dependencies]
 exact-grants = { path = "../../grants" }
+exact-kernel = { path = "../../kernel" }
 exact-painted = { path = "../painted" }
 exact-runner = { path = "../../runner" }
 exact-data = { path = "../../data" }
@@ -26,7 +27,6 @@ ibex2 = { path = "../../vendor/ibex/crates/ibex2", default-features = false }
 exact-ink = { path = "../ink" }
 accesskit_windows = "0.35.2"
 accesskit_winit = { version = "0.34.1", default-features = false, features = ["rwh_06"] }
-exact-kernel = { path = "../../kernel" }
 winit = { version = "0.30", default-features = false, features = ["rwh_06"] }
 softbuffer = { version = "0.4", default-features = false }
 tiny-skia = "0.12"

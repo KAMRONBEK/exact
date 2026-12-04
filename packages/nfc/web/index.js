@@ -94,11 +94,17 @@ function full(record) {
   return { ...bytes(record), records: own ? own.map(bytes) : null };
 }
 
-/** An `NDEFRecordInit` from the seam, its bytes back to a buffer. */
+/** An `NDEFRecordInit` from the seam, its data in the type Web NFC takes for its record type: a `url` or `absolute-url`
+ * record's a string, a `mime`, `unknown` or external record's bytes (https://w3c-cg.github.io/web-nfc/#creating-ndef-record).
+ * Apple and Android take either for every type, so a string or bytes is converted as UTF-8, as they read it. */
 function recordInit(r) {
   const out = { recordType: r.recordType };
   for (const k of ['mediaType', 'id', 'encoding', 'lang']) if (r[k] != null) out[k] = r[k];
-  if (r.data != null) out.data = typeof r.data === 'object' && typeof r.data.base64 === 'string' ? unbase64(r.data.base64) : r.data;
+  if (r.data == null) return out;
+  const data = typeof r.data === 'object' && typeof r.data.base64 === 'string' ? unbase64(r.data.base64) : r.data;
+  if (r.recordType === 'url' || r.recordType === 'absolute-url') out.data = data instanceof Uint8Array ? new TextDecoder().decode(data) : data;
+  else if ((r.recordType === 'mime' || r.recordType === 'unknown' || String(r.recordType).includes(':')) && typeof data === 'string') out.data = new TextEncoder().encode(data);
+  else out.data = data;
   return out;
 }
 

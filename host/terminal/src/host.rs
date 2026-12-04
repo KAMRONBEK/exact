@@ -524,6 +524,9 @@ impl<D: DataSource> Host<D> {
                 ) => self.runner.log(format!(
                     "{name} refused: the terminal has no application window"
                 )),
+                (name @ ("requestFullscreen" | "exitFullscreen"), None) => self
+                    .runner
+                    .log(format!("{name} refused: this host has no window")),
                 ("panel", _) => self
                     .runner
                     .log("panel unsupported: the terminal has no application window"),

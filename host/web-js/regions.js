@@ -12,9 +12,14 @@ const REGION = /^-exact-(?:safe-area-corners|layout-margins(?:-corners)?|readabl
 export const regions = text => cssNames(text);
 
 /** Resolve named lengths and layout regions at CSS identifier boundaries. Strings, URLs and comments keep their text. */
-export function cssNames(text, names) {
+export const cssNames = (text, names) => readCssWords(text, names);
+
+/** Whether `text` contains a CSS function token named `name` (case-insensitive, escapes decoded, ignoring comments/strings/URLs). */
+export const hasCssFunction = (text, name) => readCssWords(text, null, name) === null;
+
+function readCssWords(text, names, functionName) {
   // A named length needs a hyphen or an escape; most numeric values pass through.
-  if (!text.includes("-") && !text.includes("\\")) return text;
+  if (!functionName && !text.includes("-") && !text.includes("\\")) return text;
   const s = text.includes("\r") || text.includes("\f") ? text.replace(/\r\n?|\f/g, "\n") : text;
   let out = "", copied = 0, i = 0, argument = false; // whether the next token is `env()`'s first
   while (i < s.length) {
@@ -43,6 +48,7 @@ export function cssNames(text, names) {
       i = identEnd(s, i);
       if (s.charCodeAt(i) === 0x28) { // a function
         const name = decode(s.slice(start, i++)).toLowerCase();
+        if (name === functionName) return null;
         argument = name === "env";
         if (name === "url") i = urlEnd(s, i);
       } else {

@@ -38,7 +38,8 @@ struct AimedGradient {
 final class TextSpecs {
     var rasterKey: TextRasterKey?
     var rasterSpec: Spec?
-    var cached: Spec? { didSet { headroom = nil; if cached == nil { cachedKey = nil; needsTint = nil } } }
+    var cached: Spec? { didSet { headroom = nil; cachedHash = nil; if cached == nil { cachedKey = nil; needsTint = nil } } }
+    var cachedHash: Int?
     var cachedKey: TextSpecKey?
     var needsTint: Bool?
     var headroom: Float?
@@ -115,9 +116,12 @@ final class NodePaintExtras {
     var insetCaster: InsetShadowCaster?
     /// Whether this node owns an attached SVG scene root (`SvgLink.rootName`).
     var hasSvgScene = false
+    /// An SVG scene kept across row recycling (`NodePool`) so identical icons skip layer rebuilds.
+    var parkedSvgScene: AnyObject?
 }
 
 final class NodeExtras {
+    var storedAccessibilityTraits: UIAccessibilityTraits = []
     /// The scroll view that scrolls its overflow other than its own: the page's, a route's page or a dialog's sheet
     /// (`KeyboardDrag.bind`).
     weak var pageScroller: UIScrollView?
@@ -240,6 +244,8 @@ final class NodeExtras {
     var materialInteractive: Bool = false
     var materialTint: CGColor?
     var hiddenBeforePlacement = false
+    var storedAccessibilityLabel: String?
+    var storedAccessibilityIdentifier: String?
     var placementHidden = false
     var materialView: UIVisualEffectView?
     /// While a pull-down's menu has this invoker (`MenuButton`), its fill is

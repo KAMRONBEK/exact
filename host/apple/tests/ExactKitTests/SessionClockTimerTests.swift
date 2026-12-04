@@ -30,6 +30,21 @@ private final class ClockTicks: @unchecked Sendable {
 }
 
 final class SessionClockTimerTests: XCTestCase {
+    func testBareRequestFullscreenNamesTheHostRefusal() throws {
+        let session = ExactApp.shared.makeSession()
+        defer { session.destroy() }
+        XCTAssertNil(session.boot(size: CGSize(width: 390, height: 844)).error)
+        session.apply(wireBatch([["op": "command", "name": "requestFullscreen", "args": []]]))
+        #if os(macOS)
+        let reason = "not built on this host yet"
+        #else
+        let reason = "this host has no window"
+        #endif
+        waitFor("window full-screen refusal") {
+            session.agent(#"{"op":"logs","since":0}"#).contains("requestFullscreen refused: \(reason)")
+        }
+    }
+
     func testAgentLaunchPlaceDefaultsAndOverrides() {
         let defaults = LaunchPlace(environment: ["EXACT_AGENT": "1"])
         XCTAssertEqual(defaults.locale, "en-US")

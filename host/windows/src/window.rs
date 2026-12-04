@@ -1,3 +1,4 @@
+use crate::fullscreen::Fullscreen as WindowFullscreen;
 use crate::keyboard::key_names;
 use exact_ink::counters;
 use exact_painted::{
@@ -14,7 +15,6 @@ use std::{
     time::{Duration, Instant},
 };
 use winit::{
-    application::ApplicationHandler,
     dpi::LogicalSize,
     event::{ElementState, MouseButton, StartCause, WindowEvent},
     event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy},
@@ -23,6 +23,7 @@ use winit::{
     window::{CursorIcon, Fullscreen, Theme, Window, WindowId},
 };
 
+pub(crate) mod agent;
 mod edit_menu;
 mod file_dialog;
 mod file_drop;
@@ -50,6 +51,7 @@ struct App<D: DataSource> {
     own_app: std::rc::Weak<std::cell::RefCell<App<D>>>,
     painter: PainterBoot,
     window: Option<Rc<Window>>,
+    fullscreen: WindowFullscreen<crate::fullscreen::native::Placement>,
     surface: Option<softbuffer::Surface<Rc<Window>, Rc<Window>>>,
     preparing: Option<exact_ink::device::d3d11::Startup>,
     jump_list_started: bool,
@@ -113,6 +115,8 @@ struct App<D: DataSource> {
     /// Whether a canvas's picture was still loading as the last show was revealed.
     #[cfg(test)]
     reveal_awaited: Option<bool>,
+    /// Boot warning held until the windowed agent can announce `ready` after first pixel.
+    agent_ready: Option<Option<String>>,
     /// The app's one instance, which later launches reach.
     instance: Option<crate::instance::Instance>,
     cold_documents: Vec<String>,
@@ -234,6 +238,7 @@ pub(super) fn run<D: DataSource + Default + 'static, const DEVELOPMENT: bool>(
         std::thread::sleep(Duration::from_millis(200));
     }
     let mut config = Config::from_bake::<DEVELOPMENT>(plan, compat, services);
+    config.agent = DEVELOPMENT && config.agent;
     config.preferences = Some(exact_runner::Preferences {
         screen_reader: if config.agent {
             exact_runner::ScreenReader::Unknown
@@ -254,19 +259,24 @@ pub(super) fn run<D: DataSource + Default + 'static, const DEVELOPMENT: bool>(
         eprintln!("exact-windows: EXACT_AGENT_WINDOW_TAP requires a measured window run");
         return 1;
     }
-    if DEVELOPMENT && !config.windowed() {
+    let windowed_agent = config.agent && std::env::var("EXACT_DISPLAY").as_deref() == Ok("window");
+    if DEVELOPMENT && !config.windowed() && !windowed_agent {
         crate::displays::install_headless();
         return crate::clipboard::run_headless::<D>(&mut config, started);
     }
     // A live window marks the person's acts; a measured run's window is a test's
-    if frame_limit.is_none() && std::env::var_os("EXACT_AGENT_WINDOW_READY").is_none() {
+    if !windowed_agent
+        && frame_limit.is_none()
+        && std::env::var_os("EXACT_AGENT_WINDOW_READY").is_none()
+    {
         config.mark_the_persons_acts();
     }
     let args = crate::instance::arguments();
-    let instance = match lifecycle::claim(frame_limit.is_some(), compat, name, &args) {
-        Ok(instance) => instance,
-        Err(code) => return code,
-    };
+    let instance =
+        match lifecycle::claim(frame_limit.is_some() || windowed_agent, compat, name, &args) {
+            Ok(instance) => instance,
+            Err(code) => return code,
+        };
     let cold_documents = lifecycle::cold_documents(&mut config, compat, &args);
     boot_phase("config-ready");
     if std::env::var_os("EXACT_SIZE").is_none() {
@@ -329,6 +339,7 @@ pub(super) fn run<D: DataSource + Default + 'static, const DEVELOPMENT: bool>(
         own_app: Default::default(),
         painter,
         window: None,
+        fullscreen: WindowFullscreen::new(),
         surface: None,
         preparing,
         jump_list_started: false,
@@ -384,6 +395,7 @@ pub(super) fn run<D: DataSource + Default + 'static, const DEVELOPMENT: bool>(
         pending_show: None,
         #[cfg(test)]
         reveal_awaited: None,
+        agent_ready: None,
         instance,
         cold_documents,
         tray: None,
@@ -392,7 +404,7 @@ pub(super) fn run<D: DataSource + Default + 'static, const DEVELOPMENT: bool>(
     let state = Rc::new(std::cell::RefCell::new(state));
     state.borrow_mut().own_app = Rc::downgrade(&state);
     assert!(owner.set(Rc::downgrade(&state)).is_ok());
-    let result = event_loop.run_app(&mut file_drop::Window::new(state.clone()));
+    let result = event_loop.run_app(&mut file_drop::Window::<D, DEVELOPMENT>::new(state.clone()));
     let mut state = state.borrow_mut();
     if let Err(e) = result {
         eprintln!("exact-windows: {e}");
@@ -444,26 +456,44 @@ impl<D: DataSource + Default + 'static> App<D> {
         if let Some(now) = self.test_now_ms {
             return now;
         }
-        self.started.elapsed().as_secs_f64() * 1000.
+        if self.config.agent {
+            self.presenter.as_ref().map_or(0., |p| p.host().now())
+        } else {
+            self.started.elapsed().as_secs_f64() * 1000.
+        }
     }
-    fn draw(&mut self, events: &ActiveEventLoop) -> Result<bool, String> {
+
+    fn input_time(p: &mut Presenter<D>, started: Instant, agent: bool) -> f64 {
+        if !agent {
+            p.advance(started.elapsed().as_secs_f64() * 1000.);
+        }
+        p.host().now()
+    }
+
+    fn draw<const DEVELOPMENT: bool>(&mut self, events: &ActiveEventLoop) -> Result<bool, String> {
         if std::mem::take(&mut self.refit_after_scale) {
             self.flush_wheel_and_sync();
             if let Some(window) = &self.window {
                 // Winit has applied its DPI size by the next redraw. It preserves
                 // logical size even when that puts content below the desktop.
-                if crate::placement::fit(window, self.min_size) {
+                if !self.fullscreen.confirmed() && crate::placement::fit(window, self.min_size) {
                     self.resized();
                 }
             }
         }
-        let Some(frame_started) = self.admit_frame(events) else {
+        let Some(frame_started) = self.admit_frame::<DEVELOPMENT>(events) else {
             return Ok(false);
         };
         if self.frames == 0 {
             boot_phase("first-draw-entered");
         }
         let now = self.now();
+        if self.fullscreen.has_pending_transition() {
+            self.sync_fullscreen(None, crate::fullscreen::UpdateSource::Draw);
+        }
+        if !self.fit_viewport(crate::fullscreen::UpdateSource::Draw)? {
+            return Ok(false);
+        }
         let (Some(window), surface, Some(p)) =
             (&self.window, &mut self.surface, &mut self.presenter)
         else {
@@ -488,37 +518,15 @@ impl<D: DataSource + Default + 'static> App<D> {
         else {
             return Ok(false);
         };
-        // A restore or DPI transition can expose the new client extent before
-        // its resize event reaches this callback. Never present the old extent.
-        let scale = window.scale_factor();
-        let viewport = (
-            size.width as f32 / scale as f32,
-            size.height as f32 / scale as f32,
-        );
-        let titlebar_changed = match &self.titlebar {
-            Some(bar) => bar.fit(window, p)?,
-            None => false,
-        };
-        if titlebar_changed && window.inner_size() != size {
-            window.request_redraw();
-            return Ok(false);
-        }
-        if titlebar_changed || self.scale != scale || p.viewport() != viewport {
-            self.caret.clear();
-            self.scale = scale;
-            p.set_drag_slop(file_drop::drag_slop(scale));
-            let now = self.started.elapsed().as_secs_f64() * 1000.;
-            if let Some(error) = p.person_resized(now, viewport, scale as f32) {
-                return Err(error);
-            }
-        }
         counters::service(counters::DRAW);
         let service_span = crate::probe::Span::new("draw service", counters::DRAW);
         let generation = p.host().runner().generation();
         p.pump(now);
         // A presented frame: its tasks, then the hatches' ticks and due
         // `after`s (LLP 1075.003.000.001 §2.4).
-        p.animation_frame(now);
+        if !self.config.agent {
+            p.animation_frame(now);
+        }
         p.run_commands(D::default);
         crate::orientation::apply(p);
         // The hatches' turn: what they asked of elements runs, then the
@@ -537,7 +545,9 @@ impl<D: DataSource + Default + 'static> App<D> {
             p.sync_surfaces();
         }
         let images_at = frame_started.elapsed().as_secs_f64() * 1000.;
-        p.tick(now);
+        if !self.config.agent {
+            p.tick(now);
+        }
         let tick_at = frame_started.elapsed().as_secs_f64() * 1000.;
         self.caret.advance(frame_started);
         p.set_caret_visible(self.caret.visible());
@@ -656,7 +666,9 @@ impl<D: DataSource + Default + 'static> App<D> {
             pending.reveal()?;
         }
         if painting {
-            self.presents.drew(p, direct, self.started);
+            if !self.config.agent {
+                self.presents.drew(p, direct, self.started);
+            }
             // Service work can make the next picture dirty before the idle lookup.
             self.tooltip.update(
                 p,
@@ -839,22 +851,21 @@ impl<D: DataSource + Default + 'static> App<D> {
             next_frame_deadline(self.next_frame, frame_started, period)
         };
         events.set_control_flow(ControlFlow::WaitUntil(self.next_frame));
+        self.maybe_start_agent::<DEVELOPMENT>(events);
         let modal_served = self.modal.active();
         if modal_served {
             debug_assert!(!self.wheel.waiting());
-            self.about_to_wait(events);
+            self.about_to_wait::<DEVELOPMENT>(events);
         }
         Ok(modal_served)
     }
 
     fn blink(&mut self, now: Instant) -> Result<(), String> {
-        if self.unseen() || !self.focused {
-            return Ok(());
-        }
+        let visible = !self.unseen();
         let (Some(window), Some(p)) = (&self.window, &mut self.presenter) else {
             return Ok(());
         };
-        if p.dirty() || p.wants_display_frames() || p.needs_animation_frame() {
+        if !agent::caret_eligible(p, self.focused, visible) {
             return Ok(());
         }
         if !self.caret.advance(now) {
@@ -893,21 +904,24 @@ impl<D: DataSource + Default + 'static> App<D> {
     }
 }
 
-impl<D: DataSource + Default + 'static> ApplicationHandler<crate::accessibility::Event> for App<D> {
-    fn new_events(&mut self, events: &ActiveEventLoop, cause: StartCause) {
+impl<D: DataSource + Default + 'static> App<D> {
+    fn new_events<const DEVELOPMENT: bool>(&mut self, events: &ActiveEventLoop, cause: StartCause) {
         if matches!(cause, StartCause::ResumeTimeReached { .. }) {
             if counters::enabled() {
                 self.service_causes |= counters::TIMER;
             }
-            self.wake_wheel(events);
+            self.wake_wheel::<DEVELOPMENT>(events);
         }
         let _span = crate::probe::Span::new("run loop wake", self.service_causes);
     }
-    fn resumed(&mut self, events: &ActiveEventLoop) {
+    fn resumed<const DEVELOPMENT: bool>(&mut self, events: &ActiveEventLoop) {
         if self.window.is_some() {
             return;
         }
         boot_phase("resumed");
+        let frame_probe = self.frame_limit.is_some()
+            && std::env::var_os("EXACT_AGENT_WINDOW_FULLSCREEN").is_some();
+        self.fullscreen.exclude_probe(frame_probe);
         let window = match events.create_window(
             Window::default_attributes()
                 .with_no_redirection_bitmap(self.direct)
@@ -916,11 +930,7 @@ impl<D: DataSource + Default + 'static> ApplicationHandler<crate::accessibility:
                 .with_title(&self.name)
                 .with_window_icon(crate::icon::small())
                 .with_taskbar_icon(crate::icon::large())
-                .with_fullscreen(
-                    (self.frame_limit.is_some()
-                        && std::env::var_os("EXACT_AGENT_WINDOW_FULLSCREEN").is_some())
-                    .then_some(Fullscreen::Borderless(None)),
-                )
+                .with_fullscreen(frame_probe.then_some(Fullscreen::Borderless(None)))
                 .with_inner_size(LogicalSize::new(self.config.size.0, self.config.size.1))
                 .with_min_inner_size(LogicalSize::new(self.min_size.0, self.min_size.1)),
         ) {
@@ -955,8 +965,9 @@ impl<D: DataSource + Default + 'static> ApplicationHandler<crate::accessibility:
                     .install(handle.hwnd.get(), self.modal.clone(), self.proxy.clone());
                 self.desktop.set_window(handle.hwnd.get());
                 let proxy = self.proxy.clone();
-                crate::displays::install(handle.hwnd.get(), self.min_size, move || {
-                    let _ = proxy.send_event(crate::accessibility::Event::DisplayChanged);
+                crate::displays::install(handle.hwnd.get(), self.min_size, move |display_change| {
+                    let _ = proxy
+                        .send_event(crate::accessibility::Event::DisplayChanged(display_change));
                 });
                 self.config
                     .preferences
@@ -973,7 +984,7 @@ impl<D: DataSource + Default + 'static> ApplicationHandler<crate::accessibility:
             }
         }
         boot_phase("native-hooks-ready");
-        exact_runner::page::set_awaits_present(true);
+        exact_runner::page::set_awaits_present(!self.config.agent);
         let booted = app::boot_window_presenter::<D>(
             &mut self.config,
             viewport,
@@ -983,7 +994,7 @@ impl<D: DataSource + Default + 'static> ApplicationHandler<crate::accessibility:
             self.direct && exact_ink::device::d3d11::startup_watchdog::after_layout(),
         );
         boot_phase("presenter-ready");
-        match booted {
+        let boot_error = match booted {
             Ok((mut p, warning)) => {
                 match titlebar::TitleBar::install(
                     &window,
@@ -1029,7 +1040,9 @@ impl<D: DataSource + Default + 'static> ApplicationHandler<crate::accessibility:
                             self.proxy.clone(),
                         )));
                         let hwnd = handle.hwnd.get();
-                        p.set_url_opener(move |url| crate::url::open(hwnd, url));
+                        agent::install_url_opener(&mut p, self.config.agent, move |url| {
+                            crate::url::open(hwnd, url)
+                        });
                         p.set_file_viewer(crate::show_file::open);
                         let proxy = self.proxy.clone();
                         p.set_window_closer(move || {
@@ -1042,11 +1055,13 @@ impl<D: DataSource + Default + 'static> ApplicationHandler<crate::accessibility:
                     p.serve_file_dialogs();
                 }
                 p.set_window_active(self.focused);
-                // The window's clock owns time (the timers RFC, D1)
-                p.use_native_timers(true);
-                p.presents_pictures(true);
-                p.set_live_clock(Some(exact_painted::presenter::wall_since(self.started)));
-                if let Some(warning) = warning {
+                // A drive owns the clock even when its pixels go to a real window.
+                if !self.config.agent {
+                    p.use_native_timers(true);
+                    p.presents_pictures(true);
+                    p.set_live_clock(Some(exact_painted::presenter::wall_since(self.started)));
+                }
+                if let Some(warning) = &warning {
                     eprintln!("exact-windows: {warning}");
                 }
                 apply_title(&mut self.title, &p, &window, &self.name);
@@ -1058,112 +1073,30 @@ impl<D: DataSource + Default + 'static> ApplicationHandler<crate::accessibility:
                     page.hidden = hidden;
                     page.can_open_files = can_open_files;
                 });
+                warning
             }
             Err(e) => {
                 self.fail(events, e);
                 return;
             }
-        }
+        };
         boot_phase("before-show");
         window.set_visible(!self.hidden);
         boot_phase("visible");
         window.request_redraw();
         self.window = Some(window);
+        self.sync_fullscreen(None, crate::fullscreen::UpdateSource::Command);
         self.observe_monitor();
+        if DEVELOPMENT && self.config.agent {
+            self.agent_ready = Some(boot_error);
+        }
     }
-    fn user_event(&mut self, events: &ActiveEventLoop, event: crate::accessibility::Event) {
-        let _span = crate::probe::Span::new("user event", 0);
-        if self.ended {
-            return;
-        }
-        if !matches!(event, crate::accessibility::Event::ModalWake) {
-            self.flush_wheel_and_sync();
-        }
-        if matches!(event, crate::accessibility::Event::Close) {
-            self.closing = true;
-            if let Some(window) = &self.window {
-                self.window_event(events, window.id(), WindowEvent::CloseRequested);
-            }
-            return;
-        }
-        match event {
-            crate::accessibility::Event::TrayAccess(request) => {
-                return self.tray_access(events, request)
-            }
-            crate::accessibility::Event::DisplayChanged => {
-                if let Some(p) = self.presenter.as_mut() {
-                    let mut prefs = p.host().runner().viewport().preferences;
-                    let orientation = crate::displays::orientation();
-                    if prefs.orientation != orientation {
-                        prefs.orientation = orientation;
-                        if let Some(error) = p.set_preferences(prefs) {
-                            eprintln!("exact-windows: {error}");
-                        }
-                    }
-                }
-            }
-            crate::accessibility::Event::Focus => self.bring_forward(),
-            crate::accessibility::Event::Hide => self.hide_by_app(),
-            _ => {}
-        }
-        if let crate::accessibility::Event::Timer(fired) = event {
-            if counters::enabled() {
-                self.service_causes |= counters::TIMER;
-            }
-            self.deliver_timer(fired, self.now());
-            self.serve_if_ready(events, self.modal.active());
-            return;
-        }
-        if matches!(event, crate::accessibility::Event::ModalWake) {
-            if counters::enabled() {
-                self.service_causes |= counters::TIMER;
-            }
-            if self.wheel.waiting() && self.reconcile_wheel_wait(events, None) {
-                self.serve(events, false);
-                if self.ended {
-                    return;
-                }
-            }
-            // Requesting another WM_PAINT is insufficient inside a native
-            // modal loop. Consume its deadline in this dispatched callback.
-            let result = self.draw(events);
-            if counters::enabled() {
-                self.service_causes &= !counters::TIMER;
-                self.service_causes |= counters::DRAW;
-            }
-            let modal_served = match result {
-                Ok(served) => served,
-                Err(error) => {
-                    self.fail(events, error);
-                    return;
-                }
-            };
-            self.serve_if_ready(events, self.modal.active() && !modal_served);
-            return;
-        }
-        // Service executor, image, tray, appearance and hatch wakes before the next input.
-        if matches!(event, crate::accessibility::Event::Wake) && counters::enabled() {
-            self.service_causes |= counters::WORKER;
-        }
-        if let crate::accessibility::Event::Access(event) = event {
-            if let (Some(access), Some(p), Some(window)) =
-                (&mut self.accessibility, &mut self.presenter, &self.window)
-            {
-                if event.window_id != window.id() {
-                    return;
-                }
-                p.advance(self.started.elapsed().as_secs_f64() * 1000.);
-                access.event(
-                    p,
-                    window,
-                    self.title.caption(&self.name),
-                    event.window_event,
-                );
-            }
-        }
-        self.serve_if_ready(events, self.modal.active());
-    }
-    fn window_event(&mut self, events: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
+    fn window_event<const DEVELOPMENT: bool>(
+        &mut self,
+        events: &ActiveEventLoop,
+        _: WindowId,
+        event: WindowEvent,
+    ) {
         let _span = crate::probe::Span::new("window event", 0);
         if self.ended {
             return;
@@ -1180,7 +1113,7 @@ impl<D: DataSource + Default + 'static> ApplicationHandler<crate::accessibility:
             return;
         }
         if matches!(event, WindowEvent::RedrawRequested) {
-            if let Err(e) = self.draw(events) {
+            if let Err(e) = self.draw::<DEVELOPMENT>(events) {
                 self.fail(events, e);
             }
             if !self.redraw_pending && !self.unseen() {
@@ -1212,6 +1145,9 @@ impl<D: DataSource + Default + 'static> ApplicationHandler<crate::accessibility:
         ) {
             self.observe_monitor();
         }
+        if matches!(event, WindowEvent::Moved(_) | WindowEvent::Focused(_)) {
+            self.sync_fullscreen(None, crate::fullscreen::UpdateSource::External);
+        }
         if matches!(event, WindowEvent::ScaleFactorChanged { .. }) {
             // Winit applies the new pixel extent after this callback. Pairing
             // its new scale with the old extent can clamp a list's scroll
@@ -1232,7 +1168,9 @@ impl<D: DataSource + Default + 'static> ApplicationHandler<crate::accessibility:
         };
         let elapsed = self.now();
         let Some(p) = &mut self.presenter else { return };
-        p.advance(elapsed);
+        if !self.config.agent {
+            p.advance(elapsed);
+        }
         // The input's time: where the advance left the clock, a live runner's
         // sample past the time it was asked for
         let now = p.host().now();
@@ -1470,8 +1408,8 @@ impl<D: DataSource + Default + 'static> ApplicationHandler<crate::accessibility:
             window.request_redraw();
         }
     }
-    fn about_to_wait(&mut self, events: &ActiveEventLoop) {
-        self.serve_if_ready(events, true);
+    fn about_to_wait<const DEVELOPMENT: bool>(&mut self, events: &ActiveEventLoop) {
+        self.serve_if_ready::<DEVELOPMENT>(events, true);
     }
 }
 

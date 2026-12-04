@@ -759,7 +759,7 @@ fn idle_timer_retry_and_idle_waits_do_not_break_wheel_coalescing() {
     // Before idle admission at 15 ms, the idle wait's nominal 10 ms must
     // not force a wheel due-turn; only the 60010 ms cap is advance-due.
     assert_eq!(deadline(&p, None), Some(60_010.));
-    assert_eq!(service_deadline(&p, None), Some(60_010.));
+    assert_eq!(service_deadline(&p, None, false), Some(60_010.));
     // Admitting one idle timer leaves the second held (`idle_timer_retry`),
     // which still must not make `deadline` or `service_deadline` immediate.
     wall.set(15.);
@@ -775,7 +775,7 @@ fn idle_timer_retry_and_idle_waits_do_not_break_wheel_coalescing() {
     );
     assert_eq!(p.timer_due_ms(), Some(15.));
     assert_eq!(deadline(&p, None), Some(60_010.));
-    assert_eq!(service_deadline(&p, None), Some(60_010.));
+    assert_eq!(service_deadline(&p, None, false), Some(60_010.));
 }
 
 #[test]
@@ -1173,7 +1173,7 @@ fn wheel_service_deadline_keeps_gamepad_vibration_stop_without_idle_waits() {
     pads::rumble(client, index, 1., 0.5, 0., 5, Box::new(|_| {})).unwrap();
     assert_eq!(p.wake_due_ms(), Some(5.));
     assert_eq!(deadline(&p, None), None);
-    assert_eq!(service_deadline(&p, None), Some(5.));
+    assert_eq!(service_deadline(&p, None, false), Some(5.));
 }
 
 #[test]
@@ -1353,4 +1353,118 @@ fn a_wheel_does_not_overtake_a_timer_made_due_during_its_pre_input_advance() {
     // timer/wheel order while keeping the snap quiet deadline anchored at 10 ms.
     assert_eq!(run(Mode::Immediate), (main_log.clone(), Some(110.)));
     assert_eq!(run(Mode::Coalesced), (main_log, Some(110.)));
+}
+
+#[test]
+fn agent_service_deadline_excludes_virtual_presenter_timers_and_keeps_native_wakes() {
+    use exact_painted::presenter::PainterChoice;
+    use std::time::{Duration, Instant};
+
+    let plan = contract::compile(
+        r#"component App
+  state count = 0
+  state fired = 0
+  action heard
+    count = count + 1
+    preventDefault()
+  action done
+    fired = fired + 1
+  task delay mount
+    after(500, done)
+  view
+    box width=160 height=80 wheel=heard
+"#,
+    )
+    .unwrap()
+    .encode();
+
+    let (mut p, warning) = Presenter::boot_with(
+        &plan,
+        (),
+        (160., 80.),
+        1.,
+        Default::default(),
+        PainterChoice::Cpu,
+    )
+    .unwrap();
+    assert!(warning.is_none(), "{warning:?}");
+    p.frame();
+    assert_eq!(p.non_idle_wake_due_ms(), Some(500.));
+
+    // Live mode includes the presenter's non-idle wake alongside deferred native wakes.
+    assert_eq!(service_deadline(&p, None, false), Some(500.));
+    assert_eq!(service_deadline(&p, Some(250.), false), Some(250.));
+    // Agent mode excludes virtual presenter timers from wall-clock wakes while keeping native wakes.
+    assert_eq!(service_deadline(&p, None, true), None);
+    assert_eq!(service_deadline(&p, Some(250.), true), Some(250.));
+
+    // Model `reconcile_wheel_wait`'s wall-clock due check for two wheel reports
+    // separated by `AboutToWait` at 100 ms vs 2 s of real uptime (virtual time 0).
+    let dispatch_pixels = |p: &mut Presenter<()>, run: pending::Run| {
+        deliver(p, run, |p, r| {
+            let pending::Delta::Pixels(x, y) = r.delta else {
+                unreachable!();
+            };
+            let (dx, dy) = pixels((x, y), 1.);
+            p.touchpad_at(r.position.0, r.position.1, dx, dy);
+        });
+    };
+    let counts: Vec<f64> = [100_u64, 2_000_u64]
+        .into_iter()
+        .map(|uptime_ms| {
+            let (mut p, warning) = Presenter::boot_with(
+                &plan,
+                (),
+                (160., 80.),
+                1.,
+                Default::default(),
+                PainterChoice::Cpu,
+            )
+            .unwrap();
+            assert!(warning.is_none(), "{warning:?}");
+            p.frame();
+            let started = Instant::now() - Duration::from_millis(uptime_ms);
+            let mut pending = pending::Pending::default();
+            let report = pending::Report {
+                at_ms: p.host().now(),
+                position: (40., 40.),
+                delta: pending::Delta::Pixels(0., -1.),
+                modifiers: Default::default(),
+                buttons: 0,
+                phase: 1,
+            };
+            let accept = |pending: &mut pending::Pending, p: &mut Presenter<()>| {
+                pending.accept(
+                    p,
+                    report,
+                    true,
+                    |p| deadline(p, None),
+                    |p, d| {
+                        if let pending::Delivery::Wheel(run) = d {
+                            dispatch_pixels(p, run);
+                        }
+                    },
+                );
+            };
+            accept(&mut pending, &mut p);
+            let due = service_deadline(&p, None, true)
+                .map(|ms| started + Duration::from_secs_f64((ms / 1000.).max(0.)));
+            if due.is_some_and(|due| due <= Instant::now()) {
+                if let Some(run) = pending.take() {
+                    dispatch_pixels(&mut p, run);
+                }
+            }
+            accept(&mut pending, &mut p);
+            if let Some(run) = pending.take() {
+                dispatch_pixels(&mut p, run);
+            }
+            let runner = p.host().runner();
+            assert_eq!(runner.slot("fired"), Some(&exact_runner::Value::Number(0.)));
+            match runner.slot("count") {
+                Some(&exact_runner::Value::Number(n)) => n,
+                other => panic!("unexpected count: {other:?}"),
+            }
+        })
+        .collect();
+    assert_eq!(counts, vec![1., 1.]);
 }

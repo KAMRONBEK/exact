@@ -1,10 +1,11 @@
 import {test, expect} from 'bun:test';
 import {spawnSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
-import {existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync} from 'node:fs';
-import {tmpdir} from 'node:os';
-import {basename, resolve} from 'node:path';
-import {androidJavaEnv, androidSdk, androidSdkPackages, extensionArgs, composeArgs, loadAlignment} from './agent-android.mjs';
+import {chmodSync, copyFileSync, cpSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync} from 'node:fs';
+import {homedir, tmpdir} from 'node:os';
+import {basename, join, resolve} from 'node:path';
+import {pathToFileURL} from 'node:url';
+import {androidJavaEnv, androidSdk, androidSdkPackages, extensionArgs, composeArgs, gradleWrapper, loadAlignment, mavenGraph} from './agent-android.mjs';
 import {assembleWithManifestPermissions, manifestFragment} from './android-manifest.mjs';
 import {ANDROID_TARGET, androidBakeLibraryName, androidLocaleFilterArgs, androidLocaleFilters, androidSeparateBake, androidToolchainEnv, assertAndroidReleaseReceipt, stageAndroidBake} from './android-abi.mjs';
 
@@ -430,6 +431,431 @@ test.skipIf(process.platform !== 'darwin' || !releaseJavaEnv ||
     expect(unchecked.stderr).toContain('androidx.window:window:999.0.0');
   } finally { rmSync(dir, {recursive:true, force:true}); }
 }, 400000);
+
+const checkoutAndroidDir = resolve(import.meta.dir, '../host/android');
+const isDir = path => { try { return statSync(path).isDirectory(); } catch { return false; } };
+const isFile = path => { try { return statSync(path).isFile(); } catch { return false; } };
+const snapshotTree = root => {
+  const entries = [];
+  const walk = (dir, rel = '') => {
+    for (const name of readdirSync(dir).sort()) {
+      const full = join(dir, name), key = rel ? `${rel}/${name}` : name;
+      const st = lstatSync(full);
+      if (st.isDirectory()) {
+        entries.push(`d:${key}`);
+        walk(full, key);
+      } else if (st.isSymbolicLink()) {
+        entries.push(`l:${key}->${readlinkSync(full)}`);
+      } else {
+        const hash = createHash('sha256').update(readFileSync(full)).digest('hex');
+        entries.push(`f:${key}:${st.size}:${hash}`);
+      }
+    }
+  };
+  walk(root);
+  return entries;
+};
+// Copy the Android Gradle source tree into a test-owned directory and stage a separate temporary Gradle project root
+// from it so tests neither touch the checkout nor fail if a concurrent build changes the checkout.
+const stageIsolatedAndroidProject = dir => {
+  const repoRoot = resolve(import.meta.dir, '..');
+  const sourceRoot = resolve(dir, 'source/host/android');
+  const projectWorkspace = resolve(dir, 'project');
+  const projectRoot = resolve(projectWorkspace, 'host/android');
+  mkdirSync(resolve(sourceRoot, 'gradle/wrapper'), { recursive: true });
+  for (const file of ['build.gradle.kts', 'settings.gradle.kts', 'gradle.properties', 'gradlew']) {
+    const src = resolve(checkoutAndroidDir, file), dst = resolve(sourceRoot, file);
+    copyFileSync(src, dst);
+    if (process.platform !== 'win32' && file === 'gradlew') chmodSync(dst, statSync(src).mode & 0o777);
+  }
+  for (const file of ['gradle/libs.versions.toml', 'gradle/wrapper/gradle-wrapper.jar', 'gradle/wrapper/gradle-wrapper.properties']) {
+    copyFileSync(resolve(checkoutAndroidDir, file), resolve(sourceRoot, file));
+  }
+  writeFileSync(resolve(sourceRoot, 'gradle/verification-metadata.xml'), '<!-- sentinel -->\n');
+  for (const sub of ['app', 'canvas', 'video', 'widgets', 'reference']) {
+    const srcSub = resolve(checkoutAndroidDir, sub), dstSub = resolve(sourceRoot, sub);
+    mkdirSync(dstSub, { recursive: true });
+    for (const entry of readdirSync(srcSub)) {
+      if (entry === 'build' || entry.startsWith('.')) continue;
+      cpSync(resolve(srcSub, entry), resolve(dstSub, entry), { recursive: true });
+    }
+  }
+  mkdirSync(resolve(projectRoot, 'gradle'), { recursive: true });
+  for (const top of ['kernel', 'packages', 'vendor']) {
+    symlinkSync(resolve(repoRoot, top), resolve(projectWorkspace, top), 'junction');
+  }
+  for (const file of ['build.gradle.kts', 'settings.gradle.kts', 'gradle.properties']) {
+    copyFileSync(resolve(sourceRoot, file), resolve(projectRoot, file));
+  }
+  copyFileSync(resolve(sourceRoot, 'gradle/libs.versions.toml'), resolve(projectRoot, 'gradle/libs.versions.toml'));
+  for (const sub of ['app', 'canvas', 'video', 'widgets', 'reference']) {
+    const srcSub = resolve(sourceRoot, sub), dstSub = resolve(projectRoot, sub);
+    mkdirSync(dstSub, { recursive: true });
+    for (const entry of readdirSync(srcSub)) {
+      const srcPath = resolve(srcSub, entry), dstPath = resolve(dstSub, entry);
+      if (statSync(srcPath).isDirectory()) symlinkSync(srcPath, dstPath, 'junction');
+      else copyFileSync(srcPath, dstPath);
+    }
+  }
+  return { sourceRoot, projectRoot };
+};
+// Stage a private writable wrapper cache under `destDists`, reading only verified unpacked distributions from
+// `srcDists` so `gradlew` never creates directories or acquires `.lck` files inside the inherited Gradle home.
+const seedPrivateWrapperDists = (destDists, srcDists) => {
+  mkdirSync(destDists, { recursive: true });
+  if (!isDir(srcDists)) return;
+  for (const distName of readdirSync(srcDists)) {
+    const distDir = join(srcDists, distName);
+    if (!isDir(distDir)) continue;
+    for (const hash of readdirSync(distDir)) {
+      const srcHashDir = join(distDir, hash);
+      if (!isDir(srcHashDir)) continue;
+      const okFile = `${distName}.zip.ok`;
+      const entries = readdirSync(srcHashDir);
+      const subdirs = entries.filter(e => isDir(join(srcHashDir, e)));
+      if (!isFile(join(srcHashDir, okFile)) || subdirs.length !== 1) continue;
+      const unpacked = join(srcHashDir, subdirs[0]), libDir = join(unpacked, 'lib');
+      if (!isDir(libDir)) continue;
+      if (readdirSync(libDir).filter(f => /^gradle-launcher-.*\.jar$/.test(f)).length !== 1) continue;
+      const dstHashDir = join(destDists, distName, hash);
+      mkdirSync(dstHashDir, { recursive: true });
+      writeFileSync(join(dstHashDir, okFile), '');
+      symlinkSync(unpacked, join(dstHashDir, subdirs[0]), 'junction');
+    }
+  }
+};
+
+test('mavenGraph.kept normalizes CRLF to LF in gradle-verification.xml', () => {
+  const dir = mkdtempSync(resolve(tmpdir(), 'exact-maven-lf-'));
+  let graph;
+  try {
+    const { sourceRoot, projectRoot } = stageIsolatedAndroidProject(dir);
+    const before = snapshotTree(sourceRoot);
+    const appDir = resolve(dir, 'app');
+    mkdirSync(appDir, { recursive: true });
+    const placed = resolve(projectRoot, 'gradle/verification-metadata.xml');
+    const env = { ...process.env, GRADLE_USER_HOME: resolve(dir, 'gradle-user-home') };
+    graph = mavenGraph({ dir: appDir, name: 'lf' }, true, ['org.apache.commons:commons-lang3:3.17.0'], env, [], projectRoot);
+    const coldHome = graph.env.GRADLE_USER_HOME;
+    expect(existsSync(resolve(projectRoot, '.gradle/verification.lock'))).toBe(true);
+    writeFileSync(placed, '<?xml version="1.0" encoding="UTF-8"?>\r\n<verification-metadata/>\r\n');
+    graph.kept();
+    expect(readFileSync(resolve(appDir, 'gradle-verification.xml'), 'utf8'))
+      .toBe('<?xml version="1.0" encoding="UTF-8"?>\n<verification-metadata/>\n');
+    graph.done();
+    graph = null;
+    expect(existsSync(placed)).toBe(false);
+    expect(existsSync(coldHome)).toBe(false);
+    expect(snapshotTree(sourceRoot)).toEqual(before);
+  } finally {
+    graph?.done();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test.skipIf(!releaseJavaEnv || !androidSdkPackages().every(pkg => existsSync(resolve(releaseSdk, pkg.path))))(
+  'writing Maven verification metadata records all three aapt2 host classifiers deterministically and verifies strictly', async () => {
+    const buildTools = androidSdkPackages().find(pkg => pkg.id.startsWith('build-tools;')).version;
+    const localAapt2 = resolve(releaseSdk, 'build-tools', buildTools, process.platform === 'win32' ? 'aapt2.exe' : 'aapt2');
+    const dir = mkdtempSync(resolve(tmpdir(), 'exact-android-aapt2-locks-'));
+    const homes = [];
+    try {
+      const { sourceRoot, projectRoot } = stageIsolatedAndroidProject(dir);
+      const before = snapshotTree(sourceRoot);
+      const [gradleCmd, ...gradlePrefix] = gradleWrapper(process.platform, releaseJavaEnv, sourceRoot);
+      const placed = resolve(projectRoot, 'gradle/verification-metadata.xml');
+      // Export a Gradle cache's files-2.1 tree into a local file:// Maven repository, including `.module`
+      // file URL aliases (e.g. `window-core.aar` -> `window-core-android-1.5.0.aar`).
+      const linkOrCopy = (src, dest) => {
+        rmSync(dest, { force: true });
+        if (process.platform !== 'win32') { symlinkSync(src, dest); return; }
+        try { linkSync(src, dest); } catch { copyFileSync(src, dest); }
+      };
+      const exportFiles21 = (files21, repoDir) => {
+        if (!existsSync(files21)) return;
+        for (const group of readdirSync(files21)) {
+          const gd = join(files21, group);
+          if (!statSync(gd).isDirectory()) continue;
+          for (const art of readdirSync(gd)) {
+            const ad = join(gd, art);
+            if (!statSync(ad).isDirectory()) continue;
+            for (const ver of readdirSync(ad)) {
+              const vd = join(ad, ver);
+              if (!statSync(vd).isDirectory()) continue;
+              const byName = new Map();
+              for (const hash of readdirSync(vd)) {
+                const hd = join(vd, hash);
+                if (!statSync(hd).isDirectory()) continue;
+                for (const file of readdirSync(hd)) {
+                  const list = byName.get(file) ?? [];
+                  list.push(join(hd, file));
+                  byName.set(file, list);
+                }
+              }
+              const destDir = join(repoDir, ...group.split('.'), art, ver);
+              const single = new Map();
+              for (const [file, list] of byName) {
+                if (list.length !== 1) continue;
+                mkdirSync(destDir, { recursive: true });
+                single.set(file, list[0]);
+                linkOrCopy(list[0], join(destDir, file));
+              }
+              for (const [file, src] of single) {
+                if (!file.endsWith('.module')) continue;
+                let meta;
+                try { meta = JSON.parse(readFileSync(src, 'utf8')); } catch { continue; }
+                for (const variant of meta.variants ?? []) {
+                  for (const entry of variant.files ?? []) {
+                    if (!entry?.name || !entry?.url || entry.url === entry.name || entry.url.includes('/') || entry.url.includes('\\')) continue;
+                    const target = single.get(entry.name);
+                    if (target && !single.has(entry.url)) linkOrCopy(target, join(destDir, entry.url));
+                  }
+                }
+              }
+            }
+          }
+        }
+      };
+
+      const fixtureRepo = resolve(dir, 'fixture-repo');
+      const fixtureRepoUri = pathToFileURL(fixtureRepo).href.replaceAll("'", '%27');
+      const fixtureRepoInit = resolve(dir, 'fixture-repo.gradle');
+      writeFileSync(fixtureRepoInit, `beforeSettings { s ->
+        s.pluginManagement.repositories.maven { url = uri('${fixtureRepoUri}') }
+        s.dependencyResolutionManagement.repositories.maven { url = uri('${fixtureRepoUri}') }
+      }`);
+      const warmHome = releaseJavaEnv.GRADLE_USER_HOME || resolve(homedir(), '.gradle');
+      const privateWrapperDists = resolve(dir, 'wrapper-dists');
+      seedPrivateWrapperDists(privateWrapperDists, resolve(warmHome, 'wrapper/dists'));
+      const freshHome = () => {
+        const home = mkdtempSync(resolve(tmpdir(), 'exact-gradle-locks-'));
+        for (const kept of ['gradle.properties', 'init.gradle', 'init.gradle.kts', 'init.d']) {
+          const src = resolve(warmHome, kept);
+          if (existsSync(src)) cpSync(src, resolve(home, kept), { recursive: true });
+        }
+        mkdirSync(resolve(home, 'wrapper'));
+        symlinkSync(privateWrapperDists, resolve(home, 'wrapper/dists'), 'junction');
+        homes.push(home);
+        return home;
+      };
+      const appendGradleProperty = (home, line) => {
+        const props = resolve(home, 'gradle.properties');
+        const existing = existsSync(props) ? readFileSync(props, 'utf8') : '';
+        // Replace any symlink copied from the inherited Gradle home with a private regular file before writing.
+        rmSync(props, { force: true });
+        writeFileSync(props, `${existing}${existing && !existing.endsWith('\n') ? '\n' : ''}${line}\n`);
+      };
+      const makeApp = label => {
+        const appDir = resolve(dir, label);
+        mkdirSync(appDir, { recursive: true });
+        writeFileSync(resolve(appDir, 'app.json'), JSON.stringify({ app: { id: 'dev.exact.locks', name: 'Locks' } }));
+        return appDir;
+      };
+      const runGradle = async (appDir, gradleHome, tasks, { offline = true, aapt2Version = '', aapt2Override = '' } = {}) => {
+        const proc = Bun.spawn([
+          gradleCmd, ...gradlePrefix, '--gradle-user-home', gradleHome, `-Dgradle.user.home=${gradleHome}`,
+          '--no-watch-fs', '--no-daemon', '--console=plain',
+          ...(offline ? ['--offline', ...(existsSync(fixtureRepo) ? ['-I', fixtureRepoInit] : [])] : []),
+          '-Papp=locks', '-PapplicationId=dev.exact.locks', '-PappName=Locks', `-PappDir=${appDir}`,
+          `-PappBuildDir=${appDir}/app`, `-PcanvasBuildDir=${appDir}/canvas`,
+          `-PvideoBuildDir=${appDir}/video`, `-PwidgetsBuildDir=${appDir}/widgets`,
+          '--project-cache-dir', `${appDir}/cache`, `-Pkotlin.project.persistent.dir=${appDir}/kotlin`,
+          '-Pmaven=org.apache.commons:commons-lang3:3.17.0', `-PmavenLock=${appDir}/gradle.lockfile`,
+          `-Pandroid.aapt2Version=${aapt2Version}`, `-Pandroid.aapt2FromMavenOverride=${aapt2Override}`,
+          '-Pandroid.aapt2Platform=',
+          ...tasks,
+        ], {
+          cwd: projectRoot, stdout: 'pipe', stderr: 'pipe',
+          env: { ...releaseJavaEnv, ANDROID_HOME: releaseSdk, GRADLE_USER_HOME: gradleHome },
+        });
+        const timer = setTimeout(() => proc.kill(), 240000);
+        try {
+          const [status, stdout, stderr] = await Promise.all([
+            proc.exited, new Response(proc.stdout).text(), new Response(proc.stderr).text(),
+          ]);
+          return { status, stdout, stderr };
+        } finally {
+          clearTimeout(timer);
+        }
+      };
+      const aapt2Components = xml => [...xml.matchAll(/<component group="com\.android\.tools\.build" name="aapt2" version="([^"]+)">([\s\S]*?)<\/component>/g)]
+        .map(([, version, body]) => ({
+          version,
+          artifacts: [...body.matchAll(/<artifact name="([^"]+)">\s*<sha256 value="([0-9a-f]{64})"/g)]
+            .map(([, name, sha256]) => ({ name, sha256 })),
+        }));
+
+      const warmFiles21 = resolve(warmHome, 'caches/modules-2/files-2.1');
+      let home1 = freshHome(), app1 = makeApp('first'), first;
+      if (existsSync(warmFiles21)) {
+        exportFiles21(warmFiles21, fixtureRepo);
+        rmSync(placed, { force: true });
+        first = await runGradle(app1, home1, [':app:processReleaseResources', '--write-locks', '--write-verification-metadata', 'sha256']);
+      }
+      if (!first || first.status !== 0) {
+        // Seed the local Maven fixture through Gradle so proxies and mirrors in gradle.properties or init
+        // scripts are honoured, then run every compared write offline against it with no live upstream requests.
+        const seedHome = freshHome();
+        const appSeed = makeApp('seed');
+        rmSync(placed, { force: true });
+        const seed = await runGradle(appSeed, seedHome, [':app:processReleaseResources', '--write-locks', '--write-verification-metadata', 'sha256'], { offline: false });
+        expect(seed.status, seed.stdout + seed.stderr).toBe(0);
+        rmSync(fixtureRepo, { recursive: true, force: true });
+        exportFiles21(resolve(seedHome, 'caches/modules-2/files-2.1'), fixtureRepo);
+        home1 = freshHome();
+        app1 = makeApp('first-seeded');
+        rmSync(placed, { force: true });
+        first = await runGradle(app1, home1, [':app:processReleaseResources', '--write-locks', '--write-verification-metadata', 'sha256']);
+      }
+      expect(first.status, first.stdout + first.stderr).toBe(0);
+      expect(existsSync(resolve(home1, 'caches'))).toBe(true);
+      const xml1 = readFileSync(placed, 'utf8').replaceAll('\r\n', '\n');
+      const lock1 = readFileSync(resolve(app1, 'gradle.lockfile'), 'utf8');
+      expect(lock1).not.toContain('com.android.tools.build:aapt2:');
+
+      const comps1 = aapt2Components(xml1);
+      expect(comps1.length).toBe(1);
+      const { version, artifacts } = comps1[0];
+      expect(artifacts.map(a => a.name)).toEqual([
+        `aapt2-${version}-linux.jar`,
+        `aapt2-${version}-osx.jar`,
+        `aapt2-${version}-windows.jar`,
+        `aapt2-${version}.pom`,
+      ]);
+      expect(new Set(artifacts.slice(0, 3).map(a => a.sha256)).size).toBe(3);
+
+      // Shuffle resolution order in a second cold Gradle home: output must match byte for byte.
+      const shuffleInit = resolve(dir, 'shuffle.gradle');
+      writeFileSync(shuffleInit, `gradle.beforeProject { p ->
+        if (p.path == ':app') {
+          for (c in ['windows', 'osx', 'linux']) {
+            def cfg = p.configurations.detachedConfiguration(
+              p.dependencies.create("com.android.tools.build:aapt2:${version}:\${c}@jar")
+            )
+            cfg.canBeConsumed = false
+            cfg.canBeResolved = true
+            cfg.resolutionStrategy.deactivateDependencyLocking()
+            cfg.resolve()
+          }
+        }
+      }`);
+      const home2 = freshHome();
+      const app2 = makeApp('second');
+      rmSync(placed, { force: true });
+      const second = await runGradle(app2, home2, ['-I', shuffleInit, ':app:processReleaseResources', '--write-locks', '--write-verification-metadata', 'sha256']);
+      expect(second.status, second.stdout + second.stderr).toBe(0);
+      expect(existsSync(resolve(home2, 'caches'))).toBe(true);
+      const xml2 = readFileSync(placed, 'utf8').replaceAll('\r\n', '\n');
+      expect(xml2).toBe(xml1);
+
+      // Every host classifier and its POM verify under strict dependency verification using the written metadata;
+      // record the files Gradle resolved so staging the alternate version works with file:// mirrors too.
+      const resolvedAapt2Json = resolve(dir, 'resolved-aapt2.json');
+      const resolvedAapt2Uri = pathToFileURL(resolvedAapt2Json).href.replaceAll("'", '%27');
+      const verifyInit = resolve(dir, 'verify.gradle');
+      writeFileSync(verifyInit, `gradle.afterProject { p ->
+        if (p.path == ':app') {
+          p.tasks.register('verifyAllAapt2Hosts') {
+            doLast {
+              def paths = [:]
+              for (c in ['osx', 'windows', 'linux']) {
+                def cfg = p.configurations.detachedConfiguration(
+                  p.dependencies.create("com.android.tools.build:aapt2:${version}:\${c}@jar")
+                )
+                cfg.canBeConsumed = false
+                cfg.canBeResolved = true
+                cfg.resolutionStrategy.deactivateDependencyLocking()
+                def files = cfg.resolve()
+                if (files.size() != 1 || files[0].name != "aapt2-${version}-\${c}.jar") {
+                  throw new GradleException("Unexpected aapt2 artifact for \${c}: \${files}")
+                }
+                paths[c] = files[0].absolutePath
+              }
+              def pomCfg = p.configurations.detachedConfiguration(
+                p.dependencies.create("com.android.tools.build:aapt2:${version}@pom")
+              )
+              pomCfg.canBeConsumed = false
+              pomCfg.canBeResolved = true
+              pomCfg.resolutionStrategy.deactivateDependencyLocking()
+              def pomFiles = pomCfg.resolve()
+              if (pomFiles.size() != 1 || pomFiles[0].name != "aapt2-${version}.pom") {
+                throw new GradleException("Unexpected aapt2 pom: \${pomFiles}")
+              }
+              paths['pom'] = pomFiles[0].absolutePath
+              new File(new java.net.URI('${resolvedAapt2Uri}')).text = groovy.json.JsonOutput.toJson(paths)
+            }
+          }
+        }
+      }`);
+      writeFileSync(placed, xml1);
+      const strict = await runGradle(app1, home1, [
+        '--no-configuration-cache', '-I', verifyInit, ':app:verifyAllAapt2Hosts', '--dependency-verification=strict',
+      ]);
+      expect(strict.status, strict.stdout + strict.stderr).toBe(0);
+
+      // A local aapt2 executable override in its own cold Gradle home produces byte-for-byte identical metadata,
+      // even when the home's gradle.properties sets an inherited android.aapt2Version.
+      expect(existsSync(localAapt2), `missing SDK aapt2 at ${localAapt2}`).toBe(true);
+      const home3 = freshHome();
+      appendGradleProperty(home3, 'android.aapt2Version=9.4.1-inherited-bogus');
+      const appLocal = makeApp('local-override');
+      rmSync(placed, { force: true });
+      const localWrite = await runGradle(
+        appLocal, home3,
+        [':app:processReleaseResources', '--write-locks', '--write-verification-metadata', 'sha256'],
+        { aapt2Override: localAapt2 },
+      );
+      expect(localWrite.status, localWrite.stdout + localWrite.stderr).toBe(0);
+      expect(existsSync(resolve(home3, 'caches'))).toBe(true);
+      const xmlLocal = readFileSync(placed, 'utf8').replaceAll('\r\n', '\n');
+      expect(xmlLocal).toBe(xml1);
+
+      // A nondefault android.aapt2Version (exact or bracketed selector) records all three classifiers for that
+      // resolved version and omits the default, even with an inherited android.aapt2FromMavenOverride.
+      const altVersion = `${version}-alt`;
+      const altRepo = resolve(dir, 'alt-aapt2-repo');
+      const altModDir = resolve(altRepo, 'com/android/tools/build/aapt2', altVersion);
+      mkdirSync(altModDir, { recursive: true });
+      const resolvedAapt2 = JSON.parse(readFileSync(resolvedAapt2Json, 'utf8'));
+      for (const c of ['linux', 'osx', 'windows']) {
+        copyFileSync(resolvedAapt2[c], resolve(altModDir, `aapt2-${altVersion}-${c}.jar`));
+      }
+      writeFileSync(
+        resolve(altModDir, `aapt2-${altVersion}.pom`),
+        readFileSync(resolvedAapt2.pom, 'utf8').replaceAll(version, altVersion),
+      );
+      const altRepoInit = resolve(dir, 'alt-repo.gradle');
+      const altRepoUri = pathToFileURL(altRepo).href.replaceAll("'", '%27');
+      writeFileSync(altRepoInit, `beforeSettings { s ->
+        s.dependencyResolutionManagement.repositories.maven { url = uri('${altRepoUri}') }
+      }`);
+      appendGradleProperty(home1, 'android.aapt2FromMavenOverride=/nonexistent/aapt2');
+      for (const [label, selector] of [['alt-version', altVersion], ['bracketed-version', `[${altVersion}]`]]) {
+        const appAlt = makeApp(label);
+        rmSync(placed, { force: true });
+        const altWrite = await runGradle(
+          appAlt, home1,
+          ['-I', altRepoInit, ':app:processReleaseResources', '--write-locks', '--write-verification-metadata', 'sha256'],
+          { aapt2Version: selector },
+        );
+        expect(altWrite.status, altWrite.stdout + altWrite.stderr).toBe(0);
+        const compsAlt = aapt2Components(readFileSync(placed, 'utf8'));
+        expect(compsAlt.length).toBe(1);
+        expect(compsAlt[0].version).toBe(altVersion);
+        expect(compsAlt[0].artifacts.map(a => a.name)).toEqual([
+          `aapt2-${altVersion}-linux.jar`,
+          `aapt2-${altVersion}-osx.jar`,
+          `aapt2-${altVersion}-windows.jar`,
+          `aapt2-${altVersion}.pom`,
+        ]);
+        expect(compsAlt[0].artifacts.slice(0, 3).map(a => a.sha256)).toEqual(artifacts.slice(0, 3).map(a => a.sha256));
+      }
+      expect(snapshotTree(sourceRoot)).toEqual(before);
+    } finally {
+      for (const home of homes) rmSync(home, { recursive: true, force: true });
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 400000);
 
 test('an APK with a separate bake detects a Contract edit after baking', async () => {
   const { apkChanges } = await import('./agent-stdio.mjs');

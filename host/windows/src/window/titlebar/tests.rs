@@ -1,4 +1,5 @@
 use super::*;
+use exact_runner::viewport::DisplayMode;
 
 // Use the suggested outer size as winit would, without actually moving
 // the test window to a different monitor or changing system DPI.
@@ -53,6 +54,7 @@ fn native_overlay_hit_test_follows_authored_drag_and_slop() {
   view
     row width="env(titlebar-area-width, 100%)" height=100 margin-left="env(titlebar-area-x, 0px)" app-region="drag"
       box width=48 height=90 app-region="no-drag" -exact-hit-slop-right=8
+      box width=10 height="env(titlebar-area-height, 40px)" testId="bar-height"
 "#).unwrap().encode();
     let compat = r#"{"windowControlsOverlay":true,"painter":"cpu"}"#;
     let mut app = crate::window::tests::windowless_app(events.create_proxy(), &plan);
@@ -62,7 +64,7 @@ fn native_overlay_hit_test_follows_authored_drag_and_slop() {
     app.painter = crate::window::PainterBoot::windows::<false>(compat);
     let app = Rc::new(RefCell::new(app));
     app.borrow_mut().own_app = Rc::downgrade(&app);
-    let mut native = crate::window::file_drop::Window::new(app.clone());
+    let mut native = crate::window::file_drop::Window::<_, false>::new(app.clone());
     events.pump_app_events(Some(Duration::ZERO), &mut native);
     let window = app.borrow().window.clone().expect("window started");
     let hwnd = super::hwnd(&window).unwrap();
@@ -239,6 +241,89 @@ fn native_overlay_hit_test_follows_authored_drag_and_slop() {
             .env()
             .titlebar_area,
         None
+    );
+    drop(state);
+
+    let mut state = app.borrow_mut();
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        ShowWindow, SC_MINIMIZE, SW_RESTORE, WM_SYSCOMMAND,
+    };
+    unsafe {
+        SendMessageW(hwnd, WM_SYSCOMMAND, SC_MINIMIZE as usize, 0);
+        ShowWindow(hwnd, SW_RESTORE);
+    }
+    let restored = window.outer_size();
+    state.sync_fullscreen(Some(true), crate::fullscreen::UpdateSource::Command);
+    assert_eq!(
+        state
+            .presenter
+            .as_ref()
+            .unwrap()
+            .host()
+            .kernel()
+            .env()
+            .titlebar_area,
+        None
+    );
+    state.presenter.as_mut().unwrap().reload(&plan, ()).unwrap();
+    state
+        .fit_viewport(crate::fullscreen::UpdateSource::Draw)
+        .unwrap();
+    {
+        let presenter = state.presenter.as_ref().unwrap();
+        let bar = state.titlebar.as_ref().unwrap();
+        assert!(bar.enabled());
+        assert_eq!(bar.frame.unpainted(), None);
+        assert_eq!(
+            presenter.host().kernel().env().titlebar_area,
+            Some(Rect::default())
+        );
+        let kernel = presenter.host().kernel();
+        let height = kernel
+            .node_by_key(kernel.find_by_test_id("bar-height")[0])
+            .unwrap()
+            .frame
+            .height;
+        assert_eq!(height, 0.);
+        assert_eq!(
+            presenter
+                .host()
+                .runner()
+                .viewport()
+                .preferences
+                .display_mode,
+            DisplayMode::Fullscreen
+        );
+    }
+    state.hide();
+    state.sync_fullscreen(Some(false), crate::fullscreen::UpdateSource::Command);
+    state.bring_forward();
+    assert!(
+        state.pending_show.is_some(),
+        "the restored frame has yet to be revealed"
+    );
+    assert_eq!(window.outer_size(), restored);
+    let presenter = state.presenter.as_ref().unwrap();
+    assert_eq!(
+        presenter
+            .host()
+            .runner()
+            .viewport()
+            .preferences
+            .display_mode,
+        DisplayMode::WindowControlsOverlay
+    );
+    assert!(presenter
+        .host()
+        .kernel()
+        .env()
+        .titlebar_area
+        .is_some_and(|restored_area| restored_area.height > 0.));
+    let scale = window.scale_factor() as f32;
+    let client = window.inner_size();
+    assert_eq!(
+        presenter.viewport(),
+        (client.width as f32 / scale, client.height as f32 / scale)
     );
 }
 

@@ -24,6 +24,55 @@ pub fn handle_for_window<D: DataSource + Default>(p: &mut Presenter<D>, line: &s
     answer
 }
 
+/// A window whose surface must fit its native pixels cannot substitute another display scale
+/// or resize its viewport independently of the native window.
+pub fn handle_for_window_at_native_scale<D: DataSource + Default>(
+    p: &mut Presenter<D>,
+    line: &str,
+    native_scale: f32,
+) -> String {
+    debug_assert!(native_scale.is_finite() && native_scale > 0.0);
+    let op = field_str(line, "op");
+    if op.as_deref() == Some("prefer") {
+        let request: serde_json::Value = serde_json::from_str(line).unwrap_or_default();
+        let value = &request["page"]["display-scale"];
+        let scale = value
+            .as_str()
+            .and_then(|text| text.parse::<f32>().ok())
+            .or_else(|| value.as_f64().map(|number| number as f32));
+        if scale.is_some_and(|scale| scale.is_finite() && scale > 0. && scale != native_scale) {
+            return tagged(
+                p,
+                line,
+                refusal(
+                    "display",
+                    "prefer: display-scale must match the native window",
+                )
+                .to_string(),
+            );
+        }
+    }
+    if op.as_deref() == Some("tap") {
+        if let Ok(request) = serde_json::from_str::<serde_json::Value>(line) {
+            if request.get("resize").is_some() {
+                if let Err(malformed) = super::parse_resize(&request) {
+                    return tagged(p, line, malformed);
+                }
+                return tagged(
+                    p,
+                    line,
+                    refusal(
+                        "display",
+                        "tap resize: the viewport follows the native window; use a headless drive to resize it",
+                    )
+                    .to_string(),
+                );
+            }
+        }
+    }
+    handle_for_window(p, line)
+}
+
 fn handle_request<D: DataSource + Default>(
     p: &mut Presenter<D>,
     line: &str,

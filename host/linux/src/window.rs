@@ -292,6 +292,7 @@ impl<D: DataSource + Default> App<'_, D> {
         presenter.presents_pictures(true);
         presenter.set_live_clock(Some(wall_since(self.started)));
         presenter.set_system_scheme(dark.unwrap_or_else(|| defaults.unwrap_or_default().dark));
+        presenter.refuse_window_fullscreen();
         warn(spec::apply_initial_desktop_page(&mut presenter));
 
         let closed = self.closed.clone();

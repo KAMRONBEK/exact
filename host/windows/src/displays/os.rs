@@ -25,8 +25,9 @@ use windows_sys::Win32::{
         HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI},
         Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
         WindowsAndMessaging::{
-            GetCursorPos, MONITORINFOF_PRIMARY, SPI_SETWORKAREA, WM_DISPLAYCHANGE, WM_DPICHANGED,
-            WM_NCDESTROY, WM_SETTINGCHANGE, WM_WINDOWPOSCHANGED,
+            GetCursorPos, GWL_STYLE, MONITORINFOF_PRIMARY, SPI_SETWORKAREA, STYLESTRUCT,
+            WM_DISPLAYCHANGE, WM_DPICHANGED, WM_NCDESTROY, WM_SETTINGCHANGE, WM_SHOWWINDOW,
+            WM_STYLECHANGED, WM_WINDOWPOSCHANGED, WS_OVERLAPPEDWINDOW,
         },
     },
 };
@@ -60,17 +61,21 @@ fn tell(watchers: &Watchers) {
 /// thread.
 #[derive(Default)]
 struct Watch {
-    screen_changed: Option<Box<dyn Fn()>>,
+    screen_changed: Option<Box<dyn Fn(bool)>>,
     watchers: Watchers,
     /// The monitor the window was on when last compared.
     on: Cell<isize>,
 }
 
 impl Watch {
-    fn display_changed(&self) {
+    fn display_changed(&self, monitor_geometry: bool) {
         tell(&self.watchers);
+        self.window_changed(monitor_geometry);
+    }
+
+    fn window_changed(&self, monitor_geometry: bool) {
         if let Some(changed) = &self.screen_changed {
-            changed();
+            changed(monitor_geometry);
         }
     }
 }
@@ -91,7 +96,7 @@ struct Displays {
 /// Report the displays to every session on this thread, measured against
 /// the session window `hwnd`, whose client area is at least `minimum` CSS
 /// pixels.
-pub(crate) fn install(hwnd: isize, minimum: (f32, f32), changed: impl Fn() + 'static) {
+pub(crate) fn install(hwnd: isize, minimum: (f32, f32), changed: impl Fn(bool) + 'static) {
     let displays = Rc::new(Displays {
         hwnd,
         minimum,
@@ -379,12 +384,20 @@ unsafe extern "system" fn heard(
                 RemoveWindowSubclass(window, Some(heard), subclass);
                 drop(Rc::from_raw(watch));
             }
-            WM_DISPLAYCHANGE | WM_DPICHANGED => (*watch).display_changed(),
+            WM_DISPLAYCHANGE => (*watch).display_changed(true),
+            WM_DPICHANGED => (*watch).display_changed(false),
+            WM_STYLECHANGED if wparam as i32 == GWL_STYLE => {
+                let style = &*(lparam as *const STYLESTRUCT);
+                if (style.styleOld ^ style.styleNew) & WS_OVERLAPPEDWINDOW != 0 {
+                    (*watch).window_changed(false);
+                }
+            }
+            WM_SHOWWINDOW => (*watch).window_changed(false),
             WM_SETTINGCHANGE if wparam == SPI_SETWORKAREA as usize => tell(&(*watch).watchers),
             WM_WINDOWPOSCHANGED => {
                 let on = MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST) as isize;
                 if (*watch).on.replace(on) != on {
-                    (*watch).display_changed();
+                    (*watch).display_changed(false);
                 }
             }
             _ => {}

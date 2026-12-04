@@ -379,10 +379,30 @@ pub fn shorthand_rows(name: &str) -> &'static [StyleId] {
     crate::shorthands::rows(name)
 }
 
+const FLEX_ROWS: [StyleId; 3] = [StyleId::FlexGrow, StyleId::FlexShrink, StyleId::FlexBasis];
+const TOP_ROWS: [StyleId; 2] = [StyleId::Top, StyleId::AnchorTop];
+const BOTTOM_ROWS: [StyleId; 2] = [StyleId::Bottom, StyleId::AnchorBottom];
+
+/// All style rows an attribute can lower into, including `anchor_top` and
+/// `anchor_bottom` for literal popover `anchor()` queries on `top`/`bottom`.
+pub fn attr_rows(name: &str, a: &AttrTarget) -> &'static [StyleId] {
+    match (name, a) {
+        ("top", AttrTarget::Styles(_)) => &TOP_ROWS,
+        ("bottom", AttrTarget::Styles(_)) => &BOTTOM_ROWS,
+        (_, AttrTarget::Styles(rows)) => rows,
+        (_, AttrTarget::Flex) => &FLEX_ROWS,
+        (_, AttrTarget::Shorthand) => shorthand_rows(name),
+        _ => &[],
+    }
+}
+
 /// A row's keywords an author may write: an enum row's, less its `refused`
-/// (LLP 1043.000 §3 D1), or the size keywords a dimension row takes
-/// (LLP 1001.001 D2).
+/// (LLP 1043.000 §3 D1), the size keywords a dimension row takes
+/// (LLP 1001.001 D2), or the literal `anchor()` queries an anchor-inset row takes.
 pub fn authored_names(row: StyleId) -> Vec<&'static str> {
+    if row.codec() == StyleCodec::AnchorInset {
+        return vec!["anchor(top)", "anchor(center)", "anchor(bottom)"];
+    }
     let refused = row.refused_enum_names();
     row.enum_names()
         .iter()

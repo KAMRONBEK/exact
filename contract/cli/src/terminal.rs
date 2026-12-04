@@ -110,6 +110,18 @@ fn non_cells(value: &Expr, row: StyleId, out: &mut Vec<String>) {
 
 fn check_attrs(tag: &str, attrs: &[contract_syntax::Attr], errors: &mut Vec<CompileError>) {
     for a in attrs {
+        if matches!(
+            contract_syntax::media::base_attr(&a.name),
+            "top" | "bottom" | "left" | "right" | "inset"
+        ) && matches!(&a.value, Expr::Str(v, _) if exact_kernel::position_try::anchor::names_anchor(v))
+        {
+            errors.push(refusal(
+                "terminal-anchor-inset",
+                "anchor() popover insets are not built for terminal entries".into(),
+                a.span,
+            ));
+            continue;
+        }
         let Some(AttrTarget::Styles(rows)) = attr_valued(&a.name, &a.value) else {
             continue;
         };
@@ -221,5 +233,21 @@ mod tests {
         }
         assert_eq!(admission(StyleId::PaddingTop), Some(Admission::Cell));
         assert_eq!(admission(StyleId::BoxShadow), None);
+    }
+
+    #[test]
+    fn anchor_inset_continues_checking_remaining_attributes() {
+        assert_eq!(
+            ids("component A\n  view\n    column\n      column popover=\"auto\" height=30 top=\"anchor(bottom)\"\n"),
+            ["terminal-length", "terminal-anchor-inset"]
+        );
+        assert_eq!(
+            ids("component A\n  view\n    column\n      column popover=\"auto\" top=\"anchor(bottom)\" height=30\n"),
+            ["terminal-anchor-inset", "terminal-length"]
+        );
+        assert_eq!(
+            ids("component A\n  view\n    column\n      column popover=\"auto\" left=\"1ch\" right=\"1ch\" top=\"anchor(bottom)\"\n"),
+            ["terminal-anchor-inset"]
+        );
     }
 }

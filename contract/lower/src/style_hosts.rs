@@ -16,11 +16,9 @@ struct Found<'t> {
     row: StyleId,
     on: Option<&'static str>,
     why: &'static str,
-    /// The attribute as first written, its span and line, and how many set it.
+    /// The attribute as first written and every distinct declaration span that sets it.
     name: String,
-    span: Span,
-    line: u32,
-    count: usize,
+    spans: Vec<Span>,
     targets: Vec<&'t crate::icons::Target>,
 }
 
@@ -84,37 +82,40 @@ pub(crate) fn undrawn(view: &View<'_>, styles: &[StyleDecl], out: &mut Vec<Lower
             let scope = if here { "svg" } else { "box" };
             for a in Rows::of(attrs, styles).all().filter(|a| a.written) {
                 for row in rows(a).into_iter().filter(|row| sets(*row, &a.value)) {
+                    if matches!(row, StyleId::AnchorTop | StyleId::AnchorBottom)
+                        && !crate::anchor_inset::is_winning_side(attrs, a)
+                    {
+                        continue;
+                    }
                     for entry in vocab::style_hosts(row) {
                         if !entry.none || entry.on.is_some_and(|on| on != scope) {
                             continue;
                         }
-                        let Some(target) =
-                            targets.iter().find(|t| column(&t.name) == Some(entry.host))
-                        else {
-                            continue;
-                        };
-                        match found
-                            .iter_mut()
-                            .find(|f| f.row == row && f.on == entry.on && f.why == entry.why)
+                        for target in targets
+                            .iter()
+                            .filter(|t| column(&t.name) == Some(entry.host))
                         {
-                            Some(f) => {
-                                if !f.targets.iter().any(|t| t.name == target.name) {
-                                    f.targets.push(target);
+                            match found
+                                .iter_mut()
+                                .find(|f| f.row == row && f.on == entry.on && f.why == entry.why)
+                            {
+                                Some(f) => {
+                                    if !f.targets.iter().any(|t| t.name == target.name) {
+                                        f.targets.push(target);
+                                    }
+                                    if !f.spans.contains(&a.span) {
+                                        f.spans.push(a.span);
+                                    }
                                 }
-                                if f.span != a.span {
-                                    f.count += 1;
-                                }
+                                None => found.push(Found {
+                                    row,
+                                    on: entry.on,
+                                    why: entry.why,
+                                    name: a.name.clone(),
+                                    spans: vec![a.span],
+                                    targets: vec![target],
+                                }),
                             }
-                            None => found.push(Found {
-                                row,
-                                on: entry.on,
-                                why: entry.why,
-                                name: a.name.clone(),
-                                span: a.span,
-                                line: a.span.line,
-                                count: 1,
-                                targets: vec![target],
-                            }),
                         }
                     }
                 }
@@ -123,9 +124,10 @@ pub(crate) fn undrawn(view: &View<'_>, styles: &[StyleDecl], out: &mut Vec<Lower
     }
     for f in found {
         let ships: Vec<String> = f.targets.iter().map(|t| t.described()).collect();
-        let set = match f.count {
-            1 => format!("set at line {}", f.line),
-            n => format!("set {n} times, the first at line {}", f.line),
+        let first = f.spans[0];
+        let set = match f.spans.len() {
+            1 => format!("set at line {}", first.line),
+            n => format!("set {n} times, the first at line {}", first.line),
         };
         out.push(LowerError {
             id: "style-undrawn",
@@ -136,7 +138,7 @@ pub(crate) fn undrawn(view: &View<'_>, styles: &[StyleDecl], out: &mut Vec<Lower
                 f.why,
                 f.name
             ),
-            span: f.span,
+            span: first,
         });
     }
 }

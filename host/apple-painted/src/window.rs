@@ -535,6 +535,7 @@ impl<D: DataSource + Default + 'static> ApplicationHandler<Event> for App<D> {
             if let Some(warning) = warning {
                 return Err(warning);
             }
+            p.refuse_window_fullscreen();
             p.set_system_scheme(layer.dark_appearance());
             p.host_mut().runner_mut().set_row_reuse(true);
             if self.live {
