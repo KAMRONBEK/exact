@@ -121,14 +121,50 @@ export function popoverCommand(method, id, source, say) {
   if (source != null && !anchor) {
     return say(`${method} "${id}" refused: no source has id "${source}"`);
   }
+  if (method !== "hidePopover" && pop.hasAttribute("data-exact-anchor-inset")) warnAnchorInsets();
   try {
     pop[method](method === "hidePopover" || !anchor ? undefined : { source: anchor });
   } catch (e) {
     say(`${method} "${id}" refused: ${e.name}`);
   }
 }
+let supportsAnchorInsets;
+function implicitAnchorWorks() {
+  if (!globalThis.CSS?.supports?.("top", "anchor(bottom)") || !CSS.supports("position-anchor", "auto")
+      || !CSS.supports("position-try-fallbacks", "flip-block") || !globalThis.HTMLElement?.prototype.showPopover
+      || !document.body) return false;
+  // CSS.supports can pass on a browser that ignores showPopover's source.
+  const host = document.createElement("div");
+  const shadow = host.attachShadow({ mode: "closed" });
+  const source = document.createElement("div");
+  const probe = document.createElement("div");
+  source.style.cssText = "position:fixed;top:17px;height:1px;visibility:hidden";
+  probe.style.cssText = "position:fixed;position-anchor:auto;inset:auto;top:anchor(bottom, 29px);margin:0;visibility:hidden";
+  probe.popover = "manual";
+  shadow.append(source, probe);
+  document.body.append(host);
+  try {
+    probe.showPopover({ source });
+    return Math.abs(probe.getBoundingClientRect().top - source.getBoundingClientRect().bottom) < 0.5;
+  } catch (error) {
+    if (!(error instanceof DOMException)) throw error;
+    return false;
+  } finally {
+    host.remove();
+  }
+}
+
+function warnAnchorInsets() {
+  if (supportsAnchorInsets !== undefined) return;
+  supportsAnchorInsets = implicitAnchorWorks();
+  if (!supportsAnchorInsets) console.warn("popover-anchor-inset: this browser does not support implicit popover anchors with anchor() insets and flip-block");
+}
 /** LLP 1021 D2: a popover whose author wrote `left` or `top`, and no `position-area` (which CSS lets win, the insets then offsetting it in its cell), opens at that point, not at its invoker. Its insets are left on it as `--exact-inset-x`, `-y` while it is open (`auto` for an axis with none), marked `data-exact-inset-point` for the sheet to find, and again as they change; written away while it is open, or overruled by a `position-area`, `right` or `bottom`, they go, and its invoker places it again. They are for the page's sheet to place it by and to flip it the other way from the point where it does not fit, as a context menu at the pointer (neutral.css). Only where that sheet's `inset: auto` holds its other sides is a `left` or `top` the author's: the user agent's `inset: 0` writes all four, as does an author's `right` or `bottom`. */
 function insetAt(p, open) {
+  if (p.hasAttribute("data-exact-anchor-inset")) {
+    warnAnchorInsets();
+    return;
+  }
   if (!open && p.style.getPropertyValue("--exact-context-x")) return;
   const set = (axis, v) => {
     if (p.style.getPropertyValue(`--exact-inset-${axis}`) !== v) {

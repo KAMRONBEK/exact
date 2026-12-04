@@ -12,8 +12,7 @@
 //! the point that can take its dominant axis, else to the page.
 use crate::gpu::Gpu;
 use crate::host::{Host, HostError, PlanBytes};
-use crate::image::AssetResolver;
-use crate::image::{Assets, Images};
+use crate::image::{AssetResolver, Assets, Images};
 use crate::paint::{
     content_size, effective_overflow, Backend, Frame, PaintedBox, Painter, Rect4, Scene,
 };
@@ -338,6 +337,7 @@ pub struct Presenter<D: DataSource> {
     window_closer: Option<Box<dyn Fn()>>,
     window_focuser: Option<Box<dyn Fn()>>,
     window_hider: Option<Box<dyn Fn()>>,
+    window_fullscreen: Option<commands::WindowFullscreen>,
     /// The desktop portal's answers to document pickers (`portal.rs`).
     pub(crate) portal: crate::portal::Inbox,
     /// The modifier keys held, each side a bit (Shift, Control, Alt, Meta,
@@ -716,6 +716,7 @@ impl<D: DataSource> Presenter<D> {
             window_closer: None,
             window_focuser: None,
             window_hider: None,
+            window_fullscreen: None,
             portal: Default::default(),
             held: 0,
             shortcut_keys: Default::default(),
@@ -945,16 +946,7 @@ impl<D: DataSource> Presenter<D> {
         if error.is_some() {
             return error;
         }
-        let geometry_changed = self.viewport != (width, height);
-        self.field_reveal |= geometry_changed;
-        self.dirty |= geometry_changed;
-        self.viewport = (width, height);
-        crate::desktop::surface(self.viewport, self.brush.scale, self.pointer);
-        self.images.fit(self.viewport, self.brush.scale);
-        if geometry_changed {
-            self.collection.advance_all();
-        }
-        self.after_commit()
+        self.finish_resize(width, height)
     }
 
     /// After anything that may have committed: images follow the tree,

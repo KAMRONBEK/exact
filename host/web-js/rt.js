@@ -25,7 +25,7 @@ function pageLocation() {
 }
 export const launchLocation = pageLocation;
 export { fontFamily } from './font-family.js';
-export { cssNames } from './regions.js';
+export { cssNames, hasCssFunction } from './regions.js';
 import { Head, Tabs, unopened, tp, rc } from './document.js';
 export { Head, unopened, tp, rc };
 export { canSetStatus, statusSubject, fitViewport } from './document.js';
@@ -1104,7 +1104,8 @@ export function act(fn, types, skip = 0, names) {
 export const Hosts = {
   // media.js's where a plan has media; without any, the same refusal
   requestFullscreen: id =>
-    Media ? Media.requestFullscreen(id) : say(`requestFullscreen: refused: no video with id "${id}"`),
+    id === undefined ? say('requestFullscreen refused: not built on this host yet')
+    : Media ? Media.requestFullscreen(id) : say(`requestFullscreen: refused: no video with id "${id}"`),
   // an element's, by id (minesweeper F3); list.js takes a row's
   scrollIntoView: (id, block, inline, behavior) => {
     const e = liveById(id);

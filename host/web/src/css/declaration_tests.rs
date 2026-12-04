@@ -608,3 +608,42 @@ fn press_keyframes_copy_all_translation_axes() {
         "0%{translate:0px 0px 40px;--exact-translate-x:0px;--exact-translate-y:0px;--exact-translate-z:40px;}100%{translate:10% 20px;--exact-translate-x:10%;--exact-translate-y:20px;--exact-translate-z:0px;}"
     );
 }
+
+#[test]
+fn anchor_insets_emit_position_anchor_auto_and_clear_without_clobbering_plain_insets() {
+    let mut both = StyleProps::default();
+    both.set_dynamic(
+        StyleId::AnchorTop,
+        &exact_kernel::StyleValue::Text("anchor(bottom)".into()),
+    )
+    .unwrap();
+    both.set_dynamic(
+        StyleId::AnchorBottom,
+        &exact_kernel::StyleValue::Text("anchor(top)".into()),
+    )
+    .unwrap();
+    let (text, skipped) = super::css_text(&both, &[]);
+    assert!(skipped.is_empty(), "{skipped:?}");
+    assert!(text.contains("top:anchor(bottom);"), "{text}");
+    assert!(text.contains("bottom:anchor(top);"), "{text}");
+    assert_eq!(text.matches("position-anchor:auto;").count(), 1, "{text}");
+
+    let mut cleared_over_plain = StyleProps::default();
+    cleared_over_plain
+        .set_dynamic(StyleId::Top, &exact_kernel::StyleValue::Number(14.0))
+        .unwrap();
+    cleared_over_plain.written.set(StyleId::Top);
+    cleared_over_plain.written.set(StyleId::AnchorTop);
+    let (text, skipped) = super::css_text(&cleared_over_plain, &[]);
+    assert!(skipped.is_empty(), "{skipped:?}");
+    assert!(text.contains("top:14px;"), "{text}");
+    assert!(!text.contains("top:unset;"), "{text}");
+    assert!(text.contains("position-anchor:unset;"), "{text}");
+
+    let mut cleared_only = StyleProps::default();
+    cleared_only.written.set(StyleId::AnchorTop);
+    let (text, skipped) = super::css_text(&cleared_only, &[]);
+    assert!(skipped.is_empty(), "{skipped:?}");
+    assert!(text.contains("top:unset;"), "{text}");
+    assert!(text.contains("position-anchor:unset;"), "{text}");
+}

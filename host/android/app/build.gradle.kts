@@ -6,6 +6,7 @@
 import com.android.build.api.artifact.ScopedArtifact
 import com.android.build.api.variant.ScopedArtifacts
 import java.net.URLClassLoader
+import java.util.Properties
 import java.util.concurrent.ConcurrentHashMap
 import java.util.zip.ZipFile
 import org.objectweb.asm.ClassReader
@@ -544,6 +545,45 @@ if (maven.isNotEmpty()) {
                 }
             }
         }
+    }
+}
+if (gradle.startParameter.writeDependencyVerifications.isNotEmpty()) {
+    // AGP's Aapt2FromMaven resolves only the running host's classifier, so verification metadata written on
+    // one OS fails strict verification on another (#3367). Resolve every host classifier in detached, unlocked
+    // configurations while writing metadata so Gradle downloads, checks and writes all three, even when the
+    // writer runs a local binary via android.aapt2FromMavenOverride.
+    val aapt2Version = providers.gradleProperty("android.aapt2Version").orNull?.takeIf { it.isNotBlank() } ?: run {
+        val buildNumber = Properties().apply {
+            val stream = ScopedArtifact::class.java.classLoader
+                .getResourceAsStream("com/android/build/gradle/internal/res/aapt2_version.properties")
+                ?: throw GradleException("AGP jar has no aapt2_version.properties")
+            stream.use(::load)
+        }.getProperty("aapt2Version")?.takeIf { it.isNotBlank() }
+            ?: throw GradleException("aapt2_version.properties has no aapt2Version")
+        "${com.android.Version.ANDROID_GRADLE_PLUGIN_VERSION}-$buildNumber"
+    }
+    val resolvedVersions = linkedSetOf<String>()
+    for (classifier in listOf("linux", "osx", "windows")) {
+        val artifacts = configurations.detachedConfiguration(
+            dependencyFactory.create("com.android.tools.build", "aapt2", aapt2Version, classifier, null)
+        ).apply {
+            isCanBeConsumed = false
+            isCanBeResolved = true
+            resolutionStrategy.deactivateDependencyLocking()
+        }.incoming.artifacts.artifacts
+        val artifact = artifacts.singleOrNull()
+            ?: throw GradleException("Expected one aapt2 artifact for $classifier ($aapt2Version), resolved ${artifacts.map { it.file.name }}")
+        val id = artifact.id.componentIdentifier as? ModuleComponentIdentifier
+        check(
+            id != null && id.group == "com.android.tools.build" && id.module == "aapt2" &&
+                artifact.file.name == "aapt2-${id.version}-$classifier.jar"
+        ) {
+            "Expected aapt2-${id?.version ?: aapt2Version}-$classifier.jar, resolved ${artifact.file.name} (${artifact.id.componentIdentifier})"
+        }
+        resolvedVersions.add(id.version)
+    }
+    check(resolvedVersions.size == 1) {
+        "aapt2 host classifiers resolved inconsistent versions for $aapt2Version: $resolvedVersions"
     }
 }
 dependencies {

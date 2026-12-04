@@ -599,6 +599,229 @@ fn a_rotation_is_one_commit() {
     assert_eq!(field(&p), before, "the field was never made again");
 }
 
+#[test]
+fn a_window_publishes_full_screen_and_the_client_extent_together() {
+    use exact_runner::viewport::DisplayMode;
+
+    let mut p = boot(
+        r#"shape V
+  width: number
+  height: number
+  displayMode: string
+  devicePixelRatio: option<number>
+component App
+  resource v = exactViewport() as shape V
+  view
+    main
+      if (v.width >= 960) == (v.displayMode == "fullscreen")
+        input aria-label="Name" testId="name"
+      box width="env(titlebar-area-width, 40px)" height="env(titlebar-area-height, 40px)" testId="titlebar"
+"#,
+    );
+    let area = exact_kernel::Rect::new(0., 0., 150., 32.);
+    let hidden_overlay = exact_kernel::Rect::default();
+    let windowed = (
+        DisplayMode::WindowControlsOverlay,
+        "window-controls-overlay",
+        (800., 600.),
+        1.,
+        Some(area),
+        (150., 32.),
+    );
+    for (mode, css_mode, size, scale, area, expected_bar) in [
+        windowed,
+        (
+            DisplayMode::Fullscreen,
+            "fullscreen",
+            (960., 540.),
+            1.,
+            Some(hidden_overlay),
+            (0., 0.),
+        ),
+        windowed,
+        (
+            DisplayMode::Fullscreen,
+            "fullscreen",
+            (1280., 720.),
+            1.5,
+            Some(hidden_overlay),
+            (0., 0.),
+        ),
+        (
+            DisplayMode::Fullscreen,
+            "fullscreen",
+            (1920., 1080.),
+            1.,
+            None,
+            (40., 40.),
+        ),
+        windowed,
+    ] {
+        let field = p.host().kernel().find_by_test_id("name");
+        assert_eq!(field.len(), 1);
+        let since = journal_end(&p);
+        assert_eq!(p.set_window_display(size, scale, mode, area), None);
+        assert_eq!(p.viewport(), size);
+        let frame = p.frame();
+        assert_eq!(
+            (frame.width(), frame.height()),
+            ((size.0 * scale) as u32, (size.1 * scale) as u32)
+        );
+        let (v, commits) = viewport(&p, since);
+        let dpr = if scale.fract() == 0. {
+            serde_json::json!(scale as u32)
+        } else {
+            serde_json::json!(scale)
+        };
+        assert_eq!(
+            v,
+            serde_json::json!({
+                "width": size.0 as u32, "height": size.1 as u32,
+                "displayMode": css_mode, "devicePixelRatio": dpr
+            })
+        );
+        assert_eq!(commits, 1);
+        assert_eq!(p.host().kernel().find_by_test_id("name"), field);
+        let bar = frame_of(&p, "titlebar");
+        assert_eq!((bar.2, bar.3), expected_bar);
+    }
+    // A refused viewport rolls back both the title-bar area and the display scale.
+    assert!(p
+        .set_window_display((0., 600.), 2., DisplayMode::Fullscreen, None)
+        .is_some());
+    assert_eq!(p.host().kernel().env().titlebar_area, Some(area));
+    assert_eq!(p.host().runner().display_scale(), 1.0);
+    assert_eq!(
+        p.host().runner().viewport().preferences.display_mode,
+        DisplayMode::WindowControlsOverlay
+    );
+}
+
+#[test]
+fn a_scale_and_size_change_commits_the_new_pair_together() {
+    use exact_runner::viewport::DisplayMode;
+
+    let mut p = boot(
+        r#"shape V
+  width: number
+  height: number
+  displayMode: string
+  devicePixelRatio: option<number>
+component App
+  resource v = exactViewport() as shape V
+  derive dpr = match v.devicePixelRatio { case some(n) => n, case none => 0 }
+  view
+    main
+      if v.width * dpr == 1920
+        input aria-label="Name" testId="name"
+"#,
+    );
+    let hidden = Some(exact_kernel::Rect::default());
+    assert_eq!(
+        p.set_window_display((1920., 1080.), 1., DisplayMode::Fullscreen, hidden),
+        None
+    );
+    let field = p.host().kernel().find_by_test_id("name");
+    assert_eq!(field.len(), 1);
+    let since = journal_end(&p);
+    assert_eq!(
+        p.set_window_display((1280., 720.), 1.5, DisplayMode::Fullscreen, hidden),
+        None
+    );
+    let (v, commits) = viewport(&p, since);
+    assert_eq!(
+        v,
+        serde_json::json!({
+            "width": 1280, "height": 720,
+            "displayMode": "fullscreen", "devicePixelRatio": 1.5
+        })
+    );
+    assert_eq!(commits, 1);
+    assert_eq!(
+        p.host().kernel().find_by_test_id("name"),
+        field,
+        "reader never observed 1920 x 1.5"
+    );
+}
+
+#[test]
+fn a_title_bar_area_change_dirties_a_frame_without_viewport_readers() {
+    use exact_runner::viewport::DisplayMode;
+
+    let mut p = boot(
+        r#"component App
+  view
+    main
+      box width="env(titlebar-area-width, 0px)" height=1 testId="titlebar"
+"#,
+    );
+    let area = exact_kernel::Rect::new(0., 0., 150., 32.);
+    assert_eq!(
+        p.set_window_display(
+            (400., 800.),
+            1.,
+            DisplayMode::WindowControlsOverlay,
+            Some(area)
+        ),
+        None
+    );
+    let _ = p.frame();
+    assert!(!p.dirty());
+    let wider = exact_kernel::Rect::new(0., 0., 220., 32.);
+    assert_eq!(
+        p.set_window_display(
+            (400., 800.),
+            1.,
+            DisplayMode::WindowControlsOverlay,
+            Some(wider)
+        ),
+        None
+    );
+    assert!(p.dirty());
+    assert_eq!(frame_of(&p, "titlebar").2, 220.);
+}
+
+#[test]
+fn a_windowed_drive_keeps_the_native_pixel_extent() {
+    let mut p = boot(&page(""));
+    for scale in [serde_json::json!("2"), serde_json::json!(2)] {
+        let request = serde_json::json!({"op":"prefer","page":{"display-scale":scale}});
+        let reply =
+            crate::agent::handle_for_window_at_native_scale(&mut p, &request.to_string(), 1.);
+        assert!(reply.contains("prefer: display-scale"), "{reply}");
+    }
+    let resize = crate::agent::handle_for_window_at_native_scale(
+        &mut p,
+        r#"{"op":"tap","resize":[640,480]}"#,
+        1.,
+    );
+    let parsed: serde_json::Value = serde_json::from_str(&resize).unwrap();
+    assert!(
+        parsed["error"]
+            .as_str()
+            .is_some_and(|e| e.contains("resize")),
+        "{resize}"
+    );
+    assert_eq!(parsed["refused"]["subsystem"], "display", "{resize}");
+    assert_eq!(p.viewport(), (400., 800.));
+    let bad = crate::agent::handle_for_window_at_native_scale(
+        &mut p,
+        r#"{"op":"tap","resize":[0,480]}"#,
+        1.,
+    );
+    let bad_parsed: serde_json::Value = serde_json::from_str(&bad).unwrap();
+    assert_eq!(bad_parsed["malformed"], true, "{bad}");
+    assert_eq!(p.viewport(), (400., 800.));
+    let frame = p.frame();
+    assert_eq!((frame.width(), frame.height()), (400, 800));
+    let reply = crate::agent::handle_for_window_at_native_scale(
+        &mut p,
+        r#"{"op":"prefer","page":{"display-scale":"1"}}"#,
+        1.,
+    );
+    assert!(!reply.contains("error"), "{reply}");
+}
+
 /// LLP 1123 D6: a geometry fact follows each layout the window makes, answered after it and
 /// laid out before the window's update returns.
 #[test]

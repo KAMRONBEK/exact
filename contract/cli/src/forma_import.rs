@@ -15,6 +15,29 @@ use std::process::ExitCode;
 const USAGE: &str =
     "usage: contract forma import shadcn|tailwind <stylesheet> | dtcg <file or directory> | pen <file.pen> | astryx <resolved theme json> [--app <app dir>] [--prefix <prefix>]";
 
+/// Scoped CSS theme importers (`contract forma import <kind> <stylesheet>`),
+/// kept in one list shared by the dispatcher and `forma import css`'s scope hint.
+#[derive(Clone, Copy)]
+pub(crate) enum CssThemeKind {
+    Shadcn,
+    Tailwind,
+}
+
+impl CssThemeKind {
+    pub(crate) const ALL: &'static [Self] = &[Self::Shadcn, Self::Tailwind];
+
+    pub(crate) const fn verb(self) -> &'static str {
+        match self {
+            Self::Shadcn => "shadcn",
+            Self::Tailwind => "tailwind",
+        }
+    }
+
+    fn from_verb(verb: &str) -> Option<Self> {
+        Self::ALL.iter().copied().find(|k| k.verb() == verb)
+    }
+}
+
 /// A request the serve may plan: a held re-import's marks, and nothing of
 /// a source (a source is read alone, `plan_alone`).
 pub(crate) fn marks_only(request: &Value) -> bool {
@@ -193,9 +216,18 @@ fn import_with(
         }]));
     }
 
+    if let Some(css_kind) = CssThemeKind::from_verb(kind) {
+        return Some(match css_kind {
+            CssThemeKind::Shadcn => {
+                shadcn::import(text, prefix.unwrap_or(css_kind.verb()), design, &vocab)
+            }
+            CssThemeKind::Tailwind => {
+                tailwind::import_with(text, prefix.unwrap_or("tw"), design, &vocab)
+            }
+        });
+    }
+
     Some(match kind {
-        "shadcn" => shadcn::import(text, prefix.unwrap_or("shadcn"), design, &vocab),
-        "tailwind" => tailwind::import_with(text, prefix.unwrap_or("tw"), design, &vocab),
         "dtcg" => dtcg::import_with(files, prefix.unwrap_or("dtcg"), design, &vocab),
         "astryx" => astryx::import(text, prefix.unwrap_or("astryx"), design, &vocab),
         // Pencil's `.pen` (stage 13 B): no Forma export to compare against, so
@@ -552,5 +584,27 @@ mod tests {
         let refused = plan(&request, Some(&design), &[]).unwrap_err();
         assert_eq!(refused["message"], "the source is refused", "{refused}");
         assert!(refused.to_string().contains("expands past"), "{refused}");
+    }
+
+    #[test]
+    fn scoped_css_theme_verbs_are_dispatched_and_listed() {
+        let current = "forma app\n";
+        let design = exact_forma::parse(current).unwrap();
+        let files = vec![(
+            "tokens.css".to_string(),
+            ":root { --ink: #111; }\n".to_string(),
+        )];
+        for kind in CssThemeKind::ALL {
+            let verb = kind.verb();
+            assert!(
+                USAGE.contains(verb),
+                "`{verb}` is in CssThemeKind::ALL but missing from USAGE"
+            );
+            let result = import_with(verb, &files, None, &design, current, &[], None);
+            assert!(
+                result.is_some(),
+                "`{verb}` is in CssThemeKind::ALL but not dispatched by import_with"
+            );
+        }
     }
 }

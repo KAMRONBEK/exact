@@ -229,6 +229,8 @@ impl Lowerer<'_> {
         let literal_bottom = routes::bottom_toolbar::bottom(attrs);
         let mut authored = std::borrow::Cow::Borrowed(attrs.as_slice());
         values::fold_attr_templates(&mut authored, &constant);
+        let folded_errors =
+            crate::anchor_inset::filter_folded(attrs, &mut authored, &self.non_literal_insets);
         let attrs = authored.as_ref();
         let button_context = grouped::button_context(attrs);
         let separated = grouped::row_separator(attrs);
@@ -257,6 +259,7 @@ impl Lowerer<'_> {
         for a in expanded.iter_mut().flatten() {
             values::fold_attr_template(a, &constant);
         }
+        self.errors.extend(folded_errors);
         if let (Some(rows), Some(card)) = (&mut expanded, shadow_part) {
             grouped::shadow::class_rows(rows, card);
         }
@@ -333,6 +336,9 @@ impl Lowerer<'_> {
         values::check_paragraph_dirs(tag, expanded)?;
         menus::check_menu_remove(expanded, parent_tag.is_none())?;
         menus::check_menu_keys(expanded, parent_tag.is_none())?;
+        let (anchored, class_len) =
+            crate::anchor_inset::filter_element(expanded, class_len, parent_tag, &mut self.errors);
+        let expanded = anchored.as_deref().unwrap_or(expanded);
         values::check_position_area(expanded)?;
         menus::check_invoker(tag, expanded)?;
         crate::tips::check(expanded, *span)?;
@@ -1140,7 +1146,9 @@ impl Lowerer<'_> {
             let mut orig_iter = origins.take().map(Vec::into_iter);
             for (index, b) in bindings.into_iter().enumerate() {
                 let origin = orig_iter.as_mut().and_then(Iterator::next);
-                let entry = slots.entry((b.kind as u8, b.id)).or_default();
+                let entry = slots
+                    .entry((b.kind as u8, crate::anchor_inset::cascade_row(&b)))
+                    .or_default();
                 let target = if b.kind == BindingKind::Style && b.written && fallbacks[index] {
                     match entry.1 {
                         Some(slot) => Some(slot),

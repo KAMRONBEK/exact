@@ -155,8 +155,9 @@ class GamepadModule(context: ExtensionContext) : ExactExtension(context) {
     override fun later(name: String, args: JSONObject, reply: (JSONObject) -> Unit) {
         main.post {
             fun refuse(code: String) = reply(JSONObject().put("error", code))
-            // A send without `index` is for the pad in use when it arrives (D2).
-            val index = if (args.isNull("index")) context.pads.current else args.optDouble("index").toInt()
+            // A send without `index` is for the pad in use when it arrives (D2). An index that is not a whole number
+            // names no pad: `toInt` would truncate 0.5 to pad 0.
+            val index = if (args.isNull("index")) context.pads.current else args.optDouble("index").let { i -> i.toInt().takeIf { it.toDouble() == i } }
             val device = context.pads.list().firstOrNull { it.first == index }?.second
             when (name) {
                 "getGamepads" -> {

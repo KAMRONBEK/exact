@@ -314,11 +314,25 @@ fn unbase64(text: &str) -> Option<Vec<u8>> {
     Some(out)
 }
 
+/// Drop the open of device `id` once its reader saw the device go, as macOS drops it at the removal: the device
+/// plugged in again opens its node afresh, and the connections the old open served read closed, so their close
+/// gives back no lease of the new one.
+fn reap(opens: &mut BTreeMap<String, Open>, connections: &mut BTreeMap<String, Connection>, id: &str) {
+    let gone = opens.get(id).is_some_and(|o| o.log.lock().unwrap_or_else(|e| e.into_inner()).gone);
+    if gone {
+        opens.remove(id);
+        for c in connections.values_mut().filter(|c| c.device.id == id) {
+            c.open = false;
+        }
+    }
+}
+
 impl Hid {
     fn open(&mut self, id: &str) -> Json {
         let Some(device) = devices().into_iter().find(|d| d.id == id) else {
             return json!({ "error": "NotFoundError" });
         };
+        reap(&mut self.opens, &mut self.connections, id);
         if !self.opens.contains_key(id) {
             let file = match OpenOptions::new().read(true).write(true).open(&device.path) {
                 Ok(f) => Arc::new(f),
@@ -497,6 +511,27 @@ mod tests {
         log.lock().unwrap().gone = true;
         assert_eq!(c.state(), json!({ "open": false, "connected": false }));
         assert_eq!(c.reports(&all)["interrupted"], json!(true));
+    }
+
+    /// A device unplugged under a connection and plugged in again opens afresh: the open its reader saw go is
+    /// dropped, and its connection reads closed; an open whose device is still there is kept.
+    #[test]
+    fn a_device_that_went_is_opened_afresh() {
+        let id = "3:1234:5678@usb-1";
+        let log = Arc::new(Mutex::new(Log::default()));
+        let (wake, _woken) = UnixStream::pair().unwrap();
+        let open = Open { file: Arc::new(File::open("/dev/null").unwrap()), log: log.clone(), stop: Arc::new(AtomicBool::new(false)), _wake: wake, leases: 1 };
+        let mut opens = BTreeMap::from([(id.to_owned(), open)]);
+        let device = Device { id: id.into(), ..device() };
+        let connection = Connection { device, open: true, log: log.clone(), readers: BTreeMap::new() };
+        let mut connections = BTreeMap::from([("hid-1".to_owned(), connection)]);
+        reap(&mut opens, &mut connections, id);
+        assert!(opens.contains_key(id) && connections["hid-1"].open, "still plugged in");
+        log.lock().unwrap().gone = true;
+        reap(&mut opens, &mut connections, id);
+        assert!(opens.is_empty(), "the next open opens the node again");
+        assert!(!connections["hid-1"].open, "a close of the old connection gives back nothing");
+        assert_eq!(connections["hid-1"].state(), json!({ "open": false, "connected": false }));
     }
 
     /// `receiveFeatureReport` answers as the web does: a numbered report with its id first, an unnumbered one

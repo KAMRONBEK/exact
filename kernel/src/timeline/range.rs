@@ -25,9 +25,19 @@ impl Offset {
     pub(super) fn parse(token: &str) -> Option<Self> {
         let (n, percent) = match token.strip_suffix('%') {
             Some(n) => (n, true),
-            None => (token.strip_suffix("px").unwrap_or(token), false),
+            // CSS units match in any case (`10PX`).
+            None => {
+                let split = token
+                    .len()
+                    .checked_sub(2)
+                    .and_then(|i| token.split_at_checked(i));
+                match split {
+                    Some((n, unit)) if unit.eq_ignore_ascii_case("px") => (n, false),
+                    _ => (token, false),
+                }
+            }
         };
-        let v: f32 = n.parse().ok()?;
+        let v = crate::style::parse_css_number(n)? as f32;
         v.is_finite().then_some(if percent {
             Self::Percent(v)
         } else {

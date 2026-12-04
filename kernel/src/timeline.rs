@@ -367,10 +367,12 @@ mod tests {
             ("10 20%", "10px 20%"),
             ("auto 4px", "auto 4px"),
             ("5% 5%", "5%"),
+            ("10PX", "10px"),
+            ("auto 10Px", "auto 10px"),
         ] {
             assert_eq!(ViewTimelineInset::parse(text).unwrap().css(), css, "{text}");
         }
-        for bad in ["", "1px 2px 3px", "1em", "auto, auto"] {
+        for bad in ["", "1px 2px 3px", "1em", "auto, auto", "5.px"] {
             assert_eq!(ViewTimelineInset::parse(bad), None, "{bad:?}");
         }
         // Anonymous timelines, either argument order, defaults left out.
@@ -382,6 +384,7 @@ mod tests {
             ("view()", "view()"),
             ("view(10px x)", "view(x 10px)"),
             ("view(y auto 20%)", "view(y auto 20%)"),
+            ("view(10PX)", "view(10px)"),
         ] {
             let t = AnimationTimeline::parse(text).unwrap();
             assert_eq!(t.css(), css, "{text}");
@@ -427,6 +430,8 @@ mod tests {
                 "entry-crossing 20px exit-crossing 100%",
             ),
             ("contain 50", "contain 50px contain 100%"),
+            ("ENTRY 10PX", "entry 10px entry 100%"),
+            ("10Px 20PX", "10px 20px"),
         ] {
             let r = AnimationRange::parse(text).unwrap_or_else(|| panic!("{text}"));
             assert_eq!(r.css(), css, "{text}");
@@ -440,6 +445,8 @@ mod tests {
             "1px 2px 3px",
             "entry exit cover",
             "1em",
+            "entry 5.px",
+            "1.%",
         ] {
             assert_eq!(AnimationRange::parse(bad), None, "{bad:?}");
         }

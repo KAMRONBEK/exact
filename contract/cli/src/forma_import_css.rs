@@ -16,7 +16,9 @@
 //! it: a scope the page switches (`.dark`, `[data-theme="dark"]`), which is
 //! an app axis the author declares; a value composed around a `var()`; a
 //! value the evaluator, or the compiler after it, refuses. The import exits 1
-//! when it refused anything, having written the rest. When the design it
+//! when it refused anything, having written the rest. When any declaration is
+//! refused by scope, one fixed sentence after the refusals names the
+//! scoped-theme importers. When the design it
 //! would write is refused outside the markers (a token of the author's
 //! naming one the stylesheet no longer declares), it writes nothing.
 
@@ -117,7 +119,7 @@ pub fn run(args: &[String]) -> ExitCode {
         .map(|t| t.name.value.clone())
         .chain(own.dials.iter().map(|d| d.name.value.clone()))
         .collect();
-    let (mut tokens, mut refused) = read(&css);
+    let (mut tokens, mut refused, scope_refused) = read(&css);
     tokens.retain(|t| {
         let outside = taken.contains(&t.name);
         if outside {
@@ -183,6 +185,9 @@ pub fn run(args: &[String]) -> ExitCode {
     let say_refused = || {
         for (name, why) in &refused {
             println!("  refused {name}: {why}");
+        }
+        if scope_refused {
+            println!("{}", scope_hint());
         }
     };
     if !outside.is_empty() {
@@ -321,19 +326,23 @@ struct Decl {
     rank: (bool, u8, usize),
 }
 
-/// The stylesheet's tokens in the order it first declares them, and each
-/// custom property refused, with why.
-fn read(css: &str) -> (Vec<Token>, Vec<(String, String)>) {
+/// The stylesheet's tokens in the order it first declares them, each custom
+/// property refused with why, and whether any declaration was refused by scope.
+fn read(css: &str) -> (Vec<Token>, Vec<(String, String)>, bool) {
     let (blocks, deep) = css_read(css);
     let mut refused: Vec<(String, String)> = deep
         .into_iter()
         .map(|d| (d.prelude, format!("line {}: {}, not read", d.line, d.why)))
         .collect();
     let mut decls: Vec<Decl> = Vec::new();
+    let mut scope_refused = false;
     for block in &blocks {
         let (dark, specificity) = match scope(&block.context) {
             Ok(scope) => scope,
             Err(why) => {
+                if !block.decls.is_empty() {
+                    scope_refused = true;
+                }
                 for (name, _) in &block.decls {
                     refused.push((name.clone(), why.clone()));
                 }
@@ -415,7 +424,27 @@ fn read(css: &str) -> (Vec<Token>, Vec<(String, String)>) {
             fixed,
         });
     }
-    (tokens, refused)
+    debug_assert!(!scope_refused || !refused.is_empty());
+    (tokens, refused, scope_refused)
+}
+
+/// Fixed one-sentence hint printed once after any scope refusal, naming the
+/// scoped-theme verbs from [`crate::forma_import::CssThemeKind::ALL`].
+fn scope_hint() -> String {
+    let verbs: Vec<String> = crate::forma_import::CssThemeKind::ALL
+        .iter()
+        .map(|k| format!("`forma import {}`", k.verb()))
+        .collect();
+    debug_assert!(!verbs.is_empty());
+    let list = match verbs.as_slice() {
+        [] => String::new(),
+        [one] => one.clone(),
+        [a, b] => format!("{a} and {b}"),
+        [init @ .., last] => format!("{}, and {last}", init.join(", ")),
+    };
+    format!(
+        "`forma import css` reads only `:root` (or `html`) declarations outside other selectors, layers, and at-rules (with optional `@media (prefers-color-scheme: dark)`); for scoped themes, see {list} (`contract vocab css`, docs/contract-for-agents.md#importing-a-shadcn-or-tailwind-theme)."
+    )
 }
 
 /// A declaration's value without its `!important`, and whether it had one.
@@ -580,4 +609,55 @@ fn theme_indent(lines: &[String], theme: Option<usize>) -> String {
         .filter(|l| l.starts_with(' '))
         .map(|l| " ".repeat(l.len() - l.trim_start().len()))
         .unwrap_or_else(|| "  ".to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn scope_refusal_flag_tracks_scoped_declarations_only() {
+        for css in [
+            ":root { --bg: white; }\n.dark { --bg: black; }\n",
+            "[data-theme=\"dark\"] { --bg: black; }\n",
+            "@layer base { :root { --bg: white; } }\n",
+            "@theme { --color-rose: red; }\n",
+            "@variant dark { --bg: black; }\n",
+            "@media (min-width: 600px) { :root { --bg: black; } }\n",
+            ":root { --radius: 8px; }\nbutton.compact { --radius: 2px; }\n",
+            "@media (prefers-color-scheme: dark) { --bg: black; }\n",
+        ] {
+            let (_, refused, scope_refused) = read(css);
+            assert!(scope_refused, "expected scope_refused for:\n{css}");
+            assert!(!refused.is_empty(), "expected refused entries for:\n{css}");
+        }
+
+        for css in [
+            ":root { --bg: white; }\n@media (prefers-color-scheme: dark) { :root { --bg: black; } }\n",
+            ":root { --bg: white; @media (prefers-color-scheme: dark) { --bg: black; } }\n",
+            ":root { --bg: white; }\n.dark { color: red; }\n",
+            ":root { --1x: 4px; --brand: hsl(var(--h) 50% 40%); }\n",
+            "@media (prefers-color-scheme: dark) { :root { --only-dark: black; } }\n",
+        ] {
+            let (_, _, scope_refused) = read(css);
+            assert!(!scope_refused, "unexpected scope_refused for:\n{css}");
+        }
+    }
+
+    #[test]
+    fn scope_hint_names_every_scoped_css_theme_verb() {
+        let hint = scope_hint();
+        for kind in crate::forma_import::CssThemeKind::ALL {
+            let verb = format!("`forma import {}`", kind.verb());
+            assert!(hint.contains(&verb), "missing {verb} in: {hint}");
+        }
+        assert!(
+            hint.contains("`contract vocab css`"),
+            "missing vocab ref: {hint}"
+        );
+        assert!(
+            hint.contains("docs/contract-for-agents.md#importing-a-shadcn-or-tailwind-theme"),
+            "missing guide section: {hint}"
+        );
+    }
 }

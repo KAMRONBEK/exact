@@ -11,7 +11,8 @@ pub(super) fn run(events: &ActiveEventLoop, proxy: EventLoopProxy<crate::accessi
     modal_wakes_and_timers_preserve_idle_admission_in_a_native_modal_loop(events, proxy.clone());
     sent_ime_composition_flushes_pending_wheel_and_marks_field_input(events, proxy.clone());
     pending_appearance_change_flushes_waiting_wheel_on_service_turn(events, proxy.clone());
-    reconcile_wheel_wait_preserves_the_next_dxgi_present_poll(events, proxy);
+    reconcile_wheel_wait_preserves_the_next_dxgi_present_poll(events, proxy.clone());
+    windowed_agent_wheel_coalescing_ignores_wall_uptime(events, proxy);
 }
 
 fn wheel_routing_keeps_deferred_paints_out_of_the_input_order(
@@ -66,7 +67,7 @@ fn wheel_routing_keeps_deferred_paints_out_of_the_input_order(
                 now_ms += 1.;
                 app.test_now_ms = Some(now_ms);
                 app.minimized = !coalesce;
-                app.window_event(
+                app.window_event::<false>(
                     events,
                     window.id(),
                     WindowEvent::MouseWheel {
@@ -76,7 +77,7 @@ fn wheel_routing_keeps_deferred_paints_out_of_the_input_order(
                     },
                 );
                 app.minimized = false;
-                app.window_event(events, window.id(), WindowEvent::RedrawRequested);
+                app.window_event::<false>(events, window.id(), WindowEvent::RedrawRequested);
                 if coalesce {
                     assert!(
                         app.wheel.waiting(),
@@ -93,15 +94,15 @@ fn wheel_routing_keeps_deferred_paints_out_of_the_input_order(
             now_ms += 1.;
             app.test_now_ms = Some(now_ms);
             match seed >> 28 & 3 {
-                0 => app.user_event(events, crate::accessibility::Event::Wake),
-                1 => app.window_event(
+                0 => app.service_event::<false>(events, crate::accessibility::Event::Wake),
+                1 => app.window_event::<false>(
                     events,
                     window.id(),
                     WindowEvent::Resized(window.inner_size()),
                 ),
                 _ => {
                     app.next_frame = app.started;
-                    app.window_event(events, window.id(), WindowEvent::RedrawRequested);
+                    app.window_event::<false>(events, window.id(), WindowEvent::RedrawRequested);
                 }
             }
             assert!(!app.wheel.waiting());
@@ -117,7 +118,7 @@ fn wheel_routing_keeps_deferred_paints_out_of_the_input_order(
             );
             now_ms += 1.;
             app.test_now_ms = Some(now_ms);
-            app.window_event(
+            app.window_event::<false>(
                 events,
                 window.id(),
                 WindowEvent::CursorMoved {
@@ -167,23 +168,24 @@ fn wheel_routing_keeps_deferred_paints_out_of_the_input_order(
         assert_eq!(runner.slot(slot), Some(&exact_runner::Value::Number(value)));
     };
     app.minimized = true;
-    app.window_event(events, window.id(), report());
+    app.window_event::<false>(events, window.id(), report());
     check(&app, "count", 1.);
     check(&app, "saved", -1.);
-    app.user_event(events, crate::accessibility::Event::Wake);
+    app.service_event::<false>(events, crate::accessibility::Event::Wake);
     check(&app, "saved", -1.);
-    app.about_to_wait(events);
+    app.about_to_wait::<false>(events);
     check(&app, "saved", 1.);
 
     app.minimized = false;
     let app = Rc::new(std::cell::RefCell::new(app));
-    app.borrow_mut().window_event(events, window.id(), report());
+    app.borrow_mut()
+        .window_event::<false>(events, window.id(), report());
     check(&app.borrow(), "count", 1.);
     titlebar::app_hit(Rc::downgrade(&app))(10., 10.);
     check(&app.borrow(), "count", 2.);
     assert!(app.borrow().wheel_sync_pending);
     app.borrow_mut()
-        .user_event(events, crate::accessibility::Event::Wake);
+        .service_event::<false>(events, crate::accessibility::Event::Wake);
     assert!(!app.borrow().wheel_sync_pending);
 
     // Reconcile newly armed native timers and wake deadlines while a wheel
@@ -221,7 +223,7 @@ fn wheel_routing_keeps_deferred_paints_out_of_the_input_order(
     assert!(app.service_wake.is_none());
     app.next_frame = Instant::now() + Duration::from_secs(3600);
     for state in [ElementState::Pressed, ElementState::Released] {
-        app.window_event(
+        app.window_event::<false>(
             events,
             app.window.as_ref().unwrap().id(),
             WindowEvent::MouseInput {
@@ -232,9 +234,9 @@ fn wheel_routing_keeps_deferred_paints_out_of_the_input_order(
         );
     }
     let id = app.window.as_ref().unwrap().id();
-    app.window_event(events, id, report());
-    app.window_event(events, id, WindowEvent::RedrawRequested);
-    app.about_to_wait(events);
+    app.window_event::<false>(events, id, report());
+    app.window_event::<false>(events, id, WindowEvent::RedrawRequested);
+    app.about_to_wait::<false>(events);
     assert!(app.wheel.waiting());
     assert_eq!(app.timers.len(), 1);
     let wake = app.service_wake.expect("update wait deadline reconciled");
@@ -278,7 +280,7 @@ fn wheel_enabling_a_frame_task_rechecks_cadence_before_animating(
     app.pointer = (10., 10.);
     app.presenter.as_mut().unwrap().frame();
     app.next_frame = Instant::now() + Duration::from_secs(3600);
-    app.window_event(
+    app.window_event::<false>(
         events,
         window.id(),
         WindowEvent::MouseWheel {
@@ -288,7 +290,7 @@ fn wheel_enabling_a_frame_task_rechecks_cadence_before_animating(
         },
     );
     assert!(app.wheel.waiting());
-    app.window_event(events, window.id(), WindowEvent::RedrawRequested);
+    app.window_event::<false>(events, window.id(), WindowEvent::RedrawRequested);
     assert!(!app.wheel.waiting());
     assert!(app.redraw_pending);
     assert_eq!(
@@ -307,7 +309,7 @@ fn wheel_enabling_a_frame_task_rechecks_cadence_before_animating(
     );
 
     app.next_frame = app.started;
-    app.window_event(events, window.id(), WindowEvent::RedrawRequested);
+    app.window_event::<false>(events, window.id(), WindowEvent::RedrawRequested);
     assert!(!app.redraw_pending);
     let runner = app.presenter.as_ref().unwrap().host().runner();
     assert_eq!(runner.slot("ticks"), Some(&exact_runner::Value::Number(1.)));
@@ -328,7 +330,7 @@ fn wheel_enabling_a_frame_task_rechecks_cadence_before_animating(
     app.presenter = Some(p);
     let base = Instant::now();
     app.next_frame = base + Duration::from_millis(16);
-    app.window_event(
+    app.window_event::<false>(
         events,
         window.id(),
         WindowEvent::MouseWheel {
@@ -343,7 +345,7 @@ fn wheel_enabling_a_frame_task_rechecks_cadence_before_animating(
         base + Duration::from_millis(24),
     ];
     let mut index = 0;
-    let admitted = app.admit_frame_with(events, || {
+    let admitted = app.admit_frame_with::<false>(events, || {
         let sample = samples[index];
         index += 1;
         sample
@@ -419,9 +421,9 @@ fn modal_wake_admits_one_idle_timer_when_minimized_and_when_drawn(
         p.set_live_clock(Some(exact_painted::presenter::wall_since(app.started)));
         p.frame();
         app.presenter = Some(p);
-        app.user_event(events, crate::accessibility::Event::ModalWake);
+        app.service_event::<false>(events, crate::accessibility::Event::ModalWake);
         check(&app, 1., 0.);
-        app.user_event(events, crate::accessibility::Event::ModalWake);
+        app.service_event::<false>(events, crate::accessibility::Event::ModalWake);
         check(&app, 1., 1.);
     }
 }
@@ -492,7 +494,7 @@ fn modal_wakes_and_timers_preserve_idle_admission_in_a_native_modal_loop(
         } else {
             crate::accessibility::Event::Wake
         };
-        app.user_event(events, event);
+        app.service_event::<false>(events, event);
         let runner = app.presenter.as_ref().unwrap().host().runner();
         assert_eq!(
             runner.slot("saved"),
@@ -569,7 +571,8 @@ fn sent_ime_composition_flushes_pending_wheel_and_marks_field_input(
         delta: MouseScrollDelta::PixelDelta(PhysicalPosition::new(0., -1.)),
         phase: TouchPhase::Moved,
     };
-    app.borrow_mut().window_event(events, window.id(), wheel);
+    app.borrow_mut()
+        .window_event::<false>(events, window.id(), wheel);
     assert!(app.borrow().wheel.waiting());
     assert_eq!(
         app.borrow()
@@ -612,7 +615,8 @@ fn sent_ime_composition_flushes_pending_wheel_and_marks_field_input(
         delta: MouseScrollDelta::PixelDelta(PhysicalPosition::new(0., -1.)),
         phase: TouchPhase::Moved,
     };
-    app.borrow_mut().window_event(events, window.id(), wheel2);
+    app.borrow_mut()
+        .window_event::<false>(events, window.id(), wheel2);
     assert!(!field_input.get(), "queue_wheel drains pending field edits");
     assert!(app.borrow().wheel.waiting());
 }
@@ -669,7 +673,7 @@ fn pending_appearance_change_flushes_waiting_wheel_on_service_turn(
         delta: MouseScrollDelta::PixelDelta(PhysicalPosition::new(0., -1.)),
         phase: TouchPhase::Moved,
     };
-    app.window_event(events, window.id(), wheel());
+    app.window_event::<false>(events, window.id(), wheel());
     assert!(app.wheel.waiting());
     assert_eq!(
         app.presenter
@@ -692,7 +696,7 @@ fn pending_appearance_change_flushes_waiting_wheel_on_service_turn(
         );
     }
     assert!(app.appearance.pending());
-    app.about_to_wait(events);
+    app.about_to_wait::<false>(events);
     assert!(!app.wheel.waiting());
     assert!(!app.appearance.pending());
     assert_eq!(
@@ -706,7 +710,7 @@ fn pending_appearance_change_flushes_waiting_wheel_on_service_turn(
     );
 
     app.test_now_ms = Some(11.);
-    app.window_event(events, window.id(), wheel());
+    app.window_event::<false>(events, window.id(), wheel());
     assert!(app.wheel.waiting());
 }
 
@@ -749,7 +753,7 @@ fn reconcile_wheel_wait_preserves_the_next_dxgi_present_poll(
     app.next_frame = now + Duration::from_secs(3600);
     app.test_now_ms = Some(10.);
 
-    app.window_event(
+    app.window_event::<false>(
         events,
         window.id(),
         WindowEvent::MouseWheel {
@@ -758,8 +762,8 @@ fn reconcile_wheel_wait_preserves_the_next_dxgi_present_poll(
             phase: TouchPhase::Moved,
         },
     );
-    app.window_event(events, window.id(), WindowEvent::RedrawRequested);
-    app.about_to_wait(events);
+    app.window_event::<false>(events, window.id(), WindowEvent::RedrawRequested);
+    app.about_to_wait::<false>(events);
     assert!(app.wheel.waiting());
     assert_eq!(app.service_wake, Some(poll_at));
     assert_eq!(events.control_flow(), ControlFlow::WaitUntil(poll_at));
@@ -768,7 +772,7 @@ fn reconcile_wheel_wait_preserves_the_next_dxgi_present_poll(
     // reconciling the wheel wait must service the poll instead of waiting for paint.
     app.presents
         .wait_for_test(carried, 1, 16.0, 120_000.0, app.started);
-    app.about_to_wait(events);
+    app.about_to_wait::<false>(events);
     assert!(!app.wheel.waiting());
     assert_eq!(app.presents.next_poll(), None);
     assert_eq!(
@@ -780,4 +784,75 @@ fn reconcile_wheel_wait_preserves_the_next_dxgi_present_poll(
             .slot("count"),
         Some(&exact_runner::Value::Number(1.))
     );
+}
+
+fn windowed_agent_wheel_coalescing_ignores_wall_uptime(
+    events: &ActiveEventLoop,
+    proxy: EventLoopProxy<crate::accessibility::Event>,
+) {
+    let plan = contract::compile(
+        r#"component App
+  state count = 0
+  state fired = 0
+  action heard
+    count = count + 1
+    preventDefault()
+  action late
+    fired = fired + 1
+  task delay mount
+    after(500, late)
+  view
+    box width=160 height=80 wheel=heard
+"#,
+    )
+    .unwrap()
+    .encode();
+    let window = Rc::new(
+        events
+            .create_window(
+                Window::default_attributes()
+                    .with_visible(false)
+                    .with_inner_size(PhysicalSize::new(160, 80)),
+            )
+            .unwrap(),
+    );
+    let wheel = || WindowEvent::MouseWheel {
+        device_id: DeviceId::dummy(),
+        delta: MouseScrollDelta::PixelDelta(PhysicalPosition::new(0., -1.)),
+        phase: TouchPhase::Moved,
+    };
+    for uptime_ms in [100_u64, 2_000_u64] {
+        let mut app = windowless_app(proxy.clone(), &plan);
+        app.config.agent = true;
+        app.window = Some(window.clone());
+        app.direct = false;
+        app.pointer = (10., 10.);
+        app.started = Instant::now() - Duration::from_millis(uptime_ms);
+        app.presenter.as_mut().unwrap().frame();
+
+        app.window_event::<false>(events, window.id(), wheel());
+        app.about_to_wait::<false>(events);
+        assert!(
+            app.wheel.waiting(),
+            "virtual timer must not flush wheel at {uptime_ms} ms uptime"
+        );
+        assert_eq!(app.service_wake, None);
+        assert_eq!(events.control_flow(), ControlFlow::Wait);
+
+        app.window_event::<false>(events, window.id(), wheel());
+        app.window_event::<false>(events, window.id(), WindowEvent::RedrawRequested);
+        assert!(!app.wheel.waiting());
+        assert!(!app.failed);
+        let runner = app.presenter.as_ref().unwrap().host().runner();
+        assert_eq!(
+            runner.slot("count"),
+            Some(&exact_runner::Value::Number(1.)),
+            "two reports coalesce at {uptime_ms} ms uptime"
+        );
+        assert_eq!(
+            runner.slot("fired"),
+            Some(&exact_runner::Value::Number(0.)),
+            "virtual timer stays pending at {uptime_ms} ms uptime"
+        );
+    }
 }

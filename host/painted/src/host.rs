@@ -1128,26 +1128,8 @@ impl<D: DataSource> Host<D> {
 
     /// The viewport changed: lay out again.
     pub fn resize(&mut self, width: f32, height: f32) -> Option<String> {
-        // @ref LLP 1039 D2 — merge re-answer and relayout, once.
-        let receipt = match self.runner.set_viewport(width as f64, height as f64) {
-            Ok(receipt) => receipt,
-            Err(e) => return Some(format!("viewport: {e:?}")),
-        };
-        self.viewport = (width, height);
-        self.safe_area.owner_snapshot = None;
-        self.presence.snap = true;
-        if let Some(receipt) = receipt {
-            return self.commit(
-                &[Timed {
-                    at_ms: self.now_ms,
-                    receipt,
-                }],
-                None,
-            );
-        }
-        let error = self.layout().err();
-        self.observe_layout();
-        error
+        let receipt = self.runner.set_viewport(width as f64, height as f64);
+        self.fit_viewport(width, height, receipt)
     }
 
     /// The viewer's place and launch seed, together in one commit.

@@ -856,7 +856,8 @@ fn command_text(name: &str) -> String {
         "startTrace_EXPERIMENTAL" | "stopTrace_EXPERIMENTAL" => "; experimental: `startTrace_EXPERIMENTAL()` records each display-link callback from now, in any build; `stopTrace_EXPERIMENTAL()` ends the recording and puts its trace on the clipboard as JSON: on iOS each drag and glide of an element's scroller, a route's page or the document with an estimate of its hitch time ratio, and each late frame with what the main thread did in it; `stopTrace_EXPERIMENTAL(maxBytes)` copies it cut to that many bytes, the frames late the longest first, for a conversation that limits a message (a budget too small for its totals copies a note naming the size that fits them). Apple hosts (tvOS, with no clipboard, only saves the file); the web and Linux refuse it in the journal",
         "setMode" => "; `setMode(\"dark-style\", \"dim\")` sets one of the window's app modes, an axis of the app's design (`app.forma`) and one of its values; a subtree pins its own with `-exact-mode` (LLP 1121 D5)",
         "setPageZoom" => "; `setPageZoom(factor)` sets the window's page zoom, as View ▸ Zoom In does and Electron's `webContents.setZoomFactor`: CSS px per point, so the viewport, media queries, `px` and `rem` all follow (`setPageZoom(1)` is Actual Size). The Mac's own; iOS, Linux, Windows and the web refuse it in the journal (LLP 1021 §5.3.1)",
-        "exitFullscreen" => "; `exitFullscreen()`: the document leaves full screen, as the web's `document.exitFullscreen()`; on the Mac the session's window leaves its full-screen space (a video's own full screen is `requestFullscreen(id)`'s). iOS, Linux and Windows refuse it in the journal (LLP 1069.010)",
+        "requestFullscreen" => "; `requestFullscreen()` asks the session's window to fill its current monitor without a frame on Windows. Other hosts refuse bare entry in the journal. `requestFullscreen(id)` asks the video with that string id to take the screen where supported (LLP 1069.010, LLP 1042 §3)",
+        "exitFullscreen" => "; `exitFullscreen()` leaves the session's full-screen window on Windows and macOS, or the document's full screen on the web. Windows restores the window's previous frame and state. Read the confirmed mode from `exactViewport().displayMode` (LLP 1069.010, LLP 1039 D7)",
         "setLocale" => "; `setLocale(\"de\")` makes the app's `t(…)` texts read the strings table that tag resolves to (the same lookup as the host's locale: `de-AT`, then `de`, then the base), with `lang`, `exactPage().lang` and `exactTime().resolvedLocale`; `dir` and `exactPage().dir` follow that table's script direction except where the host fixes its process direction at launch (such as macOS); `exactTime().locale` and `formatLocale` stay the device's. The choice is kept across launches and read before the first frame; `setLocale(\"\")` forgets it and follows the host's locale again. An app with strings tables only",
         "setRootFontSize" => "; `setRootFontSize(px)` sets CSS's `:root { font-size }`, the size every `rem` follows (px above 0), over the host's own; `setRootFontSize(\"125%\")` sets a percentage of the host's size that keeps following it (Dynamic Type, the browser's setting); `setRootFontSize(\"medium\")` hands it back (LLP 1069.000 D3, LLP 1121 D6)",
         _ => frames::command(name).or_else(|| window::command(name)).unwrap_or(""),
@@ -960,16 +961,8 @@ fn only_on(name: &str) -> Option<&'static str> {
         .map(|(_, on)| *on)
 }
 
-/// The rows `flex: <n>` sets.
-const FLEX_ROWS: [StyleId; 3] = [StyleId::FlexGrow, StyleId::FlexShrink, StyleId::FlexBasis];
-
 fn rows_of(name: &str, a: &AttrTarget) -> &'static [StyleId] {
-    match a {
-        AttrTarget::Styles(rows) => rows,
-        AttrTarget::Flex => &FLEX_ROWS,
-        AttrTarget::Shorthand => vocab::shorthand_rows(name),
-        _ => &[],
-    }
+    vocab::attr_rows(name, a)
 }
 
 fn row_json(row: StyleId) -> Value {

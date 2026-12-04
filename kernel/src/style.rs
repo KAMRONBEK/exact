@@ -517,6 +517,10 @@ impl StyleValue<'_> {
         style: StyleId,
         admits_auto: bool,
     ) -> Result<Dimension, StyleValueError> {
+        if matches!(self, StyleValue::Text(text) if crate::position_try::anchor::refuses_bound(style, text))
+        {
+            return Err(StyleValueError::BadAnchorInset { style });
+        }
         let value = match self {
             StyleValue::Number(n) if (*n as f32).is_finite() => Ok(Dimension::Points(*n as f32)),
             StyleValue::Percent(p) if (*p as f32).is_finite() => Ok(Dimension::Percent(*p as f32)),

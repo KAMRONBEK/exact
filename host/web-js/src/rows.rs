@@ -732,6 +732,18 @@ impl Em<'_> {
                     } else {
                         map
                     };
+                    let map = if matches!(id, StyleId::Top | StyleId::Bottom | StyleId::Left | StyleId::Right) {
+                        let has = self.uses.rt("hasCssFunction");
+                        let say = self.uses.rt("say");
+                        let reason = exact_kernel::position_try::anchor::BOUND_ANCHOR;
+                        let name = id.name();
+                        let inner = map.unwrap_or_else(|| "v=>v".into());
+                        Some(format!(
+                            "v=>{{if(typeof v==='string'&&{has}(v,'anchor')){{{say}(`{reason}: invalid {name} value ${{JSON.stringify(v)}}; unset`);return 'unset'}}return({inner})(v)}}"
+                        ))
+                    } else {
+                        map
+                    };
                     (w.name, w.unit, map)
                 })
                 .collect(),

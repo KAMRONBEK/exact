@@ -25,6 +25,44 @@ use super::*;
 #[path = "keyboard.rs"]
 mod keyboard;
 
+impl<D: DataSource> Presenter<D> {
+    /// Publish the size, scale, display mode and title-bar area of one native window frame.
+    pub fn set_window_display(
+        &mut self,
+        (width, height): (f32, f32),
+        scale: f32,
+        mode: exact_runner::viewport::DisplayMode,
+        area: Option<exact_kernel::Rect>,
+    ) -> Option<String> {
+        if !scale.is_finite() || scale <= 0.0 {
+            return Some("display scale must be finite and positive".into());
+        }
+        let area_changed = self.host.kernel().env().titlebar_area != area;
+        if let Some(error) = self
+            .host
+            .set_window_display(width, height, scale, mode, area)
+        {
+            return Some(error);
+        }
+        self.dirty |= area_changed || self.brush.scale != scale;
+        self.brush.scale = scale;
+        self.finish_resize(width, height)
+    }
+
+    pub(super) fn finish_resize(&mut self, width: f32, height: f32) -> Option<String> {
+        let geometry_changed = self.viewport != (width, height);
+        self.field_reveal |= geometry_changed;
+        self.dirty |= geometry_changed;
+        self.viewport = (width, height);
+        crate::desktop::surface(self.viewport, self.brush.scale, self.pointer);
+        self.images.fit(self.viewport, self.brush.scale);
+        if geometry_changed {
+            self.collection.advance_all();
+        }
+        self.after_commit()
+    }
+}
+
 /// A window's size and the system's insets on it, in points; each inset is
 /// top, right, bottom, left.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]

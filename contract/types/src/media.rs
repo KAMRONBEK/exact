@@ -16,6 +16,18 @@ pub(super) fn command_args(
     shapes: &Shapes,
     span: Span,
 ) -> Result<(), TypeError> {
+    if name == "requestFullscreen" {
+        if args.is_empty()
+            || matches!(args, [id] if !matches!(id, Expr::NamedArg(..)) && infer(id, scope, shapes)?.is_string())
+        {
+            return Ok(());
+        }
+        return err(
+            "type-request-fullscreen",
+            "`requestFullscreen()` takes no arguments for the window, or one string id for a video",
+            span,
+        );
+    }
     let (usage, wants): (&str, &[Ty]) = match name {
         "fastSeek" => (
             "`fastSeek(\"element-id\", seconds)`",

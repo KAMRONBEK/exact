@@ -641,7 +641,7 @@ impl<D: DataSource> Host<D> {
                 Some((env, keyboard)) => self.put_view(env, size, keyboard),
                 None => self
                     .runner
-                    .set_view(size, None, None)
+                    .set_view(size, None, None, None)
                     .map_err(viewport_error),
             },
             (self.runner.set_preferences(viewport.preferences)).map_err(viewport_error),
