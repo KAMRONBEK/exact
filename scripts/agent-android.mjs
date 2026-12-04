@@ -22,8 +22,8 @@ import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync,
 import { createConnection } from 'node:net';
 import { homedir, tmpdir, userInfo } from 'node:os';
 import { basename, dirname, resolve } from 'node:path';
-import { adbInstallError, pushDrops, readerReply, readerScreenshotReply } from './agent-android-requests.mjs';
-import { within } from './paths.mjs';
+import { adbInstallError, relaySession } from './agent-android-requests.mjs';
+import { within, writeStream } from './paths.mjs';
 import { packageDirectories } from './cargo-dep-info.mjs';
 import { parseColour, schemeColours } from './scheme-colours.mjs';
 import { missingDependencies } from './package-libraries.mjs';
@@ -668,8 +668,9 @@ async function relay([serial, id, vars, encodedLease]) {
   const tool = adb(), sh = (...args) => spawnSync(tool, ['-s', serial, ...args], { encoding: 'utf8' });
   const name = `exact-agent-${process.pid}`, lease = JSON.parse(encodedLease);
   const drops = `/data/local/tmp/exact/${id}/drops-${process.pid}`; // a drag in's files, where the app reads a plan
-  let port, logs, cleaned = false, released = true, connected = false, turn = Promise.resolve(), buffered = '';
-  let input = data => { buffered += data; };
+  let port, logs, socket, cleaned = false, released = true, buffered = '', exiting = false;
+  const pendingWrites = new Set();
+  let input = data => { buffered += data; }, onEnd = () => done(0);
   const cleanup = () => {
     if (cleaned) return released;
     cleaned = true;
@@ -680,10 +681,26 @@ async function relay([serial, id, vars, encodedLease]) {
     if (!releaseReverse(tool, serial, lease)) released = false;
     return released;
   };
-  const done = code => { process.exit(cleanup() ? (code === 0 ? 0 : RELAY_CLEANED_ERROR) : 1); };
+  const say = (line) => {
+    if (exiting) return;
+    const writing = writeStream(process.stdout, `${line}\n`);
+    pendingWrites.add(writing);
+    writing.finally(() => { pendingWrites.delete(writing); });
+  };
+  const done = (code) => {
+    if (exiting) return;
+    exiting = true;
+    let status;
+    try { status = cleanup() ? (code === 0 ? 0 : RELAY_CLEANED_ERROR) : 1; }
+    catch (error) { exiting = false; throw error; }
+    process.stdin.pause();
+    socket?.destroy();
+    if (!pendingWrites.size) process.exit(status);
+    Promise.all([...pendingWrites]).then(() => process.exit(status));
+  };
   process.stdin.setEncoding('utf8');
   process.stdin.on('data', data => input(data));
-  process.stdin.on('end', () => { if (connected) turn.then(() => done(0)); else done(0); });
+  process.stdin.on('end', () => onEnd());
   if (process.stdin.readableEnded) return done(0);
   try {
     // EXACT_AGENT_INTENT: `am start` words the launch carries besides the drive's, for a drive that starts the app
@@ -709,44 +726,21 @@ async function relay([serial, id, vars, encodedLease]) {
     trackAdbPipe(logs);
     logs.stdout.pipe(process.stderr);
     // The app opens its socket as its activity is made; the forward connects when it is there.
-    let socket;
     for (let tries = 0; !socket; tries++) {
       socket = await new Promise((r) => { const c = createConnection(port, '127.0.0.1', () => r(c)); c.once('error', () => r(null)); });
       if (!socket && tries > 50) throw new Error(`the reader opened no agent socket (${name}): is the APK built from a tree that has AgentDrive?`);
       if (!socket) await new Promise((r) => setTimeout(r, 100));
     }
-    // Lines from the app, in order: each goes to whoever waits for one.
-    const waiting = [], ready = [];
-    let rest = '';
-    socket.setEncoding('utf8');
-    socket.on('data', (d) => { const lines = (rest + d).split('\n'); rest = lines.pop(); for (const l of lines) (waiting.shift() ?? ((x) => ready.push(x)))(l); });
-    socket.on('close', () => done(1));
-    socket.on('error', () => done(1));
-    const answer = () => ready.length ? Promise.resolve(ready.shift()) : new Promise((r) => waiting.push(r));
-    if (storedSeed) socket.write(JSON.stringify({ op: 'seed', stored: storedSeed }) + '\n');
-    const say = (line) => process.stdout.write(line + '\n');
-    say(await answer()); // the app's `ready`
-    connected = true;
-    let pending = '';
-    const one = async (line) => {
-      let req = null;
-      try { req = JSON.parse(line); } catch {}
-      if (req?.op === 'quit') return done(0);
-      const dropped = pushDrops(req, drops, sh);
-      if (dropped.error) return say(JSON.stringify(dropped));
-      if (dropped.request) line = JSON.stringify(dropped.request);
-      if (req?.op !== 'screenshot') return say(await readerReply(req, (next = line) => {
-        socket.write(next + '\n');
-        return answer();
-      }, Bun.sleep, sh));
-      if (req.film) return say(JSON.stringify({ error: 'the reader carrier films nothing: its picture is a screencap of the device' }));
-      await new Promise((r) => setTimeout(r, SHOT_SETTLE_MS));
-      const shot = sh('shell', `screencap -p ${quote(req.path)}`);
-      say(JSON.stringify(await readerScreenshotReply(req.path, shot, (next) => { socket.write(next + '\n'); return answer(); })));
-    };
-    input = d => { const lines = (pending + d).split('\n'); pending = lines.pop(); for (const l of lines) if (l.trim()) turn = turn.then(() => one(l)); };
-    input(buffered); buffered = '';
-    await new Promise(() => {}); // The socket or stdin ends the relay through done().
+    await relaySession({
+      socket, storedSeed, drops, sh, quote, say, done, settleMs: SHOT_SETTLE_MS,
+      onReady: (push, endInput) => {
+        input = push;
+        onEnd = endInput;
+        const seed = buffered;
+        buffered = '';
+        return seed;
+      },
+    });
   } catch (error) { console.error(error.message); done(1); }
   finally { cleanup(); }
 }
