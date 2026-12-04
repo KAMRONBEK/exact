@@ -114,6 +114,21 @@ internal class Player(private val fonts: Map<Int, Font>) {
     private val backdropInv = Matrix()
     private val sampleValues = FloatArray(9)
 
+    /** A backdrop's blurred node, the stream it was built from, and the shift its bounds are in. */
+    private class BuiltBackdrop(val stream: IntBuffer, val node: android.graphics.RenderNode, val shiftX: Float, val shiftY: Float)
+    /**
+     * The backdrops the outermost [replay] has built, by `from` and op offset. A backdrop replays what was drawn before
+     * it, so a later material's replay meets every earlier one: building each again there made n stacked materials
+     * (a map's search pill, chips, buttons and tab bar) cost 2^n - 1 blurs a frame. The replay draws the node the
+     * earlier op built instead, which holds the same pixels.
+     */
+    private val builtBackdrops = HashMap<Long, BuiltBackdrop>()
+    private var replayDepth = 0
+    /** Backdrop nodes built (blurred) since the Player was made, for tests. */
+    internal var backdropBuildsForTest = 0
+    /** Off: every backdrop is built anew, as before, for tests that compare the two. */
+    internal var reuseBuiltBackdrops = true
+
     /** [anim] over [bounds]: drawn at the origin, under a translation, with bounds of its size alone. Android 10's
      * `AnimatedImageDrawable` drew a strip of its frames, or nothing, at bounds away from the origin. */
     private fun drawAnimated(c: Canvas, anim: android.graphics.drawable.Drawable) {
@@ -203,6 +218,22 @@ internal class Player(private val fonts: Map<Int, Font>) {
         val ordered = b.get(at) == 42
         val count = if (ordered) b.get(at + 1) else 1
         readRRect(b, if (ordered) at + 2 + 2 * count else at + 2)
+        val key = (from.toLong() shl 32) or (at.toLong() and 0xffffffffL)
+        val built = if (reuseBuiltBackdrops) builtBackdrops[key]?.takeIf { it.stream === b } else null
+        if (built != null) {
+            // Built by this replay already (this is a later backdrop's replay of what is under it): its node again,
+            // where it sits on this canvas, whose shift differs from the one it was built under.
+            val here = Matrix(current)
+            c.save()
+            c.setMatrix(here)
+            path.rewind(); path.addRoundRect(rect, radii, Path.Direction.CW); c.clipPath(path)
+            here.invert(backdropInv)
+            c.concat(backdropInv)
+            c.translate(built.shiftX - shiftX, built.shiftY - shiftY)
+            c.drawRenderNode(built.node)
+            c.restore()
+            return
+        }
         current.getValues(values)
         val scale = Math.hypot(values[0].toDouble(), values[3].toDouble()).toFloat()
         var effect: android.graphics.RenderEffect? = null
@@ -239,6 +270,8 @@ internal class Player(private val fonts: Map<Int, Font>) {
         replay(inner, b, from, at, reuseGroups = true, into = node)
         node.endRecording()
         shiftX = sx; shiftY = sy
+        backdropBuildsForTest++
+        builtBackdrops[key] = BuiltBackdrop(b, node, sx, sy)
         current.set(here)
         // The replay moved this canvas's matrix on its own canvas only; this one is as the op found it.
         c.save()
@@ -1019,6 +1052,7 @@ internal class Player(private val fonts: Map<Int, Font>) {
                 3 -> if (clipNodes.depth() > clipNodeBase) popClip(recordPlacements)
             }
         }
+        if (replayDepth++ == 0) builtBackdrops.clear()
         try {
         var matrixDirty = false
         fun materializeMatrix() {
@@ -1433,6 +1467,7 @@ internal class Player(private val fonts: Map<Int, Font>) {
             while (clipNodes.depth() > clipNodeBase) popClip(recordPlacements = false)
             shiftX = savedShiftX; shiftY = savedShiftY
             canvas.restoreToCount(base); matrixDepth = matrixBase; layerFallback = prevFallback
+            if (--replayDepth == 0) builtBackdrops.clear()
         }
     }
 

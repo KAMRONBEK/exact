@@ -104,12 +104,58 @@ class PlayerTest {
                 page.endRecording()
                 val label = "case $case, holder $withHolder, frame $frame"
                 assertEquals("$label: only the page records rows", listOf(21, 22, 23), reads)
-                // Two filters also replay the first filter inside the second.
-                val draws = if (backdrops.size == 2) 4 else 2
+                // The second of two filters draws the first's node again rather than replaying the group under it.
+                val draws = if (backdrops.size == 2) 3 else 2
                 assertEquals("$label: each replay draws the group or its holder", List(draws) { 7 }, holders)
                 assertTrue("$label: the scroller remains recorded", scroller.hasDisplayList())
             }
         }
+    }
+
+    /** Stripes, then [n] overlapping materials, each a blur and a translucent tint: a map's floating controls. */
+    private fun stackedMaterials(n: Int): IntArray {
+        var ops = identity
+        for ((k, color) in listOf(Color.RED, Color.BLUE, Color.GREEN, Color.BLACK, Color.YELLOW).withIndex())
+            ops += intArrayOf(2, color) + rect(k * 40)
+        for (k in 0 until n) ops += blur(10 + k * 30) + intArrayOf(2, 0x40FFFFFF) + rect(10 + k * 30)
+        return ops
+    }
+
+    @Test fun stackedBackdropsAreEachBuiltOnceAFrame() {
+        for (n in 1..5) {
+            val ops = stackedMaterials(n)
+            for (reuse in listOf(true, false)) {
+                val player = Player(emptyMap()).apply { width = 200; height = 200; reuseBuiltBackdrops = reuse }
+                val page = RenderNode("page").apply { setPosition(0, 0, 200, 200) }
+                repeat(2) {
+                    val before = player.backdropBuildsForTest
+                    player.replay(page.beginRecording(), IntBuffer.wrap(ops), 0, ops.size)
+                    page.endRecording()
+                    // Rebuilding each earlier material inside each later one's replay doubled the blurs per material.
+                    val expected = if (reuse) n else (1 shl n) - 1
+                    assertEquals("$n materials, reuse $reuse", expected, player.backdropBuildsForTest - before)
+                }
+            }
+        }
+    }
+
+    @Test fun reusedBackdropsDrawTheSamePixels() {
+        val ops = stackedMaterials(4)
+        fun draw(reuse: Boolean): IntArray {
+            val player = Player(emptyMap()).apply { width = 200; height = 200; reuseBuiltBackdrops = reuse }
+            val page = RenderNode("page").apply { setPosition(0, 0, 200, 200) }
+            player.replay(page.beginRecording(), IntBuffer.wrap(ops), 0, ops.size)
+            page.endRecording()
+            val out = IntArray(200 * 200)
+            pixels(page) { it.getPixels(out, 0, 200, 0, 0, 200, 200) }
+            return out
+        }
+        val reused = draw(true); val rebuilt = draw(false)
+        assertTrue("the materials blurred nothing", reused.toSet().size > 8)
+        var worst = 0
+        for (k in reused.indices) for (shift in intArrayOf(0, 8, 16, 24))
+            worst = maxOf(worst, Math.abs(((reused[k] ushr shift) and 0xff) - ((rebuilt[k] ushr shift) and 0xff)))
+        assertEquals("reused and rebuilt backdrops differ by up to $worst a channel", 0, worst)
     }
 
     @Test fun aStationaryClipContainsTheMovingGroupAndItsRetainedRows() {
