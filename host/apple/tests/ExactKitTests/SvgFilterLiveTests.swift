@@ -35,6 +35,18 @@ class SvgFilterLiveTests: XCTestCase {
         }
         XCTAssertTrue(livePicture(scene.root), "the filtered animation remains a live Core Animation picture")
     }
+
+    func testPatternSubtreeAnimationsAndBlendsAreDetected() {
+        let animatedChild: [String: Any] = ["id": 9, "o": 1, "p": [0, 0, 0, 1, 4, 4],
+            "a": [["id": "spin", "k": "opacity", "v": [1, 0], "t": [0, 1], "d": 1, "n": -1, "s": 0]]]
+        let blendedChild: [String: Any] = ["id": 10, "o": 1, "bl": 2, "p": [0, 0, 0, 1, 4, 4]]
+        let fillPattern: [String: Any] = ["box": [0, 0, 20, 20], "t": [1, 0, 0, 1, 0, 0],
+            "els": [["id": 1, "o": 1, "f": ["k": "pattern", "c": [animatedChild]]]]]
+        let strokePattern: [String: Any] = ["box": [0, 0, 20, 20], "t": [1, 0, 0, 1, 0, 0],
+            "els": [["id": 2, "o": 1, "s": ["k": "pattern", "c": [blendedChild]]]]]
+        XCTAssertTrue(SvgFilterLive.animated(fillPattern), "animated pattern child under f is detected")
+        XCTAssertTrue(SvgBlend.requested(strokePattern), "blended pattern child under s is detected")
+    }
     #endif
 
     func testManyUpdatesLandTheLatestPicture() throws {

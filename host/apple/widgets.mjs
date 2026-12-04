@@ -12,7 +12,7 @@ import { fitLinkedSections, reserveLinkedPlan } from './sections.mjs';
 import { appleLinkArgs } from '../../scripts/package-libraries.mjs';
 import { constValueArgs, intentsMetadata } from './intents.mjs';
 import { controlWidgetsSource } from './controls.mjs';
-import { appexArgs, keepMain, extensionModuleCache, shareId } from './extensions.mjs';
+import { appexArgs, keepMain, extensionModuleCache, shareId, shareTargetOn } from './extensions.mjs';
 import { coveringProfiles, missingDevelopmentProfile, installedProfiles, decodeProfile, profilesFor, profileMisfit, byExpiry, METHODS, iosProfile, allowsEntitlement, macHardwareID } from './devices.mjs';
 import { fileURLToPath } from 'node:url';
 const root = resolve(fileURLToPath(new URL('../..', import.meta.url))), pkg = resolve(root, 'host/apple');
@@ -166,7 +166,7 @@ export function entryProfiles({ app, udid, required = [], values = {}, installed
     if (!coveringProfiles(udid, app.id, installed).length) throw missingDevelopmentProfile(udid, app.id, team, phoneName);
   }
   const group = widgetGroup(app), widgets = hasEntries(app), push = activityEntries(app).some(entry => entry.push === true);
-  const extensions = [...(widgets ? [['extension', widgetId(app)]] : []), ...(app.manifest.share_target ? [['share', shareId(app)]] : [])];
+  const extensions = [...(widgets ? [['extension', widgetId(app)]] : []), ...(shareTargetOn(app.manifest.share_target, 'ios') ? [['share', shareId(app)]] : [])];
   const shared = prefix => `${prefix}.${app.id}`;
   const wants = (id, prefix) => [
     { has: p => p.groups.includes(group), missing: `the App Group ${group}`, portal: `App Groups (${group})` },
@@ -229,7 +229,16 @@ const tree = dir => readdirSync(dir, { withFileTypes: true }).flatMap(e => e.isD
  * (`placeCoreFramework`). */
 export function prepareWidgetCore({ directory, swiftBuildRoot, swiftArgs, swiftc, triple, device, platform = 'ios' }) {
   const scratch = resolve(swiftBuildRoot, 'core');
-  const args = swiftArgs.map(a => a === swiftBuildRoot ? scratch : a);
+  // ExactCore.framework is a dynamic library shared across separate link units (the app and its extensions),
+  // so strip `-internalize-at-link`, which assumes a single link unit.
+  const args = [];
+  for (let i = 0; i < swiftArgs.length; i++) {
+    if (swiftArgs[i] === '-Xswiftc' && swiftArgs[i + 1] === '-Xfrontend' && swiftArgs[i + 2] === '-Xswiftc' && swiftArgs[i + 3] === '-internalize-at-link') {
+      i += 3;
+      continue;
+    }
+    args.push(swiftArgs[i] === swiftBuildRoot ? scratch : swiftArgs[i]);
+  }
   const key = createHash('sha256').update(JSON.stringify([args, swiftc, triple, 'versioned-framework-module-bundles']));
   for (const file of [resolve(pkg, 'Package.swift'), ...readdirSync(resolve(pkg, 'include')).map((header) => resolve(pkg, 'include', header)), ...['ExactCore', 'ExactSnapshot', 'CExact'].flatMap(name => tree(resolve(pkg, 'Sources', name)))].sort()) key.update(file).update(readFileSync(file));
   const base = resolve(directory, key.digest('hex').slice(0, 20));

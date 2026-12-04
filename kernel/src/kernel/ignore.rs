@@ -122,19 +122,34 @@ impl Takings {
             } else {
                 self.adopted.remove(&s);
             }
-            let _ = match h.taken {
-                Some(t) => self.taken.insert(s, t),
-                None => self.taken.remove(&s),
-            };
-            let _ = match h.margins {
-                Some(m) => self.margins.insert(s, m),
-                None => self.margins.remove(&s),
-            };
-            match h.measured {
-                true => self.measured.insert(s),
-                false => self.measured.remove(&s),
-            };
+            self.set_holding(s, h);
         }
+    }
+
+    /// Restore carried taking state between consecutive `step_owner_fit` candidates without marking
+    /// `whole` as publication-adopted (so a later candidate's geometry can reopen `whole` as
+    /// `solve_owner_fit` does across its single trial copy).
+    pub(crate) fn restore(&mut self, held: Vec<(u32, Holding)>) {
+        for (s, mut h) in held {
+            self.adopted.remove(&s);
+            h.measured = false;
+            self.set_holding(s, h);
+        }
+    }
+
+    fn set_holding(&mut self, s: u32, h: Holding) {
+        let _ = match h.taken {
+            Some(t) => self.taken.insert(s, t),
+            None => self.taken.remove(&s),
+        };
+        let _ = match h.margins {
+            Some(m) => self.margins.insert(s, m),
+            None => self.margins.remove(&s),
+        };
+        match h.measured {
+            true => self.measured.insert(s),
+            false => self.measured.remove(&s),
+        };
     }
 }
 

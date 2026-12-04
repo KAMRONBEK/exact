@@ -19,7 +19,8 @@ use exact_kernel::svg::Paint;
 use exact_kernel::SortedMap;
 use exact_kernel::{Kernel, NodeFacts, NodeRef, NodeType, PropId, PropValue, StyleId};
 pub use semantic::{
-    as_popover_position, attributes_by_data, image_decoding, tab_stop, tags_by_data,
+    as_popover_position, attr_value, attributes_by_data, image_decoding, omits_empty, tab_stop,
+    tags_by_data,
 };
 pub(super) use svg::svg_props;
 pub use svg::{attribute_rows, svg_props_of};
@@ -832,7 +833,7 @@ pub fn props_of(node: &NodeFacts<'_>) -> SortedMap<String, String> {
             continue;
         }
         if id == PropId::Datetime {
-            if let Some(text) = value.as_float().and_then(datetime_text) {
+            if let Some(text) = value.as_float().and_then(semantic::datetime_text) {
                 out.insert("datetime".into(), text);
             }
             continue;
@@ -1129,7 +1130,9 @@ pub fn props_of(node: &NodeFacts<'_>) -> SortedMap<String, String> {
                 continue;
             }
         };
-        out.insert(name.to_string(), text);
+        if attr_value(id, name, &text).is_some() {
+            out.insert(name.to_string(), text);
+        }
     }
     if node.node_type.scrolls_by_default() {
         out.insert("data-scroll".into(), "true".into());
@@ -1475,19 +1478,3 @@ impl<D: exact_runner::DataSource> super::Host<D> {
 #[cfg(test)]
 #[path = "element_tests.rs"]
 mod dataset_tests;
-
-fn datetime_text(n: f64) -> Option<String> {
-    if !exact_kernel::time::instant(n) {
-        return None;
-    }
-    let n = n.trunc();
-    let (year, month, day) = exact_num::date::civil((n / 86_400_000.0).floor() as i64);
-    let ms = n.rem_euclid(86_400_000.0) as u64;
-    Some(format!(
-        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}.{:03}Z",
-        ms / 3_600_000,
-        ms / 60_000 % 60,
-        ms / 1000 % 60,
-        ms % 1000
-    ))
-}

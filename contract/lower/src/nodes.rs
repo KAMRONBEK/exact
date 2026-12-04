@@ -866,6 +866,7 @@ impl Lowerer<'_> {
             if crate::handlers::swipe::skipped(tag, a) {
                 continue;
             }
+            let whole = states.as_ref().is_none_or(|s| index < s.base_len);
             if let Err(e) = self.attr(
                 tag,
                 contract_syntax::payload_control(tag, attrs),
@@ -876,6 +877,7 @@ impl Lowerer<'_> {
                 &mut handlers,
                 &mut surface,
                 &font,
+                whole,
             ) {
                 self.errors.push(native::name_the_fix(n, e));
             }
@@ -1001,6 +1003,7 @@ impl Lowerer<'_> {
                 &mut handlers,
                 &mut surface,
                 font,
+                false,
             ) {
                 self.errors.push(native::name_the_fix(n, e));
             }
@@ -1333,6 +1336,7 @@ impl Lowerer<'_> {
                     &mut handlers,
                     &mut surface,
                     &font,
+                    false,
                 )?;
                 if self.sites.is_none() {
                     continue;

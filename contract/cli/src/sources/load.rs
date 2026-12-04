@@ -1,6 +1,6 @@
 //! Loading the file a `use` or a `members` line resolved to.
 
-use super::{contract_text, digest, name_error, Loader, Unit};
+use super::{contract_text, name_error, Loader, Unit};
 use crate::resolve::Resolved;
 use crate::CompileError;
 use contract_syntax::Span;
@@ -167,4 +167,13 @@ impl Loader<'_> {
         self.cache.insert(key, used);
         Ok(used)
     }
+}
+
+/// The SHA-256 of a source's text, hex.
+pub(super) fn digest(text: &str) -> String {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(text.as_bytes())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
 }

@@ -175,3 +175,109 @@ fn a_module_lists_what_data_can_give_its_elements() {
         assert_eq!(tokens(literal), Vec::<String>::new(), "{literal}");
     }
 }
+
+/// Issue #2780 (landing 1): literal empty string ARIA and field hints are
+/// omitted from templates, bound ones pass `,1` to `P`, bool ARIA, host-read
+/// ARIA, deferred `aria-invalid`, `writingsuggestions` and image `alt` do not,
+/// and Rust's JS-target document omits them too.
+#[test]
+fn empty_aria_and_field_hints_omit_in_js_output_and_rust_document() {
+    use exact_web::document::{project_for_js_with, project_tree, NodeTables, Writing};
+    let plan = contract::compile(
+        r#"component App
+  state s = ""
+  state open = false
+  view
+    column
+      column role="listbox" aria-label="Fruits" aria-activedescendant=s
+        text "Apple" id="apple" role="option" aria-selected=false
+      link href="/" aria-current=s
+        text "Home"
+      button "Save" aria-keyshortcuts=s
+      text "Slider" role="slider" aria-label="Volume" aria-valuenow=s
+      text "Leaf" role="treeitem" aria-expanded=open
+      input value="" aria-label="Phone" spellcheck=s autocapitalize=s autocorrect=s enterkeyhint=s inputmode=s
+      input value="" aria-label="Literal" spellcheck="" autocapitalize="" autocorrect="" enterkeyhint="" inputmode="" aria-activedescendant="" aria-current="" aria-keyshortcuts="" aria-live="" aria-valuenow=""
+      column writingsuggestions=false
+        input value="" aria-label=s aria-labelledby=s aria-controls=s aria-orientation=s aria-invalid=s writingsuggestions=s testId="kept"
+      image "assets/dot.png" width=1 height=1 alt=s
+"#,
+    )
+    .unwrap();
+    let out = crate::emit::emit(&plan, false, false).unwrap();
+    let attrs = [
+        "aria-activedescendant",
+        "aria-current",
+        "aria-keyshortcuts",
+        "aria-valuenow",
+        "spellcheck",
+        "autocapitalize",
+        "autocorrect",
+        "enterkeyhint",
+        "inputmode",
+    ];
+    let has_flag = |attr: &str| {
+        let after = out.js.split_once(&format!(",\"{attr}\",")).expect(attr).1;
+        after[..after.find(");").unwrap()].ends_with(",1")
+    };
+    for attr in attrs {
+        assert!(!out.js.contains(&format!("\"{attr}\":\"\"")), "{attr}");
+        assert!(has_flag(attr), "{attr} missing omitEmpty flag");
+    }
+    let omitted_lit = out.js.split_once("Po(").expect("literal omitted call").1;
+    let omitted_lit = &omitted_lit[..omitted_lit.find(");").unwrap()];
+    for attr in attrs.into_iter().chain(["aria-live"]) {
+        assert!(
+            omitted_lit.contains(&format!("\"{attr}\"")),
+            "{attr} missing from literal Po call: {omitted_lit}"
+        );
+    }
+    for kept in [
+        "aria-expanded",
+        "aria-invalid",
+        "aria-controls",
+        "aria-labelledby",
+        "aria-label",
+        "aria-orientation",
+        "writingsuggestions",
+        "alt",
+    ] {
+        assert!(!has_flag(kept), "{kept} must not omit empty");
+    }
+    exact_web::link(exact_web_capabilities::ALL);
+    let tables = NodeTables::parse(out.nodes.as_bytes()).unwrap();
+    let (mut host, _) = exact_web::Host::boot(&plan.encode(), (), Default::default(), "/").unwrap();
+    let root = project_for_js_with(host.runner(), Some(&tables))
+        .unwrap()
+        .root;
+    let tree = host.runner_mut().document_tree().unwrap();
+    let (free, _) = project_tree(
+        &tree,
+        host.runner(),
+        Writing {
+            tables: Some(&tables),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    for html in [&root, &free.root] {
+        for attr in attrs {
+            assert!(!html.contains(attr), "{attr}: {html}");
+        }
+        let kept_tag = html
+            .split('<')
+            .find(|s| s.contains("data-testid=\"kept\""))
+            .expect(html);
+        for kept in [
+            "aria-invalid",
+            "aria-controls",
+            "aria-labelledby",
+            "aria-label",
+            "aria-orientation",
+            "writingsuggestions",
+        ] {
+            assert!(kept_tag.contains(kept), "{kept}: {kept_tag}");
+        }
+        assert!(html.contains("aria-expanded=\"false\"") && html.contains(" alt"));
+    }
+}

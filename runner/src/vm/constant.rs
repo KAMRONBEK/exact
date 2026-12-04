@@ -39,8 +39,14 @@ pub fn eval_constant(
         store_dependent_derives: &[],
         store_dependent_resources: (&[]).into(),
     };
-    let (result, (read, accounting)) =
-        eval_machine_main::<true, _>(code, &env, &[], &mut Scratch::default(), None, |run| {
+    let (result, (read, accounting)) = eval_machine_main(
+        true,
+        code,
+        &env,
+        &[],
+        &mut Scratch::default(),
+        None,
+        |run| {
             (
                 run.refused_read.clone(),
                 Accounting {
@@ -49,7 +55,8 @@ pub fn eval_constant(
                     call_depth: run.depth,
                 },
             )
-        });
+        },
+    );
     (
         result
             .map(|outcome| outcome.value)

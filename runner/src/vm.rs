@@ -722,7 +722,8 @@ fn projected_string_default(code: &[u8], env: &Env<'_>, value: &Value) -> Option
 
 /// Observe the loads executed by one binding, including an at-read derive.
 pub(crate) fn observe_reads(code: &[u8], env: &Env<'_>, observer: ReadObserver<'_>) {
-    let _ = eval_machine_main::<true, _>(
+    let _ = eval_machine_main(
+        true,
         code,
         env,
         &[],
@@ -739,7 +740,7 @@ fn eval_machine(
     allowed_writes: &[u32],
     scratch: &mut Scratch,
 ) -> Result<Outcome, Trap> {
-    eval_machine_main::<false, _>(code, env, allowed_writes, scratch, None, |_| ()).0
+    eval_machine_main(false, code, env, allowed_writes, scratch, None, |_| ()).0
 }
 
 fn eval_machine_accounted(
@@ -748,10 +749,12 @@ fn eval_machine_accounted(
     allowed_writes: &[u32],
     scratch: &mut Scratch,
 ) -> (Result<Outcome, Trap>, Accounting) {
-    eval_machine_main::<false, _>(code, env, allowed_writes, scratch, None, |run| Accounting {
-        calls: run.calls,
-        list_steps: run.steps,
-        call_depth: run.depth,
+    eval_machine_main(false, code, env, allowed_writes, scratch, None, |run| {
+        Accounting {
+            calls: run.calls,
+            list_steps: run.steps,
+            call_depth: run.depth,
+        }
     })
 }
 
@@ -759,18 +762,20 @@ fn eval_machine_accounted(
 // neither constructs an Accounting nor reads the counters after evaluation.
 type ReadObserver<'a> = &'a dyn Fn(&Env<'_>, &Instruction);
 
-fn eval_machine_main<const CONSTANT: bool, R>(
+fn eval_machine_main<R>(
+    constant: bool,
     code: &[u8],
     env: &Env<'_>,
     allowed_writes: &[u32],
     scratch: &mut Scratch,
     observer: Option<ReadObserver<'_>>,
-    capture: impl FnOnce(&Run<'_, '_, CONSTANT>) -> R,
+    capture: impl FnOnce(&Run<'_, '_>) -> R,
 ) -> (Result<Outcome, Trap>, R) {
-    let mut run = Run::<CONSTANT> {
+    let mut run = Run {
         env,
         code,
         observer,
+        constant,
         allowed_writes,
         constants: Constants::for_code(env, code),
         cursor: Reader::new(code),
@@ -953,9 +958,10 @@ impl Val for Value {
 }
 
 /// One evaluation's environment, effects and bounds: the machine's host.
-struct Run<'e, 'a, const CONSTANT: bool> {
+struct Run<'e, 'a> {
     env: &'e Env<'a>,
     observer: Option<ReadObserver<'e>>,
+    constant: bool,
     code: &'e [u8],
     allowed_writes: &'e [u32],
     /// Where the last instruction was read up to.
@@ -970,30 +976,37 @@ struct Run<'e, 'a, const CONSTANT: bool> {
     refused_read: Option<String>,
 }
 
-impl<const CONSTANT: bool> Run<'_, '_, CONSTANT> {
+impl Run<'_, '_> {
     #[inline]
     fn fetch_instruction(&mut self, pos: usize) -> Result<Option<(Instruction, usize)>, Trap> {
         let found = self.decode_instruction(pos)?;
-        if CONSTANT {
-            if let Some(observer) = self.observer {
-                if let Some((ins, _)) = &found {
-                    observer(self.env, ins);
-                }
-                return Ok(found);
-            }
+        if self.constant {
+            self.check_constant(pos, &found)?;
         }
-        let read = if CONSTANT {
-            found
-                .as_ref()
-                .and_then(|(ins, _)| constant::read(self.env.plan, ins))
-        } else {
-            None
-        };
-        if let Some(name) = read {
+        Ok(found)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn check_constant(
+        &mut self,
+        pos: usize,
+        found: &Option<(Instruction, usize)>,
+    ) -> Result<(), Trap> {
+        if let Some(observer) = self.observer {
+            if let Some((ins, _)) = found {
+                observer(self.env, ins);
+            }
+            return Ok(());
+        }
+        if let Some(name) = found
+            .as_ref()
+            .and_then(|(ins, _)| constant::read(self.env.plan, ins))
+        {
             self.refused_read = Some(name);
             return Err(Trap::Malformed { pc: pos });
         }
-        Ok(found)
+        Ok(())
     }
 
     #[inline]
@@ -1024,7 +1037,7 @@ impl<const CONSTANT: bool> Run<'_, '_, CONSTANT> {
     }
 }
 
-impl<const CONSTANT: bool> Host<Value> for Run<'_, '_, CONSTANT> {
+impl Host<Value> for Run<'_, '_> {
     type Extent = Extent;
 
     #[inline]
@@ -1080,9 +1093,10 @@ impl<const CONSTANT: bool> Host<Value> for Run<'_, '_, CONSTANT> {
                 ..*env
             };
             let code = env.plan.code(row.body);
-            let mut nested = Run::<CONSTANT> {
+            let mut nested = Run {
                 env: &nested_env,
                 observer: self.observer,
+                constant: self.constant,
                 code,
                 allowed_writes: &[],
                 constants: Constants::for_code(env, code),

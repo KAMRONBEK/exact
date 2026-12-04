@@ -99,6 +99,10 @@ test('the Wasm prop writer resolves a portable list when setting and updating it
     expect(element[key]).toBe('Escape');
     apply(element, { [key]: 'Control+Mod' });
     expect(element[key]).toBeUndefined();
+    apply(element, { [key]: 'Control+S' });
+    expect(element[key]).toBe('Control+S');
+    apply(element, { [key]: '' });
+    expect(element[key]).toBeUndefined();
   }
 });
 

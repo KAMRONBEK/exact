@@ -1113,11 +1113,47 @@ impl Em<'_> {
     /// constant values after mounting, as rt.js `drain` does for bindings.
     pub(crate) fn element_extras(
         &mut self,
+        i: u32,
+        node_type: NodeType,
         tag: &str,
         e: &str,
         attrs: &[(String, String)],
         props: &exact_kernel::SortedMap<String, String>,
     ) {
+        // Clear stale attributes for literal `""` values stripped by `omits_empty`
+        // when adoption reuses a served element from another branch.
+        let mut omitted: Vec<(PropId, Option<String>)> = Vec::new();
+        for b in self
+            .plan
+            .node(NodesId(i))
+            .bindings
+            .iter()
+            .map(|b| self.plan.binding(b))
+        {
+            if b.kind != BindingKind::Prop {
+                continue;
+            }
+            let Some(prop) =
+                PropId::from_wire(b.id).filter(|p| p.kind() == exact_kernel::PropKind::Str)
+            else {
+                continue;
+            };
+            let entry = style::literal(self.plan, self.plan.code(b.expr))
+                .filter(|v| v.as_str() == Some(""))
+                .and_then(|_| style::prop_name(node_type, prop).ok())
+                .filter(|name| exact_web::host::template::omits_empty(prop, name));
+            if let Some(slot) = omitted.iter_mut().find(|(p, _)| *p == prop) {
+                slot.1 = entry;
+            } else if entry.is_some() {
+                omitted.push((prop, entry));
+            }
+        }
+        let omitted: Vec<String> = omitted.into_iter().filter_map(|(_, name)| name).collect();
+        if !omitted.is_empty() {
+            let po = self.uses.rt("Po");
+            let names = serde_json::to_string(&omitted).unwrap();
+            let _ = write!(self.out, "{po}({e},{names});");
+        }
         for name in ["value", "scrollTop", "scrollLeft"] {
             if let Some(v) = props
                 .get(name)

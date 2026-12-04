@@ -24,7 +24,7 @@ fn host<D: DataSource + Clone>(src: &str, data: D, launch: &str) -> Host<D> {
         .0
 }
 
-fn document(src: &str) -> String {
+pub(super) fn document(src: &str) -> String {
     host(src, Says(""), "/").document().unwrap().root
 }
 

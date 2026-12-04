@@ -98,28 +98,41 @@ fn emit_inherited_colors(w: &mut String, schema: &Schema) {
     }
     writeln!(w, "    }}").unwrap();
     writeln!(w, "}}").unwrap();
+    writeln!(w, "impl StyleProps {{").unwrap();
+    writeln!(w, "    #[cold]\n    #[inline(never)]\n    fn copy_cold_rows(&mut self, from: &StyleProps, mask: StyleMask) {{").unwrap();
+    writeln!(w, "        let (to, from) = (&mut *self.cold, &*from.cold);").unwrap();
+    for row in schema.styles.iter().filter(|r| r.cold) {
+        let codec = parse_codec(&row.codec);
+        if matches!(codec, Codec::Dimension) {
+            writeln!(
+                w,
+                "        if mask.has(StyleId::{id}) {{ to.{f}.copy_from(&from.{f}); }}",
+                id = pascal(&row.field),
+                f = row.field
+            )
+            .unwrap();
+        } else {
+            let clone = if codec.is_copy() { "" } else { ".clone()" };
+            writeln!(
+                w,
+                "        if mask.has(StyleId::{id}) {{ to.{f} = from.{f}{clone}; }}",
+                id = pascal(&row.field),
+                f = row.field
+            )
+            .unwrap();
+        }
+    }
+    writeln!(w, "    }}\n}}").unwrap();
 }
 
 /// `copy_rows`' cold rows: nothing to do, and no allocation, when neither
 /// style holds any (both read the initial values).
-fn emit_cold_copy(w: &mut String, schema: &Schema) {
+fn emit_cold_copy(w: &mut String, _schema: &Schema) {
     writeln!(
         w,
-        "        if mask.intersects(StyleMask::cold()) && !(self.cold.is_initial() && from.cold.is_initial()) {{"
+        "        if mask.intersects(StyleMask::cold()) && !(self.cold.is_initial() && from.cold.is_initial()) {{ self.copy_cold_rows(from, mask); }}"
     )
     .unwrap();
-    writeln!(w, "            let (to, from) = (&mut *self.cold, &*from.cold);").unwrap();
-    for row in schema.styles.iter().filter(|r| r.cold) {
-        let clone = if parse_codec(&row.codec).is_copy() { "" } else { ".clone()" };
-        writeln!(
-            w,
-            "            if mask.has(StyleId::{id}) {{ to.{f} = from.{f}{clone}; }}",
-            id = pascal(&row.field),
-            f = row.field
-        )
-        .unwrap();
-    }
-    writeln!(w, "        }}").unwrap();
 }
 
 /// The ordinary row block and the small per-node declaration around it.

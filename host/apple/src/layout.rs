@@ -472,10 +472,11 @@ impl<D: DataSource> Host<D> {
             // The detent measures the route alone, independently of the
             // extent its scroller needs in the current sheet.
             let overflow = style::effective_overflow(&node);
-            let fits = node
-                .props
-                .str(PropId::NavigationDetent)
-                .is_some_and(|d| d.split(' ').any(|w| w == "fit-content"));
+            let fits = !kernel.owner_layout()
+                && node
+                    .props
+                    .str(PropId::NavigationDetent)
+                    .is_some_and(|d| d.split(' ').any(|w| w == "fit-content"));
             if fits {
                 if !self.fit_routes.iter().any(|(r, _)| *r == id) {
                     self.fit_routes.push((id, None));
@@ -801,6 +802,10 @@ impl<D: DataSource> Host<D> {
     /// measure stands. A nested scroller of a fixed length height that did not
     /// move holds what changes inside it, as it does in the trial.
     fn emit_fitted(&mut self, visited: &[ViewId], moved: &IdSet<ViewId>, batch: &mut Batch) {
+        if self.runner.kernel().owner_layout() {
+            self.prune_fit_maps();
+            return;
+        }
         let kernel = self.runner.kernel();
         self.fit_routes.retain(|(id, _)| kernel.node(*id).is_some());
         if self.fit_routes.is_empty() {

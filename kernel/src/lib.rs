@@ -92,11 +92,11 @@ pub use id::{AxisOffer, Frame, NodeFlags, NodeKey, Offer, ViewId};
 pub use invocation::Invocation;
 pub use kernel::{
     credited_edges, decode_registration, encode_registration, BarEdgeEffect, BlockAxis,
-    BlockMeasure, BlockShown, BlockSpace, FitCandidate, FitCarry, FitLimits, FitResult, HostBlock,
-    HostCover, Kernel, Keyboard, KeyboardFacts, KeyboardPolicy, KeyboardReport, NodeRef, Overscan,
-    OwnerChrome, OwnerMargins, OwnerUpdate, PairedSearch, PresentedHeight, RegionKind,
-    ReservedRegion, ScrollTerms, SessionUpdate, StickyConstraint, TablePlace, VerticalBarEdge,
-    WindowMap,
+    BlockMeasure, BlockShown, BlockSpace, FitCandidate, FitCarry, FitLimits, FitResult, FitState,
+    FitStep, HostBlock, HostCover, Kernel, Keyboard, KeyboardFacts, KeyboardPolicy, KeyboardReport,
+    NodeRef, Overscan, OwnerChrome, OwnerMargins, OwnerUpdate, PairedSearch, PresentedHeight,
+    RegionKind, ReservedRegion, ScrollTerms, SessionUpdate, StickyConstraint, TablePlace,
+    VerticalBarEdge, WindowMap,
 };
 pub use layout::LayoutReceipt;
 pub use motion::{motion_node, MotionSync};

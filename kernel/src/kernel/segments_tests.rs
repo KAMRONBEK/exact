@@ -1,7 +1,7 @@
 //! An owner's segments (LLP 1123 D16), read by `--exact-viewport-segment-*`,
 //! driven through the kernel's leaf as lowering produces it.
 use super::*;
-use crate::kernel::{FitCandidate, FitLimits, OwnerUpdate};
+use crate::kernel::{FitCandidate, FitLimits, FitState, OwnerUpdate};
 use crate::style::{env::SegmentGrid, Rect};
 
 fn rect(x: f32, y: f32, width: f32, height: f32) -> Rect {
@@ -898,3 +898,6 @@ fn a_failing_layout_clears_adopted_fit_state_and_starts() {
     assert_eq!(k.pending_fit_starts(), 0);
     assert!(k.arena.observations.takings.adopted.is_empty());
 }
+
+#[path = "step_fit_tests.rs"]
+mod step_fit;

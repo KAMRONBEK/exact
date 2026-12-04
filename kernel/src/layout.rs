@@ -112,6 +112,14 @@ pub fn link_grid_layout() {
     taffy::link_grid();
 }
 
+type MeasureFn<'a> = dyn FnMut(
+        LayoutInput,
+        NodeId,
+        Option<&mut MeasureContext>,
+        &taffy::Style,
+    ) -> taffy::tree::LayoutOutput
+    + 'a;
+
 /// The engine tree. Measured leaves retain their height proof and bounded offers.
 /// A copy is a trial's (`Kernel::measure_block`): laid out and dropped.
 #[derive(Clone)]
@@ -1319,30 +1327,25 @@ impl LayoutTree {
                 Baselines::from_first(first_baseline.map(|b| b + inset.top + offset));
             output
         };
+        let measure: &mut MeasureFn<'_> = &mut measure;
         let _held = replay::replay(
             &mut self.taffy,
             &baselines_unread,
             &mut self.absolute,
             boundaries,
-            &mut measure,
+            measure,
         )?;
         #[cfg(test)]
         {
             self.boundary_replays = _held;
         }
-        // `&mut measure`, as the boundaries take it: one measure type, so the
-        // engine's algorithms compile once (by value, every app carried two
-        // copies; LLP 1047.001).
+        // `&mut dyn FnMut`, shared with boundary replay and grid text items:
+        // one measure type, so the engine's algorithms compile once (LLP 1047.001).
         let result = self
             .taffy
-            .compute_layout_with_measure(root, available, &mut measure);
+            .compute_layout_with_measure(root, available, &mut *measure);
         result.map_err(|e| LayoutError::Engine(format!("compute_layout: {e:?}")))?;
-        replay::check(
-            &self.taffy,
-            (root, available),
-            &mut self.absolute,
-            &mut measure,
-        );
+        replay::check(&self.taffy, (root, available), &mut self.absolute, measure);
         self.fitting.extend(fitted);
         self.provisional_chrome |= provisional_button;
         if let Some(view) = invalid_button {
