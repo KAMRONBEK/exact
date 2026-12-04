@@ -34,7 +34,7 @@ impl ClipPath {
     /// [`Self::parse`]'s grammar.
     pub(crate) fn grammar(css: &str) -> Option<Self> {
         let css = css.trim();
-        if css == "none" {
+        if css.eq_ignore_ascii_case("none") {
             return Some(Self::default());
         }
         if let Some(Paint::Url(id, PaintFallback::Default)) = Paint::parse(css) {
@@ -50,11 +50,17 @@ impl ClipPath {
                 ..Self::default()
             });
         }
-        let inner = css.strip_prefix("path(")?.strip_suffix(')')?.trim();
+        // The function name and fill rule are ASCII case-insensitive; the
+        // path data is not (`m` and `M` differ).
+        if !css.get(..5)?.eq_ignore_ascii_case("path(") {
+            return None;
+        }
+        let inner = css[5..].strip_suffix(')')?.trim();
         let (rule, inner) = match inner.split_once(',') {
-            Some((rule, rest)) if !rule.trim_start().starts_with(['"', '\'']) => {
-                (FillRule::from_name(rule.trim())?, rest.trim())
-            }
+            Some((rule, rest)) if !rule.trim_start().starts_with(['"', '\'']) => (
+                FillRule::from_name(&rule.trim().to_ascii_lowercase())?,
+                rest.trim(),
+            ),
             _ => (FillRule::Nonzero, inner),
         };
         let quote = inner.chars().next()?;
@@ -363,6 +369,26 @@ mod tests {
             "{:?}",
             far.commands()
         );
+    }
+
+    /// CSS keywords and function names are ASCII case-insensitive; the
+    /// quoted path data is not, since `m` and `M` are different commands.
+    #[test]
+    fn none_path_and_fill_rule_are_case_insensitive_but_path_data_is_not() {
+        assert_eq!(ClipPath::grammar("None"), ClipPath::grammar("none"));
+        assert_eq!(ClipPath::grammar("NONE"), Some(ClipPath::default()));
+        let lower = ClipPath::grammar("path('M0 0 L10 0 L0 10 Z')");
+        assert!(lower.is_some());
+        assert_eq!(ClipPath::grammar("PATH('M0 0 L10 0 L0 10 Z')"), lower);
+        assert_eq!(ClipPath::grammar("Path('M0 0 L10 0 L0 10 Z')"), lower);
+        assert_eq!(
+            ClipPath::grammar("PATH(EvenOdd, 'M0 0 L10 0 L0 10 Z')"),
+            ClipPath::grammar("path(evenodd, 'M0 0 L10 0 L0 10 Z')")
+        );
+        let relative = ClipPath::grammar("PATH('m5 5 l10 0 l0 10 z')").unwrap();
+        assert_eq!(relative.css(), "path(\"M5 5L15 5L15 15Z\")");
+        assert!(ClipPath::grammar("PATH('m5 5 l10 0 l0 10 z'").is_none());
+        assert!(ClipPath::grammar("PAT('M0 0 L1 1')").is_none());
     }
 
     #[test]
