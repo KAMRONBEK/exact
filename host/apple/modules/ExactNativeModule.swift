@@ -1060,15 +1060,12 @@ private let moduleDestroy: @convention(c) (UnsafeMutableRawPointer?) -> Void = {
     m.release()
 }
 
-private let moduleLater: @convention(c) (UnsafeMutableRawPointer?, UnsafePointer<UInt8>?, Int, UnsafeMutableRawPointer?, ExactModuleReplyFn?) -> Void = { raw, body, length, ctx, fn in
-    guard let fn else { return }
-    let reply = ExactReply(ctx: ctx, fn: fn)
-    guard let m = module(raw) else { return reply.fail("no module instance") }
-    let data = body.map { Data(bytes: $0, count: length) } ?? Data()
-    guard let request = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-        return reply.fail("the request was not a JSON object")
-    }
-    if !ExactExtensions.later(m, request, reply: reply) { m.later(request, reply: reply) }
+private let moduleLater: @convention(c) (UnsafeMutableRawPointer?, UnsafePointer<UInt8>?, Int, UnsafeMutableRawPointer?, ExactModuleReplyFn?) -> Void = {
+    ExactExtensions.moduleLater(module($0), body: $1, length: $2, generation: nil, ctx: $3, fn: $4)
+}
+
+private let moduleLaterGen: @convention(c) (UnsafeMutableRawPointer?, UnsafePointer<UInt8>?, Int, UInt64, UnsafeMutableRawPointer?, ExactModuleReplyFn?) -> Void = {
+    ExactExtensions.moduleLater(module($0), body: $1, length: $2, generation: $3, ctx: $4, fn: $5)
 }
 
 private let moduleCall: @convention(c) (UnsafeMutableRawPointer?, UnsafePointer<UInt8>?, Int, UnsafeMutableRawPointer?, ExactModuleReplyFn?) -> Void = { raw, body, length, slot, fn in
@@ -1453,7 +1450,7 @@ private let table: UnsafeMutableRawPointer = {
         let trackProps = factory.trackProps.map { "\"\($0)\"" }.joined(separator: ",")
         return "\"\(tag)\":{\"snapshot\":\(factory.snapshot),\"reuse\":\(factory.reuse),\"firstFrame\":\(factory.firstFrame),\"trackProps\":[\(trackProps)]}"
     } + [words]).joined(separator: ",") + "}"
-    let size = 272
+    let size = 280
     let t = UnsafeMutableRawPointer.allocate(byteCount: size, alignment: 8)
     t.initializeMemory(as: UInt8.self, repeating: 0, count: size)
     t.storeBytes(of: major, as: UInt32.self)
@@ -1490,6 +1487,7 @@ private let table: UnsafeMutableRawPointer = {
     t.storeBytes(of: unsafeBitCast(moduleSessionView, to: UnsafeRawPointer.self), toByteOffset: 248, as: UnsafeRawPointer.self)
     t.storeBytes(of: unsafeBitCast(moduleBindings, to: UnsafeRawPointer.self), toByteOffset: 256, as: UnsafeRawPointer.self)
     t.storeBytes(of: unsafeBitCast(ExactNativeViewABI.safeArea, to: UnsafeRawPointer.self), toByteOffset: 264, as: UnsafeRawPointer.self)
+    t.storeBytes(of: unsafeBitCast(moduleLaterGen, to: UnsafeRawPointer.self), toByteOffset: 272, as: UnsafeRawPointer.self)
     return t
 }()
 

@@ -159,8 +159,22 @@ impl Notifier {
     /// Raise the interface's event `name` with `args`, a JSON array (LLP
     /// 1133.004 D6): delivered in order, once, with the device's origin.
     pub fn emit(&self, name: &str, args: Json) {
+        self.emit_registered(None, name, args);
+    }
+
+    /// Raise a declared event for the registration captured at installation.
+    pub fn emit_for(&self, registration: u64, name: &str, args: Json) {
+        assert!((1..(1 << 53)).contains(&registration));
+        self.emit_registered(Some(registration), name, args);
+    }
+
+    fn emit_registered(&self, registration: Option<u64>, name: &str, args: Json) {
         let seq = (self.seq).fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let body = json!({ "extension": self.extension, "event": name, "args": args, "seq": seq });
+        let mut body =
+            json!({ "extension": self.extension, "event": name, "args": args, "seq": seq });
+        if let Some(registration) = registration {
+            body["registration"] = json!(registration);
+        }
         self.changed(&format!("exact-event:{body}"));
     }
 }
@@ -176,6 +190,8 @@ pub(crate) struct Shared {
     pub(crate) session: String,
     pub(crate) origin: RefCell<String>,
     pub(crate) request: Cell<Option<u64>>,
+    pub(crate) registration: Cell<Option<u64>>,
+    pub(crate) registrations: RefCell<std::collections::BTreeSet<u64>>,
     pub(crate) foreground: Cell<bool>,
     pub(crate) now: Rc<Cell<f64>>,
     pub(crate) lines: Rc<RefCell<Vec<String>>>,
@@ -207,6 +223,8 @@ impl Context {
             session: "1".into(),
             origin: RefCell::new("none".into()),
             request: Cell::new(None),
+            registration: Cell::new(None),
+            registrations: RefCell::new(Default::default()),
             foreground: Cell::new(true),
             now,
             lines,
@@ -317,6 +335,16 @@ impl Context {
     /// Raise the interface's event `name` with `args`, a JSON array.
     pub fn emit(&self, name: &str, args: Json) {
         self.0.notifier.borrow().emit(name, args);
+    }
+
+    /// The current read or grouped release's registration number.
+    pub fn registration(&self) -> Option<u64> {
+        self.0.registration.get()
+    }
+
+    /// Raise a declared event for the registration captured at installation.
+    pub fn emit_for(&self, registration: u64, name: &str, args: Json) {
+        self.0.notifier.borrow().emit_for(registration, name, args);
     }
 
     /// The host's services for the desktop's modules (LLP 1133.025 D11

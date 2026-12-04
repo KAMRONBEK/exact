@@ -63,7 +63,7 @@ test("the web service sends wire.json's bodies", async () => {
   crypto.randomUUID = () => fixture.session;
   try {
     const { start } = await import('../web/service.js');
-    const service = start({ 'app.CFBundleIdentifier': fixture.app.id, 'app.CFBundleName': fixture.app.name, environment: fixture.environment, projectId: 'p', endpoint: 'https://example.com' });
+    const service = start({ 'app.CFBundleIdentifier': fixture.app.id, 'app.CFBundleName': fixture.app.name, 'app.CFBundleShortVersionString': fixture.app.version, environment: fixture.environment, projectId: 'p', endpoint: 'https://example.com' });
     for (const e of fixture.events) service.event({ ...e, wall: e.wall * 1000 });
     service.background();
     await new Promise(r => saved.setTimeout.value(r, 0));

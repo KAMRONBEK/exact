@@ -187,6 +187,7 @@ routes nav
   referenceDeveloperGroupedSectionShadows "/reference/developer/grouped-section-shadows" render=build activate=idle
   referenceDeveloperAPortalElementOnEachHost "/reference/developer/a-portal-element-on-each-host" render=build activate=idle
   referenceDeveloperServeRealworld "/reference/developer/serve-realworld" render=build activate=idle
+  referenceDeveloperKeepACardUnderItsSource "/reference/developer/keep-a-card-under-its-source" render=build activate=idle
   referenceDeveloperInspectAndFormatContract "/reference/developer/inspect-and-format-contract" render=build activate=idle
   referenceDeveloperContractEvaluationLimits "/reference/developer/contract-evaluation-limits" render=build activate=idle
   referenceDeveloperRunATerminalApp "/reference/developer/run-a-terminal-app" render=build activate=idle

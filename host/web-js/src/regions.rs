@@ -2,7 +2,7 @@
 //! owns: an arm's or a row's, declared where it is built, and a late root
 //! slot's (LLP 1017 P4c).
 
-use super::{type_code, type_json, Em};
+use super::{surface_type_json, type_code, type_json, Em};
 use crate::code::{self, Frame, Scope};
 use exact_plan::{Plan, RegionKind};
 use std::fmt::Write as _;
@@ -492,7 +492,9 @@ pub(super) fn root_slot(
     .map_err(|e| format!("slot {}: {e}", plan.str(r.name)))?;
     let ty = serde_json::to_string(&type_code(plan, r.ty)).unwrap();
     // A persisted slot starts from the store's value where it fits, and is
-    // kept after each commit (LLP 1116 D5, persist.js).
+    // kept after each commit (LLP 1116 D5, persist.js). Its type names an
+    // enum's members, so a stored member the app no longer declares does not
+    // fit, as the runner's `conforms` has it.
     let quoted = serde_json::to_string(plan.str(r.name)).unwrap();
     let scope = if r.persist == exact_plan::PersistScope::Window {
         ",true"
@@ -500,7 +502,10 @@ pub(super) fn root_slot(
         ""
     };
     let init = if r.is_persisted() {
-        format!("$stored({quoted},{init},{}{scope})", type_json(plan, r.ty))
+        format!(
+            "$stored({quoted},{init},{}{scope})",
+            surface_type_json(plan, r.ty)
+        )
     } else {
         init
     };
@@ -519,7 +524,7 @@ pub(super) fn root_slot(
         let _ = write!(
             body,
             "$keep(s_{i},{quoted},{}{scope});",
-            type_json(plan, r.ty)
+            surface_type_json(plan, r.ty)
         );
     }
     Ok(())
@@ -548,5 +553,26 @@ fn region_site(plan: &Plan, mut region: u32) -> u32 {
             return 0;
         };
         region = plan.arms[arm.0 as usize].region.0;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    /// A persisted enum slot gives persist.js its members, so a stored member the
+    /// app no longer declares is refused at boot and from another tab, as the
+    /// runner's `conforms` refuses it (runner/src/runner/persist.rs).
+    #[test]
+    fn a_persisted_enum_slot_names_its_members_to_the_store() {
+        let plan = contract::compile(
+            "component App\n  state mode: enum<\"light\", \"dark\"> = \"light\" persist\n  state modes: enum<\"light\", \"dark\">[] = [] persist\n  view\n    text mode\n",
+        )
+        .unwrap();
+        let js = crate::emit::emit(&plan, false, false).unwrap().js;
+        assert!(
+            js.contains(r#"$stored("mode","light",["e",["light","dark"]])"#),
+            "{js}"
+        );
+        assert!(js.contains(r#",["[",["e",["light","dark"]]]);"#), "{js}");
+        assert!(js.contains(r#""mode",["e",["light","dark"]]);"#), "{js}");
     }
 }

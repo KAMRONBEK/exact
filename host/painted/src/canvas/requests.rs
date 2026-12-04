@@ -223,8 +223,13 @@ impl<D: DataSource + Default> CanvasHost<D> {
     /// Android's visibility and execution eligibility, composed by `Exact.executionEligible`
     /// from Activity and promoted service ownership. Release gated streams before returning.
     pub fn page_hidden(&mut self, hidden: bool, eligible: bool) {
-        if !hidden && self.p.host().runner().page().hidden {
+        let was = self.p.host().runner().page().hidden;
+        if !hidden && was {
             ibex2::transport::retire_idle_http_pools();
+        }
+        if hidden && !was {
+            // Launch modules' services send what they hold (`modules/observe`), as on Apple.
+            crate::journal::record("background", Default::default());
         }
         self.force |= self
             .p

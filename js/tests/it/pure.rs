@@ -141,6 +141,35 @@ fn a_module_formats_in_locales_other_than_english() {
     );
 }
 
+/// A currency formatter may ask for fewer fraction digits than the currency's
+/// own: the minimum then follows the maximum down (ECMA-402
+/// SetNumberFormatDigitOptions, as Chrome, Safari and Firefox do), and only an
+/// explicit minimum above the maximum is a RangeError.
+#[test]
+fn a_currency_formats_with_fewer_fraction_digits_than_its_own() {
+    let mut module = Module::loaded(
+        include_bytes!(concat!(env!("OUT_DIR"), "/pure.hbc")).to_vec(),
+        "test.pure",
+        "",
+    )
+    .unwrap();
+    module.bind(
+        &contract::compile(
+            "component App\n  resource value = currencyDigits() as shape string\n  view\n    text value\n",
+        )
+        .unwrap(),
+    );
+    module.set_budget_ms(f64::INFINITY);
+    assert_eq!(
+        module
+            .query("currencyDigits", &[])
+            .unwrap()
+            .as_str()
+            .unwrap(),
+        r#"["$1,235","$1,234.5","RangeError"]"#
+    );
+}
+
 /// A formatter that names no locale, or an empty list of them, formats in the page's language in a render: the
 /// plan's base strings table, or en-US with no table. So does one a module builds as it loads, in the order a
 /// render binds and loads its module. `localeCompare` collates so on a Mac; on Linux, where one collator serves the

@@ -13,6 +13,46 @@ const read = (cmd, args, opts = {}) => spawnSync(cmd, args, { encoding: 'utf8', 
 /** The device set xcodebuild makes the simulator clones for parallel test runners in. */
 const TESTING_DEVICES = resolve(homedir(), 'Library/Developer/XCTestDevices');
 
+/** Exercise numbered bodies through the same libraries and dispatcher as an app. */
+export async function packageRegistrationFixture(root, dir, sdk, triple, runApple) {
+  const { composedModule, moduleLibraryLinkArgs, moduleSeam, packageAdapter } = await import('./compose.mjs');
+  const { writeDataKeys } = await import('./data-keys.mjs');
+  const fixtures = resolve(root, 'host/apple/tests/fixtures');
+  const pkg = { extension: 'registration-probe', module: 'RegistrationProbe', className: 'RegistrationPackage' };
+  const composition = resolve(dir, 'ExactComposed.swift'), keys = resolve(dir, 'ExactDataKeys.swift'), adapter = resolve(dir, 'Adapter.swift');
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(composition, composedModule([pkg], true));
+  writeFileSync(adapter, packageAdapter(pkg));
+  writeDataKeys({ manifest: {} }, keys, sdk === 'iphonesimulator' ? 'ios' : 'macos');
+  // ExactKitTests already links ExactPackage. Give the loaded fixture its own Swift class names.
+  const seam = 'RegistrationPackageSeam', object = resolve(dir, `${seam}.o`);
+  const compile = args => runApple('xcrun', ['--sdk', sdk, 'swiftc', '-target', triple, '-parse-as-library', '-swift-version', '5',
+    '-module-cache-path', resolve(dir, 'cache'), ...args]);
+  compile(['-module-name', seam, '-emit-module', '-emit-module-path', resolve(dir, `${seam}.swiftmodule`),
+    '-emit-object', resolve(root, 'host/apple/modules/ExactPackage.swift'), '-o', object]);
+  const imports = ['-module-alias', `ExactPackage=${seam}`, '-I', dir];
+  const hostModule = 'RegistrationModuleFixture';
+  const library = resolve(dir, `lib${hostModule}.dylib`);
+  compile(['-emit-library', '-module-name', hostModule, ...imports, object, ...moduleSeam(resolve, root), keys, composition,
+    resolve(fixtures, 'RegistrationModule.swift'), ...moduleLibraryLinkArgs({ module: hostModule }), '-o', library]);
+  compile(['-emit-library', '-module-name', pkg.module, ...imports, library,
+    resolve(fixtures, 'RegistrationPackage.swift'), adapter, ...moduleLibraryLinkArgs({ module: pkg.module }), '-o', resolve(dir, `lib${pkg.module}.dylib`)]);
+  return library;
+}
+
+/** Build the optional test arm dylibs and registration fixture into `armDir` and name them in `env`. */
+export async function buildTestArms({ root, pkg, armDir, ios, triple, only, env, appleFrameSources, runApple }) {
+  const sdk = ios ? 'iphonesimulator' : 'macosx';
+  const arm = (name, sources, frameworks, out = resolve(armDir, `lib${name}.dylib`)) => (runApple('xcrun', ['--sdk', sdk, 'swiftc', '-parse-as-library', '-emit-library', '-O', '-module-name', name,
+    '-module-cache-path', resolve(armDir, 'cache'), ...sources, ...frameworks.flatMap(f => ['-framework', f]), '-target', triple, '-o', out]), out);
+  const named = ios ? 'TEST_RUNNER_' : '';
+  if (!only || only.includes('PackageRegistrationsTests')) env[`${named}EXACT_PACKAGE_REGISTRATION_MODULE`] = await packageRegistrationFixture(root, resolve(armDir, 'registration'), sdk, triple, runApple);
+  env[`${named}EXACT_WIDGET_RELOAD_TEST`] = arm('WidgetReloadTest', [resolve(pkg, 'tests/ExactKitTests/WidgetContainerTests.swift'), '-D', 'EXACT_TEST_WIDGET_RELOAD'], ['Foundation']);
+  env[`${named}EXACT_VIDEO_DYLIB`] = arm('ExactVideoArm', ['VideoArm.swift', 'NowPlaying.swift', 'PictureInPicture.swift', 'VideoBackgroundPlayback.swift'].map(f => resolve(root, 'host/apple/videoarm', f)), ['AVKit', 'MediaPlayer']);
+  if (!ios) env.EXACT_MIDI_DYLIB = arm('ExactMIDIArm', [resolve(root, 'host/apple/midiarm/MIDIArm.swift'), '-import-objc-header', resolve(root, 'host/apple/midiarm/midi_ring.h')], ['CoreMIDI']); // MIDITests' loopback
+  env[`${named}EXACT_TEST_WEB_MODULE`] = arm('ExactWebArm', ['WebArm.swift', ...appleFrameSources].map(f => resolve(root, 'host/apple/webarm', f)).concat(['-D', 'EXACT_DEVELOPMENT']), ['WebKit', 'PDFKit']);
+}
+
 /** The package-screen test loads a package and its app module through their usual separate libraries. */
 export async function packageViewFixture(root, fixtureDir, triple, appId, env, runApple) {
   const { packageCompiler, composedModule, moduleLibraryLinkArgs, moduleSeam } = await import('./compose.mjs');

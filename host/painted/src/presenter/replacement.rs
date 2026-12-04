@@ -506,6 +506,7 @@ impl<D: DataSource> Presenter<D> {
         let started = self.executor.let_go_started(|_| false);
         self.executor = self.host.executor_with(self.start_executor);
         self.host.runner_mut().uploads_started(&started);
+        self.images.reset();
         self.replaced();
         if self.display.new_session() {
             self.painted = false;
@@ -514,8 +515,6 @@ impl<D: DataSource> Presenter<D> {
         self.module = module;
         self.text = candidate_text.clone();
         self.brush.text = candidate_text;
-        self.images.reset();
-        self.packages_publish_to_images();
         self.restore_focus(kept);
         let e = self.after_commit();
         Ok(e)

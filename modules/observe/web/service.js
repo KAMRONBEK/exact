@@ -99,7 +99,7 @@ export function start(config, { boot = 0 } = {}) {
   const session = uuid();
   const meta = {
     osName: navigator.userAgentData?.platform ?? navigator.platform, language: navigator.language, clientVersion: '0.1.0',
-    appIdentifier: config['app.CFBundleIdentifier'], appName: config['app.CFBundleName'],
+    appIdentifier: config['app.CFBundleIdentifier'], appName: config['app.CFBundleName'], appVersion: config['app.CFBundleShortVersionString'],
     environment: config.environment ?? (config['fact.development'] ? 'development' : 'production'),
   };
   const load = () => (() => { try { return JSON.parse(localStorage.getItem(key)); } catch {} })() ?? { sessions: {}, metrics: [], logs: [] };
@@ -149,7 +149,7 @@ export function start(config, { boot = 0 } = {}) {
   const resource = meta => {
     const a = [['os.type', 'browser'], ['os.name', meta.osName], ['browser.language', meta.language], ['telemetry.sdk.name', 'exact-observe'],
       ['telemetry.sdk.version', meta.clientVersion], ['telemetry.sdk.language', 'javascript'], ['expo.eas_client.id', clientId],
-      ['service.name', meta.appIdentifier], ['expo.app.name', meta.appName], ['expo.environment', meta.environment]];
+      ['service.name', meta.appIdentifier], ['service.version', meta.appVersion], ['expo.app.name', meta.appName], ['expo.environment', meta.environment]];
     return { attributes: a.filter(([, v]) => v != null).map(([k, v]) => stringAttr(k, String(v))) };
   };
   /** `{outer: [{resource, inner: [{scope, list: items}], schemaUrl}]}`, one resource per session. */

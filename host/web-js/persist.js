@@ -4,20 +4,24 @@
 // ones as "NaN", "Infinity", "-Infinity", -0 as `-0`), an option as `null`
 // or its value, a list as an array. Read as the slot is made, before the
 // first commit; after every commit that stands the store holds each
-// persisted slot's value. Types are the emitter's `type_json`: "n", "s",
-// "b", ["?", t], ["[", t].
+// persisted slot's value. Types are the emitter's `surface_type_json`: "n",
+// "s", "b", ["e", members] for an enum, ["?", t], ["[", t].
 import { After, statePrefix, W, recommit, say, Origin } from './rt.js';
 
 const LIMIT = 16384, APP = statePrefix(), WINDOW = APP + '#window.', Kept = [], Initial = new Map();
 const NONFINITE = { NaN: NaN, Infinity: Infinity, '-Infinity': -Infinity };
 const bytes = text => new TextEncoder().encode(text).length;
-const name = t => typeof t === 'string' ? { n: 'number', s: 'string', b: 'bool' }[t] : `${t[0] === '?' ? 'option' : 'list'}<${name(t[1])}>`;
+// A type as the runner's journal names it (`type_name`, runner/src/runner/persist.rs).
+const name = t => typeof t === 'string' ? { n: 'number', s: 'string', b: 'bool' }[t]
+  : t[0] === 'e' ? `enum<${t[1].map(m => JSON.stringify(m)).join(', ')}>` : t[0] === '?' ? `option<${name(t[1])}>` : `${name(t[1])}[]`;
 
 /** `v`, parsed JSON, as a value of type `t`; `undefined` when it is not one. */
 function revive(v, t) {
   if (t === 'n') return typeof v === 'number' ? v : typeof v === 'string' && Object.hasOwn(NONFINITE, v) ? NONFINITE[v] : undefined;
   if (t === 's') return typeof v === 'string' ? v : undefined;
   if (t === 'b') return typeof v === 'boolean' ? v : undefined;
+  // A member a later version of the app dropped does not fit, as the runner's `conforms` has it.
+  if (t[0] === 'e') return typeof v === 'string' && t[1].includes(v) ? v : undefined;
   if (t[0] === '?') return v === null ? null : revive(v, t[1]);
   if (t[0] !== '[' || !Array.isArray(v)) return undefined;
   const out = v.map(x => revive(x, t[1]));
@@ -26,7 +30,7 @@ function revive(v, t) {
 
 function encode(v, t) {
   if (t === 'n') return Number.isFinite(v) ? (Object.is(v, -0) ? '-0' : JSON.stringify(v)) : `"${v}"`;
-  if (typeof t === 'string') return JSON.stringify(v);
+  if (typeof t === 'string' || t[0] === 'e') return JSON.stringify(v);
   if (t[0] === '?') return v == null ? 'null' : encode(v, t[1]);
   return `[${v.map(x => encode(x, t[1])).join(',')}]`;
 }

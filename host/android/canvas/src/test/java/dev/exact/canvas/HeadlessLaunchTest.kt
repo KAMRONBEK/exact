@@ -441,6 +441,16 @@ class HeadlessLaunchTest {
         assertTrue(Host.turns.indexOf("environment") in 0 until Host.turns.indexOf("start"))
     }
 
+    @Test fun theApksVersionNameAndCodeReachTheHostForObserve() {
+        val app = RuntimeEnvironment.getApplication()
+        val info = shadowOf(app.packageManager).getInternalMutablePackageInfo(app.packageName)
+        info.versionName = "1.2.0"
+        info.longVersionCode = 4_294_967_338
+        headless()
+        assertEquals("1.2.0", Host.environment["EXACT_ANDROID_VERSION_NAME"])
+        assertEquals("4294967338", Host.environment["EXACT_ANDROID_VERSION_CODE"])
+    }
+
     @Test fun aLoopSelectionBelongsToOneInstallAndDrivesCanOverrideIt() {
         val app = RuntimeEnvironment.getApplication()
         val saved = "http://127.0.0.1:8765/"

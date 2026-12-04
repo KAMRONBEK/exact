@@ -262,7 +262,7 @@ final class NotificationActionTests: XCTestCase {
         try boot(session)
         waitForActivation(session)
         var reply: UnsafeMutableRawPointer?
-        let later: ExactAppLaterFn = { ctx, _, _, pending in
+        let later: ExactAppLaterFn = { ctx, _, _, pending, _ in
             ctx?.assumingMemoryBound(to: UnsafeMutableRawPointer?.self).pointee = pending
         }
         withUnsafeMutablePointer(to: &reply) { pointer in
@@ -425,7 +425,8 @@ final class NotificationActionTests: XCTestCase {
         try boot(session)
         waitForActivation(session)
         var reply: UnsafeMutableRawPointer?
-        let later: ExactAppLaterFn = { ctx, _, _, pending in
+        let later: ExactAppLaterFn = { ctx, body, length, pending, _ in
+            if body == nil, length == 0, pending == nil { return }
             ctx?.assumingMemoryBound(to: UnsafeMutableRawPointer?.self).pointee = pending
         }
         try withUnsafeMutablePointer(to: &reply) { pointer in
@@ -435,9 +436,11 @@ final class NotificationActionTests: XCTestCase {
             NotificationPresenter.shared.background(session, extension: "notifications", event: "notificationclick",
                 args: #"["wait",{"tag":"wait","data":null,"title":"","body":null,"action":"approve","reply":null}]"#) { completed += 1 }
             waitFor("the action's request") { pointer.pointee != nil }
+            let pending = try XCTUnwrap(pointer.pointee)
             XCTAssertEqual(completed, 0)
             let candidate = try XCTUnwrap(session.prepare(try fixturePlan("NOTIFICATION_ACTIONS"), resolver: ExactApp.shared.resolver, size: CGSize(width: 390, height: 844)))
             let batch = try XCTUnwrap(session.commit(candidate))
+            XCTAssertEqual(pointer.pointee, pending)
             session.presentCommitted(batch, label: "notification action replacement")
             XCTAssertEqual(completed, 1, "the replaced runner cannot report the action's end")
             let waiting = choose(response(entry(session), category: "approve,note", action: "note"))
@@ -446,10 +449,8 @@ final class NotificationActionTests: XCTestCase {
             waitForActivation(session)
             XCTAssertTrue(waiting())
             XCTAssertEqual(completed, 1)
-            if let pending = pointer.pointee {
-                Data("{}".utf8).withUnsafeBytes {
-                    exact_app_reply(pending, 200, $0.bindMemory(to: UInt8.self).baseAddress, $0.count)
-                }
+            Data("{}".utf8).withUnsafeBytes {
+                exact_app_reply(pending, 200, $0.bindMemory(to: UInt8.self).baseAddress, $0.count)
             }
         }
     }

@@ -49,6 +49,11 @@ impl<D: DataSource> Bridge<D> {
         } else {
             host.runner_mut().release_modules();
         }
+        if self.host.is_some() {
+            // Bump generation under the lock and signal on the same main-queue
+            // path as reads so no outgoing worker can enqueue behind the reset.
+            self.app_module.replaced(self.bound.is_some());
+        }
         self.clear_view_bindings();
         let batch = crate::host::Host::ending(self.host.replace(host), batch);
         self.rebind();
@@ -247,7 +252,7 @@ impl<D: DataSource> Bridge<D> {
                 serde_json::json!({"entryRefresh":"timeline", "timeline":serde_json::from_str::<serde_json::Value>(&json).unwrap()})
             }
             Ok(Answer::Now(_)) => {
-                return self.refuse("entry refresh does not conform to its timeline type")
+                return self.refuse("entry refresh does not conform to its timeline type");
             }
             Ok(Answer::Later(request)) => {
                 if let Some(token) = request.continuation {
