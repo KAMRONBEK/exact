@@ -5,6 +5,33 @@
 use crate::CompileError;
 use contract_syntax::Hidden;
 
+impl CompileError {
+    /// Keep up to `limit` first occurrences in the order they were reported.
+    pub fn distinct(all: impl IntoIterator<Item = Self>, limit: usize) -> Vec<Self> {
+        if limit == 0 {
+            return Vec::new();
+        }
+        let mut seen = contract_lower::DistinctSet::default();
+        let mut out = Vec::new();
+        for error in all {
+            let site = (
+                error.id.clone(),
+                error.file.clone().ok_or(error.span.source_id),
+                error.span.line,
+                error.span.col,
+            );
+            if seen.admit(site, &error.message) {
+                out.push(error);
+                if out.len() >= limit {
+                    break;
+                }
+            }
+        }
+        debug_assert_eq!(out.len(), seen.len());
+        out
+    }
+}
+
 /// The syntax refusals of every source the loader read, and the names the
 /// refused declarations and members declared.
 #[derive(Debug, Default)]
@@ -33,19 +60,19 @@ impl Refused {
     ) -> Result<T, Vec<CompileError>> {
         let recovering = !self.errors.is_empty();
         if !recovering && self.data_words.is_empty() {
-            return result;
+            return result.map_err(|all| CompileError::distinct(all, usize::MAX));
         }
-        let mut all = Vec::with_capacity(self.data_words.len() + self.errors.len());
-        all.extend(self.data_words.iter().chain(&self.errors).cloned());
-        if !self.whole {
-            let later = result.err().unwrap_or_default();
-            all.extend(
-                later
-                    .into_iter()
-                    .filter(|e| !recovering || (!self.hides(e) && e.id != "type-cannot-infer")),
-            );
-        }
-        Err(all)
+        let later = if self.whole {
+            Vec::new()
+        } else {
+            result.err().unwrap_or_default()
+        };
+        let all = self.data_words.iter().chain(&self.errors).cloned().chain(
+            later
+                .into_iter()
+                .filter(|e| !recovering || (!self.hides(e) && e.id != "type-cannot-infer")),
+        );
+        Err(CompileError::distinct(all, usize::MAX))
     }
 
     /// Whether `e` reports what a refused declaration would have answered.
@@ -153,5 +180,61 @@ fn caused(e: &CompileError, source: u32, h: &Hidden) -> bool {
         }
         "type-arity" => callable && message.starts_with(&format!("`{name}` takes ")),
         _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use contract_syntax::Span;
+    use std::path::PathBuf;
+
+    #[test]
+    fn the_diagnostic_limit_counts_first_occurrences() {
+        let mut seed = 0x3272_u64;
+        for len in 0..=128 {
+            let mut input = Vec::new();
+            let mut expected = Vec::<CompileError>::new();
+            let mut stop = len;
+            for occurrence in 0..len {
+                seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+                let bit = |shift: u32| ((seed >> shift) & 1) as u32;
+                let error = CompileError {
+                    pass: "lower",
+                    id: format!("lower-test-{}", bit(59)),
+                    file: Some(PathBuf::from(format!("part-{}.contract", bit(60))).into()),
+                    span: Span {
+                        line: 1 + bit(61),
+                        col: 1 + bit(62),
+                        end_col: 3 + occurrence,
+                        source_id: occurrence,
+                    },
+                    message: format!("diagnostic {}", bit(63)),
+                    related: Box::new([]),
+                };
+                if !expected.iter().any(|first| {
+                    first.id == error.id
+                        && first.file == error.file
+                        && first.span.line == error.span.line
+                        && first.span.col == error.span.col
+                        && first.message == error.message
+                }) {
+                    expected.push(error.clone());
+                    if expected.len() == crate::MAX_DIAGNOSTICS {
+                        stop = occurrence + 1;
+                    }
+                }
+                input.push(error);
+            }
+            expected.truncate(crate::MAX_DIAGNOSTICS);
+            let mut consumed = 0;
+            let input = input.into_iter().inspect(|_| consumed += 1);
+            assert_eq!(
+                CompileError::distinct(input, crate::MAX_DIAGNOSTICS),
+                expected,
+                "{len} diagnostics"
+            );
+            assert_eq!(consumed, stop, "{len} diagnostics");
+        }
     }
 }

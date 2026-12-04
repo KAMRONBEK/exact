@@ -50,8 +50,8 @@ component Account
   to release a pending sign-in for retry.
 - Show data only while `session.signedIn`; show `problem` when it is not `""`.
   `auth_session` (502) keeps the host's reason and is not retryable.
-- Let `fetch` and `json` throw `OAuthError`: the resource keeps what it showed.
-  A failed read is not a sign-in problem.
+- Let `fetch`/`json` throw `OAuthError`: keeps its value and exposes `code` as
+  `failure(x).code`; not a sign-in problem.
 - `refresh me` reads again; sending a mutation instead asks the API twice.
 - Keep `session` a resource the sign-in screen reads; it readies the next press.
 - Provider logout: pass `{ endSession: true }` from a press; register its

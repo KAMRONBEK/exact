@@ -1107,6 +1107,14 @@ extension Agent {
             guard let down = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: t, windowNumber: win.windowNumber, context: nil, characters: characters, charactersIgnoringModifiers: characters, isARepeat: repeats, keyCode: code),
                   let up = NSEvent.keyEvent(with: .keyUp, location: .zero, modifierFlags: upModifiers, timestamp: t, windowNumber: win.windowNumber, context: nil, characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code)
             else { return ["error": "no key event"] }
+            // A lone modifier is AppKit's flagsChanged event, not a keyDown.
+            // Agent delivery bypasses NSApplication's local monitor, so build
+            // the same edge explicitly and route it to the target window once
+            // the session handlers have had their chance to prevent it.
+            let sideBit = device.flatMap { KeyCodes.sides[$0.code]?.0 } ?? 0
+            let modifierDownFlags = NSEvent.ModifierFlags(rawValue: modifiers.rawValue | sideBit)
+            let modifierDown = lone ? NSEvent.keyEvent(with: .flagsChanged, location: .zero, modifierFlags: modifierDownFlags, timestamp: t, windowNumber: win.windowNumber, context: nil, characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: code) : nil
+            let modifierUp = lone ? NSEvent.keyEvent(with: .flagsChanged, location: .zero, modifierFlags: upModifiers, timestamp: t, windowNumber: win.windowNumber, context: nil, characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: code) : nil
             // The release's `keyup` handlers at the focus then, as the
             // monitor's route hears a keyboard's (`Presenter.keyUp`).
             // A chord's modifiers are their own keys around it (Charlie, 2026-10-07;
@@ -1120,8 +1128,9 @@ extension Agent {
                       let u = NSEvent.keyEvent(with: .keyUp, location: .zero, modifierFlags: flagsOf(i > 0 ? presses[i - 1].held : ""), timestamp: t, windowNumber: win.windowNumber, context: nil, characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: UInt16(mac)) else { return nil }
                 return (d, u)
             }
+            let upEvent = (lone ? modifierUp : nil) ?? up
             let heardUp: () -> Void = { [weak presenter, weak win] in
-                presenter?.keyUp(up, in: win)
+                presenter?.keyUp(upEvent, in: win)
                 for m in modifierKeys.reversed() { presenter?.keyUp(m.up, in: win) }
             }
             // A down a command took still comes up through the handlers.
@@ -1138,8 +1147,20 @@ extension Agent {
             // `key` handlers (a prevented key goes no further), then the menus'
             // and dialogs' defaults.
             // Each modifier's own keydown first (a held key's repeat finds them down).
-            if phase != "up", !repeats { for m in modifierKeys { _ = presenter.routeKey(m.down, focused: true, in: win) } }
-            if phase != "up", presenter.routeKey(down, focused: true, in: win) {
+            if phase != "up", !repeats {
+                for m in modifierKeys { _ = presenter.routeKey(m.down, focused: true, in: win) }
+            }
+            // Repeated lone modifiers keep the existing keyDown route; first edges
+            // use flagsChanged so canvases observe the physical side.
+            var downTaken = false
+            if phase != "up" {
+                if lone, !repeats, let modifierDown {
+                    downTaken = presenter.routeKey(modifierDown, focused: true, in: win)
+                } else {
+                    downTaken = presenter.routeKey(down, focused: true, in: win)
+                }
+            }
+            if downTaken {
                 if phase != "down" { heardUp(); _ = presenter.menus.key(up) }
                 if phase == "down", let release = req["releaseKey"] as? String {
                     // A host command consumed the down; its up belongs to no module instance.
@@ -1176,17 +1197,24 @@ extension Agent {
                 return ["typed": Int(v.id), "key": chord, "delivery": "platform"]
             }
             // A chord holding ⌘ or ⌃ asks the window and then the menu bar, as AppKit does.
-            if phase != "up", !modifiers.isDisjoint(with: [.command, .control]), v.performKeyEquivalent(with: down) || NSApp.mainMenu?.performKeyEquivalent(with: down) == true {
+            if phase != "up", !lone, !modifiers.isDisjoint(with: [.command, .control]), v.performKeyEquivalent(with: down) || NSApp.mainMenu?.performKeyEquivalent(with: down) == true {
                 releaseHeard()
                 return ["typed": Int(v.id), "key": chord]
             }
-            if phase != "up", !lone { win.sendEvent(down) }
-            if phase != "down" { heardUp() }
-            if phase != "down", !lone { win.sendEvent(up) }
+            if phase != "up" {
+                if lone { if !repeats, let modifierDown { win.sendEvent(modifierDown) } }
+                else { win.sendEvent(down) }
+            }
+            if phase != "down" {
+                heardUp()
+                if lone, let modifierUp { win.sendEvent(modifierUp) }
+                else if !lone { win.sendEvent(up) }
+            }
             if phase == "down", let token = req["releaseKey"] as? String {
-                keyReleases[token] = { [weak v] in
+                keyReleases[token] = { [weak win, weak v] in
                     heardUp()
-                    v?.keyUp(with: up)
+                    if lone, let modifierUp { win?.sendEvent(modifierUp) }
+                    else if !lone { v?.keyUp(with: up) }
                     return ["typed": Int(v?.id ?? 0), "phase": "up", "delivery": "platform"]
                 }
             }

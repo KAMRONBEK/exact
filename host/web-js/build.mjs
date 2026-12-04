@@ -32,7 +32,7 @@ import { namesStream } from './stream-names.mjs';
 import { bundleHostModule, copyBytes, localImports, stageHostGlue, writeFalse } from './glue.mjs';
 import { gateAgent } from './agent-gate.mjs';
 import { collectMediaAssetHashes, contentName, contentNames, createAssetHasher, inlineScript, languageHead, noopAssetHasher, rewriteCssAssets, rewriteHtmlHrefAssets, rewriteManifestAssets, rewriteSoundTable, splitLanguages } from './content-names.mjs';
-import { buildEditor, buildFlow, buildMarkdown, buildModule, buildMotion, moduleSources, undeclaredRustData, fresh, recordFrameAssets, frameAnswer, frameFixture, frameURL, leafTaken, moduleGrants, webCompiler, inspectHooked, withInspectHooks, withoutDev, withRuntimeStamp, sizeWarning, entrySizeReport } from './module.mjs';
+import { buildEditor, buildFlow, buildMarkdown, buildModule, buildMotion, moduleSources, undeclaredRustData, fresh, recordFrameAssets, frameAnswer, frameFixture, frameURL, leafTaken, givenModule, moduleGrants, moduleHostImports, webCompiler, inspectHooked, withInspectHooks, withoutDev, withRuntimeStamp, sizeWarning, entrySizeReport } from './module.mjs';
 import { appDigest, developmentStore } from '../../scripts/agent-launch.mjs';
 import { productionManifestImports, settingLines } from '../../js/bake/src/__exact_env.mjs';
 import { colorSchemeMeta, interfaceStyle, launchBackground, launchSplash, schemeHead, withInterfaceStyle, withLook } from '../web/look.mjs';
@@ -272,12 +272,10 @@ if (ts && authoredWebBake(webCrate)) {
   for (const line of (r.stdout ?? '').split('\n').filter(Boolean)) { const m = JSON.parse(line); if (m.reason === 'compiler-message' && m.message.rendered) process.stderr.write(m.message.rendered); }
   if (r.status !== 0) { console.error(`${app}: its web build script failed`); process.exit(1); }
 }
-// The Rust module the page runs, built once (a synthetic plan takes its own's; a check, which ships none, a dev one).
-let rustModule; const builtModule = () => rustModule ??= (() => {
-  const from = opt('--data') ?? (opt('--plan') && dirname(resolve(opt('--plan'))));
-  return from && existsSync(resolve(from, 'rust/wasm/app.module.wasm')) ? resolve(from, 'rust/wasm/app.module.wasm')
-    : buildModule(app, resolve(gen, 'rust-module'), existsSync(resolve(gen, 'canvas2d.flag')), appDir, { dev: devReload || checkOnly });
-})();
+// The Rust module the page runs, built once: the one this build was given (module.mjs `givenModule`), or else the
+// app's own, which a check, shipping none, builds as a dev one.
+let rustModule; const builtModule = () => rustModule ??= givenModule(opt('--data'), opt('--plan') && dirname(resolve(opt('--plan'))), production)
+  ?? buildModule(app, resolve(gen, 'rust-module'), existsSync(resolve(gen, 'canvas2d.flag')), appDir, { dev: devReload || checkOnly });
 // Beside app.ts, the sources the module carries (its crate's RUST_SOURCES, logic/abi/src/sources.rs) are Rust's and
 // every other is app.ts's, as `exact_data::Mixed` routes them natively (LLP 1153.003 D2); app.ts is checked against
 // declarations without them. Read from the module, they need no host bake, so no JavaScript engine.
@@ -554,12 +552,14 @@ if (ts) {
   if (problems.length) { console.error(problems.map(p => `error: ${p}`).join('\n')); process.exit(1); }
 }
 const tsGrantSet = normalizeGrants(ts ? 'app.ts' : 'TypeScript', grants, 'typescript');
-let moduleStorage = false, rustGrants = '', rustGrantSet = normalizeGrants('Rust module', '', 'rust');
+let moduleStorage = false, rustGrants = '', rustHost = { loader: 'rust-data.js', clock: false }, rustGrantSet = normalizeGrants('Rust module', '', 'rust');
 if (rustLinked) {
   mkdirSync(resolve(out, 'rust/wasm'), { recursive: true });
   const built = builtModule();
   copyBytes(built, resolve(out, 'rust/wasm/app.module.wasm'));
-  if (devReload) devLogic.push(['rust', createHash('sha256').update(readFileSync(resolve(out, 'rust/wasm/app.module.wasm'))).digest('hex')]);
+  // What the copy the page loads imports of the host, which the entry links the answers to.
+  rustHost = moduleHostImports(resolve(out, 'rust/wasm/app.module.wasm'));
+  if (devReload) devLogic.push(['rust', rustHost.sha256]);
   rustGrants = await moduleGrants(resolve(out, 'rust/wasm/app.module.wasm'), { production });
   rustGrantSet = normalizeGrants(ts ? 'Rust module' : 'app', rustGrants, 'rust');
   moduleStorage = rustGrantSet.entries.some(([, , grant]) => ['fs-read', 'fs-write', 'sqlite-open'].includes(grant?.[0]));
@@ -613,6 +613,7 @@ writeFileSync(resolve(gen, 'main.js'), [
   ...(documents ? ["import './page-checkpoint.js';"] : []), ...(ts && !seamLazy ? ["import './held-hooks.js';"] : []),
   ...(ts || rustLinked ? ["import './store.js';"] : []), // the store's persistence, for the only code that uses it
   ...(!ts && rustLinked ? ["import { canvasCommitted } from './rt.js'; import { rt as Link } from './rt-link.js'; Link.canvasCommitted = canvasCommitted;"] : []), // a Rust request's canvas capture (admission.js; ts-link.js for app.ts)
+  ...(rustHost.clock ? ["import './rust-link.js';"] : []), // what answers the clock and the seed a Rust module imports (rust-host.js)
   `import app, { sources, wait${symbolsFirst ? ', first' : ''} } from './app.js';`, ...(once.includes('environment') ? ["import { environment } from './navigation.js';"] : []),
   ...(devReload ? ["import { prepareDev } from './checkpoint.js';", "const finishDev = prepareDev();"] : []),
   ...(files ? ["import './files.js';"] : []),
@@ -722,7 +723,7 @@ writeFileSync(resolve(gen, 'main.js'), [
     // value or placeholder shown), each such source fails when asked, as one whose call failed (LLP 1071 §7): the
     // resource keeps what it shows and `failed` is true. A mixed app starts anyway, app.ts answering the rest.
     "let unloaded = null;",
-    "const load = () => import('./rust-data.js').then(m => m.install(data, sources)).catch(e => { unloaded = `the Rust module did not load: ${e?.message ?? e}`; journal.push(`t=${clock.now} ${unloaded}`); }).finally(() => inflight.n--);",
+    `const load = () => import('./${rustHost.loader}')` + ".then(m => m.install(data, sources)).catch(e => { unloaded = `the Rust module did not load: ${e?.message ?? e}`; journal.push(`t=${clock.now} ${unloaded}`); }).finally(() => inflight.n--);",
     "const fail = () => { if (!unloaded) return; const ts = data.ts, owns = data.rustSources; data.answer = (source, ...a) => { if (!ts || owns.has(source)) throw new Error(unloaded); return ts(source, ...a); }; for (const f of data.q.splice(0)) f(); };",
     "inflight.n++;",
     `if (wait || ${mixed}) ${languages ? "{ const module = load(); go(() => { start(); module.then(fail); }, module); }" : "load().then(() => go(() => { start(); fail(); }));"} else go(() => { start(); requestAnimationFrame(() => setTimeout(() => load().then(fail))); });`,
@@ -737,7 +738,7 @@ writeFileSync(resolve(gen, 'main.js'), [
   // `prepareChunks`, below, writes their names here as Rolldown renders the entry.
   `for (const name of __EXACT_DEFERRED_CHUNKS__) document.head.append(Object.assign(document.createElement('link'), { rel: 'modulepreload', fetchPriority: 'low', href: new URL(name, import.meta.url).href }));`,
 ].join('\n'));
-for (const f of ['agent.js', 'check.js', 'perf.js', 'seam.js', 'ts-seed.js', 'rust-data.js', 'canvas-capture.js', 'list.js', 'list-slack.js', 'list-text.js', 'served-keys.js', 'facts.js', 'output.js', 'store.js', 'fetches.js', 'modules.js', 'declared-values.js', 'permissions.js', 'sheets.js', 'samples.js', 'wakes.js', 'reach.js', 'devices.js', 'members.js', 'arrival.js', 'calls.js', 'update.js', 'spans.js', 'package-session.js', 'views.js', 'pictures.js', 'markdown.js', 'image-link.js', 'symbols-link.js', 'symbols.js', 'image-source.js', 'image-pass.js', 'motion.js', 'drag-target.js', 'transform.js', 'svg-transform.js', 'dataset.js', 'format.js', 'format-locale.js', 'hatches.js', 'arrange.js', 'reorder.js', 'flow.js', 'native.js', 'shared.js', 'store-reader.js', 'iframes.js', 'list-items.js', 'button-fill.js']) stageJs(f);
+for (const f of ['agent.js', 'check.js', 'perf.js', 'seam.js', 'ts-seed.js', 'rust-data.js', 'rust-host.js', 'rust-link.js', 'canvas-capture.js', 'list.js', 'list-slack.js', 'list-text.js', 'served-keys.js', 'facts.js', 'output.js', 'store.js', 'fetches.js', 'modules.js', 'declared-values.js', 'permissions.js', 'sheets.js', 'samples.js', 'wakes.js', 'reach.js', 'devices.js', 'members.js', 'arrival.js', 'calls.js', 'update.js', 'spans.js', 'package-session.js', 'views.js', 'pictures.js', 'markdown.js', 'image-link.js', 'symbols-link.js', 'symbols.js', 'image-source.js', 'image-pass.js', 'motion.js', 'drag-target.js', 'transform.js', 'svg-transform.js', 'dataset.js', 'format.js', 'format-locale.js', 'hatches.js', 'arrange.js', 'reorder.js', 'flow.js', 'native.js', 'shared.js', 'store-reader.js', 'iframes.js', 'list-items.js', 'button-fill.js']) stageJs(f);
 const checkpointSource = readFileSync(resolve(here, 'page-checkpoint.js'), 'utf8'), checkpointFaultImport = "import { checkpointFaults } from '../web/faults.js';", checkpointModule = 'const PAGE_MODULE = true;';
 for (const [line, what] of [[checkpointFaultImport, 'imports checkpointFaults'], [checkpointModule, 'says whether the app has a page module']]) if (!checkpointSource.includes(line)) throw new Error(`page-checkpoint.js no longer ${what}`);
 // A plan with no page module links no `replay` (page-checkpoint.js), which marks an early act's copy for one.
@@ -883,7 +884,8 @@ writeFileSync(resolve(gen, 'main-server.js'), [
   "import { markBars, routeTitle } from './navigation.js';",
   "import { markRoutes } from './document.js';",
   ...(ts ? ["import './ts-link.js';", "import { unfinishedIO } from './ts-fetch.js';"] : []),
-  ...(rustLinked ? ["import { install } from './rust-data.js';"] : []),
+  ...(rustHost.clock ? ["import './rust-link.js';"] : []),
+  ...(rustLinked ? [`import { install } from './${rustHost.loader}';`] : []),
   ...rustAdmissionImports,
   // `exactTime` is a fact of the reader's device, which a render has not got: it answers as the runner does before a
   // host says the date (runner/src/time.rs, as the Rust renderer does), the unknown date in UTC, never the app's
@@ -1327,6 +1329,8 @@ if (production && !opt('--plan')) {
   const links = readFileSync(resolve(bake, 'index.html'), 'utf8').match(/^<(?:link rel="(?:alternate|manifest)"|meta name="theme-color")[^>]*>$/gm) ?? [];
   writeFileSync(resolve(out, 'index.html'), readFileSync(resolve(out, 'index.html'), 'utf8').replace(/(<meta name="viewport"[^>]*>\n)/, `$1${links.map(l => l + '\n').join('')}`)); // its `<html lang>` is already the manifest's, as the bake's is
   for (const f of ['exact.json', 'assets.json', 'manifest.json', 'robots.txt', 'sitemap.xml', '.well-known', '.exact', 'rust', 'plans', 'activities']) if (existsSync(resolve(bake, f))) copyBytes(resolve(bake, f), resolve(out, f));
+  // The page links what the module read above imports, so a bake whose module changed since is refused.
+  if (rustLinked && moduleHostImports(resolve(out, 'rust/wasm/app.module.wasm')).sha256 !== rustHost.sha256) throw new Error(`${app}: the bake's Rust module changed while this build read it: build again`);
   if (existsSync(resolve(out, 'manifest.json'))) writeFileSync(resolve(out, 'manifest.json'), JSON.stringify(rewriteManifestAssets(JSON.parse(readFileSync(resolve(out, 'manifest.json'), 'utf8')), assets, siteBase), null, 2) + '\n');
   // What the envelope names beside the plan and assets, for a native client
   // following the page's link (LLP 1023 D1): the Rust module's files (above,

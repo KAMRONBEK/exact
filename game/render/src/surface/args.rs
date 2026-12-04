@@ -159,12 +159,33 @@ impl<G: Game, P: Executor, const ASSETS: bool, H: crate::Hooks> WorldSurface<G, 
         if resample {
             self.release_renderer();
         }
-        if let Err(error) = self.check_primitive_assets() {
+        if let Err(error) = self
+            .check_primitive_assets()
+            .and_then(|()| self.check_hook_textures())
+        {
             self.sim = None;
             self.asset_check = None;
             return Err(error);
         }
         self.dirty = true;
+        Ok(())
+    }
+    fn check_hook_textures(&self) -> Result<(), SurfaceError> {
+        if !ASSETS {
+            return Ok(());
+        }
+        for &name in H::TEXTURES {
+            if !name.ends_with(".tex") {
+                return Err(SurfaceError(format!(
+                    "Hooks::TEXTURES `{name}` must name a `.tex` asset"
+                )));
+            }
+            if !G::ASSETS.contains(&name) && !G::STREAMED.contains(&name) {
+                return Err(SurfaceError(format!(
+                    "Hooks::TEXTURES `{name}` must also be listed in Game::ASSETS or Game::STREAMED"
+                )));
+            }
+        }
         Ok(())
     }
 }

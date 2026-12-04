@@ -448,3 +448,104 @@ fn a_refused_action_body_keeps_the_action_in_scope() {
         "{found:#?}"
     );
 }
+
+#[test]
+fn syntax_recovery_keeps_full_distinct_list_for_library_and_symbols_while_build_caps_at_twenty() {
+    let app = crate::diagnostics::App::new("recovery-uncapped-join");
+
+    // 1 syntax error + 20 type errors: `symbols` and `compile_path_all` keep all 21,
+    // while `contract build --json` caps at MAX_DIAGNOSTICS (20).
+    let mixed_states: String = (0..20)
+        .map(|i| format!("  state s{i} = missing{i}\n"))
+        .collect();
+    let mixed = app.write(
+        "mixed.contract",
+        &format!("component App\n  state broken =\n{mixed_states}  view\n    text \"hi\"\n"),
+    );
+    let partial = contract::symbols_json(&mixed, None)
+        .expect_err("broken state and missing names must fail symbols");
+    assert_eq!(partial.errors.len(), 21, "{:?}", partial.errors);
+    assert_eq!(partial.errors[0].id, "syntax-expected-expression");
+    assert_eq!(partial.errors[20].id, "type-unknown-name");
+    assert!(
+        partial.errors[20].message.contains("`missing19`"),
+        "{}",
+        partial.errors[20].message
+    );
+    let lib_mixed = contract::compile_path_all(&mixed, false)
+        .err()
+        .expect("mixed recovery must fail compile_path_all");
+    assert_eq!(lib_mixed.len(), 21, "{lib_mixed:?}");
+    assert!(lib_mixed[20].message.contains("`missing19`"));
+    let built_mixed = crate::diagnostics::diagnostics(
+        &app.run(&["mixed.contract", "--json", "--errors-only"]),
+        1,
+    );
+    assert_eq!(built_mixed.len(), contract::MAX_DIAGNOSTICS);
+    assert_eq!(built_mixed[0]["id"], "syntax-expected-expression");
+    assert!(built_mixed[19]["message"]
+        .as_str()
+        .unwrap()
+        .contains("`missing18`"));
+
+    // 25 incomplete states (`whole = true`): `compile_path_all` keeps all 25,
+    // while `contract build --json` caps at 20.
+    let whole_states: String = (0..25).map(|i| format!("  state s{i} =\n")).collect();
+    let whole = app.write(
+        "whole.contract",
+        &format!("component App\n{whole_states}  view\n    text \"hi\"\n"),
+    );
+    let lib_whole = contract::compile_path_all(&whole, false)
+        .err()
+        .expect("whole-file refusal must fail compile_path_all");
+    assert_eq!(lib_whole.len(), 25, "{lib_whole:?}");
+    assert!(lib_whole
+        .iter()
+        .all(|e| e.id == "syntax-expected-expression"));
+    assert_eq!(lib_whole[0].span.line, 2);
+    assert_eq!(lib_whole[24].span.line, 26);
+    let built_whole = crate::diagnostics::diagnostics(
+        &app.run(&["whole.contract", "--json", "--errors-only"]),
+        1,
+    );
+    assert_eq!(built_whole.len(), contract::MAX_DIAGNOSTICS);
+
+    // 15 syntax errors + 10 type errors (partial recovery): `compile_path_all`
+    // keeps all 25, while `contract build --json` caps at 20.
+    let partial_syntax: String = (0..15).map(|i| format!("  state s{i} =\n")).collect();
+    let partial_types: String = (0..10)
+        .map(|i| format!("  state t{i} = missing{i}\n"))
+        .collect();
+    let combined = app.write(
+        "combined.contract",
+        &format!("component App\n{partial_syntax}{partial_types}  view\n    text \"hi\"\n"),
+    );
+    let lib_combined = contract::compile_path_all(&combined, false)
+        .err()
+        .expect("partial recovery must fail compile_path_all");
+    assert_eq!(lib_combined.len(), 25, "{lib_combined:?}");
+    assert_eq!(
+        lib_combined
+            .iter()
+            .filter(|e| e.id == "syntax-expected-expression")
+            .count(),
+        15
+    );
+    assert_eq!(
+        lib_combined
+            .iter()
+            .filter(|e| e.id == "type-unknown-name")
+            .count(),
+        10
+    );
+    assert!(lib_combined[24].message.contains("`missing9`"));
+    let built_combined = crate::diagnostics::diagnostics(
+        &app.run(&["combined.contract", "--json", "--errors-only"]),
+        1,
+    );
+    assert_eq!(built_combined.len(), contract::MAX_DIAGNOSTICS);
+    assert!(built_combined[19]["message"]
+        .as_str()
+        .unwrap()
+        .contains("`missing4`"));
+}

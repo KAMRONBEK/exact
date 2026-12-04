@@ -128,6 +128,7 @@ impl Tree {
             return Ok(Vec::new());
         }
         let vertical = list.axis == ListAxis::Vertical;
+        let hairline = exact_kernel::style::relative::device_pixel(kernel.display_scale());
         let origin = kernel
             .node(view)
             .and_then(|n| {
@@ -209,11 +210,16 @@ impl Tree {
             {
                 continue;
             }
-            // Raw font-relative values still use the provisional font basis.
-            // Only absolute lengths are known without laying out the row.
+            // A hairline needs only the display scale. Font-relative and
+            // percentage lengths need the row's layout.
             let absolute = |id, value| {
-                if style.relative.get_spec(id).is_some() {
-                    return None;
+                use exact_kernel::style::relative::{LengthSpec, Unit};
+                match style.relative.get_spec(id) {
+                    Some(LengthSpec::Scaled(Unit::Hairline, n)) => {
+                        return Some(f64::from(n * hairline));
+                    }
+                    Some(_) => return None,
+                    None => {}
                 }
                 match value {
                     Dimension::Points(v) => Some(f64::from(v)),

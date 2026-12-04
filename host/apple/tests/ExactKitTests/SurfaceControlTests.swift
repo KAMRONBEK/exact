@@ -487,6 +487,80 @@ final class SurfaceControlTests: XCTestCase {
         XCTAssertTrue(controlEvents.isEmpty, "a prevented key goes no further")
         withExtendedLifetime(window) {}
     }
+    func testAgentCanvasModifierEdgesUseFlagsAndKeepSideIdentity() {
+        let (s, canvas, _) = fixture(); defer { s.destroy() }
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 200, height: 200), styleMask: [.borderless], backing: .buffered, defer: false)
+        window.contentView = s.presenter.viewport
+        XCTAssertTrue(canvas.focusSurfacePointer())
+        XCTAssertTrue(window.firstResponder === canvas)
+        let agent = s.agentInstance
+        controlEvents = []
+        for code in ["ControlLeft", "ControlRight", "ShiftLeft", "ShiftRight", "AltLeft", "AltRight", "MetaLeft", "MetaRight"] {
+            XCTAssertNil(agent.type(["id": 100, "key": code, "phase": "down"])["error"])
+            XCTAssertNil(agent.type(["id": 100, "key": code, "phase": "up"])["error"])
+        }
+        let edges = controlEvents.filter { $0["t"] as? String == "key" }
+        XCTAssertEqual(edges.map { edge in
+            let code = edge["code"] as? String ?? ""
+            let phase = edge["down"] as? Bool == true ? "down" : "up"
+            return code + " " + phase
+        }, [
+            "ControlLeft down", "ControlLeft up", "ControlRight down", "ControlRight up",
+            "ShiftLeft down", "ShiftLeft up", "ShiftRight down", "ShiftRight up",
+            "AltLeft down", "AltLeft up", "AltRight down", "AltRight up",
+            "MetaLeft down", "MetaLeft up", "MetaRight down", "MetaRight up",
+        ])
+
+        // Duplicate down keeps side bit set (stays down, never toggles to up), and repeat does not send a second flagsChanged.
+        controlEvents = []
+        XCTAssertNil(agent.type(["id": 100, "key": "ControlLeft", "phase": "down"])["error"])
+        XCTAssertNil(agent.type(["id": 100, "key": "ControlLeft", "phase": "down"])["error"])
+        XCTAssertNil(agent.type(["id": 100, "key": "ControlLeft", "phase": "down", "repeat": true])["error"])
+        XCTAssertNil(agent.type(["id": 100, "key": "ControlLeft", "phase": "up"])["error"])
+        XCTAssertNil(agent.type(["id": 100, "key": "ControlLeft", "phase": "up"])["error"])
+        XCTAssertEqual(controlEvents.filter { $0["t"] as? String == "key" }.map { "\($0["code"]!) \($0["down"] as? Bool == true ? "down" : "up")" }, [
+            "ControlLeft down", "ControlLeft down", "ControlLeft up",
+        ], "duplicate down never flips to up, repeat skips duplicate flagsChanged, and unmatched up is dropped")
+
+        // Held-key releaseKey path (used by `type world key ControlLeft for <ms>`).
+        controlEvents = []
+        XCTAssertNil(agent.type(["id": 100, "key": "ControlLeft", "phase": "down", "releaseKey": "hold-ctrl"])["error"])
+        XCTAssertNotNil(agent.keyReleases["hold-ctrl"], "down with releaseKey registers a release handler")
+        XCTAssertEqual(controlEvents.filter { $0["t"] as? String == "key" }.map { "\($0["code"]!) \($0["down"] as? Bool == true ? "down" : "up")" }, ["ControlLeft down"])
+        let released = agent.releaseCanvasKey(["phase": "up", "releaseKey": "hold-ctrl"])
+        XCTAssertEqual(released?["phase"] as? String, "up")
+        XCTAssertNil(released?["error"])
+        XCTAssertNil(agent.keyReleases["hold-ctrl"], "releaseCanvasKey consumes the registered release handler")
+        XCTAssertEqual(controlEvents.filter { $0["t"] as? String == "key" }.map { "\($0["code"]!) \($0["down"] as? Bool == true ? "down" : "up")" }, ["ControlLeft down", "ControlLeft up"])
+
+        // Prevented down (both combined and split down+up) must not leak a stray up edge to the canvas.
+        controlEvents = []
+        canvas.handlers.insert("key")
+        canvas.handlers.insert("keyup")
+        var prevent = true, heard: [String] = []
+        s.presenter.onKey = { _, press in
+            heard.append("\(press.chord) \(press.code) \(press.up ? "up" : "down")\(press.repeats ? " repeat" : "")")
+            if prevent && !press.up { s.presenter.defaultPrevented = true }
+        }
+        XCTAssertNil(agent.type(["id": 100, "key": "ControlLeft"])["error"])
+        XCTAssertEqual(heard, ["Control+Control ControlLeft down", "Control ControlLeft up"], "both key and keyup handlers hear exact lone modifier payloads")
+        XCTAssertTrue(controlEvents.isEmpty, "a prevented modifier does not reach the canvas")
+        heard = []
+        XCTAssertNil(agent.type(["id": 100, "key": "ShiftLeft", "phase": "down"])["error"])
+        XCTAssertNil(agent.type(["id": 100, "key": "ShiftLeft", "phase": "up"])["error"])
+        XCTAssertEqual(heard, ["Shift+Shift ShiftLeft down", "Shift ShiftLeft up"])
+        XCTAssertTrue(controlEvents.isEmpty, "unpaired up after prevented split down must not leak a stray up edge to the canvas")
+        prevent = false
+        heard = []
+        XCTAssertNil(agent.type(["id": 100, "key": "ControlLeft", "phase": "down", "repeat": true])["error"])
+        XCTAssertEqual(heard, ["Control+Control ControlLeft down repeat"], "repeat lone modifier still reaches key handlers with repeats=true")
+        XCTAssertTrue(controlEvents.isEmpty, "repeat lone modifier does not send a duplicate flagsChanged edge to the canvas")
+        heard = []
+        XCTAssertNil(agent.type(["id": 100, "key": "ControlLeft"])["error"])
+        XCTAssertEqual(heard, ["Control+Control ControlLeft down", "Control ControlLeft up"])
+        XCTAssertEqual(controlEvents.filter { $0["t"] as? String == "key" }.count, 2)
+        withExtendedLifetime(window) {}
+    }
     func testAgentCancelClearsMouseContact() {
         let (s,_,_) = fixture(); defer { s.destroy() }
         let window=NSWindow(contentRect:NSRect(x:0,y:0,width:200,height:200),styleMask:[.borderless],backing:.buffered,defer:false)

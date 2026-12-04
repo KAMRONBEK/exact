@@ -170,12 +170,17 @@ impl<D: DataSource> Presenter<D> {
                 let scrolled = parent
                     .as_ref()
                     .map_or((0.0, 0.0), |p| self.shown_scroll(p.id));
-                let parent = parent.map_or(node.frame, |p| p.frame);
+                let (px, py, pw, ph) = page_area(kernel, self.viewport, route).unwrap_or((
+                    node.frame.x,
+                    node.frame.y,
+                    node.frame.width,
+                    node.frame.height,
+                ));
                 (
-                    parent.x - self.page.0 - scrolled.0,
-                    parent.y - self.page.1 - scrolled.1,
-                    parent.width,
-                    parent.height,
+                    px - self.page.0 - scrolled.0,
+                    py - self.page.1 - scrolled.1,
+                    pw,
+                    ph,
                 )
             }
         };
@@ -184,40 +189,46 @@ impl<D: DataSource> Presenter<D> {
         let safe = bars
             .window_safe
             .unwrap_or([env.top, env.right, env.bottom, env.left]);
-        let mut band = (bars.bands.get(&route).copied()).unwrap_or(safe);
-        // A split's block takes the window's unsafe strips only as far as its allocation, where the window shows it,
-        // reaches into them, and its own bars' room besides
-        if column.is_some() {
-            let window = self.window().map_or(self.viewport, |w| w.size);
-            // An inset's strip runs from the window's edge to the inset's inner edge; where it meets the allocation,
-            // which lies `distance` in from that edge (less than 0 where a scroll moved it past), it reaches the inset
-            // less that distance into it, within the allocation; an empty strip meets nothing
-            let strip = |inset: f32, distance: f32, extent: f32| match inset > 0.0
-                && distance < inset
-                && distance + extent > 0.0
-            {
-                true => (inset - distance).clamp(0.0, extent),
-                false => 0.0,
-            };
-            // A strip reaches an allocation that lies across the window on the other axis
-            let across = (ox < window.0 && ox + w > 0.0, oy < window.1 && oy + h > 0.0);
-            let system = [
-                if across.0 { strip(safe[0], oy, h) } else { 0.0 },
-                if across.1 {
-                    strip(safe[1], window.0 - ox - w, w)
-                } else {
-                    0.0
-                },
-                if across.0 {
-                    strip(safe[2], window.1 - oy - h, h)
-                } else {
-                    0.0
-                },
-                if across.1 { strip(safe[3], ox, w) } else { 0.0 },
-            ];
-            let chrome = bars.chrome.get(&route).copied().unwrap_or_default();
-            band = std::array::from_fn(|e| chrome[e].max(system[e]));
-        }
+        // Each non-sheet block (a page route's parent or a split's column) takes the window's unsafe strips
+        // and its own projected bars' rooms only as far as its allocation, where the window shows it, reaches into them
+        let window = self.window().map_or(self.viewport, |w| w.size);
+        let chrome = bars.chrome.get(&route).copied().unwrap_or_default();
+        let top = if chrome[0] > 0.0 {
+            safe[0].max(page.1 + chrome[0])
+        } else {
+            safe[0]
+        };
+        let bottom = if chrome[2] > 0.0 {
+            safe[2].max(window.1 - (page.1 + self.viewport.1 - chrome[2]))
+        } else {
+            safe[2]
+        };
+        // An inset's strip runs from the window's edge to the inset's inner edge; where it meets the allocation,
+        // which lies `distance` in from that edge (less than 0 where a scroll moved it past), it reaches the inset
+        // less that distance into it, within the allocation; an empty strip meets nothing
+        let strip = |inset: f32, distance: f32, extent: f32| match inset > 0.0
+            && distance < inset
+            && distance + extent > 0.0
+        {
+            true => (inset - distance).clamp(0.0, extent),
+            false => 0.0,
+        };
+        // A strip reaches an allocation that lies across the window on the other axis
+        let across = (ox < window.0 && ox + w > 0.0, oy < window.1 && oy + h > 0.0);
+        let band = [
+            if across.0 { strip(top, oy, h) } else { 0.0 },
+            if across.1 {
+                strip(safe[1], window.0 - ox - w, w)
+            } else {
+                0.0
+            },
+            if across.0 {
+                strip(bottom, window.1 - oy - h, h)
+            } else {
+                0.0
+            },
+            if across.1 { strip(safe[3], ox, w) } else { 0.0 },
+        ];
         let bar_route = bars.routes.iter().find(|r| r.route == route);
         let barred = bar_route.is_some();
         let subtitled = bar_route.is_some_and(|r| r.subtitle.is_some());
@@ -248,6 +259,8 @@ impl<D: DataSource> Presenter<D> {
             return false;
         }
         self.window.owner_syncs = self.window.owner_syncs.wrapping_add(1);
+        let split = self.host.navigation.split.active.clone();
+        let preplaced = preplace_page_routes(self, split.as_ref());
         let changed = self.stage_owners();
         if changed {
             if let Err(e) = self.host.layout_unauthored() {
@@ -255,9 +268,11 @@ impl<D: DataSource> Presenter<D> {
             }
             self.stage_laid_out();
             self.dirty = true;
+        } else if preplaced {
+            self.stage_laid_out();
         }
         self.sync_reach();
-        changed
+        preplaced || changed
     }
 
     /// Runs `sync_owners` when no intervening `sync_owners` pass ran since `synced`, then returns
@@ -298,33 +313,15 @@ impl<D: DataSource> Presenter<D> {
         if !self.host.kernel().owner_layout() {
             return false;
         }
-        let kernel = self.host.kernel();
-        let split = self.host.navigation.split.active.as_ref();
-        let mut blocks = Vec::new();
-        if let Some(root) = (kernel.preorder_where(&self.host.roots(), |_, props| {
-            props.str(PropId::NavigationBack).is_some()
-        }))
-        .first()
-        .copied()
-        {
-            for stack in &crate::navigation::stacks(kernel, root).1 {
-                let kinds: Vec<Presented> = (stack.iter())
-                    .map(|r| {
-                        kernel
-                            .node(*r)
-                            .map_or(Presented::Pushed, |n| Presented::of(&n))
-                    })
-                    .collect();
-                for (index, route) in stack.iter().enumerate() {
-                    if sheet_of(&kinds, index).is_some()
-                        || split.is_some_and(|s| s.column(*route).is_some())
-                    {
-                        continue;
-                    }
-                    blocks.extend(self.page_block(*route).map(|block| (*route, block)));
-                }
-            }
-        }
+        let routes = page_routes(
+            self.host.kernel(),
+            &self.host.roots(),
+            self.host.navigation.split.active.as_ref(),
+        );
+        let blocks: Vec<(ViewId, HostBlock)> = routes
+            .into_iter()
+            .filter_map(|id| self.page_block(id).map(|block| (id, block)))
+            .collect();
         let policy = self.window_keyboard_policy();
         let kernel = self.host.runner_mut().kernel_mut();
         let mut changed = kernel.set_keyboard_policy(policy);
@@ -487,12 +484,11 @@ impl<D: DataSource> Presenter<D> {
 
     /// The block of `route` in the page: its parent's size, the page's area it fills.
     pub(super) fn page_block(&self, route: ViewId) -> Option<HostBlock> {
-        let kernel = self.host.kernel();
-        let parent = kernel.node(route)?.parent.and_then(|p| kernel.node(p))?;
+        let (_, _, w, h) = page_area(self.host.kernel(), self.viewport, route)?;
         Some(HostBlock {
             tactic: Default::default(),
-            width: BlockAxis::Is(parent.frame.width),
-            height: BlockAxis::Is(parent.frame.height),
+            width: BlockAxis::Is(w),
+            height: BlockAxis::Is(h),
         })
     }
 
@@ -748,6 +744,306 @@ fn owner_segments(
     })
 }
 
+/// Whether `slot` is hidden from layout by `NodeFlags::HIDDEN`, `display: none`, or a replacing host
+/// cover on itself or an ancestor (`Whole`/`Bar`, or `Room` strictly above it).
+fn parent_hidden(kernel: &exact_kernel::Kernel, slot: u32) -> bool {
+    let arena = kernel.arena();
+    if arena.flags(slot).has(exact_kernel::NodeFlags::HIDDEN) {
+        return true;
+    }
+    let mut at = Some(slot);
+    while let Some(s) = at {
+        let above = s != slot;
+        match arena.cover(s) {
+            Some(exact_kernel::HostCover::Whole | exact_kernel::HostCover::Bar) => return true,
+            Some(exact_kernel::HostCover::Room(_)) if above => return true,
+            _ => {}
+        }
+        if arena.style(s).display == exact_kernel::Display::None {
+            return true;
+        }
+        at = arena.parent(s);
+    }
+    false
+}
+
+/// Whether `id`'s `vertical` (height) or horizontal (width) axis is content-sized (indefinite), so
+/// taking an in-flow route out of it collapses it and it cannot supply an ancestor fallback size.
+fn axis_indefinite(kernel: &exact_kernel::Kernel, id: ViewId, vertical: bool) -> bool {
+    let Some(node) = kernel.node(id) else {
+        return false;
+    };
+    if let Some(block) = kernel.host_block(id) {
+        let axis = if vertical { block.height } else { block.width };
+        return !matches!(
+            axis,
+            BlockAxis::Is(_) | BlockAxis::Fill(_) | BlockAxis::Stretch(_)
+        );
+    }
+    let s = node.style;
+    let pos = node.layout_position();
+    let cb = || -> Option<ViewId> {
+        match pos {
+            exact_kernel::PositionType::Fixed => match node.fixed_containing_block() {
+                Some(
+                    exact_kernel::FixedContainingBlock::Ancestor(p)
+                    | exact_kernel::FixedContainingBlock::Block(p),
+                ) => Some(p),
+                _ => None,
+            },
+            exact_kernel::PositionType::Absolute => {
+                let mut root = None;
+                for p in std::iter::successors(node.parent, |&p| kernel.node(p)?.parent) {
+                    root = Some(p);
+                    if kernel.host_block(p).is_some()
+                        || kernel.node(p).is_some_and(|n| {
+                            n.layout_position() != exact_kernel::PositionType::Static
+                        })
+                    {
+                        return Some(p);
+                    }
+                }
+                root
+            }
+            _ => node.parent,
+        }
+    };
+    let dim = if vertical { &s.height } else { &s.width };
+    match dim {
+        exact_kernel::Dimension::Auto => {
+            if pos.is_out_of_flow() {
+                let (a, b) = if vertical {
+                    (&s.top, &s.bottom)
+                } else {
+                    (&s.left, &s.right)
+                };
+                if *a != exact_kernel::Dimension::Auto && *b != exact_kernel::Dimension::Auto {
+                    return cb().is_some_and(|p| axis_indefinite(kernel, p, vertical));
+                }
+                return true;
+            }
+            if let Some(pid) = node.parent {
+                if let Some(parent) = kernel.node(pid) {
+                    let ps = parent.style;
+                    if ps.display == exact_kernel::Display::Flex {
+                        let col = matches!(
+                            ps.flex_direction,
+                            exact_kernel::FlexDirection::Column
+                                | exact_kernel::FlexDirection::ColumnReverse
+                        );
+                        if col == vertical && s.flex_grow > 0.0 {
+                            return axis_indefinite(kernel, pid, vertical);
+                        }
+                        let stretched_cross = col != vertical
+                            && matches!(
+                                s.align_self,
+                                exact_kernel::AlignSelf::Stretch | exact_kernel::AlignSelf::Auto
+                            )
+                            && (s.align_self == exact_kernel::AlignSelf::Stretch
+                                || matches!(
+                                    ps.align_items,
+                                    exact_kernel::AlignItems::Normal
+                                        | exact_kernel::AlignItems::Stretch
+                                ));
+                        if stretched_cross {
+                            return axis_indefinite(kernel, pid, vertical);
+                        }
+                    }
+                    if !vertical && ps.display == exact_kernel::Display::Block {
+                        return axis_indefinite(kernel, pid, false);
+                    }
+                }
+            } else if !vertical {
+                // Document root fills viewport width even when width is auto
+                return false;
+            }
+            true
+        }
+        exact_kernel::Dimension::Keyword(_) => true,
+        exact_kernel::Dimension::Percent(_) => {
+            cb().is_some_and(|p| axis_indefinite(kernel, p, vertical))
+        }
+        exact_kernel::Dimension::Calc(pct, _) if *pct != 0.0 => {
+            cb().is_some_and(|p| axis_indefinite(kernel, p, vertical))
+        }
+        exact_kernel::Dimension::Compare(_) if dim.has_percent() => {
+            cb().is_some_and(|p| axis_indefinite(kernel, p, vertical))
+        }
+        _ => false,
+    }
+}
+
+/// Where `route`'s allocation lies in the page (before scrolling): its parent's border box, with any
+/// indefinite axis whose content collapsed to zero once the route took a block restored from the
+/// remaining extent inside the nearest definite ancestor (else the viewport).
+fn page_area(
+    kernel: &exact_kernel::Kernel,
+    viewport: (f32, f32),
+    route: ViewId,
+) -> Option<(f32, f32, f32, f32)> {
+    let parent = kernel.node(route)?.parent.and_then(|p| kernel.node(p))?;
+    let mut w = parent.frame.width;
+    let mut h = parent.frame.height;
+    if !parent_hidden(kernel, parent.key.index) {
+        let (pl, pt, pr, pb) = kernel.layout_padding(parent.key).unwrap_or_default();
+        let (bl, bt, br, bb) = kernel.resolved_border(parent.key).unwrap_or_default();
+        let content_w = w - (pl + pr + bl + br);
+        let content_h = h - (pt + pb + bt + bb);
+        let max_zero = |d: &exact_kernel::Dimension| matches!(d, exact_kernel::Dimension::Points(v) if *v <= 0.0);
+        let restore = |vertical: bool, fallback: f32| -> f32 {
+            let origin = if vertical {
+                parent.frame.y
+            } else {
+                parent.frame.x
+            };
+            let mut at = parent.parent;
+            while let Some(id) = at {
+                let Some(anc) = kernel.node(id) else { break };
+                if !axis_indefinite(kernel, id, vertical) {
+                    let (anc_origin, anc_size) = if vertical {
+                        (anc.frame.y, anc.frame.height)
+                    } else {
+                        (anc.frame.x, anc.frame.width)
+                    };
+                    let anc_end = anc_origin + anc_size;
+                    let (ox, oy) = crate::paint::effective_overflow(&anc);
+                    let scrolls = matches!(
+                        if vertical { oy } else { ox },
+                        exact_kernel::Overflow::Scroll | exact_kernel::Overflow::Auto
+                    );
+                    let rem = if scrolls && origin >= anc_end {
+                        anc_size
+                    } else {
+                        anc_end - origin
+                    };
+                    if rem > 0.0 {
+                        return rem;
+                    }
+                }
+                at = anc.parent;
+            }
+            (fallback - origin).max(0.0)
+        };
+        if content_w <= 0.5
+            && !max_zero(&parent.style.max_width)
+            && axis_indefinite(kernel, parent.id, false)
+        {
+            w = restore(false, viewport.0);
+        }
+        if content_h <= 0.5
+            && !max_zero(&parent.style.max_height)
+            && axis_indefinite(kernel, parent.id, true)
+        {
+            h = restore(true, viewport.1);
+        }
+    }
+    Some((parent.frame.x, parent.frame.y, w, h))
+}
+
+/// Pre-place newly-mounted visible in-flow page routes whose removal from flow can collapse an
+/// indefinite parent or shift visible in-flow siblings, and settle document flow before any
+/// half-staged sheet/split blocks are written or any owner updates are sent (preventing transient
+/// pre-collapse bands from latching into `observed-max` and avoiding redundant layouts for routes
+/// inside definite single-child parents).
+pub(super) fn preplace_page_routes<D: exact_runner::DataSource>(
+    p: &mut Presenter<D>,
+    split: Option<&super::split::Split>,
+) -> bool {
+    if !p.host.kernel().owner_layout() {
+        return false;
+    }
+    let routes = page_routes(p.host.kernel(), &p.host.roots(), split);
+    let newly_in_flow: Vec<(ViewId, HostBlock)> = {
+        let kernel = p.host.kernel();
+        routes
+            .into_iter()
+            .filter(|&id| {
+                if kernel.host_block(id).is_some() {
+                    return false;
+                }
+                let Some(node) = kernel.node(id) else {
+                    return false;
+                };
+                if node.layout_position().is_out_of_flow() || parent_hidden(kernel, node.key.index)
+                {
+                    return false;
+                }
+                let Some(pid) = node.parent else {
+                    return false;
+                };
+                if axis_indefinite(kernel, pid, false) || axis_indefinite(kernel, pid, true) {
+                    return true;
+                }
+                kernel.node(pid).is_some_and(|parent| {
+                    parent.children().into_iter().any(|cid| {
+                        cid != id
+                            && kernel.host_block(cid).is_none()
+                            && kernel.node(cid).is_some_and(|c| {
+                                !c.layout_position().is_out_of_flow()
+                                    && !parent_hidden(kernel, c.key.index)
+                            })
+                    })
+                })
+            })
+            .filter_map(|id| p.page_block(id).map(|block| (id, block)))
+            .collect()
+    };
+    if newly_in_flow.is_empty() {
+        return false;
+    }
+    let mut changed = false;
+    let kernel = p.host.runner_mut().kernel_mut();
+    for (id, block) in newly_in_flow {
+        changed |= kernel.set_host_block(id, Some(block)).is_ok();
+        changed |= kernel
+            .set_block_space(id, BlockSpace::Document)
+            .unwrap_or(false);
+    }
+    if changed {
+        if let Err(e) = p.host.layout_unauthored() {
+            p.host.log(e);
+        }
+        p.dirty = true;
+    }
+    changed
+}
+
+fn page_routes(
+    kernel: &exact_kernel::Kernel,
+    roots: &[ViewId],
+    split: Option<&super::split::Split>,
+) -> Vec<ViewId> {
+    let mut routes = Vec::new();
+    if let Some(root) = (kernel.preorder_where(roots, |_, props| {
+        props.str(PropId::NavigationBack).is_some()
+    }))
+    .first()
+    .copied()
+    {
+        for stack in &crate::navigation::stacks(kernel, root).1 {
+            let kinds: Vec<Presented> = (stack.iter())
+                .map(|r| {
+                    kernel
+                        .node(*r)
+                        .map_or(Presented::Pushed, |n| Presented::of(&n))
+                })
+                .collect();
+            for (index, route) in stack.iter().enumerate() {
+                if sheet_of(&kinds, index).is_some()
+                    || split.is_some_and(|s| s.column(*route).is_some())
+                {
+                    continue;
+                }
+                routes.push(*route);
+            }
+        }
+    }
+    routes
+}
+
+#[cfg(test)]
+#[path = "owners_edge_tests.rs"]
+mod edge_tests;
 #[cfg(test)]
 #[path = "owners_tests.rs"]
 mod tests;

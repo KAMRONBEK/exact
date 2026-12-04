@@ -5,20 +5,13 @@ import { rt } from './rt-link.js'; // (rt.js's own, as a lazy chunk takes them)
 import { heldReply } from './held.js';
 // A Rust data module on the JS runtime (LLP 1029.000's seam, ABI 12,
 // `logic/abi/src/lib.rs`): the app's module wasm (importing at most the closed
-// deterministic host table `exact_data.{random, agent_seed}` and
-// `exact_clock.{now, epoch}`; LLP 1069.005 D5) and its plan's source
+// deterministic host table, which rust-host.js supplies where the module
+// imports from it; LLP 1069.005 D5) and its plan's source
 // signatures (`app.bind.plan`), fetched after first pixel; once bound and
 // activated, every answer is a synchronous call, as the runner's
 // `DataSource::answer` is. Until then the runtime shows its compiled value or
 // placeholder and asks again at `ready`.
-const ABI = 13, MAX_RANDOM = 65536, utf8 = new TextEncoder(), text = new TextDecoder(), CALL = Symbol('call'), TARGET = Symbol('target');
-const ALLOWED_IMPORTS = { exact_data: ['random', 'agent_seed'], exact_clock: ['now', 'epoch'] };
-function checkImports(compiled) {
-  const bad = WebAssembly.Module.imports(compiled)
-    .filter(i => i.kind !== 'function' || !ALLOWED_IMPORTS[i.module]?.includes(i.name))
-    .map(i => `${i.module}.${i.name}`);
-  if (bad.length) throw new Error(`Rust module has unsupported imports: ${bad.join(', ')}`);
-}
+const ABI = 13, utf8 = new TextEncoder(), text = new TextDecoder(), CALL = Symbol('call'), TARGET = Symbol('target');
 // shape.js's `FailureClass`, by its registered key, so this module imports nothing more.
 const FAILURE_CLASS = Symbol.for('exact.failure-class');
 const FAILURE_CLASSES = ['offline', 'timeout', 'refused', 'shape', 'storage', 'error'];
@@ -82,53 +75,25 @@ function reader(b) {
   return r;
 }
 
+/** Refuses a module for `imports` its page supplies nothing for, naming each (LLP 1069.005 D5). */
+export function refuseImports(imports) {
+  if (imports.length) throw new Error(`Rust module has unsupported imports: ${imports.map(i => `${i.module}.${i.name}`).join(', ')}`);
+}
+
+/** `table` is rust-host.js `hostTable`, given for a module that imports from the host table. With none the page was
+ * built for a module that imports nothing, and every import is refused. */
 export async function install(data, sources, load = p => fetchHostAsset(p).then(r => {
   if (!r.ok) throw new Error(`${p.slice(2)} answered HTTP ${r.status}`);
   return r.arrayBuffer();
-}, e => { throw new Error(`${p.slice(2)} could not be fetched: ${e?.message ?? e}`); })) {
+}, e => { throw new Error(`${p.slice(2)} could not be fetched: ${e?.message ?? e}`); }), table = null) {
   const [wasm, plan] = await Promise.all([load('./rust/wasm/app.module.wasm'), load('./app.bind.plan')]);
   // Bytes, or a module a renderer compiled once for every render.
   const compiled = wasm instanceof WebAssembly.Module ? wasm : await WebAssembly.compile(wasm);
-  checkImports(compiled);
   // The instance and its session, which a failed call replaces (`call`); `unavailable` once that failed too.
-  // `phase` refuses ambient reads during overlay (`op 5`) and latches module-wide taint across resets.
-  let e, session, active = false, unavailable = null, phase = 'init', moduleEntropy = false, moduleClock = false;
-  const noteEntropy = () => { moduleEntropy = true; globalThis.__exactAmbientEntropy?.(); };
-  const noteClock = () => { moduleClock = true; globalThis.__exactClock?.(); };
-  const refuseOverlay = what => { if (phase === 'overlay') throw new Error(`overlay must be deterministic: cannot read ${what} during overlay`); };
-  const imports = {
-    exact_data: {
-      random: (ptr, len) => {
-        refuseOverlay('randomness');
-        const offset = ptr >>> 0, count = len >>> 0;
-        if (count > MAX_RANDOM) throw new Error(`exact_data.random: at most ${MAX_RANDOM} bytes a draw, not ${count}`);
-        const mem = e?.memory;
-        if (!mem || offset + count > mem.buffer.byteLength) throw new Error('exact_data.random: buffer out of bounds');
-        if (count > 0) {
-          globalThis.crypto.getRandomValues(new Uint8Array(mem.buffer, offset, count));
-          noteEntropy();
-        }
-      },
-      agent_seed: () => {
-        refuseOverlay('agent seed');
-        noteEntropy();
-        return globalThis.__exactRender ? -1 : (rt.agentSeed?.() ?? -1);
-      },
-    },
-    exact_clock: {
-      now: () => {
-        refuseOverlay('ambient clock');
-        noteClock();
-        if (rt.clock && !rt.clock.agent) rt.time?.();
-        return rt.clock?.now ?? 0;
-      },
-      epoch: () => {
-        refuseOverlay('ambient clock');
-        noteClock();
-        return globalThis.__exactRender ? 0 : (rt.epoch?.() ?? Math.floor(Date.now() - (rt.clock?.now ?? 0)));
-      },
-    },
-  };
+  // `phase` is what the module is being called for, by which the host table refuses an overlay's ambient reads.
+  let e, session, active = false, unavailable = null, phase = 'init';
+  if (!table) refuseImports(WebAssembly.Module.imports(compiled));
+  const host = table?.(compiled, () => e?.memory, () => phase), imports = host?.imports ?? {};
   const made = await WebAssembly.instantiate(compiled, imports);
   const start = instance => {
     e = instance.exports;
@@ -372,8 +337,7 @@ export async function install(data, sources, load = p => fetchHostAsset(p).then(
     for (let n = r.u32(); n--;) topics.push(r.str());
     // Draws of randomness, which make a server render's page its reader's alone (render.mjs, LLP 1069.005 D2)
     if (r.u32() > 0) globalThis.__exactDrew?.();
-    if (moduleEntropy) globalThis.__exactAmbientEntropy?.();
-    if (moduleClock) globalThis.__exactClock?.();
+    host?.tainted();
     const writes = [];
     // A write's tag: bit 0, a value follows; bit 1, written under a lease (the page's store keeps no lease).
     for (let n = r.u32(); n--;) {

@@ -224,7 +224,7 @@ pub(crate) mod platform {
 
 /// On `wasm32`, entropy and the drive's seed come from the host's closed
 /// `exact_data.{random, agent_seed}` imports, supplied identically by
-/// `host/web/glue.js`, `host/web-js/rust-data.js`, `host/web/rust-glue.js`,
+/// `host/web/glue.js`, `host/web-js/rust-host.js`, `host/web/rust-glue.js`,
 /// `host/web-js/module.mjs`, and `logic/src/wasm.rs` (LLP 1069.005 D5).
 #[cfg(target_arch = "wasm32")]
 pub(crate) mod platform {

@@ -146,6 +146,7 @@ impl View {
         };
         input.view = glam::camera::rh::view::look_at_mat4(eye, centre, up);
         input.proj = camera.matrix(size);
+        input.viewmodel_proj = None;
         input.camera_position = eye;
     }
 }

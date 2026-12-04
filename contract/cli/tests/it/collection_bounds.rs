@@ -1,8 +1,9 @@
 //! Literal refusals and the measured fallback for virtual collection bounds.
-use crate::source::boxed;
+use crate::source::{boxed, NoData};
 use contract::BakeError;
+use exact_kernel::{Kernel, Offer};
 use exact_plan::Value;
-use exact_runner::{DataError, DataSource};
+use exact_runner::{CollectionFeedback, DataError, DataSource, Runner};
 
 struct Rows;
 impl DataSource for Rows {
@@ -14,6 +15,322 @@ impl DataSource for Rows {
 }
 fn source(attrs: &str) -> String {
     format!("component App\n  state bound = \"auto\"\n  state grow = 0\n  resource rows = rows() as shape number[]\n  view\n    row\n      list {attrs} testId=\"collection\"\n        for x in rows key=x\n          text `${{x}}` height=20\n")
+}
+
+fn margin_source(root: &str, list: &str, wrapped: bool) -> String {
+    let (wrapper, indent) = if wrapped {
+        ("        column\n", "  ")
+    } else {
+        ("", "")
+    };
+    format!(
+        r#"component App
+  state spaced = true
+  action toggle
+    spaced = !spaced
+  action go
+    scrollIntoView("feed", 38, block="end", behavior="instant")
+  view
+    list virtualized=true id="feed" appearance="none" height=100 width=200 {list}
+      for x, i in range(40) key=x
+{wrapper}{indent}        column height=20 testId=`row-${{i}}` {root}
+{indent}          text `${{x}}`
+"#,
+    )
+}
+
+fn margin_entry(test: &str) -> crate::scratch::Scratch {
+    let dir = crate::scratch::Scratch::new(format!("exact-{test}-{}", std::process::id()));
+    std::fs::write(
+        dir.join("app.forma"),
+        "forma t\n\naxes\n  density = regular | compact\n\ntheme\n  ui.space = 1px\n  ui.hairline = -exact-hairline\n  ui.fluid = 2em\n  ui.density = 1px\n    when density=compact: 2px\n  ui.mode-space = 12px\n    when density=compact: 8px\n",
+    )
+    .unwrap();
+    dir.at("app.contract")
+}
+
+#[test]
+fn virtual_flow_margin_forms() {
+    let entry = margin_entry("virtual-margin-forms");
+    let cases = [
+        ("1", None),
+        (r#""1px""#, None),
+        (r#"`${1}px`"#, None),
+        (r#""0.5px""#, None),
+        (r#""calc(1px + 0%)""#, None),
+        (r#""calc(0.1px + 0%)""#, None),
+        (r#""1pt""#, None),
+        (r#""ui.space""#, None),
+        (r#""space.md""#, None),
+        (
+            r#""calc(space.md - 12px)""#,
+            Some(
+                r#""calc(space.md - 12px)" resolves to "calc((10px) - 12px)" on mac in an app mode, which is negative"#,
+            ),
+        ),
+        (r#""calc(ui.mode-space * 0 + 1px)""#, None),
+        (r#""1lh""#, None),
+        (r#""calc(1lh)""#, None),
+        (
+            r#""calc(ui.mode-space - 10px)""#,
+            Some(
+                r#""calc(ui.mode-space - 10px)" resolves to "calc((8px) - 10px)" on ios in an app mode, which is negative"#,
+            ),
+        ),
+        (r#""ui.hairline""#, None),
+        (r#""-exact-hairline""#, None),
+        ("-1", Some("-1 is negative")),
+        (r#""-1px""#, Some(r#""-1px" is negative"#)),
+        (
+            r#""calc(-1px + 0%)""#,
+            Some(r#""calc(-1px + 0%)" is negative"#),
+        ),
+        (r#""10%""#, Some(r#""10%" depends on layout"#)),
+        (r#""1em""#, Some(r#""1em" depends on layout"#)),
+        (
+            r#""ui.fluid""#,
+            Some(r#""ui.fluid" resolves to "2em" on ios in an app mode, which depends on layout"#),
+        ),
+        (
+            r#""ui.density""#,
+            Some(r#""ui.density" changes with the app's modes"#),
+        ),
+        (
+            "(i == 0 ? 0 : 1)",
+            Some("`(i == 0 ? 0 : 1)` reads the row or its index"),
+        ),
+        ("x", Some("`x` reads the row or its index")),
+        (
+            "(spaced ? 0 : 1)",
+            Some("`(spaced ? 0 : 1)` is computed at run time"),
+        ),
+        ("`${i}px`", Some("``${i}px`` reads the row or its index")),
+        (
+            "`${spaced ? 0 : 1}px`",
+            Some("``${spaced ? 0 : 1}px`` is computed at run time"),
+        ),
+    ];
+    let mut failures = Vec::new();
+    for prop in ["margin", "margin-top", "margin-bottom"] {
+        for (value, reason) in cases {
+            let attr = format!("{prop}={value}");
+            for container in [false, true] {
+                if container && matches!(value, "x" | "(i == 0 ? 0 : 1)" | "`${i}px`") {
+                    continue;
+                }
+                let source = if container {
+                    margin_source("", &attr, false)
+                } else {
+                    margin_source(&attr, "", false)
+                };
+                let result = contract::compile_path_source(&entry, &source);
+                let actual = result.err().map(|e| {
+                    let line = source.lines().nth(e.span.line as usize - 1).unwrap();
+                    let written = &line[e.span.col as usize - 1..e.span.end_col as usize - 1];
+                    (e.id, e.message, written.to_string())
+                });
+                let root = if container {
+                    "virtualized list's"
+                } else {
+                    "windowed row root's"
+                };
+                let expected = reason.map(|why| {
+                    let uniform = if container { "" } else { ", the same for every row" };
+                    (
+                        "lower-collection-flow".into(),
+                        format!("a {root} `{prop}` must be one fixed nonnegative length{uniform}. {why}."),
+                        value.to_string(),
+                    )
+                });
+                if actual != expected {
+                    failures.push(format!(
+                        "{root} {attr}: expected {expected:?}, got {actual:?}"
+                    ));
+                }
+            }
+        }
+    }
+    let styled = format!(
+        "style Spaced\n  margin-bottom=\"10%\"\n{}",
+        margin_source("", "class=Spaced", false)
+    );
+    let error = contract::compile_path_source(&entry, &styled).unwrap_err();
+    assert_eq!(error.id, "lower-collection-flow");
+    for (class, inline, accepts) in [
+        (r#"margin-bottom="10%""#, "margin=0", true),
+        (r#"margin="10% 0 0""#, "margin-top=0", true),
+        (r#"margin="10% 0""#, "margin-top=0", false),
+        ("margin=0", r#"margin-bottom="10%""#, false),
+    ] {
+        let attrs = format!("class=Spaced {inline}");
+        for (root, list) in [(attrs.as_str(), ""), ("", attrs.as_str())] {
+            let source = format!(
+                "style Spaced\n  {class}\n{}",
+                margin_source(root, list, false)
+            );
+            let error = contract::compile_path_source(&entry, &source).err();
+            if accepts != error.is_none() {
+                failures.push(format!("{class}, {attrs}: {error:?}"));
+            } else if let Some(error) = error {
+                assert_eq!(error.id, "lower-collection-flow");
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+    contract::compile_path_source(
+        &entry,
+        &margin_source(r#"margin-bottom="ui.hairline""#, "", true),
+    )
+    .unwrap();
+    contract::compile_path_source(
+        &entry,
+        &margin_source(r#"margin="1px 2px 3px 4px""#, "", false),
+    )
+    .unwrap();
+}
+
+#[test]
+fn terminal_virtual_margins_use_fixed_cells() {
+    for (margin, height) in [("1lh", 32.), ("4ch", 48.), ("space.lg", 32.)] {
+        let source = format!(
+            r#"component App
+  view
+    list virtualized=true height="6lh" width="25ch"
+      for i in range(40) key=i
+        text `${{i}}` height="1lh" margin-bottom="{margin}"
+"#
+        );
+        let plan = contract::compile_terminal(&source).unwrap();
+        let mut kernel = Kernel::with_monospace();
+        kernel.set_cell_spaces(true);
+        let mut runner =
+            Runner::boot(plan, boxed(NoData), kernel, Default::default(), "/").unwrap();
+        let list = runner.collections().remove(0);
+        let row = list.rows.first().unwrap().view;
+        runner
+            .kernel_mut()
+            .compute_layout(list.view, Offer::definite(200., 96.))
+            .unwrap();
+        assert_eq!(runner.kernel().node(row).unwrap().frame.height, height);
+        let pixels = source.replace(
+            &format!(r#"margin-bottom="{margin}""#),
+            r#"margin-bottom="1px""#,
+        );
+        assert_eq!(
+            contract::compile_terminal(&pixels).unwrap_err().id,
+            "terminal-length"
+        );
+    }
+}
+
+#[test]
+fn virtual_row_margins_are_measured_and_reach_the_end() {
+    let entry = margin_entry("virtual-margin-layout");
+    for (attr, before, after) in [
+        ("margin-bottom=1", 0., 1.),
+        (r#"margin-bottom="1px""#, 0., 1.),
+        (r#"margin-bottom="calc(1px + 0%)""#, 0., 1.),
+        (r#"margin-bottom="calc(0.1px + 0%)""#, 0., 0.1),
+        (r#"margin-bottom="ui.space""#, 0., 1.),
+        (r#"margin-bottom="space.md""#, 0., 16.),
+        (r#"margin-bottom="calc(ui.mode-space * 0 + 1px)""#, 0., 1.),
+        (r#"margin-top="0.5px""#, 0.5, 0.),
+        (r#"margin-bottom="1pt""#, 0., 4. / 3.),
+        (r#"margin-bottom="ui.hairline""#, 0., 0.5),
+        (r#"margin-bottom="-exact-hairline""#, 0., 0.5),
+        (r#"margin="1px 2px 3px 4px""#, 1., 3.),
+        ("class=Spaced margin=0", 0., 0.),
+    ] {
+        let row_extent = 20. + before + after;
+        let total = 40. * row_extent;
+        let end = total - 100.;
+        let close = |actual: f64, expected: f64| {
+            assert!(
+                (actual - expected).abs() < 0.001,
+                "{attr}: {actual} != {expected}"
+            );
+        };
+        let body = margin_source(attr, &format!("estimated-item-height={row_extent}"), false);
+        let source = format!("style Spaced\n  margin-bottom=\"10%\"\n{body}");
+        let plan = contract::compile_path_source(&entry, &source).unwrap();
+        let mut kernel = Kernel::with_monospace();
+        kernel.set_display_scale(2.).unwrap();
+        let mut runner =
+            Runner::boot(plan, boxed(NoData), kernel, Default::default(), "/").unwrap();
+        let report = |runner: &mut Runner<_>, offset| {
+            let list = runner.collections().remove(0);
+            runner
+                .collection_feedback(CollectionFeedback {
+                    view: list.view,
+                    revision: list.revision,
+                    scroll_sequence: list.scroll_sequence + 1,
+                    offset,
+                    port_main: 100.,
+                    port_cross: 200.,
+                    cross: 200.,
+                    padding: [0.; 2],
+                    measurements: vec![],
+                    focus_view: None,
+                    interaction_view: None,
+                })
+                .unwrap();
+        };
+        let measure = |runner: &mut Runner<_>| {
+            let list = runner.collections().remove(0);
+            runner
+                .kernel_mut()
+                .compute_layout(list.view, Offer::definite(200., 100.))
+                .unwrap();
+            runner.measure_laid_out_rows().unwrap()
+        };
+        for offset in [0., end] {
+            report(&mut runner, offset);
+            let measured = measure(&mut runner);
+            assert!(offset == end || measured, "{attr}");
+            let list = runner.collections().remove(0);
+            close(list.total_extent, total);
+            let kernel = runner.kernel();
+            close(f64::from(kernel.node(list.view).unwrap().content.1), total);
+            assert!(list.rows.len() < list.count);
+            for row in &list.rows {
+                let wrapper = kernel.node(row.view).unwrap();
+                let root = kernel.node(wrapper.children()[0]).unwrap();
+                close(f64::from(wrapper.frame.height), row_extent);
+                close(
+                    f64::from(root.frame.y),
+                    row.index as f64 * row_extent + before,
+                );
+                close(row.size, row_extent);
+            }
+            if offset == 0. {
+                assert!(list.rows.iter().all(|row| row.index != 38));
+                runner.act("go", vec![]).unwrap();
+                let jumped = runner.collections().remove(0);
+                let mut at = jumped.correction.unwrap().offset;
+                for _ in 0..3 {
+                    measure(&mut runner);
+                    report(&mut runner, at);
+                    if let Some(correction) = runner.collections()[0].correction {
+                        at = correction.offset;
+                    }
+                }
+                close(at, 39. * row_extent - after - 100.);
+                assert!(
+                    runner.into_view_json().contains("\"status\":\"done\""),
+                    "{attr}"
+                );
+            } else {
+                let last = list.rows.last().unwrap();
+                assert_eq!(last.index, 39);
+                let wrapper = kernel.node(last.view).unwrap();
+                let root = kernel.node(wrapper.children()[0]).unwrap();
+                close(
+                    f64::from(root.frame.y + root.frame.height) - end,
+                    100. - after,
+                );
+            }
+        }
+    }
 }
 #[test]
 fn literal_auto_and_zero_flex_are_not_vertical_bounds() {

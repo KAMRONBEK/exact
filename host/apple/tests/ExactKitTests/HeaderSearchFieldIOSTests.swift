@@ -46,8 +46,7 @@ final class HeaderSearchFieldIOSTests: XCTestCase {
         let folded = p.hasFold && window.bounds.width < 600
         let barSearch = try XCTUnwrap(controller.search)
         let before: UITextField = search.searchBar.searchTextField
-        search.isActive = true
-        let editing = try focusSearch(search, within: controller.navigationController?.view ?? window, in: window, sampler: sampler, touch: touch)
+        let editing = try focusSearch(of: controller, within: controller.navigationController?.view ?? window, in: window, sampler: sampler, touch: touch)
         XCTAssertTrue(editing === search.searchBar.searchTextField, "the field that edits is the search bar's as it reads now")
         XCTAssertTrue(editing.delegate === barSearch, "the field that edits has the bar's search as its delegate")
         // As a run once failed: the route's editor was the collapsed field read before while the keys' editor was the new one

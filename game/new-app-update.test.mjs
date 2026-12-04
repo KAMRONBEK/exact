@@ -668,3 +668,38 @@ test('package path updates accept JSONC and leave unparseable files while updati
     }
   } finally { rmSync(parent, { recursive: true, force: true }); }
 }, 60_000);
+
+test('update preserves a game name from logic/Cargo.toml or Game::ID inside a differently named checkout', () => {
+  const parent = mkdtempSync(resolve(tmpdir(), 'exact-game-worktree-'));
+  try {
+    // 1. Authored logic/Cargo.toml crate prefix wins over both checkout directory and Game::ID.
+    const cargoDir = resolve(parent, 'wt-1289cfa3');
+    write(resolve(cargoDir, 'app.contract'), 'component App\n  view\n    text "hi"\n');
+    write(resolve(cargoDir, 'logic/Cargo.toml'), '[package]\nname = "voxel-craft-logic"\nversion = "0.1.0"\nedition = "2021"\n');
+    write(resolve(cargoDir, 'logic/src/lib.rs'), 'impl Game for VoxelCraft {\n    const ID: &\'static str = "other-id";\n}\n');
+    createApp(cargoDir, { update: true });
+    assert.match(readFileSync(resolve(cargoDir, 'exact.mjs'), 'utf8'), /name: "voxel-craft"/);
+    assert.match(readFileSync(resolve(cargoDir, 'AGENTS.md'), 'utf8'), /^# voxel-craft: an Exact game$/m);
+    assert.doesNotMatch(readFileSync(resolve(cargoDir, 'exact.mjs'), 'utf8'), /wt-1289cfa3/);
+    assert.doesNotMatch(readFileSync(resolve(cargoDir, 'AGENTS.md'), 'utf8'), /wt-1289cfa3/);
+
+    // 2. Starter game without logic/Cargo.toml preserves Game::ID instead of the checkout folder name.
+    const starterDir = resolve(parent, 'wt-starter-99');
+    write(resolve(starterDir, 'app.contract'), 'component App\n  view\n    text "hi"\n');
+    write(resolve(starterDir, 'logic/src/lib.rs'), 'impl Game for SkyHop {\n    const ID: &\'static str = "sky-hop";\n}\n');
+    createApp(starterDir, { update: true });
+    assert.match(readFileSync(resolve(starterDir, 'exact.mjs'), 'utf8'), /name: "sky-hop"/);
+    assert.match(readFileSync(resolve(starterDir, 'AGENTS.md'), 'utf8'), /^# sky-hop: an Exact game$/m);
+    assert.doesNotMatch(readFileSync(resolve(starterDir, 'exact.mjs'), 'utf8'), /wt-starter-99/);
+    assert.doesNotMatch(readFileSync(resolve(starterDir, 'AGENTS.md'), 'utf8'), /wt-starter-99/);
+
+    // 3. Crate not ending in -logic (or degenerate "-logic") falls back safely to the directory name.
+    const fallbackDir = resolve(parent, 'plain-game');
+    write(resolve(fallbackDir, 'app.contract'), 'component App\n  view\n    text "hi"\n');
+    write(resolve(fallbackDir, 'logic/Cargo.toml'), '[package]\nname = "-logic"\nversion = "0.1.0"\nedition = "2021"\n');
+    write(resolve(fallbackDir, 'logic/src/lib.rs'), 'impl Game for Plain {\n    const ID: &\'static str = "plain";\n}\n');
+    createApp(fallbackDir, { update: true });
+    assert.match(readFileSync(resolve(fallbackDir, 'exact.mjs'), 'utf8'), /name: "plain-game"/);
+    assert.match(readFileSync(resolve(fallbackDir, 'AGENTS.md'), 'utf8'), /^# plain-game: an Exact game$/m);
+  } finally { rmSync(parent, { recursive: true, force: true }); }
+});

@@ -410,9 +410,11 @@ fn symbols(
             contract_types::check_all(&file, false, contract_lower::tags::style, strings)
                 .map(|c| (c.types.shapes, c.types.components, Some(c.expanded)))
                 .map_err(|all| {
-                    (all.into_iter().take(crate::MAX_DIAGNOSTICS))
-                        .map(|e| sources.resolve(authored_action_hint(&file, e.into())))
-                        .collect()
+                    CompileError::distinct(
+                        all.into_iter()
+                            .map(|e| sources.resolve(authored_action_hint(&file, e.into()))),
+                        crate::MAX_DIAGNOSTICS,
+                    )
                 })
         }
     });

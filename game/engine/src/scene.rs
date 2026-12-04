@@ -115,6 +115,9 @@ pub struct Camera {
     pub projection: Projection,
     /// Vertical field of view in degrees.
     pub fov_y_degrees: f32,
+    /// Optional perspective field of view for entities marked [`ViewModel`].
+    /// `None` keeps viewmodel geometry on the camera projection.
+    pub viewmodel_fov_y_degrees: Option<f32>,
     /// Near clipping distance.
     pub near: f32,
     /// Far clipping distance.
@@ -130,6 +133,7 @@ impl Default for Camera {
         Self {
             projection: Projection::Perspective,
             fov_y_degrees: 60.0,
+            viewmodel_fov_y_degrees: None,
             near: 0.1,
             far: 1000.0,
             active: true,

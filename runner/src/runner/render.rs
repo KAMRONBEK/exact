@@ -118,16 +118,14 @@ impl<D: DataSource> Runner<D> {
         let rows = std::mem::take(&mut self.row_writes);
         let patch_pool = std::mem::take(&mut self.patch_pool);
         let result = {
-            let cell_margins = |view| cell_margins(&self.kernel, view);
+            let row_margins = |view| row_margins(&self.kernel, view);
             let scroll_margin = |view| scroll_margin(&self.kernel, view);
             let scroll_padding = |view, port| scroll_padding(&self.kernel, view, port);
             let mut u = self.instance_update(&mut ids);
             u.patch_pool = patch_pool;
             u.scroll_padding = Some(&scroll_padding);
             u.scroll_margin = Some(&scroll_margin);
-            if self.kernel.arena().env().cell_spaces {
-                u.cell_margins = Some(&cell_margins);
-            }
+            u.row_margins = Some(&row_margins);
             u.full = self.full;
             u.discard = self.kernel.is_detached();
             u.rows = rows;
@@ -253,12 +251,8 @@ fn on_grid(env: &exact_kernel::Env, px: f32, cell: f32) -> f32 {
     }
 }
 
-/// A row root's margins as the kernel laid them out (whole cells under a
-/// terminal's space rule), for a keyed list jump.
-pub(super) fn cell_margins(kernel: &exact_kernel::Kernel, view: ViewId) -> [f64; 4] {
-    kernel
-        .laid_margins(view)
-        .map_or([0.0; 4], |m| m.map(f64::from))
+pub(super) fn row_margins(kernel: &exact_kernel::Kernel, view: ViewId) -> Option<[f64; 4]> {
+    kernel.laid_margins(view).map(|m| m.map(f64::from))
 }
 
 /// The expanded target box used by a keyed list jump.

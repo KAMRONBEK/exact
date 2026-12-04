@@ -114,7 +114,7 @@ final class CanvasInputHost {
         guard let (side, pair, flag) = KeyCodes.sides[code] else { return false }
         let raw = event.modifierFlags.rawValue
         let down = raw & pair != 0 ? raw & side != 0 : event.modifierFlags.contains(flag) && !modifiers.contains(code)
-        if down { modifiers.insert(code) } else { modifiers.remove(code) }
+        if down { modifiers.insert(code) } else if modifiers.remove(code) == nil { return false }
         view.canvases?.input(view, ["t": "key", "code": code, "key": KeyCodes.key(code), "down": down, "repeat": false], timestamp: event.timestamp)
         return !event.modifierFlags.contains(.command)
     }

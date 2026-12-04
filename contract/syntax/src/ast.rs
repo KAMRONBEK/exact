@@ -22,6 +22,8 @@ pub struct NameSpans {
     /// Authored view ranges for focused symbol lookups, keyed by control
     /// keyword, attribute name or positional expression span.
     pub view_ranges: BTreeMap<Span, (Span, Span)>,
+    /// Authored margin values for diagnostics on windowed flow roots.
+    pub margin_values: BTreeMap<Span, (Span, Box<str>)>,
 }
 impl NameSpans {
     /// The exact identifier range, or the construct when it already names a token.

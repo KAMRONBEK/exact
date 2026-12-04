@@ -52,6 +52,54 @@ impl Drop for App {
 }
 
 #[test]
+fn repeated_type_assign_refusals_leave_room_for_later_errors() {
+    let app = App::new("repeated-type-assign");
+    app.write(
+        "part.contract",
+        "component Part\n  state n = 0\n  action go\n    n = \"oops\"\n  view\n    button \"Go\" press=go\n",
+    );
+    let entry = app.write(
+        "app.contract",
+        &format!(
+            "use Part from \"./part.contract\"\ncomponent App\n  view\n    column\n{}      box widht=10\n",
+            "      Part()\n".repeat(23)
+        ),
+    );
+    let errors = contract::compile_path_all(&entry, false).err().unwrap();
+    assert_eq!(
+        errors
+            .iter()
+            .map(|e| (e.id.as_str(), e.message.as_str()))
+            .collect::<Vec<_>>(),
+        [
+            ("type-assign", "`n` is `number`, cannot assign `string`"),
+            (
+                "lower-unknown-attr",
+                "`box` has no attribute `widht`; did you mean `width`?"
+            ),
+        ]
+    );
+}
+
+#[test]
+fn an_unknown_command_is_checked_in_its_authored_scope() {
+    let app = App::new("authored-command-scope");
+    let entry = app.write(
+        "app.contract",
+        "component App\n  state n = 0\n  action begin\n    n = 1\n  view\n    Part()\ncomponent Part\n  state n = 0\n  action go\n    begin()\n  view\n    button \"Go\" press=go\n",
+    );
+    let errors = contract::compile_path_all(&entry, false).err().unwrap();
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert_eq!(errors[0].id, "type-unknown-command");
+    assert!(
+        errors[0]
+            .message
+            .starts_with("`begin` is an action of `App`, not in `Part`'s scope"),
+        "{errors:?}"
+    );
+}
+
+#[test]
 fn conditional_action_bindings_name_the_callers_file_and_binding() {
     let app = App::new("conditional-action-binding");
     let caller = "use Child from \"./child.contract\"\ncomponent Caller\n  state n = 0\n  state flag = true\n  action a\n    n = 1\n  action b\n    n = 2\n  view\n    Child(tap=flag ? a : b)\n";
@@ -410,6 +458,40 @@ fn diamonds_reuse_files_without_losing_name_checks_or_accepting_cycles() {
         error.file.as_deref(),
         Some(app.0.join("row.contract").canonicalize().unwrap().as_path())
     );
+}
+
+#[test]
+fn distinct_snapshot_diagnostics_from_shared_components_keep_their_files() {
+    let app = App::new("shared-snapshot-refusals");
+    let part = app
+        .write(
+            "part.contract",
+            "component Part\n  view\n    button \"Copied\"\n",
+        )
+        .canonicalize()
+        .unwrap();
+    app.write("app.contract", "use Part from \"./part.contract\"\nshape Props\n  title: string\ncomponent App\n  view\n    text \"App\"\ncomponent Card\n  props\n    title: string\n  view\n    Part()\n");
+    let widgets: Vec<_> = ["first", "second"]
+        .into_iter()
+        .map(|kind| {
+            serde_json::json!({
+                "kind": kind, "component": "Card", "props": "Props", "families": ["systemSmall"],
+                "refresh": kind, "preview": { "title": kind }
+            })
+        })
+        .collect();
+    app.write(
+        "app.json",
+        &serde_json::json!({"app": {"id": "test.snapshot", "name": "Test"}, "widgets": widgets})
+            .to_string(),
+    );
+    let manifest = contract::Manifest::read(&app.0).unwrap();
+    let errors = contract::snapshot::compile_entries(&app.0, &manifest).unwrap_err();
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    let error = &errors[0];
+    assert_eq!(error.id, "snapshot-tag");
+    assert_eq!(error.file.as_deref(), Some(part.as_path()));
+    assert_eq!((error.span.line, error.span.col), (3, 5));
 }
 
 #[test]

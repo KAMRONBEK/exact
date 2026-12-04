@@ -23,9 +23,11 @@ export type Outcome = { ok: true; value: Value } | { ok: false; message: string;
 /** A Convex function's failure: `message` is the server's, `data` a `ConvexError`'s payload. `again`: set on a
  *  mutation the connection ended before Convex answered, which `again(handle)` sends once more as the same request. */
 export class ConvexFailure extends Error {
+  /** What `failure(x).code` and `failure(x).reason` read when nonempty; `""` because Convex supplies no domain code. */
+  reason: string;
   data: Value | undefined;
   again: number | undefined;
-  constructor(message: string, data?: Value, again?: number) { super(message); this.name = 'ConvexFailure'; this.data = data; this.again = again; }
+  constructor(message: string, data?: Value, again?: number) { super(message); this.name = 'ConvexFailure'; this.reason = ''; this.data = data; this.again = again; }
 }
 
 type Query = {

@@ -184,8 +184,8 @@ test('an OAuthError is made where Error.prototype is frozen', () => {
   const made = Bun.spawnSync([process.execPath, '-e', `Object.freeze(Error.prototype);
     const { OAuthError } = await import(${JSON.stringify(index)});
     const e = new OAuthError('network', 'no reply', 0, true);
-    console.log(e.name, e.code, e.message, e instanceof Error);`]);
-  expect({ out: made.stdout.toString().trim(), err: made.stderr.toString() }).toEqual({ out: 'OAuthError network no reply true', err: '' });
+    console.log(e.name, e.code, e.reason, e.message, String(e instanceof Error));`]);
+  expect({ out: made.stdout.toString().trim(), err: made.stderr.toString() }).toEqual({ out: 'OAuthError network network no reply true', err: '' });
 });
 
 describe('one session, several callers', () => {

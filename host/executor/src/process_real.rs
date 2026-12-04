@@ -68,7 +68,7 @@ pub(crate) fn native(shared: &Shared, path: &str) -> Result<PathBuf, String> {
 
 /// The person's home directory, as this launch sees it.
 pub(crate) fn home(shared: &Shared) -> Result<PathBuf, String> {
-    super::home(&shared.processes).ok_or_else(|| "the home directory is unknown".to_string())
+    super::home(&shared.processes).map_err(|error| error.to_string())
 }
 
 /// The password database's home directory.

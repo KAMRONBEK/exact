@@ -20,6 +20,8 @@ export function time() {
 const AGENT_ADMITTED = true;
 const AGENT_EPOCH = 1767225600000;
 function agentLaunchURL() {
+  // Asked first, so a release build's seed and epoch read no launch URL.
+  if (!AGENT_ADMITTED) return null;
   try {
     const href = globalThis.performance?.getEntriesByType?.('navigation')[0]?.name ?? globalThis.location?.href;
     if (!href) return null;
@@ -29,8 +31,9 @@ function agentLaunchURL() {
     return null;
   }
 }
-/** Whether the agent drives this page (or a render does): the clock is then the driver's. */
-export const agentMode = () => !!globalThis.__exactRender || !!agentLaunchURL();
+/** Whether the agent drives this page (or a render does): the clock is then the driver's. The admission is asked
+ * here too, so a release build's is a constant and its entry keeps no `agentLaunchURL`. */
+export const agentMode = () => !!globalThis.__exactRender || (AGENT_ADMITTED && !!agentLaunchURL());
 /** The launch seed under a loopback agent drive, or -1 (LLP 1069.005 D2b). */
 export function agentSeed() {
   if (globalThis.__exactRender) return -1;

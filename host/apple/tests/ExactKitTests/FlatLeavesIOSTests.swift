@@ -455,5 +455,66 @@ final class FlatLeavesIOSTests: XCTestCase {
         XCTAssertTrue(p.flats.isFlat(3), "overflow:clip is not a scroll container and stays flat")
     }
 
+    /// A layout transition puts the children of a bordered box that clips in
+    /// a clip box (`clipSurface`). Its leaves follow them there in the batch
+    /// that starts the transition, one of presentation alone, and back in
+    /// the batch that ends it.
+    func testLeavesFollowTheirParentIntoALayoutTransitionsClipBox() throws {
+        let clips: [String: Any] = ["border_width": 1.0, "border_color_top": [0, 0, 0, 255], "overflow_x": "hidden", "overflow_y": "hidden"]
+        let p = presenter([["op": "create", "id": 1, "kind": "view", "style": clips]] + bar(2, x: 0)
+            + [["op": "create", "id": 3, "kind": "view", "props": ["testId": "middle"]],
+               ["op": "frame", "id": 3, "x": 5.0, "y": 0.0, "w": 3.0, "h": 20.0],
+               ["op": "children", "id": 1, "ids": [2, 3]], ["op": "roots", "ids": [1]],
+               ["op": "frame", "id": 1, "x": 0.0, "y": 0.0, "w": 100.0, "h": 20.0]])
+        let parent = try XCTUnwrap(p.views[1])
+        XCTAssertTrue(p.flats.isFlat(2))
+        func holdsLeaf(_ layer: CALayer) -> Bool { layer.sublayers?.contains { $0.frame == CGRect(x: 0, y: 0, width: 3, height: 20) } ?? false }
+        func resize(_ width: Double) {
+            p.apply(wireBatch([["op": "present", "id": 1, "property": "layout", "x": 0.0, "y": 0.0, "w": width, "h": 0.0]]))
+        }
+        XCTAssertNil(parent.clipBox)
+        XCTAssertTrue(holdsLeaf(parent.layer))
+        resize(20)
+        let box = try XCTUnwrap(parent.clipBox, "the transition's clip box")
+        XCTAssertTrue(holdsLeaf(box.layer), "resizing: in the clip box")
+        XCTAssertFalse(holdsLeaf(parent.layer))
+        resize(0)
+        XCTAssertNil(parent.clipBox)
+        XCTAssertTrue(holdsLeaf(parent.layer), "resized: back in the box")
+    }
+
+    /// A presenter's filtered boxes, recording the views a batch touched.
+    private final class FilteredBoxes: BoxFilterSet {
+        var touches: [UIView] = []
+        let isEmpty = false, drawing = false
+        func add(_ view: NodeView, render: @escaping (Bool) -> Void) {}
+        func remove(_ view: NodeView) {}
+        func touched(_ view: UIView) { touches.append(view) }
+        func changed(_ view: UIView) {}
+        func landed(_ view: NodeView) {}
+        func filtered(above view: UIView) -> Bool { false }
+        func render() {}
+        func reset() {}
+    }
+
+    /// A filtered box draws again when a leaf in it changes. A leaf in a flat
+    /// box touches the view both are drawn in, in a batch of presentation
+    /// alone and in any other.
+    func testAChangedLeafInAFlatBoxTouchesTheViewItIsDrawnIn() throws {
+        let boxes = FilteredBoxes(), make = BoxFilterLink.makeSet
+        BoxFilterLink.makeSet = { boxes }
+        defer { BoxFilterLink.makeSet = make }
+        let p = presenter(strip())
+        let strip = try XCTUnwrap(p.views[1])
+        XCTAssertTrue(p.flats.isFlat(3) && p.flats.isFlat(2), "the dot is a leaf in a flat box")
+        let ops: [(name: String, op: [String: Any])] = [
+            ("presentation alone", ["op": "present", "id": 3, "property": "opacity", "x": 0.5, "y": 0.0, "w": 0.0, "h": 0.0]),
+            ("a frame", ["op": "frame", "id": 3, "x": 7.0, "y": 2.0, "w": 7.0, "h": 7.0])]
+        for (name, op) in ops {
+            boxes.touches = []
+            p.apply(wireBatch([op]))
+            XCTAssertTrue(boxes.touches.contains { $0 === strip }, name)
+        }
+    }
 }
 #endif

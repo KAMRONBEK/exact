@@ -257,6 +257,16 @@ impl<G: Game, P: Executor, const ASSETS: bool, H: crate::Hooks> WorldSurface<G, 
         self.format = Some(format);
         self.dirty = true;
     }
+    pub(super) fn hold_surface_assets(&mut self) {
+        let Some(sim) = &mut self.sim else { return };
+        static EMPTY: std::sync::LazyLock<std::collections::BTreeSet<String>> =
+            std::sync::LazyLock::new(std::collections::BTreeSet::new);
+        let drawn = self
+            .render
+            .as_ref()
+            .map_or(&*EMPTY, |(_, feed)| feed.drawn_assets());
+        sim.hold_assets_with(drawn, H::TEXTURES);
+    }
     /// `Surface::prepare_assets` under whatever pipeline timing is on.
     pub(super) fn prepare_now(
         &mut self,
@@ -270,6 +280,7 @@ impl<G: Game, P: Executor, const ASSETS: bool, H: crate::Hooks> WorldSurface<G, 
         if !ASSETS {
             return;
         }
+        self.hold_surface_assets();
         let models = self.sim.as_ref().map(|s| s.world().model_revision());
         if models.is_some_and(|m| m != self.models_seen) {
             self.models_seen = models.unwrap();

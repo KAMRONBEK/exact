@@ -1124,3 +1124,64 @@ fn absent_normal_map_is_flat_in_textured_and_untextured_materials() {
         }
     }
 }
+
+#[test]
+fn viewmodel_outline_pixel_floor_follows_viewmodel_fov_not_world_fov() {
+    let Some(gpu) = test_device::device_or_skip(fixture::device()) else {
+        return;
+    };
+    let model = sphere(Some((0.0, 6.0, 1.0)), 0.0);
+    let shoot = |world_fov: f32| {
+        let mut w = World::new(60, 1);
+        let mesh = w.generated_model("orb.model", model.clone()).unwrap();
+        w.spawn((Transform::default(), mesh, ViewModel));
+        let mut r = Renderer::configured(
+            &gpu.device,
+            &gpu.queue,
+            wgpu::TextureFormat::Rgba8Unorm,
+            SceneSamples::One,
+            false,
+        );
+        r.prepare_model("orb.model", w.model("orb.model").unwrap())
+            .unwrap();
+        w.propagate();
+        Feed::default().feed(&w, &mut r).unwrap();
+        let mut f = frame();
+        f.proj = directx::perspective(world_fov.to_radians(), 1.0, 0.1, 100.0);
+        f.viewmodel_proj = Some(directx::perspective(70f32.to_radians(), 1.0, 0.1, 100.0));
+        let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("viewmodel outline oracle"),
+            size: wgpu::Extent3d {
+                width: 128,
+                height: 128,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        r.draw(&texture.create_view(&Default::default()), (128, 128), &f);
+        let pixels = fixture::read(&gpu, &texture).unwrap();
+        gpu.device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .unwrap();
+        pixels
+    };
+    let narrow = shoot(30.0);
+    let wide = shoot(110.0);
+    let count = |img: &fixture::Pixels| {
+        (0..128)
+            .flat_map(|y| (0..128).map(move |x| (x, y)))
+            .filter(|&(x, y)| red(img.at(x, y)))
+            .count()
+    };
+    let (r_narrow, r_wide) = (count(&narrow), count(&wide));
+    assert!(r_narrow > 200, "viewmodel outline must render: {r_narrow}");
+    assert_eq!(
+        narrow.data, wide.data,
+        "viewmodel outline width must depend on viewmodel_proj toon.z, not world FOV ({r_narrow} vs {r_wide} red px)"
+    );
+}

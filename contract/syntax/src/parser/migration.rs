@@ -10,6 +10,7 @@ impl Parser {
             pos: 0,
             names: NameSpans::default(),
             view_ranges: false,
+            margin_ranges: Vec::new(),
             depth: 0,
             stmt_depth: 0,
             view_depth: 0,
@@ -95,7 +96,57 @@ pub(crate) fn parsed_with_edits(
     );
     let mut p = Parser::new(tokens);
     p.view_ranges = view_ranges;
-    let parsed = p.file_all();
+    let mut parsed = p.file_all();
+    let file = match &mut parsed {
+        Ok(file) => Some(file),
+        Err(partial) => partial.file.as_deref_mut(),
+    };
+    if let Some(file) = file.filter(|_| !p.margin_ranges.is_empty()) {
+        let lines: Vec<_> = src.lines().collect();
+        for (attr, start, end) in p.margin_ranges {
+            let (Some(from), Some(to)) = (
+                start.line.checked_sub(1).map(|n| n as usize),
+                end.line.checked_sub(1).map(|n| n as usize),
+            ) else {
+                continue;
+            };
+            let Some(parts) = (from <= to).then(|| lines.get(from..=to)).flatten() else {
+                continue;
+            };
+            let (Some(sc), Some(ec)) = (
+                start.col.checked_sub(1).map(|n| n as usize),
+                end.end_col.checked_sub(1).map(|n| n as usize),
+            ) else {
+                continue;
+            };
+            let text: Box<str> = if let [line] = parts {
+                let Some(slice) = line.get(sc..ec) else {
+                    continue;
+                };
+                slice.into()
+            } else {
+                let Some(first) = parts[0].get(sc..) else {
+                    continue;
+                };
+                let Some(last) = parts[to - from].get(..ec) else {
+                    continue;
+                };
+                let mut parts = parts.to_vec();
+                parts[0] = first;
+                parts[to - from] = last;
+                parts.join("\n").into_boxed_str()
+            };
+            let span = Span {
+                end_col: if from == to {
+                    end.end_col
+                } else {
+                    lines[from].len() as u32 + 1
+                },
+                ..start
+            };
+            file.names.margin_values.insert(attr, (span, text));
+        }
+    }
     if lexed.is_empty() {
         return (parsed, p.edits);
     }

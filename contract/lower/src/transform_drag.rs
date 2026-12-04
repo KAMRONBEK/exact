@@ -1,7 +1,7 @@
 //! Compile-time checks for `transformDragAxis`, `transformDragBounds`, and
 //! optional `transformgeometry` on 1-axis confined drags (LLP 1057.001 §4, #2534).
 
-use crate::{err, LowerError, MAX_REFUSALS};
+use crate::{err, error, LowerError};
 use contract_syntax::{Attr, Expr, Span};
 use exact_kernel::{TransformDragAxis, TransformDragBounds};
 
@@ -40,7 +40,10 @@ fn axis_confined_or_dynamic(attrs: &[Attr]) -> bool {
 
 /// Validate cross-element `transformDragAxis` / `transformDragBounds` and
 /// optional `transformgeometry` on 1-axis confined drags in the expanded view.
-pub(crate) fn check_view(checked: &contract_types::Checked<'_>, out: &mut Vec<LowerError>) {
+pub(crate) fn check_view(checked: &contract_types::Checked<'_>, refusals: &mut error::Refusals) {
+    if refusals.at_limit() {
+        return;
+    }
     let checking = contract_checking::Checking::new(checked);
     let view = checking.expanded();
     if !view.walk().any(|node| {
@@ -73,22 +76,18 @@ pub(crate) fn check_view(checked: &contract_types::Checked<'_>, out: &mut Vec<Lo
     });
 
     for (visit, ancestors) in walk {
-        if out.len() >= MAX_REFUSALS {
-            return;
-        }
         let Some((_, _, attrs)) = visit.element() else {
             continue;
         };
         if let Some(bounds) = attr(attrs, "transformDragBounds") {
-            if !axis_confined_or_dynamic(attrs) {
-                out.push(LowerError {
+            if !axis_confined_or_dynamic(attrs)
+                && refusals.record(LowerError {
                     id: "lower-attr-value",
                     message: "`transformDragBounds` requires `transformDragAxis=\"x\"` or `transformDragAxis=\"y\"` on the same element".into(),
                     span: bounds.span,
-                });
-                if out.len() >= MAX_REFUSALS {
-                    return;
-                }
+                })
+            {
+                return;
             }
         }
         if let Some(release) = attr(attrs, "transformrelease") {
@@ -102,12 +101,14 @@ pub(crate) fn check_view(checked: &contract_types::Checked<'_>, out: &mut Vec<Lo
                     // Dynamic `transformDragFor`: allow if any ancestor is confined/dynamic.
                     Some(_) => ancestors.iter().any(|a| a.confined_or_dynamic),
                 };
-                if !allowed {
-                    out.push(LowerError {
+                if !allowed
+                    && refusals.record(LowerError {
                         id: "lower-transform-drag-handlers",
                         message: "`transformrelease` without `transformgeometry`: a transform drag needs both (the page's geometry and the release), or set `transformDragAxis=\"x\"` / `\"y\"` on its target; add `transformgeometry=`".into(),
                         span: release.span,
-                    });
+                    })
+                {
+                    return;
                 }
             }
         }

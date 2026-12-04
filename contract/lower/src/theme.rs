@@ -63,7 +63,7 @@ fn kind_code(kind: forma::Kind) -> Option<u8> {
 }
 
 /// The kernel's kind for a kind, as [`kind_code`].
-fn kernel_kind(kind: forma::Kind) -> Option<exact_kernel::style::theme::Kind> {
+pub(super) fn kernel_kind(kind: forma::Kind) -> Option<exact_kernel::style::theme::Kind> {
     use exact_kernel::style::theme::Kind;
     Some(match kind {
         forma::Kind::Color => Kind::Color,
@@ -227,6 +227,7 @@ impl Lowerer<'_> {
         root: &Component,
         bindable: bool,
         asset_root: Option<&std::path::Path>,
+        params: Vec<crate::params::ParamToken>,
     ) -> exact_kernel::style::theme::ThemeScope {
         crate::icons::clear(asset_root);
         ROLES.with(|r| r.borrow_mut().clear());
@@ -240,9 +241,7 @@ impl Lowerer<'_> {
         MOTION.with(|m| m.borrow_mut().clear());
         // The components' params, tokens of the design (D15): an app with
         // params and no design has one of them alone.
-        let params = crate::params::tokens(file);
         PARAMS.with(|p| *p.borrow_mut() = params.clone());
-        SHOWN.with(|p| *p.borrow_mut() = params.clone());
         let found = self.design(file).or_else(|| {
             (!params.is_empty()).then(|| (forma::Design::default(), Origin::Inline(Vec::new())))
         });
@@ -554,8 +553,50 @@ thread_local! {
     /// The app's components' params as tokens while its styles are lowered
     /// (D15): what a refusal names by full name, and what checks them.
     static PARAMS: std::cell::RefCell<Vec<crate::params::ParamToken>> = const { std::cell::RefCell::new(Vec::new()) };
-    /// Every param, a bad kind's too: what a refusal names by full name.
-    static SHOWN: std::cell::RefCell<Vec<crate::params::ParamToken>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// Every param, a bad kind's too, with a lazy token-to-full-name index:
+    /// what a refusal names by full name.
+    static SHOWN: std::cell::RefCell<ShownParams> = const {
+        std::cell::RefCell::new(ShownParams {
+            params: Vec::new(),
+            index: None,
+        })
+    };
+}
+
+/// The app's component params and their lazy token-to-full-name index.
+#[derive(Default)]
+pub(crate) struct ShownParams {
+    params: Vec<crate::params::ParamToken>,
+    index: Option<crate::params::Shown>,
+}
+
+impl ShownParams {
+    fn set(&mut self, params: Vec<crate::params::ParamToken>) {
+        self.params = params;
+        self.index = None;
+    }
+
+    fn rewrite<'a>(&mut self, message: &'a str) -> std::borrow::Cow<'a, str> {
+        if self.params.is_empty() || !message.contains(crate::params::PREFIX) {
+            return std::borrow::Cow::Borrowed(message);
+        }
+        let index = self
+            .index
+            .get_or_insert_with(|| crate::params::Shown::new(&self.params));
+        std::borrow::Cow::Owned(index.text(message))
+    }
+}
+
+pub(crate) fn set_shown(params: Vec<crate::params::ParamToken>) {
+    SHOWN.with(|p| p.borrow_mut().set(params));
+}
+
+pub(crate) fn take_shown() -> ShownParams {
+    SHOWN.with(|p| std::mem::take(&mut *p.borrow_mut()))
+}
+
+pub(crate) fn restore_shown(shown: ShownParams) {
+    SHOWN.with(|p| *p.borrow_mut() = shown);
 }
 
 /// Forget the last design's roles.
@@ -568,22 +609,39 @@ pub(crate) fn overridden_roles() -> Vec<(String, Span)> {
     ROLES.with(|r| r.borrow().clone())
 }
 
+/// Pass `message` with each param token written as its full name (D15) to `f`
+/// without allocating when no param token appears.
+pub(crate) fn with_shown_message<R>(message: &str, f: impl FnOnce(&str) -> R) -> R {
+    if !message.contains(crate::params::PREFIX) {
+        return f(message);
+    }
+    let shown = SHOWN.with(|p| p.borrow_mut().rewrite(message));
+    f(shown.as_ref())
+}
+
+/// Keep the first diagnostic by its displayed `(id, file, line, col, message)`.
+pub(crate) fn first_shown() -> impl FnMut(&LowerError) -> bool {
+    let mut seen = crate::error::ShownSet::default();
+    move |e| seen.admit(e)
+}
+
+/// `errors` with each param's token name written as its full name (D15),
+/// keeping up to `limit` first occurrences in order.
+pub(crate) fn shown_distinct(errors: Vec<LowerError>, limit: usize) -> Vec<LowerError> {
+    SHOWN.with(|p| {
+        let mut state = p.borrow_mut();
+        crate::error::shown_distinct(errors, limit, |message| {
+            if let std::borrow::Cow::Owned(text) = state.rewrite(message) {
+                *message = text;
+            }
+        })
+    })
+}
+
 /// `errors` with each param's token name written as its full name (D15):
 /// an author never reads the hash.
 pub(crate) fn shown_errors(errors: Vec<LowerError>) -> Vec<LowerError> {
-    SHOWN.with(|p| {
-        let params = p.borrow();
-        if params.is_empty() {
-            return errors;
-        }
-        errors
-            .into_iter()
-            .map(|mut e| {
-                e.message = crate::params::shown(&e.message, &params);
-                e
-            })
-            .collect()
-    })
+    shown_distinct(errors, usize::MAX)
 }
 
 /// The synthetic tokens the last build on this thread could have, folding

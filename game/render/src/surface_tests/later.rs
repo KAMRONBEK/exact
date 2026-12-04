@@ -404,3 +404,238 @@ fn paranoid_rebuilds_keep_drawing_ticking_frames() {
         assert_eq!(s.sim().unwrap().picture_generation(), picture);
     }
 }
+
+#[test]
+fn hook_declared_textures_are_ready_for_live_first_frame_and_follow_residency() {
+    let Some(gpu) = gpu() else { return };
+    struct AtlasGame;
+    impl Game for AtlasGame {
+        const ID: &'static str = "hook-atlas";
+        const ASSETS: &'static [&'static str] = &["atlas.tex", "extra.tex"];
+        type Args = ();
+        fn setup(w: &mut World, _: &()) {
+            w.spawn((Transform::at(0., 0., 4.), Camera::default()));
+        }
+        fn tick(_: &mut World, _: &Input, _: &()) {}
+    }
+    #[derive(Default)]
+    struct AtlasHook {
+        seen: Option<([u32; 2], u64)>,
+        extra_seen: bool,
+        sentinel_seen: bool,
+        pending: bool,
+        ready_frames: u32,
+        missed_once_ready: bool,
+    }
+    impl crate::Hooks for AtlasHook {
+        const TEXTURES: &'static [&'static str] = &["atlas.tex"];
+        fn prepare(
+            &mut self,
+            gpu: &crate::HookGpu<'_>,
+            _: &crate::FrameView<'_>,
+            _: &crate::RenderWorld<'_>,
+        ) -> Result<(), crate::RenderError> {
+            self.seen = gpu
+                .materials
+                .as_ref()
+                .and_then(|m| m.texture("atlas.tex"))
+                .map(|t| (t.size, t.digest));
+            self.extra_seen = gpu
+                .materials
+                .as_ref()
+                .and_then(|m| m.texture("extra.tex"))
+                .is_some();
+            self.sentinel_seen = gpu
+                .materials
+                .as_ref()
+                .and_then(|m| m.texture("\0white"))
+                .is_some();
+            self.pending = self.seen.is_none();
+            if self.seen.is_some() {
+                self.ready_frames += 1;
+            } else if self.ready_frames > 0 {
+                self.missed_once_ready = true;
+            }
+            Ok(())
+        }
+        fn needs(&self) -> crate::Needs {
+            if self.pending {
+                crate::Needs::PENDING
+            } else {
+                crate::Needs::NONE
+            }
+        }
+        fn drawable(&self) -> bool {
+            !self.pending
+        }
+        fn device_lost(&mut self) {
+            self.seen = None;
+            self.extra_seen = false;
+            self.pending = true;
+            self.ready_frames = 0;
+        }
+    }
+    let mut s = WorldSurface::<AtlasGame, crate::ModelExecutor, true, AtlasHook>::default();
+    s.device_ready(
+        exact_gpu::wgpu::Features::empty(),
+        exact_gpu::wgpu::Limits::downlevel_defaults(),
+    );
+    s.bind(&[], None).unwrap();
+    s.clock(false);
+    let mut requested = s.assets().requests;
+    requested.sort();
+    assert_eq!(requested, ["atlas.tex", "extra.tex"]);
+    s.asset("atlas.tex", Ok(&solid([255, 0, 0])));
+    s.asset("extra.tex", Ok(&solid([0, 255, 0])));
+    let mut now = 0.;
+    for _ in 0..500 {
+        now += 20.;
+        fixture::render(&gpu, &mut s, &live(now)).unwrap();
+        if s.ready_work.is_some() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    assert!(s.error().is_none(), "{:?}", s.error());
+    assert!(
+        s.ready_work.is_some(),
+        "hook-declared texture must upload before the live first frame"
+    );
+    let first = s
+        .hooks
+        .seen
+        .expect("atlas.tex exposed to MaterialGpu::texture");
+    assert_eq!(first.0, [4, 4]);
+    assert!(
+        !s.hooks.extra_seen,
+        "undeclared extra.tex stays deferred on the first live frame"
+    );
+    assert!(
+        !s.hooks.sentinel_seen,
+        "internal \\0 sentinel textures must never be exposed via MaterialGpu::texture"
+    );
+    assert!(!s.hooks.missed_once_ready);
+    // Picture replacement (invalidate_presentation) keeps Hooks::TEXTURES presented without a dummy Sprite.
+    let frames_before_invalidate = s.hooks.ready_frames;
+    s.sim
+        .as_mut()
+        .unwrap()
+        .world_mut()
+        .invalidate_presentation();
+    now += 20.;
+    fixture::render(&gpu, &mut s, &live(now)).unwrap();
+    assert!(
+        s.ready_work.is_some(),
+        "picture replacement stays presented while Hooks::TEXTURES is resident"
+    );
+    assert!(
+        s.hooks.ready_frames > frames_before_invalidate,
+        "Hooks::prepare must run on the replacement frame"
+    );
+    assert_eq!(s.hooks.seen, Some(first));
+    assert!(!s.hooks.missed_once_ready);
+    // A redelivery with different bytes updates the exposed digest.
+    s.asset("atlas.tex", Ok(&solid([0, 0, 255])));
+    for _ in 0..500 {
+        now += 20.;
+        fixture::render(&gpu, &mut s, &live(now)).unwrap();
+        if s.hooks.seen.is_some_and(|seen| seen.1 != first.1) && s.hooks.extra_seen {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    let updated = s.hooks.seen.expect("redelivered atlas.tex stays active");
+    assert_ne!(updated.1, first.1);
+    assert!(
+        s.hooks.extra_seen,
+        "extra.tex becomes resident after the first frame"
+    );
+    // Device loss and recovery re-requests and restores Hooks::TEXTURES on the replacement device.
+    s.device_lost();
+    s.device_ready(
+        exact_gpu::wgpu::Features::empty(),
+        exact_gpu::wgpu::Limits::downlevel_defaults(),
+    );
+    let recovery_requests = s.assets().requests;
+    assert!(
+        recovery_requests.iter().any(|n| n == "atlas.tex"),
+        "device recovery must re-request hook-declared texture: {recovery_requests:?}"
+    );
+    s.asset("atlas.tex", Ok(&solid([0, 0, 255])));
+    s.asset("extra.tex", Ok(&solid([0, 255, 0])));
+    for _ in 0..500 {
+        now += 20.;
+        fixture::render(&gpu, &mut s, &live(now)).unwrap();
+        if s.hooks.seen.is_some() && s.hooks.extra_seen {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    assert_eq!(
+        s.hooks.seen,
+        Some(updated),
+        "hook texture recovers after device loss"
+    );
+    assert!(
+        s.hooks.extra_seen,
+        "extra.tex must be resident on the recovered device before testing retirement"
+    );
+    // Retiring an active, unused texture hides it from MaterialGpu::texture.
+    s.render.as_mut().unwrap().0.retire_texture("extra.tex");
+    now += 20.;
+    fixture::render(&gpu, &mut s, &live(now)).unwrap();
+    assert!(!s.hooks.extra_seen, "retired texture must not be exposed");
+}
+
+#[test]
+fn hooks_textures_validation_rejects_primitive_undeclared_and_non_tex_entries() {
+    struct PrimitiveGame;
+    impl Game for PrimitiveGame {
+        const ID: &'static str = "primitive-hook-tex";
+        type Args = ();
+        fn setup(_: &mut World, _: &()) {}
+        fn tick(_: &mut World, _: &exact_game::Input, _: &()) {}
+    }
+    struct AssetGame;
+    impl Game for AssetGame {
+        const ID: &'static str = "asset-hook-tex";
+        const ASSETS: &'static [&'static str] = &["atlas.tex", "ding.sound"];
+        type Args = ();
+        fn setup(_: &mut World, _: &()) {}
+        fn tick(_: &mut World, _: &exact_game::Input, _: &()) {}
+    }
+    #[derive(Default)]
+    struct AtlasHook;
+    impl crate::Hooks for AtlasHook {
+        const TEXTURES: &'static [&'static str] = &["atlas.tex"];
+    }
+    #[derive(Default)]
+    struct MissingHook;
+    impl crate::Hooks for MissingHook {
+        const TEXTURES: &'static [&'static str] = &["missing.tex"];
+    }
+    #[derive(Default)]
+    struct SoundHook;
+    impl crate::Hooks for SoundHook {
+        const TEXTURES: &'static [&'static str] = &["ding.sound"];
+    }
+
+    let mut primitive =
+        WorldSurface::<PrimitiveGame, crate::ModelExecutor, false, AtlasHook>::default();
+    let err = primitive.bind(&[], None).unwrap_err().0;
+    assert!(
+        err.contains("atlas.tex") && err.contains("game.assets"),
+        "{err}"
+    );
+
+    let mut missing = WorldSurface::<AssetGame, crate::ModelExecutor, true, MissingHook>::default();
+    let err = missing.bind(&[], None).unwrap_err().0;
+    assert!(
+        err.contains("missing.tex") && err.contains("Game::ASSETS"),
+        "{err}"
+    );
+
+    let mut non_tex = WorldSurface::<AssetGame, crate::ModelExecutor, true, SoundHook>::default();
+    let err = non_tex.bind(&[], None).unwrap_err().0;
+    assert!(err.contains("ding.sound") && err.contains(".tex"), "{err}");
+}

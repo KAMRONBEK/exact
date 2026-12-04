@@ -380,8 +380,9 @@ const compiledModules = new Map();
 function compileModules(app, env, profile, nativeTarget) {
   const [wasmPath, nativePath] = compile(app, ['wasm32-unknown-unknown', ...(nativeTarget ? [nativeTarget] : [])], env, profile);
   const wasm = readFileSync(wasmPath);
+  const table = { exact_data: ['random', 'agent_seed'], exact_clock: ['now', 'epoch'] };
   const bad = WebAssembly.Module.imports(new WebAssembly.Module(wasm))
-    .filter(i => i.kind !== 'function' || !({ exact_data: ['random', 'agent_seed'], exact_clock: ['now', 'epoch'] })[i.module]?.includes(i.name));
+    .filter(i => i.kind !== 'function' || !Object.hasOwn(table, i.module) || !table[i.module].includes(i.name));
   if (bad.length) {
     const hasBindgen = bad.some(i => i.module === 'wbg' || i.name.startsWith('__wbindgen_') || i.module.startsWith('./'));
     const hint = hasBindgen ? '; drop wasm-bindgen features such as getrandom/wasm_js, uuid/js, web-time, or chrono/wasmbind — Exact links getrandom 0.3/0.4 via its custom backend and provides exact_data::time::{monotonic_ms, unix_ms}' : '';

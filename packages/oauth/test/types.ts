@@ -20,5 +20,6 @@ export const checks = [
   same<declared.OAuthSignIn, implemented.OAuthSignIn>(true),
   same<declared.OAuthError, implemented.OAuthError>(true),
   same<typeof declared.OAuthError, typeof implemented.OAuthError>(true),
+  same<declared.OAuthError['reason'], string>(true),
   same<typeof declared.oauth, typeof implemented.oauth>(true),
 ];

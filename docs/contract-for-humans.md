@@ -646,8 +646,9 @@ component Items
 ```
 
 A data module reports `offline`, `timeout`, `refused` or `storage` only by letting
-the `fetch` or storage rejection reach the runner; an error it throws of its own,
-for an HTTP error status or invalid response, is `error`. A read source should
+the `fetch` or storage rejection reach the runner; an error it throws of its own
+without a nonempty `reason`, such as a plain error for an HTTP status or invalid
+response, is `error`. A read source should
 answer with a new value only when it has validated one. It should let a failed
 refresh fail the resource so Exact can retain the prior answer and expose the
 failure separately. A validated empty collection is a successful answer and may

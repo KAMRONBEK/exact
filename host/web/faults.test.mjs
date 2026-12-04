@@ -740,7 +740,8 @@ test('fail source / pass source round-trip TSV, isolate from fetch faults, and d
   const dir = mkdtempSync(resolve(tmpdir(), 'exact-source-fault-rt-'));
   const REAL = ['rt.js', 'clock.js', 'resources.js', 'tree.js', 'events.js', 'pieces.js', 'mount.js', 'strings.js', 'held.js', 'font-family.js', 'observers.js', 'grid.js', 'overlay.js', 'roster.js', 'router.js', 'route-pattern.js', 'schedule.js', 'budget.js', 'shape.js', 'persist.js', 'store.js'];
   stageRuntime(dir, REAL);
-  writeFileSync(resolve(dir, 'faults.js'), readFileSync(resolve(ROOT, 'host/web/faults.js'), 'utf8'));
+  const { hostFixtureFile } = await import('./tests/glue-fixture.mjs');
+  writeFileSync(resolve(dir, 'faults.js'), hostFixtureFile(resolve(ROOT, 'host/web/faults.js')));
   const { sig, W, commit, res, mut, data, Resources, Mutations } = await import(pathToFileURL(resolve(dir, 'rt.js')).href);
   const { Failed } = await import(pathToFileURL(resolve(dir, 'shape.js')).href);
   let dataCalls = 0;

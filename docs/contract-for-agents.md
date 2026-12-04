@@ -169,7 +169,8 @@ and serve the output directory. The app supplies the design, theme and declared
 data sources. A frame that needs navigation declares its own routes.
 
 Use `build --json` before and after the edit. It returns one JSON array with the
-compiler's errors and every unaccepted warning.
+compiler's errors and every unaccepted warning. Diagnostics with the same id,
+file, line, column and message appear once, and limits count distinct entries.
 An empty array means there were no diagnostics. Text builds show the first 20
 ranked warnings and report how many were left out. With `--json`, stderr stays
 empty apart from a note if the compiler itself needs to build. The app launcher
@@ -1448,7 +1449,7 @@ Choose the mechanism from its lifetime:
 | Pending indicator | `pending(resourceOrMutationName)` |
 | "Loading" for a new question, not for a refresh | `not current(resourceName)`: false while it shows its placeholder, an answer to other call arguments, or a value kept across `when`'s idleness; a refresh of the same arguments leaves it true |
 | Resource request failed without an answer | `failed(resourceOrMutationName)` |
-| Why it failed, to branch on or show | `failure(resourceOrMutationName)`: `none`, or `some({ code, message, reason })`, `code` a domain refusal code when supplied, otherwise one of `offline`, `timeout`, `refused`, `shape`, `storage`, `error`; `reason` a Snapback refusal's code (`SLOT_FULL`), else `""` |
+| Why it failed, to branch on or show | `failure(resourceOrMutationName)`: `none`, or `some({ code, message, reason })`, `code` a nonempty domain `reason` when supplied, otherwise one of `offline`, `timeout`, `refused`, `shape`, `storage`, `error`; `reason` the thrown error's string `reason` (such as an `OAuthError` or Snapback refusal code), else `""` |
 | Initial resource fallback | `else empty(field=constant)`, or `else source(values)` answered once at build |
 
 A timer's step that reloads a resource runs the data module before the next frame, and
@@ -1473,8 +1474,8 @@ field by field (`({ id: row.id, title: row.title })`).
 `failure(x)` says why, for the view to branch on: `none` while `x` has not
 failed, else `some` of a `Failure`, whose `code` is the nonempty domain `reason`, or the infrastructure class the same on every host (`docs/contract-grammar.md`), whose `message`
 is the text `state.failed` shows (for a developer; it differs by host), and
-whose `reason` is the string the source's error carried as `reason` (a
-Snapback refusal's code), else `""`:
+whose `reason` is the string the source's error carried as `reason` (an
+`OAuthError` or Snapback refusal code, for example), else `""`:
 
 ```contract
 shape Item
@@ -1494,12 +1495,18 @@ component Items
 
 `offline`, `timeout`, `refused` and `storage` reach the view only when the
 TypeScript module lets the `fetch` or storage rejection through (rethrows it, or
-does not catch it): an error it makes of its own, one for an HTTP 500 among
-them, is `error`. Its own error keeps its `message`, and `failure(x).message`
-is that text. An error with a string `reason` property keeps that too, as
-`failure(x).reason`: the snapback4 driver's `refused` throws a server's
-refusal with its code there, so a query's `require … else NOT_MANAGER` is
-`f.code == "NOT_MANAGER"` in the view. Mutations expose their latest admitted request failure too; a new send, assignment or success clears it. `bun scripts/agent.mjs web "fail fetch https://api…"` fails
+does not catch it): an error it makes of its own without a nonempty `reason`,
+such as a plain `Error` thrown on an HTTP 500, is `error`. Its own error keeps
+its `message`, and `failure(x).message` is that text. An error with a nonempty
+string `reason` property exposes that string as both `failure(x).code` and
+`failure(x).reason`; an empty `reason` (`""`) leaves `failure(x).reason` as `""`
+and falls back to the infrastructure class (`error` for a source's own error).
+`@exact/oauth`'s `OAuthError` sets `reason` to its `code` (`signed_out`,
+`network`, `server` on a 500 from `provider.json()`, …), `@exact/convex`'s
+`ConvexFailure` sets `reason` to `""` (Convex supplies no domain code, so
+`failure(x).code` is `"error"`), and the snapback4 driver's `refused` throws a
+server's refusal with its code there, so a query's `require … else NOT_MANAGER`
+is `f.code == "NOT_MANAGER"` in the view. Mutations expose their latest admitted request failure too; a new send, assignment or success clears it. `bun scripts/agent.mjs web "fail fetch https://api…"` fails
 those fetches as a lost connection, so the banner says "You're offline".
 
 `with` takes one or more expressions, before `as shape`, and appends them to the
@@ -2064,7 +2071,10 @@ discard a retained provider-logout hint.
 A `provider.fetch` or `provider.json` request that gets a 401 after the person signed
 out, or signed in again, is not sent again. It throws `OAuthError` with code
 `signed_out`, or `session_changed` when a new sign-in has replaced the one that sent
-it. A new sign-in as the same account counts too.
+it. A new sign-in as the same account counts too. Every `OAuthError` also sets
+`reason` to its `code`, so a resource or mutation source that throws it exposes a
+nonempty `code` as `failure(x).code` and `failure(x).reason` (an empty `code` falls
+back to `failure(x).code == "error"`).
 
 Every option, with what it does, is in `@exact/oauth`'s `index.d.ts`.
 
@@ -2402,7 +2412,8 @@ out (LLP 1157).
   `bigint` or bytes: map a result with `cx.query`'s fourth argument. A value
   outside its shape fails that resource; the socket goes on.
 - **Failures.** A failed query throws `ConvexFailure`: the resource fails and
-  keeps what it showed. A mutation or an action rejects with one when Convex
+  keeps what it showed (its `reason` is `""`, since Convex supplies no domain
+  code, so `failure(x).code` is `"error"`). A mutation or an action rejects with one when Convex
   refuses it (`message` is Convex's, `data` a `ConvexError`'s payload), when
   the socket is not open (nothing was sent), and when the socket closes before
   the answer. That last one may have run, and the module sends nothing again
@@ -3092,8 +3103,15 @@ literal `display="flex"` and a positive `height` in points, literal or computed
 `column-gap`) between its cards, a nonnegative number, literal or computed, and
 refuses wrapping, reversed or right-to-left flow, `justify-content` other than
 `flex-start`, `align-content` other than `normal`, and `reorderdrop`. A vertical
-list is a block, where CSS lays out no gap (space its rows with a `margin-bottom`
-on the row root) and ignores `justify-content` (refused); use `align-content="end"`
+list is a block, where CSS lays out no gap. Space its rows with `margin-bottom`
+on the row root. Each side authored with `margin`, `margin-top` or `margin-bottom`
+takes a fixed nonnegative length that is the same for every row, such as a
+number of points, `"1px"`, `"0.5px"`, `"-exact-hairline"` (one device pixel), or
+a length token with a fixed value across app modes on each host. A terminal row
+can use fixed cell lengths (`"1lh"`, `"2ch"`) and base scale tokens
+(`"space.lg"`). Include the row's main-axis margins in `estimated-item-height`
+or `estimated-item-width`.
+A vertical list refuses `justify-content`. Use `align-content="end"`
 (or `"flex-end"`, the only non-start values accepted) to safely bottom-align a
 short vertical list while keeping overflow at positive scroll offsets. An estimate may be
 computed (`estimated-item-width=cardW`): when it changes, unmeasured rows take

@@ -6,6 +6,8 @@
 /** A Convex function's failure: `message` is Convex's, `data` a `ConvexError`'s payload. `again`: set on a
  *  mutation Convex did not answer before its connection ended; `cx.again(again)` sends it once more as the same request. */
 export declare class ConvexFailure extends Error {
+  /** What `failure(x).code` and `failure(x).reason` read when nonempty; `""` because Convex supplies no domain code. */
+  reason: string;
   data: unknown;
   again: number | undefined;
   constructor(message: string, data?: unknown, again?: number);

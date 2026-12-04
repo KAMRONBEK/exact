@@ -103,7 +103,11 @@ impl Lights {
             return false;
         }
         let inverse = frame.proj.inverse();
-        let near = (-inverse.project_point3(Vec3::ZERO).z).max(1e-4);
+        let mut near = (-inverse.project_point3(Vec3::ZERO).z).max(1e-4);
+        if let Some(vm_proj) = frame.viewmodel_proj {
+            let vm_near = (-vm_proj.inverse().project_point3(Vec3::ZERO).z).max(1e-4);
+            near = near.min(vm_near);
+        }
         let view = frame.view;
         self.spans.clear();
         let mut far = near * 2.;
@@ -118,22 +122,35 @@ impl Lights {
             far = far.max(back);
             // The sphere's view-space box projects inside its corners' hull while
             // every corner is in front of the camera; otherwise cover the screen.
+            // When a separate viewmodel projection is active, union both NDC hulls
+            // so viewmodel fragments find local lights in their rasterized tiles.
             let (mut lo, mut hi) = (glam::Vec2::splat(-1.), glam::Vec2::splat(1.));
             if front > near {
                 (lo, hi) = (
                     glam::Vec2::splat(f32::INFINITY),
                     glam::Vec2::splat(-f32::INFINITY),
                 );
-                for corner in 0..8 {
-                    let offset = Vec3::new(
-                        if corner & 1 == 0 { -r } else { r },
-                        if corner & 2 == 0 { -r } else { r },
-                        if corner & 4 == 0 { -r } else { r },
-                    );
-                    let clip = frame.proj * (centre + offset).extend(1.);
-                    let ndc = clip.xy() / clip.w;
-                    lo = lo.min(ndc);
-                    hi = hi.max(ndc);
+                let mut project_hull = |proj: glam::Mat4| {
+                    for corner in 0..8 {
+                        let offset = Vec3::new(
+                            if corner & 1 == 0 { -r } else { r },
+                            if corner & 2 == 0 { -r } else { r },
+                            if corner & 4 == 0 { -r } else { r },
+                        );
+                        let clip = proj * (centre + offset).extend(1.);
+                        if clip.w <= 0. {
+                            lo = glam::Vec2::splat(-1.);
+                            hi = glam::Vec2::splat(1.);
+                            return;
+                        }
+                        let ndc = clip.xy() / clip.w;
+                        lo = lo.min(ndc);
+                        hi = hi.max(ndc);
+                    }
+                };
+                project_hull(frame.proj);
+                if let Some(vm_proj) = frame.viewmodel_proj {
+                    project_hull(vm_proj);
                 }
             }
             // NDC y is up; framebuffer rows run down. Pad one pixel either side.

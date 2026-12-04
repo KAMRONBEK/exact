@@ -135,6 +135,7 @@ pub fn compile_path_advised(
         warnings.clear();
         omitted = 0;
     }
+    let mut warnings = CompileError::distinct(warnings, usize::MAX);
     warnings.sort_by_key(warning_rank);
     Advised {
         compiled: (refused.join(compiled), warnings),

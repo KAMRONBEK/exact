@@ -14,5 +14,7 @@ export const checks = [
   same<declared.ConvexOptions, implemented.ConvexOptions>(true),
   same<declared.ConvexClient, implemented.ConvexClient>(true),
   same<declared.ConvexFailure, implemented.ConvexFailure>(true),
+  same<typeof declared.ConvexFailure, typeof implemented.ConvexFailure>(true),
+  same<declared.ConvexFailure['reason'], string>(true),
   same<typeof declared.convex, typeof implemented.convex>(true),
 ];

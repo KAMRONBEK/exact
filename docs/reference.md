@@ -4143,10 +4143,13 @@ not an existing folder returns `'ENOENT'`. Linux reads `$XDG_CONFIG_HOME/user-di
 (default `~/.config`), expanding only `$HOME`; unset, relative and disabled
 entries return `'ENOENT'`. Linux's `screenshots:` is the Pictures folder's
 untranslated `Screenshots`, and returns `'ENOENT'` when absent. Under the agent,
-all seven resolve inside `--home`, or its temporary home, never the person's folders.
-Links below the drive's home are refused. Windows asks `SHGetKnownFolderPath`
-on each use, following redirected folders, and creates Screenshots if Pictures
-exists. Controlled folder access may refuse a write with `'EACCES'`.
+all seven resolve inside `--home`, or a fresh, empty temporary home created
+exclusively for the drive and removed on orderly exit (best effort; Windows
+writes any non-`NotFound` removal error to stderr without changing the exit
+status), never the person's folders. Links below the drive's home are refused.
+In an ordinary launch, Windows asks `SHGetKnownFolderPath` on each use, following
+redirected folders, and creates Screenshots if Pictures exists. Controlled
+folder access may refuse a write with `'EACCES'`.
 
 Windows folder writes are implemented but remain unqualified on Windows.
 Run `cargo run -p exact-windows --example known-folders` there with a

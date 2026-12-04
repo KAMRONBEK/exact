@@ -495,15 +495,15 @@ test('paired module capture includes bytecode named only by the embedded receipt
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
-test('JS Rust producers generate privately and read grants from their captured module', async () => {
+test('JS Rust producers generate privately and read grants and host imports from their captured module', async () => {
   const { copyBytes } = await import('../host/web-js/glue.mjs');
   const source = readFileSync(resolve(import.meta.dir, '../host/web-js/build.mjs'), 'utf8');
   const start = source.indexOf('if (rustLinked) {\n  mkdirSync');
   const body = source.slice(start, source.indexOf('// The granted secrets:', start));
   const dir = mkdtempSync(resolve(tmpdir(), 'exact-js-rust-owner-')), out = resolve(dir, 'out'), gen = resolve(out, '.gen');
   try {
-    let read;
-    const env = { resolve, mkdirSync, copyBytes, readFileSync, createHash,
+    let read, inspected;
+    const env = { resolve, mkdirSync, copyBytes,
       rustLinked: true, devReload: true, production: false, devLogic: [], out, ts: false,
       normalizeGrants: () => ({ entries: [] }),
       builtModule() {
@@ -511,9 +511,12 @@ test('JS Rust producers generate privately and read grants from their captured m
         const path = resolve(at, 'app.module.wasm'); writeFileSync(path, 'captured'); return path;
       },
       async moduleGrants(path) { read = [path, readFileSync(path, 'utf8')]; return ''; },
+      moduleHostImports(path) { inspected = [path, readFileSync(path, 'utf8')]; return { loader: 'rust-data.js', clock: false, sha256: 'captured' }; },
     };
-    await new Function('env', `return (async () => {const {${Object.keys(env).join(',')}} = env; let moduleStorage, rustGrants, rustGrantSet; ${body}})();`)(env);
+    await new Function('env', `return (async () => {const {${Object.keys(env).join(',')}} = env; let moduleStorage, rustGrants, rustHost, rustGrantSet; ${body}})();`)(env);
     expect(read).toEqual([resolve(out, 'rust/wasm/app.module.wasm'), 'captured']);
+    expect(inspected).toEqual(read);
+    expect(env.devLogic).toEqual([['rust', 'captured']]);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 

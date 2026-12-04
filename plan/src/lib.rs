@@ -87,6 +87,9 @@ pub mod generated {
 
 pub use generated::*;
 
+#[cfg(test)]
+mod format_pin;
+
 /// The stack id a host binds to its own font (the control font on Apple).
 /// No plan or runtime font stack has this id.
 pub const HOST_FONT_STACK: u16 = u16::MAX;

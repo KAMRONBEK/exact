@@ -8,6 +8,7 @@
 //! `light-dark()` half or another function, as LLP 1095 D1 says; names
 //! inside expressions are RFC 1121's synthetic tokens, built by the crate.
 
+use super::metrics::{self, Column};
 use std::cell::RefCell;
 use std::sync::Arc;
 
@@ -215,18 +216,28 @@ pub fn declared(text: &str) -> Option<Box<str>> {
 /// no entry defines reads the base scale's length in this process's column
 /// ([`super::scale`]), bound theme or none. `None` when it names none.
 pub fn measure(text: &str, takes: impl Fn(Kind, bool) -> bool) -> Option<(Kind, Box<str>)> {
-    measure_at(text, &takes, 0)
+    measure_in(text, takes, metrics::column())
+}
+
+/// A measure in an explicit host column, for build-time checks across hosts.
+pub fn measure_in(
+    text: &str,
+    takes: impl Fn(Kind, bool) -> bool,
+    column: Column,
+) -> Option<(Kind, Box<str>)> {
+    measure_at(text, &takes, column, 0)
 }
 
 /// [`measure`], `depth` aliases in.
 fn measure_at(
     text: &str,
     takes: &dyn Fn(Kind, bool) -> bool,
+    column: Column,
     depth: u8,
 ) -> Option<(Kind, Box<str>)> {
     let text = text.trim();
     if takes(Kind::Length, false) || takes(Kind::Length, true) {
-        if let Some(text) = math(text, takes, depth) {
+        if let Some(text) = math(text, takes, column, depth) {
             return Some((Kind::Length, text.into()));
         }
     }
@@ -254,9 +265,12 @@ fn measure_at(
         let alias = value.trim();
         if kind == Kind::Length && super::scale::is_base(alias) && depth < 8 {
             if alias == &*name {
-                return Some((Kind::Length, super::scale::text(alias)?.into()));
+                return Some((
+                    Kind::Length,
+                    super::scale::css(super::scale::of(alias, column)?).into(),
+                ));
             }
-            return measure_at(alias, takes, depth + 1);
+            return measure_at(alias, takes, column, depth + 1);
         }
         // An expression over base names the design left unset (stage 12
         // B2): each base read as a bare alias reads it, the design's own
@@ -266,7 +280,7 @@ fn measure_at(
             let bases = super::scale::named_in(alias);
             if !bases.is_empty() {
                 let text = super::scale::substitute_with(alias, |base| {
-                    measure_at(base, takes, depth + 1).map(|(_, t)| t.into())
+                    measure_at(base, takes, column, depth + 1).map(|(_, t)| t.into())
                 })?;
                 let px = super::scale::fold(&text)?;
                 return Some((
@@ -287,7 +301,7 @@ fn measure_at(
         {
             let length = |k: Kind, varies: bool| k == Kind::Length && takes(kind, varies);
             let text = super::scale::fold_lengths(alias, |base| {
-                measure_at(base, &length, depth + 1).map(|(_, t)| t.into())
+                measure_at(base, &length, column, depth + 1).map(|(_, t)| t.into())
             })?;
             return Some((kind, text.into()));
         }
@@ -300,7 +314,10 @@ fn measure_at(
         return None;
     }
     note(text);
-    Some((Kind::Length, super::scale::text(text)?.into()))
+    Some((
+        Kind::Length,
+        super::scale::css(super::scale::of(text, column)?).into(),
+    ))
 }
 
 /// A row's whole value that is `calc()`, `min()`, `max()` or `clamp()` over
@@ -308,13 +325,18 @@ fn measure_at(
 /// each token's text in its place, read as a row naming it whole reads it
 /// (the read recorded), for the kernel's `calc()` to evaluate where it
 /// draws, so a `rem` token stays `rem`. `None` when it names no token.
-fn math(text: &str, takes: &dyn Fn(Kind, bool) -> bool, depth: u8) -> Option<String> {
+fn math(
+    text: &str,
+    takes: &dyn Fn(Kind, bool) -> bool,
+    column: Column,
+    depth: u8,
+) -> Option<String> {
     if depth >= 8 {
         return None;
     }
     let length = |kind: Kind, varies: bool| kind == Kind::Length && takes(kind, varies);
     math_with(text, |word| {
-        measure_at(word, &length, depth + 1).map(|(_, v)| v.into())
+        measure_at(word, &length, column, depth + 1).map(|(_, v)| v.into())
     })
 }
 

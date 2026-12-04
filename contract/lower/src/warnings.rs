@@ -110,6 +110,7 @@ pub fn warnings(checked: &Checked<'_>, selection: &WarningSelection) -> Vec<Lowe
     let checked = lifted.as_ref().unwrap_or(checked);
     crate::control_roles::unlowered();
     crate::icons::clear(None);
+    crate::theme::set_shown(crate::params::tokens(checked.file));
     with_text_styles(
         checked,
         &FileTokens::new(checked.file),
@@ -418,6 +419,7 @@ pub(crate) fn with_text_styles(
     }
     let unaccepted = |w: &LowerError| !selection.accepts(w.id, w.span);
     out.retain(unaccepted);
+    out.retain(crate::theme::first_shown());
     let ranked = out.len();
     crate::warning_rank::keep_first(&mut out, selection.limit);
     selection.omitted.set(ranked - out.len());

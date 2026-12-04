@@ -143,11 +143,11 @@ fn single_edit(name: &str, hole: &str, px: bool) -> String {
 /// Expansion substitutes the caller's arguments. A repair points into the
 /// component that wrote the template and must use the name in that source.
 pub(crate) fn name_template_holes(checked: &contract_types::Checked, errors: &mut [LowerError]) {
-    let mut repairs: std::collections::BTreeMap<_, _> = errors
-        .iter_mut()
-        .filter(|e| e.message.ends_with(HOLE_NOTE))
-        .map(|e| (e.span, e))
-        .collect();
+    let mut repairs: std::collections::BTreeMap<Span, Vec<&mut LowerError>> =
+        std::collections::BTreeMap::new();
+    for error in errors.iter_mut().filter(|e| e.message.ends_with(HOLE_NOTE)) {
+        repairs.entry(error.span).or_default().push(error);
+    }
     if repairs.is_empty() {
         return;
     }
@@ -168,7 +168,7 @@ pub(crate) fn name_template_holes(checked: &contract_types::Checked, errors: &mu
         let Expr::Template(parts, span) = expr else {
             continue;
         };
-        let Some(error) = repairs.remove(span) else {
+        let Some(at_span) = repairs.remove(span) else {
             continue;
         };
         let mut holes = parts.iter().filter_map(|p| {
@@ -179,11 +179,16 @@ pub(crate) fn name_template_holes(checked: &contract_types::Checked, errors: &mu
             }
         });
         if let (Some(Expr::Ident(name, _)), None) = (holes.next(), holes.next()) {
-            if let Some(edit) = error.message.strip_suffix(HOLE_NOTE) {
-                error.message = edit
-                    .replace("=(n)", &format!("=({name})"))
-                    .replace("${n}", &format!("${{{name}}}"));
+            for error in at_span {
+                if let Some(edit) = error.message.strip_suffix(HOLE_NOTE) {
+                    error.message = edit
+                        .replace("=(n)", &format!("=({name})"))
+                        .replace("${n}", &format!("${{{name}}}"));
+                }
             }
+        }
+        if repairs.is_empty() {
+            break;
         }
     }
 }

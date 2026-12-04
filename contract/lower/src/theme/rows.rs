@@ -946,7 +946,7 @@ fn judged(
     let names: Vec<String> = synthetic.iter().map(|s| s.expr.clone()).collect();
     // The server thread's tables as they were, put back however this ends.
     let _kept = Kept::take();
-    super::SHOWN.with(|p| *p.borrow_mut() = params.to_vec());
+    super::set_shown(params.to_vec());
     super::PARAMS.with(|p| *p.borrow_mut() = params.to_vec());
     let (_, _scope) = bind(&mut Quiet, folding, &names, &profiled, &origin);
     let shapes = contract_types::Shapes::default();
@@ -1013,7 +1013,7 @@ fn judge(
 /// The tables [`bind`] and the params set, as they were before a check,
 /// put back when it ends: the design server's thread keeps no check's.
 struct Kept {
-    shown: Vec<crate::params::ParamToken>,
+    shown: super::ShownParams,
     params: Vec<crate::params::ParamToken>,
     measures: Vec<(String, forma::Kind, Vec<String>)>,
     motion: Vec<(String, String)>,
@@ -1025,7 +1025,7 @@ struct Kept {
 impl Kept {
     fn take() -> Kept {
         Kept {
-            shown: super::SHOWN.with(|c| std::mem::take(&mut *c.borrow_mut())),
+            shown: super::take_shown(),
             params: super::PARAMS.with(|c| std::mem::take(&mut *c.borrow_mut())),
             measures: super::MEASURES.with(|c| std::mem::take(&mut *c.borrow_mut())),
             motion: super::MOTION.with(|c| std::mem::take(&mut *c.borrow_mut())),
@@ -1038,7 +1038,7 @@ impl Kept {
 
 impl Drop for Kept {
     fn drop(&mut self) {
-        super::SHOWN.with(|c| *c.borrow_mut() = std::mem::take(&mut self.shown));
+        super::restore_shown(std::mem::take(&mut self.shown));
         super::PARAMS.with(|c| *c.borrow_mut() = std::mem::take(&mut self.params));
         super::MEASURES.with(|c| *c.borrow_mut() = std::mem::take(&mut self.measures));
         super::MOTION.with(|c| *c.borrow_mut() = std::mem::take(&mut self.motion));

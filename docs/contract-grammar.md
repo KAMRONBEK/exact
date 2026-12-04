@@ -1879,7 +1879,7 @@ Compiler intrinsics and special forms additionally include:
 | `pending(resourceOrMutation)` | Boolean; request is in flight | `pending(saved)` is `true` from `send saved = …` until its reply |
 | `current(resource)` | Boolean; it shows an answer to its current call arguments: not its placeholder, not an answer kept from other call arguments or across idleness (`when`). A refresh of the same arguments, or a changed `with` value, leaves it true (LLP 1161.001) | `if not current(detail)` shows "loading" for a newly selected item, and not after a refresh |
 | `failed(resourceOrMutation)` | Boolean; current resource request failed without an answer | `failed(weather)` is `true` once the weather request fails |
-| `failure(resourceOrMutation)` | `option<Failure>`: `none` until the current request fails without an answer, then `some({ code, message, reason })` (LLP 1109 D3); `code` is the nonempty source `reason` when supplied, otherwise the infrastructure vocabulary below, the same on every host; `message` is what the agent's `state.failed` shows, and says more and differs by host; `reason` is the source error’s string `reason` (a Snapback refusal’s code such as `SLOT_FULL` or `E_RULE`), else `""`, on every host | `match failure(weather)` with `case some(f)` reads `f.code`, `"offline"` with no connection |
+| `failure(resourceOrMutation)` | `option<Failure>`: `none` until the current request fails without an answer, then `some({ code, message, reason })` (LLP 1109 D3); `code` is the nonempty source `reason` when supplied, otherwise the infrastructure vocabulary below, the same on every host; `message` is what the agent's `state.failed` shows, and says more and differs by host; `reason` is the source error’s string `reason` (such as an `OAuthError` code like `signed_out` or a Snapback refusal’s code like `SLOT_FULL`), else `""`, on every host | `match failure(weather)` with `case some(f)` reads `f.code`, `"offline"` with no connection |
 | `path("route", args…)` | Checked encoded route location | `path("item", "7")` is `"/item/7"` |
 | `empty(field=value, …)` | Resource placeholder's zero record with overrides | `resource days = loadDays() as shape Days else empty()` shows `Days`' zero until the answer |
 | `some(expr)` | Construct an option | `some(3)` is an `option<number>` holding 3 |
@@ -1901,9 +1901,11 @@ one of six infrastructure words, by what reached the runner
 | `error` | Anything else: the source's own error (a TypeScript `throw` or rejection, a Rust source's `Err`), an aborted request, a host that cannot make it, a module over its time budget |
 
 "Let through" means the TypeScript module rethrew the `fetch` or storage
-rejection or did not catch it; an error the module makes of its own is
-`error`. An HTTP error status is an answer, never a failure: a module that
-throws on a 500 fails with `error`. A Rust source's own error is `error` on
+rejection or did not catch it; an error the module makes of its own without a
+nonempty `reason` is `error`. An HTTP error status is an answer, never a
+failure: a module that throws on a 500 without a nonempty `reason` fails with
+`error` (`@exact/oauth`'s `provider.json()` throws `OAuthError` with
+`reason: "server"` and exposes `server`). A Rust source's own error is `error` on
 every host. A request the caller aborted is `error`. A response over its size
 limit (`exactIndependentHttp.maxResponseBytes`, else the host's 64 MiB; a
 stream's event or message over its ceiling) is `refused` on every host: the

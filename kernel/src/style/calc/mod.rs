@@ -603,6 +603,26 @@ pub(crate) fn dimension(tree: Node) -> Dimension {
     compact.unwrap_or_else(|| Dimension::Compare(Comparison::intern(tree)))
 }
 
+/// A margin with a zero percentage term has the same length at every basis.
+pub(crate) fn point_margin(d: Dimension) -> Dimension {
+    let points = match &d {
+        Dimension::Calc(0.0, px) => Some(*px),
+        Dimension::Compare(c) => c
+            .tree(|node| match node {
+                Node::Sum(terms) => match terms.as_slice() {
+                    [Node::Value(0.0, Unit::Percent), Node::Value(px, Unit::Px)] => {
+                        Some(narrow(*px))
+                    }
+                    _ => None,
+                },
+                _ => None,
+            })
+            .flatten(),
+        _ => None,
+    };
+    points.map_or(d, Dimension::Points)
+}
+
 /// The compact form of `env()` plus points, where one holds it.
 fn env_dimension(term: EnvTerm, plus: f32) -> Option<Dimension> {
     Some(match term {

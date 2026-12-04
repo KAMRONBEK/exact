@@ -1023,3 +1023,108 @@ test('warm web reuse validates env! dependencies, build-script inputs and compil
     expect(takeWarmGame(app,out,env)).toBe(false);
   } finally { rmSync(dir,{recursive:true,force:true}); }
 }, 30000);
+
+test('binary data files inside game crates are proof inputs, while crate test fixtures and root bins stay excluded', () => {
+  const root = mkdtempSync(resolve(tmpdir(), 'proof-crate-bin-'));
+  const app = resolve(root, 'game/games/sample');
+  try {
+    writeFixtureFile(app, 'logic/Cargo.toml', '[package]\nname = "sample-logic"\nversion = "0.1.0"\n');
+    writeFixtureFile(app, 'render/Cargo.toml', '[package]\nname = "sample-render"\nversion = "0.1.0"\n');
+    writeFixtureFile(app, 'logic/src/sine.bin', Buffer.from([0x00, 0xff, 0xfe, 0x80]));
+    writeFixtureFile(app, 'logic/data/table.bin', Buffer.from([0x01, 0x02, 0x03]));
+    writeFixtureFile(app, 'logic/tests/fixtures/ref.bin', 'ref');
+    writeFixtureFile(app, 'render/data/lut.bin', 'lut');
+    writeFixtureFile(app, 'render/tests/fixture.bin', 'test');
+    writeFixtureFile(app, 'render/examples/demo.bin', 'demo');
+    writeFixtureFile(app, 'data/lut.bin', 'data-lut');
+    writeFixtureFile(app, 'gpu/lut.bin', 'gpu-lut');
+    writeFixtureFile(app, 'scratch.bin', 'scratch');
+    const files = proofInputFiles(root, app);
+    for (const kept of [
+      'game/games/sample/logic/src/sine.bin',
+      'game/games/sample/logic/data/table.bin',
+      'game/games/sample/render/data/lut.bin',
+      'game/games/sample/data/lut.bin',
+      'game/games/sample/gpu/lut.bin',
+    ]) expect(files).toContain(kept);
+    for (const dropped of [
+      'game/games/sample/logic/tests/fixtures/ref.bin',
+      'game/games/sample/render/tests/fixture.bin',
+      'game/games/sample/render/examples/demo.bin',
+      'game/games/sample/scratch.bin',
+    ]) expect(files).not.toContain(dropped);
+
+    // Mutating logic/data/*.bin changes gpu/authored/all but not host; mutating data/*.bin changes both gpu and host.
+    const before = proofInputs(root, app);
+    writeFixtureFile(app, 'logic/data/table.bin', Buffer.from([0x01, 0x02, 0x04]));
+    const afterLogic = proofInputs(root, app);
+    expect(afterLogic.all).not.toBe(before.all);
+    expect(afterLogic.authored).not.toBe(before.authored);
+    expect(afterLogic.gpu).not.toBe(before.gpu);
+    expect(afterLogic.host).toBe(before.host);
+
+    writeFixtureFile(app, 'data/lut.bin', 'data-lut-v2');
+    const afterData = proofInputs(root, app);
+    expect(afterData.gpu).not.toBe(afterLogic.gpu);
+    expect(afterData.host).not.toBe(afterLogic.host);
+  } finally { rmSync(root, {recursive:true, force:true}); }
+});
+
+test('lintGame lints render --lib by default (for proof snapshots) and --all-targets when renderTests is true', async () => {
+  const { gameDefaults, lintGame, prepareGame } = await import('./app/shells.mjs');
+  const { snapshot } = await import('./proof-snapshot.mjs');
+  const sdk = resolve(import.meta.dir, '..');
+  const dir = mkdtempSync(resolve(tmpdir(), 'proof-render-lint-'));
+  const snapRoot = resolve(dir, 'snap');
+  try {
+    const app = resolve(dir, 'sample');
+    writeFixtureFile(app, 'app.contract', 'component App\n  view\n    text "hi"\n');
+    writeFixtureFile(app, 'app.json', JSON.stringify({
+      game: { render: { crate: 'sample-render', hooks: 'sample_render::SampleHooks' } },
+    }, null, 2) + '\n');
+    writeFixtureFile(app, 'proof.mjs', 'export {};\n');
+    writeFixtureFile(app, 'pins.json', '{}\n');
+    writeFixtureFile(app, 'logic/Cargo.toml', '[package]\nname = "sample-logic"\nversion = "0.1.0"\nedition = "2021"\nworkspace = "../.shells"\n\n[dependencies]\nexact-game.workspace = true\n');
+    writeFixtureFile(app, 'logic/src/lib.rs', [
+      'use exact_game::{Args, Game, Input, World};',
+      'pub const LUT: &[u8] = include_bytes!("../data/lut.bin");',
+      '#[derive(Args, Default)] pub struct Options {}',
+      'pub struct Sample;',
+      'impl Game for Sample {',
+      '  const ID: &\'static str = "sample";',
+      '  type Args = Options;',
+      '  fn setup(_: &mut World, _: &Options) { let _ = LUT; }',
+      '  fn tick(_: &mut World, _: &Input, _: &Options) {}',
+      '}',
+    ].join('\n') + '\n');
+    writeFixtureFile(app, 'logic/data/lut.bin', Buffer.from([0x00, 0xff, 0x7f, 0x80]));
+    writeFixtureFile(app, 'logic/tests/fixtures/ref.bin', Buffer.from([1, 2, 3, 4]));
+    writeFixtureFile(app, 'render/Cargo.toml', '[package]\nname = "sample-render"\nversion = "0.1.0"\nedition = "2021"\nworkspace = "../.shells"\n\n[dependencies]\nexact-game-render.workspace = true\n');
+    writeFixtureFile(app, 'render/src/lib.rs', [
+      '#[derive(Default)] pub struct SampleHooks;',
+      'impl exact_game_render::Hooks for SampleHooks {}',
+      '#[cfg(test)]',
+      'mod tests {',
+      '  #[test]',
+      '  fn uses_excluded_fixture() { assert_eq!(include_bytes!("../../logic/tests/fixtures/ref.bin").len(), 4); }',
+      '}',
+    ].join('\n') + '\n');
+
+    const record = snapshot(sdk, app, snapRoot);
+    // Binary bytes are copied verbatim into the proof snapshot, while tests/ fixtures are excluded.
+    expect(readFileSync(resolve(record.src, 'logic/data/lut.bin'))).toEqual(Buffer.from([0x00, 0xff, 0x7f, 0x80]));
+    expect(existsSync(resolve(record.src, 'logic/tests/fixtures/ref.bin'))).toBe(false);
+
+    const game = gameDefaults(record.src).game;
+    const targetDir = process.env.CARGO_TARGET_DIR ?? resolve(sdk, 'target');
+    const env = { ...process.env, CARGO_TARGET_DIR: targetDir, CARGO_BUILD_BUILD_DIR: process.env.CARGO_BUILD_BUILD_DIR ?? targetDir };
+    prepareGame(record.src, game, resolve(sdk, 'game'), { env });
+    // Default (renderTests: false) lints only --lib so proof snapshots without tests/ fixtures succeed.
+    expect(() => lintGame(record.src, game, { env })).not.toThrow();
+    // Explicit renderTests: true runs --all-targets, which fails on the missing test fixture in the snapshot.
+    expect(() => lintGame(record.src, game, { env, renderTests: true })).toThrow('render lints refused');
+    // Library warnings are still caught even when renderTests is false.
+    writeFixtureFile(record.src, 'render/src/lib.rs', '#[derive(Default)] pub struct SampleHooks;\nimpl exact_game_render::Hooks for SampleHooks {}\npub fn unused_warn() { let unused = 1; }\n');
+    expect(() => lintGame(record.src, game, { env })).toThrow('render lints refused');
+  } finally { rmSync(dir, {recursive:true, force:true}); }
+}, 120_000);

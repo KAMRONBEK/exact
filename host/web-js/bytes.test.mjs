@@ -20,6 +20,9 @@ test('a production hello page ships no input chunk and still mounts', async () =
     for (const text of ['invalid router value', 'a router verb or read of an invalid router', 'data-exact-scroll-locked', 'data-exact-page-held', 'Math.sqrt(439)']) {
       expect(entry).not.toContain(text);
     }
+    // The launch epoch, the agent's seed and the launch URL they and agent mode read (clock.js): a plan with no Rust
+    // module that imports the clock or the seed links neither, and a release asks no launch URL.
+    for (const text of ['epochAtZero', '[::1]', 'getEntriesByType']) expect(entry).not.toContain(text);
     const size = file => {
       const code = readFileSync(resolve(dir, file));
       return brotliCompressSync(code, { params: { [constants.BROTLI_PARAM_QUALITY]: 11, [constants.BROTLI_PARAM_SIZE_HINT]: code.length } }).length;
@@ -55,8 +58,9 @@ test('the production starter stays within its entry ceiling and its header butto
     const bytes = brotliCompressSync(entry, { params: {
       [constants.BROTLI_PARAM_QUALITY]: 11, [constants.BROTLI_PARAM_SIZE_HINT]: entry.length,
     } }).length;
-    // scripts/metrics.mjs JS_TARGET_BYTES `starter.entry`: the production artifact, compressed as it ships.
-    expect(bytes).toBeLessThanOrEqual(56766);
+    // scripts/metrics.mjs JS_TARGET_BYTES `starter.entry`: the production artifact, compressed as it ships. A copy of
+    // that row, which a change to the row changes with it.
+    expect(bytes).toBeLessThanOrEqual(58340);
     expect(entry.toString()).not.toContain('focus window');
     expect(entry.toString()).not.toContain('clipboard');
     expect(entry.toString()).not.toContain('vibrate');

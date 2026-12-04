@@ -1293,6 +1293,7 @@ impl Loader<'_> {
             names.names.extend(from.names);
             names.sources.extend(from.sources);
             names.written.extend(from.written);
+            names.margin_values.extend(from.margin_values);
         }
         let faces = |font: &contract_syntax::FontDecl| {
             let mut faces: Vec<_> = font

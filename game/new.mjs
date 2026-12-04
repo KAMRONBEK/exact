@@ -1368,13 +1368,16 @@ function updateApp(dir, name, { without = null, with: platforms = [] } = {}) {
     return message;
   };
   // A game has no workspace of its own (the bake generates .shells/): its runner and notes are all there is to rewrite.
-  if (existsSync(resolve(dir, 'app.contract')) && !existsSync(resolve(dir, 'Cargo.toml')) && gameDefaults(dir)) {
+  const defaults = existsSync(resolve(dir, 'app.contract')) && !existsSync(resolve(dir, 'Cargo.toml')) ? gameDefaults(dir) : null;
+  if (defaults) {
     if (without || platforms.length) throw new Error('update --with and --without: a game\'s hosts are its bake\'s (game/README.md), not platforms of its own');
-    const notes = [...writeCommands(dir, name, {game:true}), ...updateScaffold(dir), ...updateNotes(dir, name, {game:true})];
+    const crate = typeof defaults.game?.crate === 'string' ? defaults.game.crate : '';
+    const gameName = crate.endsWith('-logic') && crate.length > '-logic'.length ? crate.slice(0, -'-logic'.length) : name;
+    const notes = [...writeCommands(dir, gameName, {game:true}), ...updateScaffold(dir), ...updateNotes(dir, gameName, {game:true})];
     if (editorTasks(dir, {game:true})) notes.push('.vscode/tasks.json');
     let drift = null;
     try {
-      gameShells(dir, gameDefaults(dir).game, resolve(ROOT, 'game'));
+      gameShells(dir, defaults.game, resolve(ROOT, 'game'));
       drift = capturedLockDrift(dir);
     } catch { /* The next build says what is wrong. */ }
     return finish(`${notes.length ? `Updated ${dir}: ${notes.join(', ')}` : `Up to date: ${dir}`}${drift ? `\n${drift}` : ''}`);

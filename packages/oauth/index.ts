@@ -144,9 +144,11 @@ export interface OAuthSignOut {
   endSession?: boolean;
 }
 
-/** A failed authorized request. A resource source that throws it keeps its last answer (LLP 1016 D4). */
+/** A failed authorized request. A resource source that throws it keeps its last answer (LLP 1016 D4) and exposes a nonempty `code` as `failure(x).code` via `reason`. */
 export class OAuthError extends Error {
   code: string;
+  /** What `failure(x).reason` reads (and `failure(x).code` when nonempty): the same code. */
+  reason: string;
   status: number;
   retryable: boolean;
   /** The person must sign in again. */
@@ -155,6 +157,7 @@ export class OAuthError extends Error {
     super(message);
     Object.defineProperty(this, 'name', { value: 'OAuthError', writable: true, configurable: true });
     this.code = code;
+    this.reason = code;
     this.status = status;
     this.retryable = retryable;
     this.signedOut = signedOut;

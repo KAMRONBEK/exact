@@ -152,6 +152,9 @@ impl<G: Game, P: Executor, const ASSETS: bool, H: crate::Hooks> WorldSurface<G, 
                 "asset `{name}`: this module has no model support; declare game.assets"
             ))
         };
+        if let Some(&name) = H::TEXTURES.first() {
+            return Err(missing(name));
+        }
         if let Some(name) = G::ASSETS.iter().copied().find(|name| {
             Some(*name) != G::LEVEL.map(|level| level.name) && !name.ends_with(".sound")
         }) {
@@ -382,14 +385,7 @@ impl<G: Game, P: Executor, const ASSETS: bool, H: crate::Hooks> Surface
                 return exact_gpu::AssetChanges::default();
             }
         }
-        if let Some(sim) = &mut self.sim {
-            // What the renderer draws stays resident: a model an entity keeps
-            // drawing until the one its Mesh names can draw.
-            match &self.render {
-                Some((_, feed)) => sim.hold_assets(feed.drawn_assets()),
-                None => sim.hold_assets(&Default::default()),
-            }
-        }
+        self.hold_surface_assets();
         let requests = self.sim.as_mut().map_or_else(Vec::new, Sim::take_assets);
         let retired = self
             .sim

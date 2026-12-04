@@ -66,7 +66,7 @@ function streamTiming(start) {
     messageRate: +(r.messages / seconds).toFixed(2), commitRate: +(r.commits / seconds).toFixed(2), decodeRate: +(r.decodes / seconds).toFixed(2), busy: +(r.busy / 1000 / seconds).toFixed(4), toEntry: pct(r.toEntry), toDecode: pct(r.toDecode), toCommit: pct(r.toCommit) })) };
 }
 import { observe } from './check.js';
-import { faultOp, faultsJson, setFaultLog } from '../web/faults.js';
+import { faultOp, faultOperationError, faultsJson, setFaultLog } from '../web/faults.js';
 import { Open } from './held.js';
 
 function dropStreams(prefix) {
@@ -755,7 +755,23 @@ export function install(exact, { passive = false } = {}) {
           return { error: e.message, ...(e.malformed === true ? { malformed: true } : {}) };
         }
       }
-      case 'prefer': { if (req.faults) { if ('dropStream' in req.faults) return dropStreams(req.faults.dropStream); globalThis.__exactSourceTypes = sourceTypes; const out = faultOp(req.faults); if (req.faults.answerSource !== undefined && !out.error) exact.commit(() => { for (const r of exact.resources) if (r.source === req.faults.answerSource) sourceChanged(r, 'answer source'); }, 'answer source'); if ('release' in req.faults && !out.error) return (async () => { await Promise.resolve(); await Promise.resolve(); return { faults: faultsJson() }; })(); return out; } if (req.extension || req.permission) return exact.extensions ? exact.extensions.prefer(req, "drive") : { error: 'prefer: this app reads no module' }; if (req.midi) return exact.midi ? exact.midi.prefer(req.midi) : { error: 'prefer midi: this plan keeps no MIDI queue' }; const pins = Object.entries(req.mode ?? {}), why = req.mode && (exact.modes ? exact.modes.check(pins) : pins.length > 0 && `${pins.map(([a, v]) => `\`${a}=${v}\``).join(" ")} names an axis or value the app's design lacks, or an axis twice`); if (why) return { error: `prefer mode: ${why}` }; try { const facts = (exact.page ?? ownPage()).prefer(req.page ?? {}); if (req.page?.['root-font-size'] !== undefined) dispatchEvent(new Event('resize')); if (req.page?.['visibility-state'] !== undefined) exact.foreground?.(facts['visibility-state'] !== 'hidden'); const fold = !req.fold ? foldEnv() : exact.fold ? exact.fold.prefer(req.fold) : preferFold(Object.keys(req.fold).length ? req.fold : null); const display = req.media?.['display-mode']; if (display != null) (exact.displayMode?.prefer ?? preferDisplayMode)(display); if (req.mode) exact.modes?.set(pins); if (req.fold) dispatchEvent(new Event(FOLD_EVENT)); return { page: facts, fold, ...(req.mode ? { mode: exact.modes?.read() ?? {} } : {}) }; } catch (e) { return { error: e.message, ...(e.malformed === true ? { malformed: true } : {}) }; } } // @ref LLP 1121 D13 — the mode group: checked before any fact is set, set after the rest
+      case 'prefer': {
+        const faults = req.faults;
+        if (faults) {
+          const refused = faultOperationError(faults, true);
+          if (refused) return refused;
+          if ('dropStream' in faults) return dropStreams(faults.dropStream);
+          globalThis.__exactSourceTypes = sourceTypes;
+          const out = faultOp(faults);
+          if (faults.answerSource !== undefined && !out.error) exact.commit(() => {
+            for (const r of exact.resources) if (r.source === faults.answerSource) sourceChanged(r, 'answer source');
+          }, 'answer source');
+          if (!('release' in faults) || out.error) return out;
+          await Promise.resolve();
+          await Promise.resolve();
+          return { faults: faultsJson() };
+        }
+        if (req.extension || req.permission) return exact.extensions ? exact.extensions.prefer(req, "drive") : { error: 'prefer: this app reads no module' }; if (req.midi) return exact.midi ? exact.midi.prefer(req.midi) : { error: 'prefer midi: this plan keeps no MIDI queue' }; const pins = Object.entries(req.mode ?? {}), why = req.mode && (exact.modes ? exact.modes.check(pins) : pins.length > 0 && `${pins.map(([a, v]) => `\`${a}=${v}\``).join(" ")} names an axis or value the app's design lacks, or an axis twice`); if (why) return { error: `prefer mode: ${why}` }; try { const facts = (exact.page ?? ownPage()).prefer(req.page ?? {}); if (req.page?.['root-font-size'] !== undefined) dispatchEvent(new Event('resize')); if (req.page?.['visibility-state'] !== undefined) exact.foreground?.(facts['visibility-state'] !== 'hidden'); const fold = !req.fold ? foldEnv() : exact.fold ? exact.fold.prefer(req.fold) : preferFold(Object.keys(req.fold).length ? req.fold : null); const display = req.media?.['display-mode']; if (display != null) (exact.displayMode?.prefer ?? preferDisplayMode)(display); if (req.mode) exact.modes?.set(pins); if (req.fold) dispatchEvent(new Event(FOLD_EVENT)); return { page: facts, fold, ...(req.mode ? { mode: exact.modes?.read() ?? {} } : {}) }; } catch (e) { return { error: e.message, ...(e.malformed === true ? { malformed: true } : {}) }; } } // @ref LLP 1121 D13 — the mode group: checked before any fact is set, set after the rest
       default: return { error: `${req.op} is not carried by the JS target` };
     }
   };

@@ -12,7 +12,9 @@ pub(crate) mod metrics;
 mod pipelines;
 mod targets;
 pub(crate) use materials::MaterialBindings;
-pub use materials::{CustomMaterial, MaterialGpu, MATERIAL_SHADOWS_WGSL, MATERIAL_WGSL};
+pub use materials::{
+    CustomMaterial, MaterialGpu, TextureGpu, MATERIAL_SHADOWS_WGSL, MATERIAL_WGSL,
+};
 pub use pipelines::Pipelines;
 pub(crate) use targets::{FrameBinding, HookTargets};
 
@@ -410,6 +412,10 @@ pub trait Hooks: Default {
     /// Job types this GPU module can dispatch in a worker.
     /// Duplicate names are logged once on the web and leave the module's queues inline.
     const REMOTE: &'static [crate::RemoteJob] = &[];
+    /// Declared `.tex` asset names this hook samples directly through
+    /// [`MaterialGpu::texture`]. The surface keeps them presented on the first
+    /// live frame and across picture replacements without needing a dummy `Sprite`.
+    const TEXTURES: &'static [&'static str] = &[];
     /// Allocate/resize resources, extract immutable world data, and upload uniforms.
     fn prepare(
         &mut self,

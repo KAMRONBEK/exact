@@ -166,8 +166,7 @@ pub(super) fn load(
         }
     }
     if !errors.is_empty() {
-        errors.truncate(super::MAX_DIAGNOSTICS);
-        return Err(errors);
+        return Err(CompileError::distinct(errors, crate::MAX_DIAGNOSTICS));
     }
     Ok(Some(Arc::new(Strings { base, tables })))
 }

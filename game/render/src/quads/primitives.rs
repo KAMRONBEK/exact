@@ -37,7 +37,6 @@ impl Primitives {
         let materials = w.components::<Material>();
         let tints = w.components::<exact_game::Tint>();
         let glows = w.components::<Glow>();
-        let viewmodels = w.components::<exact_game::ViewModel>();
         feed_with_pose(
             w,
             &poses,
@@ -106,7 +105,7 @@ impl Primitives {
                 p.triangles = triangles();
                 p.mesh.clone_from(&item.value);
             }
-            p.viewmodel = viewmodels.has(item.entity);
+            p.viewmodel = item.viewmodel;
             p.poses = item.poses;
             p.material = *material;
             if let Some(tint) = tints.get(item.entity) {
@@ -151,7 +150,10 @@ impl Primitives {
                 * (matrix.x_axis.truncate().length_squared()
                     + matrix.y_axis.truncate().length_squared()
                     + matrix.z_axis.truncate().length_squared()).sqrt();
-            if cull && !crate::cull::sphere_visible(camera, matrix.w_axis.truncate(), reach) {
+            if cull
+                && !p.viewmodel
+                && !crate::cull::sphere_visible(camera, matrix.w_axis.truncate(), reach)
+            {
                 continue;
             }
             let glow = p

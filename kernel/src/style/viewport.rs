@@ -131,6 +131,11 @@ impl ViewportUnit {
             Self::Cqmax => cw.max(ch),
         }
     }
+
+    /// Resolve `n` of this unit to pixels under `env`, matching `Dimension::resolve`.
+    pub fn resolve_px(self, n: f32, env: &Env) -> f32 {
+        super::calc::narrow(f64::from(self.basis(env)) * f64::from(n) / 100.0)
+    }
 }
 
 pub(super) fn parse(text: &str) -> Option<Dimension> {

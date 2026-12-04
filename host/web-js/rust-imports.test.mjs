@@ -1,16 +1,21 @@
 // Closed 4-import deterministic host table for Rust Wasm data modules across
-// module.mjs, rust-data.js, and host/web/rust-glue.js (LLP 1069.005 D5, expo/exact#2840).
+// module.mjs, rust-host.js, and host/web/rust-glue.js (LLP 1069.005 D5, expo/exact#2840).
 import { test, expect } from 'bun:test';
-import { copyFileSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { resolve } from 'node:path';
+import { dirname, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { checkWasmModuleImports, moduleGrants } from './module.mjs';
+import { chromium, suiteBrowser } from '../../scripts/agent-launch.mjs';
+import { need } from '../../scripts/coverage.mjs';
+import { builtFile } from './content-names.mjs';
+import { checkWasmModuleImports, givenModule, moduleGrants, moduleHostImports, webCompiler } from './module.mjs';
 import { usesWasmGetrandom } from '../../scripts/cargo-dep-info.mjs';
 import { rustRuntime } from '../web/rust-glue.js';
 
 const ROOT = resolve(import.meta.dir, '../..');
 const ABI = 13;
+const chromeTest = need('chrome', chromium().unavailable);
 
 // Minimal Wasm binary encoder for focused import-table tests (no external wat binary required).
 const leb = n => { const out = []; do { let b = n & 0x7f; n >>>= 7; if (n) b |= 0x80; out.push(b); } while (n); return out; };
@@ -45,14 +50,18 @@ function encodeNumberReply(val = 0) {
   return [...buf];
 }
 
-// Build a valid ABI 12 Wasm module that imports all 4 closed host functions and:
+// The closed table, in the order `abiModuleWithImports` imports it (function indices 0..3).
+const HOST_TABLE = [['exact_data', 'random'], ['exact_data', 'agent_seed'], ['exact_clock', 'now'], ['exact_clock', 'epoch']];
+
+// Build a valid ABI 12 Wasm module that imports all 4 closed host functions (or only the first `imported`, defining
+// the rest in their places, each answering 0) and:
 // - op 0 -> meta("test.imports", "secret.keep k")
 // - op 1/2 -> unit
 // - op 3 -> if source first char == 'g' grows memory by 1 page then draws 16 bytes into page 1;
 //           if 'b' draws 65537 bytes (refused); if 'o' draws OOB; if 't' traps;
 //           else draws 16 bytes + reads agent_seed + returns epoch() + now()
 // - op 5 -> calls exact_clock.now() (refused in overlay)
-function abiModuleWithImports() {
+function abiModuleWithImports(imported = 4) {
   const meta = encodeMeta('test.imports', 'secret.keep k');
   const unit = encodeUnit();
   const ans = encodeNumberReply(0);
@@ -74,15 +83,11 @@ function abiModuleWithImports() {
     0x60, 3, 0x7f, 0x7f, 0x7f, 1, 0x7f,
   ]);
   // Imports (func indices 0..3): random=0, seed=1, now=2, epoch=3
-  const imports = sec(2, [
-    4,
-    ...str('exact_data'), ...str('random'), 0x00, 0,
-    ...str('exact_data'), ...str('agent_seed'), 0x00, 1,
-    ...str('exact_clock'), ...str('now'), 0x00, 1,
-    ...str('exact_clock'), ...str('epoch'), 0x00, 1,
-  ]);
-  // Defined funcs (indices 4..11): abi=4, create=5, destroy=6, alloc=7, dealloc=8, call=9, out=10, out_len=11
-  const funcs = sec(3, [8, 2, 2, 3, 4, 0, 5, 4, 4]);
+  const imports = sec(2, [imported, ...HOST_TABLE.slice(0, imported).flatMap(([module, name], i) => [...str(module), ...str(name), 0x00, i ? 1 : 0])]);
+  // Defined funcs: those of 1..3 not imported, then (indices 4..11) abi=4, create=5, destroy=6, alloc=7, dealloc=8,
+  // call=9, out=10, out_len=11
+  const defined = 4 - imported;
+  const funcs = sec(3, [defined + 8, ...Array(defined).fill(1), 2, 2, 3, 4, 0, 5, 4, 4]);
   const memory = sec(5, [1, 0x00, 1]);
   // Globals: 0=$out (mut i32), 1=$len (mut i32)
   const globals = sec(6, [2, 0x7f, 1, 0x41, 0, 0x0b, 0x7f, 1, 0x41, 0, 0x0b]);
@@ -151,7 +156,8 @@ function abiModuleWithImports() {
     ...i32Const(256), 0x24, 0, ...i32Const(ans.length), 0x24, 1, ...i32Const(0),
   ];
   const code = sec(10, [
-    8,
+    defined + 8,
+    ...Array(defined).fill(body([0], [0x44, 0, 0, 0, 0, 0, 0, 0, 0])).flat(), // f64.const 0
     ...body([0], i32Const(ABI)),
     ...body([0], i32Const(1)),
     ...body([0], []),
@@ -180,6 +186,8 @@ test('checkWasmModuleImports permits only the closed 4-import table and gives ac
   expect(() => checkWasmModuleImports(minimalImportModule([
     ['wasi_snapshot_preview1', 'fd_write', 0],
   ]), 'demo.wasm')).toThrow(/wasi_snapshot_preview1\.fd_write/);
+  // A module named as a member of `Object.prototype` is no member of the table.
+  expect(() => checkWasmModuleImports(minimalImportModule([['constructor', 'keys', 1]]), 'demo.wasm')).toThrow(/constructor\.keys/);
 });
 
 test('moduleGrants inspects a module using the closed 4-import table', async () => {
@@ -191,12 +199,91 @@ test('moduleGrants inspects a module using the closed 4-import table', async () 
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
-test('rust-data.js wires closed 4-import table across initial load, memory.grow, tainting, overlay refusal and trap recovery', async () => {
+test('moduleHostImports names the loader with the table for a module that imports any of it, and the clock for one that imports the seed or the clock', () => {
+  const dir = mkdtempSync(resolve(tmpdir(), 'exact-wasm-host-imports-'));
+  try {
+    const of = imports => {
+      writeFileSync(resolve(dir, 'app.module.wasm'), minimalImportModule(imports));
+      const { loader, clock } = moduleHostImports(resolve(dir, 'app.module.wasm'));
+      return { loader, clock };
+    };
+    expect(of([])).toEqual({ loader: 'rust-data.js', clock: false });
+    expect(of([['exact_data', 'random', 1]])).toEqual({ loader: 'rust-host.js', clock: false });
+    expect(of([['exact_data', 'agent_seed', 2]])).toEqual({ loader: 'rust-host.js', clock: true });
+    expect(of([['exact_clock', 'now', 2]])).toEqual({ loader: 'rust-host.js', clock: true });
+    expect(of([['exact_data', 'random', 1], ['exact_clock', 'epoch', 2]])).toEqual({ loader: 'rust-host.js', clock: true });
+    expect(() => of([['wbg', 'agent_seed', 2]])).toThrow(/wbg\.agent_seed/);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('givenModule reads the module under `--data` before the bake\'s, and in a release the bake\'s first where it has one', () => {
+  const dir = mkdtempSync(resolve(tmpdir(), 'exact-given-module-'));
+  try {
+    const at = name => resolve(dir, name, 'rust/wasm/app.module.wasm'), [data, bake, bare] = ['data', 'bake', 'bare'].map(name => resolve(dir, name));
+    for (const name of ['data', 'bake']) { mkdirSync(dirname(at(name)), { recursive: true }); writeFileSync(at(name), ''); }
+    expect(givenModule(data, bake, false)).toBe(at('data'));
+    expect(givenModule(data, bake, true)).toBe(at('bake'));
+    expect(givenModule(data, bare, true)).toBe(at('data'));
+    expect(givenModule(null, bake, false)).toBe(at('bake'));
+    // A `--data` with no module is not passed over for the bake's: the build compiles the app's.
+    expect(givenModule(bare, bake, false)).toBe(null);
+    expect(givenModule(null, null, true)).toBe(null);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+// rust-host.js answers the seed and the clock off the runtime link, which rust-link.js fills in an entry whose module
+// imports one (LLP 1047.002 D4.3): the build links both by the module's imports, and the page reads the launch's.
+// rust-module-load.test.mjs has the build of a module that imports nothing.
+chromeTest('an entry links the seed and the launch epoch where its Rust module imports them, and answers them from the launch', async () => {
+  if (webCompiler().cmd === 'cargo') throw new Error('build the compiler first: cargo build -p exact-web-js');
+  const dir = mkdtempSync(resolve(ROOT, 'target/rust-link-'));
+  let browser, server;
+  try {
+    writeFileSync(resolve(dir, 'app.json'), JSON.stringify({ name: 'Link', app: { id: 'test.imports', name: 'Link' }, rust: { data: { crate: 'link-data', type: 'link_data::Link', source: 'link_data::Link' } } }));
+    // The module answers a source by its name's first letter: `g…` the seed, any other the epoch and the clock.
+    writeFileSync(resolve(dir, 'app.contract'), 'component App\n  resource grow = grow() as shape number\n  resource valid = valid() as shape number\n  view\n    column\n      text `${grow}` testId="seed"\n      text `${valid}` testId="epoch"\n');
+    const build = (name, imported, ...flags) => {
+      const data = resolve(dir, name), out = resolve(dir, `${name}-dist`);
+      mkdirSync(resolve(data, 'rust/wasm'), { recursive: true });
+      writeFileSync(resolve(data, 'rust/wasm/app.module.wasm'), abiModuleWithImports(imported));
+      const built = spawnSync(process.execPath, ['host/web-js/build.mjs', 'rust-link', '--data', data, '--out', out, '--render', 'none', ...flags], { cwd: ROOT, env: { ...process.env, EXACT_APP_DIR: dir }, encoding: 'utf8' });
+      expect(built.status, built.stdout + built.stderr).toBe(0);
+      return out;
+    };
+    const entry = out => readFileSync(resolve(out, builtFile(out, 'app.js')), 'utf8');
+    // `epochAtZero` is the launch epoch's own read (clock.js `launchEpoch`). The second module imports the entropy draw
+    // alone, which reads nothing of the runtime's. Both import from the table, which each page ships.
+    const clock = build('clock', 4, '--production'), entropy = build('entropy', 1, '--production');
+    expect(entry(clock)).toContain('epochAtZero');
+    expect(entry(entropy)).not.toContain('epochAtZero');
+    for (const out of [clock, entropy]) {
+      expect(readdirSync(out).filter(f => f.endsWith('.js')).some(f => readFileSync(resolve(out, f), 'utf8').includes('overlay must be deterministic'))).toBe(true);
+    }
+    const dist = build('driven', 4);
+    // A release over a bake ships the bake's module, whatever `--data` holds, so it links what that one imports.
+    expect(entry(build('over', 1, '--production', '--plan', resolve(dist, 'app.plan')))).toContain('epochAtZero');
+    server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch(request) {
+      const path = new URL(request.url).pathname;
+      return new Response(Bun.file(resolve(dist, path === '/' ? 'index.html' : path.slice(1))));
+    } });
+    browser = await suiteBrowser();
+    const page = await browser.newPage(), errors = [];
+    page.on('pageerror', error => errors.push(error.message));
+    await page.goto(`${server.url.href}?agent&seed=7&epoch=1000`);
+    await page.waitForFunction(() => document.querySelector('[data-testid="seed"]')?.textContent === '7');
+    expect(await page.getByTestId('epoch').textContent()).toBe('1000');
+    expect(errors).toEqual([]);
+  } finally {
+    await browser?.close(); server?.stop(true); rmSync(dir, { recursive: true, force: true });
+  }
+}, 120_000);
+
+test('rust-host.js wires closed 4-import table across initial load, memory.grow, tainting, overlay refusal and trap recovery, and rust-data.js alone refuses a module that imports any of it', async () => {
   const dir = mkdtempSync(resolve(tmpdir(), 'exact-rust-data-imports-'));
   const prevEntropy = globalThis.__exactAmbientEntropy;
   const prevClock = globalThis.__exactClock;
   try {
-    for (const name of ['rust-data.js', 'held.js', 'rt-link.js']) {
+    for (const name of ['rust-data.js', 'rust-host.js', 'held.js', 'rt-link.js']) {
       copyFileSync(resolve(ROOT, 'host/web-js', name), resolve(dir, name));
     }
     writeFileSync(resolve(dir, 'admission.js'), 'export const admitsSecret = () => true; export const createRequestExecutor = () => async () => ({}); export const fetchHostAsset = async () => { throw new Error("unused"); }; export const sameGrantDeclaration = () => true;\n');
@@ -204,13 +291,13 @@ test('rust-data.js wires closed 4-import table across initial load, memory.grow,
     writeFileSync(resolve(dir, 'http-body.js'), 'export const boundedHttpBody = async () => new Uint8Array(); export const longPollRefusal = () => null; export const streamed = async () => ({});\n');
     const { rt } = await import(pathToFileURL(resolve(dir, 'rt-link.js')).href);
     Object.assign(rt, { clock: { now: 125, agent: true }, time() {}, agentSeed: () => 42, epoch: () => 1767225600000, journal: [] });
-    const { install } = await import(pathToFileURL(resolve(dir, 'rust-data.js')).href);
-    const bytes = abiModuleWithImports();
+    const { install } = await import(pathToFileURL(resolve(dir, 'rust-host.js')).href);
+    const bytes = abiModuleWithImports(), load = async p => p.endsWith('.wasm') ? bytes.buffer.slice(0) : new ArrayBuffer(0);
     let entropyCalls = 0, clockCalls = 0;
     globalThis.__exactAmbientEntropy = () => { entropyCalls++; };
     globalThis.__exactClock = () => { clockCalls++; };
     const data = { q: [] };
-    await install(data, { valid: '|n', grow: '|n', big: '|n', oob: '|n', trap: '|n' }, async p => p.endsWith('.wasm') ? bytes.buffer.slice(0) : new ArrayBuffer(0));
+    await install(data, { valid: '|n', grow: '|n', big: '|n', oob: '|n', trap: '|n' }, load);
 
     const store = { map: new Map(), set() {} };
     expect(data.answer('valid', [], store, 'valid').v).toBe(1767225600125);
@@ -231,6 +318,17 @@ test('rust-data.js wires closed 4-import table across initial load, memory.grow,
     expect(() => data.answer('trap', [], store, 'trap')).toThrow();
     rt.clock.now = 500;
     expect(data.answer('valid', [], store, 'valid').v).toBe(1767225600500);
+
+    // A page whose module imported nothing when it was built installs it with rust-data.js alone, which has no table
+    // and names each import it refuses.
+    const alone = await import(pathToFileURL(resolve(dir, 'rust-data.js')).href);
+    await expect(alone.install({ q: [] }, {}, load)).rejects.toThrow('Rust module has unsupported imports: exact_data.random, exact_data.agent_seed, exact_clock.now, exact_clock.epoch');
+    // The table refuses by name a module named as a member of `Object.prototype`, and, in an entry that linked no
+    // answer to the seed and the clock (rust-link.js), a module that imports them.
+    const odd = minimalImportModule([['constructor', 'keys', 1]]);
+    await expect(install({ q: [] }, {}, async p => p.endsWith('.wasm') ? odd.buffer.slice(0) : new ArrayBuffer(0))).rejects.toThrow('Rust module has unsupported imports: constructor.keys');
+    delete rt.epoch;
+    await expect(install({ q: [] }, {}, load)).rejects.toThrow('Rust module has unsupported imports: exact_data.agent_seed, exact_clock.now, exact_clock.epoch');
   } finally {
     globalThis.__exactAmbientEntropy = prevEntropy;
     globalThis.__exactClock = prevClock;
@@ -243,9 +341,13 @@ test('host/web/rust-glue.js wires closed 4-import table and refuses overlay ambi
   const runtime = rustRuntime(() => mem, { agentSeed: () => 99, clockNow: () => 250, clockEpoch: () => 1000 });
   const write = bytes => { new Uint8Array(mem.buffer, 0, bytes.length).set(bytes); return bytes.length; };
 
-  // Disallowed import returns 0 (load refused).
-  const bad = minimalImportModule([['wbg', '__wbindgen_throw', 1]]);
-  expect(runtime.load(0, write(bad), ABI)).toBe(0);
+  // Disallowed import returns 0 (load refused), and the console names it, a member of `Object.prototype` too.
+  const said = [], error = console.error;
+  console.error = (...parts) => said.push(parts.join(' '));
+  try {
+    for (const bad of [['wbg', '__wbindgen_throw', 1], ['constructor', 'keys', 1]]) expect(runtime.load(0, write(minimalImportModule([bad])), ABI)).toBe(0);
+  } finally { console.error = error; }
+  expect(said.map(line => line.split('unsupported imports: ')[1])).toEqual(['wbg.__wbindgen_throw', 'constructor.keys']);
 
   // Valid 4-import module loads and answers op 0 (meta) and op 3 (call), refuses op 5 (overlay).
   const good = abiModuleWithImports();

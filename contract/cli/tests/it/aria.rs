@@ -494,6 +494,515 @@ fn custom_action_ids_name_other_press_targets() {
 }
 
 #[test]
+fn repeated_custom_action_refusals_leave_room_for_later_targets() {
+    let app = crate::diagnostics::App::new("repeated-action-target");
+    app.write(
+        "part.contract",
+        "component Part\n  view\n    box aria-actions=\"first\"\n",
+    );
+    app.write(
+        "app.contract",
+        &format!(
+            "use Part from \"./part.contract\"\ncomponent App\n  view\n    column\n{}      box aria-actions=\"second\"\n",
+            "      Part()\n".repeat(23)
+        ),
+    );
+    let output = app.run(&["app.contract", "--json", "--errors-only"]);
+    let errors = crate::diagnostics::diagnostics(&output, 1);
+    let messages: Vec<_> = errors
+        .iter()
+        .map(|error| error["message"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        messages,
+        [
+            "`aria-actions` id `first` names no element in this view with that literal id",
+            "`aria-actions` id `second` names no element in this view with that literal id",
+        ]
+    );
+}
+
+#[test]
+fn repeated_uses_report_the_same_refusals_at_their_authored_files() {
+    let app = crate::diagnostics::App::new("repeated-part-refusals");
+    let left = app
+        .write(
+            "left.contract",
+            "component Left\n  view\n    box widht=100\n",
+        )
+        .canonicalize()
+        .unwrap();
+    let right = app
+        .write(
+            "right.contract",
+            "component Right\n  view\n    box widht=100\n",
+        )
+        .canonicalize()
+        .unwrap();
+    let mut baseline = None;
+    for uses in [1, 2, 40] {
+        let root = app.write(
+            "app.contract",
+            &format!(
+                "use Left from \"./left.contract\"\nuse Right from \"./right.contract\"\ncomponent App\n  view\n    column\n{}      Right()\n",
+                "      Left()\n".repeat(uses)
+            ),
+        );
+        let Err(errors) = contract::compile_path_all(&root, false) else {
+            panic!("the copied components have unknown attributes");
+        };
+        let places: Vec<_> = errors
+            .iter()
+            .map(|error| (error.id.as_str(), error.file.as_deref()))
+            .collect();
+        assert_eq!(
+            places,
+            [
+                ("lower-unknown-attr", Some(left.as_path())),
+                ("lower-unknown-attr", Some(right.as_path())),
+            ],
+            "{uses} uses: {errors:?}",
+        );
+        if let Some(baseline) = &baseline {
+            assert_eq!(baseline, &errors, "{uses} uses");
+        } else {
+            baseline = Some(errors);
+        }
+    }
+}
+
+#[test]
+fn repeated_component_warnings_report_once_and_omit_none() {
+    let app = crate::diagnostics::App::new("repeated-component-warnings");
+    app.write(
+        "screen.contract",
+        "component Screen\n  view\n    column navigationKey=\"home\"\n      header\n        text \"Title\" role=\"heading\"\n      text \"Title\" role=\"heading\"\n",
+    );
+    let root = app.write(
+        "app.contract",
+        &format!(
+            "use Screen from \"./screen.contract\"\ncomponent App\n  view\n    column navigationKey=\"root\"\n{}",
+            "      Screen()\n".repeat(25)
+        ),
+    );
+    let advised = contract::compile_path_advised(
+        &root,
+        false,
+        contract_lower::Profile::Web,
+        contract_lower::MAX_WARNINGS,
+    );
+    assert!(advised.compiled.0.is_ok(), "{:?}", advised.compiled.0.err());
+    assert_eq!(advised.omitted, 0, "{:?}", advised.compiled.1);
+    let titles: Vec<_> = advised
+        .compiled
+        .1
+        .iter()
+        .filter(|warning| warning.id == "lower-title-twice")
+        .collect();
+    assert_eq!(titles.len(), 1, "{:?}", advised.compiled.1);
+}
+
+#[test]
+fn template_hole_repairs_name_authored_holes_for_every_diagnostic_at_one_span() {
+    let app = crate::diagnostics::App::new("template-hole-repairs");
+    let ids: String = (0..19)
+        .map(|i| format!("a{i}"))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let capped = app.write(
+        "capped.contract",
+        &format!(
+            "component App\n  state amount = 10\n  view\n    column\n      button \"x\" aria-actions=\"{ids}\"\n      Box(size=`${{amount}}`)\ncomponent Box\n  props\n    size: string\n  view\n    view width=size height=size\n"
+        ),
+    );
+    let Err(errors) = contract::compile_path_all(&capped, false) else {
+        panic!("expected template hole and aria-actions refusals");
+    };
+    assert_eq!(errors.len(), contract::MAX_DIAGNOSTICS, "{errors:?}");
+    let last = &errors[contract::MAX_DIAGNOSTICS - 1];
+    assert_eq!(last.id, "lower-attr-value");
+    assert_eq!(
+        last.message,
+        "write `width=(amount)`, or give it a unit: `${amount}px`"
+    );
+
+    let both = app.write(
+        "both.contract",
+        "component App\n  state amount = 10\n  view\n    Box(size=`${amount}`)\ncomponent Box\n  props\n    size: string\n  view\n    view width=size height=size\n",
+    );
+    let Err(errors) = contract::compile_path_all(&both, false) else {
+        panic!("expected both width and height template hole refusals");
+    };
+    let messages: Vec<_> = errors.iter().map(|e| e.message.as_str()).collect();
+    assert_eq!(
+        messages,
+        [
+            "write `width=(amount)`, or give it a unit: `${amount}px`",
+            "write `height=(amount)`, or give it a unit: `${amount}px`",
+        ]
+    );
+}
+
+#[test]
+fn refusal_and_warning_limits_deduplicate_by_displayed_param_names() {
+    let app = crate::diagnostics::App::new("displayed-param-dedup");
+    let token = contract_lower::params::token_name("part.contract#App", "radius");
+    let tail: String = (0..19)
+        .map(|i| format!("z{i}"))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let part = app.write(
+        "part.contract",
+        &format!(
+            "component App\n  params\n    radius: length = \"8px\"\n  view\n    column border-radius=\"param.radius\"\n      button \"x\" aria-actions=\"x-{token} x-part.contract#App.radius {tail}\"\n"
+        ),
+    );
+    let Err(errors) = contract::compile_path_all(&part, false) else {
+        panic!("expected aria-actions refusals");
+    };
+    assert_eq!(errors.len(), contract::MAX_DIAGNOSTICS, "{errors:?}");
+    assert_eq!(
+        errors[0].message,
+        "`aria-actions` id `x-part.contract#App.radius` names no element in this view with that literal id"
+    );
+    assert_eq!(
+        errors[contract::MAX_DIAGNOSTICS - 1].message,
+        "`aria-actions` id `z18` names no element in this view with that literal id"
+    );
+
+    let warns = app.write(
+        "warn.contract",
+        &format!(
+            "component App\n  params\n    radius: length = \"8px\"\n  view\n    column navigationKey=\"root\" border-radius=\"param.radius\"\n      Screen(title=\"x-{}\")\n      Screen(title=\"x-warn.contract#App.radius\")\n{}component Screen\n  props\n    title: string\n  view\n    column navigationKey=\"home\"\n      header\n        text title role=\"heading\"\n      text title role=\"heading\"\n",
+            contract_lower::params::token_name("warn.contract#App", "radius"),
+            (0..19)
+                .map(|i| format!("      Screen(title=\"z{i}\")\n"))
+                .collect::<String>()
+        ),
+    );
+    let advised = contract::compile_path_advised(
+        &warns,
+        false,
+        contract_lower::Profile::Web,
+        contract_lower::MAX_WARNINGS,
+    );
+    assert!(advised.compiled.0.is_ok(), "{:?}", advised.compiled.0.err());
+    assert_eq!(advised.omitted, 0, "{:?}", advised.compiled.1);
+    let titles: Vec<_> = advised
+        .compiled
+        .1
+        .iter()
+        .filter(|w| w.id == "lower-title-twice")
+        .collect();
+    assert_eq!(titles.len(), contract_lower::MAX_WARNINGS, "{titles:?}");
+    assert!(
+        titles[0].message.contains("\"x-warn.contract#App.radius\""),
+        "{}",
+        titles[0].message
+    );
+    assert!(
+        titles[contract_lower::MAX_WARNINGS - 1]
+            .message
+            .contains("\"z18\""),
+        "{}",
+        titles[contract_lower::MAX_WARNINGS - 1].message
+    );
+}
+
+#[test]
+fn call_site_exact_accept_still_silences_forwarded_launch_identity_warning() {
+    let app = crate::diagnostics::App::new("accept-forwarded-launch");
+    let root = app.write(
+        "app.contract",
+        "shape Time\n  epochAtZero: number\nshape Library\n  ready: bool\ncomponent App\n  resource time = exactTime() as shape Time\n  state itemId = 1\n  view\n    column\n      // exact-accept lower-resource-launch-identity\n      Part(stamp=time.epochAtZero)\n      Part(stamp=itemId)\ncomponent Part\n  props\n    stamp: number\n  resource lib = loadLibrary(stamp) as shape Library\n  view\n    text \"ok\"\n",
+    );
+    let advised = contract::compile_path_advised(
+        &root,
+        false,
+        contract_lower::Profile::Web,
+        contract_lower::MAX_WARNINGS,
+    );
+    assert!(advised.compiled.0.is_ok(), "{:?}", advised.compiled.0.err());
+    let launch: Vec<_> = advised
+        .compiled
+        .1
+        .iter()
+        .filter(|w| w.id == "lower-resource-launch-identity")
+        .collect();
+    assert!(launch.is_empty(), "{launch:?}");
+}
+
+#[test]
+fn repeated_component_launch_identity_warnings_deduplicate_with_authored_names() {
+    let app = crate::diagnostics::App::new("repeated-launch-identity");
+    let uses = "      Part()\n".repeat(23);
+    let root = app.write(
+        "app.contract",
+        &format!(
+            "shape Time\n  epochAtZero: number\nshape Library\n  ready: bool\ncomponent App\n  view\n    column\n{uses}component Part\n  state count = 0\n  resource time = exactTime() as shape Time\n  resource lib = loadLibrary(count, time.epochAtZero) as shape Library\n  view\n    text \"ok\"\n"
+        ),
+    );
+    let advised = contract::compile_path_advised(
+        &root,
+        false,
+        contract_lower::Profile::Web,
+        contract_lower::MAX_WARNINGS,
+    );
+    assert!(advised.compiled.0.is_ok(), "{:?}", advised.compiled.0.err());
+    assert_eq!(advised.omitted, 0, "{:?}", advised.compiled.1);
+    let launch: Vec<_> = advised
+        .compiled
+        .1
+        .iter()
+        .filter(|w| w.id == "lower-resource-launch-identity")
+        .collect();
+    assert_eq!(launch.len(), 1, "{launch:?}");
+    let message = &launch[0].message;
+    assert!(
+        message
+            .starts_with("`lib`'s kept answer is never shown at launch because `time.epochAtZero`")
+            && message.contains("(`resource lib = loadLibrary(count) with time.epochAtZero`)")
+            && !message.contains('#'),
+        "{message}"
+    );
+
+    let accepted = app.write(
+        "accepted.contract",
+        &format!(
+            "shape Time\n  epochAtZero: number\nshape Library\n  ready: bool\ncomponent App\n  view\n    column\n{uses}component Part\n  resource time = exactTime() as shape Time\n  // exact-accept lower-resource-launch-identity\n  resource lib = loadLibrary(time.epochAtZero) as shape Library\n  view\n    text \"ok\"\n"
+        ),
+    );
+    let advised = contract::compile_path_advised(
+        &accepted,
+        false,
+        contract_lower::Profile::Web,
+        contract_lower::MAX_WARNINGS,
+    );
+    assert!(advised.compiled.0.is_ok(), "{:?}", advised.compiled.0.err());
+    let launch: Vec<_> = advised
+        .compiled
+        .1
+        .iter()
+        .filter(|w| w.id == "lower-resource-launch-identity")
+        .collect();
+    assert!(launch.is_empty(), "{launch:?}");
+}
+
+#[test]
+fn undeclared_data_words_lead_and_stay_outside_the_distinct_cap() {
+    let app = crate::diagnostics::App::new("undeclared-data-cap");
+    let words: String = (0..21)
+        .map(|i| format!("data-w{i}=\"1\""))
+        .collect::<Vec<_>>()
+        .join(" ");
+    app.write(
+        "app.contract",
+        &format!(
+            "component App\n  view\n    column\n      box {words}\n{}      box aria-actions=\"second\"\ncomponent Part\n  view\n    box aria-actions=\"first\"\n",
+            "      Part()\n".repeat(23)
+        ),
+    );
+    let output = app.run(&["app.contract", "--json", "--errors-only"]);
+    let errors = crate::diagnostics::diagnostics(&output, 1);
+    assert_eq!(errors.len(), 23, "{errors:?}");
+    assert!(
+        errors[..21]
+            .iter()
+            .all(|e| e["id"].as_str() == Some("bake-undeclared-data")),
+        "{errors:?}"
+    );
+    assert_eq!(errors[21]["id"].as_str(), Some("lower-aria-action-target"));
+    assert!(
+        errors[21]["message"].as_str().unwrap().contains("`first`"),
+        "{:?}",
+        errors[21]
+    );
+    assert_eq!(errors[22]["id"].as_str(), Some("lower-aria-action-target"));
+    assert!(
+        errors[22]["message"].as_str().unwrap().contains("`second`"),
+        "{:?}",
+        errors[22]
+    );
+
+    let text = app.run(&["app.contract", "--errors-only"]);
+    assert_eq!(text.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&text.stderr);
+    assert_eq!(
+        stderr.matches("[bake-undeclared-data]").count(),
+        21,
+        "{stderr}"
+    );
+    assert_eq!(
+        stderr.matches("[lower-aria-action-target]").count(),
+        2,
+        "{stderr}"
+    );
+
+    let many_ids: String = (0..25)
+        .map(|i| format!("a{i}"))
+        .collect::<Vec<_>>()
+        .join(" ");
+    app.write(
+        "capped.contract",
+        &format!(
+            "component App\n  view\n    column\n      box {words}\n      box aria-actions=\"{many_ids}\"\n"
+        ),
+    );
+    let capped = app.run(&["capped.contract", "--json", "--errors-only"]);
+    let errors = crate::diagnostics::diagnostics(&capped, 1);
+    assert_eq!(errors.len(), 21 + contract::MAX_DIAGNOSTICS, "{errors:?}");
+    assert!(
+        errors[..21]
+            .iter()
+            .all(|e| e["id"].as_str() == Some("bake-undeclared-data")),
+        "{errors:?}"
+    );
+    assert!(
+        errors[21..]
+            .iter()
+            .all(|e| e["id"].as_str() == Some("lower-aria-action-target")),
+        "{errors:?}"
+    );
+}
+
+#[test]
+fn repeated_aria_actions_against_conditional_targets_stay_exact() {
+    let app = crate::diagnostics::App::new("conditional-repeated-aria");
+    let styles: String = (0..20)
+        .map(|i| format!("style s{i}\n  testId=\"x{i}\"\n"))
+        .collect();
+    let targets = "      if on\n        text \"a\" id=\"x\"\n".repeat(40);
+    let refs = vec!["x"; 200].join(" ");
+    let with_styles = app.write(
+        "styled.contract",
+        &format!(
+            "{styles}component App\n  state on = true\n  view\n    column\n{targets}      box aria-actions=\"{refs}\"\n"
+        ),
+    );
+    let Err(errors) = contract::compile_path_all(&with_styles, false) else {
+        panic!("expected style refusals");
+    };
+    assert_eq!(errors.len(), contract::MAX_DIAGNOSTICS, "{errors:?}");
+    assert!(
+        errors.iter().all(|e| e.id == "lower-style-attr"),
+        "{errors:?}"
+    );
+
+    let unstyled = app.write(
+        "unstyled.contract",
+        &format!(
+            "component App\n  state on = true\n  view\n    column\n{targets}      box aria-actions=\"{refs} y\"\n"
+        ),
+    );
+    let Err(errors) = contract::compile_path_all(&unstyled, false) else {
+        panic!("expected aria-actions refusals");
+    };
+    assert_eq!(
+        errors
+            .iter()
+            .map(|e| (e.id.as_str(), e.message.as_str()))
+            .collect::<Vec<_>>(),
+        [
+            (
+                "lower-aria-action-target",
+                "`aria-actions` id `x` names an element with no press",
+            ),
+            (
+                "lower-aria-action-target",
+                "`aria-actions` id `y` names no element in this view with that literal id",
+            ),
+        ]
+    );
+}
+
+#[test]
+fn many_distinct_style_refusals_cap_at_twenty_in_order() {
+    let app = crate::diagnostics::App::new("many-style-refusals");
+    let styles: String = (0..500)
+        .map(|i| format!("style s{i}\n  testId=\"x{i}\"\n"))
+        .collect();
+    let root = app.write(
+        "app.contract",
+        &format!(
+            "{styles}component App\n  view\n    column\n      button \"x\" aria-actions=\"missing\"\n      box transformDragBounds=\"contain\"\n"
+        ),
+    );
+    let Err(errors) = contract::compile_path_all(&root, false) else {
+        panic!("expected style refusals");
+    };
+    assert_eq!(errors.len(), contract::MAX_DIAGNOSTICS, "{errors:?}");
+    for (i, error) in errors.iter().enumerate() {
+        assert_eq!(error.id, "lower-style-attr", "{error:?}");
+        assert!(
+            error.message.contains(&format!("`style s{i}`")),
+            "{i}: {}",
+            error.message
+        );
+    }
+}
+
+#[test]
+fn provisional_style_refusals_superseded_by_swipe_do_not_hide_view_checks() {
+    let app = crate::diagnostics::App::new("swipe-supersede-view-checks");
+    let styles: String = (0..20)
+        .map(|i| format!("style S{i}\n  swipe-flick=\"left\"\n"))
+        .collect();
+    let boxes: String = (0..20).map(|i| format!("      box class=S{i}\n")).collect();
+    let root = app.write(
+        "app.contract",
+        &format!("{styles}component App\n  view\n    column\n{boxes}      box aria-actions=\"missing\"\n"),
+    );
+    let Err(errors) = contract::compile_path_all(&root, false) else {
+        panic!("expected aria-actions and swipe-flick refusals");
+    };
+    assert_eq!(errors.len(), contract::MAX_DIAGNOSTICS, "{errors:?}");
+    assert_eq!(errors[0].id, "lower-aria-action-target", "{errors:?}");
+    assert!(
+        errors[0].message.contains("`missing`"),
+        "{}",
+        errors[0].message
+    );
+    assert!(
+        errors[1..].iter().all(|e| e.id == "lower-swipe-direction"),
+        "{errors:?}"
+    );
+
+    let repeated = app.write(
+        "repeated.contract",
+        &format!(
+            "{styles}component App\n  view\n    column\n{boxes}{}      box aria-actions=\"second\"\n      box transformDragBounds=\"0px 100px\"\ncomponent Part\n  view\n    box aria-actions=\"first\"\n",
+            "      Part()\n".repeat(23)
+        ),
+    );
+    let Err(errors) = contract::compile_path_all(&repeated, false) else {
+        panic!("expected view checks and swipe-flick refusals");
+    };
+    assert_eq!(errors.len(), contract::MAX_DIAGNOSTICS, "{errors:?}");
+    assert_eq!(errors[0].id, "lower-aria-action-target", "{errors:?}");
+    assert!(
+        errors[0].message.contains("`first`"),
+        "{}",
+        errors[0].message
+    );
+    assert_eq!(errors[1].id, "lower-aria-action-target", "{errors:?}");
+    assert!(
+        errors[1].message.contains("`second`"),
+        "{}",
+        errors[1].message
+    );
+    assert_eq!(errors[2].id, "lower-attr-value", "{errors:?}");
+    assert!(
+        errors[2].message.contains("`transformDragBounds`"),
+        "{}",
+        errors[2].message
+    );
+    assert!(
+        errors[3..].iter().all(|e| e.id == "lower-swipe-direction"),
+        "{errors:?}"
+    );
+}
+
+#[test]
 fn custom_action_targets_resolve_on_the_owners_conditional_arm() {
     let src = r#"component App
   state on = true

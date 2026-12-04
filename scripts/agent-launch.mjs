@@ -507,6 +507,15 @@ export async function suiteBrowser(engine = 'chromium', { needs = [], timeout, .
   };
 }
 
+/** Launch options for a persistent WebKit context of Playwright's: on macOS they make `home`, a directory the test
+ * removes, WebKit's home. There WebKit keeps a persistent context's origin-private files outside the profile it is
+ * given: in ~/Library/WebKit/org.webkit.Playwright, which every such context of the user shares and nothing empties.
+ * The first time an origin is granted quota, WebKit adds up every file in that store on the queue all its storage
+ * runs on (`NetworkStorageManager::donePrepareForEviction`); until that ends `localStorage` blocks and a new page
+ * does not navigate (docs/testing.md). With a home of its own the store is under `home`. */
+export const webkitHome = home =>
+  process.platform === 'darwin' ? { env: { ...process.env, CFFIXED_USER_HOME: home } } : {};
+
 const sharedCdpBrowsers = new Map();
 /** Close every shared browser, Playwright's and the CDP ones. */
 const closeSharedBrowsers = () => Promise.all([

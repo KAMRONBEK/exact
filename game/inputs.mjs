@@ -11,7 +11,8 @@ export function gameNonInput(path) {
 }
 /// Whether a repository file is outside a game's deterministic build inputs:
 /// other games, the bench and its probes, the twins, diaries, LLPs, apps, build
-/// outputs. Source extensions, app assets, and Apple module inputs are admitted.
+/// outputs. Source extensions, compiled `.bin` data inside `logic/`, `data/`,
+/// `gpu/`, and `render/`, app assets, and Apple module inputs are admitted.
 /// A game's own scripts (bench.mjs, a proxy, a probe) are tools, not bake inputs:
 /// no bake reads a .mjs/.js outside its logic, data, gpu, render and asset folders.
 export function proofInputExcluded(file, name, appPrefix = `game/games/${name}/`, root = resolve(import.meta.dir, '..')) {
@@ -20,7 +21,9 @@ export function proofInputExcluded(file, name, appPrefix = `game/games/${name}/`
     return gameNonInput(own)
       || /^(node_modules|target|\.shells|\.exact|dist|dist\.previous|dist-windows|artifacts)\//.test(own)
       || parts.some((part, i) => ['tests', 'examples'].includes(part) && existsSync(resolve(root, appPrefix, ...parts.slice(0,i), 'Cargo.toml')))
-      || (!/\.(rs|toml|lock|contract|ts|js|mjs|wgsl|json|swift|h|c|html|css|modulemap)$/.test(own) && !/^(art|assets|deck)\//.test(own));
+      || (!/\.(rs|toml|lock|contract|ts|js|mjs|wgsl|json|swift|h|c|html|css|modulemap)$/.test(own)
+        && !(/^(logic|data|gpu|render)\//.test(own) && /\.bin$/.test(own))
+        && !/^(art|assets|deck)\//.test(own));
   }
   const gamePrefix = file.startsWith(appPrefix) ? appPrefix : file.startsWith('game/') ? 'game/' : null;
   const gameParts = gamePrefix === null ? [] : file.slice(gamePrefix.length).split('/').slice(0, -1);

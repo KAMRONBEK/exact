@@ -331,6 +331,47 @@ pub struct Voice {
     pub spatial: Option<Spatial>,
 }
 impl Voice {
+    /// Construct a resident voice with the same timing state as [`World::play`].
+    ///
+    /// Games that stage audio transactions can build validated voices without
+    /// reaching into the simulation's private integrated-pitch timing state.
+    /// `gain` is clamped to `0.0..=4.0` (non-finite becomes `0.0`) and `pitch`
+    /// is clamped to `0.01..=16.0` (non-finite becomes `1.0`). Mutating
+    /// `offset` or adding a fade-out after construction does not recompute
+    /// `ends`. Panics if `hz == 0`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(
+        id: VoiceId,
+        sound: impl Into<String>,
+        at: At,
+        gain: f32,
+        pitch: f32,
+        definition: Definition,
+        began: u64,
+        hz: u32,
+    ) -> Self {
+        assert!(hz > 0, "world hz must be positive");
+        let pitch = playback_rate(pitch);
+        let mut voice = Self {
+            id,
+            sound: sound.into(),
+            at,
+            gain: crate::audio::gain(gain),
+            pitch,
+            integrated_pitch: pitch,
+            playback: None,
+            position: None,
+            definition,
+            began,
+            ends: 0,
+            offset: 0.0,
+            pan: 0.0,
+            fade: None,
+            spatial: None,
+        };
+        voice.ends = voice.source_end(began, hz);
+        voice
+    }
     fn source_end(&self, now: u64, hz: u32) -> u64 {
         if self.looping() {
             return u64::MAX;
@@ -653,23 +694,16 @@ impl World {
             .unwrap_or_else(|| panic!("unknown sound `{sound}`"));
         Play {
             world: self,
-            voice: Voice {
-                sound: sound.into(),
-                at: At::Ui,
-                gain: 1.0,
-                pitch: 1.0,
-                integrated_pitch: 1.0,
-                playback: None,
-                position: None,
+            voice: Voice::new(
+                0,
+                sound,
+                At::Ui,
+                1.0,
+                1.0,
                 definition,
-                began: self.audio_boundary(),
-                ends: 0,
-                id: 0,
-                offset: 0.0,
-                pan: 0.0,
-                fade: None,
-                spatial: None,
-            },
+                self.audio_boundary(),
+                self.hz(),
+            ),
         }
     }
 }

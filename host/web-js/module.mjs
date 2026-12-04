@@ -443,7 +443,7 @@ const ALLOWED_MODULE_IMPORTS = { exact_data: ['random', 'agent_seed'], exact_clo
 export function checkWasmModuleImports(wasm, label = 'Rust module') {
   const compiled = wasm instanceof WebAssembly.Module ? wasm : new WebAssembly.Module(wasm);
   const bad = WebAssembly.Module.imports(compiled)
-    .filter(i => i.kind !== 'function' || !ALLOWED_MODULE_IMPORTS[i.module]?.includes(i.name));
+    .filter(i => i.kind !== 'function' || !Object.hasOwn(ALLOWED_MODULE_IMPORTS, i.module) || !ALLOWED_MODULE_IMPORTS[i.module].includes(i.name));
   if (!bad.length) return compiled;
   const names = bad.map(i => `${i.module}.${i.name}`);
   const hasBindgen = bad.some(i => i.module === 'wbg' || i.name.startsWith('__wbindgen_') || i.module.startsWith('./'));
@@ -610,6 +610,28 @@ export async function moduleGrants(path, { production = false } = {}) {
   const instance = await WebAssembly.instantiate(module, INSPECT_IMPORTS);
   if (production && WebAssembly.Module.customSections(module, DEV_MARK).length) throw new Error(`this production build was given a dev loop's Rust module (built at ${DEV_PROFILE}, not optimized): give --data or --plan a build made without --dev`);
   return moduleMeta(instance, path)?.grants ?? '';
+}
+
+/** The built module a build was given, or null: the one under `data` (`--data`; a synthetic plan takes its own's),
+ * or with none the one beside the baked plan, under `bake`. A release over a bake ships the bake's `rust` directory
+ * (build.mjs), so there the bake's module is read first. */
+export function givenModule(data, bake, production) {
+  const at = dir => dir && existsSync(resolve(dir, 'rust/wasm/app.module.wasm')) ? resolve(dir, 'rust/wasm/app.module.wasm') : null;
+  return (production && at(bake)) || at(data ?? bake);
+}
+
+/** What a logic module imports of the host, which decides what its page links: `loader`, the module that installs
+ * it (rust-host.js supplies the host table, which a module that imports nothing has no use for), and `clock`,
+ * whether it imports the seed or the clock (`exact_data.agent_seed`, `exact_clock.now`, `exact_clock.epoch`), which
+ * the entry answers through rust-link.js. `exact_data.random` reads the browser's entropy and nothing of the
+ * runtime's. `sha256` is of the bytes read, by which a build knows the module it ships is the one it read. */
+export function moduleHostImports(path) {
+  const wasm = readFileSync(path), imports = WebAssembly.Module.imports(checkWasmModuleImports(wasm, path));
+  return {
+    loader: imports.length ? 'rust-host.js' : 'rust-data.js',
+    clock: imports.some(i => i.module === 'exact_clock' || (i.module === 'exact_data' && i.name === 'agent_seed')),
+    sha256: createHash('sha256').update(wasm).digest('hex'),
+  };
 }
 
 /** The sources a module beside app.ts answers, as its `exact_logic_abi::export_sources!` carries them, or null for a

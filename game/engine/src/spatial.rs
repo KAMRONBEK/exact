@@ -47,10 +47,17 @@ impl View {
         &self,
         corners: &[Vec3; 8],
         center: Vec3,
+        viewmodel: bool,
     ) -> (Option<[f32; 4]>, (bool, bool, f32, f32)) {
         let inv = self.pose.inverse();
         let points = corners.map(|p| inv.transform_point3(p));
-        let projection = self.projection();
+        let projection = if viewmodel {
+            self.camera
+                .viewmodel_matrix(self.size)
+                .unwrap_or_else(|| self.projection())
+        } else {
+            self.projection()
+        };
         let screen = if points.iter().all(|p| p.z > -self.camera.near) {
             None
         } else {
@@ -495,8 +502,9 @@ pub(crate) fn layout(world: &World, viewport: Vec2, entity: Entity) -> Layout {
         },
     );
     let corners = corners(pose, half, center);
+    let viewmodel = world.has::<crate::ViewModel>(entity);
     let (screen, visibility) = view.as_ref().map_or((None, None), |v| {
-        let (screen, visibility) = v.layout(&corners, pose.translation.into());
+        let (screen, visibility) = v.layout(&corners, pose.translation.into(), viewmodel);
         (screen, Some(visibility))
     });
     Layout {

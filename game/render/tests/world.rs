@@ -591,3 +591,98 @@ fn every_ambient_occlusion_quality_darkens_the_same_contacts() {
     let (lo, hi) = (*dark.iter().min().unwrap(), *dark.iter().max().unwrap());
     assert!(lo * 2 > hi, "qualities agree within 2x: {dark:?}");
 }
+
+#[test]
+fn viewmodel_projection_keeps_clustered_lights_and_depth_prepass_consistent() {
+    let Some(gpu) = gpu() else { return };
+    #[derive(Default, exact_game::Args)]
+    struct VmArgs {
+        world_fov: f32,
+        lit: bool,
+    }
+    struct VmScene;
+    impl Game for VmScene {
+        const ID: &'static str = "vm-lights-prepass";
+        const DEPTH_PREPASS: bool = true;
+        type Args = VmArgs;
+        fn samples(_: &VmArgs) -> exact_game::SceneSamples {
+            exact_game::SceneSamples::One
+        }
+        fn setup(w: &mut World, a: &VmArgs) {
+            w.insert_resource(exact_game::Environment {
+                zenith: [0.0, 0.0, 0.0],
+                horizon: [0.0, 0.0, 0.0],
+                ground: [0.0, 0.0, 0.0],
+                ambient: 0.0,
+                ..Default::default()
+            });
+            w.spawn_named(
+                "camera",
+                (
+                    Transform::default(),
+                    Camera {
+                        fov_y_degrees: a.world_fov,
+                        viewmodel_fov_y_degrees: Some(70.0),
+                        near: 0.05,
+                        far: 50.0,
+                        ..Camera::default()
+                    },
+                ),
+            );
+            // Off-axis viewmodel cube: outside a 30 deg world frustum, well inside 70 deg viewmodel frustum.
+            w.spawn_named(
+                "held",
+                (
+                    Transform::at(0.42, 0.0, -1.0),
+                    Mesh::cube(0.22),
+                    Material::rgb(0.9, 0.9, 0.9),
+                    exact_game::ViewModel,
+                ),
+            );
+            if a.lit {
+                w.spawn_named(
+                    "torch",
+                    (
+                        Transform::at(0.42, 0.0, -0.82),
+                        exact_game::PointLight {
+                            color: [1.0, 0.9, 0.6],
+                            intensity: 20.0,
+                            range: 0.45,
+                            ..Default::default()
+                        },
+                    ),
+                );
+            }
+        }
+        fn tick(_: &mut World, _: &Input, _: &VmArgs) {}
+    }
+
+    let shoot = |world_fov: f32, lit: bool, name: &str| {
+        let mut s = WorldSurface::<VmScene>::default();
+        s.bind(
+            &[Value::Number(f64::from(world_fov)), Value::Bool(lit)],
+            None,
+        )
+        .unwrap();
+        render(&gpu, &mut s, 0., name)
+    };
+
+    // Clustered point light reaches off-axis ViewModel under both narrow (30 deg, outside world frustum)
+    // and wide (110 deg, different tile index) world FOVs, AND depth prepass does not clip it.
+    for (fov, label) in [(30.0, "vm-light-30"), (110.0, "vm-light-110")] {
+        let dark = shoot(fov, false, &format!("{label}-off"));
+        let lit = shoot(fov, true, &format!("{label}-on"));
+        let lit_pixels = (0..lit.height)
+            .flat_map(|y| (0..lit.width).map(move |x| (x, y)))
+            .filter(|&(x, y)| {
+                let p = lit.at(x, y);
+                let d = dark.at(x, y);
+                u16::from(p[0]) > u16::from(d[0]) + 40
+            })
+            .count();
+        assert!(
+            lit_pixels > 500,
+            "clustered PointLight must illuminate off-axis ViewModel at world_fov={fov}: got {lit_pixels} lit px"
+        );
+    }
+}

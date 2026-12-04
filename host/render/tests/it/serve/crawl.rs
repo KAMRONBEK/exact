@@ -156,6 +156,19 @@ fn fixture_documents_keep_not_found_status() {
         let served = serving(server, || FixturePost);
         let (actual, headers, body) = fetch(served.addr, &format!(
             "GET /missing?agent=1&failFetch=1 HTTP/1.1\r\nHost: localhost\r\nX-Exact-Faults: {encoded}\r\n\r\n"));
+        if status == 404 {
+            for unknown in [
+                format!("{table}\n/feed\t-\t-\t0\t1\t{{\"sourceHold\":true}}\t0"),
+                "/feed\t-\t-\t0\t1\t{\"sourceHold\":true}\t0\tGET\r\n".into(),
+            ] {
+                let unknown = exact_data::envelope::base64(unknown.as_bytes());
+                let (rejected, headers, body) = fetch(served.addr, &format!(
+                    "GET /missing?agent=1&failFetch=1 HTTP/1.1\r\nHost: localhost\r\nX-Exact-Faults: {unknown}\r\n\r\n"));
+                assert_eq!(rejected, 400);
+                assert_eq!(header(&headers, "cache-control"), Some("no-store"));
+                assert!(body.contains("fault entry kind `sourceHold` is unavailable on the web"));
+            }
+        }
         statuses.push((
             actual,
             body.contains("Fixture not-found message"),

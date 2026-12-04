@@ -341,6 +341,24 @@ impl<const ASSETS: bool> RendererWithAssets<ASSETS> {
         uniform[31] *= self.environment.ambient_scale();
         crate::water::write(&mut uniform, frame, self.water_effects);
         self.queue.write_buffer(&self.uniform, 0, bytes(&uniform));
+        self.has_viewmodel_proj = frame.viewmodel_proj.is_some();
+        if let Some(proj) = frame.viewmodel_proj {
+            let mut viewmodel_uniform = uniform;
+            // `FrameInput::viewmodel_proj` is view-to-clip; compose with the
+            // frame view so world-space ViewModel entities keep camera pose.
+            let viewmodel = proj * frame.view;
+            viewmodel_uniform[..16].copy_from_slice(&viewmodel.to_cols_array());
+            if frame::has_sky(frame, self.sky_ready) || frame.water.is_some() {
+                viewmodel_uniform[48..64].copy_from_slice(&viewmodel.inverse().to_cols_array());
+            }
+            // Match `frame::uniform` for projection-dependent `toon.z` (metres
+            // per CSS pixel at unit depth) and `toon.w` (orthographic flag).
+            viewmodel_uniform[186] =
+                2. / (proj.y_axis.y * frame.viewport_css_height.unwrap_or(size.1 as f32).max(1.));
+            viewmodel_uniform[187] = f32::from(proj.w_axis.w == 1.);
+            self.queue
+                .write_buffer(&self.viewmodel_uniform, 0, bytes(&viewmodel_uniform));
+        }
         self.prepare_cull(
             frame,
             cascades.as_ref(),
@@ -352,6 +370,10 @@ impl<const ASSETS: bool> RendererWithAssets<ASSETS> {
             let split = [self.depth_split()];
             let at = (crate::water::SPLIT * 4) as u64;
             self.queue.write_buffer(&self.uniform, at, bytes(&split));
+            if self.has_viewmodel_proj {
+                self.queue
+                    .write_buffer(&self.viewmodel_uniform, at, bytes(&split));
+            }
         }
         self.probe_size();
         // Soft particles after `prepare_cull`, then the look frame's counting,
@@ -436,6 +458,15 @@ impl<const ASSETS: bool> RendererWithAssets<ASSETS> {
         if self.environment.mapped() {
             // The GPU-projected SH replaces the uniform's CPU irradiance.
             encoder.copy_buffer_to_buffer(&self.environment.sh, 0, &self.uniform, 144 * 4, 144);
+            if self.has_viewmodel_proj {
+                encoder.copy_buffer_to_buffer(
+                    &self.environment.sh,
+                    0,
+                    &self.viewmodel_uniform,
+                    144 * 4,
+                    144,
+                );
+            }
         }
         if ASSETS {
             if let Some(skin) = &self.models.skinning {
@@ -883,7 +914,7 @@ impl<const ASSETS: bool> RendererWithAssets<ASSETS> {
             return;
         }
         let camera = crate::cull::planes(frame.proj * frame.view);
-        for (_, slot, depth) in &mut self.models.transparent {
+        for (batch, slot, depth) in &mut self.models.transparent {
             let index = (self.slot_list[*slot as usize] - crate::RENDER_SLOT_BASE) as usize;
             if self.levels.hidden.get(index).copied().unwrap_or(false) {
                 *depth = f32::NAN;
@@ -906,7 +937,8 @@ impl<const ASSETS: bool> RendererWithAssets<ASSETS> {
                 m.y_axis.truncate().abs(),
                 m.z_axis.truncate().abs(),
             );
-            if record.skin.is_none()
+            if !self.batches[*batch].viewmodel
+                && record.skin.is_none()
                 && !self.cull.keep_all
                 && !crate::cull::sphere_visible(&camera, position, (abs * mesh.half).length())
             {

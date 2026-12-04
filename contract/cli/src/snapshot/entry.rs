@@ -123,7 +123,7 @@ pub fn compile_entries(
     if errors.is_empty() {
         Ok(entries)
     } else {
-        Err(errors)
+        Err(CompileError::distinct(errors, usize::MAX))
     }
 }
 

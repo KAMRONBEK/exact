@@ -266,13 +266,10 @@ pub fn check(file: &File) -> Result<(), Vec<CompileError>> {
             }
         });
     }
-    // A style several elements apply is refused once.
-    let mut seen = HashSet::new();
-    errors.retain(|e| seen.insert((e.id.clone(), e.span, e.message.clone())));
     if errors.is_empty() {
         Ok(())
     } else {
-        Err(errors)
+        Err(CompileError::distinct(errors, usize::MAX))
     }
 }
 

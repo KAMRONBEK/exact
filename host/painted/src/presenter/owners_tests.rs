@@ -1328,3 +1328,132 @@ component App
         "overlays-content delivers keyboard inset to readers: {after_flip:?}"
     );
 }
+
+/// Under `viewport-fit="auto"` with the owner layout on, an authored custom tablist
+/// (`appearance="none"`) keeps its non-owner bottom edge cover for the gesture bar while the route
+/// inside the tabpanel above it clips the window's bottom safe strip out of its band and ends flush
+/// at the custom tablist without duplicate clearance (LLP 1123 D1, D3).
+#[test]
+fn under_the_owner_layout_custom_tablist_clears_gesture_bar_and_route_above_it_once() {
+    let base = r#"routes home
+  index "/"
+
+component App
+  action back
+    home = back(home)
+  view
+    main navigationKey=`${top(home).id}` navigationBack="back" display="flex" flex-direction="column" width="100%" height="100%"
+      box role="tabpanel" id="panel-home" flex=1 position="relative"
+        for e in stack(home) key=e.id
+          column navigationKey=`${e.id}` EXTRA position="absolute" inset=0 display="flex" flex-direction="column" box-sizing="border-box" testId="route"
+            column flex=1 testId="body"
+              text "Home"
+            box height=20 testId="foot"
+      row role="tablist" appearance="none" testId="custom-tabs" height=40
+        button role="tab" aria-controls="panel-home" aria-selected="true" testId="tab-item" height=40
+          text "Home"
+"#;
+    let boot = |extra: &str| {
+        let (mut p, _) = barred(&base.replace("EXTRA", extra));
+        p.host.runner_mut().kernel_mut().set_owner_layout(true);
+        p.host.project_bars();
+        let _ = p.after_commit();
+        p
+    };
+
+    let mut p = boot(r#"navigationBar="none""#);
+    let custom_tabs = id_of(&p, "custom-tabs");
+    let slot = p.host().kernel().node(custom_tabs).unwrap().key.index;
+    assert_eq!(
+        p.host().kernel().arena().cover(slot),
+        Some(exact_kernel::HostCover::Edges([0., 0., 24., 0.])),
+        "custom tablist keeps its non-owner bottom cover under owner layout"
+    );
+    let tabs = p.rect_of(custom_tabs).unwrap();
+    let tab_item = p.rect_of(id_of(&p, "tab-item")).unwrap();
+    let body = p.rect_of(id_of(&p, "body")).unwrap();
+    let foot = p.rect_of(id_of(&p, "foot")).unwrap();
+    assert_eq!(
+        tabs.3, 64.,
+        "content-box tablist grows by 24 dp bottom cover"
+    );
+    assert!(
+        tab_item.1 + tab_item.3 <= 916. - 24. + 0.5,
+        "custom tablist clears the 24 dp bottom gesture bar: {tab_item:?} in {tabs:?}"
+    );
+    assert_eq!(
+        update(&p, "route").band,
+        Some([52., 0., 0., 0.]),
+        "route above custom tablist clips window bottom safe strip out of its band"
+    );
+    assert_eq!(body.1, 52., "route clears status bar");
+    assert_eq!(
+        foot.1 + foot.3,
+        tabs.1,
+        "route ends flush at custom tablist without duplicate bottom safe-area clearance"
+    );
+
+    let mut p = boot(r#"navigationBar="none" -exact-safe-area-ignore="container top""#);
+    let tabs = p.rect_of(id_of(&p, "custom-tabs")).unwrap();
+    let body = p.rect_of(id_of(&p, "body")).unwrap();
+    let foot = p.rect_of(id_of(&p, "foot")).unwrap();
+    assert_eq!(
+        body.1, 0.,
+        "route taking top container region starts at y = 0"
+    );
+    assert_eq!(
+        foot.1 + foot.3,
+        tabs.1,
+        "route still ends flush at custom tablist"
+    );
+}
+
+/// Under the owner layout, an in-flow route whose auto-height parent collapses to zero once the
+/// route takes a host block falls back to the nearest visible sized ancestor (or the viewport) on
+/// both initial sync and subsequent commits, never crushing the route's block to zero height.
+#[test]
+fn under_the_owner_layout_auto_height_route_parent_does_not_collapse_route_block() {
+    let source = r#"component App
+  state count = 0
+  action bump
+    count = count + 1
+  view
+    main navigationKey="home" navigationBack="back"
+      column navigationKey="home" testId="route"
+        button press=bump testId="bump" height=40
+          text `Count ${count}`
+"#;
+    let (mut p, error) = Presenter::boot_with(
+        &crate::test_plan(source),
+        Nothing,
+        (412., 840.),
+        1.,
+        PathBuf::new(),
+        PainterChoice::Cpu,
+    )
+    .unwrap();
+    assert!(error.is_none(), "{error:?}");
+    p.host.runner_mut().kernel_mut().set_owner_layout(true);
+    let _ = p.after_commit();
+
+    let route = id_of(&p, "route");
+    let block = p
+        .host()
+        .kernel()
+        .owner_block(route)
+        .expect("route has non-zero owner block after initial sync");
+    assert_eq!(
+        (block.width, block.height),
+        (412., 840.),
+        "collapsed auto-height main falls back to viewport height"
+    );
+
+    // A second commit must keep the same non-zero block instead of reading the collapsed 0-height parent.
+    tap(&mut p, "bump").unwrap();
+    let block_after = p
+        .host()
+        .kernel()
+        .owner_block(route)
+        .expect("route keeps non-zero owner block after second commit");
+    assert_eq!((block_after.width, block_after.height), (412., 840.));
+}

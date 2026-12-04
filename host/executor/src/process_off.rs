@@ -14,7 +14,7 @@ mod folders;
 pub(crate) struct Processes {
     pub(crate) drained: Condvar,
     #[cfg(windows)]
-    roots: std::sync::OnceLock<ibex2::stdlib::fs::Roots>,
+    roots: std::sync::Mutex<Option<folders::DriveRoots>>,
 }
 
 impl Processes {
@@ -55,7 +55,19 @@ pub(crate) fn queued(_shared: &Shared, _ticket: u64) -> Option<u64> {
     None
 }
 
+#[cfg(not(windows))]
 pub(crate) fn quit(_shared: &Shared) {}
+
+#[cfg(windows)]
+pub(crate) fn quit(shared: &Shared) {
+    let roots = shared
+        .processes
+        .roots
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .take();
+    drop(roots);
+}
 
 pub(crate) fn launched(_shared: &Arc<Shared>) {}
 
@@ -74,10 +86,19 @@ impl Core {
     /// This target starts no programs. Windows installs its storage resolver.
     pub fn allow_processes(&self) {
         #[cfg(windows)]
-        {
-            let roots = self.shared.processes.roots.get_or_init(folders::from_env);
-            ibex2::stdlib::fs::set_roots(roots.clone());
-        }
+        self.install_folders(std::env::temp_dir);
+    }
+
+    #[cfg(windows)]
+    pub(super) fn install_folders(&self, temp: impl FnOnce() -> std::path::PathBuf) {
+        let mut roots = self
+            .shared
+            .processes
+            .roots
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let roots = roots.get_or_insert_with(|| folders::from_env(temp));
+        ibex2::stdlib::fs::set_roots(roots.roots.clone());
     }
 
     /// None: there is no process work to keep a clock for.

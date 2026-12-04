@@ -1,6 +1,6 @@
 //! Desktop input follows the painted presenter's pointer, keyboard and composition paths.
 use super::drop::{Pointed, Press};
-use exact_painted::{presenter::ime::Target, presenter::PointerKind, Presenter};
+use exact_painted::{keys::from_winit, presenter::ime::Target, presenter::PointerKind, Presenter};
 use exact_runner::DataSource;
 use std::cell::Cell;
 use std::collections::HashMap;
@@ -625,12 +625,12 @@ fn pointer_mapped<D: DataSource>(presenter: &Presenter<D>, window: &Window) -> b
 
 fn key_names(physical: PhysicalKey, logical: &Key) -> (String, String) {
     let code = match physical {
-        PhysicalKey::Code(code) => format!("{code:?}").replace("Super", "Meta"),
+        PhysicalKey::Code(code) => from_winit(&format!("{code:?}")).to_owned(),
         PhysicalKey::Unidentified(_) => "Unidentified".into(),
     };
     let key = match logical {
         Key::Character(text) => text.to_string(),
-        Key::Named(key) => format!("{key:?}"),
+        Key::Named(key) => from_winit(&format!("{key:?}")).to_owned(),
         Key::Dead(_) => "Dead".into(),
         Key::Unidentified(_) => "Unidentified".into(),
     };
@@ -1019,6 +1019,13 @@ mod tests {
                 &Key::Named(NamedKey::Enter)
             ),
             ("Enter".into(), "Enter".into())
+        );
+        assert_eq!(
+            key_names(
+                PhysicalKey::Code(KeyCode::SuperLeft),
+                &Key::Named(NamedKey::Super)
+            ),
+            ("MetaLeft".into(), "Meta".into())
         );
     }
 

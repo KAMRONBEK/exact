@@ -726,13 +726,13 @@ export function gameCargoEnv(env = process.env) {
 
 /** The determinism lints (app/determinism/clippy.toml) on the game's logic
  * library; tests may time themselves. @ref llp/1046.003-game-engine-as-built.explainer.md#determinism-lints-2026-09-23 */
-export function lintGame(dir, game, {env = process.env, render = true} = {}) {
+export function lintGame(dir, game, {env = process.env, render = true, renderTests = false} = {}) {
   env = gameCargoEnv(env);
   const result = spawnSync('cargo', ['clippy', '-p', game.crate, '--lib', '--locked', '--offline', '--quiet', '--',
     '-A', 'clippy::all', '-D', 'clippy::disallowed_methods', '-D', 'clippy::disallowed_types'], {cwd:resolve(dir, '.shells'), env, encoding:'utf8', maxBuffer:64 * 1024 * 1024});
   if (result.error || result.status !== 0) throw new Error(`determinism lints refused ${game.crate} (game/README.md, "Determinism — the contract"):\n${result.stderr || result.error?.message}`);
   if (render && game.render) {
-    const result = spawnSync('cargo', ['clippy', '-p', game.render.crate, '--all-targets', '--locked', '--offline', '--quiet', '--',
+    const result = spawnSync('cargo', ['clippy', '-p', game.render.crate, renderTests ? '--all-targets' : '--lib', '--locked', '--offline', '--quiet', '--',
       '-D', 'warnings', '-A', 'clippy::disallowed_methods', '-A', 'clippy::disallowed_types'], {cwd:resolve(dir, '.shells'), env, encoding:'utf8', maxBuffer:64 * 1024 * 1024});
     if (result.error || result.status !== 0) throw new Error(`render lints refused ${game.render.crate}:\n${result.stderr || result.error?.message}`);
   }
@@ -865,7 +865,7 @@ async function main() {
         // is shared with the SDK's builds and every other game's.
         const env = gameCargoEnv({...process.env, CARGO_TARGET_DIR:process.env.CARGO_TARGET_DIR ?? resolve(dir,'target')});
         bakeGameArt(dir, env);
-        try { lintGame(dir, game, {env}); } catch (error) { console.error(error.message); failed = true; }
+        try { lintGame(dir, game, {env, renderTests: true}); } catch (error) { console.error(error.message); failed = true; }
         const name = game.crate.slice(0, -'-logic'.length);
         const linuxTests = existsSync(resolve(dir, '.shells/linux/tests'));
         if (linuxTests) {

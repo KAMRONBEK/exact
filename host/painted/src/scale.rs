@@ -216,12 +216,40 @@ impl<D: DataSource> Host<D> {
             restyled |= self.project_bars();
         }
         if size.is_some() {
-            let laid_out = self.layout().err();
+            let mut laid_out = self.layout().err();
+            if laid_out.is_none()
+                && self
+                    .navigation
+                    .bars
+                    .authored_tablist
+                    .is_some_and(|(id, was)| {
+                        self.runner
+                            .kernel()
+                            .node(id)
+                            .is_some_and(|n| n.frame != was)
+                    })
+                && self.project_bars()
+            {
+                laid_out = self.layout().err();
+                if let Some((id, frame)) = &mut self.navigation.bars.authored_tablist {
+                    if let Some(n) = self.runner.kernel().node(*id) {
+                        *frame = n.frame;
+                    }
+                }
+            }
             self.observe_layout();
             return laid_out.map_or(Ok(true), Err);
         }
         match restyled {
-            true => self.layout_unauthored().map(|_| true),
+            true => {
+                let res = self.layout_unauthored().map(|_| true);
+                if let Some((id, frame)) = &mut self.navigation.bars.authored_tablist {
+                    if let Some(n) = self.runner.kernel().node(*id) {
+                        *frame = n.frame;
+                    }
+                }
+                res
+            }
             false => Ok(false),
         }
     }

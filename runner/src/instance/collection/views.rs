@@ -1,7 +1,7 @@
 //! Wrapper/spacer views use the same kernel operations and styles as authored UI.
 use super::*;
 use crate::instance::document::ListChild;
-use exact_kernel::{PropValue, StyleId};
+use exact_kernel::{PropValue, StyleId, StyleValue};
 pub(super) fn style(
     u: &mut Update<'_>,
     view: ViewId,
@@ -390,7 +390,28 @@ pub(super) fn validate_row(
         // (files F14: "0px 0px" was refused and the list drew nothing).
         let allowed = match style.name() {
             "position_type" => value == &Value::str("relative") || value == &Value::str("static"),
-            "margin_top" | "margin_bottom" => value.as_number().is_some_and(|n| n >= 0.0),
+            "margin_top" | "margin_bottom" => {
+                let margin = match value {
+                    Value::Number(n) => StyleValue::Number(*n),
+                    _ => StyleValue::Text(
+                        value
+                            .as_str()
+                            .ok_or_else(|| invalid("a collection row margin must be a length"))?
+                            .into(),
+                    ),
+                };
+                let _theme = (!plan.theme.is_empty() && matches!(margin, StyleValue::Text(_)))
+                    .then(|| {
+                        exact_kernel::style::theme::bind(&bridge::theme_table_at(plan, root.tuple))
+                    });
+                exact_kernel::style::window_margin(&margin).map_err(|why| {
+                    invalid(&format!(
+                        "collection row {} value {value:?} {why}",
+                        style.name()
+                    ))
+                })?;
+                true
+            }
             _ => true,
         };
         if !allowed {

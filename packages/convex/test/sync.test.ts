@@ -4,8 +4,11 @@
 // 1.49.0's protocol; the rest follow `convex@1.49.0`'s
 // `src/browser/sync/protocol.ts`.
 import { expect, test } from 'bun:test';
+import { readFileSync } from 'node:fs';
+import { createContext, runInContext } from 'node:vm';
 import { convex } from '../index.ts';
 import { canonicalPath, ConvexFailure, ProtocolError, Sync, tsAtOrBefore, type Outcome } from '../sync.ts';
+import { failureCode, failureReason } from '../../../host/web-js/shape.js';
 
 // The frames here carry JSON alone, which Convex's encoding leaves as it is.
 const JSON_ONLY = { convexToJson: (value: unknown) => value, jsonToConvex: (json: unknown) => json };
@@ -267,6 +270,63 @@ test('a socket that ended failed stays failed through the close that follows', (
   // A new connection starts over.
   sync.connecting('s2');
   expect(sync.status).toBe('connecting');
+});
+
+test('ConvexFailure carries an empty reason when Convex supplies no domain code', async () => {
+  const replySource = readFileSync(new URL('../../../js/src/reply.js', import.meta.url), 'utf8');
+  const context = createContext({});
+  runInContext(replySource, context);
+  const seam = runInContext(
+    '__exact_reply({ keptReply: (r) => JSON.stringify(r), replyStringLimit: 1e9 })',
+    context,
+  ) as { fail: (e: unknown) => string };
+
+  const check = (error: unknown) => {
+    expect(error).toBeInstanceOf(ConvexFailure);
+    if (!(error instanceof ConvexFailure)) throw new Error('expected ConvexFailure');
+    expect(error.reason).toBe('');
+    const nativeReply = JSON.parse(seam.fail(error)) as { tag: number; failure: string; reason: string };
+    expect(nativeReply.tag).toBe(2);
+    expect(nativeReply.reason).toBe('');
+    expect(nativeReply.failure).toBe('error');
+    expect(nativeReply.reason || nativeReply.failure).toBe('error');
+    expect(failureReason(error)).toBe('');
+    expect(failureReason(error) || failureCode(error)).toBe('error');
+  };
+
+  check(new ConvexFailure('Server Error', { code: 7 }));
+
+  const mappers: ((event: object, socket?: object) => unknown)[] = [];
+  const fetched = globalThis.fetch;
+  globalThis.fetch = ((_: string, init: { exactStream: (typeof mappers)[number] }) => { mappers.push(init.exactStream); return new Promise(() => {}); }) as never;
+  try {
+    const client = convex('https://example.convex.cloud', { getFunctionName: (name: unknown) => name as string, ...JSON_ONLY });
+    client.live();
+    mappers[0]({ type: 'close', code: 1006, data: '' });
+
+    let queryError: unknown;
+    try { client.query(0, 'messages:list' as never, {}); } catch (e) { queryError = e; }
+    check(queryError);
+
+    const mutationError = await client.mutation('messages:send' as never, {}).then(
+      () => { throw new Error('expected rejection'); },
+      e => e,
+    );
+    check(mutationError);
+
+    client.live();
+    mappers[1]({ type: 'open', data: '' }, { send() {}, close() {} });
+    mappers[1]({
+      type: 'message',
+      data: transition(version(0, 0, T0), version(1, 0, T1), [
+        { type: 'QueryFailed', queryId: 0, errorMessage: 'Server Error', errorData: { code: 7 }, logLines: [], journal: null },
+      ]),
+    });
+    let failedQueryError: unknown;
+    try { client.query(1, 'messages:list' as never, {}); } catch (e) { failedQueryError = e; }
+    check(failedQueryError);
+    expect((failedQueryError as ConvexFailure).data).toEqual({ code: 7 });
+  } finally { globalThis.fetch = fetched; }
 });
 
 test('the declared API is the one implemented', () => {

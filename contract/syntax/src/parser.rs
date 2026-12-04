@@ -138,6 +138,7 @@ struct Parser {
     pos: usize,
     names: NameSpans,
     view_ranges: bool,
+    margin_ranges: Vec<(Span, Span, Span)>,
     /// Expressions (and prefix operators) open around the current token.
     depth: u32,
     stmt_depth: usize,
@@ -1214,6 +1215,10 @@ impl Parser {
                 let start = self.peek().span;
                 let value = self.attr_value()?;
                 self.view_range(aspan, start);
+                if matches!(name.as_str(), "margin" | "margin-top" | "margin-bottom") {
+                    self.margin_ranges
+                        .push((aspan, start, self.tokens[self.pos - 1].span));
+                }
                 self.unquoted_unit(&name, &value)?;
                 if attrs.iter().any(|a: &Attr| a.name == name) {
                     return Err(SyntaxError {

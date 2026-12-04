@@ -50,7 +50,7 @@ component App
         text "Cover"
 `;
 
-async function fixture(runtime, run, contract, files = {}, engine = 'chromium', live = false) {
+async function fixture(runtime, run, contract, files = {}, engine = 'chromium', live = false, pageOptions) {
   const dir = mkdtempSync(resolve(ROOT, 'target/cleared-styles-'));
   let server, browser, wasmServer;
   try {
@@ -73,7 +73,7 @@ async function fixture(runtime, run, contract, files = {}, engine = 'chromium', 
       });
       await new Promise(ok => wasmServer.listen(0, '127.0.0.1', ok));
       browser = await suiteBrowser(engine);
-      const page = await browser.newPage();
+      const page = await browser.newPage(pageOptions);
       await page.goto(`http://127.0.0.1:${wasmServer.address().port}/${live ? '' : '?agent=1'}`);
       await page.waitForFunction(() => document.getElementById('exact-root')?.dataset.bootMs != null);
       await page.evaluate(async () => {
@@ -102,7 +102,7 @@ async function fixture(runtime, run, contract, files = {}, engine = 'chromium', 
         return file ? new Response(Bun.file(file)) : new Response('Not found', { status: 404 });
       } });
       browser = await suiteBrowser(engine);
-      const page = await browser.newPage();
+      const page = await browser.newPage(pageOptions);
       await page.goto(server.url.href);
       await page.waitForFunction(() => window.ready);
       await run(expression => page.evaluate(expression), page);
@@ -303,6 +303,56 @@ engineTest.chromium('JS: built platform lengths resolve on every length row that
       view border-top-style="solid" border-top-width=\`max(-exact-\${edge}, 1px)\` testId="border"
       text "Spacing" letter-spacing=\`-exact-\${edge}\` testId="spacing"
 `), 30000);
+
+engineTest.chromium('JS: virtual row margins count in the scroll extent', () => fixture('JS', async (evaluate, page) => {
+  await page.waitForFunction(() => document.querySelector('[data-testid="hairline"]')?.$list?.geometry);
+  const positions = await evaluate(`(async () => {
+    const port = id => document.querySelector('[data-testid="' + id + '"]');
+    const row = (p, key) => p.querySelector('[data-testid="row-' + key + '"]').getBoundingClientRect();
+    await exact.lists.settle();
+    return Promise.all(['number', 'length', 'hairline'].map(async id => {
+      const p = port(id);
+      const gap = row(p, 1).top - row(p, 0).bottom;
+      const cold = !p.querySelector('[data-testid="row-38"]');
+      exact.lists.into(p.$list.view, 38, 'end');
+      await exact.lists.settle();
+      const jump = p.getBoundingClientRect().bottom - row(p, 38).bottom;
+      p.scrollTop = p.scrollHeight;
+      p.dispatchEvent(new Event('scroll'));
+      await exact.lists.settle();
+      return [cold, jump, gap, p.scrollHeight, p.scrollTop, p.getBoundingClientRect().bottom - row(p, 39).bottom];
+    }));
+  })()`);
+  for (const [i, [cold, jump, gap, extent, scroll, endGap]] of positions.entries()) {
+    expect(cold).toBe(true);
+    expect(Math.abs(jump)).toBeLessThan(0.4);
+    expect(gap).toBeCloseTo(i === 2 ? 0.5 : 1, 2);
+    expect(extent).toBe(i === 2 ? 820 : 840);
+    expect(scroll).toBe(extent - 100);
+    expect(Math.abs(endGap - gap)).toBeLessThan(0.125);
+  }
+  const coldJump = await evaluate(`(async () => {
+    await exact.lists.settle();
+    const port = document.querySelector('[data-testid="cold"]');
+    const target = () => port.querySelector('[data-testid="row-38"]');
+    const cold = !target();
+    const list = port.$list;
+    exact.lists.into(list.view, 38, 'end');
+    const provisional = list.correction.offset;
+    // Feed back the requested offset before Chromium can round it.
+    list.settleIntoView(false);
+    const adjustment = list.correction.offset - provisional;
+    await exact.lists.settle();
+    return [cold, adjustment, port.getBoundingClientRect().bottom - target().getBoundingClientRect().bottom];
+  })()`);
+  expect(coldJump).toEqual([true, -0.5, 0]);
+}, `component App
+  view
+    column
+${[['number', '1', 21], ['length', '"1px"', 21], ['hairline', '"ui.hairline"', 20.5], ['cold', '"ui.hairline"', 20.5]].map(([id, margin, extent]) => `      list virtualized=true appearance="none" width=200 height=100 estimated-item-height=${extent} testId="${id}"
+        for i in range(40) key=i
+          column height=20 margin-bottom=${margin} testId=\`row-\${i}\``).join('\n')}
+`, { 'app.forma': 'forma t\n\ntheme\n  ui.hairline = -exact-hairline\n' }, 'chromium', false, { deviceScaleFactor: 2 }), 30000);
 
 for (const runtime of ['JS', 'wasm']) {
   const check = runtime === 'wasm' && !process.env.EXACT_WEB_DIST ? need('fixture', 'name a wasm web build with EXACT_WEB_DIST') : engineTest.chromium;

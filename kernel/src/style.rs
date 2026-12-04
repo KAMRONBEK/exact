@@ -582,6 +582,13 @@ impl StyleValue<'_> {
                 expected: "number, percent, auto, env(safe-area-inset-*), env(viewport-segment-* x y), a calc() of these (+ and - between lengths, * and / by a number), or min()/max()/clamp()",
             }),
         }?;
+        let value = match style {
+            StyleId::MarginTop
+            | StyleId::MarginRight
+            | StyleId::MarginBottom
+            | StyleId::MarginLeft => calc::point_margin(value),
+            _ => value,
+        };
         // A row CSS gives no percentage refuses one inside a math function
         // too: there is no basis to resolve it against (CSS Values 4 §10.9)
         if style.refuses_percent() && value.has_percent() {
@@ -706,6 +713,48 @@ fn absolute_length(token: &str) -> Option<Dimension> {
         _ => return None,
     };
     number(n).map(|v| Dimension::Points(v * scale))
+}
+
+/// A fixed margin, in layout points or device pixels.
+#[derive(Clone, Copy, PartialEq)]
+pub enum WindowMargin {
+    /// An absolute length in layout points.
+    Points(f32),
+    /// The display's one-device-pixel hairline.
+    Hairline,
+}
+
+/// A fixed nonnegative margin that can be measured in every windowed row's
+/// wrapper. A device pixel has one size across the display.
+pub fn window_margin(value: &StyleValue) -> Result<WindowMargin, &'static str> {
+    let nonnegative = |points: f64| {
+        if points < 0.0 {
+            Err("is negative")
+        } else if !(points as f32).is_finite() {
+            Err("is outside the range of layout lengths")
+        } else {
+            Ok(WindowMargin::Points(points as f32))
+        }
+    };
+    if let StyleValue::Number(n) = value {
+        return nonnegative(*n);
+    }
+    let row = StyleId::MarginTop;
+    let mut style = StyleProps::default();
+    let (set, _) = theme::recorded(|| style.set_dynamic(row, value));
+    set.map_err(|_| "does not resolve to a length")?;
+    match (&style.margin_top, style.relative.get_spec(row)) {
+        (_, Some(relative::LengthSpec::Scaled(relative::Unit::Hairline, n))) => {
+            debug_assert!(*n == 1.0);
+            if *n < 0.0 {
+                Err("is negative")
+            } else {
+                Ok(WindowMargin::Hairline)
+            }
+        }
+        (Dimension::Points(n), None) => nonnegative(f64::from(*n)),
+        _ => Err("depends on layout"),
+    }
 }
 
 pub(crate) fn parse_pixel_length(token: &str) -> Option<f32> {

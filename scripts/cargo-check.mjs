@@ -263,19 +263,34 @@ export function rememberWorkspace(dir, outside, manifests, workspace, check) {
   try { mkdirSync(resolve(dir, '.exact'), { recursive: true }); const at = resolve(dir, `.exact/cargo-check.json.${process.pid}`); writeFileSync(at, JSON.stringify(known)); renameSync(at, resolve(dir, '.exact/cargo-check.json')); } catch { /* asked again next time */ }
 }
 
+/** A `game/prove.mjs` snapshot (`<app>/artifacts/prove/run-<id>/src`) builds in its app's target, so it shares the app's
+ * crate claim rather than competing with the app or earlier runs' snapshots (which stay on disk for `--continue`). */
+function crateOwner(dir) {
+  if (basename(dir) !== 'src') return dir;
+  const run = dirname(dir), prove = dirname(run), artifacts = dirname(prove), owner = dirname(artifacts);
+  if (basename(run).startsWith('run-') && basename(prove) === 'prove' && basename(artifacts) === 'artifacts'
+    && existsSync(resolve(run, 'legs.json')) && existsSync(resolve(owner, 'app.contract'))) {
+    return owner;
+  }
+  return dir;
+}
+
 /** Claims, for the app in `dir`, the crate names `<name>-*` in a target directory apps share (`CARGO_TARGET_DIR`), and
  * refuses them while another app's directory holds them. Cargo puts each crate's library and dep-info in the target
  * under the crate's name alone, and the Apple build claims a crate by its name, so two apps whose crates share names
  * would each read the other's build as its own changed inputs, and each be refused as busy while the other builds. An
  * app whose directory is gone has given its names up. */
 export function claimTargetCrates(target, name, dir) {
-  dir = realpathSync(dir);
+  dir = crateOwner(realpathSync(dir));
   const record = resolve(target, '.exact-crates', name);
   let holder = null;
   try { holder = readFileSync(record, 'utf8').trim(); } catch { /* unclaimed */ }
   if (holder === dir) return;
-  if (holder && existsSync(resolve(holder, 'app.contract')) && realpathSync(holder) !== dir) {
-    throw new Error(`${target} (CARGO_TARGET_DIR) holds the crates ${name}-* of the app in ${holder}, and the app in ${dir} names its crates the same: each build would overwrite the other's. Give each app its own CARGO_TARGET_DIR, or unset it to build in each app's target/.`);
+  if (holder && existsSync(resolve(holder, 'app.contract'))) {
+    const holderOwner = crateOwner(realpathSync(holder));
+    if (holderOwner !== dir) {
+      throw new Error(`${target} (CARGO_TARGET_DIR) holds the crates ${name}-* of the app in ${holderOwner}, and the app in ${dir} names its crates the same: each build would overwrite the other's. Give each app its own CARGO_TARGET_DIR, or unset it to build in each app's target/.`);
+    }
   }
   mkdirSync(dirname(record), { recursive: true });
   const at = `${record}.${process.pid}`;

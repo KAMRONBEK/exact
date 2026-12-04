@@ -1,6 +1,6 @@
 //! Retained lengths on incoming style patches. Exports still carry computed pixels.
 
-use super::{LengthSpec, Relative, Unit};
+use super::{LengthSpec, Relative, TranslateLength, Unit};
 use crate::wire::codec::{Reader, Writer};
 use crate::{DecodeError, StyleId, StyleProps, StyleValue};
 
@@ -35,6 +35,40 @@ pub(crate) fn decode(style: &mut StyleProps, r: &mut Reader<'_>) -> Result<(), D
                 return Err(DecodeError::InvalidRelativeLength);
             }
             style.relative.put(id, Some(LengthSpec::Math(c)));
+            continue;
+        }
+        if tag == 8 {
+            if !matches!(id, StyleId::Translate | StyleId::PressTranslate) {
+                return Err(DecodeError::InvalidRelativeLength);
+            }
+            let mut axes = [TranslateLength::Points(0.0); 2];
+            for axis in &mut axes {
+                *axis = match r.u8()? {
+                    0 => {
+                        let px = r.f32()?;
+                        if !px.is_finite() {
+                            return Err(DecodeError::InvalidRelativeLength);
+                        }
+                        TranslateLength::Points(px)
+                    }
+                    1 => {
+                        let unit = *crate::ViewportUnit::ALL
+                            .get(usize::from(r.u8()?))
+                            .filter(|u| !u.is_container())
+                            .ok_or(DecodeError::InvalidRelativeLength)?;
+                        let n = r.f32()?;
+                        if !n.is_finite() {
+                            return Err(DecodeError::InvalidRelativeLength);
+                        }
+                        TranslateLength::Viewport(unit, n)
+                    }
+                    _ => return Err(DecodeError::InvalidRelativeLength),
+                };
+            }
+            if !axes.iter().any(|a| a.reads_viewport()) {
+                return Err(DecodeError::InvalidRelativeLength);
+            }
+            style.relative.put(id, Some(LengthSpec::Translate(axes)));
             continue;
         }
         let unit = match tag {
@@ -245,5 +279,73 @@ mod tests {
                 "{bad_expr}"
             );
         }
+    }
+
+    #[test]
+    fn wire_tag_8_translate_round_trips_and_refuses_malformed() {
+        use crate::ViewportUnit::{self, Cqw, Dvh, Vh, Vw};
+        use TranslateLength::{Points, Viewport};
+        for id in [StyleId::Translate, StyleId::PressTranslate] {
+            for unit in ViewportUnit::ALL.into_iter().filter(|u| !u.is_container()) {
+                let axes = [Points(12.5), Viewport(unit, -50.0)];
+                let mut style = StyleProps::default();
+                style.set_viewport_translate(id, axes).unwrap();
+                assert_eq!(
+                    style.relative.get_spec(id),
+                    Some(&LengthSpec::Translate(axes))
+                );
+                round_trip(style);
+            }
+            let mut both = StyleProps::default();
+            both.set_viewport_translate(id, [Viewport(Vw, 25.0), Viewport(Dvh, 75.0)])
+                .unwrap();
+            round_trip(both);
+        }
+        let decode_tag8 = |row: StyleId, write_axes: &dyn Fn(&mut Writer)| {
+            let mut style = StyleProps::default();
+            style.mask.set(row);
+            let mut w = Writer::new();
+            w.u16(1);
+            w.u32(row.bit());
+            w.u8(8);
+            write_axes(&mut w);
+            decode(&mut style, &mut Reader::new(w.as_slice()))
+        };
+        let decode_axes = |row: StyleId, axes: [(u8, Option<u8>, f32); 2]| {
+            decode_tag8(row, &|w| {
+                for (kind, unit, n) in axes {
+                    w.u8(kind);
+                    if let Some(u) = unit {
+                        w.u8(u);
+                    }
+                    w.f32(n);
+                }
+            })
+        };
+        let vh = Some(Vh as u8);
+        for bad_row in [
+            StyleId::Opacity,
+            StyleId::Width,
+            StyleId::TranslatePercent,
+            StyleId::TranslateZ,
+            StyleId::PressTranslatePercent,
+        ] {
+            let err = decode_axes(bad_row, [(0, None, 0.0), (1, vh, 50.0)]);
+            assert_eq!(err, Err(DecodeError::InvalidRelativeLength));
+        }
+        for bad in [
+            [(0, None, 10.0), (0, None, 20.0)],
+            [(1, Some(Cqw as u8), 50.0), (0, None, 0.0)],
+            [(1, Some(255), 50.0), (0, None, 0.0)],
+            [(0, None, f32::NAN), (1, vh, 50.0)],
+            [(0, None, 0.0), (1, vh, f32::INFINITY)],
+            [(2, None, 0.0), (1, vh, 50.0)],
+        ] {
+            assert_eq!(
+                decode_axes(StyleId::Translate, bad),
+                Err(DecodeError::InvalidRelativeLength)
+            );
+        }
+        assert!(decode_tag8(StyleId::Translate, &|w| w.u8(1)).is_err());
     }
 }

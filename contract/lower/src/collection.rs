@@ -4,6 +4,10 @@
 use super::{err, values::numeric_literal, LowerError, Lowerer};
 use contract_syntax::{Attr, Expr, Node, Span};
 use contract_types::{Scope, Ty};
+use exact_kernel::{
+    style::{metrics::Column, scale::COLUMNS, theme, window_margin},
+    StyleMask, StyleValue,
+};
 use std::sync::Arc;
 
 fn literal<'a>(attrs: &'a [Attr], name: &str) -> Option<&'a Attr> {
@@ -99,6 +103,86 @@ fn fixed_margin(value: &Expr) -> bool {
 }
 
 impl Lowerer<'_> {
+    fn window_margin_text(&self, text: &str) -> Result<(), String> {
+        let takes = |kind, _| kind == theme::Kind::Length;
+        let check = |value: &str| window_margin(&StyleValue::Text(value.into()));
+        if theme::measure(text, takes).is_none() {
+            return check(text)
+                .map(drop)
+                .map_err(|why| format!("{text:?} {why}"));
+        }
+        let tables = self.window_margin_themes.get_or_init(|| {
+            let count = self.theme.iter().map(|e| e.slices.len()).max().unwrap_or(0);
+            (0..count.max(1))
+                .map(|mode| {
+                    theme::kinded(self.theme.iter().filter_map(|e| {
+                        let kind = super::theme::kernel_kind(e.kind)?;
+                        let value = e.slices.get(mode).unwrap_or(&e.value);
+                        Some((
+                            e.name.as_str(),
+                            value.as_str(),
+                            false,
+                            kind,
+                            !e.slices.is_empty(),
+                        ))
+                    }))
+                })
+                .collect()
+        });
+        let mut varies = false;
+        for (host, column) in COLUMNS {
+            let terminal = self.profile == super::Profile::Terminal;
+            if terminal != (column == Column::Terminal) {
+                continue;
+            }
+            let mut first = None;
+            for table in tables {
+                let _scope = theme::bind(table);
+                let (_, resolved) = theme::measure_in(text, takes, column)
+                    .ok_or_else(|| format!("{text:?} does not resolve to a length on {host}"))?;
+                let length = check(&resolved).map_err(|why| {
+                    let place = if tables.len() > 1 {
+                        " in an app mode"
+                    } else {
+                        ""
+                    };
+                    format!("{text:?} resolves to {resolved:?} on {host}{place}, which {why}")
+                })?;
+                varies |= *first.get_or_insert(length) != length;
+            }
+        }
+        if varies {
+            return Err(format!("{text:?} changes with the app's modes"));
+        }
+        Ok(())
+    }
+
+    fn window_margin_value(
+        &self,
+        value: &Expr,
+        written: Option<&str>,
+        row_names: [Option<&str>; 2],
+    ) -> Result<(), String> {
+        if let Some(n) = numeric_literal(value) {
+            return window_margin(&StyleValue::Number(n))
+                .map(drop)
+                .map_err(|why| format!("{n} {why}"));
+        }
+        if let Expr::Str(text, _) = value {
+            return self.window_margin_text(text);
+        }
+        let why = if value
+            .walk()
+            .any(|e| matches!(e, Expr::Ident(n, _) if row_names.contains(&Some(n.as_str()))))
+        {
+            "reads the row or its index"
+        } else {
+            "is computed at run time"
+        };
+        let value = written.map_or_else(|| "The expression".into(), |text| format!("`{text}`"));
+        Err(format!("{value} {why}"))
+    }
+
     /// `keep-mounted=keys` (@ref LLP 1010 §6.11): a list of row keys, each a
     /// string, number or bool or an option of one, as a `for`'s `key=` is.
     pub(super) fn bind_keep_mounted(
@@ -249,9 +333,18 @@ impl Lowerer<'_> {
             return err("lower-collection-unbounded", "a virtualized list needs height, max-height, or flex constraining its vertical scrollport", span);
         }
         self.collection_inset(&own, row, scope)?;
-        self.collection_flow(attrs, Some(row))?;
+        self.collection_flow(&own, attrs.len(), Some(row), [None; 2])?;
         let mut rows = children.iter().filter(|n| matches!(n, Node::Each { .. }));
-        let Some(each @ Node::Each { body, key, .. }) = rows.next() else {
+        let Some(
+            each @ Node::Each {
+                body,
+                key,
+                var,
+                index,
+                ..
+            },
+        ) = rows.next()
+        else {
             return err(
                 "lower-collection-template",
                 "a virtualized list needs one direct keyed `for`; put its data rows in that `for`",
@@ -312,10 +405,15 @@ impl Lowerer<'_> {
                 span,
             );
         }
-        self.collection_flow(&self.with_class_rows(attrs), None)?;
+        let [inner, _] =
+            contract_types::view_frames(each, &Arc::new(scope.clone()), &self.types.shapes);
+        let row_scope = inner.as_deref().unwrap_or(scope);
+        let constant =
+            |e: &Expr, string_only| self.constants(row_scope).template_constant(e, string_only);
+        let mut row_attrs = std::borrow::Cow::Owned(self.with_class_rows(attrs));
+        super::values::fold_attr_templates(&mut row_attrs, &constant);
+        self.collection_flow(&row_attrs, attrs.len(), None, [Some(var), index.as_deref()])?;
         if reorder.is_some() {
-            let [inner, _] =
-                contract_types::view_frames(each, &Arc::new(scope.clone()), &self.types.shapes);
             if let Some(inner) = inner {
                 self.check_reorder_key(key, &inner)?;
             }
@@ -744,16 +842,63 @@ impl Lowerer<'_> {
         }
     }
 
-    fn collection_flow(&self, attrs: &[Attr], row: Option<bool>) -> Result<(), LowerError> {
+    fn collection_flow(
+        &self,
+        attrs: &[Attr],
+        inline_count: usize,
+        row: Option<bool>,
+        row_names: [Option<&str>; 2],
+    ) -> Result<(), LowerError> {
         let container = row.is_some();
         let horizontal = row == Some(true);
+        let (inline, class) = attrs.split_at(inline_count);
+        let mut sides = StyleMask::EMPTY;
+        // Walk from highest precedence, as node lowering writes class rows
+        // before inline rows. Each shorthand claims only its winning sides.
+        for a in inline.iter().rev().chain(class.iter().rev()) {
+            if !matches!(
+                a.name.as_str(),
+                "margin" | "margin-top" | "margin-right" | "margin-bottom" | "margin-left"
+            ) {
+                continue;
+            }
+            for (id, value) in super::shorthands::style_values(&a.name, &a.value)? {
+                if sides.has(id) {
+                    continue;
+                }
+                sides.set(id);
+                if matches!(a.name.as_str(), "margin-right" | "margin-left") {
+                    continue;
+                }
+                let val_span = value.span();
+                let authored = self.margin_values.get(&a.span).filter(|(span, _)| {
+                    span.source_id == val_span.source_id
+                        && span.line <= val_span.line
+                        && (span.line < val_span.line
+                            || (span.col <= val_span.col && val_span.end_col <= span.end_col))
+                });
+                let written = authored.map(|(_, text)| text.as_ref());
+                if let Err(why) = self.window_margin_value(&value, written, row_names) {
+                    let (root, uniform) = if container {
+                        ("virtualized list", "")
+                    } else {
+                        ("windowed row root", ", the same for every row")
+                    };
+                    return err(
+                        "lower-collection-flow",
+                        format!(
+                            "a {root}'s `{}` must be one fixed nonnegative length{uniform}. {why}.",
+                            a.name
+                        ),
+                        authored.map_or(val_span, |(span, _)| *span),
+                    );
+                }
+            }
+        }
         for a in attrs {
             let allowed = match a.name.as_str() {
                 "position" => {
                     matches!(&a.value, Expr::Str(s, _) if s == "relative" || s == "static")
-                }
-                "margin" | "margin-top" | "margin-bottom" => {
-                    numeric_literal(&a.value).is_some_and(|v| v >= 0.0)
                 }
                 "display" if container => true, // `collection_axis`
                 "flex-direction" | "flex-wrap" | "justify-content" | "direction" if horizontal => {

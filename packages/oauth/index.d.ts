@@ -132,9 +132,11 @@ export interface OAuthSignOut {
   endSession?: boolean;
 }
 
-/** A failed authorized request. A resource source that throws it keeps its last answer (LLP 1016 D4). */
+/** A failed authorized request. A resource source that throws it keeps its last answer (LLP 1016 D4) and exposes a nonempty `code` as `failure(x).code` via `reason`. */
 export declare class OAuthError extends Error {
   code: string;
+  /** What `failure(x).reason` reads (and `failure(x).code` when nonempty): the same code. */
+  reason: string;
   status: number;
   retryable: boolean;
   /** The person must sign in again. */

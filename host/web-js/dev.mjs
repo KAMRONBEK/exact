@@ -23,7 +23,7 @@ import { alsoOnIPv6Loopback, appManifestDigest, appSources, buildFileCards, list
 import { sendDevBody } from '../web/compression.mjs';
 import { generationFile, generationOf, generationPath, servedFile } from '../web/generations.mjs';
 import { besidePattern } from '../web/beside.mjs';
-import { agentParameters, editQuery } from '../web/navigation/agent-parameters.js';
+import { agentParameters, editQuery } from '../web/agent-parameters.js';
 import { cargoContractReads, changedContractReads, contractReadReceipt } from '../../scripts/web-build.mjs';
 import { partitionWebRoots, webSourceRoots } from '../web/build.mjs';
 import { cargoEnvironment, shaderWatchRoots } from '../../scripts/app.mjs';

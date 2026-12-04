@@ -16,7 +16,7 @@ export function rustRuntime(memory, hooks = {}) {
       try {
         const compiled = new WebAssembly.Module(bytes(ptr, len));
         const bad = WebAssembly.Module.imports(compiled)
-          .filter(i => i.kind !== 'function' || !ALLOWED_IMPORTS[i.module]?.includes(i.name))
+          .filter(i => i.kind !== 'function' || !Object.hasOwn(ALLOWED_IMPORTS, i.module) || !ALLOWED_IMPORTS[i.module].includes(i.name))
           .map(i => `${i.module}.${i.name}`);
         if (bad.length) throw new Error(`Rust module has unsupported imports: ${bad.join(', ')}`);
         let exports = null, inOverlay = false;

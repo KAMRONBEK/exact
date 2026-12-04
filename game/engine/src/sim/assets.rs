@@ -96,11 +96,25 @@ impl<G: Game> Sim<G> {
     /// entity keeps drawing until the one its `Mesh` names can draw. They stay
     /// resident while held; a change takes effect at the next `take_assets`.
     pub fn hold_assets(&mut self, names: &std::collections::BTreeSet<String>) {
-        if *names != self.held {
-            self.held = names.clone();
-            self.asset_mesh_revision = u64::MAX;
-            self.presented_at = None;
+        self.hold_assets_with(names, &[]);
+    }
+    /// Zero-allocation steady-state variant of [`Self::hold_assets`] that also
+    /// holds static hook-declared texture names without cloning `names`.
+    pub fn hold_assets_with(&mut self, names: &std::collections::BTreeSet<String>, extra: &[&str]) {
+        let unchanged = names.iter().all(|n| self.held.contains(n))
+            && extra.iter().all(|&n| self.held.contains(n))
+            && self
+                .held
+                .iter()
+                .all(|n| names.contains(n) || extra.contains(&n.as_str()));
+        if unchanged {
+            return;
         }
+        self.held.clear();
+        self.held.extend(names.iter().cloned());
+        self.held.extend(extra.iter().map(|&n| n.to_owned()));
+        self.asset_mesh_revision = u64::MAX;
+        self.presented_at = None;
     }
     /// Drain names whose last cosmetic mesh reference disappeared.
     pub fn take_retired_assets(&mut self) -> Vec<String> {

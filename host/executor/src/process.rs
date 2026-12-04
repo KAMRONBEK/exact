@@ -168,29 +168,18 @@ impl AgentFacts {
 /// The person's home directory as this launch sees it (D6): under the agent
 /// the drive's `--home`, or an empty scratch directory (§7); else the
 /// password database's, not `$HOME`, which a launcher may set.
-pub(crate) fn home(processes: &Processes) -> Option<std::path::PathBuf> {
+pub(crate) fn home(processes: &Processes) -> std::io::Result<std::path::PathBuf> {
     match &processes.agent {
-        Some(facts) => Some(facts.home.clone().unwrap_or_else(|| {
-            (SCRATCH_HOME.get_or_init(|| {
-                let dir =
-                    std::env::temp_dir().join(format!("exact-agent-home-{}", std::process::id()));
-                let _ = std::fs::create_dir_all(&dir);
-                ibex2::process::wait_at_exit(remove_scratch_home);
-                dir
-            }))
-            .clone()
-        })),
-        None => real::home_dir(),
-    }
-}
-
-/// The scratch `home:` of a drive that named none, made at most once per process.
-static SCRATCH_HOME: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
-
-/// At the process's exit: the scratch `home:` goes with it.
-fn remove_scratch_home() {
-    if let Some(dir) = SCRATCH_HOME.get() {
-        let _ = std::fs::remove_dir_all(dir);
+        Some(facts) => match &facts.home {
+            Some(home) => Ok(home.clone()),
+            None => super::scratch_home::get(),
+        },
+        None => real::home_dir().ok_or_else(|| {
+            std::io::Error::new(
+                std::io::ErrorKind::NotFound,
+                "the home directory is unknown",
+            )
+        }),
     }
 }
 
@@ -1090,14 +1079,21 @@ fn folder_roots(budget: super::WorkerBudget) -> FolderRoots {
 }
 
 fn make_storage_roots(processes: &Processes) -> ibex2::stdlib::fs::Roots {
-    ibex2::stdlib::fs::Roots {
-        home: home(processes),
-        bundle: real::bundle().ok(),
-        known_folder: Some(match &processes.agent {
+    let (home, home_error) = match &processes.agent {
+        Some(facts) => match &facts.home {
+            Some(home) => (Some(home.clone()), None),
+            None => super::scratch_home::roots_home(),
+        },
+        None => (real::home_dir(), None),
+    };
+    let known_folder: Option<ibex2::stdlib::fs::KnownFolderResolver> =
+        Some(match &processes.agent {
             Some(_) => {
-                let folders = home(processes)
-                    .ok_or_else(|| std::io::Error::from_raw_os_error(2))
-                    .and_then(|home| exact_data::known_folders::AgentFolders::new(&home));
+                let folders = match (&home_error, &home) {
+                    (Some(error), _) => Err(ibex2::stdlib::fs::copy_io_error(error)),
+                    (None, Some(home)) => exact_data::known_folders::AgentFolders::new(home),
+                    (None, None) => Err(std::io::Error::from_raw_os_error(2)),
+                };
                 Arc::new(move |name| match &folders {
                     Ok(folders) => folders.resolve(name).map(Into::into),
                     Err(error) => Err(ibex2::stdlib::fs::copy_io_error(error)),
@@ -1110,7 +1106,11 @@ fn make_storage_roots(processes: &Processes) -> ibex2::stdlib::fs::Roots {
                 let resolve = exact_data::known_folders::linux_storage;
                 Arc::new(move |name| resolve(name).map(Into::into))
             }
-        }),
+        });
+    ibex2::stdlib::fs::Roots {
+        home,
+        bundle: real::bundle().ok(),
+        known_folder,
     }
 }
 

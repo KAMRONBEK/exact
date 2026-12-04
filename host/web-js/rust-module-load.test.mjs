@@ -3,13 +3,14 @@
 // source the module owns fails, naming the load, and keeps what it showed; and nothing is thrown on the page.
 import { afterAll, beforeAll, expect, test as bunTest } from 'bun:test';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { cdpBrowser, chromium } from '../../scripts/agent-launch.mjs';
 import { need } from '../../scripts/coverage.mjs';
+import { moduleHostImports } from './module.mjs';
 
 const { unavailable } = chromium();
 const test = need('chrome', unavailable, { test: bunTest });
@@ -39,6 +40,18 @@ beforeAll(async () => {
 afterAll(() => {
   for (const server of Object.values(servers)) server.close();
   if (dir) rmSync(dir, { recursive: true, force: true });
+});
+
+// Both modules import nothing of the host, so neither page loads the table that answers such imports (rust-host.js;
+// LLP 1047.002 D4.3). rust-imports.test.mjs has the page of a module that imports it.
+test('a page whose Rust module imports nothing ships no host table', () => {
+  for (const app of apps) {
+    const out = resolve(dir, app);
+    expect(moduleHostImports(resolve(out, 'rust/wasm/app.module.wasm'))).toMatchObject({ loader: 'rust-data.js', clock: false });
+    const scripts = readdirSync(out).filter(f => f.endsWith('.js')).map(f => readFileSync(resolve(out, f), 'utf8'));
+    expect(scripts.some(text => text.includes('exact_logic_create'))).toBe(true);
+    expect(scripts.filter(text => text.includes('overlay must be deterministic'))).toEqual([]);
+  }
 });
 
 const status = 'rust/wasm/app.module.wasm answered HTTP 503', reset = 'rust/wasm/app.module.wasm could not be fetched: Failed to fetch';

@@ -273,11 +273,13 @@ final class FixtureModule: ExactModule {
     /// The app's own container, when the environment asks for it (the UIKit
     /// tests'): `EXACT_FIXTURE_CONTAINER=app`, a segmented control over the
     /// selected tab's stack, through the seam alone; `tab-bar`, a tab bar
-    /// controller that is its own delegate.
+    /// controller that is its own delegate; `tab-bars`, two such controllers
+    /// inside a container of the app's own.
     override func tabContainer(_ contents: ExactTabContents) -> UIViewController? {
         switch ProcessInfo.processInfo.environment["EXACT_FIXTURE_CONTAINER"] {
         case "app": return FixtureTabs(contents)
-        case "tab-bar": return FixtureTabBar(contents)
+        case "tab-bar": return FixtureTabBar(contents.tabs.map(\.controller), selected: contents.selected)
+        case "tab-bars": return FixtureTabBars(contents)
         default: return nil
         }
     }
@@ -287,13 +289,38 @@ final class FixtureModule: ExactModule {
 #if os(iOS)
 /// A tab bar controller the app owns, its delegate slot its own.
 final class FixtureTabBar: UITabBarController, UITabBarControllerDelegate {
-    init(_ contents: ExactTabContents) {
+    init(_ stacks: [UIViewController], selected: Int = 0) {
         super.init(nibName: nil, bundle: nil)
-        setViewControllers(contents.tabs.map(\.controller), animated: false)
-        selectedIndex = contents.selected
+        setViewControllers(stacks, animated: false)
+        selectedIndex = selected
         delegate = self
     }
     required init?(coder: NSCoder) { nil }
+}
+
+/// A container the app owns around two tab bar controllers of its own, one above the other: the first tab's
+/// stack in the upper, the other tabs' in the lower.
+final class FixtureTabBars: UIViewController {
+    private let bars: [FixtureTabBar]
+    init(_ contents: ExactTabContents) {
+        let stacks = contents.tabs.map(\.controller)
+        bars = [FixtureTabBar(Array(stacks.prefix(1))), FixtureTabBar(Array(stacks.dropFirst()), selected: max(contents.selected - 1, 0))]
+        super.init(nibName: nil, bundle: nil)
+    }
+    required init?(coder: NSCoder) { nil }
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        // Each has its half from the start: a tab bar controller that becomes wider than it is tall shows
+        // its sidebar again (iPadOS 26.5, 27.2)
+        let halves = view.bounds.divided(atDistance: view.bounds.height / 2, from: .minYEdge)
+        for (bar, half) in zip(bars, [halves.slice, halves.remainder]) {
+            addChild(bar)
+            bar.view.frame = half
+            bar.view.autoresizingMask = [.flexibleWidth, .flexibleHeight, bar === bars[0] ? .flexibleBottomMargin : .flexibleTopMargin]
+            view.addSubview(bar.view)
+            bar.didMove(toParent: self)
+        }
+    }
 }
 
 /// A container the app owns: every tab's stack a child, the selected one

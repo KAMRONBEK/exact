@@ -559,8 +559,8 @@ pub struct Update<'a> {
     pub scroll_padding: Option<&'a dyn Fn(ViewId, [f64; 2]) -> [f64; 4]>,
     /// Resolved CSS target outsets, top/right/bottom/left.
     pub scroll_margin: Option<&'a dyn Fn(ViewId) -> [f64; 4]>,
-    /// Row margins as the kernel lays them out, under a terminal's rule.
-    pub cell_margins: Option<&'a dyn Fn(ViewId) -> [f64; 4]>,
+    /// Row margins resolved by the kernel for a keyed list jump.
+    pub row_margins: Option<&'a dyn Fn(ViewId) -> Option<[f64; 4]>>,
     /// The app modes around the nodes being visited (LLP 1121 D5).
     pub theme: theme::Around,
     /// Layout viewport width in CSS px for `Plan.media` evaluation (LLP 1048.003 D3).
@@ -610,7 +610,7 @@ impl<'a> Update<'a> {
             list_seeds: None,
             scroll_padding: None,
             scroll_margin: None,
-            cell_margins: None,
+            row_margins: None,
             theme,
             viewport_width: 0.0,
             media_changed,

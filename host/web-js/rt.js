@@ -69,7 +69,7 @@ export function useLinks(l) {
   Links = l;
 }
 // The runtime's other parts, each its own file, which import what they share from here.
-import { clock, time, armedAt, agentMode, agentSeed, launchEpoch, every, advance, drive, unpark, fire, pauseTimers } from './clock.js';
+import { clock, time, armedAt, agentMode, every, advance, drive, unpark, fire, pauseTimers } from './clock.js';
 import { Resources, Mutations, lateReaders, lateIdle } from './resources.js';
 import { Hooks, Views, viewId } from './tree.js';
 import { KeyEvent, Propagating } from './events.js';
@@ -1160,9 +1160,6 @@ export function tick() {
 // The runtime's objects for lazy chunks (rt-link.js).
 Object.assign(Link, {
   clock,
-  time,
-  agentSeed,
-  epoch: launchEpoch,
   every,
   commit,
   journal,

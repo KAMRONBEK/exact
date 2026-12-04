@@ -569,7 +569,7 @@ impl<D: DataSource> Runner<D> {
         let mut tree = self.tree.take().expect("booted");
         let mut ids = std::mem::take(&mut self.ids);
         let result = {
-            let cell_margins = |view| super::render::cell_margins(&self.kernel, view);
+            let row_margins = |view| super::render::row_margins(&self.kernel, view);
             let scroll_margin = |view| super::render::scroll_margin(&self.kernel, view);
             let scroll_padding =
                 |view, port| super::render::scroll_padding(&self.kernel, view, port);
@@ -577,9 +577,7 @@ impl<D: DataSource> Runner<D> {
             update.reuse = self.reuse;
             update.scroll_padding = Some(&scroll_padding);
             update.scroll_margin = Some(&scroll_margin);
-            if self.kernel.arena().env().cell_spaces {
-                update.cell_margins = Some(&cell_margins);
-            }
+            update.row_margins = Some(&row_margins);
             (self.seams.lists)
                 .update_collection(&mut tree, &mut update, feedback, fill)
                 .map(|changed| {
@@ -666,7 +664,7 @@ impl<D: DataSource> Runner<D> {
         let mut tree = self.tree.take().expect("booted");
         let mut ids = std::mem::take(&mut self.ids);
         let result = {
-            let cell_margins = |view| super::render::cell_margins(&self.kernel, view);
+            let row_margins = |view| super::render::row_margins(&self.kernel, view);
             let scroll_margin = |view| super::render::scroll_margin(&self.kernel, view);
             let scroll_padding =
                 |view, port| super::render::scroll_padding(&self.kernel, view, port);
@@ -674,9 +672,7 @@ impl<D: DataSource> Runner<D> {
             update.reuse = self.reuse;
             update.scroll_padding = Some(&scroll_padding);
             update.scroll_margin = Some(&scroll_margin);
-            if self.kernel.arena().env().cell_spaces {
-                update.cell_margins = Some(&cell_margins);
-            }
+            update.row_margins = Some(&row_margins);
             (self.seams.lists)
                 .continue_collection_visible(&mut tree, &mut update, view, fill)
                 .map(|changed| {

@@ -40,8 +40,10 @@ pub(crate) fn supersede(all: &mut Vec<LowerError>) {
         e.id == "lower-swipe-direction"
             || e.id == "lower-unknown-attr" && e.message.contains(RETIRED_SAYS)
     };
-    let at: Vec<_> = all.iter().filter(|e| own(e)).map(|e| e.span).collect();
-    all.retain(|e| own(e) || !at.contains(&e.span));
+    let at: std::collections::HashSet<_> = all.iter().filter(|e| own(e)).map(|e| e.span).collect();
+    if !at.is_empty() {
+        all.retain(|e| own(e) || !at.contains(&e.span));
+    }
 }
 
 /// The guide's sections for each gesture, which every refusal of a retired

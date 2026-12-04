@@ -238,7 +238,7 @@ pub(crate) fn check(app: &Path, nodes: &[Node]) -> Result<(), Vec<crate::Compile
             }
         }
     }
-    errors.truncate(crate::MAX_DIAGNOSTICS);
+    let errors = crate::CompileError::distinct(errors, crate::MAX_DIAGNOSTICS);
     if errors.is_empty() {
         Ok(())
     } else {

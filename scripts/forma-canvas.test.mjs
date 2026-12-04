@@ -13,7 +13,7 @@ import { readFileSync } from 'node:fs';
 import { request as httpsRequest } from 'node:https';
 import { glueNode } from '../host/web/tests/glue-fixture.mjs';
 import { engagement, whenRendered } from '../host/web/engagement.js';
-import { agentParameters, editQuery } from '../host/web/navigation/agent-parameters.js';
+import { agentParameters, editQuery } from '../host/web/agent-parameters.js';
 import { BODY_LIMIT, CANVAS_COOKIE, ENTRY_SCRIPT, ENTRY_SCRIPT_HASH, CHECKPOINT_LIMIT, MINT_RATE, PLACEHOLDER, canonical, canvasGateway, needs, openRemoteCanvas, rewriter } from './forma-canvas.mjs';
 import { formaServer } from './forma-server.mjs';
 import { developmentGate } from './install-page.mjs';

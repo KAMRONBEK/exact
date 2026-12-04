@@ -50,14 +50,15 @@ pub(super) fn key_names(
     logical: &winit::keyboard::Key,
     text: Option<&str>,
 ) -> (String, String) {
+    use exact_painted::keys::from_winit;
     use winit::keyboard::{Key, PhysicalKey};
     let code = match physical {
-        PhysicalKey::Code(code) => format!("{code:?}").replace("Super", "Meta"),
+        PhysicalKey::Code(code) => from_winit(&format!("{code:?}")).to_owned(),
         PhysicalKey::Unidentified(_) => "Unidentified".into(),
     };
     let key = match logical {
         Key::Character(s) => s.to_string(),
-        Key::Named(k) => format!("{k:?}"),
+        Key::Named(k) => from_winit(&format!("{k:?}")).to_owned(),
         // The DOM's name ([UI Events KeyboardEvent key
         // Values](https://www.w3.org/TR/uievents-key/#keys-composition)).
         Key::Dead(_) => "Dead".into(),
@@ -153,6 +154,7 @@ fn reconcile(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use exact_painted::keys::from_winit;
     use exact_painted::presenter::{clipboard::Clipboard, PainterChoice};
     use exact_painted::Presenter;
     use std::{cell::RefCell, rc::Rc};
@@ -384,6 +386,37 @@ mod tests {
         );
         assert_eq!(super::typed("Enter", Some("\r")), None);
         assert_eq!(super::typed("Space", Some(" ")), None);
+    }
+
+    /// The Windows key, which winit names `Super`, reaches the `key`
+    /// handlers as `Meta`, as it does from the agent and on macOS.
+    #[test]
+    fn the_windows_key_is_meta() {
+        let plan = contract::compile(
+            "component App\n  state keys = \"\"\n  action heard(value: string)\n    keys = `${keys}[${value}]`\n  view\n    input testId=\"field\" value=\"\" key=heard width=200 height=40\n",
+        )
+        .unwrap()
+        .encode();
+        let (mut p, warning) = Presenter::boot_with(
+            &plan,
+            (),
+            (240., 80.),
+            1.,
+            Default::default(),
+            PainterChoice::Cpu,
+        )
+        .unwrap();
+        assert!(warning.is_none());
+        let k = p.host().kernel();
+        let field = k.node_by_key(k.find_by_test_id("field")[0]).unwrap().id;
+        p.tap(field).unwrap();
+        let meta = (from_winit("SuperLeft"), from_winit("Super"));
+        press(&mut p, meta, None, true, false);
+        press(&mut p, meta, None, false, false);
+        assert_eq!(
+            p.host().runner().slot("keys"),
+            Some(&exact_runner::Value::str("[Meta]"))
+        );
     }
 
     #[test]

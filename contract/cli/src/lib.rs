@@ -443,7 +443,7 @@ pub fn compile_path_source(path: &Path, src: &str) -> Result<Plan, CompileError>
         .map(|(plan, _)| plan)
         .map_err(first)
 }
-/// Error limit for passes that bound their independent diagnostics.
+/// Distinct error limit for passes that bound their independent diagnostics.
 pub const MAX_DIAGNOSTICS: usize = 20;
 /// Compile a file as [`compile_path`] does, collecting independent refusals in
 /// each pass. Later passes run when their prerequisites hold.
@@ -962,8 +962,7 @@ fn compile_loaded(
     };
     let joined = |mut all: Vec<CompileError>| {
         all.extend(surface.iter().cloned());
-        all.truncate(MAX_DIAGNOSTICS);
-        all
+        CompileError::distinct(all, MAX_DIAGNOSTICS)
     };
     retained::keep_paths(sources.paths());
     let strings = strings::load(app_root, path).map_err(joined)?;
@@ -990,6 +989,7 @@ fn compile_loaded(
     );
     if let Some((_, warned)) = warned {
         warned.extend(own.into_iter().map(|e| sources.resolve(e)));
+        *warned = CompileError::distinct(std::mem::take(warned), usize::MAX);
     }
     let (mut plan, sites) = compiled.map_err(|all| {
         joined(
@@ -1059,10 +1059,7 @@ fn compile_file_warned(
         all: Vec<E>,
         hint: impl Fn(CompileError) -> CompileError,
     ) -> Vec<CompileError> {
-        all.into_iter()
-            .take(MAX_DIAGNOSTICS)
-            .map(|e| hint(e.into()))
-            .collect()
+        CompileError::distinct(all.into_iter().map(|e| hint(e.into())), MAX_DIAGNOSTICS)
     }
     let output = mapped.into();
     let mapped = output == SourceOutput::Mapped;
@@ -1076,8 +1073,7 @@ fn compile_file_warned(
                 .into_iter()
                 .map(CompileError::from),
         );
-        all.truncate(MAX_DIAGNOSTICS);
-        all
+        CompileError::distinct(all, MAX_DIAGNOSTICS)
     };
     contract_analyze::check_routes_root(file, true).map_err(CompileError::from)?;
     // The design server's retention build reuses the last types and
@@ -1150,6 +1146,7 @@ fn compile_file_warned(
     };
     if let Some((_, warned)) = warned {
         warned.extend(lower_warnings.into_iter().map(CompileError::warning));
+        *warned = CompileError::distinct(std::mem::take(warned), usize::MAX);
     }
     retained::keep(file, &held, mapped, checked);
     result

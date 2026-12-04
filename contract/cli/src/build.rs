@@ -406,20 +406,30 @@ fn build(options: &Options) -> ExitCode {
         )
     };
     let (plan, map) = match compiled {
-        Ok(_) if !refused.is_empty() => return report(&refused, 1),
+        Ok(_) if !refused.is_empty() => {
+            let errors = contract::CompileError::distinct(refused, usize::MAX);
+            return report(&errors, 1);
+        }
         Ok(compiled) => compiled,
         Err(mut errors) => {
             let compile_refused = errors.len() > words;
-            errors.extend(refused);
-            if compile_refused
-                && !errors[words..]
+            let mut tail = errors.split_off(words);
+            tail.extend(refused);
+            debug_assert!(tail.iter().all(|e| e.id != "bake-undeclared-data"));
+            let limit = match compile_refused
+                && !tail
                     .iter()
                     .any(|e| contract_syntax::migrate::is_retired(&e.id))
             {
-                errors.truncate(words + contract::MAX_DIAGNOSTICS);
+                true => contract::MAX_DIAGNOSTICS,
+                false => usize::MAX,
+            };
+            let tail = contract::CompileError::distinct(tail, limit);
+            if json {
+                errors.extend(tail);
+                return report(&errors, 1);
             }
-            let start = if json { 0 } else { words };
-            return report(&errors[start..], 1);
+            return report(&tail, 1);
         }
     };
     let report_output_error = |error| report_all(&[error], &warnings, json, 1);

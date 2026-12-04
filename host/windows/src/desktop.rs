@@ -123,14 +123,31 @@ impl PrintScreen {
     }
 }
 
-/// The virtual-key code of an `aria-keyshortcuts` key name: a letter or
-/// digit, F1–F24, or a named key (`KeyboardEvent.key`'s names).
+/// The virtual-key code of an `aria-keyshortcuts` key name: a letter,
+/// digit or punctuation key, F1–F24, or a named key (`KeyboardEvent.key`'s
+/// names). Punctuation is the US layout's key for the character, as macOS
+/// takes its `kVK_ANSI_` key.
 fn virtual_key(key: &str) -> Option<u32> {
     let mut chars = key.chars();
     if let (Some(c), None) = (chars.next(), chars.next()) {
-        return c
-            .is_ascii_alphanumeric()
-            .then(|| c.to_ascii_uppercase() as u32);
+        if c.is_ascii_alphanumeric() {
+            return Some(c.to_ascii_uppercase() as u32);
+        }
+        // The `VK_OEM_*` codes.
+        return Some(match c {
+            ';' => 0xBA,
+            '=' => 0xBB,
+            ',' => 0xBC,
+            '-' => 0xBD,
+            '.' => 0xBE,
+            '/' => 0xBF,
+            '`' => 0xC0,
+            '[' => 0xDB,
+            '\\' => 0xDC,
+            ']' => 0xDD,
+            '\'' => 0xDE,
+            _ => return None,
+        });
     }
     if let Some(n) = key.strip_prefix('F').and_then(|n| n.parse::<u32>().ok()) {
         return (1..=24).contains(&n).then(|| 0x6F + n);
@@ -881,6 +898,12 @@ mod tests {
         assert_eq!(chord("Shift+Shift"), Err("not-allowed"));
         assert_eq!(chord("Hyper+K"), Err("invalid"));
         assert_eq!(chord("Control+Semicolon"), Err("invalid"));
+        assert_eq!(chord("Control+;"), Ok((2, 0xBA)));
+        assert_eq!(chord("Meta+,"), Ok((8, 0xBC)));
+        assert_eq!(chord("Control+Alt+/"), Ok((2 | 1, 0xBF)));
+        assert_eq!(chord("Control+\\"), Ok((2, 0xDC)));
+        assert_eq!(chord("Control+'"), Ok((2, 0xDE)));
+        assert_eq!(chord("Control+~"), Err("invalid"));
         assert_eq!(chord("PrintScreen"), Ok((0, 0x2C)));
         assert_eq!(chord("Control+PrintScreen"), Ok((2, 0x2C)));
     }

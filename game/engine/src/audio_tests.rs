@@ -34,6 +34,94 @@ fn journal_lifetime_state_and_listener_refusal() {
     assert!(w.resource::<Voices>().voices.is_empty());
 }
 #[test]
+fn resident_voice_constructor_matches_world_play_timing_and_sanitizes_inputs() {
+    let definition = Definition::new(Synth::sine(880.0).seconds(0.25));
+    let voice = Voice::new(7, "chime", At::Ui, 0.8, 2.0, definition.clone(), 11, 60);
+    assert_eq!(voice.id, 7);
+    assert_eq!(voice.began, 11);
+    assert_eq!(voice.gain, 0.8);
+    assert_eq!(voice.pitch, 2.0);
+    assert_eq!(voice.integrated_pitch, 2.0);
+    assert_eq!(voice.ends, 19);
+    assert_eq!(voice.playback, None);
+    let clamped = Voice::new(0, "chime", At::Ui, f32::NAN, 99.0, definition, 0, 60);
+    assert_eq!(clamped.gain, 0.0);
+    assert_eq!(clamped.pitch, 16.0);
+    assert_eq!(clamped.integrated_pitch, 16.0);
+    let mut w = World::new(60, 0);
+    w.sounds([("chime", Synth::sine(880.0).seconds(0.25))]);
+    w.play("chime").gain(0.8).pitch(2.0).start();
+    let played = &w.resource::<Voices>().voices[0];
+    let built = Voice::new(
+        played.id,
+        "chime",
+        At::Ui,
+        0.8,
+        2.0,
+        played.definition.clone(),
+        played.began,
+        w.hz(),
+    );
+    assert_eq!(crate::bin::to_vec(played), crate::bin::to_vec(&built));
+
+    // Looped definitions keep u64::MAX end tick; boundary/non-finite inputs sanitize safely.
+    let looped = Voice::new(
+        9,
+        "hum",
+        At::Ui,
+        1.0,
+        1.0,
+        Definition::new(Synth::sine(220.0).seconds(0.5).looped()),
+        42,
+        60,
+    );
+    assert_eq!(looped.ends, u64::MAX);
+    let def = Definition::new(Synth::sine(440.0).seconds(0.25));
+    let neg_gain = Voice::new(1, "a", At::Ui, -5.0, 0.0, def.clone(), 0, 60);
+    assert_eq!(neg_gain.gain, 0.0);
+    assert_eq!(neg_gain.pitch, 0.01);
+    assert_eq!(neg_gain.integrated_pitch, 0.01);
+    let hi_gain = Voice::new(2, "a", At::Ui, 9.0, f32::NAN, def.clone(), u64::MAX, 60);
+    assert_eq!(hi_gain.gain, 4.0);
+    assert_eq!(hi_gain.pitch, 1.0);
+    assert_eq!(hi_gain.integrated_pitch, 1.0);
+    assert_eq!(hi_gain.ends, u64::MAX);
+    let inf = Voice::new(
+        3,
+        "a",
+        At::Ui,
+        f32::INFINITY,
+        f32::NEG_INFINITY,
+        def.clone(),
+        0,
+        60,
+    );
+    assert_eq!(inf.gain, 0.0);
+    assert_eq!(inf.pitch, 1.0);
+
+    // Stepping a Voice::new voice creates no spurious Playback checkpoint, expires at ends,
+    // and supports audio::pitch retargeting.
+    let mut sim = World::new(60, 0);
+    sim.sounds([("chime", Synth::sine(440.0).seconds(0.25))]);
+    let staged = Voice::new(50, "chime", At::Ui, 0.5, 1.0, def, 0, sim.hz());
+    assert_eq!(staged.ends, 15);
+    sim.resource_mut::<Voices>().voices.push(staged);
+    step(&mut sim);
+    assert_eq!(sim.resource::<Voices>().voices.len(), 1);
+    assert_eq!(sim.resource::<Voices>().voices[0].playback, None);
+    pitch(&mut sim, 50, 2.0);
+    for _ in 0..5 {
+        sim.step_clock();
+    }
+    step(&mut sim);
+    assert!(sim.resource::<Voices>().voices[0].playback.is_some());
+    for _ in 0..10 {
+        sim.step_clock();
+    }
+    step(&mut sim);
+    assert!(sim.resource::<Voices>().voices.is_empty());
+}
+#[test]
 #[should_panic(expected = "unknown sound `missing`")]
 fn unknown_sound_names_itself() {
     World::new(60, 0).play("missing").start();
