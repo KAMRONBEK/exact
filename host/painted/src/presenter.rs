@@ -219,12 +219,7 @@ pub use stage::SHEET_HANDLE;
 pub(crate) use stage::{sheet_full_size, sheet_handle, sheet_span};
 pub use window::{Chrome, Window};
 
-#[derive(PartialEq, Eq)]
-enum PaintHit {
-    Published,
-    Current,
-    ScrollbarCover,
-}
+use addressed_tap::PaintHit;
 
 /// The presenter: one host, its painter, and the host state.
 pub struct Presenter<D: DataSource> {
@@ -988,6 +983,7 @@ impl<D: DataSource> Presenter<D> {
         }
         self.restore_scroll_anchors();
         self.alert_sync();
+        self.sync_painted_select();
         // What the commit asked the host to run goes to the executor (LLP
         // 1016 D2); the reply comes back through `pump`. Its commands wait
         // for the loop (`run_commands`).
@@ -1354,7 +1350,7 @@ impl<D: DataSource> Presenter<D> {
             .iter()
             .rev()
             .filter(|b| {
-                self.alert_allows(b.id)
+                (mode == PaintHit::PublishedAll || self.alert_allows(b.id))
                     && !self.host.flying(b.id)
                     && (b.contains(x, y)
                         && crate::paint::hits(self.host.kernel(), b, x, y)

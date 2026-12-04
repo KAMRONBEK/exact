@@ -892,6 +892,11 @@ impl<D: DataSource> Presenter<D> {
             limits: self.collection_scroll_limits(),
             top: Vec::new(),
         };
+        // A select list can be in front of a painted modal box.
+        if self.shape_surface_open() {
+            let serial = self.access_surface(&mut b);
+            return (b.out, serial, (0, String::new()));
+        }
         // A modal box is the whole tree; under a popover the page is live.
         if let Some(root) = self.alert_root().filter(|_| self.alert_inert()) {
             let viewport = (0., 0., self.viewport.0, self.viewport.1);
@@ -911,10 +916,6 @@ impl<D: DataSource> Presenter<D> {
             self.access_menu(&mut b);
             self.access_sets(&mut b.out);
             return (b.out, 0, (0, String::new()));
-        }
-        if self.page_inert() {
-            let serial = self.access_surface(&mut b);
-            return (b.out, serial, (0, String::new()));
         }
         let pane = self.access_top(&mut b);
         let page = self.page_scroller();

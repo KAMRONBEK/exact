@@ -1,10 +1,31 @@
 //! Desktop top-layer surfaces share the page's renderer and input dispatch.
 use super::*;
 
+struct PaintedMenuPress {
+    origin: (f32, f32),
+    direct: bool,
+    moved: bool,
+}
+
+impl PaintedMenuPress {
+    fn check_slop(&mut self, x: f32, y: f32, slop: f64) {
+        if self.direct && !self.moved {
+            let dx = f64::from(x) - f64::from(self.origin.0);
+            let dy = f64::from(y) - f64::from(self.origin.1);
+            let dist = dx.abs().max(dy.abs());
+            if !dist.is_finite() || dist > slop {
+                self.moved = true;
+            }
+        }
+    }
+}
+
 #[derive(Default)]
 pub(super) struct State {
     pub enabled: bool,
     pressed: bool,
+    painted_menu: Option<PaintedMenuPress>,
+    select_back_held: bool,
     keyboard: bool,
     pixels: Option<((u32, u32, u32), Arc<Pixmap>)>,
     shadow: Option<crate::paint::DialogShadow>,
@@ -32,10 +53,12 @@ impl<D: DataSource> Presenter<D> {
     }
 
     pub(in crate::presenter) fn overlay_pointer_cancel(&mut self) {
+        self.top.overlay.pressed = false;
+        self.top.overlay.painted_menu = None;
+        self.top.overlay.select_back_held = false;
         if !self.top.overlay.enabled {
             return;
         }
-        self.top.overlay.pressed = false;
         let Some(open) = self.top.open.as_mut() else {
             return;
         };
@@ -47,6 +70,22 @@ impl<D: DataSource> Presenter<D> {
             self.dirty = true;
             self.executor.notify();
         }
+    }
+
+    pub(in crate::presenter) fn clear_painted_menu_pointer(&mut self) {
+        self.top.overlay.painted_menu = None;
+    }
+
+    pub(crate) fn select_mouse_back(&mut self, down: bool) -> bool {
+        if down && self.live_select_list_owner().is_some() {
+            self.top.overlay.select_back_held = true;
+            return true;
+        }
+        if !down && std::mem::take(&mut self.top.overlay.select_back_held) {
+            self.close_menu();
+            return true;
+        }
+        false
     }
 
     pub(in crate::presenter) fn overlay_wheel(&mut self, x: f32, y: f32, delta: f32) -> bool {
@@ -194,7 +233,39 @@ impl<D: DataSource> Presenter<D> {
         now: f64,
     ) -> bool {
         if !self.top.overlay.enabled {
-            return false;
+            // A painted select list can extend beyond its dialog or popover's hit area.
+            return match phase {
+                0 => {
+                    let open = self.live_painted_menu().is_some();
+                    self.top.overlay.painted_menu = (open && self.point_in_viewport(x, y))
+                        .then_some(PaintedMenuPress {
+                            origin: (x, y),
+                            direct: self.contact_is_direct(),
+                            moved: false,
+                        });
+                    open
+                }
+                2 => {
+                    let Some(press) = self.top.overlay.painted_menu.as_mut() else {
+                        return false;
+                    };
+                    press.check_slop(x, y, self.slop);
+                    true
+                }
+                1 => {
+                    let Some(mut press) = self.top.overlay.painted_menu.take() else {
+                        return false;
+                    };
+                    press.check_slop(x, y, self.slop);
+                    if press.moved || !self.point_in_viewport(x, y) {
+                        return true;
+                    }
+                    let choice = self.menu_choice_at(x, y);
+                    self.menu_press(choice);
+                    true
+                }
+                _ => self.top.overlay.painted_menu.is_some(),
+            };
         }
         if self.top.open.as_ref().is_some_and(|open| open.detached) {
             if phase == 0 {

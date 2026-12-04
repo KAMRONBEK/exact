@@ -198,11 +198,18 @@ impl<D: DataSource> Presenter<D> {
     /// (a repeat is not a press): true when one took it, and the key goes no
     /// further.
     pub(crate) fn shortcut(&mut self, name: &str, code: &str, repeat: bool, now_ms: f64) -> bool {
-        if self.shape_surface_open() || self.composing_field().is_some() || self.hosted_composing()
+        let held = self.modifiers();
+        let menu_takes_key = self.live_painted_menu().is_some()
+            && (matches!(name, "Escape" | "Tab" | "Enter" | " ")
+                || self.back_key(name)
+                || !(held.ctrl || held.meta));
+        if self.shape_surface_open()
+            || menu_takes_key
+            || self.composing_field().is_some()
+            || self.hosted_composing()
         {
             return false;
         }
-        let held = self.modifiers();
         let kernel = self.host.kernel();
         let focus = self.focus.and_then(|id| kernel.node(id));
         let editing = std::iter::successors(focus, |n| n.parent.and_then(|id| kernel.node(id)))

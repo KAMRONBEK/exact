@@ -74,6 +74,49 @@ impl<D: DataSource> Presenter<D> {
             _ => {}
         }
     }
+    /// Move focus to the first or last enabled row of an open menu surface.
+    pub(super) fn surface_edge(&mut self, last: bool) {
+        let Some(open) = self.top.open.as_mut() else {
+            return;
+        };
+        if open.kind != SurfaceKind::Menu {
+            return;
+        }
+        let targets = &open.layout.targets;
+        let next = if last {
+            targets.iter().rposition(|row| row.enabled)
+        } else {
+            targets.iter().position(|row| row.enabled)
+        };
+        let revealed = next.is_some_and(|i| open.layout.reveal_menu_target(i));
+        if next != open.focused || revealed {
+            open.focused = next;
+            open.revision += 1;
+            self.executor.notify();
+        }
+    }
+
+    /// Whether a surface's ripple owes a frame: it moves, or is to be taken away.
+    pub(in crate::presenter) fn surface_ripple_moving(&self) -> bool {
+        let (now, still) = self.surface_clock();
+        (self.top.open.as_ref())
+            .and_then(|open| open.ripple)
+            .is_some_and(|(_, r)| r.moving(now, still) || r.gone(now, still))
+    }
+
+    /// The agent's clock: a surface's held ripple is at rest, a released one gone.
+    pub(in crate::presenter) fn land_surface_ripple(&mut self) {
+        let now = self.host.now();
+        let Some(open) = self.top.open.as_mut() else {
+            return;
+        };
+        if let Some((_, ripple)) = &mut open.ripple {
+            if !ripple.land(now) {
+                open.ripple = None;
+            }
+            open.revision += 1;
+        }
+    }
 }
 
 #[cfg(test)]

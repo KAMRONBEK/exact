@@ -54,7 +54,7 @@ fn pressed_at(direction: &str, fraction: f32) -> f64 {
 
 /// Runs the calling test again in a child process that shows the neutral
 /// look, which is the whole process's: true in that child.
-pub(super) fn in_neutral_child() -> bool {
+pub(in crate::presenter) fn in_neutral_child() -> bool {
     const CHILD: &str = "EXACT_RANGE_NEUTRAL_TEST";
     if std::env::var_os(CHILD).is_some() {
         crate::app::show_neutral_look();

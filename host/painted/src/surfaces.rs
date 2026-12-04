@@ -1264,6 +1264,9 @@ impl<D: DataSource> Presenter<D> {
         } else {
             self.pressed &= !bit;
         }
+        if bit == 8 && self.surfaces.aux & bit == 0 && self.select_mouse_back(down) {
+            return !down;
+        }
         let before = self.surfaces.aux;
         self.surfaces.aux = if down { before | bit } else { before & !bit };
         let after = self.surfaces.aux;
