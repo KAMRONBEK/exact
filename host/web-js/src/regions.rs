@@ -555,3 +555,24 @@ fn region_site(plan: &Plan, mut region: u32) -> u32 {
         region = plan.arms[arm.0 as usize].region.0;
     }
 }
+
+#[cfg(test)]
+mod tests {
+    /// A persisted enum slot gives persist.js its members, so a stored member the
+    /// app no longer declares is refused at boot and from another tab, as the
+    /// runner's `conforms` refuses it (runner/src/runner/persist.rs).
+    #[test]
+    fn a_persisted_enum_slot_names_its_members_to_the_store() {
+        let plan = contract::compile(
+            "component App\n  state mode: enum<\"light\", \"dark\"> = \"light\" persist\n  state modes: enum<\"light\", \"dark\">[] = [] persist\n  view\n    text mode\n",
+        )
+        .unwrap();
+        let js = crate::emit::emit(&plan, false, false).unwrap().js;
+        assert!(
+            js.contains(r#"$stored("mode","light",["e",["light","dark"]])"#),
+            "{js}"
+        );
+        assert!(js.contains(r#",["[",["e",["light","dark"]]]);"#), "{js}");
+        assert!(js.contains(r#""mode",["e",["light","dark"]]);"#), "{js}");
+    }
+}

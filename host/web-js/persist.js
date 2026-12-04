@@ -11,8 +11,9 @@ import { After, statePrefix, W, recommit, say, Origin } from './rt.js';
 const LIMIT = 16384, APP = statePrefix(), WINDOW = APP + '#window.', Kept = [], Initial = new Map();
 const NONFINITE = { NaN: NaN, Infinity: Infinity, '-Infinity': -Infinity };
 const bytes = text => new TextEncoder().encode(text).length;
+// A type as the runner's journal names it (`type_name`, runner/src/runner/persist.rs).
 const name = t => typeof t === 'string' ? { n: 'number', s: 'string', b: 'bool' }[t]
-  : t[0] === 'e' ? `enum<${t[1].map(m => JSON.stringify(m)).join(', ')}>` : `${t[0] === '?' ? 'option' : 'list'}<${name(t[1])}>`;
+  : t[0] === 'e' ? `enum<${t[1].map(m => JSON.stringify(m)).join(', ')}>` : t[0] === '?' ? `option<${name(t[1])}>` : `${name(t[1])}[]`;
 
 /** `v`, parsed JSON, as a value of type `t`; `undefined` when it is not one. */
 function revive(v, t) {

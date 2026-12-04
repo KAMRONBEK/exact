@@ -45,7 +45,7 @@ test("a stored enum member the app no longer declares does not revive", () => {
     expect(journal.slice(before).map(line => line.replace(/^t=\S* /, ""))).toEqual([
       "persisted state mode: the stored value does not fit enum<\"light\", \"dark\">: the initial value stands",
       "persisted state mode: the stored value does not fit option<enum<\"light\", \"dark\">>: the initial value stands",
-      "persisted state mode: the stored value does not fit list<enum<\"light\", \"dark\">>: the initial value stands",
+      "persisted state mode: the stored value does not fit enum<\"light\", \"dark\">[]: the initial value stands",
     ]);
   } finally {
     if (saved) Object.defineProperty(globalThis, "localStorage", saved); else delete globalThis.localStorage;
