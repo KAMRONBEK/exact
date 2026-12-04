@@ -5,16 +5,23 @@
 //! This file performs I/O in the order `import` decides; it decides nothing
 //! about that order itself.
 #![allow(unsafe_code)]
-use crate::store::{Platform, Prefs};
+use crate::store::{Platform, Prefs, WATCH_SCOPE};
 use exact_plan::Plan;
 use exact_runner::{Store, StoreWrite};
-use import::{Decision, Incoming, Journal, Meta, Record, Sent, Step};
+use ibex2::kv::{FileStore, KvStore};
+use import::{Decision, Floor, Incoming, Journal, Meta, Offer, Record, Selection, Sent, Step};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 
 pub(crate) mod import;
 
 const LIMIT: usize = 60_000;
+const INPUT_LIMIT: usize = LIMIT * 4;
+/// Base64 length of a 1,216-byte X-Wing recipient key (`ceil(1216 / 3) * 4`).
+const PUBLIC_KEY2_B64_LIMIT: usize = 1_624;
+/// Bounded extra room for format-2 selection fields (`publicKey2`, `suite`, `unrecorded`)
+/// so advertising X-Wing never shrinks the `INPUT_LIMIT` budget available to `grants` and `policy`.
+const FORMAT2_REQUEST_BUDGET: usize = PUBLIC_KEY2_B64_LIMIT * 2 + 64;
 
 fn names(policy: &Value, kind: &str) -> Result<Vec<String>, String> {
     let values = policy[kind].as_array().ok_or("invalid watch selection")?;
@@ -96,6 +103,10 @@ pub(crate) enum Refusal {
     Oversized,
     /// The store could not finish now. The same request may succeed later.
     Unavailable,
+    FloorUnavailable,
+    NoKey {
+        floored: bool,
+    },
 }
 impl From<String> for Refusal {
     fn from(_: String) -> Self {
@@ -109,6 +120,11 @@ impl Refusal {
             Refusal::Invalid => reply["refused"] = json!(true),
             Refusal::Oversized => reply["oversized"] = json!(true),
             Refusal::Unavailable => {}
+            Refusal::FloorUnavailable => reply["floorUnavailable"] = json!(true),
+            Refusal::NoKey { floored } => {
+                reply["nokey"] = json!(true);
+                reply["floored"] = json!(floored);
+            }
         }
         reply
     }
@@ -140,17 +156,20 @@ pub unsafe fn call(
     reply: Reply,
     context: usize,
 ) {
-    let result =
-        if len > LIMIT * 4 || plan_len > 16 * 1024 * 1024 || input.is_null() || plan.is_null() {
-            Err(Refusal::Invalid)
-        } else {
-            // SAFETY: the caller owns both input buffers until this callback returns.
-            execute(
-                unsafe { std::slice::from_raw_parts(plan, plan_len) },
-                unsafe { std::slice::from_raw_parts(input, len) },
-                seal,
-            )
-        };
+    let result = if len > INPUT_LIMIT + FORMAT2_REQUEST_BUDGET
+        || plan_len > 16 * 1024 * 1024
+        || input.is_null()
+        || plan.is_null()
+    {
+        Err(Refusal::Invalid)
+    } else {
+        // SAFETY: the caller owns both input buffers until this callback returns.
+        execute(
+            unsafe { std::slice::from_raw_parts(plan, plan_len) },
+            unsafe { std::slice::from_raw_parts(input, len) },
+            seal,
+        )
+    };
     let out = result.unwrap_or_else(|refusal| refusal.reply());
     let bytes = serde_json::to_vec(&out).expect("watch reply");
     reply(bytes.as_ptr(), bytes.len(), context);
@@ -159,24 +178,190 @@ pub unsafe fn call(
 fn execute(bytes: &[u8], input: &[u8], seal: Option<Seal>) -> Result<Value, Refusal> {
     let plan = Plan::decode(bytes).map_err(|_| Refusal::Invalid)?;
     let request: Value = serde_json::from_slice(input).map_err(|_| Refusal::Invalid)?;
+    let key2_extra = match request.get("publicKey2") {
+        None | Some(Value::Null) => 0,
+        Some(Value::String(key)) if key.len() <= PUBLIC_KEY2_B64_LIMIT => {
+            key.len() + key.bytes().filter(|&b| b == b'/').count() + 16
+        }
+        _ => return Err(Refusal::Invalid),
+    };
+    let format2_extra = if request["op"].as_str() == Some("snapshot") {
+        let suite_extra = usize::from(request.get("suite").is_some()) * 14;
+        let unrecorded_extra = usize::from(request.get("unrecorded").is_some()) * 19;
+        key2_extra + suite_extra + unrecorded_extra
+    } else {
+        0
+    };
+    assert!(format2_extra <= FORMAT2_REQUEST_BUDGET);
+    if input.len() > INPUT_LIMIT + format2_extra {
+        return Err(Refusal::Invalid);
+    }
     let app = request["app"]
         .as_str()
         .filter(|s| *s == plan.app_id)
         .ok_or(Refusal::Invalid)?;
+    if request["op"].as_str() == Some("observe") {
+        let recipient = request["recipient"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .ok_or(Refusal::Invalid)?;
+        let floors = floor_store(app)?;
+        record_floor(
+            &floors,
+            &floor(&floors)?,
+            recipient,
+            request["unrecorded"] == "all",
+        )?;
+        return Ok(json!({"recorded":true}));
+    }
     let grants = request["grants"].as_str().ok_or(Refusal::Invalid)?;
-    let bindings = crate::store::endow_for(grants, app)?;
+    let bindings = crate::store::endow_for(grants, app).map_err(|_| {
+        if request["op"].as_str() == Some("snapshot") {
+            Refusal::FloorUnavailable
+        } else {
+            Refusal::Unavailable
+        }
+    })?;
     let platform = Platform::of(&bindings).with_prefs(Prefs::of(app));
     let platform = if matches!(request["op"].as_str(), Some("apply" | "cleanup")) {
         import_store(&platform, grants, app)?
     } else {
         platform
     };
-    if request["op"] != "snapshot" {
-        return transact(&platform, &plan, grants, &request);
+    match request["op"].as_str() {
+        Some("snapshot") => snapshot(
+            &platform,
+            &floor_store(app)?,
+            &plan,
+            grants,
+            &request,
+            seal.ok_or(Refusal::Invalid)?,
+        ),
+        _ => transact(&platform, &plan, grants, &request),
     }
-    let seal = seal.ok_or(Refusal::Invalid)?;
-    let snapshot = transact(&platform, &plan, grants, &request)?;
-    let input = serde_json::to_vec(&json!({"snapshot":snapshot,"recipient":request["recipient"],"publicKey":request["publicKey"]})).expect("watch snapshot");
+}
+
+fn floor_store(app: &str) -> Result<FileStore, Refusal> {
+    #[cfg(test)]
+    if let Some(root) = tests::FLOOR_ROOT.with_borrow(Clone::clone) {
+        return Ok(FileStore::new(root));
+    }
+    if crate::store::memory_store_requested() {
+        return crate::picker::agent_private_root(app)
+            .map_err(|_| Refusal::FloorUnavailable)?
+            .map(|root| FileStore::new(root.join("kv")))
+            .ok_or(Refusal::FloorUnavailable);
+    }
+    // Adding a widget moves the shared store. The phone's format floor stays private.
+    FileStore::for_app(&ibex2::secrets::app_identity()).ok_or(Refusal::FloorUnavailable)
+}
+
+fn floor(store: &dyn KvStore) -> Result<Floor, Refusal> {
+    let Some(bytes) = store
+        .get(WATCH_SCOPE, "floor")
+        .map_err(|_| Refusal::FloorUnavailable)?
+    else {
+        return Ok(Floor::Listed(Vec::new()));
+    };
+    match serde_json::from_slice(&bytes).map_err(|_| Refusal::FloorUnavailable)? {
+        Value::String(all) if all == "all" => Ok(Floor::All),
+        Value::Array(ids) if ids.len() <= import::FLOORED => ids
+            .into_iter()
+            .map(|id| match id {
+                Value::String(id) => Ok(id),
+                _ => Err(Refusal::FloorUnavailable),
+            })
+            .collect::<Result<Vec<_>, _>>()
+            .map(Floor::Listed),
+        _ => Err(Refusal::FloorUnavailable),
+    }
+}
+
+fn record_floor(
+    store: &dyn KvStore,
+    floor: &Floor,
+    recipient: &str,
+    all: bool,
+) -> Result<(), Refusal> {
+    let next = if all && *floor != Floor::All {
+        Some(Floor::All)
+    } else {
+        floor.record(recipient)
+    };
+    if let Some(next) = next {
+        assert!(next.contains(recipient));
+        assert!(!all || next == Floor::All);
+        let value = match next {
+            Floor::Listed(ids) => json!(ids),
+            Floor::All => json!("all"),
+        };
+        let bytes = serde_json::to_vec(&value).expect("watch floor");
+        store
+            .set(WATCH_SCOPE, "floor", &bytes)
+            .map_err(|_| Refusal::FloorUnavailable)?;
+    }
+    Ok(())
+}
+
+fn snapshot(
+    store: &Platform,
+    floors: &dyn KvStore,
+    plan: &Plan,
+    grants: &str,
+    request: &Value,
+    seal: Seal,
+) -> Result<Value, Refusal> {
+    let recipient = request["recipient"]
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .ok_or(Refusal::Invalid)?;
+    let key1 = request["publicKey"].as_str();
+    let key2 = request["publicKey2"].as_str();
+    let offer = Offer {
+        key1: key1.is_some(),
+        key2: key2.is_some(),
+        suite: request["suite"] == true,
+    };
+    let all = request["unrecorded"] == "all";
+    let unrecorded = all || request["unrecorded"] == true;
+    let floor = floor(floors)?;
+    let selection = import::select(&floor, recipient, offer, unrecorded);
+    if selection == Selection::Two || unrecorded {
+        record_floor(floors, &floor, recipient, all)?;
+    }
+    let send = || {
+        let (format, key) = match selection {
+            Selection::One => {
+                assert!(!floor.contains(recipient) && !unrecorded && !(offer.key2 && offer.suite));
+                (1, key1.expect("format 1 requires a key"))
+            }
+            Selection::Two => (2, key2.expect("format 2 requires a key")),
+            Selection::None { floored } => return Err(Refusal::NoKey { floored }),
+        };
+        let snapshot = transact(store, plan, grants, request)?;
+        seal_snapshot(seal, snapshot, recipient, format, key)
+    };
+    // An already observed offer can be recorded even when this send is refused.
+    if unrecorded {
+        let mut response = send().unwrap_or_else(|err| err.reply());
+        response["recorded"] = json!(true);
+        Ok(response)
+    } else {
+        send()
+    }
+}
+
+fn seal_snapshot(
+    seal: Seal,
+    snapshot: Value,
+    recipient: &str,
+    format: u8,
+    key: &str,
+) -> Result<Value, Refusal> {
+    let input = serde_json::to_vec(
+        &json!({"snapshot":snapshot,"recipient":recipient,"format":format,"publicKey":key}),
+    )
+    .expect("watch snapshot");
     /// An envelope longer than the transport's limit is counted, not copied.
     #[derive(Default)]
     struct Sealed {
@@ -218,6 +403,7 @@ fn execute(bytes: &[u8], input: &[u8], seal: Option<Seal>) -> Result<Value, Refu
     match envelope.as_object() {
         Some(fields)
             if fields.len() == FIELDS.len()
+                && envelope["format"] == format
                 && fields.keys().all(|k| FIELDS.contains(&k.as_str())) =>
         {
             Ok(envelope)

@@ -2,7 +2,6 @@ package dev.exact.canvas
 
 import android.app.Activity
 import android.os.Handler
-import android.os.HandlerThread
 import android.os.Looper
 import android.os.SystemClock
 import android.view.KeyEvent
@@ -222,7 +221,7 @@ class NativesFocusTest {
             BackgroundAudio.take(allocation)?.player?.release()
             natives.destroyAll()
             val handler = ReflectionHelpers.getField<Handler>(owner, "handler")
-            val thread = ReflectionHelpers.getField<HandlerThread>(owner, "thread")
+            val thread = ReflectionHelpers.getField<LooperThread>(owner, "thread")
             handler.removeCallbacksAndMessages(null)
             thread.quitSafely()
             thread.join(5000)

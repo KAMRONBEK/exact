@@ -97,6 +97,10 @@ extension Presenter {
 
     /// Fast path for 120 Hz pure-`.present` motion ticks: skips collection,
     /// control, menu, accessibility, navigation, and full-tree sync passes.
+    /// Two passes stay, for what a tick can change: the flat leaves' flush
+    /// (a layout transition puts a clipping box's children in a clip box, and
+    /// its leaves follow them) and the glass pass (an opacity or that
+    /// transition's mask on a grouped glass's path, LLP 1053.000.000 D4).
     func applyPresentOnly(_ batch: Batch, languageChanged: Bool) -> Bool {
         guard !applying, !languageChanged, !batch.ops.isEmpty,
               !batch.replacesTree, batch.rides.isEmpty,
@@ -120,16 +124,12 @@ extension Presenter {
         svg?.seek(clock: session?.clock); boxAnimations.seek(clock: session?.clock)
         if !NodeView.extensionMirrors { NodeView.extensionsLookAgain() }
         applying = true
-        var flatTouched = false
         var spatial = false
         for op in batch.ops {
             let id = op.id
             if flats.isFlat(id) {
-                if let boxFilters, !boxFilters.isEmpty, let parent = flats.parent(of: id).flatMap({ views[$0] }) {
-                    boxFilters.touched(parent)
-                }
+                if let boxFilters, !boxFilters.isEmpty, let host = flats.host(of: id) { boxFilters.touched(host) }
                 flats.opacity(id, Float(op.x))
-                flatTouched = true
                 continue
             }
             guard let v = views[id] ?? leaving[id]?.view else { continue }
@@ -147,9 +147,10 @@ extension Presenter {
             default: break
             }
         }
-        if flatTouched { flats.flush() }
+        flats.flush()
         if spatial { fitDocument() }
         if !flightHost.isEmpty { flightHost.batchApplied() }
+        glassGroups.reconcile()
         if !contextNodes.isEmpty { positionContexts() }
         applying = false
         if spatial, !fixedGradients.allObjects.isEmpty { reaimFixedGradients() }

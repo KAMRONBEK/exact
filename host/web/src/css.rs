@@ -73,7 +73,7 @@ pub(crate) fn css_text_in(
             {
                 (*unit, *n)
             }
-            LengthSpec::Scaled(..) => return false,
+            LengthSpec::Scaled(..) | LengthSpec::Translate(..) => return false,
         };
         match unit {
             Unit::Rem => {

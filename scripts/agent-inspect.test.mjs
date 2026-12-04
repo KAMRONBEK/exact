@@ -2,7 +2,8 @@
 // reads by name, down a dotted path, as `expect state` does, even where a view carries the name; a plain view's is the record.
 import { test, expect } from 'bun:test';
 import { spawnSync } from 'node:child_process';
-import { render, renderTrace, renderFrameHealthReport, renderFrameHealthMetrics, perfOp, readTrack, renderPerf, stateOp, tapRefusal, nextCommitTasks, settleBound, planLocators, perfDelta, pidTrace, scaledScreenshot } from './agent-inspect.mjs';
+import { render, renderTrace, renderFrameHealthReport, renderFrameHealthMetrics, perfOp, readTrack, renderPerf, stateOp, tapRefusal, nextCommitTasks, settleBound, planLocators, perfDelta, pidTrace, scaledScreenshot, readBox, NO_FINITE_RECT, worldTells, lookPicture } from './agent-inspect.mjs';
+import { layoutExpectation } from './agent-test.mjs';
 import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -1042,4 +1043,186 @@ test('logs retain session tags and read a replacement journal from its start', a
   expect(reply.epoch).toBe(2);
   expect(reply.lines).toEqual(lines);
   expect(calls.map(c => c.since)).toEqual([0, 2, 0]);
+});
+
+test('readBox, layoutExpectation and render handle null box coordinates without computing with NaN', async () => {
+  const finite = { id: 1, x: 10, y: 20, w: 30, h: 40 };
+  expect(readBox(finite, 1)).toBe(finite);
+  expect(readBox([10, 20, 30, 40], 1)).toEqual([10, 20, 30, 40]);
+  expect(readBox({ id: 2, type: 'Button' }, 2)).toBeNull();
+  expect(readBox({ id: 3, x: null, y: 0, w: 10, h: 10 })).toBeNull();
+  expect(readBox([0, null, 10, 10])).toBeNull();
+  for (const bad of [
+    { id: 7, x: null, y: 0, w: 10, h: 10 },
+    { id: 7, x: 0, y: 0, w: NaN, h: 10 },
+    [0, 0, Infinity, 10],
+  ]) {
+    expect(() => readBox(bad, 7)).toThrow(`#7: ${NO_FINITE_RECT}`);
+  }
+  const listed = render('layout', {
+    viewport: { w: 390, h: 844 }, clock: 0,
+    nodes: [
+      { id: 4, testId: 'wide', type: 'View', x: null, y: null, w: null, h: null },
+      { id: 5, testId: 'sibling', type: 'Button', x: 60, y: 240, w: 120, h: 44 },
+      { id: 6, testId: 'scroller', type: 'ScrollView', x: 0, y: 0, w: 390, h: 400, sx: 0, sy: 0, rx: 0, ry: 200, port: [null, null, null, null] },
+    ],
+    nonFinite: { reason: 'non-finite number', paths: [['nodes', 0, 'x'], ['nodes', 2, 'port', 0]], more: 0, counts: { nodes: 2 } },
+  });
+  expect(listed).toContain('#4 [wide] View unavailable (non-finite number)');
+  expect(listed).toContain('#5 [sibling] Button 60,240 120×44');
+  expect(listed).toContain('#6 [scroller] ScrollView 0,0 390×400 scroll 0,0 of 0,200 port unavailable (non-finite number)');
+  expect(listed).not.toContain('NaN');
+  const detail = render('layout', {
+    viewport: { w: 390, h: 844 }, clock: 0, nodes: [],
+    node: {
+      id: 4, testId: 'wide', type: 'View', epoch: 1, incarnation: 1,
+      frame: { x: 0, y: 0, w: 750, h: 131 },
+      space: {
+        viewport: { x: null, y: null, w: null, h: null },
+        window: { x: null, y: null, w: null, h: null },
+        screen: { x: null, y: null, w: null, h: null },
+        capture: { scale: 3 },
+      },
+      native: { subviews: { root: '#4', count: 1, depth: 0, entries: [{ depth: 0, class: 'NodeView', node: 4, alpha: 1, frame: { x: null, y: null, w: null, h: null } }] } },
+    },
+    nonFinite: { reason: 'non-finite number', paths: [['node', 'space', 'viewport', 'x']], more: 0, counts: { node: 1 } },
+  });
+  expect(detail).toContain('space viewport unavailable · frame 0,0 750×131 (kernel, in the parent or containing block) · window unavailable · screen unavailable · scale 3 · unavailable: non-finite number');
+  expect(detail).toContain('view NodeView #4 unavailable (non-finite number)');
+  const testNodes = [
+    { id: 4, props: { testId: 'wide' }, depth: 1, type: 'View' },
+    { id: 5, props: { testId: 'sibling' }, depth: 1, type: 'Button' },
+  ];
+  const testSession = {
+    layout: async (id) => ({
+      node: {
+        id,
+        space: {
+          viewport: id === 4 ? { x: null, y: null, w: null, h: null } : { x: 60, y: 240, w: 120, h: 44 },
+        },
+      },
+    }),
+  };
+  const badExp = await layoutExpectation(testSession, testNodes, { target: 'wide', dimension: 'width', comparison: 'equal', value: 0 });
+  expect(badExp?.message).toContain(`#4: ${NO_FINITE_RECT}`);
+  expect(await layoutExpectation(testSession, testNodes, { target: 'sibling', dimension: 'width', comparison: 'equal', value: 120 })).toBeNull();
+});
+
+test('targeted layout scopes nonFinite paths and remainder count after deleting reply.nodes', async () => {
+  const treeNodes = [
+    { id: 1, props: { testId: 'wide' }, depth: 1, type: 'View' },
+    { id: 2, props: { testId: 'sibling' }, depth: 1, type: 'Button' },
+  ];
+  let nextNonFinite = { paths: [['nodes', 0, 'x'], ['nodes', 0, 'y']], more: 0, counts: { nodes: 2 } };
+  const carrier = {
+    host: 'ios', browser: 'chrome', launchFacts: launchFacts({}), reset() {},
+    async ask(req) {
+      if (req.op === 'tree') return { nodes: treeNodes };
+      if (req.op === 'layout') return {
+        viewport: { w: 390, h: 844 }, clock: 0,
+        statusBar: { style: 'default', source: null, hidden: false, hiddenSource: null },
+        nodes: [{ id: 1, x: null, y: null, w: null, h: null }, { id: 2, x: 60, y: 240, w: 120, h: 44 }],
+        ...(req.id ? { node: { id: req.id, type: req.id === 1 ? 'View' : 'Button', props: { testId: req.id === 1 ? 'wide' : 'sibling' }, bare_reason: null, space: { viewport: req.id === 1 ? { x: null, y: null, w: null, h: null } : { x: 60, y: 240, w: 120, h: 44 } } } } : {}),
+        nonFinite: nextNonFinite,
+      };
+      return {};
+    },
+  };
+  const s = await open({ reuse: carrier });
+  const sibling = await s.layout('sibling');
+  expect(sibling.nodes).toBeUndefined();
+  expect(sibling.nonFinite).toBeUndefined();
+
+  // 17 unprojectable boxes in `nodes` overflow the 64-path cap (more = 4), while `statusBar` carries ordinary nulls.
+  nextNonFinite = { paths: Array.from({ length: 64 }, (_, i) => ['nodes', Math.floor(i / 4), ['x', 'y', 'w', 'h'][i % 4]]), more: 4, counts: { nodes: 68 } };
+  const siblingCapped = await s.layout('sibling');
+  expect(siblingCapped.nonFinite).toBeUndefined();
+
+  // A targeted node with its own path keeps exact remainder 0 and preserves reason despite `nodes` overflow and `statusBar` nulls.
+  nextNonFinite = {
+    reason: 'non-finite number',
+    paths: [['node', 'space', 'viewport', 'x'], ...Array.from({ length: 63 }, (_, i) => ['nodes', i, 'x'])],
+    more: 5,
+    counts: { node: 1, nodes: 68 },
+  };
+  const wide = await s.layout('wide');
+  expect(wide.nonFinite).toEqual({ reason: 'non-finite number', paths: [['node', 'space', 'viewport', 'x']], more: 0, counts: { node: 1 } });
+
+  // Omitted replacements in another kept top-level key (`viewport`) are preserved accurately.
+  nextNonFinite = {
+    reason: 'non-finite number',
+    paths: [['node', 'space', 'viewport', 'x'], ...Array.from({ length: 63 }, (_, i) => ['nodes', i, 'x'])],
+    more: 7,
+    counts: { node: 1, nodes: 68, viewport: 2 },
+  };
+  const wideWithViewport = await s.layout('wide');
+  expect(wideWithViewport.nonFinite).toEqual({ reason: 'non-finite number', paths: [['node', 'space', 'viewport', 'x']], more: 2, counts: { node: 1, viewport: 2 } });
+
+  // When `node` itself overflowed the 64-path cap, dropping `nodes` subtracts only `nodes`'s count.
+  nextNonFinite = {
+    paths: Array.from({ length: 64 }, (_, i) => ['node', 'native', 'subviews', 'entries', i, 'frame', 'x']),
+    more: 16,
+    counts: { node: 70, nodes: 10 },
+  };
+  const wideOverflow = await s.layout('wide');
+  expect(wideOverflow.nonFinite.paths).toHaveLength(64);
+  expect(wideOverflow.nonFinite.more).toBe(6);
+  expect(wideOverflow.nonFinite.counts).toEqual({ node: 70 });
+});
+
+test('nonFinite diagnostics never collide with existing unavailable flags in renderPerf, worldTells and lookPicture', async () => {
+  const diag = { reason: 'non-finite number', paths: [['records', 0, 'offset']], more: 0, counts: { records: 1 } };
+  expect(renderPerf({ unavailable: true, reason: 'no display link', nonFinite: diag })).toBe('this host observes no presented frames: no display link');
+  const rendered = renderPerf({
+    period: { ms: 8.33, source: 'display' },
+    lifetime: { presented: 3, late: 0, missed: 0, segments: 1 },
+    window: { from: 0, to: 100, samples: 3, dropped: 0, p50: 8.3, p95: 8.4, p99: 8.4, max: 8.4 },
+    nonFinite: diag,
+  });
+  expect(rendered).toContain('presented 3');
+  expect(rendered).not.toContain('observes no presented frames');
+
+  const told = await worldTells({
+    op: async () => ({ look: { tells: [{ line: 'look: ok' }] }, nonFinite: diag }),
+  }, { world: [{ canvas: 3 }] });
+  expect(told.look).toEqual(['look: ok']);
+  expect(told.lookGaps).toBeUndefined();
+
+  const dir = mkdtempSync(join(tmpdir(), 'exact-look-nonfinite-'));
+  try {
+    const out = join(dir, 'look.png');
+    const pic = await lookPicture({
+      target: async () => ({ id: 3 }),
+      op: async () => ({ width: 1, height: 1, w: 1, h: 1, data: Buffer.from([255, 0, 0, 255]).toString('base64'), tick: 1, hash: 'abc', look: {}, nonFinite: diag }),
+    }, out, 'world');
+    expect(pic.canvas).toBe(3);
+    expect(existsSync(out)).toBe(true);
+    await expect(lookPicture({
+      target: async () => ({ id: 3 }),
+      op: async () => ({ unavailable: 'no gpu', nonFinite: diag }),
+    }, out, 'world')).rejects.toThrow('look world: no gpu');
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('renderPerf renders non-finite hatch timings as unavailable instead of 0 ms', () => {
+  const transcript = renderPerf({
+    seq: 1, plan: 'abcdef0123456789', measuring: true, truncated: false,
+    hatches: { 'element card': { calls: 1, ms: null, worst: 2.345 } },
+    calls: [{ hatch: 'element card', site: 7, moment: 'mount', calls: 1, ms: null }],
+    counters: {},
+    timings: {
+      module: {
+        huge: { count: 2, sum: null, max: 1e308, p50: 1e308, p95: 1e308, samples: 2, dropped: 0, measured: true },
+        missing: { count: 2, sum: null, max: null, p50: null, p95: null, samples: 2, dropped: 0 },
+      },
+    },
+    rejected: 0, abandoned: 0, limited: 0,
+    nonFinite: { reason: 'non-finite number', paths: [['timings', 'module', 'huge', 'sum']], more: 0, counts: { timings: 1 } },
+  });
+  expect(transcript).toContain('element card: 1 calls, unavailable, worst 2.35 ms');
+  expect(transcript).toContain('element card site 7 mount: 1 calls, unavailable');
+  expect(transcript).toContain('timing module huge: 2 samples, sum unavailable, max 1e+308 ms, p50 1e+308 ms, p95 1e+308 ms (measured)');
+  expect(transcript).toContain('timing module missing: 2 samples, sum unavailable, max unavailable, p50 unavailable, p95 unavailable');
+  expect(transcript).not.toContain('0 ms');
+  expect(transcript).not.toContain('Infinity ms');
 });

@@ -2,41 +2,95 @@
 use exact_painted::presenter::Scroller;
 use exact_painted::Presenter;
 use exact_runner::DataSource;
+
+mod pending;
 #[cfg(windows)]
-use winit::event::MouseScrollDelta;
+pub(super) use pending::*;
 
 // WinUI ScrollPresenter's line-sized change, in logical pixels.
 // https://github.com/microsoft/microsoft-ui-xaml/blob/main/controls/dev/ScrollPresenter/ScrollPresenter.cpp
 pub(super) const LINE: f32 = 16.;
 
+pub(super) fn deliver<D: DataSource>(
+    p: &mut Presenter<D>,
+    run: pending::Run,
+    dispatch: impl FnOnce(&mut Presenter<D>, pending::Report),
+) {
+    let report = run.report;
+    // Anchor snap and zoom quiet windows at report arrival while the runner's
+    // live clock keeps advancing through authored handlers.
+    p.with_wheel_time(report.at_ms, |p| {
+        if !run.advanced {
+            if let Some(error) = p.advance(report.at_ms) {
+                eprintln!("exact-windows: {error}");
+            }
+        }
+        // Match `window_event`: settle work due by where the advance left the
+        // clock, including a live callback that finished past `report.at_ms`.
+        let now = p.host().now();
+        p.person(now, |p| dispatch(p, report));
+    });
+}
+
+pub(super) fn deadline<D: DataSource>(
+    p: &Presenter<D>,
+    deferred_native: Option<f64>,
+) -> Option<f64> {
+    // Input advances to the nominal runner deadline. LLP 1147 D11 gives
+    // independent native timers to their callbacks, including early arrivals.
+    p.host()
+        .runner()
+        .timer_due_ms()
+        .into_iter()
+        .chain(p.advance_due_ms())
+        .chain(deferred_native)
+        .reduce(f64::min)
+}
+
+pub(super) fn service_deadline<D: DataSource>(
+    p: &Presenter<D>,
+    deferred_native: Option<f64>,
+) -> Option<f64> {
+    // Non-idle service wakes include gamepad rumble stops, delayed motion,
+    // image turns and canvas performance timers alongside runner deadlines.
+    p.non_idle_wake_due_ms()
+        .into_iter()
+        .chain(deferred_native)
+        .reduce(f64::min)
+}
+
 #[cfg(windows)]
 pub(super) fn dispatch<D: DataSource>(
     presenter: &mut Presenter<D>,
     at: (f32, f32),
-    delta: MouseScrollDelta,
+    delta: Delta,
     scale: f64,
 ) {
     match delta {
-        MouseScrollDelta::PixelDelta(position) => {
-            let (dx, dy) = pixels(position, scale);
+        Delta::Pixels(x, y) => {
+            let (dx, dy) = pixels((x, y), scale);
             presenter.touchpad_at(at.0, at.1, dx, dy);
         }
-        MouseScrollDelta::LineDelta(x, y) => dispatch_lines(presenter, at, (x, y), preferences()),
+        Delta::Lines { .. } | Delta::FineLines { .. } => dispatch_lines(presenter, at, delta),
     }
 }
 
 fn dispatch_lines<D: DataSource>(
     presenter: &mut Presenter<D>,
     at: (f32, f32),
-    (x, y): (f32, f32),
-    counts: [u32; 2],
+    delta: pending::Delta,
 ) {
+    let (x, y, counts, fine) = match delta {
+        pending::Delta::Lines { x, y, counts } => (x, y, counts, false),
+        pending::Delta::FineLines { x, y, counts } => (x, y, counts, true),
+        pending::Delta::Pixels(..) => unreachable!("line delta required"),
+    };
     let chain = presenter.scrollers_at(at.0, at.1).chain;
     let (dx, dy) = notches((-x, -y), counts, &chain, presenter.viewport());
-    if whole_lines(x, y) {
-        presenter.wheel_at(at.0, at.1, dx, dy);
-    } else {
+    if fine {
         presenter.touchpad_at(at.0, at.1, dx, dy);
+    } else {
+        presenter.wheel_at(at.0, at.1, dx, dy);
     }
 }
 
@@ -53,14 +107,13 @@ fn whole_lines(x: f32, y: f32) -> bool {
     x.fract() == 0. && y.fract() == 0.
 }
 
-#[cfg(windows)]
-fn pixels(at: winit::dpi::PhysicalPosition<f64>, scale: f64) -> (f32, f32) {
-    ((-at.x / scale) as f32, (-at.y / scale) as f32)
+fn pixels((x, y): (f64, f64), scale: f64) -> (f32, f32) {
+    ((-x / scale) as f32, (-y / scale) as f32)
 }
 
 #[allow(unsafe_code)]
 #[cfg(windows)]
-fn preferences() -> [u32; 2] {
+pub(super) fn preferences() -> [u32; 2] {
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         SystemParametersInfoW, SPI_GETWHEELSCROLLCHARS, SPI_GETWHEELSCROLLLINES,
     };
@@ -110,220 +163,4 @@ fn notches(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn scroller(port: (f32, f32), max: (f32, f32), offset: (f32, f32)) -> Scroller {
-        Scroller {
-            id: 1,
-            axes: (max.0 > 0., max.1 > 0.),
-            min: (0., 0.),
-            max,
-            offset,
-            from_right: false,
-            port: [0., 0., port.0, port.1],
-            node: false,
-        }
-    }
-
-    #[test]
-    fn fractional_notches_honor_independent_counts_and_disabled_axes() {
-        let viewport = (800., 600.);
-        assert_eq!(notches((0.25, -1.), [3, 5], &[], viewport), (12., -80.));
-        assert_eq!(notches((1., 1.), [0, 0], &[], viewport), (0., 0.));
-        assert_eq!(notches((1., 1.), [0, 2], &[], viewport), (0., 32.));
-        assert_eq!(notches((1., 1.), [2, 0], &[], viewport), (32., 0.));
-    }
-
-    #[test]
-    fn a_line_delta_is_whole_when_both_components_are_integers() {
-        assert!(whole_lines(1., -2.));
-        assert!(!whole_lines(1. / 12., 0.));
-        assert!(!whole_lines(0., 0.25));
-    }
-
-    #[test]
-    fn page_notches_follow_the_receiving_nested_viewport_and_direction() {
-        let inner = scroller((200., 64.), (0., 240.), (0., 240.));
-        let outer = scroller((800., 600.), (0., 1000.), (0., 0.));
-        let chain = [inner, outer];
-        let page = [u32::MAX; 2];
-        assert_eq!(notches((0., -1.), page, &chain, (900., 700.)), (0., -64.));
-        assert_eq!(notches((0., 1.), page, &chain, (900., 700.)), (0., 600.));
-        assert_eq!(notches((0., -0.25), page, &chain, (900., 700.)), (0., -16.));
-        assert_eq!(
-            notches((0., -1.), [3, 100], &chain, (900., 700.)),
-            (0., -64.)
-        );
-    }
-
-    #[test]
-    fn a_diagonal_tick_keeps_one_receivers_page_and_disabled_axes_do_not_claim_it() {
-        let strip = scroller((200., 80.), (1000., 0.), (0., 0.));
-        let outer = scroller((800., 600.), (0., 1000.), (0., 0.));
-        let chain = [strip, outer];
-        assert_eq!(
-            notches((1., 1.), [u32::MAX; 2], &chain, (900., 700.)),
-            (200., 80.)
-        );
-        assert_eq!(
-            notches((1., 1.), [0, u32::MAX], &chain, (900., 700.)),
-            (0., 600.)
-        );
-    }
-
-    #[test]
-    fn rtl_field_page_notches_use_the_receiver_at_each_physical_edge() {
-        use exact_painted::{presenter::PainterChoice, Presenter};
-
-        let source = format!(
-            r#"component App
-  view
-    column testId="outer" width=800 height=160 overflow-x="auto"
-      box width=3200 height=100
-        input testId="editor" direction="rtl" overflow-x="auto" value="{}" margin-left=1400 width=200 height=64 appearance="none" font-size=16
-"#,
-            "אבגדהוזחטי ".repeat(12)
-        );
-        let plan = contract::compile(&source).unwrap().encode();
-        let (mut p, error) = Presenter::boot_with(
-            &plan,
-            (),
-            (1000., 200.),
-            1.,
-            Default::default(),
-            PainterChoice::Cpu,
-        )
-        .unwrap();
-        assert!(error.is_none(), "{error:?}");
-        p.frame();
-        let k = p.host().kernel();
-        let id = k.node_by_key(k.find_by_test_id("editor")[0]).unwrap().id;
-        let outer = k.node_by_key(k.find_by_test_id("outer")[0]).unwrap().id;
-        p.scroll_to(outer, (1000., 0.));
-        p.frame();
-        let max = p.scrollers_at(420., 20.).chain[0].max.0;
-        assert!(max > 500.);
-        for (start, direction, step, field, parent) in [
-            (0., 1., 800., 0., 1800.),
-            (0., -1., -200., 200., 1000.),
-            (max, -1., -800., max, 200.),
-            (max, 1., 200., max - 200., 1000.),
-        ] {
-            p.scroll_to(id, (start, 0.));
-            p.scroll_to(outer, (1000., 0.));
-            p.frame();
-            let chain = p.scrollers_at(420., 20.).chain;
-            assert_eq!(chain[0].id, id);
-            let delta = notches((direction, 0.), [u32::MAX; 2], &chain, p.viewport());
-            assert_eq!(delta, (step, 0.), "start={start}, direction={direction}");
-            p.wheel_at(420., 20., delta.0, delta.1);
-            p.frame();
-            assert_eq!(p.scroll_of(id), (field, 0.));
-            assert_eq!(p.scroll_of(outer), (parent, 0.));
-        }
-    }
-
-    #[test]
-    fn fine_ticks_on_snap_scrollers_scroll_freely_and_settle_once() {
-        use exact_painted::{presenter::PainterChoice, Presenter};
-
-        let source = r#"component App
-  view
-    column width=400 height=900
-      scroll testId="near" width=400 height=400 scroll-snap-type="y"
-        column
-          for i in [0, 1, 2, 3, 4] key=i
-            view width=400 height=400 flex-shrink=0 scroll-snap-align="start"
-      scroll testId="pager" width=400 height=400 scroll-snap-type="y mandatory"
-        column
-          for i in [0, 1, 2, 3, 4] key=i
-            view width=400 height=400 flex-shrink=0 scroll-snap-align="start"
-"#;
-        let plan = contract::compile(source).unwrap().encode();
-        let (mut p, error) = Presenter::boot_with(
-            &plan,
-            (),
-            (400., 900.),
-            1.,
-            Default::default(),
-            PainterChoice::Cpu,
-        )
-        .unwrap();
-        assert!(error.is_none(), "{error:?}");
-        p.frame();
-        let near = {
-            let k = p.host().kernel();
-            k.node_by_key(k.find_by_test_id("near")[0]).unwrap().id
-        };
-        let pager = {
-            let k = p.host().kernel();
-            k.node_by_key(k.find_by_test_id("pager")[0]).unwrap().id
-        };
-        let mut t = p.host().now();
-        let mut run = |id, y: f32, lines: f32, counts: [u32; 2], ticks: usize| -> (Vec<f32>, f32) {
-            p.scroll_to(id, (0., 0.));
-            p.frame();
-            let mut seen = Vec::with_capacity(ticks);
-            for _ in 0..ticks {
-                t += 8.;
-                p.advance(t);
-                dispatch_lines(&mut p, (200., y), (0., -lines), counts);
-                p.frame();
-                seen.push(p.scroll_of(id).1);
-            }
-            t += 100.;
-            p.advance(t);
-            p.frame();
-            (seen, p.scroll_of(id).1)
-        };
-        // Proximity: 60 touchpad ticks (4 pt each) reach 240 and stay there.
-        let (seen, rested) = run(near, 200., 1. / 12., [3, 3], 60);
-        assert_eq!(seen.first().copied(), Some(4.));
-        assert_eq!(seen.last().copied(), Some(240.));
-        assert_eq!(rested, 240.);
-        // Proximity: 6 notches at 1 line (16 pt each) reach 96 and stay there.
-        let (seen, rested) = run(near, 200., 1., [1, 1], 6);
-        assert_eq!(seen, [16., 32., 48., 64., 80., 96.]);
-        assert_eq!(rested, 96.);
-        // Proximity: 3 notches at 3 lines (48 pt each) move immediately.
-        let (seen, rested) = run(near, 200., 1., [3, 3], 3);
-        assert_eq!(seen, [48., 96., 144.]);
-        assert_eq!(rested, 144.);
-        // Mandatory: 60 touchpad ticks scroll freely to 240, then settle once to 400.
-        let (seen, rested) = run(pager, 600., 1. / 12., [3, 3], 60);
-        assert_eq!(seen.first().copied(), Some(4.));
-        assert_eq!(seen.last().copied(), Some(240.));
-        assert_eq!(rested, 400.);
-        // Mandatory: a nudge of 5 touchpad ticks (20 pt) springs back to 0.
-        let (seen, rested) = run(pager, 600., 1. / 12., [3, 3], 5);
-        assert_eq!(seen, [4., 8., 12., 16., 20.]);
-        assert_eq!(rested, 0.);
-        // Mandatory: a touchpad tick as long as a notch (44 pt) is no notch.
-        let (seen, rested) = run(pager, 600., 11. / 12., [3, 3], 1);
-        assert_eq!(seen, [44.]);
-        assert_eq!(rested, 0.);
-        // Mandatory: 6 notches at 1 line scroll freely to 96, then settle once to 400.
-        let (seen, rested) = run(pager, 600., 1., [1, 1], 6);
-        assert_eq!(seen, [16., 32., 48., 64., 80., 96.]);
-        assert_eq!(rested, 400.);
-        // Mandatory: 3 notches at 3 lines advance one page per notch immediately.
-        let (seen, rested) = run(pager, 600., 1., [3, 3], 3);
-        assert_eq!(seen, [400., 800., 1200.]);
-        assert_eq!(rested, 1200.);
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn precision_wheels_preserve_distance_at_each_display_scale() {
-        for scale in [1., 1.25, 1.5, 2.] {
-            assert_eq!(
-                pixels(
-                    winit::dpi::PhysicalPosition::new(3.5 * scale, -12.25 * scale),
-                    scale
-                ),
-                (-3.5, 12.25)
-            );
-        }
-    }
-}
+mod tests;

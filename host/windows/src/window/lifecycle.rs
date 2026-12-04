@@ -223,6 +223,7 @@ impl<D: DataSource + Default + 'static> App<D> {
     /// Marks the app ended once and returns its window so callers invoked from
     /// a `WndProc` subclass can drop their `RefCell` borrow before hiding it.
     pub(super) fn begin_end(&mut self) -> Option<Option<Rc<Window>>> {
+        self.flush_wheel();
         if std::mem::replace(&mut self.ended, true) {
             return None;
         }
@@ -255,6 +256,7 @@ impl<D: DataSource + Default + 'static> App<D> {
         if self.ended {
             return false;
         }
+        self.flush_wheel_from_callback();
         let Some(p) = self.presenter.as_mut() else {
             return false;
         };

@@ -269,7 +269,7 @@ class PictureTest {
         Extensions.installForTests("photos", photos)
         val owner = Owner(false, false, 0) { "0" }
         val thread = Owner::class.java.getDeclaredField("thread").apply { isAccessible = true }
-            .get(owner) as android.os.HandlerThread
+            .get(owner) as dev.exact.canvas.LooperThread
         val main = Owner::class.java.getDeclaredField("main").apply { isAccessible = true }
             .get(owner) as android.os.Handler
         Exact.owner = owner
@@ -361,7 +361,7 @@ class PictureTest {
         Extensions.installForTests("photos", photos)
         val owner = Owner(false, false, 0) { "0" }
         val thread = Owner::class.java.getDeclaredField("thread").apply { isAccessible = true }
-            .get(owner) as android.os.HandlerThread
+            .get(owner) as dev.exact.canvas.LooperThread
         val main = Owner::class.java.getDeclaredField("main").apply { isAccessible = true }
             .get(owner) as android.os.Handler
         Exact.owner = owner
@@ -471,7 +471,7 @@ class PictureTest {
         Extensions.installForTests("shared-provider-ext", sharedExt)
         val owner = Owner(false, false, 0) { "0" }
         val thread = Owner::class.java.getDeclaredField("thread").apply { isAccessible = true }
-            .get(owner) as android.os.HandlerThread
+            .get(owner) as dev.exact.canvas.LooperThread
         val main = Owner::class.java.getDeclaredField("main").apply { isAccessible = true }
             .get(owner) as android.os.Handler
         Exact.owner = owner
@@ -617,7 +617,7 @@ class PictureTest {
         Extensions.installForTests("photos", photos)
         val owner = Owner(false, false, 0) { "0" }
         val thread = Owner::class.java.getDeclaredField("thread").apply { isAccessible = true }
-            .get(owner) as android.os.HandlerThread
+            .get(owner) as dev.exact.canvas.LooperThread
         val main = Owner::class.java.getDeclaredField("main").apply { isAccessible = true }
             .get(owner) as android.os.Handler
         val delivered = ArrayList<Int>()
@@ -754,7 +754,7 @@ class PictureTest {
         Extensions.installForTests("independent-photos", independent)
         val owner = Owner(false, false, 0) { "0" }
         val thread = Owner::class.java.getDeclaredField("thread").apply { isAccessible = true }
-            .get(owner) as android.os.HandlerThread
+            .get(owner) as dev.exact.canvas.LooperThread
         val main = Owner::class.java.getDeclaredField("main").apply { isAccessible = true }
             .get(owner) as android.os.Handler
         Exact.owner = owner

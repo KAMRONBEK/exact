@@ -20,6 +20,14 @@ static ROOTS: Mutex<Option<[PathBuf; 3]>> = Mutex::new(None);
 /// or a drive with no scratch store, which has no storage.
 #[allow(clippy::type_complexity)]
 pub(crate) fn app_dirs(app_id: &str) -> Result<Option<([PathBuf; 3], Option<PathBuf>)>, DataError> {
+    app_dirs_in(app_id, crate::store::group_root(app_id))
+}
+
+#[allow(clippy::type_complexity)]
+fn app_dirs_in(
+    app_id: &str,
+    group: Option<PathBuf>,
+) -> Result<Option<([PathBuf; 3], Option<PathBuf>)>, DataError> {
     // Scripted drives must not read or write the developer's app files;
     // one that names a scratch tree gets storage there instead.
     let scratch = match std::env::var_os("EXACT_AGENT") {
@@ -39,7 +47,7 @@ pub(crate) fn app_dirs(app_id: &str) -> Result<Option<([PathBuf; 3], Option<Path
     {
         return Err(DataError::Unavailable("unsafe app storage identity".into()));
     }
-    let home = crate::store::group_root(app_id)
+    let home = group
         .map(|p| p.into_os_string())
         .or_else(|| std::env::var_os("HOME"))
         .map(PathBuf::from)
@@ -80,6 +88,15 @@ pub(crate) fn agent_secret_root(app_id: &str) -> Option<PathBuf> {
     roots[0].parent().map(|path| path.to_path_buf())
 }
 
+/// A named drive's private storage survives changes to the app's widget configuration.
+pub(crate) fn agent_private_root(app_id: &str) -> Result<Option<PathBuf>, DataError> {
+    if std::env::var_os("EXACT_AGENT").is_none() {
+        return Ok(None);
+    }
+    Ok(app_dirs_in(app_id, None)?
+        .and_then(|(roots, _)| roots[0].parent().map(std::path::Path::to_path_buf)))
+}
+
 /// The scratch trees a fresh drive has emptied in this process.
 static EMPTIED: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
 
@@ -97,18 +114,13 @@ pub(crate) fn empty_fresh_tree(app_id: &str, grants: &str) -> Result<(), DataErr
     if emptied.contains(&tree) {
         return Ok(());
     }
+    let private = agent_private_root(app_id)?;
     unlinked(&tree)?;
-    // `remove_dir_all` follows no link inside the tree; the directories
-    // above it were just checked.
-    match std::fs::remove_dir_all(&tree) {
-        Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
-            return Err(DataError::Unavailable(format!(
-                "EXACT_AGENT_STORAGE_FRESH: could not empty {}: {e}",
-                tree.display()
-            )));
-        }
-        _ => {}
+    if let Some(private) = private.as_ref().filter(|private| **private != tree) {
+        unlinked(private)?;
+        remove_scratch_tree(private)?;
     }
+    remove_scratch_tree(&tree)?;
     let kv = ibex2::kv::FileStore::new(tree.join("kv"));
     exact_data::storage::seed_persisted(
         &tree,
@@ -126,6 +138,16 @@ pub(crate) fn empty_fresh_tree(app_id: &str, grants: &str) -> Result<(), DataErr
     )?;
     emptied.push(tree);
     Ok(())
+}
+
+fn remove_scratch_tree(tree: &std::path::Path) -> Result<(), DataError> {
+    match std::fs::remove_dir_all(tree) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(DataError::Unavailable(format!(
+            "EXACT_AGENT_STORAGE_FRESH: could not empty {}: {e}",
+            tree.display()
+        ))),
+        _ => Ok(()),
+    }
 }
 
 pub(crate) fn seed_first_window(app_id: &str, snapshot: &mut Vec<(String, Vec<u8>)>) {

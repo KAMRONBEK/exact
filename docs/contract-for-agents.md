@@ -23,12 +23,14 @@ capabilities.
 - [Values, expressions, and functions](#values-expressions-and-functions)
 - [State and action semantics](#state-and-action-semantics)
 - [Composition and lifetime](#composition-and-lifetime)
+  - [Compound parts and copied components](#compound-parts-and-copied-components)
 - [Data requests and side effects](#data-requests-and-side-effects)
   - [A TypeScript package for the data module](#a-typescript-package-for-the-data-module)
   - [Native sign-in](#native-sign-in-exactsign-in)
   - [Tools: what a call answers](#tools-what-a-call-answers)
 - [Views, layout, and interaction](#views-layout-and-interaction)
   - [Tabular numbers](#tabular-numbers)
+  - [Composite widgets](#composite-widgets)
   - [Announcing a change](#announcing-a-change)
   - [Sound, MIDI and media](#sound-midi-and-media)
 - [Routes and web documents](#routes-and-web-documents)
@@ -37,6 +39,8 @@ capabilities.
 - [Inspection and testing](#inspection-and-testing)
 - [Repair common mistakes](#repair-common-mistakes)
 - [Completion criteria](#completion-criteria)
+- [CSS layout and painting](#css-layout-and-painting)
+  - [Importing a shadcn or Tailwind theme](#importing-a-shadcn-or-tailwind-theme)
 
 ## Orient and choose the right layer
 
@@ -183,7 +187,8 @@ a separately keyed screen whose first child is the header, or give the header
 `appearance="none"` to keep it drawn as written on iOS), a content heading that says the bar's title
 again (`lower-title-twice`), a tab bar of one tab (`lower-single-tab`), a
 `button` with no words and no `aria-label` (`lower-button-unlabelled`), a dialog's
-role on a box (`lower-dialog-role`), an `aria-level` with no `role="heading"`
+role on a box (`lower-dialog-role`), a literal composite role with no built-in keys and no `key`
+handler (`lower-role-keys`), an `aria-level` with no `role="heading"`
 (`lower-level-without-heading`), a content-box `width="100%"` with padding, wider than
 its parent by the padding (`lower-width-padding`), a positive written border width without
 a written line style (`lower-border-unstyled`), a box whose fixed width ceiling cannot grow
@@ -978,6 +983,58 @@ component if a subsection needs different values.
 caller's nodes in its view. The fill keeps its caller's variables and providers,
 not the receiving component's provider override. Do not invent named slots or
 render-function props.
+
+### Compound parts and copied components
+
+When you arrange a group's parts in a slot, hold the group's state in the caller
+and pass the current value and action to each part as props. Two groups that
+inject the same selection from one `provide` share that state, so place each
+group and its parts in their own caller component for independent selection.
+
+```contract
+component App
+  state format = "bold"
+  action setFormat(v: string)
+    format = v
+  view
+    ToggleGroup(label="Formatting")
+      ToggleItem(value="bold", label="Bold", current=format, onSelect=setFormat)
+      ToggleItem(value="italic", label="Italic", current=format, onSelect=setFormat)
+
+component ToggleGroup
+  props
+    label: string
+  slot
+  view
+    row role="group" aria-label=label gap=4
+      children
+
+component ToggleItem
+  props
+    value: string
+    label: string
+    current: string
+    onSelect: action
+  view
+    button label aria-pressed=(current == value) press=onSelect(value)
+```
+
+If the app has an inline `theme`, [move it to the design file](#importing-a-shadcn-or-tailwind-theme)
+before copying or importing tokens.
+
+Copy the component's `.contract` file into your app and import its components
+by relative path, for example `use ToggleGroup, ToggleItem from "./ui/toggle.contract"`.
+Copy the token declarations the component uses and their dependencies from its
+`.forma` file into the app's design file (`app.forma` by default), or
+[import the tokens](#importing-a-shadcn-or-tailwind-theme) if it ships a stylesheet.
+For any `data-*` attribute the compiler reports as
+`bake-undeclared-data`, add its word without `data-` to the `data` array in
+`app.json` (for example, `"data": ["state"]` for `data-state`).
+
+Use `aria-pressed` for toggle state. The compiler reserves `data-pressed` for
+the web host and reports `lower-data-word` on the attribute. When it checks
+an app's `data-*` attributes against `app.json`, it reports `app-manifest`
+for a reserved word such as `pressed` in the `data` array.
 
 ### One element shown in another place: `portal`
 
@@ -3786,6 +3843,135 @@ beneath its own directory, an absolute path or a `data:` URL, a regular file of 
 source is an `error` there. A drive sees both after `clock +<ms>
 real`; `clock settle` can return just before them.
 
+### Composite widgets
+
+A composite widget's focus and keys come from its structure — a built-in tag or an ARIA
+`role` — rather than focus-behaviour attributes or traversal commands (LLP 1115,
+LLP 1166.000). On the web, macOS, iOS (with a hardware keyboard), Linux and Windows, a
+painted `radiogroup`, `tablist` or `menu` follows one kernel table (`roles` in
+[`schema.json`](../kernel/tables/schema.json), held to
+[`role-key-cases.json`](../kernel/tables/role-key-cases.json)) for its members, arrow keys,
+wrapping, right-to-left mirroring, skipping ineligible members, and — for `radiogroup` and
+`tablist`, where Tab reaches buttons — its single Tab stop; built-in role keys match a
+lowercase role written alone.
+
+| Widget | Write | Supplied by | Recipe / notes |
+| --- | --- | --- | --- |
+| Segmented control | `row role="radiogroup"` of `button role="radio" aria-checked=…` | Tag or role | [Remembered setting](recipes/persisted-setting.md). Platform control where projected; otherwise the kernel `roles` table on the five hosts above. |
+| Tabs | `row role="tablist"` of `button role="tab" aria-selected=…` | Tag or role | [Tabs](recipes/tabs.md). Platform control where projected; otherwise the kernel `roles` table on the five hosts above. |
+| Menu | `popover="auto" role="menu"` opened by `popovertarget` or `contextPopover` | Tag or role | [List rows](recipes/list-rows.md). Platform menu or menu surface where projected; otherwise the kernel `roles` table on the five hosts above. |
+| Single-choice picker | `select` of `option`s | Tag or role | [Grouped form](recipes/grouped-form.md). Built-in control. |
+| Date or time picker | `input type="date"`, `"time"`, `"datetime-local"` | Tag or role | [Grouped form](recipes/grouped-form.md). Built-in control. |
+| List | `list` (plain or `appearance="auto"`) | Tag or role | [List rows](recipes/list-rows.md), [grouped form](recipes/grouped-form.md). Built-in control. |
+| Placed toolbar (iOS/iPadOS `bottom`, macOS `window`) | `row role="toolbar"` with `toolbarPlacement="bottom"` or `"window"` (optional `"navigation"` on Mac window-toolbar buttons) | Tag or role (where projected) | Platform bar on iOS and iPadOS (`bottom`, directly in a route's column) and on macOS (`window`; `contract vocab toolbarPlacement`). Where not projected — off those hosts, and for `toolbarPlacement="keyboard"` on every host — the row stays authored with no built-in keys (though `toolbarPlacement` still suppresses `lower-role-keys`); handle keys as below. |
+| Combobox or command palette | `input role="combobox"` (`aria-controls`, `aria-activedescendant`) with `role="listbox"` of `role="option"` (`tabindex=-1`, `retainFocus=true`) | Recipe | [Combobox](recipes/combobox.md). `aria-controls` suppresses `lower-role-keys` when the compiler can match the listbox's `id` statically (a literal `id` it resolves from `aria-controls`, or the same expression on both); `aria-activedescendant` is read only by the web today. On the web, a command palette is the same recipe in a `dialog`: guard its `Escape` branch with `and open and hits.length > 0` so Escape closes open options and the next Escape dismisses the dialog. |
+| In-page `toolbar` (and unprojected `toolbarPlacement`), focusable `listbox` (including multi-select), `tree`, `treegrid`, `grid`, in-window `menubar` | Element with that `role` and a `key` action | App `key` action | [A hand-painted group](#a-hand-painted-group). On a literal composite `role` without built-in keys (including another spelling of `radiogroup`, `tablist` or `menu`), the compiler warns with `lower-role-keys` unless the group or a descendant has `key` or `keycapture`, another element's `aria-controls` matches its `id` statically, or a `toolbar` sets `toolbarPlacement` (which silences the warning even where the bar is not projected). Members keep their ordinary focusability: use a focusable control as each cell (such as `button role="gridcell"` in a `grid`). For the macOS menu bar, place buttons with `-exact-menu` rather than `role="menubar"`. |
+
+#### A hand-painted group
+
+Put `key=` on the member controls (a wrapper box with `key=` adds a Tab stop on the web
+and Linux; [keys](contract-grammar.md#keys)), give each mounted instance a unique `id`
+prefix for its member IDs, fallback ID and `focus()` targets, mirror `ArrowLeft` and
+`ArrowRight` with the page's writing direction (`exactPage().dir`), track current focus
+separately from the remembered stop so unfocused removal does not steal focus, and call
+`focus(id)` on a surviving neighbour — or a fallback control outside the group — when the
+focused item is removed. Roving `tabindex` keeps the group to one Tab stop on the web and
+Linux (the terminal walks every eligible control whatever its `tabindex`, while running
+arrow movement and removal recovery). On an Android phone with a hardware keyboard and on
+tvOS, arrow keys do not reach `key=`, so the example keeps every enabled member at
+`tabindex=0` when `exactPage().platform` is `"android"` or `"tvos"`:
+
+```contract
+shape Page
+  dir: string
+  platform: string
+
+component App
+  view
+    Toolbar(prefix="tools")
+
+component Toolbar
+  props
+    prefix: string
+  resource page = exactPage() as shape Page
+  state xs = ["Cut", "Off", "Copy", "Pin"]
+  state at = "Cut"
+  state cur = ""
+  derive ok = xs.filter(t => t != "Off")
+  derive allStops = page.platform == "android" or page.platform == "tvos"
+  action on(x: string)
+    at = x
+    cur = x
+  action off(x: string)
+    if cur == x
+      cur = ""
+  action set(to: option<string>, go: bool)
+    let v = match to { case some(x) => x, case none => "" }
+    at = v
+    if go
+      focus(v == "" ? `${prefix}-out` : `${prefix}-${v}`)
+  action keys(k: string, e: KeyboardEvent)
+    let n = ok.length
+    if not (e.isComposing or e.ctrlKey or e.altKey or e.metaKey) and n > 0
+      let i = max(ok.indexOf(at), 0)
+      let rtl = page.dir == "rtl"
+      let fwd = rtl ? "ArrowLeft" : "ArrowRight"
+      let back = rtl ? "ArrowRight" : "ArrowLeft"
+      let to = k == "Home" ? 0 : k == "End" ? n - 1 : k == fwd ? (i + 1) % n : k == back ? (i + n - 1) % n : -1
+      if to >= 0
+        preventDefault()
+        set(ok.at(to), true)
+  action rm(x: string)
+    let r = ok.filter(t => t != x)
+    let was = cur == x
+    if x == at or was
+      cur = ""
+      set(r.at(min(max(ok.indexOf(x), 0), r.length - 1)), was)
+    xs = xs.filter(t => t != x)
+  view
+    column
+      button "Prev" testId=`${prefix}-prev`
+      row role="toolbar" aria-label="Tools"
+        for t in xs key=t
+          button t id=`${prefix}-${t}` testId=`${prefix}-${t}` disabled=(t == "Off") tabindex=(t != "Off" and (allStops or t == at) ? 0 : -1) key=keys focus=on(t) blur=off(t) press=rm(t)
+      button "Out" id=`${prefix}-out` testId=`${prefix}-out`
+```
+
+```contract-test
+test "Tab" on web, linux
+  type "tools-prev" key "Tab"
+  expect focused "tools-Cut"
+  type "tools-Cut" key "ArrowRight"
+  expect focused "tools-Copy"
+  type "tools-Copy" key "Tab"
+  expect focused "tools-out"
+  type "tools-out" key "Shift+Tab"
+  expect focused "tools-Copy"
+  type "tools-prev" key "Tab"
+  expect focused "tools-Copy"
+
+test "keys" on web, linux
+  type "tools-Cut" key "ArrowRight"
+  expect focused "tools-Copy"
+  type "tools-Copy" key "Space"
+  expect focused "tools-Pin"
+  type "tools-Pin" key "Space"
+  expect focused "tools-Cut"
+  type "tools-Cut" key "Space"
+  expect focused "tools-out"
+
+test "all stops on android" on web, linux
+  prefer platform android
+  type "tools-prev" key "Tab"
+  expect focused "tools-Cut"
+  type "tools-Cut" key "Tab"
+  expect focused "tools-Copy"
+  type "tools-Copy" key "Tab"
+  expect focused "tools-Pin"
+  type "tools-Pin" key "Tab"
+  expect focused "tools-out"
+```
+
 ### Announcing a change
 
 There is no announce call. A screen reader reads a live region as its text changes: a
@@ -5392,6 +5578,15 @@ main navigationKey=`${top(nav).id}` navigationBack="close" navigate=follow displ
   are the root component's and run whichever tab shows. A drive or a test taps a tab
   before it reads or presses anything inside it; a target in an unopened tab is
   refused with the tap that opens it (LLP 1075.003 §9.14).
+- On Android, when no dismissible layer, authored Back control, pushed route or
+  Android TV Escape shortcut takes system Back, Back at the root of another `routes`
+  tab returns to the first declared tab with its retained stack intact (LLP 1115.001 D6).
+  The navigation root's `navigate` receives the first tab's retained top URL (or its
+  root URL if unopened), and assigning `go(nav, url)` with that URL commits the first
+  tab's selection even if both stacks hold the same URL (while `go` keeps its ordinary
+  value in expressions); without a `navigate` handler, the runner applies `select`
+  directly. Hand-built tabs with no `routes` tabs, and the first tab's root, stay
+  unchanged.
 - Each route starts with a `header` (its heading, and on a pushed route the
   `id="close"` control), which iOS makes the navigation bar. Leave the tablist's and the
   routes' backgrounds, heights and colours unsaid: the platform draws the bars and the
@@ -5815,7 +6010,9 @@ main navigationKey=`${top(nav).id}` navigationBack="close" navigate=follow displ
   1038 D11), which calls the root's `navigate`. `back`, an operation and a test
   step, is the platform's Back on every host (LLP 1116.006 D4): an open dialog's
   cancel, else the top sheet dismissed, else the pushed route popped, as iOS's Back
-  button, the browser's Back or ⌘[ goes; with nothing to go back from it fails. On
+  button, the browser's Back or ⌘[ goes — and on Android, at another declared tab's
+  root, returning to the first declared tab with its stack intact; with nothing to go
+  back from it fails. On
   the web `tap <root> history -1` is the browser's history alone (native hosts
   refuse it).
 
@@ -8569,7 +8766,8 @@ the Linux host on Android and accepts both. See
 `close` (the window's close button, as ⌘W: a `beforeunload` that
 calls `preventDefault()` keeps it open and the test goes on to the app's "Save
 changes?"; macOS and the web), `back` (the platform's Back: a dialog's cancel,
-a sheet's dismissal, the pushed route popped; a refusal is a note, nothing to
+a sheet's dismissal, the pushed route popped, or on Android a return from another
+declared tab's root to the first declared tab; a refusal is a note, nothing to
 go back from fails),
 `screenshot "file"`, `expect tree has|missing "id"`, `expect disabled|enabled "id"` (a control's
 `disabled`; a `tap` on a disabled one fails its step on every host), `expect focused "id"` (the
@@ -9673,7 +9871,7 @@ from the viewport wherever the package passes it: an alias, a `provide`, a
 `fn`; a prop's `displayMode` is the app's data; `lower-library-platform`). Not checked yet: an injected value whose
 provider is outside the package, and per-platform host entries (no syntax
 for them). A field names its active option with `aria-activedescendant`
-([combobox recipe](recipes/combobox.md)). Its names are its API: an app line or a Contract row naming a
+([combobox recipe](recipes/combobox.md)); it is read only by the web today. Its names are its API: an app line or a Contract row naming a
 name under its namespace that it doesn't define, or a param line naming one
 it lacks, fails the build (`forma-package-unknown`; the nine base names are
 no package's), and its params are named in full, a short name that names
@@ -9874,6 +10072,96 @@ fractions, exponents and input-method composition; `inputmode` alone does not fi
 On Linux and Windows, ArrowUp and ArrowDown step the field as `stepUp()` and `stepDown()`
 do, and typed, pasted or driven text keeps only what Chrome's number editor takes. On
 Android the field is the platform's number `EditText` instead.
+
+### Importing a shadcn or Tailwind theme
+
+Before importing a shadcn or Tailwind stylesheet or copying a component's
+tokens, move any inline `theme` entries from `app.contract` to a `theme` block
+under the design file's `forma app` header. The design file is the path named
+by `app.json`'s `"forma"` key, defaulting to `app.forma`.
+Write each as `name = value` with unquoted CSS. Use the `-exact-` spelling for
+Exact role values, such as `card = -exact-secondary-grouped-background`, and
+keep references to declared tokens as written. Remove the inline block to
+avoid `forma-two-sources`.
+
+`bun exact.mjs forma import css <file>` reads custom properties on `:root` or
+`html` and dark overrides in `@media (prefers-color-scheme: dark)`. It refuses
+`.dark` blocks. For shadcn's `:root` and `.dark` blocks or Tailwind v4's
+`@theme` blocks, use the commands below. If the app has neither a design file
+nor an inline theme, create the design file with the single line `forma app`
+first. `forma serve` and `forma tool` need the file at startup. The JavaScript
+web loop picks up the new file at the same URL. If you add the file while the
+Wasm web loop is running, as for a game, restart the loop or use
+`bun exact.mjs forma serve .` for the import.
+
+Pass the loopback URL printed by the server that owns the design. This can be
+`bun exact.mjs web`, `bun exact.mjs forma serve .`, or an already-running
+`bun exact.mjs forma tool .`. Start `bun exact.mjs forma serve .` if no server
+owns the design. A second owner is refused by `.exact/forma.lock`.
+
+```sh
+bun exact.mjs forma import shadcn globals.css <server url> --app .
+bun exact.mjs forma import tailwind theme.css <server url> --app .
+```
+
+Review the held proposal while the owning server is running (stopping it drops
+the held proposal):
+
+- If `bun exact.mjs forma tool .` already owns the design, review the proposal
+  at the loopback `/__forma/tool/` URL that tool printed (default
+  `http://127.0.0.1:7740/__forma/tool/`). Do not pass `--via`: it rejects the
+  tool's own origin (exit 2).
+- Only when `bun exact.mjs web` or `bun exact.mjs forma serve .` owns the
+  design, connect the [design tool](recipes/forma.md) with `--via` and open the
+  `/__forma/tool/` URL it prints (default
+  `http://127.0.0.1:7740/__forma/tool/`):
+
+```sh
+bun exact.mjs forma tool . --via <server url>
+```
+
+Running `forma tool .` without `--via` while `web` or `forma serve` owns the
+design fails on `.exact/forma.lock`. The server writes accepted changes to the
+design file named by `app.json`'s `"forma"` key (defaulting to `app.forma`); add
+follow-up edits such as `pair=` in that same file so `forma check` verifies
+them. For shadcn Neutral it proposes 18 `shadcn.*` colours as `light-dark()`
+pairs, five chart colours with one value each, and `shadcn.radius` and
+`shadcn.radius.lg` as lengths. It reports derived radii that use `rem` in
+`calc()` and offers five optional role overrides separately. Tailwind proposes
+`tw.*` tokens from `@theme` and pairs colour values with dark overrides. A light
+and dark pair follows the colour scheme automatically. Use app axes for
+additional modes the app offers.
+
+Use a role if the platform has one, a token if it is the brand (LLP 1115).
+Decline role overrides to keep the platform palette. In particular, keep the
+default Neutral `--primary` as a token and decline its `AccentColor` offer: when
+a prominent button (`buttonStyle="filled"`, `"bordered-prominent"`,
+`"prominent-glass"`, or `"prominent-clear-glass"`) uses the design's tint, the
+build reports `forma-contrast` because its white label has 1.25:1 contrast in
+dark mode, below 3:1 (plain buttons without a prominent `buttonStyle` do not
+emit this warning). `--accent` is shadcn's hover ground, not `AccentColor`;
+leave platform control hover unsaid and use `-exact-secondary-background` in
+`:hover` on an app-drawn row. Reserve `AccentColor` for the app's tint and check
+it against white in both schemes if you set it.
+
+`contract vocab color` lists the platform roles. Omit a colour row wherever
+the platform's default already fits.
+
+| shadcn variable | Exact |
+| --- | --- |
+| `--background`, `--foreground` | Omit for the page and body text. Use `-exact-background` and `-exact-label` where explicit colours are needed. |
+| `--card`, `--card-foreground` | Use `-exact-secondary-background` for a card on the default page and inherit the text colour. |
+| `--popover`, `--popover-foreground` | Let the platform draw menus, popovers and sheets. |
+| `--primary`, `--primary-foreground` | Use `shadcn.primary` and `shadcn.primary-foreground` on app-drawn faces. Set `pair=shadcn.primary` on the foreground token in the design file to check contrast. |
+| `--secondary`, `--secondary-foreground` | Use `-exact-secondary-fill` and inherit the text colour. |
+| `--muted`, `--muted-foreground` | Use `-exact-tertiary-fill` or `-exact-secondary-background` for the ground and `-exact-secondary-label` for the text. |
+| `--accent`, `--accent-foreground` | Keep platform control hover styles. For an app-drawn row, use `-exact-secondary-background` in `:hover`. |
+| `--destructive` | Use `-exact-system-red` where a destructive colour is needed. |
+| `--border` | Use `-exact-separator`. |
+| `--input`, `--ring` | Let platform fields draw their own borders and focus rings. Use `Field`, `FieldText` or `-exact-placeholder` if you need to name the field background, ink or placeholder colour. |
+| `--radius` | Use `shadcn.radius` on app-drawn faces and cards. Omit it on controls with `buttonStyle`. |
+| `--chart-1` through `--chart-5` | Use `shadcn.chart.s1` through `shadcn.chart.s5`. |
+| `--sidebar-*` | Keep platform sidebar styling. Use tokens for a sidebar the app draws. |
 
 ### Autocomplete and passwords
 

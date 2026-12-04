@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { resolve } from 'node:path';
 import { historyURL } from './navigation/routes.js';
 import { launchLocation, launchVisits } from './navigation/environment.js';
-import { agentParameters, editQuery } from './navigation/agent-parameters.js';
+import { agentParameters, editQuery } from './agent-parameters.js';
 import { agentPage, launchFacts, suiteBrowser, withEpoch, withFaults } from '../../scripts/agent-launch.mjs';
 import { renderedPages } from '../web-js/rendered-pages.mjs';
 

@@ -426,7 +426,7 @@
         signal = null,
         bodyBytes = null,
         bodyType = null,
-        hasNewBody = opts.body !== undefined;
+        hasNewBody = opts.body != null;
       if (src) {
         url = src.url;
         method = src.method;
@@ -434,11 +434,6 @@
         redirect = src.redirect;
         cache = src.cache;
         signal = src.signal;
-        if (!hasNewBody && src.body !== null) {
-          if (src.used) throw new TypeError("Request: cannot construct a Request with a Request object that has already been used");
-          bodyBytes = sliceBytes(src.body, 0, src.body.byteLength);
-          src.used = true;
-        }
       } else {
         url = domString(input);
         headers = new HeadersCtor();
@@ -457,15 +452,20 @@
       }
       if (opts.signal !== undefined) signal = opts.signal;
       if (signal === null) signal = new AbortControllerCtor().signal;
-      if (hasNewBody && opts.body !== null) {
+      // Fetch's Request constructor: a null init body is none, so the input's body is taken, and only once every
+      // check has passed, the input's body is used
+      var inputBody = src ? src.body : null;
+      if ((hasNewBody || inputBody !== null) && (method === "GET" || method === "HEAD"))
+        throw new TypeError("Request with GET/HEAD method cannot have body");
+      if (hasNewBody) {
         var extracted = extractRequestBody(opts.body);
         bodyBytes = extracted.bytes;
         bodyType = extracted.type;
-      } else if (hasNewBody && opts.body === null) {
-        bodyBytes = null;
+      } else if (inputBody !== null) {
+        if (src.used) throw new TypeError("Request: cannot construct a Request with a Request object that has already been used");
+        bodyBytes = sliceBytes(inputBody, 0, inputBody.byteLength);
+        src.used = true;
       }
-      if (bodyBytes !== null && (method === "GET" || method === "HEAD"))
-        throw new TypeError("Request with GET/HEAD method cannot have body");
       if (bodyType && !headers.has("content-type")) headers.set("content-type", bodyType);
       requests.set(this, {
         url: url,
@@ -677,11 +677,9 @@
       if (!s) return null;
       var given = init || {},
         options = Object.create(given);
-      var hasBody = given.body !== undefined;
-      if (!hasBody && s.body !== null) {
-        if (s.used) throw new TypeError("fetch(): the Request's body was already read");
-        s.used = true;
-      }
+      var hasBody = given.body != null,
+        taking = !hasBody && s.body !== null;
+      if (taking && s.used) throw new TypeError("fetch(): the Request's body was already read");
       Object.defineProperties(options, {
         method: { value: given.method === undefined ? s.method : given.method, enumerable: true },
         headers: { value: given.headers === undefined ? copyHeaders(s.headers) : given.headers, enumerable: true },
@@ -690,7 +688,14 @@
         cache: { value: given.cache === undefined ? s.cache : given.cache, enumerable: true },
         redirect: { value: given.redirect === undefined ? s.redirect : given.redirect, enumerable: true },
       });
-      return { url: s.url, init: options };
+      // `take` uses the body, which fetch() calls once its checks have passed
+      return {
+        url: s.url,
+        init: options,
+        take: function () {
+          if (taking) s.used = true;
+        },
+      };
     }
     return Object.freeze({
       extractBody: extractBody,

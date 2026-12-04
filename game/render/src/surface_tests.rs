@@ -1,4 +1,6 @@
 use super::*;
+#[path = "surface_tests/atmosphere.rs"]
+mod atmosphere;
 #[path = "surface_tests/cosmetics.rs"]
 mod cosmetics;
 #[path = "surface_tests/frames.rs"]

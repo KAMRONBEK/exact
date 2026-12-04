@@ -26,6 +26,8 @@ const ZOOM_MS: f64 = 300.;
 /// Wheel ticks closer than this are one gesture: an echo of an earlier tick's
 /// zoom is still the app's mirror, as the web's wheel rests after 150 ms.
 const WHEEL_QUIET_MS: f64 = 150.;
+// Wheel coalescing bounds runs by the shorter snap quiet window (`snap.rs`).
+const _: () = assert!(super::snap::WHEEL_SNAP_QUIET_MS <= WHEEL_QUIET_MS);
 /// How long a first tap waits for a second, ms, and how near it must land,
 /// points: Android's `ViewConfiguration` double-tap timeout, and the web's
 /// slop (`zoom.js`).

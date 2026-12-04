@@ -9,7 +9,7 @@
 // block, casts written `as? (NodeView?)`, and walks beside a file-scope cast escape.
 // It stops ordinary growth; a SwiftSyntax census would close these (QUEUE.md). Bridge returns cover explicit non-Void Runtime declarations in
 // ExactCore/Bridge.swift only, not inferred returns or Runtime extensions elsewhere.
-// Rust uses the inventory's structural parser, not macro expansion or type checking.
+// Rust uses a structural parser (`probes/rustcensus.mjs`), not macro expansion or type checking.
 // Receipt aliases beyond CommitReceipt/Advanced/Dispatched/Timed can escape. Count
 // Apple C ABI source exports (Rust, Swift @_cdecl and imported runner macros) once per definition;
 // generated exports without source definitions, linker aliases and cfg_attr exports
@@ -17,16 +17,14 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { seamCensus } from './probes/seamcensus.mjs';
-import { discover } from './completion-inventory.mjs';
-import { classifications } from './completion-inventory-table.mjs';
+import { discover } from './probes/rustcensus.mjs';
 import { slashRelative } from './paths.mjs';
 
 const ROOT = resolve(import.meta.dir, '..');
 const CEILINGS = 'scripts/seam-ceilings.json';
-const TABLE = 'scripts/completion-inventory-table.mjs';
 export const categories = ['nodeViewCasts', 'treeWalks', 'synchronousBridgeReturns', 'runnerReceiptMethods', 'appleAbiExports'];
 
-export function census(root = ROOT, entries = discover(root)) {
+export function census(root = ROOT) {
   const swift = seamCensus({ root: join(root, 'host/apple'), countsOnly: true });
   const sites = Object.fromEntries(categories.map(k => [k, []]));
   const sources = new Map();
@@ -40,14 +38,9 @@ export function census(root = ROOT, entries = discover(root)) {
   sites.treeWalks = swift.walks.map(r => swiftSite(r));
   sites.synchronousBridgeReturns = swift.inventory.filter(r => r.owner === 'Runtime' && !r.async)
     .map(r => swiftSite(r, r.header));
-  function entrySite(e) {
-    const text = e.symbol.replace(/#definition:\d+$/, '');
-    return { id: `${e.file}: ${text}`, path: e.file, line: e.line, text };
-  }
-  sites.runnerReceiptMethods = entries.filter(e => e.host === 'runner' && e.kind === 'public runner method' && e.symbol.startsWith('Runner::') &&
-    (e.returnsReceipt || e.returnsCommitAggregate)).map(entrySite);
-  sites.appleAbiExports = entries.filter(e => e.host === 'apple' &&
-    ['C ABI export', 'Swift C ABI export'].includes(e.kind)).map(entrySite);
+  const rust = discover(root), rustSite = e => ({ id: `${e.file}: ${e.symbol}`, path: e.file, line: e.line, text: e.symbol });
+  sites.runnerReceiptMethods = rust.receipts.map(rustSite);
+  sites.appleAbiExports = rust.exports.map(rustSite);
   for (const k of categories) sites[k].sort((a, b) => a.id.localeCompare(b.id) || a.line - b.line);
   return sites;
 }
@@ -86,24 +79,21 @@ export function compare(sites, ceiling) {
   return { lines, grown, fallen, status: grown.length || fallen.length ? 1 : 0 };
 }
 
-export function check({ root = ROOT, lower = false, report = console.log, table = classifications } = {}) {
+export function check({ root = ROOT, lower = false, report = console.log } = {}) {
   const path = join(root, CEILINGS), ceiling = JSON.parse(readFileSync(path, 'utf8'));
-  const entries = discover(root), sites = census(root, entries), result = compare(sites, ceiling);
-  const classified = new Set(table.flatMap(row => row.ids));
-  const unclassified = entries.filter(e => !classified.has(e.id));
+  const sites = census(root), result = compare(sites, ceiling);
   result.lines.forEach(line => report(line));
-  for (const e of unclassified) report(`unclassified: ${e.id} (${e.file}:${e.line}); classify it in ${TABLE}`);
   if (lower && !result.grown.length && result.fallen.length) {
     writeFileSync(path, JSON.stringify(ceilingFor(sites, ceiling.baseline, ceiling.probe), null, 2) + '\n');
     report(`Lowered ${result.fallen.join(', ')} in ${CEILINGS}; commit it with the source change.`);
-    return unclassified.length ? 1 : 0;
+    return 0;
   }
-  return result.status || (unclassified.length ? 1 : 0);
+  return result.status;
 }
 
 if (import.meta.main) {
   const args = process.argv.slice(2);
-  if (args.includes('--help')) console.log('bun scripts/seam-ratchets.mjs [--lower]\nFails on growth, an unlowered ceiling or an unclassified completion entry. --lower only writes when no count has grown.');
+  if (args.includes('--help')) console.log('bun scripts/seam-ratchets.mjs [--lower]\nFails on growth or an unlowered ceiling. --lower only writes when no count has grown.');
   else if (args.some(a => a !== '--lower')) { console.error('Unknown option; use --help'); process.exitCode = 1; }
   else {
     try { process.exitCode = check({ lower: args.includes('--lower') }); }

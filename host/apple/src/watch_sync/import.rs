@@ -290,3 +290,60 @@ impl Sent {
         json!({"sender": self.sender, "revision": self.revision})
     }
 }
+pub(crate) const FLOORED: usize = 32;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum Floor {
+    Listed(Vec<String>),
+    All,
+}
+
+impl Floor {
+    pub(super) fn contains(&self, recipient: &str) -> bool {
+        match self {
+            Self::Listed(ids) => ids.iter().any(|id| id == recipient),
+            Self::All => true,
+        }
+    }
+
+    pub(super) fn record(&self, recipient: &str) -> Option<Self> {
+        match self {
+            Self::Listed(ids) if !self.contains(recipient) => {
+                assert!(ids.len() <= FLOORED);
+                if ids.len() == FLOORED {
+                    Some(Self::All)
+                } else {
+                    let mut ids = ids.clone();
+                    ids.push(recipient.to_owned());
+                    Some(Self::Listed(ids))
+                }
+            }
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct Offer {
+    pub key1: bool,
+    pub key2: bool,
+    pub suite: bool,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Selection {
+    One,
+    Two,
+    None { floored: bool },
+}
+
+pub(super) fn select(floor: &Floor, recipient: &str, offer: Offer, unrecorded: bool) -> Selection {
+    let floored = unrecorded || floor.contains(recipient);
+    if offer.key2 && offer.suite {
+        Selection::Two
+    } else if offer.key1 && !floored {
+        Selection::One
+    } else {
+        Selection::None { floored }
+    }
+}

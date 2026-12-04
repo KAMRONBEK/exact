@@ -308,13 +308,14 @@ pub(super) struct State {
     pub(super) files: super::picker::Inbox,
     pub(super) exports: super::file_dialog::Inbox,
     pub(super) export_workers: BTreeMap<u32, std::thread::JoinHandle<()>>,
-    /// What the shell was last told of Back, the kernel epoch that was read
-    /// at, and what it was last told of the keyboard.
+    /// What the shell was last told of Back, the kernel epoch and router
+    /// revision it was read at, and what it was last told of the keyboard.
     pub(super) back: Option<bool>,
+    pub(super) android_tab_back: bool,
     pub(super) hosted_back: Option<fn(&[i32])>,
     pub(super) back_layers: Option<super::back::BackLayers>,
     pub(super) opening_back_layers: Vec<(i32, u32)>,
-    back_epoch: Option<u64>,
+    back_at: Option<(u64, u64)>,
     keyboard: Option<(u32, ViewId)>,
     pad_input: Option<bool>,
     window_title: WindowTitle,
@@ -346,6 +347,15 @@ pub(super) struct State {
     /// production, under the agent): what a replacement runner is told.
     target: Option<&'static str>,
     bound: Option<(Vec<String>, Vec<String>)>,
+}
+
+impl State {
+    pub(super) fn new() -> Self {
+        Self {
+            android_tab_back: cfg!(target_os = "android"),
+            ..Self::default()
+        }
+    }
 }
 
 /// `EXACT_LOG_REQUESTS=1`: each request and each answer on stderr (a
@@ -871,9 +881,12 @@ impl<D: DataSource> Presenter<D> {
         for (surface, json) in self.surfaces.haptics.take_queued() {
             self.queue(Request::SurfaceHaptic(surface, json));
         }
-        let epoch = self.host.kernel().epoch();
-        if self.requests.back_epoch != Some(epoch) {
-            self.requests.back_epoch = Some(epoch);
+        let back_at = (
+            self.host.kernel().epoch(),
+            self.host.runner().router_revision(),
+        );
+        if self.requests.back_at != Some(back_at) {
+            self.requests.back_at = Some(back_at);
             if self.requests.hosted_back.is_some() {
                 self.update_hosted_back();
             } else {
@@ -1001,7 +1014,7 @@ impl<D: DataSource> Presenter<D> {
     /// surface of the top layer opened or closed): it is read again.
     pub(super) fn back_changed(&mut self) {
         self.update_hosted_back();
-        self.requests.back_epoch = None;
+        self.requests.back_at = None;
     }
 
     /// The shell's own idea of the keyboard may no longer be what it was
@@ -1180,7 +1193,7 @@ impl<D: DataSource> Presenter<D> {
     /// File pickers use the process-owned activity-result callback across recreation.
     /// A URL is answered by the main thread, even with the activity detached.
     pub(super) fn requests_reset(&mut self) {
-        (self.requests.back, self.requests.back_epoch) = (None, None);
+        (self.requests.back, self.requests.back_at) = (None, None);
         self.requests.keyboard = None;
         (self.requests.wakelock, self.requests.wakelock_epoch) = (None, None);
         (self.requests.orientation, self.requests.orientation_epoch) = (None, None);

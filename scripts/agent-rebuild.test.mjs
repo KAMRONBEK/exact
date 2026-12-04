@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { frameDifferences, placed, treeDifference } from './agent-rebuild.mjs';
+import { compareWithFreshBuild, frameDifferences, placed, treeDifference } from './agent-rebuild.mjs';
 
 test('a box a fresh build places elsewhere is named once, by its outermost node, whatever the rebuilt tree numbers it', () => {
   const tree = (ids) => ({ nodes: [
@@ -37,4 +37,44 @@ test('a rebuild that shows another tree is told apart from one that shows the sa
   // A field the rebuild left without its focus: the keyboard went down with it
   const focused = placed({ nodes: [{ id: 1, parent: null, type: 'column', props: {} }, { id: 2, parent: 1, type: 'input', props: { value: 'Towering Peaks' }, focused: true }] }, {});
   expect(treeDifference(focused.nodes, editing.nodes)).toBe('/column0/input0');
+});
+
+test('a box with null coordinates (behind a perspective eye) is skipped by the fresh-build comparison while finite siblings still compare', () => {
+  const tree = { nodes: [
+    { id: 1, parent: null, type: 'column', props: {} },
+    { id: 2, parent: 1, type: 'box', props: { testId: 'wide' } },
+    { id: 3, parent: 1, type: 'box', props: { testId: 'sibling' } },
+  ] };
+  const before = placed(tree, { 1: [0, 0, 390, 844], 2: [null, null, null, null], 3: [60, 240, 120, 44] });
+  expect(before.boxes.has('/column0/box0')).toBe(false);
+  expect(before.boxes.has('/column0/box1')).toBe(true);
+  const same = placed(tree, { 1: [0, 0, 390, 844], 2: [null, null, null, null], 3: [60, 240, 120, 44] });
+  expect(frameDifferences(before, same)).toEqual([]);
+  const shifted = placed(tree, { 1: [0, 0, 390, 844], 2: [null, null, null, null], 3: [80, 240, 120, 44] });
+  expect(frameDifferences(before, shifted).map((l) => l.split(' is at')[0])).toEqual(['sibling']);
+});
+
+test('fresh-build comparison fails when a boxes reply omits the boxes map', async () => {
+  const tree = { nodes: [
+    { id: 1, parent: null, type: 'column', props: {} },
+    { id: 2, parent: 1, type: 'box', props: { testId: 'sibling' } },
+  ] };
+  expect(() => placed(tree, undefined)).toThrow('boxes: missing boxes map');
+  expect(() => placed(tree, null)).toThrow('boxes: missing boxes map');
+  let boxesCalls = 0;
+  const session = {
+    clock: async () => ({ settled: true }),
+    op: async ({ op }) => {
+      if (op === 'tree') return tree;
+      if (op === 'state') return { keyboard: { visible: false } };
+      if (op === 'rebuild') return { rebuilt: true };
+      if (op === 'boxes') return ++boxesCalls === 1 ? { generation: 1, boxes: { 1: [0, 0, 390, 844], 2: [60, 240, 120, 44] } } : { generation: 2 };
+      return {};
+    },
+  };
+  const notes = [], failures = [];
+  await compareWithFreshBuild(session, 'missing boxes', notes, failures);
+  expect(notes).toEqual([]);
+  expect(failures).toHaveLength(1);
+  expect(failures[0]).toContain('missing boxes: the comparison with a fresh build: boxes: missing boxes map');
 });

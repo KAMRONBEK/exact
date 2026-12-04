@@ -143,7 +143,7 @@ class OwnerRepliesTest {
         Extensions.bind(RuntimeEnvironment.getApplication())
         val owner = Owner(false, false, 0) { "0" }
         val thread = Owner::class.java.getDeclaredField("thread").apply { isAccessible = true }
-            .get(owner) as android.os.HandlerThread
+            .get(owner) as LooperThread
         val agent = Executors.newSingleThreadExecutor()
         Exact.owner = owner
         try {
@@ -236,7 +236,7 @@ class OwnerRepliesTest {
         Extensions.installForTests("agent-cancel-photos", probe)
         val owner = Owner(false, false, 0) { "0" }
         val thread = Owner::class.java.getDeclaredField("thread").apply { isAccessible = true }
-            .get(owner) as android.os.HandlerThread
+            .get(owner) as LooperThread
         Exact.owner = owner
         try {
             val askBody = """{"extension":"agent-cancel-photos","picture":"photos:live","width":40,"height":30,"fit":"cover","owned":false}"""
@@ -285,7 +285,7 @@ class OwnerRepliesTest {
         Extensions.installForTests("cold-order-photos", probe)
         val owner = Owner(false, false, 0) { "0" }
         val thread = Owner::class.java.getDeclaredField("thread").apply { isAccessible = true }
-            .get(owner) as android.os.HandlerThread
+            .get(owner) as LooperThread
         val mainNow = Owner::class.java.getDeclaredField("mainNow").apply { isAccessible = true }
             .get(owner) as android.os.Handler
         val runHandoff = Owner::class.java.getDeclaredMethod("runHandoff").apply { isAccessible = true }
@@ -312,7 +312,7 @@ class OwnerRepliesTest {
     @Test fun laterTurnAlertRunsAfterItsInterveningChromeCallback() {
         val owner = Owner(false, false, 0) { "0" }
         val thread = Owner::class.java.getDeclaredField("thread").apply { isAccessible = true }
-            .get(owner) as android.os.HandlerThread
+            .get(owner) as LooperThread
         val main = Owner::class.java.getDeclaredField("main").apply { isAccessible = true }
             .get(owner) as android.os.Handler
         val mainNow = Owner::class.java.getDeclaredField("mainNow").apply { isAccessible = true }
@@ -390,7 +390,7 @@ class OwnerRepliesTest {
         Extensions.installForTests("local-cancel-photos", probe)
         val owner = Owner(false, false, 0) { "0" }
         val thread = Owner::class.java.getDeclaredField("thread").apply { isAccessible = true }
-            .get(owner) as android.os.HandlerThread
+            .get(owner) as LooperThread
         val agent = Executors.newSingleThreadExecutor()
         Exact.owner = owner
         try {
@@ -437,7 +437,7 @@ class OwnerRepliesTest {
         Extensions.installForTests("owner-oom-photos", probe)
         val owner = Owner(false, false, 0) { "0" }
         val thread = Owner::class.java.getDeclaredField("thread").apply { isAccessible = true }
-            .get(owner) as android.os.HandlerThread
+            .get(owner) as LooperThread
         val main = Owner::class.java.getDeclaredField("main").apply { isAccessible = true }
             .get(owner) as android.os.Handler
         val delivered = ArrayList<Int>()

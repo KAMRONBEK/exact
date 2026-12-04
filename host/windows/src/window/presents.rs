@@ -23,6 +23,8 @@ struct Waiting {
     expected_ms: f64,
     /// When we stop waiting on stalled DXGI statistics and report `expected_ms`.
     deadline_ms: f64,
+    /// Next scheduled DXGI statistics poll, preserved while a wheel awaits paint.
+    next_poll: Instant,
 }
 
 #[derive(Default)]
@@ -37,6 +39,29 @@ enum PollDecision {
 }
 
 impl Presents {
+    /// Next scheduled DXGI statistics poll for a waiting presentation.
+    pub(super) fn next_poll(&self) -> Option<Instant> {
+        self.waiting.map(|w| w.next_poll)
+    }
+
+    #[cfg(test)]
+    pub(super) fn wait_for_test(
+        &mut self,
+        carried: Carried,
+        count: u32,
+        expected_ms: f64,
+        deadline_ms: f64,
+        next_poll: Instant,
+    ) {
+        self.waiting = Some(Waiting {
+            carried,
+            count,
+            expected_ms,
+            deadline_ms,
+            next_poll,
+        });
+    }
+
     /// The picture just painted was handed to the display: directly
     /// (`direct`, through the swap chain) or as the CPU window's blit.
     /// `started` is the host clock's origin.
@@ -65,11 +90,15 @@ impl Presents {
                 report(p, carried, now_ms - stats.ago_ms.max(0.));
             }
             Some(stats) => {
+                let deadline_ms = wait_deadline_ms(expected_ms, period_ms);
+                let next_poll =
+                    Instant::now() + Duration::from_secs_f64(poll_delay_s(now_ms, deadline_ms));
                 self.waiting = Some(Waiting {
                     carried,
                     count: stats.last,
                     expected_ms,
-                    deadline_ms: wait_deadline_ms(expected_ms, period_ms),
+                    deadline_ms,
+                    next_poll,
                 });
             }
             None => report(p, carried, expected_ms),
@@ -85,20 +114,42 @@ impl Presents {
         p: &mut Presenter<D>,
         started: Instant,
     ) -> Option<Instant> {
-        let waiting = self.waiting?;
-        let now_ms = ms(started);
+        self.waiting?;
+        let stats = p.present_statistics();
+        let (wake, reported) = self.poll_at(stats, started, Instant::now());
+        if let Some((carried, at_ms)) = reported {
+            report(p, carried, at_ms);
+        }
+        wake
+    }
+
+    fn poll_at(
+        &mut self,
+        stats: Option<PresentStatistics>,
+        started: Instant,
+        now: Instant,
+    ) -> (Option<Instant>, Option<(Carried, f64)>) {
+        let Some(waiting) = self.waiting else {
+            return (None, None);
+        };
+        let now_ms = ms_at(started, now);
         match poll_decision(
             waiting.count,
             waiting.expected_ms,
             waiting.deadline_ms,
-            p.present_statistics(),
+            stats,
             now_ms,
         ) {
-            PollDecision::Wait(delay_s) => Some(Instant::now() + Duration::from_secs_f64(delay_s)),
+            PollDecision::Wait(delay_s) => {
+                let wake = now + Duration::from_secs_f64(delay_s);
+                if let Some(slot) = &mut self.waiting {
+                    slot.next_poll = wake;
+                }
+                (Some(wake), None)
+            }
             PollDecision::Report(at_ms) => {
                 self.waiting = None;
-                report(p, waiting.carried, at_ms);
-                None
+                (None, Some((waiting.carried, at_ms)))
             }
         }
     }
@@ -109,6 +160,10 @@ impl Presents {
 /// 8–25 ms (~2 refreshes at 280/120 Hz, 1.5 refreshes at 60 Hz).
 fn wait_deadline_ms(expected_ms: f64, period_ms: f64) -> f64 {
     expected_ms + (2.0 * period_ms).clamp(8.0, 25.0)
+}
+
+fn poll_delay_s(now_ms: f64, deadline_ms: f64) -> f64 {
+    ((deadline_ms - now_ms) / 1000.).clamp(0.0005, 0.004)
 }
 
 fn poll_decision(
@@ -122,16 +177,19 @@ fn poll_decision(
         Some(stats) if shown(stats.displayed, count) => {
             PollDecision::Report(now_ms - stats.ago_ms.max(0.))
         }
-        Some(_) if now_ms < deadline_ms => {
-            PollDecision::Wait(((deadline_ms - now_ms) / 1000.).clamp(0.0005, 0.004))
-        }
+        Some(_) if now_ms < deadline_ms => PollDecision::Wait(poll_delay_s(now_ms, deadline_ms)),
         Some(_) | None => PollDecision::Report(expected_ms),
     }
 }
 
+/// The host's clock at `now`, in ms since `started`.
+fn ms_at(started: Instant, now: Instant) -> f64 {
+    now.saturating_duration_since(started).as_secs_f64() * 1000.
+}
+
 /// The host's clock now, in ms since `started`.
 fn ms(started: Instant) -> f64 {
-    started.elapsed().as_secs_f64() * 1000.
+    ms_at(started, Instant::now())
 }
 
 /// The sooner of two wakes.
@@ -242,5 +300,44 @@ mod tests {
             poll_decision(49, expected, deadline, None, 3872.0),
             PollDecision::Report(expected)
         );
+    }
+
+    #[test]
+    fn next_poll_preserves_the_absolute_poll_wake_and_clears_on_report() {
+        let plan = contract::compile("component App\n  view\n    text \"Present\"\n")
+            .unwrap()
+            .encode();
+        let (mut p, warning) = Presenter::boot_with(
+            &plan,
+            (),
+            (100., 100.),
+            1.,
+            Default::default(),
+            exact_painted::presenter::PainterChoice::Cpu,
+        )
+        .unwrap();
+        assert!(warning.is_none(), "{warning:?}");
+        let carried = p.picture_carried();
+        let started = Instant::now();
+        let mut presents = Presents::default();
+        assert_eq!(presents.next_poll(), None);
+
+        let initial_wake = started + Duration::from_millis(2);
+        presents.wait_for_test(carried, 49, 16.0, 32.0, initial_wake);
+        assert_eq!(presents.next_poll(), Some(initial_wake));
+
+        let at = started + Duration::from_millis(2);
+        let (wake, reported) = presents.poll_at(Some(stats(48, 49, 1.0)), started, at);
+        let expected_wake = at + Duration::from_millis(4);
+        assert_eq!(wake, Some(expected_wake));
+        assert_eq!(reported, None);
+        assert_eq!(presents.next_poll(), Some(expected_wake));
+        assert_eq!(presents.next_poll(), Some(expected_wake));
+
+        let confirmed_at = started + Duration::from_millis(6);
+        let (wake, reported) = presents.poll_at(Some(stats(49, 49, 1.5)), started, confirmed_at);
+        assert_eq!(wake, None);
+        assert!(matches!(reported, Some((c, t)) if c == carried && (t - 4.5).abs() < 1e-9));
+        assert_eq!(presents.next_poll(), None);
     }
 }

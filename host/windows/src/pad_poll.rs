@@ -71,6 +71,7 @@ enum Slot {
 #[derive(Default)]
 pub(crate) struct Pads {
     slots: [Slot; 4],
+    last_poll: Option<Instant>,
     empty_read: Option<Instant>,
 }
 impl Pads {
@@ -83,14 +84,16 @@ impl Pads {
     /// unplugged meanwhile as disconnected.
     pub(crate) fn forget(&mut self) {
         self.slots = [Slot::Unknown; 4];
+        self.last_poll = None;
         self.empty_read = None;
     }
-    /// When the window should wake to poll again.
+    /// When the window should wake to poll again, anchored to the last actual poll.
     pub(crate) fn next_poll(&self, now: Instant) -> Instant {
-        now + if self.any() {
-            CONNECTED_EVERY
+        if self.any() {
+            debug_assert!(self.last_poll.is_some());
+            self.last_poll.map_or(now, |at| at + CONNECTED_EVERY)
         } else {
-            EMPTY_EVERY
+            self.empty_read.map_or(now, |at| at + EMPTY_EVERY)
         }
     }
     /// Read the slots through `read` (XInputGetState; `None` for an empty
@@ -103,6 +106,7 @@ impl Pads {
         mut read: impl FnMut(u8) -> Option<Raw>,
         mut send: impl FnMut(u8, bool, [f32; 17], [f32; 4]),
     ) {
+        self.last_poll = Some(now);
         let empty = self.empty_read.is_none_or(|at| now - at >= EMPTY_EVERY);
         if empty {
             self.empty_read = Some(now);
@@ -204,6 +208,38 @@ mod tests {
             axes,
             [1., -1., -1., 0.],
             "XInput's up is the standard's negative y"
+        );
+    }
+    #[test]
+    fn next_poll_stays_anchored_to_the_last_poll_across_reconciliations() {
+        let t = Instant::now();
+        let mut pads = Pads::default();
+        // Before any poll (or after blur), a poll is due immediately.
+        assert_eq!(pads.next_poll(t), t);
+        let held = [Some(A), None, None, None];
+        poll(&mut pads, t, &held);
+        let due = t + CONNECTED_EVERY;
+        assert_eq!(pads.next_poll(t), due);
+        assert_eq!(pads.next_poll(t + Duration::from_millis(4)), due);
+        assert_eq!(pads.next_poll(due), due);
+        assert_eq!(pads.next_poll(due + Duration::from_millis(4)), due);
+        let later = due + Duration::from_millis(4);
+        poll(&mut pads, later, &held);
+        assert_eq!(pads.next_poll(later), later + CONNECTED_EVERY);
+        // Unplugging returns to empty-slot discovery anchored to empty_read.
+        let unplugged = later + Duration::from_millis(8);
+        poll(&mut pads, unplugged, &[None; 4]);
+        assert_eq!(pads.next_poll(unplugged), t + EMPTY_EVERY);
+        let rediscover = t + EMPTY_EVERY;
+        poll(&mut pads, rediscover, &[None; 4]);
+        assert_eq!(
+            pads.next_poll(rediscover + Duration::from_millis(50)),
+            rediscover + EMPTY_EVERY
+        );
+        pads.forget();
+        assert_eq!(
+            pads.next_poll(rediscover + Duration::from_millis(60)),
+            rediscover + Duration::from_millis(60)
         );
     }
 }

@@ -61,7 +61,7 @@ enum WatchReceive {
         /// WCSession delivered a newer context.
         case context
         /// A `reconcile`'s answer; `ready` is whether the store holds no unfinished import.
-        case reconciled(Outcome, ready: Bool)
+        case reconciled(Outcome, ready: Bool, retired: Bool = false)
         /// A `publishKey`'s answer: whether WatchConnectivity took the key.
         case published(Bool)
         case scene(active: Bool)
@@ -98,10 +98,15 @@ enum WatchReceive {
 
     /// Feed `event`, then each effect's answer, until none is left.
     static func run(_ s: inout State, _ event: Event, perform: (Effect) -> Event?) {
+        run(&s, event) { effect, _ in perform(effect) }
+    }
+
+    static func run(_ s: inout State, _ event: Event, perform: (Effect, Bool) -> Event?) {
         var events = [event]
         while !events.isEmpty {
             for effect in step(&s, events.removeFirst()) {
-                if let answer = perform(effect) { events.append(answer) }
+                let held = s.held
+                if let answer = perform(effect, held) { events.append(answer) }
             }
         }
     }
@@ -144,7 +149,7 @@ enum WatchReceive {
             guard s.link == .active else { break }
             s.held = true
             reconcile()
-        case let .reconciled(outcome, ready):
+        case let .reconciled(outcome, ready, retired):
             if s.link == .active, outcome != .failed { s.held = false }
             if outcome == .applied {
                 effects.append(.reloadComplications)
@@ -159,6 +164,10 @@ enum WatchReceive {
                 } else {
                     effects.append(.fail)
                 }
+            }
+            if retired {
+                assert(s.link == .active)
+                effects.append(.publishKey)
             }
             if !owed(s) { s.wait = 1 }
             retryLater()

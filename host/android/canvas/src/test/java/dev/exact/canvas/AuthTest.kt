@@ -325,7 +325,7 @@ class AuthTest {
     @Test fun filesDeliveredByTheOwnerAfterDestructionAreCancelled() {
         val owner = Owner(false, false, 0) { "0" }
         val thread = Owner::class.java.getDeclaredField("thread").apply { isAccessible = true }
-            .get(owner) as android.os.HandlerThread
+            .get(owner) as LooperThread
         Exact.owner = owner
         owner.running(false)
         owner.asked = Requests(activity)::perform
@@ -355,7 +355,7 @@ class AuthTest {
         Host.opened.clear()
         val owner = Owner(false, false, 0) { "0" }
         val thread = Owner::class.java.getDeclaredField("thread").apply { isAccessible = true }
-            .get(owner) as android.os.HandlerThread
+            .get(owner) as LooperThread
         Exact.owner = owner
         owner.running(false)
         owner.asked = Requests(activity)::perform

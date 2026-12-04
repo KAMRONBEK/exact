@@ -503,8 +503,8 @@ test('JS Rust producers generate privately and read grants from their captured m
   const dir = mkdtempSync(resolve(tmpdir(), 'exact-js-rust-owner-')), out = resolve(dir, 'out'), gen = resolve(out, '.gen');
   try {
     let read;
-    const env = { resolve, mkdirSync, existsSync, copyBytes, readFileSync, createHash,
-      rustLinked: true, root: dir, sep: '/', moduleSourceDirs: () => [], devReload: true, production: false, devLogic: [], out, gen, appDir: dir, ts: false,
+    const env = { resolve, mkdirSync, copyBytes, readFileSync, createHash,
+      rustLinked: true, devReload: true, production: false, devLogic: [], out, ts: false,
       normalizeGrants: () => ({ entries: [] }),
       builtModule() {
         const at = resolve(gen, 'rust-module'); mkdirSync(at, { recursive: true });
@@ -534,7 +534,7 @@ test('a Rust module holds its Cargo product claim from writing inputs through ca
       WASM_OPT: () => 'fixture', OPT: [],
       moduleMetadata: () => ({ metadata: { packages: [] }, locked: false }), refreshCargoRustBindings() {}, usesWasmGetrandom: () => false,
       checkWasmModuleImports() { expect(lockHeld(lock)).toBe(true); },
-      resolve, dirname: path => resolve(path, '..'), realpathSync, mkdirSync, existsSync, awaitBuildOutput, moduleDepInfo: new Map(),
+      resolve, dirname: path => resolve(path, '..'), mkdirSync, existsSync, awaitBuildOutput, moduleDepInfo: new Map(),
       cpSync(...args) { expect(lockHeld(lock)).toBe(true); cpSync(...args); },
       cargoWasm() {
         expect(lockHeld(lock)).toBe(true);
@@ -635,7 +635,7 @@ test.each([
     const warnings = [];
     const env = { process: { platform: 'win32', argv: [], env: { ...build.env, EXACT_UPDATE_TRUST: trust } }, guardFlags: () => args, resolveApp: () => app, noWindowsHost: () => null, prepareShaders() {},
       bakeTarget: () => 'x86_64-pc-windows-msvc', prepareWindowsIcon: () => '', resolve, tmpdir, mkdirSync, realpathSync: p => p, developmentBuildEnv: () => build.env,
-      copyFileSync, readFileSync, writeFileSync, createHash, windowsFile: (_app, path) => path.endsWith('.exe') ? 'fixture.exe' : basename(path), closeOpened() {}, syncStaticTree() {}, copyShaders() {},
+      copyFileSync, readFileSync, writeFileSync, createHash, windowsFile: (_app, path) => path.endsWith('.exe') ? 'fixture.exe' : basename(path), closeOpened() {}, packageStaticTrees() {}, copyShaders() {},
       awaitBuildOutput: () => () => {}, readPackagedProducts, assertNoVcRuntimeImports, writeAtomic,
       windowsRuntime: target => { runtimeCalls++; return windowsRuntime(target, { VCToolsRedistDir: redist }); },
       removeStalePackagedDlls: (out, prev, kept, opts) => removeStalePackagedDlls(out, prev, kept, { ...opts, warn: line => warnings.push(line) }),

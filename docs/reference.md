@@ -220,7 +220,8 @@ remain in the Tab order, and `press` still runs. The app guards an unavailable a
 links, as unavailable to accessibility; an explicit false on a descendant
 overrides the ancestor. HTML
 `disabled` retains its separate focus and input behavior; see
-[focus order](contract-grammar.md#focus-order-tabindex).
+[focus order](contract-grammar.md#focus-order-tabindex). For composite widget roles and
+group keys, see [Composite widgets](contract-for-agents.md#composite-widgets).
 On Apple hosts, a projected tab or pressable node reports the same accessibility
 state through its native segment, UIKit bar item or title, or AppKit menu item.
 UIKit menu rows and alert actions remain selectable but read as enabled: their
@@ -290,6 +291,9 @@ and the files a JavaScript build names by content (`routes.json` `files`, LLP
 1153.004) are cached as immutable; other files revalidate.
 
 ## Inspect and format Contract
+
+The author guide shows how to [compose copied parts](contract-for-agents.md#compound-parts-and-copied-components)
+and [import shadcn or Tailwind theme tokens](contract-for-agents.md#importing-a-shadcn-or-tailwind-theme).
 
 ```sh
 cargo run -q -p contract -- build apps/messages/app.contract --json
@@ -1540,13 +1544,51 @@ Removing the entire selection retires its state replicas the next time the watch
 a complication runs, and its secrets the next time the watch app runs, even if the app no
 longer uses storage or WatchConnectivity. Only the app reaches their Keychain group by then.
 
-Open the watch app once to create its device-local Keychain key and send its
-public key to the phone. The phone uses CryptoKit HPKE to seal the secrets before
+Open the watch app once so it can create its device-local recipient keys and
+announce them to the phone. The phone seals secrets with CryptoKit HPKE before
 placing them in WatchConnectivity's retained application context. State stays
-plaintext; secret plaintext never enters that context. The watch imports secrets
-into its Keychain with `AfterFirstUnlockThisDeviceOnly` accessibility. Reinstalling
-the watch app generates a new key; a replacement pairing needs the new watch to
-run and announce its key. Old encrypted contexts cannot initialize that watch.
+plaintext. The watch imports secrets into its Keychain with
+`AfterFirstUnlockThisDeviceOnly` accessibility.
+
+Watch sync uses X-Wing HPKE (ML-KEM-768 with X25519) when the watch offers that
+key and the phone runs iOS 26 or later. Older apps use Curve25519 HPKE. A retained
+Curve25519 snapshot can still import after the watch updates. The watch durably
+stages its first X-Wing envelope after authentication, then records retirement in
+its installation marker and deletes its Curve25519 keys before importing. If
+staging fails, the watch retries before retiring or importing. It removes the
+staged envelope after recording retirement and deleting the keys. If the X-Wing
+key disappears while the envelope is staged, the watch replaces the installation
+and records the old identity as retired. If writing the marker fails, the watch
+still attempts to delete the Curve25519 keys. If deletion fails, the marker
+blocks Curve25519 while deletion retries. If both steps fail, the staged envelope
+keeps Curve25519 blocked across process restarts. The phone
+records each X-Wing offer it can use in its private store and requires X-Wing for
+that watch installation. Adding or removing widgets leaves the record in place. If
+a write fails, the running app still withholds Curve25519 snapshots for that
+installation while it retries. After the 33rd recorded installation, the phone
+requires X-Wing for every watch. The same limit applies to offers whose writes
+fail in one launch.
+
+A retired watch cannot import an older phone app's changes, including logout.
+An older phone app that kept the old public key can still seal new secrets with
+Curve25519, even though that watch can no longer open them. Update the phone app
+to resume delivery. A phone restored from a backup can still be refused if the
+watch has retired that sender identity, or until its revision passes the last
+accepted one. Reinstalling the watch app removes the container's installation
+marker, starting a new identity, keys and empty retirement history. Losing the
+scoped Keychain keys while the marker survives also creates a new identity and
+keys, keeping retired installation identities in the marker (up to 32, then
+refusing legacy adoption permanently). A watch app that predates X-Wing provisions
+a legacy key when none is present. The upgraded watch records the installation
+before moving its legacy key into the scoped Keychain account. On re-upgrade it
+reconciles the retained Curve25519 snapshot against eligible unretired keys before
+removing competing keys, including when only the scoped Curve25519 key was lost.
+The watch can recover a rollback installation from a retained snapshot that
+authenticates with its legacy key, even if the installation ID did not reach
+UserDefaults. It adopts that unretired key so the next older-phone snapshot can
+still import.
+A retired installation with its X-Wing key intact resumes in X-Wing.
+Run a reinstalled or replacement watch app once so it can announce its keys.
 
 The phone sends a complete snapshot at first pixel, after each durable change
 (a session's write, or a launch function's `set_secret` or `forget_secret`) and
@@ -1554,9 +1596,10 @@ when a watch announces its key. Apple schedules delivery, so submission is not
 acknowledgement and intermediate values may be skipped. A send WatchConnectivity
 refuses is tried again while the app runs, after 1 s and then at doubling waits
 up to 32 s, and at each foreground. A snapshot whose application context would
-exceed 60,000 bytes is not sent: the session log says so once, the watch keeps
-its last copy, and the next change that fits is sent. A snapshot's revision is
-spent only when WatchConnectivity takes it.
+exceed 60,000 bytes is refused and logged once. X-Wing envelopes are larger, so
+a snapshot that fits only with Curve25519 waits until its values shrink. The
+watch keeps its last copy in the meantime. A snapshot's revision is spent only
+when WatchConnectivity takes it.
 
 At launch the watch opens readers on its last applied store without waiting for
 WatchConnectivity activation, so stored state and secrets are available offline

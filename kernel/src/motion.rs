@@ -149,6 +149,30 @@ impl MotionSync {
         applied
     }
 
+    /// Apply restated `Translate` targets without touching transitions,
+    /// animations, or other properties. Before the first presented frame
+    /// (`first_frame = true`), each restated property is cleared first so the
+    /// resolved target is recorded as a first observation with no transition
+    /// or spring (LLP 1001 §1).
+    pub fn apply_restated(
+        &self,
+        engine: &mut Engine,
+        first_frame: bool,
+    ) -> Result<(), EngineError> {
+        for change in &self.changes {
+            debug_assert_eq!(change.property, Property::Translate);
+            let mut change = *change;
+            if first_frame {
+                engine.remove_property(change.node, change.property);
+                change.velocity = None;
+            } else if engine.target(change.node, change.property) == Some(change.value) {
+                change.velocity = None;
+            }
+            engine.observe(change)?;
+        }
+        Ok(())
+    }
+
     /// The nodes this sync restates with something that moves or could: a
     /// transition, a layout transition, a clock, an animation, a timeline or
     /// a path. Ascending.
@@ -1018,6 +1042,114 @@ impl Kernel {
     /// starts when its node is first seen, boot included).
     pub fn motion_sync_node(&self, key: NodeKey, sync: &mut MotionSync) {
         self.sync_node(key, true, sync)
+    }
+
+    /// Drain live nodes whose `Translate` or `PressTranslate` px changed
+    /// outside a commit, paired with the mask of changed rows, in deterministic
+    /// key order (LLP 1001 §1).
+    pub fn take_restated(&mut self) -> Vec<(NodeKey, crate::StyleMask)> {
+        if self.arena().relative.restated.is_empty() {
+            return Vec::new();
+        }
+        let restated = std::mem::take(&mut self.arena_mut().relative.restated);
+        let arena = self.arena();
+        let mut out: Vec<_> = restated
+            .into_iter()
+            .filter(|(key, mask)| {
+                debug_assert!(arena.resolve(*key).is_some(), "dead key leaked in restated");
+                arena.resolve(*key).is_some() && !mask.is_empty()
+            })
+            .collect();
+        out.sort_unstable_by_key(|(key, _)| *key);
+        out
+    }
+
+    /// Whether no node holds an undrained viewport-translate restate.
+    pub fn restated_is_empty(&self) -> bool {
+        self.arena().relative.restated.is_empty()
+    }
+
+    /// Coalesce pending viewport-translate restates against `receipt` so the
+    /// motion engine hears only the commit's final target.
+    ///
+    /// Nodes in `created`, `touched`, or `destroyed` drop both `Translate` and
+    /// `PressTranslate`. Nodes named only in `renewed` drop `Translate` (which
+    /// [`Kernel::motion_sync`] restates) and preserve `PressTranslate`, because
+    /// renewal does not re-send a node's style dictionary.
+    ///
+    /// Call before applying [`Kernel::motion_sync`]. Before the first frame,
+    /// forget any overlapping translate observation so the receipt can seed
+    /// its final target once, without a transition or a spring release.
+    pub fn coalesce_restated(
+        &mut self,
+        receipt: &CommitReceipt,
+        engine: &mut Engine,
+        first_frame: bool,
+    ) {
+        let restated = &mut self.arena_mut().relative.restated;
+        if restated.is_empty() {
+            return;
+        }
+        let translate = crate::StyleMask::of(StyleId::Translate);
+        let allowed = translate.union(crate::StyleMask::of(StyleId::PressTranslate));
+        let mut prepare = |key, mask: crate::StyleMask| {
+            debug_assert!(mask.minus(allowed).is_empty(), "unexpected restated row");
+            if first_frame && mask.has(StyleId::Translate) {
+                engine.remove_property(motion_node(key), Property::Translate);
+            }
+        };
+        for key in &receipt.destroyed {
+            restated.remove(key);
+        }
+        for key in receipt.created.iter().chain(&receipt.touched) {
+            if let Some(mask) = restated.remove(key) {
+                prepare(*key, mask);
+            }
+        }
+        for key in &receipt.renewed {
+            let Some(mask) = restated.get_mut(key) else {
+                continue;
+            };
+            prepare(*key, *mask);
+            *mask = mask.minus(translate);
+            if mask.is_empty() {
+                restated.remove(key);
+            }
+        }
+    }
+
+    /// Restate only `Property::Translate` for nodes whose `Translate` row
+    /// changed outside a commit (LLP 1001 §1).
+    pub fn motion_sync_restated(&self, entries: &[(NodeKey, crate::StyleMask)]) -> MotionSync {
+        let mut sync = MotionSync::default();
+        for &(key, mask) in entries {
+            if !mask.has(StyleId::Translate) {
+                continue;
+            }
+            let Some(node) = self.node_by_key(key) else {
+                continue;
+            };
+            let id = motion_node(key);
+            let value = Value::four(
+                node.style.translate.x as f64,
+                node.style.translate.y as f64,
+                node.style.translate_percent.x as f64,
+                node.style.translate_percent.y as f64,
+            );
+            let velocity = node.style.mask.has(StyleId::TranslateVelocity).then(|| {
+                Value::new(
+                    node.style.translate_velocity.x as f64,
+                    node.style.translate_velocity.y as f64,
+                )
+            });
+            sync.changes.push(Change {
+                node: id,
+                property: Property::Translate,
+                value,
+                velocity,
+            });
+        }
+        sync
     }
 
     /// [`Kernel::motion_sync_node`], `new` when the engine has not heard of

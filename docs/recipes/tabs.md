@@ -2,14 +2,14 @@
 
 `bun exact.mjs pattern tabs` uses iOS's bar. [Tabs and stacks](../contract-for-agents.md#tabs-and-stacks)
 
-On iPhone, hide the tab bar on pushed routes so UIKit does not draw toolbar buttons under it:
+On iPhone, hide the tab bar on pushed routes so UIKit keeps toolbar buttons clear:
 
 ```text
 row role="tablist"
   display=(top(nav).name == "day" ? "none" : "flex")
 ```
 
-An app-drawn bar overlays full-height routes: pad routes by bar height plus safe inset, and label badges for VoiceOver. Unfolded, an iPhone Duo's tab bar moves to the trailing edge; add `-exact-safe-area="left right"` on full-bleed routes.
+An app-drawn bar overlays routes: pad by bar height + safe inset; label badges for VoiceOver. Unfolded on Duo, the bar moves to the trailing edge; add `-exact-safe-area="left right"` on full-bleed routes.
 
 ```contract
 routes nav
@@ -57,5 +57,4 @@ component App
                 text `${count}` font-variant-numeric="tabular-nums"
 ```
 
-Tabs mount on selection and keep their stacks, drafts and scroll. Reselecting pops.
-Hide with `display="none"`, drop the route padding and [gate requests](../contract-for-agents.md#a-features-requests).
+Tabs mount on selection and keep stacks, drafts and scroll; reselecting pops. Android Back at another tab's root returns to the first. Hide with `display="none"`, drop padding and [gate requests](../contract-for-agents.md#a-features-requests).

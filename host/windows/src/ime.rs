@@ -9,6 +9,10 @@ use winit::{
     window::Window,
 };
 
+pub(super) type EditorHook = Rc<dyn Fn(*const std::ffi::c_void) -> bool>;
+
+struct CompositionHook(EditorHook);
+
 #[derive(Default)]
 pub(super) struct InputMethod {
     allowed: Option<Target>,
@@ -16,9 +20,17 @@ pub(super) struct InputMethod {
     composing: bool,
     hwnd: Rc<Cell<isize>>,
     area: Option<[f64; 5]>,
+    editor: Option<EditorHook>,
 }
 
 impl InputMethod {
+    pub(super) fn new(editor: EditorHook) -> Self {
+        Self {
+            editor: Some(editor),
+            ..Self::default()
+        }
+    }
+
     pub(super) fn message_hook(&self) -> impl Fn(*const std::ffi::c_void) + 'static {
         let hwnd = self.hwnd.clone();
         move |message| {
@@ -31,7 +43,7 @@ impl InputMethod {
             if let Ok(handle) = window.window_handle() {
                 if let RawWindowHandle::Win32(handle) = handle.as_raw() {
                     self.hwnd.set(handle.hwnd.get());
-                    install_composition_refresh(handle.hwnd.get());
+                    install_composition_refresh(handle.hwnd.get(), self.editor.clone());
                 }
             }
         }
@@ -136,11 +148,17 @@ fn composition_flags(flags: isize) -> isize {
 }
 
 #[allow(unsafe_code)]
-fn install_composition_refresh(window: isize) {
+fn install_composition_refresh(window: isize, editor: Option<EditorHook>) {
     use windows_sys::Win32::{Foundation::HWND, UI::Shell::SetWindowSubclass};
-    // Called on the HWND's owning thread. The callback owns no app data and
-    // removes itself at WM_NCDESTROY, before the HWND can be reused.
-    if unsafe { SetWindowSubclass(window as HWND, Some(composition_proc), 0, 0) } == 0 {
+    let data = editor.map_or(0, |hook| {
+        Rc::into_raw(Rc::new(CompositionHook(hook))) as usize
+    });
+    // Called on the HWND's owning thread. The subclass owns this `Rc` until
+    // `WM_NCDESTROY`, before the HWND can be reused.
+    if unsafe { SetWindowSubclass(window as HWND, Some(composition_proc), 0, data) } == 0 {
+        if data != 0 {
+            unsafe { drop(Rc::from_raw(data as *const CompositionHook)) };
+        }
         eprintln!("exact-windows: could not install IME composition refresh");
     }
 }
@@ -152,7 +170,7 @@ unsafe extern "system" fn composition_proc(
     wparam: usize,
     lparam: isize,
     subclass: usize,
-    _: usize,
+    data: usize,
 ) -> isize {
     use windows_sys::Win32::UI::{
         Shell::{DefSubclassProc, RemoveWindowSubclass},
@@ -163,6 +181,9 @@ unsafe extern "system" fn composition_proc(
     unsafe {
         if message == WM_NCDESTROY {
             RemoveWindowSubclass(window, Some(composition_proc), subclass);
+            if data != 0 {
+                drop(Rc::from_raw(data as *const CompositionHook));
+            }
         }
         if (windows_sys::Win32::UI::WindowsAndMessaging::WM_IME_STARTCOMPOSITION
             ..=windows_sys::Win32::UI::WindowsAndMessaging::WM_IME_COMPOSITION)
@@ -175,7 +196,16 @@ unsafe extern "system" fn composition_proc(
                 lParam: lparam,
                 ..Default::default()
             };
-            if exact_ink::device::d3d11::fields::message_hook()(std::ptr::from_ref(&event).cast()) {
+            let consumed = if data != 0 {
+                // Keep a strong ref across the hook call in case a re-entrant
+                // message destroys the window before the call returns.
+                Rc::increment_strong_count(data as *const CompositionHook);
+                let hook = Rc::from_raw(data as *const CompositionHook);
+                (hook.0)(std::ptr::from_ref(&event).cast())
+            } else {
+                exact_ink::device::d3d11::fields::message_hook()(std::ptr::from_ref(&event).cast())
+            };
+            if consumed {
                 return 0;
             }
         }
@@ -358,7 +388,7 @@ mod tests {
             );
             assert!(!window.is_null());
             assert_ne!(SetWindowSubclass(window, Some(receiver), 0, 0), 0);
-            install_composition_refresh(window as isize);
+            install_composition_refresh(window as isize, None);
             let flags = [GCS_COMPATTR, GCS_CURSORPOS, GCS_RESULTSTR, 0];
             for (i, flag) in flags.into_iter().enumerate() {
                 assert_eq!(
@@ -369,6 +399,100 @@ mod tests {
                 assert_eq!(RECEIVED.get(), (i + 1, expected as isize));
             }
             assert_ne!(DestroyWindow(window), 0);
+        }
+    }
+
+    #[test]
+    #[allow(unsafe_code)]
+    fn composition_subclass_routes_sent_composition_through_the_editor_hook_and_releases_it() {
+        use std::cell::RefCell;
+        use windows_sys::Win32::{
+            Foundation::HWND,
+            UI::{
+                Input::Ime::{GCS_COMPATTR, GCS_COMPSTR, GCS_RESULTSTR},
+                Shell::{DefSubclassProc, SetWindowSubclass},
+                WindowsAndMessaging::{
+                    CreateWindowExW, DestroyWindow, SendMessageW, HWND_MESSAGE, MSG,
+                    WM_IME_COMPOSITION, WM_IME_STARTCOMPOSITION,
+                },
+            },
+        };
+        thread_local! {
+            static FORWARDED: RefCell<Vec<(u32, isize)>> = const { RefCell::new(Vec::new()) };
+        }
+        unsafe extern "system" fn receiver(
+            window: HWND,
+            message: u32,
+            wparam: usize,
+            lparam: isize,
+            _: usize,
+            _: usize,
+        ) -> isize {
+            if matches!(message, WM_IME_STARTCOMPOSITION..=WM_IME_COMPOSITION) {
+                FORWARDED.with(|f| f.borrow_mut().push((message, lparam)));
+                99
+            } else {
+                unsafe { DefSubclassProc(window, message, wparam, lparam) }
+            }
+        }
+        FORWARDED.with(|f| f.borrow_mut().clear());
+        let seen = Rc::new(RefCell::new(Vec::<(u32, usize, isize)>::new()));
+        let record = seen.clone();
+        let hook: EditorHook = Rc::new(move |raw| {
+            let msg = unsafe { &*raw.cast::<MSG>() };
+            record
+                .borrow_mut()
+                .push((msg.message, msg.wParam, msg.lParam));
+            msg.message == WM_IME_COMPOSITION && msg.wParam == 1
+        });
+        let class: Vec<u16> = "STATIC\0".encode_utf16().collect();
+        unsafe {
+            let window = CreateWindowExW(
+                0,
+                class.as_ptr(),
+                std::ptr::null(),
+                0,
+                0,
+                0,
+                0,
+                0,
+                HWND_MESSAGE,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null(),
+            );
+            assert!(!window.is_null());
+            assert_ne!(SetWindowSubclass(window, Some(receiver), 0, 0), 0);
+            install_composition_refresh(window as isize, Some(hook));
+            assert_eq!(Rc::strong_count(&seen), 2);
+            assert_eq!(SendMessageW(window, WM_IME_STARTCOMPOSITION, 0, 0), 99);
+            assert_eq!(
+                SendMessageW(window, WM_IME_COMPOSITION, 1, GCS_RESULTSTR as isize),
+                0
+            );
+            assert_eq!(
+                SendMessageW(window, WM_IME_COMPOSITION, 0, GCS_COMPATTR as isize),
+                99
+            );
+            assert_eq!(
+                *seen.borrow(),
+                [
+                    (WM_IME_STARTCOMPOSITION, 0, 0),
+                    (WM_IME_COMPOSITION, 1, GCS_RESULTSTR as isize),
+                    (WM_IME_COMPOSITION, 0, GCS_COMPATTR as isize),
+                ]
+            );
+            FORWARDED.with(|f| {
+                assert_eq!(
+                    *f.borrow(),
+                    [
+                        (WM_IME_STARTCOMPOSITION, 0),
+                        (WM_IME_COMPOSITION, (GCS_COMPATTR | GCS_COMPSTR) as isize),
+                    ]
+                );
+            });
+            assert_ne!(DestroyWindow(window), 0);
+            assert_eq!(Rc::strong_count(&seen), 1);
         }
     }
 

@@ -115,6 +115,7 @@ let agentSources = ProcessInfo.processInfo.environment["EXACT_UPDATE_TRUST"] == 
     "AgentMediaSession.swift",
     "AgentNative.swift",
     "AgentParts.swift",
+    "AgentReply.swift",
     "AgentSample.swift",
     "AgentScrollProbe.swift",
     "AgentSensors.swift",

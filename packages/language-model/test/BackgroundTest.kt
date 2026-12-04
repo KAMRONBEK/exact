@@ -12,6 +12,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
+import org.robolectric.shadows.ShadowLog
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [31], manifest = Config.NONE, shadows = [BackgroundTest.Host::class])
@@ -52,5 +53,21 @@ class BackgroundTest {
             assertEquals(id, "background", r.getString("reason"))
         }
         assertEquals("the queued prompt never reached the session", listOf("one"), module.sessions.getValue(session).turns.map { it.input })
+    }
+
+    /** A prompt made while the app is hidden is refused with the name alone, the text the runner's `error_code`
+     * (runner/src/runner/modules/values.rs) reads as an error, and the log has the reason. It makes no response. */
+    @Test fun aPromptInTheBackgroundIsRefusedWithTheNameAlone() {
+        val session = call("createLanguageModel", JSONObject()).getString("id")
+        context.foreground = false
+        module.foreground(false)
+
+        for (name in listOf("prompt", "promptStreaming")) {
+            val answer = call(name, JSONObject().put("session", session).put("input", "one"))
+            assertEquals(name, "{\"error\":\"NotAllowedError\"}", answer.toString())
+            assertEquals(name, "language-model: $name: NotAllowedError: background", ShadowLog.getLogsForTag("exact").last().msg)
+        }
+        assertEquals("no response was made", emptySet<String>(), module.responses.keys)
+        assertEquals("no prompt reached the session", emptyList<String?>(), module.sessions.getValue(session).turns.map { it.input })
     }
 }

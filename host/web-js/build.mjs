@@ -32,11 +32,11 @@ import { namesStream } from './stream-names.mjs';
 import { bundleHostModule, copyBytes, localImports, stageHostGlue, writeFalse } from './glue.mjs';
 import { gateAgent } from './agent-gate.mjs';
 import { collectMediaAssetHashes, contentName, contentNames, createAssetHasher, inlineScript, languageHead, noopAssetHasher, rewriteCssAssets, rewriteHtmlHrefAssets, rewriteManifestAssets, rewriteSoundTable, splitLanguages } from './content-names.mjs';
-import { buildEditor, buildFlow, buildMarkdown, buildModule, buildMotion, moduleSourceDirs, moduleSources, undeclaredRustData, fresh, recordFrameAssets, frameAnswer, frameFixture, frameURL, leafTaken, moduleGrants, webCompiler, inspectHooked, withInspectHooks, withoutDev, withRuntimeStamp, sizeWarning, entrySizeReport } from './module.mjs';
+import { buildEditor, buildFlow, buildMarkdown, buildModule, buildMotion, moduleSources, undeclaredRustData, fresh, recordFrameAssets, frameAnswer, frameFixture, frameURL, leafTaken, moduleGrants, webCompiler, inspectHooked, withInspectHooks, withoutDev, withRuntimeStamp, sizeWarning, entrySizeReport } from './module.mjs';
 import { appDigest, developmentStore } from '../../scripts/agent-launch.mjs';
 import { productionManifestImports, settingLines } from '../../js/bake/src/__exact_env.mjs';
 import { colorSchemeMeta, interfaceStyle, launchBackground, launchSplash, schemeHead, withInterfaceStyle, withLook } from '../web/look.mjs';
-import { copyStaticTreeIfPresent } from '../web/serve.mjs';
+import { packageStaticTrees } from '../web/serve.mjs';
 const here = dirname(fileURLToPath(import.meta.url)), root = resolve(here, '../..');
 const args = process.argv.slice(2);
 // A path names the app as EXACT_APP_DIR does (scripts/app.mjs resolveApp), so
@@ -322,7 +322,7 @@ if (ts && unregistered.length && !captured.facts.exported.includes('draw')) {
   compilePlan(unregistered, opt('--plan') ?? resolve(gen, 'app.plan'));
 }
 const plan = readFileSync(resolve(gen, 'app.js'), 'utf8'), contentFiles = {}, languages = splitLanguages(plan, contentFiles, out);
-if (!servedFrame) for (const tree of ['assets', 'deck']) copyStaticTreeIfPresent(resolve(appDir, tree), resolve(out, tree));
+if (!servedFrame) packageStaticTrees(appDir, out, ['assets', 'deck']);
 if (ts) for (const { name, path, file } of (await import(resolve(root, 'js/bake/src/typescript.mjs'))).capturedAssets(tsStage)) copyBytes(file, resolve(out, 'assets', name, path));
 const assets = servedFrame ? noopAssetHasher() : createAssetHasher(out, contentFiles);
 writeFileSync(resolve(out, 'manifest.json'), JSON.stringify(rewriteManifestAssets(webManifest, assets, siteBase), null, 2) + '\n');
@@ -366,9 +366,10 @@ for (const [file, name, value] of [['document.js', 'ORIGIN', manifest.app?.origi
 if (!devReload) writeFileSync(resolve(gen, 'modes.js'), withoutDev(readFileSync(resolve(here, 'modes.js'), 'utf8')));
 // Inspect mode's hooks in the runtime are the dev loop's build's alone (module.mjs `withInspectHooks`).
 if (devReload) for (const f of inspectHooked) writeFileSync(resolve(gen, f), withInspectHooks(f, readFileSync(resolve(here, f), 'utf8')));
-if (!hasGpuArtifacts) {
+const treeFlags = [...!hasGpuArtifacts ? ['GPU_PLACEMENT'] : [], ...!writers(plan, []).writes('a:href') ? ['LINK_HREFS'] : []];
+if (treeFlags.length) {
   const tree = resolve(gen, 'tree.js');
-  writeFileSync(tree, writeFalse(readFileSync(tree, 'utf8'), 'host/web-js/tree.js', ['GPU_PLACEMENT']));
+  writeFileSync(tree, writeFalse(readFileSync(tree, 'utf8'), 'host/web-js/tree.js', treeFlags));
 }
 // The arms sheet's host stamp (lower.js, LLP 1071.001 part B): a digest of the runtime array above as copied (the mode
 // and inspect transforms included), lower.js's own unstamped source among it; not the files copied after this.
@@ -559,15 +560,6 @@ if (rustLinked) {
   const built = builtModule();
   copyBytes(built, resolve(out, 'rust/wasm/app.module.wasm'));
   if (devReload) devLogic.push(['rust', createHash('sha256').update(readFileSync(resolve(out, 'rust/wasm/app.module.wasm'))).digest('hex')]);
-  // The module's crates outside the app's directory (a path dependency) are inputs the dev loop watches, as the
-  // app's own are (LLP 1153.003 D1.6); exact2's are its own build's.
-  const outside = moduleSourceDirs(built).filter(dir => !dir.startsWith(appDir + sep) && !dir.startsWith(root + sep) && !dir.includes(`${sep}.cargo${sep}`));
-  if (devReload && outside.length) {
-    const listed = resolve(gen, 'dev-sources.json');
-    const sources = existsSync(listed) ? JSON.parse(readFileSync(listed, 'utf8')) : {};
-    sources.trees = [...new Set([...(sources.trees ?? []), ...outside])];
-    writeFileSync(listed, JSON.stringify(sources));
-  }
   rustGrants = await moduleGrants(resolve(out, 'rust/wasm/app.module.wasm'), { production });
   rustGrantSet = normalizeGrants(ts ? 'Rust module' : 'app', rustGrants, 'rust');
   moduleStorage = rustGrantSet.entries.some(([, , grant]) => ['fs-read', 'fs-write', 'sqlite-open'].includes(grant?.[0]));
@@ -770,12 +762,7 @@ stageHostGlue(root, gen, unusedOf('input.flag'));
   writeFileSync(file, lines.reduce((text, line) => text.replace(line, ''), code));
 }
 // Keep navigation one runtime module and admission a separate lazy module on the JS target.
-writeFileSync(resolve(gen, 'navigation.js'), await bundleHostModule(root, 'navigation.js', { grants: true, production, unused: unusedOf('navigation.flag') }));
-if (siteBase !== '/') {
-  const file = resolve(gen, 'navigation.js'), code = readFileSync(file, 'utf8'), boundary = 'span.href = href.trim();';
-  if (!code.includes(boundary)) throw new Error('Markdown has no URL boundary to mount');
-  writeFileSync(file, "import { siteHref } from './site.js';\n" + code.replace(boundary, 'span.href = siteHref(href.trim());'));
-}
+writeFileSync(resolve(gen, 'navigation.js'), await bundleHostModule(root, 'navigation.js', { grants: true, production, hrefBase: siteBase, unused: unusedOf('navigation.flag') }));
 
 const [grantModule, networkModule] = await Promise.all([
   import('../web/grant-admission.js'),

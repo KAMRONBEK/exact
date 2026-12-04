@@ -5,7 +5,7 @@ import { dirname, join } from 'node:path';
 import { categories, census, ceilingFor, check as checkSeams, compare } from './seam-ratchets.mjs';
 import { gateParts } from './gate.mjs';
 import { seamCensus } from './probes/seamcensus.mjs';
-import { discover } from './completion-inventory.mjs';
+import { discover, rustFunctions } from './probes/rustcensus.mjs';
 
 function fixture(run) {
   const root = mkdtempSync(join(tmpdir(), 'exact-seam-ratchets-'));
@@ -19,14 +19,9 @@ function fixture(run) {
     ['ExactCore/Bridge.swift', 'Runtime'],
   ]) write(`host/apple/Sources/${file}`, `class ${owner} {}`);
   write('runner/src/runner.rs', 'impl<D> Runner<D> {}');
-  for (const host of ['apple', 'render', 'painted', 'web']) write(`host/${host}/src/lib.rs`, '');
-  let table = [];
-  const save = () => {
-    table = [{ ids: discover(root).map(e => e.id) }];
-    write('scripts/seam-ceilings.json', JSON.stringify(ceilingFor(census(root), 'fixture')));
-  };
-  const check = options => checkSeams({ table, ...options });
-  try { run({ root, write, save, check }); }
+  write('host/apple/src/lib.rs', '');
+  const save = () => write('scripts/seam-ceilings.json', JSON.stringify(ceilingFor(census(root), 'fixture')));
+  try { run({ root, write, save, check: checkSeams }); }
   finally { rmSync(root, { recursive: true, force: true }); }
 }
 
@@ -339,22 +334,83 @@ test('parenthesized conditional and forced NodeView casts count with their compl
   expect(check({ root, report: () => {} })).toBe(1);
 }));
 
-test('unclassified entries fail with every site and the table to edit even without ceiling growth', () => fixture(({ root, write, save, check }) => {
-  const file = 'host/painted/src/lib.rs';
-  const known = 'pub fn known() {}';
-  write(file, known); save();
-  write(file, known + '\npub fn new_completion() {}\npub fn another_completion() {}');
-  const lines = [];
-  expect(check({ root, report: line => lines.push(line) })).toBe(1);
-  expect(lines.some(line => line.includes('GREW'))).toBe(false);
-  for (const [symbol, line] of [['new_completion', 2], ['another_completion', 3]]) {
-    expect(lines).toContain(`unclassified: painted:${file}:${symbol} (${file}:${line}); classify it in scripts/completion-inventory-table.mjs`);
-  }
-  expect(check({ root, lower: true, report: () => {} })).toBe(1);
-  expect(check({ root, table: [{ ids: discover(root).map(e => e.id) }], report: () => {} })).toBe(0);
-  write(file, known);
-  expect(check({ root, report: () => {} })).toBe(0);
+test('the Rust census reads generic impl headers and counts each export definition once', () => fixture(({ root, write }) => {
+  write('runner/src/runner.rs', `
+    impl<D: Source<Vec<Item>>> Runner<D> where D: for<'a> Source<&'a Item> {
+      pub const fn new_receipt<F: Fn(u64)>(&self, f: F) -> Result<Option<CommitReceipt>, Error> { todo!() }
+      pub fn r#raw_completion(&mut self) -> CommitReceipt { todo!() }
+      pub fn new_completion(&mut self, outcome: Outcome) {}
+    }
+    impl Reply { pub fn send(&mut self, outcome: Outcome) -> CommitReceipt { todo!() } }
+  `);
+  write('runner/src/external.rs', `macro_rules! shared_exports { () => {
+    #[no_mangle] pub extern "C" fn new_external() {}
+  }; }`);
+  for (const file of ['imported', 'again']) write(`host/apple/src/${file}.rs`, 'exact_runner::shared_exports!();');
+  write('host/apple/src/extra.rs', `macro_rules! exports { () => {
+      #[unsafe(no_mangle)] pub unsafe extern "C" fn new_apple() {}
+      #[export_name = "aliased_export"] extern "C" fn internal_name() {}
+      #[no_mangle] pub extern fn implicit_c() {}
+    }; }
+    #[cfg(unix)] #[no_mangle] pub extern "C" fn platform_answer() {}
+    #[cfg(windows)] #[no_mangle] pub extern "C" fn platform_answer() {}
+    #[no_mangle] pub unsafe extern "system" fn Java_new_answer() {}
+  `);
+  write('host/painted/src/lib.rs', '#[no_mangle] pub extern "C" fn another_host() {}');
+  const { receipts, exports } = discover(root);
+  expect(receipts.map(s => s.symbol)).toEqual(['Runner::new_receipt', 'Runner::raw_completion']);
+  expect(exports.map(s => `${s.file}: ${s.symbol}`).sort()).toEqual([
+    'host/apple/src/extra.rs: aliased_export', 'host/apple/src/extra.rs: implicit_c', 'host/apple/src/extra.rs: new_apple',
+    'host/apple/src/extra.rs: platform_answer', 'host/apple/src/extra.rs: platform_answer',
+    'runner/src/external.rs: new_external',
+  ]);
 }));
+
+test('raw runner identifiers retain their normalized API name and receipt', () => {
+  const { functions } = rustFunctions('runner/src/fixture.rs', `
+    impl<D> r#Runner<D> { pub fn r#new_completion(&mut self) -> CommitReceipt { todo!() } }
+  `);
+  expect(functions).toHaveLength(1);
+  expect(functions[0]).toMatchObject({ owner: 'Runner', name: 'new_completion', public: true });
+  expect(functions[0].returnType).toMatch(/CommitReceipt/);
+});
+
+test('extern without an ABI string exports the default C ABI', () => {
+  const { functions } = rustFunctions('host/apple/src/fixture.rs', `
+    #[no_mangle] pub extern fn new_completion() {}
+    #[unsafe(export_name = "implicit_alias")] pub unsafe extern fn r#aliased() {}
+    #[no_mangle] pub extern "Rust" fn rust_abi() {}
+  `);
+  expect(functions.map(f => f.cExport)).toEqual([true, true, false]);
+  expect(functions[1].exportName).toBe('implicit_alias');
+});
+
+test('the lexer excludes strings, nested comments and test items without hiding following APIs', () => {
+  const code = `
+    // pub fn fake() -> CommitReceipt {}
+    /* outer /* pub fn fake() {} */ still a comment */
+    const RAW: &str = br##"pub fn fake() {}"##;
+    const NORMAL: &str = "http://example/ /* fake */";
+    const CHAR: char = '{';
+    struct State { #[cfg(test)] calls: usize, value: u64 }
+    #[cfg(test)] use crate::{Fake, Other};
+    impl<D> Runner<D> {
+      #[cfg(test)] pub fn test_only() {}
+      pub(crate) fn internal() {}
+      pub fn real<'a>(&'a self) -> CommitReceipt { todo!() }
+    }
+    #[cfg(test)] mod nested { impl<D> Runner<D> { pub fn fake() {} } }
+    impl<D> Runner<D> { pub fn after() {} }
+  `;
+  const f = rustFunctions('runner/src/fixture.rs', code).functions;
+  expect(f.filter(f => f.public).map(f => f.name)).toEqual(['real', 'after']);
+  expect(rustFunctions('runner/src/fixture_tests.rs', code).functions).toHaveLength(0);
+  expect(rustFunctions('runner/src/tests/fixture.rs', code).functions).toHaveLength(0);
+  expect(() => rustFunctions('host/apple/src/new.rs', `
+    macro_rules! new_export { ($name:ident) => { #[no_mangle] pub extern "C" fn $name() {} }; }
+  `)).toThrow(/computed API name/);
+  expect(() => rustFunctions('runner/src/broken.rs', 'impl Runner<D> {')).toThrow(/unclosed/);
+});
 
 test('the blocking gate runs the census and these tests', () => {
   expect(gateParts.some(p => p[2].includes('scripts/seam-ratchets.mjs'))).toBe(true);

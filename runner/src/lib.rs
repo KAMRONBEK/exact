@@ -87,6 +87,10 @@ pub use host_work::HostWork;
 /// The data handler for a BiDi message from a named browser sandbox (LLP 1020.002 D9).
 pub const SCRIPT_MESSAGE: &str = "event:script.message";
 
+/// Owner-thread stack size (8 MiB), shared with Apple (`host/apple/Sources/ExactCore/Owner.swift`),
+/// Android (`host/android/canvas/src/main/java/dev/exact/canvas/Owner.kt`), and Windows (`host/windows/src/lib.rs`).
+pub const OWNER_STACK_BYTES: usize = 8 << 20;
+
 /// Whether a package calls this source as a handler with JSON arguments and a JSON result.
 pub fn is_package_handler(source: &str) -> bool {
     source.starts_with("tool:") || source == SCRIPT_MESSAGE

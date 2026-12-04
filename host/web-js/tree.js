@@ -1,7 +1,7 @@
 // The element tree: elements built or adopted from a rendered page, their props and styles, and view ids.
 import { markdownText } from './markdown.js';
 import { oneActivation, suppressedInvocation, releaseAsset as rel, assetUrl } from './elements.js';
-import { listRow, listOwner, fieldText, renderMarkup } from './navigation.js';
+import { listRow, listOwner, fieldText, renderMarkup, linkHref } from './navigation.js';
 import { Refusal } from './shape.js';
 import { regions } from './regions.js';
 import { declare } from './declarations.js';
@@ -10,6 +10,8 @@ import { onEnd, onMount, effect, untracked, say, inflight, After, Paint, Probes,
 import { Adopt, adopting, PrepareTasks } from './mount.js';
 import { autofocusProp } from './focus.js';
 const SVG = 'http://www.w3.org/2000/svg';
+const LINK_HREFS = true;
+const propURL = LINK_HREFS ? (key, value) => key === 'href' ? linkHref(value) : rel(key, value) : rel;
 /** An element under `p`: its static class, attributes and text. */
 export function h(p, tag, cls, attrs, text, ns) {
   if (Adopt) {
@@ -35,7 +37,7 @@ export function h(p, tag, cls, attrs, text, ns) {
       else if (k === 'autofocus') autofocusProp(e, attrs[k] !== 'false');
       else if (k === 'draggable' && PropHooks.draggable) PropHooks.draggable(e, attrs[k]);
       else {
-        e.setAttribute(k, assetUrl(tag, k, rel(k, attrs[k]), e));
+        e.setAttribute(k, assetUrl(tag, k, propURL(k, attrs[k]), e));
         if (k === 'data-exact-f' || k.startsWith('data-exact-f-')) bits |= Number(attrs[k]);
       }
     if (tag === 'a') Links?.made(e, attrs);
@@ -119,7 +121,7 @@ function adopt(p, tag, cls, attrs) {
     // symbol, and the picture pass writes the computed font's where the served one differs (symbols.js `refresh`).
     const symbol = tag === 'img' && attrs['data-symbol-source'] !== undefined;
     for (const k in attrs) {
-      const v = assetUrl(tag, k, rel(k, attrs[k]), e);
+      const v = assetUrl(tag, k, propURL(k, attrs[k]), e);
       if (NOT_DOM.test(k)) e['$' + k] = v;
       else if (k === 'autofocus') autofocusProp(e, v !== 'false');
       else if (e.getAttribute(k) !== String(v) && !(link && (k === 'rel' || k === 'target')) && !(symbol && k === 'src')) e.setAttribute(k, v);
@@ -250,7 +252,7 @@ export function P(e, name, f, fallback) {
   if (name === 'data-scrolldocument') Hooks.documentScroll.track(e);
   const fx = effect(() => {
     let v = f();
-    const raw = rel(name, v == null ? null : typeof v === 'boolean' ? String(v) : String(v));
+    const raw = propURL(name, v == null ? null : String(v));
     v = assetUrl(e.localName, name, raw, e);
     if (name === 'tabindex') {
       e.exactAuthoredTabIndex = v;

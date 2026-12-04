@@ -316,7 +316,7 @@ final class HatchDiagnostics: HatchDiagnosing {
     /// A reply of at most 64 KB: the longest of `lists` is halved until it fits.
     private static func fit(_ reply: [String: Any], _ lists: [String]) -> [String: Any] {
         var reply = reply
-        let size = { (v: Any) in (try? JSONSerialization.data(withJSONObject: v, options: .fragmentsAllowed))?.count ?? 0 }
+        let size = { (v: Any) in (v as? [String: Any]).flatMap { Agent.encodeReply($0)?.count } ?? Agent.encodeReply(["v": v]).map { max(0, $0.count - 6) } ?? 0 }
         while size(reply) > replyBytes {
             guard let longest = lists.filter({ ((reply[$0] as? [Any])?.count ?? (reply[$0] as? [String: Any])?.count ?? 0) > 0 }).max(by: { size(reply[$0]!) < size(reply[$1]!) }) else { break }
             if let list = reply[longest] as? [Any] { reply[longest] = Array(list.prefix(list.count / 2)) }
@@ -373,7 +373,7 @@ final class HatchDiagnostics: HatchDiagnosing {
         }
         guard found else { return reply }
         perf["sites"] = sites
-        return (try? JSONSerialization.data(withJSONObject: perf)).map { String(decoding: $0, as: UTF8.self) } ?? reply
+        return Agent.encodeReply(perf).map { String(decoding: $0, as: UTF8.self) } ?? reply
     }
 
     /// `perf hatches`: every call Exact timed, by hatch and by moment, and the

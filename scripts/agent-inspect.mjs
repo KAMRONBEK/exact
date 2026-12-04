@@ -8,6 +8,27 @@ import { renderAx } from './agent-ax.mjs';
 import { dragNote } from './agent-drag-out.mjs';
 import { decodePng, encodePng, shrink } from './png.mjs';
 
+export const NO_FINITE_RECT = 'the host has no finite rectangle for this node (it may be behind the eye of a `perspective`)';
+
+function boxCoords(b) {
+  if (!b || typeof b !== 'object') return null;
+  return Array.isArray(b) ? (b.length === 4 ? b : null) : [b.x, b.y, b.w, b.h];
+}
+
+function hasUnavailableCoord(b) {
+  return boxCoords(b)?.some(v => v === null || (typeof v === 'number' && !Number.isFinite(v))) === true;
+}
+
+/** Read a node's box (`{x, y, w, h}` or `[x, y, w, h]`) from a host reply. Returns `b` when all four
+ *  coordinates are finite numbers, else null; when `id` is supplied and any coordinate is `null` or non-finite,
+ *  throws naming `#${id}` and `NO_FINITE_RECT`. */
+export function readBox(b, id = null) {
+  const coords = boxCoords(b);
+  if (coords && coords.every(Number.isFinite)) return b;
+  if (id != null && coords?.some(v => v === null || (typeof v === 'number' && !Number.isFinite(v)))) throw new Error(`#${id}: ${NO_FINITE_RECT}`);
+  return null;
+}
+
 /** Film's bounds (LLP 1012.001.000 D2): a drive's pictures, not a recording, decoded in memory at once. */
 export const FILM_FRAMES = 240, FILM_PIXELS = 64e6;
 export const WORLD_LIMIT = 256 * 1024 * 1024;
@@ -266,9 +287,10 @@ export function render(op, r, how = {}) {
       return lines.join('\n');
     }
     case 'layout': {
+      const why = typeof r.nonFinite?.reason === 'string' && r.nonFinite.reason ? r.nonFinite.reason : '';
       if (r.entity) {
         const e = r.entity, b = e.screen, p = e.world?.position;
-        return `#${e.id ?? ''} ${e.name ?? ''}${p ? ` world ${Array.isArray(p) ? p.join(',') : [p.x, p.y, p.z].join(',')}` : ''}${b && ['x','y','w','h'].every(k => Number.isFinite(b[k])) ? ` · screen ${b.x},${b.y} ${b.w}×${b.h}` : ' · screen unavailable'}${e.depth != null ? ` · depth ${e.depth}` : ''}${e.visible ? ` · inFrustum ${!!e.visible.inFrustum} · behindCamera ${!!e.visible.behindCamera}` : ''}`;
+        return `#${e.id ?? ''} ${e.name ?? ''}${p ? ` world ${Array.isArray(p) ? p.join(',') : [p.x, p.y, p.z].join(',')}` : ''}${readBox(b) ? ` · screen ${b.x},${b.y} ${b.w}×${b.h}` : ` · screen unavailable${why && hasUnavailableCoord(b) ? ` (${why})` : ''}`}${e.depth != null ? ` · depth ${e.depth}` : ''}${e.visible ? ` · inFrustum ${!!e.visible.inFrustum} · behindCamera ${!!e.visible.behindCamera}` : ''}`;
       }
       if (r.agreement) return renderAgreement(r.agreement);
       if (!r.viewport) return q(r);
@@ -285,9 +307,9 @@ export function render(op, r, how = {}) {
         + (r.statusBar?.hidden ? ` · system bars hidden (#${r.statusBar.hiddenSource})` : '');
       // The title-bar area beside the window's controls, where the host defines it.
       const titlebar = e && e['titlebar-area-width'] != null ? ` · titlebar-area ${e['titlebar-area-x']},${e['titlebar-area-y']} ${e['titlebar-area-width']}×${e['titlebar-area-height']}` : '';
-      const lines = [`viewport ${r.viewport.w}×${r.viewport.h}${past(r.viewport)}${env}${titlebar}${fold}${bar} · clock ${r.clock} ms`].concat((r.nodes ?? []).map((n) => `#${n.id}${n.testId != null ? ` [${n.testId}]` : ''}${n.type != null ? ` ${n.type}` : ''}${n.bare_reason ? ` · bare: \`${n.bare_reason}\`` : ''} ${n.native?.placement === 'window' ? `${n.native.view} · system-owned geometry` : `${n.x},${n.y} ${n.w}×${n.h}${n.sx != null ? ` scroll ${n.sx},${n.sy}${rangeAndPort(n)}` : ''}${past(n)}`}`));
+      const lines = [`viewport ${r.viewport.w}×${r.viewport.h}${past(r.viewport)}${env}${titlebar}${fold}${bar} · clock ${r.clock} ms`].concat((r.nodes ?? []).map((n) => `#${n.id}${n.testId != null ? ` [${n.testId}]` : ''}${n.type != null ? ` ${n.type}` : ''}${n.bare_reason ? ` · bare: \`${n.bare_reason}\`` : ''} ${n.native?.placement === 'window' ? `${n.native.view} · system-owned geometry` : readBox(n) ? `${n.x},${n.y} ${n.w}×${n.h}${n.sx != null ? ` scroll ${n.sx},${n.sy}${rangeAndPort(n, why)}` : ''}${past(n)}` : `unavailable${why && hasUnavailableCoord(n) ? ` (${why})` : ''}`}`));
       lines.splice(1, 0, ...scaledLines(r));
-      if (r.node) lines.push(...renderNode(r.node));
+      if (r.node) lines.push(...renderNode(r.node, why));
       return lines.join('\n');
     }
     case 'logs':
@@ -393,9 +415,9 @@ export function emptySection(v) {
   return v === null || (typeof v === 'object' && (Array.isArray(v) ? !v.length : !Object.keys(v).length));
 }
 
-function rangeAndPort(scroller) {
+function rangeAndPort(scroller, why = '') {
   const range = scroller.rx != null ? ` of ${scroller.rx},${scroller.ry}` : '', p = scroller.port;
-  return range + (p ? ` port ${p[0]},${p[1]} ${p[2]}×${p[3]}` : '');
+  return range + (readBox(p) ? ` port ${p[0]},${p[1]} ${p[2]}×${p[3]}` : p ? ` port unavailable${why && hasUnavailableCoord(p) ? ` (${why})` : ''}` : '');
 }
 
 /**
@@ -412,9 +434,8 @@ function rangeAndPort(scroller) {
  *     visible hidden=… inert=… inViewport=… clipped=…       native key=value …
  *     browser {row}="{the browser's computed value}" …      (the web's oracle beside the kernel's answer)
  */
-function renderNode(n) {
+function renderNode(n, why = '') {
   const q = JSON.stringify;
-  const box = (b) => (b ? `${b.x},${b.y} ${b.w}×${b.h}` : '—');
   const instance = (n.instance ?? []).map((i) => (i.key !== undefined ? q(i.key) : `arm ${i.arm}`)).join(' / ');
   const out = [`node #${n.id}${n.testId != null ? ` [${n.testId}]` : ''} ${n.type}${n.site != null ? ` · site ${n.site}` : ''}${instance ? ` · instance ${instance}` : ''} ${n.generation != null ? `· generation ${n.generation} ` : ''}· epoch ${n.epoch} · incarnation ${n.incarnation}`];
   if (n.bare_reason) out.push(`  bare: \`${n.bare_reason}\``);
@@ -436,19 +457,20 @@ function renderNode(n) {
   // @ref LLP 1043.000 §3 D6 — painted fragments retain logical byte ranges.
   for (const f of n.fragments ?? n.flow?.fragments ?? []) out.push(`  fragment bytes ${f.start}..${f.end} · band ${f.band ?? f.line} · ${f.x},${f.y} ${f.width}×${f.height ?? n.flow?.line_height} (leaf content box)`);
   // @ref LLP 1093 D12 — a box a multi-column flow breaks, and a container's columns.
-  for (const f of n.column_fragments ?? []) out.push(`  column fragment ${f.x},${f.y} ${f.w}×${f.h}${f.lines ? ` · lines ${f.lines[0]}..${f.lines[1]}` : ''}`);
-  for (const c of n.columns ?? []) out.push(`  column ${c.x},${c.y} ${c.w}×${c.h}${c.holds ? '' : ' · holds nothing'}`);
+  for (const f of n.column_fragments ?? []) out.push(`  column fragment ${box(f, why)}${f.lines ? ` · lines ${f.lines[0]}..${f.lines[1]}` : ''}`);
+  for (const c of n.columns ?? []) out.push(`  column ${box(c, why)}${c.holds ? '' : ' · holds nothing'}`);
   if (n.fragment_skipped) out.push(`  kept whole in its column: ${n.fragment_skipped}`);
   const sp = n.space ?? {};
-  out.push(`  space viewport ${box(sp.viewport)}${n.frame ? ` · frame ${box(n.frame)} (kernel, in the parent or containing block)` : ''}${sp.window ? ` · window ${box(sp.window)}` : ''}${sp.screen ? ` · screen ${box(sp.screen)}` : ''}${sp.capture?.scale != null ? ` · scale ${sp.capture.scale}` : ''}`);
-  if (n.scroll?.length) out.push(`  scroll ${n.scroll.map((c) => `${c.id != null ? `#${c.id}` : 'viewport'} ${c.sx},${c.sy}${rangeAndPort(c)}`).join(' · ')}`);
+  const spaceWhy = why && [sp.viewport, n.frame, sp.window, sp.screen].some((b) => b && !readBox(b) && hasUnavailableCoord(b)) ? ` · unavailable: ${why}` : '';
+  out.push(`  space viewport ${box(sp.viewport)}${n.frame ? ` · frame ${box(n.frame)} (kernel, in the parent or containing block)` : ''}${sp.window ? ` · window ${box(sp.window)}` : ''}${sp.screen ? ` · screen ${box(sp.screen)}` : ''}${sp.capture?.scale != null ? ` · scale ${sp.capture.scale}` : ''}${spaceWhy}`);
+  if (n.scroll?.length) out.push(`  scroll ${n.scroll.map((c) => `${c.id != null ? `#${c.id}` : 'viewport'} ${c.sx},${c.sy}${rangeAndPort(c, why)}`).join(' · ')}`);
   if (n.clip?.length) out.push(`  clip ${n.clip.map((c) => `#${c.id} ${c.kind}`).join(' · ')}`);
   if (n.visible) out.push(`  visible ${sorted(n.visible).map(([k, v]) => `${k}=${v}`).join(' ')}`);
   if (n.native) out.push(`  native ${sorted(n.native).filter(([k]) => k !== 'subviews').map(([k, v]) => `${k}=${typeof v === 'string' ? v : q(v)}`).join(' ')}`);
   if (n.browser) out.push(`  browser ${sorted(n.browser).map(([k, v]) => `${k}=${q(v)}`).join(' ')}`);
   // A pressed paint, which the computed opacity and background don't show where it is on the page's images (LLP 1061 D7).
   if (n.press_shown) out.push(`  press shows opacity=${n.press_shown.opacity} background=${q(n.press_shown.backgroundColor)} color=${q(n.press_shown.color)}`);
-  if (n.native?.subviews) out.push(...renderSubviews(n.native.subviews));
+  if (n.native?.subviews) out.push(...renderSubviews(n.native.subviews, why));
   return out;
 }
 
@@ -728,7 +750,11 @@ export function perfDelta(a, b) {
 }
 
 function renderHatchPerf(r) {
-  const ms = v => `${Math.round(v * 100) / 100} ms`;
+  const ms = v => {
+    if (typeof v !== 'number' || !Number.isFinite(v)) return 'unavailable';
+    const scaled = v * 100;
+    return `${Number.isFinite(scaled) ? Math.round(scaled) / 100 : v} ms`;
+  };
   const lines = [`perf hatches: seq ${r.seq}${r.from ? ` (from ${r.from.seq})` : ''}, plan ${r.plan?.slice(0, 12) ?? 'unknown'}${r.measuring ? '' : '; not measuring (a production build collects nothing)'}${r.truncated ? '; truncated' : ''}`];
   for (const [name, h] of Object.entries(r.hatches)) lines.push(`  ${name}: ${h.calls} calls, ${ms(h.ms)}, worst ${ms(h.worst)}`);
   for (const c of r.calls) if (c.site != null) lines.push(`    ${c.hatch} site ${c.site} ${c.moment}: ${c.calls} calls, ${ms(c.ms)}`);
@@ -748,7 +774,11 @@ export function hatchDelta(a, b) {
   if (a.plan !== b.plan) throw Error(`perf hatches: the plan changed between the reads (${a.plan?.slice(0, 12)} → ${b.plan?.slice(0, 12)}); no difference is defined`);
   if (a.generation !== b.generation) throw Error(`perf hatches: generation ${a.generation} → ${b.generation} between the reads; no difference is defined`);
   if (a.incarnation !== b.incarnation) throw Error(`perf hatches: incarnation ${a.incarnation} → ${b.incarnation} between the reads; no difference is defined`);
-  const less = (x, was, keys) => { const d = { ...x }; for (const k of keys) if (typeof x[k] === 'number') d[k] = x[k] - (was?.[k] ?? 0); return d; };
+  const less = (x, was, keys) => {
+    const d = { ...x };
+    for (const k of keys) if (typeof x[k] === 'number') d[k] = was?.[k] === null ? null : x[k] - (was?.[k] ?? 0);
+    return d;
+  };
   const key = c => `${c.hatch}\n${c.site ?? ''}\n${c.moment}`, before = new Map(a.calls.map(c => [key(c), c]));
   const calls = b.calls.map(c => less(c, before.get(key(c)), ['calls', 'ms']));
   const hatches = Object.fromEntries(Object.entries(b.hatches).map(([name, h]) => [name, less(h, a.hatches[name], ['calls', 'ms'])]));
@@ -1148,7 +1178,9 @@ export function renderFrameHealthReport(report) {
   return out.join('\n');
 }
 
-const box = (b) => (b ? `${b.x},${b.y} ${b.w}×${b.h}` : '—');
+function box(b, why = '') {
+  return readBox(b) ? `${b.x},${b.y} ${b.w}×${b.h}` : b ? `unavailable${why && hasUnavailableCoord(b) ? ` (${why})` : ''}` : '—';
+}
 
 /**
  * `layout <target> native` (LLP 1080.001 D1, D6): the views and flat-leaf
@@ -1159,20 +1191,20 @@ const box = (b) => (b ? `${b.x},${b.y} ${b.w}×${b.h}` : '—');
  *     view {Class} #{node} | {role} [of #{owner}] [hidden] [alpha A] [inert] [masks] [z Z] [transform …] X,Y W×H [· opaque platform, N children]
  *     layer {Class} {role} #{leaf} … path X,Y W×H [detached] [hidden]
  */
-function renderSubviews(s) {
+function renderSubviews(s, why = '') {
   if (s.unavailable) return [`  subviews unavailable: ${s.unavailable}`];
   const out = [`  subviews ${s.root} · ${s.count} entries, depth ${s.depth}${s.truncated?.length ? ` · truncated ${s.truncated.join(', ')}` : ''}`];
   for (const e of s.entries ?? []) {
     const pad = '    ' + '  '.repeat(e.depth);
     if (e.kind === 'layer') {
-      out.push(`${pad}layer ${e.class} ${e.role} ${e.leaves.map((id) => `#${id}`).join(' ')}${e.leafCount > e.leaves.length ? ` (+${e.leafCount - e.leaves.length})` : ''} path ${box(e.path)}${e.path?.empty ? ' (empty)' : ''}${e.attached ? '' : ' [detached]'}${e.hidden ? ' [hidden]' : ''}`);
+      out.push(`${pad}layer ${e.class} ${e.role} ${e.leaves.map((id) => `#${id}`).join(' ')}${e.leafCount > e.leaves.length ? ` (+${e.leafCount - e.leaves.length})` : ''} path ${box(e.path, why)}${e.path?.empty ? ' (empty)' : ''}${e.attached ? '' : ' [detached]'}${e.hidden ? ' [hidden]' : ''}`);
       continue;
     }
     const who = e.node != null ? `#${e.node}` : `${e.role}${e.owner != null ? ` of #${e.owner}` : ''}`;
     const l = e.layer ?? {};
     const flags = [e.hidden && '[hidden]', e.alpha !== 1 && `[alpha ${e.alpha}]`, e.interactive === false && '[inert]', l.masksToBounds && '[masks]',
       l.zPosition && `[z ${l.zPosition}]`, l.transform != null && `[transform ${Array.isArray(l.transform) ? l.transform.join(',') : l.transform}]`].filter(Boolean);
-    out.push(`${pad}view ${e.class} ${who}${flags.length ? ' ' + flags.join(' ') : ''} ${box(e.frame)}${e.opaque ? ` · opaque ${e.opaque}, ${e.children} children` : ''}`);
+    out.push(`${pad}view ${e.class} ${who}${flags.length ? ' ' + flags.join(' ') : ''} ${box(e.frame, why)}${e.opaque ? ` · opaque ${e.opaque}, ${e.children} children` : ''}`);
   }
   return out;
 }

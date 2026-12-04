@@ -34,8 +34,9 @@ test "unknown window"
   writeFileSync(script, `
     import assert from 'node:assert/strict';
     import { mock } from 'bun:test';
+    import * as agent from ${JSON.stringify(fileURLToPath(new URL('./agent.mjs', import.meta.url)))};
     const visits = [];
-    mock.module(${JSON.stringify(fileURLToPath(new URL('./agent.mjs', import.meta.url)))}, () => ({open: async () => {
+    mock.module(${JSON.stringify(fileURLToPath(new URL('./agent.mjs', import.meta.url)))}, () => ({...agent, open: async () => {
       // Two windows' sessions; \`save\` in settings makes main's resource refuse (a store write main reads).
       const refused = {main: 0}, sessions = {main: true};
       let label = 'main';

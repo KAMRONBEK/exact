@@ -533,7 +533,7 @@ public final class Agent {
                 return field.atomFrames().map { range, atom, frame in
                     let box = field.convert(frame, to: node)
                     return ["id": Int(node.id), "kind": atom.kind, "source": (storage.string as NSString).substring(with: range), "start": range.location,
-                            "end": NSMaxRange(range), "label": atom.label, "frame": [box.minX, box.minY, box.width, box.height].map { ($0 * 100).rounded() / 100 }]
+                            "end": NSMaxRange(range), "label": atom.label, "frame": [box.minX, box.minY, box.width, box.height].map(Agent.r2)]
                 }
             }
             nativeSections["presence"] = presenter.presenceObservation()
@@ -559,12 +559,19 @@ public final class Agent {
             #endif
             nativeSections = session.canvases.decorate(req, nativeSections)
             // A session that plays fills in its output (LLP 1096 D10); under the agent none plays.
-            if !ExactEnv.agentMode, let output = try? JSONSerialization.data(withJSONObject: session.sound.state) { reply = reply.replacingOccurrences(of: "\"output\":\"agent\"", with: "\"output\":" + String(decoding: output, as: UTF8.self)) }
-            if reply.hasSuffix("}"), !reply.hasPrefix("{\"error\""),
-               let sections = try? JSONSerialization.data(withJSONObject: nativeSections) {
-                reply.removeLast()
+            if !ExactEnv.agentMode, let output = Agent.encodeReply(session.sound.state) {
+                reply = reply.replacingOccurrences(of: "\"output\":\"agent\"", with: "\"output\":" + String(decoding: output, as: UTF8.self))
+            }
+            if reply.hasSuffix("}"), !reply.hasPrefix("{\"error\"") {
+                guard let sections = Agent.encodeReply(nativeSections) else {
+                    Agent.raw("{\"error\":\"unencodable reply\"}")
+                    return
+                }
                 let tail = String(decoding: sections, as: UTF8.self)
-                reply += "," + tail.dropFirst()
+                if tail.count > 2 {
+                    reply.removeLast()
+                    reply += (reply == "{" ? "" : ",") + tail.dropFirst()
+                }
             }
             Agent.raw(reply)
         // `perf hatches` (LLP 1075.003.000.001 §3.3): the hatches' calls, timed, and what their code recorded.
@@ -681,7 +688,7 @@ public final class Agent {
     }
 
     public static func reply(_ obj: [String: Any]) {
-        guard let d = try? JSONSerialization.data(withJSONObject: obj) else { raw("{\"error\":\"unencodable reply\"}"); return }
+        guard let d = encodeReply(obj) else { raw("{\"error\":\"unencodable reply\"}"); return }
         raw(String(decoding: d, as: UTF8.self))
     }
 
@@ -690,7 +697,7 @@ public final class Agent {
         out.write(Data((json + "\n").utf8))
     }
 
-    package static func r2(_ x: CGFloat) -> Double { (Double(x) * 100).rounded() / 100 }
+    package static func r2(_ x: CGFloat) -> Double { InspectionValue.r2(x) }
 
     /// `layout <node>` for a live node the host mounted no view for (a native
     /// button's face draws its svg): the runner's rows, no box, and why.

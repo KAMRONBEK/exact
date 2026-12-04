@@ -1,7 +1,6 @@
 package dev.exact.canvas
 
 import android.os.Handler
-import android.os.HandlerThread
 import android.os.Looper
 import android.view.MotionEvent
 import android.view.Choreographer
@@ -11,6 +10,46 @@ import java.util.concurrent.FutureTask
 import java.util.concurrent.atomic.AtomicBoolean
 import org.json.JSONException
 import org.json.JSONObject
+
+/** Owner-thread stack size (8 MiB), matching Apple (`host/apple/Sources/ExactCore/Owner.swift`) and Windows
+ * (`host/windows/src/lib.rs`, `exact_runner::OWNER_STACK_BYTES`) so view nesting depth does not depend on the host. */
+internal const val OWNER_STACK_BYTES = 8L shl 20
+
+/** [Thread] with an explicit stack size running its own [Looper] in place of `HandlerThread` (~1 MiB on Android). */
+internal open class LooperThread(
+    name: String, private val priority: Int, stackSize: Long, private val onEnd: () -> Unit = {},
+) : Thread(null, null, name, stackSize) {
+    init { require(stackSize > 0L) { "stackSize must be positive: $stackSize" } }
+    @Volatile var threadId: Int = -1; private set
+    @Volatile private var prepared: Looper? = null
+    @Volatile var ended = false; private set
+    private val ready = java.util.concurrent.CountDownLatch(1)
+    internal open fun prepareLooper() = Looper.prepare()
+    override fun run() {
+        try {
+            try {
+                threadId = android.os.Process.myTid()
+                prepareLooper()
+                android.os.Process.setThreadPriority(priority)
+                prepared = checkNotNull(Looper.myLooper()) { "$name thread prepared no looper" }
+            } finally { ready.countDown() }
+            Looper.loop()
+        } finally { threadId = -1; ended = true; prepared?.quit(); onEnd() }
+    }
+    private fun awaitLooper(): Looper? {
+        if (state == State.NEW) return null
+        var interrupted = false
+        while (true) try { ready.await(); break } catch (_: InterruptedException) { interrupted = true }
+        if (interrupted) currentThread().interrupt()
+        return prepared
+    }
+    val looper: Looper get() {
+        check(state != State.NEW) { "$name thread has not been started" }
+        return checkNotNull(awaitLooper()) { "$name thread died before preparing its looper" }
+            .also { check(!ended && isAlive) { "$name thread has exited" } }
+    }
+    fun quitSafely(): Boolean = awaitLooper()?.takeIf { !ended && isAlive }?.also { it.quitSafely() } != null
+}
 
 /**
  * exact2 on a thread of its own (LLP 1072, on Android). Every call into the Rust host runs on the `exact` thread, which
@@ -70,7 +109,7 @@ internal class Owner(private val hwbuf: Boolean, private val fast: Boolean, prio
     private var colocate = intent("place") != "0"
 
     private fun colocated(waitMs: Long): Boolean {
-        if (!colocate || !fast || waitMs <= 0) return false
+        if (!colocate || !fast || waitMs <= 0 || ended) return false
         return try { Native.colocate(thread.threadId) } catch (e: UnsatisfiedLinkError) { colocate = false; false }
     }
 
@@ -94,15 +133,11 @@ internal class Owner(private val hwbuf: Boolean, private val fast: Boolean, prio
     /** At the main thread's own priority, not above it ([priority]): its work is ahead of the frame the main thread
      * draws, never instead of it (THREAD_PRIORITY_DISPLAY let it preempt the main thread on a phone with few big cores:
      * heavy 12k/24k dropped to 113/108 fps). */
-    @Volatile private var ended = false
-    private val thread = object : HandlerThread("exact", priority) {
-        override fun run() {
-            try { super.run() } finally {
-                ended = true
-                if (booted) Native.endSession()
-            }
-        }
+    private val waiters = java.util.concurrent.ConcurrentHashMap.newKeySet<FutureTask<*>>()
+    private val thread = LooperThread("exact", priority, OWNER_STACK_BYTES) {
+        waiters.forEach { it.cancel(false) }; if (booted) Native.endSession()
     }.apply { start() }
+    private val ended get() = thread.ended
     private val handler = Handler(thread.looper)
     private val main = Handler(Looper.getMainLooper())
     private val mainNow = Handler.createAsync(Looper.getMainLooper())
@@ -691,7 +726,7 @@ internal class Owner(private val hwbuf: Boolean, private val fast: Boolean, prio
         // ingest ~1.1 ms after the answer was ready (every tap; an answer ready at 4.6 ms was drawn from 7.2 ms).
         val main = android.os.Process.myPid()
         val stays = pinned && waitPin && try { Native.colocate(main) } catch (e: UnsatisfiedLinkError) { false }
-        return try { waitForOwner(waitMs) { if (pinned) Native.fastCores(); f(); produce() }; true } catch (e: java.util.concurrent.TimeoutException) { false } finally {
+        return try { tryOwner(waitMs) { if (pinned) Native.fastCores(); f(); produce(); true } } finally {
             if (stays) try { Native.fastThread(main, isHeld && mainFast) } catch (e: UnsatisfiedLinkError) {}
         }
     }
@@ -738,22 +773,29 @@ internal class Owner(private val hwbuf: Boolean, private val fast: Boolean, prio
      * [ms] in all, the main thread waiting (the activity going to the background). Whether they were. */
     fun drainStore(ms: Long): Boolean {
         val until = System.nanoTime() + ms * 1_000_000
-        return try {
-            waitForOwner(ms) { Native.storeDrain(((until - System.nanoTime()) / 1_000_000).coerceAtLeast(0).toInt()) }
-        } catch (e: java.util.concurrent.TimeoutException) { false }
+        return tryOwner(ms) { Native.storeDrain(((until - System.nanoTime()) / 1_000_000).coerceAtLeast(0).toInt()) }
     }
+
+    private fun tryOwner(waitMs: Long, work: () -> Boolean): Boolean = try { waitForOwner(waitMs, work) }
+        catch (_: java.util.concurrent.TimeoutException) { false } catch (_: IllegalStateException) { false }
 
     /** Run [f] on the exact thread and wait for it (Back, a surface's window): rare, and the answer is needed now. */
     fun <T> sync(publish: Boolean = true, f: () -> T): T {
-        if (Looper.myLooper() == thread.looper) return f()
+        if (!ended && Looper.myLooper() == handler.looper) return f()
         return waitForOwner(null) { f().also { if (publish) produce(); checkKeyboardWaiters() } }
     }
 
     private fun <T> waitForOwner(waitMs: Long?, work: () -> T): T {
-        if (Looper.myLooper() == main.looper) Exact.backHandoff?.let { return it.awaitOwner(handler, waitMs, work) }
+        check(!ended && thread.isAlive) { "exact owner thread has exited" }
+        if (Looper.myLooper() == main.looper) Exact.backHandoff?.let { return it.awaitOwner(handler, waitMs, waiters, work) }
         val task = FutureTask(work)
-        handler.post(task)
-        return if (waitMs == null) task.get() else task.get(waitMs, java.util.concurrent.TimeUnit.MILLISECONDS)
+        waiters.add(task)
+        try {
+            check(!ended && handler.post(task)) { "exact owner thread rejected synchronous task" }
+            return if (waitMs == null) task.get() else task.get(waitMs, java.util.concurrent.TimeUnit.MILLISECONDS)
+        } catch (e: java.util.concurrent.CancellationException) {
+            throw IllegalStateException("exact owner thread exited before running task", e)
+        } finally { waiters.remove(task) }
     }
 
     /** Run [f] on the exact thread and wait for it, publishing nothing: a question that changes nothing

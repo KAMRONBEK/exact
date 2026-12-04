@@ -38,33 +38,28 @@ component App
         text "Always Black"
 ```
 
-What to know:
-
-- **Names, not values.** `bun exact.mjs forma check .` checks the design;
-  `forma eval . --mode dark-style=dim` prints each token in that mode;
-  `forma fmt .` formats it.
-  `no-tells` reads the design: a token is not a literal.
-- **An axis is the app's.** `under scheme=dark` keeps the light side; a `when`
-  line gives the mode's value; the first value is the default.
-- **A pin** (`-exact-mode="axis=value"`) holds its subtree in a mode; inherited
-  text inside takes the pin's value. `axis:value` is refused. A pin picks the
-  app's mode, not the scheme: a preview that is always dark says
-  `color-scheme="dark"` too.
-- **Drive it** with `prefer mode dark-style=dim`, after `clock data`: an app
-  that restores a kept mode at launch overrides an earlier one. `layout <id>`
-  shows the token beside each row's value.
-- **One colour on purpose** (white ink on the brand fill): `ink.on-brand =
-  #ffffff  scheme=fixed`; an unmarked one-colour token is warned once, at its
-  line here.
-- **One way to write a colour:** a role if the platform has one, a token if it
-  is the brand: `ink`, or `var(--ink)`. `forma import css <file>` writes a
-  stylesheet's here.
-- **The brand's states** (the focus ring, selection, a filled button's hover,
-  a sheet's corners, a row's `:hover`): `contract-for-agents.md`, Forma.
-- **Edit it while it runs** (development only): the dev loop serves
-  `/__forma`; `bun exact.mjs forma op <url> '{"method":"describe"}'` reads,
-  and `history` and `revert` read and undo token edits. `bun exact.mjs forma
-  tool .` opens the design tool on it (LLP 1122) at `http://127.0.0.1:7740`,
-  one per machine: to switch, ctrl-c it and run `forma tool <other app>`
-  (`--via <its URL>` when its dev loop runs).
-  Reference: `docs/forma-protocol.md`.
+- **Check.** `bun exact.mjs forma check .`, `forma eval . --mode dark-style=dim`,
+  and `forma fmt .`.
+- **Axes and pins.** `under scheme=dark` keeps the light side; `when` overrides a
+  mode; the first value is default. `-exact-mode="axis=value"` pins a subtree
+  (`axis:value` is refused). Add `color-scheme="dark"` for an always-dark preview.
+- **Drive it.** `prefer mode dark-style=dim` after `clock data` (a restored mode
+  overrides an earlier one). `layout <id>` shows each row's token.
+- **Fixed colour.** Use `ink.on-brand = #ffffff  scheme=fixed`. An unmarked one-colour
+  token warns once at its line.
+- **Import.** Use a role if the platform has one, a token if it is the brand.
+  `forma import css <file>` reads `:root` and `prefers-color-scheme: dark`. Use
+  `forma import shadcn` (`:root` + `.dark`) or `forma import tailwind` (`@theme`)
+  with the file and server URL; shadcn proposes `shadcn.*` `light-dark()` pairs
+  and offers role overrides apart. Keep Neutral `--primary` as a token
+  (`forma-contrast` warns 1.25:1 in dark when a prominent button uses it as
+  `AccentColor`). `--accent` is shadcn's hover ground, not `AccentColor`: leave
+  platform hover unsaid and use `-exact-secondary-background` in `:hover` on an
+  app-drawn row
+  ([commands and mapping](../contract-for-agents.md#importing-a-shadcn-or-tailwind-theme)).
+- [The brand's states](../contract-for-agents.md#colours-and-type) include focus,
+  selection, hover and sheet corners.
+- **Edit live** (development only). The dev loop serves `/__forma`.
+  `forma op <url> '{"method":"describe"}'` reads, `history` lists edits, and `revert`
+  proposes an undo. `forma tool .` (`--via <url>` for `web` or `forma serve`) opens
+  its printed `/__forma/tool/` URL (default 7740; [protocol](../forma-protocol.md)).

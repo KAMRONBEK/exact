@@ -53,16 +53,170 @@ fn store() -> (Platform, Arc<AtomicBool>) {
     .unwrap();
     (Platform::of(&bindings), fail)
 }
+
+thread_local! {
+    pub(super) static FLOOR_ROOT: std::cell::RefCell<Option<std::path::PathBuf>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+struct SealFixture(crate::TempDir);
+
+impl SealFixture {
+    fn new(case: &str) -> Self {
+        use ibex2::secrets::SecretStore;
+        let secrets = Arc::new(secrets::MemoryStore::new());
+        secrets.set("seed", "synthetic-private-seed").unwrap();
+        let root = std::env::temp_dir().join(format!("exact-watch-{case}-{}", std::process::id()));
+        std::fs::create_dir(&root).unwrap();
+        crate::store::PLATFORM.with(|p| assert!(p.replace(Some(secrets)).is_none()));
+        FLOOR_ROOT.with(|p| assert!(p.replace(Some(root.clone())).is_none()));
+        Self(crate::TempDir(root))
+    }
+}
+
+impl Drop for SealFixture {
+    fn drop(&mut self) {
+        crate::store::PLATFORM.with(|p| assert!(p.take().is_some()));
+        FLOOR_ROOT.with(|p| assert_eq!(p.take().as_deref(), Some(self.0.as_ref())));
+    }
+}
+
+#[test]
+fn the_phone_floor_is_durable_and_independent_of_widgets() {
+    const CHILD: &str = "EXACT_WATCH_FLOOR_TEST";
+    const APP: &str = "test.exact.watch-floor";
+    if std::env::var_os(CHILD).is_none() {
+        let home = crate::TempDir(
+            std::env::temp_dir().join(format!("exact-watch-floor-{}", std::process::id())),
+        );
+        std::fs::create_dir(&*home).unwrap();
+        for stage in [
+            "record",
+            "add-widgets",
+            "named-record",
+            "named-add-widgets",
+            "named-fresh",
+            "memory",
+        ] {
+            let mut child = std::process::Command::new(std::env::current_exe().unwrap());
+            child
+                .args([
+                    "--exact",
+                    "watch_sync::tests::the_phone_floor_is_durable_and_independent_of_widgets",
+                ])
+                .env(CHILD, stage)
+                .env("HOME", &*home)
+                .env("XDG_DATA_HOME", home.join("data"))
+                .env_remove("EXACT_AGENT")
+                .env_remove("EXACT_AGENT_STORAGE")
+                .env_remove("EXACT_AGENT_STORAGE_FRESH")
+                .env_remove("EXACT_STORE")
+                .env_remove("EXACT_APP_GROUP_APP")
+                .env_remove("EXACT_APP_GROUP_ROOT");
+            if stage.starts_with("named-") {
+                child
+                    .env("EXACT_AGENT", "1")
+                    .env("EXACT_AGENT_STORAGE", "floor-test");
+            }
+            if stage == "named-fresh" {
+                child.env("EXACT_AGENT_STORAGE_FRESH", "1");
+            }
+            if matches!(stage, "add-widgets" | "named-add-widgets" | "named-fresh") {
+                child
+                    .env("EXACT_APP_GROUP_APP", APP)
+                    .env("EXACT_APP_GROUP_ROOT", home.join("widgets"));
+            } else if stage == "memory" {
+                child.env("EXACT_STORE", "memory");
+            }
+            let output = child.output().unwrap();
+            assert!(
+                output.status.success(),
+                "{stage}: {}{}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            );
+        }
+        return;
+    }
+
+    extern "C" fn reply(bytes: *const u8, len: usize, context: usize) {
+        // SAFETY: call lends the bytes until it returns, as the test does the reply slot.
+        unsafe {
+            *(context as *mut Value) =
+                serde_json::from_slice(std::slice::from_raw_parts(bytes, len)).unwrap();
+        }
+    }
+    extern "C" fn seal(_: *const u8, _: usize, _: Reply, _: usize) {
+        SEALED.with(|sealed| sealed.set(true));
+    }
+    thread_local! { static SEALED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
+
+    let mut plan = plan();
+    plan.app_id = APP.into();
+    let plan = plan.encode();
+    let send = |request: Value| {
+        let input = serde_json::to_vec(&request).unwrap();
+        let mut result = Value::Null;
+        // SAFETY: both inputs and the reply slot remain live during this synchronous call.
+        unsafe {
+            call(
+                plan.as_ptr(),
+                plan.len(),
+                input.as_ptr(),
+                input.len(),
+                Some(seal),
+                reply,
+                &mut result as *mut _ as usize,
+            );
+        }
+        result
+    };
+    let mut observe = json!({"op":"observe","app":APP,"recipient":"watch"});
+    let mut snapshot = request("snapshot");
+    snapshot["app"] = json!(APP);
+    snapshot["grants"] = json!("");
+    snapshot["policy"] = json!({"state":[],"secrets":[]});
+    snapshot["recipient"] = json!("watch");
+    snapshot["publicKey"] = json!("classic");
+    snapshot["suite"] = json!(true);
+    match std::env::var(CHILD).unwrap().as_str() {
+        "record" | "named-record" => assert_eq!(send(observe)["recorded"], true),
+        "add-widgets" | "named-add-widgets" => {
+            let response = send(snapshot);
+            assert_eq!(response["floored"], true, "{response}");
+        }
+        "named-fresh" => {
+            crate::picker::empty_fresh_tree(APP, "").unwrap();
+            let response = send(snapshot);
+            assert_ne!(response["floored"], true, "{response}");
+            assert!(SEALED.with(std::cell::Cell::get));
+            return;
+        }
+        "memory" => {
+            observe["recipient"] = json!("unrecorded-watch");
+            snapshot["recipient"] = observe["recipient"].clone();
+            let response = send(observe);
+            assert_eq!(response["floorUnavailable"], true, "{response}");
+            snapshot["publicKey2"] = json!("hybrid");
+            let response = send(snapshot.clone());
+            assert_eq!(response["floorUnavailable"], true, "{response}");
+            snapshot.as_object_mut().unwrap().remove("publicKey2");
+            let response = send(snapshot);
+            assert_eq!(response["floorUnavailable"], true, "{response}");
+        }
+        stage => panic!("unexpected floor test stage: {stage}"),
+    }
+    assert!(!SEALED.with(std::cell::Cell::get));
+}
 #[test]
 fn transport_reply_never_returns_a_plaintext_snapshot() {
-    use ibex2::secrets::SecretStore;
-    let secrets = Arc::new(secrets::MemoryStore::new());
-    secrets.set("seed", "synthetic-private-seed").unwrap();
-    crate::store::PLATFORM.with(|p| *p.borrow_mut() = Some(secrets));
+    let _fixture = SealFixture::new("sealed-reply");
     let plan = plan().encode();
     let mut request = request("snapshot");
     request["app"] = json!("");
     request["grants"] = json!("secret.keep seed");
+    request["recipient"] = json!("watch");
+    request["publicKey"] = json!("classic-fixture");
     let input = serde_json::to_vec(&request).unwrap();
     extern "C" fn reply(bytes: *const u8, len: usize, context: usize) {
         // SAFETY: call owns its bytes, and this test owns the reply until it returns.
@@ -78,6 +232,8 @@ fn transport_reply_never_returns_a_plaintext_snapshot() {
             input["snapshot"]["values"]["seed"],
             "synthetic-private-seed"
         );
+        assert_eq!(input["format"], 1);
+        assert_eq!(input["publicKey"], "classic-fixture");
         let envelope = json!({"format":1,"recipient":"watch","sender":"phone","revision":1,
             "state":{},"names":["seed"],"encapsulated":"fixture","ciphertext":"sealed-fixture"});
         let output = serde_json::to_vec(&envelope).unwrap();
@@ -96,7 +252,6 @@ fn transport_reply_never_returns_a_plaintext_snapshot() {
             &mut output as *mut _ as usize,
         );
     }
-    crate::store::PLATFORM.with(|p| *p.borrow_mut() = None);
     assert!(!String::from_utf8_lossy(&output).contains("synthetic-private-seed"));
     let response: Value = serde_json::from_slice(&output).unwrap();
     assert!(response.get("values").is_none());
@@ -105,6 +260,221 @@ fn transport_reply_never_returns_a_plaintext_snapshot() {
         json!({"format":1,"recipient":"watch","sender":"phone","revision":1,
         "state":{},"names":["seed"],"encapsulated":"fixture","ciphertext":"sealed-fixture"})
     );
+}
+
+#[test]
+fn format2_key_material_is_budgeted_separately_from_grants() {
+    let _fixture = SealFixture::new("key2-budget");
+    let plan = plan().encode();
+    let send = |request: &Value| {
+        let input = serde_json::to_vec(request).unwrap();
+        let mut output = Vec::<u8>::new();
+        extern "C" fn reply(bytes: *const u8, len: usize, context: usize) {
+            // SAFETY: call owns its bytes, and this test owns the reply until it returns.
+            unsafe {
+                *(context as *mut Vec<u8>) = std::slice::from_raw_parts(bytes, len).to_vec();
+            }
+        }
+        extern "C" fn seal(bytes: *const u8, len: usize, reply: Reply, context: usize) {
+            // SAFETY: call lends this input for the synchronous callback.
+            let input: Value =
+                serde_json::from_slice(unsafe { std::slice::from_raw_parts(bytes, len) }).unwrap();
+            let envelope = json!({
+                "format": input["format"], "recipient": input["recipient"],
+                "sender": input["snapshot"]["sender"], "revision": input["snapshot"]["revision"],
+                "state": {}, "names": ["seed"], "encapsulated": "fixture", "ciphertext": "fixture"
+            });
+            let output = serde_json::to_vec(&envelope).unwrap();
+            reply(output.as_ptr(), output.len(), context);
+        }
+        // SAFETY: the buffers and callback live through this synchronous call.
+        unsafe {
+            call(
+                plan.as_ptr(),
+                plan.len(),
+                input.as_ptr(),
+                input.len(),
+                Some(seal),
+                reply,
+                &mut output as *mut _ as usize,
+            );
+        }
+        serde_json::from_slice::<Value>(&output).unwrap()
+    };
+
+    let key2 = "A".repeat(PUBLIC_KEY2_B64_LIMIT);
+    let mut request = request("snapshot");
+    request["app"] = json!("");
+    request["grants"] = json!(format!(
+        "secret.keep seed\nenv.read {}",
+        "a".repeat(239_000)
+    ));
+    request["recipient"] = json!("watch");
+    request["publicKey"] = json!("classic-fixture");
+    request["publicKey2"] = json!(key2);
+    request["suite"] = json!(true);
+    request["unrecorded"] = json!(false);
+    assert_eq!(send(&request)["format"], 2);
+
+    // An oversized publicKey2 is refused even when the total request is small.
+    let mut bad_key = request.clone();
+    bad_key["grants"] = json!("secret.keep seed");
+    bad_key["publicKey2"] = json!("A".repeat(PUBLIC_KEY2_B64_LIMIT + 1));
+    assert_eq!(send(&bad_key)["refused"], true);
+
+    // Grants that exceed INPUT_LIMIT on their own are still refused.
+    let mut huge_grants = request.clone();
+    huge_grants["grants"] = json!(format!(
+        "secret.keep seed\nenv.read {}",
+        "a".repeat(241_000)
+    ));
+    assert_eq!(send(&huge_grants)["refused"], true);
+
+    // Non-snapshot operations do not receive the format-2 key budget.
+    let mut large_apply = apply(1, json!("seed"), json!("true"));
+    large_apply["app"] = json!("");
+    large_apply["grants"] = json!(format!(
+        "secret.keep seed\nenv.read {}",
+        "a".repeat(240_500)
+    ));
+    assert_eq!(send(&large_apply)["refused"], true);
+}
+
+#[test]
+fn the_seal_callback_follows_the_durable_selection() {
+    use ibex2::{boundary::HostError, kv::KvStore};
+    use std::{cell::RefCell, sync::Mutex};
+
+    #[derive(Default)]
+    struct Faults {
+        fail_read: bool,
+        fail_put: bool,
+    }
+    struct FloorKv {
+        data: MemoryStore,
+        faults: Arc<Mutex<Faults>>,
+    }
+    thread_local! {
+        static EVENTS: RefCell<Vec<(u8, String)>> = const { RefCell::new(Vec::new()) };
+    }
+    impl KvStore for FloorKv {
+        fn get(&self, scope: &str, key: &str) -> Result<Option<Vec<u8>>, HostError> {
+            if key == "floor" && self.faults.lock().unwrap().fail_read {
+                return Err(HostError::Failed("refused floor read".into()));
+            }
+            self.data.get(scope, key)
+        }
+        fn set(&self, scope: &str, key: &str, value: &[u8]) -> Result<(), HostError> {
+            if key == "floor" {
+                if self.faults.lock().unwrap().fail_put {
+                    return Err(HostError::Failed("refused floor put".into()));
+                }
+                self.data.set(scope, key, value)?;
+                EVENTS.with_borrow_mut(|events| {
+                    events.push((0, String::from_utf8_lossy(value).into()))
+                });
+                return Ok(());
+            }
+            self.data.set(scope, key, value)
+        }
+        fn delete(&self, scope: &str, key: &str) -> Result<(), HostError> {
+            self.data.delete(scope, key)
+        }
+        fn keys(&self, scope: &str) -> Result<Vec<String>, HostError> {
+            self.data.keys(scope)
+        }
+    }
+    extern "C" fn seal(bytes: *const u8, len: usize, reply: Reply, context: usize) {
+        // SAFETY: the synchronous caller owns the slice through this callback.
+        let input: Value =
+            serde_json::from_slice(unsafe { std::slice::from_raw_parts(bytes, len) }).unwrap();
+        let format = input["format"].as_u64().unwrap() as u8;
+        let key = input["publicKey"].as_str().unwrap();
+        EVENTS.with_borrow_mut(|events| events.push((format, key.to_owned())));
+        if key == "oversized" {
+            reply(std::ptr::null(), LIMIT + 1, context);
+            return;
+        }
+        let output = serde_json::to_vec(&json!({
+            "format": if key == "wrong-format" { 1 } else { format },
+            "recipient":input["recipient"], "sender":input["snapshot"]["sender"],
+            "revision":input["snapshot"]["revision"], "state":{}, "names":[],
+            "encapsulated":"fixture", "ciphertext":"fixture"
+        }))
+        .unwrap();
+        reply(output.as_ptr(), output.len(), context);
+    }
+
+    let plan = plan();
+    let faults = Arc::new(Mutex::new(Faults::default()));
+    let floors = FloorKv {
+        data: MemoryStore::new(),
+        faults: faults.clone(),
+    };
+    let (store, _) = store();
+    let mut request = request("snapshot");
+    request["recipient"] = json!("watch");
+    request["publicKey"] = json!("classic");
+    request["suite"] = json!(true);
+    let send =
+        |request: &Value| snapshot(&store, &floors, &plan, "secret.keep seed", request, seal);
+    let events = || EVENTS.with_borrow_mut(std::mem::take);
+
+    faults.lock().unwrap().fail_put = true;
+    assert_eq!(send(&request).unwrap()["format"], 1);
+    assert_eq!(events(), [(1, "classic".into())]);
+    request["publicKey2"] = json!("hybrid");
+    assert!(matches!(send(&request), Err(Refusal::FloorUnavailable)));
+    assert!(events().is_empty());
+    assert!(floors.get(WATCH_SCOPE, "floor").unwrap().is_none());
+
+    faults.lock().unwrap().fail_put = false;
+    assert_eq!(send(&request).unwrap()["format"], 2);
+    assert_eq!(events(), [(0, "[\"watch\"]".into()), (2, "hybrid".into())]);
+    request["publicKey2"] = json!("wrong-format");
+    assert!(matches!(send(&request), Err(Refusal::Invalid)));
+    assert_eq!(events(), [(2, "wrong-format".into())]);
+    request.as_object_mut().unwrap().remove("publicKey2");
+    assert!(matches!(
+        send(&request),
+        Err(Refusal::NoKey { floored: true })
+    ));
+    assert!(events().is_empty());
+    assert!(store.watch_meta("sender").unwrap().is_none());
+
+    request["recipient"] = json!("large-watch");
+    request["publicKey2"] = json!("oversized");
+    assert!(matches!(send(&request), Err(Refusal::Oversized)));
+    assert_eq!(
+        events(),
+        [
+            (0, "[\"watch\",\"large-watch\"]".into()),
+            (2, "oversized".into())
+        ]
+    );
+    request.as_object_mut().unwrap().remove("publicKey2");
+    assert!(matches!(
+        send(&request),
+        Err(Refusal::NoKey { floored: true })
+    ));
+    assert!(events().is_empty());
+    assert!(store.watch_meta("sender").unwrap().is_none());
+
+    faults.lock().unwrap().fail_read = true;
+    assert!(matches!(send(&request), Err(Refusal::FloorUnavailable)));
+    faults.lock().unwrap().fail_read = false;
+    for corrupt in ["null", "{}", "[null]", "\"All\"", "[", "42"] {
+        floors
+            .set(WATCH_SCOPE, "floor", corrupt.as_bytes())
+            .unwrap();
+        events();
+        assert!(matches!(send(&request), Err(Refusal::FloorUnavailable)));
+        assert!(events().is_empty());
+        assert_eq!(
+            floors.get(WATCH_SCOPE, "floor").unwrap().as_deref(),
+            Some(corrupt.as_bytes())
+        );
+    }
 }
 
 #[test]
@@ -371,14 +741,13 @@ fn replies_tell_a_payload_this_binary_refuses_from_a_store_that_may_recover() {
 
 #[test]
 fn a_sealed_snapshot_over_the_transport_limit_is_refused_as_oversized() {
-    use ibex2::secrets::SecretStore;
-    let secrets = Arc::new(secrets::MemoryStore::new());
-    secrets.set("seed", "synthetic-private-seed").unwrap();
-    crate::store::PLATFORM.with(|p| *p.borrow_mut() = Some(secrets));
+    let _fixture = SealFixture::new("oversized");
     let plan = plan().encode();
     let mut request = request("snapshot");
     request["app"] = json!("");
     request["grants"] = json!("secret.keep seed");
+    request["recipient"] = json!("watch");
+    request["publicKey"] = json!("classic-fixture");
     let input = serde_json::to_vec(&request).unwrap();
     extern "C" fn reply(bytes: *const u8, len: usize, context: usize) {
         // SAFETY: call owns its bytes, and this test owns the reply until it returns.
@@ -403,7 +772,6 @@ fn a_sealed_snapshot_over_the_transport_limit_is_refused_as_oversized() {
             &mut output as *mut _ as usize,
         );
     }
-    crate::store::PLATFORM.with(|p| *p.borrow_mut() = None);
     let response: Value = serde_json::from_slice(&output).unwrap();
     assert_eq!(response["oversized"], true, "{response}");
 }

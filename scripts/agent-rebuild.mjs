@@ -1,4 +1,5 @@
 import { named } from './agent-check.mjs';
+import { readBox } from './agent-inspect.mjs';
 
 /**
  * Compares the screen test `name` ended on with a fresh build of the same state: a box that differs is layout the
@@ -63,6 +64,7 @@ export async function freshBuildDifferences(s) {
  * `byId`, the tree's nodes, which name a node in a line.
  */
 export function placed(tree, frames) {
+  if (!frames || typeof frames !== 'object' || Array.isArray(frames)) throw new Error('boxes: missing boxes map');
   const nodes = tree.nodes ?? [], keys = new Map(), counts = new Map();
   for (const n of nodes) { // preorder: a parent's key is made before its children's
     const index = counts.get(n.parent) ?? 0;
@@ -71,7 +73,7 @@ export function placed(tree, frames) {
   }
   return {
     nodes: new Map(nodes.map((n) => [keys.get(n.id), JSON.stringify([n.props ?? {}, n.focused === true])])),
-    boxes: new Map(nodes.filter((n) => frames[n.id]).map((n) => [keys.get(n.id), { node: n, box: frames[n.id], parent: keys.get(n.parent) }])),
+    boxes: new Map(nodes.filter((n) => readBox(frames[n.id])).map((n) => [keys.get(n.id), { node: n, box: frames[n.id], parent: keys.get(n.parent) }])),
     byId: new Map(nodes.map((n) => [n.id, n])),
   };
 }

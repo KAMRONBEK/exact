@@ -385,3 +385,214 @@ fn home_and_end_pass_a_tab_this_host_cannot_focus_by_key() {
     keys(&mut p, &[("End", "two"), ("End", "two")]);
     assert_eq!(p.host.runner().slot("presses"), Some(&Value::Number(0.)));
 }
+
+fn guide_toolbar_source() -> String {
+    let guide = include_str!("../../../../docs/contract-for-agents.md");
+    let after = guide
+        .split_once("#### A hand-painted group")
+        .expect("guide heading")
+        .1;
+    let body = after
+        .split_once("```contract\n")
+        .expect("contract fence")
+        .1
+        .split_once("\n```")
+        .expect("closing fence")
+        .0;
+    body.to_string()
+}
+
+fn boot_as(plan: &[u8], size: (f32, f32), platform: exact_runner::page::Platform) -> Presenter<()> {
+    let (mut p, error) = exact_runner::time::launching_with(
+        exact_runner::time::Launch {
+            platform: Some(platform),
+            ..exact_runner::time::Launch::NONE
+        },
+        || Presenter::boot_with(plan, (), size, 1., PathBuf::new(), PainterChoice::Cpu),
+    )
+    .unwrap();
+    assert!(error.is_none(), "{error:?}");
+    p.serve_overlays();
+    p.frame();
+    p
+}
+
+/// Hand-painted composite group (#3271): drives the exact `Toolbar` example
+/// from `docs/contract-for-agents.md` on the shared painted presenter for
+/// roving `tabindex`, `exactPage().dir` RTL mirroring, multi-instance ID
+/// isolation, `android`/`tvos` all-stops `tabindex`, focused and unfocused
+/// removal, wrapper-box `key=` Tab stop, and unprojected `toolbarPlacement`.
+#[test]
+fn hand_painted_toolbar_guide_example_roves_mirrors_rtl_and_recovers_focus() {
+    use exact_runner::page::Platform;
+    struct TempDir(PathBuf);
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+    let toolbar = guide_toolbar_source();
+    let dir = TempDir(std::env::temp_dir().join(format!(
+        "exact-painted-toolbar-guide-{}",
+        std::process::id()
+    )));
+    let _ = std::fs::remove_dir_all(&dir.0);
+    std::fs::create_dir_all(dir.0.join("strings")).unwrap();
+    std::fs::write(dir.0.join("strings/en.json"), r#"{"ok":"ok"}"#).unwrap();
+    std::fs::write(dir.0.join("strings/ar.json"), r#"{"ok":"حسنا"}"#).unwrap();
+    std::fs::write(
+        dir.0.join("app.json"),
+        r#"{"name":"ToolbarGuide","lang":"en","strings":{"base":"en"},"app":{"id":"test.toolbar.guide","name":"ToolbarGuide"}}"#,
+    )
+    .unwrap();
+    let host = format!(
+        "component Host\n  action rtl\n    setLocale(\"ar\")\n  action ltr\n    setLocale(\"en\")\n  view\n    column width=480 height=600\n      button \"RTL\" testId=\"rtl\" press=rtl\n      button \"LTR\" testId=\"ltr\" press=ltr\n      App()\n      Toolbar(prefix=\"more\")\n\n{toolbar}\n"
+    );
+    let entry = dir.0.join("app.contract");
+    std::fs::write(&entry, &host).unwrap();
+    let plan = contract::compile_path_source(&entry, &host)
+        .unwrap()
+        .encode();
+    let mut p = boot_as(&plan, (480., 600.), Platform::Linux);
+
+    // Forward Tab enters at tools-Cut (skipping toolbar wrapper), ArrowRight skips tools-Off,
+    // Tab leaves to tools-out, and both Shift+Tab and forward Tab re-enter at tools-Copy.
+    focus(&mut p, "tools-prev");
+    keys(
+        &mut p,
+        &[
+            ("Tab", "tools-Cut"),
+            ("ArrowRight", "tools-Copy"),
+            ("Tab", "tools-out"),
+        ],
+    );
+    p.hold_modifier("ShiftLeft", true);
+    keys(&mut p, &[("Tab", "tools-Copy")]);
+    p.hold_modifier("ShiftLeft", false);
+    focus(&mut p, "tools-prev");
+    keys(
+        &mut p,
+        &[
+            ("Tab", "tools-Copy"),
+            ("Home", "tools-Cut"),
+            ("End", "tools-Pin"),
+        ],
+    );
+
+    // Switching the page's resolved locale to Arabic flips exactPage().dir to "rtl".
+    p.tap(id(&p, "rtl")).unwrap();
+    p.run_commands(|| ());
+    p.frame();
+    focus(&mut p, "tools-Cut");
+    keys(
+        &mut p,
+        &[("ArrowLeft", "tools-Copy"), ("ArrowRight", "tools-Cut")],
+    );
+    p.tap(id(&p, "ltr")).unwrap();
+    p.run_commands(|| ());
+    p.frame();
+
+    // Second mounted instance ("more") keeps focus and removal recovery inside its own IDs
+    // while the first instance's ("tools") buttons are still mounted.
+    focus(&mut p, "more-prev");
+    keys(
+        &mut p,
+        &[
+            ("Tab", "more-Cut"),
+            ("ArrowRight", "more-Copy"),
+            (" ", "more-Pin"),
+            (" ", "more-Cut"),
+            (" ", "more-out"),
+        ],
+    );
+
+    // Removing the focused member in the first instance focuses Pin, then Cut, then tools-out.
+    focus(&mut p, "tools-Cut");
+    keys(
+        &mut p,
+        &[
+            ("ArrowRight", "tools-Copy"),
+            (" ", "tools-Pin"),
+            (" ", "tools-Cut"),
+            (" ", "tools-out"),
+        ],
+    );
+
+    // On android and tvos, enabled members keep tabindex=0 (disabled Off stays -1) so Tab/focus
+    // reaches every enabled control without arrow keys.
+    for platform in [Platform::Android, Platform::Tvos] {
+        let mut pp = boot_as(&plan, (480., 600.), platform);
+        for (name, expected) in [
+            ("tools-Cut", Some(0)),
+            ("tools-Off", Some(-1)),
+            ("tools-Copy", Some(0)),
+            ("tools-Pin", Some(0)),
+        ] {
+            let tab_index = pp
+                .host
+                .kernel()
+                .node(id(&pp, name))
+                .and_then(|n| n.props.get(PropId::TabIndex).and_then(|v| v.as_int()));
+            assert_eq!(tab_index, expected, "{platform:?} {name} tabindex");
+        }
+        focus(&mut pp, "tools-prev");
+        keys(
+            &mut pp,
+            &[
+                ("Tab", "tools-Cut"),
+                ("Tab", "tools-Copy"),
+                ("Tab", "tools-Pin"),
+                ("Tab", "tools-out"),
+            ],
+        );
+    }
+
+    // Removing the remembered stop while focus is elsewhere updates the stop without stealing focus.
+    let unfocused = toolbar.replace(
+        "      button \"Out\" id=`${prefix}-out` testId=`${prefix}-out`",
+        "      button \"Out\" id=`${prefix}-out` testId=`${prefix}-out`\n      button \"Drop\" testId=\"drop\" retainFocus=true press=rm(\"Copy\")",
+    );
+    let mut p2 = boot_as(
+        &crate::test_plan(&unfocused.replace("    column\n", "    column width=480 height=400\n")),
+        (480., 400.),
+        Platform::Linux,
+    );
+    focus(&mut p2, "tools-prev");
+    keys(
+        &mut p2,
+        &[
+            ("Tab", "tools-Cut"),
+            ("ArrowRight", "tools-Copy"),
+            ("Tab", "tools-out"),
+        ],
+    );
+    p2.tap(id(&p2, "drop")).unwrap();
+    p2.run_commands(|| ());
+    p2.frame();
+    assert_eq!(p2.focus, Some(id(&p2, "tools-out")));
+    p2.hold_modifier("ShiftLeft", true);
+    keys(&mut p2, &[("Tab", "tools-Pin")]);
+    p2.hold_modifier("ShiftLeft", false);
+
+    // Putting key= on the toolbar wrapper instead of member buttons makes the wrapper a Tab stop.
+    let wrapped = toolbar
+        .replace("    column\n", "    column width=480 height=400\n")
+        .replace(
+            "row role=\"toolbar\" aria-label=\"Tools\"",
+            "row role=\"toolbar\" aria-label=\"Tools\" testId=\"bar\" key=keys",
+        )
+        .replace(" key=keys focus=on(t)", " focus=on(t)");
+    let mut p3 = boot_as(&crate::test_plan(&wrapped), (480., 400.), Platform::Linux);
+    focus(&mut p3, "tools-prev");
+    keys(&mut p3, &[("Tab", "bar")]);
+
+    // Unprojected toolbarPlacement stays authored with no built-in arrow keys on Linux.
+    for placement in ["bottom", "window", "keyboard"] {
+        let placed = format!(
+            "component App\n  view\n    main navigationKey=\"home\"\n      column navigationKey=\"home\" position=\"absolute\" inset=0\n        scroll flex=1 min-height=0\n          box height=800\n        row role=\"toolbar\" toolbarPlacement=\"{placement}\"\n          button \"One\" testId=\"one\"\n          button \"Two\" testId=\"two\"\n"
+        );
+        let mut p4 = boot_as(&crate::test_plan(&placed), (480., 400.), Platform::Linux);
+        focus(&mut p4, "one");
+        keys(&mut p4, &[("ArrowRight", "one"), ("Tab", "two")]);
+    }
+}

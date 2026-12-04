@@ -169,6 +169,22 @@ impl Kernel {
         self.replace_env(next)
     }
 
+    /// Update the layout viewport basis (`viewport_width`, `viewport_height`)
+    /// before a resize commit, leaving `env.screen` untouched. Returns whether
+    /// layout is owed; `Translate` and `PressTranslate` changes are recorded
+    /// for [`Kernel::take_restated`] without invalidating layout.
+    pub fn set_viewport_basis(&mut self, width: f32, height: f32) -> Result<bool, KernelError> {
+        if !width.is_finite() || !height.is_finite() || width < 0.0 || height < 0.0 {
+            return Err(LayoutError::InvalidEnv.into());
+        }
+        let next = Env {
+            viewport_width: width,
+            viewport_height: height,
+            ..self.arena.env().clone()
+        };
+        self.replace_env(next)
+    }
+
     /// Set the viewport segments (LLP 1078 D3): `cols × rows` rects,
     /// row-major, in the layout viewport's points — none for one segment,
     /// where CSS defines no segment variable. Refuses a zero count, a count
@@ -333,6 +349,22 @@ impl Kernel {
         }
         let resolved = (control_changed || !viewport_users.is_empty())
             && txn::relative::resolve_queued(&mut self.arena, layout);
+        #[cfg(debug_assertions)]
+        for &slot in &viewport_users {
+            if self.arena.is_live(slot) {
+                let s = self.arena.style(slot);
+                for (id, spec) in s.relative.iter_specs() {
+                    if let Some(expected) = spec.vec2(self.arena.env()) {
+                        let actual = match id {
+                            StyleId::Translate => s.translate,
+                            StyleId::PressTranslate => s.press_translate,
+                            _ => unreachable!(),
+                        };
+                        debug_assert_eq!(actual, expected, "viewport translate row out of sync");
+                    }
+                }
+            }
+        }
         Ok(!users.is_empty() || controls_dirty || resolved)
     }
 }

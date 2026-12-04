@@ -436,7 +436,28 @@ impl<D: DataSource> Runner<D> {
         frames: &[Frame],
         edit: Option<field::InputEdit>,
     ) -> Result<CommitReceipt, RunnerError> {
-        let outcome = self.action_outcome(action, &args, frames)?;
+        if let Some(router) = self.router.as_deref() {
+            router.clear_tab_back_returns();
+        }
+        let mut outcome = match self.action_outcome(action, &args, frames) {
+            Ok(outcome) => outcome,
+            Err(error) => {
+                if let Some(router) = self.router.as_deref_mut() {
+                    router.take_tab_back(None);
+                }
+                return Err(error);
+            }
+        };
+        if let Some(router) = self.router.as_deref_mut() {
+            let slot = router.slot().0;
+            if let Some((_, value)) = outcome.writes.iter_mut().rev().find(|(s, _)| *s == slot) {
+                if let Some(selection) = router.take_tab_back(Some(value)) {
+                    *value = selection;
+                }
+            } else {
+                router.take_tab_back(None);
+            }
+        }
         self.commit_outcome(outcome, frames, edit)
     }
 

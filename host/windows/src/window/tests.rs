@@ -1,6 +1,9 @@
 use super::*;
 use winit::platform::windows::WindowAttributesExtWindows;
 
+#[path = "wheel_tests.rs"]
+mod wheel_tests;
+
 #[test]
 fn dirty_redraws_respect_the_present_retry_and_one_paint_per_refresh() {
     let start = Instant::now();
@@ -146,7 +149,10 @@ fn direct_window_blinks_without_a_softbuffer_surface() {
         painter: PainterBoot::windows::<true>("{}"),
         presenter: Some(p),
         timers: crate::timers::Timers::new(|_| {}),
+        wheel: Default::default(),
+        wheel_sync_pending: false,
         started,
+        test_now_ms: None,
         pointer: (0., 0.),
         pointer_inside: false,
         focused: true,
@@ -159,6 +165,7 @@ fn direct_window_blinks_without_a_softbuffer_surface() {
         refit_after_scale: false,
         next_frame: started,
         redraw_pending: false,
+        service_wake: None,
         failed: false,
         minimized: false,
         occluded: false,
@@ -178,6 +185,7 @@ fn direct_window_blinks_without_a_softbuffer_surface() {
         tooltip: Default::default(),
         edit_menu: None,
         ime: Default::default(),
+        field_input: Default::default(),
         appearance: Default::default(),
         modal: Default::default(),
         dialogs: Default::default(),
@@ -614,7 +622,10 @@ fn test_app<D: DataSource>(
         painter: PainterBoot::windows::<true>("{}"),
         presenter: Some(p),
         timers: crate::timers::Timers::new(|_| {}),
+        wheel: Default::default(),
+        wheel_sync_pending: false,
         started,
+        test_now_ms: None,
         pointer: (0., 0.),
         pointer_inside: false,
         focused: true,
@@ -627,6 +638,7 @@ fn test_app<D: DataSource>(
         refit_after_scale: false,
         next_frame: started,
         redraw_pending: false,
+        service_wake: None,
         failed: false,
         minimized: false,
         occluded: false,
@@ -646,6 +658,7 @@ fn test_app<D: DataSource>(
         tooltip: Default::default(),
         edit_menu: None,
         ime: Default::default(),
+        field_input: Default::default(),
         appearance: Default::default(),
         modal: Default::default(),
         dialogs: Default::default(),
@@ -676,15 +689,15 @@ pub(crate) fn run_carrier_tests(events: EventLoop<crate::accessibility::Event>) 
         let retry = now + Duration::from_secs(1);
         app.presenter.as_mut().unwrap().frame();
         assert!(!app.presenter.as_ref().unwrap().dirty());
-        app.wait(events, |_| (Some(retry), Some(retry)));
+        app.wait(events, true, |_| (Some(retry), Some(retry)));
         assert_eq!(events.control_flow(), ControlFlow::WaitUntil(retry));
         app.redraw_pending = true;
-        app.wait(events, |_| (Some(retry), Some(retry)));
+        app.wait(events, true, |_| (Some(retry), Some(retry)));
         assert_eq!(events.control_flow(), ControlFlow::WaitUntil(retry));
         assert!(app.redraw_pending);
         app.next_frame = now + Duration::from_millis(500);
         app.frame_limit = Some(10);
-        app.wait(events, |_| (None, None));
+        app.wait(events, true, |_| (None, None));
         assert_eq!(events.control_flow(), ControlFlow::WaitUntil(app.next_frame));
         app.frame_limit = None;
         app.redraw_pending = false;
@@ -697,8 +710,9 @@ pub(crate) fn run_carrier_tests(events: EventLoop<crate::accessibility::Event>) 
         p.frame();
         let wake = p.wake_due_ms().unwrap();
         app.presenter = Some(p);
-        app.wait(events, |_| (Some(retry), Some(retry)));
+        app.wait(events, true, |_| (Some(retry), Some(retry)));
         assert_eq!(events.control_flow(), ControlFlow::WaitUntil(app.started + Duration::from_secs_f64(wake / 1000.)));
+        wheel_tests::run(events, app.proxy.clone());
         file_drop::tests::shell_selection_over_an_editor(events, app.proxy.clone()).unwrap();
         file_drop::tests::drag_out_and_in_round_trip(events, app.proxy.clone()).unwrap();
         document_title_reaches_the_window_without_drawing(events, app.proxy.clone());
@@ -1040,7 +1054,7 @@ fn document_title_reaches_the_window_without_drawing(
                 None
             );
         }
-        app.wait(events, |_| (None, None));
+        app.wait(events, true, |_| (None, None));
         let title = title.unwrap_or(&app.name);
         assert_eq!(window.title(), title);
         assert_eq!(
@@ -1051,7 +1065,7 @@ fn document_title_reaches_the_window_without_drawing(
     assert_eq!(app.frames, initial_frames);
 
     app.started -= Duration::from_secs(60);
-    app.wait(events, |_| (None, None));
+    app.wait(events, true, |_| (None, None));
     let p = app.presenter.as_mut().unwrap();
     let access = app.accessibility.as_mut().unwrap();
     assert_eq!(window.title(), "Timed document");

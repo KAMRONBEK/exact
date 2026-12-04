@@ -703,6 +703,9 @@ impl<D: DataSource> Presenter<D> {
             self.host.navigation.split.weighed = Some((s.clone(), update, covers.clone()));
         }
         let old = self.host.navigation.split.active.clone();
+        if old != next || next.as_ref().is_some_and(|s| s.list_block) {
+            super::owners::preplace_page_routes(self, next.as_ref());
+        }
         let mut changed = old != next;
         if let Some(old) = old
             .as_ref()

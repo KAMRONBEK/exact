@@ -230,6 +230,13 @@ virtual clock retains its virtual time.
 - **Platform availability belongs in Swift.** The iOS run includes every test
   compiled for its destination, including shared classes without an `IOSTests`
   suffix. Guard platform-specific assertions with `#if os(...)`.
+- **`exact-apple`'s Rust tests read the metric column of their target.** The
+  host says the Mac's column where the target is macOS and iOS's for every
+  other (`host/apple/src/scale.rs`), so `cargo test -p exact-apple` reads the
+  Mac's on a Mac and iOS's on Linux. State a number the platform sets, such as
+  the line pitch of text that says no size, for each column
+  (`cfg!(target_os = "macos")`), and after a change to iOS's column run these
+  tests on Linux.
 - **Mac-wide state is serial.** A class whose file uses the general pasteboard,
   app activation, the mouse location or a screen capture shares one process with
   the other such classes. A window's key status and first responder belong to
@@ -455,6 +462,18 @@ change the native state inside that pair, then wait for the runner to apply it
   exit outside Bun's test runner. A test about the browser process (it kills
   the browser, or needs a kept profile, a headed window or flags of its own)
   launches its own.
+- **A persistent WebKit context takes `webkitHome(directory)` in its launch
+  options** (`scripts/agent-launch.mjs`), with a directory the test removes:
+  its profile is one. On macOS, Playwright's WebKit keeps part of a persistent
+  context outside the profile it is given: origin-private files go to
+  `~/Library/WebKit/org.webkit.Playwright`, which every such context of the
+  user shares and nothing empties. The first time an origin is granted quota
+  (a Cache Storage write is enough), WebKit adds up every file in that store
+  on the one queue its storage runs on. Until that ends, `localStorage` blocks
+  and a new page does not navigate: about 41 s on a Mac where tests had left
+  53 GB there in 618,610 files and directories (2026-12-04). The options name
+  the directory as WebKit's home (`CFFIXED_USER_HOME`), so its whole store is
+  under it.
 - **A test's Chromium lays out no scrollbar.** `cdpBrowser()` and the agent's
   web host pass `--hide-scrollbars` (`NO_SCROLLBARS`), as Playwright's headless
   launch does. A Mac draws its scrollbars over the content or, with a mouse

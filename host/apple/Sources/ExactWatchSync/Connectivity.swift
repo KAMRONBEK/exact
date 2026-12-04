@@ -40,18 +40,22 @@ public final class ExactWatchSync: NSObject, WCSessionDelegate, @unchecked Senda
     }
 
     #if os(watchOS)
-    private var key: WatchKey?
     private var ready: ((Result<Void, Error>) -> Void)?
     private var refresh: (() -> Void)?
     private lazy var receiver: WatchReceiver = .init(ports: .init(
         activate: { [unowned self] in self.activate().map { $0 ? .activated : .activationFailed } },
         retained: { [unowned self] in self.session?.receivedApplicationContext["snapshot"] as? Data },
         store: { [unowned self] in try self.loadStore(watch: true) },
-        key: { [unowned self] in
-            if let key = self.key { return key }
-            let loaded = try WatchKey.load(defaults: .standard, service: self.loadStore(watch: true).app)
-            self.key = loaded
-            return loaded
+        readKeys: { [unowned self] envelope in
+            try WatchKey.readCandidates(defaults: .standard, keys: self.keychain(), envelope: envelope)
+        },
+        stage: { try WatchFiles.local().writeStaged($0) },
+        retire: { [unowned self] key in
+            guard let keys = try? self.keychain() else { return .failed }
+            return key.retire(in: keys, defaults: .standard)
+        },
+        provision: { [unowned self] reconcilePending, retained in
+            try WatchKey.load(defaults: .standard, keys: self.keychain(), reconcilePending: reconcilePending, retained: retained)
         },
         open: { [unowned self] result in
             let boot = self.ready
@@ -65,10 +69,10 @@ public final class ExactWatchSync: NSObject, WCSessionDelegate, @unchecked Senda
                 if let kind = entry["kind"] as? String { WidgetCenter.shared.reloadTimelines(ofKind: kind) }
             }
         },
-        publish: { [unowned self] key in
+        publish: { [unowned self] context in
             guard let session = self.session, session.activationState == .activated else { return false }
             do {
-                try session.updateApplicationContext(["installation": key.installation, "publicKey": key.key.publicKey.rawRepresentation])
+                try session.updateApplicationContext(context)
                 return true
             } catch {
                 self.log.notice("the watch's key was not published")
@@ -76,6 +80,10 @@ public final class ExactWatchSync: NSObject, WCSessionDelegate, @unchecked Senda
             }
         },
         schedule: { [unowned self] in self.after($0, $1) }))
+
+    private func keychain() throws -> WatchKeychain {
+        .local(service: try loadStore(watch: true).app)
+    }
 
     /// Ask for readers of the last applied store, without waiting for activation.
     /// `ready` succeeds once; each failure before that says the store is not readable yet.
@@ -92,8 +100,7 @@ public final class ExactWatchSync: NSObject, WCSessionDelegate, @unchecked Senda
     #else
     private var foreground: NSObjectProtocol?
     private var report: ((String) -> Void)?
-    private var peer: (id: String, key: Data)?
-    private var pairing: URL?
+    private var reportedFloor = false
     private let name = UUID().uuidString
     private lazy var sender: WatchSender = .init(ports: .init(
         observeForeground: { [unowned self] in
@@ -101,7 +108,12 @@ public final class ExactWatchSync: NSObject, WCSessionDelegate, @unchecked Senda
                 self.queue.async { self.sender.feed(.foreground) }
             }
         },
-        activate: { [unowned self] in self.activate().map { $0 ? .activated : .activationFailed } },
+        activate: { [unowned self] in
+            self.activate().map { active in
+                if active, let session = self.session { self.observe(session.receivedApplicationContext) }
+                return active ? .activated : .activationFailed
+            }
+        },
         enqueue: { [unowned self] in self.queue.async(execute: $0) },
         submit: { [unowned self] in self.submit() },
         report: { [unowned self] refusal in
@@ -121,18 +133,19 @@ public final class ExactWatchSync: NSObject, WCSessionDelegate, @unchecked Senda
 
     private func submit() -> WatchSend.Submitted {
         guard let session, session.activationState == .activated, session.isPaired, session.isWatchAppInstalled else { return .refused(.noWatch) }
-        // A watch switch changes this directory. A cached key never follows it.
-        if pairing != session.watchDirectoryURL { pairing = session.watchDirectoryURL; peer = nil }
-        if peer == nil { acceptKey(session.receivedApplicationContext) }
-        guard let peer else { return .refused(.noWatch) }
+        guard let peer = WatchPeer(session.receivedApplicationContext) else { return .refused(.noWatch) }
         guard let store = try? loadStore(watch: false) else { return .failed }
-        return store.submit(sender: name, recipient: peer.id, publicKey: peer.key) { try session.updateApplicationContext($0) }
+        return store.submit(sender: name, peer: peer, reportFloor: {
+            if !reportedFloor {
+                reportedFloor = true
+                log.notice("an upgraded watch installation offers no usable format-2 key")
+            }
+        }) { try session.updateApplicationContext($0) }
     }
-    private func acceptKey(_ context: [String: Any]) {
-        guard let id = context["installation"] as? String, UUID(uuidString: id) != nil,
-              let bytes = context["publicKey"] as? Data,
-              (try? Curve25519.KeyAgreement.PublicKey(rawRepresentation: bytes)) != nil else { return }
-        peer = (id, bytes)
+    private func observe(_ context: [String: Any]) {
+        guard let peer = WatchPeer(context), peer.key2 != nil else { return }
+        do { try loadStore(watch: false).observe(peer) }
+        catch { log.error("the watch sync store could not load to record a format-2 offer") }
     }
     #endif
 
@@ -143,28 +156,26 @@ public final class ExactWatchSync: NSObject, WCSessionDelegate, @unchecked Senda
             #if os(watchOS)
             self.receiver.feed(active ? .activated : .activationFailed)
             #else
-            if active { self.pairing = session.watchDirectoryURL; self.acceptKey(session.receivedApplicationContext) }
+            if active { self.observe(session.receivedApplicationContext) }
             self.sender.feed(active ? .activated : .activationFailed)
             #endif
         }
     }
     public func session(_ session: WCSession, didReceiveApplicationContext context: [String: Any]) {
         queue.async {
-            guard session === self.session, session.activationState == .activated else { return }
+            guard session === self.session else { return }
             #if os(watchOS)
-            self.receiver.feed(.context)
+            if session.activationState == .activated { self.receiver.feed(.context) }
             #else
-            self.acceptKey(session.receivedApplicationContext)
-            self.sender.feed(.peer)
+            self.observe(context)
+            if session.activationState == .activated { self.sender.feed(.peer) }
             #endif
         }
     }
     #if os(iOS)
-    public func sessionDidBecomeInactive(_ session: WCSession) {
-        queue.async { self.peer = nil; self.pairing = nil }
-    }
+    public func sessionDidBecomeInactive(_ session: WCSession) {}
     public func sessionDidDeactivate(_ session: WCSession) {
-        queue.async { self.peer = nil; self.pairing = nil; self.sender.feed(.deactivated) }
+        queue.async { self.sender.feed(.deactivated) }
     }
     public func sessionWatchStateDidChange(_ session: WCSession) { queue.async { self.sender.feed(.peer) } }
     #endif

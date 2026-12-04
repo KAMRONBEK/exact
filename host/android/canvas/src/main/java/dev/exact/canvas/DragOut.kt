@@ -44,9 +44,12 @@ internal object DragOut {
     fun began(lift: Lift) = Exact.liftBegan(lift.id)
 
     /** No drag began for [lift], journaled as [why]: exact2 lets its record go. */
-    fun refused(lift: Lift, why: String) {
+    fun refused(lift: Lift, why: String) = refused(lift.id, why)
+
+    /** The same by the lift's number, which is all a request read with no activity has of it ([Requests.detached]). */
+    fun refused(lift: Int, why: String) {
         Exact.journal(why)
-        Exact.liftEnded(lift.id, false)
+        Exact.liftEnded(lift, false)
     }
 
     /** A file as the node names it ([src]: a shipped `assets/…` name or an `app:/` path) and the name a destination is

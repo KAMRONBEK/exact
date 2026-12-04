@@ -1,13 +1,14 @@
 import { test } from 'bun:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, resolve } from 'node:path';
 import { applyPattern, createApp } from './new.mjs';
 import { dependencyTables, editManifest, updateManifests, updateScaffold } from './update-manifests.mjs';
 import { ensureShells } from '../scripts/app-shells.mjs';
 import { pathFrom, resolveApp } from '../scripts/app.mjs';
+import { APP_ANDROID_LOCK_COMMAND } from '../scripts/android-maven.mjs';
 
 const root = resolve(import.meta.dir, '..');
 const sqlite = 'vendor/ibex/crates/ibex2-sqlite';
@@ -16,6 +17,236 @@ const scopes = ['dependencies', `target.'${target}'.dependencies`, 'workspace.de
 const dependencies = (doc, scope) => scope === scopes[0] ? doc.dependencies : scope === scopes[1] ? doc.target[target].dependencies : doc.workspace.dependencies;
 const write = (file, text) => { mkdirSync(dirname(file), { recursive: true }); writeFileSync(file, text); };
 const packageText = (name, path = 'lib.rs') => `[package]\nname = "${name}"\nversion = "0.1.0"\nedition = "2021"\n[lib]\npath = "${path}"\n`;
+
+const refreshGradleLock = `so run \`${APP_ANDROID_LOCK_COMMAND}\` to refresh the app's Gradle lock.`;
+const androidLockNotice = `Exact's Android dependency files changed, ${refreshGradleLock}`;
+const unknownPinNotice = `Exact could not compare Android dependency files with the previous checkout, ${refreshGradleLock}`;
+
+function captureNotice(fn) {
+  const lines = [], original = console.log;
+  console.log = (...args) => lines.push(args.join(' '));
+  let error = null;
+  try { fn(); }
+  catch (caught) { error = caught; }
+  finally { console.log = original; }
+  return { error, advice: lines.filter(line => line.includes(APP_ANDROID_LOCK_COMMAND)) };
+}
+
+function withEnv(env, fn) {
+  const saved = { ...process.env };
+  for (const key of Object.keys(process.env)) if (!Object.hasOwn(env, key)) delete process.env[key];
+  Object.assign(process.env, env);
+  try {
+    return fn();
+  } finally {
+    for (const key of Object.keys(process.env)) if (!Object.hasOwn(saved, key)) delete process.env[key];
+    Object.assign(process.env, saved);
+  }
+}
+
+function updateTestEnv(dir) {
+  const gitConfig = resolve(dir, 'fixture.gitconfig');
+  const env = Object.fromEntries(
+    Object.entries(process.env).filter(([key]) => !/^(?:GIT_|EXACT)/i.test(key)),
+  );
+  const safeRoot = process.platform === 'win32' ? realpathSync(root).replaceAll('\\', '/') : realpathSync(root);
+  const configured = spawnSync('git', ['config', '--file', gitConfig, '--add', 'safe.directory', safeRoot], { cwd: dir, env, encoding: 'utf8' });
+  assert.equal(configured.status, 0, configured.stderr);
+  return {
+    ...env,
+    EXACT_FEEDBACK: '0',
+    CARGO_NET_OFFLINE: 'true',
+    GIT_CONFIG_GLOBAL: gitConfig,
+    GIT_CONFIG_SYSTEM: gitConfig,
+    GIT_CONFIG_NOSYSTEM: '1',
+  };
+}
+
+function androidUpdateContext(env) {
+  const hasCommit = ref => spawnSync('git', ['-C', root, '--git-dir=.git', 'cat-file', '-e', `${ref}^{commit}`], { env, encoding: 'utf8' }).status === 0;
+  const rev = ref => {
+    const result = spawnSync('git', ['-C', root, '--git-dir=.git', 'rev-parse', ref], { env, encoding: 'utf8' });
+    assert.equal(result.status, 0, result.stderr);
+    return result.stdout.trim();
+  };
+  const head = rev('HEAD');
+  // Keep checkoutHead() working when the checkout is owned by another user.
+  const differentOwner = spawnSync('git', ['-C', root, 'rev-parse', 'HEAD'], {
+    env: { ...env, GIT_TEST_ASSUME_DIFFERENT_OWNER: '1' },
+    encoding: 'utf8',
+  });
+  assert.equal(differentOwner.status, 0, differentOwner.stderr);
+  assert.equal(differentOwner.stdout.trim(), head);
+  const fullHistory = hasCommit('80b1a2613~1');
+  return {
+    head,
+    changedPin: fullHistory ? rev('80b1a2613~1') : 'f'.repeat(40),
+    expectedNotice: fullHistory ? androidLockNotice : unknownPinNotice,
+  };
+}
+
+test('createApp --update advises refreshing the Gradle lock when writing a new pin, including in authored workspaces', () => {
+  const parent = realpathSync(mkdtempSync(resolve(tmpdir(), 'exact-android-pin-')));
+  const app = resolve(parent, 'app');
+  try {
+    const env = updateTestEnv(parent);
+    withEnv(env, () => {
+      const { head, changedPin, expectedNotice } = androidUpdateContext(env);
+      createApp(app, { with: ['android'] });
+      const manifest = resolve(app, 'app.json'), lock = resolve(app, 'gradle.lockfile'), launcher = resolve(app, 'exact.mjs');
+      const android = JSON.parse(readFileSync(manifest, 'utf8'));
+      const scaffold = readFileSync(launcher, 'utf8');
+      const record = (recorded, suffix = '') => writeFileSync(launcher, scaffold.replace(/^const commit = .*;$/m, `const commit = ${JSON.stringify(recorded)};`) + suffix);
+      const pin = () => /^const commit = (.*);$/m.exec(readFileSync(launcher, 'utf8'))?.[1];
+
+      for (const [label, recorded, host, locked, expected] of [
+        ['changed checkout pin', changedPin, android.host, true, [expectedNotice]],
+        ['same commit', head, android.host, true, []],
+        ['no Android host', changedPin, { linux: {} }, true, []],
+        ['no Gradle lock', changedPin, android.host, false, []],
+        ['no recorded commit', null, android.host, true, [unknownPinNotice]],
+        ['commit missing from checkout', 'f'.repeat(40), android.host, true, [unknownPinNotice]],
+      ]) {
+        writeFileSync(manifest, JSON.stringify({ ...android, host }));
+        if (locked) writeFileSync(lock, 'empty=\n');
+        else rmSync(lock, { force: true });
+        record(recorded, label === 'same commit' ? '\n// older launcher\n' : '');
+        const { error, advice } = captureNotice(() => createApp(app, { update: true }));
+        assert.equal(error, null, `${label}: ${error?.message}`);
+        assert.deepEqual(advice, expected, label);
+        assert.equal(pin(), JSON.stringify(head), label);
+      }
+
+      // CRLF launchers keep their recorded commit comparison instead of falling back to unknown-pin advice.
+      writeFileSync(launcher, scaffold.replace(/^const commit = .*;$/m, `const commit = ${JSON.stringify(changedPin)};`).replaceAll('\n', '\r\n'));
+      const crlf = captureNotice(() => createApp(app, { update: true }));
+      assert.equal(crlf.error, null, crlf.error?.message);
+      assert.deepEqual(crlf.advice, [expectedNotice]);
+      assert.equal(pin(), JSON.stringify(head));
+
+      // Non-authored --without android / --with android honour the requested host change.
+      record(changedPin);
+      const removed = captureNotice(() => createApp(app, { update: true, without: 'android' }));
+      assert.equal(removed.error, null, removed.error?.message);
+      assert.deepEqual(removed.advice, []);
+      record(changedPin);
+      const added = captureNotice(() => createApp(app, { update: true, with: ['android'] }));
+      assert.equal(added.error, null, added.error?.message);
+      assert.deepEqual(added.advice, [expectedNotice]);
+
+      // Authored Cargo workspace: preserve origin/main write order while matching the final host state.
+      const authored = resolve(parent, 'authored');
+      createApp(authored, { with: ['linux'] });
+      const aManifest = resolve(authored, 'app.json'), aLock = resolve(authored, 'gradle.lockfile'), aLauncher = resolve(authored, 'exact.mjs');
+      const aScaffold = readFileSync(aLauncher, 'utf8');
+      const aRecord = recorded => writeFileSync(aLauncher, aScaffold.replace(/^const commit = .*;$/m, `const commit = ${JSON.stringify(recorded)};`));
+      const aPin = () => /^const commit = (.*);$/m.exec(readFileSync(aLauncher, 'utf8'))?.[1];
+      write(resolve(authored, 'Cargo.toml'), '[workspace]\nmembers = ["linux"]\nresolver = "2"\n[workspace.package]\nedition = "2021"\nversion = "0.1.0"\nlicense = "MIT"\n');
+      write(resolve(authored, 'linux/Cargo.toml'), packageText('authored-linux', 'src/lib.rs'));
+      write(resolve(authored, 'linux/src/lib.rs'), '');
+      cpSync(resolve(root, 'Cargo.lock'), resolve(authored, 'Cargo.lock'));
+      writeFileSync(aLock, 'empty=\n');
+
+      aRecord(changedPin);
+      const authAdded = captureNotice(() => createApp(authored, { update: true, with: ['android'] }));
+      assert.equal(authAdded.error, null, authAdded.error?.message);
+      assert.deepEqual(authAdded.advice, [expectedNotice]);
+      assert.equal(aPin(), JSON.stringify(head));
+
+      // A read-only launcher fails before --without android removes the crate or manifest entry.
+      if (process.platform === 'win32' || process.getuid?.() !== 0) {
+        aRecord(changedPin);
+        chmodSync(aLauncher, 0o444);
+        try {
+          const readOnly = captureNotice(() => createApp(authored, { update: true, without: 'android' }));
+          assert.ok(readOnly.error, 'expected read-only launcher write to throw');
+          assert.match(readOnly.error.message, /EACCES|EPERM/);
+          assert.deepEqual(readOnly.advice, []);
+          assert.equal(aPin(), JSON.stringify(changedPin));
+          assert.ok(existsSync(resolve(authored, 'android/Cargo.toml')));
+          assert.ok('android' in (JSON.parse(readFileSync(aManifest, 'utf8')).host ?? {}));
+        } finally {
+          chmodSync(aLauncher, 0o755);
+        }
+      }
+
+      // A failing --without android writes the pin and rolls back the manifest/crate, so the notice still fires.
+      const cargo = resolve(authored, 'Cargo.toml'), originalCargo = readFileSync(cargo, 'utf8');
+      writeFileSync(cargo, `${originalCargo}\n[workspace]\n`);
+      aRecord(changedPin);
+      const refused = captureNotice(() => createApp(authored, { update: true, without: 'android' }));
+      assert.ok(refused.error, 'expected malformed Cargo.toml to fail --without android');
+      assert.deepEqual(refused.advice, [expectedNotice]);
+      assert.equal(aPin(), JSON.stringify(head));
+      assert.ok(existsSync(resolve(authored, 'android/Cargo.toml')));
+      assert.ok('android' in (JSON.parse(readFileSync(aManifest, 'utf8')).host ?? {}));
+      writeFileSync(cargo, originalCargo);
+
+      aRecord(changedPin);
+      const authRemoved = captureNotice(() => createApp(authored, { update: true, without: 'android' }));
+      assert.equal(authRemoved.error, null, authRemoved.error?.message);
+      assert.deepEqual(authRemoved.advice, []);
+      assert.equal(aPin(), JSON.stringify(head));
+    });
+  } finally { rmSync(parent, { recursive: true, force: true }); }
+}, 60_000);
+
+test('CLI update and new --update emit the Gradle lock notice on success and before manifest errors', () => {
+  const parent = realpathSync(mkdtempSync(resolve(tmpdir(), 'exact-android-cli-update-')));
+  const app = resolve(parent, 'app');
+  try {
+    const env = updateTestEnv(parent);
+    const launch = (entry, args) => spawnSync(process.execPath, [entry, ...args], { cwd: app, env, encoding: 'utf8' });
+    const advice = result => {
+      assert.doesNotMatch(result.stderr, /android --write-locks/);
+      return result.stdout.split('\n').filter(line => line.includes(APP_ANDROID_LOCK_COMMAND));
+    };
+    withEnv(env, () => {
+      const { head, changedPin, expectedNotice } = androidUpdateContext(env);
+      createApp(app, { with: ['android'] });
+      const manifest = resolve(app, 'app.json'), lock = resolve(app, 'gradle.lockfile'), launcher = resolve(app, 'exact.mjs');
+      const android = JSON.parse(readFileSync(manifest, 'utf8'));
+      const scaffold = readFileSync(launcher, 'utf8');
+      const record = recorded => writeFileSync(launcher, scaffold.replace(/^const commit = .*;$/m, `const commit = ${JSON.stringify(recorded)};`));
+      const pin = () => /^const commit = (.*);$/m.exec(readFileSync(launcher, 'utf8'))?.[1];
+      writeFileSync(lock, 'empty=\n');
+
+      // `bun exact.mjs update` emits the notice and still prints `run bun install` before a later manifest refusal throws.
+      record(changedPin);
+      const pkg = resolve(app, 'package.json');
+      writeFileSync(pkg, '{"dependencies":{"@exact/motion":"file:../old-sdk/packages/motion"}}\n');
+      writeFileSync(manifest, JSON.stringify({ ...android, host: { android: { ...android.host.android, unknownKey: true } } }));
+      const invalid = launch(launcher, ['update']);
+      assert.equal(invalid.status, 1, invalid.stdout + invalid.stderr);
+      assert.match(invalid.stderr, /host\.android\.unknownKey/);
+      assert.deepEqual(advice(invalid), [expectedNotice]);
+      assert.equal(pin(), JSON.stringify(head));
+      assert.match(invalid.stdout, /package\.json.*run bun install/);
+      const motion = JSON.parse(readFileSync(pkg, 'utf8')).dependencies['@exact/motion'];
+      assert.notEqual(motion, 'file:../old-sdk/packages/motion');
+      assert.ok(existsSync(resolve(app, motion.slice('file:'.length), 'package.json')), motion);
+
+      // Restoring app.json: retry sees the already-advanced pin and stays silent; both CLI entry points advise when pin moves.
+      writeFileSync(manifest, JSON.stringify(android));
+      const retried = launch(launcher, ['update']);
+      assert.equal(retried.status, 0, retried.stdout + retried.stderr);
+      assert.deepEqual(advice(retried), []);
+      assert.equal(pin(), JSON.stringify(head));
+
+      record(changedPin);
+      const cliUpdate = launch(launcher, ['update']);
+      assert.equal(cliUpdate.status, 0, cliUpdate.stdout + cliUpdate.stderr);
+      assert.deepEqual(advice(cliUpdate), [expectedNotice]);
+      assert.equal(pin(), JSON.stringify(head));
+
+      record(changedPin);
+      const scaffoldUpdate = launch(resolve(root, 'scripts/exact.mjs'), ['new', app, '--update']);
+      assert.equal(scaffoldUpdate.status, 0, scaffoldUpdate.stdout + scaffoldUpdate.stderr);
+      assert.deepEqual(advice(scaffoldUpdate), [expectedNotice]);
+      assert.equal(pin(), JSON.stringify(head));
+    });
+  } finally { rmSync(parent, { recursive: true, force: true }); }
+}, 180_000);
 
 test('SDK-named app folders keep one crate identity through update, regeneration and renaming', () => {
   mkdirSync(resolve(root, 'target'), { recursive: true });

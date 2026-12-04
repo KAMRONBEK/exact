@@ -314,9 +314,10 @@ function stubServerRun(body) {
     writeFileSync(resolve(dir, 'server.ts'), serving);
     const record = () => JSON.parse(readFileSync(ready, 'utf8'));
     let taken = 0, given = 0;
-    mock.module(resolve(scripts, 'port-lock.mjs'), () => ({ holderOf: async () => null, takePort: async (port) => {
-      assert.equal(port, 4790); taken++; return () => { given++; };
-    } }));
+    // The port lock's stand-in: no holder, and the turn a case gives it; the module's other names stay real.
+    const portLockPath = resolve(scripts, 'port-lock.mjs'), portLock = { ...(await import(portLockPath)) };
+    const lockPort = (takePort) => mock.module(portLockPath, () => ({ ...portLock, holderOf: async () => null, takePort }));
+    lockPort(async (port) => { assert.equal(port, 4790); taken++; return () => { given++; }; });
     spyOn(globalThis, 'fetch').mockImplementation(async () => {
       if (!existsSync(ready)) throw new Error('not ready');
       return new Response('ready');
@@ -710,7 +711,7 @@ test.each(['127.0.0.1', '::1'])('shutdown keeps storage and ownership until the 
     const probe = Bun.serve({hostname:${JSON.stringify(host)}, port:0, fetch:()=>new Response('held')}), port = probe.port;
     const server = {...appServer(dir), port, url:'http://'+${JSON.stringify(host === '::1' ? '[::1]' : host)}+':'+port};
     // The lock and readiness are stubbed, but the port probe must observe this real listener.
-    mock.module(resolve(scripts, 'port-lock.mjs'), () => ({takePort:async()=>()=>{given++;}}));
+    lockPort(async () => () => { given++; });
     const running = await startServer(dir, server, 'test');
     const net = await import('node:net'), create = net.createServer;
     let checked; const probed = new Promise(done => {checked=done;});
@@ -775,7 +776,7 @@ test('shutdown probes only the managed address when another address holds the sa
     const other = Bun.serve({hostname:'::1', port:0, fetch:()=>new Response('other')});
     const managed = Bun.serve({hostname:'127.0.0.1', port:other.port, fetch:()=>new Response('managed')});
     managed.stop(true);
-    mock.module(resolve(scripts, 'port-lock.mjs'), () => ({takePort:async()=>()=>{given++;}}));
+    lockPort(async () => () => { given++; });
     const server = {...appServer(dir), port:other.port, url:'http://127.0.0.1:'+other.port};
     const running = await startServer(dir, server, 'test');
     try { await running.stop(); assert.equal(given, 1); }
@@ -1046,7 +1047,8 @@ const ownerProcess = `
     const ownerScript = (call) => [
       "import { mock, spyOn } from 'bun:test';",
       "import { existsSync, writeFileSync } from 'node:fs';",
-      "mock.module(" + JSON.stringify(scripts + '/port-lock.mjs') + ", () => ({ holderOf: async () => null, takePort: async () => () => {} }));",
+      "import * as portLock from " + JSON.stringify(scripts + '/port-lock.mjs') + ";",
+      "mock.module(" + JSON.stringify(scripts + '/port-lock.mjs') + ", () => ({ ...portLock, holderOf: async () => null, takePort: async () => () => {} }));",
       "spyOn(globalThis, 'fetch').mockImplementation(async () => { if (!existsSync('ready.json')) throw new Error('not ready'); return new Response('ready'); });",
       "const { appServer, startServer, driveServer } = await import(" + JSON.stringify(scripts + '/verify.mjs') + ");",
       "await " + call + ";",
@@ -1190,13 +1192,15 @@ test('agent --test reports a crash between passing tests on a replacement server
       return fn(running);
     },options)}));
     let opened=0;
-    mock.module(at('agent-session.mjs'),()=>({clockSpan(){},open:async()=>{
+    const session={...await import(at('agent-session.mjs'))};
+    mock.module(at('agent-session.mjs'),()=>({...session,open:async()=>{
       if(++opened===2){assert.equal(children.length,2);writeFileSync(dir+'/replacement','passed');}
       return {host:'web',now:0,carrier:{reset:async()=>{}},clock:async()=>({}),
         state:async()=>({mutationRequests:0,resources:{},background:{done:0,failed:0}}),
         op:async()=>({clock:0,nodes:[],lines:[]}),logs:async()=>({lines:[]}),close:async()=>{}};
     }}));
-    mock.module(at('evidence.mjs'),()=>({recordRun(){}}));
+    const evidence={...await import(at('evidence.mjs'))};
+    mock.module(at('evidence.mjs'),()=>({...evidence,recordRun(){}}));
   `);
   sourceRecord(dir);
   try {

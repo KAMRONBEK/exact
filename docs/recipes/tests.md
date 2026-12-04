@@ -27,7 +27,7 @@ test "a duplicate stays a draft and the list survives reload"
 | `clock data` · `clock settle` · `clock +5000` · `reload` | Land replies · end transitions · add 5 s · reload with same store and date. |
 | `tap "intro" drag 0 -170 over 400 hold 200` | Drag on Android and release at 600 ms. |
 | `rotate <orientation>` | [Turn the iOS simulator](ios-driving.md). |
-| `back` | Cancel a dialog, dismiss a sheet or pop a route. |
+| `back` | Cancel a dialog, dismiss a sheet, pop a route, or on Android return to the first tab from another's root. |
 | `presence allow` (`cancel`, `fail`, `lockout`, `invalidated`) | Answer the user-presence prompt. |
 | `fail`, `pass`, `hold`, `release fetch` · `drop stream` | Fail · clear · park/release · end streams. |
 | `answer fetch`, `answer stream`, `pass stream`, `answer source` | HTTP (`with 200 {…}`), streams (`event`/`bytes`/`end`/`fail`), or source answers. |
@@ -39,9 +39,8 @@ test "a duplicate stays a draft and the list survives reload"
 `expect state` compares literals or `state <path>` with `==`, `!=`, `>=`,
 `<=` or `in 0 1`. Pin `epoch` and `time-zone`. Test refusals. Open a tab first.
 
-`clock data` lands replies at the current time. `clock settle` can advance
-virtual time for host motion. For an exact time in a host-driven test,
-seek forward in ms since launch without issuing mutation requests.
+`clock data` lands replies now; `clock settle` advances virtual time for motion.
+For an exact time after settling, seek in ms since launch without mutations:
 
 ```text
   clock settle

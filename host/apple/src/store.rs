@@ -30,6 +30,7 @@ use shared_secrets::{secret_directory, secret_namespace, SecretBackend};
 /// Keychain, not in it — a cache of settled data, any resource's name a
 /// key, read in one listing at launch.
 pub(crate) const KEPT: &str = "exact.kept";
+pub(crate) const WATCH_SCOPE: &str = "exact.watch";
 
 /// The kv scope persisted states live in where they are not the app's
 /// `UserDefaults` (LLP 1116 D5, [`Prefs`]).
@@ -51,13 +52,10 @@ impl Prefs {
     /// Where `app_id`'s persisted states live, as [`endow_for`] decides
     /// its other stores.
     pub fn of(app_id: &str) -> Prefs {
-        let agent = std::env::var_os("EXACT_AGENT").is_some();
-        let store = std::env::var("EXACT_STORE").unwrap_or_default();
-        let memory = (agent && store != "real") || store == "memory";
         if cfg!(test)
             || cfg!(not(target_vendor = "apple"))
             || app_id.is_empty()
-            || memory
+            || memory_store_requested()
             || group_root(app_id).is_some()
         {
             Prefs::Kv
@@ -116,9 +114,7 @@ pub fn endow(grants: &str) -> Result<Bindings, String> {
 /// scratch tree (files, not the Keychain).
 pub fn endow_for(grants: &str, app_id: &str) -> Result<Bindings, String> {
     let mut host = Host::new();
-    let agent = std::env::var_os("EXACT_AGENT").is_some();
-    let store = std::env::var("EXACT_STORE").unwrap_or_default();
-    let memory = (agent && store != "real") || store == "memory";
+    let memory = memory_store_requested();
     if let Some(root) = group_root(app_id) {
         host = host.with_kv_store(Box::new(ibex2::kv::FileStore::new(root.join("kv"))));
         #[cfg(target_vendor = "apple")]
@@ -151,6 +147,11 @@ pub fn endow_for(grants: &str, app_id: &str) -> Result<Bindings, String> {
             .with_kv_store(Box::new(ibex2::kv::MemoryStore::new()));
     }
     endow_in(host, grants)
+}
+
+pub(crate) fn memory_store_requested() -> bool {
+    let store = std::env::var("EXACT_STORE").unwrap_or_default();
+    store == "memory" || (std::env::var_os("EXACT_AGENT").is_some() && store != "real")
 }
 
 #[cfg(any(target_vendor = "apple", test))]
@@ -214,7 +215,7 @@ impl ibex2::secrets::SecretStore for Shared {
 pub(crate) fn endow_in(host: Host, grants: &str) -> Result<Bindings, String> {
     // Appended, so an error's line number is the app's own.
     let spec = format!(
-        "{}\nstorage.kv {KEPT}\nstorage.kv {STATE}\nstorage.kv exact.watch\n{}",
+        "{}\nstorage.kv {KEPT}\nstorage.kv {STATE}\nstorage.kv {WATCH_SCOPE}\n{}",
         exact_runner::io_grants(grants),
         crate::presence_secrets::scopes(),
     );
@@ -541,12 +542,12 @@ impl Platform {
 
     pub(crate) fn watch_meta(&self, key: &str) -> Result<Option<Vec<u8>>, String> {
         self.kv
-            .get("exact.watch", key)
+            .get(WATCH_SCOPE, key)
             .map_err(|_| "watch metadata read failed".into())
     }
     pub(crate) fn watch_put_meta(&self, key: &str, value: &[u8]) -> Result<(), String> {
         self.kv
-            .set("exact.watch", key, value)
+            .set(WATCH_SCOPE, key, value)
             .map_err(|_| "watch metadata write failed".into())
     }
     pub(crate) fn watch_presence(&self, name: &str) -> Result<bool, String> {

@@ -1176,7 +1176,8 @@ test('an anchor past the end keeps its overshoot, as the runner\'s does', async 
 
 // @ref runner/src/instance/collection/index_report_tests.rs: a row the report measures for the first time yields the
 // place to the next row the port shows, its top at the port's top included; one the report does not list keeps it, as
-// does a listed row with no other to yield to; a new estimate marks the rows it does not keep.
+// does a listed row with no other to yield to; at a new estimate a row it keeps, or one with a measured or recalled
+// size, keeps its size and mark, and any other takes the estimate (`a_row_is_estimated_until_a_layout_measures_it`).
 test('a report anchors past a row it measures for the first time, as the runner\'s does', async () => {
   const result = await evaluate(`(async () => {
     const port = document.createElement('div');
@@ -1206,9 +1207,9 @@ test('a report anchors past a row it measures for the first time, as the runner\
     // A first-measured row whose top is exactly the port's yields the place too: k1 stays 10 px below the top
     const at = new C(10); at.replace(keys); keys.forEach(k => at.setMeasured(k, at.token(k), 20)); at.replace(['k0', 'new', ...keys.slice(1)]);
     const atTop = at.anchorReported(20, 30, false, ['new']); at.setMeasured('new', at.token('new'), 30);
-    return { above: restored(5, ['new']), unlisted: restored(5, []), pixel: restored(0.33, ['new']), all: [all.row, fresh.restoreAnchor(all, 30)], guess: marked.guess, lead: [leadRow, lead.anchorReported(116, 100, false, ['k0', 'k2']).row], atTop: at.restoreAnchor(atTop, 30), cards: cards.anchorReported(10, 100, false, ['k0', 'k2']).row };
+    return { above: restored(5, ['new']), unlisted: restored(5, []), pixel: restored(0.33, ['new']), all: [all.row, fresh.restoreAnchor(all, 30)], guess: marked.guess, sizes: marked.h, lead: [leadRow, lead.anchorReported(116, 100, false, ['k0', 'k2']).row], atTop: at.restoreAnchor(atTop, 30), cards: cards.anchorReported(10, 100, false, ['k0', 'k2']).row };
   })()`);
-  expect(result).toEqual({ above: 25, unlisted: 5, pixel: 20.33, all: [0, 5], guess: [true, false, true, true, true, true], lead: [1, 3], atTop: 40, cards: 3 });
+  expect(result).toEqual({ above: 25, unlisted: 5, pixel: 20.33, all: [0, 5], guess: [true, false, false, false, false, false], sizes: [12, 20, 20, 20, 20, 20], lead: [1, 3], atTop: 40, cards: 3 });
 }, 60_000);
 
 // @ref mod.rs `first_measured` and runner/tests/it/end_anchor.rs `a_row_measured_again_taller_keeps_its_readers_place` and

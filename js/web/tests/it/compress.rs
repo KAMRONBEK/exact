@@ -274,7 +274,7 @@ fn transformed(engine: &str, realm: &str, t: &serde_json::Value) {
 
 const PROBE: &str = r#"
 import { Cdp } from './scripts/agent.mjs';
-import { chromium } from './scripts/agent-launch.mjs';
+import { chromium, webkitHome } from './scripts/agent-launch.mjs';
 const { executable: browserExecutable, unavailable: browserMissing } = chromium();
 if (browserMissing) { console.log(`missing chrome: ${browserMissing}`); process.exit(0); }
 import { webHostFiles } from './scripts/app.mjs';
@@ -501,13 +501,13 @@ try {
     // in IndexedDB, which a picked entry is (LLP 1069.002 D5).
     const dir = mkdtempSync(resolve(tmpdir(), `exact-compress-${name}-`));
     let context;
-    try { context = await playwright[name].launchPersistentContext(dir); }
+    try { context = await playwright[name].launchPersistentContext(dir, name === 'webkit' ? webkitHome(dir) : {}); }
     catch (error) { reports[name] = { unavailable: String(error.message).split('\n')[0] }; rmSync(dir, { recursive: true, force: true }); continue; }
     try {
       const page = context.pages()[0] ?? await context.newPage();
       await page.goto(origin + '/');
       reports[name] = JSON.parse(await page.evaluate(expression));
-    } finally { await context.close(); rmSync(dir, { recursive: true, force: true }); }
+    } finally { try { await context.close(); } finally { rmSync(dir, { recursive: true, force: true }); } }
   }
 } finally {
   server.closeAllConnections(); server.close();

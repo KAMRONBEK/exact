@@ -3,7 +3,7 @@
 //! and a walk sample. The last output is the reproducing receipt.
 
 use crate::script::{Case, Event, Scripted};
-use crate::{expectations_on, leanrun, oracle, work_dir, Verdict};
+use crate::{leanrun, oracle, work_dir, Verdict};
 use contract_syntax::Span;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -319,21 +319,17 @@ pub fn run(file: &Path, options: &Options) -> Result<bool, String> {
             println!("{}", format_authored_failure(case, &l.steps, failure, &map));
             ok = false;
         }
-        let expect = expect_results
-            .get(i)
-            .cloned()
-            .unwrap_or_else(|| expectations_on(&l.scripted, &plan, rust).map_err(|e| (0, e)));
-        if let Err((step, e)) = expect {
-            if poison.as_ref().is_none_or(|f| step < f.event) {
+        // A walk and a stored variant carry no expectation, so only the
+        // scripts run with theirs above have a result.
+        if let Some(Err(unmet)) = expect_results.get(i) {
+            if poison.as_ref().is_none_or(|f| unmet.step < f.event) {
                 if own_data {
-                    println!("FAIL {}: {e}", case.name);
+                    println!("FAIL {}: {unmet}", case.name);
                     ok = false;
                 } else {
                     println!(
                         "NOTE {}: with the oracle's data, {}",
-                        case.name,
-                        e.split_once("; the runner shows")
-                            .map_or(e.as_str(), |(h, _)| h)
+                        case.name, unmet.summary
                     );
                 }
             }
@@ -1286,15 +1282,15 @@ fn print_property(
 
 /// First refused boot or poisoned commit in a runner observation (LLP 1151 D2).
 #[derive(Debug, PartialEq, Eq)]
-struct AuthoredFailure<'a> {
+pub(crate) struct AuthoredFailure<'a> {
     /// 0 for boot, else 1-based index into `case.events`.
-    event: usize,
+    pub(crate) event: usize,
     due: bool,
     ran: Option<&'a str>,
-    reason: &'a str,
+    pub(crate) reason: &'a str,
 }
 
-fn authored_failure(lines: &[String]) -> Option<AuthoredFailure<'_>> {
+pub(crate) fn authored_failure(lines: &[String]) -> Option<AuthoredFailure<'_>> {
     for (chunk, step) in crate::chunks(lines).into_iter().enumerate() {
         let reason_after = |i: usize| step.get(i + 1).and_then(|l| l.strip_prefix("# "));
         let mut outcome = None;

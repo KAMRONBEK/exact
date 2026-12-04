@@ -13,6 +13,7 @@ export { exact2Placeholders } from './update-manifests.mjs';
 import { appCrates, notAMember } from '../scripts/cargo-check.mjs';
 import { installedFileDependencies } from '../scripts/file-dependencies.mjs';
 import { APPLE_BUILD_SCRIPT, EARLIER_APPLE_BUILD_SCRIPT } from '../scripts/linked-plan.mjs';
+import { androidDependencyNotice } from '../scripts/android-maven.mjs';
 // Snapback's client (snapback4/) is optional: a checkout without it builds every app that does not mount it.
 const snapbackDevice = existsSync(new URL('../snapback4/web/device-build.mjs', import.meta.url)) ? await import('../snapback4/web/device-build.mjs') : null;
 const NO_SNAPBACK = 'this checkout has no Snapback client (snapback4/), so it cannot wire an app to Snapback';
@@ -1109,13 +1110,16 @@ function updateNotes(dir, name, options = {}) {
   return changed;
 }
 
-/** The launcher bootstraps its local checkout link before loading any checkout code (LLP 1086 D5). */
-function commandsFor(dir, name, {game = false} = {}) {
-  const pinned = `.bun-${JSON.parse(readFileSync(resolve(ROOT, 'package.json'), 'utf8')).packageManager.replace('bun@', '')}/bin/bun`;
-  const old = existsSync(resolve(dir, 'exact.mjs')) ? readFileSync(resolve(dir, 'exact.mjs'), 'utf8') : '';
-  const seed = /const seed = ("(?:\\.|[^"\\])*");/.exec(old)?.[1] ?? JSON.stringify(checkoutSeed(dir));
+function checkoutHead() {
   const head = spawnSync('git', ['-C', ROOT, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).stdout?.trim();
-  const commit = /^[0-9a-f]{40}$/.test(head ?? '') ? head : null;
+  return /^[0-9a-f]{40}$/.test(head ?? '') ? head : null;
+}
+
+/** The launcher bootstraps its local checkout link before loading any checkout code (LLP 1086 D5). */
+function commandsFor(dir, name, { game = false, previous, commit = checkoutHead() } = {}) {
+  const pinned = `.bun-${JSON.parse(readFileSync(resolve(ROOT, 'package.json'), 'utf8')).packageManager.replace('bun@', '')}/bin/bun`;
+  if (previous === undefined) previous = existsSync(resolve(dir, 'exact.mjs')) ? readFileSync(resolve(dir, 'exact.mjs'), 'utf8') : '';
+  const seed = /const seed = ("(?:\\.|[^"\\])*");/.exec(previous)?.[1] ?? JSON.stringify(checkoutSeed(dir));
   return `#!/bin/sh
 ':' //; if [ -n "$BUN" ]; then exec "$BUN" "$0" "$@"; elif [ -x "$HOME/${pinned}" ]; then exec "$HOME/${pinned}" "$0" "$@"; elif command -v bun >/dev/null 2>&1; then exec bun "$0" "$@"; elif [ -x "$HOME/.bun/bin/bun" ]; then exec "$HOME/.bun/bin/bun" "$0" "$@"; else exec bun "$0" "$@"; fi
 // ${name}'s commands: \`bun exact.mjs --help\` lists the verbs. The seed only discovers the local checkout.
@@ -1149,11 +1153,20 @@ process.exit(await run({ dir: import.meta.dir, name: ${JSON.stringify(name)},${g
 `;
 }
 
-function writeCommands(dir, name, options) {
-  const file = resolve(dir, 'exact.mjs'), next = commandsFor(dir, name, options);
+function writeCommands(dir, name, { game = false, deferNotice = null } = {}) {
+  const file = resolve(dir, 'exact.mjs');
   const previous = existsSync(file) ? readFileSync(file, 'utf8') : '';
+  const commit = checkoutHead();
+  const next = commandsFor(dir, name, { game, previous, commit });
   if (previous === next) return [];
+  const oldCommit = /^const commit = "([0-9a-f]{40})";$/m.exec(previous)?.[1] ?? null;
+  const advise = () => {
+    const notice = androidDependencyNotice(dir, ROOT, oldCommit, commit);
+    if (notice) console.log(notice);
+  };
   writeFileSync(file, next);
+  if (deferNotice) deferNotice(advise);
+  else advise();
   chmodSync(file, 0o755);
   return !previous || previous.includes('const seed = ') ? ['exact.mjs'] : ['exact.mjs', 'exact.mjs now bootstraps .exact/checkout'];
 }
@@ -1399,17 +1412,24 @@ function updateApp(dir, name, { without = null, with: platforms = [] } = {}) {
   writeFileSync(resolve(dir, 'rust-toolchain.toml'), readFileSync(resolve(ROOT, 'rust-toolchain.toml')));
   mkdirSync(resolve(dir, '.cargo'), { recursive: true });
   writeFileSync(resolve(dir, '.cargo/config.toml'), readFileSync(resolve(ROOT, '.cargo/config.toml')));
-  const commands = writeCommands(dir, name);
-  // `android/` is Android's alone and goes with it. The `linux/` crate serves Linux and Android's headless drive: it goes
-  // with Linux unless Android is named; otherwise a platform's keys go and the crate it shares (`apple/`) stays.
-  const named = (p) => { try { return p in (JSON.parse(readFileSync(resolve(dir, 'app.json'), 'utf8')).host ?? {}); } catch { return false; } };
-  const edits = platformEdits(dir, platforms, without, (d, p) => {
-    // Android's own crate goes with it; the Linux host it also builds (LLP 1107) stays while Linux is named, and goes
-    // with the last of the two. Another platform's keys go and the crate it shares (`apple/`) stays.
-    if (p === 'android') { const own = dropPlatform(d, 'android'); return named('linux') ? own : `${own}; ${dropPlatform(d, 'linux')}`; }
-    if (p === 'linux') return named('android') ? withoutPlatformKeys(d, p) : dropPlatform(d, p);
-    return withoutPlatformKeys(d, p);
-  });
+  let commands, edits, advise;
+  try {
+    // Write exact.mjs before platform edits so a failing write cannot remove a crate, then decide the
+    // Android lock notice from app.json once platform edits finish or roll back.
+    commands = writeCommands(dir, name, { deferNotice: fn => { advise = fn; } });
+    // `android/` is Android's alone and goes with it. The `linux/` crate serves Linux and Android's headless drive: it goes
+    // with Linux unless Android is named; otherwise a platform's keys go and the crate it shares (`apple/`) stays.
+    const named = (p) => { try { return p in (JSON.parse(readFileSync(resolve(dir, 'app.json'), 'utf8')).host ?? {}); } catch { return false; } };
+    edits = platformEdits(dir, platforms, without, (d, p) => {
+      // Android's own crate goes with it; the Linux host it also builds (LLP 1107) stays while Linux is named, and goes
+      // with the last of the two. Another platform's keys go and the crate it shares (`apple/`) stays.
+      if (p === 'android') { const own = dropPlatform(d, 'android'); return named('linux') ? own : `${own}; ${dropPlatform(d, 'linux')}`; }
+      if (p === 'linux') return named('android') ? withoutPlatformKeys(d, p) : dropPlatform(d, p);
+      return withoutPlatformKeys(d, p);
+    });
+  } finally {
+    advise?.();
+  }
   const manifest = readFileSync(resolve(dir, 'Cargo.toml'), 'utf8');
   const block = `[patch.crates-io]\n${patchLines(dir).join('\n')}\n`;
   // The table runs from its header to the next header; its trailing blank line stays.

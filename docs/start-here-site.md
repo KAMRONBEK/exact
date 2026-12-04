@@ -19,8 +19,11 @@ rendered ahead or per request, sent whole, then a small script for its links and
   `border-bottom="1px solid var(--line)"`. A bare number is pixels; quote units and
   keywords. `row` and `column` are a flex `view`, `view` a `div`. `style Card` with its rows,
   then `class=Card`, is a class.
-- **A design's tokens** come in with `bun exact.mjs forma import css tokens.css`, which
-  writes `app.forma`; a row names one as `var(--ink)` or `ink`, also inside `calc()`.
+- **A design's tokens** live in `app.forma` by default. Import CSS custom properties
+  under `:root` and dark overrides under `@media (prefers-color-scheme: dark)` with
+  `bun exact.mjs forma import css tokens.css`. For shadcn or Tailwind stylesheets,
+  use the [theme import guide](contract-for-agents.md#importing-a-shadcn-or-tailwind-theme).
+  A row names a token as `var(--ink)` or `ink`, including inside `calc()`.
 - **A page is a route**, so Back, reload, a shared link and a new tab work.
 - **The page's colour is the root's `background-color`**, on the `App` view's outermost node. The
   browser paints it wherever the page does not reach: behind an iPhone's status bar, in the
@@ -105,6 +108,9 @@ A route's entry `e` (from `for e in stack(nav)`) has `e.name`, `e.id` and `e.par
 `top(nav)` is the page shown. `path("item", id)` writes a route's path, `go(nav, url)` follows
 a link, `replace(nav, url)` changes the location in place, `searchParam(top(nav), "q")` reads
 the query and `fragment(top(nav))` what follows `#`.
+
+An `href` such as `"about"` or `"./about"` points to `/about` from every page.
+If the site is mounted at `/app/`, both point to `/app/about`.
 
 - **Syntax.** Indent with spaces. Subtract with spaces (`a - b`): names hold hyphens. A view
   chooses with `if`/`else` and repeats with `for x in xs key=x.id`; there is no `form` (a

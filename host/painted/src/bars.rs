@@ -236,6 +236,7 @@ impl<D: DataSource> Host<D> {
             BTreeMap::new(),
             BTreeMap::new(),
         );
+        let (mut kept_tablist, mut tracked_tablist) = (None, None);
         if let (Some(root), Some((above, below, foot))) = (root, room) {
             let back = kernel
                 .node(root)
@@ -313,14 +314,20 @@ impl<D: DataSource> Host<D> {
             // whole window, clear an authored custom tablist (`appearance="none"`)
             // of the window's unsafe edges it reaches, as iOS does (LLP 1123 D1).
             if self.navigation.bars.whole_auto {
-                if let Some(tablist) = authored_tablist {
+                if let Some(tablist) =
+                    authored_tablist.filter(|id| !all.iter().any(|stack| stack.contains(id)))
+                {
                     if let Some(n) = kernel.node(tablist) {
-                        let (x, y) = page_origin(tablist);
-                        let (left, right) = sides(x, x + n.frame.width);
-                        let (top, bottom) = vertical(y, y + n.frame.height);
-                        let cover = [top, right, bottom, left];
-                        if cover != [0.0; 4] {
-                            wanted.insert(tablist, HostCover::Edges(cover));
+                        tracked_tablist = Some((tablist, n.frame));
+                        if n.frame.width > 0.0 && n.frame.height > 0.0 {
+                            let (x, y) = (n.frame.x, n.frame.y);
+                            let (left, right) = sides(x, x + n.frame.width);
+                            let (top, bottom) = vertical(y, y + n.frame.height);
+                            let cover = [top, right, bottom, left];
+                            if cover != [0.0; 4] {
+                                wanted.insert(tablist, HostCover::Edges(cover));
+                                kept_tablist = Some(tablist);
+                            }
                         }
                     }
                 }
@@ -483,9 +490,10 @@ impl<D: DataSource> Host<D> {
             wanted.insert(*id, cover);
         }
         // Under the owner layout each route's update carries the band its bars take, which its content root clears
-        // (LLP 1123 D2, D3): no cover pads an owner, and what a bar or the shell takes whole stays taken
+        // (LLP 1123 D2, D3): no cover pads an owner, while what a bar or the shell takes whole and non-owner
+        // page chrome (an authored custom tablist under `viewport-fit="auto"`, D1) keep theirs
         if self.runner.kernel().owner_layout() {
-            wanted.retain(|_, cover| *cover == HostCover::Whole);
+            wanted.retain(|id, cover| *cover == HostCover::Whole || Some(*id) == kept_tablist);
         }
         let bars = &mut self.navigation.bars;
         let owner_layout = self.runner.kernel().owner_layout();
@@ -493,6 +501,7 @@ impl<D: DataSource> Host<D> {
         bars.routes = routes;
         bars.bands = bands;
         bars.sheet_modals = sheet_modals;
+        bars.authored_tablist = tracked_tablist;
         (bars.root, bars.tabs, bars.stacks, bars.chrome) = (root, tabs, stacks, chrome);
         let held_locals = std::mem::replace(&mut bars.locals, locals);
         let before = std::mem::replace(&mut bars.covers, wanted);

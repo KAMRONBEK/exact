@@ -8,14 +8,34 @@ struct SearchFocusFailed: Error, CustomStringConvertible {
     let description: String
 }
 
+/// A child view controller, which UIKit tells of its parent's appearance
+/// (https://developer.apple.com/documentation/uikit/uiviewcontroller/shouldautomaticallyforwardappearancemethods).
+private final class AppearanceWitness: UIViewController {
+    private(set) var appeared = false
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        appeared = true
+    }
+}
+
 extension XCTestCase {
-    /// Gives `search`'s field the keys and waits until they rest, returning the field that edits: the search bar's
+    /// Opens the search of `controller`'s navigation item and gives its field the keys once UIKit has told
+    /// `controller` it appeared, then waits until the keys rest, returning the field that edits: the search bar's
     /// field as it reads at each moment (it may take a new one as the search opens, as on the folded iPhone Duo),
     /// first responder with docked keys, both frames unchanged for half a second. Where keys that come up for a field
     /// focused in code go again, a real tap gives them, as a finger's does: on the field, or, where UIKit shows it
     /// collapsed to a control (the folded Duo's toolbar search), on that control, each only where it takes the touch.
+    ///
+    /// On iOS 26.5 UIKit leaves a toolbar's search field that takes the keys before its controller's `viewDidAppear`
+    /// in the bottom bar, under the keys, for as long as it edits: 15 of 22 on an iPhone 17 simulator, hand-built
+    /// `UISearchController`s among them, and none of 74 that took them after it. iOS 27.0 carried all 12 that took
+    /// them before it.
     @discardableResult
-    func focusSearch(_ search: UISearchController, within scope: UIView, in window: UIWindow, sampler: KeyboardSampleIOS, touch: TouchRunner?) throws -> UITextField {
+    func focusSearch(of controller: UIViewController, within scope: UIView, in window: UIWindow, sampler: KeyboardSampleIOS, touch: TouchRunner?) throws -> UITextField {
+        let search = try XCTUnwrap(controller.navigationItem.searchController, "the controller's navigation item has no search")
+        waitForAppearance(of: controller)
+        search.isActive = true
         _ = search.searchBar.searchTextField.becomeFirstResponder()
         if let editing = searchRests(search, in: window, sampler: sampler, within: 4) { return editing }
         guard let touch else { throw SearchFocusFailed(description: "the keys did not rest under the search's field focused in code, and no touch runner can tap it") }
@@ -40,6 +60,22 @@ extension XCTestCase {
             throw SearchFocusFailed(description: "the keys did not rest under the search's field after a real tap at \(shown) (field \(search.searchBar.searchTextField.convert(search.searchBar.searchTextField.bounds, to: window)), first responder \(search.searchBar.searchTextField.isFirstResponder), keys \(String(describing: sampler.sample?.frame)))")
         }
         return editing
+    }
+
+    /// Waits until UIKit has told `controller` it appeared, which a child added to it hears: with it, or a few turns
+    /// after it is added where `controller` has appeared already.
+    private func waitForAppearance(of controller: UIViewController) {
+        let witness = AppearanceWitness()
+        controller.addChild(witness)
+        witness.view.isHidden = true
+        controller.view.addSubview(witness.view)
+        witness.didMove(toParent: controller)
+        defer {
+            witness.willMove(toParent: nil)
+            witness.view.removeFromSuperview()
+            witness.removeFromParent()
+        }
+        waitFor("UIKit shows the search's controller") { witness.appeared }
     }
 
     /// The search bar's field within `seconds`, once it is first responder in `window` with docked keys and both

@@ -290,6 +290,14 @@ impl NativeEnds {
 }
 #[cfg(windows)]
 impl Touches {
+    pub(super) fn has_cancel(&self) -> bool {
+        self.ends
+            .borrow()
+            .pending
+            .iter()
+            .any(|&(_, phase)| phase == Phase::Cancelled)
+    }
+
     #[allow(unsafe_code)]
     pub(super) fn observe(&self, window: isize) -> Result<(), String> {
         use std::rc::Rc;

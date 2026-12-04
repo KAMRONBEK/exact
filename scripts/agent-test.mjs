@@ -13,7 +13,7 @@ import { evaluateDragCheckpoints, planDragStep } from './agent-drag-during.mjs';
 import { dragExpectation } from './agent-drag-out.mjs';
 import { equalJson } from '../host/web-js/declared-values.js';
 import { compareBox, samplePoints } from './agent-compare.mjs';
-import { perfDelta } from './agent-inspect.mjs';
+import { perfDelta, readBox } from './agent-inspect.mjs';
 import { compareWithFreshBuild } from './agent-rebuild.mjs';
 import { backendClock, backendClockNote, backendHead } from './agent-backend-clock.mjs';
 import { driveStore, faultSpecOf, launchFacts, unsupportedPlatformView } from './agent-launch.mjs';
@@ -126,8 +126,10 @@ export async function layoutExpectation(s, nodes, st) {
     if (!n) return { message: `${said} is absent (no view carries that testId${unopenedHint(nodes)})` };
     if (n.unshown) return { message: `testId "${target}" is in the tree, but ${n.unshown}`, unshown: true };
     const space = (await s.layout(n.id)).node?.space;
-    if (!space?.viewport) return { message: `${said} is unknown: ${space?.unavailable ?? 'the host reports no box for it'}` };
-    const { x, y, w, h } = space.viewport;
+    let box;
+    try { box = readBox(space?.viewport, n.id); } catch (e) { return { message: `${said} is unknown: ${e.message}` }; }
+    if (!box) return { message: `${said} is unknown: ${space?.unavailable ?? 'the host reports no box for it'}` };
+    const { x, y, w, h } = box;
     if (dimension === 'baseline' && !Number.isFinite(space.baseline))
       return { message: `${said} is unknown: the host reports no text baseline for it` };
     const values = { baseline: space.baseline, width: w, height: h, x, left: x, y, top: y, right: x + w, bottom: y + h, centerX: x + w / 2, centerY: y + h / 2 };
@@ -151,7 +153,9 @@ async function paintExpectation(s, st, file) {
   const nodes = (await s.tree()).nodes, node = targetNode(nodes, st.target);
   if (!node) return `no view carries testId "${st.target}"${unopenedHint(nodes)}`;
   if (node.unshown) return `testId "${st.target}" is in the tree, but ${node.unshown}`;
-  const space = (await s.layout(node.id)).node?.space, box = space?.viewport;
+  const space = (await s.layout(node.id)).node?.space;
+  let box;
+  try { box = readBox(space?.viewport, node.id); } catch (e) { return e.message; }
   if (!box) return space?.unavailable ?? `the host reports no viewport box for "${st.target}"`;
   if (st.op === 'expect-screenshot') return compareBox(s, box, resolve(dirname(file), st.reference));
   if (!(st.x >= 0 && st.x < box.w && st.y >= 0 && st.y < box.h))

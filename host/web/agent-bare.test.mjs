@@ -186,13 +186,13 @@ test('driver deadlines release their timer on success, rejection and timeout', a
 test('the wasm agent loads its input helpers once and keeps settled reads synchronous', async () => {
   const source = readFileSync(new URL('./wasm/agent.js', import.meta.url), 'utf8');
   const declaration = name => glueDeclarations(source, [name]);
-  let finish, loads = 0;
+  const loads = [];
+  const input = Promise.withResolvers();
   const context = vm.createContext({
-    host: {}, stageLoaded: () => true, agentMode: false, agentNow: request => ({ op: request.op }),
+    host: {}, stageLoaded: () => true, agentMode: true, gpuInPlay: () => false, agentNow: request => ({ op: request.op }),
     loadAfterPaint: (file, exported) => {
-      expect([file, exported]).toEqual(['./agent-input.js', 'agentInput']);
-      loads++;
-      return new Promise(resolve => { finish = resolve; });
+      loads.push([file, exported]);
+      return exported === 'agentInput' ? input.promise : Promise.reject(new Error(`unavailable module: ${file}`));
     },
   });
   vm.runInContext(`let guestOutline, guestTap, guestType, reveal, backButton, viewBox, layoutBoxes, scrollRange, agentInputLoading;
@@ -201,10 +201,10 @@ ${declaration('agent')}
 this.agent = agent; this.ready = agentInputReady;`, context);
   const ready = context.ready(), first = context.agent({ op: 'tree' });
   expect(typeof first.then).toBe('function');
-  finish({ ...agentInput, watchGlides() {} });
-  await ready;
+  input.resolve({ ...agentInput, watchGlides() {} });
+  await Promise.all([ready, first]);
   expect(context.host.textBaseline).toBe(textBaseline);
   expect(await first).toEqual({ op: 'tree' });
   expect(context.agent({ op: 'layout' })).toEqual({ op: 'layout' });
-  expect(loads).toBe(1);
+  expect(loads).toEqual([['./agent-input.js', 'agentInput']]);
 });

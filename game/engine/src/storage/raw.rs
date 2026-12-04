@@ -17,7 +17,7 @@ struct Descriptor {
     drop_in_place: unsafe fn(*mut u8),
     write: unsafe fn(*mut u8, &mut dyn Writer),
     read_new: unsafe fn(*mut u8, &mut dyn Reader) -> Result<(), DataError>,
-    equal: unsafe fn(*mut u8, *mut u8) -> bool,
+    equal: unsafe fn(*mut u8, *mut u8, &mut Vec<u8>) -> bool,
     moving: unsafe fn(*mut u8, Now) -> bool,
     settle: unsafe fn(*mut u8, Now) -> Option<u64>,
 }
@@ -40,7 +40,7 @@ impl Descriptor {
                 unsafe { p.cast::<C>().write(value) };
                 Ok(())
             },
-            equal: |a, b| unsafe { data_equal(&*a.cast::<C>(), &*b.cast::<C>()) },
+            equal: |a, b, scratch| unsafe { data_equal(&*a.cast::<C>(), &*b.cast::<C>(), scratch) },
             moving: |p, now| unsafe { &*p.cast::<C>() }.moving(now),
             settle: |p, now| unsafe { &*p.cast::<C>() }.settle_tick(now),
         }
@@ -50,39 +50,9 @@ impl Descriptor {
 trait ByteSink {
     fn push(&mut self, bytes: &[u8]);
 }
-struct RecordSink {
-    stack: [u8; 256],
-    len: usize,
-    heap: Vec<u8>,
-}
-impl RecordSink {
-    fn new() -> Self {
-        Self {
-            stack: [0; 256],
-            len: 0,
-            heap: Vec::new(),
-        }
-    }
-    fn as_slice(&self) -> &[u8] {
-        if self.heap.is_empty() {
-            &self.stack[..self.len]
-        } else {
-            &self.heap
-        }
-    }
-}
-impl ByteSink for RecordSink {
+impl ByteSink for &mut Vec<u8> {
     fn push(&mut self, bytes: &[u8]) {
-        if self.heap.is_empty() && self.len + bytes.len() <= self.stack.len() {
-            self.stack[self.len..self.len + bytes.len()].copy_from_slice(bytes);
-            self.len += bytes.len();
-        } else {
-            if self.heap.is_empty() {
-                self.heap.reserve(self.len + bytes.len());
-                self.heap.extend_from_slice(&self.stack[..self.len]);
-            }
-            self.heap.extend_from_slice(bytes);
-        }
+        self.extend_from_slice(bytes);
     }
 }
 struct CompareSink<'a> {
@@ -183,10 +153,13 @@ impl<S: ByteSink> Writer for CanonicalWriter<S> {
         self.0.push(&[23]);
     }
 }
-fn data_equal<C: Data>(a: &C, b: &C) -> bool {
-    let mut rec = CanonicalWriter(RecordSink::new());
+/// Compares canonical encodings. `scratch` holds `a`'s; reusing it keeps a
+/// resting present free of allocation once it has grown to the largest row.
+fn data_equal<C: Data>(a: &C, b: &C, scratch: &mut Vec<u8>) -> bool {
+    scratch.clear();
+    let mut rec = CanonicalWriter(&mut *scratch);
     a.write(&mut rec);
-    let expected = rec.0.as_slice();
+    let expected = scratch.as_slice();
     let mut cmp = CanonicalWriter(CompareSink {
         expected,
         pos: 0,
@@ -254,6 +227,8 @@ pub(crate) struct RawStorage {
     pub(super) mask: Vec<u64>,
     staged_mask: Vec<u64>,
     staging: bool,
+    // The canonical encoding of the staged row an insert compares against.
+    canonical: Vec<u8>,
     len: usize,
     pub(super) holds: Holds,
     revision: Cell<u64>,
@@ -277,6 +252,7 @@ impl RawStorage {
             mask: vec![],
             staged_mask: vec![],
             staging: false,
+            canonical: vec![],
             len: 0,
             holds: Holds::default(),
             revision: Cell::new(0),
@@ -488,7 +464,7 @@ impl RawStorage {
             let slot = self.ptr(index);
             // SAFETY: `staged_mask` owns an initialized value at `slot`, and
             // `value` is a disjoint initialized value of the same descriptor.
-            let unchanged = unsafe { (self.desc.equal)(slot, value) };
+            let unchanged = unsafe { (self.desc.equal)(slot, value, &mut self.canonical) };
             if unchanged {
                 self.staged_mask[word] &= !bit;
                 self.mask[word] |= bit;
@@ -579,6 +555,7 @@ impl RawStorage {
             + self.pages.capacity() * std::mem::size_of::<Option<Bytes>>()
             + self.counts.capacity() * std::mem::size_of::<usize>()
             + self.empty_presents.capacity()
+            + self.canonical.capacity()
             + (self.generations.capacity()
                 + self.rows.capacity()
                 + self.runs.capacity()

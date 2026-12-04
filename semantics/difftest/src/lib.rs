@@ -709,6 +709,38 @@ pub(crate) fn fold_due(lines: &[String]) -> Vec<String> {
     out
 }
 
+/// What ended a runner that is not live, as a failed expectation's detail:
+/// the first refused boot or poisoned commit its observation printed (LLP
+/// 1151 D2).
+fn ended(observation: &[String]) -> String {
+    let end = verify::authored_failure(observation)
+        .expect("a runner that is not live printed what ended it");
+    match end.event {
+        0 => format!(" (the runner never booted: {})", end.reason),
+        at => format!(" (the runner was poisoned at step {at}: {})", end.reason),
+    }
+}
+
+/// An expectation that does not hold.
+pub(crate) struct Unmet {
+    /// The event it follows; 0 is boot.
+    pub(crate) step: usize,
+    /// Where it is, what it asks and what it met instead.
+    pub(crate) summary: String,
+    /// What the runner printed for that event.
+    shows: Vec<String>,
+}
+
+impl std::fmt::Display for Unmet {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.summary)?;
+        if self.shows.is_empty() {
+            return Ok(());
+        }
+        write!(f, "; the runner shows:\n  {}", self.shows.join("\n  "))
+    }
+}
+
 /// Check a corpus case's `expect` lines against the runner's live tree and observation.
 pub fn expectations(s: &Scripted) -> Result<(), String> {
     let plan = compile(&s.case)?;
@@ -722,23 +754,24 @@ pub fn expectations(s: &Scripted) -> Result<(), String> {
 /// its oracle transcript, and the result of checking `s.items`'s `expect` lines
 /// against the live runner tree (for `expect text` / `expect tree`, matching
 /// `scripts/agent-test.mjs` `textOf` / `targetNode`; #3019) and canonical
-/// state lines (for `expect state`).
+/// state lines (for `expect state`). None holds once a refused boot or a
+/// poisoned commit has ended the run.
 pub fn run_with_expectations(
     s: &Scripted,
     plan: &exact_plan::Plan,
     oracle: oracle::Oracle,
 ) -> (Vec<String>, oracle::Oracle, Result<(), String>) {
     let (out, data, res) = run_expectations(s, plan, oracle);
-    (out, data, res.map_err(|(_, e)| e))
+    (out, data, res.map_err(|unmet| unmet.to_string()))
 }
 
-/// [`run_with_expectations`], returning the 0-based event step of the first
-/// failed expectation alongside its message.
+/// [`run_with_expectations`], returning the first failed expectation in its
+/// parts.
 pub(crate) fn run_expectations(
     s: &Scripted,
     plan: &exact_plan::Plan,
     oracle: oracle::Oracle,
-) -> (Vec<String>, oracle::Oracle, Result<(), (usize, String)>) {
+) -> (Vec<String>, oracle::Oracle, Result<(), Unmet>) {
     let (mut driver, mut out) = observe::Driver::new(plan.clone(), oracle);
     if s.items.is_empty() && !s.case.events.is_empty() {
         for e in &s.case.events {
@@ -748,7 +781,7 @@ pub(crate) fn run_expectations(
     }
     let mut step_range = 0..out.len();
     let mut k = 0usize;
-    let mut first_err: Option<(usize, String)> = None;
+    let mut first_err: Option<Unmet> = None;
     for item in &s.items {
         match item {
             Item::Event(e) => {
@@ -770,7 +803,11 @@ pub(crate) fn run_expectations(
             Item::Observe(_) => {}
             Item::Settle { .. } | Item::Until { .. } => {
                 if first_err.is_none() {
-                    first_err = Some((k, "clock step was not expanded".into()));
+                    first_err = Some(Unmet {
+                        step: k,
+                        summary: "clock step was not expanded".into(),
+                        shows: Vec::new(),
+                    });
                 }
             }
             Item::Expect(e, span) => {
@@ -778,84 +815,43 @@ pub(crate) fn run_expectations(
                     continue;
                 }
                 let step = &out[step_range.clone()];
-                let ok = match e {
-                    Expect::State(name, comparison, values) => script::state_holds(
-                        crate::state_path::value(plan, step, name),
-                        *comparison,
-                        values,
-                    ),
-                    Expect::Text(id, v) => driver.text_of(id).as_deref() == Some(v.as_str()),
-                    Expect::Tree(id, present) => driver.has_target(id) == *present,
+                // What a failure adds to its message. Only a live runner
+                // answers: one that is not has no tree and printed no state.
+                let failed = match driver.tree() {
+                    None => Some(ended(&out)),
+                    Some(tree) => match e {
+                        Expect::State(name, comparison, values) => (!script::state_holds(
+                            crate::state_path::value(plan, step, name),
+                            *comparison,
+                            values,
+                        ))
+                        .then(String::new),
+                        Expect::Text(id, v) => {
+                            let got = tree.text_of(id);
+                            (got.as_deref() != Some(v.as_str())).then(|| match got {
+                                Some(got) => format!(" (got {})", observe::quote(&got)),
+                                None => " (absent)".into(),
+                            })
+                        }
+                        Expect::Tree(id, present) => {
+                            (tree.has_target(id) != *present).then(String::new)
+                        }
+                    },
                 };
-                if !ok {
-                    let detail = match e {
-                        Expect::Text(id, _) => match driver.text_of(id) {
-                            Some(got) => format!(" (got {})", observe::quote(&got)),
-                            None => " (absent)".into(),
-                        },
-                        _ => String::new(),
-                    };
-                    first_err = Some((
-                        k,
-                        format!(
-                            "line {}:{} after step {k}: {e:?} does not hold{detail}; the runner shows:\n  {}",
-                            span.line,
-                            span.col,
-                            step.join("\n  ")
+                if let Some(detail) = failed {
+                    first_err = Some(Unmet {
+                        step: k,
+                        summary: format!(
+                            "line {}:{} after step {k}: {e:?} does not hold{detail}",
+                            span.line, span.col
                         ),
-                    ));
+                        shows: step.to_vec(),
+                    });
                 }
             }
         }
     }
     (out, driver.into_oracle(), first_err.map_or(Ok(()), Err))
-}
-
-/// Check expectations against either evaluator's observation using the compiled shapes.
-pub fn expectations_on(
-    s: &Scripted,
-    plan: &exact_plan::Plan,
-    rust: &[String],
-) -> Result<(), String> {
-    let steps = event_steps(rust);
-    let mut k = 0;
-    for item in &s.items {
-        match item {
-            Item::Event(_) => k += 1,
-            Item::Observe(_) => {}
-            Item::Settle { .. } | Item::Until { .. } => {
-                return Err("clock step was not expanded".into());
-            }
-            Item::Expect(e, span) => {
-                let step = steps.get(k).copied().unwrap_or(&[]);
-                let ok = match e {
-                    Expect::State(name, comparison, values) => script::state_holds(
-                        crate::state_path::value(plan, step, name),
-                        *comparison,
-                        values,
-                    ),
-                    Expect::Text(id, v) => step.contains(&format!(
-                        "view {} {}",
-                        observe::quote(id),
-                        observe::quote(v)
-                    )),
-                    Expect::Tree(id, present) => {
-                        let prefix = format!("view {} ", observe::quote(id));
-                        step.iter().any(|l| l.starts_with(&prefix)) == *present
-                    }
-                };
-                if !ok {
-                    return Err(format!(
-                        "line {}:{} after step {k}: {e:?} does not hold; the runner shows:\n  {}",
-                        span.line,
-                        span.col,
-                        step.join("\n  ")
-                    ));
-                }
-            }
-        }
-    }
-    Ok(())
 }
 
 /// Every scripted case in the corpus files under `dirs`, and the files

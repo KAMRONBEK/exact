@@ -40,6 +40,15 @@ impl Fired {
     pub fn complete(&self) {
         self.pending.store(false, Ordering::Release);
     }
+    #[cfg(test)]
+    pub(crate) fn synthetic(epoch: u64, row: NativeTimer) -> Arc<Self> {
+        Arc::new(Self {
+            row,
+            epoch,
+            active: AtomicBool::new(true),
+            pending: AtomicBool::new(true),
+        })
+    }
 }
 
 impl Timers {
@@ -61,6 +70,10 @@ impl Timers {
     }
     pub fn next_delivery(&self) -> Option<f64> {
         self.deliveries.iter().map(|(due, _)| *due).reduce(f64::min)
+    }
+    #[cfg(test)]
+    pub fn len(&self) -> usize {
+        self.entries.len()
     }
     pub fn take_due(&mut self, now: f64) -> Vec<Arc<Fired>> {
         let mut ready = Vec::new();

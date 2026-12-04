@@ -23,7 +23,7 @@ import { alsoOnIPv6Loopback, appManifestDigest, appSources, buildFileCards, list
 import { sendDevBody } from '../web/compression.mjs';
 import { generationFile, generationOf, generationPath, servedFile } from '../web/generations.mjs';
 import { besidePattern } from '../web/beside.mjs';
-import { agentParameters, editQuery } from '../web/navigation/agent-parameters.js';
+import { agentParameters, editQuery } from '../web/agent-parameters.js';
 import { cargoContractReads, changedContractReads, contractReadReceipt } from '../../scripts/web-build.mjs';
 import { partitionWebRoots, webSourceRoots } from '../web/build.mjs';
 import { cargoEnvironment, shaderWatchRoots } from '../../scripts/app.mjs';
@@ -886,7 +886,7 @@ export async function devJs({ app, dist, port, host, origins, gate, lan, allowHo
     for (const dir of trees) {
       if (packages.has(dir) || !existsSync(dir)) continue;
       packages.add(dir);
-      // TypeScript and Rust discover sources within these trees.
+      // TypeScript discovers sources within these trees.
       watchers.push(watch(dir, { recursive: true }, changed(dir, /(^|\/)node_modules(\/|$)/, false)));
     }
     // Group the Contract compiler's reads and install links by their parent.

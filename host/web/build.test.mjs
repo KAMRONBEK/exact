@@ -277,31 +277,39 @@ test.each(['ready', 'missing', 'broken'])('a clean game prepares its workspace b
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
-test('web freshness follows render and GPU dependencies outside the app', () => {
+// The dev loop watches the directory roots (LLP 1153.003 D1.6).
+test('web freshness follows data, render and GPU dependencies outside the app, and no crate that only depends on the data crate', () => {
   const dir = mkdtempSync(resolve(root, 'target/web-closure-')), appDir = resolve(dir, 'app');
   const write = (path, text) => { mkdirSync(dirname(resolve(dir, path)), { recursive: true }); writeFileSync(resolve(dir, path), text); };
-  const crates = ['app/web', 'app/linux', 'app/gpu', 'app/gpu-addon', 'render-input', 'gpu-input', 'addon-input'];
+  // Each crate's directory, its package and the directory of the crate it depends on. `app/module` stands for the
+  // wrapper a build generates around the data crate: a build output that nothing the build names depends on.
+  const crates = [['app/web', 'fixture-web'], ['app/linux', 'fixture-linux', 'render-input'], ['app/gpu', 'fixture-gpu', 'gpu-input'],
+    ['app/gpu-addon', 'fixture-gpu-addon', 'addon-input'], ['app/data', 'fixture-data', 'data-input'], ['app/module', 'fixture-module', 'app/data'],
+    ...['render-input', 'gpu-input', 'addon-input', 'data-input'].map(name => [name, name])];
+  const packages = new Map(crates.map(([at, name]) => [at, name]));
   try {
-    write('Cargo.toml', `[workspace]\nresolver="2"\nmembers=${JSON.stringify(crates)}\n`);
-    for (const [i, crate] of crates.entries()) {
-      const name = i < 4 ? `fixture-${['web', 'linux', 'gpu', 'gpu-addon'][i]}` : crate;
-      const dependency = [null, 'render-input', 'gpu-input', 'addon-input'][i];
-      write(`${crate}/Cargo.toml`, `[package]\nname="${name}"\nversion="0.1.0"\nedition="2021"\n` +
-        (dependency ? `[dependencies]\n${dependency}={path="../../${dependency}"}\n` : ''));
-      write(`${crate}/src/lib.rs`, 'pub fn source() {}\n');
+    write('Cargo.toml', `[workspace]\nresolver="2"\nmembers=${JSON.stringify(crates.map(([at]) => at))}\n`);
+    for (const [at, name, needs] of crates) {
+      write(`${at}/Cargo.toml`, `[package]\nname="${name}"\nversion="0.1.0"\nedition="2021"\n` +
+        (needs ? `[dependencies]\n${packages.get(needs)}={path=${JSON.stringify(resolve(dir, needs))}}\n` : ''));
+      write(`${at}/src/lib.rs`, 'pub fn source() {}\n');
     }
     write('app/linux/src/bin/fixture-render.rs', 'fn main() {}\n');
     const metadata = spawnSync('cargo', ['metadata', '--offline', '--format-version', '1'], { cwd: dir, encoding: 'utf8' });
     expect(metadata.status).toBe(0);
-    const app = { dir: appDir, workspace: dir, manifest: { gpu: { modules: { addon: ['addon'] } } }, crate: kind => `fixture-${kind}` };
+    const manifest = { rust: { data: { crate: 'fixture-data', type: 'fixture_data::Data' } }, gpu: { modules: { addon: ['addon'] } } };
+    const app = { dir: appDir, workspace: dir, manifest, crate: kind => `fixture-${kind}` };
     const dist = resolve(dir, 'dist'); mkdirSync(dist);
     for (const js of [true, false]) {
       const inputRoots = webSourceRoots(app, js), inputs = webInputDigests(app, js, inputRoots);
+      const watched = inputRoots.filter(root => typeof root === 'string');
+      expect(watched).toContain(resolve(dir, 'data-input'));
+      expect(watched).not.toContain(resolve(appDir, 'module'));
       write('dist/.exact-build.json', JSON.stringify({ target: js ? 'js' : 'wasm', inputs, inputRoots, inputsAt: Date.now() }));
       const drive = { ...app, get workspace() { throw new Error('a drive queried Cargo'); } };
       expect(inputs['host/web-js/src/main.rs']).toBeString();
       expect(webChanges(dist, drive).all).toEqual([]);
-      for (const crate of ['render-input', 'gpu-input', 'addon-input']) {
+      for (const crate of ['render-input', 'gpu-input', 'addon-input', 'data-input']) {
         const path = resolve(dir, crate, 'src/lib.rs');
         const shown = path.slice(root.length + 1);
         expect(inputs[shown]).toBeString();
@@ -324,7 +332,7 @@ test('web freshness follows render and GPU dependencies outside the app', () => 
       write('render-input/src/lib.rs', 'pub fn source() {}\n');
     }
   } finally { rmSync(dir, { recursive: true, force: true }); }
-});
+}, 30_000);
 
 test('a web marker without digests checks backend selection by time', () => {
   const dir = mkdtempSync(resolve(tmpdir(), 'web-marker-time-')), dist = resolve(dir, 'dist');

@@ -81,7 +81,7 @@ pub(super) use disclosed::STATED;
 pub(super) use events::EMITTED;
 pub(super) use services::CLAIMED;
 use std::sync::{Arc, Mutex};
-use values::{fill, set_path};
+use values::{error_code, fill, set_path};
 
 /// The key of the answer `decide` gives a send that lists what it answers,
 /// which its caller turns into the entry (`region_list.rs`, `listed_or`).
@@ -1466,17 +1466,6 @@ impl<D: DataSource> Runner<D> {
         }
         Ok(value)
     }
-}
-
-/// The code of an error answer, `{"error": "POSITION_UNAVAILABLE"}`, which
-/// may say more in a `message`.
-/// Each platform's own code may travel beside it (`apple`, `android`; LLP
-/// 1133.011 D1).
-fn error_code(json: &Json) -> Option<&str> {
-    let object = json.as_object()?;
-    let only =
-        (object.keys()).all(|k| matches!(k.as_str(), "error" | "message" | "apple" | "android"));
-    only.then(|| object.get("error")?.as_str())?
 }
 
 /// A forwarded body with the send's number `n`.

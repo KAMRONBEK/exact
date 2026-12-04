@@ -125,6 +125,11 @@ that link from authored Cargo workspaces. Run
 refreshes installed `file:` packages before checkout code consumes them. An older Android
 scaffold moves `canvas_jni!` to `exact-painted`; an authored dependency form gets the manual
 edit in the report. `update` also reports lock drift; `bun exact.mjs lock` refreshes it.
+When `update` or `new <path> --update` changes the Exact pin for an Android app with
+`gradle.lockfile`, it suggests `bun exact.mjs android --write-locks` if Exact's Android
+build, package-manifest, or packager files differ (including comment edits) or cannot be
+compared. Gradle remains the authority during packaging and catches third-party or
+plan-selected dependency changes the notice can miss.
 
 Keep scratch files in `.exact/` and helper scripts you commit (a screenshot comparer) in
 `tools/`: neither makes the build stale. Other files you add may (a Python helper under

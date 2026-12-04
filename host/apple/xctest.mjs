@@ -374,6 +374,11 @@ export function compileFixtures(root, run, env, dir, prefix, appId) {
   contract([resolve(root, 'host/apple/tests/fixtures/progress-contexts.contract'), '-o', env[`${prefix}_PROGRESS_CONTEXTS_PLAN`] = resolve(dir, 'progress-contexts.plan')]);
   contract([resolve(root, 'host/apple/tests/fixtures/agent-unmounted.contract'), '-o', env[`${prefix}_AGENT_UNMOUNTED_PLAN`] = resolve(dir, 'agent-unmounted.plan')]);
   contract([resolve(root, 'host/apple/tests/fixtures/agent-password-state.contract'), '-o', env[`${prefix}_AGENT_PASSWORD_STATE_PLAN`] = resolve(dir, 'agent-password-state.plan')]);
+  const perspectiveBehind = resolve(root, 'host/apple/tests/fixtures/agent-perspective-behind.contract');
+  contract([perspectiveBehind, '-o', env[`${prefix}_AGENT_PERSPECTIVE_BEHIND_PLAN`] = resolve(dir, 'agent-perspective-behind.plan')]);
+  const perspectivePlain = resolve(dir, 'agent-perspective-plain.contract');
+  writeFileSync(perspectivePlain, readFileSync(perspectiveBehind, 'utf8').split('\n').filter((line) => !line.includes('testId="wide"') && !line.includes('testId="eye"')).join('\n'));
+  contract([perspectivePlain, '-o', env[`${prefix}_AGENT_PERSPECTIVE_PLAIN_PLAN`] = resolve(dir, 'agent-perspective-plain.plan')]);
   contract([resolve(root, 'host/apple/tests/fixtures/fractional-borders.contract'), '-o', env[`${prefix}_FRACTIONAL_BORDERS_PLAN`] = resolve(dir, 'fractional-borders.plan')]);
   contract([resolve(root, 'host/apple/tests/fixtures/painted-groups.contract'), '-o', env[`${prefix}_PAINTED_GROUPS_PLAN`] = resolve(dir, 'painted-groups.plan')]);
   if (prefix === 'EXACT') contract([resolve(root, 'host/apple/tests/fixtures/painted-menu.contract'), '-o', env.EXACT_PAINTED_MENU_PLAN = resolve(dir, 'painted-menu.plan')]);

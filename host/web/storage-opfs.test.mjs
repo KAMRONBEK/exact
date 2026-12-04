@@ -4,7 +4,7 @@ import { resolve } from 'node:path';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { webkit } from 'playwright-core';
-import { suiteBrowser } from '../../scripts/agent-launch.mjs';
+import { suiteBrowser, webkitHome } from '../../scripts/agent-launch.mjs';
 import { engineTests } from '../../scripts/coverage.mjs';
 import { hostFixtureFile } from './tests/glue-fixture.mjs';
 
@@ -100,7 +100,7 @@ for (const engine of engines) tests[engine](`two tabs hand off one committed SQL
   const profile = engine === 'webkit' ? mkdtempSync(resolve(tmpdir(), 'exact-storage-')) : null;
   try {
     for (const [worker, persistent] of [['/storage-worker.js', false], ['/without-opfs.js', false], ...(profile ? [['/storage-worker.js', true]] : [])]) {
-      const context = persistent ? await webkit.launchPersistentContext(profile) : await browser.newContext();
+      const context = persistent ? await webkit.launchPersistentContext(profile, webkitHome(profile)) : await browser.newContext();
       try {
         const [first, second] = await Promise.all([tab(context, 'tabs', worker), tab(context, 'tabs', worker)]);
         const path = 'app:/data/database';
@@ -363,7 +363,7 @@ for (const engine of engines) tests[engine](`open and closed database paths are 
   try {
     for (const worker of ['/storage-worker.js', '/without-opfs.js']) {
       const context = profile && worker === '/storage-worker.js'
-        ? await webkit.launchPersistentContext(profile) : await browser.newContext();
+        ? await webkit.launchPersistentContext(profile, webkitHome(profile)) : await browser.newContext();
       try {
         const [writer, reader] = await Promise.all([tab(context, 'files', worker), tab(context, 'files', worker)]);
         await reader.evaluate(async grants => {

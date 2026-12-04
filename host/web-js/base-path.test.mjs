@@ -503,6 +503,7 @@ for (const [browser, url] of [['chrome', undefined], ['chrome', '/item'], ['fire
 test('mounted destinations retain external URLs and canonicalize paths before adding the mount', () => {
   for (const value of ['https://else.invalid/item', '//else.invalid/item', 'mailto:a@b.invalid', 'data:image/png;base64,AA==', 'blob:https://site.invalid/id', 'app:/picture', 'symbol:star', '#part', '?q=1']) expect(mountedHref(value, '/app/')).toBe(value);
   for (const value of ['/../item', '/a/%2e%2e/item', 'a/../item', '/a\\..\\item']) expect(mountedHref(value + '?q=1#part', '/app/')).toBe('/app/item?q=1#part');
+  expect(mountedHref('/\\docs.example/guide', '/app/')).toBe('/app//docs.example/guide');
 });
 
 test('mounted destinations normalize URL whitespace before classifying the destination', () => {

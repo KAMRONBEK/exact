@@ -585,16 +585,49 @@ impl<D: DataSource> Presenter<D> {
         None
     }
 
-    /// The loop's next deadline: a runner timer, hatch or scroll completion.
-    pub fn timer_due_ms(&self) -> Option<f64> {
-        let nominal = self.host.runner().waits().next_check();
+    /// Next deadline that [`Self::advance`] can service, excluding idle and
+    /// visible frame waits that run only at their dedicated loop points.
+    pub fn advance_due_ms(&self) -> Option<f64> {
+        let waits = self.host.runner().waits();
+        let wait = [
+            self.timers_hidden.then_some(waits.frame.due_ms).flatten(),
+            waits.update.due_ms,
+            waits.scrollend.due_ms,
+        ]
+        .into_iter()
+        .flatten()
+        .reduce(f64::min);
         let after = self.hatches.shared().and_then(|shared| shared.after_due());
         self.timer_or_scroll_due_ms()
             .into_iter()
             .chain(after)
             .chain(self.module_due())
-            .chain(nominal)
+            .chain(wait)
+            .reduce(f64::min)
+    }
+
+    /// The loop's next deadline: a runner timer, hatch or scroll completion.
+    pub fn timer_due_ms(&self) -> Option<f64> {
+        let waits = self.host.runner().waits();
+        self.advance_due_ms()
+            .into_iter()
+            .chain(waits.frame.due_ms)
+            .chain(waits.idle.due_ms)
             .chain(self.idle_timer_retry.then_some(self.host.now()))
+            .reduce(f64::min)
+    }
+
+    /// Next non-idle deadline owed by a service turn (`advance`, `pump`,
+    /// `run_commands`, `poll_images`), excluding idle admission waits.
+    pub fn non_idle_wake_due_ms(&self) -> Option<f64> {
+        let now = self.host.now();
+        self.advance_due_ms()
+            .into_iter()
+            .chain(self.host.runner().waits().frame.due_ms)
+            .chain(crate::pads::due())
+            .chain(self.host.motion_due_ms().filter(|due| *due > now))
+            .chain(self.image_turn_due_in_ms().map(|ms| now + ms))
+            .chain(self.surfaces.performance_due_in_ms().map(|ms| now + ms))
             .reduce(f64::min)
     }
 
@@ -602,13 +635,11 @@ impl<D: DataSource> Presenter<D> {
     /// (`pads.rs`): when a loop wakes. An agent's jump steps only to the
     /// runner's, and the pads' land at the turn after it.
     pub fn wake_due_ms(&self) -> Option<f64> {
-        let now = self.host.now();
-        self.timer_due_ms()
+        let waits = self.host.runner().waits();
+        self.non_idle_wake_due_ms()
             .into_iter()
-            .chain(crate::pads::due())
-            .chain(self.host.motion_due_ms().filter(|due| *due > now))
-            .chain(self.image_turn_due_in_ms().map(|ms| now + ms))
-            .chain(self.surfaces.performance_due_in_ms().map(|ms| now + ms))
+            .chain(waits.idle.due_ms)
+            .chain(self.idle_timer_retry.then_some(self.host.now()))
             .reduce(f64::min)
     }
 

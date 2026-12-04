@@ -456,10 +456,12 @@ export function renderer(dist, { closed = false, buildOrigin, read = path => rea
   };
   /** Begin at the page's boot state; `finish` settles its data and composes the document. */
   async function begin(location, viewport = PAGE, faults) {
+    const activeFaults = render.production === false ? faults : undefined;
+    if (activeFaults !== undefined) parseFaults(activeFaults);
     const made = ahead ?? realm();
     ahead = null;
     const { ctx, read } = made;
-    if (faults !== undefined) ctx.__exactLaunchFaults = faults;
+    if (activeFaults !== undefined) ctx.__exactLaunchFaults = activeFaults;
     let url;
     try { url = made.at(location); } catch (error) { made.dispose(); throw error; }
     Object.assign(made.ctx, { innerWidth: viewport.width, innerHeight: viewport.height });
@@ -496,7 +498,7 @@ export function renderer(dist, { closed = false, buildOrigin, read = path => rea
         const style = `<style data-exact-page>${select(rules, tokens(out.root + shell.slice(root)))}</style>\n`;
         // A page made per request that waits for the reader names its answers past 1 KB rather than holding them: they
         // are needed only once the reader acts, and the capture script fetches them with the runtime (LLP 1048.007 D10).
-        const deferred = faults === undefined && activate === 'interaction' && (info.policy === 'request' || info.policy === 'cached') && checkpoint.length > 1024;
+        const deferred = activeFaults === undefined && activate === 'interaction' && (info.policy === 'request' || info.policy === 'cached') && checkpoint.length > 1024;
         const src = deferred ? ` data-src="${base}.exact/checkpoint/${deferAnswers(checkpoint)}.json"` : '';
         const body = late => `${fields}\n${late}${style}${out.hero}<div id="exact-root"${rootAttrs}>${out.root}</div>${shell.slice(root + ROOT[0].length, entry)}`
           + `<script type="application/vnd.exact.checkpoint" data-digest="${digest}" data-activate="${activate}" data-path="${path}" data-entry="${entryURL}"${wake}${src}>${deferred ? '' : checkpoint.replace(/</g, '\\u003c')}</script>${shell.slice(entryEnd)}`;
@@ -602,8 +604,8 @@ export function pageServer(dist, render = renderer(dist), log = console.log) {
   let reads = false, input = false;
   const brotli = header => /\bbr\b/.test(header('accept-encoding') ?? '');
   const varies = extra => ({ vary: `Accept-Encoding${reads ? `, ${HINTS}, Sec-CH-UA-Mobile, User-Agent` : ''}`, ...(reads ? { 'accept-ch': HINTS } : {}), ...extra });
-  const send = (header, html, status, cacheControl) => {
-    const headers = varies({ 'content-type': 'text/html; charset=utf-8', 'cache-control': cacheControl, ...(status === 503 ? { 'retry-after': '1' } : {}) });
+  const send = (header, html, status, cacheControl, contentType = 'text/html; charset=utf-8') => {
+    const headers = varies({ 'content-type': contentType, 'cache-control': cacheControl, ...(status === 503 ? { 'retry-after': '1' } : {}) });
     if (!brotli(header)) return { status, headers, body: html };
     headers['content-encoding'] = 'br';
     return { status, headers, body: brotliCompressSync(html, { params: { [constants.BROTLI_PARAM_QUALITY]: 5 } }) };
@@ -621,7 +623,10 @@ export function pageServer(dist, render = renderer(dist), log = console.log) {
         faults = new TextDecoder('utf-8', {fatal: true}).decode(bytes);
         if (!encoded || bytes.length > 65536 || bytes.toString('base64') !== encoded || !faults) throw new Error('missing or invalid fixture header');
         parseFaults(faults);
-      } catch { return send(header, 'Invalid fetch fixtures.\n', 400, 'no-store'); }
+      } catch (error) {
+        if (error?.faultEntryKind) return send(header, `${error.message} on the web\n`, 400, 'no-store', 'text/plain; charset=utf-8');
+        return send(header, 'Invalid fetch fixtures.\n', 400, 'no-store');
+      }
     }
     const t = performance.now(), hit = !driven && cache.get(key());
     const asked = directives(header('cache-control')), revalidate = asked.has('no-cache') || asked.has('no-store') || Number(asked.get('max-age')) === 0;
@@ -719,7 +724,7 @@ export function sitePages(dist, { pageServer: makeServer = (read, id) => pageSer
       const render = serverOf(id ?? null), page = render && await render(location, asked);
       if (!page) return null;
       const { status, headers, body } = page;
-      const sent = { status, cacheControl: headers['cache-control'], vary: headers.vary, acceptCH: headers['accept-ch'], retryAfter: headers['retry-after'] };
+      const sent = { status, contentType: headers['content-type'], cacheControl: headers['cache-control'], vary: headers.vary, acceptCH: headers['accept-ch'], retryAfter: headers['retry-after'] };
       return body instanceof ReadableStream ? { ...sent, stream: body } : { ...sent, html: Buffer.from(body).toString('utf8') };
     } catch (error) {
       if (error.gone) return null;

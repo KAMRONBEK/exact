@@ -4,7 +4,7 @@ import { chmodSync, copyFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { cargoReproducibilityFlags, appleExecutableName, injectedProfiles } from '../../scripts/app.mjs';
 import { reportBuilt } from '../../scripts/help.mjs';
-import { syncStaticTree } from '../web/serve.mjs';
+import { packageStaticTrees } from '../web/serve.mjs';
 
 const root = resolve(import.meta.dir, '../..');
 const run = (command, args, options = {}) => {
@@ -39,7 +39,7 @@ export function buildPainted(app, args, { macInfoPlist }) {
   copyFileSync(resolve(target, profile, bin), executable);
   chmodSync(executable, 0o755);
   writeFileSync(resolve(bundle, 'Contents/Info.plist'), macInfoPlist(app));
-  syncStaticTree(resolve(app.dir, 'assets'), resolve(bundle, 'Contents/Resources/assets'));
+  packageStaticTrees(app.dir, resolve(bundle, 'Contents/Resources'), ['assets']);
   run('codesign', ['--force', '--deep', '--sign', '-', bundle]);
   console.log(executable);
   // Its bake reads EXACT_UPDATE_TRUST, which `--release` sets to production (host/apple/build.mjs).

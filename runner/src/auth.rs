@@ -717,8 +717,9 @@ pub fn complete<D: DataSource>(
 
 /// Consume a declared Android callback endpoint before navigation, including
 /// stale and cold callbacks. A matching sign-in takes a sign-in answer before
-/// a logout with the same state. With no state, only a sole logout at this
-/// endpoint is addressed. An addressed logout's sign-in answer settles with 502.
+/// a logout with the same state. With no state, the oldest logout at this
+/// endpoint is addressed, and a sign-in answer nobody. An addressed logout's
+/// sign-in answer settles with 502.
 pub fn receive_callback<D: DataSource>(runner: &mut Runner<D>, url: &str) -> bool {
     // A malformed response query still belongs to this endpoint, never to navigation.
     let endpoint = url.split(['?', '#']).next().unwrap_or(url);

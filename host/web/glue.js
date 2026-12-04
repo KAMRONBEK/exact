@@ -27,6 +27,7 @@ export const AGENT_ADMITTED = true; // false in a release, as the release gate w
 // The page's launch URL, its navigation's, which history entries the app pushes leave as it was (Navigation Timing):
 // agent mode and a drive's facts are the launch's (LLP 1069.007 D2)
 const launchURL = () => new URL(globalThis.performance?.getEntriesByType?.("navigation")[0]?.name ?? location.href);
+export { launchURL };
 host.httpModule = undefined;
 host.pickerModule = undefined;
 host.documentsModule = undefined;

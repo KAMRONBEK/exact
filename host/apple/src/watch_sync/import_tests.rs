@@ -9,6 +9,346 @@ use std::collections::{BTreeMap, HashSet, VecDeque};
 const NAMES: [&str; 2] = ["x", "y"];
 const SENDERS: [&str; 3] = ["a", "b", "c"];
 
+#[test]
+fn select_never_downgrades() {
+    for mask in 0..4 {
+        let listed = Floor::Listed(
+            ["first", "second"]
+                .into_iter()
+                .enumerate()
+                .filter(|(i, _)| mask & (1 << i) != 0)
+                .map(|(_, id)| id.to_owned())
+                .collect(),
+        );
+        for floor in [&listed, &Floor::All] {
+            for recipient in ["first", "second", "unseen"] {
+                for bits in 0..16 {
+                    let key1 = bits & 1 != 0;
+                    let key2 = bits & 2 != 0;
+                    let suite = bits & 4 != 0;
+                    let unrecorded = bits & 8 != 0;
+                    let offer = Offer { key1, key2, suite };
+                    let actual = select(floor, recipient, offer, unrecorded);
+                    let floored = floor.contains(recipient) || unrecorded;
+                    assert_eq!(actual == Selection::Two, key2 && suite);
+                    assert_eq!(
+                        actual == Selection::One,
+                        key1 && !floored && !(key2 && suite)
+                    );
+                    if let Selection::None { floored: actual } = actual {
+                        assert_eq!(actual, floored);
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_floor_past_its_bound_never_forgets() {
+    let mut floor = Floor::Listed(Vec::new());
+    for i in 0..=FLOORED {
+        let recipient = format!("watch-{i}");
+        floor = floor.record(&recipient).unwrap();
+        assert!(floor.record(&recipient).is_none());
+        assert!((0..=i).all(|n| floor.contains(&format!("watch-{n}"))));
+    }
+    assert_eq!(floor, Floor::All);
+    assert!(floor.record("unseen").is_none());
+}
+
+/// Exhaustive search over the phone's format floor (`Floor::record` and `select`)
+/// across multiple watches, `observe`, `submit`, failed floor writes, oversized
+/// sends, stripped announcements, 32-entry saturation to `"all"`, and process death.
+/// Asserts P1–P6 on every reachable state.
+#[test]
+fn a_floor_is_recorded_before_a_format_2_seal() {
+    use std::collections::BTreeSet;
+
+    #[derive(Clone, Debug, PartialEq, Eq, Hash)]
+    struct PhoneFloorWorld {
+        /// Durable floor: `None` means `Floor::All`; `Some(set)` holds indices into `watches`.
+        /// When `prefilled` is true, 31 distinct prior watches are also in the durable floor.
+        floor: Option<BTreeSet<u8>>,
+        prefilled: bool,
+        /// In-memory failed-write set (`None` = overflowed to `"all"`).
+        unrecorded: Option<BTreeSet<u8>>,
+        /// Ghost oracle: watches that ever received a format-2 seal (must never downgrade).
+        ever_sealed_f2: BTreeSet<u8>,
+        /// Ghost oracle: watches seen with a usable format-2 offer whose floor write succeeded
+        /// or whose failed write has not been lost to process death.
+        must_not_downgrade: BTreeSet<u8>,
+        /// Ghost oracle: watches that suffered an oversized format-2 attempt.
+        ever_oversized: BTreeSet<u8>,
+        faults: u8,
+        restarts: u8,
+    }
+
+    const WATCHES: [&str; 3] = ["watch-a", "watch-b", "watch-c"];
+    const UNRECORDED_CAP: usize = 2; // small cap inside search to reach overflow-to-all
+
+    impl PhoneFloorWorld {
+        fn durable_floor(&self) -> Floor {
+            match &self.floor {
+                None => Floor::All,
+                Some(set) => {
+                    let mut ids = Vec::new();
+                    if self.prefilled {
+                        for i in 0..(FLOORED - 1) {
+                            ids.push(format!("prior-{i}"));
+                        }
+                    }
+                    for &w in set {
+                        ids.push(WATCHES[w as usize].to_owned());
+                    }
+                    Floor::Listed(ids)
+                }
+            }
+        }
+
+        fn apply_record(&mut self, w: u8, all: bool) {
+            let current = self.durable_floor();
+            let next = if all && current != Floor::All {
+                Some(Floor::All)
+            } else {
+                current.record(WATCHES[w as usize])
+            };
+            if let Some(updated) = next {
+                assert!(
+                    updated.contains(WATCHES[w as usize]),
+                    "P3: recorded floor misses recipient"
+                );
+                match updated {
+                    Floor::All => self.floor = None,
+                    Floor::Listed(ids) => {
+                        assert!(ids.len() <= FLOORED, "P6: floor exceeded bound");
+                        if let Some(set) = &mut self.floor {
+                            set.insert(w);
+                        }
+                    }
+                }
+            }
+            if self.unrecorded.is_none() {
+                assert!(all && self.floor.is_none());
+                self.unrecorded = Some(BTreeSet::new());
+            } else if let Some(set) = &mut self.unrecorded {
+                set.remove(&w);
+            }
+        }
+
+        fn remember_unrecorded(&mut self, w: u8) {
+            if let Some(set) = &mut self.unrecorded {
+                if !set.contains(&w) {
+                    if set.len() == UNRECORDED_CAP {
+                        self.unrecorded = None;
+                    } else {
+                        set.insert(w);
+                    }
+                }
+            }
+        }
+    }
+
+    let starts = [
+        PhoneFloorWorld {
+            floor: Some(BTreeSet::new()),
+            prefilled: false,
+            unrecorded: Some(BTreeSet::new()),
+            ever_sealed_f2: BTreeSet::new(),
+            must_not_downgrade: BTreeSet::new(),
+            ever_oversized: BTreeSet::new(),
+            faults: 0,
+            restarts: 0,
+        },
+        // Start near real `FLOORED = 32` saturation (31 prior watches in floor).
+        PhoneFloorWorld {
+            floor: Some(BTreeSet::new()),
+            prefilled: true,
+            unrecorded: Some(BTreeSet::new()),
+            ever_sealed_f2: BTreeSet::new(),
+            must_not_downgrade: BTreeSet::new(),
+            ever_oversized: BTreeSet::new(),
+            faults: 0,
+            restarts: 0,
+        },
+    ];
+
+    let mut seen: HashSet<PhoneFloorWorld> = starts.iter().cloned().collect();
+    let mut queue: VecDeque<PhoneFloorWorld> = starts.into_iter().collect();
+    let mut saw_multi_watch_failed_writes = false;
+    let mut saw_superseded_after_observe = false;
+    let mut saw_oversized_stays_floored = false;
+    let mut saw_saturation_to_all = false;
+    let mut saw_unrecorded_overflow_to_all = false;
+
+    while let Some(world) = queue.pop_front() {
+        let floor = world.durable_floor();
+        // P6 monotonicity: every ever-sealed format-2 watch stays in durable floor forever.
+        for &w in &world.ever_sealed_f2 {
+            assert!(
+                floor.contains(WATCHES[w as usize]),
+                "P1/P6: sealed watch {w} dropped from floor: {world:?}"
+            );
+        }
+        if floor == Floor::All {
+            saw_saturation_to_all = true;
+        }
+        if world.unrecorded.is_none() {
+            saw_unrecorded_overflow_to_all = true;
+        }
+        if world.unrecorded.as_ref().is_some_and(|s| s.len() >= 2) {
+            saw_multi_watch_failed_writes = true;
+        }
+
+        let mut enqueue = |next: PhoneFloorWorld| {
+            if seen.insert(next.clone()) {
+                queue.push_back(next);
+            }
+        };
+
+        // Move 1: `observe(w)` (valid format-2 offer delivered).
+        for w in 0..WATCHES.len() as u8 {
+            let all = world.unrecorded.is_none();
+            // Put succeeds:
+            let mut ok = world.clone();
+            ok.apply_record(w, all);
+            ok.must_not_downgrade.insert(w);
+            enqueue(ok);
+            // Put fails (within fault budget; 3 faults exceed UNRECORDED_CAP = 2):
+            if world.faults < 3 {
+                let mut fail = world.clone();
+                fail.faults += 1;
+                fail.remember_unrecorded(w);
+                fail.must_not_downgrade.insert(w);
+                enqueue(fail);
+            }
+        }
+
+        // Move 2: `submit(w, offer)` over format-1-only, format-2+format-1, and unavailable suite.
+        for w in 0..WATCHES.len() as u8 {
+            let all = world.unrecorded.is_none();
+            let is_unrecorded = all || world.unrecorded.as_ref().is_some_and(|s| s.contains(&w));
+            for offer in [
+                Offer {
+                    key1: true,
+                    key2: false,
+                    suite: true,
+                },
+                Offer {
+                    key1: true,
+                    key2: true,
+                    suite: true,
+                },
+                Offer {
+                    key1: true,
+                    key2: true,
+                    suite: false,
+                },
+            ] {
+                let selection = select(&floor, WATCHES[w as usize], offer, is_unrecorded);
+                // P1 & P2: select NEVER chooses format 1 for a floored, unrecorded, or F2-capable watch!
+                if selection == Selection::One {
+                    assert!(
+                        !floor.contains(WATCHES[w as usize])
+                            && !is_unrecorded
+                            && !world.ever_sealed_f2.contains(&w)
+                            && !world.must_not_downgrade.contains(&w)
+                            && !(offer.key2 && offer.suite),
+                        "P1/P2 violated for watch {w} in {world:?}"
+                    );
+                }
+                if selection == Selection::Two || is_unrecorded {
+                    // Put fails (P4: floor unchanged, nothing sealed!):
+                    if world.faults < 3 {
+                        let mut fail = world.clone();
+                        fail.faults += 1;
+                        if offer.key2 && offer.suite {
+                            fail.remember_unrecorded(w);
+                            fail.must_not_downgrade.insert(w);
+                        }
+                        enqueue(fail);
+                    }
+                    // Put succeeds:
+                    let mut ok = world.clone();
+                    ok.apply_record(w, all);
+                    let recorded_floor = ok.durable_floor();
+                    if selection == Selection::Two {
+                        // P3: floor MUST contain w BEFORE sealing format 2!
+                        assert!(recorded_floor.contains(WATCHES[w as usize]), "P3 violated");
+                        ok.must_not_downgrade.insert(w);
+                        // Branch A: sealed & accepted.
+                        let mut accepted = ok.clone();
+                        accepted.ever_sealed_f2.insert(w);
+                        enqueue(accepted);
+                        // Branch B: sealed & oversized (P5/R5: floor stays recorded, no format-1 fallback!).
+                        let mut oversized = ok;
+                        oversized.ever_oversized.insert(w);
+                        enqueue(oversized);
+                    } else {
+                        // Unrecorded offer flushed while stripped to format 1 -> Selection::None { floored: true }.
+                        assert_eq!(selection, Selection::None { floored: true });
+                        saw_superseded_after_observe = true;
+                        enqueue(ok);
+                    }
+                } else if let Selection::None { floored } = selection {
+                    assert_eq!(
+                        floored,
+                        floor.contains(WATCHES[w as usize]) || is_unrecorded
+                    );
+                    if floored && offer.key1 && !offer.key2 {
+                        if world.ever_oversized.contains(&w) {
+                            saw_oversized_stays_floored = true;
+                        }
+                        if !world.ever_sealed_f2.contains(&w) {
+                            saw_superseded_after_observe = true;
+                        }
+                    }
+                }
+            }
+        }
+
+        // Move 3: Process death / restart (in-memory `unrecorded` lost; durable `floor` survives).
+        if world.restarts < 1 {
+            let mut restarted = world.clone();
+            restarted.restarts += 1;
+            restarted.unrecorded = Some(BTreeSet::new());
+            // Watches that were only in memory (`unrecorded`) and never written to durable floor
+            // are lost on restart (R3's stated boundary); durable floor entries survive.
+            let durable = restarted.durable_floor();
+            restarted
+                .must_not_downgrade
+                .retain(|&w| durable.contains(WATCHES[w as usize]));
+            enqueue(restarted);
+        }
+    }
+
+    assert!(
+        seen.len() > 1_000,
+        "phone floor search visited too few states: {}",
+        seen.len()
+    );
+    assert!(
+        saw_multi_watch_failed_writes,
+        "did not reach R2-A2 multi-watch failed writes"
+    );
+    assert!(
+        saw_superseded_after_observe,
+        "did not reach R3 superseded offer after observe"
+    );
+    assert!(
+        saw_oversized_stays_floored,
+        "did not reach P5/R5 oversized stays floored"
+    );
+    assert!(
+        saw_saturation_to_all,
+        "did not reach R2 32-entry saturation to All"
+    );
+    assert!(
+        saw_unrecorded_overflow_to_all,
+        "did not reach R2-A2 unrecorded overflow to All"
+    );
+}
+
 /// A snapshot a phone sealed. `carries` is a bit per name in `NAMES`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 struct Snapshot {

@@ -121,7 +121,7 @@ extension Presenter {
     /// from the end, then the coverage lists and ancestors, each counted.
     static func axBounded(_ reply: [String: Any]) -> [String: Any] {
         var reply = reply
-        func size() -> Int { (try? JSONSerialization.data(withJSONObject: reply).count) ?? Int.max }
+        func size() -> Int { Agent.encodeReply(reply)?.count ?? Int.max }
         guard var ax = reply["ax"] as? [String: Any], size() > axReplyBytes else { return reply }
         var truncated = ax["truncated"] as? [String: Any] ?? ["elements": 0, "fields": 0]
         var coverage = ax["coverage"] as? [String: Any] ?? [:]
@@ -596,7 +596,7 @@ extension Presenter {
         if let t = axTestId(id), via != "ancestor" { e["testId"] = cut(t) }
         // Budgeted before it is appended: a candidate that would carry the
         // elements past the budget is not sent, and the walk stops there.
-        let size = (try? JSONSerialization.data(withJSONObject: e).count) ?? 0
+        let size = Agent.encodeReply(e)?.count ?? 0
         if w.bytes + size > Self.axBytes { w.stopped = true; return nil }
         w.bytes += size
         w.fields += fields
@@ -671,7 +671,9 @@ extension Presenter {
     /// Non-finite rects (for example, an infinite or NaN frame from a third-party
     /// view) are omitted like empty ones because JSON cannot represent them.
     private func placed(_ r: CGRect) -> Bool {
-        !r.isEmpty && !r.isNull && r.minX.isFinite && r.minY.isFinite && r.width.isFinite && r.height.isFinite
+        !r.isEmpty && !r.isNull && !r.isInfinite
+            && InspectionValue.isFiniteCoordinate(r.minX) && InspectionValue.isFiniteCoordinate(r.minY)
+            && InspectionValue.isFiniteCoordinate(r.width) && InspectionValue.isFiniteCoordinate(r.height)
     }
     /// Rounds a viewport-relative frame to 2 decimal places, returning nil if
     /// coordinate conversion or scaling overflows to a non-finite number.

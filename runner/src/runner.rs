@@ -5,7 +5,7 @@
 //! Kernel validation precedes every write; a refusal leaves the kernel untouched.
 mod admission;
 mod advance;
-pub use advance::{Advanced, DueMode, Timed};
+pub use advance::{Advanced, DueMode, NativeNavigation, Timed};
 mod capture;
 mod native_timers;
 mod retirement;

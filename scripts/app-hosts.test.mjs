@@ -96,8 +96,10 @@ test('verify of an app that ships no host verify drives builds nothing and says 
   // The semantics check answers at once; a build or a drive would be recorded as a failure.
   writeFileSync(preload, `
     import { mock } from 'bun:test';
-    mock.module(${at('verify-semantics.mjs')}, () => ({ contractVerify: () => ({ stop() {}, done: Promise.resolve({ exit: 0, output: '', errors: '' }) }), semanticsSummary: () => ['contract verify: stubbed'] }));
-    mock.module(${at('agent.mjs')}, () => ({ open: async () => { throw new Error('drove a host'); } }));
+    import * as semantics from ${at('verify-semantics.mjs')};
+    import * as agent from ${at('agent.mjs')};
+    mock.module(${at('verify-semantics.mjs')}, () => ({ ...semantics, contractVerify: () => ({ stop() {}, done: Promise.resolve({ exit: 0, output: '', errors: '' }) }), semanticsSummary: () => ['contract verify: stubbed'] }));
+    mock.module(${at('agent.mjs')}, () => ({ ...agent, open: async () => { throw new Error('drove a host'); } }));
   `);
   try {
     const run = (...args) => spawnSync(process.execPath, ['--preload', preload, resolve(scripts, 'verify.mjs'), '--app', 'mac-only', ...args],

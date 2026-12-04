@@ -1,8 +1,20 @@
-//! Completing a module's answer: a field it left out, by its declaration
-//! (`fill`; by its shape, the core's `absent_is_none`); a permission's state
-//! written into a status at its path (`set_path`).
+//! Reading and completing a module's answer: an error answer's code
+//! (`error_code`); a field it left out, by its declaration (`fill`; by its
+//! shape, the core's `absent_is_none`); a permission's state written into a
+//! status at its path (`set_path`).
 
 use serde_json::{Map, Value as Json};
+
+/// The code of an error answer, `{"error": "POSITION_UNAVAILABLE"}`, which
+/// may say more in a `message`.
+/// Each platform's own code may travel beside it (`apple`, `android`; LLP
+/// 1133.011 D1). An answer with any other key is a value.
+pub(super) fn error_code(json: &Json) -> Option<&str> {
+    let object = json.as_object()?;
+    let only =
+        (object.keys()).all(|k| matches!(k.as_str(), "error" | "message" | "apple" | "android"));
+    only.then(|| object.get("error")?.as_str())?
+}
 
 /// Set `path` (`coords.accuracy`) in `value` to `filler` where it is absent.
 pub(super) fn fill(value: &mut Json, path: &str, filler: Json) {
@@ -53,5 +65,42 @@ pub(super) fn set_path(value: &mut Json, path: &str, to: Json) {
         .try_fold(value, |at, part| at.get_mut(part));
     if let Some(object) = parent.and_then(Json::as_object_mut) {
         object.insert(last.into(), to);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::error_code;
+    use serde_json::{json, Value as Json};
+
+    /// Android's language model refuses a prompt made in the background
+    /// with the first text (`BackgroundTest`, packages/language-model/test).
+    /// The second is the same refusal with its reason beside the name: a
+    /// value, so the call would fail on its shape, not with the name.
+    #[test]
+    fn an_error_answer_is_its_name_and_another_key_makes_it_a_value() {
+        let code = |text: &str| {
+            let json: Json = serde_json::from_str(text).unwrap();
+            error_code(&json).map(str::to_owned)
+        };
+        assert_eq!(
+            code(r#"{"error":"NotAllowedError"}"#).as_deref(),
+            Some("NotAllowedError")
+        );
+        assert_eq!(
+            code(r#"{"error":"NotAllowedError","reason":"background"}"#),
+            None
+        );
+
+        let every = json!({ "error": "E", "message": "why", "apple": {}, "android": null });
+        assert_eq!(error_code(&every), Some("E"));
+        for value in [
+            json!({ "message": "why" }),
+            json!({ "error": 7 }),
+            json!("E"),
+            json!(null),
+        ] {
+            assert_eq!(error_code(&value), None, "{value}");
+        }
     }
 }

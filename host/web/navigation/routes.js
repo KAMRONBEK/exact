@@ -2,7 +2,7 @@ import { leaving, live, liveChildren, viewChildren, viewParent } from "./lists.j
 import { placeTabBar, inFlow } from "./tab-bar.js";
 import { fold, foldColumns, launched, onFold, launchLocation, launchVisits } from "./environment.js";
 import { contentScroller, offerPage, ownPosition, projected } from "./page-scroll.js";
-import { agentParameters, editQuery } from "./agent-parameters.js";
+import { agentParameters, editQuery } from "../agent-parameters.js";
 import { inertAncestor } from "./layers.js";
 import { popoverObservation } from "./popover.js";
 import { forgetDetent, inspectorColumn, selectedDetent, sheetsLeft, slideAway, slidesEnd, stackSheets, watchSheetDismiss } from "./sheet-stack.js";

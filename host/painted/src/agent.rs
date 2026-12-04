@@ -335,7 +335,7 @@ fn answer_line<D: DataSource>(p: &mut Presenter<D>, line: &str) -> String {
                 }
                 return match p.agent_back(p.host().now()) {
                     None => {
-                        error("back: nothing to go back from: no route is beneath the selected one")
+                        error("back: nothing to go back from: no dismissible surface or route can take Back")
                     }
                     Some(answer) => answer.to_string(),
                 };

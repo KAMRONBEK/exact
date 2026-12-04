@@ -225,9 +225,10 @@ pub(super) fn app_hit<D: DataSource + 'static>(
         let Some(app) = weak.upgrade() else {
             return false;
         };
-        let Ok(app) = app.try_borrow() else {
+        let Ok(mut app) = app.try_borrow_mut() else {
             return false;
         };
+        app.flush_wheel_from_callback();
         app.presenter
             .as_ref()
             .is_some_and(|p| p.window_drag_hit(x, y))

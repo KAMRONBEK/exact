@@ -33,8 +33,9 @@ test('authored tap points reach the session and report the line that failed', ()
     // A private module registry keeps the session stub local to this run.
     const child = spawnSync(process.execPath, ['--eval', `
       import { mock } from 'bun:test';
+      import * as agent from './scripts/agent.mjs';
       const calls = [];
-      mock.module('./scripts/agent.mjs', () => ({ open: async () => {
+      mock.module('./scripts/agent.mjs', () => ({ ...agent, open: async () => {
         let ready = true;
         return {
           host: 'web', now: 0,

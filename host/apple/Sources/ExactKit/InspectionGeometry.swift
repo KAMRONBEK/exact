@@ -6,7 +6,22 @@ import UIKit
 #endif
 
 package enum InspectionValue {
-    package static func r2(_ value: CGFloat) -> Double { (Double(value) * 100).rounded() / 100 }
+    /// Core Animation's `CGRect.infinite` components (`±max/2`, `max`) begin here.
+    package static let unavailableMagnitude = Double(CGFloat.greatestFiniteMagnitude) / 2
+
+    /// True when `value` is finite and below Core Animation's `CGRect.infinite` sentinel range.
+    package static func isFiniteCoordinate(_ value: CGFloat) -> Bool {
+        let d = Double(value)
+        return d.isFinite && abs(d) < unavailableMagnitude
+    }
+
+    package static func r2(_ value: CGFloat) -> Double {
+        let d = Double(value)
+        guard d.isFinite, abs(d) < unavailableMagnitude else {
+            return d.isNaN ? .nan : (d < 0 ? -.infinity : .infinity)
+        }
+        return (d * 100).rounded() / 100
+    }
 }
 
 package enum InspectionGeometry {

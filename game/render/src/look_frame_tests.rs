@@ -805,6 +805,13 @@ fn explosion_look(
         }
     }
     let saved = s.carry().unwrap().unwrap();
+    // A primitive program's fallback and its specialization can round one byte
+    // apart, and which of them a frame after the first draws depends on the
+    // worker's timing. The pictures compared exactly wait for the programs the
+    // earlier frames requested.
+    if let Some(r) = s.renderer_for_test() {
+        r.pipelines.wait_specializations();
+    }
     let picture: serde_json::Value = serde_json::from_str(
         &s.agent(r#"{"op":"screenshot","form":"look","width":320,"height":180}"#)
             .unwrap(),

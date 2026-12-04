@@ -75,13 +75,15 @@ style Screen
   display="flex"
   flex-direction="column"
 // Region insets clear obstructions; keep a text gutter inside them, even when they are zero.
+// Use layout-margins rather than readable-content: UIKit's readable-content region centres the
+// width less both margins, raising the side opposite the Duo's 84-point strip to 52 points.
 style ReadingBody
   width="100%"
   box-sizing="border-box"
   padding-top=16
   padding-bottom=16
-  padding-left="max(calc(env(-exact-safe-area-corners-inset-left) + 16px), env(-exact-readable-content-corners-inset-left))"
-  padding-right="max(calc(env(-exact-safe-area-corners-inset-right) + 16px), env(-exact-readable-content-corners-inset-right))"
+  padding-left="max(calc(env(-exact-safe-area-corners-inset-left) + 16px), env(-exact-layout-margins-corners-inset-left))"
+  padding-right="max(calc(env(-exact-safe-area-corners-inset-right) + 16px), env(-exact-layout-margins-corners-inset-right))"
 // The safe area kept clear of the panel's rounded corners (LLP 1123 D10), and at least the route's own inset, which
 // holds UIKit's bars, on a route that clears no edge itself; at the bottom the route's own alone, which holds the home
 // indicator and UIKit's tab bar along the bottom and is 0 above the web's tab bar
@@ -199,10 +201,10 @@ component DuoLab
   derive gutter = "max(0px, calc((100% - 480px) / 2))"
   derive paneLeft = twoAcross ? "env(viewport-segment-left 1 0)" : gutter
   derive paneRight = twoAcross ? "0px" : gutter
-  // The column adds any readable corner inset left after its margin and its children's own 16-point padding; on a book
-  // fold, the larger of that and what `foldPaddingX` asks beyond those 16 points
-  derive panePadLeft = twoAcross ? `max(calc(env(-exact-readable-content-corners-inset-left) - 16px - ${paneLeft}), calc(${foldPaddingX(paneViewport)} - 16px))` : `max(0px, calc(env(-exact-readable-content-corners-inset-left) - 16px - ${paneLeft}))`
-  derive panePadRight = twoAcross ? safeRight : `max(0px, calc(env(-exact-readable-content-corners-inset-right) - 16px - ${gutter}))`
+  // The column adds any safe-area or layout-margin corner inset left after its margin and its children's own 16-point
+  // padding; on a book fold, the larger of that and what `foldPaddingX` asks beyond those 16 points
+  derive panePadLeft = twoAcross ? `max(calc(${safeLeft} - ${paneLeft}), calc(env(-exact-layout-margins-corners-inset-left) - 16px - ${paneLeft}), calc(${foldPaddingX(paneViewport)} - 16px))` : `max(0px, calc(${safeLeft} - ${paneLeft}), calc(env(-exact-layout-margins-corners-inset-left) - 16px - ${paneLeft}))`
+  derive panePadRight = twoAcross ? `max(${safeRight}, calc(env(-exact-layout-margins-corners-inset-right) - 16px))` : `max(0px, calc(${safeRight} - ${gutter}), calc(env(-exact-layout-margins-corners-inset-right) - 16px - ${gutter}))`
   // Fold and the note screen clear no edge of their routes and pad as `Safe` does
   derive safeTop = "max(env(-exact-safe-area-corners-inset-top), var(--exact-safe-area-inset-top))"
   derive safeRight = "max(env(-exact-safe-area-corners-inset-right), var(--exact-safe-area-inset-right))"
@@ -494,7 +496,7 @@ component DuoLab
                         button press=back testId="note-back" padding=8 border-radius=8 background-color="-exact-tertiary-fill"
                           text "Back" font-size=14 font-weight=600 color="AccentColor"
                         text "Note" font-size=20 font-weight=700 testId="note-title"
-                      text "This pushed route hides the tab bar on purpose, to test a route without one; Back shows it again. The sheet below holds a textarea; its keyboard shortens the viewport (resizes-content)." class=Note padding-top=8
+                      text "This pushed route hides the tab bar on purpose, to test a route without one; Back shows it again. The sheet below holds a textarea; its keyboard shortens the viewport (resizes-content)." class=Note padding-top=8 testId="note-description"
                     // Partially folded like a laptop (two segments down), the sheet keeps below the
                     // header and on the lower segment, where Apple's talk puts controls, down to the
                     // route's end: the viewport's bottom, as this screen hides the tab bar. Where that

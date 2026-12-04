@@ -10,13 +10,15 @@ const root = resolve(import.meta.dir, '../../..');
 export const navigationSource = await bundleHostModule(root, 'navigation.js') + 'placePopovers();\nstampOpenings();\n';
 export const wasmSource = await bundleHostModule(root, 'glue.js');
 const admissionSource = await bundleHostModule(root, 'grant-admission.js');
+const faultsSource = await bundleHostModule(root, 'faults.js');
 
 // Browser fixtures serve the same single modules that an app build ships.
 export function hostFixtureFile(path, encoding) {
   const file = path instanceof URL ? fileURLToPath(path) : resolve(path);
   const source = file === resolve(root, 'host/web/glue.js') ? wasmSource
     : file === resolve(root, 'host/web/navigation.js') ? navigationSource
-    : file === resolve(root, 'host/web/grant-admission.js') ? admissionSource : null;
+    : file === resolve(root, 'host/web/grant-admission.js') ? admissionSource
+    : file === resolve(root, 'host/web/faults.js') ? faultsSource : null;
   return source === null ? readFileSync(path, encoding)
     : encoding ? source : Buffer.from(source);
 }

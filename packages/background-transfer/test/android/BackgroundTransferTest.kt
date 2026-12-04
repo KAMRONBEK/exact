@@ -3,7 +3,7 @@ package exact.backgroundtransfer
 import android.app.ActivityManager
 import android.content.Context
 import android.os.Looper
-import android.os.HandlerThread
+import dev.exact.canvas.LooperThread
 import dev.exact.canvas.Cause
 import dev.exact.canvas.Exact
 import dev.exact.canvas.ExtensionContext
@@ -160,7 +160,7 @@ class BackgroundTransferTest {
         Jobs.visible = null
         Sessions.application = null
         Exact.owner?.let { owner ->
-            val thread = Owner::class.java.getDeclaredField("thread").apply { isAccessible = true }.get(owner) as HandlerThread
+            val thread = Owner::class.java.getDeclaredField("thread").apply { isAccessible = true }.get(owner) as LooperThread
             thread.quitSafely(); thread.join(5000)
         }
         Exact.owner = null

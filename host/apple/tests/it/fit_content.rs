@@ -486,7 +486,7 @@ fn padding_bases_fields_and_widths_in_viewport_lengths_settle() {
       {}
         box width="100%" max-width="50vh" aspect-ratio=1
       {}
-        text "Twenty-six letters wrap at each width the route is given, so its height follows that width."
+        text "Twenty-six letters wrap at each width the route is given, so its height follows that width exactly."
 "##,
         route("padding", r#"padding-bottom="50vh""#),
         route("field", ""),
@@ -494,6 +494,16 @@ fn padding_bases_fields_and_widths_in_viewport_lengths_settle() {
         route("ratio", ""),
         route("own", r#"max-width="50vh" padding-left="10vh""#),
     );
+    // `own`'s text is four lines in the 305.6 points its padding leaves; in
+    // the route's 390 it would be three. It says no size, so their pitch is
+    // the platform's: UIKit's body leading in iOS's column, 21 points at the
+    // 16-point root (LLP 1115.000 D12.2), and the measurer's `normal` line,
+    // 1.2 em, in the Mac's, which the host says only for a macOS target.
+    let line = if cfg!(target_os = "macos") {
+        19.2
+    } else {
+        21.0
+    };
     settles_and_agrees(
         &src,
         &[
@@ -501,7 +511,7 @@ fn padding_bases_fields_and_widths_in_viewport_lengths_settle() {
             ("field", 844.0),
             ("floor", 100.0),
             ("ratio", 390.0),
-            ("own", 3.0 * 19.2),
+            ("own", 4.0 * line),
         ],
     );
 }

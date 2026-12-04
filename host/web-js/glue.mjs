@@ -17,7 +17,7 @@ export const HOST_WEB_GLUE = [
   // An iframe's navigation records and commands (commands.js, rt.js `onFrameNavigation`; LLP 1020.002).
   'frame-navigation.js', 'frame-messages.js', 'symbol-geometry.js',
   // The agent's seeded TypeScript streams (ts-seed.js).
-  'agent-stream.js',
+  'agent-stream.js', 'agent-parameters.js',
   // Sign-in, storage, request bodies, injected faults and the local network's spaces (ts-data.js, auth.js, admission.js, agent.js, modules.js).
   'auth-glue.js', 'storage-environment.js', 'http-body.js', 'faults.js', 'address-space.js',
   // The scroll to a location's fragment, at its first (router.js; LLP 1153 D5).
@@ -81,7 +81,8 @@ export function driverRuntime(root) {
 }
 
 /** A runtime module's imports from `../web/`, every one, pointed at the copies beside it. */
-export const localImports = text => text.replace(/(\b(?:from|import)\s*\(?\s*)(['"])\.\.\/web\/((?:[\w-]+\/)*[\w-]+\.js)\2/g, '$1$2./$3$2');
+export const localImports = text => text.replace(/(\b(?:from|import)\s*\(?\s*)(['"])\.\.\/web\/((?:[\w-]+\/)*[\w-]+\.js)\2/g,
+  (_, start, quote, file) => start + quote + './' + (file === 'navigation/urls.js' ? 'navigation.js' : file) + quote);
 
 // @ref LLP 1043.000 §3 D7/D8 — one inventory for host builds, serving and fixtures.
 // Groups preserve capability-based shipping; none of these imports enters boot.
@@ -104,9 +105,9 @@ const WEB_HOST_GROUPS = {
   development: ['frames.js'],
 };
 
-// Each built as one module. drag-out.js, gpu-glue.js and gpu-modules.js carry the helpers they import, so a retry
-// from a fresh URL never reuses a browser-cached failed sub-import.
-const HOST_ENTRIES = ['glue.js', 'navigation.js', 'drag-out.js', 'gpu-glue.js', 'gpu-modules.js'];
+// Each built as one module. drag-out.js, faults.js, gpu-glue.js and gpu-modules.js carry the helpers they import, so
+// they make no sub-import request and a retry from a fresh URL never reuses a browser-cached failed sub-import.
+const HOST_ENTRIES = ['glue.js', 'navigation.js', 'drag-out.js', 'faults.js', 'gpu-glue.js', 'gpu-modules.js'];
 const BUILT_HOST_FILES = [...HOST_ENTRIES, 'grant-admission.js', 'module-prelude.js'];
 
 /** Public filename -> repo-relative source; omit groups to inventory every host file. */
@@ -156,14 +157,14 @@ export async function bundleModuleGlue(root, file, { production, minify = true }
 
 /** Bundle one host entry; the wasm glue keeps navigation as its other shipped module. `unused`: the navigation
  * behaviours the page leaves out (navigation.flag; LLP 1047.002 D2.1). */
-export async function bundleHostModule(root, name, { grants = false, production = false, unused = [], packageViews = false } = {}) {
+export async function bundleHostModule(root, name, { grants = false, production = false, unused = [], packageViews = false, hrefBase = '/' } = {}) {
   const web = resolve(root, 'host/web');
   const externals = name === 'glue.js' ? ['navigation.js'] : name === 'gpu-glue.js' ? ['gpu-jobs.js', 'picker-glue.js'] : grants ? ['grant-admission.js'] : [];
   const { rolldown } = await import('rolldown'), { gateAgent } = production ? await import('./agent-gate.mjs') : {};
   const bundle = await rolldown({
     input: resolve(web, name),
     tsconfig: false,
-    transform: { define: { HAS_PACKAGE_VIEWS: String(Boolean(packageViews)), PACKAGE_VIEW_OWNERS: JSON.stringify(packageViews || {}) } },
+    transform: { define: { HAS_PACKAGE_VIEWS: String(Boolean(packageViews)), PACKAGE_VIEW_OWNERS: JSON.stringify(packageViews || {}), EXACT_HREF_BASE: JSON.stringify(hrefBase) } },
     treeshake: name === 'gpu-glue.js' || name === 'gpu-modules.js',
     optimization: { inlineConst: false },
     plugins: [{

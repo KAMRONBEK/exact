@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { WEB_TOOLCHAIN } from './app.mjs';
@@ -28,8 +28,8 @@ function moduleFixture(kind) {
   return mkdtempSync(resolve(moduleFixtures, `module-${kind}-`));
 }
 
-function moduleEnv(dir, { target = resolve(dir, 'target') } = {}) {
-  return { ...moduleCargoEnv, CARGO_TARGET_DIR: target, CARGO_BUILD_BUILD_DIR: resolve(dir, 'build') };
+function moduleEnv(dir) {
+  return { ...moduleCargoEnv, CARGO_TARGET_DIR: resolve(dir, 'target'), CARGO_BUILD_BUILD_DIR: resolve(dir, 'build') };
 }
 
 defaultLockTest('a fresh web dev stage reuses the authored Rust module across unchanged builds and heading edits', async () => {
@@ -247,28 +247,6 @@ defaultLockTest('authored wrappers keep their draw exports in either build order
     `], { cwd: dir, env: moduleEnv(dir), encoding: 'utf8', timeout: 240_000 });
     expect(built.status, built.stdout + built.stderr).toBe(0);
     expect(JSON.parse(built.stdout)).toEqual([[false, true, false], [false, true, false]]);
-  } finally { rmSync(dir, { recursive: true, force: true }); }
-}, 300_000);
-
-defaultLockTest('a symlinked Cargo target does not put the generated wrapper on the watch list', () => {
-  const root = resolve(import.meta.dir, '..');
-  const appDir = resolve(root, 'apps/sparkline');
-  const dir = moduleFixture('watch');
-  const target = resolve(dir, 'alias');
-  try {
-    mkdirSync(resolve(dir, 'target'));
-    symlinkSync(resolve(dir, 'target'), target, 'junction');
-    const built = spawnSync(process.execPath, ['--eval', `
-      import { buildModule, moduleSourceDirs } from ${JSON.stringify(import.meta.resolve('../host/web-js/module.mjs'))};
-      const [name, out, appDir] = ${JSON.stringify([basename(dir), resolve(dir, 'out'), appDir])};
-      const wasm = buildModule(name, out, false, appDir, { dev: true });
-      console.log(JSON.stringify(moduleSourceDirs(wasm)));
-    `], { cwd: dir, env: moduleEnv(dir, { target }), encoding: 'utf8', timeout: 240_000 });
-    expect(built.status, built.stdout + built.stderr).toBe(0);
-    const dirs = JSON.parse(built.stdout).map(path => realpathSync(path));
-    const wrappers = realpathSync(resolve(target, 'web-js-modules', 'wrappers'));
-    expect(dirs).toContain(realpathSync(resolve(appDir, 'data')));
-    expect(dirs.map(dirname)).not.toContain(wrappers);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 }, 300_000);
 

@@ -1,12 +1,25 @@
+import { spawnSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync as readTextFile, rmSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { tmpdir } from 'node:os';
+import { resolve } from 'node:path';
 import { hostFixtureFile as readFileSync } from './glue-fixture.mjs';
 import {test,expect} from 'bun:test';
 import { focusController } from '../navigation/focus.js';
 import {createInputHandlers} from '../input-glue.js';
+import { serveBuildTree } from '../serve.mjs';
 import { suiteBrowser } from '../../../scripts/agent-launch.mjs';
 import { glueDeclarations } from './glue-fixture.mjs';
-import { engineTests } from '../../../scripts/coverage.mjs';
+import { engineTests, need } from '../../../scripts/coverage.mjs';
+import { webCompilerFrom } from '../../web-js/module.mjs';
 
+const ROOT = resolve(import.meta.dir, '../../..');
 const engineTest = await engineTests();
+const webGuideTest = need(
+  'fixture',
+  webCompilerFrom() ? null : 'build the compiler first: cargo build -p exact-web-js',
+  { test: engineTest.chromium },
+);
 
 engineTest.chromium('Chrome keeps pointer modality beyond a field or empty hit and preserves an unchanged focus ring', async () => {
   const browser = await suiteBrowser();
@@ -589,6 +602,221 @@ engineTest.chromium('action dialog commands keep modal focus and preserve bare c
     expect(await page.evaluate(() => [journal.length, quit])).toEqual([2, 1]);
     expect(await page.evaluate(() => journal.every(line => line.includes('refused')))).toBe(true);
   } finally { server?.stop(true); await browser.close(); }
+}, 60000);
+
+async function serveDist(dist) {
+  const server = createServer((request, response) => serveBuildTree(dist, request, response));
+  await new Promise(ok => server.listen(0, '127.0.0.1', ok));
+  return { server, url: `http://127.0.0.1:${server.address().port}/` };
+}
+
+// Command-palette Escape (LLP 1166.001, #3271): the combobox recipe in a modal dialog with the
+// Escape guard documented in docs/contract-for-agents.md closes open options on the first Escape
+// and the dialog on the second, and dismisses the dialog on one Escape when no options match.
+webGuideTest('command palette combobox in a modal dialog takes two Escapes with matches and one with none', async () => {
+  const recipe = readTextFile(resolve(ROOT, 'docs/recipes/combobox.md'), 'utf8');
+  const combobox = recipe.match(/```contract\n([\s\S]*?)\n```/)?.[1];
+  const guide = readTextFile(resolve(ROOT, 'docs/contract-for-agents.md'), 'utf8');
+  const guard = guide.match(/guard its `Escape` branch with `([^`]+)`/)?.[1];
+  expect(combobox, 'combobox recipe contract block').toBeTruthy();
+  expect(guard, 'documented command-palette Escape guard').toBeTruthy();
+  expect(combobox).toContain('      else if k == "Escape"\n');
+  const palette = `component Palette
+  action openPalette
+    showModal("palette")
+  view
+    column
+      button "Open" id="opener" testId="opener" press=openPalette
+      dialog id="palette" aria-label="Command palette"
+        Combobox()
+
+${combobox.replace('      else if k == "Escape"\n', `      else if k == "Escape" ${guard}\n`)}`;
+  const dir = mkdtempSync(resolve(tmpdir(), 'exact-palette-escape-'));
+  let server, browser;
+  try {
+    writeFileSync(resolve(dir, 'app.json'), JSON.stringify({
+      name: 'Palette', app: { id: 'test.palette', name: 'Palette' }, host: { web: {} },
+    }));
+    writeFileSync(resolve(dir, 'app.contract'), palette);
+    const dist = resolve(dir, 'dist');
+    const build = spawnSync(process.execPath, ['host/web-js/build.mjs', 'palette', '--out', dist, '--render', 'none'], {
+      cwd: ROOT, env: { ...process.env, EXACT_APP_DIR: dir }, encoding: 'utf8',
+    });
+    expect({ status: build.status, error: build.status ? build.stdout + build.stderr : '' }).toEqual({ status: 0, error: '' });
+    const served = await serveDist(dist);
+    server = served.server;
+    browser = await suiteBrowser();
+    const page = await browser.newPage();
+    await page.goto(served.url);
+    await page.locator('#opener').waitFor();
+    const state = () => page.evaluate(() => ({
+      open: document.querySelector('#palette').open,
+      active: document.activeElement.id,
+      expanded: document.querySelector('#query').getAttribute('aria-expanded'),
+      options: document.querySelectorAll('#options [role="option"]').length,
+    }));
+    // With matches: first Escape closes open options, second dismisses the dialog.
+    await page.focus('#opener');
+    await page.click('#opener');
+    await page.locator('#palette[open]').waitFor();
+    expect(await state()).toEqual({ open: true, active: 'query', expanded: 'true', options: 4 });
+    await page.keyboard.type('ap');
+    expect(await state()).toEqual({ open: true, active: 'query', expanded: 'true', options: 2 });
+    await page.keyboard.press('Escape');
+    expect(await state()).toEqual({ open: true, active: 'query', expanded: 'false', options: 0 });
+    await page.keyboard.press('Escape');
+    expect(await page.evaluate(() => [document.querySelector('#palette').open, document.activeElement.id])).toEqual([false, 'opener']);
+    // With zero matches: options are not shown, so one Escape dismisses the dialog.
+    await page.focus('#opener');
+    await page.click('#opener');
+    await page.locator('#palette[open]').waitFor();
+    await page.locator('#query').fill('zzz');
+    expect(await state()).toEqual({ open: true, active: 'query', expanded: 'false', options: 0 });
+    await page.keyboard.press('Escape');
+    expect(await page.evaluate(() => [document.querySelector('#palette').open, document.activeElement.id])).toEqual([false, 'opener']);
+  } finally {
+    server?.close();
+    await browser?.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+}, 60000);
+
+// Hand-painted composite group (#3271): drives the Toolbar example from
+// docs/contract-for-agents.md for roving tabindex (forward and backward Tab
+// re-entry), disabled-item skipping, exactPage().dir RTL mirroring,
+// multi-instance ID isolation, android/tvos all-stops tabindex, focus
+// recovery on member removal through the empty-group fallback, and
+// unprojected toolbarPlacement having no built-in arrow keys.
+webGuideTest('hand-painted toolbar example keeps one Tab stop, isolates instances, mirrors RTL, and keeps android/tvos stops', async () => {
+  const guide = readTextFile(resolve(ROOT, 'docs/contract-for-agents.md'), 'utf8');
+  const toolbar = guide.match(/#### A hand-painted group[\s\S]*?```contract\n([\s\S]*?)\n```/)?.[1];
+  expect(toolbar, 'hand-painted group Toolbar contract block').toBeTruthy();
+  const app = `component Host
+  action rtl
+    setLocale("ar")
+  action ltr
+    setLocale("en")
+  view
+    column
+      button "RTL" id="rtl" press=rtl
+      button "LTR" id="ltr" press=ltr
+      App()
+      Toolbar(prefix="more")
+      row role="toolbar" toolbarPlacement="window" aria-label="Window tools"
+        button "One" id="placed-win-one" testId="placed-win-one"
+        button "Two" id="placed-win-two" testId="placed-win-two"
+      row role="toolbar" toolbarPlacement="keyboard" aria-label="Keyboard tools"
+        button "One" id="placed-kbd-one" testId="placed-kbd-one"
+        button "Two" id="placed-kbd-two" testId="placed-kbd-two"
+
+${toolbar}`;
+  const dir = mkdtempSync(resolve(tmpdir(), 'exact-toolbar-guide-'));
+  let server, browser;
+  try {
+    mkdirSync(resolve(dir, 'strings'), { recursive: true });
+    writeFileSync(resolve(dir, 'strings/en.json'), JSON.stringify({ ok: 'ok' }));
+    writeFileSync(resolve(dir, 'strings/ar.json'), JSON.stringify({ ok: 'حسنا' }));
+    writeFileSync(resolve(dir, 'app.json'), JSON.stringify({
+      name: 'ToolbarGuide', lang: 'en', strings: { base: 'en' },
+      app: { id: 'test.toolbar.guide', name: 'ToolbarGuide' }, host: { web: {} },
+    }));
+    writeFileSync(resolve(dir, 'app.contract'), app);
+    const dist = resolve(dir, 'dist');
+    const build = spawnSync(process.execPath, ['host/web-js/build.mjs', 'toolbarguide', '--out', dist, '--render', 'none'], {
+      cwd: ROOT, env: { ...process.env, EXACT_APP_DIR: dir }, encoding: 'utf8',
+    });
+    expect({ status: build.status, error: build.status ? build.stdout + build.stderr : '' }).toEqual({ status: 0, error: '' });
+    const served = await serveDist(dist);
+    server = served.server;
+    browser = await suiteBrowser();
+    const page = await browser.newPage();
+    await page.goto(served.url);
+    await page.locator('[data-testid="tools-prev"]').waitFor();
+    const active = (p = page) => p.evaluate(() => document.activeElement?.dataset.testid || document.activeElement?.id || '');
+    // Forward Tab enters at tools-Cut (not the toolbar wrapper), arrows skip tools-Off, and Tab/Shift+Tab keep one stop.
+    await page.locator('[data-testid="tools-prev"]').focus();
+    await page.keyboard.press('Tab');
+    expect(await active()).toBe('tools-Cut');
+    await page.keyboard.press('ArrowRight');
+    expect(await active()).toBe('tools-Copy');
+    await page.keyboard.press('Tab');
+    expect(await active()).toBe('tools-out');
+    await page.keyboard.press('Shift+Tab');
+    expect(await active()).toBe('tools-Copy');
+    // Forward Tab re-entry from tools-prev lands on tools-Copy, not tools-Cut.
+    await page.locator('[data-testid="tools-prev"]').focus();
+    await page.keyboard.press('Tab');
+    expect(await active()).toBe('tools-Copy');
+    await page.keyboard.press('Home');
+    expect(await active()).toBe('tools-Cut');
+    await page.keyboard.press('End');
+    expect(await active()).toBe('tools-Pin');
+    // RTL page direction swaps ArrowLeft and ArrowRight.
+    await page.click('#rtl');
+    await page.waitForFunction(() => document.documentElement.dir === 'rtl');
+    await page.locator('#tools-Cut').focus();
+    await page.keyboard.press('ArrowLeft');
+    expect(await active()).toBe('tools-Copy');
+    await page.keyboard.press('ArrowRight');
+    expect(await active()).toBe('tools-Cut');
+    await page.click('#ltr');
+    await page.waitForFunction(() => document.documentElement.dir === 'ltr');
+    // Second mounted instance ("more") keeps focus and removal recovery within its own IDs while "tools" is mounted.
+    await page.locator('[data-testid="more-prev"]').focus();
+    await page.keyboard.press('Tab');
+    expect(await active()).toBe('more-Cut');
+    await page.keyboard.press('ArrowRight');
+    expect(await active()).toBe('more-Copy');
+    await page.keyboard.press('Space');
+    expect(await active()).toBe('more-Pin');
+    await page.keyboard.press('Space');
+    expect(await active()).toBe('more-Cut');
+    await page.keyboard.press('Space');
+    expect(await active()).toBe('more-out');
+    // Removing the focused member in the first instance focuses its neighbour, then preceding item, then its fallback.
+    await page.locator('#tools-Cut').focus();
+    await page.keyboard.press('ArrowRight');
+    expect(await active()).toBe('tools-Copy');
+    await page.keyboard.press('Space');
+    expect(await active()).toBe('tools-Pin');
+    await page.keyboard.press('Space');
+    expect(await active()).toBe('tools-Cut');
+    await page.keyboard.press('Space');
+    expect(await active()).toBe('tools-out');
+    // Unprojected toolbarPlacement stays authored with no built-in arrow keys on the web.
+    for (const kind of ['win', 'kbd']) {
+      await page.locator(`#placed-${kind}-one`).focus();
+      await page.keyboard.press('ArrowRight');
+      expect(await active()).toBe(`placed-${kind}-one`);
+      await page.keyboard.press('Tab');
+      expect(await active()).toBe(`placed-${kind}-two`);
+    }
+    // On android and tvos, every enabled member stays tabindex=0 (disabled Off stays -1) so Tab/focus reaches all of them.
+    for (const platform of ['android', 'tvos']) {
+      const p2 = await browser.newPage();
+      await p2.goto(`${served.url}?agent=1&platform=${platform}`);
+      await p2.locator('[data-testid="tools-prev"]').waitFor();
+      expect(await p2.evaluate(() => ['Cut', 'Off', 'Copy', 'Pin'].map(name => {
+        const el = document.getElementById(`tools-${name}`);
+        return { name, tabIndex: el.tabIndex, disabled: el.disabled };
+      }))).toEqual([
+        { name: 'Cut', tabIndex: 0, disabled: false },
+        { name: 'Off', tabIndex: -1, disabled: true },
+        { name: 'Copy', tabIndex: 0, disabled: false },
+        { name: 'Pin', tabIndex: 0, disabled: false },
+      ]);
+      await p2.locator('[data-testid="tools-prev"]').focus();
+      for (const next of ['tools-Cut', 'tools-Copy', 'tools-Pin', 'tools-out']) {
+        await p2.keyboard.press('Tab');
+        expect(await active(p2)).toBe(next);
+      }
+      await p2.close();
+    }
+  } finally {
+    server?.close();
+    await browser?.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
 }, 60000);
 
 engineTest.chromium('a queued dialog close cannot act after its conditional scope ends', async () => {

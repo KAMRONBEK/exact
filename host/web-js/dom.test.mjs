@@ -10,6 +10,9 @@ import { engineTests } from '../../scripts/coverage.mjs';
 import { stageRuntime } from '../web/tests/stand-ins.mjs';
 
 const engineTest = await engineTests(['chromium']);
+// The runtime modules every staged test here runs for real; `stageRuntime` stands in for the rest. A module one of
+// them takes whole (`export *`, a namespace) must be among them: a stand-in holds only the names an import states.
+const RUNTIME = ['rt.js', 'clock.js', 'resources.js', 'tree.js', 'events.js', 'pieces.js', 'mount.js', 'strings.js', 'elements.js', 'shape.js', 'overlay.js', 'held.js', 'roster.js', 'budget.js', 'rows.js', 'router.js', 'route-pattern.js', 'schedule.js'];
 
 test('a tab preparation can clone its render DOM shell without sharing attributes or children', () => {
   const doc = createDocument(), panel = doc.createElement('section');
@@ -158,8 +161,7 @@ async function withRenderRuntime(run) {
   const previous = globalThis.document, doc = createDocument();
   globalThis.document = doc;
   try {
-    const real = ['rt.js', 'clock.js', 'resources.js', 'tree.js', 'events.js', 'pieces.js', 'mount.js', 'strings.js', 'elements.js', 'shape.js', 'overlay.js', 'held.js', 'roster.js', 'budget.js'];
-    stageRuntime(dir, real);
+    stageRuntime(dir, RUNTIME);
     await run(doc, await import(resolve(dir, 'rt.js')));
   } finally {
     globalThis.document = previous;
@@ -469,8 +471,7 @@ component App
     expect(compiler.cmd).not.toBe('cargo');
     const built = spawnSync(compiler.cmd, [...compiler.pre, 'js', source, '-o', dir], { cwd: root, encoding: 'utf8', env: compiler.env });
     expect({ status: built.status, error: built.status ? built.stdout + built.stderr : '' }).toEqual({ status: 0, error: '' });
-    const real = ['rt.js', 'clock.js', 'resources.js', 'tree.js', 'events.js', 'pieces.js', 'mount.js', 'strings.js', 'elements.js', 'shape.js', 'overlay.js', 'held.js', 'roster.js', 'budget.js', 'rows.js', 'router.js', 'route-pattern.js', 'schedule.js'];
-    stageRuntime(dir, real);
+    stageRuntime(dir, RUNTIME);
     const rows = resolve(dir, 'rows.js');
     writeFileSync(rows, readFileSync(rows, 'utf8').replace('export function inOrder(list) {',
       'export let orderingPasses = 0; export function inOrder(list) { orderingPasses++;'));
@@ -504,7 +505,7 @@ export function each(p, list, key, row, pure) {
 test('JS router reconstructs structural-prefix ancestors positionally (LLP 1156.008.000 D3)', async () => {
   const dir = mkdtempSync(resolve(tmpdir(), 'exact-router-d3-'));
   try {
-    stageRuntime(dir, ['rt.js', 'clock.js', 'resources.js', 'tree.js', 'events.js', 'pieces.js', 'mount.js', 'strings.js', 'elements.js', 'shape.js', 'overlay.js', 'held.js', 'roster.js', 'budget.js', 'rows.js', 'router.js', 'route-pattern.js', 'schedule.js', 'document.js']);
+    stageRuntime(dir, [...RUNTIME, 'document.js']);
     const router = await import(resolve(dir, 'router.js'));
     router.routes([
       ['home', '/', null, true, false],
@@ -535,7 +536,7 @@ test('JS router reconstructs structural-prefix ancestors positionally (LLP 1156.
 test('onFocus follows replaced Markdown editor and onClipboard stores original-event handler (LLP 1156.008.000 D5.1)', async () => {
   const dir = mkdtempSync(resolve(tmpdir(), 'exact-d51-'));
   try {
-    stageRuntime(dir, ['rt.js', 'clock.js', 'resources.js', 'tree.js', 'events.js', 'pieces.js', 'mount.js', 'strings.js', 'elements.js', 'shape.js', 'overlay.js', 'held.js', 'roster.js', 'budget.js', 'rows.js', 'router.js', 'route-pattern.js', 'schedule.js', 'document.js', 'pointer.js', 'focus.js']);
+    stageRuntime(dir, [...RUNTIME, 'document.js', 'pointer.js', 'focus.js']);
     const { onFocus, onClipboard } = await import(resolve(dir, 'events.js'));
     const listeners = {};
     const textarea = {
@@ -570,7 +571,7 @@ test('zoom.js measures non-HTMLElement (<svg>) children using applied zoom scale
   const prevDoc = globalThis.document, prevEl = globalThis.Element, prevHtml = globalThis.HTMLElement;
   const prevCS = globalThis.getComputedStyle, prevRO = globalThis.ResizeObserver;
   try {
-    stageRuntime(dir, ['rt.js', 'clock.js', 'resources.js', 'tree.js', 'events.js', 'pieces.js', 'mount.js', 'strings.js', 'elements.js', 'shape.js', 'overlay.js', 'held.js', 'roster.js', 'budget.js', 'rows.js', 'router.js', 'route-pattern.js', 'schedule.js', 'document.js', 'zoom.js']);
+    stageRuntime(dir, [...RUNTIME, 'document.js', 'zoom.js']);
     class FakeElement {
       constructor(tag) {
         this.tag = tag; this.style = { setProperty() {}, getPropertyValue: () => '' }; this.children = []; this.isConnected = true;
@@ -724,7 +725,7 @@ component App
 test('JS router leaves out a deep link ancestor an earlier route names (exact-route chain)', async () => {
   const dir = mkdtempSync(resolve(tmpdir(), 'exact-router-overlap-'));
   try {
-    stageRuntime(dir, ['rt.js', 'clock.js', 'resources.js', 'tree.js', 'events.js', 'pieces.js', 'mount.js', 'strings.js', 'elements.js', 'shape.js', 'overlay.js', 'held.js', 'roster.js', 'budget.js', 'rows.js', 'router.js', 'route-pattern.js', 'schedule.js', 'document.js']);
+    stageRuntime(dir, [...RUNTIME, 'document.js']);
     const router = await import(resolve(dir, 'router.js'));
     router.routes([
       ['home', '/', null, false, false],

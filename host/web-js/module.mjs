@@ -141,7 +141,7 @@ export async function recordFrameAssets(gen, appDir, manifest, rustModule, gpuCr
     for (const entry of [...(icons.icons ?? []), ...(icons.color_scheme_dark?.icons ?? [])]) baked.push(entry.src);
   }
   inputs.baked = baked.filter(Boolean).map(name => resolve(appDir, name));
-  const depFiles = rustModule ? [moduleDepInfo.get(rustModule).depInfo] : [];
+  const depFiles = rustModule ? [moduleDepInfo.get(rustModule)] : [];
   if (gpuCrates.length) {
     const app = resolveApp(appDir);
     for (const crate of gpuCrates) depFiles.push(resolve(app.target, 'wasm32-unknown-unknown/web', crate.replaceAll('-', '_') + '.d'));
@@ -357,22 +357,8 @@ function devMarked(bytes) {
   const name = [...new TextEncoder().encode(DEV_MARK)], body = [...leb(name.length), ...name];
   return Buffer.concat([bytes, Buffer.from([0, ...leb(body.length), ...body])]);
 }
-/** The dep-info and generated wrapper of each module, by its staged path. */
+/** Cargo's dep-info for each module `buildModule` built, by its staged path. */
 const moduleDepInfo = new Map();
-/** The module's package directories for the dev watcher (LLP 1153.003 D1.6).
- * The generated wrapper is a build output. */
-export function moduleSourceDirs(built) {
-  try {
-    const { depInfo, wrapper } = moduleDepInfo.get(built);
-    const text = readFileSync(depInfo, 'utf8');
-    const files = text.slice(text.indexOf(': ') + 2).trim().split(/(?<!\\)\s+/).map(f => f.replace(/\\ /g, ' '));
-    const dirs = [...new Set(files.map(crateDir).filter(Boolean))];
-    if (!wrapper) return dirs;
-    return dirs.filter(dir => {
-      try { return realpathSync(dir) !== wrapper; } catch { return true; }
-    });
-  } catch { return []; }
-}
 /** An unchanged generated crate keeps its mtime for Cargo. */
 const keep = (path, text) => { if (!existsSync(path) || readFileSync(path, 'utf8') !== text) writeFileSync(path, text); };
 /** A generated crate's `Cargo.lock`: the workspace's, again whenever the
@@ -444,7 +430,7 @@ function module(manifest, name, out, label, writeInputs, dev = false) {
       const args = locked ? ['--locked'] : [];
       if (cargoWasm(manifest, args, dev ? devProfile('release') : undefined, extra).status !== 0) throw new Error(`${label} did not build`);
     });
-    moduleDepInfo.set(done, { depInfo: wasm.replace(/\.wasm$/, '.d'), wrapper: writeInputs ? realpathSync(crate) : undefined });
+    moduleDepInfo.set(done, wasm.replace(/\.wasm$/, '.d'));
     return done;
   } finally { release(); }
 }
@@ -516,7 +502,7 @@ export function buildModule(app, out, draw = false, dir = resolve(root, 'apps', 
     const manifestPath = resolve(crate, 'Cargo.toml'), name = Bun.TOML.parse(readFileSync(manifestPath, 'utf8')).package.name;
     const wasm = resolve(resolved.target, 'wasm32-unknown-unknown', dev ? DEV_PROFILE : 'web', `${name.replaceAll('-', '_')}.wasm`), done = resolve(out, 'app.module.wasm');
     mkdirSync(out, { recursive: true });
-    moduleDepInfo.set(done, { depInfo: wasm.replace(/\.wasm$/, '.d') });
+    moduleDepInfo.set(done, wasm.replace(/\.wasm$/, '.d'));
     const release = awaitBuildOutput(resolved, resolve(resolved.target, '.claims', `${name}.lock`));
     try {
       keep(resolve(crate, 'src/lib.rs'), lib);

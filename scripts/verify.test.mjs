@@ -1222,6 +1222,32 @@ test('scrolling: the scrub and a carousel join the summary; their hitches and th
   assert.deepEqual(along.map((f) => [f.metric, f.value, f.owner]), [['carousel: a mostly-vertical drag', '0.95, 40', 'exact']]);
 });
 
+/** The head of a preload for `verify.mjs`. Its `patch(path, over)` replaces names of a repository module over the real
+ * module's own, so a module that gains an export still links for every importer. With `store`, the web build is taken
+ * as built and fresh, and a drive's stores are under it. */
+function verifyPreload({ dir = null, store = null } = {}) {
+  const scripts = import.meta.dir;
+  return `
+    import assert from 'node:assert/strict';
+    import { mock, spyOn } from 'bun:test';
+    import { appendFileSync, writeFileSync } from 'node:fs';
+    import { resolve } from 'node:path';
+    import * as semantics from ${JSON.stringify(resolve(scripts, 'verify-semantics.mjs'))};
+    const scripts = ${JSON.stringify(scripts)}, at = (p) => resolve(scripts, p)${dir ? `, dir = ${JSON.stringify(dir)}` : ''};
+    // Before the first await: verify.mjs imports it statically, and Bun runs the entry once this file awaits.
+    mock.module(at('verify-semantics.mjs'), () => ({ ...semantics, contractVerify: () => ({ stop() {}, done: Promise.resolve({ exit: 0, output: '', errors: '' }) }), semanticsSummary: () => [] }));
+    const real = async (p) => ({ ...(await import(at(p))) });
+    const patch = async (p, over) => {
+      const base = await real(p);
+      mock.module(at(p), () => ({ ...base, ...(typeof over === 'function' ? over(base) : over) }));
+      return base;
+    };
+    ${store ? `await patch('../host/web/serve.mjs', { builtAppMatches: async () => true, jsTargetBuild: () => true });
+    await patch('../host/web-js/module.mjs', { fresh: () => true });
+    const launch = await patch('agent-launch.mjs', { webChanges: () => ({ all: [], app: [] }), driveStore: () => ({ base: ${JSON.stringify(store)}, profile: ${JSON.stringify(store)} }), removeBrowserProfile: async () => {} });` : ''}
+  `;
+}
+
 test('every drive after the build, and the run recorded, select the app the caller named, under EXACT_APP_DIR of another basename', () => {
   // `EXACT_APP_DIR=…/copy verify web --app original` (a staged design tool's): its drives and its record are
   // `original`'s, whose crates are `original-*`, never `copy`'s. The build, server, drives and record are stubbed.
@@ -1230,25 +1256,15 @@ test('every drive after the build, and the run recorded, select the app the call
   writeFileSync(resolve(dir, 'app.contract'), 'component App\n  view\n    text "Test"\n');
   writeFileSync(resolve(dir, 'app.test.contract'), 'test "a"\n  expect text "Test" == "Test"\n');
   const seen = resolve(root, 'seen.jsonl'), preload = resolve(root, 'stub.mjs'), scripts = import.meta.dir;
-  writeFileSync(preload, `
-    import { mock } from 'bun:test';
-    import { appendFileSync } from 'node:fs';
-    const scripts = ${JSON.stringify(scripts)}, at = (p) => scripts + '/' + p;
-    // Before the first await: verify.mjs imports it statically, and Bun runs the entry once this file awaits.
-    mock.module(at('verify-semantics.mjs'), () => ({ contractVerify: () => ({ stop() {}, done: Promise.resolve({ exit: 0, output: '', errors: '' }) }), semanticsSummary: () => [] }));
+  writeFileSync(preload, verifyPreload({ store: root }) + `
     const { resolveApp } = await import(at('app.mjs'));
     const note = (by, selector) => { const a = resolveApp(selector); appendFileSync(${JSON.stringify(seen)}, JSON.stringify([by, a.name, a.dir, a.crate('gpu')]) + '\\n'); };
-    const real = async (p) => ({ ...(await import(at(p))) });
-    const launch = await real('agent-launch.mjs'), serve = await real('../host/web/serve.mjs'), web = await real('../host/web-js/module.mjs'), driven = await real('agent-test.mjs');
-    mock.module(at('../host/web/serve.mjs'), () => ({ ...serve, builtAppMatches: async () => true, jsTargetBuild: () => true }));
-    mock.module(at('../host/web-js/module.mjs'), () => ({ ...web, fresh: () => true }));
-    mock.module(at('agent-launch.mjs'), () => ({ ...launch, webChanges: () => ({ all: [], app: [] }), driveStore: () => ({ base: ${JSON.stringify(root)}, profile: ${JSON.stringify(root)} }), removeBrowserProfile: async () => {} }));
-    mock.module(at('agent-test.mjs'), () => ({ ...driven, sweepTestStores() {}, runTests: async ({ app }) => {
+    await patch('agent-test.mjs', { sweepTestStores() {}, runTests: async ({ app }) => {
       note('runTests', app);
       return { passed: 1, failed: 0, results: [{ name: 'a', failures: [], store: 'test', end: { ops: 1, resources: {} } }] };
-    } }));
-    mock.module(at('agent.mjs'), () => ({ open: async ({ app }) => { note('open', app); throw new Error('stubbed drive'); } }));
-    mock.module(at('evidence.mjs'), () => ({ recordRun: (app) => note('recordRun', app) }));
+    } });
+    await patch('agent.mjs', { open: async ({ app }) => { note('open', app); throw new Error('stubbed drive'); } });
+    await patch('evidence.mjs', { recordRun: (app) => note('recordRun', app) });
   `);
   try {
     const r = spawnSync(process.execPath, ['--preload', preload, resolve(scripts, 'verify.mjs'), 'web', '--app', 'original', '--json'],
@@ -1293,34 +1309,23 @@ test.each(['moved clock', 'resource date', 'pinned date', 'duplicate names', 'ex
     writeFileSync(resolve(dir, 'other.test.contract'), readFileSync(resolve(dir, 'app.test.contract')));
     writeFileSync(resolve(dir, 'app.test.contract'), 'test \"same\"\n' + steps('x'));
   }
-  writeFileSync(preload, `
-    import assert from 'node:assert/strict';
-    import {mock} from 'bun:test';
-    import {writeFileSync} from 'node:fs';
-    const scripts = ${JSON.stringify(import.meta.dir)}, at = p => scripts + '/' + p, dir = ${JSON.stringify(dir)};
-    mock.module(at('verify-semantics.mjs'), () => ({contractVerify:()=>({stop(){},done:Promise.resolve({exit:0,output:'',errors:''})}),semanticsSummary:()=>[]}));
-    const real = async p => ({...await import(at(p))});
-    const launch = await real('agent-launch.mjs'), serve = await real('../host/web/serve.mjs'), web = await real('../host/web-js/module.mjs'), server = await real('app-server.mjs');
-    mock.module(at('../host/web/serve.mjs'),()=>({...serve,builtAppMatches:async()=>true,jsTargetBuild:()=>true}));
-    mock.module(at('../host/web-js/module.mjs'),()=>({...web,fresh:()=>true}));
-    mock.module(at('agent-launch.mjs'),()=>({...launch,webChanges:()=>({all:[],app:[]}),driveStore:()=>({base:dir+'/stores',profile:dir+'/stores'}),removeBrowserProfile:async()=>{}}));
+  writeFileSync(preload, verifyPreload({ dir, store: dir + '/stores' }) + `
     let wall=Date.parse('2026-11-13T23:59:59Z');
     if(${scenario === 'epoch now'})Date.now=()=>wall;
     let used = false, serverItems = [], died = null, restarts = 0;
     const reset = async()=>{serverItems=[];used=false;died=null;restarts++;writeFileSync(dir+'/restarts.json',JSON.stringify(restarts));};
-    mock.module(at('app-server.mjs'),()=>({...server,appServer:()=>({entry:'server.ts',args:[],url:'http://127.0.0.1:1',port:1,database:false}),answering:async()=>false,
-      startServer:async()=>({fresh:reset,beforeTest:async()=>{if(used)await reset();used=true;},check(){},stop:async()=>{},exited:()=>${scenario === 'signal exit' ? 143 : 'died'},exits:()=>${scenario === 'signal exit' ? "['server.ts exited (signal SIGTERM) during the run']" : "died == null ? [] : ['server.ts exited (code 23) during the run']"},tail:()=>''})}));
-    mock.module(at('evidence.mjs'),()=>({recordRun(){}}));
+    await patch('app-server.mjs', {appServer:()=>({entry:'server.ts',args:[],url:'http://127.0.0.1:1',port:1,database:false}),answering:async()=>false,
+      startServer:async()=>({fresh:reset,beforeTest:async()=>{if(used)await reset();used=true;},check(){},stop:async()=>{},exited:()=>${scenario === 'signal exit' ? 143 : 'died'},exits:()=>${scenario === 'signal exit' ? "['server.ts exited (signal SIGTERM) during the run']" : "died == null ? [] : ['server.ts exited (code 23) during the run']"},tail:()=>''})});
+    await patch('evidence.mjs', {recordRun(){}});
     const captures = {};
-    const check = await real('agent-check.mjs');
-    mock.module(at('agent-check.mjs'),()=>({...check,checkOp:async(s,args,{shots})=>{
+    await patch('agent-check.mjs', {checkOp:async(s,args,{shots})=>{
       const vp = {w:s.width,h:844}, path=shots?.(vp,'light');
       if(path){captures[path]=(captures[path]??0)+1;writeFileSync(path,String(captures[path]));writeFileSync(dir+'/captures.json',JSON.stringify(captures));}
       if(${scenario === 'first screen crash'} && path?.endsWith('390x844-light.png'))died=23;
       if(${scenario === 'relaunch crash'} && path?.endsWith('web-relaunch.png'))died=23;
       return {text:'check web · light: no findings (text fits)',check:[{viewport:vp,scheme:'light',findings:[]}]};
-    }}));
-    mock.module(at('agent.mjs'),()=>({open:async(o)=>{
+    }});
+    await patch('agent.mjs', {open:async(o)=>{
       const epoch = o.epoch ?? launch.launchFacts({}).epoch;
       if(${scenario === 'first screen writes'} && o.epoch == null){assert.deepEqual(serverItems,[],'each width opens an empty server');serverItems.push('opened');}
       const s = {host:'ios',now:0,width:o.size?.[0]??390,items:o.env?.EXACT_AGENT_STORAGE_FRESH ? [...serverItems] : [],ops:0,
@@ -1332,9 +1337,8 @@ test.each(['moved clock', 'resource date', 'pinned date', 'duplicate names', 'ex
         op:async()=>({clock:s.now,lines:[]}),logs:async()=>({lines:[]}),close:async()=>{},resize:async(w)=>{s.width=w;},prefer:async()=>({})};
       // Model a saved value lost by the app on relaunch, with a date still shown on the first screen.
       return s;
-    }}));
-    const driven = await real('agent-test.mjs');
-    mock.module(at('agent-test.mjs'),()=>({...driven,runTests:async(options)=>{
+    }});
+    await patch('agent-test.mjs', (driven)=>({runTests:async(options)=>{
       if(options.atStep){if(${scenario === 'relaunch crash'})await options.running.fresh();return {passed:0,failed:0,results:[]};}
       const replay = options.only != null || options.testIndex != null;
       if(replay && ${scenario === 'epoch now'})wall+=2000;
@@ -1387,37 +1391,31 @@ test.each(['ios', 'windows'])('verify %s captures a fresh server after replay', 
   const dir = mkdtempSync(resolve(tmpdir(), 'exact-verify-capture-')), preload = resolve(dir, 'stub.mjs');
   writeFileSync(resolve(dir, 'app.contract'), 'component App\n  view\n    text "Test"\n');
   writeFileSync(resolve(dir, 'app.test.contract'), 'test "saved"\n');
-  writeFileSync(preload, `
-    import {mock} from 'bun:test';
-    import {writeFileSync} from 'node:fs';
-    const at=p=>${JSON.stringify(import.meta.dir)}+'/'+p, dir=${JSON.stringify(dir)}, host=${JSON.stringify(host)};
-    mock.module(at('verify-semantics.mjs'),()=>({contractVerify:()=>({stop(){},done:Promise.resolve({exit:0,output:'',errors:''})}),semanticsSummary:()=>[]}));
-    const real=async p=>({...await import(at(p))});
-    const build=await real('agent-build.mjs'), server=await real('app-server.mjs'), driven=await real('agent-test.mjs');
+  writeFileSync(preload, verifyPreload({ dir }) + `
+    const host=${JSON.stringify(host)};
     const cp=await import('node:child_process'), spawn=cp.spawn;
     mock.module('node:child_process',()=>({...cp,spawn:()=>spawn(process.execPath,['-e','console.log("[]")'])}));
-    mock.module(at('agent-build.mjs'),()=>({...build,buildFirst:async()=>0,windowsBuildFirst:async()=>0,windowsBuild:()=>({bin:'unused'})}));
+    await patch('agent-build.mjs',{buildFirst:async()=>0,windowsBuildFirst:async()=>0,windowsBuild:()=>({bin:'unused'})});
     // Seeding a native build takes an OS file lock, which under the win32 this preload claims is Win32's LockFileEx.
-    const webBuild=await real('web-build.mjs');
-    mock.module(at('web-build.mjs'),()=>({...webBuild,privateNativeBuild:(...args)=>({...webBuild.privateNativeBuild(...args),seed:async()=>{}})}));
+    await patch('web-build.mjs',(webBuild)=>({privateNativeBuild:(...args)=>({...webBuild.privateNativeBuild(...args),seed:async()=>{}})}));
     let rows=[],used=false,passes=0;
     const reset=async()=>{rows=[];used=false;};
-    mock.module(at('app-server.mjs'),()=>({...server,appServer:()=>({entry:'server.ts',args:[],url:'http://127.0.0.1:1',port:1,database:false}),answering:async()=>false,
-      startServer:async()=>({fresh:reset,beforeTest:async()=>{if(used)await reset();used=true;},check(){},stop:async()=>{},exits:()=>[],tail:()=>''})}));
-    mock.module(at('agent-test.mjs'),()=>({...driven,runTests:async(o)=>{
+    await patch('app-server.mjs',{appServer:()=>({entry:'server.ts',args:[],url:'http://127.0.0.1:1',port:1,database:false}),answering:async()=>false,
+      startServer:async()=>({fresh:reset,beforeTest:async()=>{if(used)await reset();used=true;},check(){},stop:async()=>{},exits:()=>[],tail:()=>''})});
+    await patch('agent-test.mjs',{runTests:async(o)=>{
       await o.running.beforeTest(); rows=['test leftover']; passes++;
       return {passed:1,failed:0,results:[{name:'saved',index:0,store:'kept',failures:[],end:{ops:1,resources:{}}}]};
-    }}));
+    }});
     const capture=()=>writeFileSync(dir+'/capture.json',JSON.stringify({rows,passes}));
-    mock.module(at('../host/windows/build.mjs'),()=>({openOnDesktop:async()=>{capture();return {error:'captured'};}}));
-    mock.module(at('../host/apple/feel/probe.mjs'),()=>({recorderEnv:()=>({}),play:async()=>({}),finish:()=>({}),summary:()=>''}));
-    mock.module(at('agent-check.mjs'),()=>({checkOp:async()=>({text:'check ios · light: no findings (text fits)',check:[{viewport:{w:390,h:844},scheme:'light',findings:[]}]})}));
-    mock.module(at('agent.mjs'),()=>({open:async(o)=>{
+    await patch('../host/windows/build.mjs',{openOnDesktop:async()=>{capture();return {error:'captured'};}});
+    await patch('../host/apple/feel/probe.mjs',{recorderEnv:()=>({}),play:async()=>({}),finish:()=>({}),summary:()=>''});
+    await patch('agent-check.mjs',{checkOp:async()=>({text:'check ios · light: no findings (text fits)',check:[{viewport:{w:390,h:844},scheme:'light',findings:[]}]})});
+    await patch('agent.mjs',{open:async(o)=>{
       if(o.touch){capture();throw new Error('captured');}
       return {host,clock:async()=>({}),state:async()=>({resources:{},background:{done:0,failed:0}}),tree:async()=>({nodes:[]}),
         op:async()=>({}),logs:async()=>({lines:[]}),layout:async()=>({}),screenshot:async()=>{},close:async()=>{}};
-    }}));
-    mock.module(at('evidence.mjs'),()=>({recordRun(){}}));
+    }});
+    await patch('evidence.mjs',{recordRun(){}});
     if(host==='windows')Object.defineProperty(process,'platform',{value:'win32'});
   `);
   try {
@@ -1433,19 +1431,8 @@ test('verify retains an earlier tour server crash after a later tour test succee
   const dir = mkdtempSync(resolve(tmpdir(), 'exact-verify-tour-')), preload = resolve(dir, 'stub.mjs');
   writeFileSync(resolve(dir, 'app.contract'), 'component App\n  view\n    text "Test"\n');
   writeFileSync(resolve(dir, 'app.test.contract'), 'test "early"\n  clock data\ntest "late"\n  clock data\n');
-  writeFileSync(preload, `
-    import assert from 'node:assert/strict';
-    import {mock,spyOn} from 'bun:test';
-    import {writeFileSync} from 'node:fs';
-    const at=p=>${JSON.stringify(import.meta.dir)}+'/'+p, dir=${JSON.stringify(dir)};
-    mock.module(at('verify-semantics.mjs'),()=>({contractVerify:()=>({stop(){},done:Promise.resolve({exit:0,output:'',errors:''})}),semanticsSummary:()=>[]}));
-    const real=async p=>({...await import(at(p))});
-    const launch=await real('agent-launch.mjs'), serve=await real('../host/web/serve.mjs'), web=await real('../host/web-js/module.mjs');
-    mock.module(at('../host/web/serve.mjs'),()=>({...serve,builtAppMatches:async()=>true,jsTargetBuild:()=>true}));
-    mock.module(at('../host/web-js/module.mjs'),()=>({...web,fresh:()=>true}));
-    mock.module(at('agent-launch.mjs'),()=>({...launch,webChanges:()=>({all:[],app:[]}),driveStore:()=>({base:dir+'/stores',profile:dir+'/stores'}),removeBrowserProfile:async()=>{}}));
-    const ports=await real('port-lock.mjs');
-    mock.module(at('port-lock.mjs'),()=>({...ports,holderOf:async()=>null,takePort:async()=>()=>{}}));
+  writeFileSync(preload, verifyPreload({ dir, store: dir + '/stores' }) + `
+    await patch('port-lock.mjs',{holderOf:async()=>null,takePort:async()=>()=>{}});
     mock.module('node:net',()=>({createServer:()=>({once(){},listen(o,done){done();},close(done){done();}})}));
     let child=null, group=null, token=null, launches=0, touring=false, tours=0;
     // The server's supervisor is substituted: its group holds one server, whose start and exit it reports on stdout, and whose end it records.
@@ -1467,20 +1454,18 @@ test('verify retains an earlier tour server crash after a later tour test succee
       group.exit({exitCode:null,signalCode:signal});return true;
     });
     spyOn(globalThis,'fetch').mockImplementation(async()=>{if(!child)throw new Error('not ready');return new Response('ok');});
-    const server=await real('app-server.mjs');
-    mock.module(at('app-server.mjs'),()=>({...server,appServer:()=>({entry:'server.ts',args:[],url:'http://127.0.0.1:1',port:1,database:false})}));
-    mock.module(at('evidence.mjs'),()=>({recordRun(){}}));
-    mock.module(at('agent-check.mjs'),()=>({judge:()=>[],checkOp:async()=>({text:'check web · light: no findings (text fits)',check:[{viewport:{w:390,h:844},scheme:'light',findings:[]}]})}));
-    mock.module(at('agent.mjs'),()=>({open:async()=>{
+    await patch('app-server.mjs',{appServer:()=>({entry:'server.ts',args:[],url:'http://127.0.0.1:1',port:1,database:false})});
+    await patch('evidence.mjs',{recordRun(){}});
+    await patch('agent-check.mjs',{checkOp:async()=>({text:'check web · light: no findings (text fits)',check:[{viewport:{w:390,h:844},scheme:'light',findings:[]}]})});
+    await patch('agent.mjs',{open:async()=>{
       const tour=touring ? ++tours : 0;
       if(tour===2)writeFileSync(dir+'/later.json',JSON.stringify({launches,alive:group.alive}));
       return {host:'web',now:0,carrier:{reset:async()=>{}},
         clock:async()=>{if(tour===1)group.exit({exitCode:23,signalCode:null});return{};},
         state:async()=>({mutationRequests:0,resources:{},background:{done:0,failed:0}}),tree:async()=>({nodes:[]}),
         op:async()=>({clock:0,nodes:[],lines:[],viewport:{w:390,h:844}}),logs:async()=>({lines:[]}),prefer:async()=>({}),resize:async()=>{},screenshot:async()=>{},close:async()=>{}};
-    }}));
-    const driven=await real('agent-test.mjs');
-    mock.module(at('agent-test.mjs'),()=>({...driven,runTests:async(o)=>{
+    }});
+    await patch('agent-test.mjs',(driven)=>({runTests:async(o)=>{
       touring=!!o.atStep;
       const r=await driven.runTests(o);
       if(touring){assert.deepEqual([r.passed,r.failed],[1,1]);writeFileSync(dir+'/tour.json',JSON.stringify(r));}

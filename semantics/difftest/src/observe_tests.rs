@@ -64,10 +64,7 @@ fn missing_and_invalid_state_paths_never_match_none() {
             ),
             Default::default(),
         )];
-        assert!(
-            crate::expectations_on(&missing, &plan, &lines).is_err(),
-            "{path}"
-        );
+        assert!(crate::expectations(&missing).is_err(), "{path}");
     }
     for path in [
         "gateway.missing",
@@ -114,7 +111,6 @@ fn state_paths_match_on_runner_and_lean_observations() {
         let plan = compile(&s.case).unwrap();
         let (runner, lean) = outcome.observations.unwrap();
         for lines in [runner, lean] {
-            crate::expectations_on(s, &plan, &lines).unwrap();
             let last = crate::chunks(&lines).last().copied().unwrap();
             assert_eq!(
                 crate::state_path::value(&plan, last, "held.phase.state"),
@@ -331,7 +327,7 @@ test "type in both fields"
         Oracle::for_case(&plan, &s.case),
         &s.case.events,
     );
-    crate::expectations_on(&s, &plan, &lines).unwrap();
+    crate::expectations(&s).unwrap();
     assert_eq!(
         lines
             .iter()
@@ -386,7 +382,7 @@ fn a_module_read_is_a_host_fact_and_its_source_a_module() {
         Oracle::for_case(&plan, &s.case),
         &s.case.events,
     );
-    crate::expectations_on(&s, &plan, &lines).unwrap();
+    crate::expectations(&s).unwrap();
     let oracle = oracle.unwrap();
     assert_eq!(oracle.host_sources(), ["geolocationStatus"]);
     let text = oracle.text();
@@ -454,17 +450,11 @@ test "bounds"
     ));
     let s = script::scripted("bounds", source, None).unwrap().remove(0);
     assert!(s.delivery.stopped.is_none());
-    let plan = compile(&s.case).unwrap();
-    let (lines, _) = observe::run(
-        plan.clone(),
-        Oracle::for_case(&plan, &s.case),
-        &s.case.events,
-    );
-    crate::expectations_on(&s, &plan, &lines).unwrap();
+    crate::expectations(&s).unwrap();
     let wrong = script::scripted("bounds", &source.replace("n >= -2", "n >= -1"), None)
         .unwrap()
         .remove(0);
-    assert!(crate::expectations_on(&wrong, &plan, &lines)
+    assert!(crate::expectations(&wrong)
         .unwrap_err()
         .contains("does not hold"));
 }
@@ -480,12 +470,12 @@ fn an_unanswered_module_read_is_no_fact() {
         .unwrap()
         .remove(0);
     let plan = compile(&s.case).unwrap();
-    let (lines, oracle) = observe::run(
+    let (_, oracle) = observe::run(
         plan.clone(),
         Oracle::for_case(&plan, &s.case),
         &s.case.events,
     );
-    crate::expectations_on(&s, &plan, &lines).unwrap();
+    crate::expectations(&s).unwrap();
     let oracle = oracle.unwrap();
     assert!(oracle.host_sources().is_empty());
     let text = oracle.text();
@@ -596,7 +586,7 @@ fn a_test_chooses_a_sources_answers_and_changes_them_between_steps() {
         Oracle::for_case(&plan, &s.case),
         &s.case.events,
     );
-    crate::expectations_on(&s, &plan, &lines).unwrap();
+    crate::expectations(&s).unwrap();
     let oracle = data.unwrap();
     let boot = oracle.text();
     assert!(boot.contains(r#""idle""#) && !boot.contains(r#""123456""#));
@@ -911,12 +901,12 @@ test \"mac branch\"
         Some(exact_runner::page::Platform::Macos)
     );
     let plan = compile(&s.case).unwrap();
-    let (lines, oracle) = observe::run(
+    let (_, oracle) = observe::run(
         plan.clone(),
         Oracle::for_case(&plan, &s.case),
         &s.case.events,
     );
-    crate::expectations_on(&s, &plan, &lines).unwrap();
+    crate::expectations(&s).unwrap();
     let text = oracle.unwrap().text();
     assert!(
         text.contains("fact \"page\" R\"Page\"{\"macos\"}"),
@@ -1019,4 +1009,59 @@ test \"reads text, values, checked, and descendants like agent-test\"
     let err = crate::expectations(&wrong).unwrap_err();
     assert!(err.contains("(got \"hello\")"), "{err}");
     assert!(err.contains("; the runner shows"), "{err}");
+}
+
+/// A refused boot or a poisoned commit leaves no configuration to read (LLP
+/// 1151 D2): no expectation holds from there on, `expect tree missing`
+/// included, and the live runner's failure says what ended the run.
+#[test]
+fn no_expectation_holds_once_the_run_has_ended() {
+    // The runner refuses a virtualized list whose estimated row height is zero.
+    let script = |open: bool, steps: &str| {
+        let source = format!(
+            "component App\n  state open = {open}\n  state est = 0\n  action show\n    open = true\n  view\n    column\n      button \"Go\" press=show testId=\"go\"\n      text \"Hi\" testId=\"hi\"\n      if open\n        list virtualized=true estimated-item-height=est height=200 testId=\"rows\"\n          for x in [1, 2] key=x\n            text `${{x}}`\n\ntest \"ended\"\n{steps}"
+        );
+        script::scripted("ended", &source, None).unwrap().remove(0)
+    };
+    let expects = [
+        "tree missing \"rows\"",
+        "tree has \"go\"",
+        "text \"hi\" == \"Hi\"",
+        "state est == 0",
+    ];
+    let all: String = expects.map(|e| format!("  expect {e}\n")).concat();
+    crate::expectations(&script(false, &all)).unwrap();
+    for (open, steps, ended) in [
+        (
+            false,
+            "  tap \"go\"\n",
+            "the runner was poisoned at step 1: ",
+        ),
+        (true, "", "the runner never booted: "),
+    ] {
+        for expect in expects {
+            let e = crate::expectations(&script(open, &format!("{steps}  expect {expect}\n")))
+                .unwrap_err();
+            assert!(
+                e.contains(&format!("does not hold ({ended}"))
+                    && e.contains("estimated item height must be positive and finite"),
+                "{expect}: {e}"
+            );
+        }
+    }
+    // `contract verify` prints the summary alone under the oracle's data: it
+    // is whole whatever the test id says.
+    let s = script(true, "  expect tree missing \"rows; the runner shows\"\n");
+    let plan = compile(&s.case).unwrap();
+    let (_, _, unmet) = crate::run_expectations(&s, &plan, Oracle::for_case(&plan, &s.case));
+    let unmet = unmet.unwrap_err();
+    assert!(
+        unmet.step == 0
+            && unmet.summary.contains(
+                r#"Tree("rows; the runner shows", false) does not hold (the runner never booted: "#
+            )
+            && unmet.summary.ends_with(')'),
+        "{}",
+        unmet.summary
+    );
 }

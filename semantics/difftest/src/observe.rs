@@ -350,6 +350,24 @@ pub struct Driver {
     oracle: Oracle,
 }
 
+/// A live runner's tree, read as `scripts/agent-test.mjs` reads a device's.
+pub struct Tree<'a>(&'a Runner<Oracle>);
+
+impl Tree<'_> {
+    /// Whether any node carries `test_id` (`treeExpectation`).
+    pub fn has_target(&self, test_id: &str) -> bool {
+        target_node(self.0, test_id).is_some()
+    }
+
+    /// The text `expect text <test_id> == <value>` reads, matching `textOf`
+    /// and `runner/src/agent/tree.rs` `props_json` (#3019):
+    /// own `text`, else a control's `checked` (`"true"`/`"false"`) or `value`,
+    /// else descendants' `text` concatenated in preorder, else own `value`.
+    pub fn text_of(&self, test_id: &str) -> Option<String> {
+        node_text(self.0, target_node(self.0, test_id)?)
+    }
+}
+
 /// A rendered test target and the actions its input handlers name.
 #[derive(Clone, Debug)]
 pub struct Control {
@@ -430,23 +448,11 @@ impl Driver {
         self.runner.as_ref().is_some_and(|r| !r.is_poisoned())
     }
 
-    /// Whether any live node carries `test_id`, matching `agent-test.mjs` `treeExpectation`.
-    pub fn has_target(&self, test_id: &str) -> bool {
-        self.runner
-            .as_ref()
-            .filter(|_| self.live())
-            .and_then(|r| target_node(r, test_id))
-            .is_some()
-    }
-
-    /// The text `expect text <test_id> == <value>` reads, matching `scripts/agent-test.mjs`
-    /// `textOf` and `runner/src/agent/tree.rs` `props_json` (#3019):
-    /// own `text`, else a control's `checked` (`"true"`/`"false"`) or `value`,
-    /// else descendants' `text` concatenated in preorder, else own `value`.
-    pub fn text_of(&self, test_id: &str) -> Option<String> {
-        let r = self.runner.as_ref().filter(|_| self.live())?;
-        let id = target_node(r, test_id)?;
-        node_text(r, id)
+    /// The tree `expect text` and `expect tree` read. Only a live runner has
+    /// one: a refused boot built none, and a poisoned commit left a tree that
+    /// is no configuration of the app.
+    pub fn tree(&self) -> Option<Tree<'_>> {
+        self.runner.as_ref().filter(|_| self.live()).map(Tree)
     }
 
     /// Deliver one event; a refused boot or poisoned runner returns no further blocks.

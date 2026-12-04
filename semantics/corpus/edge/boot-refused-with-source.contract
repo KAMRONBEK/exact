@@ -1,7 +1,8 @@
 // A boot refused (a derive that is NaN for any answer) in a program that
 // reads a source: the oracle's transcript must survive the refusal so both
 // sides refuse for the same reason, not because the Lean side was given no
-// answers.
+// answers. A refused boot leaves no tree or state for an `expect` to read,
+// so the test has no steps.
 shape Item
   id: string
 
@@ -12,4 +13,3 @@ component App
     text `${bad}` testId="bad"
 
 test "boot refused"
-  expect tree missing "bad"

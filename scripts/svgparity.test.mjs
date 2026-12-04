@@ -108,6 +108,7 @@ for (const smoke of ['svg', 'motion']) {
         import { appleArtifacts, appleRunBinary } from './host/apple/build.mjs';
         import { linuxBinary, resolveApp } from './scripts/app.mjs';
         import * as agent from './scripts/agent.mjs';
+        import * as parity from ${JSON.stringify('./scripts/' + smoke + 'parity.mjs')};
         const scenario = ${JSON.stringify(scenario)}, smoke = ${JSON.stringify(smoke)};
         const root = resolve('target');
         mkdirSync(root, { recursive: true });
@@ -144,7 +145,7 @@ for (const smoke of ['svg', 'motion']) {
           mock.module('./scripts/agent.mjs', () => ({ ...agent,
             open: async options => { opened.push(options); throw reached; },
           }));
-          mock.module('./scripts/' + smoke + 'parity.mjs', () => ({
+          mock.module('./scripts/' + smoke + 'parity.mjs', () => ({ ...parity,
             [smoke + 'Parity']: async options => {
               assert.deepEqual(options.hosts, hosts);
               await options.open({ host: 'web', app: app.name });

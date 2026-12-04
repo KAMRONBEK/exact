@@ -8,9 +8,11 @@
 //   `state` is announced.
 // - Structured output is validated, not enforced (D8), and there are no tools (D9): `structuredOutput` reads
 //   `validated` and `tools` false, and a create with tools fails `NotSupportedError`.
-// - ML Kit generates only for the app in the foreground (D10): a prompt in the background fails `NotAllowedError`,
-//   `background`, and one running or queued when the app leaves ends so, with its text so far. One generation runs per
-//   process.
+// - ML Kit generates only for the app in the foreground (D10): a prompt in the background is refused
+//   `NotAllowedError`, and one running or queued when the app leaves ends `failed` with that name and the reason
+//   `background`, with its text so far. One generation runs per process.
+// - A call's error answer is its name alone (`error`): with a reason beside the name the runner would read a value.
+//   A response's value has the reason as a field, and the log has a refused call's (`Refused`).
 package exact.languagemodel
 
 import dev.exact.canvas.Cause
@@ -329,7 +331,7 @@ class LanguageModelModule(context: ExtensionContext) : ExactExtension(context) {
                 "prompt", "promptStreaming" -> {
                     val s = session() ?: return reply(error("InvalidStateError"))
                     // ML Kit generates only for the app in the foreground (D10).
-                    if (!context.foreground) return reply(JSONObject().put("error", "NotAllowedError").put("reason", "background"))
+                    if (!context.foreground) throw Refused("NotAllowedError", "background")
                     val r = respond(s, args, name == "promptStreaming", cause.request)
                     if (name == "promptStreaming") return reply(JSONObject().put("id", r.id).put("session", s.id))
                     val settle = { done: ModelResponse ->

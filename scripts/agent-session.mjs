@@ -47,6 +47,23 @@ const CLOCK_STEP_MS = 1000,
   CLOCK_BUDGET_MS = 3000,
   CLOCK_SPAN_MS = 600_000,
   REAL_STEP_MS = 50;
+/** Scope `reply.nonFinite` after deleting top-level field `dropped`, omitting it when nothing kept was replaced. */
+function scopeNonFinite(reply, dropped) {
+  const nf = reply?.nonFinite;
+  if (!nf || !Array.isArray(nf.paths)) return;
+  const kept = nf.paths.filter(p => Array.isArray(p) && p[0] !== dropped);
+  let more = Number.isInteger(nf.more) && nf.more > 0 ? nf.more : 0;
+  let counts;
+  if (nf.counts && typeof nf.counts === 'object' && !Array.isArray(nf.counts)) {
+    counts = Object.fromEntries(
+      Object.entries(nf.counts).filter(([k, n]) => k !== dropped && Number.isInteger(n) && n > 0),
+    );
+    more = Math.max(0, Object.values(counts).reduce((a, b) => a + b, 0) - kept.length);
+  }
+  if (!kept.length && more === 0) delete reply.nonFinite;
+  else reply.nonFinite = { ...nf, paths: kept, more, ...(counts ? { counts } : {}) };
+}
+
 /** The next step of a split clock: aimed at CLOCK_BUDGET_MS of wall clock from the last step's cost, growing at most
  * 4x and never past CLOCK_SPAN_MS of world time. */
 export const clockSpan = (span, elapsedMs) =>
@@ -546,6 +563,7 @@ export async function open({
         if (reply.node) sourceMaps.attach(reply.node);
         withRegions(reply.env);
         delete reply.nodes;
+        scopeNonFinite(reply, 'nodes');
         // the answer is the target (its box: node.space.viewport); every view's box beside it let an assertion over
         // `nodes` pass whatever the target was (Depot)
         return reply;

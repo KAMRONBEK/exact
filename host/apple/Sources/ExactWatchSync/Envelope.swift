@@ -4,7 +4,16 @@ import Foundation
 import CoreFoundation
 
 struct WatchEnvelope: Codable {
-    static let version = 1
+    enum Format: Int {
+        case one = 1, two = 2
+    }
+    static var format2Available: Bool {
+        if #available(iOS 26, macOS 26, watchOS 26, tvOS 26, visionOS 26, *) { return true }
+        return false
+    }
+    static let publicKey2Bytes = 1_216
+    private static let info1 = Data("Exact watch sync v1".utf8)
+    private static let info2 = Data("Exact watch sync v2".utf8)
     /// The largest application context this transport submits, in bytes, measured as the
     /// binary property list of the dictionary handed to WatchConnectivity.
     static let limit = 60_000
@@ -17,6 +26,11 @@ struct WatchEnvelope: Codable {
     let encapsulated: Data
     let ciphertext: Data
 
+    static func decode(_ data: Data) -> Self? {
+        guard data.count <= limit else { return nil }
+        return try? JSONDecoder().decode(Self.self, from: data)
+    }
+
     private struct Header: Codable {
         let format: Int
         let recipient: String
@@ -25,14 +39,28 @@ struct WatchEnvelope: Codable {
         let state: [String: String?]
         let names: [String]
     }
+    /// Authenticated header and plaintext secrets JSON; keeps Foundation's slash escaping so format 1 is frozen.
     static func wireData<T: Encodable>(_ value: T) throws -> Data {
         let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys]
         return try encoder.encode(value)
     }
+    /// Outer envelope JSON matching `WatchStore.submit`'s WatchConnectivity encoding.
+    static func outerData<T: Encodable>(_ value: T) throws -> Data {
+        let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        return try encoder.encode(value)
+    }
+    func hasValidHeader(recipient expected: String? = nil) -> Bool {
+        Format(rawValue: format) != nil
+            && (expected == nil || self.recipient == expected)
+            && revision > 0
+            && names == names.sorted()
+            && Set(names).count == names.count
+            && state.keys.allSatisfy { $0.hasPrefix("exact.state.") }
+    }
     private var header: Data {
         get throws { try Self.wireData(Header(format: format, recipient: recipient, sender: sender, revision: revision, state: state, names: names)) }
     }
-    static func seal(snapshot: [String: Any], recipient: String, publicKey: Data) throws -> Self {
+    static func seal(snapshot: [String: Any], recipient: String, format: Format = .one, publicKey: Data) throws -> Self {
         guard let sender = snapshot["sender"] as? String,
               let number = snapshot["revision"] as? NSNumber,
               CFGetTypeID(number) != CFBooleanGetTypeID(),
@@ -45,19 +73,36 @@ struct WatchEnvelope: Codable {
             else { secrets[name] = .some(value as? String) }
         }
         let names = secrets.keys.sorted()
-        let bare = Self(format: version, recipient: recipient, sender: sender, revision: revision, state: state, names: names, encapsulated: Data(), ciphertext: Data())
+        let bare = Self(format: format.rawValue, recipient: recipient, sender: sender, revision: revision, state: state, names: names, encapsulated: Data(), ciphertext: Data())
         // One fresh HPKE context per complete snapshot: delivery may skip revisions.
-        let key = try Curve25519.KeyAgreement.PublicKey(rawRepresentation: publicKey)
-        var hpke = try HPKE.Sender(recipientKey: key, ciphersuite: .Curve25519_SHA256_ChachaPoly, info: Data("Exact watch sync v1".utf8))
+        var hpke: HPKE.Sender
+        switch format {
+        case .one:
+            let key = try Curve25519.KeyAgreement.PublicKey(rawRepresentation: publicKey)
+            hpke = try HPKE.Sender(recipientKey: key, ciphersuite: .Curve25519_SHA256_ChachaPoly, info: info1)
+        case .two:
+            guard #available(iOS 26, macOS 26, watchOS 26, tvOS 26, visionOS 26, *) else { throw Failure.unavailable }
+            let key = try XWingMLKEM768X25519.PublicKey(rawRepresentation: publicKey)
+            hpke = try HPKE.Sender(recipientKey: key, ciphersuite: .XWingMLKEM768X25519_SHA256_AES_GCM_256, info: info2)
+        }
         let sealed = try hpke.seal(wireData(secrets), authenticating: bare.header)
-        return Self(format: version, recipient: recipient, sender: sender, revision: revision, state: state, names: names, encapsulated: hpke.encapsulatedKey, ciphertext: sealed)
+        return Self(format: format.rawValue, recipient: recipient, sender: sender, revision: revision, state: state, names: names, encapsulated: hpke.encapsulatedKey, ciphertext: sealed)
     }
-    func open(recipient: String, key: Curve25519.KeyAgreement.PrivateKey) throws -> [String: Any] {
-        guard format == Self.version, self.recipient == recipient, revision > 0,
-              names == names.sorted(), Set(names).count == names.count,
-              state.keys.allSatisfy({ $0.hasPrefix("exact.state.") }) else { throw Failure.invalid }
-        var hpke = try HPKE.Recipient(privateKey: key, ciphersuite: .Curve25519_SHA256_ChachaPoly, info: Data("Exact watch sync v1".utf8), encapsulatedKey: encapsulated)
-        let clear = try hpke.open(ciphertext, authenticating: header)
+    func decrypt(recipient: String, key: Curve25519.KeyAgreement.PrivateKey?, seed: Data?) throws -> Data {
+        guard hasValidHeader(recipient: recipient), let version = Format(rawValue: format) else { throw Failure.invalid }
+        var hpke: HPKE.Recipient
+        switch version {
+        case .one:
+            guard let key else { throw Failure.invalid }
+            hpke = try HPKE.Recipient(privateKey: key, ciphersuite: .Curve25519_SHA256_ChachaPoly, info: Self.info1, encapsulatedKey: encapsulated)
+        case .two:
+            guard let seed, #available(iOS 26, macOS 26, watchOS 26, tvOS 26, visionOS 26, *) else { throw Failure.invalid }
+            let key = try XWingMLKEM768X25519.PrivateKey(seedRepresentation: seed, publicKey: nil)
+            hpke = try HPKE.Recipient(privateKey: key, ciphersuite: .XWingMLKEM768X25519_SHA256_AES_GCM_256, info: Self.info2, encapsulatedKey: encapsulated)
+        }
+        return try hpke.open(ciphertext, authenticating: header)
+    }
+    func snapshot(_ clear: Data) throws -> [String: Any] {
         let secrets = try JSONDecoder().decode([String: String?].self, from: clear)
         guard secrets.keys.sorted() == names, names.allSatisfy({ !$0.hasPrefix("exact.") }) else { throw Failure.invalid }
         var values: [String: Any] = [:]
@@ -72,5 +117,7 @@ struct WatchEnvelope: Codable {
         case oversized
         /// The store could not finish now.
         case unavailable
+        case floorUnavailable
+        case noKey(floored: Bool)
     }
 }

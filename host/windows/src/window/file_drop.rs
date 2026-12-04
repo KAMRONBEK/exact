@@ -567,6 +567,7 @@ pub(super) struct Window<D: DataSource> {
 impl<D: DataSource> Drop for Window<D> {
     fn drop(&mut self) {
         if let Ok(mut app) = self.app.try_borrow_mut() {
+            app.flush_wheel();
             if let Some(p) = app.presenter.as_mut() {
                 p.set_lifter(None);
             }
@@ -635,6 +636,7 @@ fn dispatch<D: DataSource>(
         }
         return Answer::default();
     };
+    app.flush_wheel_from_callback();
     let scale = app.scale as f32;
     let Some(p) = app.presenter.as_mut() else {
         return Answer::default();
@@ -702,6 +704,7 @@ impl<D: DataSource + Default + 'static> ApplicationHandler<Event> for Window<D> 
         let mut app = self.app.borrow_mut();
         app.new_events(events, cause);
         if self.owed.replace(false) {
+            app.flush_wheel_and_sync();
             if let Some(p) = app.presenter.as_mut() {
                 p.drag_left();
                 if p.dirty() {
@@ -713,7 +716,11 @@ impl<D: DataSource + Default + 'static> ApplicationHandler<Event> for Window<D> 
         }
     }
     fn resumed(&mut self, events: &ActiveEventLoop) {
-        self.app.borrow_mut().resumed(events);
+        {
+            let mut app = self.app.borrow_mut();
+            app.flush_wheel_and_sync();
+            app.resumed(events);
+        }
         let app = self.app.borrow();
         let Some(window) = &app.window else { return };
         let Some(RawWindowHandle::Win32(raw)) = window.window_handle().ok().map(|h| h.as_raw())
@@ -744,15 +751,18 @@ impl<D: DataSource + Default + 'static> ApplicationHandler<Event> for Window<D> 
         }
     }
     fn user_event(&mut self, events: &ActiveEventLoop, event: Event) {
-        // Before the App is borrowed: an ended App hears nothing.
         if matches!(event, Event::Exit) {
+            if let Ok(mut app) = self.app.try_borrow_mut() {
+                app.flush_wheel();
+            }
             return events.exit();
         }
         if let Event::PasteWarning(message) = &event {
-            let app = self.app.borrow();
+            let mut app = self.app.borrow_mut();
             if app.ended {
                 return;
             }
+            app.flush_wheel_and_sync();
             let raw = app
                 .window
                 .as_ref()
