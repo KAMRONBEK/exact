@@ -290,16 +290,16 @@ class PaymentsModule(context: ExtensionContext) : ExactExtension(context) {
         }
         val ship = payment.optJSONObject("shippingAddress")
         val info = payment.optJSONObject("paymentMethodData")
-        // The billing address stands in for the payer only when the call asked for the payer: a billing address asked
-        // for alone leaves payerName and payerPhone null, as the spec and the runner's sheet do.
+        // The payer's name and phone come from the shipping address, or without shipping from the card's billing address,
+        // and only when the call asked for them: otherwise they are null, as the spec and the runner's sheet have them.
         val o = s.args.optJSONObject("options") ?: JSONObject()
-        val billing = info?.optJSONObject("info")?.optJSONObject("billingAddress")
-        val name = billing?.takeIf { o.optBoolean("requestPayerName") }?.text("name")
-        val phone = billing?.takeIf { o.optBoolean("requestPayerPhone") }?.text("phoneNumber")
+        val contact = ship ?: info?.optJSONObject("info")?.optJSONObject("billingAddress")
+        val name = contact?.takeIf { o.optBoolean("requestPayerName") }?.text("name")
+        val phone = contact?.takeIf { o.optBoolean("requestPayerPhone") }?.text("phoneNumber")
         val response = JSONObject().put("requestId", s.id).put("methodName", GOOGLE).put("details", payment)
             .put("shippingAddress", address(ship) ?: JSONObject.NULL).put("shippingOption", s.option ?: JSONObject.NULL)
-            .put("payerName", ship?.text("name") ?: name ?: JSONObject.NULL).put("payerEmail", payment.text("email") ?: JSONObject.NULL)
-            .put("payerPhone", ship?.text("phoneNumber") ?: phone ?: JSONObject.NULL)
+            .put("payerName", name ?: JSONObject.NULL).put("payerEmail", payment.text("email") ?: JSONObject.NULL)
+            .put("payerPhone", phone ?: JSONObject.NULL)
         s.authorizing = true
         ask(s, "onpaymentauthorized", response) { value ->
             s.authorizing = false

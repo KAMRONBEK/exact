@@ -65,8 +65,9 @@ class PayerContactTest {
             parameters.optJSONObject("billingAddressParameters")?.optBoolean("phoneNumberRequired"))
     }
 
-    /** What the handler is given for a card payment with a billing address, on a sheet the call made with [options]. */
-    private fun authorizedWithBilling(options: JSONObject): JSONObject {
+    /** What the handler is given for a card payment with a billing address, and [shipping] if given, on a sheet the call
+     * made with [options]. */
+    private fun authorizedWithBilling(options: JSONObject, shipping: JSONObject? = null): JSONObject {
         val module = PaymentsModule(ExtensionContext(RuntimeEnvironment.getApplication(), "payments"))
         val answers = ArrayList<JSONObject>()
         val args = JSONObject().put("onpaymentauthorized", "authorize").put("details", JSONObject().put("id", "order-1"))
@@ -77,6 +78,7 @@ class PayerContactTest {
         val billing = JSONObject().put("name", "Ada Lovelace").put("phoneNumber", "+1 555 0100").put("countryCode", "US")
         val payment = JSONObject().put("paymentMethodData", JSONObject().put("type", "CARD")
             .put("info", JSONObject().put("cardNetwork", "VISA").put("billingAddress", billing)))
+        if (shipping != null) payment.put("shippingAddress", shipping)
 
         module.authorized(payment) {}
         // The handler never answers: past the budget the send is answered with what the handler was given.
@@ -94,5 +96,12 @@ class PayerContactTest {
         val answer = authorizedWithBilling(JSONObject().put("requestBillingAddress", true))
         assertTrue("payerName unrequested: $answer", answer.isNull("payerName"))
         assertTrue("payerPhone unrequested: $answer", answer.isNull("payerPhone"))
+    }
+
+    @Test fun aShippingAddressAloneGivesNoPayerName() {
+        val recipient = JSONObject().put("name", "Grace Hopper").put("countryCode", "US").put("postalCode", "10001")
+        val answer = authorizedWithBilling(JSONObject().put("requestShipping", true), recipient)
+        assertEquals("Grace Hopper", answer.getJSONObject("shippingAddress").optString("recipient"))
+        assertTrue("payerName unrequested: $answer", answer.isNull("payerName"))
     }
 }
