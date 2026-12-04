@@ -1454,7 +1454,8 @@ rule.
 
 ## Local patch 60, an absent minimum fraction follows a smaller maximum
 
-`bindings/intl_number_format.js` resolves fraction digits as ECMA-402 2023's
+`bindings/intl_number_format.js`, and `stdlib/intl.rs`'s check of what it
+passes, resolve fraction digits as ECMA-402 2023's
 SetNumberFormatDigitOptions does: with only `maximumFractionDigits` given, the
 minimum is the smaller of the style's default and that maximum, so
 `{ style: "currency", currency: "USD", maximumFractionDigits: 0 }` formats
