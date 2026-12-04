@@ -2,6 +2,7 @@ use exact_ink::counters;
 use exact_ink::device::apple::{trace_mark, BootTicks, DisplayLink, Layer, Trace};
 use exact_painted::{
     app::{self, Config},
+    keys::from_winit,
     Presenter,
 };
 use exact_runner::DataSource;
@@ -803,12 +804,12 @@ impl<D: DataSource + Default + 'static> ApplicationHandler<Event> for App<D> {
                 ..
             } => {
                 let code = match event.physical_key {
-                    PhysicalKey::Code(c) => format!("{c:?}").replace("Super", "Meta"),
+                    PhysicalKey::Code(c) => from_winit(&format!("{c:?}")).to_owned(),
                     _ => "Unidentified".into(),
                 };
                 let key = match event.logical_key {
                     Key::Character(s) => s.to_string(),
-                    Key::Named(k) => format!("{k:?}"),
+                    Key::Named(k) => from_winit(&format!("{k:?}")).to_owned(),
                     _ => event.text.map(|s| s.to_string()).unwrap_or_default(),
                 };
                 if is_synthetic && event.state == ElementState::Pressed {

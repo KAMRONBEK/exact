@@ -550,7 +550,7 @@ fn text_without_a_physical_key_reaches_the_editor() {
     assert_eq!(
         key_names(
             PhysicalKey::Code(KeyCode::SuperLeft),
-            &Key::Named(NamedKey::Meta),
+            &Key::Named(NamedKey::Super),
             None
         ),
         ("MetaLeft".into(), "Meta".into())

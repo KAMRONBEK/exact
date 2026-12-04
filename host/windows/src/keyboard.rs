@@ -50,31 +50,21 @@ pub(super) fn key_names(
     logical: &winit::keyboard::Key,
     text: Option<&str>,
 ) -> (String, String) {
+    use exact_painted::keys::from_winit;
     use winit::keyboard::{Key, PhysicalKey};
     let code = match physical {
-        PhysicalKey::Code(code) => format!("{code:?}").replace("Super", "Meta"),
+        PhysicalKey::Code(code) => from_winit(&format!("{code:?}")).to_owned(),
         PhysicalKey::Unidentified(_) => "Unidentified".into(),
     };
     let key = match logical {
         Key::Character(s) => s.to_string(),
-        Key::Named(k) => named(&format!("{k:?}")).to_owned(),
+        Key::Named(k) => from_winit(&format!("{k:?}")).to_owned(),
         // The DOM's name ([UI Events KeyboardEvent key
         // Values](https://www.w3.org/TR/uievents-key/#keys-composition)).
         Key::Dead(_) => "Dead".into(),
         _ => text.unwrap_or("Unidentified").to_owned(),
     };
     (code, key)
-}
-
-/// The DOM's name for a winit named key, given as its `Debug` name: winit
-/// names the Windows key `Super`, which the DOM and the other hosts call
-/// `Meta`.
-#[cfg(any(windows, test))]
-fn named(name: &str) -> &str {
-    match name {
-        "Super" => "Meta",
-        name => name,
-    }
 }
 
 /// What a pressed key types when that is not `key`, its logical key's name.
@@ -164,6 +154,7 @@ fn reconcile(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use exact_painted::keys::from_winit;
     use exact_painted::presenter::{clipboard::Clipboard, PainterChoice};
     use exact_painted::Presenter;
     use std::{cell::RefCell, rc::Rc};
@@ -419,13 +410,13 @@ mod tests {
         let k = p.host().kernel();
         let field = k.node_by_key(k.find_by_test_id("field")[0]).unwrap().id;
         p.tap(field).unwrap();
-        press(&mut p, ("MetaLeft", named("Super")), None, true, false);
-        press(&mut p, ("MetaLeft", named("Super")), None, false, false);
+        let meta = (from_winit("SuperLeft"), from_winit("Super"));
+        press(&mut p, meta, None, true, false);
+        press(&mut p, meta, None, false, false);
         assert_eq!(
             p.host().runner().slot("keys"),
             Some(&exact_runner::Value::str("[Meta]"))
         );
-        assert_eq!(named("Enter"), "Enter");
     }
 
     #[test]

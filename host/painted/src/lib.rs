@@ -79,6 +79,7 @@ pub mod image;
 pub mod ink;
 pub mod journal;
 mod kept;
+pub mod keys;
 pub mod launch_marks;
 mod media_session;
 pub mod navigation;
