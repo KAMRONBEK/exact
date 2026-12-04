@@ -445,6 +445,17 @@ fn transform_lists_read_both_grammars() {
         "translate(10px, 10px) rotate(30deg) translate(-10px, -10px)"
     );
     assert_eq!(TransformList::parse("none").unwrap().css(), "none");
+    // CSS units are ASCII case-insensitive, like the function names.
+    let upper = "ROTATE(45DEG) translateX(10PX) skew(1GRAD) rotate(0.5TURN) rotate(1RAD)";
+    let lower = "rotate(45deg) translatex(10px) skew(1grad) rotate(0.5turn) rotate(1rad)";
+    assert_eq!(TransformList::parse(upper), TransformList::parse(lower));
+    assert!(TransformList::parse(upper).is_some());
+    assert_eq!(
+        TransformList::parse("translate(10PX, 2Px) rotate(45Deg)")
+            .unwrap()
+            .css(),
+        "translate(10px, 2px) rotate(45deg)"
+    );
     for bad in [
         "rotate(1 2)",
         "translate(10%)",
