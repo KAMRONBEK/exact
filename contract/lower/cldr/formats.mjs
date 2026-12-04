@@ -142,11 +142,13 @@ function record(l) {
     const other = byCategory.x ?? Object.values(byCategory)[0];
     const rest = Object.entries(byCategory).filter(([, t]) => t !== other);
     if (rest.length) plural = true;
-    // Only `other`'s template may have a negative of its own: no locale's plural forms do.
-    const minus = new Set(Object.entries(byCategory).filter(([c, t]) => negatives[c] !== around(t))
-      .map(([c, t]) => (t === other ? `-${negatives[c]}` : fail(`compact 10^${k} ${c}: negative ${negatives[c]}`))));
+    // Only `other`'s template may have a negative of its own (no locale's plural forms do), and
+    // every category that takes `other`'s template takes the same negative.
+    for (const [c, t] of rest) if (negatives[c] !== around(t)) fail(`compact 10^${k} ${c}: negative ${negatives[c]}`);
+    const minus = new Set(Object.entries(byCategory).filter(([, t]) => t === other).map(([c]) => negatives[c]));
     if (minus.size > 1) fail(`compact 10^${k}: negatives ${[...minus]}`);
-    compact.push([String(z), other, ...rest.map(([c, t]) => c + t).sort(), ...minus]);
+    const [negative] = minus;
+    compact.push([String(z), other, ...rest.map(([c, t]) => c + t).sort(), ...(negative === around(other) ? [] : [`-${negative}`])]);
   }
   const goesOn = (a, b) => a.length && b.length && +b[0] === +a[0] + 1 && same(a.slice(1), b.slice(1));
   while (compact.length > 1 && goesOn(compact.at(-2), compact.at(-1))) compact.pop();
