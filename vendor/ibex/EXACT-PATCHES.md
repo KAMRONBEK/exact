@@ -1435,3 +1435,19 @@ that step, as HTML's multipart/form-data encoding algorithm does: a filename
 filename holding a lone CR, a lone LF, a CRLF and a quote; Exact's
 `host/painted/src/transfer_files.rs` checks the same through a background-transfer
 form. Replay on a refresh unless upstream escapes filenames alone.
+
+## Local patch 59, `hour12: false` is `h23`
+
+`stdlib/intl_datetime.rs` resolves `hour12: false` to `h23` unless the
+locale's own default cycle is `h24`, as ECMA-402 2024 does (it takes the
+locale's `[[hourCycle24]]`). Upstream kept the rule of ECMA-402 2023 and
+earlier: `h23` when the default is `h11` or `h23`, otherwise `h24`. A locale
+whose default is `h12` (`en-US`, `ko-KR`) therefore got `h24`, and
+`toLocaleTimeString("en-US", { hour12: false })` printed midnight as `24:05`
+with full ICU data too; `de-DE`, `fr-FR`, `en-GB` and `ja-JP` already got
+`h23`. Android's English-only data formats every locale as `en-US`, so there
+every locale was hit. `hour12: true` and a locale's `-u-hc` with no `hour12`
+are unchanged; `en-US-u-hc-h24` with `hour12: false` is now `h23`, as the spec
+drops `hc` when `hour12` is set (V8 keeps `h24`). `js/tests/it/inputs.rs`
+checks the midnight hour. Replay on a refresh unless upstream adopts the 2024
+rule.
