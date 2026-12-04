@@ -188,9 +188,18 @@
       minimumFractionDigits = undefined;
       maximumFractionDigits = undefined;
     } else if (minimumFractionDigits !== undefined || maximumFractionDigits !== undefined) {
-      minimumFractionDigits = defaultNumberOption(minimumFractionDigits, 0, 20, minimumFractionDefault, "minimumFractionDigits");
-      var actualMaximumDefault = Math.max(minimumFractionDigits, maximumFractionDefault);
-      maximumFractionDigits = defaultNumberOption(maximumFractionDigits, minimumFractionDigits, 20, actualMaximumDefault, "maximumFractionDigits");
+      // ECMA-402 2023 SetNumberFormatDigitOptions: an absent minimum follows a
+      // smaller maximum down, so `{ style: "currency", currency: "USD",
+      // maximumFractionDigits: 0 }` formats whole dollars.
+      minimumFractionDigits = defaultNumberOption(minimumFractionDigits, 0, 20, undefined, "minimumFractionDigits");
+      maximumFractionDigits = defaultNumberOption(maximumFractionDigits, 0, 20, undefined, "maximumFractionDigits");
+      if (minimumFractionDigits === undefined) {
+        minimumFractionDigits = Math.min(minimumFractionDefault, maximumFractionDigits);
+      } else if (maximumFractionDigits === undefined) {
+        maximumFractionDigits = Math.max(maximumFractionDefault, minimumFractionDigits);
+      } else if (minimumFractionDigits > maximumFractionDigits) {
+        throw new RangeError("maximumFractionDigits is less than minimumFractionDigits");
+      }
     } else if (notation !== "compact") {
       minimumFractionDigits = minimumFractionDefault;
       maximumFractionDigits = maximumFractionDefault;
