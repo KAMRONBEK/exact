@@ -313,10 +313,12 @@ pub(crate) fn key(vk: u32) -> Option<String> {
 }
 
 /// A wheel notch's `delta` (`WHEEL_DELTA` is 120) in points down the menu,
-/// at the person's lines per notch and WinUI's 16-point line.
+/// at the person's lines per notch and WinUI's 16-point line. A notch is at
+/// most the menu's visible `page`: `u32::MAX` is `WHEEL_PAGESCROLL`, one
+/// screen at a time, as the main window's wheel reads it.
 #[cfg_attr(not(windows), allow(dead_code))]
-pub(crate) fn wheel(delta: i16, lines: u32) -> f32 {
-    -f32::from(delta) / 120. * lines as f32 * 16.
+pub(crate) fn wheel(delta: i16, lines: u32, page: f32) -> f32 {
+    -f32::from(delta) / 120. * (lines as f32 * 16.).min(page.max(0.))
 }
 
 #[cfg(windows)]

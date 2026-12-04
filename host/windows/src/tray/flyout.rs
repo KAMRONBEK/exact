@@ -70,6 +70,8 @@ struct State {
     wake: RefCell<Option<Box<dyn Fn()>>>,
     /// The picture as BGRA rows, and its size in pixels.
     pixels: RefCell<(Vec<u8>, i32, i32)>,
+    /// The picture's height in points: a page of the wheel.
+    page: Cell<f32>,
     /// Whether the window is shown: what it hears while it is hidden, or
     /// hiding, is no one's.
     shown: Cell<bool>,
@@ -292,6 +294,7 @@ impl Flyout {
             .collect();
         let (width, height) = (pixmap.width() as i32, pixmap.height() as i32);
         *self.state.pixels.borrow_mut() = (bgra, width, height);
+        self.state.page.set(height as f32 / scale);
         let right_align = unsafe { GetSystemMetrics(SM_MENUDROPALIGNMENT) } != 0;
         let (x, y) = anchor.position((width, height), right_align);
         let opening = !self.state.shown.replace(true);
@@ -437,7 +440,7 @@ unsafe extern "system" fn receive(
                     0,
                 );
                 let delta = (wparam >> 16) as u16 as i16;
-                state.hear(Input::Wheel(super::wheel(delta, lines)));
+                state.hear(Input::Wheel(super::wheel(delta, lines, state.page.get())));
                 return 0;
             }
             WM_KEYDOWN if shown => {
