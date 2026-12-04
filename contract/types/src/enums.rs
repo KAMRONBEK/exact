@@ -172,13 +172,11 @@ pub(super) fn accepts_expr(
             child(want, body, &inner_scope)
         }
         // A list call that keeps its list's items (`ks.concat(["a"])`,
-        // `first(["a"])`) is typed with the literals widened to `string`;
-        // the items it keeps are checked instead.
-        (_, Expr::Call(name, args, _))
-            if contains(want) && !shapes.fns.contains_key(name) && !args.is_empty() =>
-        {
+        // `first(["a"])`, `[["a"]].flat()`) is typed with the literals
+        // widened to `string`; the items it keeps are checked instead.
+        (_, Expr::Call(name, args, _)) if contains(want) && !args.is_empty() => {
             checks::can_unify(want, have)
-                || match (want, have, Stdlib::from_name(name)) {
+                || match (want, have, list_call(name, shapes)) {
                     (Ty::List(_), Ty::List(_), Some(Stdlib::Concat)) => {
                         args.iter().all(|a| child(want, a, scope))
                     }
@@ -187,6 +185,9 @@ pub(super) fn accepts_expr(
                         Ty::List(_),
                         Some(Stdlib::Slice | Stdlib::Filter | Stdlib::SortBy),
                     ) => child(want, &args[0], scope),
+                    (Ty::List(_), Ty::List(_), Some(Stdlib::Flat)) => {
+                        child(&Ty::List(Box::new(want.clone())), &args[0], scope)
+                    }
                     (Ty::Option(inner), Ty::Option(_), Some(Stdlib::First | Stdlib::At)) => {
                         child(&Ty::List(inner.clone()), &args[0], scope)
                     }
@@ -295,26 +296,38 @@ pub(super) fn check_authored_root(
 }
 
 /// An assignment diagnostic keeps the rejected literal visible through wrappers.
-pub(super) fn assignment_error(target: &str, want: &Ty, expr: &Expr, have: &Ty) -> String {
+pub(super) fn assignment_error(
+    target: &str,
+    want: &Ty,
+    expr: &Expr,
+    have: &Ty,
+    shapes: &Shapes,
+) -> String {
     format!(
         "`{target}` is `{want}`, cannot assign `{have}`{}",
-        rejection(want, expr)
+        rejection(want, expr, shapes)
     )
 }
 
 /// A state's initializer that does not fit its declared type, worded as an
 /// assignment's refusal is.
-pub(super) fn initializer_error(state: &str, want: &Ty, expr: &Expr, have: &Ty) -> String {
+pub(super) fn initializer_error(
+    state: &str,
+    want: &Ty,
+    expr: &Expr,
+    have: &Ty,
+    shapes: &Shapes,
+) -> String {
     format!(
         "state `{state}` is declared `{want}`, and its initializer is `{have}`{}: start it from a value of the declared type, or declare the type it holds",
-        rejection(want, expr)
+        rejection(want, expr, shapes)
     )
 }
 
 /// The literal in `expr` that `want`'s enum refuses, and the member it most
 /// plausibly misspells, as a clause to append; empty when there is none.
-pub(super) fn rejection(want: &Ty, expr: &Expr) -> String {
-    let Some((value, members)) = rejected(want, expr) else {
+pub(super) fn rejection(want: &Ty, expr: &Expr, shapes: &Shapes) -> String {
+    let Some((value, members)) = rejected(want, expr, shapes) else {
         return String::new();
     };
     let mut clause = format!("; {value:?} is not a declared member");
@@ -324,37 +337,54 @@ pub(super) fn rejection(want: &Ty, expr: &Expr) -> String {
     clause
 }
 
-fn rejected<'a>(want: &'a Ty, expr: &'a Expr) -> Option<(&'a str, &'a [String])> {
+fn rejected<'a>(want: &'a Ty, expr: &'a Expr, shapes: &Shapes) -> Option<(&'a str, &'a [String])> {
     match (want, expr) {
         (Ty::Enum(values), Expr::Str(value, _)) if !values.contains(value) => Some((value, values)),
-        (Ty::Option(inner), Expr::Some(value, _)) => rejected(inner, value),
-        (Ty::List(inner), Expr::List(..) | Expr::Call(..)) => rejected_item(inner, expr),
+        (Ty::Option(inner), Expr::Some(value, _)) => rejected(inner, value, shapes),
+        (Ty::List(inner), Expr::List(..) | Expr::Call(..)) => rejected_item(inner, expr, shapes),
         (Ty::Option(inner), Expr::Call(name, args, _))
-            if matches!(Stdlib::from_name(name), Some(Stdlib::First | Stdlib::At)) =>
+            if matches!(list_call(name, shapes), Some(Stdlib::First | Stdlib::At)) =>
         {
-            rejected_item(inner, args.first()?)
+            rejected_item(inner, args.first()?, shapes)
         }
-        (_, Expr::Ternary(_, a, b, _)) => rejected(want, a).or_else(|| rejected(want, b)),
+        (_, Expr::Ternary(_, a, b, _)) => {
+            rejected(want, a, shapes).or_else(|| rejected(want, b, shapes))
+        }
         (_, Expr::Match { some, none, .. }) => {
-            rejected(want, some).or_else(|| rejected(want, none))
+            rejected(want, some, shapes).or_else(|| rejected(want, none, shapes))
         }
-        (_, Expr::Let { body, .. }) => rejected(want, body),
+        (_, Expr::Let { body, .. }) => rejected(want, body, shapes),
         _ => None,
     }
 }
 
 /// The refused literal among the items of the list `expr`, written out or
 /// kept by a list call, for a list of `item`s.
-fn rejected_item<'a>(item: &'a Ty, expr: &'a Expr) -> Option<(&'a str, &'a [String])> {
+fn rejected_item<'a>(
+    item: &'a Ty,
+    expr: &'a Expr,
+    shapes: &Shapes,
+) -> Option<(&'a str, &'a [String])> {
     match expr {
-        Expr::List(values, _) => values.iter().find_map(|v| rejected(item, v)),
-        Expr::Call(name, args, _) => match Stdlib::from_name(name)? {
-            Stdlib::Concat => args.iter().find_map(|a| rejected_item(item, a)),
-            Stdlib::Slice | Stdlib::Filter | Stdlib::SortBy => rejected_item(item, args.first()?),
+        Expr::List(values, _) => values.iter().find_map(|v| rejected(item, v, shapes)),
+        Expr::Call(name, args, _) => match list_call(name, shapes)? {
+            Stdlib::Concat => args.iter().find_map(|a| rejected_item(item, a, shapes)),
+            Stdlib::Slice | Stdlib::Filter | Stdlib::SortBy => {
+                rejected_item(item, args.first()?, shapes)
+            }
+            Stdlib::Flat => match args.first()? {
+                Expr::List(lists, _) => lists.iter().find_map(|l| rejected_item(item, l, shapes)),
+                _ => None,
+            },
             _ => None,
         },
         _ => None,
     }
+}
+
+/// The roster function `name(…)` calls, unless an app's `fn` takes the name.
+fn list_call(name: &str, shapes: &Shapes) -> Option<Stdlib> {
+    Stdlib::from_name(name).filter(|_| !shapes.fns.contains_key(name))
 }
 
 #[cfg(test)]
@@ -380,6 +410,7 @@ mod tests {
             r#"["b", "apple"].slice(1)"#,
             r#"["apple"].concat(["b"])"#,
             r#"[].concat(["apple"])"#,
+            r#"[["apple"], ["b"]].flat()"#,
         ] {
             sources.push(component(&format!("  state ks: Kind[] = {init}\n")));
         }
@@ -393,6 +424,25 @@ mod tests {
 
     #[test]
     fn a_list_call_keeping_a_non_member_literal_names_it() {
+        // What is not a member literal stays refused: a computed string, a
+        // `string[]`, and an app's own `fn concat`, whose arguments are not
+        // what it returns and so are not named.
+        for (fns, init) in [
+            ("", r#"["apple"].concat(["apple" + "!"])"#),
+            ("", r#"["apple"].concat("a,b".split(","))"#),
+            (
+                "fn concat(xs: string[], ys: string[]): string[] = [\"apple\"]\n",
+                r#"concat(["aple"], [])"#,
+            ),
+        ] {
+            let source = fns.to_owned() + &component(&format!("  state ks: Kind[] = {init}\n"));
+            let errors = check(&source).expect_err(init);
+            assert_eq!(errors[0].id, "type-state-initializer", "{errors:?}");
+            assert!(
+                !errors[0].message.contains("not a declared member"),
+                "{errors:?}"
+            );
+        }
         for (body, id) in [
             (
                 "  state ks: Kind[] = []\n  action add()\n    ks = ks.concat([\"aple\"])\n",
@@ -400,6 +450,10 @@ mod tests {
             ),
             (
                 "  state ks: Kind[] = [\"b\"].concat([\"aple\"]).slice(0)\n",
+                "type-state-initializer",
+            ),
+            (
+                "  state ks: Kind[] = [[\"b\"], [\"aple\"]].flat()\n",
                 "type-state-initializer",
             ),
             (

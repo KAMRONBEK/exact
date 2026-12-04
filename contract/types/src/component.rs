@@ -931,7 +931,11 @@ fn refine_params_from_view(
                                             "`{}` expects `{}`, given `{t}`{}{}",
                                             shown(name),
                                             ct.actions[ai][i],
-                                            super::enums::rejection(&ct.actions[ai][i], arg),
+                                            super::enums::rejection(
+                                                &ct.actions[ai][i],
+                                                arg,
+                                                shapes
+                                            ),
                                             super::records::nominal_note(
                                                 &ct.actions[ai][i],
                                                 &t,
@@ -1263,7 +1267,7 @@ pub(crate) fn state_type(s: &Binding, scope: &Scope, shapes: &Shapes) -> Result<
         id: "type-state-initializer",
         message: format!(
             "{}{}",
-            super::enums::initializer_error(&s.name, &declared, value, &t),
+            super::enums::initializer_error(&s.name, &declared, value, &t, shapes),
             super::records::nominal_note(&declared, &t, shapes)
         ),
         span: value.span(),
