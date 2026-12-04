@@ -27,29 +27,22 @@ function standIn() {
 const b64 = s => btoa(String.fromCharCode(...new TextEncoder().encode(s)));
 const text = d => typeof d === 'string' ? d : new TextDecoder().decode(d);
 
+// `ndefRecords` answers a url record's data as the URL's bytes, so this is also a record read back and written again.
 test('a url or absolute-url record whose data is bytes is written as its URL', async () => {
   for (const recordType of ['url', 'absolute-url']) {
     const { impl, written } = standIn();
-    const answer = await impl.write({ message: { records: [{ recordType, data: { base64: b64('https://example.com/a') } }] } }, { request: 1 });
-    expect(answer).toEqual({ serialNumber: '' });
-    expect(written[0][0].data).toBe('https://example.com/a');
+    const records = [{ recordType, data: { base64: b64('https://example.com/a') } }, { recordType: 'text', data: 'hi' }];
+    expect(await impl.write({ message: { records } }, { request: 1 })).toEqual({ serialNumber: '' });
+    expect(written[0].map(r => r.data)).toEqual(['https://example.com/a', 'hi']);
   }
 });
 
 test('a mime, unknown or external record whose data is a string is written as its UTF-8', async () => {
   for (const recordType of ['mime', 'unknown', 'example.com:thing']) {
     const { impl, written } = standIn();
-    const answer = await impl.write({ message: { records: [{ recordType, mediaType: 'text/plain', data: 'héllo' }] } }, { request: 1 });
+    const answer = await impl.write({ message: { records: [{ recordType, data: 'héllo' }] } }, { request: 1 });
     expect(answer).toEqual({ serialNumber: '' });
     expect(isBytes(written[0][0].data)).toBe(true);
     expect(text(written[0][0].data)).toBe('héllo');
   }
-});
-
-test('a record read back from ndefRecords writes as it was read', async () => {
-  const { impl, written } = standIn();
-  // `ndefRecords` answers a url record's data as the URL's bytes, as on Apple and Android.
-  const read = { recordType: 'url', data: { base64: b64('https://example.com/b') } };
-  expect(await impl.write({ message: { records: [read, { recordType: 'text', data: 'hi' }] } }, { request: 1 })).toEqual({ serialNumber: '' });
-  expect(written[0].map(r => text(r.data))).toEqual(['https://example.com/b', 'hi']);
 });
