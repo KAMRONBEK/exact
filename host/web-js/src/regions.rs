@@ -2,7 +2,7 @@
 //! owns: an arm's or a row's, declared where it is built, and a late root
 //! slot's (LLP 1017 P4c).
 
-use super::{type_code, type_json, Em};
+use super::{surface_type_json, type_code, type_json, Em};
 use crate::code::{self, Frame, Scope};
 use exact_plan::{Plan, RegionKind};
 use std::fmt::Write as _;
@@ -492,7 +492,9 @@ pub(super) fn root_slot(
     .map_err(|e| format!("slot {}: {e}", plan.str(r.name)))?;
     let ty = serde_json::to_string(&type_code(plan, r.ty)).unwrap();
     // A persisted slot starts from the store's value where it fits, and is
-    // kept after each commit (LLP 1116 D5, persist.js).
+    // kept after each commit (LLP 1116 D5, persist.js). Its type names an
+    // enum's members, so a stored member the app no longer declares does not
+    // fit, as the runner's `conforms` has it.
     let quoted = serde_json::to_string(plan.str(r.name)).unwrap();
     let scope = if r.persist == exact_plan::PersistScope::Window {
         ",true"
@@ -500,7 +502,10 @@ pub(super) fn root_slot(
         ""
     };
     let init = if r.is_persisted() {
-        format!("$stored({quoted},{init},{}{scope})", type_json(plan, r.ty))
+        format!(
+            "$stored({quoted},{init},{}{scope})",
+            surface_type_json(plan, r.ty)
+        )
     } else {
         init
     };
@@ -519,7 +524,7 @@ pub(super) fn root_slot(
         let _ = write!(
             body,
             "$keep(s_{i},{quoted},{}{scope});",
-            type_json(plan, r.ty)
+            surface_type_json(plan, r.ty)
         );
     }
     Ok(())

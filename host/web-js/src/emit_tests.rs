@@ -1493,3 +1493,21 @@ fn a_portal_is_placed_by_portal_js_not_written_as_an_attribute() {
         .js
         .contains("portal.js"));
 }
+
+/// A persisted enum slot gives persist.js its members, so a stored member the
+/// app no longer declares is refused at boot and from another tab, as the
+/// runner's `conforms` refuses it (runner/src/runner/persist.rs).
+#[test]
+fn a_persisted_enum_slot_names_its_members_to_the_store() {
+    let plan = contract::compile(
+        "component App\n  state mode: enum<\"light\", \"dark\"> = \"light\" persist\n  state modes: enum<\"light\", \"dark\">[] = [] persist\n  view\n    text mode\n",
+    )
+    .unwrap();
+    let js = crate::emit::emit(&plan, false, false).unwrap().js;
+    assert!(
+        js.contains(r#"$stored("mode","light",["e",["light","dark"]])"#),
+        "{js}"
+    );
+    assert!(js.contains(r#",["[",["e",["light","dark"]]]);"#), "{js}");
+    assert!(js.contains(r#""mode",["e",["light","dark"]]);"#), "{js}");
+}
