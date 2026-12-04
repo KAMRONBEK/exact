@@ -366,10 +366,17 @@ fn explicit_dates_and_seeds_repeat_across_calls_modules_and_async_interleaving()
             Value::str(&[year; 4].join("/"))
         );
     }
-    // en-US defaults to h12, and hour12: false still means h23 there, as in V8.
+    // en-US defaults to h12, and hour12: false still means h23 there (ECMA-402 2024's
+    // [[hourCycle24]], as Chrome and Safari). Apple's Hermes prints 00:05 too but keeps the
+    // older rule's h24 in resolvedOptions().
+    let cycle = if cfg!(target_vendor = "apple") {
+        "h24"
+    } else {
+        "h23"
+    };
     assert_eq!(
         module.query("hour12", &[]).unwrap(),
-        Value::str("00:05/h23/00:05:00")
+        Value::str(&format!("00:05/{cycle}/00:05:00"))
     );
     module.unload();
     module.load().unwrap();

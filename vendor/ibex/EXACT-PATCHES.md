@@ -1436,7 +1436,7 @@ filename holding a lone CR, a lone LF, a CRLF and a quote; Exact's
 `host/painted/src/transfer_files.rs` checks the same through a background-transfer
 form. Replay on a refresh unless upstream escapes filenames alone.
 
-## Local patch 59, hour12:false is h23
+## Local patch 59, `hour12: false` is `h23`
 
 `stdlib/intl_datetime.rs` resolves `hour12: false` to `h23` unless the
 locale's own default cycle is `h24`, as ECMA-402 2024 does (it takes the
