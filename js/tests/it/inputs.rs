@@ -79,6 +79,8 @@ component App
     send result = utc()
   action intl
     send result = intl(elapsedMs)
+  action hour12
+    send result = hour12()
   action localDates
     send result = localDates(elapsedMs, "UTC")
   view
@@ -364,6 +366,11 @@ fn explicit_dates_and_seeds_repeat_across_calls_modules_and_async_interleaving()
             Value::str(&[year; 4].join("/"))
         );
     }
+    // en-US defaults to h12, and hour12: false still means h23 there, as in V8.
+    assert_eq!(
+        module.query("hour12", &[]).unwrap(),
+        Value::str("00:05/h23/00:05:00")
+    );
     module.unload();
     module.load().unwrap();
     assert_eq!(module.query("explicit", &args).unwrap(), expected);
