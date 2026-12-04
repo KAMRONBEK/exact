@@ -93,6 +93,28 @@ class ProjectionTest {
         assertEquals(4, p.readyState)
     }
 
+    @Test fun aSeekDuringRestorationLandsAtTheFirstReady() {
+        p.load(restoring = true, paused = true)
+        p.seek(4.0)
+        assertEquals(4.0, p.seekTarget)
+        p.ready()
+        // currentTime reads the seek's target only while it is under way, then the player's position.
+        assertEquals(null, p.seekTarget)
+    }
+
+    @Test fun aPlayFromTheEndOfARestoredNodeLandsAtTheFirstReady() {
+        p.load(restoring = true, paused = true)
+        p.end()
+        taken()
+        // `play()` on an ended node seeks to the start, before the restored item reached ready.
+        p.seek(0.0)
+        p.play(autoplay = false)
+        p.ready()
+        p.playing(true)
+        assertEquals(null, p.seekTarget)
+        assertEquals(listOf("play", "playing"), taken())
+    }
+
     @Test fun aPlayingNodeRestoredStallsAsAStallWould() {
         p.load(restoring = true, paused = false)
         p.buffering()
