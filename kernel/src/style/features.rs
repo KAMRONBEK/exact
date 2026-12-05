@@ -47,10 +47,7 @@ impl FontFeatures {
     /// is that.
     pub fn check(css: &str) -> Result<Self, &'static str> {
         let mut out = Self::default();
-        let mut t = Tokens {
-            s: css.chars().collect(),
-            i: 0,
-        };
+        let mut t = Tokens::new(css);
         t.space()?;
         if t.word().0.eq_ignore_ascii_case("normal") {
             t.space()?;
@@ -132,25 +129,33 @@ impl FontFeatures {
 const WHITESPACE: [char; 5] = [' ', '\t', '\n', '\r', '\u{c}'];
 const SHAPE: &str = "each feature is a quoted tag, as `\"cv05\"`, then an optional value; features are separated by commas";
 
-/// The value's characters, read as CSS Syntax 3 §4 tokenizes them.
-struct Tokens {
+/// The value's characters, read as CSS Syntax 3 §4 tokenizes them; also
+/// `font-variation-settings`' reader.
+pub(super) struct Tokens {
     s: Vec<char>,
     i: usize,
 }
 
 impl Tokens {
-    fn peek(&self, ahead: usize) -> Option<char> {
+    pub(super) fn new(css: &str) -> Self {
+        Self {
+            s: css.chars().collect(),
+            i: 0,
+        }
+    }
+
+    pub(super) fn peek(&self, ahead: usize) -> Option<char> {
         self.s.get(self.i + ahead).copied()
     }
 
-    fn next(&mut self) -> Option<char> {
+    pub(super) fn next(&mut self) -> Option<char> {
         let c = self.peek(0);
         self.i += usize::from(c.is_some());
         c
     }
 
     /// Whitespace and comments.
-    fn space(&mut self) -> Result<(), &'static str> {
+    pub(super) fn space(&mut self) -> Result<(), &'static str> {
         loop {
             match (self.peek(0), self.peek(1)) {
                 (Some(c), _) if WHITESPACE.contains(&c) => self.i += 1,
@@ -170,7 +175,7 @@ impl Tokens {
 
     /// A string token's value (§4.3.5): an escape is its character, an
     /// escaped newline nothing, and the end of the input closes it.
-    fn string(&mut self) -> Result<String, &'static str> {
+    pub(super) fn string(&mut self) -> Result<String, &'static str> {
         let quote = match self.next() {
             Some(q @ ('"' | '\'')) => q,
             _ => return Err(SHAPE),
@@ -224,7 +229,7 @@ impl Tokens {
     /// The characters of an identifier or number token, an identifier's
     /// escapes decoded (§4.3.11), and whether there were any: an escaped
     /// digit starts an identifier, not a number.
-    fn word(&mut self) -> (String, bool) {
+    pub(super) fn word(&mut self) -> (String, bool) {
         let (mut out, mut escaped) = (String::new(), false);
         loop {
             match self.peek(0) {

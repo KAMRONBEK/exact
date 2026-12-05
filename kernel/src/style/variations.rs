@@ -1,5 +1,8 @@
 //! CSS `font-variation-settings` (CSS Fonts 4 §7.2). @ref LLP 1019 D9.
 
+use super::features::Tokens;
+use super::parse_css_number;
+
 /// `normal`, or up to [`Self::MAX`] axes by four-letter tag, each set to a
 /// number in the axis's own units. A tag named twice keeps its last value,
 /// in the place of its first. It applies after `font-weight`,
@@ -37,29 +40,34 @@ impl FontVariations {
     }
 
     /// The row's parse: `normal`, or a comma-separated list of a quoted
-    /// four-character tag (U+0020–U+007E) and a finite number. More than
-    /// [`Self::MAX`] distinct tags is refused, as anything else invalid.
+    /// four-character tag (U+0020–U+007E, read as a CSS string: escapes
+    /// decoded) and a finite CSS number, comments allowed between them.
+    /// More than [`Self::MAX`] distinct tags is refused, as anything else
+    /// invalid.
     pub fn parse(css: &str) -> Option<Self> {
-        let css = css.trim();
         let mut out = Self::default();
-        if css.eq_ignore_ascii_case("normal") {
-            return Some(out);
+        let mut t = Tokens::new(css);
+        t.space().ok()?;
+        if t.word().0.eq_ignore_ascii_case("normal") {
+            t.space().ok()?;
+            return t.peek(0).is_none().then_some(out);
         }
-        for item in css.split(',') {
-            let item = item.trim();
-            let quote = item.chars().next()?;
-            if quote != '"' && quote != '\'' {
-                return None;
-            }
-            let rest = &item[1..];
-            let close = rest.find(quote)?;
-            let (tag, number) = (&rest[..close], rest[close + 1..].trim());
+        let mut t = Tokens::new(css);
+        loop {
+            t.space().ok()?;
+            let tag = t.string().ok()?;
             if tag.len() != 4 || !tag.bytes().all(|b| (0x20..=0x7e).contains(&b)) {
                 return None;
             }
-            let value = exact_num::parse_f32(number)
-                .ok()
+            t.space().ok()?;
+            let (number, escaped) = t.word();
+            if escaped {
+                return None;
+            }
+            let value = parse_css_number(&number)
+                .map(|v| v as f32)
                 .filter(|v| v.is_finite())?;
+            t.space().ok()?;
             let tag = u32::from_be_bytes(tag.as_bytes().try_into().ok()?);
             if let Some(axis) = out.axes[..out.len as usize]
                 .iter_mut()
@@ -73,8 +81,12 @@ impl FontVariations {
                 out.axes[out.len as usize] = (tag, value);
                 out.len += 1;
             }
+            match t.next() {
+                None => return Some(out),
+                Some(',') => {}
+                Some(_) => return None,
+            }
         }
-        Some(out)
     }
 
     /// As CSS writes it, what [`Self::parse`] reads back.
@@ -85,8 +97,14 @@ impl FontVariations {
         self.axes()
             .iter()
             .map(|(tag, value)| {
-                let tag = tag.to_be_bytes().map(char::from).iter().collect::<String>();
-                format!("\"{tag}\" {}", exact_num::Shortest(f64::from(*value)))
+                let mut out = String::from('"');
+                for c in tag.to_be_bytes().map(char::from) {
+                    if matches!(c, '"' | '\\') {
+                        out.push('\\');
+                    }
+                    out.push(c);
+                }
+                format!("{out}\" {}", exact_num::Shortest(f64::from(*value)))
             })
             .collect::<Vec<_>>()
             .join(", ")
@@ -115,6 +133,36 @@ mod tests {
         assert_eq!(FontVariations::parse("normal").unwrap().css(), "normal");
     }
 
+    /// A tag is a CSS string and the value a CSS number, with comments
+    /// between them: escapes are decoded before the four characters are
+    /// counted, a comma or quote inside a tag is part of it, and the tag is
+    /// written back escaped, so it reads back the same.
+    #[test]
+    fn a_tag_and_number_are_read_as_css_tokens() {
+        for (css, tag, value, written) in [
+            (r#""\77ght" 650"#, b"wght", 650., r#""wght" 650"#),
+            (r#"'w\ght' .5"#, b"wght", 0.5, r#""wght" 0.5"#),
+            (
+                r#"/* a */ "wght" /* bold */ 650 /* b */"#,
+                b"wght",
+                650.,
+                r#""wght" 650"#,
+            ),
+            (r#""wght"+6.5e1"#, b"wght", 65., r#""wght" 65"#),
+            ("'a,bc' 1", b"a,bc", 1., r#""a,bc" 1"#),
+            (r#"'a"bc' 1"#, b"a\"bc", 1., r#""a\"bc" 1"#),
+            (r#"'a\\bc' 1"#, b"a\\bc", 1., r#""a\\bc" 1"#),
+        ] {
+            let v = FontVariations::parse(css).unwrap_or_else(|| panic!("{css}"));
+            assert_eq!(v.axes(), &[(u32::from_be_bytes(*tag), value)], "{css}");
+            assert_eq!(v.css(), written, "{css}");
+            assert_eq!(FontVariations::parse(&v.css()), Some(v), "{css}");
+        }
+        assert!(FontVariations::parse(" /* reset */ NORMAL ")
+            .unwrap()
+            .is_empty());
+    }
+
     #[test]
     fn a_repeated_tag_keeps_its_last_value_in_its_first_place() {
         let v = FontVariations::parse(r#""wght" 300, "wdth" 90, "wght" 700"#).unwrap();
@@ -136,6 +184,14 @@ mod tests {
             r#""wght""#,
             r#""wght" x"#,
             r#""wght" 650,"#,
+            r#""wght" 650."#,
+            r#""wght" 6."#,
+            r#""wght" 650px"#,
+            r#""wght" 1e39"#,
+            r#""wght" inf"#,
+            r#""wght" \36 50"#,
+            r#""wght" 650 1"#,
+            "normal, \"wght\" 650",
             "",
         ] {
             assert_eq!(FontVariations::parse(bad), None, "{bad}");
