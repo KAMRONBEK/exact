@@ -36,19 +36,22 @@ pub fn parse(text: &str) -> Option<Value> {
             };
             Some(Value::four(angle(a)?, x, y, z))
         }
-        [x, y, z, a] => {
-            let v = Value::four(
-                angle(a)?,
-                exact_num::parse_f64(x).ok()?,
-                exact_num::parse_f64(y).ok()?,
-                exact_num::parse_f64(z).ok()?,
-            );
-            // Native axis rows are f32; zero is the omitted-axis sentinel.
-            let axis = [v.y, v.z, v.w].map(|n| n as f32);
-            (v.is_finite() && axis.iter().all(|n| n.is_finite()) && axis != [0.0; 3]).then_some(v)
-        }
+        // CSS allows the angle on either side of the three axis numbers.
+        [p, q, r, s] => four(s, p, q, r).or_else(|| four(p, q, r, s)),
         _ => None,
     }
+}
+
+fn four(a: &str, x: &str, y: &str, z: &str) -> Option<Value> {
+    let v = Value::four(
+        angle(a)?,
+        exact_num::parse_f64(x).ok()?,
+        exact_num::parse_f64(y).ok()?,
+        exact_num::parse_f64(z).ok()?,
+    );
+    // Native axis rows are f32; zero is the omitted-axis sentinel.
+    let axis = [v.y, v.z, v.w].map(|n| n as f32);
+    (v.is_finite() && axis.iter().all(|n| n.is_finite()) && axis != [0.0; 3]).then_some(v)
 }
 
 /// A static rotation. The usual z axis keeps the scalar representation.
@@ -244,6 +247,18 @@ mod tests {
         assert!(Keyframes::parse("100%{rotate:1e-50 0 0 90deg;}").is_err());
         let v = parse("1e-20 0 0 90deg").unwrap();
         assert_eq!(parse(&css(v)), Some(v));
+        assert_eq!(parse("90deg 1e-50 0 0"), None);
+        assert_eq!(parse("90deg 1e100 0 0"), None);
+    }
+
+    #[test]
+    fn the_angle_may_come_before_three_axis_numbers() {
+        assert_eq!(parse("90deg 1 0 0"), parse("1 0 0 90deg"));
+        assert_eq!(
+            parse("0.25turn 0 1 0"),
+            Some(Value::four(90.0, 0.0, 1.0, 0.0))
+        );
+        assert!(Keyframes::parse("100%{rotate:90deg 1 0 0;}").is_ok());
     }
 
     #[test]
