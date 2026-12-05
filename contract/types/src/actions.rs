@@ -223,8 +223,8 @@ impl Cx<'_, '_> {
                 // D5): its one options record, as a `send`'s arguments are.
                 if shapes.effects.contains(name) {
                     let mut params = Vec::with_capacity(args.len());
-                    for arg in args {
-                        params.push(crate::source_argument(arg, name, scope, shapes)?);
+                    for (i, arg) in args.iter().enumerate() {
+                        params.push(crate::source_argument(arg, i, name, scope, shapes)?);
                     }
                     return crate::record_source(
                         self.ct,
@@ -295,7 +295,7 @@ impl Cx<'_, '_> {
                 for (i, arg) in args.iter().enumerate() {
                     params.push(match crate::activity_option_type(source, i) {
                         Some(ty) => ty,
-                        None => crate::source_argument(arg, source, scope, shapes)?,
+                        None => crate::source_argument(arg, i, source, scope, shapes)?,
                     });
                 }
                 let result = self.ct.mutations[mi].clone();

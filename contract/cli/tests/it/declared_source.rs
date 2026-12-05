@@ -111,6 +111,57 @@ fn a_declaration_outside_the_root_file_is_refused() {
     assert_eq!(error.id, "contract-source-root", "{}", error.message);
 }
 
+/// A call's argument is typed by the declared parameter it fills: a member
+/// literal for an enum, and `none` or `[]` for a typed option or list.
+#[test]
+fn a_call_argument_takes_its_declared_parameter_type() {
+    use crate::source::{boxed, NoData};
+    let enums = r#"shape R
+  n: number
+
+source search(kind: enum<"a", "b">) as shape R
+  url "https://api.example.com/s?k={kind}"
+
+source save(kind: enum<"a", "b">) as shape R
+  url "https://api.example.com/save"
+  method "POST"
+  body json
+
+component App
+  resource r = search("a") as shape R else empty()
+  mutation m as shape R
+  action go
+    send m = save("b")
+  view
+    text `${r.n}`
+"#;
+    let plan = contract::compile(enums).unwrap_or_else(|e| panic!("{} {}", e.id, e.message));
+    contract::bake(plan, boxed(NoData)).unwrap();
+    let typed = |param: &str, arg: &str| {
+        format!(
+            "shape R\n  n: number\n\nsource search({param}) as shape R\n  url \"https://api.example.com/s\"\n  method \"POST\"\n  body json\n\ncomponent App\n  resource r = search({arg}) as shape R else empty()\n  view\n    text `${{r.n}}`\n"
+        )
+    };
+    for (param, arg) in [
+        ("tag: option<string>", "none"),
+        ("ids: string[]", "[]"),
+        ("ids: option<string[]>", "some([])"),
+    ] {
+        if let Err(e) = contract::compile(&typed(param, arg)) {
+            panic!("search({arg}) with `{param}`: {} {}", e.id, e.message);
+        }
+    }
+    // A literal that is no member, or a dynamic string, is still refused.
+    let message = refused(&enums.replace("search(\"a\")", "search(\"z\")"));
+    assert!(message.contains("type-source-declared"), "{message}");
+    let message = refused(
+        &enums
+            .replace("  mutation m", "  state q: string = \"a\"\n  mutation m")
+            .replace("search(\"a\")", "search(q)"),
+    );
+    assert!(message.contains("type-source-declared"), "{message}");
+}
+
 #[test]
 fn a_declaration_formats_unchanged() {
     assert_eq!(contract_syntax::fmt::format(APP).unwrap(), APP);

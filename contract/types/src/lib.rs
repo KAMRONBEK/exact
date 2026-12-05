@@ -284,6 +284,10 @@ pub struct Shapes {
     pub declared: std::collections::BTreeSet<String>,
     /// `fn` name → (parameter types, result type) (LLP 1017 P5).
     pub fns: BTreeMap<String, (Vec<Ty>, Ty)>,
+    /// A declared `source` name → its parameters' types, where each
+    /// resolves (lowering refuses one that does not): a call's argument is
+    /// read as the parameter it fills (LLP 1162.001).
+    pub declared_sources: BTreeMap<String, Vec<Option<Ty>>>,
     /// `fn` name → its parameters' names and its body, which a drag's
     /// `html=` reads for markup (LLP 1094.000 D19).
     pub(crate) fn_bodies: BTreeMap<String, (Vec<String>, contract_syntax::Expr)>,
@@ -640,8 +644,14 @@ impl Types {
 /// argument. Any other argument is inferred as it stands: a state a later
 /// action writes is `?` now and complete once every body has been checked,
 /// which the seam's final pass confirms.
+///
+/// A declared `source`'s parameter types the argument at `index` when it
+/// accepts it: a member literal is its enum, and `none` or `[]` its option
+/// or list. One it does not accept keeps its own type, which lowering
+/// refuses as `type-source-declared`.
 pub(crate) fn source_argument(
     arg: &Expr,
+    index: usize,
     source: &str,
     scope: &Scope,
     shapes: &Shapes,
@@ -655,6 +665,9 @@ pub(crate) fn source_argument(
         }
     }
     let t = infer(arg, scope, shapes)?;
+    if let Some(declared) = declared_argument(arg, index, source, &t, scope, shapes) {
+        return Ok(declared);
+    }
     if t.is_complete() || !untyped_literal(arg) {
         return Ok(t);
     }
@@ -665,6 +678,20 @@ pub(crate) fn source_argument(
         ),
         arg.span(),
     )
+}
+
+/// The type of declared `source`'s parameter `index` when it accepts `arg`,
+/// whose inferred type is `t`.
+pub(crate) fn declared_argument(
+    arg: &Expr,
+    index: usize,
+    source: &str,
+    t: &Ty,
+    scope: &Scope,
+    shapes: &Shapes,
+) -> Option<Ty> {
+    let declared = shapes.declared_sources.get(source)?.get(index)?.as_ref()?;
+    checks::accepts_expr(declared, arg, t, scope, shapes).then(|| declared.clone())
 }
 
 /// `t`, a use's argument, as the declared type of the prop it fills
@@ -1182,6 +1209,12 @@ pub fn check_declarations(
     shapes.measure_shapes();
     for s in &file.shapes {
         shapes.bounded(&Ty::Record(s.name.clone()), s.span)?;
+    }
+    for decl in &file.sources {
+        let params = (decl.params.iter())
+            .map(|p| p.ty.as_ref().and_then(|t| shapes.resolve(t).ok()))
+            .collect();
+        shapes.declared_sources.insert(decl.name.clone(), params);
     }
     // Check `fn` signatures before bodies, which see only their parameters (LLP 1017 P5).
     // Calls expand bodies in place, so cycles are refused.
