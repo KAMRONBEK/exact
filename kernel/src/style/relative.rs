@@ -568,6 +568,13 @@ pub(crate) fn of(id: StyleId, value: &StyleValue) -> Result<Option<(Unit, f32)>,
     if matches!(unit, Unit::Viewport(_)) && id.codec() == StyleCodec::Dimension {
         return Ok(None);
     }
+    // A track list and a position read a `rem` or viewport length in their
+    // own grammar, alone as among others (`10rem` as `10rem 1fr`).
+    if matches!(unit, Unit::Rem | Unit::Viewport(_))
+        && matches!(id.codec(), StyleCodec::Tracks | StyleCodec::ObjectPosition)
+    {
+        return Ok(None);
+    }
     if !admits_relative(id) {
         return Err(StyleValueError::WrongKind {
             style: id,
@@ -1016,6 +1023,28 @@ mod tests {
             "1vwh",
         ] {
             assert_eq!(parse(text), None, "{text}");
+        }
+    }
+
+    #[test]
+    fn a_lone_rem_or_viewport_track_or_position_is_the_rows_own() {
+        let set = |id: StyleId, text: &str| {
+            StyleProps::default().set_dynamic(id, &StyleValue::Text(text.into()))
+        };
+        for (id, text) in [
+            (StyleId::GridTemplateColumns, "12rem"),
+            (StyleId::GridTemplateColumns, "50vw"),
+            (StyleId::GridTemplateRows, "2REM"),
+            (StyleId::GridTemplateRows, "10dvh"),
+            (StyleId::ObjectPosition, "1rem"),
+            (StyleId::ObjectPosition, "10vw"),
+        ] {
+            assert!(set(id, text).is_ok(), "{id:?} {text}");
+            assert!(set(id, &format!("{text} 0")).is_ok(), "{id:?} {text} 0");
+        }
+        // Neither grammar reads `em` or a container unit
+        for text in ["2em", "10cqw"] {
+            assert!(set(StyleId::GridTemplateColumns, text).is_err(), "{text}");
         }
     }
 
