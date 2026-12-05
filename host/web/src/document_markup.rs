@@ -112,6 +112,11 @@ pub fn dataset(json: &str) -> Vec<(String, String)> {
                 | "datatransferhtml"
                 | "datatransfermarkup"
                 | "datatransferpictures"
+                | "datatransfertype"
+                | "datatransferdata"
+                | "dropaccept"
+                | "dropreject"
+                | "springload"
         ) {
             pairs.push((key, value));
         }

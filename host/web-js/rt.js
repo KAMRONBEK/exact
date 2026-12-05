@@ -169,10 +169,17 @@ function run(n) {
   }
   if (!n.effect && !eq(n.v, v)) {
     n.v = v;
-    for (const o of n.obs) o.s = DIRTY;
+    for (const o of n.obs) {
+      o.s = DIRTY;
+      if (globalThis.__exactCommitTraps !== false) touch(o);
+    }
   }
 }
 function stale(n, state) {
+  if (globalThis.__exactCommitTraps !== false) {
+    if (Touched && state === DIRTY) touch(n);
+    else if (Flushing && UpdateActions && n.effect) n.by = addActions(n.by, UpdateActions);
+  }
   if (n.s < state) {
     if (n.s === CLEAN && n.effect) Queue.push(n);
     n.s = state;
@@ -243,17 +250,19 @@ const mountQueue = {
       if (own?.gone) continue;
       const o = Owner;
       Owner = own;
+      const prevActions = globalThis.__exactCommitTraps !== false ? UpdateActions : null;
+      if (globalThis.__exactCommitTraps !== false) UpdateActions = item[4] ?? null;
       try {
         f();
       } catch (err) {
         // Poisoned before the rest are dropped, so no later hook commits or sends commands against a failed tree update.
-        Poisoned = true;
-        Why ??= why('updating the tree', String(err));
+        poison(err);
         this.reset();
         FocusQueue.length = 0;
         throw err;
       } finally {
         Owner = o;
+        if (globalThis.__exactCommitTraps !== false) UpdateActions = prevActions;
       }
     }
     this.reset();
@@ -262,9 +271,25 @@ const mountQueue = {
 function flush() {
   if (Flushing) return;
   Flushing = true;
+  const savedActions = globalThis.__exactCommitTraps !== false ? UpdateActions : null;
+  let flushedActions = null;
   try {
-    for (let i = 0; i < Queue.length; i++) if (!Queue[i].gone) fresh(Queue[i]);
+    if (globalThis.__exactCommitTraps !== false) {
+      for (let i = 0; i < Queue.length; i++) {
+        const n = Queue[i];
+        const by = n.by;
+        n.by = null;
+        if (n.gone) continue;
+        UpdateActions = by ?? null;
+        if (by) flushedActions = addActions(flushedActions, by);
+        fresh(n);
+      }
+      UpdateActions = flushedActions ?? savedActions;
+    } else {
+      for (let i = 0; i < Queue.length; i++) if (!Queue[i].gone) fresh(Queue[i]);
+    }
   } catch (e) {
+    if (globalThis.__exactCommitTraps !== false) for (const n of Queue) n.by = null;
     PendingMounts?.reset();
     FocusQueue.length = 0;
     throw e;
@@ -442,7 +467,9 @@ function onMount(f, key) {
     prev[0]?.mountRefs?.delete(prev);
     map.delete(k);
   }
-  const item = [Owner, f, s, k];
+  const item = globalThis.__exactCommitTraps !== false
+    ? [Owner, f, s, k, Writes ? (Writes.actions ?? null) : UpdateActions]
+    : [Owner, f, s, k];
   map.set(k, item);
   if (Owner) (Owner.mountRefs ??= new Set()).add(item);
 }
@@ -517,6 +544,9 @@ export const useOutput = o => { Output = o; };
 // Locale slot comparison once per commit (strings.js): null unless the plan has strings tables.
 let LocaleCommit = null;
 export const useLocaleCommit = f => { LocaleCommit = f; };
+// Persisted-slot write observation as a commit stands (persist.js): null unless the plan has persisted slots.
+let PersistCommit = null;
+export const usePersistCommit = f => { PersistCommit = f; };
 // Cut by code point; a write's value or a source's error may be long, or private.
 const why = (step, m, c = [...m]) =>
     `while ${step}: ${c.length > WHY_MAX ? `${c.slice(0, WHY_MAX).join('')}… (${c.length - WHY_MAX} more characters in the journal)` : m}`,
@@ -537,6 +567,115 @@ export const journal = Object.assign([], {
   },
 });
 export const say = line => journal.push(`t=${clock.now} ${line}`);
+// A development build's app directory, as storage-environment.js's (host/web-js/build.mjs writes both).
+export const DEVELOPMENT_STORE = null;
+const STAGE_BOUND = 4096;
+let Stage = null;
+const printAlert = (line, err) => {
+  if (err !== undefined) console.error(`exact: ${line}`, err);
+  else console.error(`exact: ${line}`);
+};
+const emitConsole = (line, err) => {
+  if (Stage) {
+    if (Stage.items.length < STAGE_BOUND) Stage.items.push([line, err]);
+    else Stage.dropped++;
+    return;
+  }
+  printAlert(line, err);
+};
+/** An LLP 1142 D4 alert on the JS target: journal always, development console once the attempt stands. */
+export const alert = !globalThis.__exactProduction && DEVELOPMENT_STORE
+  ? (line, err) => {
+      say(line);
+      emitConsole(line, err);
+    }
+  : say;
+/** A resource failure alert: tracked on the resource while staging so a full buffer never drops a surviving failure. */
+export const alertResource = !globalThis.__exactProduction && DEVELOPMENT_STORE
+  ? (r, line, args) => {
+      say(line);
+      if (Stage) r.pendingAlert = [line, args];
+      else {
+        r.pendingAlert = null;
+        printAlert(line);
+      }
+    }
+  : null;
+export const consoleAlert = !globalThis.__exactProduction && DEVELOPMENT_STORE ? line => emitConsole(line) : null;
+let Quiet = 0;
+export const setQuiet = !globalThis.__exactProduction && DEVELOPMENT_STORE ? level => { Quiet = level; } : null;
+/** Stage development console alerts for a speculative adoption attempt; journal writes stay synchronous. */
+export const stageConsole = !globalThis.__exactProduction && DEVELOPMENT_STORE
+  ? () => {
+      const prev = Stage;
+      const frame = (Stage = { items: [], dropped: 0 });
+      let active = true;
+      return keep => {
+        if (!active) return;
+        active = false;
+        Stage = prev;
+        if (keep) {
+          for (const [line, err] of frame.items) emitConsole(line, err);
+          if (frame.dropped) {
+            if (prev) prev.dropped += frame.dropped;
+            else console.error(`exact: ${frame.dropped} more alert${frame.dropped === 1 ? '' : 's'} omitted during adoption; see journal`);
+          }
+        }
+        if (!prev) {
+          for (const r of Resources) {
+            const pending = r.pendingAlert;
+            if (!pending) continue;
+            r.pendingAlert = null;
+            if (!r.gone && r.failed === pending[1]) printAlert(pending[0]);
+          }
+        }
+      };
+    }
+  : null;
+export class EvaluationTrap extends Refusal {}
+let SilentPoison = 0;
+let UpdateActions = null;
+let Touched = null;
+export let CommitAlerted = false;
+const actionNames = actions => (actions ? ` (${actions.join(', ')})` : '');
+const pushAction = (list, name) => {
+  if (name === '…') { if (list.length === 4) list.push('…'); }
+  else if (list.length <= 4 && !list.includes(name)) list.push(list.length === 4 ? '…' : name);
+};
+const enterAction = name => { if (name) pushAction((Writes.actions ??= []), name); };
+const addActions = (into, from) => {
+  if (!from?.length) return into;
+  const list = into ?? [];
+  for (const name of from) pushAction(list, name);
+  return list;
+};
+function touch(n) {
+  if (!Touched || Touched.has(n)) return;
+  Touched.add(n);
+  if (!n.effect && !Settle.has(n)) for (const o of n.obs) touch(o);
+}
+function refuseTrap(what, actions, e, quiet) {
+  const line = `refused ${what}${actionNames(actions)}: ${e.message}`;
+  say(line);
+  if (!globalThis.__exactProduction && DEVELOPMENT_STORE && !quiet) {
+    printAlert(line);
+    return true;
+  }
+  return false;
+}
+function poison(e) {
+  if (Poisoned) return;
+  Poisoned = true;
+  Why = why('updating the tree', String(e));
+  // An unwrapped trap has the runner's InstanceError form (LLP 1090 D6).
+  const names = globalThis.__exactCommitTraps !== false && e instanceof EvaluationTrap ? actionNames(UpdateActions) : '';
+  if (!globalThis.__exactProduction && DEVELOPMENT_STORE && !SilentPoison)
+    alert(`poisoned${names}: ${e.pc != null ? `Instance(${e.message})` : e.message}`, e instanceof Refusal ? undefined : e);
+  else {
+    say(`poisoned${names}: ${e.pc != null ? `Instance(${e.message})` : e.message}`);
+    if (!(e instanceof Refusal)) console.error(e);
+  }
+}
 /** A write inside an action: collected, applied at commit. */
 export function W(s, v) {
   Writes.push([s.n, v]);
@@ -735,9 +874,25 @@ export function commit(f, what = 'commit', finished, presenceSnap = false) {
     if (finished) Finishes.push(finished);
     return f();
   }
-  if (Poisoned) return say(`refused ${what}: the runner is poisoned; reload`);
+  const quiet = !globalThis.__exactProduction && DEVELOPMENT_STORE ? Quiet : 0;
+  if (!globalThis.__exactProduction && DEVELOPMENT_STORE && Quiet) Quiet = 0;
+  if (Poisoned) {
+    if (!globalThis.__exactProduction && DEVELOPMENT_STORE) CommitAlerted = false;
+    return say(`refused ${what}: the runner is poisoned; reload`);
+  }
+  if (!globalThis.__exactProduction && DEVELOPMENT_STORE && Stage && quiet !== 2) {
+    const prev = Stage;
+    Stage = null;
+    if (quiet) Quiet = quiet;
+    try { return commit(f, what, finished, presenceSnap); }
+    finally {
+      Quiet = 0;
+      Stage = prev;
+    }
+  }
   Probes?.capture();
-  Writes = [];
+  const attempt = (Writes = []);
+  const touched = globalThis.__exactCommitTraps !== false ? new Set() : null;
   Commands = [];
   Out = [];
   Landed = [];
@@ -746,6 +901,8 @@ export function commit(f, what = 'commit', finished, presenceSnap = false) {
   Finishes = finished ? [finished] : [];
   Refused = null;
   Why = '';
+  let refused = null,
+    refusalAlerted = false;
   for (const n of Unasked.splice(0)) if (!n.gone) stale(n, DIRTY);
   time();
   const was = Now.v,
@@ -763,6 +920,7 @@ export function commit(f, what = 'commit', finished, presenceSnap = false) {
     step = Booting ? 'building the view' : `running the ${what}`;
   Origin.as(cause, () => {
     try {
+      if (globalThis.__exactCommitTraps !== false) Touched = touched;
       const beforeLocale = LocaleCommit?.();
       untracked(f);
       step = 'landing its writes and sends';
@@ -795,7 +953,9 @@ export function commit(f, what = 'commit', finished, presenceSnap = false) {
       Tabs.prepare?.();
       Sched?.gates();
       sound = Sounds.gate?.();
+      if (globalThis.__exactCommitTraps !== false) Touched = null;
     } catch (e) {
+      if (globalThis.__exactCommitTraps !== false) Touched = null;
       ok = false;
       for (const [n, v] of undo.reverse()) write(n, v);
       // nor its time: the clock's readers read as they did
@@ -815,7 +975,10 @@ export function commit(f, what = 'commit', finished, presenceSnap = false) {
       Commands = [];
       Landed = [];
       Refused = e;
-      say(`refused ${what}: ${e.message}`);
+      if (!globalThis.__exactProduction && DEVELOPMENT_STORE) refused = e;
+      if (globalThis.__exactCommitTraps !== false && e instanceof EvaluationTrap) {
+        refusalAlerted = refuseTrap(what, attempt.actions, e, quiet);
+      } else say(`refused ${what}: ${e.message}`);
       // `String`: a TypeError's name too
       Why = why(step, e instanceof Refusal ? e.message : String(e));
       if (!(e instanceof Refusal)) console.error(e);
@@ -828,7 +991,10 @@ export function commit(f, what = 'commit', finished, presenceSnap = false) {
       }
     }
   });
-  const [out, cmds, landed, finishes] = [Out, Commands, Landed, Finishes],
+  if (globalThis.__exactCommitTraps !== false && ok && attempt.actions)
+    for (const n of touched) if (n.effect) n.by = addActions(n.by, attempt.actions);
+  const writesList = PersistCommit ? Writes : null,
+    [out, cmds, landed, finishes] = [Out, Commands, Landed, Finishes],
     changed = Sched?.changed(queued);
   Output?.made(cmds, cause);
   // A key handler's preventDefault/stopPropagation act on its event before the dispatch ends, a tree update a view
@@ -842,6 +1008,7 @@ export function commit(f, what = 'commit', finished, presenceSnap = false) {
   unpark();
   // Freeze releases streams and stops sequences even when the tree waits for a view transition.
   if (ok) {
+    if (PersistCommit && writesList.length) PersistCommit(writesList);
     PrepareTasks?.(); // retires the task preparations this commit superseded (mount.js)
     if (Sounds.frozen && Open.size) closeLetGo(inflight, say);
     if (Output && Sounds.frozen === true && !wasFrozen) Output.freeze(cmds, sound);
@@ -874,8 +1041,12 @@ export function commit(f, what = 'commit', finished, presenceSnap = false) {
   const tail = Object.assign(
     () => {
       Output?.done(cmds);
+      const wasPoisoned = !globalThis.__exactProduction && DEVELOPMENT_STORE && Poisoned;
       try {
-        return Origin.as(cause, () => (link ? Nav.withLink(link, update) : update()));
+        const result = Origin.as(cause, () => (link ? Nav.withLink(link, update) : update()));
+        if (!globalThis.__exactProduction && DEVELOPMENT_STORE && result === false)
+          CommitAlerted = refused ? refusalAlerted : !wasPoisoned && Poisoned && quiet !== 2;
+        return result;
       } finally {
         unrun('its tree update failed');
       }
@@ -896,19 +1067,21 @@ export function commit(f, what = 'commit', finished, presenceSnap = false) {
       const regions = !still && Queue.some(n => !n.gone && (n.$r || n.$listRows));
       Pres.before({ ops, still, presenceSnap }, Views, regions ? Probes?.departures?.() : undefined);
     }
+    const prevActions = globalThis.__exactCommitTraps !== false ? UpdateActions : null;
+    if (globalThis.__exactCommitTraps !== false) UpdateActions = attempt.actions ?? null;
+    if (!globalThis.__exactProduction && DEVELOPMENT_STORE && quiet === 2) SilentPoison++;
     try {
       flush();
       if (!Poisoned) Tabs.open?.();
       if (!Poisoned) Sched?.made();
     } catch (e) {
-      Poisoned = true;
-      Why = why('updating the tree', String(e));
-      // a trap as the runner's InstanceError (LLP 1090 D6)
-      say(`poisoned: ${e.pc != null ? `Instance(${e.message})` : e.message}`);
-      console.error(e);
+      poison(e);
       Sched?.forget();
       finish(false);
       return false;
+    } finally {
+      if (globalThis.__exactCommitTraps !== false) UpdateActions = prevActions;
+      if (!globalThis.__exactProduction && DEVELOPMENT_STORE && quiet === 2) SilentPoison--;
     }
     // A nested commit inside a mount hook or tab open may have poisoned the runner
     // and caught its own error; abort before finishing or running outer commands.
@@ -1023,6 +1196,7 @@ export function settled(inCommit) {
   Paint?.flush();
   Present?.();
   for (const f of After) f();
+  globalThis.exact?.documents?.refreshDrag?.();
   // a list's own mounts (list.js); a commit's scan follows its commands
   if (!inCommit && !Booting) autofocus();
 }
@@ -1073,7 +1247,7 @@ function drain() {
  * its body runs, as the runner's ArgumentType and StringTooLong. `.t(f)` is a handler whose arguments `f` makes inside
  * the commit (a trap refuses it, LLP 1090 D1), then the event's; on a poisoned runner `f` still runs first, as the
  * runner evaluates them before its poisoned check. */
-export function act(fn, types, skip = 0, names) {
+export function act(fn, types, skip = 0, names, name) {
   const go = a => {
     for (let i = 0; types && i < types.length; i++) {
       if (!conforms(a[i + skip], types[i]))
@@ -1084,7 +1258,15 @@ export function act(fn, types, skip = 0, names) {
   };
   const a = (...x) => {
     if (deferForReplacement(() => a(...x))) return true;
-    return commit(() => go(x), 'action');
+    return commit(
+      globalThis.__exactCommitTraps !== false
+        ? () => {
+            enterAction(name);
+            go(x);
+          }
+        : () => go(x),
+      'action',
+    );
   };
   a.t =
     f =>
@@ -1094,11 +1276,31 @@ export function act(fn, types, skip = 0, names) {
         try {
           f();
         } catch (e) {
+          if (globalThis.__exactCommitTraps !== false && e instanceof EvaluationTrap) {
+            if (!globalThis.__exactProduction && DEVELOPMENT_STORE) CommitAlerted = true;
+            refuseTrap('action', name ? [name] : null, e, false);
+            return false;
+          }
+          if (!globalThis.__exactProduction && DEVELOPMENT_STORE) CommitAlerted = false;
           return say(`refused action: ${e.message}`);
         }
-      return commit(() => go([...f(), ...v]), 'action');
+      return commit(
+        globalThis.__exactCommitTraps !== false
+          ? () => {
+              enterAction(name);
+              go([...f(), ...v]);
+            }
+          : () => go([...f(), ...v]),
+        'action',
+      );
     };
   return a;
+}
+/** The emitter registers actions in table order. */
+export function namedActions(table) {
+  const names = table.split(' ');
+  let i = 0;
+  return (fn, types, skip, labels) => act(fn, types, skip, labels, names[i++]);
 }
 /** The host commands, by name; a loaded piece adds its own (list.js `scrollIntoView`). */
 export const Hosts = {
@@ -1192,8 +1394,6 @@ export const data = {
   ready: f => data.q.push(f),
   uploads: { at() {}, ends: (r, t, ...c) => c, kept: r => r.value },
 };
-// A development build's app directory, as storage-environment.js's (host/web-js/build.mjs writes both).
-export const DEVELOPMENT_STORE = null;
 /** The page's `localStorage` keys of a kind: "exact.<kind>.<name>", or in a development build
  * "exact.<kind>.@<digest>/<name>", its app's own on the origin the dev server's apps share (LLP 1116.004 D8).
  * The durable store's kind is "secret" (LLP 1018). */

@@ -14,3 +14,6 @@ Known problems, including open security ones with their severity, are recorded i
 
 Exact has no releases yet: a fix lands on `main`, and the issue that recorded the
 problem is closed with it.
+
+For Exact's security principles, threat model, and architecture, see
+[security-philosophy.md](security-philosophy.md).

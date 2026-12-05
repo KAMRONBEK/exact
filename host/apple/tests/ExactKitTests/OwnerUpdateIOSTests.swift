@@ -914,6 +914,235 @@ final class OwnerUpdateIOSTests: XCTestCase {
                              "legacy layout still applies fitSearchKeys so the owner-layout bypass assertion is non-vacuous")
     }
 
+    func testOwnerLayoutTransparentBarLeavesTopUnclearedAndUninsetWhileKeepingBottomBand() throws {
+        let session = try fixturePlan("EXACT_TRANSPARENT_BAR_PLAN", label: "owner-transparent-bar", ownerLayout: true, beforeItsWindow: true)
+        let nav = try XCTUnwrap(session.presenter.navigationHost.primaryNavigation)
+        let route = try XCTUnwrap(nav.topViewController as? RouteController)
+        XCTAssertFalse(nav.isNavigationBarHidden, "the transparent bar still shows")
+        let home = try node(session, "home-scroll"), sv = try XCTUnwrap(home.scroll)
+        XCTAssertTrue(route.collapseScroll === home, "the bar follows the route's scroller")
+        XCTAssertEqual(sv.adjustedContentInset.top, 0, accuracy: 0.5, "D14 cancels top adjustment for transparent bar")
+        let hero = try node(session, "hero")
+        XCTAssertEqual(hero.convert(hero.bounds, to: nil).minY, 0, accuracy: 0.5, "hero starts flush at the top edge under the bar")
+        XCTAssertEqual(home.scrollOrigin, 0, accuracy: 0.5, "CSS scrollTop 0 is the top edge")
+        XCTAssertEqual(session.presenter.owners.ownerCleared[route.node.id]?.top ?? -1, 0, accuracy: 0.5,
+                       "ownerCleared reports 0 top clearance for transparent bar")
+        let host = try XCTUnwrap(window?.rootViewController)
+        host.additionalSafeAreaInsets = UIEdgeInsets(top: 0, left: 0, bottom: 44, right: 0)
+        host.view.layoutIfNeeded()
+        until("bottom band applies while top stays 0") { sv.adjustedContentInset.bottom >= 43.5 }
+        XCTAssertEqual(sv.adjustedContentInset.top, 0, accuracy: 0.5, "top remains 0 when bottom band grows")
+
+        // Pre-refresh pull-down on a transparent bar (`scrollOrigin == 0`) still triggers `isStretched`
+        // and filters stretched top out of `band`, `margins`, and `chain[0]` without polluting resting top.
+        let resting = try XCTUnwrap(session.presenter.owners.toldUpdates[route.node.id])
+        let restingTop = try XCTUnwrap(resting.band?.top)
+        sv.setContentOffset(CGPoint(x: 0, y: -60), animated: false)
+        var stretchedUpdate = resting
+        stretchedUpdate.band?.top = restingTop + 60
+        if var m = stretchedUpdate.margins { m.root.top += 60; stretchedUpdate.margins = m }
+        if !stretchedUpdate.chain.isEmpty, let t = stretchedUpdate.chain[0].target.insets?.top {
+            stretchedUpdate.chain[0].target.insets?.top = t + 60
+        }
+        session.presenter.navigationHost.filterOwnerUpdate(&stretchedUpdate, for: route, view: route.surface, commit: true)
+        XCTAssertEqual(stretchedUpdate.band?.top ?? -1, restingTop, accuracy: 0.5,
+                       "transparent-bar pull filters stretched band before isRefreshing")
+        XCTAssertEqual(stretchedUpdate.margins?.root.top ?? -1, resting.margins?.root.top ?? -2, accuracy: 0.5,
+                       "pull stretch is also subtracted from root layout margins")
+        XCTAssertEqual(stretchedUpdate.chain.first?.target.insets?.top ?? -1, resting.chain.first?.target.insets?.top ?? -2, accuracy: 0.5,
+                       "pull stretch is also subtracted from owner chain target insets")
+        // Speculative trial (`commit: false`) must not mutate live `restingIncomingTop` or `scrollOrigin`.
+        let savedResting = route.restingIncomingTop?.top
+        sv.setContentOffset(.zero, animated: false)
+        var speculative = resting
+        speculative.band?.top = restingTop + 99
+        session.presenter.navigationHost.filterOwnerUpdate(&speculative, for: route, view: route.surface, commit: false)
+        XCTAssertEqual(route.restingIncomingTop?.top, savedResting, "commit:false leaves live restingIncomingTop untouched")
+    }
+
+    func testOwnerLayoutLargeTitleScrollOriginAndPullToRefreshStretchFilter() throws {
+        let session = try fixturePlan("EXACT_LARGE_TITLE_PLAN", label: "owner-large-title-refresh", ownerLayout: true)
+        let view = try XCTUnwrap(session.view)
+        let nav = try XCTUnwrap(session.presenter.navigationHost.primaryNavigation)
+        let route = try XCTUnwrap(nav.topViewController as? RouteController)
+        let feed = try node(session, "home-scroll"), scroll = try XCTUnwrap(feed.scroll)
+        until("large title scrollOrigin settles") { route.collapseScroll === feed && feed.scrollOrigin > 20 }
+        let restingOrigin = feed.scrollOrigin
+        XCTAssertEqual(scroll.contentOffset.y + scroll.adjustedContentInset.top, 0, accuracy: 0.5, "opens at CSS scrollTop 0")
+        XCTAssertEqual(restingOrigin, scroll.adjustedContentInset.top, accuracy: 0.5, "scrollOrigin matches resting top inset")
+
+        // Pull-to-refresh stretching from the resting expanded title filters `OwnerUpdateIOS.band.top`
+        // to the resting title height while preserving UIKit's refresh spinner room across resizes.
+        let restingBandTop = try XCTUnwrap(session.presenter.owners.toldUpdates[route.node.id]?.band?.top)
+        feed.handlers.insert("refresh")
+        feed.props["refreshing"] = "true"
+        feed.updateRefresh()
+        let control = try XCTUnwrap(scroll.refreshControl)
+        control.beginRefreshing()
+        scroll.setContentOffset(CGPoint(x: 0, y: -scroll.adjustedContentInset.top - 60), animated: false)
+        XCTAssertTrue(control.isRefreshing)
+        let refreshInset = scroll.adjustedContentInset.top - scroll.safeAreaInsets.top
+
+        for width: CGFloat in [600, 500, 450, 550] {
+            view.frame.size = CGSize(width: width, height: 700)
+            session.tellPage()
+            window?.layoutIfNeeded()
+            XCTAssertTrue(control.isRefreshing, "refresh stays active at width \(width)")
+            XCTAssertEqual(scroll.adjustedContentInset.top - scroll.safeAreaInsets.top, refreshInset, accuracy: 0.5,
+                           "refresh inset preserved at width \(width)")
+            XCTAssertEqual(session.presenter.owners.toldUpdates[route.node.id]?.band?.top ?? -1, restingBandTop, accuracy: 0.5,
+                           "pull-to-refresh stretch filtered from owner band at width \(width)")
+            XCTAssertEqual(feed.scrollOrigin, restingOrigin, accuracy: 0.5,
+                           "scrollOrigin held steady while refreshing at width \(width)")
+        }
+
+        control.endRefreshing()
+        until("refresh ends cleanly") { !control.isRefreshing }
+        view.frame.size = CGSize(width: 402, height: 874)
+        session.tellPage()
+        window?.layoutIfNeeded()
+
+        // Authored scrollTop lands at the target and holds resting scrollOrigin across large-title collapse.
+        feed.pendingScrollTop = 80
+        feed.applyPendingScroll()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+        XCTAssertEqual(scroll.contentOffset.y + scroll.adjustedContentInset.top, 80, accuracy: 1.0)
+        XCTAssertEqual(feed.scrollOrigin, restingOrigin, accuracy: 0.5, "scrollOrigin stays at expanded resting inset")
+        feed.pendingScrollTop = 0
+        feed.applyPendingScroll()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+        XCTAssertEqual(scroll.contentOffset.y + scroll.adjustedContentInset.top, 0, accuracy: 1.0)
+    }
+
+    func testOwnerLayoutDepartingAndOrphanedRouteHoldsOwnerSampleUntilGone() throws {
+        let session = try fixturePlan("EXACT_NAVIGATION_BARS_PLAN", label: "owner-departing", ownerLayout: true)
+        let nav = try XCTUnwrap(session.presenter.navigationHost.primaryNavigation)
+        let host = try XCTUnwrap(window?.rootViewController)
+
+        func pushTall() throws -> RouteController {
+            let reply = Agent(session: session).tap(["id": Int(try node(session, "start-open-tall").id)])
+            XCTAssertNil(reply["error"], "push tall route")
+            until("tall pushed") { nav.viewControllers.count == 2 && nav.transitionCoordinator == nil }
+            RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+            return try XCTUnwrap(nav.topViewController as? RouteController)
+        }
+
+        // Case A: departing route during animated pop retains its settled owner update until it leaves the window,
+        // while the offscreen home route retains its `toldUpdates` entry (so `holdsOwnerSample` has a prior sample
+        // if the returning route is unsettled or mid-bar-flip) and updates fresh once settled during the pop.
+        let home = try XCTUnwrap(nav.topViewController as? RouteController)
+        until("home has initial owner sample") { session.presenter.owners.toldUpdates[home.node.id] != nil }
+        let homeBeforePush = try XCTUnwrap(session.presenter.owners.toldUpdates[home.node.id])
+        let popped = try pushTall()
+        XCTAssertEqual(session.presenter.owners.toldUpdates[home.node.id], homeBeforePush,
+                       "offscreen route retains its toldUpdates entry instead of wiping it")
+        host.additionalSafeAreaInsets = UIEdgeInsets(top: 0, left: 0, bottom: 0, right: 84)
+        host.view.layoutIfNeeded()
+        until("popped route clears side band") { (session.presenter.owners.toldUpdates[popped.node.id]?.band?.right ?? 0) >= 83.5 }
+        let settledBand = try XCTUnwrap(session.presenter.owners.toldUpdates[popped.node.id]?.band)
+        let content = try node(session, "tall-scroll")
+        let contentWidth = content.bounds.width
+        XCTAssertTrue(nav.popViewController(animated: true) === popped)
+        let transition = try XCTUnwrap(nav.transitionCoordinator)
+        XCTAssertTrue(transition.viewController(forKey: .from) === popped)
+        XCTAssertNotNil(popped.view.window)
+        // `home` (`start` in navigation-bars.contract) is barless (`barAbove == false`) while `tall` shows a bar.
+        // Force a mid-transition bar-visibility mismatch (`isNavigationBarHidden == false` during the pop transition):
+        // `holdsOwnerSample` must hold `home`'s preserved offscreen update rather than publishing the mismatched bar band.
+        let wasBarHidden = nav.isNavigationBarHidden
+        nav.setNavigationBarHidden(false, animated: false)
+        XCTAssertFalse(nav.isNavigationBarHidden, "bar forced shown to mismatch barless destination route")
+        XCTAssertTrue(session.presenter.navigationHost.holdsOwnerSample(for: home),
+                      "bar-visibility mismatch during stack transition holds destination sample")
+        session.presenter.owners.publish()
+        XCTAssertEqual(session.presenter.owners.toldUpdates[home.node.id], homeBeforePush,
+                       "mismatched bar during pop holds preserved offscreen update")
+        nav.setNavigationBarHidden(wasBarHidden, animated: false)
+        session.presenter.owners.publish()
+        XCTAssertEqual(session.presenter.owners.toldUpdates[popped.node.id]?.band, settledBand,
+                       "departing route holds its settled band while popping")
+        XCTAssertEqual(content.bounds.width, contentWidth, accuracy: 0.5, "departing route does not reflow mid-pop")
+        until("pop finishes") { nav.transitionCoordinator == nil && popped.view.window == nil }
+        session.presenter.owners.publish()
+        XCTAssertNil(session.presenter.owners.toldUpdates[popped.node.id], "departed route releases its owner sample")
+
+        // Pop destination sampled fresh (not held at stale pre-pop band) after returning with side band active.
+        until("pop destination updates to current side band") { (session.presenter.owners.toldUpdates[home.node.id]?.band?.right ?? 0) >= 83.5 }
+
+        // Case B: cancelled swipe's briefly orphaned visible route keeps its block and owner sample until it leaves
+        // the window.
+        let orphaned = try pushTall()
+        until("orphaned route clears side band") { (session.presenter.owners.toldUpdates[orphaned.node.id]?.band?.right ?? 0) >= 83.5 }
+        let orphanedBand = try XCTUnwrap(session.presenter.owners.toldUpdates[orphaned.node.id]?.band)
+        orphaned.willMove(toParent: nil)
+        orphaned.removeFromParent()
+        XCTAssertNil(orphaned.navigationController)
+        XCTAssertNil(nav.transitionCoordinator)
+        XCTAssertNotNil(orphaned.view.window)
+        session.presenter.owners.publish()
+        XCTAssertEqual(session.presenter.owners.toldUpdates[orphaned.node.id]?.band, orphanedBand,
+                       "visible route temporarily out of its stack holds its owner sample")
+        orphaned.view.removeFromSuperview()
+        session.presenter.owners.publish()
+        XCTAssertNil(session.presenter.owners.toldUpdates[orphaned.node.id],
+                     "once removed from the window, the orphaned route releases its sample")
+    }
+
+    func testOwnerLayoutDismissingModalHoldsOwnerSample() throws {
+        guard hostedWindowScene() != nil else { throw missing("scene", "a sheet is presented from a window a scene holds") }
+        let session = try fixturePlan("EXACT_NAVIGATION_BARS_PLAN", label: "owner-dismissing-modal", ownerLayout: true)
+        let openSheet = Agent(session: session).tap(["id": Int(try node(session, "start-open-sheet").id)])
+        XCTAssertNil(openSheet["error"], "present modal sheet")
+        until("modal sheet presented with owner sample") {
+            guard let modalNav = session.presenter.modals.topNavigation,
+                  let sheet = modalNav.topViewController as? RouteController else { return false }
+            return session.presenter.owners.toldUpdates[sheet.node.id] != nil && modalNav.transitionCoordinator == nil
+        }
+        let modalNav = try XCTUnwrap(session.presenter.modals.topNavigation)
+        let sheet = try XCTUnwrap(modalNav.topViewController as? RouteController)
+        let sheetUpdate = try XCTUnwrap(session.presenter.owners.toldUpdates[sheet.node.id])
+        modalNav.dismiss(animated: true)
+        XCTAssertTrue(session.presenter.navigationHost.holdsOwnerSample(for: sheet),
+                      "dismissing modal holds its owner sample")
+        session.presenter.owners.publish()
+        XCTAssertEqual(session.presenter.owners.toldUpdates[sheet.node.id], sheetUpdate,
+                       "dismissing modal retains its settled owner sample during dismissal")
+        until("modal dismissal finishes") { session.presenter.modals.topNavigation == nil }
+    }
+
+    private func node(_ session: ExactSession, _ testId: String) throws -> NodeView {
+        try XCTUnwrap(session.presenter.views.values.first { $0.props["testId"] == testId }, "no \(testId)")
+    }
+
+    private func fixturePlan(_ envVar: String, label: String, ownerLayout: Bool, beforeItsWindow: Bool = false) throws -> ExactSession {
+        let env = ProcessInfo.processInfo.environment
+        let path = try XCTUnwrap(env[envVar], "build.mjs --test --ios compiles \(envVar)")
+        let plan = try Data(contentsOf: URL(fileURLWithPath: path))
+        let session = ExactApp.shared.makeSession(label: label, ownerLayout: ownerLayout)
+        sessions.append(session)
+        let view = ExactView(session: session)
+        sessionView = view
+        let host = UIViewController()
+        let scene = UIApplication.shared.connectedScenes.first as? UIWindowScene
+        let window = scene.map { UIWindow(windowScene: $0) } ?? UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
+        window.frame = CGRect(x: 0, y: 0, width: 402, height: 874)
+        window.rootViewController = host
+        self.window = window
+        if beforeItsWindow {
+            XCTAssertNil(session.boot(plan: plan, size: window.bounds.size).error)
+            view.frame = window.bounds
+            view.layoutIfNeeded()
+        }
+        window.makeKeyAndVisible()
+        host.view.addSubview(view)
+        if !beforeItsWindow { XCTAssertNil(session.boot(plan: plan, size: window.bounds.size).error) }
+        view.frame = host.view.bounds
+        view.layoutIfNeeded()
+        waitForActivation(session)
+        until("native layout ready") { !Agent(session: session).nativeInFlight() }
+        return session
+    }
+
     private func until(_ what: String, _ seconds: Double = 5, _ done: () -> Bool) {
         let deadline = Date().addingTimeInterval(seconds)
         while !done(), Date() < deadline { RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.02)) }

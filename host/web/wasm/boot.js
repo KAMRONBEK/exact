@@ -764,6 +764,7 @@ export async function main() {
         track,
         documents: () => documentsGlue()
       });
+      if (host.hasDropTarget) host.inputHandlers.guardDrop?.(root.ownerDocument ?? globalThis.document);
     }).then(() => host.inputHandlers.arrive()).catch(console.error);
     // the stack as it stands, for the focus to follow (LLP 1115.000 D4.2)
     try {

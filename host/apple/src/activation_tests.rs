@@ -521,7 +521,7 @@ fn app_side_writes_publish_without_reasking_a_time_varying_reader() {
     host.secrets = None;
     assert_eq!(
         host.refresh_store(),
-        "{\"ops\":[],\"unchanged\":true}",
+        "{\"ops\":[],\"unchanged\":true,\"timers\":false}",
         "an archive without I/O performs no commit"
     );
     struct UnboundWriter(bool);

@@ -60,7 +60,7 @@ test('the production starter stays within its entry ceiling and its header butto
     } }).length;
     // scripts/metrics.mjs JS_TARGET_BYTES `starter.entry`: the production artifact, compressed as it ships. A copy of
     // that row, which a change to the row changes with it.
-    expect(bytes).toBeLessThanOrEqual(58340);
+    expect(bytes).toBeLessThanOrEqual(58483);
     expect(entry.toString()).not.toContain('focus window');
     expect(entry.toString()).not.toContain('clipboard');
     expect(entry.toString()).not.toContain('vibrate');

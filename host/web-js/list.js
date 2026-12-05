@@ -2,8 +2,8 @@
 // Imported only when a plan has a virtualized list; reorder.js installs Arrange previews on demand.
 import { adoptVirtualRowPosition, scrollPadding, syncVirtualRow, syncVirtualRowsFor, watchVirtualLists } from "./navigation.js";
 import { inactive } from "./document.js";
-import { rt as runtime } from './rt-link.js';
-import { sig, effect, scope, end, untracked, write, writeItem, catchUp, owner, onEnd, viewId, reserveViewId, Views, inflight, Before, After, rev, ticket, journal, Resources, Mutations, unadopted, adopting, adoptRow, settled, Refusal, Hosts, exitView, clock, eq, presentRows, Hooks } from "./rt.js";
+import { rt as runtime, probe } from './rt-link.js';
+import { sig, effect, scope, end, untracked, write, writeItem, catchUp, owner, onEnd, viewId, reserveViewId, Views, inflight, Before, After, rev, ticket, journal, Resources, Mutations, unadopted, adopting, adoptRow, settled, Refusal, EvaluationTrap, Hosts, exitView, clock, eq, presentRows, Hooks } from "./rt.js";
 import { loadOnce } from '../web/load-once.js';
 import { underflowSlack, syncSlack } from "./list-slack.js";
 import { listKeyText as keyText, servedKeyText } from './served-keys.js';
@@ -1430,7 +1430,7 @@ export function load() {
   runtime.collectionScrollPending = () => Controller?.scrollPending() ?? false;
   inflight.n++;
   loadOnce(loads, "Loading", () => new Promise(r => requestAnimationFrame(() => r())).then(() => Promise.all([import("./collection-glue.js"), import("./list-selection.js"), import("./list-text.js")])).then(([{ collectionController }, , { listText, useRuntime }]) => {
-    useRuntime({ scope, end, untracked });
+    useRuntime({ scope, end, untracked, probe: !globalThis.__exactProduction ? probe : undefined, EvaluationTrap: globalThis.__exactCommitTraps !== false ? EvaluationTrap : null });
     Controller = collectionController({ root: document.getElementById("exact-root"), views: Views, report, agent: clock.agent, settled() {} });
     Selection = globalThis.exact.installListSelection({ root: document.getElementById("exact-root"), lists: SelectionLists,
       rowKey: el => el.$listItemKey ?? null,

@@ -1,29 +1,32 @@
 // @ref LLP 1094.000 D10, D14, D19 — what a draggable node's drag carries, read from the props the runner admitted, as a
 // `tree` reply has them on every host: `expect drag` asserts it. A file's type is its extension's, and its name the one
 // `dataTransferNames` gives it, else its own.
-import { EXTENSION_TYPES } from './share-target.mjs';
+import { mimeOfExtension } from '../host/web/drag-accept.js';
 
-/** A node's drag, `{ text, url, html, files: [{ path, name, type }] }`, or null when it carries nothing now. */
+/** A node's drag, `{ text, url, html, files: [{ path, name, type }], custom }`, or null when it carries nothing now. */
 export function dragOf(node) {
   const p = node?.props ?? {};
   if (p.draggable !== true && p.draggable !== 'true') return null;
   const names = String(p.dataTransferNames ?? '').split('\n');
   const files = String(p.dataTransferFiles ?? '').split('\n').filter(Boolean).map((path, at) => {
-    const own = path.slice(path.lastIndexOf('/') + 1), dot = own.lastIndexOf('.');
-    const type = (dot > 0 && EXTENSION_TYPES[own.slice(dot).toLowerCase()]) || 'application/octet-stream';
+    const own = path.slice(path.lastIndexOf('/') + 1);
+    const type = mimeOfExtension(own);
     return { path, name: names[at] || own, type, named: !!names[at] };
   });
   const text = p.dataTransferText || null, url = p.dataTransferUrl || null, html = p.dataTransferHtml || null;
-  return text || url || files.length ? { text, url, html, files } : null;
+  const customType = p.dataTransferType || null;
+  const custom = customType != null && p.dataTransferData != null ? { type: customType, value: String(p.dataTransferData) } : null;
+  return text || url || files.length || custom ? { text, url, ...(html ? { html } : {}), files, ...(custom ? { custom } : {}) } : null;
 }
 
 /** What a drag offers, one entry a type: each file, then its formatted text as `text/html` (D19), `url` as
- * `text/uri-list` and `text` as `text/plain`. */
+ * `text/uri-list`, `text` as `text/plain`, and custom `x-exact/*` (LLP 1094.002 D1). */
 const offered = (drag) => [
   ...(drag?.files ?? []).map((f) => ({ type: f.type, name: f.name, path: f.path, named: f.named })),
   ...(drag?.html ? [{ type: 'text/html', value: drag.html }] : []),
   ...(drag?.url ? [{ type: 'text/uri-list', value: drag.url }] : []),
   ...(drag?.text ? [{ type: 'text/plain', value: drag.text }] : []),
+  ...(drag?.custom ? [{ type: drag.custom.type, value: drag.custom.value }] : []),
 ];
 
 /** `s` quoted with JSON's escapes, and DEL's too, which JSON leaves as an invisible character. */

@@ -218,7 +218,7 @@ fn each_refusal_names_what_to_write_instead() {
         (
             "draggable=true dataTransfer=DataTransfer()",
             "type-data-transfer",
-            "needs `text=`, `url=` or `files=`",
+            "needs `text=`, `url=`, `files=`, or `type=` and `data=`",
         ),
         (
             "draggable=true dataTransfer=DataTransfer(files=[])",
@@ -457,5 +457,339 @@ fn scroll_into_view_commits_admit_drag_data_on_action_and_materialized_rows() {
     assert_eq!(
         held(&r, "row-35", PropId::DataTransferFiles).as_deref(),
         Some("assets/ok.jpg")
+    );
+}
+
+#[test]
+fn drop_acceptance_and_springload_compile_time_refusals() {
+    let refused = |src: &str| contract::compile(src).err().map(|e| (e.id, e.message));
+    let col = |attrs: &str| {
+        format!(
+            "component A\n  state ids = [\"1001\"]\n  state ok = false\n  action dropped(e: DragEvent)\n    ok = e.items.length > 0\n  view\n    column {attrs}\n      text \"a\"\n"
+        )
+    };
+    let oversized = "x".repeat(exact_plan::drag_accept::MAX_CUSTOM_DATA_BYTES + 1);
+    for (src, id, says) in [
+        (
+            col("draggable=true dataTransfer=DataTransfer(type=\"x-exact/landmark\")"),
+            "type-data-transfer",
+            "`type=` and `data=` go together",
+        ),
+        (
+            col("draggable=true dataTransfer=DataTransfer(data=\"1001\")"),
+            "type-data-transfer",
+            "`type=` and `data=` go together",
+        ),
+        (
+            col("draggable=true dataTransfer=DataTransfer(type=\"text/plain\", data=\"hi\")"),
+            "type-data-transfer",
+            "`type=` names a custom type `x-exact/<name>`",
+        ),
+        (
+            col("draggable=true dataTransfer=DataTransfer(type=\"x-exact/BAD\", data=\"1\")"),
+            "type-data-transfer",
+            "`type=` names a custom type `x-exact/<name>`",
+        ),
+        (
+            col(&format!(
+                "draggable=true dataTransfer=DataTransfer(type=\"x-exact/a\", data=\"{oversized}\")"
+            )),
+            "type-data-transfer",
+            "`data=` holds at most 64 KiB",
+        ),
+        (
+            col("dropAccept=\"image/*\""),
+            "lower-drop-accept",
+            "add `drop=` or remove `dropAccept`",
+        ),
+        (
+            col("draggable=false dropAccept=\"image/*\""),
+            "lower-drop-accept",
+            "add `drop=` or remove `dropAccept`",
+        ),
+        (
+            col("drop=dropped dropAccept=\"\""),
+            "lower-drop-accept",
+            "write `dropAccept=\"none\"`",
+        ),
+        (
+            col("drop=dropped dropAccept=\"   \""),
+            "lower-drop-accept",
+            "write `dropAccept=\"none\"`",
+        ),
+        (
+            col("drop=dropped dropAccept=\"none, image/*\""),
+            "lower-drop-accept",
+            "`dropAccept` takes `none` alone",
+        ),
+        (
+            col("drop=dropped dropAccept=\"bogus/type\""),
+            "lower-drop-accept",
+            "`dropAccept` takes `none` alone",
+        ),
+        (
+            col("dropReject=ids"),
+            "lower-drop-reject",
+            "declare `drop=` and a `dropAccept=` containing an `x-exact/*` type",
+        ),
+        (
+            col("drop=dropped dropReject=ids"),
+            "lower-drop-reject",
+            "declare `drop=` and a `dropAccept=` containing an `x-exact/*` type",
+        ),
+        (
+            col("drop=dropped dropAccept=\"image/*\" dropReject=ids"),
+            "lower-drop-reject",
+            "declare `drop=` and a `dropAccept=` containing an `x-exact/*` type",
+        ),
+        (
+            col("springload=true"),
+            "lower-attr-tag",
+            "`springload` belongs to a `link`, a `button`, or a `tab`",
+        ),
+        (
+            col("draggable=false springload=true"),
+            "lower-attr-tag",
+            "`springload` belongs to a `link`, a `button`, or a `tab`",
+        ),
+        (
+            "component A\n  state ok = false\n  action dropped(e: DragEvent)\n    ok = true\n  view\n    button role=\"tab\" drop=dropped springload=true\n      text \"Collections\"\n"
+                .to_string(),
+            "lower-springload-tab-drop",
+            "a native `tab` cannot combine `springload` with `drop`",
+        ),
+        (
+            "component A\n  state r = \"tab\"\n  state ok = false\n  action dropped(e: DragEvent)\n    ok = true\n  view\n    button role=r drop=dropped springload=true\n      text \"Dynamic\"\n"
+                .to_string(),
+            "lower-springload-tab-drop",
+            "a native `tab` cannot combine `springload` with `drop`",
+        ),
+        (
+            "component A\n  state ok = false\n  action dropped(e: DragEvent)\n    ok = true\n  view\n    button role=\"TAB\" drop=dropped springload=true\n      text \"Upper\"\n"
+                .to_string(),
+            "lower-springload-tab-drop",
+            "a native `tab` cannot combine `springload` with `drop`",
+        ),
+    ] {
+        let (got, msg) = refused(&src).unwrap_or_default();
+        assert!(got == id && msg.contains(says), "{src}\ngot: {got} {msg}");
+    }
+
+    // Valid forms compile cleanly: custom-only with empty data, dropAccept + dropReject,
+    // bound dropAccept + dropReject, springload on link/button/tab.
+    for ok_src in [
+        col("draggable=true dataTransfer=DataTransfer(type=\"x-exact/tag\", data=\"\")"),
+        col("drop=dropped dropAccept=\"x-exact/landmark, image/*, haptics/ivs\" dropReject=ids"),
+        "component A\n  state acc = \"x-exact/a\"\n  state ids = [\"1\"]\n  action dropped(e: DragEvent)\n    acc = e.types.join(\",\")\n  view\n    column drop=dropped dropAccept=acc dropReject=ids\n      link href=\"/a\" springload=true\n        text \"Go\"\n      button springload=true\n        text \"Open\"\n      column role=\"tab\" springload=true\n        text \"Tab\"\n"
+            .to_string(),
+    ] {
+        contract::compile(&ok_src).unwrap_or_else(|e| panic!("{ok_src}\nfailed: {e}"));
+    }
+}
+
+#[test]
+fn custom_drag_pair_retains_raw_values_and_recovers_atomically() {
+    let src = r#"component App
+  state ty = "x-exact/BAD"
+  state val = "1001"
+  state show = true
+  action fixType
+    ty = "x-exact/landmark"
+  action setVal(next: string)
+    val = next
+  action remount
+    show = !show
+  view
+    column
+      button "fix" testId="fix" press=fixType
+      button "remount" testId="remount" press=remount
+      if show
+        column testId="card" draggable=true dataTransfer=DataTransfer(type=ty, data=val)
+          text "card"
+"#;
+    let mut r = boot_source(src, Platform::Ios, "");
+    // Initial invalid type clears both admitted props and journals once.
+    assert_eq!(held(&r, "card", PropId::DataTransferType), None);
+    assert_eq!(held(&r, "card", PropId::DataTransferData), None);
+    assert_eq!(refusals(&r).len(), 1);
+
+    // Changing ONLY `ty` to valid restores both admitted props using retained `val`.
+    r.dispatch(view(&r, "fix"), Event::Press).unwrap();
+    assert_eq!(
+        held(&r, "card", PropId::DataTransferType).as_deref(),
+        Some("x-exact/landmark")
+    );
+    assert_eq!(
+        held(&r, "card", PropId::DataTransferData).as_deref(),
+        Some("1001")
+    );
+
+    // Oversized `val` (> 64 KiB) clears both admitted props and journals once.
+    r.act(
+        "setVal",
+        vec![Value::str(
+            &"x".repeat(exact_plan::drag_accept::MAX_CUSTOM_DATA_BYTES + 1),
+        )],
+    )
+    .unwrap();
+    assert_eq!(held(&r, "card", PropId::DataTransferType), None);
+    assert_eq!(held(&r, "card", PropId::DataTransferData), None);
+    assert_eq!(refusals(&r).len(), 2);
+
+    // Changing ONLY `val` to "" restores both admitted props with `DataTransferData == Some("")`.
+    r.act("setVal", vec![Value::str("")]).unwrap();
+    assert_eq!(
+        held(&r, "card", PropId::DataTransferType).as_deref(),
+        Some("x-exact/landmark")
+    );
+    assert_eq!(
+        held(&r, "card", PropId::DataTransferData).as_deref(),
+        Some("")
+    );
+
+    // Unmount and remount clears stale retained raw pair cleanly.
+    r.dispatch(view(&r, "remount"), Event::Press).unwrap();
+    r.dispatch(view(&r, "remount"), Event::Press).unwrap();
+    assert_eq!(
+        held(&r, "card", PropId::DataTransferType).as_deref(),
+        Some("x-exact/landmark")
+    );
+    assert_eq!(
+        held(&r, "card", PropId::DataTransferData).as_deref(),
+        Some("")
+    );
+}
+
+#[test]
+fn custom_drag_pair_refreshes_on_virtualized_row_renewal() {
+    use exact_runner::CollectionFeedback;
+    let src = r#"shape RowItem
+  id: number
+  ty: string
+  val: string
+component App
+  state items = [
+    RowItem(id=0, ty="x-exact/BAD", val="same"),
+    RowItem(id=1, ty="x-exact/BAD", val="same"),
+    RowItem(id=2, ty="x-exact/BAD", val="same"),
+    RowItem(id=3, ty="x-exact/BAD", val="same"),
+    RowItem(id=4, ty="x-exact/BAD", val="same"),
+    RowItem(id=5, ty="x-exact/BAD", val="same"),
+    RowItem(id=6, ty="x-exact/BAD", val="same"),
+    RowItem(id=7, ty="x-exact/BAD", val="same"),
+    RowItem(id=8, ty="x-exact/BAD", val="same"),
+    RowItem(id=9, ty="x-exact/BAD", val="same"),
+    RowItem(id=10, ty="x-exact/BAD", val="same"),
+    RowItem(id=11, ty="x-exact/BAD", val="same"),
+    RowItem(id=12, ty="x-exact/landmark", val="same"),
+    RowItem(id=13, ty="x-exact/landmark", val="same"),
+    RowItem(id=14, ty="x-exact/landmark", val="same"),
+    RowItem(id=15, ty="x-exact/landmark", val="same"),
+    RowItem(id=16, ty="x-exact/landmark", val="same"),
+    RowItem(id=17, ty="x-exact/landmark", val="same"),
+    RowItem(id=18, ty="x-exact/landmark", val="same"),
+    RowItem(id=19, ty="x-exact/landmark", val="same"),
+    RowItem(id=20, ty="x-exact/BAD", val="same"),
+    RowItem(id=21, ty="x-exact/BAD", val="same"),
+    RowItem(id=22, ty="x-exact/BAD", val="same"),
+    RowItem(id=23, ty="x-exact/BAD", val="same"),
+    RowItem(id=24, ty="x-exact/BAD", val="same"),
+    RowItem(id=25, ty="x-exact/BAD", val="same"),
+    RowItem(id=26, ty="x-exact/BAD", val="same"),
+    RowItem(id=27, ty="x-exact/BAD", val="same"),
+    RowItem(id=28, ty="x-exact/BAD", val="same"),
+    RowItem(id=29, ty="x-exact/BAD", val="same")
+  ]
+  view
+    list virtualized=true height=160 estimated-item-height=40 testId="list"
+      for it in items key=it.id
+        column testId=`row-${it.id}` height=40 draggable=true dataTransfer=DataTransfer(type=it.ty, data=it.val)
+          text it.val
+"#;
+    let mut r = boot_source(src, Platform::Ios, "");
+    r.set_row_reuse(true);
+    let scroll_to = |r: &mut Runner<Source>, offset: f64| {
+        let c = &r.collections()[0];
+        let fb = CollectionFeedback {
+            view: c.view,
+            revision: c.revision,
+            scroll_sequence: c.scroll_sequence + 1,
+            offset,
+            port_cross: 400.,
+            port_main: 160.,
+            cross: 400.,
+            padding: [0.0; 2],
+            measurements: vec![],
+            focus_view: None,
+            interaction_view: None,
+        };
+        let res = r.collection_feedback(fb).unwrap();
+        assert!(res.error.is_none(), "{:?}", res.error);
+        r.last_instance_work().rows_rebound
+    };
+    let _ = scroll_to(&mut r, 0.0);
+    // Scroll into rows 12..19 where `val` is unchanged ("same") but `ty` becomes valid.
+    let rebound1 = scroll_to(&mut r, 600.0);
+    assert!(rebound1 > 0, "expected virtualized row reuse to renew rows");
+    assert_eq!(
+        held(&r, "row-15", PropId::DataTransferType).as_deref(),
+        Some("x-exact/landmark")
+    );
+    assert_eq!(
+        held(&r, "row-15", PropId::DataTransferData).as_deref(),
+        Some("same")
+    );
+    // Scroll into rows 20..29 where `ty` becomes invalid again, then further so an
+    // invalid row reuses an already-invalid row with identical raw values and still
+    // journals a fresh refusal for the new incarnation.
+    let before = refusals(&r).len();
+    let rebound2 = scroll_to(&mut r, 1000.0);
+    assert!(rebound2 > 0);
+    assert_eq!(held(&r, "row-25", PropId::DataTransferType), None);
+    assert_eq!(held(&r, "row-25", PropId::DataTransferData), None);
+    assert!(
+        refusals(&r).len() > before,
+        "renewed invalid rows must journal fresh refusals"
+    );
+}
+
+#[test]
+fn springload_role_uses_first_recognized_concrete_aria_role() {
+    // First recognized role is `heading`, not `tab` -> `column` cannot declare `springload`.
+    let bad_col = r#"component App
+  view
+    column role="heading tab" springload=true
+      text "Not a tab"
+"#;
+    assert_eq!(contract::compile(bad_col).unwrap_err().id, "lower-attr-tag");
+
+    // First recognized role is `button`, not `tab` -> `button` CAN combine `springload` with `drop`.
+    let ok_btn = r#"component App
+  state seen = 0
+  action took(e: DragEvent)
+    seen = e.types.length
+  view
+    button "Folder" role="button tab" springload=true drop=took
+"#;
+    assert!(contract::compile(ok_btn).is_ok());
+
+    // Unknown fallback token before `tab` resolves effective role to `tab` (WAI-ARIA 1.3 §5.4).
+    let ok_fallback_tab = r#"component App
+  view
+    column role="unknown tab" springload=true
+      text "Fallback tab"
+"#;
+    assert!(contract::compile(ok_fallback_tab).is_ok());
+
+    let bad_fallback_tab_drop = r#"component App
+  state seen = 0
+  action took(e: DragEvent)
+    seen = e.types.length
+  view
+    button "Tab" role="unknown tab" springload=true drop=took
+"#;
+    assert_eq!(
+        contract::compile(bad_fallback_tab_drop).unwrap_err().id,
+        "lower-springload-tab-drop"
     );
 }

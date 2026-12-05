@@ -16,6 +16,7 @@ pub use browserless::{browserless_form, NO_BROWSER_FORM};
 pub use decorations::{atom_faces, decoration_styles};
 pub use fonts::{font_alias, font_family_names, runtime_font_family};
 pub use press::PRESS_ROWS;
+use press::{authored_translate_axis, translate_axes, translate_lengths, write_translate_axes};
 
 use exact_kernel::style::safe_area_properties::SafeAreaProperties;
 use exact_kernel::style::ColorValue;
@@ -120,15 +121,7 @@ pub(crate) fn css_text_in(
         if style.mask.has(StyleId::Translate) {
             out.push_str("--exact-base-translated:1;");
         }
-        for (axis, px, pct) in [
-            ("x", style.translate.x, style.translate_percent.x),
-            ("y", style.translate.y, style.translate_percent.y),
-            ("z", style.translate_z, 0.0),
-        ] {
-            push_text!(&mut out, "--exact-translate-{}:", axis);
-            translate_axis(&mut out, px, pct);
-            out.push(';');
-        }
+        write_translate_axes(&mut out, style);
     }
     for id in style.mask.union(style.written).iter() {
         if !style.mask.has(id) && clears::push(&mut out, id, press) {
@@ -426,22 +419,23 @@ pub(crate) fn css_text_in(
             }
             // A percentage is of the box's own border box, which the browser
             // resolves (chess diary #4); an axis with both is a `calc()`.
+            // Retained viewport lengths stay authored so browser transitions follow resize.
             (StyleId::Translate, RowValue::Vec2(v))
                 if style.translate_z != 0.0
                     || style.translate_percent.x != 0.0
-                    || style.translate_percent.y != 0.0 =>
+                    || style.translate_percent.y != 0.0
+                    || translate_lengths(style, StyleId::Translate).is_some() =>
             {
+                let [x, y] = translate_axes(style, StyleId::Translate, *v);
                 out.push_str("translate:");
-                let pct = style.translate_percent;
-                for (px, pct) in [(v.x, pct.x), (v.y, pct.y)] {
-                    translate_axis(&mut out, px, pct);
-                    out.push(' ');
-                }
+                authored_translate_axis(&mut out, x, style.translate_percent.x);
+                out.push(' ');
+                authored_translate_axis(&mut out, y, style.translate_percent.y);
                 if style.translate_z != 0.0 {
+                    out.push(' ');
                     num_into(&mut out, style.translate_z);
-                    out.push_str("px ");
+                    out.push_str("px");
                 }
-                out.pop();
                 out.push(';');
             }
             (StyleId::Perspective, RowValue::Number(n)) if *n == 0.0 => {
@@ -455,15 +449,16 @@ pub(crate) fn css_text_in(
                 out.push(';');
             }
             (StyleId::PressTranslate, RowValue::Vec2(v)) => {
-                out.push_str("--exact-press-translate:");
+                let [x, y] = translate_axes(style, StyleId::PressTranslate, *v);
                 let pct = style.press_translate_percent;
-                translate_axis(&mut out, v.x, pct.x);
+                out.push_str("--exact-press-translate:");
+                authored_translate_axis(&mut out, x, pct.x);
                 out.push(' ');
-                translate_axis(&mut out, v.y, pct.y);
+                authored_translate_axis(&mut out, y, pct.y);
                 out.push(';');
-                for (axis, px, pct) in [("x", v.x, pct.x), ("y", v.y, pct.y)] {
+                for (axis, length, pct) in [("x", x, pct.x), ("y", y, pct.y)] {
                     push_text!(&mut out, "--exact-press-{}:", axis);
-                    translate_axis(&mut out, px, pct);
+                    authored_translate_axis(&mut out, length, pct);
                     out.push(';');
                 }
             }
@@ -967,6 +962,13 @@ fn unsaid_side(style: &StyleProps, id: StyleId) -> Option<&'static str> {
     };
     (!style.written.has(id) && !style.written.has(other) && pair.iter().all(|d| d.directionless()))
         .then_some(logical)
+}
+
+/// The CSS property a style row is declared as.
+pub fn property_name(id: StyleId) -> String {
+    let mut name = String::new();
+    property(&mut name, id);
+    name
 }
 
 fn property(out: &mut String, id: StyleId) {

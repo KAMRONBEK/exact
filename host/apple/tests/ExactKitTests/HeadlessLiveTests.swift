@@ -75,6 +75,21 @@ final class HeadlessLiveTests: XCTestCase {
                                    facts: SessionFacts(displayScale: 2, preferences: [], clock: clock), live: live)
     }
 
+    private func withTempStore(_ body: () throws -> Void) throws {
+        let receipt = try XCTUnwrap(try JSONSerialization.jsonObject(with: Runtime.bakedCompat()) as? [String: Any])
+        let appID = try XCTUnwrap((receipt["inputs"] as? [String: Any])?["app"] as? String)
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("exact-headless-live-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let overrides = ["EXACT_APP_GROUP_ROOT": root.path, "EXACT_APP_GROUP_APP": appID, "EXACT_STORE": "real", "EXACT_WIDGET_WRITER": ""]
+        let savedEnv = overrides.keys.map { ($0, getenv($0).map { String(cString: $0) }) }
+        for (key, value) in overrides { setenv(key, value, 1) }
+        defer {
+            for (key, value) in savedEnv { if let value { setenv(key, value, 1) } else { unsetenv(key) } }
+            try? FileManager.default.removeItem(at: root)
+        }
+        try body()
+    }
+
     func testScrollingAnIntersectionTargetWakesAnIdleLiveSession() throws {
         let s = try session("INTERSECT", live: true)
         defer { s.onWake(nil); s.close() }
@@ -218,6 +233,139 @@ final class HeadlessLiveTests: XCTestCase {
             }
         }
     }
+
+    /// An `every(250, ...)` task keeps its deadline and keeps ticking across unchanged and
+    /// changed store refreshes, catch-up advances, and action errors.
+    func testHeadlessEvery250KeepsTickingAcrossStoreTurns() throws {
+        try withTempStore {
+            let s = try session("HEADLESS_LIVE", live: false)
+            let peer = try session("HEADLESS_LIVE", live: false)
+            defer { s.close(); peer.close() }
+            try s.refresh(at: 0)
+            try peer.refresh(at: 0)
+            let fastID = try node("fast", in: s.snapshot()).id
+            let failID = try node("fail", in: s.snapshot()).id
+            let peerSaveID = try node("save", in: peer.snapshot()).id
+
+            _ = try s.press(fastID, at: 0)
+            XCTAssertEqual(s.timerDue, 250, "every(250, ...) arms its first deadline")
+
+            // Reporter's exact sequence: an unchanged store refresh must keep the deadline.
+            _ = try s.storeChanged()
+            XCTAssertEqual(s.timerDue, 250, "an unchanged store refresh must keep the deadline")
+            let tick1 = try s.advance(at: 250)
+            XCTAssertEqual(try text("ticks", in: tick1), "1")
+            XCTAssertEqual(s.timerDue, 500)
+
+            // A changed store refresh updates persisted state and keeps the deadline.
+            _ = try peer.press(peerSaveID, at: 0)
+            let changed = try s.storeChanged()
+            XCTAssertEqual(try text("saved", in: changed), "saved")
+            XCTAssertEqual(s.timerDue, 500)
+
+            // A second unchanged store refresh still keeps the deadline and advances to tick 2.
+            _ = try s.storeChanged()
+            XCTAssertEqual(s.timerDue, 500)
+            let tick2 = try s.advance(at: 500)
+            XCTAssertEqual(try text("ticks", in: tick2), "2")
+            XCTAssertEqual(s.timerDue, 750)
+
+            // Seeded random sequence over timer, store changed, store unchanged, resume and error turns.
+            var clock = 500.0
+            var savedValue = true
+            var seen = [Int](repeating: 0, count: 5)
+            for seed in [UInt64(1), 17, 73] {
+                var rng = seed
+                func nextKind() -> Int {
+                    rng = rng &* 6364136223846793005 &+ 1442695040888963407
+                    return Int((rng >> 33) % 5)
+                }
+                for step in 0..<40 {
+                    let kind = nextKind()
+                    seen[kind] += 1
+                    switch kind {
+                    case 0: // timer
+                        let due = try XCTUnwrap(s.timerDue, "seed=\(seed) step=\(step)")
+                        let before = try XCTUnwrap(Int(try text("ticks", in: s.snapshot())))
+                        clock = max(clock, due)
+                        let snap = try s.advance(at: clock)
+                        XCTAssertGreaterThan(try XCTUnwrap(Int(try text("ticks", in: snap))), before, "seed=\(seed) step=\(step)")
+                    case 1: // store changed
+                        savedValue.toggle()
+                        _ = try peer.press(peerSaveID, at: 0)
+                        let snap = try s.storeChanged()
+                        XCTAssertEqual(try text("saved", in: snap), savedValue ? "saved" : "plain", "seed=\(seed) step=\(step)")
+                    case 2: // store unchanged
+                        _ = try s.storeChanged()
+                    case 3: // resume catch-up
+                        clock += step % 2 == 0 ? 100 : 300
+                        _ = try s.advance(at: clock)
+                    case 4: // action error
+                        XCTAssertThrowsError(try s.press(failID, at: clock), "seed=\(seed) step=\(step)")
+                    default: break
+                    }
+                    let armed = try XCTUnwrap(s.timerDue, "seed=\(seed) step=\(step) kind=\(kind) lost deadline")
+                    XCTAssertGreaterThan(armed, clock, "seed=\(seed) step=\(step) kind=\(kind) deadline stayed in the past")
+                }
+            }
+            XCTAssertTrue(seen.allSatisfy { $0 > 0 }, "every turn kind ran: \(seen)")
+        }
+    }
+
+    #if canImport(WidgetKit)
+    @MainActor
+    @available(iOS 17.0, macOS 14.0, visionOS 26.0, *)
+    private func waitForTicks(_ target: Int, in model: LiveModel) throws {
+        let reached = expectation(description: "live model ticks to \(target)")
+        func observe() {
+            if (try? Int(text("ticks", in: model.snapshot))) ?? -1 >= target {
+                reached.fulfill()
+                return
+            }
+            withObservationTracking { _ = model.snapshot } onChange: {
+                DispatchQueue.main.async { MainActor.assumeIsolated { observe() } }
+            }
+        }
+        observe()
+        wait(for: [reached], timeout: 5)
+    }
+
+    /// `LiveModel` keeps its real `every(250, ...)` timer firing across an unchanged store
+    /// refresh and a changed store refresh, with no test clock injected into the driver.
+    @MainActor
+    @available(iOS 17.0, macOS 14.0, visionOS 26.0, *)
+    func testLiveModelKeepsEvery250TickingAcrossStoreTurns() throws {
+        try withTempStore {
+            let s = try session("HEADLESS_LIVE", live: true)
+            let peer = try session("HEADLESS_LIVE", live: false)
+            let model = try LiveModel(session: s, phase: .active)
+            defer { model.setPhase(.background); s.close(); peer.close() }
+            model.firstFrame()
+            try peer.refresh(at: 0)
+            let fastID = try node("fast", in: model.snapshot).id
+            let peerSaveID = try node("save", in: peer.snapshot()).id
+
+            model.press(fastID)
+            let before = try XCTUnwrap(s.timerDue, "every(250, ...) arms a deadline")
+            model.storeChanged()
+            XCTAssertNil(model.failure)
+            XCTAssertEqual(s.timerDue, before, "an unchanged store refresh must keep the deadline")
+            try waitForTicks(1, in: model)
+            XCTAssertNil(model.failure)
+
+            _ = try peer.press(peerSaveID, at: 0)
+            model.storeChanged()
+            XCTAssertNil(model.failure)
+            XCTAssertEqual(try text("saved", in: model.snapshot), "saved")
+            let afterChanged = try XCTUnwrap(s.timerDue, "a changed store refresh keeps the deadline")
+            model.storeChanged()
+            XCTAssertEqual(s.timerDue, afterChanged, "a repeated unchanged store refresh keeps the deadline")
+            let nextTarget = (try XCTUnwrap(Int(try text("ticks", in: model.snapshot)))) + 1
+            try waitForTicks(nextTarget, in: model)
+            XCTAssertNil(model.failure)
+        }
+    }
+    #endif
 
     /// After twenty minutes wrist-down, the resume's one advance fires a 1 s
     /// ticker once, not once per missed beat.

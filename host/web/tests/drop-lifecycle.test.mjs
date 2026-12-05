@@ -314,7 +314,7 @@ async function exercise({ mode, cases }) {
     const beforeRead = { connected: inner.isConnected, settled, ends: ends() };
     // Dispatch through wasm directly to check that the removed view has no retained action scope.
     if (exact.wasm) {
-      const len = exact.wasm.exact_dispatch(view, 56, exact.writeIn(line), exact.now());
+      const len = exact.wasm.exact_dispatch(view, 56, exact.writeIn(`${line}\n[]`), exact.now());
       if (len) exact.send(len);
     }
     const afterProbe = ends();
@@ -340,7 +340,7 @@ async function exercise({ mode, cases }) {
     const removed = !zone.isConnected;
     send('dragleave');
     if (exact.wasm) {
-      const len = exact.wasm.exact_dispatch(view, 56, exact.writeIn(line), exact.now());
+      const len = exact.wasm.exact_dispatch(view, 56, exact.writeIn(`${line}\n[]`), exact.now());
       if (len) exact.send(len);
     }
     return { duringExit, removed, afterRemoval: find('log').textContent };

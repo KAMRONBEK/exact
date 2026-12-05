@@ -128,6 +128,16 @@ impl<'a> Overflow<'a> {
                 .is_none_or(|y| !matches!(y, "visible" | "hidden" | "clip"))
         })
     }
+
+    /// Whether the chosen axis is certainly non-`visible` (`auto`, `scroll`,
+    /// `hidden` or `clip`) in every case, which makes a flex item's automatic
+    /// minimum size zero on that axis (CSS Flexbox 1 §4.5).
+    pub(crate) fn clips_or_scrolls(&self, horizontal: bool) -> bool {
+        self.0.iter().all(|&(x, y)| {
+            let v = if horizontal { x } else { y };
+            matches!(v, Some("auto" | "scroll" | "hidden" | "clip"))
+        })
+    }
 }
 
 #[cfg(test)]

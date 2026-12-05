@@ -421,7 +421,10 @@ public final class HeadlessSession {
                 core.text.refusedMarkdown = nil
                 let batch = try body()
                 if let error = batch.error { throw ExactFailure(description: error) }
-                if !batch.busy { timerDue = batch.timerDueMs }
+                if !batch.busy {
+                    assert(batch.timers == (batch.timerDueMs != nil), "non-busy headless batch timers flag must match timer_due_ms")
+                    timerDue = batch.timerDueMs
+                }
                 if let size { self.size = size }
                 try apply(batch)
                 return try snapshotOnOwner()

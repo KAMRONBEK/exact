@@ -109,6 +109,7 @@ chromeTest('a route the window shows alone scrolls the page, and each route keep
       const state = () => page.evaluate(() => ({
         page: document.querySelector('[data-exact-page-scroller]')?.getAttribute('data-testid') ?? null,
         mode: document.documentElement.getAttribute('data-scrolldocument'),
+        root: getComputedStyle(document.getElementById('exact-root')).display,
         y: Math.round(scrollY),
         own: Object.fromEntries([...document.querySelectorAll('[data-testid^="scroll-"]')].map((e) => [e.getAttribute('data-testid'), Math.round(e.scrollTop)])),
         position: Object.fromEntries([...document.querySelectorAll('[data-testid^="route-"]')].map((e) => [e.getAttribute('data-testid'), getComputedStyle(e).position])),
@@ -191,10 +192,12 @@ chromeTest('a route the window shows alone scrolls the page, and each route keep
       await page.click(id('open-strip'));
       await settle('/strip');
       await clear('strip', '');
-      expect(await state()).toMatchObject({ page: null, mode: null });
+      const inner = await state();
+      expect(inner).toMatchObject({ page: null, mode: null });
       await page.evaluate((button) => document.querySelector(button).click(), id('toggle-bar'));
       await clear('strip', null);
-      expect([await state(), await top('filters'), await top('scroll-strip')]).toMatchObject([{ page: 'scroll-strip', mode: 'route' }, await barBottom('strip'), await bottom('filters')]);
+      // The root keeps its `display` as the page turns to the route's scroller: a change of it builds every box again
+      expect([await state(), await top('filters'), await top('scroll-strip')]).toMatchObject([{ page: 'scroll-strip', mode: 'route', root: inner.root }, await barBottom('strip'), await bottom('filters')]);
       await page.evaluate((button) => document.querySelector(button).click(), id('toggle-bar'));
       await clear('strip', '');
       expect(await state()).toMatchObject({ page: null, mode: null });

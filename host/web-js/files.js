@@ -10,12 +10,12 @@
 // `tap @t …` / `type @t …` answers it
 // (agent.js). Bundled only for a plan with a file input or one of the
 // commands.
-import { journal, clock, nextTicket, inflight, Hosts, OnHooks, viewId, Views, data, painted, pressFeedback, onEnd } from './rt.js';
+import { journal, clock, nextTicket, inflight, Hosts, OnHooks, PropHooks, viewId, Views, data, painted, pressFeedback, onEnd } from './rt.js';
 import { record } from './pointer.js';
 import { inertAncestor, reportPlace, liveById } from './navigation.js';
 import { appGrantSet, coversPath } from './admission.js';
 import { httpUrlRefusal } from './url.js';
-import { receive, takes } from '../web/drag-in.js';
+import { installPreGlueDropGuard, receive, takes } from '../web/drag-in.js';
 import { loadOnce } from '../web/load-once.js';
 
 const loads = {};
@@ -269,24 +269,59 @@ const docs = () => loadOnce(loads, "Docs", () => import(new URL('./documents-glu
 // files itself: HTML's drag-and-drop processing model takes the drag's
 // operation from that enter, and WebKit fires no `dragover` in that step, so
 // a release right after it would drop nothing.
-const allowed = e => () => !inertAncestor(e) && !e.matches(':disabled'); // a disabled control, never a box (review b5-b 4)
+const isDisabled = e => e.matches(':disabled') || (e.hasAttribute('disabled') && e.getAttribute('disabled') !== 'false');
+const allowed = e => () => !inertAncestor(e) && !isDisabled(e);
 // The glue fetched after the first paint, so a drag's enter and a paste find it loaded; the agent waits for it (rt.js `pieces`).
 const warm = (then = () => {}) => { const p = painted().then(docs).then(then); OnHooks.loading = Promise.all([OnHooks.loading, p]); return p; };
 const dragging = new WeakSet();
 function retireWithView(el) {
   if (dragging.has(el)) return;
   dragging.add(el);
-  onEnd(() => x().documents?.retireDrags(el));
+  onEnd(() => {
+    el.exactRetired = true;
+    if (x().documents?.retireDrags) x().documents.retireDrags(el);
+    else globalThis[Symbol.for('exact.retireEarlyDrag')]?.(el);
+  });
 }
+for (const attr of ['data-dropaccept', 'data-dropreject', 'data-springload']) {
+  PropHooks[attr] = (e, v) => {
+    const doc = e.ownerDocument ?? globalThis.document;
+    if (v == null || v === false || (attr === 'data-springload' && v === 'false')) {
+      e.removeAttribute(attr);
+      if (x().documents?.refreshDrag) x().documents.refreshDrag();
+      else doc?.[Symbol.for('exact.earlyDragState')]?.owe?.(true);
+    } else {
+      e.setAttribute(attr, String(v));
+      if (x().documents?.refreshDrag) x().documents.refreshDrag(e);
+      else {
+        doc?.[Symbol.for('exact.earlyDragState')]?.owe?.(true);
+        if (attr === 'data-springload') warm(() => x().documents.refreshDrag(e));
+      }
+    }
+    return true;
+  };
+}
+const dropRefusals = (globalThis[Symbol.for('exact.dropRefused')] ??= new WeakMap());
+const logDropRefusal = (el, line) => {
+  let seen = dropRefusals.get(el);
+  if (!seen) dropRefusals.set(el, seen = new Set());
+  if (seen.has(line)) return;
+  seen.add(line);
+  say(line);
+};
 OnHooks.drop = (e, f) => {
   retireWithView(e);
-  warm();
   const live = () => e.isConnected && !e.closest('[data-exiting]');
-  // The hover answers a `dragover` from the node that takes the drop there (documents-glue.js, LLP 1094.000 D18)
+  // The single document-level owner in documents-glue.js owns dragenter/dragover/drop verdicts (LLP 1094.002 D3).
+  // While documents-glue.js is still loading after mount, the synchronous pre-glue guard enforces the same verdicts.
   e.exactDrop = { allowed: allowed(e), capture: ev => record(e, ev).slice(0, 2) };
-  const accept = ev => { if (allowed(e)() && takes(e, ev)) { ev.preventDefault(); ev.dataTransfer.dropEffect = 'copy'; } };
-  e.addEventListener('dragenter', accept);
-  e.addEventListener('dragover', accept);
+  if (x().documents?.registerDrop) x().documents.registerDrop(e);
+  else {
+    const doc = e.ownerDocument ?? globalThis.document;
+    installPreGlueDropGuard(doc, logDropRefusal, say);
+    doc?.[Symbol.for('exact.earlyDragState')]?.owe?.(true);
+    warm(() => x().documents.registerDrop(e));
+  }
   e.addEventListener('drop', ev => {
     // The tracker picks the sole target and captures its point before a crossing or ancestor's leave can move it
     // (`exactDropAt`, LLP 1094.000 D18).
@@ -294,17 +329,28 @@ OnHooks.drop = (e, f) => {
     ev.preventDefault(); ev.stopPropagation(); ev.exactTaken = true;
     const [offsetX, offsetY] = ev.exactDropAt?.line ?? record(e, ev), held = [ev.shiftKey, ev.ctrlKey, ev.altKey, ev.metaKey];
     // The claim already checked eligibility. Delivery still needs the original node.
-    counted(receive(ev, docs, (found, text, url) => live() && (f([offsetX, offsetY, found, text, url, 'copy', ...held, ev.clientX, ev.clientY]), true), say));
+    receive(ev, docs, (found, text, url, types, items) => live() && (f([offsetX, offsetY, found, text, url, 'copy', ...held, ev.clientX, ev.clientY, types, items]), true), say, e, counted);
   });
 };
-// A drag's `dragenter`, `dragover` and `dragleave` (documents-glue.js `hearDrags`): the point and no data (the DOM
+// A drag's `dragenter`, `dragover` and `dragleave` (documents-glue.js `hearDrags`): the point and offer `types` (the DOM
 // keeps a drag's data from a page until the drop); a `dragover`, heard at a display frame, carries the host's answer
-// for the node there (LLP 1094.000 D18).
+// for the node there (LLP 1094.000 D18, LLP 1094.002 D1/D3).
 OnHooks.drag = (e, kind, f) => {
   retireWithView(e);
-  // Each with the offsets documents-glue.js took for it before any handler of its step ran (`exactLine`)
+  // Each with the offsets documents-glue.js took for it before any handler of its step ran (`exactLine`).
+  // Register on `exactEarlyDrags` synchronously so startup drags run `dragenter`/`dragleave` before glue loads.
+  const allow = allowed(e);
   const offsets = ev => record(e, ev).slice(0, 2);
-  warm(() => x().documents.hearDrags(e, kind, allowed(e), ev => f([...(ev.exactLine ?? offsets(ev)), [], '', '', kind === 'dragover' ? ev.exactAnswer : 'none', ev.shiftKey, ev.ctrlKey, ev.altKey, ev.metaKey, ev.clientX, ev.clientY]), offsets));
+  const fire = ev => f([...(ev.exactLine ?? offsets(ev)), [], '', '', kind === 'dragover' ? ev.exactAnswer : 'none', ev.shiftKey, ev.ctrlKey, ev.altKey, ev.metaKey, ev.clientX, ev.clientY, ev.exactTypes ?? [], []]);
+  if (x().documents?.hearDrags) x().documents.hearDrags(e, kind, allow, fire, offsets);
+  else {
+    (e.exactEarlyDrags ??= { kinds: new Map(), allowed: allow, capture: offsets }).kinds.set(kind, fire);
+    const doc = e.ownerDocument ?? globalThis.document;
+    installPreGlueDropGuard(doc, logDropRefusal, say);
+    if (kind === 'dragover' && doc) doc[Symbol.for('exact.earlyDragState')]?.hovering?.add(new WeakRef(e));
+    doc?.[Symbol.for('exact.earlyDragState')]?.owe?.(true);
+    warm(() => x().documents.hearDrags(e, kind, allow, fire, offsets));
+  }
 };
 // A paste's files (`clipboardData.files`), minted in the paste's own event; none before the glue has loaded.
 OnHooks.pasteWarm = () => warm();

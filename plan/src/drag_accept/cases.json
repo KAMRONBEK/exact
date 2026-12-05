@@ -1,0 +1,334 @@
+{
+  "custom_types": [
+    { "input": "x-exact/landmark", "valid": true },
+    { "input": "x-exact/dev.expo.landmarks.place", "valid": true },
+    { "input": "x-exact/0-item.v2", "valid": true },
+    { "input": "x-exact/a", "valid": true },
+    { "input": "", "valid": false },
+    { "input": "x-exact/", "valid": false },
+    { "input": "x-exact/Landmark", "valid": false },
+    { "input": "X-EXACT/landmark", "valid": false },
+    { "input": "x-exact/-bad", "valid": false },
+    { "input": "x-exact/.bad", "valid": false },
+    { "input": "x-exact/bad_underscore", "valid": false },
+    { "input": "x-exact/bad+plus", "valid": false },
+    { "input": "x-exact/bad/slash", "valid": false },
+    { "input": "x-exact/has space", "valid": false },
+    { "input": "application/x-exact", "valid": false },
+    { "input": "text/plain", "valid": false },
+    { "input": "x-exact/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "valid": true },
+    { "input": "x-exact/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "valid": false }
+  ],
+  "apple_types": [
+    { "raw": "dev.exact.type.landmark", "exact": "x-exact/landmark", "reserved": true },
+    { "raw": "dev.exact.type.dev.expo.landmarks.place", "exact": "x-exact/dev.expo.landmarks.place", "reserved": true },
+    { "raw": "dev.exact.type.", "exact": null, "reserved": true },
+    { "raw": "dev.exact.type.BadUpper", "exact": null, "reserved": true },
+    { "raw": "dev.exact.type.-bad", "exact": null, "reserved": true },
+    { "raw": "public.jpeg", "exact": null, "reserved": false },
+    { "raw": "dev.exact.node-item", "exact": null, "reserved": false }
+  ],
+  "drop_accept_literals": [
+    { "input": "none", "ok": true, "is_none": true },
+    { "input": "  NONE  ", "ok": true, "is_none": true },
+    { "input": "", "ok": false },
+    { "input": "   \t\n ", "ok": false },
+    { "input": "none, files", "ok": false },
+    { "input": "files, none", "ok": false },
+    { "input": "files", "ok": true, "tokens": ["files"] },
+    { "input": "text/plain, text/uri-list, files", "ok": true, "tokens": ["text/plain", "text/uri-list", "files"] },
+    { "input": "x-exact/b, IMAGE/*, x-exact/a, image/*, x-exact/b", "ok": true, "tokens": ["x-exact/b", "image/*", "x-exact/a"] },
+    { "input": "application/*, audio/*, font/*, haptics/*, image/*, message/*, model/*, multipart/*, text/*, video/*", "ok": true, "tokens": ["application/*", "audio/*", "font/*", "haptics/*", "image/*", "message/*", "model/*", "multipart/*", "text/*", "video/*"] },
+    { "input": "application/pdf, image/svg+xml, text/csv, haptics/hjif", "ok": true, "tokens": ["application/pdf", "image/svg+xml", "text/csv", "haptics/hjif"] },
+    { "input": "example/foo", "ok": false },
+    { "input": "x-custom/foo", "ok": false },
+    { "input": "*/*", "ok": false },
+    { "input": "image/", "ok": false },
+    { "input": "image/jpeg,", "ok": false },
+    { "input": ",image/jpeg", "ok": false },
+    { "input": "x-exact/bad+plus", "ok": false },
+    { "input": "\u0085files", "ok": false },
+    { "input": "\ufefffiles", "ok": false }
+  ],
+  "drop_accept_bound": [
+    { "input": null, "kind": "omitted", "tokens": [], "refusals": 0 },
+    { "input": "", "kind": "none", "tokens": [], "refusals": 0 },
+    { "input": "   ", "kind": "none", "tokens": [], "refusals": 0 },
+    { "input": "none", "kind": "none", "tokens": [], "refusals": 0 },
+    { "input": "none, x-exact/landmark", "kind": "none", "tokens": [], "refusals": 1 },
+    { "input": "bad/type, x-exact/landmark, also-bad", "kind": "tokens", "tokens": ["x-exact/landmark"], "refusals": 2 },
+    { "input": "bad/type, example/foo", "kind": "none", "tokens": [], "refusals": 2 },
+    { "input": "\u0085files", "kind": "none", "tokens": [], "refusals": 1 },
+    { "input": "\ufefffiles", "kind": "none", "tokens": [], "refusals": 1 }
+  ],
+  "drop_reject_wire": [
+    { "wire": "", "decoded": [] },
+    { "wire": "\n", "decoded": [""] },
+    { "wire": "\n\n", "decoded": ["", ""] },
+    { "wire": "a\nb\n", "decoded": ["a", "b"] },
+    { "wire": "a%0Ab\n100%25\nCaf%C3%A9\n", "decoded": ["a\nb", "100%", "Caf\u00e9"] },
+    { "wire": "%EF%BB%BF\n", "decoded": ["\ufeff"] },
+    { "wire": "a!'()*~_-.b\n", "decoded": ["a!'()*~_-.b"] },
+    { "wire": "no-trailing-newline", "decoded": null },
+    { "wire": "bad%2\n", "decoded": null },
+    { "wire": "bad%ZZ\n", "decoded": null },
+    { "wire": "%FF\n", "decoded": null }
+  ],
+  "drop_reject_equality": [
+    { "value": "1016", "reject": ["1015", "1016"], "rejected": true },
+    { "value": "", "reject": [""], "rejected": true },
+    { "value": "", "reject": [], "rejected": false },
+    { "value": " 1016 ", "reject": ["1016"], "rejected": false },
+    { "value": "Landmark", "reject": ["landmark"], "rejected": false },
+    { "value": "Caf\u00e9", "reject": ["Cafe\u0301"], "rejected": false },
+    { "value": "Caf\u00e9", "reject": ["Caf\u00e9"], "rejected": true }
+  ],
+  "offer_matching": [
+    {
+      "name": "omitted rejects custom-only drag",
+      "accept": null,
+      "items": [{ "custom_types": ["x-exact/landmark"] }],
+      "expected": false,
+      "expected_types": ["x-exact/landmark"]
+    },
+    {
+      "name": "omitted accepts file drag",
+      "accept": null,
+      "items": [{ "has_file": true, "file_mimes": ["image/jpeg"] }],
+      "expected": true,
+      "expected_types": ["files", "image/jpeg"]
+    },
+    {
+      "name": "file mislabeled x-exact/landmark matches files only, never custom",
+      "accept": "x-exact/landmark",
+      "items": [{ "has_file": true, "file_mimes": ["x-exact/landmark"] }],
+      "expected": false,
+      "expected_types": ["files"]
+    },
+    {
+      "name": "file mislabeled x-exact/landmark beside empty-data custom string matches custom",
+      "accept": "x-exact/landmark",
+      "local_provenance": true,
+      "items": [
+        { "has_file": true, "file_mimes": ["x-exact/landmark"] },
+        { "custom_types": ["x-exact/landmark"], "local_custom_data": ["x-exact/landmark", ""] }
+      ],
+      "expected": true,
+      "expected_count": 1
+    },
+    {
+      "name": "text/* matches .txt file, never bare plain text",
+      "accept": "text/*",
+      "items": [{ "has_text": true }],
+      "expected": false
+    },
+    {
+      "name": "text/* matches real text/plain file",
+      "accept": "text/*",
+      "items": [{ "has_file": true, "file_mimes": ["text/plain"] }],
+      "expected": true,
+      "expected_types": ["files", "text/plain"]
+    },
+    {
+      "name": "unknown_file_type matches files and image/*, never custom or text/plain",
+      "accept": "image/*",
+      "items": [{ "unknown_file_type": true }],
+      "expected": true
+    },
+    {
+      "name": "unknown_file_type does not match x-exact/landmark",
+      "accept": "x-exact/landmark",
+      "items": [{ "unknown_file_type": true }],
+      "expected": false
+    },
+    {
+      "name": "provisional_uri_list matches files, image/*, and text/uri-list, never text/plain or custom",
+      "accept": "text/uri-list",
+      "items": [{ "provisional_uri_list": true }],
+      "expected": true,
+      "expected_types": ["text/uri-list"]
+    },
+    {
+      "name": "provisional_uri_list does not match text/plain",
+      "accept": "text/plain",
+      "items": [{ "provisional_uri_list": true }],
+      "expected": false
+    },
+    {
+      "name": "provisional_text_link matches text/uri-list but never files",
+      "accept": "files",
+      "items": [{ "provisional_text_link": true }],
+      "expected": false
+    },
+    {
+      "name": "provisional_text_link matches text/uri-list",
+      "accept": "text/uri-list",
+      "items": [{ "provisional_text_link": true }],
+      "expected": true
+    },
+    {
+      "name": "local provenance excludes single rejected item",
+      "accept": "x-exact/landmark",
+      "reject": ["1016"],
+      "local_provenance": true,
+      "items": [{ "custom_types": ["x-exact/landmark"], "local_custom_data": ["x-exact/landmark", "1016"] }],
+      "expected": false,
+      "expected_count": 0
+    },
+    {
+      "name": "local provenance accepts gathered pair with one rejected and one new",
+      "accept": "x-exact/landmark",
+      "reject": ["1016"],
+      "local_provenance": true,
+      "items": [
+        { "custom_types": ["x-exact/landmark"], "local_custom_data": ["x-exact/landmark", "1016"] },
+        { "custom_types": ["x-exact/landmark"], "local_custom_data": ["x-exact/landmark", "1017"] }
+      ],
+      "expected": true,
+      "expected_count": 1
+    },
+    {
+      "name": "external hover ignores dropReject",
+      "accept": "x-exact/landmark",
+      "reject": ["1016"],
+      "local_provenance": false,
+      "items": [{ "custom_types": ["x-exact/landmark"], "local_custom_data": ["x-exact/landmark", "1016"] }],
+      "expected": true,
+      "expected_count": 1
+    },
+    {
+      "name": "haptics/* matches haptics/hjif",
+      "accept": "haptics/*",
+      "items": [{ "has_file": true, "file_mimes": ["haptics/hjif"] }],
+      "expected": true
+    }
+  ],
+  "golden_items": [
+    {
+      "name": "declaration order winner on single item with two custom types",
+      "accept": "x-exact/b, x-exact/a",
+      "offered": [["x-exact/a", "x-exact/b"]],
+      "expected_winners": ["x-exact/b"]
+    },
+    {
+      "name": "three physical items with item 0/1 unmatched keep index 2 without shifting",
+      "accept": "x-exact/landmark",
+      "offered": [[], ["x-exact/other"], ["x-exact/landmark"]],
+      "expected_winners": [null, null, "x-exact/landmark"]
+    },
+    {
+      "name": "two physical items carrying repeated custom type",
+      "accept": "x-exact/landmark",
+      "offered": [["x-exact/landmark"], ["x-exact/landmark"]],
+      "expected_winners": ["x-exact/landmark", "x-exact/landmark"]
+    }
+  ],
+  "budget_ordering": [
+    {
+      "name": "16 dropReject-excluded 64 KiB items do not crowd out 17th deliverable item",
+      "reject": [],
+      "reject_repeat": [{ "char": "r", "len": 65536 }],
+      "items": [
+        { "index": 0, "type": "x-exact/landmark", "data_len": 65536, "data_char": "r" },
+        { "index": 1, "type": "x-exact/landmark", "data_len": 65536, "data_char": "r" },
+        { "index": 2, "type": "x-exact/landmark", "data_len": 65536, "data_char": "r" },
+        { "index": 3, "type": "x-exact/landmark", "data_len": 65536, "data_char": "r" },
+        { "index": 4, "type": "x-exact/landmark", "data_len": 65536, "data_char": "r" },
+        { "index": 5, "type": "x-exact/landmark", "data_len": 65536, "data_char": "r" },
+        { "index": 6, "type": "x-exact/landmark", "data_len": 65536, "data_char": "r" },
+        { "index": 7, "type": "x-exact/landmark", "data_len": 65536, "data_char": "r" },
+        { "index": 8, "type": "x-exact/landmark", "data_len": 65536, "data_char": "r" },
+        { "index": 9, "type": "x-exact/landmark", "data_len": 65536, "data_char": "r" },
+        { "index": 10, "type": "x-exact/landmark", "data_len": 65536, "data_char": "r" },
+        { "index": 11, "type": "x-exact/landmark", "data_len": 65536, "data_char": "r" },
+        { "index": 12, "type": "x-exact/landmark", "data_len": 65536, "data_char": "r" },
+        { "index": 13, "type": "x-exact/landmark", "data_len": 65536, "data_char": "r" },
+        { "index": 14, "type": "x-exact/landmark", "data_len": 65536, "data_char": "r" },
+        { "index": 15, "type": "x-exact/landmark", "data_len": 65536, "data_char": "r" },
+        { "index": 16, "type": "x-exact/landmark", "data_len": 4, "data": "keep" }
+      ],
+      "expected_indices": [16],
+      "expected_skipped_budget": 0
+    },
+    {
+      "name": "out-of-order arrivals charge 1 MiB budget in strict ascending index order",
+      "reject": [],
+      "items": [
+        { "index": 16, "type": "x-exact/landmark", "data_len": 65536 },
+        { "index": 0, "type": "x-exact/landmark", "data_len": 65536 },
+        { "index": 1, "type": "x-exact/landmark", "data_len": 65536 },
+        { "index": 2, "type": "x-exact/landmark", "data_len": 65536 },
+        { "index": 3, "type": "x-exact/landmark", "data_len": 65536 },
+        { "index": 4, "type": "x-exact/landmark", "data_len": 65536 },
+        { "index": 5, "type": "x-exact/landmark", "data_len": 65536 },
+        { "index": 6, "type": "x-exact/landmark", "data_len": 65536 },
+        { "index": 7, "type": "x-exact/landmark", "data_len": 65536 },
+        { "index": 8, "type": "x-exact/landmark", "data_len": 65536 },
+        { "index": 9, "type": "x-exact/landmark", "data_len": 65536 },
+        { "index": 10, "type": "x-exact/landmark", "data_len": 65536 },
+        { "index": 11, "type": "x-exact/landmark", "data_len": 65536 },
+        { "index": 12, "type": "x-exact/landmark", "data_len": 65536 },
+        { "index": 13, "type": "x-exact/landmark", "data_len": 65536 },
+        { "index": 14, "type": "x-exact/landmark", "data_len": 65536 },
+        { "index": 15, "type": "x-exact/landmark", "data_len": 65536 }
+      ],
+      "expected_indices": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15],
+      "expected_skipped_budget": 1
+    },
+    {
+      "name": "index 256 is excluded while empty data at index 0 is kept",
+      "reject": [],
+      "items": [
+        { "index": 0, "type": "x-exact/landmark", "data_len": 0, "data": "" },
+        { "index": 256, "type": "x-exact/landmark", "data_len": 4, "data": "late" }
+      ],
+      "expected_indices": [0],
+      "expected_skipped_budget": 0
+    }
+  ],
+  "negative_wire": {
+    "kind38": [
+      "5,6,7,8",
+      "5,6,7,8\n[[],\"\",\"\"]",
+      "5,6,7,8\n[[],\"\",\"\",[],[]]",
+      "5,6,7,8\n[[],\"\",\"\",[],[]]\nextra",
+      "5,6,7,8\n[[],\"a\",\"\",\"not-an-array\",[]]",
+      "5,6,7,8\n[[],\"\",\"\",[],[[ -1,\"x-exact/a\",\"v\"]]]",
+      "5,6,7,8\n[[],\"\",\"\",[],[[1.5,\"x-exact/a\",\"v\"]]]",
+      "5,6,7,8\n[[],\"\",\"\",[],[[\"0\",\"x-exact/a\",\"v\"]]]",
+      "5,6,7,8\n[[],\"\",\"\",[],[[256,\"x-exact/a\",\"v\"]]]",
+      "5,6,7,8\n[[],\"\",\"\",[],[[0,\"x-exact/a\",\"v\"],[0,\"x-exact/a\",\"w\"]]]",
+      "5,6,7,8\n[[],\"\",\"\",[],[[1,\"x-exact/a\",\"v\"],[0,\"x-exact/a\",\"w\"]]]",
+      "5,6,7,8\n[[],\"\",\"\",[],[[0,\"text/plain\",\"v\"]]]",
+      "5,6,7,8\n[[\"/tmp/a.board\"],\"\",\"\",[\"files\"],[]]"
+    ],
+    "kind55": [
+      "1,2,3,4",
+      "1,2,3,4\nnot-json",
+      "1,2,3,4\n{}",
+      "1,2,3,4\n[123]",
+      "1,2,3,4\n[]\nextra"
+    ],
+    "kind56": [
+      "1,2,3,4",
+      "1,2,3,4\ndoc:/1/a",
+      "1,2,3,4\n[]\nextra"
+    ],
+    "kind69": [
+      "1,2,3,4\n[]",
+      "1,2,3,4\nextra"
+    ],
+    "kind70": [
+      "1,2,3,4",
+      "1,2,3,4\ncopy\n[]",
+      "1,2,3,4\nmove"
+    ],
+    "kind71": [
+      "1,2,3,4",
+      "1,2,3,4\ncopy",
+      "1,2,3,4\nmove\n[]",
+      "1,2,3,4\ncopy\n{}",
+      "1,2,3,4\ncopy\n[]\nextra"
+    ]
+  }
+}

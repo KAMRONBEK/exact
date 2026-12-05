@@ -42,7 +42,9 @@ pub use field::{FieldSelection, InputDetails, SelectionDirection};
 mod host_kinds;
 pub use host_kinds::{HistorySwipe, ScrollDrag};
 mod pointer;
-pub use pointer::{AtomEvent, DropEffect, DropEvent, MouseEvent, PointerEvent, WheelEvent};
+pub use pointer::{
+    AtomEvent, DragDataItem, DropEffect, DropEvent, MouseEvent, PointerEvent, WheelEvent,
+};
 mod intersect;
 mod mounted_reorder;
 mod observations;
@@ -621,6 +623,7 @@ pub struct Runner<D: DataSource> {
     // stands, and its formatted text as bound with what it is admitted against.
     drag_refused: std::collections::HashMap<(ViewId, drag_files::DragPart), Vec<String>>,
     drag_html: std::collections::HashMap<ViewId, drag_html::DragHtml>,
+    drag_custom: std::collections::HashMap<ViewId, drag_files::DragCustom>,
     page: crate::page::Page,
     presented: crate::page::Presented, // `exactPage().presented` (LLP 1069.000 D2)
     window_name: String,               // the page's `name` (LLP 1030.004 D2)
@@ -1011,6 +1014,7 @@ impl<D: DataSource> Runner<D> {
             platform,
             drag_refused: Default::default(),
             drag_html: Default::default(),
+            drag_custom: Default::default(),
             window_name: crate::time::launch_window_name(),
             host_direction: crate::time::launch_direction(),
             surface_records: Default::default(),

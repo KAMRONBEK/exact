@@ -2,6 +2,7 @@
 //! the band its host clears (LLP 1123 D3), and the edges its root takes
 //! (D4).
 use super::*;
+use crate::{PropId, PropValue};
 
 /// The owner 2, whose root clears its band and has the rows `root`,
 /// holding 3, which pads its top by its own observation.
@@ -768,5 +769,380 @@ fn fixed_size_offset_roots_place_region_bars_and_keep_pre_layout_offsets_coheren
     assert_eq!(
         k.scroll_terms(k.arena.key(slot(&k, 3))).unwrap().reach[1],
         0.0
+    );
+}
+
+#[test]
+fn owner_cleared_reports_allocation_clearance_for_ignore_reservations_and_transparent_bar() {
+    let mut ops = create(3..=3);
+    ops.push(style(
+        2,
+        vec![],
+        &[
+            (StyleId::SafeAreaIgnore, "none"),
+            (StyleId::MarginLeft, "80"),
+            (StyleId::Width, "310"),
+            (StyleId::Height, "100%"),
+        ],
+    ));
+    ops.push(style(3, vec![], &[(StyleId::Height, "10")]));
+    ops.extend([children(1, &[2]), children(2, &[3])]);
+    let mut k = owner(390.0, 844.0, ops);
+    k.set_owner_layout(true);
+    let band = [98.0, 20.0, 34.0, 16.0];
+    k.set_owner_band(2, Some(band), &[]).unwrap();
+    lay_out(&mut k);
+
+    // Content-root clearance from allocation edges ignores root's own margin-left offset,
+    // unlike the root's frame which already clears the 16pt left band via its 80pt margin.
+    assert_eq!(k.owner_cleared(), vec![(2, band)]);
+    assert_eq!(frame(&k, 2).0, 80.0);
+    assert_eq!(frame(&k, 2).1, 98.0);
+
+    // Ignoring container top clears top to 0 while keeping the other edges intact.
+    k.apply(
+        0,
+        2,
+        &[style(
+            2,
+            vec![],
+            &[(StyleId::SafeAreaIgnore, "container top")],
+        )],
+    )
+    .unwrap();
+    lay_out(&mut k);
+    assert_eq!(k.owner_cleared(), vec![(2, [0.0, 20.0, 34.0, 16.0])]);
+
+    // A root safe-area padding reservation applies after ignore.
+    k.apply(
+        0,
+        3,
+        &[style(
+            2,
+            vec![],
+            &[
+                (StyleId::SafeAreaIgnore, "container top"),
+                (StyleId::SafeAreaPaddingTop, "12"),
+            ],
+        )],
+    )
+    .unwrap();
+    lay_out(&mut k);
+    assert_eq!(k.owner_cleared(), vec![(2, [12.0, 20.0, 34.0, 16.0])]);
+
+    // `navigationBar="transparent"` clears 0 on top without an explicit ignore prop while
+    // preserving right, bottom, and left clearance.
+    k.apply(
+        0,
+        4,
+        &[
+            style(
+                2,
+                vec![],
+                &[
+                    (StyleId::SafeAreaIgnore, "none"),
+                    (StyleId::SafeAreaPaddingTop, "0"),
+                ],
+            ),
+            Op::SetProp {
+                id: 2,
+                prop: PropId::NavigationBar,
+                value: PropValue::Str("transparent".into()),
+            },
+        ],
+    )
+    .unwrap();
+    lay_out(&mut k);
+    assert_eq!(k.owner_cleared(), vec![(2, [0.0, 20.0, 34.0, 16.0])]);
+}
+
+#[test]
+fn transparent_bar_owner_clears_nothing_on_top_and_passes_band_through_scroller_and_toggles() {
+    // Owner 2 (`navigationBar="transparent"`) holds top-touching vertical scroller 3 with child 4
+    // reading `--exact-safe-area-inset-top` and `--exact-safe-area-inset-bottom`.
+    let mut ops = create(3..=4);
+    ops.push(style(
+        2,
+        vec![],
+        &[
+            (StyleId::SafeAreaIgnore, "none"),
+            (StyleId::Display, "flex"),
+            (StyleId::FlexDirection, "column"),
+            (StyleId::Width, "100%"),
+            (StyleId::Height, "100%"),
+        ],
+    ));
+    ops.push(Op::SetProp {
+        id: 2,
+        prop: PropId::NavigationBar,
+        value: PropValue::Str("transparent".into()),
+    });
+    ops.push(style(
+        3,
+        vec![],
+        &[
+            (StyleId::OverflowY, "scroll"),
+            (StyleId::FlexGrow, "1"),
+            (StyleId::Width, "100%"),
+        ],
+    ));
+    ops.push(style(
+        4,
+        vec![
+            (StyleId::PaddingTop, observed(Edge::Top, None)),
+            (StyleId::PaddingBottom, observed(Edge::Bottom, None)),
+        ],
+        &[(StyleId::Height, "1200")],
+    ));
+    ops.extend([children(1, &[2]), children(2, &[3]), children(3, &[4])]);
+    let mut k = owner(390.0, 844.0, ops);
+    k.set_owner_layout(true);
+    k.set_owner_band(2, Some([98.0, 0.0, 34.0, 0.0]), &[])
+        .unwrap();
+    lay_out(&mut k);
+
+    // Owner top is uncleared (y = 0) while bottom is cleared (height = 844 - 34 = 810),
+    // scroller cancels top container adjustment while keeping bottom/sides, and descendant
+    // inside the top-touching scroller observes 98pt on top and 0pt on bottom.
+    assert_eq!(frame(&k, 2), (0.0, 0.0, 390.0, 810.0));
+    let terms = k.scroll_terms(k.arena.key(slot(&k, 3))).unwrap();
+    assert_eq!(terms.container, [false, true, true, true]);
+    assert_eq!(terms.reach[0], 0.0);
+    assert_eq!(top(&k, 4), 98.0);
+    assert_eq!(k.resolved_padding(k.arena.key(slot(&k, 4))).unwrap().3, 0.0);
+
+    // Toggling `navigationBar` to `"auto"` restores top clearance, scroller top container
+    // adjustment, and hides top observation inside the scroller.
+    k.apply(
+        0,
+        2,
+        &[Op::SetProp {
+            id: 2,
+            prop: PropId::NavigationBar,
+            value: PropValue::Str("auto".into()),
+        }],
+    )
+    .unwrap();
+    lay_out(&mut k);
+    assert_eq!(frame(&k, 2), (0.0, 98.0, 390.0, 712.0));
+    let terms = k.scroll_terms(k.arena.key(slot(&k, 3))).unwrap();
+    assert_eq!(terms.container, [true, true, true, true]);
+    assert_eq!(top(&k, 4), 0.0);
+
+    // Toggling back to `"transparent"` re-invalidates band observations cleanly.
+    k.apply(
+        0,
+        3,
+        &[Op::SetProp {
+            id: 2,
+            prop: PropId::NavigationBar,
+            value: PropValue::Str("transparent".into()),
+        }],
+    )
+    .unwrap();
+    lay_out(&mut k);
+    assert_eq!(frame(&k, 2), (0.0, 0.0, 390.0, 810.0));
+    assert_eq!(
+        k.scroll_terms(k.arena.key(slot(&k, 3))).unwrap().container,
+        [false, true, true, true]
+    );
+    assert_eq!(top(&k, 4), 98.0);
+
+    // Clearing `navigationBar` restores normal top clearance and stops passing top band.
+    k.apply(
+        0,
+        4,
+        &[Op::ClearProp {
+            id: 2,
+            prop: PropId::NavigationBar,
+        }],
+    )
+    .unwrap();
+    lay_out(&mut k);
+    assert_eq!(frame(&k, 2), (0.0, 98.0, 390.0, 712.0));
+    assert_eq!(
+        k.scroll_terms(k.arena.key(slot(&k, 3))).unwrap().container,
+        [true, true, true, true]
+    );
+    assert_eq!(top(&k, 4), 0.0);
+}
+
+#[test]
+fn transparent_bar_owner_preserves_ancestor_bars_and_reservations_on_scrollers() {
+    // Case A: Owner 2 (`navigationBar="transparent"`, band [98, 0, 34, 0]) holds an owner-level
+    // `-exact-safe-area-bar: top` (5, height 40 at y = 98..138) beside scroller 3. Because an
+    // ancestor bar reserves top, scroller 3 must keep `container[0] == true`, clear 138pt (so its
+    // content is not buried 40pt behind bar 5), and pass 0pt top to descendant 4.
+    let mut ops = create(3..=5);
+    ops.push(style(
+        2,
+        vec![],
+        &[
+            (StyleId::SafeAreaIgnore, "none"),
+            (StyleId::Display, "flex"),
+            (StyleId::FlexDirection, "column"),
+            (StyleId::Width, "100%"),
+            (StyleId::Height, "100%"),
+        ],
+    ));
+    ops.push(Op::SetProp {
+        id: 2,
+        prop: PropId::NavigationBar,
+        value: PropValue::Str("transparent".into()),
+    });
+    ops.push(style(
+        3,
+        vec![],
+        &[
+            (StyleId::OverflowY, "scroll"),
+            (StyleId::FlexGrow, "1"),
+            (StyleId::Width, "100%"),
+        ],
+    ));
+    ops.push(style(
+        4,
+        vec![(StyleId::PaddingTop, observed(Edge::Top, None))],
+        &[(StyleId::Height, "1200")],
+    ));
+    ops.push(style(
+        5,
+        vec![],
+        &[
+            (StyleId::SafeAreaBar, "top"),
+            (StyleId::Height, "40"),
+            (StyleId::Width, "100%"),
+        ],
+    ));
+    ops.extend([children(1, &[2]), children(2, &[3, 5]), children(3, &[4])]);
+    let mut k = owner(390.0, 844.0, ops);
+    k.set_owner_layout(true);
+    k.set_owner_band(2, Some([98.0, 0.0, 34.0, 0.0]), &[])
+        .unwrap();
+    lay_out(&mut k);
+
+    assert_eq!(frame(&k, 5).1, 98.0);
+    let terms = k.scroll_terms(k.arena.key(slot(&k, 3))).unwrap();
+    assert_eq!(terms.container, [true, true, true, true]);
+    assert_eq!(terms.reserved[0], Some(138.0));
+    assert_eq!(top(&k, 4), 0.0);
+
+    // Case B: Nested card 4 at y = 200 (clear of the transparent nav bar) with its own
+    // `-exact-safe-area-bar: top` (6, height 40) holding inner scroller 5 with reader 7:
+    // the transparent owner must not cancel card 4's top bar on scroller 5 or leak it to 7.
+    let mut ops = create(3..=7);
+    ops.push(style(
+        2,
+        vec![],
+        &[
+            (StyleId::SafeAreaIgnore, "none"),
+            (StyleId::Display, "flex"),
+            (StyleId::FlexDirection, "column"),
+            (StyleId::Width, "100%"),
+            (StyleId::Height, "100%"),
+        ],
+    ));
+    ops.push(Op::SetProp {
+        id: 2,
+        prop: PropId::NavigationBar,
+        value: PropValue::Str("transparent".into()),
+    });
+    ops.push(style(3, vec![], &[(StyleId::Height, "200")]));
+    ops.push(style(
+        4,
+        vec![],
+        &[
+            (StyleId::Display, "flex"),
+            (StyleId::FlexDirection, "column"),
+            (StyleId::Height, "400"),
+            (StyleId::Width, "100%"),
+        ],
+    ));
+    ops.push(style(
+        5,
+        vec![],
+        &[
+            (StyleId::OverflowY, "scroll"),
+            (StyleId::FlexGrow, "1"),
+            (StyleId::Width, "100%"),
+        ],
+    ));
+    ops.push(style(
+        6,
+        vec![],
+        &[
+            (StyleId::SafeAreaBar, "top"),
+            (StyleId::Height, "40"),
+            (StyleId::Width, "100%"),
+        ],
+    ));
+    ops.push(style(
+        7,
+        vec![(StyleId::PaddingTop, observed(Edge::Top, None))],
+        &[(StyleId::Height, "800")],
+    ));
+    ops.extend([
+        children(1, &[2]),
+        children(2, &[3, 4]),
+        children(4, &[5, 6]),
+        children(5, &[7]),
+    ]);
+    let mut k2 = owner(390.0, 844.0, ops);
+    k2.set_owner_layout(true);
+    k2.set_owner_band(2, Some([98.0, 0.0, 34.0, 0.0]), &[])
+        .unwrap();
+    lay_out(&mut k2);
+
+    let inner = k2.scroll_terms(k2.arena.key(slot(&k2, 5))).unwrap();
+    assert_eq!(inner.container[0], true);
+    assert_eq!(inner.reserved[0], Some(40.0));
+    assert_eq!(top(&k2, 7), 0.0);
+
+    // Case C: Quiet early-return clears `observations.passing` when the last transparent owner
+    // turns off with no readers or ignoring boxes in the tree.
+    let mut ops = create(3..=4);
+    ops.push(style(
+        2,
+        vec![],
+        &[
+            (StyleId::SafeAreaIgnore, "none"),
+            (StyleId::Width, "100%"),
+            (StyleId::Height, "100%"),
+        ],
+    ));
+    ops.push(Op::SetProp {
+        id: 2,
+        prop: PropId::NavigationBar,
+        value: PropValue::Str("transparent".into()),
+    });
+    ops.push(style(
+        3,
+        vec![],
+        &[
+            (StyleId::OverflowY, "scroll"),
+            (StyleId::Width, "100%"),
+            (StyleId::Height, "100%"),
+        ],
+    ));
+    ops.push(style(4, vec![], &[(StyleId::Height, "1200")]));
+    ops.extend([children(1, &[2]), children(2, &[3]), children(3, &[4])]);
+    let mut k3 = owner(390.0, 844.0, ops);
+    k3.set_owner_layout(true);
+    k3.set_owner_band(2, Some([98.0, 0.0, 34.0, 0.0]), &[])
+        .unwrap();
+    lay_out(&mut k3);
+    assert!(!k3.arena.observations.passing.is_empty());
+    k3.apply(
+        0,
+        2,
+        &[Op::ClearProp {
+            id: 2,
+            prop: PropId::NavigationBar,
+        }],
+    )
+    .unwrap();
+    lay_out(&mut k3);
+    assert!(
+        k3.arena.observations.passing.is_empty(),
+        "quiet solve clears stale passing entries when last transparent owner turns off"
     );
 }

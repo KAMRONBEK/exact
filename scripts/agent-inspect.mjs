@@ -685,17 +685,20 @@ const ZERO_OMITTED_WORK = new Set([
 
 /** Two `perf` reads' difference, site by site. Refused by name when they
  * describe different runs: another plan, another incarnation, or counters
- * that went backwards (a runner that restarted in place). */
-export function perfDelta(a, b) {
+ * that went backwards (a runner that restarted in place). A first read that
+ * was partial is refused too, unless `partial`: then the difference covers
+ * the sites both reads list and says `truncated`, and its resource asks and
+ * session work, which no bound of the read touches, are whole. */
+export function perfDelta(a, b, { partial = false } = {}) {
   if (!a.plan || !b.plan) throw Error('perf: a read names no plan; no difference is defined');
   // A bounded first read leaves sites out: their whole lifetime would read as new work.
-  if (a.truncated) throw Error(`perf: the first read was partial (${a.walked} walked); name a narrower target`);
+  if (a.truncated && !partial) throw Error(`perf: the first read was partial (${a.walked} walked); name a narrower target`);
   if (a.plan !== b.plan) throw Error(`perf: the plan changed between the reads (${a.plan?.slice(0, 12)} → ${b.plan?.slice(0, 12)}); no difference is defined`);
   if (a.generation !== b.generation) throw Error(`perf: generation ${a.generation} → ${b.generation} between the reads; no difference is defined`);
   if (a.incarnation !== b.incarnation) throw Error(`perf: incarnation ${a.incarnation} → ${b.incarnation} between the reads; no difference is defined`);
   if (b.seq < a.seq) throw Error(`perf: seq went back (${a.seq} → ${b.seq}): the runner restarted between the reads`);
-  const before = new Map(a.sites.map(x => [x.site, x]));
-  const sites = b.sites.map(x => {
+  const before = new Map(a.sites.map(x => [x.site, x])), covered = x => !a.truncated || before.has(x.site);
+  const sites = b.sites.filter(covered).map(x => {
     const was = before.get(x.site), d = { ...x };
     for (const k of COUNTERS.slice(1)) if (typeof x[k] === 'number') {
       d[k] = x[k] - (was?.[k] ?? 0);
@@ -705,7 +708,7 @@ export function perfDelta(a, b) {
   });
   // Handlers by site and event (LLP 1142 D6); one that ran only between the reads is all new.
   const ran = new Map((a.handlers ?? []).map(h => [`${h.site} ${h.event}`, h]));
-  const handlers = (b.handlers ?? []).map(h => {
+  const handlers = (b.handlers ?? []).filter(covered).map(h => {
     const was = ran.get(`${h.site} ${h.event}`);
     return { ...h, dispatched: h.dispatched - (was?.dispatched ?? 0), committed: h.committed - (was?.committed ?? 0) };
   }).filter(h => h.dispatched > 0);
@@ -744,9 +747,12 @@ export function perfDelta(a, b) {
     counted[key] = {...after, counts};
   }
   // Each resource's asks between the reads (LLP 1146 D3); a host that counts none has no `resources`.
-  const asked = new Map((a.resources ?? []).map(r => [r.member ?? r.name, r.asked]));
-  const resources = b.resources?.map(r => ({ ...r, asked: r.asked - (asked.get(r.member ?? r.name) ?? 0) })).filter(r => r.asked > 0);
-  return { ...b, ...counted, sites, handlers, ...(resources ? { resources } : {}), from: { seq: a.seq, clock: a.clock } };
+  // Rows of one key, a name two instances own with no member key, are counted together in each read.
+  const rows = read => { const by = new Map(); for (const r of read.resources ?? []) { const k = r.member ?? r.name, was = by.get(k); by.set(k, was ? { ...was, asked: was.asked + r.asked } : r); } return by; };
+  const asked = rows(a);
+  const resources = b.resources && [...rows(b)].map(([k, r]) => ({ ...r, asked: r.asked - (asked.get(k)?.asked ?? 0) })).filter(r => r.asked > 0);
+  // `walked`: the truncated read's, which is the one a refusal names (agent-test.mjs `perfExpectation`).
+  return { ...b, ...counted, sites, handlers, ...(resources ? { resources } : {}), truncated: !!(a.truncated || b.truncated), walked: a.truncated ? a.walked : b.walked, from: { seq: a.seq, clock: a.clock } };
 }
 
 function renderHatchPerf(r) {

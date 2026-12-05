@@ -1,4 +1,4 @@
-import { expect, test } from 'bun:test';
+import { expect, jest, test } from 'bun:test';
 import { compareWithFreshBuild, frameDifferences, placed, treeDifference } from './agent-rebuild.mjs';
 
 test('a box a fresh build places elsewhere is named once, by its outermost node, whatever the rebuilt tree numbers it', () => {
@@ -77,4 +77,122 @@ test('fresh-build comparison fails when a boxes reply omits the boxes map', asyn
   expect(notes).toEqual([]);
   expect(failures).toHaveLength(1);
   expect(failures[0]).toContain('missing boxes: the comparison with a fresh build: boxes: missing boxes map');
+});
+
+test('props differing only in object key order at any depth compare as the same tree, while array order and nested value changes still differ', () => {
+  const tree = (props) => ({ nodes: [
+    { id: 1, parent: null, type: 'View', props: {} },
+    { id: 2, parent: 1, type: 'TextInput', props },
+  ] });
+  // Top-level key order
+  const topA = placed(tree({ id: 'open-file', value: '' }), {});
+  const topB = placed(tree({ value: '', id: 'open-file' }), {});
+  expect(treeDifference(topA.nodes, topB.nodes)).toBeNull();
+  expect(topA.nodes.get('/View0/TextInput0')).toBe('[{"id":"open-file","value":""},false]');
+  expect(topB.nodes.get('/View0/TextInput0')).toBe(topA.nodes.get('/View0/TextInput0'));
+
+  // Nested objects, arrays of objects, integer-like keys, and omitted undefined fields
+  const nestedA = placed(tree({
+    id: 'field',
+    meta: { z: 1, nested: { b: true, a: null }, '10': 'ten', '2': 'two' },
+    items: [{ y: 2, x: 1 }, { d: 4, c: 3 }],
+    extra: undefined,
+  }), {});
+  const nestedB = placed(tree({
+    items: [{ x: 1, y: 2 }, { c: 3, d: 4 }],
+    meta: { '2': 'two', nested: { a: null, b: true }, '10': 'ten', z: 1 },
+    id: 'field',
+  }), {});
+  expect(treeDifference(nestedA.nodes, nestedB.nodes)).toBeNull();
+  expect(nestedA.nodes.get('/View0/TextInput0')).toBe('[{"id":"field","items":[{"x":1,"y":2},{"c":3,"d":4}],"meta":{"2":"two","10":"ten","nested":{"a":null,"b":true},"z":1}},false]');
+  expect(nestedB.nodes.get('/View0/TextInput0')).toBe(nestedA.nodes.get('/View0/TextInput0'));
+
+  // Deeper nesting has no arbitrary depth cutoff
+  const nest = (depth, flip, leaf = 1) => {
+    let cur = flip ? { b: 2, a: leaf } : { a: leaf, b: 2 };
+    for (let i = 0; i < depth; i++) cur = flip ? { level: i, child: cur } : { child: cur, level: i };
+    return cur;
+  };
+  const deepA = placed(tree({ meta: nest(80, false) }), {});
+  const deepB = placed(tree({ meta: nest(80, true) }), {});
+  const deepChanged = placed(tree({ meta: nest(80, true, 99) }), {});
+  expect(treeDifference(deepA.nodes, deepB.nodes)).toBeNull();
+  expect(treeDifference(deepA.nodes, deepChanged.nodes)).toBe('/View0/TextInput0');
+
+  // Array order, nested values, and missing nested keys still differ
+  const reorderedArray = placed(tree({
+    id: 'field',
+    meta: { z: 1, nested: { a: null, b: true }, '10': 'ten', '2': 'two' },
+    items: [{ c: 3, d: 4 }, { x: 1, y: 2 }],
+  }), {});
+  expect(treeDifference(nestedA.nodes, reorderedArray.nodes)).toBe('/View0/TextInput0');
+
+  const changedNested = placed(tree({
+    id: 'field',
+    meta: { z: 1, nested: { a: null, b: false }, '10': 'ten', '2': 'two' },
+    items: [{ x: 1, y: 2 }, { c: 3, d: 4 }],
+  }), {});
+  expect(treeDifference(nestedA.nodes, changedNested.nodes)).toBe('/View0/TextInput0');
+
+  const missingNestedKey = placed(tree({
+    id: 'field',
+    meta: { z: 1, nested: { a: null }, '10': 'ten', '2': 'two' },
+    items: [{ x: 1, y: 2 }, { c: 3, d: 4 }],
+  }), {});
+  expect(treeDifference(nestedA.nodes, missingNestedKey.nodes)).toBe('/View0/TextInput0');
+});
+
+test('fresh-build comparison runs and catches layout drift when a host returns props in different key orders', async () => {
+  const trees = [
+    { nodes: [
+      { id: 1, parent: null, type: 'View', props: {} },
+      { id: 2, parent: 1, type: 'TextInput', props: { value: '', id: 'open-file', meta: { b: 2, a: 1 } } },
+    ] },
+    { nodes: [
+      { id: 9, parent: null, type: 'View', props: {} },
+      { id: 10, parent: 9, type: 'TextInput', props: { meta: { a: 1, b: 2 }, id: 'open-file', value: '' } },
+    ] },
+    { nodes: [
+      { id: 9, parent: null, type: 'View', props: {} },
+      { id: 10, parent: 9, type: 'TextInput', props: { id: 'open-file', meta: { b: 2, a: 1 }, value: '' } },
+    ] },
+  ];
+  const replies = [
+    { boxes: { 1: [0, 0, 390, 844], 2: [0, 10, 364, 44] } },
+    { boxes: { 9: [0, 0, 390, 844], 10: [0, 30, 364, 44] } },
+    { boxes: { 9: [0, 0, 390, 844], 10: [0, 30, 364, 44] } },
+  ];
+  let treeReads = 0, boxReads = 0;
+  const session = {
+    clock: async () => ({ settled: true }),
+    op: async ({ op }) => {
+      if (op === 'tree') return trees[Math.min(treeReads++, trees.length - 1)];
+      if (op === 'boxes') return replies[Math.min(boxReads++, replies.length - 1)];
+      if (op === 'state') return { keyboard: { visible: false } };
+      if (op === 'rebuild') return { rebuilt: true };
+      return {};
+    },
+  };
+  const notes = [], failures = [];
+  jest.useFakeTimers();
+  try {
+    let settled = false, retries = 0;
+    const compared = compareWithFreshBuild(session, 'reordered props', notes, failures).finally(() => { settled = true; });
+    for (let steps = 0; !settled && steps < 10; steps++) {
+      for (let ticks = 0; !settled && jest.getTimerCount() === 0 && ticks < 32; ticks++) await Promise.resolve();
+      if (!settled && jest.getTimerCount() > 0) {
+        retries++;
+        jest.advanceTimersByTime(100);
+      }
+    }
+    expect(settled).toBe(true);
+    await compared;
+    expect(retries).toBe(1);
+  } finally {
+    jest.useRealTimers();
+  }
+  expect(notes).toEqual([]);
+  expect(failures).toHaveLength(1);
+  expect(failures[0]).toContain('TextInput#2 is at (0, 10) 364×44 after the steps and at (0, 30) 364×44 when built fresh');
+  expect(treeReads).toBe(3);
 });

@@ -75,6 +75,20 @@ impl<D: DataSource> Runner<D> {
                 admitted.push((PropId::DataTransferFiles, files.files));
                 admitted.push((PropId::DataTransferNames, files.names));
             }
+            let custom_valid = match (
+                node.props.str(PropId::DataTransferType),
+                node.props.str(PropId::DataTransferData),
+            ) {
+                (Some(ty), Some(data)) => {
+                    exact_plan::drag_accept::is_valid_custom_type(ty)
+                        && exact_plan::drag_accept::is_valid_custom_data(data)
+                }
+                _ => false,
+            };
+            if !custom_valid {
+                node.props.remove(PropId::DataTransferType);
+                node.props.remove(PropId::DataTransferData);
+            }
             node.props.remove(PropId::DataTransferEntries);
             node.props.remove(PropId::DataTransferMarkup);
             for (prop, kept) in admitted {

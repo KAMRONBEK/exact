@@ -550,6 +550,13 @@ unsets its row and journals it once until the binding succeeds again. Other
 tree evaluation traps poison the runner. Bake and boot errors carry the same
 evaluation and bound text (LLP 1090 D6, LLP 1017.003 D3).
 
+On the JS target, a commit's trap refusal or trap poisoning lists up to four
+distinct declared action names in entry order, followed by `…` if more entered.
+A development build also prints the journal line to the browser console for a
+trap refusal, the first poisoning, or a binding that starts trapping; release
+builds keep these lines in the journal only. Copying an unmounted virtual row unsets a trapped binding's projected value
+(journaling it without a console alert) and skips a row whose structure traps.
+
 ## Run a terminal app
 
 `cargo build --profile host-dev -p harness-terminal -p llp-terminal` builds
@@ -4858,21 +4865,31 @@ allow an immediate retry. Returning focus to the app does not end the wait.
 `openAuthSession` answers 501 on the headless Linux host and Windows, and on Android
 when no system browser resolves or `ephemeral: true` is requested (this build has no
 ephemeral session support). Android supports custom-scheme and claimed HTTPS callbacks
-from `auth.callback` grants. HTTPS uses Auth Tab when the selected browser supports
-it, otherwise a verified App Link on the callback's exact path. The bake writes
+from `auth.callback` grants. HTTPS uses Auth Tab when Exact can target a supporting
+browser before launch (the default or sole available browser), otherwise a verified
+App Link on the callback's exact path (including when a browser chooser is shown). The bake writes
 the filter; the callback host must serve `assetlinks.json` with the app's package
 and signing fingerprints. See the [OAuth recipe](recipes/oauth.md) for the domain
 associations and publishing. HTTP loopback and reserved `/.exact/auth/callback`
 web popup callbacks answer 501. An Auth Tab wait ends on its result or the ten-minute
 bound; returning to the activity alone keeps it. For a custom-scheme or App Link wait,
 returning after the activity stopped without a callback cancels with 499, whether by
-Back or another link that brings the activity forward. A pause without a stop,
-such as a permission dialog or a multi-window focus change, keeps the wait. Callbacks
+Back or another link that brings the activity forward. A pause without a stop—such as
+a permission dialog, a multi-window focus change, or a Custom Tab closed with Back
+before the activity reaches `onStop`—keeps the wait on that resume; it still ends on a
+callback or Auth Tab result, on a later return after `onStop` without a callback (499,
+for a custom-scheme or App Link wait only), when the app releases or supersedes the
+request, or at the ten-minute bound. While `pending(signedIn)` is
+true, offer Cancel (`signedIn = none`) or let a new press supersede the pending sign-in
+so a fast-closed Custom Tab cannot block retries. Callbacks
 are routed by endpoint and state: a stale, wrong-state or missing-state callback is
 consumed without completing the live sign-in or cancelling it on that resume.
 A matching state with invalid callback data, such as repeated state or userinfo,
 settles with 502. Callbacks without a live session are discarded. Reload retires the old wait. A browser wait survives activity
-recreation and expires after ten minutes, including device sleep, with 499. A launch
+recreation in the live process so a callback or Auth Tab result can still complete it;
+recreating without a callback after `onStop` still cancels a custom-scheme or App Link
+wait with 499 on resume. Every wait expires after ten minutes, including device sleep,
+with 499. A launch
 delivered while no activity is attached cancels with 499. A sign-in
 interrupted by process death must be started again.
 

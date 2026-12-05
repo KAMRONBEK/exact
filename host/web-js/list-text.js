@@ -56,7 +56,11 @@ function rowText(c, position) {
   const mounted = c.mounted.find(m => m.position === position);
   if (mounted) return domParagraphs(mounted.wrapper);
   const out = [];
-  const temporary = R.scope(() => R.untracked(() => projected(c.o.text(() => c.items[position], () => position), domState(c.el), out)), null);
+  const run = () => {
+    try { projected(c.o.text(() => c.items[position], () => position), domState(c.el), out); }
+    catch (e) { if (!R.EvaluationTrap || !(e instanceof R.EvaluationTrap)) throw e; }
+  };
+  const temporary = R.scope(() => R.untracked(() => (R.probe ? R.probe(run) : run())), null);
   R.end(temporary);
   return out;
 }

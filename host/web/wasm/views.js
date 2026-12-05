@@ -1,6 +1,6 @@
 import { symbolSize, symbolPlaceholder, symbolMask, syncSymbolPlaceholder, symbolFit, tintFits } from "../symbol-geometry.js";
 import { downForDrag, dragPathFrom, elementOf, observeDragInput, pressedAt } from "../drag-input.js";
-import { picker, track, iframeLoading, localAssetURL, host, agentMode, pageFacts, pageNative, loadAfterPaint, moduleReady, views, writeIn, now, afterNativePaint, log, retiredViews, lists, root, encoder, readOut, imageProbes, inflight, IMAGE_ERROR, CORS_ERROR, heldValues, composing, loadDecorations, markupPending, scrollDocs, followScroll, pendingScrolls, DATA_LIMIT, authoredDisabled, holdWake, holdOrientation } from "../glue.js";
+import { picker, documentsGlue, track, iframeLoading, localAssetURL, host, agentMode, pageFacts, pageNative, loadAfterPaint, moduleReady, views, writeIn, now, afterNativePaint, log, retiredViews, lists, root, encoder, readOut, imageProbes, inflight, IMAGE_ERROR, CORS_ERROR, heldValues, composing, loadDecorations, markupPending, scrollDocs, followScroll, pendingScrolls, DATA_LIMIT, authoredDisabled, holdWake, holdOrientation } from "../glue.js";
 import { resolveShortcuts, pageGivenFiles, commitGuestOrigin, frameURL, refuseURL, fieldText, replaceFieldText, valuedControl, renderMarkup, editMenu, inertAncestor, contextAt, liveById, navigates, navigableURL, linkHref, dataURL, settleValue, fitVisualViewport } from "../navigation.js";
 import { send } from "./commit.js";
 import { attach } from "./input.js";
@@ -664,6 +664,14 @@ export function applyProps(el, set, clear, adopting = false) {
   // a valued control shows its committed value when it changes, not another prop (LLP 1069.001 D4, amended)
   if (set && ("viewportFit" in set || "interactiveWidget" in set) || clear?.some((n) => n === "viewportFit" || n === "interactiveWidget")) {
     syncViewportFit();
+  }
+  if (set && ("data-dropaccept" in set || "data-dropreject" in set || "data-springload" in set)
+    || clear?.some((n) => n === "data-dropaccept" || n === "data-dropreject" || n === "data-springload")) {
+    if (globalThis.exact?.documents?.refreshDrag) globalThis.exact.documents.refreshDrag(el);
+    else {
+      (el.ownerDocument ?? globalThis.document)?.[Symbol.for("exact.earlyDragState")]?.owe?.(true);
+      if (set && set["data-springload"] && set["data-springload"] !== "false") documentsGlue().then(() => globalThis.exact.documents.refreshDrag(el));
+    }
   }
   if (set && "data-exact-wakelock" in set && !host.wakeLock) {
     holdWake();

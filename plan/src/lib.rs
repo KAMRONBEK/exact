@@ -24,6 +24,7 @@
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
 
+pub mod drag_accept;
 mod drag_html;
 mod drag_name;
 mod font_generic;

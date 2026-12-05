@@ -92,7 +92,18 @@ impl SafeArea {
         key: NodeKey,
         reach: Option<[f32; 4]>,
     ) -> bool {
+        let before = self.reach.len();
         self.reach.retain(|k, _| kernel.node_by_key(*k).is_some());
+        let dropped = self.reach.len() != before;
+        let changed = self.set_reach_live(key, reach);
+        if dropped && !changed {
+            self.generation += 1;
+        }
+        changed
+    }
+
+    /// [`Self::set_reach`] without rescanning the map for dead keys (caller pruned dead keys once).
+    pub(crate) fn set_reach_live(&mut self, key: NodeKey, reach: Option<[f32; 4]>) -> bool {
         let reach =
             reach.filter(|r| *r != [0.0; 4] && r.iter().all(|v| v.is_finite() && *v >= 0.0));
         let changed = match reach {
@@ -117,8 +128,19 @@ impl SafeArea {
         key: NodeKey,
         extension: Option<[f32; 4]>,
     ) -> bool {
+        let before = self.extension.len();
         self.extension
             .retain(|k, _| kernel.node_by_key(*k).is_some());
+        let dropped = self.extension.len() != before;
+        let changed = self.set_extension_live(key, extension);
+        if dropped && !changed {
+            self.generation += 1;
+        }
+        changed
+    }
+
+    /// [`Self::set_extension`] without rescanning the map for dead keys (caller pruned dead keys once).
+    pub(crate) fn set_extension_live(&mut self, key: NodeKey, extension: Option<[f32; 4]>) -> bool {
         let extension =
             extension.filter(|e| *e != [0.0; 4] && e.iter().all(|v| v.is_finite() && *v >= 0.0));
         let changed = match extension {
@@ -147,8 +169,23 @@ impl SafeArea {
         key: NodeKey,
         claim: Option<ScrollClaim>,
     ) -> bool {
+        let before = self.scrollers.len();
         self.scrollers
             .retain(|k, _| kernel.node_by_key(*k).is_some());
+        let dropped = self.scrollers.len() != before;
+        let changed = self.set_scroll_claim_live(key, claim);
+        if dropped && !changed {
+            self.generation += 1;
+        }
+        changed
+    }
+
+    /// [`Self::set_scroll_claim`] without rescanning the map for dead keys (caller pruned dead keys once).
+    pub(crate) fn set_scroll_claim_live(
+        &mut self,
+        key: NodeKey,
+        claim: Option<ScrollClaim>,
+    ) -> bool {
         let finite = |c: &ScrollClaim| c.reach.iter().chain(&c.insets).all(|v| v.is_finite());
         let moves = |c: &ScrollClaim| c.reach.iter().chain(&c.insets).any(|v| *v != 0.0);
         let claim = claim.filter(|c| finite(c) && c.reach.iter().all(|v| *v >= 0.0) && moves(c));
@@ -158,6 +195,44 @@ impl SafeArea {
         };
         self.generation += u64::from(changed);
         changed
+    }
+
+    /// Keys currently holding a non-zero box reach, colour-only extension, or scroll claim.
+    pub(crate) fn reach_keys(&self) -> impl Iterator<Item = NodeKey> + '_ {
+        self.reach.keys().copied()
+    }
+
+    pub(crate) fn extension_keys(&self) -> impl Iterator<Item = NodeKey> + '_ {
+        self.extension.keys().copied()
+    }
+
+    pub(crate) fn scroll_keys(&self) -> impl Iterator<Item = NodeKey> + '_ {
+        self.scrollers.keys().copied()
+    }
+
+    pub(crate) fn has_reach(&self) -> bool {
+        !self.reach.is_empty()
+    }
+
+    pub(crate) fn has_extension(&self) -> bool {
+        !self.extension.is_empty()
+    }
+
+    pub(crate) fn has_scrollers(&self) -> bool {
+        !self.scrollers.is_empty()
+    }
+
+    /// Drop entries whose nodes are no longer live; whether any were dropped.
+    pub(crate) fn prune_dead(&mut self, kernel: &Kernel) -> bool {
+        let before = self.reach.len() + self.extension.len() + self.scrollers.len();
+        self.reach.retain(|k, _| kernel.node_by_key(*k).is_some());
+        self.extension
+            .retain(|k, _| kernel.node_by_key(*k).is_some());
+        self.scrollers
+            .retain(|k, _| kernel.node_by_key(*k).is_some());
+        let dropped = self.reach.len() + self.extension.len() + self.scrollers.len() != before;
+        self.generation += u64::from(dropped);
+        dropped
     }
 
     /// Drop the reach and the claims of the views `renewed`, which a commit made new (LLP 1078).

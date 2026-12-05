@@ -228,7 +228,10 @@ open class ExactActivity : Activity() {
         root.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> window() }
         root.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
             override fun onViewAttachedToWindow(v: View) { keyboardGeometry?.onWindowAttached() }
-            override fun onViewDetachedFromWindow(v: View) { keyboardGeometry?.onWindowDetached() }
+            override fun onViewDetachedFromWindow(v: View) {
+                keyboardGeometry?.onWindowDetached()
+                if (Build.VERSION.SDK_INT == 30 && api30KeyboardProgress) sendKeyboardProgress(-1)
+            }
         })
         syncKeyboardGeometryCallback()
         // A freeform window can move without laying out its children again.
@@ -633,22 +636,16 @@ open class ExactActivity : Activity() {
     private var bootChromeSeen = false
     private var hadSessionInput = false
     private var keyboardGeometry: KeyboardGeometryTracker? = null
+    private var api30KeyboardProgress = false
 
     /** Tell the host the keyboard as its inset animation moves it, which the inset dispatch gives only at its ends (LLP
      * 1123 D7), while this reader reads. On API 31+ LLP 1039 D11 manages the `WindowInsetsAnimation.Callback` lazily:
      * installed only while the app hears `keyboardgeometrychange`, a drive runs (from its start), or an owner follows
-     * the keys, and removed when nothing does. */
+     * the keys, and removed when nothing does; API 30 installs [KeyboardProgress] on the same condition. */
     internal fun followKeyboard() {
-        if (Build.VERSION.SDK_INT >= 31) {
-            hostWantsKeyboardResting = true
-            syncKeyboardGeometryCallback()
-            return
-        }
         if (Build.VERSION.SDK_INT < 30) return
-        root.setWindowInsetsAnimationCallback(KeyboardProgress { depth ->
-            if (stopped || !reads()) return@KeyboardProgress
-            view.owner?.keyboardProgress(depth) ?: Native.keyboardProgress(depth)
-        })
+        hostWantsKeyboardResting = true
+        syncKeyboardGeometryCallback()
     }
 
     internal fun keyboardGeometryDragStart() {
@@ -659,9 +656,21 @@ open class ExactActivity : Activity() {
         keyboardGeometry?.onControlledDragEnd()
     }
 
+    private fun sendKeyboardProgress(depth: Int) {
+        if (stopped || !reads()) return
+        view.owner?.keyboardProgress(depth) ?: Native.keyboardProgress(depth)
+    }
+
     private fun syncKeyboardGeometryCallback() {
-        if (Build.VERSION.SDK_INT < 31 || !::root.isInitialized) return
+        if (Build.VERSION.SDK_INT < 30 || !::root.isInitialized) return
         val want = hostWantsKeyboardResting || agentCarried() || driver is AgentDrive
+        if (Build.VERSION.SDK_INT == 30) {
+            if (want == api30KeyboardProgress) return
+            api30KeyboardProgress = want
+            root.setWindowInsetsAnimationCallback(if (want) KeyboardProgress(::sendKeyboardProgress) else null)
+            if (!want) sendKeyboardProgress(-1)
+            return
+        }
         val tracker = keyboardGeometry ?: KeyboardGeometryTracker(
             onMotion = { windowToken, generation, unknown ->
                 if (!stopped && reads()) {

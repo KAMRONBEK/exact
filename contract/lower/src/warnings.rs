@@ -38,6 +38,7 @@ mod roles;
 mod route_untitled;
 mod routeless_header;
 mod rows;
+mod safe_area_readers;
 mod safe_area_sides;
 mod screens;
 mod scroll_bound;
@@ -395,6 +396,7 @@ pub(crate) fn with_text_styles(
     border::check(&checked_view, &checked.file.styles, lowered, &mut out);
     width::text_px_width(&checked_view, &checked.file.styles, lowered, &mut out);
     svg::use_foreign_object(&checked_view, &mut out);
+    safe_area_readers::check(&checked_view, &checked.file.styles, &mut out);
     out.extend(crate::icons::warnings());
     out.extend(
         contract_analyze::warnings(checked)

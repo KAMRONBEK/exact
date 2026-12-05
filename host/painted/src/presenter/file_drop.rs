@@ -1157,6 +1157,8 @@ impl<D: DataSource> Presenter<D> {
                 } else {
                     exact_runner::DropEffect::None
                 },
+                types: Vec::new(),
+                items: Vec::new(),
             };
             if let Some(error) = self.pointer_dispatch(
                 id,
@@ -1215,6 +1217,8 @@ impl<D: DataSource> Presenter<D> {
             text: String::new(),
             url: String::new(),
             drop_effect: exact_runner::DropEffect::None,
+            types: Vec::new(),
+            items: Vec::new(),
         };
         let event = match kind {
             EventKind::Dragenter => Event::Dragenter(data),
@@ -1245,6 +1249,8 @@ impl<D: DataSource> Presenter<D> {
             text,
             url,
             drop_effect: exact_runner::DropEffect::Copy,
+            types: Vec::new(),
+            items: Vec::new(),
         };
         if let Some(error) = self.pointer_dispatch(
             target,

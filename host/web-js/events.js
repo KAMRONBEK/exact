@@ -529,7 +529,7 @@ export const onDragSource = (e, kind, f, l) => {
   e.exactDragEvents = true;
   l(`exact${kind}`, ev => {
     const d = ev.detail;
-    f([d.x, d.y, [], '', '', d.effect, d.shift, d.ctrl, d.alt, d.meta, d.cx, d.cy]);
+    f([d.x, d.y, [], '', '', d.effect, d.shift, d.ctrl, d.alt, d.meta, d.cx, d.cy, [], []]);
   });
 };
 // Normal blur commits before focusout chooses its DOM path. Flush callbacks run before post-flush focus commands or

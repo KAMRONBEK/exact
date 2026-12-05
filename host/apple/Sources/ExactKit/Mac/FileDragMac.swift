@@ -198,7 +198,7 @@ enum FileDrag {
             guard enterable(node, shown) else { entered.removeAll { $0 === node }; continue }
             own?.starting()
             guard enterable(node, shown) else { entered.removeAll { $0 === node }; continue }
-            node.presenter?.mouseEvent(node.id, 55, line)
+            node.presenter?.mouseEvent(node.id, 55, line + "\n[]")
         }
         // A node that hears `dragover` alone, where a waiting drop is, holds its point as an enter would be held (D18)
         for node in next where !before.contains(where: { $0 === node }) && waiting[Shown(node)] != nil
@@ -209,7 +209,7 @@ enum FileDrag {
             if held.remove(ObjectIdentifier(node)) != nil || !node.handlers.contains("dragleave") { continue }
             own?.starting()
             guard Shown(node) == shown, node.handlers.contains("dragleave") else { continue }
-            node.presenter?.mouseEvent(node.id, 56, line)
+            node.presenter?.mouseEvent(node.id, 56, line + "\n[]")
         }
     }
 
@@ -240,7 +240,7 @@ enum FileDrag {
         guard enterable() else { return }
         own?.starting()
         guard enterable() else { return entered.removeAll { $0 === node } }
-        node.presenter?.mouseEvent(node.id, 55, record ?? node.dragLine(point))
+        node.presenter?.mouseEvent(node.id, 55, (record ?? node.dragLine(point)) + "\n[]")
     }
 
     /// A drop over `nodes`, as each showed then, waits for promised files.
@@ -353,7 +353,7 @@ enum FileDrag {
             own?.starting()
             guard hears(node, shown) else { continue }
             heard[ObjectIdentifier(node)] = line
-            node.presenter?.mouseEvent(node.id, 71, line)
+            node.presenter?.mouseEvent(node.id, 71, line + "\n[]")
         }
     }
 
@@ -451,7 +451,7 @@ enum FileDrag {
 
     /// Each node, while it shows the item it did, hears its `dragleave` record.
     private static func leave(_ leaves: [(NodeView, String, Int)]) {
-        for (node, line, renewals) in leaves where node.renewals == renewals { node.presenter?.mouseEvent(node.id, 56, line) }
+        for (node, line, renewals) in leaves where node.renewals == renewals { node.presenter?.mouseEvent(node.id, 56, line + "\n[]") }
     }
 
     /// What the drag drops, in its order (LLP 1094.001 D1): its files, a

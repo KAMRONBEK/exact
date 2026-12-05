@@ -183,13 +183,14 @@ impl NodeArena {
         }
     }
 
-    /// Puts the slot in the scrollers or the boxes that can reach, or neither, as its type and
-    /// style make it (`Kernel::scrollers`, `Kernel::reaching_boxes`).
+    /// Puts the slot in the scrollers, boxes that can reach, and boxes that extend, as its type and
+    /// style make it (`Kernel::scrollers`, `Kernel::reaching_boxes`, `Kernel::extending_boxes`).
     pub(crate) fn refresh_reach_sets(&mut self, slot: u32) {
-        let (scrolls, reaches) = crate::kernel::reach_sets(self, slot);
+        let (scrolls, reaches, extends) = crate::kernel::reach_sets(self, slot);
         for (set, member) in [
             (&mut self.reach_slots.0, scrolls),
             (&mut self.reach_slots.1, reaches),
+            (&mut self.reach_slots.2, extends),
         ] {
             if member {
                 set.insert(slot);

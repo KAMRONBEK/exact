@@ -327,7 +327,7 @@ test('a primary down in a field turns the drag of every node the app made dragga
       ['mouseup', true, true], ['pointermove', true, true], ['dragstart', true, true], ['dragend', true, true],
       ['dragstart', true, true], ['dragstart', false, true], ['dragend', true, true]]);
   expect(root.defaultView.heard.map(([type, , capture, signal]) => [type, capture, signal === controller.signal]))
-    .toEqual([['dragstart', true, false], ['blur', false, true], ['dragenter', true, true], ['drop', true, true]]);
+    .toEqual([['dragstart', true, false], ['blur', false, true], ['dragenter', true, true], ['dragover', true, true], ['drop', true, true], ['dragend', true, true]]);
   const draggable = () => [outer, card, foreign, unowned].map((el) => el.getAttribute('draggable'));
   root.fire('pointerdown', { isPrimary: true, pointerType: 'mouse', target: field });
   root.fire('pointerdown', { isPrimary: true, pointerType: 'mouse', target: range });

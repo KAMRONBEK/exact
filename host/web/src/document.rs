@@ -31,7 +31,7 @@ use super::{layers, Host};
 
 #[path = "document_assets.rs"]
 mod assets;
-pub use assets::nodes::{plan_digest, unnamed_digest, NodeMarks};
+pub use assets::nodes::{kept_as, plan_digest, unnamed_digest, NodeMarks};
 pub use assets::{rewrite_media_asset, NodeTables};
 
 #[path = "document_url.rs"]
@@ -1061,23 +1061,18 @@ impl<S: Source> Walk<'_, '_, S> {
             tables.write(site.0, &node, &mut attrs, &mut style);
         }
         // `attach`: the view id, and a tab stop for an element that hears
-        // focus, blur or keys and is not one already.
-        attrs.push(("data-view".into(), Some(id.to_string())));
+        // focus, blur or keys and is not one already. The node table holds
+        // a template's `data-view` and `data-exact-on`, which these replace:
+        // a repeated attribute is a parse error.
+        let mut own = |name: &str, value: String| {
+            attrs.retain(|(n, _)| n != name);
+            attrs.push((name.into(), Some(value)));
+        };
+        own("data-view", id.to_string());
         if let Some(kinds) = self.handlers.get(&id).filter(|kinds| !kinds.is_empty()) {
             self.controls.push(id);
-            attrs.push((
-                "data-exact-on".into(),
-                Some({
-                    let mut names = String::new();
-                    for (i, kind) in kinds.iter().enumerate() {
-                        if i > 0 {
-                            names.push(' ');
-                        }
-                        names.push_str(kind.name());
-                    }
-                    names
-                }),
-            ));
+            let names: Vec<&str> = kinds.iter().map(|kind| kind.name()).collect();
+            own("data-exact-on", names.join(" "));
         }
         let hears = self.handlers.get(&id).map_or(&[][..], Vec::as_slice);
         // An authored `tabindex` is explicit and wins, a negative one

@@ -554,6 +554,15 @@ package protocol NavigationHosting: AnyObject {
     func clearanceInset(of scroll: UIScrollView) -> UIEdgeInsets
     /// Whether the kernel pads `route`'s top by its cover: a route whose title's scroller goes under the bar does not.
     func padsTop(_ route: any RouteSurface) -> Bool
+    /// Whether `OwnersIOS` holds `route`'s last sampled update across an active transition or pending safe-area layout
+    /// (LLP 1123, `NavigationCoversIOS` replacement): departing routes, dismissing modals, and routes whose safe area
+    /// or transitioning bar has not settled yet keep their settled update, while pop destinations sample fresh.
+    func holdsOwnerSample(for route: any RouteSurface) -> Bool
+    /// Updates the route's resting-title origin (`scrollOrigin`) and filters pull-to-refresh stretching out of
+    /// `update` (LLP 1123 D9, "Moving edges"). Only mutates live route state when `commit` is true.
+    func filterOwnerUpdate(_ update: inout OwnerUpdateIOS, for route: any RouteSurface, view: UIView, commit: Bool)
+    /// Keeps `node.scrollOrigin` current when D14's writer writes the top inset of a route's top-edge scroller.
+    func syncScrollOrigin(for node: NodeView)
     /// The block a paired search leaves for this route under the keyboard policy.
     func searchContentBlock(in view: UIView) -> CGRect?
     /// Ends the editing of the search in use, through its search, which holds the end back while UIKit moves the bar
@@ -933,6 +942,9 @@ package final class NoNavigation: NavigationHosting {
         return false
     }
     package func padsTop(_ route: any RouteSurface) -> Bool { false }
+    package func holdsOwnerSample(for route: any RouteSurface) -> Bool { false }
+    package func filterOwnerUpdate(_ update: inout OwnerUpdateIOS, for route: any RouteSurface, view: UIView, commit: Bool) {}
+    package func syncScrollOrigin(for node: NodeView) {}
     package func searchContentBlock(in view: UIView) -> CGRect? { nil }
     package func resignSearch() -> Bool { false }
     package func barSearchOpen(around view: UIView) -> Bool { false }

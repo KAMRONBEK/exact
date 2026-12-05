@@ -328,13 +328,56 @@ package final class BlockHost {
         (toldUpdates[id], pending[id]) = (nil, nil)
     }
 
+    /// Under the owner layout, publish the session's update whenever it changed, including in a plain window with no
+    /// hosted blocks (LLP 1123 D2).
+    package func publishSession() {
+        guard samplesOwners, let session = presenter?.session, session.ownerLayout, session.booted,
+              let view = session.view, let presenter else { return }
+        guard presenter.sessionUpdate(of: view) != toldSession else { return }
+        tell([])
+    }
+
     private func tell(_ blocks: [(UInt32, HostBlock?)], placements: [(UInt32, BlockPlacement?)] = [], shows: [(UInt32, Bool)] = []) {
         guard let session = presenter?.session else { return }
+        let epoch = session.viewsEpoch
         session.whenIdle(bound: true) { [weak self, weak session] in
-            guard let self, let session else { return }
+            guard let self, let session, session.state != .destroyed, session.viewsEpoch == epoch else { return }
+            if Owner.shared.isServingMain {
+                self.retryLater(blocks, placements: placements, shows: shows, session: session, epoch: epoch)
+                return
+            }
+            let prevPending = self.pending
+            let prevSession = self.toldSession
             let reports = self.reports(session)
-            if reports.isEmpty { session.apply(session.runtime.blocks(blocks, placements: placements, shows: shows)) }
-            else { session.apply(session.runtime.blocks(Runtime.blockRecords(blocks, placements: placements, shows: shows) + reports)) }
+            let hasBlocks = !blocks.isEmpty || !placements.isEmpty || !shows.isEmpty
+            guard hasBlocks || !reports.isEmpty else { return }
+            let batch = reports.isEmpty
+                ? session.runtime.blocks(blocks, placements: placements, shows: shows)
+                : session.runtime.blocks(Runtime.blockRecords(blocks, placements: placements, shows: shows) + reports)
+            if batch.refused || batch.held || batch.busy {
+                for (id, update) in prevPending where self.pending[id] == nil { self.pending[id] = update }
+                self.toldSession = prevSession
+                if batch.busy {
+                    self.retryLater(blocks, placements: placements, shows: shows, session: session, epoch: epoch)
+                    return
+                }
+            }
+            session.apply(batch)
+        }
+    }
+
+    /// Retry a deferred `tell` on the next main turn while the session is still on `epoch`, filtering out views
+    /// destroyed since the call and resolving each live view's current entry state so a queued retry never overwrites
+    /// a newer `resize`, resurrects a `release`d block, or emits `UnknownView` for a destroyed node.
+    private func retryLater(_ blocks: [(UInt32, HostBlock?)], placements: [(UInt32, BlockPlacement?)], shows: [(UInt32, Bool)],
+                            session: ExactSession, epoch: Int) {
+        DispatchQueue.main.async { [weak self, weak session] in
+            guard let self, let session, let views = self.presenter?.views,
+                  session.state != .destroyed, session.viewsEpoch == epoch else { return }
+            let liveBlocks = blocks.compactMap { views[$0.0] != nil ? ($0.0, self.entries[$0.0]?.block) : nil }
+            let livePlacements = placements.compactMap { views[$0.0] != nil ? ($0.0, self.entries[$0.0]?.placement) : nil }
+            let liveShows = shows.compactMap { views[$0.0] != nil ? ($0.0, self.entries[$0.0]?.placeholder == true) : nil }
+            self.tell(liveBlocks, placements: livePlacements, shows: liveShows)
         }
     }
 

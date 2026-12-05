@@ -986,30 +986,40 @@ test('duringOp routes screenshot display to the live display capture form', asyn
 // and reports its own error with no drag held, whatever came of the cleanup; a release Chrome takes runs none of that,
 // and lands though its page's context went
 test('a refused release cleans up every step and reports its own error', async () => {
+  const { PassThrough } = await import('node:stream');
+  const { Cdp } = await import('./agent-launch.mjs');
+  const protocolContextGone = async () => {
+    const out = new PassThrough(), inp = new PassThrough();
+    const cdp = new Cdp(inp, out);
+    const pending = cdp.send('Runtime.evaluate', { expression: '1' }, 's1', 1000);
+    out.write(`${JSON.stringify({ id: 1, error: { message: 'Execution context was destroyed.' } })}\0`);
+    return pending.catch((e) => e);
+  };
   const drop = async (fails, dragged = null) => {
     const steps = [];
-    const step = (name) => {
+    const step = async (name) => {
       steps.push(name);
-      if (fails.includes(name)) throw new Error(`${name} failed`);
+      if (fails.includes(name)) throw (name === 'end' ? await protocolContextGone() : new Error(`${name} failed`));
     };
     const call = async (_, { type, x }) => step(x < 0 ? `${type} away` : type);
     const evaluate = async (js) => {
-      const name = js.includes('endHover?.()') ? 'endHover' : js.includes('releasing?.(false)') ? 'end' : js.includes('releasing?.(true)') ? 'hold' : js.includes('holds?.(false)') ? 'let go' : 'probe';
-      step(name);
+      const name = js.includes('endHover?.()') ? 'endHover' : js.includes('releasing?.(false)') ? 'end' : js.includes('releasing?.(true)') ? 'hold' : js.includes('holds?.(false)') ? 'let go' : js.includes('exact.dropReleaseId') ? 'armed' : js.includes('exact.dropDocId') && !js.includes('exactProbeFiles') ? 'sameDoc' : js.includes('sessionStorage?.getItem') ? 'navStatus' : 'probe';
+      await step(name);
+      if (name === 'end' || name === 'navStatus') return 'claimed';
       return name !== 'probe' || !fails.includes('refusing probe');
     };
     const reply = await fileDrag({ kind: 'drop', opts: { drop: [], text: 'Fuji' }, id: 1, x: 10, y: 10, dragged, call, evaluate })
       .then((dragged) => ({ dragged }), (e) => ({ error: e.message, dragged: e.dragged }));
     return { steps, ...reply };
   };
-  const released = ['probe', 'hold', 'dragEnter', 'dragOver', 'drop'];
+  const released = ['probe', 'hold', 'armed', 'dragEnter', 'armed', 'dragOver', 'armed', 'drop'];
   expect(await drop([])).toEqual({ steps: [...released, 'end'], dragged: null });
-  expect(await drop(['end'])).toEqual({ steps: [...released, 'end'], dragged: null }, 'a drop whose action took the page');
-  const away = ['let go', 'dragOver away', 'dragCancel away', 'endHover'];
-  expect(await drop(['drop', 'dragOver away'])).toEqual({ steps: [...released, ...away, 'end'], error: 'drop failed', dragged: null });
-  expect(await drop(['drop', 'end'])).toEqual({ steps: [...released, ...away, 'end'], error: 'drop failed', dragged: null });
+  expect(await drop(['end'])).toEqual({ steps: [...released, 'end', 'navStatus'], dragged: null }, 'a drop whose action took the page');
+  const awayToken = ['let go', 'dragOver away', 'sameDoc', 'dragCancel away', 'endHover'];
+  expect(await drop(['drop', 'dragOver away'])).toEqual({ steps: [...released, ...awayToken, 'end'], error: 'drop failed', dragged: null });
+  expect(await drop(['drop', 'end'])).toEqual({ steps: [...released, ...awayToken, 'end'], error: 'drop failed', dragged: null });
   const held = { x: 10, y: 10, data: { items: [{ mimeType: 'text/plain', data: 'Fuji' }], files: [], dragOperationsMask: 1 } };
-  expect(await drop(['refusing probe', 'dragOver away'], held)).toEqual({ steps: ['probe', ...away], error: 'view 1 took no drop: nothing at its middle takes this drag', dragged: null });
+  expect(await drop(['refusing probe', 'dragOver away'], held)).toEqual({ steps: ['probe', ...awayToken], error: 'view 1 took no drop: nothing at its middle takes this drag', dragged: null });
 });
 
 test('landed and clock data track a host clock advanced by an input such as an Android scroller drag', async () => {

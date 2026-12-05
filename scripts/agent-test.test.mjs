@@ -1224,6 +1224,10 @@ test('expect perf reads a resource\'s asks and a component\'s or a view\'s work'
   expect(perfExpectation({ ...measured, whole: { sites: [] } }, { subject: 'query', target: 'a', compare: '==', value: 0 })).toContain('counts no resource asks');
   measured.whole.resources = [1, 5].map((asked, i) => ({ name: 'channelList', member: `channelList[${i + 1}]`, asked }));
   expect(at('query', 'channelList', '==', 6)).toBeNull();
+  // A read past `perf`'s bounds (LLP 1079 D2) lists some sites only: asks still count, a count over its sites is refused.
+  measured.whole = { ...measured.whole, truncated: true, walked: 513 };
+  expect([at('query', 'channelList', '==', 6), at('built', 'member-sheet', '==', 5)]).toEqual([null, null]);
+  expect(at('built', 'Rail', '==', 3)).toBe('`expect perf built "Rail"` cannot be counted: the `perf` block at line 3 read the whole page past a `perf` read\'s bounds (500 sites, 20000 views; 513 walked), which leaves sites out; name the `testId` of a view that holds fewer');
 });
 
 test('a test scoped on macos runs under the mac alias and the sample host too', () => {

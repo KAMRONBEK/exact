@@ -684,3 +684,163 @@ fn claims_set_together_settle_a_pending_anchor_correction_against_their_new_rang
         assert_eq!(p.scroll_of(b), (0., 115.), "a first: {a_first}");
     }
 }
+
+/// Under the owner layout, `sync_reach` wires `Kernel::extension` into `SafeArea::set_extension`,
+/// painting the colour-only strip without taking hits, and clears the extension once
+/// `-exact-safe-area-extend` is removed (LLP 1123 D13).
+#[test]
+fn sync_reach_applies_and_clears_box_extension_under_owner_layout() {
+    let source = r##"component App
+  state extending = true
+  action toggle
+    extending = !extending
+  view
+    box testId="root" width="100%" height="100%" background-color="#ffffff" position="relative"
+      box testId="card" position="absolute" left=40 top=40 width=100 height=60 background-color="#ff0000" -exact-safe-area-reach="none" -exact-safe-area-extend=(extending ? "top" : "none") -exact-safe-area-extend-bounds="20 0 0 0"
+      button testId="toggle" press=toggle position="absolute" left=0 top=200 width=60 height=30
+        text "Toggle"
+"##;
+    let (mut p, error) = Presenter::boot_with(
+        &crate::test_plan(source),
+        (),
+        (400., 800.),
+        1.,
+        PathBuf::new(),
+        PainterChoice::Cpu,
+    )
+    .unwrap();
+    assert!(error.is_none(), "{error:?}");
+    p.host.runner_mut().kernel_mut().set_owner_layout(true);
+    assert_eq!(p.after_commit(), None);
+    p.frame();
+    let (root, card) = (id(&p, "root"), id(&p, "card"));
+    let key = p.host().kernel().node(card).unwrap().key;
+    assert_eq!(p.host.safe_area.of(key).2, [20., 0., 0., 0.]);
+    assert_eq!(pixel(&mut p, 80., 28.), RED, "extension strip paints red");
+    assert_eq!(p.hit(80., 28.), Some(root), "extension strip takes no hits");
+    let toggle = id(&p, "toggle");
+    p.tap(toggle).unwrap();
+    p.frame();
+    assert_eq!(p.host.safe_area.of(key).2, [0.; 4], "extension cleared");
+    assert_eq!(pixel(&mut p, 80., 28.), WHITE, "strip gone after clear");
+}
+
+/// Under the owner layout, `sync_reach` withdraws a box's reach when it leaves `reaching_boxes()`
+/// and releases a scroller's claim when its overflow turns visible and it leaves `scrollers()`.
+#[test]
+fn sync_reach_clears_box_reach_and_scroll_claim_when_nodes_leave_sets() {
+    let source = r##"component App
+  state active = true
+  action deactivate
+    active = false
+  view
+    box testId="root" width="100%" height="100%" padding-top=50 background-color="#ffffff"
+      box testId="banner" width="100%" height=60 background-color="#ff0000" -exact-safe-area-reach=(active ? "top" : "none")
+      scroll testId="port" width=300 height=200 overflow=(active ? "scroll" : "visible") -exact-scroll-content-inset="0 0 40 0"
+        box width=300 height=500 background-color="#00ff00"
+      button testId="off" press=deactivate width=60 height=30
+        text "Off"
+"##;
+    let (mut p, error) = Presenter::boot_with(
+        &crate::test_plan(source),
+        (),
+        (400., 800.),
+        1.,
+        PathBuf::new(),
+        PainterChoice::Cpu,
+    )
+    .unwrap();
+    assert!(error.is_none(), "{error:?}");
+    p.host.runner_mut().kernel_mut().set_owner_layout(true);
+    let mut session = exact_kernel::SessionUpdate::default();
+    session.band = [50., 0., 0., 0.];
+    p.host
+        .runner_mut()
+        .kernel_mut()
+        .update_session(session)
+        .unwrap();
+    p.host.layout().unwrap();
+    p.sync_reach();
+    let (banner, port) = (id(&p, "banner"), id(&p, "port"));
+    let (banner_key, port_key) = (
+        p.host().kernel().node(banner).unwrap().key,
+        p.host().kernel().node(port).unwrap().key,
+    );
+    assert_eq!(
+        p.host.safe_area.reach(banner_key),
+        [50., 0., 0., 0.],
+        "banner reaches into the 50pt session band"
+    );
+    assert!(
+        p.host.safe_area.scroll_claim(port_key).is_some(),
+        "scroller claimed while overflow=scroll"
+    );
+    p.tap(id(&p, "off")).unwrap();
+    p.frame();
+    assert_eq!(
+        p.host.safe_area.reach(banner_key),
+        [0.; 4],
+        "reach withdrawn after leaving reaching_boxes"
+    );
+    assert!(
+        p.host.safe_area.scroll_claim(port_key).is_none(),
+        "scroll claim withdrawn after leaving scrollers"
+    );
+}
+
+/// Destroying a reaching node bumps `SafeArea::generation` and reports `sync_reach() == true`
+/// both when another live reaching box remains unchanged and when the last reaching box dies.
+#[test]
+fn sync_reach_prunes_dead_nodes_and_bumps_generation_with_surviving_boxes() {
+    let source = r##"component App
+  view
+    box testId="root" width="100%" height="100%" padding-top=50 background-color="#ffffff"
+      row width="100%" height=60
+        box testId="keep" width=100 height=60 background-color="#ff0000" -exact-safe-area-reach="top"
+        box testId="gone" width=100 height=60 background-color="#0000ff" -exact-safe-area-reach="top"
+"##;
+    let (mut p, error) = Presenter::boot_with(
+        &crate::test_plan(source),
+        (),
+        (400., 800.),
+        1.,
+        PathBuf::new(),
+        PainterChoice::Cpu,
+    )
+    .unwrap();
+    assert!(error.is_none(), "{error:?}");
+    p.host.runner_mut().kernel_mut().set_owner_layout(true);
+    let mut session = exact_kernel::SessionUpdate::default();
+    session.band = [50., 0., 0., 0.];
+    p.host
+        .runner_mut()
+        .kernel_mut()
+        .update_session(session)
+        .unwrap();
+    p.host.layout().unwrap();
+    assert!(p.sync_reach());
+    assert_eq!(p.host.safe_area.reach_keys().count(), 2);
+
+    // Destroy `gone` while `keep` survives unchanged: sync_reach must detect dead eviction & bump generation.
+    let gen_before = p.host.safe_area.generation();
+    let gone = id(&p, "gone");
+    p.host
+        .apply_test_ops(&[exact_kernel::Op::DestroyView { id: gone }]);
+    p.host.layout().unwrap();
+    assert!(
+        p.sync_reach(),
+        "dead box pruned while surviving box stayed unchanged"
+    );
+    assert!(p.host.safe_area.generation() > gen_before);
+    assert_eq!(p.host.safe_area.reach_keys().count(), 1);
+
+    // Destroy the last remaining reaching box: sync_reach still prunes and bumps generation.
+    let gen_before_last = p.host.safe_area.generation();
+    let keep = id(&p, "keep");
+    p.host
+        .apply_test_ops(&[exact_kernel::Op::DestroyView { id: keep }]);
+    p.host.layout().unwrap();
+    assert!(p.sync_reach(), "last dead box pruned");
+    assert!(p.host.safe_area.generation() > gen_before_last);
+    assert_eq!(p.host.safe_area.reach_keys().count(), 0);
+}

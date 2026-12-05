@@ -33,7 +33,7 @@ public struct Batch {
     public var stored = false
     public var windowState: [String: String]?
     public var announced: [String] = []
-    /// Store refresh acknowledged no runner commit; keep the current timers.
+    /// Store refresh acknowledged no runner commit; carries the current timer schedule.
     public var unchanged = false
     public var storeReadPending = false
     public var storeActivationPending = false

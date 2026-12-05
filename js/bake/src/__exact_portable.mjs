@@ -574,6 +574,33 @@ export function nodeNote(diagnostics) {
   return `\nnote: ${modules.length ? `${modules.map(m=>`'${m}'`).join(', ')} ${modules.length>1 ? "are Node's built-ins" : "is Node's built-in"}` : "Node's globals are"}: a data module runs on Hermes and in the browser, which have no Node modules, so @types/node does not help; import a part of the package that needs none, or another package\n`;
 }
 
+/** A TS2307 whose relative import climbs above the app's directory needs `typescript.sources` in app.json
+ * (LLP 1027 D5, #3303). Said once, as a fixed note, with no filesystem read. */
+export function mountNote(diagnostics) {
+  lines: for (const line of String(diagnostics ?? '').split(/\r?\n/)) {
+    const head = /^([^\n]+?)\(\d+,\d+\): error TS(\d+): ([^\n]*)$/.exec(line);
+    if (!head || head[2] !== '2307') continue;
+    const spec = /^Cannot find module '([^\n]+)' or its corresponding type declarations\.$/.exec(head[3])?.[1]?.replaceAll('\\', '/');
+    const importer = head[1].replaceAll('\\', '/');
+    if (!spec || !/^\.\.?(?:\/|$)/.test(spec) || /^\/|^[A-Za-z]:\//.test(importer)) continue;
+    const parts = importer.split('/'), file = parts.pop(), dirs = [];
+    if (!file || file === '.' || file === '..') continue;
+    for (const seg of parts) {
+      if (seg === '..') { if (!dirs.length) continue lines; dirs.pop(); }
+      else if (seg && seg !== '.') dirs.push(seg);
+    }
+    if (dirs.includes('node_modules')) continue;
+    let depth = dirs.length;
+    for (const seg of spec.split('/')) {
+      if (seg === '..' && --depth < 0) {
+        return "\nnote: the app's TypeScript is captured from the app's directory; name an outside directory in app.json under typescript.sources (see docs/recipes/app-json.md#import-from-outside-the-app).\n";
+      }
+      if (seg && seg !== '.' && seg !== '..') depth++;
+    }
+  }
+  return '';
+}
+
 const RESERVED=new Set(['default','delete','in','do','if','for','new','try','var','case','else','enum','eval','null','this','true','void','with','await','break','catch','class','const','false','super','throw','while','yield','export','import','public','return','static','switch','typeof','extends','finally','package','private','continue','debugger','function','arguments','interface','protected','implements','instanceof']);
 const IDENT=/^[$_A-Za-z][$_A-Za-z0-9]*$/;
 

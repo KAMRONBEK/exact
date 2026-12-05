@@ -222,6 +222,13 @@ pub(crate) fn cleared_taking(
     cleared_taking_at(arena, held, own_offset(arena, held), taking, with_keys)
 }
 
+/// Whether `owner` declares `navigationBar="transparent"`, whose clear bar leaves the top band
+/// uncleared on the route's content root and un-inset on its scrollers while preserving
+/// `--exact-safe-area-inset-top` observations inside them.
+pub(crate) fn transparent_bar(arena: &NodeArena, owner: u32) -> bool {
+    arena.props(owner).str(crate::PropId::NavigationBar) == Some("transparent")
+}
+
 pub(crate) fn cleared_taking_at(
     arena: &NodeArena,
     held: &Held,
@@ -233,10 +240,13 @@ pub(crate) fn cleared_taking_at(
         return [0.0; 4];
     }
     let band = arena.observations.band(held.slot).unwrap_or([0.0; 4]);
-    let taken = match taking {
+    let mut taken = match taking {
         true => super::super::ignore::edges(arena, held.slot, SafeAreaIgnore::Container),
         false => [false; 4],
     };
+    if taking && transparent_bar(arena, held.slot) {
+        taken[0] = true;
+    }
     let band = std::array::from_fn(|e| if taken[e] { 0.0 } else { band[e] });
     let cover = if with_keys {
         super::super::keyboard::cover(arena, held.slot)
@@ -328,6 +338,26 @@ impl crate::Kernel {
                 (
                     arena.local_id(b.slot),
                     b.offset.unwrap_or_else(|| own_offset(arena, b)),
+                )
+            })
+            .collect()
+    }
+
+    /// Each content owner's root with what the host clears from its allocation edges for its
+    /// content root, top right bottom left, independent of the root's own placement offset
+    /// (`cleared_taking_at` with zero offset; LLP 1123 D3, D4, D11): what a host viewport spanning
+    /// the owner's full allocation (`IntoView`'s page alignment) aligns clear of.
+    pub fn owner_cleared(&self) -> Vec<(crate::ViewId, [f32; 4])> {
+        let arena = &self.arena;
+        arena
+            .blocks
+            .list
+            .iter()
+            .filter(|b| is_owner(arena, b))
+            .map(|b| {
+                (
+                    arena.local_id(b.slot),
+                    cleared_taking_at(arena, b, [0.0; 4], true, true),
                 )
             })
             .collect()

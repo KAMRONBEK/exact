@@ -47,9 +47,8 @@ impl Em<'_> {
                     (scope.operand(serde_json::to_string(&code).unwrap()), label)
                 })
                 .unzip();
-            let act = self.uses.rt("act");
             let expr = if types.is_empty() {
-                format!("{act}({f})")
+                format!("act({f})")
             } else {
                 let tail = if names.iter().any(|n| n != "0") {
                     format!(",{},[{}]", rows as u8, names.join(","))
@@ -58,7 +57,7 @@ impl Em<'_> {
                 } else {
                     String::new()
                 };
-                format!("{act}({f},[{}]{tail})", types.join(","))
+                format!("act({f},[{}]{tail})", types.join(","))
             };
             let expr = templates.expression(expr);
             write!(actions, "const a_{i}={expr};").unwrap();
@@ -67,5 +66,31 @@ impl Em<'_> {
         body.push_str(&factories);
         body.push_str(&actions);
         Ok(())
+    }
+
+    pub(super) fn action_names(&mut self) -> String {
+        if self.plan.actions.is_empty() {
+            return String::new();
+        }
+        if !self.uses.commit_trap {
+            self.uses.rt("act");
+            return String::new();
+        }
+        let names = self
+            .plan
+            .actions
+            .iter()
+            .map(|r| {
+                let name = self.plan.str(r.name).split('#').next().unwrap();
+                debug_assert!(!name.contains(' '));
+                name
+            })
+            .collect::<Vec<_>>()
+            .join(" ");
+        let factory = self.uses.rt("namedActions");
+        format!(
+            "const act={factory}({});",
+            serde_json::to_string(&names).unwrap()
+        )
     }
 }

@@ -114,7 +114,11 @@ function apply(batch) {
       const el = views.get(op.id);
       if (el) {
         retiredViews.add(el);
-        if (el.exactDrags || el.exactDrop) globalThis.exact.documents?.retireDrags(el);
+        if (el.exactDrags || el.exactEarlyDrags || el.exactDrop) {
+          el.exactRetired = true;
+          if (globalThis.exact.documents?.retireDrags) globalThis.exact.documents.retireDrags(el);
+          else globalThis[Symbol.for("exact.retireEarlyDrag")]?.(el);
+        }
         el.exactUnload?.abort();
         el.exactSelection?.();
         el.exactAppFrame?.dispose();
@@ -215,6 +219,7 @@ function apply(batch) {
             loadLiveTime(el);
           }
           // an adopted element's is already there; a fitted text's scale follows each batch (LLP 1116.001 D1.4)
+          el.exactIncarnation = host.incarnation;
           attach(el, op.id, op.handlers);
           views.set(op.id, el);
           if (op.tag.includes("-") && !op.ns && !el.exactNative) {
@@ -1347,6 +1352,8 @@ export function applyBatch(batch) {
       globalThis.exact.committed?.();
       // A commit may settle the request a replacement waits for (boot.js).
       globalThis.exact.replacementChanged?.();
+      // A commit may mount or update reactive drop/springload nodes during a stationary drag (LLP 1094.002 D2).
+      globalThis.exact.documents?.refreshDrag?.();
       settleGeometry();
     }
     host.frameSampler?.batch(batch.seq, outer ? performance.now() - began : 0);

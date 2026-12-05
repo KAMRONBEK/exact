@@ -421,6 +421,61 @@ pub(super) fn projected_headers(headers: &[RouteHeader<'_>]) -> BTreeSet<Site> {
         .collect()
 }
 
+/// Content root sites following each projected large-title (`aria-level=1`)
+/// navigation bar on this route (LLP 1123 D9). Scoping to each large-title
+/// header's `content` avoids flagging a scroller in a sibling branch whose own
+/// header is inline.
+pub(super) fn large_title_content(headers: &[RouteHeader<'_>]) -> BTreeSet<Site> {
+    let mut sites = BTreeSet::new();
+    for entry in headers {
+        if is_large_title_header(entry) {
+            sites.extend(entry.content.iter().copied().map(Visit::site));
+        }
+    }
+    sites
+}
+
+fn is_large_title_header(entry: &RouteHeader<'_>) -> bool {
+    let Some(header) = entry.bar_candidate() else {
+        return false;
+    };
+    let (bar, is_bar) = read_bar(header);
+    if !is_bar || bar.headings != (1, 1) {
+        return false;
+    }
+    let mut count = 0usize;
+    let mut all_level_one = true;
+    let mut doubt = false;
+    for (node, ()) in header.regions()[0].walk_regions_with((), |node, _| {
+        let descend = !matches!(part(node), Part::Hidden) && !opted_out(node);
+        [descend.then_some(()), descend.then_some(())]
+    }) {
+        // Choices (`if`/`match`) may guard optional bar buttons while leaving
+        // `bar.headings == (1, 1)` certain; non-choice doubts (computed role,
+        // computed display, loops, unexpanded slots) get the benefit of doubt.
+        if !node.is_choice() && matches!(part(node), Part::Doubt) {
+            doubt = true;
+            break;
+        }
+        if !matches!(part(node), Part::Heading) {
+            continue;
+        }
+        count += 1;
+        let level_one = node.element().is_some_and(|(_, _, attrs)| {
+            matches!(
+                attrs
+                    .iter()
+                    .rev()
+                    .find(|a| a.name == "aria-level")
+                    .map(|a| &a.value),
+                Some(Expr::Number(n, _)) if *n == 1.0
+            ) || literal(attrs, "aria-level") == Some("1")
+        });
+        all_level_one &= level_one;
+    }
+    !doubt && count > 0 && all_level_one
+}
+
 /// A statically blank projected heading, or a route with no projected heading.
 pub(super) fn blank_heading(route: Structure<'_>, headers: &[RouteHeader<'_>]) -> bool {
     let Some(first) = route.roots().next() else {

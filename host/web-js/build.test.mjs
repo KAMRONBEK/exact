@@ -753,6 +753,9 @@ test('web-build --out writes a site that serve.mjs serves by the hosting rule, r
       expect(readFileSync(resolve(out, name), 'utf8'), name).not.toContain('const AGENT_ADMITTED = true;');
     }
     expect(readFileSync(resolve(out, '.exact/install.json'), 'utf8')).toContain('"mode": "Release build"');
+    // The entry leads with V8's compile hint (build.mjs `postBanner`): without it Chrome compiles the plan's function on
+    // the main thread at its first call, inside the start's task.
+    expect(readFileSync(resolve(out, files.find((name) => /^app-.*\.js$/.test(name))), 'utf8').startsWith('//# allFunctionsCalledOnLoad\n')).toBe(true);
     expect(readFileSync(resolve(out, 'index.html'), 'utf8')).toContain('<link rel="manifest" href="./manifest.json">');
     // Expect only the site and the persistent lock its swap takes beside it (build-lock.mjs)
     expect(readdirSync(app).filter((name) => name.startsWith('dist'))).toEqual(['dist', 'dist.lock']);

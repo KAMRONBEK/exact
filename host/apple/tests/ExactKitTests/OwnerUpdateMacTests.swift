@@ -318,6 +318,74 @@ final class OwnerUpdateMacTests: XCTestCase {
         XCTAssertNil(s.runtime.ownerReports(session: update.encode()).error)
     }
 
+    /// Under the owner layout, a plain macOS window with no hosted blocks publishes `SessionUpdateMac` on mount and
+    /// again when chrome (a toolbar) changes, so observations against `session` and `window-content` resolve live
+    /// without manual `ownerReports` calls (LLP 1123 D2, D9).
+    func testAPlainMacWindowPublishesSessionUpdateOnMountAndToolbarChange() throws {
+        _ = NSApplication.shared
+        let source = """
+            component App
+              view
+                column
+                  column testId="sessionBox" padding-top="var(--exact-session-safe-area-inset-top, 0px)"
+                    text testId="sessionText" "Session"
+                  column testId="contentBox" padding-top="var(--exact-window-content-safe-area-inset-top, 0px)"
+                    text testId="contentText" "Content"
+            """
+        let s = ExactApp.shared.makeSession(label: "plain-session-update-mac", ownerLayout: true)
+        session = s
+        XCTAssertNil(s.boot(plan: try plan(source), size: CGSize(width: 600, height: 400)).error)
+        let view = ExactView(session: s)
+        let window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 600, height: 400), styleMask: [.titled, .resizable, .fullSizeContentView],
+                              backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        windows.append(window)
+        window.contentView = view
+        window.orderFront(nil)
+        view.layoutSubtreeIfNeeded()
+        let safe = view.safeAreaInsets.top
+        XCTAssertGreaterThan(safe, 0, "under the title bar")
+        let sessionBox = try XCTUnwrap(s.presenter.views.values.first { $0.props["testId"] == "sessionBox" })
+        let sessionText = try XCTUnwrap(s.presenter.views.values.first { $0.props["testId"] == "sessionText" })
+        let contentBox = try XCTUnwrap(s.presenter.views.values.first { $0.props["testId"] == "contentBox" })
+        let contentText = try XCTUnwrap(s.presenter.views.values.first { $0.props["testId"] == "contentText" })
+        let sessionPad = { sessionText.convert(sessionText.laidOutBox, to: sessionBox).minY }
+        let contentPad = { contentText.convert(contentText.laidOutBox, to: contentBox).minY }
+        let d1 = Date().addingTimeInterval(5)
+        while (abs(sessionPad() - safe) > 0.5 || abs(contentPad() - safe) > 0.5), Date() < d1 {
+            RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.02))
+        }
+        XCTAssertEqual(sessionPad(), safe, accuracy: 0.5, "session target resolved automatically in a plain window")
+        XCTAssertEqual(contentPad(), safe, accuracy: 0.5, "window-content target resolved automatically in a plain window")
+
+        // Adding a visible toolbar deepens the titlebar/toolbar safe area; the plain window republishes SessionUpdateMac.
+        window.toolbar = NSToolbar(identifier: "plain-session-toolbar")
+        window.toolbar?.isVisible = true
+        window.contentView?.layoutSubtreeIfNeeded()
+        let taller = view.safeAreaInsets.top
+        XCTAssertGreaterThan(taller, safe, "toolbar deepens the band")
+        let d2 = Date().addingTimeInterval(5)
+        while (abs(sessionPad() - taller) > 0.5 || abs(contentPad() - taller) > 0.5), Date() < d2 {
+            RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.02))
+        }
+        XCTAssertEqual(sessionPad(), taller, accuracy: 0.5, "toolbar growth republished session update")
+        XCTAssertEqual(contentPad(), taller, accuracy: 0.5, "toolbar growth republished window-content target")
+
+        // A held runtime rolls back `toldSession` so the next `publishSession()` after unholding delivers the change.
+        s.runtime.held = true
+        window.toolbar?.isVisible = false
+        window.contentView?.layoutSubtreeIfNeeded()
+        s.presenter.blocks.publishSession()
+        s.runtime.held = false
+        s.presenter.blocks.publishSession()
+        let d3 = Date().addingTimeInterval(5)
+        while (abs(sessionPad() - safe) > 0.5 || abs(contentPad() - safe) > 0.5), Date() < d3 {
+            RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.02))
+        }
+        XCTAssertEqual(sessionPad(), safe, accuracy: 0.5, "unheld publishSession delivered rolled-back session update")
+        XCTAssertEqual(contentPad(), safe, accuracy: 0.5, "unheld publishSession delivered rolled-back window-content target")
+    }
+
     func testAnOwnersUpdateIsItsContainersBandMapAndConfiguration() throws {
         let (s, node, container, window) = try owner()
         let blocks = s.presenter.blocks

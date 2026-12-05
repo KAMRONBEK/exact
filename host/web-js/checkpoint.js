@@ -108,8 +108,10 @@ export function devSignal(name, initial, type, declared, router = false) {
   // The launch locale must reach newly added initializers before language().
   Slots.set(name, { type: declared, router });
   const cp = dev(), kept = name === '#locale' ? null : cp?.slots?.find(s => s[0] === name);
-  const value = kept && (router || shape(kept[1], declared)) ? (router ? carryRouter(decode(kept[2]), launchLocation()) : decode(kept[2])) : initial;
+  const carried = !!(kept && (router || shape(kept[1], declared)));
+  const value = carried ? (router ? carryRouter(decode(kept[2]), launchLocation()) : decode(kept[2])) : initial;
   const out = sig(value, type, stringSlotName(type, name)); out.n.devName = name; out.n.devType = declared;
+  if (carried && (kept[3] === 0 || kept[3] === 1 || typeof kept[3] === 'string')) out.n.devPersistCarried = kept[3];
   if (name.includes('@')) { Panels.live.add(out); Panels.used.add(name); }
   return out;
 }

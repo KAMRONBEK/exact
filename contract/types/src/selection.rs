@@ -411,15 +411,24 @@ pub(super) fn declare(shapes: &mut Shapes) {
             .chain(modifiers.clone())
             .collect(),
     );
+    // @ref LLP 1094.002 D1 — one custom typed item delivered on `DragEvent.items`.
+    shapes.map.insert(
+        "DragDataItem".into(),
+        vec![
+            ("index".into(), Ty::Number),
+            ("type".into(), Ty::String),
+            ("data".into(), Ty::String),
+        ],
+    );
     // DOM's `DragEvent` at a `drop`, its
     // `dataTransfer.files` as the `doc:` handles the host minted for them
     // (LLP 1069.010 D1, as a picker's), then its plain text and its link
     // (LLP 1094.001 D1), and its `dataTransfer.dropEffect` (LLP 1094.000
     // D16), then the modifiers and the point from the viewport (LLP 1094.000
-    // D18), in `exact_runner::DropEvent`'s order. A `dragenter`, `dragover` or
-    // `dragleave` has no data, as the DOM keeps a drag's data until it drops,
-    // and nor do the source's `dragstart` and `dragend`, whose data is the
-    // node's own.
+    // D18), then `types` and `items` (LLP 1094.002 D1), in
+    // `exact_runner::DropEvent`'s order. A `dragenter`, `dragover` or
+    // `dragleave` carries `types` with empty `items`, and a source's
+    // `dragstart` and `dragend` carry empty `types` and `items`.
     shapes.map.insert(
         "DragEvent".into(),
         [
@@ -435,6 +444,11 @@ pub(super) fn declare(shapes: &mut Shapes) {
         .chain([
             ("clientX".into(), Ty::Number),
             ("clientY".into(), Ty::Number),
+            ("types".into(), Ty::List(Box::new(Ty::String))),
+            (
+                "items".into(),
+                Ty::List(Box::new(Ty::Record("DragDataItem".into()))),
+            ),
         ])
         .collect(),
     );

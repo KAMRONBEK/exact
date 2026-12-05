@@ -233,7 +233,7 @@ extension NavigationHost {
     /// The coordinator of a stack push or pop that moves `c`, if one is running.
     /// Reads `c.transitionCoordinator`, `c.navigationController`, and `popCoordinator(of:)`
     /// because UIKit can clear `c.navigationController` before an interactive pop ends.
-    private func stackTransition(for c: RouteController) -> UIViewControllerTransitionCoordinator? {
+    func stackTransition(for c: RouteController) -> UIViewControllerTransitionCoordinator? {
         let candidates = [c.transitionCoordinator, c.navigationController?.transitionCoordinator, popCoordinator(of: c)]
         for case let transition? in candidates where transition.presentationStyle == .none {
             guard let from = transition.viewController(forKey: .from),
@@ -255,12 +255,12 @@ extension NavigationHost {
     }
 
     /// Whether `c` is the outgoing route of its stack's active transition.
-    private func isDeparting(_ c: RouteController) -> Bool {
+    func isDeparting(_ c: RouteController) -> Bool {
         stackTransition(for: c)?.viewController(forKey: .from).map { owns(c, in: $0) } == true
     }
 
     /// Whether `c` sits inside a modal presentation currently being dismissed or retired.
-    private func isDismissingModal(_ c: RouteController) -> Bool {
+    func isDismissingModal(_ c: RouteController) -> Bool {
         sequence(first: c as UIViewController, next: \.parent).contains {
             $0.isBeingDismissed || presenter.modalHost.retires($0)
         }
@@ -268,7 +268,7 @@ extension NavigationHost {
 
     /// Bar visibility and settlement state shared between cover reporting and mid-transition
     /// scroll-edge refreshes so both agree on when a route's bar state is settled.
-    private func barSettlement(for c: RouteController, in nav: UINavigationController?, departing: Bool) -> (search: Bool, barAbove: Bool, settled: Bool) {
+    func barSettlement(for c: RouteController, in nav: UINavigationController?, departing: Bool) -> (search: Bool, barAbove: Bool, settled: Bool) {
         let search = searching(c)
         let barAbove = nav.map { c.parent is PlainTab ? !$0.isNavigationBarHidden : routeShowsBar(c, in: $0) } ?? false
         // Nested in a split's list column, the detail's routes are under that column's bar (LLP 1127 §1, item 2)

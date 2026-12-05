@@ -61,6 +61,12 @@ impl<D: DataSource> Presenter<D> {
         self.apply_image_results(reports)
     }
 
+    pub(super) fn drain_image_journal(&mut self) {
+        for line in self.images.take_journal() {
+            self.host.log(line);
+        }
+    }
+
     /// A source's first picture sends its `load`, and a failure for good its
     /// `error` with the reason, to an image that hears it
     /// (LLP 1011 §4) and is still that node showing that source, assigned
@@ -75,6 +81,7 @@ impl<D: DataSource> Presenter<D> {
     /// (`Images::sync_shown`), and at most as many as were waiting: a handler
     /// that keeps changing sources can't hold the loop. Whether any was sent.
     pub(crate) fn deliver_image_loads(&mut self) -> bool {
+        self.drain_image_journal();
         let mut loads = false;
         for _ in 0..self.images.load_events.len() {
             if self.images.load_events.is_empty() {
@@ -161,6 +168,7 @@ impl<D: DataSource> Presenter<D> {
     }
 
     pub(super) fn apply_reports(&mut self, reports: Vec<crate::image::Report>) -> bool {
+        self.drain_image_journal();
         // A poster's picture is no natural size, but it paints (LLP 1042.001 D5).
         let posters = !self.images.posters_changed.is_empty();
         if posters {
@@ -257,6 +265,7 @@ impl<D: DataSource> Presenter<D> {
         moved: &BTreeMap<ViewId, (f32, f32)>,
         initial_mounts: bool,
     ) -> Option<String> {
+        self.drain_image_journal();
         let epoch = self.host.kernel().epoch();
         // A tree whose only images are symbols (a list's icons) has nothing
         // that loads by whether it shows: once synced at this epoch, a move
@@ -448,6 +457,7 @@ impl<D: DataSource> Presenter<D> {
             }
         };
         let reports = (self.images).sync_placed(host.kernel(), &live, self.brush.scale, &placed);
+        self.drain_image_journal();
         self.images.scroll_tracker = tracker;
         self.images.box_index = index
             .into_inner()

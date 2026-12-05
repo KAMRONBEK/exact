@@ -521,6 +521,10 @@ what to write. Nothing runs because a value changed (no `useEffect` or watch).
   target names the site alone. Arguments count from 1. A binding already names
   its site and row, so it adds only the bound. An inlined child derive or `fn`
   names its reader; the pc is local to that code body, not a source location.
+  On the JS target, a trap refusal or trap poisoning also names the first four
+  distinct actions entered in the commit. The journal line appears in a
+  development build's browser console, as do the first poisoning and the onset
+  of a binding trap. Release builds record these lines in the journal.
 - A state's initializer runs before any resource answers and before any derive:
   it reads props, injects and the states declared above it, nothing else
   (`type-initializer-scope`). Derive a value from a resource instead, or keep
@@ -1704,6 +1708,9 @@ On the web the page has no such budget, and a yield lets it paint mid-parse.
 
 ### A TypeScript package for the data module
 
+Use [`typescript.sources`](recipes/app-json.md#import-from-outside-the-app) in
+`app.json` to import types or values from a directory outside the app.
+
 Source capture skips dot directories at every depth in the app and in
 `typescript.sources` mounts, including `backend/.elixir_ls/` and `server/.venv/`.
 Keep source code outside those directories. Source symlinks remain refused.
@@ -2307,8 +2314,16 @@ on Android.
 Serve the domain associations over HTTPS at the origin root, without redirects:
 
 - `/.well-known/apple-app-site-association` needs
-  `{"webcredentials":{"apps":["TEAM.com.example.app"]}}`. `TEAM` is the signing
-  team and `com.example.app` the bundle id. The bake derives the matching
+  `{"webcredentials":{"apps":["PREFIX.com.example.app"]}}` listing each build's
+  signed application identifier (`application-identifier` on iOS,
+  `com.apple.application-identifier` on macOS): `<App ID prefix>.<bundle id>`
+  for signed device and macOS builds (the provisioning profile's App ID prefix,
+  usually `host.ios.team`) and `SIMULATORX.<bundle id>` for iOS simulator
+  builds, even when `host.ios.team` is set. The generated file below lists only
+  `<host.ios.team>.<base bundle id>`, so add `SIMULATORX.<bundle id>` for iOS
+  simulators, use the profile's prefix when it differs from `host.ios.team`,
+  and list a variant's signed application identifier on any domain intended to
+  support that variant. The bake derives the matching
   `webcredentials:app.example` entitlement from the callback grant. On macOS,
   signing it requires a provisioning profile that allows Associated Domains.
   A development build without one reports the missing association; a release
@@ -2527,9 +2542,9 @@ out (LLP 1157).
 #### Convex Auth
 
 With Convex Auth (`@convex-dev/auth`) the deployment runs the OAuth flow, and
-the client calls three of its mutations: one that starts a sign-in (`{
-redirectTo }` to `{ redirect, state }`), one that completes it (`{ code, state
-}` to tokens) and `refreshSession` (`{ refreshToken }` to tokens). Its React
+the client calls its mutations: one that starts a sign-in (`{ redirectTo }` to
+`{ redirect, state }`), one that completes it (`{ code, state }` to tokens),
+`refreshSession` (`{ refreshToken }` to tokens) and `signOut` (`{ refreshToken }`). Its React
 hooks and browser session manager do not run in a data module. Call the
 mutations with `cx.mutation`, open `redirect` with `openAuthSession` (it and
 `authCallback` are declared for every app in `app.contract.d.ts`), keep the
@@ -2543,7 +2558,7 @@ cookie. The mutations' names are the deployment's:
 const SESSION = 'example.session';
 export const grants = [`net.websocket ${CONVEX}`, 'auth.session https://accounts.google.com', `secret.keep ${SESSION}`].join('\n');
 
-// a source of `sources`
+// sources of `sources`
 signIn: async (_a, store) => {
   const callback = authCallback(), mine = crypto.randomUUID();
   const started = await cx.mutation(api.auth.startSignInWithGoogle, { redirectTo: `${callback}?state=${mine}` });
@@ -2556,6 +2571,18 @@ signIn: async (_a, store) => {
   cx.setAuth(done.tokens.accessToken);
   return { ok: true, error: '' };
 },
+signOut: async (_a, store) => {
+  const refreshToken = store.get(SESSION);
+  store.forget(SESSION);
+  cx.setAuth(undefined);
+  if (refreshToken === null) return { ok: true, error: '' };
+  try {
+    await cx.mutation(api.auth.signOut, { refreshToken });
+    return { ok: true, error: '' };
+  } catch {
+    return { ok: false, error: 'Signed out here; the server could not confirm it.' };
+  }
+},
 ```
 
 - **The state goes in `redirectTo`.** `openAuthSession` completes only on a
@@ -2564,12 +2591,19 @@ signIn: async (_a, store) => {
   a state drawn in data code and written there comes back.
 - **The code is `convexAuthCode`,** not `code`: an empty code is
   `INVALID_CODE`.
-- **Resuming and signing out.** At launch, once `live.status` is `ready`, a
-  source sends `refreshSession` with the kept token, keeps the new refresh
-  token and calls `cx.setAuth`; a reply with no new tokens means the session
-  ended, so it forgets the kept one (`store.forget`). Renew the same way when
-  `live.authError` says the token expired. To sign out, forget the kept token,
-  call the deployment's sign-out mutation, then `cx.setAuth(undefined)`.
+- **Resuming and signing out.** Mark `live` `transient` so native relaunches
+  start at `connecting` rather than the previous launch's kept `ready` status,
+  which would fire a launch resume task before the socket opens. Once
+  `live.status` is `ready`, a source sends `refreshSession` with the kept
+  token, keeps the new refresh token and calls `cx.setAuth`; a reply with no
+  new tokens means the session ended, so it forgets the kept one
+  (`store.forget`). Renew the same way when `live.authError` says the token
+  expired. To sign out, read the kept refresh token before forgetting it,
+  because the deployment's `signOut` mutation takes `{ refreshToken }`. End the
+  local session first by forgetting the token (`store.forget(SESSION)`) and
+  clearing the client's auth (`cx.setAuth(undefined)`), then ask the server to
+  revoke the token you read. A failed revocation is reported and changes
+  nothing locally, since the session here is already over.
 - **A drive needs a fixed origin.** Convex Auth checks `redirectTo`'s origin
   against its allowed redirect origins, and the driver picks a new port each
   run: drive with `agent web --port 3000` (or `EXACT_PORT`) and allow
@@ -2578,11 +2612,12 @@ signIn: async (_a, store) => {
   Declare `auth.callback https://app.example/auth/return` and allow its origin
   in Convex. Use only an HTTPS callback for this flow: `authCallback()` prefers
   a declared custom scheme when one is present. Apple requires iOS 17.4 or
-  macOS 14.4 and the callback host's `webcredentials` association. Android uses
-  Auth Tab when supported, otherwise the callback's verified App Link; HTTP
-  loopback still answers 501. The [HTTPS callback setup](#https-callbacks) describes
-  the signing identities and association files. Native Google approval and
-  token rotation still need a check against the app's real Convex deployment.
+  macOS 14.4 and the callback host's `webcredentials` association (the signed
+  application identifier for devices and macOS; add `SIMULATORX.<bundle id>`
+  for iOS simulators). Android uses Auth Tab when supported, otherwise the callback's
+  verified App Link; HTTP loopback still answers 501. The [HTTPS callback
+  setup](#https-callbacks) describes the signing identities and association
+  files.
 
 ### Supabase
 
@@ -3647,7 +3682,12 @@ beneath (`nav = go(nav, url)` pops to it), or, with no handler, the runner pops 
 router itself, as `nav = back(nav)` would (LLP 1115 D5). On the web the browser's
 Forward and a `link` to a declared route do the same with no handler: the runner goes
 there itself, as `nav = go(nav, url)` would (LLP 1115.000 D4.3); a native host's link
-still needs the handler. A native host's Forward goes to the nearest location that Back
+still needs the handler. A web page with no navigation root is a document: its link is a
+new visit, as `nav = push(nav, url)` would make, and a new history entry, however often its
+address was visited, and Back and Forward return to each entry's own visit. A move to
+another path there closes an open `popover="auto"`, a menu included, as a browser's load of
+that page shows none; a `popover="manual"` and a `dialog` stay until their own controls
+close them, and a move to another query or fragment closes nothing. A native host's Forward goes to the nearest location that Back
 left, as a browser's does. When the handler's `go` pops to an earlier visit at that
 location, the visits it pops are not offered to a later Forward. A web page reloaded on a deep route launches with the page's
 earlier visits beneath it, as the runner's own `go` to each in turn leaves them, so the
@@ -3866,7 +3906,7 @@ is drawn. A new source that fails for good leaves the picture empty, not showing
 The `error` comes with a `message` that says why (`error=failed` runs `action failed(message:
 string)`; `error=failed("icon")` passes `"icon"` before it). Natively the
 message is the reason (`HTTP 404`, `Could not connect to the server.`, `not an image
-format this host decodes`), and a link it quotes has no query; the browser gives none, so the web says `the image did
+format this host decodes`, or on the painted hosts `too large for the image budget: needs N bytes, budget M` when a decode exceeds the image session's budget), and a link it quotes has no query; on the painted hosts each terminal raster refusal also writes one redacted `image <source>: <reason>` line to the session journal per source assignment; the browser gives none, so the web says `the image did
 not load`. On every native host a download that asking again may mend (the network, a lookup, TLS, a timeout, the spool,
 a 5xx, 408 or 429, an empty body) is asked again while the picture is on screen, after 1, 2, 4, 8, 16 and 30 s
 and never sooner than `Retry-After`, so its `error` comes once those are spent (about a minute of
@@ -8851,7 +8891,7 @@ go back from fails),
 node holding the keyboard focus), `expect layout "id" width|height ==|<=|>= n` (its laid-out
 size in points, from the box `layout <target>` prints: `expect layout "status-mark" height <= 24`
 fails for a glyph a column stretched), `expect text "id" == "…"`
-(the node's text; a control's value, so a `select` reads its chosen value, not its
+(the node's text, and for a `text` that holds runs its own value then theirs; a control's value, so a `select` reads its chosen value, not its
 options, and a checkbox with a `checked` binding `true` or `false`; else its descendants' — a button's label — else a field's value), and
 `expect state name == <literal>`, where `name` may go on into a record's fields
 (`board.active.present`) or a list index (`rows.0`). A literal is a number (negative
