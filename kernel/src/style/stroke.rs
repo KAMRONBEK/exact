@@ -1,6 +1,7 @@
 //! `-webkit-text-stroke`, the Compat Standard's shorthand (LLP 1077 D7): one
 //! value to its width and colour rows, each row taking its part, as
-//! `box-shadow` once did for its four (LLP 1064 D1).
+//! `box-shadow` once did for its four (LLP 1064 D1). The width is a
+//! `<line-width>`, so `thin`, `medium` and `thick` count as widths.
 
 use super::{parse_pixel_length, Color, ColorValue};
 
@@ -15,8 +16,8 @@ pub fn link() {
     let _ = LINKED.set(grammar);
 }
 
-/// `<length> <color>?` in either order, the length in `px` (unitless zero);
-/// no colour is `currentcolor` (`None`).
+/// `<line-width> <color>?` in either order: a length in `px` (unitless zero)
+/// or `thin`, `medium`, `thick` (1, 3, 5 px); no colour is `currentcolor` (`None`).
 pub(crate) fn parse(text: &str) -> Result<(f32, Option<ColorValue>), &'static str> {
     #[cfg(target_arch = "wasm32")]
     return LINKED
@@ -49,7 +50,7 @@ fn grammar(text: &str) -> Result<(f32, Option<ColorValue>), &'static str> {
         words.push(&text[s..]);
     }
     for word in words {
-        if let Some(n) = parse_pixel_length(word) {
+        if let Some(n) = parse_pixel_length(word).or_else(|| line_width_keyword(word)) {
             if width.replace(n).is_some() {
                 return Err("one width");
             }
@@ -75,6 +76,14 @@ fn grammar(text: &str) -> Result<(f32, Option<ColorValue>), &'static str> {
     Ok((width, color.flatten()))
 }
 
+/// The `<line-width>` keywords, at the sizes Chrome gives them.
+fn line_width_keyword(word: &str) -> Option<f32> {
+    [("thin", 1.0), ("medium", 3.0), ("thick", 5.0)]
+        .into_iter()
+        .find(|(k, _)| word.eq_ignore_ascii_case(k))
+        .map(|(_, n)| n)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -87,9 +96,14 @@ mod tests {
         assert!(matches!(c, Some(ColorValue::LightDark(..))));
         assert_eq!(parse("1px").unwrap(), (1.0, None));
         assert_eq!(parse("0 currentcolor").unwrap(), (0.0, None));
+        assert_eq!(parse("thin").unwrap(), (1.0, None));
+        let red = Some(ColorValue::Fixed(Color::parse("red").unwrap()));
+        assert_eq!(parse("MEDIUM red").unwrap(), (3.0, red));
+        assert_eq!(parse("red Thick").unwrap(), (5.0, red));
         for (text, says) in [
             ("#000", "width"),
             ("1px 2px", "one width"),
+            ("thin 2px", "one width"),
             ("-1px", "negative"),
             ("1px red blue", "colour"),
         ] {
