@@ -268,6 +268,37 @@ impl Lowerer<'_> {
         self.replace_arms(stacks, &mut Vec::new())
     }
 
+    /// Refuses a runtime family of an enum type that can name a declared
+    /// font: like a string state's, its value reaches the host unresolved and
+    /// would be looked up as an installed family, but here the compiler knows
+    /// the names.
+    pub(super) fn enum_family_bundled(&self, ty: &Ty, span: Span) -> Result<(), LowerError> {
+        let e = match ty {
+            Ty::Option(inner) => &**inner,
+            ty => ty,
+        };
+        let Ty::Enum(e) = e else {
+            return Ok(());
+        };
+        let mut bundled = false;
+        for value in &e.values {
+            family_arms(&Expr::Str(value.clone(), span), &mut |name, _| {
+                bundled |= self
+                    .declared_fonts
+                    .keys()
+                    .any(|declared| declared.eq_ignore_ascii_case(name));
+            })?;
+        }
+        if bundled {
+            return err(
+                "lower-font-runtime-bundled",
+                "a runtime `font-family` string may name installed or generic families only; use a literal choice for a bundled font",
+                span,
+            );
+        }
+        Ok(())
+    }
+
     pub(super) fn literal_arms(e: &Expr) -> bool {
         match e {
             Expr::Str(..) => true,

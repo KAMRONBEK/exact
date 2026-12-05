@@ -744,6 +744,19 @@ fn a_runtime_number_is_not_a_family_list() {
 }
 
 #[test]
+fn an_enum_family_that_names_a_bundled_font_is_refused() {
+    for (ty, init) in [
+        ("enum<\"Arial\", \"Fixture Sans\">", "\"Arial\""),
+        ("option<enum<\"Arial\", \"fixture sans, serif\">>", "none"),
+    ] {
+        refusal(
+            &format!("{DECLARATION}component App\n  state family: {ty} = {init}\n  view\n    text \"x\" font-family=family\n"),
+            "lower-font-runtime-bundled",
+        );
+    }
+}
+
+#[test]
 fn a_runtime_string_does_not_substitute_an_installed_face_for_a_bundled_literal() {
     refusal(
         &format!("{DECLARATION}component App\n  state family = \"Arial\"\n  state on = false\n  view\n    text \"x\" font-family=(on ? \"Fixture Sans\" : family)\n"),

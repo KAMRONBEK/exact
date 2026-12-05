@@ -1278,6 +1278,7 @@ impl<'a> Lowerer<'a> {
                     {
                         return err("lower-attr-type", "`font-family` needs a string", a.span);
                     }
+                    self.enum_family_bundled(&ty, a.span)?;
                     bindings.push(style_row(StyleId::FontFamily, code, a.written));
                     return Ok(());
                 }
