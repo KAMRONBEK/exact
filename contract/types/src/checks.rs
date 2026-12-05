@@ -15,6 +15,10 @@ mod open_url;
 mod permission;
 mod pickers;
 mod sounds;
+#[cfg(test)]
+mod string_commands;
+#[cfg(test)]
+mod tests;
 mod transfer;
 
 /// Whether a roster parameter admits `t`. The roster table spells three
@@ -1045,21 +1049,24 @@ pub(super) fn check_command(
 /// `setRootFontSize(px)`, a number of CSS pixels, `setRootFontSize("125%")`,
 /// a percentage of the host's size that follows it (LLP 1121 D6), or
 /// `setRootFontSize("medium")`, CSS's keyword for the host's own size (LLP
-/// 1069.000 D3). A size the source spells as zero or less, or a string that
-/// is neither, is refused here; a computed one, when it runs.
+/// 1069.000 D3). A size the source spells as zero or less, or a string or
+/// enum value that is neither, is refused here; a computed one, when it runs.
 fn root_font_size_args(
     args: &[Expr],
     scope: &Scope,
     shapes: &Shapes,
     span: Span,
 ) -> Result<(), TypeError> {
+    let size = |s: &str| s == "medium" || exact_num::css_percent(s).is_some();
     let fits = match args {
-        [Expr::Str(s, _)] => s == "medium" || exact_num::css_percent(s).is_some(),
+        [Expr::Str(s, _)] => size(s),
         [Expr::Number(n, _)] => *n > 0.0,
-        [arg] => matches!(
-            infer(arg, scope, shapes)?,
-            Ty::Number | Ty::String | Ty::Enum(_)
-        ),
+        // An enum's values are known here, so each is checked as a literal is.
+        [arg] => match infer(arg, scope, shapes)? {
+            Ty::Number | Ty::String => true,
+            Ty::Enum(e) => e.values.iter().all(|v| size(v)),
+            _ => false,
+        },
         _ => false,
     };
     if fits {
@@ -1462,109 +1469,5 @@ fn style_value(e: &Expr, scope: &Scope, shapes: &Shapes) -> Result<Ty, TypeError
         Some(t) => Ok(t),
         None if dimension(&ta) && dimension(&tb) => Ok(Ty::Unknown),
         None => Err(disagree(e, &ta, &tb, shapes)),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{can_unify, Ty};
-
-    #[test]
-    fn compatibility_preserves_unknowns_nested_types_and_action_wildcards() {
-        let atoms = vec![
-            Ty::Number,
-            Ty::String,
-            Ty::Bool,
-            Ty::Unit,
-            Ty::Unknown,
-            Ty::Record("A".into()),
-            Ty::Record("B".into()),
-            Ty::Action(vec![]),
-        ];
-        let mut types = atoms.clone();
-        for t in &atoms {
-            types.push(Ty::Option(Box::new(t.clone())));
-            types.push(Ty::List(Box::new(t.clone())));
-            types.push(Ty::Action(vec![t.clone()]));
-            types.push(Ty::Option(Box::new(Ty::List(Box::new(t.clone())))));
-            for u in &atoms {
-                types.push(Ty::Action(vec![t.clone(), u.clone()]));
-            }
-        }
-        for a in &types {
-            for b in &types {
-                assert_eq!(can_unify(a, b), a.unify(b).is_some(), "{a:?} / {b:?}");
-            }
-        }
-    }
-}
-
-/// The commands that take a string take an enum's value too, as the rest
-/// do: an enum is a string when it runs. A number or bool stays refused.
-#[cfg(test)]
-mod string_commands {
-    const CALLS: [(&str, &str); 9] = [
-        ("setRangeText(v, v)", "type-set-range-text"),
-        ("setRangeText(v, v, 0, 0, v)", "type-set-range-text"),
-        ("showPopover(v)", "type-popover-command"),
-        ("togglePopover(v, source=v)", "type-popover-command"),
-        ("hidePopover(v)", "type-popover-command"),
-        ("setMode(v, v)", "type-set-mode"),
-        ("setRootFontSize(v)", "type-root-font-size"),
-        ("observe(v, A(k=\"x\"), v)", "type-observe"),
-        ("observeFeedback(v, v)", "type-observe"),
-    ];
-
-    fn check(ty: &str, init: &str, call: &str) -> Result<(), String> {
-        let src = format!(
-            "shape A
-  k: string
-
-component App
-  state v: {ty} = {init}
-  action go
-    {call}
-  view
-    button press=go
-      text \"go\"
-"
-        );
-        let file = contract_syntax::parse(&src).unwrap();
-        crate::check(&file, |_| false)
-            .map(|_| ())
-            .map_err(|e| e.id.to_string())
-    }
-
-    #[test]
-    fn an_enum_is_a_string_argument() {
-        let mut refused = Vec::new();
-        for (call, _) in CALLS {
-            for (ty, init) in [
-                ("string", "\"end\""),
-                ("enum<\"end\", \"medium\">", "\"end\""),
-            ] {
-                if let Err(id) = check(ty, init, call) {
-                    refused.push(format!("{call} with {ty}: {id}"));
-                }
-            }
-        }
-        assert!(refused.is_empty(), "{refused:#?}");
-    }
-
-    #[test]
-    fn a_number_or_bool_is_still_refused() {
-        for (call, id) in CALLS {
-            if call.starts_with("setRootFontSize") {
-                assert_eq!(check("bool", "true", call), Err(id.to_string()), "{call}");
-                continue;
-            }
-            for (ty, init) in [("number", "1"), ("bool", "true")] {
-                assert_eq!(
-                    check(ty, init, call),
-                    Err(id.to_string()),
-                    "{call} with {ty}"
-                );
-            }
-        }
     }
 }
