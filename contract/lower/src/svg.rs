@@ -490,6 +490,9 @@ impl Lowerer<'_> {
                 }
                 css.push('}');
             }
+            // Declared even when refused (empty, not in the plan): its uses say no more.
+            let none = Keyframes(std::sync::Arc::from([]));
+            self.keyframes.insert(decl.name.clone(), none);
             if !ok {
                 continue;
             }
