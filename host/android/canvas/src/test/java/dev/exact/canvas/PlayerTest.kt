@@ -21,6 +21,7 @@ import org.robolectric.annotation.Implements
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class PlayerTest {
     private fun f(value: Int) = value.toFloat().toRawBits()
+    private fun f(value: Float) = value.toRawBits()
     private val identity = intArrayOf(1, f(1), 0, 0, f(1), 0, 0)
     private fun rect(y: Int) = intArrayOf(0, f(y), f(200), f(40)) + IntArray(8)
     private fun blur(y: Int) = intArrayOf(42, 1, 0, f(8)) + rect(y)
@@ -139,23 +140,36 @@ class PlayerTest {
         }
     }
 
+    /** Four materials, the last three under a rotation, a scale and a fractional translation, the third also inside
+     * a CSS `filter` (op 53), so a reused node is drawn under a shift other than the one it was built under. */
+    private fun transformedMaterials(): IntArray {
+        val material = { y: Int -> blur(y) + intArrayOf(2, 0x40FFFFFF) + rect(y) }
+        val (cos, sin) = Math.cos(Math.toRadians(10.0)).toFloat() * 1.2f to Math.sin(Math.toRadians(10.0)).toFloat() * 1.2f
+        return stackedMaterials(0) + material(10) +
+            intArrayOf(1, f(cos), f(sin), f(-sin), f(cos), f(3.5f), f(2.25f)) + material(40) +
+            intArrayOf(53, 8, f(0), f(60), f(200), f(140), 1, 0, f(2), f(2)) + material(70) + intArrayOf(54) +
+            material(100)
+    }
+
     @Test fun reusedBackdropsDrawTheSamePixels() {
-        val ops = stackedMaterials(4)
-        fun draw(reuse: Boolean): IntArray {
+        fun draw(ops: IntArray, reuse: Boolean): IntArray {
             val player = Player(emptyMap()).apply { width = 200; height = 200; reuseBuiltBackdrops = reuse }
             val page = RenderNode("page").apply { setPosition(0, 0, 200, 200) }
             player.replay(page.beginRecording(), IntBuffer.wrap(ops), 0, ops.size)
             page.endRecording()
+            assertEquals("builds, reuse $reuse", if (reuse) 4 else 15, player.backdropBuildsForTest)
             val out = IntArray(200 * 200)
             pixels(page) { it.getPixels(out, 0, 200, 0, 0, 200, 200) }
             return out
         }
-        val reused = draw(true); val rebuilt = draw(false)
-        assertTrue("the materials blurred nothing", reused.toSet().size > 8)
-        var worst = 0
-        for (k in reused.indices) for (shift in intArrayOf(0, 8, 16, 24))
-            worst = maxOf(worst, Math.abs(((reused[k] ushr shift) and 0xff) - ((rebuilt[k] ushr shift) and 0xff)))
-        assertEquals("reused and rebuilt backdrops differ by up to $worst a channel", 0, worst)
+        for ((name, ops) in listOf("stacked" to stackedMaterials(4), "transformed" to transformedMaterials())) {
+            val reused = draw(ops, true); val rebuilt = draw(ops, false)
+            assertTrue("$name: the materials blurred nothing", reused.toSet().size > 8)
+            var worst = 0
+            for (k in reused.indices) for (shift in intArrayOf(0, 8, 16, 24))
+                worst = maxOf(worst, Math.abs(((reused[k] ushr shift) and 0xff) - ((rebuilt[k] ushr shift) and 0xff)))
+            assertEquals("$name: reused and rebuilt backdrops differ by up to $worst a channel", 0, worst)
+        }
     }
 
     @Test fun aStationaryClipContainsTheMovingGroupAndItsRetainedRows() {
