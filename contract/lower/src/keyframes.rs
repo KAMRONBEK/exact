@@ -547,6 +547,17 @@ impl Constant<'_> {
                         asm.bool(descending).call(f).drop_local();
                         return Some(listed);
                     }
+                    // `x.length` of a record reads its `length` field, as
+                    // `expr.rs` lowers it and the checker types it.
+                    if let (Stdlib::Length, [value]) = (f, args.as_slice()) {
+                        if let Ty::Record(shape) = self.emit(asm, value, scope, locals)? {
+                            let (index, ty) = self.shapes.field(&shape, "length")?;
+                            asm.field(index as u16);
+                            return Some(ty.clone());
+                        }
+                        asm.call(f);
+                        return Some(Ty::Number);
+                    }
                     // Infer from operand types without expanding function bodies.
                     let mut typed = Scope::default();
                     let mut arguments = Vec::new();

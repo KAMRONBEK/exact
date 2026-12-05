@@ -569,6 +569,26 @@ component App
 }
 
 #[test]
+fn a_keyframe_reads_a_records_length_field() {
+    let source = r#"shape Span
+  length: number
+fn far(s: Span): string = `${s.length}px 0px`
+fn half(): number = [1, 2].length / 4
+keyframes slide
+  from opacity=half()
+  to translate=far(Span(length=40))
+component App
+  view
+    view animation="slide 1s linear both"
+"#;
+    let plan = contract::compile(source).unwrap();
+    assert_eq!(
+        plan.str(plan.keyframes[0].css),
+        "0%{opacity:0.5;}100%{translate:40px 0px;}"
+    );
+}
+
+#[test]
 fn keyframe_records_refuse_invalid_fields_and_runtime_inputs() {
     for (value, reason) in [
         ("Cell(x=0.25)", "a field is never defaulted"),
