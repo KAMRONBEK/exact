@@ -1371,6 +1371,8 @@ pub(crate) fn flex_component(value: &Expr, index: usize) -> Result<Expr, LowerEr
             **none = flex_component(none, index)?;
         }
         Expr::Let { body, .. } => **body = flex_component(body, index)?,
+        // A literal given to an inline `enum<…>` prop, which expansion ascribes.
+        Expr::Typed(inner, ..) => out = flex_component(inner, index)?,
         Expr::Str(text, span) => {
             let number = |s: &str| s.parse::<f64>().ok().filter(|n| n.is_finite() && *n >= 0.0);
             let (grow, shrink, basis) = match text.trim() {

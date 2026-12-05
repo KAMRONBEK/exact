@@ -98,7 +98,7 @@ pub(crate) fn component(value: &Expr, name: &str, index: usize) -> Result<Expr, 
         Expr::Number(n, span) if name == "column-count" && *n < 1.0 => {
             return err("lower-attr-value", "`column-count` is a positive integer or `auto`", *span);
         }
-        _ if longhand && !matches!(value, Expr::Ternary(..) | Expr::Match { .. } | Expr::Let { .. }) => {}
+        _ if longhand && !matches!(value, Expr::Ternary(..) | Expr::Match { .. } | Expr::Let { .. } | Expr::Typed(..)) => {}
         Expr::Str(text, span) if name == "columns" => {
             out = columns(text, *span)?[index].clone();
         }
@@ -116,6 +116,8 @@ pub(crate) fn component(value: &Expr, name: &str, index: usize) -> Result<Expr, 
             **none = component(none, name, index)?;
         }
         Expr::Let { body, .. } => **body = component(body, name, index)?,
+        // A literal given to an inline `enum<…>` prop, which expansion ascribes.
+        Expr::Typed(inner, ..) => out = component(inner, name, index)?,
         Expr::Str(text, span) => {
             if name == "text-decoration" {
                 out = Expr::Str(decoration(text, *span)?[index].clone(), *span);

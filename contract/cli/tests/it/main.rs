@@ -87,6 +87,7 @@ mod drag_names;
 mod drag_out;
 mod duo_lab;
 mod entropy;
+mod enum_prop_literals;
 mod fetch_faults;
 mod first;
 mod fixed_beside;

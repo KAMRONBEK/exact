@@ -140,6 +140,8 @@ fn split(value: &Expr) -> Result<[Expr; 3], ()> {
                 span: *span,
             },
         })),
+        // A literal given to an inline `enum<…>` prop, which expansion ascribes.
+        Expr::Typed(inner, ..) => split(inner),
         _ => Err(()),
     }
 }
