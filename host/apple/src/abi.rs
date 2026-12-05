@@ -1440,5 +1440,9 @@ mod canvas_image_tests;
 #[path = "abi/launch_layout_tests.rs"]
 mod launch_layout_tests;
 
+#[cfg(test)]
+#[path = "activation_timer_tests.rs"]
+mod activation_timer_tests;
+
 #[path = "abi_collections.rs"]
 mod collections;

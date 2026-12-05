@@ -491,10 +491,10 @@ pub(super) fn root_slot(
     )
     .map_err(|e| format!("slot {}: {e}", plan.str(r.name)))?;
     let ty = serde_json::to_string(&type_code(plan, r.ty)).unwrap();
-    // A persisted slot starts from the store's value where it fits, and is
-    // kept after each commit (LLP 1116 D5, persist.js). Its type names an
-    // enum's members, so a stored member the app no longer declares does not
-    // fit, as the runner's `conforms` has it.
+    // A persisted slot starts from the store's value where it fits; a key absent at
+    // launch stays absent until a standing commit leaves the slot at another storable
+    // value (LLP 1116 D5, persist.js). Its type names an enum's members, so a stored
+    // member the app no longer declares does not fit, as the runner's `conforms` has it.
     let quoted = serde_json::to_string(plan.str(r.name)).unwrap();
     let scope = if r.persist == exact_plan::PersistScope::Window {
         ",true"

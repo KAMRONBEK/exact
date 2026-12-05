@@ -602,6 +602,7 @@ impl<D: DataSource> Presenter<D> {
         #[cfg(not(windows))]
         let (backend, painter) = painter.open().map_err(HostError::Painter)?;
         let mut images = (services.open_images)(assets.clone());
+        images.enable_journal();
         images.fit(viewport, scale);
         let (mut host, error) = Host::boot_decoded(
             decoded,
@@ -646,6 +647,9 @@ impl<D: DataSource> Presenter<D> {
             }
         }
         images.enable_decode();
+        for line in images.take_journal() {
+            host.log(line);
+        }
         // Initial selected layout and asset metadata/integrity accepted.
         // Decoded pixels and their natural dimensions arrive together later.
         // Only now may the app's queued requests reach its executor.

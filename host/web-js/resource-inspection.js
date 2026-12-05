@@ -48,7 +48,6 @@ export function resourceInspection(enabled, now) {
       if (!enabled) return;
       const at = now(), f = r.failures ??= { count: 0, first: at, last: at };
       f.count++; f.last = at;
-      console.error(`exact: resource ${r.name} failed: ${r.error ?? 'it failed'}`);
     },
   };
 }

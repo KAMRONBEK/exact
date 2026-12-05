@@ -569,12 +569,13 @@ component App
 }
 
 /// An element has a mark once when the node table and the document both give it: the paint summary's policy
-/// mark, and a link's `data-view`, which the table holds as the link's template is built with it.
+/// mark, and a link's `data-view` and a pressable's `data-exact-on`, which the table holds as its template does.
 #[test]
 fn a_mark_the_node_table_and_the_document_both_give_is_written_once() {
     for (src, mark) in [
         ("component App\n  state items = [\"a\"]\n  view\n    list virtualized=true height=300\n      for item in items key=item\n        text item\n", "data-exact-policy"),
         ("component App\n  view\n    link href=\"/x\"\n      text \"x\"\n", "data-view"),
+        ("component App\n  action go\n  view\n    button \"Go\" press=go\n", "data-exact-on"),
     ] {
         let host = host(src, Says(""), "/");
         let table = format!(

@@ -2,6 +2,22 @@
 //! tells the renderers and the runtime about a route before any answer.
 use exact_plan::Plan;
 
+/// Each route's render and activation policy, for the renderers (LLP 1048.003 D5).
+pub(super) fn route_policies(plan: &Plan) -> String {
+    plan.routes
+        .iter()
+        .map(|r| {
+            format!(
+                "[\"{}\",\"{}\",{}]",
+                r.render.name(),
+                r.activate.name(),
+                r.notfound as u8
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
 /// Build routes: their locations or enumeration calls, as JSON (LLP 1048.003
 /// D5). The not-found document's location is `/404.html`, as on the render
 /// host (`exact_web::document::build_locations`).

@@ -1300,6 +1300,24 @@ impl<D: DataSource> Presenter<D> {
         }
     }
 
+    /// The authored Back controls the Up arrow stands for on `route` (the
+    /// header items in neither of the bar's lists).
+    pub(super) fn bar_back_controls(
+        &self,
+        route: ViewId,
+        sheet: bool,
+    ) -> impl Iterator<Item = ViewId> + '_ {
+        (self.host.bars().routes.iter())
+            .find(move |r| r.sheet == sheet && r.route == route)
+            .into_iter()
+            .flat_map(|r| {
+                let shape = &r.shape;
+                (shape.items.iter())
+                    .copied()
+                    .filter(|i| !shape.leading.contains(i) && !shape.trailing.contains(i))
+            })
+    }
+
     /// The bar's target that stands for the authored node `id`: a header's
     /// button or a tab by its own node (or a node inside it), and the Up
     /// arrow by the Back control it stands for on a pushed route (the item
@@ -1314,16 +1332,7 @@ impl<D: DataSource> Presenter<D> {
         };
         let up = active_top
             .filter(|s| s.plan.up)
-            .and_then(|s| {
-                let bars = self.host.bars();
-                (bars.routes.iter()).find(|r| r.sheet == sheet_open && r.route == s.plan.route)
-            })
-            .is_some_and(|route| {
-                let shape = &route.shape;
-                (shape.items.iter())
-                    .filter(|i| !shape.leading.contains(i) && !shape.trailing.contains(i))
-                    .any(|i| stands(*i))
-            });
+            .is_some_and(|s| self.bar_back_controls(s.plan.route, sheet_open).any(stands));
         self.bar_channels().iter().copied().find_map(|which| {
             let (targets, _) = self.bar_targets(which)?;
             (targets.iter().copied())

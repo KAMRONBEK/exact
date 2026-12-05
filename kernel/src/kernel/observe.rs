@@ -201,7 +201,7 @@ impl Observations {
     /// Measure again the readers of `owner`'s band, the session's for `None`,
     /// and every box that ignores, since a change to a band or a keyboard can
     /// move what any of them takes.
-    pub(super) fn invalidate_band(&mut self, owner: Option<u32>) {
+    pub(crate) fn invalidate_band(&mut self, owner: Option<u32>) {
         self.readouts.retain(|_, r| r.owner != owner);
         self.takings.measured.clear();
     }
@@ -581,7 +581,9 @@ impl Kernel {
                 .unwrap_or(0)
         };
         let arena = &self.arena;
-        let quiet = arena.readers.observers.is_empty() && arena.ignoring.is_empty();
+        let quiet = arena.readers.observers.is_empty()
+            && arena.ignoring.is_empty()
+            && !has_transparent_owner(arena);
         if quiet && !super::bar::slotted(arena) {
             // Nothing under `slot` reads, ignores or has slots past what it observes, so
             // nothing there is unsettled, and no scroller passes the area
@@ -590,6 +592,8 @@ impl Kernel {
             let others: Vec<u32> = others.collect();
             self.arena.observations.unsettled = others;
             self.arena.observations.ranges.clear();
+            self.arena.observations.passing.clear();
+            self.arena.observations.passing_keyboard.clear();
             return Ok(());
         }
         let tolerance = 0.5 / self.arena.display_scale.unwrap_or(1.0);
@@ -974,30 +978,46 @@ impl Kernel {
     /// that comes to take the band leaves its content's frames where they were.
     fn check_scrollers(&mut self) {
         let arena = &self.arena;
-        let container =
-            |s: u32| ignore::edges(arena, s, crate::generated::SafeAreaIgnore::Container);
-        let scrollers = (arena.ignoring.iter())
-            .filter(|&s| container(s).contains(&true) && scroll_view(arena, s));
-        let ranges = scrollers.map(|s| (s, crate::scroll_extent::scroll_ranges(arena, s)));
+        let transparent = has_transparent_owner(arena);
+        let mut candidates: Vec<u32> = (arena.ignoring.iter())
+            .filter(|&s| scroll_view(arena, s))
+            .collect();
+        if transparent {
+            for s in arena.reach_slots.0.iter() {
+                if matches!(
+                    super::area::holder(arena, s),
+                    super::area::Holder::Owner(o) if super::block::transparent_bar(arena, o)
+                ) && !candidates.contains(&s)
+                {
+                    candidates.push(s);
+                }
+            }
+        }
+        let container = |s: u32| scroller_container_ignored_candidates(arena, s);
+        let ranges = candidates
+            .iter()
+            .copied()
+            .filter(|&s| container(s).contains(&true))
+            .map(|s| (s, crate::scroll_extent::scroll_ranges(arena, s)));
         self.arena.observations.ranges = ranges.collect();
         self.arena.observations.ranges_pass = self.arena.last_pass();
         let arena = &self.arena;
         let observations = &arena.observations;
-        if arena.ignoring.is_empty()
+        if candidates.is_empty()
             && observations.passing.is_empty()
             && observations.passing_keyboard.is_empty()
         {
             return;
         }
         let (mut moved, mut keyboard) = (Vec::new(), Vec::new());
-        for s in arena.ignoring.iter().filter(|&s| scroll_view(arena, s)) {
+        for &s in &candidates {
             let space = band_at(self, s);
             let passes = space
                 .band
                 .map_or([false; 4], |b| passed(arena, s, &space, b));
             // Every edge it can pass, compared exactly, as small moves on several edges add up
             // in what a reader observes, which the solve's tolerance then governs
-            let named = ignore::edges(arena, s, crate::generated::SafeAreaIgnore::Container);
+            let named = scroller_container_ignored(arena, s, &space);
             let carried = match named.contains(&true) {
                 true => super::area::carried(arena, s, &space),
                 false => [[0.0; 2]; 4],
@@ -1015,7 +1035,7 @@ impl Kernel {
             }
         }
         // A scroller that stopped ignoring or scrolling passes nothing
-        let gone = |s: &u32| !arena.ignoring.contains(*s) || !scroll_view(arena, *s);
+        let gone = |s: &u32| !candidates.contains(s);
         let stopped = (observations.passing.keys()).filter(|s| gone(s));
         moved.extend(stopped.map(|&s| (s, Default::default())));
         let stopped = (observations.passing_keyboard.iter()).filter(|s| gone(s));
@@ -1335,4 +1355,38 @@ pub(super) fn check_band(
         return Err(LayoutError::InvalidEnv.into());
     }
     provenance::check(contributions)
+}
+
+fn has_transparent_owner(arena: &NodeArena) -> bool {
+    arena
+        .blocks
+        .roots()
+        .any(|s| super::block::owns(arena, s) && super::block::transparent_bar(arena, s))
+}
+
+fn scroller_container_ignored_candidates(arena: &NodeArena, slot: u32) -> [bool; 4] {
+    let mut ignored = ignore::edges(arena, slot, crate::generated::SafeAreaIgnore::Container);
+    if matches!(
+        super::area::holder(arena, slot),
+        super::area::Holder::Owner(o) if super::block::transparent_bar(arena, o)
+    ) {
+        ignored[0] = true;
+    }
+    ignored
+}
+
+fn scroller_container_ignored(arena: &NodeArena, slot: u32, space: &Space) -> [bool; 4] {
+    let mut ignored = ignore::edges(arena, slot, crate::generated::SafeAreaIgnore::Container);
+    if space
+        .owner
+        .is_some_and(|o| super::block::transparent_bar(arena, o))
+    {
+        let reserved = space
+            .band
+            .is_some_and(|b| super::area::area_reserving(arena, slot, space, b).1[0]);
+        if !reserved {
+            ignored[0] = true;
+        }
+    }
+    ignored
 }

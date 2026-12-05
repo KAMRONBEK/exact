@@ -29,7 +29,7 @@
 // nothing of the new until it has run the update.
 
 import { hold, within } from './focus.js';
-import { rt as Link } from './rt-link.js';
+import { rt as Link, probe } from './rt-link.js';
 import { rowKey } from './rows.js';
 import { shownStacks, holdRoutes } from './navigation.js';
 
@@ -230,7 +230,7 @@ function inspect(queue, scrollIds) {
       if (Array.isArray(n.$sharedProp)) {
         const [e, f] = n.$sharedProp;
         let v;
-        try { v = (Link.untracked ?? (g => g()))(f); } catch { return { old: new Map(), ranges: [], tabAttrs: new Map() }; }
+        try { v = (Link.untracked ?? (g => g()))(!globalThis.__exactProduction ? () => probe(f) : f); } catch { return { old: new Map(), ranges: [], tabAttrs: new Map() }; }
         const prev = e.isConnected ? e.getAttribute('data-shared-element') || null : null;
         const next = v == null ? null : String(v) || null;
         if (prev !== next) {
@@ -245,7 +245,7 @@ function inspect(queue, scrollIds) {
     if (n.$tabAttr) {
       const [e, name, f] = n.$tabAttr;
       let v;
-      try { v = (Link.untracked ?? (g => g()))(f); } catch { return { old: new Map(), ranges: [], tabAttrs: new Map() }; }
+      try { v = (Link.untracked ?? (g => g()))(!globalThis.__exactProduction ? () => probe(f) : f); } catch { return { old: new Map(), ranges: [], tabAttrs: new Map() }; }
       let map = tabAttrs.get(e);
       if (!map) tabAttrs.set(e, (map = new Map()));
       map.set(name, v == null ? null : String(v));

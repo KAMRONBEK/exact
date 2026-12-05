@@ -3,9 +3,16 @@
 // writes from a px offset to a % rest. A percentage is of the untransformed reference
 // box (CSS Transforms 2 §5, `transform-box`), not the element's transformed bounds.
 import { beforeAll, afterAll, expect } from 'bun:test';
+import { spawnSync } from 'node:child_process';
+import { readFileSync, realpathSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { chromium, suiteBrowser } from '../../../scripts/agent-launch.mjs';
 import { need } from '../../../scripts/coverage.mjs';
+import { withLook } from '../look.mjs';
 
+const WEB = resolve(import.meta.dir, '..');
+const ROOT = resolve(WEB, '../..');
+const prodStyle = withLook(readFileSync(resolve(WEB, 'index.html'), 'utf8')).match(/<style>[\s\S]*?<\/style>/)[0];
 const { unavailable } = chromium();
 const check = need('chrome', unavailable);
 let server, browser;
@@ -47,12 +54,21 @@ const fixture = `<!doctype html>
   };
 </script>`;
 
+const viewportFixture = `<!doctype html>${prodStyle}<div id="exact-root"></div>
+<script type="module">
+  import { createInputHandlers } from './input-glue.js';
+  createInputHandlers({ root: document.getElementById('exact-root'), views: new Map(), retiredViews: new Set(), agentMode: true, ready: () => true, inertAncestor: () => false, dispatch() {} });
+  window.ready = true;
+</script>`;
+
 beforeAll(async () => {
   if (unavailable) return;
   server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch(req) {
     const path = new URL(req.url).pathname;
-    return path === '/' ? new Response(fixture, { headers: { 'content-type': 'text/html' } })
-      : new Response(Bun.file(new URL('..' + path, import.meta.url)));
+    if (path === '/') return new Response(fixture, { headers: { 'content-type': 'text/html' } });
+    if (path === '/viewport') return new Response(viewportFixture, { headers: { 'content-type': 'text/html' } });
+    if (path === '/favicon.ico') return new Response(null, { status: 404 });
+    return new Response(Bun.file(new URL('..' + path, import.meta.url)));
   } });
   browser = await suiteBrowser();
 });
@@ -163,3 +179,179 @@ check('presence measures a translate of calc() in its reference box', async () =
     expect(errors).toEqual([]);
   } finally { await page.context().close(); }
 });
+
+async function emittedViewportTranslate() {
+  const build = Bun.spawn(
+    ['cargo', 'test', '-p', 'exact-web-js', '--bin', 'exact-web-js', '--no-run', '--message-format=json-render-diagnostics'],
+    { cwd: ROOT, stdout: 'pipe', stderr: 'pipe', timeout: 360_000 },
+  );
+  const [out, err, status] = await Promise.all([build.stdout.text(), build.stderr.text(), build.exited]);
+  expect(status, err).toBe(0);
+  const manifest = realpathSync(resolve(ROOT, 'host/web-js/Cargo.toml'));
+  const artifact = out.trim().split('\n').filter(Boolean).map(line => JSON.parse(line)).find(row =>
+    row.reason === 'compiler-artifact' && row.profile?.test && row.executable
+    && realpathSync(row.manifest_path) === manifest);
+  expect(artifact, 'Cargo should report the exact-web-js unit-test executable').toBeDefined();
+  const run = spawnSync(
+    artifact.executable,
+    ['--exact', 'emit::rows::tests::retained_viewport_translate_emits_web_wasm_and_js_targets', '--nocapture'],
+    { cwd: ROOT, encoding: 'utf8', timeout: 60_000 },
+  );
+  expect([run.status, run.stderr], run.stdout + run.stderr).toEqual([0, '']);
+  const match = run.stdout.match(/(?:^|\s)VIEWPORT_TRANSLATE_EMISSION (\{[^\r\n]+\})/);
+  expect(match, run.stdout).not.toBeNull();
+  return JSON.parse(match[1]);
+}
+
+// Authored viewport translate emitted from the same retained kernel value on both web
+// targets (wasm `css_text` and web-JS `parts_with` + `presence_decls`) matches the
+// browser oracle across CSSTransition resizes and `index.html`'s production press rule.
+check('authored viewport translate follows resizes and press composition in Chromium', async () => {
+  const emitted = await emittedViewportTranslate();
+  const page = await browser.newPage();
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  try {
+    await page.setViewportSize({ width: 400, height: 200 });
+    await page.goto(`http://127.0.0.1:${server.port}/viewport`);
+    await page.waitForFunction(() => window.ready);
+
+    // CSSTransition resize oracle vs wasm and JS emitters from the same retained 0 50vh value:
+    // 100px at height 200, 200px halfway to 300px at height 600, and a replacement transition
+    // starting from 200px when resized again to height 1000.
+    const startY = await page.evaluate(emitted => {
+      const root = document.getElementById('exact-root');
+      const sheet = document.createElement('style');
+      sheet.textContent = `#exact-root#exact-root{.c1{${emitted.js.transition.classCss}}.c2{${emitted.js.press.classCss}}}`;
+      document.head.append(sheet);
+      window.__make = (id, cls, css, pressable = false) => {
+        const el = document.createElement('div');
+        el.id = id;
+        if (cls) el.className = cls;
+        if (pressable) el.setAttribute('data-exact-on', 'press');
+        if (css) el.style.cssText = css;
+        root.append(el);
+        return el;
+      };
+      window.__translateXY = el => {
+        const raw = getComputedStyle(el).translate.trim();
+        if (!raw || raw === 'none') return [0, 0];
+        const parts = raw.split(/\s+/);
+        return [parseFloat(parts[0]) || 0, parseFloat(parts[1] ?? '0') || 0];
+      };
+      const targets = {
+        oracle: window.__make('tr-oracle', '', 'width:200px;height:100px;position:absolute;top:0px;left:0px;translate:0px 50vh;transition:translate 1s linear;'),
+        wasm: window.__make('tr-wasm', '', emitted.wasm.transition),
+        js: window.__make('tr-js', 'c1', emitted.js.transition.inlineStyle),
+      };
+      window.__translateTargets = targets;
+      window.__firstTransitions = {};
+      return Object.fromEntries(Object.entries(targets).map(([k, el]) => [k, window.__translateXY(el)[1]]));
+    }, emitted);
+    expect(startY).toEqual({ oracle: 100, wasm: 100, js: 100 });
+
+    // Freeze Chromium's animation clock before resizing so the 1s transitions cannot advance
+    // or finish on wall time before getAnimations() runs; seek each transition explicitly.
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send('Animation.enable');
+    await cdp.send('Animation.setPlaybackRate', { playbackRate: 0 });
+    await page.setViewportSize({ width: 400, height: 600 });
+    const mid = await page.evaluate(() => Object.fromEntries(Object.entries(window.__translateTargets).map(([k, el]) => {
+      void getComputedStyle(el).translate;
+      const tr = el.getAnimations().find(a => a instanceof CSSTransition && a.transitionProperty === 'translate');
+      if (!tr) return [k, null];
+      tr.pause();
+      tr.currentTime = 500;
+      window.__firstTransitions[k] = tr;
+      return [k, window.__translateXY(el)[1]];
+    })));
+    expect(mid).toEqual({ oracle: 200, wasm: 200, js: 200 });
+
+    await page.setViewportSize({ width: 400, height: 1000 });
+    const retargeted = await page.evaluate(() => Object.fromEntries(Object.entries(window.__translateTargets).map(([k, el]) => {
+      void getComputedStyle(el).translate;
+      const tr = el.getAnimations().find(a => a instanceof CSSTransition && a.transitionProperty === 'translate');
+      if (!tr) return [k, null];
+      tr.pause();
+      tr.currentTime = 0;
+      const atStart = window.__translateXY(el)[1];
+      tr.currentTime = 1000;
+      const atEnd = window.__translateXY(el)[1];
+      return [k, { replaced: tr !== window.__firstTransitions[k], atStart, atEnd }];
+    })));
+    const wantRetarget = { replaced: true, atStart: 200, atEnd: 500 };
+    expect(retargeted).toEqual({ oracle: wantRetarget, wasm: wantRetarget, js: wantRetarget });
+
+    await cdp.send('Animation.setPlaybackRate', { playbackRate: 1 });
+    await cdp.send('Animation.disable');
+    await cdp.detach();
+
+    // Press-composed authored viewport units through index.html's production press rule and input-glue.js.
+    await page.setViewportSize({ width: 400, height: 200 });
+    const composed = await page.evaluate(emitted => {
+      const oracle = window.__make('press-oracle', '', 'width:200px;height:100px;position:absolute;top:0px;left:0px;translate:10% 50vh 20px;');
+      const wasm = window.__make('press-wasm', '', emitted.wasm.press, true);
+      const js = window.__make('press-js', 'c2', emitted.js.press.inlineStyle, true);
+      window.__pressTargets = { oracle, wasm, js };
+      const read = el => {
+        const r = el.getBoundingClientRect();
+        return {
+          css: getComputedStyle(el).translate,
+          xy: [Math.round(r.left * 1000) / 1000, Math.round(r.top * 1000) / 1000],
+        };
+      };
+      window.__readPress = read;
+      const unpressed = { oracle: read(oracle), wasm: read(wasm), js: read(js) };
+      oracle.style.translate = 'calc(10% + 5vw) calc(50vh + 10dvh + 25%) 20px';
+      exact.hold(wasm, 'active');
+      const pressedWasm = read(wasm);
+      exact.hold(js, 'active');
+      const pressedJs = read(js);
+      return { unpressed, pressed: { oracle: read(oracle), wasm: pressedWasm, js: pressedJs } };
+    }, emitted);
+    // 200x100 box in 400x200 viewport: 10% = 20px, 50vh = 100px; + 5vw = 20px, 10dvh + 25% = 20px + 25px = 45px.
+    for (const target of ['oracle', 'wasm', 'js']) {
+      expect([target, composed.unpressed[target].xy]).toEqual([target, [20, 100]]);
+      expect(composed.unpressed[target].css).toMatch(/ 20px$/);
+      expect([target, composed.pressed[target].xy]).toEqual([target, [40, 145]]);
+      expect(composed.pressed[target].css).toMatch(/ 20px$/);
+    }
+
+    await page.setViewportSize({ width: 400, height: 600 });
+    const afterResize = await page.evaluate(() => {
+      const { oracle, wasm, js } = window.__pressTargets, read = window.__readPress;
+      const pressedOracle = read(oracle);
+      const pressedJs = read(js); // held across the resize
+      exact.hold(wasm, 'active');
+      const pressedWasm = read(wasm);
+      exact.hold(null);
+      oracle.style.translate = '10% 50vh 20px';
+      return {
+        pressed: { oracle: pressedOracle, wasm: pressedWasm, js: pressedJs },
+        released: { oracle: read(oracle), wasm: read(wasm), js: read(js) },
+      };
+    });
+    // At height 600: 50vh = 300px, 10dvh + 25% = 60px + 25px = 85px => y = 385px pressed, 300px released.
+    for (const target of ['oracle', 'wasm', 'js']) {
+      expect([target, afterResize.pressed[target].xy]).toEqual([target, [40, 385]]);
+      expect(afterResize.pressed[target].css).toMatch(/ 20px$/);
+      expect([target, afterResize.released[target].xy]).toEqual([target, [20, 300]]);
+      expect(afterResize.released[target].css).toMatch(/ 20px$/);
+    }
+
+    // Every non-container viewport unit emitted by both targets resolves to the expected px at 400x200.
+    await page.setViewportSize({ width: 400, height: 200 });
+    const unitResults = await page.evaluate(units => {
+      const el = window.__make('vp-unit', '', '');
+      const read = css => { el.style.cssText = css; return window.__translateXY(el); };
+      const out = units.map(({ unit, wasm, js }) => ({ unit, wasm: read(wasm), js: read(js) }));
+      el.remove();
+      return out;
+    }, emitted.units);
+    for (const { unit, wasm, js } of unitResults) {
+      const want = /w$|max$/.test(unit) ? [50, -200] : [25, -100];
+      expect([unit, wasm, js]).toEqual([unit, want, want]);
+    }
+    expect(errors).toEqual([]);
+  } finally { await page.context().close(); }
+}, 180_000);

@@ -241,6 +241,30 @@ check('a popover closes when the control that opened it leaves the screen: hidde
   await until('open()', []);
 }), 60000);
 
+check('with no navigation root a move to another page closes the popovers a light dismiss would', () => inChrome(async (evaluate, press, until) => {
+  // The page is the history entry's path, which a runtime's router ops move (navigation.js `apply`).
+  await evaluate(`import('/navigation.js').then(({ navigation }) => {
+    navigation.connect(document.body, () => false, () => {});
+    window.move = (top, url) => navigation.apply({ top, url, removed: [], visits: [[top, url]] });
+    move(1, '/');
+  })`);
+  const frames = () => evaluate('new Promise(ok => requestAnimationFrame(() => requestAnimationFrame(ok)))');
+  const both = async () => { await press('opener'); await evaluate(`document.getElementById('manual').showPopover()`); await until('open()', ['menu', 'manual']); };
+  await both();
+  await evaluate(`move(1, '/?q=a')`);
+  await frames();
+  expect(await evaluate('open()')).toEqual(['menu', 'manual']);
+  await evaluate(`move(2, '/other')`);
+  await until('open()', ['manual']);
+  // Under a navigation root the route is the screen, and the menu's opener is still shown.
+  await evaluate(`document.body.appendChild(document.createElement('main')).setAttribute('navigationBack', 'back')`);
+  await press('opener');
+  await until('open()', ['menu', 'manual']);
+  await evaluate(`move(3, '/')`);
+  await frames();
+  expect(await evaluate('open()')).toEqual(['menu', 'manual']);
+}), 60000);
+
 check('one sweep looks at the open popovers each frame, however often one reopens', () => inChrome(async (evaluate, press, until) => {
   await evaluate(`window.sweeps = 0; const raf = requestAnimationFrame; window.requestAnimationFrame = fn => raf(t => { if (fn.name === 'sweep') sweeps++; fn(t); })`);
   // Hidden and shown again from another button in one task, five times: one toggle each, open to open.

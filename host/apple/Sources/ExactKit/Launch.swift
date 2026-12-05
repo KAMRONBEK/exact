@@ -639,7 +639,10 @@ public final class ExactLaunch: NSObject {
         if let session { out["launchSession"] = session === launchSession }
         if facts.traced != 0 { out["debugger"] = true }
         if let p = marks[.process] {
-            out["marks"] = Dictionary(uniqueKeysWithValues: marks.map { ($0.key.rawValue, (($0.value - p) * 1000 * 10).rounded() / 10) })
+            var ms = Dictionary(uniqueKeysWithValues: marks.map { ($0.key.rawValue, (($0.value - p) * 1000 * 10).rounded() / 10) })
+            // When this report was made, so a reader can place each mark in wall time.
+            ms["reported"] = ((CACurrentMediaTime() - p) * 1000 * 10).rounded() / 10
+            out["marks"] = ms
         }
         out["metrics"] = metrics()
         return out

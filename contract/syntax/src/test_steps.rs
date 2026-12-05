@@ -639,8 +639,9 @@ pub enum Step {
         span: Span,
     },
     /// `expect text "testId" == "value"`: the node's text — its `text` prop,
-    /// else its descendants' text in order (the web's `textContent`), else a
-    /// field's value.
+    /// followed by its runs' when it is a `text` that holds them, else its
+    /// descendants' text in order (the web's `textContent`), else a field's
+    /// value.
     ExpectText {
         /// The node, by `testId`.
         target: String,

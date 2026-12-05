@@ -544,6 +544,11 @@
     & [data-exact-frame][navigationKey] { min-height: 100% !important; }
     & :is([data-scrolldocument="true"]:not([data-exact-offpage]), [data-exact-page-scroller]) { overflow: visible !important; height: auto !important; max-height: none !important; min-height: auto !important; }
   }
+  /* A route turns to the page's scroller, and back, while the page runs, so here `#exact-root` stays the block it is
+     on a bounded page: a change of its `display` builds every box under it again. In place of the grid's row, the
+     route's frame is at least the viewport tall itself, and the frames around it, in flow, are as tall as it. */
+  html[data-scrolldocument="route"] #exact-root { display: block; }
+  html[data-scrolldocument="route"] [data-exact-frame][navigationKey] { min-height: 100vh !important; min-height: 100svh !important; }
   /* A route the window shows alone scrolls the page with its own scroller
      (navigation/page-scroll.js): the other routes of its stack, a sheet over
      it or the route beneath a push while the push plays, are layers of the

@@ -13,7 +13,8 @@ import { inertAncestor, modalLayers } from './navigation.js';
  * `data-datatransfermarkup` and the pictures (D19), and Contract refuses them
  * as an app's words, which a plan baked before it did may still hold. */
 const CARRIERS = new Set(["datatransferurl", "datatransferfiles", "datatransferentries", "datatransfernames", "datatransfertext",
-  "datatransferhtml", "datatransfermarkup", "datatransferpictures"]);
+  "datatransferhtml", "datatransfermarkup", "datatransferpictures", "datatransfertype", "datatransferdata",
+  "dropaccept", "dropreject", "springload"]);
 export function ds(e, json) {
   const words = Object.fromEntries(Object.entries(JSON.parse(json ?? "{}")).filter(([w]) => !CARRIERS.has(w))), last = e.$ds ?? [];
   let changed = false;

@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { suiteBrowser } from '../../scripts/agent-launch.mjs';
 import { engineTests } from '../../scripts/coverage.mjs';
@@ -7,7 +7,7 @@ import { hostFixtureFile } from '../web/tests/glue-fixture.mjs';
 
 // The runtime's modules in Chrome, over an empty `#exact-root`.
 const root = resolve(import.meta.dir, '../..');
-async function fixture(run, engine = 'chromium') {
+async function fixture(run, engine = 'chromium', { dev = false } = {}) {
   let browser, server;
   try {
     server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch(request) {
@@ -19,12 +19,17 @@ async function fixture(run, engine = 'chromium') {
       const local = path.startsWith('/host/') ? resolve(root, '.' + path) : resolve(root, 'host', path.slice(1));
       const file = existsSync(local) ? local : resolve(root, 'host/web-js', path.split('/').pop());
       const actual = existsSync(file) ? file : resolve(root, 'host/web', path.split('/').pop());
-      return new Response(hostFixtureFile(actual), { headers: { 'content-type': path.endsWith('.css') ? 'text/css' : 'text/javascript' } });
+      const body = dev && path.endsWith('/rt.js')
+        ? readFileSync(actual, 'utf8').replace('const DEVELOPMENT_STORE = null;', 'const DEVELOPMENT_STORE = "/dev";')
+        : hostFixtureFile(actual);
+      return new Response(body, { headers: { 'content-type': path.endsWith('.css') ? 'text/css' : 'text/javascript' } });
     } });
     browser = await suiteBrowser(engine);
     const page = await browser.newPage();
+    const errors = [];
+    page.on('console', msg => { if (msg.type() === 'error') errors.push(msg.text()); });
     await page.goto(server.url.href);
-    await run(page, browser);
+    await run(page, browser, errors);
   } finally { await browser?.close(); server?.stop(true); }
 }
 
@@ -200,6 +205,418 @@ test.each(['earlier', 'parsed'])('a rendered field awaiting adoption is a candid
 }));
 
 // Rows wait under two lists and under a list inside the first list's rows, with every slice held.
+test('a deferred row mismatch journals both attempts and alerts once on the development console', () => fixture(async (page, _browser, errors) => {
+  const result = await page.evaluate(async () => {
+    await import('/host/web-js/page-checkpoint.js');
+    const rt = await import('/host/web-js/rt.js');
+    const { tg, Trap } = await import('/host/web-js/budget.js');
+    const root = document.getElementById('exact-root');
+    root.innerHTML = '<div><span></span><i></i></div><div><span></span></div>';
+    rt.checkpoint().kept = new Map();
+    const old = root.lastElementChild, now = performance.now.bind(performance);
+    let elapsed = now();
+    performance.now = () => elapsed += 100;
+    try {
+      rt.mount(() => rt.each(root, () => [0, 1], item => item(), (p, item) => {
+        const row = rt.h(p, 'div', 0, 0, 0);
+        const text = rt.h(row, 'span', 0, 0, 0);
+        rt.P(text, 'text', tg(text, 1, 'text', () => {
+          if (item()) throw new Trap('IterationLimit', 1);
+          return 'First';
+        }));
+        rt.h(row, 'i', 0, 0, 0);
+      }, 1));
+    } finally { performance.now = now; }
+    const initiallyAdopted = old.isConnected;
+    old.firstElementChild.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+    return { initiallyAdopted, replaced: !old.isConnected, alerts: rt.journal.filter(line => line.includes('trapped')) };
+  });
+  expect(result).toEqual({
+    initiallyAdopted: true,
+    replaced: true,
+    alerts: [
+      expect.stringMatching(/site 1: text trapped .*; unset$/),
+      expect.stringMatching(/site 1: text trapped .*; unset$/),
+    ],
+  });
+  expect(errors).toEqual([expect.stringMatching(/^exact: site 1: text trapped .*; unset$/)]);
+}, 'chromium', { dev: true }));
+
+test('a deferred row synchronous resource failure journals both attempts and alerts once on the development console', () => fixture(async (page, _browser, errors) => {
+  const result = await page.evaluate(async () => {
+    await import('/host/web-js/page-checkpoint.js');
+    const rt = await import('/host/web-js/rt.js');
+    rt.data.answer = () => { throw new Error('row failure'); };
+    const root = document.getElementById('exact-root');
+    root.innerHTML = '<div><span></span><i></i></div><div><span></span></div>';
+    rt.checkpoint().kept = new Map();
+    const old = root.lastElementChild, now = performance.now.bind(performance);
+    let elapsed = now();
+    performance.now = () => elapsed += 100;
+    try {
+      rt.mount(() => rt.each(root, () => [0, 1], item => item(), (p, item) => {
+        const row = rt.h(p, 'div', 0, 0, 0);
+        const text = rt.h(row, 'span', 0, 0, 0);
+        if (item()) {
+          const r = rt.res('r', 'src', () => [], undefined, undefined, null, 'fallback');
+          rt.P(text, 'text', () => r());
+        } else {
+          rt.P(text, 'text', () => 'First');
+        }
+        rt.h(row, 'i', 0, 0, 0);
+      }, 1));
+    } finally { performance.now = now; }
+    old.firstElementChild.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+    return {
+      replaced: !old.isConnected,
+      rebuilt: rt.journal.some(line => line.includes('each: a row built afresh:')),
+      failures: rt.journal.filter(line => line.includes('resource r failed:')),
+    };
+  });
+  expect(result).toEqual({
+    replaced: true,
+    rebuilt: true,
+    failures: [
+      expect.stringMatching(/resource r failed: row failure$/),
+      expect.stringMatching(/resource r failed: row failure$/),
+    ],
+  });
+  expect(errors).toEqual(['exact: resource r failed: row failure']);
+}, 'chromium', { dev: true }));
+
+test('a deferred row mismatch preserves a surviving root resource failure while whole-page abandon alerts once', () => fixture(async (page, _browser, errors) => {
+  const result = await page.evaluate(async () => {
+    await import('/host/web-js/page-checkpoint.js');
+    const rt = await import('/host/web-js/rt.js');
+    let asks = 0;
+    rt.data.answer = () => { asks++; return { v: 'wrong' }; };
+    const feed = rt.res('feed', 'src', () => [], undefined, undefined, 'n', 0);
+    const root = document.getElementById('exact-root');
+    root.innerHTML = '<div><span></span><i></i></div><div><span></span></div>';
+    rt.checkpoint().kept = new Map();
+    const old = root.lastElementChild, now = performance.now.bind(performance);
+    let elapsed = now();
+    performance.now = () => elapsed += 100;
+    try {
+      rt.mount(() => rt.each(root, () => [0, 1], item => item(), (p, item) => {
+        const row = rt.h(p, 'div', 0, 0, 0);
+        const text = rt.h(row, 'span', 0, 0, 0);
+        rt.P(text, 'text', () => (item() ? String(feed()) : 'First'));
+        rt.h(row, 'i', 0, 0, 0);
+      }, 1));
+    } finally { performance.now = now; }
+    old.firstElementChild.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+    return {
+      asks,
+      text: root.lastElementChild.firstElementChild.textContent,
+      rebuilt: rt.journal.some(line => line.includes('each: a row built afresh:')),
+      failures: rt.journal.filter(line => line.includes('resource feed failed:')),
+    };
+  });
+  expect(result).toEqual({
+    asks: 1,
+    text: '0',
+    rebuilt: true,
+    failures: [expect.stringMatching(/resource feed failed: .*does not conform to its shape$/)],
+  });
+  expect(errors.splice(0)).toEqual([expect.stringMatching(/^exact: resource feed failed: .*does not conform to its shape$/)]);
+  const abandoned = await page.evaluate(async () => {
+    const rt = await import('/host/web-js/rt.js');
+    let asks = 0;
+    rt.data.answer = () => { asks++; return { v: 'wrong' }; };
+    const feed = rt.res('feed2', 'src', () => [], undefined, undefined, 'n', 0);
+    const root = document.getElementById('exact-root');
+    delete root.$n;
+    root.innerHTML = '<div><span></span></div>';
+    rt.checkpoint().kept = new Map();
+    const start = rt.journal.length;
+    rt.mount(() => {
+      const row = rt.h(root, 'div', 0, 0, 0);
+      const text = rt.h(row, 'span', 0, 0, 0);
+      rt.P(text, 'text', () => String(feed()));
+      rt.h(row, 'i', 0, 0, 0);
+    });
+    const lines = rt.journal.slice(start);
+    return {
+      asks,
+      text: root.querySelector('span').textContent,
+      abandoned: lines.some(line => line.includes('adoption abandoned')),
+      failures: lines.filter(line => line.includes('resource feed2 failed:')),
+    };
+  });
+  expect(abandoned).toEqual({
+    asks: 2,
+    text: '0',
+    abandoned: true,
+    failures: [
+      expect.stringMatching(/resource feed2 failed: .*does not conform to its shape$/),
+      expect.stringMatching(/resource feed2 failed: .*does not conform to its shape$/),
+    ],
+  });
+  expect(errors).toEqual([expect.stringMatching(/^exact: resource feed2 failed: .*does not conform to its shape$/)]);
+}, 'chromium', { dev: true }));
+
+test('focusout during row adoption stops at the 4096 timer-fire limit and preserves sibling traps across rebuild', () => fixture(async (page, _browser, errors) => {
+  const result = await page.evaluate(async () => {
+    await import('/host/web-js/page-checkpoint.js');
+    const rt = await import('/host/web-js/rt.js');
+    const { tg, Trap } = await import('/host/web-js/budget.js');
+    const root = document.getElementById('exact-root');
+    root.innerHTML = '<div><span>First</span><i></i></div><div><input id="f"></div>';
+    rt.clock.agent = true;
+    rt.checkpoint().kept = new Map();
+    const trip = rt.sig(false);
+    const input = root.lastElementChild.firstElementChild;
+    let firings = 0;
+    const now = performance.now.bind(performance);
+    let elapsed = now();
+    performance.now = () => elapsed += 100;
+    try {
+      rt.mount(() => {
+        rt.every(1, () => { firings++; });
+        rt.each(root, () => [0, 1], item => item(), (p, item) => {
+          const row = rt.h(p, 'div', 0, 0, 0);
+          if (item()) {
+            const inp = rt.h(row, 'input', 0, 0, 0);
+            rt.on(inp, 'focusout', () => {
+              rt.advanceBeforeInput(rt.clock.now + 4097, false);
+              rt.commit(() => rt.W(trip, true), 'action');
+            });
+            rt.P(inp, 'disabled', () => true);
+          } else {
+            const span = rt.h(row, 'span', 0, 0, 0);
+            rt.P(span, 'text', tg(span, 1, 'text', () => {
+              if (trip()) throw new Trap('IterationLimit', 1);
+              return 'First';
+            }));
+          }
+          rt.h(row, 'i', 0, 0, 0);
+        }, 1);
+      });
+    } finally { performance.now = now; }
+    const start = rt.journal.start + rt.journal.length;
+    input.focus();
+    return {
+      firings,
+      siblingText: root.firstElementChild.firstElementChild.textContent,
+      journal: rt.journal.slice(Math.max(0, start - rt.journal.start)),
+    };
+  });
+  expect(result.firings).toBe(4096);
+  expect(result.siblingText).toBe('');
+  expect(result.journal).toContainEqual(expect.stringMatching(/site 1: text trapped .*; unset$/));
+  expect(result.journal).toContainEqual(expect.stringMatching(/each: a row built afresh:/));
+  expect(errors).toEqual([expect.stringMatching(/^exact: site 1: text trapped .*; unset$/)]);
+}, 'chromium', { dev: true }));
+
+test('retained adoption binding alerts flush before settlement refusal so the refusal stays in the journal', () => fixture(async page => {
+  const result = await page.evaluate(async () => {
+    await import('/host/web-js/page-checkpoint.js');
+    const rt = await import('/host/web-js/rt.js');
+    const { tg, Trap } = await import('/host/web-js/budget.js');
+    const root = document.getElementById('exact-root');
+    root.innerHTML = '<span></span>'.repeat(4096);
+    rt.checkpoint().kept = new Map();
+    rt.memo(() => { throw new Trap('IterationLimit', 9); });
+    let threw = '';
+    try {
+      rt.mount(() => {
+        for (let i = 0; i < 4096; i++) {
+          const el = rt.h(root, 'span', 0, 0, 0);
+          rt.P(el, 'text', tg(el, i + 1, 'text', () => { throw new Trap('IterationLimit', 1); }));
+        }
+      });
+    } catch (e) { threw = e.message; }
+    return {
+      threw,
+      len: rt.journal.length,
+      start: rt.journal.start,
+      first: rt.journal[0],
+      last: rt.journal.at(-1),
+      beforeLast: rt.journal.at(-2),
+    };
+  });
+  expect(result.threw).toMatch(/^boot refused while settling.*Trap\(IterationLimit \{ pc: 9 \}\)/);
+  expect(result.len).toBe(4096);
+  expect(result.start).toBeGreaterThanOrEqual(1);
+  expect(result.first).toMatch(/site \d+: text trapped Trap\(IterationLimit \{ pc: 1 \}\)/);
+  expect(result.beforeLast).toMatch(/site 4096: text trapped Trap\(IterationLimit \{ pc: 1 \}\)/);
+  expect(result.last).toMatch(/refused adopt: Trap\(IterationLimit \{ pc: 9 \}\)$/);
+}));
+
+test('successful adoption preserves event order across 4096 binding traps and a repeated row key', () => fixture(async page => {
+  const result = await page.evaluate(async () => {
+    await import('/host/web-js/page-checkpoint.js');
+    const rt = await import('/host/web-js/rt.js');
+    const { tg, Trap } = await import('/host/web-js/budget.js');
+    const root = document.getElementById('exact-root');
+    root.innerHTML = '<span></span>'.repeat(4096) + '<div><span></span><span></span></div>';
+    rt.checkpoint().kept = new Map();
+    rt.mount(() => {
+      for (let i = 0; i < 4096; i++) {
+        const el = rt.h(root, 'span', 0, 0, 0);
+        rt.P(el, 'text', tg(el, i + 1, 'text', () => { throw new Trap('IterationLimit', 1); }));
+      }
+      const list = rt.h(root, 'div', 0, 0, 0);
+      rt.each(list, () => [0, 0], item => item(), p => { rt.h(p, 'span', 0, 0, 0); }, 1);
+    });
+    return {
+      len: rt.journal.length,
+      tail: rt.journal.slice(-4),
+    };
+  });
+  expect(result.len).toBe(4096);
+  expect(result.tail).toEqual([
+    expect.stringMatching(/site 4096: text trapped Trap\(IterationLimit \{ pc: 1 \}\)/),
+    expect.stringMatching(/^each: repeated key d/),
+    expect.stringMatching(/boot: /),
+    expect.stringMatching(/adopted the document$/),
+  ]);
+}));
+
+test('a lazily adopted row keeps its binding trap alert when the enclosing commit rolls back', () => fixture(async page => {
+  const result = await page.evaluate(async () => {
+    await import('/host/web-js/page-checkpoint.js');
+    const rt = await import('/host/web-js/rt.js');
+    const { tg, Trap } = await import('/host/web-js/budget.js');
+    const root = document.getElementById('exact-root');
+    root.innerHTML = '<div><span>First</span></div><div><span>Second</span></div>';
+    rt.checkpoint().kept = new Map();
+    const items = rt.sig([0, 1]), bad = rt.sig(false);
+    const old = root.lastElementChild, now = performance.now.bind(performance);
+    let elapsed = now();
+    performance.now = () => elapsed += 100;
+    try {
+      rt.mount(() => rt.each(root, () => items(), item => item(), (p, item) => {
+        const row = rt.h(p, 'div', 0, 0, 0);
+        const text = rt.h(row, 'span', 0, 0, 0);
+        rt.P(text, 'text', tg(text, 1, 'text', () => {
+          if (item()) throw new Trap('IterationLimit', 1);
+          return 'First';
+        }));
+      }, 1));
+    } finally { performance.now = now; }
+    // A list edit adopts the waiting row during the commit before a later gate refuses the commit.
+    const committed = rt.commit(() => {
+      rt.W(items, [0, 1, 2]);
+      rt.W(bad, true);
+      old.firstElementChild.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+      throw new rt.Refusal('invalid task key');
+    });
+    return {
+      committed,
+      mounted: old.isConnected,
+      text: old.firstElementChild.textContent,
+      alerts: rt.journal.filter(line => line.includes('trapped')),
+    };
+  });
+  expect(result).toEqual({
+    committed: false,
+    mounted: true,
+    text: '',
+    alerts: [expect.stringMatching(/site 1: text trapped .*; unset$/)],
+  });
+}));
+
+test.each(['refused commit', 'transition probe'])('suppresses console errors on probe-only traps while keeping journal onsets after a %s', timing => fixture(async (page, _browser, errors) => {
+  const result = await page.evaluate(async timing => {
+    const rt = await import('/host/web-js/rt.js');
+    const { tg, Trap } = await import('/host/web-js/budget.js');
+    const root = document.getElementById('exact-root');
+    rt.useShared(); rt.pr(); await rt.pieces();
+    const value = rt.sig(0);
+    let reads = 0, el;
+    rt.mount(() => {
+      el = rt.h(root, 'span', 0, 0, 0);
+      rt.P(el, 'id', tg(el, 1, 'id', () => {
+        const v = value();
+        if (v === 1 && (timing === 'refused commit' || ++reads === 1) || v === 2)
+          throw new Trap('IterationLimit', 1);
+        return 'original';
+      }));
+    });
+    const alerts = () => rt.journal.filter(line => line.includes('trapped')).length;
+    if (timing === 'transition probe') {
+      rt.commit(() => rt.W(value, 1));
+      const before = [el.id, alerts(), reads];
+      rt.commit(() => rt.W(value, 2));
+      return { before, after: [el.id, alerts()] };
+    }
+    let flush;
+    document.startViewTransition = update => {
+      flush = update;
+      const waiting = new Promise(() => {});
+      return { ready: waiting, finished: waiting, updateCallbackDone: waiting, skipTransition() {} };
+    };
+    rt.useCommands({ startViewTransition: () => () => {} });
+    rt.commit(() => { rt.W(value, 1); rt.C('startViewTransition', []); });
+    const before = [el.id, alerts(), typeof flush];
+    rt.commit(() => { throw new rt.Refusal('invalid task key'); });
+    const after = [el.id, alerts()];
+    flush();
+    return { before, after, final: [el.id, alerts()] };
+  }, timing);
+  if (timing === 'transition probe') {
+    expect(result).toEqual({ before: ['original', 1, 2], after: ['', 2] });
+    expect(errors).toEqual([expect.stringMatching(/^exact: site 1: id trapped .*; unset$/)]);
+  } else {
+    expect(result).toEqual({ before: ['original', 0, 'function'], after: ['', 1], final: ['', 1] });
+    expect(errors).toEqual([expect.stringMatching(/^exact: site 1: id trapped .*; unset$/)]);
+  }
+}, 'chromium', { dev: true }));
+
+test('shared transition probes count in perf, keep journal onsets, and alert only when the tree traps', () => fixture(async (page, _browser, errors) => {
+  const result = await page.evaluate(async () => {
+    const rt = await import('/host/web-js/rt.js');
+    const { tg, Trap } = await import('/host/web-js/budget.js');
+    const { probe } = await import('/host/web-js/rt-link.js');
+    const perf = await import('/host/web-js/perf.js');
+    const root = document.getElementById('exact-root');
+    globalThis.exact ??= {};
+    rt.useShared(); rt.pr(); await rt.pieces();
+    const value = rt.sig('a');
+    let trapProbe = false, probeReads = 0, trapReal = false, el;
+    const binding = tg(el = rt.h(root, 'span', 0, { 'data-site': '1' }, 0), 1, 'id', () => {
+      const v = value();
+      if (trapReal || (trapProbe && ++probeReads === 1)) throw new Trap('IterationLimit', 1);
+      return v;
+    });
+    rt.mount(() => {
+      rt.P(el, 'id', perf.pf(1, binding));
+    });
+    perf.install(root);
+    const evaluated = () => perf.reply(root, {}).sites.find(s => s.site === 1)?.evaluated ?? 0;
+    const alerts = () => rt.journal.filter(line => line.includes('trapped')).length;
+    rt.commit(() => rt.W(value, 'b'));
+    const afterChange = { id: el.id, evaluated: evaluated(), alerts: alerts() };
+    trapProbe = true;
+    rt.commit(() => rt.W(value, 'c'));
+    const afterProbeTrap = { id: el.id, evaluated: evaluated(), alerts: alerts() };
+    // A binding that traps during the probe and also traps on the real flush still prints once.
+    trapProbe = false;
+    trapReal = true;
+    rt.commit(() => rt.W(value, 'd'));
+    const afterRealTrap = { id: el.id, alerts: alerts() };
+    // A probe that sees a valid value clears `$tg` as on main, so a later real trap reports again.
+    trapReal = false;
+    probe(binding);
+    trapReal = true;
+    binding();
+    const afterProbeRecovery = { alerts: alerts() };
+    return { afterChange, afterProbeTrap, afterRealTrap, afterProbeRecovery };
+  });
+  expect(result).toEqual({
+    afterChange: { id: 'b', evaluated: 2, alerts: 0 },
+    afterProbeTrap: { id: 'c', evaluated: 4, alerts: 1 },
+    afterRealTrap: { id: '', alerts: 2 },
+    afterProbeRecovery: { alerts: 3 },
+  });
+  expect(errors).toEqual([
+    expect.stringMatching(/^exact: site 1: id trapped .*; unset$/),
+    expect.stringMatching(/^exact: site 1: id trapped .*; unset$/),
+  ]);
+}, 'chromium', { dev: true }));
+
 test('a list that changes adopts its own waiting rows and leaves the other lists\' to their slices', () => fixture(async page => {
   const result = await page.evaluate(async () => {
     await import('/host/web-js/page-checkpoint.js'); // hears the reader's acts on waiting rows

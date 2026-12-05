@@ -21,9 +21,9 @@ final class Pasteboard {}
 
 extension NodeView {
     /// A paste heard here: `text`, else the pasteboard's, and `board`'s files.
-    func sendPaste(text: String?, board: Pasteboard?) {
+    func sendPaste(text: String?, board: Pasteboard?, files: [String]? = nil) {
         guard let presenter else { return }
-        let files = board.map { Self.pastedFiles($0, in: presenter.session) } ?? []
+        let files = files ?? board.map { Self.pastedFiles($0, in: presenter.session) } ?? []
         let text = text ?? board.flatMap(Self.plainText) ?? ""
         if files.isEmpty { presenter.clipboard(id, 34, text); return }
         presenter.clipboard(id, 57, "\(files.count)\n" + files.joined(separator: "\n") + "\n" + text)
@@ -61,9 +61,9 @@ extension NodeView {
         let tiff = board.data(forType: .tiff).flatMap { NSBitmapImageRep(data: $0)?.representation(using: .png, properties: [:]) }
         return ([], tiff)
         #elseif os(iOS)
-        let urls = (board.urls ?? []).filter(\.isFileURL)
+        // Check metadata before reading so a text paste reads neither URLs nor images.
+        let urls = board.hasURLs ? (board.urls ?? []).filter(\.isFileURL) : []
         if !urls.isEmpty { return (urls, nil) }
-        // `hasImages` asks without reading, so a text paste decodes nothing.
         return ([], board.hasImages ? board.image?.pngData() : nil)
         #else
         return ([], nil)

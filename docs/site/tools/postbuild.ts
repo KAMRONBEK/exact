@@ -87,7 +87,7 @@ try {
     document.documentElement.dataset.sidebar = "hidden";
 } catch {}
 </script>`;
-const PREPAINT = `${BASE}${preferences}<style>html{scroll-padding-top:max(5px,clamp(0px,(${WIDE}px - 100vw)*1000,58px))}[data-sidebar=hidden] #exact-root:not([data-boot-ms]) [data-testid=sidebar-shown]{width:0!important;visibility:hidden}[data-sidebar=hidden] #exact-root:not([data-boot-ms]) [data-testid=sidebar-rail]{width:calc(48px + var(--exact-safe-area-inset-left) - clamp(0px,(${WIDE}px - 100vw)*1000,calc(48px + var(--exact-safe-area-inset-left))))!important;padding-left:calc(var(--exact-safe-area-inset-left) - clamp(0px,(${WIDE}px - 100vw)*1000,var(--exact-safe-area-inset-left)))!important}</style>`;
+const PREPAINT = `${BASE}${preferences}<style>html{scroll-padding-top:max(17px,clamp(0px,(${WIDE}px - 100vw)*1000,58px))}[data-sidebar=hidden] #exact-root:not([data-boot-ms]) [data-testid=sidebar-shown]{left:calc(-266px - var(--exact-safe-area-inset-left))!important;opacity:0!important;pointer-events:none!important}[data-sidebar=hidden] #exact-root:not([data-boot-ms]) [data-testid=sidebar-rail]{translate:0px 0!important;opacity:1!important;pointer-events:auto!important}[data-sidebar=hidden] #exact-root:not([data-boot-ms]) [data-testid=page-frame]{left:calc(56px + var(--exact-safe-area-inset-left) - clamp(0px,(${WIDE}px - 100vw)*1000,100vw))!important}[data-sidebar=hidden] #exact-root:not([data-boot-ms]) [data-testid=page-layout]{padding-left:calc(clamp(20px,3vw,32px) + var(--exact-safe-area-inset-left) + 56px - clamp(0px,(${WIDE}px - 100vw)*1000,56px))!important}</style>`;
 
 const json = (value: unknown) => JSON.stringify(value).replace(/</g, '\\u003c');
 const EXPO = {

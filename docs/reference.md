@@ -295,7 +295,7 @@ and the files a JavaScript build names by content (`routes.json` `files`, LLP
 Open the card with `showPopover("card", source="word")`. Give it independent
 inline insets so its width follows the viewport.
 
-```contract
+```text
 column id="card" popover="auto" left=14 right=14 top="anchor(bottom)" position-try-fallbacks="flip-block"
   text definition
 ```
@@ -549,6 +549,13 @@ An action or derive trap refuses the commit. A prop or style binding trap
 unsets its row and journals it once until the binding succeeds again. Other
 tree evaluation traps poison the runner. Bake and boot errors carry the same
 evaluation and bound text (LLP 1090 D6, LLP 1017.003 D3).
+
+On the JS target, a commit's trap refusal or trap poisoning lists up to four
+distinct declared action names in entry order, followed by `…` if more entered.
+A development build also prints the journal line to the browser console for a
+trap refusal, the first poisoning, or a binding that starts trapping; release
+builds keep these lines in the journal only. Copying an unmounted virtual row unsets a trapped binding's projected value
+(journaling it without a console alert) and skips a row whose structure traps.
 
 ## Run a terminal app
 
@@ -2459,6 +2466,27 @@ The JSON object has `version: 1`, `status`, `dryRun`, `target` and three lists.
 0 for `ok`, 2 for `refused`, and 1 for `busy` or `failed`. On failure,
 `error` gives the cause and `remove` lists the paths already moved.
 
+### Native builds at once
+
+Development native builds on one machine share a few slots, whichever
+checkout or app they build, so that builds in several worktrees do not run
+out of memory together. The Apple, Android and Linux builds take a
+`native-build` slot for the compile and packaging and free it before a
+`--run` or `--logs` launch. A cold simulator boot takes a `sim-boot` slot.
+
+| Variable | Default | |
+| --- | --- | --- |
+| `EXACT_MAX_NATIVE_BUILDS` | one per 16 GB of memory, 1 to 3 | `0` turns the limit off |
+| `EXACT_MAX_SIM_BOOTS` | 1 with 16 GB or less, else 2 | `0` turns the limit off |
+| `EXACT_SLOTS_DIR` | `~/.cache/exact/slots` | where the slot locks are |
+
+A build that waits says which builds hold the slots. It gives up when no slot
+has changed hands for 30 minutes (15 for a simulator boot), naming the
+holders. While several builds hold slots, each gets the machine's CPUs
+divided among them as `CARGO_BUILD_JOBS` and SwiftPM's `-j`, unless
+`CARGO_BUILD_JOBS` is set. A build script that a holder starts shares its
+slot.
+
 ### Import an iOS signing identity on a CI worker
 
 For the iOS recipe, save this as `.ci/sign-ios.sh`. Source it in the build
@@ -2528,6 +2556,16 @@ an APK and reports `current`, or names the tools it needs; it never rewrites the
 build refuses a lock that lowers a dependency of the Android shell
 (`Gradle lock lowers shell dependency`), naming the declaration, the locked version and
 the command that refreshes the locks: `--write-locks`.
+
+When `bun exact.mjs update` or `new <path> --update` pins an app whose `app.json` declares
+Android and whose directory has a `gradle.lockfile` to another Exact commit, it prints a
+notice to run `bun exact.mjs android --write-locks` if a watched file differs between the
+two commits, even by a comment, or if the two cannot be compared (the previous `exact.mjs`
+records no commit, for example). The watched files are Exact's `.gradle`, `.gradle.kts`,
+`.toml`, `gradle.properties` and `gradle-wrapper.properties` files under `host/android/`,
+each bundled package's `android/exact.json`, and Exact's Android packager and
+dependency-selection scripts. The notice runs no Gradle and leaves the exit status alone;
+packaging still catches a dependency change that a third-party package or the plan makes.
 
 `--split-bake` on a signed production build (`--bundle`, or `--release` with an
 upload key and `EXACT_UPDATE_TRUST=production`) links the bake into a separate
@@ -3682,7 +3720,7 @@ The globals beyond the language are the browser's on the web and these on Hermes
 | `setTimeout`, `clearTimeout` | Inside an answer, on the app's clock (below) |
 | `queueMicrotask`, `Promise` | |
 | `scheduler.yield()` | Ends the answer's turn; it goes on in a new one with a budget of its own (below). Outside an answer's turn it resolves at once; for an answer let go it rejects with an `AbortError`. `scheduler.postTask` refuses |
-| `Intl.NumberFormat`, `Intl.DateTimeFormat`, `Intl.Collator`, `localeCompare`, `toLocaleString` | On Android, the pinned v7 bundle carries receipt-bound English ICU data: Hermes's ICU backend supplies `Collator` and Ibex supplies `NumberFormat` and `DateTimeFormat`, and a locale other than English formats as `en-US`. Linux links the bundle's full ICU data, so every locale formats in its own forms; they are ICU 74.2's, and a few differ from a current browser's (Spanish compact currency is `14 MUS$` where Chrome writes `14 M US$`, and German `{ month: "2-digit", year: "2-digit" }` is `03.26` where Chrome writes `03/26`). A formatter, `toLocaleString` or `localeCompare` given no locale uses the platform's: the device's, which on Linux is the environment's (`LC_ALL`, then `LC_MESSAGES`, then `LANG`). On the render host it uses the page's language instead, the base strings table's or en-US with no table, whatever the server's environment, and Linux's `localeCompare` collates as en-US there; the reader's browser then uses the reader's locale when it asks the source again. A source that should answer the same in both names its locale (`exactTime`'s `resolvedLocale`). Date formatting needs an explicit timestamp. No `Intl.PluralRules`, `RelativeTimeFormat`, `ListFormat`, `Segmenter` or `DisplayNames` (Apple's engine; Linux's is built `--intl`). `Intl.Locale` is the prelude's on every Hermes host (the engine has none): a tag parsed and canonicalized as Chrome does, its options and getters, and `getWeekInfo()` with Chrome's `{firstDay, weekend}` from CLDR's week data, by the tag's region, its `-u-rg-`, or its language's likely region (two-letter languages and a few others; another reads Monday and a Saturday-Sunday weekend), and `-u-fw-`. It has no `maximize`, `minimize` or other `get…()` list, does not canonicalize aliases (`iw` stays `iw`, `en-840` keeps `840`, and its week is then the default, Monday, where Chrome's is `en-US`'s), a formatter given a `Locale` object rather than its string uses the default locale, and `structuredClone` copies a `Locale` as `{}` where Chrome refuses it. Apple's `ja-JP` long date puts a space before the weekday (`10月6日 火曜日`, Chrome `10月6日火曜日`). Apple's engine has no `notation: "compact"`: the prelude formats its short display as Chrome does for a decimal in en, en-GB, en-IN, de, fr, fr-CA, es, es-MX, it, pt, pt-PT, nl, sv, da, nb, fi, pl, ru, uk, cs, tr, ja, zh, zh-TW, ko, hi, he, id, th and vi (and their regions); `compactDisplay: "long"`, another locale or a compact currency is printed in full and said once in the logs. Apple's engine rounds a tie to even and ignores `roundingMode` (`$0.82` for 0.825 dollars, Chrome `$0.83`); the prelude rounds the number first, as Chrome does: from its shortest digits, by the formatter's `roundingMode` (half away from zero unless it names another), which `resolvedOptions()` then reports; a compact it prints in full rounds so too, to its style's digits (`$0.83` for a compact 0.825 dollars). A `unit` keeps the engine's rounding, since that engine converts it to the locale's unit (`0.622mi` for 1 kilometer). Apple's engine has no `formatToParts` |
+| `Intl.NumberFormat`, `Intl.DateTimeFormat`, `Intl.Collator`, `localeCompare`, `toLocaleString` | On Android, the pinned v7 bundle carries receipt-bound English ICU data: Hermes's ICU backend supplies `Collator` and Ibex supplies `NumberFormat` and `DateTimeFormat`, and a locale other than English formats as `en-US`. Linux links the bundle's full ICU data, so every locale formats in its own forms; they are ICU 74.2's, and a few differ from a current browser's (Spanish compact currency is `14 MUS$` where Chrome writes `14 M US$`, and German `{ month: "2-digit", year: "2-digit" }` is `03.26` where Chrome writes `03/26`). A formatter, `toLocaleString` or `localeCompare` given no locale uses the platform's: the device's, which on Linux is the environment's (`LC_ALL`, then `LC_MESSAGES`, then `LANG`). On the render host it uses the page's language instead, the base strings table's or en-US with no table, whatever the server's environment, and Linux's `localeCompare` collates as en-US there; the reader's browser then uses the reader's locale when it asks the source again. A source that should answer the same in both names its locale (`exactTime`'s `resolvedLocale`). Date formatting needs an explicit timestamp. No `Intl.PluralRules`, `RelativeTimeFormat`, `ListFormat`, `Segmenter` or `DisplayNames` (Apple's engine; Linux's is built `--intl`). `Intl.Locale` is the prelude's on every Hermes host (the engine has none): a tag parsed and canonicalized as Chrome does, its options and getters, and `getWeekInfo()` with Chrome's `{firstDay, weekend}` from CLDR's week data, by the tag's region, its `-u-rg-`, or its language's likely region (two-letter languages and a few others; another reads Monday and a Saturday-Sunday weekend), and `-u-fw-`. It has no `maximize`, `minimize` or other `get…()` list, does not canonicalize aliases (`iw` stays `iw`, `en-840` keeps `840`, and its week is then the default, Monday, where Chrome's is `en-US`'s), a formatter given a `Locale` object rather than its string uses the default locale, and `structuredClone` copies a `Locale` as `{}` where Chrome refuses it. Apple's `ja-JP` long date puts a space before the weekday (`10月6日 火曜日`, Chrome `10月6日火曜日`). Apple's engine has no `notation: "compact"`: the prelude formats its short display as Chrome does for a decimal in en, en-GB, en-IN, de, fr, fr-CA, es, es-MX, it, pt, pt-PT, nl, sv, da, nb, fi, pl, ru, uk, cs, tr, ja, zh, zh-TW, ko, hi, he, id, th and vi (and their regions); `compactDisplay: "long"`, another locale or a compact currency is printed in full and said once in the logs. Apple's engine formats a currency with `notation: "scientific"` or `"engineering"` in standard notation (`$1,234.50` for 1234.5 dollars, Chrome `$1.235E3`). Apple's engine rounds a tie to even and ignores `roundingMode` (`$0.82` for 0.825 dollars, Chrome `$0.83`); the prelude rounds the number first, as Chrome does: from its shortest digits, by the formatter's `roundingMode` (half away from zero unless it names another), which `resolvedOptions()` then reports; a compact it prints in full rounds so too, to its style's digits (`$0.83` for a compact 0.825 dollars). A `unit` keeps the engine's rounding, since that engine converts it to the locale's unit (`0.622mi` for 1 kilometer). Apple's engine has no `formatToParts` |
 | `console` | To the runner's logs after each answer and reply, including refused calls; available through the agent's `logs` on native hosts. Each line the app's code logs also goes to the system's log: on Apple the unified log, subsystem the app's bundle identifier, category `console` (`console.debug` at debug level, `console.error` at error, the rest at the default level); on Android logcat, tagged with the app's package name (`adb logcat -s com.example.app`), at the method's priority; and on Linux and Windows standard error, as `console: …`. Every build writes them, where anyone with the device can read them. Outside a drive the web writes it to the browser's console too |
 
 A `net.fetch` line names one origin (`https://api.example.com`), every host
@@ -4827,21 +4865,31 @@ allow an immediate retry. Returning focus to the app does not end the wait.
 `openAuthSession` answers 501 on the headless Linux host and Windows, and on Android
 when no system browser resolves or `ephemeral: true` is requested (this build has no
 ephemeral session support). Android supports custom-scheme and claimed HTTPS callbacks
-from `auth.callback` grants. HTTPS uses Auth Tab when the selected browser supports
-it, otherwise a verified App Link on the callback's exact path. The bake writes
+from `auth.callback` grants. HTTPS uses Auth Tab when Exact can target a supporting
+browser before launch (the default or sole available browser), otherwise a verified
+App Link on the callback's exact path (including when a browser chooser is shown). The bake writes
 the filter; the callback host must serve `assetlinks.json` with the app's package
 and signing fingerprints. See the [OAuth recipe](recipes/oauth.md) for the domain
 associations and publishing. HTTP loopback and reserved `/.exact/auth/callback`
 web popup callbacks answer 501. An Auth Tab wait ends on its result or the ten-minute
 bound; returning to the activity alone keeps it. For a custom-scheme or App Link wait,
 returning after the activity stopped without a callback cancels with 499, whether by
-Back or another link that brings the activity forward. A pause without a stop,
-such as a permission dialog or a multi-window focus change, keeps the wait. Callbacks
+Back or another link that brings the activity forward. A pause without a stop—such as
+a permission dialog, a multi-window focus change, or a Custom Tab closed with Back
+before the activity reaches `onStop`—keeps the wait on that resume; it still ends on a
+callback or Auth Tab result, on a later return after `onStop` without a callback (499,
+for a custom-scheme or App Link wait only), when the app releases or supersedes the
+request, or at the ten-minute bound. While `pending(signedIn)` is
+true, offer Cancel (`signedIn = none`) or let a new press supersede the pending sign-in
+so a fast-closed Custom Tab cannot block retries. Callbacks
 are routed by endpoint and state: a stale, wrong-state or missing-state callback is
 consumed without completing the live sign-in or cancelling it on that resume.
 A matching state with invalid callback data, such as repeated state or userinfo,
 settles with 502. Callbacks without a live session are discarded. Reload retires the old wait. A browser wait survives activity
-recreation and expires after ten minutes, including device sleep, with 499. A launch
+recreation in the live process so a callback or Auth Tab result can still complete it;
+recreating without a callback after `onStop` still cancels a custom-scheme or App Link
+wait with 499 on resume. Every wait expires after ten minutes, including device sleep,
+with 499. A launch
 delivered while no activity is attached cancels with 499. A sign-in
 interrupted by process death must be started again.
 

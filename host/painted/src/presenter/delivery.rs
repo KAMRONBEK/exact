@@ -616,6 +616,7 @@ impl<D: DataSource> Presenter<D> {
             images.enable_decode();
             images.fit(self.viewport, self.brush.scale);
             self.images = images;
+            self.drain_image_journal();
             self.replaced();
             if self.display.new_session() {
                 self.painted = false;

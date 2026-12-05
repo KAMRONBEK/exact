@@ -125,13 +125,17 @@ export function start(config, { boot = 0 } = {}) {
   const metric = (category, name, value, wall, route, p) => { update(q => q.metrics.push({ session, time: wall / 1000, category, name, value, route, params: JSON.stringify(p) })); schedule(); };
   const log = (severity, name, body, attributes, dropped, wall) => { update(q => q.logs.push({ session, time: wall / 1000, severity, name, body, attributes, dropped })); schedule(); };
 
+  // When a startup metric ended, in ms: the event's wall less the time from its end mark to
+  // `reported`, the mark at which the host recorded the event (service.rs `startup_time`).
+  const STARTUP_END = { coldLaunchTime: 'didFinishLaunching', warmLaunchTime: 'didFinishLaunching', timeToFirstRender: 'present', timeToInteractive: 'interactive' };
+  const startupTime = (m, name, wall) => m[STARTUP_END[name]] !== undefined && m.reported !== undefined ? wall - Math.max(0, m.reported - m[STARTUP_END[name]]) : wall;
   function startup(e) {
     const m = e.marks ?? {}, from = m.activation ?? 0;
     const common = { 'exact.present.method': e.presentMethod ?? 'raf', 'exact.since_process_start.ttr': m.present !== undefined ? (m.present - from) / 1000 : undefined };
     for (const [name, value] of Object.entries(e.metrics ?? {})) {
       const p = params(common);
       if (name === 'timeToInteractive') { p['exact.tti.reason'] = e.tti; if (e.trace?.length) p['exact.tti.trace'] = e.trace.join(' → '); Object.assign(p, device()); }
-      metric('appStartup', name, value, e.wall, undefined, p);
+      metric('appStartup', name, value, startupTime(m, name, e.wall), undefined, p);
     }
     if (launchRoute && m.present !== undefined) {
       const p = params({ isAppLaunch: true, routeParams: launchRoute.routeParams ?? {}, url: launchRoute.url, 'exact.nav.anchor': 'activation' });

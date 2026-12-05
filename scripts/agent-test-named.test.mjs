@@ -1,5 +1,5 @@
 import { test, expect } from 'bun:test';
-import { nodeNamed } from './agent-test.mjs';
+import { nodeNamed, textOf } from './agent-test.mjs';
 
 // Two routes' card menus, each a popover holding a "Favorite" button: the closed one is drawn nowhere
 const menus = (firstOpen) => [
@@ -24,4 +24,15 @@ test('A name under a hidden box is left out of the live pass', () => {
   const nodes = menus(true);
   nodes[1] = { ...nodes[1], hidden: true };
   expect(nodeNamed(nodes, 'Favorite')?.id).toBe(6);
+});
+
+test('A text that holds runs reads as it is drawn, its own value then its runs; Markdown reads as its source', () => {
+  const nodes = [
+    { id: 1, depth: 0, type: 'Text', props: { text: 'x' } },
+    { id: 2, depth: 1, type: 'Text', props: { text: 'run' } },
+    { id: 3, depth: 0, type: 'Text', props: { text: 'See **this**', markup: 'markdown' } },
+    { id: 4, depth: 1, type: 'Text', props: { text: 'this' } },
+  ];
+  expect([textOf(nodes, nodes[0]), textOf(nodes, nodes[2])]).toEqual(['xrun', 'See **this**']);
+  expect(nodeNamed(nodes, 'xrun')?.id).toBe(1);
 });

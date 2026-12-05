@@ -464,7 +464,7 @@ impl<D: DataSource> Runner<D> {
                         p.source.clone(),
                         p.args.clone(),
                         requests,
-                        false,
+                        super::resources::Enqueue::Ordinary,
                     );
                 } else {
                     for request in requests {

@@ -451,12 +451,27 @@ pub(super) fn scrolled(
 /// it has no bars on, since its inset clears all that lies outside its
 /// innermost slot there (D12).
 pub(super) fn passed(arena: &NodeArena, slot: u32, space: &Space, band: [f32; 4]) -> [bool; 4] {
-    let ignored = ignore::edges(arena, slot, crate::generated::SafeAreaIgnore::Container);
+    let mut ignored = ignore::edges(arena, slot, crate::generated::SafeAreaIgnore::Container);
+    let transparent = space
+        .owner
+        .is_some_and(|o| super::block::transparent_bar(arena, o));
+    if !ignored.contains(&true) && !transparent {
+        return [false; 4];
+    }
+    let (sides, reserving) = area_reserving(arena, slot, space, band);
+    // Only pass the transparent bar's own unreserved top band through to scrolling content, never
+    // an ancestor bar or safe-area reservation that the scroller must clear itself.
+    if transparent && !reserving[0] {
+        ignored[0] = true;
+    }
     if !ignored.contains(&true) {
         return [false; 4];
     }
-    let (sides, edges) = (area(arena, slot, space, band), space.edges(arena, slot));
-    let (tolerance, barred) = (tolerance(arena), super::bar::edges(arena, slot));
+    let (edges, tolerance, barred) = (
+        space.edges(arena, slot),
+        tolerance(arena),
+        super::bar::edges(arena, slot),
+    );
     std::array::from_fn(|e| ignored[e] && !barred[e] && edges[e] <= sides[e][1] + tolerance)
 }
 

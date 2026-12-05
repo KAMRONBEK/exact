@@ -90,6 +90,16 @@ final class ObserveService {
         }
     }
 
+    /// When a startup metric ended: the event's wall less the time from its end mark to
+    /// `reported`, the mark at which the host recorded the event (`service.rs` `startup_time`).
+    static func startupTime(_ marks: [String: Double], _ name: String, wall: Double) -> Double {
+        let ends = ["coldLaunchTime": "didFinishLaunching", "warmLaunchTime": "didFinishLaunching",
+                    "timeToFirstRender": "present", "timeToInteractive": "interactive"]
+        guard let end = ends[name].flatMap({ marks[$0] }), let reported = marks["reported"] else { return wall }
+        // A present projected onto a later vsync can be after `reported`.
+        return wall - max(0, reported - end) / 1000
+    }
+
     /// Stores the launch metrics from ExactLaunch's startup report under Observe's names.
     func startup(_ e: [String: Any], wall: Double) {
         launchNavigation(e, wall: wall)
@@ -152,7 +162,7 @@ final class ObserveService {
                 }
                 if let failed = e["failed"] as? [String] { params["exact.tti.failed"] = failed.count }
             }
-            store.addMetric(session: session, time: wall, category: "appStartup", name: name, value: value, params: params)
+            store.addMetric(session: session, time: Self.startupTime(marks, name, wall: wall), category: "appStartup", name: name, value: value, params: params)
         }
     }
 
@@ -408,7 +418,12 @@ final class ObserveService {
         ]
         #if os(iOS)
         m["osName"] = "iOS"
+        #if targetEnvironment(simulator)
+        // As expo-observe names a simulator.
+        m["deviceName"] = "\(UIDevice.current.model) (Simulator)"
+        #else
         m["deviceName"] = UIDevice.current.model
+        #endif
         #else
         m["osName"] = "macOS"
         m["deviceName"] = "Mac"
@@ -418,6 +433,7 @@ final class ObserveService {
         m["appVersion"] = app("CFBundleShortVersionString")
         m["appBuildNumber"] = app("CFBundleVersion")
         m["appName"] = app("CFBundleDisplayName") ?? app("CFBundleName")
+        m["easBuildId"] = info["ExactEASBuildID"]
         return m
     }
 

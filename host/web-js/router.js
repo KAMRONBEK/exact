@@ -181,6 +181,13 @@ function go_(r, location) {
   if (other < 0) return push_(r, location);
   const out = copy(r), t = out[1][other][1]; if (fragment) t[t.length - 1] = arrive(t.at(-1), fragment); return select_(out, out[1][other][0]);
 }
+/** The selected stack popped to its visit `id` beneath the top, which takes `location`'s fragment as a visit `go`
+ * returns to does; with no such visit, `push`. */
+function visit_(r, location, id) {
+  const at = stack_(r).findIndex(e => e[0] === id), fragment = fragmentOf(location);
+  if (at < 0 || at > depth_(r) - 2) return push_(r, location);
+  const out = copy(r), t = stack_(out); if (fragment) t[at] = arrive(t[at], fragment); t.length = at + 1; return out;
+}
 const stack_ = r => r[1].find(t => t[0] === r[0])?.[1] ?? [];
 const top_ = r => stack_(r).at(-1) ?? [0, "", "", "", empty(), ""];
 const depth_ = r => stack_(r).length;
@@ -216,12 +223,16 @@ let RouterSlot = null, Shown = null, Early = null;
 /** The platform's own Back from the selected visit `id`, with no `navigate` handler (LLP 1115 D5): the router's `back`
  * as a commit of its own, the runner's `host_back`. */
 function hostBack(id) { const r = RouterSlot?.n.v; if (r && validRouter(r) && top_(r)[0] === id && depth_(r) > 1) Origin.as(Origin.person(), () => commit(() => W(RouterSlot, back_(r)), "host back")); }
-/** The platform's own navigation to `location`, with no `navigate` handler (LLP 1115.000 D4.3: the browser's Forward, a
- * link to a declared route): the router's `go` as a commit of its own, the runner's `host_go`; nothing when `go` leaves
- * the router as it is. */
-function hostGo(location) {
+/** The platform's own navigation to `location`, with no `navigate` handler (LLP 1115.000 D4.3), as a commit of its
+ * own; nothing when it leaves the router as it is. Under a navigation root it is the router's `go`, the runner's
+ * `host_go`: a link, or a browser entry, at a location the stack holds returns to that visit, as the platform's stack
+ * pops to a screen it holds. A page with no navigation root is a document: a link is a new visit, as a browser's is a
+ * new entry however often its address was visited, and a Back or Forward to the entry that holds `visit` returns to
+ * that visit while the stack holds it beneath the top, else makes a new one at the entry's address. */
+function hostGo(location, visit) {
   const r = RouterSlot?.n.v; if (!r || !validRouter(r)) return;
-  const next = navigating(go_, r, location); if (next !== r) Origin.as(Origin.person(), () => commit(() => W(RouterSlot, next), "host go"));
+  const next = navigating(pageRoot()?.querySelector("[navigationBack]") ? go_ : (r, to) => visit_(r, to, visit), r, location);
+  if (next !== r) Origin.as(Origin.person(), () => commit(() => W(RouterSlot, next), "host go"));
 }
 // @ref LLP 1153 D5 — the scroll to a fragment, the browser's own step made once the route's data has arrived (the
 // runner's `fragment_command`): no resource waiting for its source and no owned request in flight, a mutation's
@@ -323,7 +334,7 @@ export function router(slot, history) {
   // route stays in this document, as input-glue.js's rule for the wasm host:
   // a link with its own `press` navigates by it; any other goes to the
   // root's `navigate` handler, as popstate does, and with no handler is the
-  // router's own `go` (`hostGo`). A link to a fragment is a location
+  // platform's own (`hostGo`). A link to a fragment is a location
   // too (LLP 1153 D5): `href="#moves"` is the visit shown, read from the
   // attribute, since the shell's `<base href="/">` resolves it to `/`. A
   // modified click, a `target` or `download`, another origin or an
@@ -355,7 +366,7 @@ export function router(slot, history) {
   history.project(document.getElementById("exact-root"), say);
 }
 /** `location` (a path and query) routed in place as a link to it is: the navigation root's `navigate` handler, else the
- * router's own `go` (the development page's `navigate` command, LLP 1122 T7). Why not, or "". */
+ * platform's own, `hostGo` (the development page's `navigate` command, LLP 1122 T7). Why not, or "". */
 export function goTo(location) {
   const m = matchRoute(canonical(location)), said = JSON.stringify(location.length > 200 ? `${location.slice(0, 200)}…` : location);
   if (m === null || Routes[m[0]].notfound) return `${said} is no route of this app`;

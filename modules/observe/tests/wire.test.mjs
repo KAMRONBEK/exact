@@ -362,6 +362,8 @@ test.skipIf(process.platform !== 'darwin')('the Apple service sends wire.json\'s
     expect(out.refused.metrics.every(metric => metric.sent === false)).toBe(true);
     expect(out.acknowledged.metrics.filter(metric => metric.sent === true).length).toBe(1);
     // Out of the sample, only feedback is sent and acknowledged, and every row is processed.
+    // An EAS build id is sent only as a UUID Observe's ingest accepts (service.rs `rules::uuid`).
+    expect(out.buildIds).toEqual([true, true, false, false]);
     expect(out.outOfSample).toEqual({ requests: ['logs'], names: Array(3).fill('expo.feedback'), delivered: Array(3).fill('expo.feedback'), processed: true });
     // A crash record whose row the store refused stays for the next launch, which stores it once.
     expect(out.crash).toEqual({ refusedRows: 0, keptAfterRefusal: true, storedRows: 1, keptAfterStore: false });

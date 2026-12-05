@@ -395,7 +395,7 @@ function contractBlocks(text) {
   let open = null;
   text.split('\n').forEach((line, i) => {
     if (open) { if (line.trim() === '```') { blocks.push(open); open = null; } else open.lines.push(line); }
-    else if (line.startsWith('```')) open = line.slice(3).trim() === 'contract' ? { at: i + 1, lines: [] } : { skip: true, lines: [] };
+    else if (line.startsWith('```')) open = /^contract(?:\s|$)/.test(line.slice(3).trim()) ? { at: i + 1, lines: [] } : { skip: true, lines: [] };
   });
   return blocks.filter(b => !b.skip).map(b => ({ at: b.at, source: b.lines.join('\n') }));
 }

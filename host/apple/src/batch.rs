@@ -12,7 +12,7 @@ mod ops;
 pub use bin::bind_binary_wire;
 pub(crate) use bin::{
     bind_wire_mode_only, is_binary_wire, mark_wait_continue, peek_binary_wire, put_binary_wire,
-    take_binary_wire, BinaryWireGuard, BIN_MARKER,
+    take_binary_wire, write_timer_schedule_json, BinaryWireGuard, BIN_MARKER,
 };
 use ops::OpsBuf;
 

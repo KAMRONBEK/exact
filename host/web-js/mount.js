@@ -22,6 +22,8 @@ import {
   stood,
   commit,
   say,
+  stageConsole,
+  setQuiet,
   journal,
   inflight,
   Store,
@@ -71,12 +73,16 @@ export const usePortals = p => (Portals = p);
 export function adoptRow(w, f) {
   const a = Adopt;
   Adopt = true;
+  const endStage = !globalThis.__exactProduction ? stageConsole?.() : null;
+  let mismatch = false;
   try {
     return f();
   } catch (e) {
     if (!(e instanceof Mismatch)) throw e;
+    if (!globalThis.__exactProduction) mismatch = true;
     say(`list: a row built afresh: ${e.message}`);
   } finally {
+    if (!globalThis.__exactProduction) endStage?.(!mismatch);
     Adopt = a;
   }
   w.textContent = '';
@@ -522,10 +528,16 @@ function adoptLazy(x, nodes = []) {
     a = Adopt;
   p.$n = old;
   Adopt = true;
+  const endStage = !globalThis.__exactProduction ? stageConsole?.() : null;
+  let mismatch = false;
   try {
     r.s = scope(() => row(p, r.item, r.index, r.k), own);
   } catch (e) {
     if (!(e instanceof Mismatch)) throw e;
+    if (!globalThis.__exactProduction) {
+      mismatch = true;
+      endStage?.(false);
+    }
     say(`each: a row built afresh: ${e.message}`);
     Adopt = false;
     const frag = fragment(p);
@@ -540,6 +552,7 @@ function adoptLazy(x, nodes = []) {
     old.replaceWith(frag);
     return kept?.(r.start === r.end ? r.start : null) ?? new Map();
   } finally {
+    if (!globalThis.__exactProduction && !mismatch) endStage?.(true);
     markRow(r);
     Adopt = a;
     p.$n = save;
@@ -654,6 +667,8 @@ export function mount(f) {
     const view = scope(() => f(root));
     stood(Object.assign(() => {}, { refused: () => { if (!view.gone) end(view); } }));
   };
+  const endStage = !globalThis.__exactProduction && adopting ? stageConsole?.() : null;
+  if (!globalThis.__exactProduction) setQuiet?.(2);
   let booted = Origin.as(bootCause, () =>
     commit(
       () => {
@@ -669,6 +684,7 @@ export function mount(f) {
       adopting ? 'adopt' : 'boot',
     ),
   );
+  if (!globalThis.__exactProduction) setQuiet?.(0);
   AdoptedLists.clear();
   Adopt = false;
   AdoptBy = Infinity;
@@ -677,10 +693,12 @@ export function mount(f) {
     LazyRows.clear();
   }
   Adopted = adopting && built && booted !== false;
+  if (!globalThis.__exactProduction) endStage?.(Adopted);
   if (!built && adopting) {
     // The document isn't this plan's projection: build afresh (and say so).
     say(`adoption abandoned ${Why}`);
     root.textContent = '';
+    if (!globalThis.__exactProduction) setQuiet?.(2);
     booted = Origin.as(bootCause, () =>
       commit(() => {
         startLate();
@@ -688,6 +706,7 @@ export function mount(f) {
         built = true;
       }, 'boot'),
     );
+    if (!globalThis.__exactProduction) setQuiet?.(0);
   }
   // A boot whose settlement refused (a derive outside its type) is refused whole, as `Runner::boot` fails: nothing
   // shows.

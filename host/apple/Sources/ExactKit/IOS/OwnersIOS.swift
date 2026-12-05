@@ -281,6 +281,9 @@ package final class OwnerBlocks {
     /// How far in from each edge of its block each owner's root lies by its own placement with nothing cleared, top right
     /// bottom left (LLP 1123 D3, "A root its own placement sets in"), as the last batch under the owner layout sent it.
     package private(set) var rootOffsets: [UInt32: UIEdgeInsets] = [:]
+    /// What the host clears from each owner's allocation edges for its content root, top right bottom left
+    /// (`ownerCleared` ops; LLP 1123 D3, D4, D11), read by `IntoView`'s page alignment under the owner layout.
+    package private(set) var ownerCleared: [UInt32: UIEdgeInsets] = [:]
     /// The scroller each owner registers on its top and bottom, by the owner's root, as the kernel's solve gives them
     /// (`edgeScrollers` ops; LLP 1123, the insets model's rule 4).
     package private(set) var edgeScrollers: [UInt32: (top: UInt32?, bottom: UInt32?)] = [:]
@@ -399,6 +402,9 @@ package final class OwnerBlocks {
             update.band?.bottom = paired.bottom
             update.paired = .some(paired.field)
         }
+        if let route = controller as? any RouteSurface {
+            presenter.navigation.filterOwnerUpdate(&update, for: route, view: view, commit: writeOrdinaryBand)
+        }
         if writeOrdinaryBand { view.ordinaryBand = paired.flatMap { _ in update.band } }
         return update
     }
@@ -428,6 +434,7 @@ package final class OwnerBlocks {
     func applied(_ op: BatchOp) {
         if op.op == .destroy {
             rootOffsets[op.id] = nil
+            ownerCleared[op.id] = nil
             edgeScrollers[op.id] = nil
             #if os(iOS)
             boxReach[op.id] = nil
@@ -440,6 +447,10 @@ package final class OwnerBlocks {
         if name == "rootOffset" {
             let o = (op.payload["offset"] as? [Any])?.compactMap { ($0 as? NSNumber).map { CGFloat($0.doubleValue) } }
             rootOffsets[op.id] = o?.count == 4 ? ScrollInsetsIOS.edgeInsets(o ?? []) : nil
+        }
+        if name == "ownerCleared" {
+            let c = (op.payload["cleared"] as? [Any])?.compactMap { ($0 as? NSNumber).map { CGFloat($0.doubleValue) } }
+            ownerCleared[op.id] = c?.count == 4 ? ScrollInsetsIOS.edgeInsets(c ?? []) : nil
         }
         if name == "edgeScrollers" {
             let edges = (op.payload["edges"] as? [Any])?.map { ($0 as? NSNumber)?.uint32Value }
@@ -822,8 +833,12 @@ package final class OwnerBlocks {
         for (route, view, block, shown, presented) in routes {
             let id = route.node.id
             guard shown else {
-                if let held = told[id] { now[id] = held }
-                else if !block.isEmpty {
+                if let held = told[id] {
+                    now[id] = held
+                    #if os(iOS) || os(tvOS)
+                    if samplesOwners, let prev = toldUpdates[id] { sampled[id] = prev }
+                    #endif
+                } else if !block.isEmpty {
                     // A retained controller may rejoin below the top after
                     // leaving the stack. Its loaded bounds still own its
                     // content; no placement is claimed while it is offscreen.
@@ -841,7 +856,11 @@ package final class OwnerBlocks {
                     continue
                 case .publish(let hostBlock, let unsettled, let adopt):
                     now[id] = (hostBlock, nil)
-                    sample(id, route, view)
+                    if presenter.navigation.holdsOwnerSample(for: route) {
+                        if let prev = toldUpdates[id] { sampled[id] = prev }
+                    } else {
+                        sample(id, route, view)
+                    }
                     if let unsettled { fitUnsettled.append((id, unsettled)) }
                     if let adopt { fitAdopts.append((id, adopt)) }
                     continue
@@ -854,7 +873,23 @@ package final class OwnerBlocks {
             #endif
             now[id] = (.size(block.size), presented ? nil : placement(of: route, block: block, in: view))
             #if os(iOS) || os(tvOS)
-            sample(id, route, view)
+            if samplesOwners, presenter.navigation.holdsOwnerSample(for: route) {
+                if let prev = toldUpdates[id] { sampled[id] = prev }
+            } else {
+                sample(id, route, view)
+            }
+            #endif
+        }
+        // A cancelled swipe's source leaves its stack for a moment before UIKit puts it back: while its view still shows
+        // in a window, hold its last block, side bars and sampled update so it neither retracts its block nor reflows mid-cancel.
+        for (id, route) in presenter.navigation.routeSurfaces where now[id] == nil && presenter.views[id] === route.node {
+            guard let held = told[id], (route.bootSurface ?? route.viewIfLoaded)?.window != nil else { continue }
+            now[id] = held
+            #if os(iOS)
+            if let sides = toldSideBars[id] { sideBars[id] = sides }
+            #endif
+            #if os(iOS) || os(tvOS)
+            if samplesOwners, let prev = toldUpdates[id] { sampled[id] = prev }
             #endif
         }
         if let results = presenter.navigation.measureSearchResults(), let owner = presenter.navigation.container, !results.block.isEmpty {
@@ -1015,6 +1050,7 @@ package final class OwnerBlocks {
         beforeTake = nil
         blockRects = [:]
         rootOffsets = [:]
+        ownerCleared = [:]
         edgeScrollers = [:]
         #if os(iOS)
         boxReach = [:]

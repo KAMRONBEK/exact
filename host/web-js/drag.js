@@ -9,12 +9,14 @@
 // browser's, its data `drag-out.js`'s. Its formatted text (D19) is read from `data-datatransfermarkup` against the
 // admitted files and pictures into `data-datatransferhtml` (drag-html.js), again whenever any of them changes.
 import { listen, writeDraggable } from '../web/drag-out.js';
+import { isValidCustomType, isWellFormedUnicode, MAX_CUSTOM_DATA_BYTES, utf8ByteLength } from '../web/drag-accept.js';
 import { canonicalHtml } from './drag-html.js';
 import { httpUrlRefusal } from './url.js';
 
 const FILES = 'data-datatransferfiles', URL_PROP = 'data-datatransferurl';
 const ENTRIES = 'data-datatransferentries', NAMES = 'data-datatransfernames';
 const MARKUP = 'data-datatransfermarkup', PICTURES = 'data-datatransferpictures', HTML = 'data-datatransferhtml';
+const CUSTOM_TYPE = 'data-datatransfertype', CUSTOM_DATA = 'data-datatransferdata';
 /** Separates the names from the files in the entries (`exact_plan::DRAG_NAMES_MARK`). */
 const NAMES_MARK = '\u001e';
 
@@ -160,6 +162,59 @@ export function install({ PropHooks, say, document = globalThis.document, signal
     reformat(e, { pictures: lines(kept.files) });
   });
   hook(MARKUP, (e, v) => reformat(e, { markup: v ?? '' }));
+  // Raw `(type=, data=)` retained per element so atomic recomputation restores both
+  // admitted props when only one side changes (LLP 1094.002 D1), keeping `data=""`
+  // explicitly set as an attribute when admitted and clearing both on refusal.
+  const customPairs = new WeakMap();
+  const admitCustom = (e) => {
+    const pair = customPairs.get(e);
+    if (!pair) return;
+    journaled(e, CUSTOM_TYPE, (refuse) => {
+      const { rawType, rawData } = pair;
+      if (rawType == null && rawData == null) {
+        e.removeAttribute(CUSTOM_TYPE);
+        e.removeAttribute(CUSTOM_DATA);
+        return;
+      }
+      let ok = rawType != null && rawData != null;
+      if (rawType != null && !isValidCustomType(rawType)) {
+        refuse(`type ${JSON.stringify(rawType)}: custom drag type must match x-exact/<name> (at most 100 bytes)`, `type\0${rawType}`);
+        ok = false;
+      }
+      if (rawData != null) {
+        if (utf8ByteLength(rawData, MAX_CUSTOM_DATA_BYTES) > MAX_CUSTOM_DATA_BYTES) {
+          refuse(`data= exceeds ${MAX_CUSTOM_DATA_BYTES} bytes of UTF-8`, `data-len\0${rawData.length}`);
+          ok = false;
+        } else if (!isWellFormedUnicode(rawData)) {
+          refuse('data= is not valid Unicode', 'data-unicode');
+          ok = false;
+        }
+      }
+      if (ok) {
+        e.setAttribute(CUSTOM_TYPE, rawType);
+        e.setAttribute(CUSTOM_DATA, rawData);
+      } else {
+        e.removeAttribute(CUSTOM_TYPE);
+        e.removeAttribute(CUSTOM_DATA);
+      }
+    });
+  };
+  PropHooks[CUSTOM_TYPE] = (e, v) => {
+    const pair = customPairs.get(e) ?? customPairs.set(e, { rawType: null, rawData: null }).get(e);
+    const next = v == null ? null : String(v);
+    if (pair.rawType === next) return true;
+    pair.rawType = next;
+    admitCustom(e);
+    return true;
+  };
+  PropHooks[CUSTOM_DATA] = (e, v) => {
+    const pair = customPairs.get(e) ?? customPairs.set(e, { rawType: null, rawData: null }).get(e);
+    const next = v == null ? null : String(v);
+    if (pair.rawData === next) return true;
+    pair.rawData = next;
+    admitCustom(e);
+    return true;
+  };
   // A render on the server (main-server.js) admits the data and hears no drag.
   if (!document) return;
   // The listener keeps the app's `draggable` on the node, which a field's contact turns off for a time (drag-out.js).

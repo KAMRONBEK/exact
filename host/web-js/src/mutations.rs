@@ -124,6 +124,6 @@ fn then(
     Ok(Some(if args.is_empty() {
         format!("a_{}", action.0)
     } else {
-        format!("()=>a_{}({})", action.0, args.join(","))
+        format!("a_{}.t(()=>[{}])", action.0, args.join(","))
     }))
 }

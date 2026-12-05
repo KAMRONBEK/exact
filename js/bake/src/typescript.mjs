@@ -18,10 +18,10 @@ import { checkPreloadBackend, checkerOutput, declaredSettings, envReads, inlineS
 import { grantsDeclaration, launchGrants as grantsWithLaunches, launchModule, launchSource } from './__exact_launch_setting.mjs';
 export { launchModule, launchSource };
 // And the check of what package code may use (resident.rs `PORTABLE`).
-import { compilerOptions, builtin, nodeNote, bare, lineColumn, packageRefusals, propertyName, walkRuntime, moduleSpecifiers, virtualBuiltinModule, applyPackageMarkers, settlePackageMarkers } from './__exact_portable.mjs';
+import { compilerOptions, builtin, nodeNote, mountNote, bare, lineColumn, packageRefusals, propertyName, walkRuntime, moduleSpecifiers, virtualBuiltinModule, applyPackageMarkers, settlePackageMarkers } from './__exact_portable.mjs';
 
 import { freezeGrants, grantsInitializer, moduleMetadata, nativeModuleEntry, recordedConstants, staticFacts } from './__exact_facts.mjs';
-export { moduleBinding, compilerOptions, nodeNote, staticFacts };
+export { moduleBinding, compilerOptions, nodeNote, mountNote, staticFacts };
 
 function httpOrigin(value, label) {
   let url; try { url=new URL(value); } catch { throw new Error(`${label}: expected an http(s) origin`); }
@@ -1460,7 +1460,7 @@ export async function check(stage, tsc, libraries) {
         const mutationFailure=/Type '(?:false|boolean)' is not assignable to type 'true'|SnapbackMutationSuccess/.test(diagnostics)
           && readFileSync(resolve(stage,'app.contract.d.ts'),'utf8').includes('type SnapbackMutationSuccess<');
         const refusal=mutationFailure ? "\nnote: a Snapback mutation returning {ok:false} leaves failure(slot) empty; throw refused({code: 'YOUR_CODE', message: 'Explain the refusal'}) instead. Annotate successful helpers with Result<'source'>, or keep ok:true literal with `as const`.\n" : '';
-        return fail(new Error(diagnostics+languageModelToolNote(readFileSync(entry,'utf8'),diagnostics)+sourceNames(stage,diagnostics)+refusal+nodeNote(diagnostics)+String(stderr??'') || String(error.message)));
+        return fail(new Error(diagnostics+languageModelToolNote(readFileSync(entry,'utf8'),diagnostics)+sourceNames(stage,diagnostics)+refusal+nodeNote(diagnostics)+mountNote(diagnostics)+String(stderr??'') || String(error.message)));
       }
       try {
         checkFiles(stage, libraries, files);

@@ -234,6 +234,20 @@ fn a_failed_export_retries_while_idle() {
 }
 
 #[test]
+fn each_startup_metric_is_placed_at_its_own_mark() {
+    let marks = json!({ "didFinishLaunching": 2.0, "present": 104.0, "interactive": 230.0, "reported": 210.0 });
+    let at = |name| startup_time(&marks, name, 100.0);
+    assert!((at("coldLaunchTime") - 99.792).abs() < 1e-9);
+    assert!((at("timeToFirstRender") - 99.894).abs() < 1e-9);
+    assert_eq!(
+        at("timeToInteractive"),
+        100.0,
+        "a mark after `reported` is placed at it"
+    );
+    assert_eq!(startup_time(&json!({}), "timeToFirstRender", 100.0), 100.0);
+}
+
+#[test]
 fn going_to_the_background_sends_without_the_debounce() {
     let (posted, received) = mpsc::channel();
     let (url, seen) = sink(move |_| {

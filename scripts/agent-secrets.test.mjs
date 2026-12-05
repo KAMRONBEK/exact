@@ -176,3 +176,39 @@ test('contract test parses secret launch step, inherits top-level secret, and re
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+// Through `runTests` itself, its session stubbed: what the runner hands `collectAppSecretGrants` is the runner's own.
+test('a test\'s secret step is checked against the app\'s grants and seeds the store the app opens on', () => {
+  const root = resolve(import.meta.dir, '..');
+  mkdirSync(join(root, 'target'), { recursive: true });
+  const dir = mkdtempSync(join(root, 'target/secret-step-test-'));
+  const file = join(dir, 'app.test.contract'), script = join(dir, 'check.mjs'), agent = JSON.stringify(join(root, 'scripts/agent.mjs'));
+  writeFileSync(join(dir, 'app.contract'), 'component App\n  view\n    text "ok" testId="a"\n');
+  writeFileSync(file, 'test "seeded"\n  secret "castle.session" "token"\n  expect tree has "a"\ntest "no such name"\n  secret "exact.presence.x" "token"\n');
+  writeFileSync(script, `
+    import assert from 'node:assert/strict';
+    import { mock } from 'bun:test';
+    import * as agent from ${agent};
+    const seeds = [];
+    mock.module(${agent}, () => ({...agent, open: async ({env}) => {
+      seeds.push(env.EXACT_AGENT_STORED);
+      const s = {
+        host: 'macos', now: 0, session: 'main',
+        tree: async () => ({nodes: [{id: 1, depth: 0, type: 'Text', props: {testId: 'a', text: 'ok'}}]}),
+        state: async () => ({slots: {}, failures: {}, failed: {}, mutationRequests: 0, pending: []}),
+        op: async (req) => req.op === 'state' ? s.state() : {lines: [], next: 0, clock: 0},
+        clock: async () => ({settled: true}),
+        landed: (r) => r, declaration: async () => null, logs: async () => ({lines: []}), close: async () => {},
+      };
+      return s;
+    }}));
+    const {runTests} = await import(${JSON.stringify(join(root, 'scripts/agent-test.mjs'))});
+    const r = await runTests({host: 'macos', app: ${JSON.stringify(dir)}, file: ${JSON.stringify(file)}, url: 'https://fixture.test/'});
+    assert.deepEqual(r.results.map((t) => t.failures), [[], ['no such name: line 5: secret "exact.presence.x" is not a valid secret.keep name']]);
+    assert.deepEqual(seeds, [JSON.stringify([['#secret.castle.session', 'token']])]);
+  `);
+  try {
+    const r = spawnSync(process.execPath, [script], { cwd: root, encoding: 'utf8', timeout: 60_000 });
+    expect(r.status, r.stdout + r.stderr).toBe(0);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+}, 60_000);

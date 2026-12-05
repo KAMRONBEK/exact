@@ -76,6 +76,10 @@ final class RouteController: UIViewController, UIScrollViewDelegate {
     weak var bandedTop: UIScrollView?, bandedBottom: UIScrollView?
     /// Its insets were last taken with no bar shown (LLP 1130 D3), so a title's are measured afresh.
     var insetsBarless = false
+    /// The resting incoming top band and top bar-region distance observed for the current configuration
+    /// (`OwnerUpdateIOS.configuration`), used to filter pull-to-refresh stretching out of owner updates
+    /// under the owner layout (LLP 1123 D9).
+    var restingIncomingTop: (config: UInt64, top: CGFloat, regionTop: CGFloat?)?
     var ridingBars: [NodeView] = []
     func rideBars() {
         let offset = node.convert(CGPoint(x: 0, y: surface.safeAreaInsets.top), from: surface).y
@@ -277,9 +281,9 @@ final class RouteController: UIViewController, UIScrollViewDelegate {
         // Follow a tab UIKit selected with no call Exact hears (an app's own code selecting it) as its route
         // appears (`followSelection`)
         host?.followSelection(showing: self)
+        appearing = isPopDestination
         // UIKit sized its block (LLP 1123 D2); a deferred boot already published from its holder.
         host?.presenter.owners.publish()
-        appearing = isPopDestination
         // Run the edge passes that an app's selection owes it, whatever is under way, before the transition's first frame;
         // the covers follow below
         host?.runOwedScrollEdges(of: self)

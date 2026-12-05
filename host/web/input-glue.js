@@ -1,5 +1,5 @@
 import { navigation, clickFromInput, suppressPointerClick, focusStack, openLayers, viewChildren, viewParent, knowsPopoverOpen, withOpenPopovers, cleanURL } from './navigation.js';
-import { dragEvent } from './drag-in.js';
+import { dragEvent, installPreGlueDropGuard } from './drag-in.js';
 import { performShortcut, replayShortcuts } from './shortcut-keys.js';
 // Input-only glue: loaded after the baked first pixel, independently of data readiness.
 import "./prompt-glue.js"; // a prompt's Return
@@ -1301,7 +1301,7 @@ export function createInputHandlers({ root, views, retiredViews, ready, inertAnc
       mouse(el, kind, e, fire) {
         if (!ready()) return;
         if (kind === "beforeunload") return el.isConnected && fire(36, "");
-        if (el.matches(":disabled") || inertAncestor(el)) return;
+        if (el.matches(":disabled") || (el.hasAttribute("disabled") && el.getAttribute("disabled") !== "false") || inertAncestor(el)) return;
         if (kind === "wheel") return e.exactStopped || fire(37, `${pointerLine(el, e).split(",").slice(0, 2)},${e.deltaX},${e.deltaY},${e.deltaMode},${modifiers(e)}`);
         const live = () => el.isConnected && !retiredViews.has(el);
         if (dragEvent(kind, el, e, { fire, line: dragLine, live, track, glue: documents, say: log })) return;
@@ -1433,7 +1433,7 @@ export function createInputHandlers({ root, views, retiredViews, ready, inertAnc
         // draggable, whatever is inside it, or the app's node when it carries something and no press inside it keeps it.
         const source = e.pointerType === "mouse" && draggableAround(e.target);
         const theirs = source && source.exactDraggable !== "true";
-        const carries = source && !theirs && ["text", "url", "files"].some(k => source.hasAttribute(`data-datatransfer${k}`));
+        const carries = source && !theirs && ["text", "url", "files", "type"].some(k => source.hasAttribute(`data-datatransfer${k}`));
         const kept = carries && e.target.closest("button,a[href],[data-exact-on~='press']");
         if ((theirs || carries) && source !== el && el.contains(source) && !(kept && kept !== source && source.contains(kept))) return;
         // A press handler between keeps it only within the slop, as a draggable
@@ -1458,6 +1458,15 @@ export function createInputHandlers({ root, views, retiredViews, ready, inertAnc
         drop();
       };
       return start;
+    },
+    guardDrop(doc = root.ownerDocument ?? globalThis.document) {
+      if (!WASM_HOST) return;
+      const seen = (globalThis[Symbol.for('exact.dropRefused')] ??= new WeakMap());
+      installPreGlueDropGuard(doc, (el, line) => {
+        let s = seen.get(el);
+        if (!s) seen.set(el, s = new Set());
+        if (!s.has(line)) { s.add(line); log(line); }
+      }, log);
     },
   };
 }

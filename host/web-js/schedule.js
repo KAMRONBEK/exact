@@ -5,7 +5,7 @@
 // cause of the commit that sent it, and is asked under it in a `next` commit of its own once the
 // mutation is free: no ticket, no `then` or `next` armed, not stalled.
 // A gated task is in `clock.timers` only while its gate holds; a new key re-arms it from the commit's time.
-import { Mutations, Tasks, commit, recommit, M, journal, clock, drive, paint, order, write, eq, untracked, useSchedule, refused, Refusal, armedAt, Origin, onEnd, taskRegions, owner, taskScopeLive, PrepareTasks } from "./rt.js";
+import { Mutations, Tasks, commit, recommit, M, journal, clock, drive, paint, order, write, eq, untracked, useSchedule, refused, Refusal, armedAt, Origin, onEnd, taskRegions, owner, taskScopeLive, PrepareTasks, setQuiet } from "./rt.js";
 import { timerOrder } from './beat.js';
 const say = line => journal.push(`t=${clock.now} ${line}`);
 const BOUND = 64; // runner QUEUE_BOUND: the 65th waiter refuses its action
@@ -75,7 +75,9 @@ const Q = {
     m.next = Infinity; Q.own = null;
     // Its commit, and the one a refused ask makes, are the queued send's, as in the runner
     const [, , cause] = m.wait[0], sender = f => Origin.as(cause, f);
+    if (!globalThis.__exactProduction) setQuiet?.(1);
     const ok = sender(() => commit(() => { const [source, args] = m.wait.shift(); say(`${m.name} next (${m.wait.length} waiting)`); M(m, source, args, true); }, `${m.name} next`));
+    if (!globalThis.__exactProduction) setQuiet?.(0);
     if (ok === true) return true;
     const e = refused();
     if (!e) return ok; // the commit poisoned the runner: `forget` ran

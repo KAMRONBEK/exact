@@ -25,6 +25,9 @@ import {
   recommit,
   deferForReplacement,
   say,
+  alert,
+  alertResource,
+  CommitAlerted,
   W,
   R,
   data,
@@ -254,8 +257,8 @@ function reply(t, name, source, held, f, next, gone) {
     // why, on the line a test failure quotes (sb4 farm wave 6, E3: a mutation's refused reply named nowhere); a
     // development page's console too (LLP 1142 D4)
     const failed = `request ${t.id} (${name}) failed and is no longer pending: ${next}: ${Refused?.message ?? Refused}`;
-    say(failed);
-    if (DEVELOPMENT_STORE) console.error(`exact: ${failed}`);
+    if (!globalThis.__exactProduction && DEVELOPMENT_STORE && !CommitAlerted) alert(failed);
+    else say(failed);
     gone(Refused.message, Refused.code, Refused.reason, o.ask?.args);
     recommit(() => {
       if (t.r) again(t);
@@ -323,6 +326,7 @@ export function res(
     context: args.context ?? 0,
   };
   Inspections.track(r, !kept && !carried, () => pend.n.v);
+  let givingUpAlerted = false;
   const flag = (s, v, undo) => {
       if (!eq(s.n.v, v)) {
         undo?.push([s.n, s.n.v]);
@@ -344,7 +348,8 @@ export function res(
       r.reason = reason;
       flag(fail, failure());
       release();
-      say(`resource ${name} failed: ${error}`);
+      if (!globalThis.__exactProduction && DEVELOPMENT_STORE && !givingUpAlerted) alertResource(r, `resource ${name} failed: ${error}`, args);
+      else say(`resource ${name} failed: ${error}`);
       Inspections.fail(r);
       return r.value;
     },
@@ -833,7 +838,11 @@ export function res(
     // owed by a refused commit (`commit`)
     giveUp: why => {
       r.baked = r.forced = r.reconciling = r.launch = false;
-      fails(r.asked ?? [], why, 'error');
+      if (!globalThis.__exactProduction && DEVELOPMENT_STORE && CommitAlerted) {
+        givingUpAlerted = true;
+        try { fails(r.asked ?? [], why, 'error'); }
+        finally { givingUpAlerted = false; }
+      } else fails(r.asked ?? [], why, 'error');
     },
   });
   // its region ended: an open stream closes (`Open`)

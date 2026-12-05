@@ -38,17 +38,21 @@ pub(super) fn task(
         args.push(scope.rows.clone().unwrap_or_else(|| "{}".into()));
     }
     for a in t.args.iter() {
+        let before = uses.metered;
         args.push(code::expression(
             plan,
             plan.code(plan.arg(a).expr),
             scope,
             uses,
         )?);
+        if uses.metered != before {
+            uses.commit_trap = true;
+        }
     }
     let action = if args.is_empty() {
         format!("a_{}", t.action.0)
     } else {
-        format!("()=>a_{}({})", t.action.0, args.join(","))
+        format!("a_{}.t(()=>[{}])", t.action.0, args.join(","))
     };
     if t.gated || t.keyed || plan.timers.iter().any(|t| t.owner.is_some()) {
         let gate = if t.gated {

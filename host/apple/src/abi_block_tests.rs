@@ -300,3 +300,94 @@ fn a_bar_item_is_sent_again_in_the_bars_type() {
         "and in the page's once it is no item: {page}"
     );
 }
+
+#[test]
+fn under_the_owner_layout_a_batch_carries_owner_cleared_and_withdraws_it_with_its_block() {
+    use exact_kernel::OwnerUpdate;
+    let plan = contract::compile(
+        "component Page\n  state mode = 0\n  action step\n    mode = mode + 1\n  view\n    main width=\"100%\" height=\"100%\"\n      column navigationKey=\"home\" testId=\"route\" navigationBar=(mode == 1 ? \"transparent\" : \"auto\") -exact-safe-area-ignore=(mode == 2 ? \"container top\" : \"none\") margin-left=80 width=310 height=\"100%\"\n        button testId=\"step\" aria-label=\"Step\" press=step height=40\n",
+    )
+    .unwrap()
+    .encode();
+    let mut bridge = Bridge::new();
+    bridge.set_launch_modes(2);
+    bridge.boot(&plan, StorageModule::default(), Hooks::none(), 390.0, 844.0);
+    let k = bridge.host.as_ref().unwrap().runner().kernel();
+    let id = |test_id: &str| k.node_by_key(k.find_by_test_id(test_id)[0]).unwrap().id;
+    let (route, step) = (id("route"), id("step"));
+    let cleared_ops = |batch: &str| -> Vec<serde_json::Value> {
+        let batch: serde_json::Value = serde_json::from_str(batch).unwrap();
+        assert!(batch["error"].is_null(), "{batch}");
+        let ops = batch["ops"].as_array().cloned().unwrap_or_default();
+        ops.into_iter()
+            .filter(|op| op["op"] == "ownerCleared")
+            .collect()
+    };
+    let send = |bridge: &mut Bridge<StorageModule>, bytes: &[u8]| -> String {
+        bridge.input_write(bytes);
+        let len = bridge.covers(bytes.len());
+        String::from_utf8_lossy(bridge.output_bytes(len as usize)).into_owned()
+    };
+    let block: Vec<u8> = [
+        route,
+        4,
+        390.0_f32.to_bits(),
+        844.0_f32.to_bits(),
+        0,
+        0,
+        228,
+    ]
+    .into_iter()
+    .flat_map(u32::to_le_bytes)
+    .collect();
+    let update = OwnerUpdate {
+        band: Some([98.0, 20.0, 34.0, 16.0]),
+        ..OwnerUpdate::default()
+    }
+    .encode();
+    let mut record: Vec<u8> = [route, 21, update.len() as u32]
+        .into_iter()
+        .flat_map(u32::to_le_bytes)
+        .collect();
+    record.extend(&update);
+
+    // Block + band emits `ownerCleared` from allocation edges (independent of route's 80pt left margin).
+    let first = send(&mut bridge, &[block, record.clone()].concat());
+    assert_eq!(
+        cleared_ops(&first),
+        vec![serde_json::json!({"op": "ownerCleared", "id": route, "cleared": [98, 20, 34, 16]})]
+    );
+    // Identical update again skips duplicate emission.
+    assert!(cleared_ops(&send(&mut bridge, &record)).is_empty());
+
+    // Mode 1: `navigationBar="transparent"` updates `ownerCleared` top to 0.
+    let len = bridge.dispatch(step, 0, 0, 0.0);
+    let mode1 = String::from_utf8_lossy(bridge.output_bytes(len as usize)).into_owned();
+    assert_eq!(
+        cleared_ops(&mode1),
+        vec![serde_json::json!({"op": "ownerCleared", "id": route, "cleared": [0, 20, 34, 16]})]
+    );
+
+    // Mode 2: back to `"auto"` bar with `-exact-safe-area-ignore="container top"` keeps top at 0 (no redundant op).
+    let len = bridge.dispatch(step, 0, 0, 0.0);
+    let mode2 = String::from_utf8_lossy(bridge.output_bytes(len as usize)).into_owned();
+    assert!(cleared_ops(&mode2).is_empty(), "{mode2}");
+
+    // Mode 3: neither transparent nor ignored restores full top clearance `[98, 20, 34, 16]`.
+    let len = bridge.dispatch(step, 0, 0, 0.0);
+    let mode3 = String::from_utf8_lossy(bridge.output_bytes(len as usize)).into_owned();
+    assert_eq!(
+        cleared_ops(&mode3),
+        vec![serde_json::json!({"op": "ownerCleared", "id": route, "cleared": [98, 20, 34, 16]})]
+    );
+
+    // Taking the block back withdraws `ownerCleared`.
+    let none: Vec<u8> = [route, 5, 0, 0, 0, 0]
+        .into_iter()
+        .flat_map(u32::to_le_bytes)
+        .collect();
+    assert_eq!(
+        cleared_ops(&send(&mut bridge, &none)),
+        vec![serde_json::json!({"op": "ownerCleared", "id": route})]
+    );
+}

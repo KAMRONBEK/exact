@@ -260,3 +260,39 @@ test("an app's own data-datatransfer words are not written as attributes", () =>
   ctx.ds(element, JSON.stringify({ datatransferurl: 'https://:443/', datatransferfiles: 'app:/data/x.pdf', datatransfertext: 'x', 'datatransfer-label': 'Card' }));
   expect([...attributes]).toEqual([['data-datatransfer-label', 'Card']]);
 });
+
+test('custom (type=, data=) hooks retain raw pairs and atomically recover when only one side changes', () => {
+  const PropHooks = {}, journal = [];
+  install({ PropHooks, say: (line) => journal.push(line), document: null });
+  const attrs = new Map(), el = { setAttribute: (k, v) => attrs.set(k, v), removeAttribute: (k) => attrs.delete(k) };
+  const setType = PropHooks['data-datatransfertype'], setData = PropHooks['data-datatransferdata'];
+
+  // Invalid type with valid data refuses both and retains raw pair.
+  setType(el, 'x-exact/BAD');
+  setData(el, '1001');
+  expect([attrs.has('data-datatransfertype'), attrs.has('data-datatransferdata')]).toEqual([false, false]);
+  expect(journal.length).toBe(1);
+
+  // Changing ONLY type to valid immediately restores both admitted attributes using retained data.
+  setType(el, 'x-exact/landmark');
+  expect([attrs.get('data-datatransfertype'), attrs.get('data-datatransferdata')]).toEqual(['x-exact/landmark', '1001']);
+
+  // Oversized data (> 64 KiB) clears both and journals once; changing ONLY data to "" restores both with data="".
+  setData(el, 'a'.repeat(65_537));
+  expect([attrs.has('data-datatransfertype'), attrs.has('data-datatransferdata')]).toEqual([false, false]);
+  expect(journal.length).toBe(2);
+  setData(el, '');
+  expect([attrs.get('data-datatransfertype'), attrs.get('data-datatransferdata')]).toEqual(['x-exact/landmark', '']);
+
+  // Malformed Unicode (lone UTF-16 surrogate) is refused at outbound admission and recovers when replaced.
+  setData(el, 'bad\ud800value');
+  expect([attrs.has('data-datatransfertype'), attrs.has('data-datatransferdata')]).toEqual([false, false]);
+  expect(journal.at(-1)).toContain('not valid Unicode');
+  setData(el, 'clean');
+  expect([attrs.get('data-datatransfertype'), attrs.get('data-datatransferdata')]).toEqual(['x-exact/landmark', 'clean']);
+
+  // A separate element does not inherit the first element's retained raw pair.
+  const otherAttrs = new Map(), other = { setAttribute: (k, v) => otherAttrs.set(k, v), removeAttribute: (k) => otherAttrs.delete(k) };
+  setType(other, 'x-exact/landmark');
+  expect([otherAttrs.has('data-datatransfertype'), otherAttrs.has('data-datatransferdata')]).toEqual([false, false]);
+});

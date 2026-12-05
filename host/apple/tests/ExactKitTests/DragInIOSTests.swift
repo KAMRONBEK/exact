@@ -194,7 +194,7 @@ final class DragInIOSTests: XCTestCase {
         drops.dropInteraction(interaction, performDrop: session)
         drops.dropInteraction(interaction, sessionDidEnd: session)
         hear(2)
-        XCTAssertEqual(heard, ["1:55", #"1:38:[[],"Mount Fuji","https:\/\/example.com\/fuji"]"#])
+        XCTAssertEqual(heard, ["1:55", #"1:38:[[],"Mount Fuji","https:\/\/example.com\/fuji",[],[]]"#])
     }
 
     /// The tracker follows one drag: another session's reports and end are
@@ -213,7 +213,7 @@ final class DragInIOSTests: XCTestCase {
         drops.dropInteraction(interaction, performDrop: session)
         drops.dropInteraction(interaction, sessionDidEnd: session)
         hear(2)
-        XCTAssertEqual(heard, ["1:55", #"1:38:[[],"words",""]"#], "and the first drag drops")
+        XCTAssertEqual(heard, ["1:55", #"1:38:[[],"words","",[],[]]"#], "and the first drag drops")
         heard = []
         // Onto the field, whose text drop reports it, then the window's late exit
         let next = Session([provider(["next" as NSString])], at: point)
@@ -331,7 +331,7 @@ final class DragInIOSTests: XCTestCase {
         session.point = try XCTUnwrap(b.views[1]).convert(CGPoint(x: 120, y: 250), to: nil)
         drops.dropInteraction(interaction, performDrop: session)
         until { next.waiting.isEmpty }
-        XCTAssertEqual(Array(heard.prefix(3)), ["1:55", "b1:55", "1:56:120.0,650.0,120.0,650.0"])
+        XCTAssertEqual(Array(heard.prefix(3)), ["1:55", "b1:55", "1:56:120.0,650.0,120.0,650.0\n[]"])
     }
 
     /// LLP 1094.000 D16: a report's answer comes from the declarations before
@@ -446,7 +446,7 @@ final class DragInIOSTests: XCTestCase {
         drops.dropInteraction(interaction, sessionDidUpdate: session)
         drops.dropInteraction(interaction, performDrop: session)
         hear(3)
-        XCTAssertEqual(heard, ["10:55", "20:55", #"20:38:[[],"words",""]"#])
+        XCTAssertEqual(heard, ["10:55", "20:55", #"20:38:[[],"words","",[],[]]"#])
     }
 
     /// A drag that carries nothing usable is forbidden over a drop.
@@ -476,7 +476,7 @@ final class DragInIOSTests: XCTestCase {
         XCTAssertEqual(heard.count, 1)
         let first = try XCTUnwrap(heard.first)
         XCTAssertTrue(first.hasPrefix("1:71:150.0,200.0,"), first)
-        XCTAssertTrue(first.hasSuffix("\ncopy"), first)
+        XCTAssertTrue(first.hasSuffix("\ncopy\n[]"), first)
         XCTAssertFalse(drag.frameForTesting(), "nothing asks while nothing moves")
         _ = drops.dropInteraction(interaction, sessionDidUpdate: session)
         XCTAssertTrue(drag.frameForTesting())
@@ -485,7 +485,7 @@ final class DragInIOSTests: XCTestCase {
         _ = drops.dropInteraction(interaction, sessionDidUpdate: session)
         XCTAssertTrue(drag.frameForTesting())
         XCTAssertEqual(heard.count, 2)
-        XCTAssertTrue(heard[1].hasSuffix("\nnone"), heard[1])
+        XCTAssertTrue(heard[1].hasSuffix("\nnone\n[]"), heard[1])
         session.point = column.convert(below, to: nil)
         _ = drops.dropInteraction(interaction, sessionDidUpdate: session)
         drops.dropInteraction(interaction, performDrop: session)
@@ -498,7 +498,7 @@ final class DragInIOSTests: XCTestCase {
         let file = Session([fileProvider(URL(fileURLWithPath: "/tmp/a.jpg"), type: .jpeg)], at: column.convert(overField, to: nil))
         drops.dropInteraction(interaction, sessionDidEnter: file)
         XCTAssertTrue(drag.frameForTesting())
-        XCTAssertTrue(heard.first?.hasSuffix("\ncopy") == true, "\(heard)")
+        XCTAssertTrue(heard.first?.hasSuffix("\ncopy\n[]") == true, "\(heard)")
         drops.dropInteraction(interaction, sessionDidEnd: file)
         heard = []
         let reply = drag.agentDrag(["dragenter": [String](), "text": "Fuji", "at": [Double(below.x), Double(below.y)]], over: column)
@@ -565,7 +565,7 @@ final class DragInIOSTests: XCTestCase {
         let reads = session.reads
         XCTAssertTrue(first.frameForTesting())
         XCTAssertEqual(Array(heard.suffix(3).map { $0.prefix(11) }), ["b1:55", "1:56", "b1:71:150.0"], "the second takes it up at this frame: \(heard)")
-        XCTAssertTrue(heard.last?.hasPrefix("b1:71:150.0,200.0,") == true && heard.last?.hasSuffix("\ncopy") == true, "the record before the enter ran: \(heard)")
+        XCTAssertTrue(heard.last?.hasPrefix("b1:71:150.0,200.0,") == true && heard.last?.hasSuffix("\ncopy\n[]") == true, "the record before the enter ran: \(heard)")
         XCTAssertEqual(session.reads, reads, "a look reads no items: UIKit offers them in its reports")
         XCTAssertTrue(next.frameForTesting(), "the enter's pass asked for a frame")
         XCTAssertTrue(heard.last?.hasPrefix("b1:71:150.0,190.0,") == true, "the column moved under the drag: \(heard)")
@@ -579,7 +579,7 @@ final class DragInIOSTests: XCTestCase {
         let file = Session([pdf], at: editor.convert(CGPoint(x: 20, y: 20), to: nil))
         drops.dropInteraction(interaction, sessionDidEnter: file)
         XCTAssertTrue(try target(b).frameForTesting())
-        XCTAssertTrue(heard.last?.hasPrefix("b1:71:") == true && heard.last?.hasSuffix("\ncopy") == true, "\(heard)")
+        XCTAssertTrue(heard.last?.hasPrefix("b1:71:") == true && heard.last?.hasSuffix("\ncopy\n[]") == true, "\(heard)")
         drops.dropInteraction(interaction, sessionDidEnd: file)
     }
 
@@ -617,7 +617,7 @@ final class DragInIOSTests: XCTestCase {
         gate.signal()
         hear(3)
         // No session mints the file here, so the drop carries its text
-        XCTAssertEqual(heard, ["1:55", #"1:38:[[],"with a file",""]"#, "1:55"], "the drop, then the held enter")
+        XCTAssertEqual(heard, ["1:55", #"1:38:[[],"with a file","",[],[]]"#, "1:55"], "the drop, then the held enter")
         heard = []
         drops.dropInteraction(interaction, sessionDidEnd: next)
         let gone = Session([fileProvider(try fixture("b.pdf", "%PDF-1.4"), type: .pdf, gate: gate)], at: point)
@@ -651,7 +651,7 @@ final class DragInIOSTests: XCTestCase {
         XCTAssertEqual(heard, ["start", "1:55"])
         gate.signal()
         hear(4)
-        XCTAssertEqual(heard, ["start", "1:55", #"1:38:[[],"with a file",""]"#, "end true"])
+        XCTAssertEqual(heard, ["start", "1:55", #"1:38:[[],"with a file","",[],[]]"#, "end true"])
         // A drop whose node is gone by the time its items arrive was not delivered, though UIKit took it
         heard = []
         let next = OwnDrag { [unowned self] in heard.append("start") }, nextLocal = PointDragSession(at: point, in: window)
@@ -693,7 +693,7 @@ final class DragInIOSTests: XCTestCase {
         let at = { (q: CGPoint) in [Double(q.x), Double(q.y)] }
         let reply = drag.agentDrag(["drop": [String](), "text": "Mount Fuji", "url": "https://example.com/fuji", "at": at(below)], over: column)
         XCTAssertEqual(reply["tapped"] as? Int, 1, "\(reply)")
-        XCTAssertEqual(heard, ["1:55", #"1:38:[[],"Mount Fuji","https:\/\/example.com\/fuji"]"#])
+        XCTAssertEqual(heard, ["1:55", #"1:38:[[],"Mount Fuji","https:\/\/example.com\/fuji",[],[]]"#])
         heard = []
         let photo = try fixture("photo.heic", "heic")
         let field = drag.agentDrag(["drop": [photo.path], "text": "words", "at": at(overField)], over: column)
@@ -723,7 +723,7 @@ final class DragInIOSTests: XCTestCase {
         XCTAssertFalse(try XCTUnwrap(p.views[30]).frame.contains(zone.convert(at, from: nil)), "not in the nested zone: \(descriptor.point)")
         try drops(p).dropInteraction(interaction, performDrop: Session([provider(["words" as NSString])], at: at))
         hear(1)
-        XCTAssertEqual(heard, [#"1:38:[[],"words",""]"#])
+        XCTAssertEqual(heard, [#"1:38:[[],"words","",[],[]]"#])
     }
 
     func testAZoneAndTheElementsInsideItOfferTheZonesDropPoint() throws {

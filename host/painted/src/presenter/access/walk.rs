@@ -250,6 +250,10 @@ impl<D: DataSource> Presenter<D> {
                 {
                     if let Some(own) = b.out.last_mut() {
                         own.view = target.id;
+                        if let Some(id) = target.props.str(PropId::TestId).filter(|s| !s.is_empty())
+                        {
+                            own.test_id = id.into();
+                        }
                         for action in self.access_actions(&target) {
                             if !own.actions.iter().any(|a| a.0 == action.0) {
                                 own.actions.push(action);
@@ -501,6 +505,11 @@ impl<D: DataSource> Presenter<D> {
                     else {
                         return;
                     };
+                    if dialog.is_some() {
+                        let emitted = b.out.last_mut().unwrap();
+                        debug_assert_eq!(emitted.id, own);
+                        emitted.test_id.clear();
+                    }
                     if let Some(painted) = painted {
                         // What is in it was painted at the offset it had then.
                         let was = painted.scroll.unwrap_or(s.offset);
@@ -549,6 +558,11 @@ impl<D: DataSource> Presenter<D> {
                     if let Some(own) =
                         self.access_emit(b, &scope, &node, role::GROUP, 0, [0.0; 3], || Some(words))
                     {
+                        if dialog.is_some() {
+                            let emitted = b.out.last_mut().unwrap();
+                            debug_assert_eq!(emitted.id, own);
+                            emitted.test_id.clear();
+                        }
                         scope.parent = own;
                     }
                 }

@@ -633,7 +633,14 @@ fn plan_uses(plan: &Plan, mut uses: Uses) -> Uses {
                 }
                 // A drag's data is admitted for its host whether or not the
                 // node drags now, and `draggable=false` is the web's too.
-                Some(PropId::Draggable) => uses = uses.with(Capability::DragOut),
+                Some(PropId::Draggable | PropId::DataTransferType) => {
+                    uses = uses.with(Capability::DragOut)
+                }
+                // @ref LLP 1094.002 D7 — `springload` links `DragIn` on iOS
+                // even in a spring-only plan with no drop/dragover handlers.
+                Some(PropId::Springload) if can_be(&binding, &|v| v == "true") => {
+                    uses = uses.with(Capability::DragIn)
+                }
                 // A shared element flies between its two places (LLP 1013.000).
                 Some(PropId::SharedElement) => uses = uses.with(Capability::Transitions),
                 Some(PropId::Virtualized)

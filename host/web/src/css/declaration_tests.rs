@@ -647,3 +647,284 @@ fn anchor_insets_emit_position_anchor_auto_and_clear_without_clobbering_plain_in
     assert!(text.contains("top:unset;"), "{text}");
     assert!(text.contains("position-anchor:unset;"), "{text}");
 }
+
+#[test]
+fn retained_viewport_translate_emits_authored_units_for_base_and_press() {
+    use exact_kernel::style::relative::TranslateLength::{Points, Viewport};
+    use exact_kernel::style::ViewportUnit::{self, Dvh, Svh, Vh, Vw};
+    use exact_kernel::{Kernel, NodeType, Op};
+
+    // Every non-container viewport unit emits its authored suffix on both css_text and css_text_relative.
+    for unit in ViewportUnit::ALL.into_iter().filter(|u| !u.is_container()) {
+        let mut style = StyleProps::default();
+        style
+            .set_viewport_translate(
+                StyleId::Translate,
+                [Viewport(unit, 12.5), Viewport(unit, -50.0)],
+            )
+            .unwrap();
+        let want = format!("translate:12.5{0} -50{0};", unit.name());
+        assert_eq!(super::css_text(&style, &[]), (want.clone(), vec![]));
+        assert_eq!(super::css_text_relative(&style, &[]), (want, vec![]));
+    }
+
+    // Negative zero normalizes to 0; combining viewport with negative percentage emits calc().
+    let mut mixed = StyleProps::default();
+    mixed
+        .set_viewport_translate(
+            StyleId::Translate,
+            [Viewport(Vw, -0.0), Viewport(Svh, 50.0)],
+        )
+        .unwrap();
+    mixed.translate_percent.y = -25.0;
+    assert_eq!(
+        super::css_text(&mixed, &[]),
+        ("translate:0vw calc(50svh + -25%);".to_string(), vec![])
+    );
+
+    // Invariant I3: TranslatePercent and TranslateZ remain the sole holders of % and z,
+    // including when patched via set_dynamic after setting a retained viewport translate.
+    let mut style = StyleProps::default();
+    style
+        .set_viewport_translate(StyleId::Translate, [Points(0.0), Viewport(Vh, 50.0)])
+        .unwrap();
+    style
+        .set_dynamic(StyleId::TranslatePercent, &StyleValue::Text("10% 0".into()))
+        .unwrap();
+    style
+        .set_dynamic(StyleId::TranslateZ, &StyleValue::Text("0 0 20px".into()))
+        .unwrap();
+    style
+        .set_viewport_translate(
+            StyleId::PressTranslate,
+            [Viewport(Vw, 5.0), Viewport(Dvh, 10.0)],
+        )
+        .unwrap();
+    style
+        .set_dynamic(
+            StyleId::PressTranslatePercent,
+            &StyleValue::Text("0 25%".into()),
+        )
+        .unwrap();
+    for (text, skipped) in [
+        super::css_text(&style, &[]),
+        super::css_text_relative(&style, &[]),
+    ] {
+        assert!(skipped.is_empty(), "{skipped:?}");
+        for expected in [
+            "translate:10% 50vh 20px;",
+            "--exact-translate-x:10%;--exact-translate-y:50vh;--exact-translate-z:20px;",
+            "--exact-press-translate:5vw calc(10dvh + 25%);",
+            "--exact-press-x:5vw;--exact-press-y:calc(10dvh + 25%);",
+        ] {
+            assert!(text.contains(expected), "missing {expected} in {text}");
+        }
+    }
+
+    // Clearing Translate restores unset and zeroed base custom properties under press composition.
+    let mut cleared = style.clone();
+    cleared.mask.clear(StyleId::Translate);
+    cleared.written.set(StyleId::Translate);
+    let (text, skipped) = super::css_text(&cleared, &[]);
+    assert!(skipped.is_empty(), "{skipped:?}");
+    assert!(text.contains("translate:unset;"), "{text}");
+    assert!(
+        text.contains("--exact-translate-x:10%;--exact-translate-y:0px;--exact-translate-z:20px;")
+            || text.contains("--exact-translate-y:0px;"),
+        "{text}"
+    );
+    assert!(!text.contains("50vh"), "{text}");
+
+    // Clearing PressTranslate emits no press custom properties.
+    let mut cleared_press = style.clone();
+    cleared_press.mask.clear(StyleId::PressTranslate);
+    cleared_press.written.set(StyleId::PressTranslate);
+    let (text, skipped) = super::css_text(&cleared_press, &[]);
+    assert!(skipped.is_empty(), "{skipped:?}");
+    assert!(!text.contains("--exact-press-translate:"), "{text}");
+    assert!(!text.contains("--exact-press-x:"), "{text}");
+    assert!(!text.contains("--exact-press-y:"), "{text}");
+
+    // Invariant I14: even after the kernel resolves 50vh to 300px against a 400x600 viewport,
+    // both web emitters (live wasm css_text and JS-target template::parts_with / css_text_relative)
+    // emit the authored viewport unit, never 300px.
+    let mut kernel = Kernel::with_monospace();
+    kernel.set_viewport_basis(400.0, 600.0).unwrap();
+    let mut box_style = StyleProps::default();
+    box_style
+        .set_viewport_translate(StyleId::Translate, [Points(0.0), Viewport(Vh, 50.0)])
+        .unwrap();
+    box_style
+        .set_viewport_translate(StyleId::PressTranslate, [Points(0.0), Viewport(Vh, 10.0)])
+        .unwrap();
+    kernel
+        .apply(
+            0,
+            1,
+            &[
+                Op::CreateView {
+                    id: 1,
+                    node_type: NodeType::View,
+                },
+                Op::CreateView {
+                    id: 2,
+                    node_type: NodeType::View,
+                },
+                Op::SetChildren {
+                    id: 1,
+                    children: vec![2],
+                },
+                Op::AttachRoot { id: 1 },
+                Op::SetStyle {
+                    id: 2,
+                    patch: Box::new(box_style),
+                },
+            ],
+        )
+        .unwrap();
+    let node = kernel.node(2).unwrap();
+    assert_eq!(node.style.translate.y, 300.0);
+    assert_eq!(node.style.press_translate.y, 60.0);
+    let live_css = super::css_text(node.style, &[]).0;
+    assert!(live_css.contains("translate:0px 50vh;"), "{live_css}");
+    assert!(live_css.contains("--exact-translate-y:50vh;"), "{live_css}");
+    assert!(live_css.contains("--exact-press-y:10vh;"), "{live_css}");
+    assert!(
+        !live_css.contains("300px") && !live_css.contains("60px"),
+        "{live_css}"
+    );
+
+    let plan = contract::compile("component App\n  view\n    column\n      box\n").unwrap();
+    let parts =
+        crate::host::template::parts_with(&kernel, &plan, 2, false, false, Default::default())
+            .unwrap();
+    assert!(parts.css.contains("translate:0px 50vh;"), "{}", parts.css);
+    assert!(
+        parts.css.contains("--exact-translate-y:50vh;"),
+        "{}",
+        parts.css
+    );
+    assert!(parts.css.contains("--exact-press-y:10vh;"), "{}", parts.css);
+    assert!(
+        !parts.css.contains("300px") && !parts.css.contains("60px"),
+        "{}",
+        parts.css
+    );
+}
+
+#[test]
+fn non_viewport_translate_declarations_match_origin_main() {
+    use exact_kernel::style::relative::TranslateLength::Points;
+
+    fn t(s: &str) -> StyleValue<'_> {
+        StyleValue::Text(s.into())
+    }
+    type Case<'a> = (&'a str, &'a [(StyleId, StyleValue<'a>)], &'a str);
+    let cases: [Case<'_>; 12] = [
+        ("zero", &[(StyleId::Translate, t("0"))], "translate:0px 0px;"),
+        ("x-px", &[(StyleId::Translate, t("10px"))], "translate:10px 0px;"),
+        ("xy-px", &[(StyleId::Translate, t("10px 20px"))], "translate:10px 20px;"),
+        ("neg-frac", &[(StyleId::Translate, t("-12.5px 0"))], "translate:-12.5px 0px;"),
+        (
+            "3d",
+            &[
+                (StyleId::Translate, t("10px 20px 30px")),
+                (StyleId::TranslateZ, t("10px 20px 30px")),
+            ],
+            "translate:10px 20px 30px;",
+        ),
+        (
+            "z-only",
+            &[
+                (StyleId::Translate, t("0 0 8px")),
+                (StyleId::TranslateZ, t("0 0 8px")),
+            ],
+            "translate:0px 0px 8px;",
+        ),
+        (
+            "pct-px",
+            &[
+                (StyleId::Translate, t("-50% 4px")),
+                (StyleId::TranslatePercent, t("-50% 4px")),
+                (StyleId::TranslateZ, t("-50% 4px")),
+            ],
+            "translate:-50% 4px;",
+        ),
+        (
+            "x-pct",
+            &[
+                (StyleId::Translate, StyleValue::Percent(25.0)),
+                (StyleId::TranslatePercent, StyleValue::Percent(25.0)),
+            ],
+            "translate:25% 0px;",
+        ),
+        (
+            "calc-both",
+            &[
+                (StyleId::Translate, t("calc(50% - 12px) calc(-100% + 4px)")),
+                (StyleId::TranslatePercent, t("calc(50% - 12px) calc(-100% + 4px)")),
+                (StyleId::TranslateZ, t("calc(50% - 12px) calc(-100% + 4px)")),
+            ],
+            "translate:calc(-12px + 50%) calc(4px + -100%);",
+        ),
+        (
+            "calc-3d",
+            &[
+                (StyleId::Translate, t("calc(10px + 25%) 4px 12px")),
+                (StyleId::TranslatePercent, t("calc(10px + 25%) 4px 12px")),
+                (StyleId::TranslateZ, t("calc(10px + 25%) 4px 12px")),
+            ],
+            "translate:calc(10px + 25%) 4px 12px;",
+        ),
+        (
+            "press-alone",
+            &[
+                (StyleId::PressTranslate, t("4px 50%")),
+                (StyleId::PressTranslatePercent, t("4px 50%")),
+            ],
+            "--exact-translate-composes:1;--exact-translate-x:0px;--exact-translate-y:0px;--exact-translate-z:0px;--exact-press-translate:4px 50%;--exact-press-x:4px;--exact-press-y:50%;",
+        ),
+        (
+            "press-with-base-3d",
+            &[
+                (StyleId::Translate, t("10px 25% 8px")),
+                (StyleId::TranslatePercent, t("10px 25% 8px")),
+                (StyleId::TranslateZ, t("10px 25% 8px")),
+                (StyleId::PressTranslate, t("-50% 4px")),
+                (StyleId::PressTranslatePercent, t("-50% 4px")),
+            ],
+            "--exact-translate-composes:1;--exact-base-translated:1;--exact-translate-x:10px;--exact-translate-y:25%;--exact-translate-z:8px;translate:10px 25% 8px;--exact-press-translate:-50% 4px;--exact-press-x:-50%;--exact-press-y:4px;",
+        ),
+    ];
+
+    for (name, rows, want) in cases {
+        let mut style = StyleProps::default();
+        for (id, value) in rows {
+            style.set_dynamic(*id, value).unwrap();
+        }
+        assert_eq!(
+            super::css_text(&style, &[]),
+            (want.to_string(), vec![]),
+            "{name} css_text"
+        );
+        assert_eq!(
+            super::css_text_relative(&style, &[]),
+            (want.to_string(), vec![]),
+            "{name} css_text_relative"
+        );
+    }
+
+    // set_viewport_translate with Points-only retains no LengthSpec::Translate and matches plain px.
+    let mut points = StyleProps::default();
+    points
+        .set_viewport_translate(StyleId::Translate, [Points(10.0), Points(20.0)])
+        .unwrap();
+    assert_eq!(
+        super::css_text(&points, &[]),
+        ("translate:10px 20px;".to_string(), vec![])
+    );
+    assert_eq!(
+        super::css_text_relative(&points, &[]),
+        ("translate:10px 20px;".to_string(), vec![])
+    );
+}

@@ -376,9 +376,10 @@ function createPresence(root) {
       const f = flips.get(el), sf = f.surface;
       reveal(f);
       for (const m of f.moves) m.animation.effect.target = null;
-      const cs = getComputedStyle(el);
+      const cs = getComputedStyle(el), wasFixed = sf.stand.style.position === 'fixed';
+      placeStand(sf.stand, el, cs);
       paint(sf.box, el, cs);
-      if (placed) cover(sf, el);
+      if (placed || wasFixed !== (sf.stand.style.position === 'fixed')) cover(sf, el);
       if (sf.shape) {
         const [w, h] = size(getComputedStyle(sf.box));
         const clipPath = shownClip(cs.clipPath, w, h);
@@ -437,23 +438,38 @@ function createPresence(root) {
     f.surface = null;
   }
 
+  // Keep a stand-in in the same containing block and paint level as `el`: `position: fixed` stays pinned on a
+  // scrolled page, and matching `el`'s effective `z-index` (while preceding `el` in tree order, with `el` made a
+  // stacking context by its base `translate`) keeps the surface behind `el` without dropping behind earlier siblings.
+  function placeStand(stand, el, cs) {
+    const fixed = cs.position === 'fixed', pos = fixed ? 'fixed' : 'absolute', at = fixed ? '0px' : '';
+    const parent = measuredIn(el);
+    const z = cs.position !== 'static' || (parent && /flex|grid/.test(getComputedStyle(parent).display)) ? cs.zIndex : 'auto';
+    if (stand.style.position !== pos) stand.style.position = pos;
+    if (stand.style.left !== at) stand.style.left = at;
+    if (stand.style.top !== at) stand.style.top = at;
+    if (stand.style.zIndex !== z) stand.style.zIndex = z;
+  }
+
   // The element's surface, standing in for it behind it from a move that
   // changes its size until the last such move ends: a zero-size anchor before it
   // (so the size never moves the anchor, whatever its parent's alignment),
   // moved by each move, and in it a box with the element's background,
   // border, radius, shadow, backdrop filter and own transforms, over the
-  // element's laid-out box, to whose size each move adds. Behind its
-  // content in the parent's stacking context, isolated structurally by the
-  // kernel. Its parts (the element's paint hidden, the shown clip, the clip
-  // held off) are held, as the element's base is.
+  // element's laid-out box, to whose size each move adds. Placed at the
+  // element's positioning and effective `z-index` before it in tree order so it
+  // paints behind its content without falling behind earlier siblings. Its
+  // parts (the element's paint hidden, the shown clip, the clip held off) are
+  // held, as the element's base is.
   function surface(el, measured) {
     const cs = getComputedStyle(el), stand = document.createElement('div'), box = document.createElement('div');
     stand.setAttribute('data-exiting', ''); stand.setAttribute('aria-hidden', 'true'); stand.inert = true;
     stands.add(stand);
     // (Its moves add to a zero `translate`, which WebKit paints where it places them)
     // (and horizontal, left to right, so that a box its borders hold wider than its moves would keeps its left edge)
-    stand.style.cssText = 'position:absolute;width:0;height:0;margin:0;padding:0;border:0;z-index:-1;pointer-events:none;translate:0px 0px;direction:ltr;writing-mode:horizontal-tb';
+    stand.style.cssText = 'position:absolute;width:0;height:0;margin:0;padding:0;border:0;pointer-events:none;translate:0px 0px;direction:ltr;writing-mode:horizontal-tb';
     el.before(stand);
+    placeStand(stand, el, cs);
     box.style.cssText = 'position:absolute;box-sizing:border-box;margin:0';
     paint(box, el, cs);
     stand.append(box);

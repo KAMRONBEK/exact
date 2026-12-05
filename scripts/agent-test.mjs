@@ -22,7 +22,7 @@ export { NO_FAILURES, failureMark, unarranged, churnLines } from './agent-launch
 import { macAppGroup, macSandboxed } from './agent-build.mjs';
 import { resolveApp, webDist as defaultWebDist } from './app.mjs';
 import { moduleDirectory, moduleRoster } from './launch-modules.mjs';
-import { onThisMachine, serverUrl } from './app-server.mjs';
+import { requestServer } from './app-server.mjs';
 import { backendOrigin } from '../js/bake/src/typescript.mjs';
 import { cleanRemoteStore, collectAppSecretGrants, validateSecretSteps } from './agent-secrets.mjs';
 import {
@@ -47,12 +47,15 @@ export {
   resolveFaultPrefix,
 } from './agent-origins.mjs';
 
-/** The text `expect text` reads (kanban F19, shop F15): the node's own `text`, else a checkbox's `checked` as `true` or `false`, else a control's value (a select's options
+/** The text `expect text` reads (kanban F19, shop F15): the node's own `text`, and for a paragraph its runs' after it, as it is drawn;
+ * else a checkbox's `checked` as `true` or `false`, else a control's value (a select's options
  * are its choices, not its text; LLP 1087 wizard trials), else its descendants' in order — the web's `textContent`, a button's
  * label — else a field's value. `nodes` is a `tree` reply's, in preorder. */
 export function textOf(nodes, node, live = false) {
-  if (node.props.text != null) return node.props.text;
-  const at = nodes.indexOf(node), runs = [];
+  // A Markdown text reads as its source alone: the web's tree lists nothing under one (agent.js `kids`).
+  const paragraph = /^(Text|SvgText|SvgTSpan)$/.test(node.type) && node.props.markup !== 'markdown';
+  if (node.props.text != null && !paragraph) return node.props.text;
+  const at = nodes.indexOf(node), runs = node.props.text != null ? [node.props.text] : [];
   // A checkbox or switch (only those take `checked`): `true` or `false`.
   if (node.type === 'Control' && node.props.checked != null) return String(node.props.checked);
   if (node.type === 'Control' && node.props.value != null) return node.props.value;
@@ -380,7 +383,8 @@ export function refusalExpectation(logs, target) {
 /** An `expect perf` line against the last `perf` block's counts (LLP 1146 D3); null when it holds, else what was
  * counted. `query` reads a resource's asks; `built` the views created and virtual rows constructed, and `evaluated`
  * the bindings evaluated, at a component's plan sites (the development source map's names), else under the view
- * with that `testId`. A component the map declares that did no work counts 0. */
+ * with that `testId`. A component the map declares that did no work counts 0. A read past `perf`'s bounds lists
+ * some sites only, so a count of sites over it is refused; a resource's asks are whole whatever the page's size. */
 export function perfExpectation(measured, st, resources = []) {
   if (!measured) return 'no `perf` block has run before this line';
   const said = `${st.subject} ${st.subject === 'query' ? st.target : JSON.stringify(st.target)}`;
@@ -391,9 +395,10 @@ export function perfExpectation(measured, st, resources = []) {
     got = measured.whole.resources.reduce((n, r) => n + (r.name === st.target ? r.asked : 0), 0);
   } else {
     const count = st.subject === 'built' ? (x) => (x.created ?? 0) + (x.rowConstructed ?? 0) : (x) => x.evaluated ?? 0;
-    let sites = measured.whole.sites.filter((x) => x.source?.component === st.target);
-    if (!sites.length && !measured.components?.has(st.target)) sites = measured.under.get(st.target)?.sites;
+    let read = measured.whole, sites = read.sites.filter((x) => x.source?.component === st.target);
+    if (!sites.length && !measured.components?.has(st.target)) { read = measured.under.get(st.target); sites = read?.sites; }
     if (!sites) return `"${st.target}" names no component in the development source map and no view on screen when the \`perf\` block at line ${measured.line} began`;
+    if (read.truncated) return `\`expect perf ${said}\` cannot be counted: the \`perf\` block at line ${measured.line} read ${read === measured.whole ? 'the whole page' : 'that view'} past a \`perf\` read's bounds (500 sites, 20000 views; ${read.walked} walked), which leaves sites out; name the \`testId\` of a view that holds fewer`;
     got = sites.reduce((n, x) => n + count(x), 0);
     by = sites.filter((x) => count(x) > 0).sort((a, b) => count(b) - count(a)).slice(0, 3)
       .map((x) => `${x.source?.status === 'compatible' ? `${x.source.file.split('/').pop()}:${x.source.line}` : `site ${x.site}`} ${count(x)}`);
@@ -529,10 +534,10 @@ export function driveNotes(s, { host, storage, origins = [] }) {
 /** A test's `request` line (LLP 1116.006 D8): `st.path` under `base`, the server URL the app calls (or a whole URL),
  * its body as JSON, `as` the bearer token, as the rest pattern names a persona. A status outside 200 through 299 or no
  * answer throws, saying what came back; with `expect <status>` (LLP 1116.010 D3) that status is what passes, and any other
- * throws: the test of a refusal. */
-export async function serverRequest(base, st) {
+ * throws: the test of a refusal. `why`: the reason a page served elsewhere has no `base` (`requestServer`). */
+export async function serverRequest(base, st, why) {
   const whole = /^https?:\/\//.test(st.path);
-  if (!whole && !base) throw new Error(`request: app.ts calls no local server (http://127.0.0.1:<port>), so ${JSON.stringify(st.path)} is under nothing; write the whole URL`);
+  if (!whole && !base) throw new Error(`request: ${why ?? 'app.ts calls no local server (http://127.0.0.1:<port>)'}, so ${JSON.stringify(st.path)} is under nothing; ${why ? 'name a server on this machine with --backend <url>, or ' : ''}write the whole URL`);
   const url = whole ? st.path : `${base}${st.path}`, said = `request ${st.method} ${url}${st.as ? ` as ${st.as}` : ''}`;
   const headers = { ...(st.body != null ? { 'content-type': 'application/json' } : {}), ...(st.as ? { authorization: `Bearer ${st.as}` } : {}) };
   let res;
@@ -788,10 +793,8 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
   // Android's stores are on the device, out of the driver's reach, but a run's names stay its own there too (LLP 1107).
   const tag = base || host === 'android' ? `.r${process.pid}-${Math.random().toString(36).slice(2, 8)}` : '';
   sweepTestStores(base, storage);
-  // Where a `request` line's path is (LLP 1116.006 D8): the backend the build selected when it is on this
-  // machine (a checkout's fixture port, LLP 1142 D13), else the address app.ts calls.
-  const chosen = backendOrigin(selected.dir, launched);
-  const server = chosen && onThisMachine(chosen) ? chosen.replace(/\/+$/, '') : serverUrl(selected.dir);
+  const elsewhere = host === 'web' && /^https?:\/\//i.test(url ?? '');
+  const { url: server, why: unserved } = requestServer(selected.dir, launched, elsewhere);
   let done = false;
   const scope = testScope(host), timing = launched.EXACT_AGENT_TIMING;
   for (const t of tests) {
@@ -839,7 +842,7 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
       lines.push(st.line);
       leading++;
     }
-    if (host === 'web' && opensAt && /^https?:\/\//.test(url ?? '')) opensAt = new URL(opensAt, url).href;
+    if (opensAt && elsewhere) opensAt = new URL(opensAt, url).href;
     // Replay uses the already-resolved facts, including an authored `epoch now` (LLP 1116.007 D3.4).
     if (replayLaunch) Object.assign(facts, replayLaunch);
     facts.substitutes = substitutes;
@@ -871,7 +874,7 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
     if (sessions.length || secrets.length) {
       try {
         if (sessions.length && !server) throw new Error('signed-in needs the local OAuth fixture as the app server');
-        const secretGrants = collectAppSecretGrants(selected, { launched, chosen, webDist, host });
+        const secretGrants = collectAppSecretGrants(selected, { launched, chosen: backendOrigin(selected.dir, launched), webDist, host });
         validateSecretSteps({ secrets, sessions, grants: secretGrants, host });
         for (const st of secrets) stored.push(['#secret.' + st.name, st.value]);
         if (sessions.length) {
@@ -1190,7 +1193,7 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
           case 'clock': await packageClock(s, st.arg); input = null; loaded = true; if (/^\+?\d/.test(st.arg)) unpolled = null; break;
           // The driver writes through the app's server as another person (LLP 1116.006 D8), not the app: nothing it
           // shows changes until it reads again.
-          case 'request': await serverRequest(server, st); unpolled = st.line; break;
+          case 'request': await serverRequest(server, st, unserved); unpolled = st.line; break;
           case 'rotate': delivered(await s.rotate(st.orientation)); input = st.line; break;
           case 'keyboard-height': delivered(await s.keyboardHeight(st.clear ? null : st.points)); input = st.line; break;
           case 'await-keyboard': delivered(await s.awaitKeyboard(st.overlap)); input = st.line; break;
@@ -1341,8 +1344,8 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
             for (const name of new Set(named)) if (!components.has(name)) { try { under.set(name, await s.perf(name)); } catch { /* neither a component nor a view on screen: its expect says so */ } }
             for (const inner of st.steps) await runStep(inner, Infinity, `${t.name}: line ${inner.line}`);
             current = st.line;
-            measured = { line: st.line, components, whole: perfDelta(whole, await s.perf()), under: new Map() };
-            for (const [name, before] of under) measured.under.set(name, perfDelta(before, await s.perf(name)));
+            measured = { line: st.line, components, whole: perfDelta(whole, await s.perf(), { partial: true }), under: new Map() };
+            for (const [name, before] of under) measured.under.set(name, perfDelta(before, await s.perf(name), { partial: true }));
             break;
           }
           case 'expect-perf': {

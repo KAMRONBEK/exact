@@ -163,6 +163,7 @@ shape Address
 
 shape Viewport
   width: number
+  prefersReducedMotion: bool
 
 shape ToolAnswer
   failed: bool

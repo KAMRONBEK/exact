@@ -957,3 +957,83 @@ check('basic clips follow the shown size on the content and stand-in', async () 
     }
   }
 });
+
+check('a fixed resizing box keeps its stand-in pinned to the viewport when scrolled and under a transformed ancestor', async () => {
+  const frame = left => `position:fixed;top:16px;right:16px;bottom:16px;left:${left}px;width:auto;height:auto;border:1px solid red;--exact-layout-transition:1000 0 linear`;
+  const boxRect = () => evaluate('(r => [Math.round(r.left), Math.round(r.top), Math.round(r.right), Math.round(r.bottom)])(surface().getBoundingClientRect())');
+  await fixture(`<div id="tall" style="height:2400px"></div><div id="card" style="${frame(200)}"></div>`);
+  await evaluate('window.scrollTo(0, 600)');
+  await style(frame(60));
+  await evaluate('seek(500)');
+  const [vw, vh] = await evaluate('[innerWidth, innerHeight]');
+  const expected = [130, 16, vw - 16, vh - 16];
+  expect(await boxRect()).toEqual(expected);
+  expect(await evaluate('getComputedStyle(surface().parentElement).position')).toBe('fixed');
+  // Scrolling mid-move and receiving an unrelated batch keeps the fixed stand-in pinned.
+  await evaluate('window.scrollTo(0, 1100); batch({ops:[{op:"style",id:"tall",css:"height:2500px"}]}); seek(500)');
+  expect(await boxRect()).toEqual(expected);
+  // Changing position from absolute to fixed mid-move updates the stand-in to match and stays aligned across scroll.
+  await fixture(`<div id="tall" style="height:2400px"></div><div id="card" style="position:absolute;top:16px;left:200px;width:100px;height:40px;background:red;--exact-layout-transition:1000 0 linear"></div>`);
+  await evaluate('window.scrollTo(0, 600)');
+  await style('position:absolute;top:16px;left:200px;width:200px;height:40px;background:red;--exact-layout-transition:1000 0 linear');
+  await evaluate('seek(250)');
+  await style(frame(60));
+  await evaluate('seek(500, 250)');
+  expect(await evaluate('getComputedStyle(surface().parentElement).position')).toBe('fixed');
+  const midTop = await evaluate('Math.round(document.getElementById("card").getBoundingClientRect().top)');
+  expect(await evaluate('Math.round(surface().getBoundingClientRect().top)')).toBe(midTop);
+  await evaluate('window.scrollTo(0, 1100)');
+  expect(await evaluate('Math.round(surface().getBoundingClientRect().top)')).toBe(midTop);
+  // Under a transformed ancestor that contains fixed boxes, the stand-in shares that containing block.
+  await evaluate('window.scrollTo(0, 0)');
+  const inner = w => `position:fixed;top:10px;left:20px;width:${w}px;height:30px;background:red;--exact-layout-transition:1000 0 linear`;
+  await fixture(`<div id="wrap" style="position:relative;scale:2;transform-origin:0 0;width:200px;height:100px"><div id="card" style="${inner(40)}"></div></div>`);
+  await style(inner(100));
+  await evaluate('seek(500)');
+  const scaled = await evaluate('(r => [Math.round(r.left - document.getElementById("wrap").getBoundingClientRect().left), Math.round(r.top - document.getElementById("wrap").getBoundingClientRect().top), Math.round(r.width)])(surface().getBoundingClientRect())');
+  expect(scaled).toEqual([40, 20, 140]);
+});
+
+check('a resizing stand-in paints in its owners stacking order without falling behind earlier siblings', async () => {
+  const hitSurface = (x, y) => evaluate(`(() => {
+    const sf = surface(), stand = sf.parentElement;
+    stand.inert = false; stand.style.pointerEvents = 'auto';
+    const hit = document.elementFromPoint(${x}, ${y});
+    stand.inert = true; stand.style.pointerEvents = 'none';
+    return hit === sf ? 'surface' : hit?.id;
+  })()`);
+  // A fixed overlay resizing after an earlier positioned sibling stays above the sibling, behind its own content, and behind later siblings.
+  await fixture(`<div id="holder" style="position:relative;isolation:isolate;width:300px;height:200px">
+    <div id="earlier" style="position:absolute;inset:0;background:blue"></div>
+    <div id="card" style="position:fixed;top:20px;left:20px;width:120px;height:120px;background:red;pointer-events:none;--exact-layout-transition:1000 0 linear">
+      <div id="child" style="width:40px;height:40px;pointer-events:auto"></div>
+    </div>
+    <div id="later" style="position:fixed;top:20px;left:100px;width:60px;height:120px;background:green"></div>
+  </div>`);
+  await style('position:fixed;top:20px;left:20px;width:200px;height:120px;background:red;pointer-events:none;--exact-layout-transition:1000 0 linear');
+  await evaluate('seek(500)');
+  expect(await hitSurface(70, 40)).toBe('surface');
+  expect(await hitSurface(30, 30)).toBe('child');
+  expect(await hitSurface(120, 40)).toBe('later');
+  // A static box with an unranked z-index keeps its stand-in behind its own content.
+  await fixture(`<div id="holder" style="position:relative;isolation:isolate;width:300px;height:200px">
+    <div id="card" style="${card};z-index:5"><div id="child" style="width:100px;height:40px"></div></div>
+  </div>`);
+  await style(card.replace('40px', '120px') + ';z-index:5');
+  await evaluate('seek(500)');
+  expect(await evaluate('getComputedStyle(surface().parentElement).zIndex')).toBe('auto');
+  expect(await hitSurface(40, 35)).toBe('child');
+  // A positioned box with an explicit z-index paints its stand-in above lower siblings and behind its own content.
+  await fixture(`<div id="holder" style="position:relative;isolation:isolate;width:300px;height:200px">
+    <div id="low" style="position:absolute;top:0;left:0;width:200px;height:120px;z-index:2;background:blue"></div>
+    <div id="card" style="position:absolute;top:0;left:0;width:100px;height:40px;z-index:5;background:red;pointer-events:none;--exact-layout-transition:1000 0 linear">
+      <div id="child" style="width:40px;height:40px;pointer-events:auto"></div>
+    </div>
+  </div>`);
+  await style('position:absolute;top:0;left:0;width:100px;height:120px;z-index:5;background:red;pointer-events:none;--exact-layout-transition:1000 0 linear');
+  await evaluate('seek(500)');
+  const [left, top] = await evaluate('(r => [r.left, r.top])(document.getElementById("holder").getBoundingClientRect())');
+  expect(await evaluate('getComputedStyle(surface().parentElement).zIndex')).toBe('5');
+  expect(await hitSurface(left + 70, top + 30)).toBe('surface');
+  expect(await hitSurface(left + 20, top + 20)).toBe('child');
+});

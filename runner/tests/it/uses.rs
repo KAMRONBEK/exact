@@ -535,3 +535,49 @@ fn tips_are_an_element_with_a_tip() {
     assert!(!used(&button(" tip=\"\"")).has(Capability::Tips));
     assert!(!used(&button("")).has(Capability::Tips));
 }
+
+/// LLP 1094.002 D7: `springload` links `DragIn` on iOS even without `drop` or
+/// drag-hover handlers; literal `springload=false` does not, while bound
+/// `springload` does. Custom-only `DataTransfer(type=, data=)` links `DragOut`.
+#[test]
+fn springload_enables_drag_in_and_custom_transfer_enables_drag_out() {
+    let spring_true = used("component A\n  view\n    button springload=true\n      text \"Go\"\n");
+    assert!(spring_true.has(Capability::DragIn));
+    let spring_false =
+        used("component A\n  view\n    button springload=false\n      text \"Go\"\n");
+    assert!(!spring_false.has(Capability::DragIn));
+    let spring_bound = used(
+        "component A\n  state can = false\n  view\n    button springload=can\n      text \"Go\"\n",
+    );
+    assert!(spring_bound.has(Capability::DragIn));
+    let custom_out = used(
+        "component A\n  view\n    column draggable=true dataTransfer=DataTransfer(type=\"x-exact/tag\", data=\"1\")\n      text \"Tag\"\n",
+    );
+    assert!(custom_out.has(Capability::DragOut));
+
+    // Isolate `PropId::DataTransferType` without `PropId::Draggable` directly on a plan.
+    let mut b = exact_plan::builder::PlanBuilder::new(exact_kernel::SCHEMA_DIGEST, 1);
+    let mut asm = exact_plan::asm::Asm::new();
+    asm.str(b.str("x-exact/tag"));
+    let expr = b.code(asm);
+    let binding = exact_plan::BindingsRow {
+        kind: exact_plan::BindingKind::Prop,
+        id: exact_kernel::PropId::DataTransferType as u16,
+        expr,
+        written: false,
+    };
+    b.node(
+        exact_kernel::NodeType::View as u8,
+        None,
+        None,
+        0,
+        &[binding],
+        &[],
+        None,
+    );
+    let plan = b.finish().unwrap();
+    assert!(
+        exact_runner::uses(&plan).has(Capability::DragOut),
+        "PropId::DataTransferType alone must enable DragOut"
+    );
+}

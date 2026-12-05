@@ -12,4 +12,12 @@ export const redirects: Record<string, string> = {
 
 export const nonPageRules: { from: string; to: string; status: number }[] = [
   { from: '/llms-full.txt', to: '/llms.txt', status: 301 },
+  { from: '/developers', to: '/start', status: 301 },
+  { from: '/developers/', to: '/start', status: 301 },
+  { from: '/about', to: 'https://expo.dev/about', status: 301 },
+  { from: '/about/', to: 'https://expo.dev/about', status: 301 },
+  { from: '/contact', to: 'https://expo.dev/contact', status: 301 },
+  { from: '/contact/', to: 'https://expo.dev/contact', status: 301 },
+  { from: '/privacy', to: 'https://expo.dev/privacy', status: 301 },
+  { from: '/privacy/', to: 'https://expo.dev/privacy', status: 301 },
 ];

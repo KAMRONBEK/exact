@@ -1,5 +1,6 @@
-use super::{easing_css, Property, StyleId, StyleProps, TimingFunction};
-use exact_kernel::StyleMask;
+use super::{easing_css, num_into, translate_axis, Property, StyleId, StyleProps, TimingFunction};
+use exact_kernel::style::relative::{LengthSpec, TranslateLength};
+use exact_kernel::{StyleMask, Vec2};
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
@@ -50,5 +51,59 @@ pub(super) fn write_timing(out: &mut String, style: &StyleProps, bound: StyleMas
             "--exact-press-timing:{};",
             serde_json::json!(properties)
         );
+    }
+}
+
+pub(super) fn translate_lengths(style: &StyleProps, id: StyleId) -> Option<[TranslateLength; 2]> {
+    debug_assert!(matches!(id, StyleId::Translate | StyleId::PressTranslate));
+    if !style.mask.has(id) {
+        return None;
+    }
+    match style.relative.get_spec(id)? {
+        LengthSpec::Translate(axes) => Some(*axes),
+        _ => None,
+    }
+}
+
+pub(super) fn translate_axes(
+    style: &StyleProps,
+    id: StyleId,
+    fallback: Vec2,
+) -> [TranslateLength; 2] {
+    translate_lengths(style, id).unwrap_or([
+        TranslateLength::Points(fallback.x),
+        TranslateLength::Points(fallback.y),
+    ])
+}
+
+pub(super) fn authored_translate_axis(out: &mut String, length: TranslateLength, pct: f32) {
+    match length {
+        TranslateLength::Points(px) => translate_axis(out, px, pct),
+        TranslateLength::Viewport(unit, n) => {
+            debug_assert!(!unit.is_container() && n.is_finite() && pct.is_finite());
+            if pct != 0.0 {
+                out.push_str("calc(");
+            }
+            num_into(out, n);
+            out.push_str(unit.name());
+            if pct != 0.0 {
+                out.push_str(" + ");
+                num_into(out, pct);
+                out.push_str("%)");
+            }
+        }
+    }
+}
+
+pub(super) fn write_translate_axes(out: &mut String, style: &StyleProps) {
+    let [tx, ty] = translate_axes(style, StyleId::Translate, style.translate);
+    for (axis, length, pct) in [
+        ("x", tx, style.translate_percent.x),
+        ("y", ty, style.translate_percent.y),
+        ("z", TranslateLength::Points(style.translate_z), 0.0),
+    ] {
+        let _ = write!(out, "--exact-translate-{axis}:");
+        authored_translate_axis(out, length, pct);
+        out.push(';');
     }
 }

@@ -3,7 +3,7 @@ use Blocks, tabShown from "./blocks.contract"
 use Rail, PageActions, Helpful from "./toc.contract"
 use Footer from "./footer.contract"
 use Home from "./home.contract"
-use wideFrom, roomyFrom, below from "./widths.contract"
+use wideFrom, roomyFrom, below, atLeast from "./widths.contract"
 
 style Eyebrow
   text-transform="uppercase" font-family="var(--font-mono)" font-size="var(--text-xs)" color="var(--color-text-secondary)" margin-bottom=8
@@ -131,13 +131,18 @@ component Article
     voted: string
     vote: action
     roomy: bool
+    sidebar: bool
+    sliding: bool
+    steady: bool
+    still: bool
     year: string
     theme: string
     chooseTheme: action
   view
-    // In the wide layout the sidebar or its rail lies over the left safe area, so the article adds it only without them
-    row justify-content="center" padding=`clamp(24px, 5vw, 64px) calc(clamp(20px, 3vw, 32px) + var(--exact-safe-area-inset-right)) max(24px, var(--exact-safe-area-inset-bottom)) calc(clamp(20px, 3vw, 32px) + ${below(wideFrom(), "var(--exact-safe-area-inset-left)")})`
-      main flex=1 min-width=0 max-width=(page.slug == "home" ? "60rem" : "48rem") testId="page"
+    // Keep the outer row fixed at the viewport's left edge so `main` and `Rail` transition from their true
+    // horizontal centers when `main` keeps a constant width, without resizing into `Rail` or past the frame edge.
+    row justify-content="center" box-sizing="border-box" padding-top="clamp(24px, 5vw, 64px)" padding-right="calc(clamp(20px, 3vw, 32px) + var(--exact-safe-area-inset-right))" padding-bottom="max(24px, var(--exact-safe-area-inset-bottom))" padding-left=`calc(clamp(20px, 3vw, 32px) + var(--exact-safe-area-inset-left) + ${atLeast(wideFrom(), sidebar ? "266px" : "56px")})` testId="page-layout"
+      main flex=1 min-width=0 max-width=(page.slug == "home" ? "60rem" : "48rem") -exact-layout-transition=(not sliding or still or not steady ? "none" : sidebar ? "240ms cubic-bezier(0.32, 0.72, 0, 1)" : "200ms cubic-bezier(0.32, 0.72, 0, 1)") testId="page"
         // Not shown, but in the page's text: an agent that reads the HTML learns where the Markdown is.
         text position="absolute" width="0.0625rem" height="0.0625rem" overflow="hidden" white-space="nowrap" data-markdown-ignore="true" testId="agent-note"
           text "This documentation is available as Markdown for AI agents and LLMs. See the full Markdown index at "
@@ -179,4 +184,4 @@ component Article
         view height=48
         Footer(year=year, theme=theme, choose=chooseTheme)
       if not missing and not failed and page.slug != "home"
-        Rail(page=page, roomy=roomy, active=active, voted=voted, vote=vote)
+        Rail(page=page, roomy=roomy, active=active, voted=voted, vote=vote, sidebar=sidebar, sliding=sliding, steady=steady, still=still)

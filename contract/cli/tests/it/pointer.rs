@@ -274,7 +274,7 @@ fn a_board_hears_its_menu_point_its_wheel_its_drop_and_its_unload() {
             38,
             concat!(
                 "12,30,112,130,Shift\n",
-                r#"[["doc:/3/plan.board","doc:/4/b.board"],"",""]"#
+                r#"[["doc:/3/plan.board","doc:/4/b.board"],"","",["files"],[]]"#
             ),
         ),
     )
@@ -286,7 +286,10 @@ fn a_board_hears_its_menu_point_its_wheel_its_drop_and_its_unload() {
     assert!(
         Event::of_host_kind(
             38,
-            concat!("12,30,12,30\n", r#"[["/tmp/plan.board"],"",""]"#)
+            concat!(
+                "12,30,12,30\n",
+                r#"[["/tmp/plan.board"],"","",["files"],[]]"#
+            )
         )
         .is_err(),
         "only minted handles drop"
@@ -294,7 +297,10 @@ fn a_board_hears_its_menu_point_its_wheel_its_drop_and_its_unload() {
     // A folder is a handle as a file is (`fs.stat` tells them apart).
     r.dispatch(
         world,
-        event(38, concat!("0,0,0,0\n", r#"[["doc:/5/photos"],"",""]"#)),
+        event(
+            38,
+            concat!("0,0,0,0\n", r#"[["doc:/5/photos"],"","",["files"],[]]"#),
+        ),
     )
     .unwrap();
     assert_eq!(r.slot("dropped"), Some(&Value::str("1 doc:/5/photos 0")));
@@ -340,11 +346,11 @@ fn a_column_hears_a_file_drag_enter_and_leave() {
         r.handlers_of(column),
         vec![EventKind::Dragenter, EventKind::Dragleave]
     );
-    r.dispatch(column, Event::of_host_kind(55, "7,9,17,19").unwrap())
+    r.dispatch(column, Event::of_host_kind(55, "7,9,17,19\n[]").unwrap())
         .unwrap();
     assert_eq!(r.slot("over"), Some(&Value::Bool(true)));
     assert_eq!(r.slot("at"), Some(&Value::str("7,9,0")));
-    r.dispatch(column, Event::of_host_kind(56, "0,0,0,0").unwrap())
+    r.dispatch(column, Event::of_host_kind(56, "0,0,0,0\n[]").unwrap())
         .unwrap();
     assert_eq!(r.slot("over"), Some(&Value::Bool(false)));
 }
@@ -392,7 +398,7 @@ fn a_list_hears_where_a_drag_is_and_its_answer() {
     assert_eq!(r.handlers_of(list), vec![EventKind::Dragover]);
     r.dispatch(
         list,
-        Event::of_host_kind(71, "10,100,30,160,Shift\ncopy").unwrap(),
+        Event::of_host_kind(71, "10,100,30,160,Shift\ncopy\n[\"files\"]").unwrap(),
     )
     .unwrap();
     assert_eq!(r.slot("line"), Some(&Value::Number(2.0)));
@@ -400,11 +406,11 @@ fn a_list_hears_where_a_drag_is_and_its_answer() {
     // Over a field that keeps the drag, the answer is the field's: the line goes
     r.dispatch(
         list,
-        Event::of_host_kind(71, "10,100,30,160\nnone").unwrap(),
+        Event::of_host_kind(71, "10,100,30,160\nnone\n[]").unwrap(),
     )
     .unwrap();
     assert_eq!(r.slot("line"), Some(&Value::Number(-1.0)));
-    r.dispatch(other, Event::of_host_kind(71, "1,1,1,1\nnone").unwrap())
+    r.dispatch(other, Event::of_host_kind(71, "1,1,1,1\nnone\n[]").unwrap())
         .unwrap();
     assert_eq!(r.slot("moves"), Some(&Value::Number(1.0)));
 }

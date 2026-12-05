@@ -92,6 +92,8 @@ android {
         manifestPlaceholders["videoPictureInPicture"] = providers.gradleProperty("videoPictureInPicture").orNull == "1"
         manifestPlaceholders["screenOrientation"] = screenOrientation
         manifestPlaceholders["exactDevelopment"] = providers.gradleProperty("exactDevelopment").orNull == "1"
+        // An EAS build's id, which Observe reports as `expo.eas_build.id`, as expo-observe does.
+        manifestPlaceholders["exactEasBuildId"] = providers.environmentVariable("EAS_BUILD_ID").orElse("").get()
         // The launcher icon (`android:icon` and `android:roundIcon`) and the TV banner among the resources below, as
         // agent-android.mjs names them. With no icon the system draws its default one; with no banner the TV launcher
         // shows the shell's plain one (res/drawable/banner.xml).

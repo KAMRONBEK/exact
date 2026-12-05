@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process';
 import { createServer } from 'node:http';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { failureMark, runTests, stateExpectation, stateHolds, unarranged } from './agent-test.mjs';
+import { failureMark, propertyHolds, runTests, stateExpectation, stateHolds, unarranged } from './agent-test.mjs';
 import { open } from './agent.mjs';
 import { serveBuildTree } from '../host/web/serve.mjs';
 import { fileURLToPath } from 'node:url';
@@ -31,6 +31,26 @@ test('script state equality compares lists and records structurally', () => {
   expect(stateHolds([{ id: 'one' }, { id: 'two' }], { comparison: 'not-equal', value: [{ id: 'two' }, { id: 'one' }] })).toBe(true);
   expect(stateHolds({ id: 'one', n: 2 }, { comparison: 'not-equal', value: { n: 2, id: 'one' } })).toBe(false);
   expect(stateHolds({ id: 'one' }, { comparison: 'in', value: [{ id: 'one' }] })).toBe(true);
+});
+
+test('always predicates preserve JSON types, option kinds and the previous state', () => {
+  const state = { slots: { n: 2, flag: false, absent: null, answer: { ok: true }, empty: [], text: '2' }, derives: { doubled: 4 } };
+  const check = (name, test, rest = {}, previous) => propertyHolds({ name, test, ...rest }, state, previous);
+  expect(check('n', 'whole')).toBe(true);
+  expect(check('text', 'whole')).toBe(false);
+  expect(check('doubled', 'at-least', { number: 4 })).toBe(true);
+  expect(check('doubled', 'at-most', { number: 3 })).toBe(false);
+  expect(check('text', 'at-least', { number: 1 })).toBe(false);
+  expect(check('n', 'in', { values: [{ kind: 'number', value: 2 }] })).toBe(true);
+  expect(check('text', 'in', { values: [{ kind: 'number', value: 2 }] })).toBe(false);
+  expect(check('absent', 'in', { values: [{ kind: 'none' }] })).toBe(true);
+  expect(check('answer', 'in', { values: [{ kind: 'some' }] })).toBe(true);
+  expect(check('absent', 'in', { values: [{ kind: 'some' }] })).toBe(false);
+  expect(check('empty', 'equal', { value: { kind: 'empty-list' } })).toBe(true);
+  expect(check('missing', 'in', { values: [{ kind: 'some' }] })).toBe(false);
+  expect(check('flag', 'stays', { value: { kind: 'bool', value: true } }, { slots: { flag: true } })).toBe(false);
+  expect(check('flag', 'stays', { value: { kind: 'bool', value: true } }, { slots: { flag: false } })).toBe(true);
+  expect(check('flag', 'stays', { value: { kind: 'bool', value: true } })).toBe(true);
 });
 
 engineTest.chromium('authored state comparisons resolve literals and paths and report both values', async () => {

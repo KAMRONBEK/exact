@@ -802,6 +802,93 @@ final class ScrollInsetsIOSTests: XCTestCase {
         #endif
     }
 
+    func testRefreshControlRoomPreservedAcrossWritesAndUnwoundOnEnd() throws {
+        guard let scene = hostedWindowScene() else { throw missing("scene", "the band is a scene window's safe area") }
+        let scroll = ScrollView()
+        let (_, owner) = try scrollView(in: scene, scroll)
+        let root = try XCTUnwrap(window?.rootViewController)
+        root.additionalSafeAreaInsets = UIEdgeInsets(top: 50, left: 0, bottom: 0, right: 0)
+        owner.layoutIfNeeded()
+        let baseTop = owner.safeAreaInsets.top
+        XCTAssertGreaterThanOrEqual(baseTop, 50)
+
+        let terms = ScrollInsetsIOS.Terms()
+        let rows = ScrollInsetsIOS.Rows()
+        XCTAssertTrue(ScrollInsetsIOS.write(scroll, in: owner, terms: terms, rows: rows))
+        XCTAssertEqual(scroll.adjustedContentInset.top, baseTop, accuracy: 0.5)
+        let baseWrittenTop = try XCTUnwrap(scroll.written?.content.top)
+
+        // Attach a refresh control and begin refreshing: UIKit adds spinner room (either in
+        // `adjustedContentInset.top` above `safeAreaInsets.top` or in `contentInset.top`).
+        let control = UIRefreshControl()
+        scroll.refreshControl = control
+        control.beginRefreshing()
+        scroll.setContentOffset(CGPoint(x: 0, y: -scroll.adjustedContentInset.top - 60), animated: false)
+        owner.layoutIfNeeded()
+        let refreshRoom = scroll.adjustedContentInset.top - scroll.safeAreaInsets.top - baseWrittenTop
+        XCTAssertGreaterThan(refreshRoom, 20, "UIRefreshControl holds visible spinner room while refreshing")
+
+        // Repeated D14 writes while refreshing neither cancel nor double-count UIKit's refresh room.
+        for extra in [CGFloat(0), 20, 0] {
+            root.additionalSafeAreaInsets = UIEdgeInsets(top: 50 + extra, left: 0, bottom: 0, right: 0)
+            owner.layoutIfNeeded()
+            XCTAssertTrue(ScrollInsetsIOS.write(scroll, in: owner, terms: terms, rows: rows))
+            XCTAssertEqual(scroll.adjustedContentInset.top, owner.safeAreaInsets.top + refreshRoom, accuracy: 0.5,
+                           "refresh room preserved without cancelling or double-counting (extra=\(extra))")
+            XCTAssertEqual(scroll.written?.content.top ?? -1, baseWrittenTop, accuracy: 0.5,
+                           "saved baseline excludes transient refresh room")
+        }
+
+        // Also test the `contentInset.top` refresh-room branch explicitly (e.g. outset scroll view
+        // where UIKit shifts `contentInset.top` directly above `written.content.top`).
+        scroll.contentInset.top = baseWrittenTop + 60
+        XCTAssertTrue(ScrollInsetsIOS.write(scroll, in: owner, terms: terms, rows: rows))
+        XCTAssertEqual(scroll.contentInset.top, baseWrittenTop + 60, accuracy: 0.5,
+                       "contentInset refresh room held across write without double-counting")
+        XCTAssertTrue(ScrollInsetsIOS.write(scroll, in: owner, terms: terms, rows: rows))
+        XCTAssertEqual(scroll.contentInset.top, baseWrittenTop + 60, accuracy: 0.5,
+                       "second write does not double-count contentInset refresh room")
+        XCTAssertEqual(scroll.written?.content.top ?? -1, baseWrittenTop, accuracy: 0.5)
+
+        // Ending refresh unwinds back to the resting safe-area inset on the next write.
+        control.endRefreshing()
+        XCTAssertTrue(ScrollInsetsIOS.write(scroll, in: owner, terms: terms, rows: rows))
+        XCTAssertEqual(scroll.adjustedContentInset.top, baseTop, accuracy: 0.5)
+
+        // Unclamped branches (`container[0] == false` for transparent/ignored top, and `reserved[0] != nil`
+        // for ancestor bars/reservations): while `UIRefreshControl` still holds spinner room in UIKit's
+        // system adjustment — both while `isRefreshing == true` AND mid-collapse right after `endRefreshing()`
+        // flips `isRefreshing` to `false` — D14's writer must NOT cancel the spinner room into a permanent
+        // negative `contentInset.top`.
+        let collapsing = CollapsingRefreshScroll()
+        let (_, owner2) = try scrollView(in: scene, collapsing)
+        let root2 = try XCTUnwrap(window?.rootViewController)
+        root2.additionalSafeAreaInsets = UIEdgeInsets(top: 50, left: 0, bottom: 0, right: 0)
+        owner2.layoutIfNeeded()
+        let baseTop2 = owner2.safeAreaInsets.top
+        let control2 = UIRefreshControl()
+        collapsing.refreshControl = control2
+        let ignoredTop = ScrollInsetsIOS.Terms(container: [false, true, true, true])
+        XCTAssertTrue(ScrollInsetsIOS.write(collapsing, in: owner2, terms: ignoredTop, rows: rows))
+        XCTAssertEqual(collapsing.contentInset.top, -baseTop2, accuracy: 0.5)
+
+        // Simulate mid-collapse (`isRefreshing == false` while UIKit still holds 60pt in adjustedContentInset.top).
+        collapsing.residualRefreshTop = 60
+        XCTAssertFalse(control2.isRefreshing)
+        XCTAssertTrue(ScrollInsetsIOS.write(collapsing, in: owner2, terms: ignoredTop, rows: rows))
+        XCTAssertEqual(collapsing.contentInset.top, -baseTop2, accuracy: 0.5,
+                       "unclamped ignored-top write during refresh collapse must not cancel residual refresh room")
+
+        let reservedTop = ScrollInsetsIOS.Terms(reserved: [baseTop2 + 40, nil, nil, nil])
+        XCTAssertTrue(ScrollInsetsIOS.write(collapsing, in: owner2, terms: reservedTop, rows: rows))
+        XCTAssertEqual(collapsing.contentInset.top, 40, accuracy: 0.5,
+                       "unclamped reserved-top write during refresh collapse must not cancel residual refresh room")
+
+        // Once collapse completes (`residualRefreshTop == 0`), contentInset stays exact with no negative stickiness.
+        collapsing.residualRefreshTop = 0
+        XCTAssertEqual(collapsing.adjustedContentInset.top, baseTop2 + 40, accuracy: 0.5)
+    }
+
     /// An Exact list following its end, filling the root view of a window of `scene`, 3000 tall,
     /// and the root view, the owner's view here.
     private func follower(in scene: UIWindowScene) throws -> (ScrollView, UIView) {
@@ -852,5 +939,16 @@ private final class Reacting: UIScrollView {
 private final class Dragged: UIScrollView {
     override var isTracking: Bool { true }
     override var isDragging: Bool { true }
+}
+
+/// A scroll view that models UIKit's async `UIRefreshControl` collapse animation, where
+/// `adjustedContentInset.top` still holds residual spinner room after `isRefreshing` becomes `false`.
+private final class CollapsingRefreshScroll: ScrollView {
+    var residualRefreshTop: CGFloat = 0
+    override var adjustedContentInset: UIEdgeInsets {
+        var inset = super.adjustedContentInset
+        inset.top += residualRefreshTop
+        return inset
+    }
 }
 #endif

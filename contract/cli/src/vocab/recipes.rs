@@ -52,6 +52,7 @@ pub const RECIPES: &[(&str, &str)] = &[
     recipe!("error-alert"),
     recipe!("expo-build-android"),
     recipe!("expo-build-ios"),
+    recipe!("feature-sources"),
     recipe!("fetch-loading-error"),
     recipe!("files-and-grants"),
     recipe!("first-launch"),

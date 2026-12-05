@@ -10,6 +10,46 @@ pub(super) struct AskAgain {
     pub(super) untraced: bool,
 }
 
+/// How a replacement ask treats an equal ticket in flight and the HTTP cache.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Enqueue {
+    /// Ordinary ask: keeps an equal ticket when arguments move; uses the cache.
+    Ordinary,
+    /// Marked waiting member on a source change with no independent
+    /// invalidation: keeps an equal ticket and its refresh mark; bypasses the
+    /// cache if the request changed.
+    Waiting,
+    /// Forced ask: joins nothing (LLP 1162 D2) and bypasses the cache.
+    Forced,
+}
+
+/// `ty`'s zero (LLP 1054.000.002 D1): `0`, `""`, `false`, `()`, `none`, `[]`,
+/// and a record's fields' zeros in order — the compiler's
+/// `contract_types::placeholder::zero`, over the plan's tables.
+pub(crate) fn zero(plan: &exact_plan::Plan, ty: exact_plan::TypesId) -> Option<Value> {
+    let row = plan.types.get(ty.0 as usize)?;
+    Some(match row.kind {
+        exact_plan::TypeKind::Number => Value::Number(0.0),
+        exact_plan::TypeKind::String => Value::str(
+            row.fields
+                .iter()
+                .next()
+                .map_or("", |f| plan.str(plan.field(f).name)),
+        ),
+        exact_plan::TypeKind::Bool => Value::Bool(false),
+        exact_plan::TypeKind::Unit => Value::Unit,
+        exact_plan::TypeKind::Option => Value::NONE,
+        exact_plan::TypeKind::List => Value::list(Vec::new()),
+        exact_plan::TypeKind::Record => Value::record(
+            plan.fields
+                .get(row.fields.start as usize..(row.fields.start + row.fields.len) as usize)?
+                .iter()
+                .map(|f| zero(plan, f.ty))
+                .collect::<Option<Vec<_>>>()?,
+        ),
+    })
+}
+
 #[derive(Clone, Default)]
 pub(crate) struct ResourceRow {
     pub(super) state: Option<ResourceState>,
@@ -102,6 +142,25 @@ impl<D: DataSource> Runner<D> {
     pub(super) fn asks_on_store_change(&self, i: usize) -> bool {
         let row = &self.resources[i];
         row.store_reader && (row.contents_reader || !row.reads_known)
+    }
+
+    /// Whether settlement detected an invalidation of waiting member `i`
+    /// beyond its family's source change. On any such invalidation, its
+    /// replacement ask is forced as on `origin/main` rather than keeping the
+    /// pre-invalidation ticket.
+    pub(super) fn waiting_invalidated(
+        &self,
+        i: usize,
+        row: &exact_plan::ResourcesRow,
+        secrets_unseen: bool,
+    ) -> bool {
+        exact_plan::runner_owned_source(self.plan.str(row.source))
+            || self.resources[i].state.as_ref().is_none_or(|s| {
+                (self.asks_on_store_change(i)
+                    && s.store_revision != self.store.revision()
+                    && !self.asks_again_after_reply(i))
+                    || (s.value.is_compiled() && secrets_unseen)
+            })
     }
 
     /// Push both elapsed `clock_ms` and launch `epoch_at_zero` onto the store

@@ -1,0 +1,933 @@
+// @ref LLP 1094.002 D2, D3, D6 — Chrome driver `fileDrag` probe, settlement, navigation, and error-handling tests.
+import { expect, test } from 'bun:test';
+import { fileDrag } from './agent-drag.mjs';
+import { installPreGlueDropGuard, stopPreGlueDropGuard, receive } from '../host/web/drag-in.js';
+
+test('fileDrag probe accepts mixed image/png + text drop over an editable field inside dropAccept="image/png" and refuses mismatched PDF', async () => {
+  const listeners = new Map();
+  let zoneRule = 'image/png';
+  const dispatchToDoc = (target, e) => {
+    e.target = target;
+    for (const fn of [...(listeners.get(e.type) ?? [])]) fn(e);
+  };
+  const zone = {
+    localName: 'div',
+    isConnected: true,
+    parentNode: null,
+    getAttribute: (k) => (k === 'data-dropaccept' ? zoneRule : null),
+    hasAttribute: (k) => k === 'data-dropaccept',
+    contains: (e) => e === field || e === zone,
+    closest: () => null,
+    exactDrop: { allowed: () => true, capture: () => '' },
+    dispatchEvent: (e) => dispatchToDoc(zone, e),
+  };
+  const field = {
+    localName: 'input',
+    isConnected: true,
+    parentNode: zone,
+    getAttribute: () => null,
+    hasAttribute: () => false,
+    contains: (e) => e === field,
+    closest: (q) => (q.includes('input') ? field : null),
+    dispatchEvent: (e) => dispatchToDoc(field, e),
+  };
+  const doc = {
+    addEventListener: (k, f, opts) => {
+      const list = listeners.get(k) ?? [];
+      list.push(f);
+      listeners.set(k, list);
+      if (opts && typeof opts === 'object' && opts.signal) {
+        opts.signal.addEventListener('abort', () => doc.removeEventListener(k, f));
+      }
+    },
+    removeEventListener: (k, f) => {
+      const list = listeners.get(k);
+      if (list) listeners.set(k, list.filter((x) => x !== f));
+    },
+    elementFromPoint: () => field,
+  };
+  const prevDoc = globalThis.document;
+  globalThis.document = doc;
+  installPreGlueDropGuard(doc);
+  class Transfer {
+    types = []; files = []; items = []; effectAllowed = 'uninitialized'; dropEffect = 'none';
+    #strings = new Map();
+    constructor() {
+      this.items.add = (f) => {
+        this.files.push(f);
+        this.items.push({ kind: 'file', type: f.type });
+        if (!this.types.includes('Files')) this.types.push('Files');
+      };
+    }
+    setData(t, v = '') {
+      this.#strings.set(t, v);
+      this.items.push({ kind: 'string', type: t });
+      if (!this.types.includes(t)) this.types.push(t);
+    }
+    getData(t) { return this.#strings.get(t) ?? ''; }
+  }
+  class Drag {
+    constructor(type, init) { Object.assign(this, init, { type, isTrusted: false, defaultPrevented: false }); }
+    preventDefault() { this.defaultPrevented = true; }
+    stopPropagation() {}
+  }
+  const evaluate = (js) => Promise.resolve(new Function('DataTransfer', 'DragEvent', `return ${js}`)(Transfer, Drag));
+  const nativeTransfer = (p, fileMimes = {}) => {
+    const dt = new Transfer();
+    dt.effectAllowed = 'copy';
+    for (const f of p.data?.files ?? []) {
+      const name = f.split('/').pop();
+      const mime = fileMimes[name] ?? '';
+      if (mime === '__dir__') {
+        dt.files.push(new File([], name, { type: '' }));
+        dt.items.push({ kind: 'file', type: '', webkitGetAsEntry: () => ({ isDirectory: true }) });
+        if (!dt.types.includes('Files')) dt.types.push('Files');
+      } else {
+        dt.items.add(new File([], name, { type: mime }));
+      }
+    }
+    for (const it of p.data?.items ?? []) dt.setData(it.mimeType, it.data);
+    return dt;
+  };
+  const makeCall = (target, calls, { fileMimes = {}, glue = () => ({ dropped: async (_h, fs) => fs.map((_, i) => `doc:/${i + 1}`) }), delivered = [], said = [] } = {}) =>
+    async (_m, p) => {
+      calls.push(p.x < 0 ? `${p.type} away` : p.type);
+      if (p.x < 0) return;
+      const dt = nativeTransfer(p, fileMimes);
+      const domType = p.type === 'dragEnter' ? 'dragenter' : p.type === 'dragOver' ? 'dragover' : 'drop';
+      const ev = new Drag(domType, { dataTransfer: dt, clientX: p.x, clientY: p.y });
+      ev.isTrusted = true;
+      target.dispatchEvent(ev);
+      if (domType === 'drop' && ev.exactDropAt?.el === zone) {
+        ev.exactTaken = true;
+        receive(ev, glue, (...args) => { delivered.push(args); return true; }, (line) => said.push(line), zone);
+      }
+    };
+  try {
+    const calls = [];
+    await fileDrag({
+      kind: 'drop',
+      opts: { drop: ['sample.png'], text: 'caption' },
+      id: 1,
+      x: 10,
+      y: 10,
+      dragged: null,
+      call: makeCall(field, calls, { fileMimes: { 'sample.png': 'image/png' } }),
+      evaluate,
+    });
+    expect(calls).toEqual(['dragEnter', 'dragOver', 'drop']);
+
+    // Directory is refused on application/octet-stream and accepted on files.
+    zoneRule = 'application/octet-stream';
+    doc.elementFromPoint = () => zone;
+    let dirErr = '';
+    const dirCalls = [];
+    try {
+      await fileDrag({ kind: 'drop', opts: { drop: ['/tmp'] }, id: 1, x: 10, y: 10, dragged: null, call: makeCall(zone, dirCalls, { fileMimes: { tmp: '__dir__' } }), evaluate });
+    } catch (e) { dirErr = e.message; }
+    expect(dirCalls).toEqual([]);
+    expect(dirErr).toContain('took no drop');
+
+    zoneRule = 'files';
+    await fileDrag({ kind: 'drop', opts: { drop: ['/tmp'] }, id: 1, x: 10, y: 10, dragged: null, call: makeCall(zone, dirCalls, { fileMimes: { tmp: '__dir__' } }), evaluate });
+    expect(dirCalls).toEqual(['dragEnter', 'dragOver', 'drop']);
+
+    // Listed extension with alternate Chromium MIME (.xml -> text/xml) and unlisted extension (.wasm -> application/wasm)
+    // both pass the pre-dispatch probe so Chromium's own MIME metadata decides at native dispatch.
+    zoneRule = 'text/xml';
+    const xmlCalls = [];
+    await fileDrag({ kind: 'drop', opts: { drop: ['feed.xml'] }, id: 1, x: 10, y: 10, dragged: null, call: makeCall(zone, xmlCalls, { fileMimes: { 'feed.xml': 'text/xml' } }), evaluate });
+    expect(xmlCalls).toEqual(['dragEnter', 'dragOver', 'drop']);
+
+    zoneRule = 'application/wasm';
+    const wasmCalls = [];
+    await fileDrag({ kind: 'drop', opts: { drop: ['device.wasm'] }, id: 1, x: 10, y: 10, dragged: null, call: makeCall(zone, wasmCalls, { fileMimes: { 'device.wasm': 'application/wasm' } }), evaluate });
+    expect(wasmCalls).toEqual(['dragEnter', 'dragOver', 'drop']);
+
+    // When Chromium exposes application/wasm during dragOver at an image/png target (verdict Forbidden, no drop fired),
+    // fileDrag cleans up hover and reports refusal rather than silently returning success.
+    zoneRule = 'image/png';
+    const refusedSteps = [];
+    let wasmRefusedErr = '';
+    try {
+      await fileDrag({
+        kind: 'drop',
+        opts: { drop: ['device.wasm'] },
+        id: 1,
+        x: 10,
+        y: 10,
+        dragged: null,
+        call: async (_m, p) => {
+          refusedSteps.push(p.x < 0 ? `${p.type} away` : p.type);
+          if (p.type === 'dragOver' && p.x >= 0) {
+            const dt = new Transfer();
+            dt.effectAllowed = 'copy';
+            dt.items.add(new File([], 'device.wasm', { type: 'application/wasm' }));
+            const ev = new Drag('dragover', { dataTransfer: dt, clientX: 10, clientY: 10 });
+            ev.isTrusted = true;
+            zone.dispatchEvent(ev);
+          }
+        },
+        evaluate,
+      });
+    } catch (e) { wasmRefusedErr = e.message; }
+    expect(wasmRefusedErr).toContain('took no drop');
+    expect(refusedSteps).toEqual(['dragEnter', 'dragOver', 'drop', 'dragOver away', 'dragCancel away']);
+
+    // Comment-only --url stripped by Chromium (no top-document drop) or iframe covering the target between probe and
+    // native dispatch both run away() and throw `took no drop`.
+    zoneRule = 'text/uri-list';
+    const strippedSteps = [];
+    let strippedErr = '';
+    try {
+      await fileDrag({
+        kind: 'drop',
+        opts: { drop: [], url: '# comment only\n' },
+        id: 1,
+        x: 10,
+        y: 10,
+        dragged: null,
+        call: async (_m, p) => { strippedSteps.push(p.x < 0 ? `${p.type} away` : p.type); },
+        evaluate,
+      });
+    } catch (e) { strippedErr = e.message; }
+    expect(strippedErr).toContain('took no drop');
+    expect(strippedSteps).toEqual(['dragEnter', 'dragOver', 'drop', 'dragOver away', 'dragCancel away']);
+
+    // Async file drop whose file read settles with zero items logs refusal and reports `took no drop` once settled.
+    zoneRule = 'text/xml';
+    const zeroCalls = [], zeroDelivered = [], zeroSaid = [];
+    let zeroErr = '';
+    try {
+      await fileDrag({
+        kind: 'drop',
+        opts: { drop: ['feed.xml'] },
+        id: 1,
+        x: 10,
+        y: 10,
+        dragged: null,
+        call: makeCall(zone, zeroCalls, {
+          fileMimes: { 'feed.xml': 'text/xml' },
+          glue: async () => ({
+            dropped: async () => {
+              await new Promise((r) => setTimeout(r, 5));
+              return [];
+            },
+          }),
+          delivered: zeroDelivered,
+          said: zeroSaid,
+        }),
+        evaluate,
+      });
+    } catch (e) { zeroErr = e.message; }
+    expect(zeroDelivered).toEqual([]);
+    expect(zeroSaid.some((line) => line.includes('nothing it carried arrived'))).toBe(true);
+    expect(zeroErr).toContain('took no drop');
+    expect(zeroCalls).toEqual(['dragEnter', 'dragOver', 'drop']);
+
+    // Non-editable contenteditable="false" island inside an editable ancestor refuses plain-text drop.
+    const ceHost = {
+      localName: 'div',
+      isConnected: true,
+      parentNode: null,
+      getAttribute: () => null,
+      hasAttribute: () => false,
+      contains: (e) => e === ceHost || e === island,
+      closest: (q) => (q.includes('contenteditable="true"') ? ceHost : null),
+    };
+    const island = {
+      localName: 'span',
+      isConnected: true,
+      isContentEditable: false,
+      namespaceURI: 'http://www.w3.org/1999/xhtml',
+      parentNode: ceHost,
+      getAttribute: (k) => (k === 'contenteditable' ? 'false' : null),
+      hasAttribute: (k) => k === 'contenteditable',
+      contains: (e) => e === island,
+      closest: (q) => (q.includes('contenteditable="false"') ? island : q.includes('contenteditable="true"') ? ceHost : null),
+      dispatchEvent: (e) => dispatchToDoc(island, e),
+    };
+    doc.elementFromPoint = () => island;
+    let islandErr = '';
+    const islandCalls = [];
+    try {
+      await fileDrag({ kind: 'drop', opts: { drop: [], text: 'plain' }, id: 1, x: 10, y: 10, dragged: null, call: async (_m, p) => { islandCalls.push(p.type); }, evaluate });
+    } catch (e) { islandErr = e.message; }
+    expect(islandCalls).toEqual([]);
+    expect(islandErr).toContain('took no drop');
+  } finally {
+    stopPreGlueDropGuard(doc);
+    globalThis.document = prevDoc;
+  }
+});
+
+test('fileDrag release lifecycle handles untracked fields, navigation before or on drop, timeouts, and cleanup throws', async () => {
+  const listeners = new Map();
+  const field = {
+    localName: 'input',
+    isConnected: true,
+    parentNode: null,
+    closest: (q) => (q.includes('input') ? field : null),
+    dispatchEvent: (e) => {
+      e.target = field;
+      for (const fn of [...(listeners.get(e.type) ?? [])]) fn(e);
+    },
+  };
+  const doc = {
+    addEventListener: (k, f) => { const list = listeners.get(k) ?? []; list.push(f); listeners.set(k, list); },
+    removeEventListener: (k, f) => { const list = listeners.get(k); if (list) listeners.set(k, list.filter((x) => x !== f)); },
+    elementFromPoint: () => field,
+  };
+  const prevDoc = globalThis.document;
+  globalThis.document = doc;
+  class Transfer {
+    types = []; files = []; items = []; effectAllowed = 'copy'; dropEffect = 'none';
+    setData(t) { this.items.push({ kind: 'string', type: t }); if (!this.types.includes(t)) this.types.push(t); }
+  }
+  class Drag {
+    constructor(type, init) { Object.assign(this, init, { type, isTrusted: false, defaultPrevented: false }); }
+    preventDefault() { this.defaultPrevented = true; }
+  }
+  const evaluate = (js) => Promise.resolve(new Function('DataTransfer', 'DragEvent', `return ${js}`)(Transfer, Drag));
+  const simulateNavigate = (onTouch) => {
+    delete globalThis[Symbol.for('exact.dropReleaseId')];
+    delete globalThis[Symbol.for('exact.dropDocId')];
+    delete globalThis[Symbol.for('exact.lastDropOutcome')];
+    globalThis[Symbol.for('exact.dropProbeCleanup')]?.drop?.();
+    globalThis[Symbol.for('exact.dropProbeCleanup')]?.hide?.();
+    delete globalThis[Symbol.for('exact.dropProbeCleanup')];
+    globalThis.exact = { documents: { holds: onTouch, releasing: onTouch, endHover: onTouch } };
+  };
+  try {
+    const okSteps = [];
+    await fileDrag({
+      kind: 'drop',
+      opts: { drop: [], text: 'hello' },
+      id: 1,
+      x: 10,
+      y: 10,
+      dragged: null,
+      call: async (_m, p) => {
+        okSteps.push(p.type);
+        if (p.type === 'drop') {
+          const dt = new Transfer();
+          dt.setData('text/plain', 'hello');
+          field.dispatchEvent(new Drag('drop', { dataTransfer: dt, clientX: 10, clientY: 10 }));
+        }
+      },
+      evaluate,
+    });
+    expect(okSteps).toEqual(['dragEnter', 'dragOver', 'drop']);
+
+    // Iframe covering the field between probe and native dispatch prevents top-document drop.
+    const occludedSteps = [];
+    let occludedErr = '';
+    try {
+      await fileDrag({
+        kind: 'drop',
+        opts: { drop: [], text: 'hello' },
+        id: 1,
+        x: 10,
+        y: 10,
+        dragged: null,
+        call: async (_m, p) => { occludedSteps.push(p.x < 0 ? `${p.type} away` : p.type); },
+        evaluate,
+      });
+    } catch (e) { occludedErr = e.message; }
+    expect(occludedErr).toContain('took no drop');
+    expect(occludedSteps).toEqual(['dragEnter', 'dragOver', 'drop', 'dragOver away', 'dragCancel away']);
+
+    // Navigation between the acceptance probe and release arming refuses without arming or dispatching to replacement.
+    const prevExact = globalThis.exact;
+    {
+      let probeGapTouched = false, probeGapErr = '';
+      const probeGapSteps = [];
+      let navigatedAfterProbe = false;
+      try {
+        await fileDrag({
+          kind: 'drop',
+          opts: { drop: [], text: 'probe-gap' },
+          id: 1,
+          x: 10,
+          y: 10,
+          dragged: null,
+          call: async (_m, p) => { probeGapSteps.push(p.type); },
+          evaluate: async (js) => {
+            const res = await evaluate(js);
+            if (!navigatedAfterProbe && js.includes('exactProbeFiles')) {
+              navigatedAfterProbe = true;
+              simulateNavigate(() => { probeGapTouched = true; });
+            }
+            return res;
+          },
+        });
+      } catch (e) { probeGapErr = e.message; }
+      finally { globalThis.exact = prevExact; }
+      expect(probeGapErr).toContain('took no drop');
+      expect(probeGapErr).toContain('navigated before drop');
+      expect(probeGapTouched).toBe(false);
+      expect(probeGapSteps).toEqual([]);
+    }
+
+    // Navigation right after arming succeeds and before the first native dragEnter refuses without dispatching
+    // any drag event to the replacement document.
+    {
+      let postArmTouched = false, postArmErr = '';
+      const postArmSteps = [];
+      let navigatedAfterArm = false;
+      try {
+        await fileDrag({
+          kind: 'drop',
+          opts: { drop: [], text: 'post-arm-nav' },
+          id: 1,
+          x: 10,
+          y: 10,
+          dragged: null,
+          call: async (_m, p) => { postArmSteps.push(p.type); },
+          evaluate: async (js) => {
+            const res = await evaluate(js);
+            if (!navigatedAfterArm && js.includes('releasing?.(true)')) {
+              navigatedAfterArm = true;
+              simulateNavigate(() => { postArmTouched = true; });
+            }
+            return res;
+          },
+        });
+      } catch (e) { postArmErr = e.message; }
+      finally { globalThis.exact = prevExact; }
+      expect(postArmErr).toContain('took no drop');
+      expect(postArmErr).toContain('navigated before drop');
+      expect(postArmTouched).toBe(false);
+      expect(postArmSteps).toEqual([]);
+    }
+
+    // A refused probe followed immediately by navigation skips replacement-document cleanup even when a drag is held.
+    {
+      let refusedNavTouched = false, refusedNavErr = '';
+      const refusedNavSteps = [];
+      const prevDispatch = field.dispatchEvent;
+      field.dispatchEvent = (e) => {
+        if (e.exactProbe) { e.exactProbeVerdict = 'forbidden'; e.exactProbeField = false; }
+        else prevDispatch(e);
+      };
+      try {
+        await fileDrag({
+          kind: 'drop',
+          opts: { drop: [], text: 'refused-nav' },
+          id: 1,
+          x: 10,
+          y: 10,
+          dragged: { x: 10, y: 10, data: { items: [{ mimeType: 'text/plain', data: 'old' }], files: [], dragOperationsMask: 1 } },
+          call: async (_m, p) => { refusedNavSteps.push(p.type); },
+          evaluate: async (js) => {
+            const res = await evaluate(js);
+            if (js.includes('exactProbeFiles')) simulateNavigate(() => { refusedNavTouched = true; });
+            return res;
+          },
+        });
+      } catch (e) { refusedNavErr = e.message; }
+      finally {
+        field.dispatchEvent = prevDispatch;
+        globalThis.exact = prevExact;
+      }
+      expect(refusedNavErr).toContain('took no drop');
+      expect(refusedNavTouched).toBe(false);
+      expect(refusedNavSteps).toEqual([]);
+    }
+
+    // Payload-switch cleanup fails closed (no dragCancel or endHover) on Chrome "Cannot find default execution context"
+    // or any unrecognized protocol error during the document recheck.
+    {
+      const { PassThrough } = await import('node:stream');
+      const { Cdp } = await import('./agent-launch.mjs');
+      const makeProtoErr = async (message) => {
+        const out = new PassThrough(), inp = new PassThrough();
+        const cdp = new Cdp(inp, out);
+        const pending = cdp.send('Runtime.evaluate', { expression: '1' }, 's1', 1000);
+        out.write(`${JSON.stringify({ id: 1, error: { message } })}\0`);
+        return pending.catch((e) => e);
+      };
+      for (const msg of ['Cannot find default execution context', 'Execution was terminated']) {
+        let recheckErr = '', recheckTouched = false;
+        const recheckSteps = [];
+        try {
+          await fileDrag({
+            kind: 'drop',
+            opts: { drop: [], text: 'new-payload' },
+            id: 1,
+            x: 10,
+            y: 10,
+            dragged: { x: 10, y: 10, data: { items: [{ mimeType: 'text/plain', data: 'old-payload' }], files: [], dragOperationsMask: 1 } },
+            call: async (_m, p) => {
+              recheckSteps.push(p.type);
+              if (p.type === 'dragOver' && p.x < 0) simulateNavigate(() => { recheckTouched = true; });
+            },
+            evaluate: async (js) => {
+              if (js.startsWith('globalThis[Symbol.for("exact.dropDocId")]') && !js.includes('?.')) {
+                throw await makeProtoErr(msg);
+              }
+              return evaluate(js);
+            },
+          });
+        } catch (e) { recheckErr = e.message; }
+        finally { globalThis.exact = prevExact; }
+        expect(recheckTouched).toBe(false);
+        expect(recheckSteps).toEqual(['dragOver']);
+        if (msg === 'Cannot find default execution context') expect(recheckErr).toContain('navigated before drop');
+        else expect(recheckErr).toContain('Execution was terminated');
+      }
+    }
+
+    // Navigation during dragEnter stops before dragOver/drop, leaves replacement document untouched, and throws refusal.
+    for (const navPhase of ['dragEnter', 'dragOver']) {
+      const preNavSteps = [];
+      let replacementTouched = false;
+      let preNavErr = '';
+      try {
+        await fileDrag({
+          kind: 'drop',
+          opts: { drop: [], text: 'early-nav' },
+          id: 1,
+          x: 10,
+          y: 10,
+          dragged: null,
+          call: async (_m, p) => {
+            preNavSteps.push(p.x < 0 ? `${p.type} away` : p.type);
+            if (p.type === navPhase && p.x >= 0) simulateNavigate(() => { replacementTouched = true; });
+          },
+          evaluate,
+        });
+      } catch (e) { preNavErr = e.message; }
+      finally { globalThis.exact = prevExact; }
+      expect(preNavErr).toContain('took no drop');
+      expect(preNavErr).toContain('navigated before drop');
+      expect(replacementTouched).toBe(false);
+      expect(preNavSteps).toEqual(navPhase === 'dragEnter' ? ['dragEnter'] : ['dragEnter', 'dragOver']);
+    }
+
+    // Dispatch rejection after navigation still leaves replacement document holds()/endHover()/releasing() untouched.
+    let rejectNavTouched = false;
+    let rejectNavErr = '';
+    try {
+      await fileDrag({
+        kind: 'drop',
+        opts: { drop: [], text: 'reject-after-nav' },
+        id: 1,
+        x: 10,
+        y: 10,
+        dragged: null,
+        call: async (_m, p) => {
+          if (p.type === 'dragEnter') {
+            simulateNavigate(() => { rejectNavTouched = true; });
+            throw new Error('dispatch rejected');
+          }
+        },
+        evaluate,
+      });
+    } catch (e) { rejectNavErr = e.message; }
+    finally { globalThis.exact = prevExact; }
+    expect(rejectNavErr).toBe('dispatch rejected');
+    expect(rejectNavTouched).toBe(false);
+
+    // Navigation to a replacement document without a readable same-origin confirmation surfaces as unverifiable
+    // rather than reporting confirmed delivery, while leaving the replacement document untouched.
+    const navSteps = [];
+    let replacementTouched = false, navErr = '';
+    try {
+      await fileDrag({
+        kind: 'drop',
+        opts: { drop: [], text: 'go' },
+        id: 1,
+        x: 10,
+        y: 10,
+        dragged: null,
+        call: async (_m, p) => {
+          navSteps.push(p.x < 0 ? `${p.type} away` : p.type);
+          if (p.type === 'drop') simulateNavigate(() => { replacementTouched = true; });
+        },
+        evaluate,
+      });
+    } catch (e) { navErr = e.message; }
+    finally {
+      globalThis.exact = prevExact;
+    }
+    expect(navSteps).toEqual(['dragEnter', 'dragOver', 'drop']);
+    expect(navErr).toContain('drop outcome could not be verified');
+    expect(replacementTouched).toBe(false);
+
+    // Same-origin sessionStorage distinguishes navigation in the gap after stillArmed() (refused, replacement untouched)
+    // from a claimed drop that navigates (accepted, replacement untouched, storage key removed).
+    const storageMap = new Map();
+    const prevStorage = globalThis.sessionStorage;
+    const prevAdd = globalThis.addEventListener;
+    const prevRemove = globalThis.removeEventListener;
+    const winListeners = new Map();
+    globalThis.sessionStorage = {
+      getItem: (k) => (storageMap.has(k) ? storageMap.get(k) : null),
+      setItem: (k, v) => { storageMap.set(k, String(v)); },
+      removeItem: (k) => { storageMap.delete(k); },
+    };
+    globalThis.addEventListener = (t, fn) => { const l = winListeners.get(t) ?? []; l.push(fn); winListeners.set(t, l); };
+    globalThis.removeEventListener = (t, fn) => { const l = winListeners.get(t); if (l) winListeners.set(t, l.filter((x) => x !== fn)); };
+    const firePageHide = () => { for (const fn of [...(winListeners.get('pagehide') ?? [])]) fn(); };
+    try {
+      let gapTouched = false, gapErr = '';
+      try {
+        await fileDrag({
+          kind: 'drop',
+          opts: { drop: [], text: 'gap' },
+          id: 1,
+          x: 10,
+          y: 10,
+          dragged: null,
+          call: async (_m, p) => {
+            if (p.type === 'drop') {
+              firePageHide();
+              delete globalThis[Symbol.for('exact.dropDocId')];
+              simulateNavigate(() => { gapTouched = true; });
+            }
+          },
+          evaluate,
+        });
+      } catch (e) { gapErr = e.message; }
+      finally { globalThis.exact = prevExact; }
+      expect(gapErr).toContain('took no drop');
+      expect(gapTouched).toBe(false);
+      expect(storageMap.size).toBe(0);
+
+      let claimedNavTouched = false;
+      try {
+        await fileDrag({
+          kind: 'drop',
+          opts: { drop: [], text: 'claimed-go' },
+          id: 1,
+          x: 10,
+          y: 10,
+          dragged: null,
+          call: async (_m, p) => {
+            if (p.type === 'drop') {
+              const dt = new Transfer();
+              dt.setData('text/plain', 'claimed-go');
+              field.dispatchEvent(new Drag('drop', { dataTransfer: dt, clientX: 10, clientY: 10 }));
+              firePageHide();
+              delete globalThis[Symbol.for('exact.dropDocId')];
+              simulateNavigate(() => { claimedNavTouched = true; });
+            }
+          },
+          evaluate,
+        });
+      } finally {
+        globalThis.exact = prevExact;
+      }
+      expect(claimedNavTouched).toBe(false);
+      expect(storageMap.size).toBe(0);
+
+      // No-drop fallback skips CDP dragOver/dragCancel and page callbacks when the document is replaced before away()
+      // begins, and leaves endHover untouched if navigation occurs mid-away().
+      let postEndNavTouched = false, postEndNavErr = '';
+      const postEndNavSteps = [];
+      try {
+        await fileDrag({
+          kind: 'drop',
+          opts: { drop: [], text: 'post-end-nav' },
+          id: 1,
+          x: 10,
+          y: 10,
+          dragged: null,
+          call: async (_m, p) => { postEndNavSteps.push(p.x < 0 ? `${p.type} away` : p.type); },
+          evaluate: async (js) => {
+            const res = await evaluate(js);
+            if (res === 'unclaimed-nodrop') simulateNavigate(() => { postEndNavTouched = true; });
+            return res;
+          },
+        });
+      } catch (e) { postEndNavErr = e.message; }
+      finally { globalThis.exact = prevExact; }
+      expect(postEndNavErr).toContain('took no drop');
+      expect(postEndNavTouched).toBe(false);
+      expect(postEndNavSteps).toEqual(['dragEnter', 'dragOver', 'drop']);
+
+      let fallbackTouched = false, fallbackErr = '';
+      const fallbackSteps = [];
+      try {
+        await fileDrag({
+          kind: 'drop',
+          opts: { drop: [], text: 'fallback' },
+          id: 1,
+          x: 10,
+          y: 10,
+          dragged: null,
+          call: async (_m, p) => {
+            fallbackSteps.push(p.x < 0 ? `${p.type} away` : p.type);
+            if (p.type === 'dragOver' && p.x < 0) {
+              delete globalThis[Symbol.for('exact.dropDocId')];
+              simulateNavigate(() => { fallbackTouched = true; });
+            }
+          },
+          evaluate,
+        });
+      } catch (e) { fallbackErr = e.message; }
+      finally { globalThis.exact = prevExact; }
+      expect(fallbackErr).toContain('took no drop');
+      expect(fallbackTouched).toBe(false);
+      expect(fallbackSteps).toEqual(['dragEnter', 'dragOver', 'drop', 'dragOver away']);
+
+      // Same-origin navigation occurring while pending async file delivery is awaited (context destroyed mid-end)
+      // leaves sessionStorage marked unclaimed via pagehide and reports refusal rather than success.
+      const { PassThrough } = await import('node:stream');
+      const { Cdp } = await import('./agent-launch.mjs');
+      const protocolNavGone = async () => {
+        const out = new PassThrough(), inp = new PassThrough();
+        const cdp = new Cdp(inp, out);
+        const pending = cdp.send('Runtime.evaluate', { expression: '1' }, 's1', 1000);
+        out.write(`${JSON.stringify({ id: 1, error: { message: 'Inspected target navigated or closed' } })}\0`);
+        return pending.catch((e) => e);
+      };
+      let pendingNavErr = '';
+      try {
+        await fileDrag({
+          kind: 'drop',
+          opts: { drop: [], text: 'pending-nav' },
+          id: 1,
+          x: 10,
+          y: 10,
+          dragged: null,
+          call: async (_m, p) => {
+            if (p.type === 'drop') {
+              globalThis[Symbol.for('exact.lastDropOutcome')] = {
+                dropped: true,
+                claimed: false,
+                tracked: true,
+                pending: new Promise(() => {}),
+              };
+            }
+          },
+          evaluate: async (js) => {
+            if (js.includes('releasing?.(false)')) {
+              // Start end setup (which runs drop cleanup + holds/releasing false while keeping pagehide armed),
+              // then simulate navigation destroying execution context while awaiting o.pending.
+              const endPromise = evaluate(js);
+              firePageHide();
+              simulateNavigate(() => {});
+              void endPromise;
+              throw await protocolNavGone();
+            }
+            return evaluate(js);
+          },
+        });
+      } catch (e) { pendingNavErr = e.message; }
+      finally { globalThis.exact = prevExact; }
+      expect(pendingNavErr).toContain('took no drop');
+      expect(storageMap.size).toBe(0);
+
+      // Cross-origin navigation (empty replacement storage) or unreadable replacement status while pending also
+      // rejects as unverifiable rather than reporting delivery.
+      for (const mode of ['cross-origin', 'failed-read']) {
+        let unverifiedErr = '';
+        try {
+          await fileDrag({
+            kind: 'drop',
+            opts: { drop: [], text: mode },
+            id: 1,
+            x: 10,
+            y: 10,
+            dragged: null,
+            call: async (_m, p) => {
+              if (p.type === 'drop') {
+                globalThis[Symbol.for('exact.lastDropOutcome')] = {
+                  dropped: true,
+                  claimed: false,
+                  tracked: true,
+                  pending: new Promise(() => {}),
+                };
+              }
+            },
+            evaluate: async (js) => {
+              if (js.includes('releasing?.(false)')) {
+                const endPromise = evaluate(js);
+                firePageHide();
+                if (mode === 'cross-origin') storageMap.clear();
+                simulateNavigate(() => {});
+                void endPromise;
+                throw await protocolNavGone();
+              }
+              if (mode === 'failed-read' && js.includes('sessionStorage?.getItem') && !js.includes('dropReleaseId')) {
+                throw new Error('replacement context not ready');
+              }
+              return evaluate(js);
+            },
+          });
+        } catch (e) { unverifiedErr = e.message; }
+        finally {
+          globalThis.exact = prevExact;
+          storageMap.clear();
+        }
+        expect(unverifiedErr).toContain('drop outcome could not be verified');
+      }
+    } finally {
+      globalThis.sessionStorage = prevStorage;
+      globalThis.addEventListener = prevAdd;
+      globalThis.removeEventListener = prevRemove;
+    }
+
+    // A stalled drop outcome that hits the CDP deadline propagates as an indeterminate timeout rather than success.
+    let timeoutErr = null;
+    try {
+      await fileDrag({
+        kind: 'drop',
+        opts: { drop: [], text: 'slow' },
+        id: 1,
+        x: 10,
+        y: 10,
+        dragged: null,
+        call: async () => {},
+        evaluate: async (js) => {
+          if (js.includes('releasing?.(false)')) {
+            throw new Error('Runtime.evaluate did not answer within 750 ms');
+          }
+          return evaluate(js);
+        },
+      });
+    } catch (e) { timeoutErr = e; }
+    expect(timeoutErr?.message).toContain('drop outcome could not be verified');
+    expect(timeoutErr?.message).toContain('did not answer within 750 ms');
+    expect(timeoutErr?.dragged).toBeNull();
+
+    // Unexpected CDP failures (such as "Execution was terminated") disarm the armed release hold on the still-live
+    // document and surface as an indeterminate error rather than reporting delivery.
+    let terminatedErr = null;
+    let disarmCalled = false;
+    globalThis.exact = { documents: { holds: () => {}, releasing: (on) => { if (!on) disarmCalled = true; } } };
+    let endCalls = 0;
+    try {
+      await fileDrag({
+        kind: 'drop',
+        opts: { drop: [], text: 'term' },
+        id: 1,
+        x: 10,
+        y: 10,
+        dragged: null,
+        call: async () => {},
+        evaluate: async (js) => {
+          if (js.includes('releasing?.(false)') && ++endCalls === 1) {
+            throw new Error('Execution was terminated (Runtime.evaluate)');
+          }
+          return evaluate(js);
+        },
+      });
+    } catch (e) { terminatedErr = e; }
+    finally { globalThis.exact = prevExact; }
+    expect(terminatedErr?.message).toContain('drop outcome could not be verified');
+    expect(terminatedErr?.message).toContain('Execution was terminated');
+    expect(terminatedErr?.dragged).toBeNull();
+    expect(disarmCalled).toBe(true);
+    expect(globalThis[Symbol.for('exact.dropReleaseId')]).toBeNull();
+
+    // Untagged JS Error exceptions (even with an exact lifecycle message) and falsy throws (`0`, `""`, `undefined`)
+    // inside cleanup still run releasing(false) and surface as indeterminate rather than page loss.
+    for (const thrown of [new Error('Execution context was destroyed.'), 0, '', undefined]) {
+      let jsErr = null, releasedAfterThrow = false;
+      globalThis.exact = { documents: { holds: () => { throw thrown; }, releasing: (on) => { if (!on) releasedAfterThrow = true; } } };
+      try {
+        await fileDrag({ kind: 'drop', opts: { drop: [], text: 'boom' }, id: 1, x: 10, y: 10, dragged: null, call: async () => {}, evaluate });
+      } catch (e) { jsErr = e; }
+      finally { globalThis.exact = prevExact; }
+      expect(releasedAfterThrow).toBe(true);
+      const expected = thrown instanceof Error ? thrown.message : String(thrown);
+      expect(jsErr?.message).toContain(`drop outcome could not be verified: ${expected}`);
+      expect(jsErr?.dragged).toBeNull();
+    }
+
+    // Missing, primitive, or malformed receipts from the final release evaluation or armed probe never report success.
+    for (const badReceipt of [undefined, null, true, false, 0, '', {}, { claimed: true }]) {
+      let receiptErr = null;
+      try {
+        await fileDrag({
+          kind: 'drop',
+          opts: { drop: [], text: 'missing-receipt' },
+          id: 1,
+          x: 10,
+          y: 10,
+          dragged: null,
+          call: async () => {},
+          evaluate: async (js) => {
+            if (js.includes('releasing?.(false)')) {
+              await evaluate(js);
+              return badReceipt;
+            }
+            return evaluate(js);
+          },
+        });
+      } catch (e) { receiptErr = e; }
+      expect(receiptErr?.message).toContain('drop outcome could not be verified: release returned no valid drop receipt');
+      expect(receiptErr?.dragged).toBeNull();
+    }
+
+    for (const badArmed of [undefined, null, 'true']) {
+      let armedErr = null;
+      try {
+        await fileDrag({
+          kind: 'drop',
+          opts: { drop: [], text: 'missing-armed' },
+          id: 1,
+          x: 10,
+          y: 10,
+          dragged: null,
+          call: async () => {},
+          evaluate: async (js) => {
+            if (js.includes('exact.dropReleaseId') && !js.includes('releasing?.(')) return badArmed;
+            return evaluate(js);
+          },
+        });
+      } catch (e) { armedErr = e; }
+      expect(armedErr?.message).toContain('drop outcome could not be verified: missing release probe result');
+      expect(armedErr?.dragged).toBeNull();
+    }
+
+    // Polluting Object.prototype.then cannot coerce the async release receipt to undefined or report false success.
+    const prevObjThen = Object.getOwnPropertyDescriptor(Object.prototype, 'then');
+    Object.defineProperty(Object.prototype, 'then', {
+      configurable: true,
+      writable: true,
+      value(resolve) { resolve(undefined); },
+    });
+    try {
+      await fileDrag({
+        kind: 'drop',
+        opts: { drop: [], text: 'polluted-ok' },
+        id: 1,
+        x: 10,
+        y: 10,
+        dragged: null,
+        call: async (_m, p) => {
+          if (p.type === 'drop') {
+            const dt = new Transfer();
+            dt.setData('text/plain', 'polluted-ok');
+            field.dispatchEvent(new Drag('drop', { dataTransfer: dt, clientX: 10, clientY: 10 }));
+          }
+        },
+        evaluate,
+      });
+      let pollutedRefusal = null;
+      try {
+        await fileDrag({
+          kind: 'drop',
+          opts: { drop: [], text: 'polluted-refuse' },
+          id: 1,
+          x: 10,
+          y: 10,
+          dragged: null,
+          call: async () => {},
+          evaluate,
+        });
+      } catch (e) { pollutedRefusal = e; }
+      expect(pollutedRefusal?.message).toContain('took no drop');
+      expect(pollutedRefusal?.dragged).toBeNull();
+    } finally {
+      if (prevObjThen) Object.defineProperty(Object.prototype, 'then', prevObjThen);
+      else delete Object.prototype.then;
+    }
+  } finally {
+    globalThis.document = prevDoc;
+  }
+});

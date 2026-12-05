@@ -1,0 +1,14 @@
+component App
+  state enabled = false persist
+  action toggle
+    enabled = !enabled
+  task timer mount
+    every(10, toggle)
+  view
+    text `${enabled}`
+
+test "two timer writes across clock steps"
+  clock +10
+  expect state enabled == true
+  clock +10
+  expect state enabled == false

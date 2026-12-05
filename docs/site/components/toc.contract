@@ -104,8 +104,12 @@ component Rail
     active: string
     voted: string
     vote: action
+    sidebar: bool
+    sliding: bool
+    steady: bool
+    still: bool
   view
-    nav aria-label="Page" inert=(not roomy) width=atLeast(roomyFrom(), "13rem") overflow="hidden" flex-shrink=0 margin-left=atLeast(roomyFrom(), "56px") padding=`${atLeast(roomyFrom(), "4px")} 0 0 ${atLeast(roomyFrom(), "8px")}` position="sticky" top=24 align-self="flex-start" testId="toc"
+    nav aria-label="Page" inert=(not roomy) width=atLeast(roomyFrom(), "13rem") overflow="hidden" flex-shrink=0 margin-left=atLeast(roomyFrom(), "56px") padding=`${atLeast(roomyFrom(), "4px")} 0 0 ${atLeast(roomyFrom(), "8px")}` position="sticky" top=36 align-self="flex-start" -exact-layout-transition=(not sliding or still or not steady ? "none" : sidebar ? "240ms cubic-bezier(0.32, 0.72, 0, 1)" : "200ms cubic-bezier(0.32, 0.72, 0, 1)") testId="toc"
       column gap=24
         Helpful(href=page.feedbackUrl, voted=voted, vote=vote, place="")
         if page.toc.length > 0

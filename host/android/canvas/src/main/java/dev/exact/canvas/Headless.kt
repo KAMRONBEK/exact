@@ -94,6 +94,7 @@ internal object Setup {
         val info = app.packageManager.getPackageInfo(app.packageName, 0)
         info.versionName?.let { android.system.Os.setenv("EXACT_ANDROID_VERSION_NAME", it, true) }
         android.system.Os.setenv("EXACT_ANDROID_VERSION_CODE", info.longVersionCode.toString(), true)
+        meta?.getString("dev.exact.eas_build_id")?.takeIf { it.isNotEmpty() }?.let { android.system.Os.setenv("EXACT_EAS_BUILD_ID", it, true) }
         android.system.Os.setenv("EXACT_MOVE_TRACKS", "1", true)
         // The logcat tag of the app's `console` lines, in every build (`host/painted/src/android.rs`, `console`): the
         // package name, as Apple's subsystem is the bundle identifier. A label can be localized and hold spaces.

@@ -58,6 +58,12 @@ export async function freshBuildDifferences(s) {
   return { differences: unkept ? [] : frameDifferences(before, after), unkept };
 }
 
+/** `value` with every object's keys in order: a host may write a node's props in any order (a Swift dictionary has none). */
+const ordered = (value) =>
+  Array.isArray(value) ? value.map(ordered)
+  : value !== null && typeof value === 'object' ? Object.fromEntries(Object.keys(value).sort().map((k) => [k, ordered(value[k])]))
+  : value;
+
 /**
  * Each node's place in the tree (its type and index under its parent, from the root), as a rebuilt tree may number
  * its nodes anew: `nodes`, each place's type, props and focus; `boxes`, each shown node's box by its place; and
@@ -72,7 +78,7 @@ export function placed(tree, frames) {
     keys.set(n.id, `${keys.get(n.parent) ?? ''}/${n.type}${index}`);
   }
   return {
-    nodes: new Map(nodes.map((n) => [keys.get(n.id), JSON.stringify([n.props ?? {}, n.focused === true])])),
+    nodes: new Map(nodes.map((n) => [keys.get(n.id), JSON.stringify(ordered([n.props ?? {}, n.focused === true]))])),
     boxes: new Map(nodes.filter((n) => readBox(frames[n.id])).map((n) => [keys.get(n.id), { node: n, box: frames[n.id], parent: keys.get(n.parent) }])),
     byId: new Map(nodes.map((n) => [n.id, n])),
   };
