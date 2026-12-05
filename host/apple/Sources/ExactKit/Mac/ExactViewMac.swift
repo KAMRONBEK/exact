@@ -477,6 +477,7 @@ public final class ExactView: NSView {
         session.presenter.insetScrollersFromChrome()
         if session.ownerLayout { session.presenter.ownerTerms.rewriteAll() }
         guard session.booted else { return }
+        session.presenter.blocks.publishSession()
         let regions = LayoutRegionsMac.insets(of: self).map(css)
         if !regionsTold || regions != session.presenter.regions {
             regionsTold = true

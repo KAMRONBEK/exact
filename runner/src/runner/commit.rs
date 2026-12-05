@@ -1,6 +1,7 @@
 //! An action, timer or request reply commits one transaction: settle, update
 //! the tree and apply one batch, or refuse and leave the kernel as it was.
 
+use super::resources::Enqueue;
 use super::*;
 
 /// A string argument or write past [`crate::vm::MAX_STRING`] bytes.
@@ -1091,31 +1092,38 @@ impl<D: DataSource> Runner<D> {
         request: Request,
         forced: bool,
     ) {
-        self.enqueue_requests(target, source, args, vec![request], forced);
+        let mode = if forced {
+            Enqueue::Forced
+        } else {
+            Enqueue::Ordinary
+        };
+        self.enqueue_requests(target, source, args, vec![request], mode);
     }
 
     /// Replace the target's answer. Only one equal request on each side can
-    /// keep its ticket when arguments move (LLP 1162 D2).
+    /// keep its ticket when arguments move (LLP 1162 D2), or for a waiting
+    /// member with no independent invalidation.
     pub(super) fn enqueue_requests(
         &mut self,
         target: Target,
         source: String,
         args: Vec<Value>,
         requests: Vec<Request>,
-        forced: bool,
+        mode: Enqueue,
     ) {
         let single =
             requests.len() == 1 && self.pending.iter().filter(|p| p.target == target).count() == 1;
         let request = &requests[0];
-        if let (Target::Resource(i), true) =
-            (target, single && Self::keepable(target, request) && !forced)
-        {
+        if let (Target::Resource(i), true) = (
+            target,
+            single && Self::keepable(target, request) && mode != Enqueue::Forced,
+        ) {
             let identity_len = self.identity_len(i);
             if let Some(p) = self.pending.iter_mut().find(|p| {
                 p.target == target
                     && !p.refused
                     && p.refusal.is_none()
-                    && p.args != args
+                    && (p.args != args || mode == Enqueue::Waiting)
                     // Prefetch is a plain fetch (LLP 1162.000 D5); who asked
                     // is stamped as it goes out (LLP 1133.036 D6).
                     && p.keepable.as_ref().is_some_and(|k| {
@@ -1127,6 +1135,8 @@ impl<D: DataSource> Runner<D> {
                             }
                     })
             }) {
+                let same_args = p.args == args;
+                debug_assert!(mode != Enqueue::Waiting || p.ask_again.refresh);
                 // An upload's status read still belongs to the upload.
                 if !p.upload
                     && request.is_plain_http()
@@ -1134,14 +1144,16 @@ impl<D: DataSource> Runner<D> {
                 {
                     p.ask_again.context = true;
                 }
-                p.args = args;
-                p.asked_args = None;
-                // (new arguments: a new streak after a turn over its budget)
-                p.reasks = 0;
+                if !same_args {
+                    p.args = args;
+                    p.asked_args = None;
+                    // (new arguments: a new streak after a turn over its budget)
+                    p.reasks = 0;
+                }
                 p.inspection_generation = self.resources[i].inspection.request;
                 let (ticket, upload) = (p.ticket, p.upload);
                 // An upload kept for newer arguments is asked at them too (D10).
-                if upload {
+                if upload && !same_args {
                     let args = p.args.clone();
                     self.upload_sent(target, &args, ticket);
                 }
@@ -1161,6 +1173,7 @@ impl<D: DataSource> Runner<D> {
             }
             return;
         }
+        let forced = mode != Enqueue::Ordinary;
         let reasks = self.overrun_reasks(target, &args, forced);
         self.forget_ticket(target);
         let first = self.pending.len();

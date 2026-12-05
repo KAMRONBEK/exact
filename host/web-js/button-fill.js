@@ -6,6 +6,7 @@
 // control (`data-button-style`), and when the scheme changes under one hovered,
 // its own inline fill is read as the page resolves it and the word follows it.
 // Imported by an app's module only when its plan has such a button (exact-web-js `commands.rs`, LLP 1047.002 D1).
+import { Hooks } from "./rt.js";
 import { alpha, halves } from "./said.js";
 
 // element.rs's rule for `light-dark()`: filled when either half is. A half written as a token is taken as filled.
@@ -20,6 +21,9 @@ function sayFill(e) {
   const said = words.join(' ');
   if (said !== (e.getAttribute('data-exact-said') ?? '')) { if (said) e.setAttribute('data-exact-said', said); else e.removeAttribute('data-exact-said'); }
 }
+// A renderer that holds a bound fill's value says the fill in front of the template's words, as `sayFill` does. Adoption
+// keeps that list, and the word follows the fill from then on.
+Hooks.said = (e, words) => (e.$saidBound = e.getAttribute('data-exact-said') === 'background-color ' + words);
 const near = t => t?.closest?.('button:not([data-button-style])');
 const hovered = () => { for (const b of document.querySelectorAll('button:not([data-button-style]):hover')) sayFill(b); };
 if (typeof document !== 'undefined' && document.addEventListener) {

@@ -608,7 +608,7 @@ extension NodeView {
                                          keep: { session.keepDocument($0, noting: true) }, mint: session.mintDocument)
         if docs.isEmpty, !urls.isEmpty { session.log("drop: no file could be opened") }
         guard !docs.isEmpty || !text.isEmpty || !url.isEmpty,
-              let data = try? JSONSerialization.data(withJSONObject: [docs, text, url]) else { return false }
+              let data = try? JSONSerialization.data(withJSONObject: [docs, text, url, [] as [String], [] as [Any]]) else { return false }
         presenter.mouseEvent(id, 38, line + "\n" + String(decoding: data, as: UTF8.self))
         return true
     }

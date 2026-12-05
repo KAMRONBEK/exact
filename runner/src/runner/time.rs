@@ -1,6 +1,6 @@
 //! Host-owned date answers; never baked or carried.
 //! @ref LLP 1027.000.000
-use super::{DataError, DataSource, ResourceChange, Runner, RunnerError};
+use super::{DataError, DataSource, ResourceChange, Runner, RunnerError, Target};
 use crate::time::{Place, WallTime, SOURCE};
 use exact_kernel::CommitReceipt;
 use exact_plan::{TypeKind, Value};
@@ -752,6 +752,7 @@ impl<D: DataSource> Runner<D> {
     ) -> Result<Option<CommitReceipt>, RunnerError> {
         let change = change.into();
         let mut which = Vec::new();
+        let mut waiting = Vec::new();
         for i in 0..self.resources.len() {
             let watching = &self.resources[i].watching;
             let (name, reads) = match change {
@@ -775,11 +776,12 @@ impl<D: DataSource> Runner<D> {
             let mut in_flight = false;
             let mut log = None;
             for p in self.pending.iter_mut().filter(|p| {
-                p.target == crate::Target::Resource(i)
+                p.target == Target::Resource(i)
                     && p.stream.is_none()
                     && !p.refused
                     && p.refusal.is_none()
             }) {
+                debug_assert!(!p.upload);
                 in_flight = true;
                 p.ask_again.untraced = true;
                 if !p.ask_again.refresh {
@@ -789,15 +791,24 @@ impl<D: DataSource> Runner<D> {
             }
             if let Some(ticket) = log {
                 let name = name.to_owned();
-                let resource = self.target_name(crate::Target::Resource(i));
+                let resource = self.target_name(Target::Resource(i));
                 self.log(super::lines::waits_for(&name, ticket, &resource));
             }
             if !in_flight {
                 which.push(i);
+            } else if self.member(i).is_some_and(|m| !m.gone)
+                && !self.refresh_next.contains(&i)
+                && !self.resources[i].state.as_ref().is_some_and(|s| s.asleep)
+            {
+                debug_assert!(!self.is_family(i));
+                waiting.push(i);
             }
         }
+        if which.is_empty() {
+            return Ok(None);
+        }
         // Each reader asks again under its own last ask's origin (LLP 1133.002 D12).
-        self.reasking(|r| r.recommit(which, "changed"))
+        self.reasking(|r| r.commit_asks(which, "changed", None, &waiting).map(Some))
     }
 
     pub(super) fn time_answer(&self, i: usize) -> Result<Value, DataError> {

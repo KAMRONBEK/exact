@@ -553,3 +553,139 @@ fn image_decoding_hint_precedes_src_and_sync_suppresses_lazy() {
     assert!(js[dec_pos..dec_pos + src_pos].contains("\"lazy\""), "{js}");
     assert!(!js.contains("\"src\":\"assets/static.png\""), "{js}");
 }
+
+/// Emit CSS for the same retained viewport-relative `translate` kernel nodes
+/// through both web targets (`exact_web::css::css_text` for wasm and
+/// `exact_web::host::template::parts_with` + `presence_decls` for web-JS).
+/// `host/web/tests/translate-sample.test.mjs` loads the printed JSON in Chromium.
+#[test]
+fn retained_viewport_translate_emits_web_wasm_and_js_targets() {
+    use exact_kernel::style::relative::TranslateLength::{Points, Viewport};
+    use exact_kernel::style::ViewportUnit::{self, Dvh, Vh, Vw};
+    use exact_kernel::{NodeType, Op, StyleId, StyleProps, StyleValue, Vec2};
+
+    exact_kernel::style::link_all();
+
+    let box_with = |extra: &[(StyleId, StyleValue<'_>)]| {
+        let mut style = StyleProps::default();
+        for (id, value) in [
+            (StyleId::PositionType, StyleValue::Text("absolute".into())),
+            (StyleId::Left, StyleValue::Number(0.0)),
+            (StyleId::Top, StyleValue::Number(0.0)),
+            (StyleId::Width, StyleValue::Number(200.0)),
+            (StyleId::Height, StyleValue::Number(100.0)),
+        ]
+        .iter()
+        .chain(extra)
+        {
+            style.set_dynamic(*id, value).unwrap();
+        }
+        style
+    };
+
+    let mut transition_style = box_with(&[(
+        StyleId::Transition,
+        StyleValue::Text("translate 1s linear".into()),
+    )]);
+    transition_style
+        .set_viewport_translate(StyleId::Translate, [Points(0.0), Viewport(Vh, 50.0)])
+        .unwrap();
+
+    let mut press_style = box_with(&[
+        (StyleId::TranslatePercent, StyleValue::Text("10% 0".into())),
+        (StyleId::TranslateZ, StyleValue::Text("0 0 20px".into())),
+        (
+            StyleId::PressTranslatePercent,
+            StyleValue::Text("0 25%".into()),
+        ),
+    ]);
+    press_style
+        .set_viewport_translate(StyleId::Translate, [Points(0.0), Viewport(Vh, 50.0)])
+        .unwrap();
+    press_style
+        .set_viewport_translate(
+            StyleId::PressTranslate,
+            [Viewport(Vw, 5.0), Viewport(Dvh, 10.0)],
+        )
+        .unwrap();
+
+    // Default web kernel has a 0x0 viewport, so resolved fallback pixels are 0px.
+    let mut kernel = exact_web::host::template::kernel();
+    let view = |id| Op::CreateView {
+        id,
+        node_type: NodeType::View,
+    };
+    kernel
+        .apply(
+            0,
+            1,
+            &[
+                view(1),
+                view(2),
+                view(3),
+                Op::SetChildren {
+                    id: 1,
+                    children: vec![2, 3],
+                },
+                Op::AttachRoot { id: 1 },
+                Op::SetStyle {
+                    id: 2,
+                    patch: Box::new(transition_style),
+                },
+                Op::SetStyle {
+                    id: 3,
+                    patch: Box::new(press_style),
+                },
+            ],
+        )
+        .unwrap();
+    let zero = Vec2 { x: 0.0, y: 0.0 };
+    assert_eq!(kernel.node(2).unwrap().style.translate, zero);
+    assert_eq!(kernel.node(3).unwrap().style.translate, zero);
+    assert_eq!(kernel.node(3).unwrap().style.press_translate, zero);
+
+    let plan =
+        contract::compile("component App\n  view\n    column\n      box\n      box\n").unwrap();
+    let emit_js = |id| {
+        let mut class_css = exact_web::host::template::parts_with(
+            &kernel,
+            &plan,
+            id,
+            false,
+            false,
+            Default::default(),
+        )
+        .unwrap()
+        .css;
+        let inline_style = super::presence_decls(&mut class_css);
+        serde_json::json!({ "classCss": class_css, "inlineStyle": inline_style })
+    };
+    let units: Vec<_> = ViewportUnit::ALL
+        .into_iter()
+        .filter(|u| !u.is_container())
+        .map(|unit| {
+            let mut style = StyleProps::default();
+            style
+                .set_viewport_translate(
+                    StyleId::Translate,
+                    [Viewport(unit, 12.5), Viewport(unit, -50.0)],
+                )
+                .unwrap();
+            serde_json::json!({
+                "unit": unit.name(),
+                "wasm": exact_web::css::css_text(&style, &[]).0,
+                "js": exact_web::css::css_text_relative(&style, &[]).0,
+            })
+        })
+        .collect();
+
+    let payload = serde_json::json!({
+        "wasm": {
+            "transition": exact_web::css::css_text(kernel.node(2).unwrap().style, &[]).0,
+            "press": exact_web::css::css_text(kernel.node(3).unwrap().style, &[]).0,
+        },
+        "js": { "transition": emit_js(2), "press": emit_js(3) },
+        "units": units,
+    });
+    println!("VIEWPORT_TRANSLATE_EMISSION {payload}");
+}

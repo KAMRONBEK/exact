@@ -166,6 +166,8 @@ pub struct Uses {
     /// How many times generated code named one of budget.js's: a body
     /// that named none cannot trap.
     pub metered: usize,
+    /// Whether any evaluation in this plan can throw a commit-refusing trap.
+    pub commit_trap: bool,
     /// Module-scope constants, by name: JavaScript built once from the plan
     /// that many sites share (LLP 1071 §7, generated code at scale).
     pub consts: BTreeMap<String, String>,
@@ -362,6 +364,7 @@ pub fn evaluated(f: String, scope: &Scope, before: usize, uses: &mut Uses) -> St
         return f;
     }
     let guard = uses.budget("$E");
+    uses.commit_trap = true;
     let (head, body) = f.split_once("=>").expect("function");
     let body = if body.starts_with('{') {
         body[1..body.len() - 1].to_string()

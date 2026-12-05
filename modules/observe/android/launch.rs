@@ -8,13 +8,26 @@ fn platform_meta() -> Map<String, Value> {
         "osType": "android",
         "osName": "Android",
         "osVersion": property(c"ro.build.version.release"),
-        "deviceModel": property(c"ro.product.model"),
-        "deviceName": property(c"ro.product.manufacturer"),
+        "deviceModel": device_model(property(c"ro.product.manufacturer"), property(c"ro.product.model")),
+        // `Build.DEVICE`, as expo-observe sends it.
+        "deviceName": property(c"ro.product.device"),
         "clientVersion": CLIENT_VERSION,
         // The APK's versionName and versionCode, which the Kotlin shell sets (`Headless.environment`).
         "appVersion": std::env::var("EXACT_ANDROID_VERSION_NAME").ok(),
         "appBuildNumber": std::env::var("EXACT_ANDROID_VERSION_CODE").ok(),
+        "easBuildId": std::env::var("EXACT_EAS_BUILD_ID").ok(),
     }))
+}
+
+/// `Build.MODEL`, after `Build.MANUFACTURER` unless it starts with it, as expo-observe's
+/// `getModelName` writes it: the dashboard groups devices by it.
+fn device_model(maker: Option<String>, model: Option<String>) -> Option<String> {
+    match (maker, model) {
+        (Some(maker), Some(model)) if !model.starts_with(&maker) => {
+            Some(format!("{maker} {model}"))
+        }
+        (_, model) => model,
+    }
 }
 
 // The reader does not expose battery or connectivity to launch modules.

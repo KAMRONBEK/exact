@@ -327,6 +327,9 @@ class Natives internal constructor(
     private val placeMatrix = android.graphics.Matrix()
     private val placePoint = FloatArray(2)
     private val bounds = NativeBounds(this, { byView[it]?.hidden == true }) { v -> byView[v]?.takeIf { it.kind == 2 || it.kind == 5 }?.node }
+    private val hostedInsets = HostedInsetsDispatcher(this)
+    private fun syncHostedInsets() = hostedInsets.sync(origins) { f -> for (e in elements.values) if (!e.parked && !e.hidden && e.kind != 3 && e.w > 0 && e.h > 0) f(e.view, e.node, e.w, e.h) }
+    override fun dispatchApplyWindowInsets(insets: android.view.WindowInsets) = insets.also { hostedInsets.apply(it); syncHostedInsets() }
     internal fun accessible(on: Boolean) { bounds.enabled = on; bounds.place(origins) }
     private val placer = android.view.ViewTreeObserver.OnPreDrawListener { HostFacts.onScreen(display); placeControls(); placeFrames(); true }
 
@@ -336,7 +339,7 @@ class Natives internal constructor(
     }
 
     override fun onDetachedFromWindow() {
-        bounds.clear()
+        bounds.clear(); hostedInsets.clear()
         viewTreeObserver.removeOnPreDrawListener(placer)
         super.onDetachedFromWindow()
     }
@@ -516,7 +519,7 @@ class Natives internal constructor(
 
     /** Publish hosted accessibility bounds and position each WebView at its visible window between touches. */
     internal fun placeFrames() {
-        bounds.place(origins)
+        bounds.place(origins); syncHostedInsets()
         if (frameElements.isEmpty()) return
         val graph = origins ?: return
         val version = graph.version
@@ -1036,7 +1039,7 @@ class Natives internal constructor(
     private fun rendererGone(web: WebView, crashed: Boolean) {
         removeView(web)
         val e = byView.remove(web)?.takeIf { elements[it.id] === it && it.view === web }
-        webPool.remove(web)
+        webPool.remove(web); hostedInsets.forget(web)
         retiring?.invoke(web)
         if (e != null && e === focusedFrame) frameFocused(e, false)
         web.destroy()
@@ -1306,7 +1309,7 @@ class Natives internal constructor(
             }
             5 -> if (old != null && old.optInt("gen") != json.optInt("gen")) {
                 val view = obtain(5, json, e.id) ?: return
-                byView.remove(e.view); removeView(e.view)
+                byView.remove(e.view); removeView(e.view); hostedInsets.forget(e.view)
                 e.view = view
                 if (view.parent == null) addView(view, LayoutParams(1, 1))
                 byView[view] = e
@@ -1396,6 +1399,7 @@ class Natives internal constructor(
     }
 
     private fun retire(e: Element, reuse: Boolean = true) {
+        hostedInsets.forget(e.view)
         if (e.kind == 1 || e.kind == 2) retiring?.invoke(e.view)
         if (e === focusedFrame) frameFocused(e, false)
         e.sizing?.retire(); e.sizing = null
@@ -1446,7 +1450,7 @@ class Natives internal constructor(
         for (e in from.elements.values.filter { it.kind == 2 && !it.parked }) {
             from.retiring?.invoke(e.view)
             from.elements.remove(e.id)
-            from.byView.remove(e.view)
+            from.byView.remove(e.view); from.hostedInsets.forget(e.view)
             from.held--
             e.rows.clear()
             e.directRows.clear()

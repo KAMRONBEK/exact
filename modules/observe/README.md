@@ -49,6 +49,8 @@ These don't hold TTI:
 
 `aria-busy` is how an app marks anything else as still loading, for example `column aria-busy=(not ready)`. TTI waits until no element is busy. It can delay TTI, never advance it.
 
+Work that starts when a frame is presented, such as a task on `page.presented` that runs a splash's `after(ms)`, holds TTI on Apple, Android and Linux. On the web, TTI can settle before the page learns it was presented, so that work may not hold it.
+
 The TTI metric carries `exact.tti.trace`, which lists what was outstanding over time, in ms from process start.
 
 ## Custom events

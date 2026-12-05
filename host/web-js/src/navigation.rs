@@ -104,4 +104,6 @@ pub fn admitted_on_the_page(id: u16) -> bool {
         || id == PropId::DataTransferEntries as u16
         || id == PropId::DataTransferMarkup as u16
         || id == PropId::DataTransferPictures as u16
+        || id == PropId::DataTransferType as u16
+        || id == PropId::DataTransferData as u16
 }

@@ -1387,6 +1387,9 @@ impl<'a> Lowerer<'a> {
                     asm.call(exact_plan::Stdlib::Join);
                     ty = Ty::String;
                 }
+                self.lower_transfer_prop(
+                    prop, value, a.span, scope, locals, &mut asm, &mut depth, &mut ty,
+                )?;
                 values::check_prop_value(&a.name, value, a.span, prop, &ty)?;
                 // ARIA's word-valued states; a bool is written as `true`/`false`.
                 if values::aria_words(prop).is_some_and(|(_, w)| values::aria_takes_bool(w))

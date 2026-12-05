@@ -192,12 +192,31 @@ if (process.argv.includes('--stress-url')) {
 // starter's two were lowered by 198 and 197 B, Caltrain's by 213 and 220 B and RealWorld's eager closure, whose
 // symbols chunk holds image-pass.js, by 151 B. RealWorld's entry measured the same, and hello and the video player
 // link none. These five moved by the two changes' own difference.
+// While a route scrolls the page `#exact-root` stays a block (refs expo/exact#2652; index.html, two rules in the
+// page's sheet and none in an entry), so an entry that names the sheet holds new file names: RealWorld's two were
+// lowered by 151 and 146 B, and the starter's raised by 21 and 25 B and Caltrain's by 5 and 1 B. Hello and the video
+// player name no sheet and do not move. These six moved by that change's own difference.
+// A bound text's value is written into the element's first text node, so the runs and the regions' anchors the text
+// holds stay (fixes expo/exact#3485; tree.js `P`): the starter's two were raised by 24 and 22 B, RealWorld's by 120 and
+// 109 B and Caltrain's by 39 and 48 B. The video player's two measured smaller and do not move, and hello links none.
+// These six moved by that change's own difference.
+// In a page with no navigation root a link is a new visit, and a traversal returns to its entry's visit by id
+// (expo/exact#3491; router.js `visit_`, routes.js `popped`: 231 B before compression in the starter's and Caltrain's
+// entries and 235 B in RealWorld's): the starter's two were raised by 36 and 39 B, RealWorld's by 184 and 186 B and
+// Caltrain's by 154 and 154 B. Hello and the video player link no router and do not move, and none of the five loads
+// menu-rows.js, which closes such a page's popovers (expo/exact#3492). These six moved by that change's own difference.
+// A refused or poisoning action is named in the journal in release builds and `Refusal` poisonings stay journal-only
+// (Part of expo/exact#2783; `poison`, `namedActions`, `EvaluationTrap` and dirty-effect action tracking in rt.js):
+// hello (`commitTraps=false`) measured smaller (-18/-18 B) and does not move; the starter (`commitTraps=false`) rose
+// by 62 and 52 B; RealWorld (`commitTraps=true`) rose by 510 and 512 B; the video player (`commitTraps=false`) rose
+// by 16 and 15 B; and Caltrain (`commitTraps=true`) rose by 455 and 501 B. These eight moved by that change's own
+// difference (LLP 1047.002 D5.1).
 const JS_TARGET_BYTES = {
   hello: { target: 14 * 1024, entry: 10754, eager: 10754 },
-  starter: { target: 45 * 1024, entry: 58340, eager: 72254 },
-  realworld: { target: 45 * 1024, entry: 78917, eager: 101778 },
-  'video-player': { target: 17 * 1024, entry: 35236, eager: 44073 },
-  caltrain: { target: 25 * 1024, entry: 73490, eager: 111222 },
+  starter: { target: 45 * 1024, entry: 58483, eager: 72392 },
+  realworld: { target: 45 * 1024, entry: 79580, eager: 102439 },
+  'video-player': { target: 17 * 1024, entry: 35252, eager: 44088 },
+  caltrain: { target: 25 * 1024, entry: 74143, eager: 111926 },
 };
 
 const brotli = (b) => brotliCompressSync(b, { params: { [constants.BROTLI_PARAM_QUALITY]: 11, [constants.BROTLI_PARAM_SIZE_HINT]: b.length } }).length;

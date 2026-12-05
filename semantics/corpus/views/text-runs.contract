@@ -1,0 +1,93 @@
+// A `text` that holds runs, a slot or no value. Its `view` line says its own
+// value, and `-` with none; `expect text` reads what it draws, its value and
+// then its runs.
+component App
+  state s = "x"
+  state e = ""
+  state shown = false
+  action show
+    shown = true
+  action change
+    s = "y"
+    e = "z"
+  view
+    column
+      button "show" press=show testId="show"
+      button "change" press=change testId="change"
+      text s testId="bound-run"
+        text "run"
+      text e testId="empty-run"
+        text "run"
+      text e testId="empty-if"
+        if shown
+          text "run"
+      Literal(id="literal-if")
+        if shown
+          text "run"
+      Bound(id="bound-if", value=e)
+        if shown
+          text "run"
+      text testId="none"
+      Bare(id="none-slot")
+      Bare(id="none-if")
+        if shown
+          text "run"
+      text "" testId="literal-empty"
+      text e testId="bound-empty"
+      Bound(id="bound-slot", value=e)
+      Empty(id="literal-slot")
+
+component Literal
+  props
+    id: string
+  slot
+  view
+    text "x" testId=id
+      children
+
+component Empty
+  props
+    id: string
+  slot
+  view
+    text "" testId=id
+      children
+
+component Bound
+  props
+    id: string
+    value: string
+  slot
+  view
+    text value testId=id
+      children
+
+component Bare
+  props
+    id: string
+  slot
+  view
+    text testId=id
+      children
+
+test "a value beside its runs"
+  expect text "bound-run" == "xrun"
+  expect text "empty-run" == "run"
+  expect text "empty-if" == ""
+  expect text "literal-if" == "x"
+  tap "show"
+  expect text "empty-if" == "run"
+  expect text "literal-if" == "xrun"
+  expect text "none-if" == "run"
+  tap "change"
+  expect text "bound-run" == "yrun"
+  expect text "empty-if" == "zrun"
+  expect text "bound-if" == "zrun"
+  expect text "bound-empty" == "z"
+
+test "a value that changes before its run shows"
+  tap "change"
+  expect text "empty-if" == "z"
+  tap "show"
+  expect text "empty-if" == "zrun"
+  expect text "bound-if" == "zrun"

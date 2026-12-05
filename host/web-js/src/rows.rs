@@ -227,6 +227,7 @@ impl Em<'_> {
         scope: &crate::code::Scope,
     ) -> Result<(), String> {
         let plan = self.plan;
+        let given = f;
         let row = &plan.node(NodesId(i));
         let shift = parts.css.contains("--exact-translate-composes:1");
         let binding = |id: StyleId| {
@@ -291,6 +292,12 @@ impl Em<'_> {
         });
         let f = measure.as_deref().unwrap_or(f);
         let length = style::length_value(id, f, &mut self.uses);
+        // The binding's own value, with the lengths it names read: a keyword is still itself.
+        let given = if f == given {
+            length.as_deref().unwrap_or(f)
+        } else {
+            given
+        };
         let f = length.as_deref().unwrap_or(f);
         // A list on a corner is the elliptical radius no row holds, which
         // the browser would draw: refused whole, as the kernel refuses it.
@@ -870,6 +877,12 @@ impl Em<'_> {
         });
         let f = clear.as_deref().unwrap_or(f);
         let clear_css = style::clear_css(id, press, has_press);
+        // The row's one declaration, of the binding's value as given or as the colour map leaves it.
+        if let [(name, _, map)] = &writes[..] {
+            if f == given && *map == cm && *name == exact_web::css::property_name(id) {
+                self.nodes.texts(plan, i, b.id, plan.code(b.expr));
+            }
+        }
         for (name, unit, map) in writes {
             let modes = self.answers.modes;
             let channel = crate::modes::CHANNELS

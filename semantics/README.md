@@ -568,8 +568,11 @@ which remain outside the model). Their sources answer what the runner
 answered at boot. A call the
 runner never made is noted (`# js: the oracle has no answer…`) and shows as
 the refusal it causes. It prints `Contract.Observe`'s format from the
-module's own state (names.js) and the DOM: a `testId`'s text is a text's,
-an inline run's, an option's or an SVG text's, as `agent.js` reads them.
+module's own state (names.js) and the DOM: a `testId`'s text is the own
+value of a text, an inline run, an option or an SVG text, whatever runs it
+holds, and `-` with none. The target compiles a text with no value as it
+compiles `text ""`, so for a static text that holds no text the driver
+prints `-|""`, which `js.rs` takes as either of the runner's two lines.
 A tap goes to the element's `press` listener. A `type` prefers its `input`
 listener, falling back to `change`. An element without the listener is
 refused, as the runner refuses (NoHandler), and so
@@ -1325,6 +1328,9 @@ and no `expect`s. Random programs mark about a third of the root states of a
 persistable type `persist` (drawn apart from the program's own generator)
 and always run on a filled store. `--js` hands the JS target the same store
 as its `localStorage` (`persist.js`) and compares its `store` lines too.
+Until JS first stores a key that was absent at launch, an absent key (`getItem() === null`)
+matches the runner's store while the runner holds the slot's initial value; present
+unparseable bytes never count as absent.
 
 The store's text, its 16 KB bound, and the compiler's refusal of `persist`
 on other types (`type-persist-type`, `type-persist-child`) are the runner's

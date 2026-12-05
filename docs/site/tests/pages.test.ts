@@ -23,7 +23,8 @@ beforeAll(async () => {
       probe.close(() => done(port));
     });
   });
-  server = Bun.spawn(['bun', 'x', 'wrangler', 'pages', 'dev', '--ip', '127.0.0.1', '--port', String(port)], { cwd: site, stdout: 'pipe', stderr: 'inherit' });
+  // Wrangler runs under node and starts esbuild and workerd. A process group of the server's own lets afterAll end them all.
+  server = Bun.spawn(['bun', 'x', 'wrangler', 'pages', 'dev', '--ip', '127.0.0.1', '--port', String(port)], { cwd: site, stdout: 'pipe', stderr: 'inherit', detached: true });
   let output = '';
   for await (const chunk of server.stdout as ReadableStream<Uint8Array>) {
     output += new TextDecoder().decode(chunk);
@@ -33,7 +34,26 @@ beforeAll(async () => {
   origin = `http://127.0.0.1:${port}`;
 }, 60000);
 
-afterAll(() => server?.kill());
+afterAll(async () => {
+  if (!server) return;
+  if (groupAlive(server.pid)) process.kill(-server.pid, 'SIGKILL');
+  await server.exited;
+  // The group's other processes may outlive its leader by a moment.
+  while (groupAlive(server.pid)) await Bun.sleep(20);
+}, 10000);
+
+// macOS answers EPERM while the group's last members are exiting but not yet reaped.
+function groupAlive(group: number) {
+  try {
+    process.kill(-group, 0);
+    return true;
+  } catch (error) {
+    const { code } = error as NodeJS.ErrnoException;
+    if (code === 'EPERM') return true;
+    if (code === 'ESRCH') return false;
+    throw error;
+  }
+}
 
 async function get(path: string, headers: Record<string, string> = {}) {
   const response = await fetch(origin + path, { headers, redirect: 'manual' });

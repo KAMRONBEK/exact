@@ -75,17 +75,7 @@ fn unplaced(value: &Expr) -> Expr {
     value
 }
 
-/// The role that applies to a written `role` (WAI-ARIA 1.3 §5.4: the first
-/// token that names a role, matched ASCII case-insensitively, as the web
-/// host's `role_is` reads one), in ARIA's own spelling.
-fn applied(written: &str) -> Option<&'static str> {
-    written.split_ascii_whitespace().find_map(|token| {
-        exact_kernel::ARIA_ROLES
-            .iter()
-            .find(|role| role.eq_ignore_ascii_case(token))
-            .copied()
-    })
-}
+use crate::roles::applied;
 
 /// Whether `nodes` hold a `key` or `keycapture` handler, through `if`, `for`
 /// and `match`. The check runs on the expanded root, where a use and a slot's

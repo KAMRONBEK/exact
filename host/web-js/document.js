@@ -18,7 +18,7 @@
 // targets': LLP 1115.000 D4.1).
 import { unselected, unselectedForHead, pageTitle, pageSaid, panelsOf, viewChildren, overPage, fitVisualViewport, onVisualViewport } from "./navigation.js";
 import { Hooks } from "./tree.js";
-import { rt as Link } from "./rt-link.js";
+import { rt as Link, probe } from "./rt-link.js";
 import { syncThemeColor } from "./theme-color.js";
 import { headTags } from "./head-tags.js";
 import { canonical } from "./route-pattern.js";
@@ -346,7 +346,7 @@ function toOpenRoutes(preparing = false, overrides = null, leaving = null) {
     if (map?.has(name)) return map.get(name);
     const f = preparing && e.$taskProps?.[name];
     if (!f) return e.getAttribute(name);
-    const v = f();
+    const v = !globalThis.__exactProduction ? probe(f) : f();
     return v == null ? null : String(v);
   };
   const open = [];
@@ -382,7 +382,7 @@ function toOpen(preparing = false, overrides = null, leaving = null) {
     if (map?.has(name)) return map.get(name);
     const f = preparing && e.$taskProps?.[name];
     if (!f) return e.getAttribute(name);
-    const v = f();
+    const v = !globalThis.__exactProduction ? probe(f) : f();
     return v == null ? null : String(v);
   };
   const made = e => !Waiting.has(e) || (preparing && Waiting.get(e).prepared);

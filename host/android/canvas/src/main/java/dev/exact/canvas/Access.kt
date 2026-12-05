@@ -21,7 +21,7 @@ import android.widget.FrameLayout
  * itself, so the view that holds it answers through an [AccessibilityNodeProvider] whose virtual nodes are exact2's
  * own statement of the tree ([Native.access], `host/painted/src/presenter/access.rs`): for each node its identity,
  * what it stands under, what it is, its state, its box, its range, its place in a set and in a table, and its name,
- * value and description, in the order a person reads.
+ * value, description and test id, in the order a person reads.
  *
  * One [Access] answers for one view. The page's is the reader's root ([Root]), which holds the page's view, the
  * bars over it and the text fields under it: its nodes are the top app bar's, then the page's, then the navigation
@@ -62,7 +62,7 @@ internal class Access(private val host: View) {
         /** Where a table's row or cell stands, from 1, and what it covers; a table's rows and columns in [rows] and
          * [columns]. 0: none. */
         val row: Int, val rows: Int, val column: Int, val columns: Int,
-        val name: String, val value: String, val hint: String,
+        val name: String, val value: String, val hint: String, val testId: String,
         val targets: List<Pair<Int, String>>,
     ) {
         val children = ArrayList<Int>(0)
@@ -106,7 +106,7 @@ internal class Access(private val host: View) {
                 nodes.add(Node(
                     w[i], w[i + 1], w[i + 2], w[i + 3], w[i + 4], w[i + 5], w[i + 6], w[i + 7], w[i + 8],
                     float(i + 9), float(i + 10), float(i + 11), w[i + 12], w[i + 13],
-                    w[i + 14], w[i + 15], w[i + 16], w[i + 17], string(), string(), string(),
+                    w[i + 14], w[i + 15], w[i + 16], w[i + 17], string(), string(), string(), string(),
                     List(w[at++]) { w[at++] to string() },
                 ))
             }
@@ -124,6 +124,7 @@ internal class Access(private val host: View) {
             if (node.parent == 0) info.setParent(host) else info.setParent(host, node.parent)
             node.actions.forEach(info::addAction)
             if (node.name.isNotEmpty()) info.hintText = node.name
+            applyId(info, host, node.testId)
         }
 
         /** A media controller's own node: its parent is the node it stands under, and the author's label, where
@@ -132,6 +133,7 @@ internal class Access(private val host: View) {
             if (node.parent == 0) info.setParent(host) else info.setParent(host, node.parent)
             node.actions.forEach(info::addAction)
             if (node.name.isNotEmpty()) info.contentDescription = node.name
+            applyId(info, host, node.testId)
         }
     }
 
@@ -233,6 +235,11 @@ internal class Access(private val host: View) {
                 if (what and TEXT_CHANGED != 0) types = types or AccessibilityEvent.CONTENT_CHANGE_TYPE_TEXT or AccessibilityEvent.CONTENT_CHANGE_TYPE_CONTENT_DESCRIPTION
                 if (what and STATE != 0 && Build.VERSION.SDK_INT >= 30) types = types or AccessibilityEvent.CONTENT_CHANGE_TYPE_STATE_DESCRIPTION
                 if (changed(source, types) && what and TEXT_CHANGED != 0) read.add(source)
+            }
+            if (what and TEST_ID != 0) {
+                val view = n?.let(::real)
+                if (view != null) invalidate(id, view)
+                else if (what and (SUBTREE or TEXT_CHANGED or STATE) == 0) changed(source, AccessibilityEvent.CONTENT_CHANGE_TYPE_UNDEFINED)
             }
             if (what and STATE != 0 && n != null && was != null && n.has(SELECTED) && !was.has(SELECTED)) send(id, AccessibilityEvent.TYPE_VIEW_SELECTED)
             if (what and SCROLLED != 0 && n != null) {
@@ -359,6 +366,7 @@ internal class Access(private val host: View) {
         val info = if (Build.VERSION.SDK_INT >= 30) AccessibilityNodeInfo(host, n.id) else Legacy.node(host, n.id)
         info.packageName = host.context.packageName
         info.className = kind(n)
+        applyId(info, host, n.testId)
         if (n.parent == 0 || n.parent !in nodes) info.setParent(host) else info.setParent(host, n.parent)
         host.getLocationOnScreen(at)
         box.set(at[0] + n.x, at[1] + n.y, at[0] + n.x + n.w, at[1] + n.y + n.h)
@@ -683,6 +691,18 @@ internal class Access(private val host: View) {
     /** Whether a service may drag [n]: it drags, on API 32 and later, where Android has the drag's actions. */
     private fun drags(n: Node) = n.has(DRAG) && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S_V2
 
+    /** Evict a self-reporting hosted view's cached [AccessibilityNodeInfo] when its `testId` changes. */
+    private fun invalidate(id: Int, view: View): Boolean {
+        if (!manager.isEnabled) return false
+        val parent = view.parent ?: return false
+        val e = if (Build.VERSION.SDK_INT >= 30) AccessibilityEvent(AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED)
+        else Legacy.event(AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED)
+        view.onInitializeAccessibilityEvent(e)
+        e.contentChangeTypes = AccessibilityEvent.CONTENT_CHANGE_TYPE_UNDEFINED
+        if (log) say("event ${AccessibilityEvent.eventTypeToString(e.eventType)} from ${named(id)}")
+        return parent.requestSendAccessibilityEvent(view, e)
+    }
+
     /** An event from node [id], or from the view itself: whether its window took it. */
     private fun send(id: Int, type: Int, fill: ((AccessibilityEvent) -> Unit)? = null): Boolean {
         if (!manager.isEnabled) return false
@@ -770,6 +790,7 @@ internal class Access(private val host: View) {
         private const val STATE = 1 shl 2
         private const val SCROLLED = 1 shl 3
         private const val LIVE = 1 shl 4
+        private const val TEST_ID = 1 shl 5
 
         /** What a service asks of a node (`presenter::access::act`). */
         private const val PRESS = 1
@@ -778,6 +799,29 @@ internal class Access(private val host: View) {
         private const val BACK = 4
         private const val SET = 5
         private const val DRAG_START = 6
+
+        private val probe = View.AccessibilityDelegate()
+
+        // Native View emits package:id/name (AccessibilityNodeInfo.setViewIdResourceName), matched by UI Automator By.res(pkg, id) and Maestro id:; probe FLAG_REPORT_VIEW_IDS via Delegate.
+        private fun applyId(info: AccessibilityNodeInfo, host: View, testId: String) {
+            if (testId.isEmpty() || !host.isAttachedToWindow) return
+            val content = host.rootView.findViewById<View>(android.R.id.content)
+            val view = content ?: host
+            val probed = if (Build.VERSION.SDK_INT >= 30) AccessibilityNodeInfo(view) else Legacy.node(view)
+            val saved = view.id
+            if (content == null) view.id = android.R.id.accessibilityActionShowOnScreen
+            try {
+                probe.onInitializeAccessibilityNodeInfo(view, probed)
+                if (probed.viewIdResourceName != null) {
+                    val pkg = host.context.packageName
+                    check(pkg.isNotEmpty()) { "accessibility host context has no package name" }
+                    info.viewIdResourceName = "$pkg:id/$testId"
+                }
+            } finally {
+                if (content == null) view.id = saved
+                if (Build.VERSION.SDK_INT < 34) @Suppress("DEPRECATION") probed.recycle()
+            }
+        }
 
         /** The class TalkBack knows a role by. A heading, a link and a tab are said by the node, not by a class. */
         fun kind(n: Node): String = when (n.role) {

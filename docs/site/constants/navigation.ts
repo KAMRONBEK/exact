@@ -159,6 +159,7 @@ export const sections: NavSection[] = [
       'drag-out': 'A node a person will lift and drop into another app says so with HTML\'s draggable attribute and declares what the drag carries.',
       'edit-sheet': 'A row that opens its item\'s sheet is a link: a tap, a deep link and Back all arrive at follow.',
       'editable-rows': 'Rows added and removed while editing: each row\'s remove is a red minus-circle and a swipe; Add is the section\'s last row.',
+      'feature-sources': 'Keep each feature\'s data sources in its own TypeScript file as a Pick<Sources, …> table spread into app.ts.',
       'fetch-loading-error': 'A fetched resource with loading, an error and Retry, whose rows belong to the owner that asked for them.',
       'files-and-grants': 'Where an app keeps what it keeps, and the line of app.ts\'s grants that reaches it.',
       foldables: 'A foldable (the iPhone Duo) splits its inner display at the hinge when partially folded.',

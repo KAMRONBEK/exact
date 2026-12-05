@@ -174,6 +174,8 @@ impl<D: exact_runner::DataSource> Presenter<D> {
             url: String::new(),
             drop_effect: end.unwrap_or_default(),
             held,
+            types: Vec::new(),
+            items: Vec::new(),
         };
         let (kind, event) = match end {
             None => (EventKind::Dragstart, Event::Dragstart(data)),

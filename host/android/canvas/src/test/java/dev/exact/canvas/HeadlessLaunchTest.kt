@@ -131,6 +131,8 @@ class HeadlessLaunchTest {
             }
             @JvmStatic @Implementation fun background(applying: Boolean): Double { turns += "background"; return -1.0 }
             @JvmStatic @Implementation fun nextDue() = -1.0
+            val keyboardProgressDepths = CopyOnWriteArrayList<Int>()
+            @JvmStatic @Implementation fun keyboardProgress(depth: Int) { keyboardProgressDepths += depth }
         }
     }
 
@@ -451,6 +453,15 @@ class HeadlessLaunchTest {
         assertEquals("4294967338", Host.environment["EXACT_ANDROID_VERSION_CODE"])
     }
 
+    @Test fun theEasBuildIdReachesTheHostForObserve() {
+        val app = RuntimeEnvironment.getApplication()
+        val info = shadowOf(app.packageManager).getInternalMutablePackageInfo(app.packageName).applicationInfo!!
+        val id = "0b4c5a1e-3f0d-4c62-9d1a-7e2f8b6c4d10"
+        info.metaData = Bundle().apply { putString("dev.exact.eas_build_id", id) }
+        headless()
+        assertEquals(id, Host.environment["EXACT_EAS_BUILD_ID"])
+    }
+
     @Test fun aLoopSelectionBelongsToOneInstallAndDrivesCanOverrideIt() {
         val app = RuntimeEnvironment.getApplication()
         val saved = "http://127.0.0.1:8765/"
@@ -596,5 +607,43 @@ class HeadlessLaunchTest {
         activity(Intent(Intent.ACTION_MAIN))
         assertTrue(beforeTheFirstFrame().isEmpty())
         assertTrue(Host.told.none { it.startsWith("launch") || it.startsWith("open") || it.startsWith("share") })
+    }
+
+    @Test @Config(sdk = [30]) fun api30ChromeInstallsAndClearsKeyboardProgressCallback() {
+        Host.keyboardProgressDepths.clear()
+        val controller = start(Intent(Intent.ACTION_MAIN))
+        settle()
+        val reader = controller.get()
+        val root = ReflectionHelpers.getField<Root>(reader, "root")
+        fun installedCallback(): android.view.WindowInsetsAnimation.Callback? {
+            val info = ReflectionHelpers.getField<Any>(root, "mListenerInfo") ?: return null
+            return ReflectionHelpers.getField(info, "mWindowInsetsAnimationCallback")
+        }
+        assertNull(installedCallback())
+        // Chrome bit 6 requests keyboard progress: installs KeyboardProgress on API 30 and forwards progress/end.
+        ReflectionHelpers.callInstanceMethod<Unit>(
+            reader, "chrome",
+            ReflectionHelpers.ClassParameter.from(IntArray::class.java, intArrayOf(0, 0, 400, 800, 0, 1 shl 6)),
+        )
+        val callback = installedCallback()
+        assertTrue("expected KeyboardProgress on API 30", callback is KeyboardProgress)
+        val anim = android.view.WindowInsetsAnimation(android.view.WindowInsets.Type.ime(), null, 250)
+        val insets = android.view.WindowInsets.Builder()
+            .setInsets(android.view.WindowInsets.Type.ime(), android.graphics.Insets.of(0, 0, 0, 240))
+            .build()
+        callback!!.onProgress(insets, mutableListOf(anim))
+        callback.onEnd(anim)
+        Exact.owner?.ask { }
+        assertEquals(listOf(240, -1), Host.keyboardProgressDepths.toList())
+        // Clearing chrome bit 6 mid-animation (without onEnd) removes the callback and emits -1 so host clears progress.
+        Host.keyboardProgressDepths.clear()
+        callback.onProgress(insets, mutableListOf(anim))
+        ReflectionHelpers.callInstanceMethod<Unit>(
+            reader, "chrome",
+            ReflectionHelpers.ClassParameter.from(IntArray::class.java, intArrayOf(0, 0, 400, 800, 0, 0)),
+        )
+        Exact.owner?.ask { }
+        assertNull(installedCallback())
+        assertEquals(listOf(240, -1), Host.keyboardProgressDepths.toList())
     }
 }

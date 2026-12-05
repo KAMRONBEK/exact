@@ -55,7 +55,7 @@ pub(crate) mod reservation;
 pub use measure::{BlockMeasure, FitCandidate, FitCarry, FitLimits, FitResult, FitState, FitStep};
 pub(crate) use placement::{
     bar_slots_at, cleared_at, cleared_taking, cleared_taking_at, own_placement, region_slots_at,
-    root_offset,
+    root_offset, transparent_bar,
 };
 
 /// One axis of a host's containing block.

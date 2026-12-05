@@ -11,13 +11,15 @@ use exact_kernel::{ScrollTerms, ViewId};
 use exact_runner::DataSource;
 
 /// What the presenter last heard of each scroller's terms, each other box's reach, each owner's
-/// root's own placement and registered scrollers, and each candidate holder's reach.
+/// root's own placement, content-root clearance and registered scrollers, and each candidate
+/// holder's reach.
 #[derive(Default)]
 pub(super) struct ReachSent {
     terms: IdMap<ViewId, ScrollTerms>,
     reach: IdMap<ViewId, [f32; 4]>,
     holder_reach: IdMap<ViewId, [f32; 4]>,
     offsets: IdMap<ViewId, [f32; 4]>,
+    cleared: IdMap<ViewId, [f32; 4]>,
     edges: IdMap<ViewId, [Option<ViewId>; 2]>,
 }
 
@@ -112,6 +114,20 @@ impl<D: DataSource> Host<D> {
             }
         }
         sent.offsets = offsets;
+        // What the host clears from each owner's allocation edges for its content root (D3, D4, D11),
+        // read by `IntoView`'s page alignment (`OwnerBlocks.ownerCleared`), taken back once no longer an owner
+        let cleared: IdMap<ViewId, [f32; 4]> = kernel.owner_cleared().into_iter().collect();
+        for (&id, &c) in &cleared {
+            if sent.cleared.get(&id) != Some(&c) {
+                batch.owner_cleared(id, Some(c));
+            }
+        }
+        for id in sent.cleared.keys() {
+            if !cleared.contains_key(id) && kernel.node(*id).is_some() {
+                batch.owner_cleared(*id, None);
+            }
+        }
+        sent.cleared = cleared;
         // The scroller each owner registers on its top and bottom, taken back from an owner that is no longer one
         let edges: IdMap<ViewId, [Option<ViewId>; 2]> =
             kernel.edge_scrollers().into_iter().collect();
@@ -179,6 +195,21 @@ impl Batch {
             if let Some(o) = offset {
                 s.push_str(",\"offset\":");
                 exact_runner::json::edges(o, s);
+            }
+            s.push('}');
+        });
+    }
+
+    /// `{"op":"ownerCleared","id":…,"cleared":[…]}`, what the host clears from an owner's allocation
+    /// edges for its content root, top right bottom left (`Kernel::owner_cleared`), or
+    /// `{"op":"ownerCleared","id":…}` once it is no owner's root.
+    pub(crate) fn owner_cleared(&mut self, id: ViewId, cleared: Option<[f32; 4]>) {
+        self.ops.write_with(|s| {
+            s.push_str("{\"op\":\"ownerCleared\",\"id\":");
+            crate::style::push_int(s, i64::from(id));
+            if let Some(c) = cleared {
+                s.push_str(",\"cleared\":");
+                exact_runner::json::edges(c, s);
             }
             s.push('}');
         });

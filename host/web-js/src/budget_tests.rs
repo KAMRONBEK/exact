@@ -99,11 +99,15 @@ fn each_reset_point_is_its_own_evaluation() {
 /// The string budget names authored arguments, skipping the row and captured props.
 #[test]
 fn act_names_its_string_parameters() {
-    let (_, js) = js("component App\n  state t = \"\"\n  action put(v: string, n: number)\n    t = v\n  resource ids = ids() as shape string[]\n  view\n    column\n      button press=put(\"a\", 1) testId=\"go\"\n        text \"go\"\n      for i in ids key=i\n        Row(label=i)\ncomponent Row\n  props\n    label: string\n  state got = \"\"\n  action take(w: string)\n    if label != \"\"\n      got = w\n  view\n    input value=got input=take testId=\"in\"\n");
+    let (_, js) = js("component App\n  state t = \"\"\n  action put(v: string, n: number)\n    t = v\n  resource ids = ids() as shape string[]\n  view\n    column\n      button press=put(\"a\", range(1).length) testId=\"go\"\n        text \"go\"\n      for i in ids key=i\n        Row(label=i)\ncomponent Row\n  props\n    label: string\n  state got = \"\"\n  action take(w: string)\n    if label != \"\"\n      got = w\n  view\n    input value=got input=take testId=\"in\"\n");
+    assert!(js.contains("const act=namedActions(\"put take\");"), "{js}");
     assert!(
         decl(&js, "a_0").ends_with(",[\"s\",\"n\"],0,[\"v\",0]);"),
         "{js}"
     );
+    // A plan whose only metered expression is a prop binding omits action names.
+    let (_, binding_only) = self::js("component App\n  state n = \"a\"\n  action flip\n    n = \"b\"\n  view\n    column\n      button press=flip\n        text `${n}x`\n");
+    assert!(!binding_only.contains("namedActions("), "{binding_only}");
     assert!(
         decl(&js, "a_1").ends_with(",[\"s\",\"s\"],1,[0,\"w\"]);"),
         "{js}"
@@ -119,6 +123,71 @@ fn act_names_its_string_parameters() {
     assert!(
         !js.contains(r#""got#"#),
         "the row state shipped its namespace: {js}"
+    );
+}
+
+/// One compiler decision enables commit-trap reporting and action names for
+/// metered timer arguments and regions prepared during settlement alike.
+#[test]
+fn commit_traps_cover_timer_arguments_and_prepared_regions() {
+    let emit = |src: &str| {
+        let plan = contract::compile(src).unwrap_or_else(|e| panic!("{src}\n{e}"));
+        crate::emit::emit(&plan, false, false).unwrap()
+    };
+
+    let timer_arg = emit(
+        "component App\n  view\n    Clock(value=range(100000).length)\ncomponent Clock\n  props\n    value: number\n  state seen = 0\n  action tick\n    seen = value\n  task beat mount\n    every(100, tick)\n  view\n    text `${seen}`\n",
+    );
+    assert!(
+        timer_arg.js.contains("const act=namedActions(\"tick\");"),
+        "{}",
+        timer_arg.js
+    );
+    assert!(
+        timer_arg.names.contains("export const commitTraps=true;"),
+        "{}",
+        timer_arg.names
+    );
+
+    let prepared_when = emit(
+        "component App\n  state open = false\n  action show\n    open = true\n  view\n    column\n      button \"Show\" press=show\n      if open && range(100000).length > 0\n        Child()\ncomponent Child\n  state n = 0\n  action ping\n    n = n + 1\n  task beat mount\n    every(100, ping)\n  view\n    text `${n}`\n",
+    );
+    assert!(
+        prepared_when.js.contains("const act=namedActions("),
+        "{}",
+        prepared_when.js
+    );
+    assert!(
+        prepared_when
+            .names
+            .contains("export const commitTraps=true;"),
+        "{}",
+        prepared_when.names
+    );
+
+    let binding_only = emit(
+        "component App\n  state n = \"a\"\n  action flip\n    n = \"b\"\n  view\n    column\n      button press=flip\n        text `${n}x`\n",
+    );
+    assert!(
+        !binding_only.js.contains("namedActions("),
+        "{}",
+        binding_only.js
+    );
+    assert!(
+        binding_only
+            .names
+            .contains("export const commitTraps=false;"),
+        "{}",
+        binding_only.names
+    );
+
+    let unmetered_list = emit(
+        "component App\n  resource items = items() as shape number[]\n  view\n    list id=\"l\" virtualized=true height=120 width=200 estimated-item-height=40\n      for i in items key=i\n        text \"row\" height=40\n",
+    );
+    assert!(
+        !unmetered_list.js.contains("from\"./budget.js\";"),
+        "{}",
+        unmetered_list.js
     );
 }
 
@@ -252,7 +321,12 @@ fn emitted_row_graphs_stop_at_the_shared_work_and_depth_limits() {
         temp.join("budget.js"),
     )
     .unwrap();
-    std::fs::write(temp.join("rt.js"), "export class Refusal extends Error{};export const text=String,segmentOf=()=>null,say=console.log;export const h=()=>({}),mount=f=>f({}),P=(e,k,f)=>f(),x_toString=String;").unwrap();
+    std::fs::copy(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("rt-link.js"),
+        temp.join("rt-link.js"),
+    )
+    .unwrap();
+    std::fs::write(temp.join("rt.js"), "export class Refusal extends Error{};export class EvaluationTrap extends Refusal{};export const DEVELOPMENT_STORE=null,text=String,segmentOf=()=>null,say=console.log,consoleAlert=null;export const h=()=>({}),mount=f=>f({}),P=(e,k,f)=>f(),x_toString=String;").unwrap();
     for (length, twice) in [(30, true), (65, false)] {
         let mut source = "component App\n  derive d0 = 1\n".to_string();
         for i in 1..length {

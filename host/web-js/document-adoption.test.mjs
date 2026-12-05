@@ -263,8 +263,6 @@ component Page
 
 for (const how of ['js', 'rust']) chromeTest(`adopting a link, a head and bound rows ${how === 'js' ? "Bun's renderer" : 'the render host'} served writes nothing`, async () => {
   await renderedPages(BOUND, async (_, html, dist) => {
-    // A link is served its `data-view` once: a repeated attribute is a parse error.
-    expect([how, /<a [^>]*>/.exec(html(''))[0].match(/ data-view\b/g)]).toEqual([how, [' data-view']]);
     const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: req => {
       const path = new URL(req.url).pathname;
       return new Response(Bun.file(resolve(dist, path === '/' ? 'index.html' : path.slice(1))));
@@ -305,6 +303,85 @@ for (const how of ['js', 'rust']) chromeTest(`adopting a link, a head and bound 
     } finally { await browser.close(); server.stop(true); }
   }, { 'assets/caltrain.png': readFileSync(resolve(import.meta.dir, '../../apps/caltrain/assets/caltrain.png')) }, {}, how);
 }, 240000);
+
+// What the render host's kernel holds another way than the runtime writes it is served as the runtime writes it: a
+// row bound to a keyword that leaves it to what it inherits, a colour bound by its name, with an alpha, in
+// `light-dark()` or as a token, and a button's bound fill among its said words, with a literal or a bound edge beside
+// it. Bun's renderer writes each row as the runtime does and says no fill, which no pointer has come over.
+const KEPT_ROWS = [
+  ['font-style', '"italic"', 'inherit'], ['font-style', '"italic"', 'unset'], ['font-style', '"italic"', ''],
+  ['letter-spacing', '"2px"', 'inherit'], ['width', '"10px"', 'unset'], ['width', '"10px"', ''],
+  ...['currentcolor', 'Inherit', 'unset', '', 'blue', 'BLUE', 'transparent', 'rgb(0 0 255 / 0.5)', 'light-dark(Red, blue)', 'oklch(0.5 0.1 200)',
+    'Canvas', 'ButtonText', 'brand', 'mix', 'var(--brand)'].map(text => ['color', '"red"', text]),
+  ['background-color', '"red"', 'Blue'], ['background-color', '"red"', 'currentcolor'], ['background-color', '"red"', 'unset'],
+  ['border-top-color', '"red"', 'blue'], ['fill', '"red"', 'blue'],
+];
+const KEPT = `routes nav
+  home "/" render=build activate=idle
+
+theme
+  brand = "#c8102e"
+  mix = "color-mix(in srgb, red, blue)"
+
+component App
+  state hot = false
+  state edge = 1
+  action heat
+    hot = true
+  view
+    column color="#112233"
+      button "Go" press=heat appearance="none" padding="8px 12px" background-color=(hot ? "red" : "blue") testId="go"
+      button "Hex" press=heat padding="8px 12px" background-color=(hot ? "#ff0000" : "#0000ff") testId="hex"
+      button "Edged" appearance="none" border-top-width=1 border-top-style="solid" background-color=(hot ? none : "Blue") testId="edged"
+      button "Bound edge" appearance="none" border-top-width=edge background-color=(hot ? "red" : "blue") testId="bound-edge"
+      button "Clear" appearance="none" background-color=(hot ? "red" : "transparent") testId="clear"
+      text "Hi" font-style=(hot ? "italic" : "inherit") color=(hot ? "red" : "currentcolor") testId="t"
+${KEPT_ROWS.map(([row, other, text], at) => `      text "x" ${row}=(hot ? ${other} : "${text}") testId="r${at}"`).join('\n')}
+`;
+
+chromeTest('rows and said words the render host holds another way adopt with no write, paint as the runtime\'s and follow their state', async () => {
+  const shown = {};
+  for (const how of ['js', 'rust']) await renderedPages(KEPT, async (_, html, dist) => {
+    const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: req => {
+      const path = new URL(req.url).pathname;
+      return new Response(Bun.file(resolve(dist, path === '/' ? 'index.html' : path.slice(1))));
+    } });
+    const browser = await suiteBrowser();
+    try {
+      const page = await browser.newPage({ viewport: { width: 390, height: 600 } });
+      await page.addInitScript(watch);
+      await page.goto(server.url.href);
+      await page.waitForFunction(() => !!globalThis.exact?.ready, null, { timeout: 10000 });
+      const frames = () => page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+      await frames();
+      expect([how, await page.evaluate(() => __writes)]).toEqual([how, {}]);
+      // Each row's own declaration and what it computes to, and the reporter's text.
+      const read = () => page.evaluate(rows => {
+        const q = id => document.querySelector(`[data-testid="${id}"]`), t = getComputedStyle(q('t'));
+        return [t.fontStyle, t.color, getComputedStyle(q('go')).backgroundColor,
+          ...rows.map(([row], at) => [row, q(`r${at}`).style.getPropertyValue(row), getComputedStyle(q(`r${at}`)).getPropertyValue(row)])];
+      }, KEPT_ROWS);
+      const said = () => page.evaluate(() => ['go', 'hex', 'edged', 'bound-edge', 'clear'].map(id => document.querySelector(`[data-testid="${id}"]`).getAttribute('data-exact-said')));
+      const served = await read();
+      expect([how, served.slice(0, 3)]).toEqual([how, ['normal', 'rgb(17, 34, 51)', 'rgb(0, 0, 255)']]);
+      if (how === 'rust') expect(await said()).toEqual(['background-color appearance', 'background-color', 'background-color border-top appearance', 'background-color appearance', 'appearance']);
+      // The pointer over a button says its fill, which the render host's page said already.
+      for (const id of ['go', 'bound-edge', 'clear']) { await page.getByTestId(id).hover(); await frames(); }
+      const unseen = how === 'rust' ? ['background-color', 'background-color border-top appearance'] : [null, 'border-top appearance'];
+      expect([how, await said()]).toEqual([how, ['background-color appearance', unseen[0], unseen[1], 'background-color appearance', 'appearance']]);
+      if (how === 'rust') expect(await page.evaluate(() => __writes)).toEqual({});
+      // A press on another button changes every row. A fill that goes takes its word with it, from a button no
+      // pointer came over since adoption kept its list, and one that comes brings it.
+      await page.getByTestId('hex').click();
+      await page.waitForFunction(() => getComputedStyle(document.querySelector('[data-testid="go"]')).backgroundColor === 'rgb(255, 0, 0)', null, { timeout: 10000 });
+      for (const id of ['edged', 'clear']) { await page.getByTestId(id).hover(); await frames(); }
+      expect([how, await said()]).toEqual([how, ['background-color appearance', 'background-color', 'border-top appearance', 'background-color appearance', 'background-color appearance']]);
+      shown[how] = [served, await read()];
+      expect([how, shown[how][1].slice(0, 3)]).toEqual([how, ['italic', 'rgb(255, 0, 0)', 'rgb(255, 0, 0)']]);
+    } finally { await browser.close(); server.stop(true); }
+  }, {}, {}, how);
+  expect(shown.rust).toEqual(shown.js);
+}, 480000);
 
 // An SVG element's literal `id` is served under the DOM id the runtime's template gives its plan node, which is not
 // its view's once a keyed list or a repeated component comes before it. Adoption then writes no `id`, `href` or

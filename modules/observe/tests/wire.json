@@ -25,7 +25,7 @@
       "tti": "failed",
       "presentMethod": "raf",
       "metrics": {"coldLaunchTime":0.25,"timeToFirstRender":0.1,"timeToInteractive":0.2},
-      "marks": {"process":0,"didFinishLaunching":2,"scene":3,"activation":4,"boot":4,"commit":50,"activated":60,"present":104,"interactive":204},
+      "marks": {"process":0,"didFinishLaunching":2,"scene":3,"activation":4,"boot":4,"commit":50,"activated":60,"present":104,"interactive":204,"reported":210},
       "trace": ["110.0 [requests:stations, activation]", "180.0 [requests:stations]", "204.0 []"]
     },
     {
@@ -97,7 +97,7 @@
                   "gauge": {
                     "dataPoints": [
                       {
-                        "timeUnixNano": 1700000001000000000,
+                        "timeUnixNano": 1700000000792000000,
                         "asDouble": 0.25,
                         "attributes": [
                           {"key":"session.id","value":{"stringValue":"6f1e4d2c-8b3a-4c5d-9e7f-0a1b2c3d4e5f"}},
@@ -113,7 +113,7 @@
                   "gauge": {
                     "dataPoints": [
                       {
-                        "timeUnixNano": 1700000001000000000,
+                        "timeUnixNano": 1700000000994000000,
                         "asDouble": 0.2,
                         "attributes": [
                           {"key":"session.id","value":{"stringValue":"6f1e4d2c-8b3a-4c5d-9e7f-0a1b2c3d4e5f"}},
@@ -134,7 +134,7 @@
                   "gauge": {
                     "dataPoints": [
                       {
-                        "timeUnixNano": 1700000001000000000,
+                        "timeUnixNano": 1700000000894000000,
                         "asDouble": 0.1,
                         "attributes": [
                           {"key":"session.id","value":{"stringValue":"6f1e4d2c-8b3a-4c5d-9e7f-0a1b2c3d4e5f"}},

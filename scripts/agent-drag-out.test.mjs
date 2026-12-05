@@ -36,3 +36,19 @@ test('a named file is offered and compared by its admitted name, an unnamed one 
   expect(holds({ target: 'named', kind: 'image/jpeg', present: true, name: '1017.jpg' })).toBeNull();
   expect(holds({ target: 'named', kind: 'image/jpeg', present: true, name: '1016.jpg' })).toBe('drag of "named" carries image/jpeg assets/apple/1016.jpg as "Mount Fuji.jpg", image/jpeg assets/apple/1017.jpg, expected image/jpeg named "1016.jpg"');
 });
+
+test('a custom-only drag (including empty data="") is non-null and matched by expect drag', () => {
+  const custom = { props: { testId: 'custom', draggable: true, dataTransferType: 'x-exact/landmark', dataTransferData: '1001' } };
+  const emptyVal = { props: { testId: 'emptyVal', draggable: true, dataTransferType: 'x-exact/tag', dataTransferData: '' } };
+  expect(dragOf(custom)).toEqual({ text: null, url: null, files: [], custom: { type: 'x-exact/landmark', value: '1001' } });
+  expect(dragOf(emptyVal)).toEqual({ text: null, url: null, files: [], custom: { type: 'x-exact/tag', value: '' } });
+  expect(dragExpectation(custom, { target: 'custom', kind: 'x-exact/landmark', present: true, value: '1001' })).toBeNull();
+  expect(dragExpectation(emptyVal, { target: 'emptyVal', kind: 'x-exact/tag', present: true, value: '' })).toBeNull();
+  expect(dragExpectation(custom, { target: 'custom', kind: 'x-exact/other', present: false })).toBeNull();
+  expect(dragExpectation(custom, { target: 'custom', kind: null, present: false })?.message).toContain('x-exact/landmark "1001"');
+});
+
+test('file MIME table matches the Web lift and receipt table (including .css)', () => {
+  const css = { props: { testId: 'css', draggable: true, dataTransferFiles: 'assets/style.css' } };
+  expect(dragOf(css)?.files).toEqual([{ path: 'assets/style.css', name: 'style.css', type: 'text/css', named: false }]);
+});

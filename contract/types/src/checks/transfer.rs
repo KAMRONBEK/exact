@@ -13,7 +13,7 @@ use super::{err, infer, Scope, Shapes, Ty, TypeError};
 use contract_syntax::{Expr, Span};
 use std::collections::BTreeSet;
 
-const USAGE: &str = "`dataTransfer=DataTransfer(files=[\"assets/photo.jpg\"])`, with `text=`, `url=`, `files=`, `names=`, `html=` or `pictures=` by name";
+const USAGE: &str = "`dataTransfer=DataTransfer(files=[\"assets/photo.jpg\"])`, with `text=`, `url=`, `files=`, `names=`, `html=`, `pictures=`, `type=` or `data=` by name";
 
 /// The attribute's value: a literal `DataTransfer(…)` and its arguments.
 pub(super) fn check(value: &Expr, scope: &Scope, shapes: &Shapes) -> Result<(), TypeError> {
@@ -35,7 +35,9 @@ pub(super) fn check(value: &Expr, scope: &Scope, shapes: &Shapes) -> Result<(), 
 }
 
 fn arguments(args: &[Expr], scope: &Scope, shapes: &Shapes, span: Span) -> Result<(), TypeError> {
-    const NAMES: [&str; 6] = ["text", "url", "files", "names", "html", "pictures"];
+    const NAMES: [&str; 8] = [
+        "text", "url", "files", "names", "html", "pictures", "type", "data",
+    ];
     let mut seen = BTreeSet::new();
     let (mut files_given, mut names_given, mut pictures_given) = (None, None, None);
     for arg in args {
@@ -49,7 +51,7 @@ fn arguments(args: &[Expr], scope: &Scope, shapes: &Shapes, span: Span) -> Resul
         if !NAMES.contains(&name.as_str()) {
             return err(
                 "type-data-transfer",
-                format!("`DataTransfer` has no argument `{name}`; it takes `text=`, `url=`, `files=`, `names=`, `html=` and `pictures=`"),
+                format!("`DataTransfer` has no argument `{name}`; it takes `text=`, `url=`, `files=`, `names=`, `html=`, `pictures=`, `type=` and `data=`"),
                 *at,
             );
         }
@@ -86,6 +88,8 @@ fn arguments(args: &[Expr], scope: &Scope, shapes: &Shapes, span: Span) -> Resul
             }
             "url" => url(value)?,
             "html" => super::drag_html::check(value, scope, shapes)?,
+            "type" => custom_type(value)?,
+            "data" => custom_data(value)?,
             _ => {}
         }
     }
@@ -93,6 +97,14 @@ fn arguments(args: &[Expr], scope: &Scope, shapes: &Shapes, span: Span) -> Resul
         args.iter()
             .find_map(|a| matches!(a, Expr::NamedArg(n, _, _) if n == name).then(|| a.span()))
     };
+    if seen.contains("type") != seen.contains("data") {
+        let where_at = at("type").or_else(|| at("data")).unwrap_or(span);
+        return err(
+            "type-data-transfer",
+            "`type=` and `data=` go together in `DataTransfer(…)`",
+            where_at,
+        );
+    }
     if let Some(html) = at("html") {
         if !seen.contains("text") {
             return err(
@@ -137,14 +149,44 @@ fn arguments(args: &[Expr], scope: &Scope, shapes: &Shapes, span: Span) -> Resul
             }
         }
     }
-    if seen.is_empty() {
+    if !seen.contains("text")
+        && !seen.contains("url")
+        && !seen.contains("files")
+        && !(seen.contains("type") && seen.contains("data"))
+    {
         return err(
             "type-data-transfer",
-            "`DataTransfer` needs `text=`, `url=` or `files=`",
+            "`DataTransfer` needs `text=`, `url=`, `files=`, or `type=` and `data=`",
             span,
         );
     }
     Ok(())
+}
+
+/// A literal `type=`: must match `^x-exact/[a-z0-9][a-z0-9.-]*$` and <= 100 bytes (LLP 1094.002 D1, D8).
+fn custom_type(value: &Expr) -> Result<(), TypeError> {
+    let Expr::Str(s, at) = value else {
+        return Ok(());
+    };
+    if exact_plan::drag_accept::is_valid_custom_type(s) {
+        return Ok(());
+    }
+    err(
+        "type-data-transfer",
+        "`type=` names a custom type `x-exact/<name>` (lowercase letters, digits, `.` and `-`); use `text=`, `url=`, `html=` or `files=` for standard forms",
+        *at,
+    )
+}
+
+/// A literal `data=`: at most 64 KiB UTF-8 (LLP 1094.002 D1, D8).
+fn custom_data(value: &Expr) -> Result<(), TypeError> {
+    let Expr::Str(s, at) = value else {
+        return Ok(());
+    };
+    if exact_plan::drag_accept::is_valid_custom_data(s) {
+        return Ok(());
+    }
+    err("type-data-transfer", "`data=` holds at most 64 KiB", *at)
 }
 
 /// `names=`: a list of strings, each literal name one every host can write

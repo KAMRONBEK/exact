@@ -232,7 +232,7 @@ final class FileDragMacTests: XCTestCase {
         XCTAssertEqual(heard.count, 1)
         let first = try XCTUnwrap(heard.first)
         XCTAssertTrue(first.hasPrefix("1:71:150.0,120.0,"), first)
-        XCTAssertTrue(first.hasSuffix("\ncopy"), first)
+        XCTAssertTrue(first.hasSuffix("\ncopy\n[]"), first)
         XCTAssertFalse(FileDrag.frameForTesting(), "nothing asks while nothing moves")
         // Nothing changed: no more
         _ = column.draggingUpdated(drag([file], at: middle(box)))
@@ -242,12 +242,12 @@ final class FileDragMacTests: XCTestCase {
         _ = column.draggingUpdated(drag([], at: middle(editor), text: "Fuji"))
         XCTAssertTrue(FileDrag.frameForTesting())
         XCTAssertEqual(heard.count, 2)
-        XCTAssertTrue(heard[1].hasSuffix("\nnone"), heard[1])
+        XCTAssertTrue(heard[1].hasSuffix("\nnone\n[]"), heard[1])
         // A source that allows no copy: none
         _ = column.draggingUpdated(drag([file], at: middle(box), operations: .move))
         XCTAssertTrue(FileDrag.frameForTesting())
         XCTAssertEqual(heard.count, 3)
-        XCTAssertTrue(heard[2].hasPrefix("1:71:150.0,120.0,") && heard[2].hasSuffix("\nnone"), heard[2])
+        XCTAssertTrue(heard[2].hasPrefix("1:71:150.0,120.0,") && heard[2].hasSuffix("\nnone\n[]"), heard[2])
         // The release owes no look, and sends none
         _ = column.draggingUpdated(drag([file], at: middle(box)))
         _ = column.performDragOperation(drag([file], at: middle(box)))
@@ -483,7 +483,7 @@ final class FileDragMacTests: XCTestCase {
         let b = presenter(column: ["drop"])
         defer { windowA.close() }
         XCTAssertEqual(FileDrag.moved(try XCTUnwrap(b.views[1]), drag([file], at: NSPoint(x: 5, y: 5))), .copy)
-        XCTAssertEqual(lines, ["1:\(column.dragLine(inA))"], "the column's leave, at the point it last had in its window")
+        XCTAssertEqual(lines, ["1:\(column.dragLine(inA))\n[]"], "the column's leave, at the point it last had in its window")
     }
 
     /// An enter whose handler makes a node further out inert skips that
@@ -540,7 +540,7 @@ final class FileDragMacTests: XCTestCase {
         XCTAssertEqual(FileDrag.moved(column, drag([file], at: inA)), .copy)
         let b = presenter(column: [])
         XCTAssertNil(FileDrag.perform(try XCTUnwrap(b.views[1]), drag([file], at: NSPoint(x: 5, y: 5))), "nothing in this window takes it")
-        XCTAssertEqual(lines, ["1:\(column.dragLine(inA))"], "the column's leave, at the point it last had in its window")
+        XCTAssertEqual(lines, ["1:\(column.dragLine(inA))\n[]"], "the column's leave, at the point it last had in its window")
     }
 
     func testOnlyADeclaredTypeIsKept() {

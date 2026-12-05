@@ -6,14 +6,15 @@
 // what opened it: the button, or the node a context menu opened on, as the
 // menu's `beforetoggle` said (navigation.js `popoverSource`). A popover
 // written inside the menu stays nested by where it is (HTML), whatever its
-// source. It also closes a popover whose control left the screen, marks
-// the button that opened a popover while the popover is open, and gives a
-// menu's rows the `menuitem` role (below). Loaded after the first paint
+// source. It also closes a popover whose control left the screen, or that
+// a document's move to another page leaves behind, marks the button that
+// opened a popover while the popover is open, and gives a menu's rows the
+// `menuitem` role (below). Loaded after the first paint
 // (glue.js); the JS target's page imports it at boot when its plan has a
 // dialog, a menu or a popover (host/web-js/build.mjs `dialogs.flag`). A page
 // rendered ahead loads either when it activates, so a menu may already be
 // open.
-import { inertAncestor, knowsPopoverOpen, live, openPopover, popoverSource, routeInactive, menuItemSelector, syncMenuItem } from "./navigation.js";
+import { inertAncestor, knowsPopoverOpen, live, navigation, openPopover, popoverSource, routeInactive, menuItemSelector, syncMenuItem } from "./navigation.js";
 
 /** HTML's popover commands, and what each does. */
 const POPOVER_COMMANDS = new Map([["show-popover", "show"], ["hide-popover", "hide"], ["toggle-popover", "toggle"]]);
@@ -98,7 +99,19 @@ function menuRows() {
   // or is no longer shown (its route popped, or switched away from), the popover closes. HTML ties a popover's life to
   // its own element only, so this is the one place that says it; while any is open, each frame looks. A popover
   // removed while open is dismissed there too, since HTML's removing steps hide it with no `toggle`.
-  const opened = new Map(); // popover -> the control that opened it
+  // A page with no navigation root is a document (LLP 1115.000 D4.3), and a browser's load of another page shows no
+  // open popover: when the page moves to another path, the popovers a light dismiss closes (`auto` and `hint`, a menu
+  // among them) close, whatever opened them. A `manual` one is closed by its own controls alone, and a move to
+  // another query or fragment of the page closes none.
+  const opened = new Map(); // popover -> the control that opened it, null for one only its page closes
+  const pages = new WeakMap(); // popover -> the page it opened on, or was first seen open on
+  const page = () => navigation.entry?.url.split(/[?#]/)[0]; // the history entry's path
+  const left = (pop, at) => {
+    const was = pages.get(pop);
+    if (was === at) return false;
+    pages.set(pop, at);
+    return !!was && !!at && pop.popover !== "manual" && !document.querySelector("[navigationBack]");
+  };
   const focus = new WeakMap();
   // A menu a pointer opens shows no highlight until the pointer or a key moves it, as NSMenu and UIMenu (LLP 1115):
   // the row it focuses waits under the menu's `data-exact-quiet`, which holds the wash back (neutral.css) and has
@@ -124,6 +137,7 @@ function menuRows() {
     && !inertAncestor(el) && el.checkVisibility({ visibilityProperty: true });
   addEventListener("beforetoggle", e => {
     const menu = e.target;
+    if (e.newState === "open") pages.set(menu, page()); // as it opens: its `toggle` can come after the page has moved
     if (!menu.matches('[popover][role="menu"]')) return;
     if (e.newState === "open") focus.set(menu, { before: document.activeElement, source: e.source, quiet: quietOpening() });
     else {
@@ -183,6 +197,7 @@ function menuRows() {
   };
   let sweeping = false;
   const sweep = () => {
+    const at = page();
     for (const [pop, source] of opened) {
       if (!pop.isConnected || !openPopover(pop)) {
         const state = focus.get(pop);
@@ -190,7 +205,7 @@ function menuRows() {
         if (state) state.restore ??= pop.contains(focused);
         menuFocus(pop, false);
         forget(pop);
-      } else if (source && !sourceShown(source, pop)) {
+      } else if (source && !sourceShown(source, pop) || left(pop, at)) {
         pop.hidePopover(); // its `toggle` forgets it
       }
     }
@@ -200,7 +215,7 @@ function menuRows() {
   const toggled = (pop, open, source = popoverSource(pop)) => {
     menuFocus(pop, open);
     forget(pop);
-    if (!open || !source && !focus.has(pop)) return;
+    if (!open || !source && !focus.has(pop) && pop.popover === "manual") return;
     if (source && marks(pop, source)) source.setAttribute("data-exact-open", "");
     opened.set(pop, source);
     if (!sweeping) { sweeping = true; requestAnimationFrame(sweep); }

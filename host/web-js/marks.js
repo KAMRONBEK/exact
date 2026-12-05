@@ -43,7 +43,8 @@ function finish(o) {
   const from = marks.activation ?? 0;
   if (marks.present !== undefined) metrics.timeToFirstRender = (marks.present - from) / 1000;
   if (marks.interactive !== undefined && ['settled', 'declared'].includes(o)) metrics.timeToInteractive = (marks.interactive - from) / 1000;
-  record('startup', { metrics, marks: { ...marks }, tti: o, trace, presentMethod: marks.presentMethod, bootPath: 'web' });
+  // `reported`: when this report was made, so a reader can place each mark in wall time.
+  record('startup', { metrics, marks: { ...marks, reported: performance.now() }, tti: o, trace, presentMethod: marks.presentMethod, bootPath: 'web' });
   loadServices();
 }
 

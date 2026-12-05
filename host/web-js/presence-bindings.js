@@ -1,4 +1,5 @@
 import { bindingMemo, catchUp, cssText, effect, exitOf, end, onEnd, owner, pr, scope, viewId, write, writeItem } from './rt.js';
+import { probe } from './rt-link.js';
 import { rowKey } from './rows.js';
 
 const EXIT = '--exact-exit-animation', LT = '--exact-layout-transition';
@@ -13,7 +14,7 @@ function inspect(f) {
 // A probe reads as a binding effect does, including the committed clock. Its derives and dependencies end here.
 function read(f) {
   let value;
-  const own = scope(() => effect(() => { value = f(); }), null);
+  const own = scope(() => effect(() => { value = !globalThis.__exactProduction ? probe(f) : f(); }), null);
   end(own);
   return value;
 }

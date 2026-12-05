@@ -49,6 +49,7 @@ import { decodePng, encodePng } from './png.mjs';
 import { LAYER, MASKABLE, iconBackgroundOverride, writeIconBackground } from './android-icon-background.mjs';
 import { packageStaticTrees } from '../host/web/serve.mjs';
 import { takeLock } from '../host/web/build-lock.mjs';
+import { applyScaledBuildJobs, withSlotSync } from './build-slots.mjs';
 
 /** The oldest Android the binary runs on (the NDK's clang wrapper names it). */
 const API = ANDROID_MIN_API;
@@ -1477,7 +1478,7 @@ if (import.meta.main && process.argv[2] === 'reverse') {
     if (absent.length) { console.error(`${app.name} depends on ${absent.join(', ')}, which ${absent.length > 1 ? 'are' : 'is'} not installed: run bun install`); process.exit(1); }
     if (install) try { androidDevice(); } catch (error) { if (!/^no Android device/.test(error.message)) { console.error(error.message); process.exit(1); } }
     const started = Date.now(), opt = args.indexOf('--optimize'), prod = androidProduction(app, opt >= 0 ? args[opt + 1] : undefined);
-    const apk = buildApk(app, env, bundle || args.includes('--release') ? prod.profile : HOST_DEV, args.includes('--write-locks'), bundle, abis, args.includes('--split-bake'));
+    const apk = withSlotSync('native-build', { label: `${app.name} (android)`, worktree: app.dir }, () => buildApk(app, applyScaledBuildJobs(env).env, bundle || args.includes('--release') ? prod.profile : HOST_DEV, args.includes('--write-locks'), bundle, abis, args.includes('--split-bake')));
     if (!apk) process.exit(1);
     console.log(apk);
     // `--json`'s object once the install is done: `installed` names the device, or is null when none was ready.
@@ -1487,7 +1488,7 @@ if (import.meta.main && process.argv[2] === 'reverse') {
     process.exit(code);
   }
   const [cmd, ...rest] = androidBuild(app, hostBin), binary = androidBinary(app, hostBin, false);
-  const built = spawnSync(...androidCargo(cmd, rest, { cwd: app.workspace ?? app.dir, env, stdio: 'inherit' }));
+  const built = withSlotSync('native-build', { label: `${app.name} (android-headless)`, worktree: app.dir }, () => spawnSync(...androidCargo(cmd, rest, { cwd: app.workspace ?? app.dir, env: applyScaledBuildJobs(env).env, stdio: 'inherit' })));
   if (built.status === 0 && !existsSync(binary)) { console.error(`the Android build did not make ${binary}`); process.exit(1); }
   if (built.status === 0) { recordBuiltSettings(binary, app); console.log(binary); if (args.includes('--json')) reportBuilt({ path: binary, target: 'android', trust: process.env.EXACT_UPDATE_TRUST ?? 'development' }); }
   process.exit(built.status ?? 1);

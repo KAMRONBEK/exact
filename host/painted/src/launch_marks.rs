@@ -96,8 +96,13 @@ pub struct LaunchMarks {
     outcome: Option<&'static str>,
     /// A frame was submitted since the screen was last presented.
     changed: bool,
+    /// The last presented frame was ready when painted, at this time.
+    #[cfg(any(target_os = "linux", target_os = "android", test))]
+    ready_at: Option<f64>,
     trace: Vec<String>,
     reported: bool,
+    /// When [`Self::take_done`] first answered true.
+    reported_at: Option<f64>,
 }
 
 impl LaunchMarks {
@@ -142,17 +147,32 @@ impl LaunchMarks {
         self.present.get_or_insert(at);
         self.changed = pending;
         self.expire(boottime());
-        if self.outcome.is_none() && ready && self.activated.is_some() {
+        self.ready_at = ready.then_some(at);
+    }
+
+    /// After the runner heard a presentation: TTI is the presented frame's
+    /// time if it was ready and nothing is outstanding now. A frame's
+    /// readiness is read when it is painted, before the runner hears that
+    /// it, or an earlier frame, was presented; work that starts then (a
+    /// task on `page.presented`) holds TTI, as on Apple.
+    #[cfg(any(target_os = "linux", target_os = "android", test))]
+    pub(crate) fn settle_presented(&mut self, outstanding: &[String]) {
+        let Some(at) = self.ready_at.take() else {
+            return;
+        };
+        if self.outcome.is_none() && outstanding.is_empty() && self.activated.is_some() {
             self.interactive = Some(at);
             self.outcome = Some("settled");
         }
     }
 
     /// A flip completed at `at` (`CLOCK_MONOTONIC`). If nothing is outstanding
-    /// and the data module is active, TTI is this flip's time.
+    /// once the runner heard the present, and the data module is active, TTI
+    /// is this flip's time.
     #[cfg(target_os = "linux")]
     pub fn flipped(&mut self, at: Duration, outstanding: &[String]) {
         self.presented(monotonic_to_boottime(at), outstanding.is_empty(), false);
+        self.settle_presented(outstanding);
     }
 
     /// The data module is active.
@@ -210,6 +230,9 @@ impl LaunchMarks {
     pub fn take_done(&mut self) -> bool {
         let fresh = self.outcome.is_some() && !self.reported;
         self.reported |= fresh;
+        if fresh {
+            self.reported_at = Some(boottime());
+        }
         fresh
     }
 
@@ -247,6 +270,8 @@ impl LaunchMarks {
                 ("present", self.present),
                 ("activated", self.activated),
                 ("interactive", self.interactive),
+                // When it was first taken, so a reader can place each mark in wall time.
+                ("reported", self.reported_at),
             ] {
                 if let Some(at) = at {
                     marks.insert(name.into(), json!(((at - p) * 10_000.0).round() / 10.0));
@@ -312,6 +337,10 @@ mod tests {
         }
         assert_eq!(marks.report()["tti"], "settled");
         assert!(marks.take_done());
+        assert!(
+            marks.reported_at >= marks.interactive,
+            "`reported` is when TTI was taken"
+        );
         assert!(!marks.take_done());
         assert_eq!(marks.timeout_ms(), None);
 
@@ -365,5 +394,35 @@ mod tests {
         assert!(!marks.take_done());
         assert_eq!(marks.present, Some(present));
         assert!(marks.report()["metrics"]["timeToInteractive"].is_number());
+    }
+
+    #[test]
+    fn work_started_by_a_presentation_holds_tti() {
+        let mut marks = LaunchMarks::new();
+        marks.launch_end();
+        marks.activated();
+        let (first, second) = (boottime(), boottime());
+        // Both frames were ready when painted; the first one's presentation
+        // starts a timer before the second is presented.
+        marks.presented(first, true, true);
+        marks.settle_presented(&["oneShots:fadeSplash".into()]);
+        marks.presented(second, true, false);
+        marks.settle_presented(&["oneShots:fadeSplash".into()]);
+        assert!(!marks.done(), "the timer holds TTI");
+        marks.turn(&[]);
+        assert!(marks.take_done());
+        assert!(marks.interactive > Some(second));
+    }
+
+    #[test]
+    fn a_quiet_app_settles_at_its_first_presented_frame() {
+        let mut marks = LaunchMarks::new();
+        marks.launch_end();
+        marks.activated();
+        let present = boottime();
+        marks.presented(present, true, false);
+        marks.settle_presented(&[]);
+        assert!(marks.take_done());
+        assert_eq!(marks.interactive, Some(present));
     }
 }

@@ -300,7 +300,8 @@ object Native {
      * the order a person reads: its identity, its parent's (0: the view), its view, its role and its flags
      * ([Access]'s constants), its box (x, y, width, height, pixels: in the window, or in its own window for a
      * surface), as float bits its range's least, greatest and present value (a scroller's offset and its farthest),
-     * its place in its set from 1 and the set's size, and three strings: its name, its value and its description. */
+     * its place in its set from 1 and the set's size, its table placement, and four strings: its name, its value,
+     * its description and its test id. */
     @JvmStatic external fun access(again: Boolean): IntArray?
     /** An accessibility service acts on node [id] of the tree last told, on the host's thread: [action] 1 press
      * (the presenter's own press at the node, as a driver's `tap`), 2 hold (its context menu), 3 scroll a scroller

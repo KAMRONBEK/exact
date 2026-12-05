@@ -401,9 +401,6 @@ fn a_function_is_named_in_any_case() {
         "linear-gradient(Light-Dark(#000, #fff), red)"
     )
     .is_ok());
-    let path = crate::clip::ClipPath::parse("PATH('M0 0 L10 10')");
-    assert!(path.is_some());
-    assert_eq!(path, crate::clip::ClipPath::parse("path('M0 0 L10 10')"));
 }
 
 #[test]

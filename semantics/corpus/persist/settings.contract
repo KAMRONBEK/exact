@@ -1,8 +1,10 @@
 // `state … persist` (LLP 1116 D5): a persisted state starts from the
 // device's store where it holds a value of the state's type, else from its
-// initializer; after every commit that stands the store holds the state's
-// value (each step's `store` lines). A test starts from an empty store;
-// the `(stored)` variant runs the same steps on one the oracle fills.
+// initializer. On the runner and wasm targets, the store holds each state's
+// value after every commit that stands; on the web JS target, a key absent at
+// launch stays absent until the state changes (each step's `store` lines). A
+// test starts from an empty store; the `(stored)` variant runs the same steps
+// on one the oracle fills.
 component App
   state tip = 18 persist
   state units = "C" persist

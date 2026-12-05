@@ -1075,8 +1075,11 @@ sites (a component the plan declares and never built counts 0), else under the v
 answers are the test's, on the agent's clock, so `clock … real` is refused in a block and the
 block in a run under platform timing. `query` and `built` read the same on every host;
 `evaluated` is each runtime's own, so a test that compares it names one host. The development
-source map names components; a host without one says so. A drive's `perf <target> during "…"`
-shows the same counts while a test is being written.
+source map names components; a host without one says so. A `perf` read lists at most 500 plan
+sites and walks at most 20,000 views (LLP 1079 D2). On a page past either bound `query` still
+counts, and `built` and `evaluated` are refused for a component and count under a `testId`
+whose view is within the bounds. A drive's `perf <target> during "…"` shows the same counts
+while a test is being written.
 
 `tap "@<target>" <choice>` and `type "@<target>" "<text>"` wait as `clock data` does,
 with the virtual clock frozen, then answer the held device or package ticket named by
@@ -1676,7 +1679,8 @@ answer's storage is in flight, LLP 1097). Use `clock data` to land pending
 replies and run their `then` actions at the current virtual time. `clock settle`
 can advance virtual time for motion and can reach a task due within 1 ms even
 without motion. Use `clock +N` to advance to a timer's due time directly.
-`expect text` reads the node's text, else a control's value (a `select`'s chosen
+`expect text` reads the node's text, and for a `text` that holds runs its own
+value followed by theirs, as it is drawn; else a control's value (a `select`'s chosen
 value, not its options), else its descendants' text in order (a button's label),
 else a field's value: the text in its editor, which is not its bound `value`
 after an edit its `input` action did not assign.
@@ -4238,8 +4242,11 @@ Syntax is only the first layer. In particular:
   resource, derive, mutation, action or later state it names is
   `type-initializer-scope` (LLP 1088 D4).
 - `persist` (LLP 1116 D5) keeps a root state across launches under its name: a
-  stored value of its type replaces the initializer's before the first frame,
-  and after each commit that stands the store holds the state's value. Only a
+  stored value of its type replaces the initializer's before the first frame.
+  Successful commits update stored values; on the web JS target, a key absent at
+  launch stays absent until a standing commit leaves the state at another
+  storable value, and from then on every standing value is stored (a return to
+  the initial value included). Only a
   number, string or bool, or an option or list of one, at most 16 KB as JSON;
   a record, a list of records or a state holding an action is
   `type-persist-type` (keep app data in a source), a child's state

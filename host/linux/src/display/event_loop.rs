@@ -311,6 +311,9 @@ pub(crate) fn run<D: DataSource>(
                         );
                         #[cfg(not(target_os = "linux"))]
                         let at = wall();
+                        presented(&mut p, frame.picture, at, events, &mut first_pixel);
+                        // Read after the runner heard the present, so work the
+                        // present starts (a task on `page.presented`) holds TTI.
                         #[cfg(target_os = "linux")]
                         if !marks.done() {
                             if let Some(at) = display.last_flip() {
@@ -322,7 +325,6 @@ pub(crate) fn run<D: DataSource>(
                                 );
                             }
                         }
-                        presented(&mut p, frame.picture, at, events, &mut first_pixel);
                         if let Some(sample) = frame.sample {
                             if let Some(line) = frames.flipped(sample, display.sequence(), at) {
                                 p.host_mut().log(line);

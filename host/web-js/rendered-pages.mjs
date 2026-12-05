@@ -5,6 +5,16 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { dirname, resolve } from 'node:path';
 import { webCompiler } from './module.mjs';
 
+// The start tags of `page` that repeat an attribute, which is a parse error: the parser keeps the first and drops
+// the rest. Comments and the contents of scripts and styles are no tags.
+export function repeatedAttributes(page) {
+  const tags = page.replace(/<!--[^]*?-->|<(script|style)\b[^]*?<\/\1>/g, '').match(/<[a-z][^\s>]*(?:\s+[^\s=>]+(?:=(?:"[^"]*"|'[^']*'|[^\s>]*))?)*\s*>/gi) ?? [];
+  return tags.filter(tag => {
+    const names = [...tag.matchAll(/\s([^\s=>]+)(?:=(?:"[^"]*"|'[^']*'|[^\s>]*))?/g)].map(([, name]) => name.toLowerCase());
+    return new Set(names).size !== names.length;
+  });
+}
+
 export async function renderedPages(source, check, files = {}, manifest = {}, renderer = 'js') {
   if (webCompiler().cmd === 'cargo') throw new Error('build the compiler first: cargo build -p exact-web-js');
   const root = resolve(import.meta.dir, '../..'), dir = mkdtempSync(resolve(root, 'target/head-render-test-'));
@@ -22,6 +32,7 @@ export async function renderedPages(source, check, files = {}, manifest = {}, re
     const [status, stdout, stderr] = await Promise.all([build.exited, new Response(build.stdout).text(), new Response(build.stderr).text()]);
     expect({ status, error: status ? stdout + stderr : '' }).toEqual({ status: 0, error: '' });
     const html = path => readFileSync(resolve(dir, 'dist', path, 'index.html'), 'utf8');
+    for (const page of new Bun.Glob('**/*.html').scanSync(resolve(dir, 'dist'))) expect([page, repeatedAttributes(readFileSync(resolve(dir, 'dist', page), 'utf8'))]).toEqual([page, []]);
     await check(path => {
       const page = html(path);
       return [/<title>([^<]*)<\/title>/.exec(page)?.[1], /<meta name="description" content="([^"]*)" data-exact-head>/.exec(page)?.[1]];

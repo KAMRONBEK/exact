@@ -5,3 +5,13 @@
 // name where it uses it, not as it loads: a bundler may give it a chunk that runs before the one that fills the link
 // (rt-link.test.js, which says why symbols.js may).
 export const rt = {};
+export let Probing = 0;
+export function probe(f) {
+  if (globalThis.__exactProduction) return f();
+  Probing++;
+  try {
+    return f();
+  } finally {
+    Probing--;
+  }
+}

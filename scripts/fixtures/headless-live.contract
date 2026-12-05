@@ -4,14 +4,32 @@
 component HeadlessLive
   state ticks = 0
   state on = false
+  state saved = false persist
+  state fast = false
+  state zero = 0
   action tick
     ticks = ticks + 1
   action flip
     on = not on
-  task ticker mount
+  action save
+    saved = not saved
+  action useFast
+    fast = true
+  action fail
+    ticks = 1 / zero
+  task ticker when not fast
     every(1000, tick)
+  task fastTicker when fast
+    every(250, tick)
   view
     column
       text `${ticks}` testId="ticks"
       button appearance="auto" width="8rem" press=flip testId="flip"
         text on ? "Stop" : "Play"
+      text saved ? "saved" : "plain" testId="saved"
+      button press=save testId="save"
+        text "Save"
+      button press=useFast testId="fast"
+        text "Fast"
+      button press=fail testId="fail"
+        text "Fail"

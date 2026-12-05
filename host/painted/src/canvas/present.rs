@@ -222,6 +222,11 @@ impl<D: exact_runner::DataSource + Default> super::CanvasHost<D> {
         if let Some(e) = self.p.picture_presented(carried, at) {
             eprintln!("exact: {e}");
         }
+        if !self.launch.done() {
+            let outstanding = crate::launch_marks::items(&self.p.host().runner().outstanding());
+            self.launch.settle_presented(&outstanding);
+            self.launch.record_done();
+        }
         self.animating(false)
     }
 }
@@ -279,6 +284,33 @@ mod tests {
     }
 
     #[test]
+    fn a_task_on_page_presented_is_outstanding_once_the_presentation_is_heard() {
+        let source = "shape Page\n  presented: bool\n\ncomponent App\n  resource page = exactPage() as shape Page\n  state splash = \"on\"\n  action fade\n    splash = \"off\"\n  task show when page.presented and splash == \"on\"\n    after(900, fade)\n  view\n    column\n";
+        let previous = exact_runner::page::set_awaits_present(true);
+        let (mut p, _) = Presenter::boot_with(
+            &crate::test_plan(source),
+            (),
+            (100., 100.),
+            1.,
+            std::path::PathBuf::new(),
+            crate::presenter::PainterChoice::Cpu,
+        )
+        .unwrap();
+        exact_runner::page::set_awaits_present(previous);
+        let items =
+            |p: &Presenter<()>| crate::launch_marks::items(&p.host().runner().outstanding());
+        assert!(!p.host().runner().presented().value());
+        assert!(!items(&p).contains(&"oneShots:fade".to_string()));
+        let carried = p.picture_carried();
+        assert_eq!(p.picture_presented(carried, 0.), None);
+        assert!(
+            items(&p).contains(&"oneShots:fade".to_string()),
+            "{:?}",
+            items(&p)
+        );
+    }
+
+    #[test]
     fn startup_is_published_once_when_ready_pictures_overlap() {
         use crate::launch_marks::{boottime, LaunchMarks};
         use std::{sync::mpsc, time::Duration};
@@ -311,6 +343,7 @@ mod tests {
         launch.turn(&[]);
         assert!(!launch.done());
         pictures.presented(token, boottime(), &mut launch);
+        launch.settle_presented(&[]);
         launch.record_done();
         assert!(launch.done());
         assert_eq!(launch.timeout_ms(), None, "the reader can now go idle");
@@ -336,6 +369,7 @@ mod tests {
         };
         assert_eq!(delivered_count(), 1);
         pictures.presented(newer, boottime(), &mut launch);
+        launch.settle_presented(&[]);
         launch.record_done();
         assert_eq!(launch.report(), report);
         assert_eq!(delivered_count(), 1);
@@ -376,6 +410,7 @@ mod tests {
         );
         let at = boottime();
         pictures.presented(loaded, at, &mut launch);
+        launch.settle_presented(&[]);
         let report = launch.report();
         assert_eq!(report["tti"], "settled");
         let tti = report["metrics"]["timeToInteractive"].as_f64().unwrap();
@@ -421,6 +456,7 @@ mod tests {
         assert!(ready > spring);
         assert_eq!(submit(&mut pictures, &mut launch, true, Some(0.), true), 0);
         assert_eq!(pictures.presented(ready, 2., &mut launch), Some(carried));
+        launch.settle_presented(&[]);
         assert!(launch.done());
     }
 

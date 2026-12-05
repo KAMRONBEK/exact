@@ -585,7 +585,14 @@ const rustAdmission = rustLinked ? [
 const shell = withInterfaceStyle(withLook(readFileSync(resolve(root, 'host/web/index.html'), 'utf8')), interfaceStyle(manifest));
 const base = shell.match(/<style>([\s\S]*?)<\/style>/)[1]
   .replace(/\/\*[\s\S]*?\*\//g, '').replace(/\s*\n\s*/g, '').replace(/\s*([{};,>])\s*/g, '$1').replace(/:\s+/g, ':').replace(/;}/g, '}');
-const css = rewriteCssAssets(readFileSync(resolve(gen, 'app.css'), 'utf8'), assets);
+const compiled = rewriteCssAssets(readFileSync(resolve(gen, 'app.css'), 'utf8'), assets);
+// The declared faces, which app.css begins with (src/faces.rs), are a sheet of their own in the shell's head, which
+// every page composed over the shell keeps, and are in no sheet a rendered page swaps (main.js, below). A rule added
+// once the page has loaded is a new face to Chromium, which asks for its file again and decides `font-display:
+// optional` again: text in the font falls back for the page view where a host revalidates the file or sends it
+// uncached, and text in the fallback, its file late, turns to the font where the file is cached (expo/exact#3490).
+const faces = analyze(compiled).filter(([wrap, rule]) => !wrap && rule.startsWith('@font-face{')).map(([, rule]) => rule).join(''), css = compiled.slice(faces.length);
+if (!compiled.startsWith(faces)) throw new Error('host/web-js/build.mjs: app.css no longer begins with its @font-face rules');
 // The build's own files named by their content (LLP 1153.004, content-names.mjs). The launch services first: main.js,
 // below, names them, and a copied file never does (checked where the copies are named). The sheet's name is known
 // only once `cutSheet`, below, has cut it as the entry renders; until then main.js names it `__EXACT_SHEET__`.
@@ -689,9 +696,9 @@ writeFileSync(resolve(gen, 'main.js'), [
   // animation.
   ...(production ? [] : ["if (fonts) clock.agent = agentMode();"]),
   // A rendered page's sheet holds only what its document can match (LLP 1048.007 D4): the plan's sheet (style.css,
-  // below) replaces it before the first render, and a failed load leaves it. One task swaps them, so Chrome never
-  // draws fallback text for optional faces both declare. High priority keeps the nonmatching sheet from loading
-  // last; setting the loaded sheet's media list, not the link's, keeps WebKit from fetching a no-store sheet again.
+  // below) replaces it before the first render, and a failed load leaves it. One task swaps them, so no frame is
+  // styled by both or by neither, and neither declares a face (above). High priority keeps the nonmatching sheet from
+  // loading last; setting the loaded sheet's media list, not the link's, keeps WebKit from fetching a no-store sheet again.
   ...(documents ? ["const page = typeof document === 'object' && document.querySelector('style[data-exact-page]');",
   "const sheet = page && new Promise(r => { const l = Object.assign(document.createElement('link'), { rel: 'stylesheet', media: 'not all', fetchPriority: 'high', href: './__EXACT_SHEET__' }); l.onload = () => { l.sheet.media.mediaText = 'all'; page.remove(); r(); }; l.onerror = r; page.before(l); });",
   // A waiting page's answers past 1 KB are named, not held (LLP 1048.007 D10): the capture script fetched them as it
@@ -1049,7 +1056,8 @@ const onLog = (level, log) => {
 const markdownReaders = existsSync(resolve(gen, 'markdown.flag'));
 // What this build is, for exactDelivery(): the version the build names, and whether it is a production one (`--production`).
 const version = { version: process.env.EXACT_VERSION ?? '', buildNumber: process.env.EXACT_BUILD_NUMBER ?? '', production };
-const versionDefines = { 'globalThis.__exactFetchSelf': String(fetchSelfGranted), 'globalThis.__exactVersion': JSON.stringify(version.version), 'globalThis.__exactBuildNumber': JSON.stringify(version.buildNumber), 'globalThis.__exactProduction': JSON.stringify(version.production) };
+const { choosesScheme, commitTraps = false } = await import(pathToFileURL(resolve(gen, 'names.js')).href);
+const versionDefines = { 'globalThis.__exactFetchSelf': String(fetchSelfGranted), 'globalThis.__exactVersion': JSON.stringify(version.version), 'globalThis.__exactBuildNumber': JSON.stringify(version.buildNumber), 'globalThis.__exactProduction': JSON.stringify(version.production), 'globalThis.__exactCommitTraps': String(commitTraps) };
 const literalModuleURLs = code => [...code.matchAll(/new\s+URL\(\s*['"]([^'":/#][^'"]*)['"]\s*,\s*import\.meta\.url\s*\)/g)].map(match => match[1]);
 const moduleImports = code => new Bun.Transpiler({ loader: 'js' }).scanImports(code).map(entry => entry.path).filter(path => path.startsWith('.'));
 const publicDependency = (from, specifier) => posix.resolve('/', posix.dirname(from), specifier).slice(1);
@@ -1269,7 +1277,6 @@ const prepareChunks = { name: 'exact-prepare-chunks', renderChunk(code, chunk, _
 }
 
 // The host bootstrap can restore appearance while the app module waits for activation.
-const { choosesScheme } = await import(pathToFileURL(resolve(gen, 'names.js')).href);
 const schemeKey = (releasePrefix ?? developmentStatePrefix(appDigest(realpathSync(appDir)))) + '#scheme';
 const schemeMeta = schemeHead(choosesScheme ? schemeKey : null, { development: !production });
 // A development build admits agent mode (LLP 1069.007 D2) and says so before the title, which both renderers keep: the capture script, the same
@@ -1279,7 +1286,7 @@ const attr = (t) => String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').repla
 // The manifest's favicons and Apple touch icon, else the shell's default favicon (LLP 1163 D7).
 const icon = rewriteHtmlHrefAssets(webIconLinks(manifest, appDir, shell.match(/<link rel="icon"[^>]*>/)[0]), assets);
 const viewport = existsSync(resolve(gen, 'viewport.txt')) ? readFileSync(resolve(gen, 'viewport.txt'), 'utf8') : 'width=device-width, initial-scale=1';
-// Declared fonts: a preload each, from the head (LLP 1019; the faces are in app.css).
+// Declared fonts: a preload each, from the head (LLP 1019; the faces are `faces`, above).
 const fonts = existsSync(resolve(gen, 'preloads.html')) ? rewriteHtmlHrefAssets(readFileSync(resolve(gen, 'preloads.html'), 'utf8'), assets) : '';
 // modulepreload fills the document's module map without evaluating the pieces that import() activates later, even when
 // HTTP caching is disabled. A page with a file grant preloads what its first read loads (ts-data.js `files`).
@@ -1305,7 +1312,7 @@ writeFileSync(resolve(out, 'index.html'), `<!doctype html>
 ${agentMeta}${pageModules ? '<meta name="exact-native" content="./modules/index.js">\n' : ''}${schemeMeta}<title>${attr(manifest.name)}</title>
 <meta name="viewport" content="${viewport}">
 ${!planPath ? webThemeColors(manifest).map(l => l + '\n').join('') : ''}${colorSchemeMeta(interfaceStyle(manifest))}${icon}
-${preloads}<style>${sheet}${launchBackground(manifest)}${splash.css}</style>
+${preloads}${faces && `<style data-exact-faces>${faces}</style>\n`}<style>${sheet}${launchBackground(manifest)}${splash.css}</style>
 ${languageScript}${webHead(manifest)}<div id="exact-root"${manifest.audio_session ? ` data-audio-session="${manifest.audio_session}"` : ''}></div>
 ${webAudioSession(manifest, contentFiles['audio-session.js'])}${args.includes('--inline')
   // The entry, marked so a renderer finds it (page.rs `js_entry`); an inline one names the external one, which a rendered

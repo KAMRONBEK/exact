@@ -6,6 +6,10 @@ component App
   state shape = "plain"
   action show(name: string)
     shape = name
+  action noop()
+    shape = shape
+  action scrolled(scrollLeft: number, scrollTop: number)
+    shape = shape
   view
     main navigationKey=`${top(nav).id}` width="100%" height="100%"
       for e in stack(nav) key=e.id
@@ -28,3 +32,11 @@ component App
                   list testId="strip" display="flex" width="100%" height=100 overflow-x="scroll" overflow-y="hidden" gap=10 padding-left=16 padding-right=16 box-sizing="border-box"
                     for i in range(8) key=i
                       view testId=`card-${i}` width=150 height=100 flex-shrink=0 background-color="#cc6633"
+                  // A swipe row inside the same scroller keeps its box so its off-edge actions stay clipped at rest.
+                  scroll swipeContent="swipe-body" swipeLeading="swipe-lead" swipeTrailing="swipe-trail" scroll=scrolled testId="swipe-row" width="100%" height=60 display="flex" flex-direction="row" overflow-x="scroll" overflow-y="hidden" scrollLeft=80
+                    button press=noop id="swipe-lead" testId="swipe-lead" aria-label="Pin" width=80 height=60 flex-shrink=0
+                      text "Pin"
+                    view id="swipe-body" testId="swipe-body" width="100%" height=60 flex-shrink=0
+                      text "Row"
+                    button press=noop id="swipe-trail" testId="swipe-trail" aria-label="Delete" width=80 height=60 flex-shrink=0
+                      text "Delete"

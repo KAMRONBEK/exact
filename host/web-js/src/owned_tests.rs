@@ -225,7 +225,7 @@ fn each_instance_makes_its_own_mutations() {
     // Its `then` takes the instance and reads the captured `id` there.
     assert!(
         js.contains(&format!(
-            ".m0=ownMut(m_0,n=>mut(n,{owner}[2],[],\"{{[s}}\"),()=>a_2({owner},"
+            ".m0=ownMut(m_0,n=>mut(n,{owner}[2],[],\"{{[s}}\"),a_2.t(()=>[{owner},"
         )),
         "{js}"
     );
@@ -261,7 +261,7 @@ fn a_use_outside_every_region_sends_as_the_root() {
     let detected = plan.str(plan.mutations[0].name);
     let made = js.find(&format!("const m_0=mut({detected:?}")).expect(&js);
     assert!(declared < made, "{js}");
-    assert!(js.contains("m_0.then=()=>a_2(\"9\");"), "{js}");
+    assert!(js.contains("m_0.then=a_2.t(()=>[\"9\"]);"), "{js}");
 }
 
 /// A virtualized list inside a child component reads its enclosing instance's

@@ -655,13 +655,13 @@ final class DropTarget: NSObject, DragInTarget, UITextDropDelegate {
             view(node).flatMap { $0.handlers.contains("dragleave") ? (node, taken[node] ?? Self.line($0, point)) : nil }
         }
         for (node, line) in enters {
-            if waiting[node] != nil { held.insert(node) } else { hear(node, 55, line) }
+            if waiting[node] != nil { held.insert(node) } else { hear(node, 55, line + "\n[]") }
         }
         // A node that hears `dragover` alone, where a waiting drop is, holds its point as an enter would be held
         for node in now where !before.contains(node) && waiting[node] != nil && view(node).map({ !$0.handlers.contains("dragenter") && $0.handlers.contains("dragover") }) == true {
             held.insert(node)
         }
-        for (node, line) in leaves { hear(node, 56, line) }
+        for (node, line) in leaves { hear(node, 56, line + "\n[]") }
     }
 
     /// The drag ends here without a drop: every node it was over leaves,
@@ -766,7 +766,7 @@ final class DropTarget: NSObject, DragInTarget, UITextDropDelegate {
             !exiting && entered.contains(node) && !held.contains(node) && !view.inert && !view.formDisabled && view.handlers.contains("dragover")
         }
         for (node, line) in records where heard[node] != line {
-            if hear(node, 71, line, still: { hears(node, $0) }) { heard[node] = line }
+            if hear(node, 71, line + "\n[]", still: { hears(node, $0) }) { heard[node] = line }
         }
     }
 
@@ -816,22 +816,22 @@ final class DropTarget: NSObject, DragInTarget, UITextDropDelegate {
     private func release(_ node: Node, at point: CGPoint, record: String? = nil) {
         guard let view = view(node), !view.inert, !view.formDisabled,
               view.handlers.contains("dragenter") || view.handlers.contains("dragover") else { return entered.removeAll { $0 == node } }
-        if view.handlers.contains("dragenter") { hear(node, 55, record ?? Self.line(view, point)) }
+        if view.handlers.contains("dragenter") { hear(node, 55, (record ?? Self.line(view, point)) + "\n[]") }
         if session != nil { owe() }
     }
 
     /// Each node still the one it was hears its `dragleave` record.
     private func leave(_ records: [(Node, String)]) {
-        for (node, line) in records { hear(node, 56, line) }
+        for (node, line) in records { hear(node, 56, line + "\n[]") }
     }
 
-    /// The drop's record (LLP 1094.001 D1): its point line, then
-    /// `[files, text, url]` as JSON. False, and nothing heard, when it
-    /// carried nothing that arrived, its node is gone or another's, or a
-    /// staged batch removed it.
+    /// The drop's record (LLP 1094.001 D1, LLP 1094.002 D7): its point line,
+    /// then `[files, text, url, types, items]` as JSON. False, and nothing
+    /// heard, when it carried nothing that arrived, its node is gone or
+    /// another's, or a staged batch removed it.
     private func deliver(_ files: [String], _ text: String, _ url: String, to node: Node, line: String) -> Bool {
         guard !files.isEmpty || !text.isEmpty || !url.isEmpty, takes(node),
-              let data = try? JSONSerialization.data(withJSONObject: [files, text, url]) else { return false }
+              let data = try? JSONSerialization.data(withJSONObject: [files, text, url, [] as [String], [] as [Any]]) else { return false }
         return hear(node, 38, line + "\n" + String(decoding: data, as: UTF8.self))
     }
 

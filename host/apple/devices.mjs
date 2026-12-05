@@ -8,6 +8,7 @@ import { createServer as createTCPServer } from 'node:net';
 import { basename, dirname, resolve } from 'node:path';
 import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, readSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { decodePng, encodePng, pngDimensions } from '../../scripts/png.mjs';
+import { withSlot, withSlotSync } from '../../scripts/build-slots.mjs';
 
 /** Parse a CoreSimulator runtime identifier into an integer tuple `[major, minor, patch]`. */
 export function parseRuntimeVersion(runtime) {
@@ -587,20 +588,22 @@ const BOOT_WAIT_MS = 600_000;
 function bootSimulator(dev, retryBoot, { timeoutMs = 120_000 } = {}) {
   // Booted is a boot finished (Booting is its own state): only another waits, which costs a booted one 0.2–0.5 s.
   if (dev.state === 'Booted') return dev;
-  chosenFrom = null;
-  const b = read('xcrun', ['simctl', 'boot', dev.udid], { timeout: timeoutMs });
-  // Leave a boot that outlasted its limit to `bootstatus -b`, which boots a device that is not booted and waits for it
-  const timedOut = b.error?.code === 'ETIMEDOUT';
-  if (b.status !== 0 && !timedOut && !/current state: Booted/.test(b.stderr)) {
-    const error = new Error('simctl boot: ' + (b.stderr || b.error?.message || 'failed'));
-    if (retryBoot) error.retrySimulator = true;
-    throw error;
-  }
-  const bootedHere = b.status === 0 || timedOut;
-  const s = read('xcrun', ['simctl', 'bootstatus', dev.udid, '-b'], { timeout: Math.max(timeoutMs, BOOT_WAIT_MS) });
-  // A simulator this call booted is not left running when its boot does not finish.
-  if (s.status !== 0) { if (bootedHere) read('xcrun', ['simctl', 'shutdown', dev.udid], { timeout: 15_000 }); throw bootstatusFailure(s.stderr || s.error?.message, timedOut, retryBoot); }
-  return bootedHere ? { ...dev, bootedHere: true } : dev;
+  return withSlotSync('sim-boot', { label: `${dev.name} (${dev.udid.slice(0, 8)})` }, () => {
+    chosenFrom = null;
+    const b = read('xcrun', ['simctl', 'boot', dev.udid], { timeout: timeoutMs });
+    // Leave a boot that outlasted its limit to `bootstatus -b`, which boots a device that is not booted and waits for it
+    const timedOut = b.error?.code === 'ETIMEDOUT';
+    if (b.status !== 0 && !timedOut && !/current state: Booted/.test(b.stderr)) {
+      const error = new Error('simctl boot: ' + (b.stderr || b.error?.message || 'failed'));
+      if (retryBoot) error.retrySimulator = true;
+      throw error;
+    }
+    const bootedHere = b.status === 0 || timedOut;
+    const s = read('xcrun', ['simctl', 'bootstatus', dev.udid, '-b'], { timeout: Math.max(timeoutMs, BOOT_WAIT_MS) });
+    // A simulator this call booted is not left running when its boot does not finish.
+    if (s.status !== 0) { if (bootedHere) read('xcrun', ['simctl', 'shutdown', dev.udid], { timeout: 15_000 }); throw bootstatusFailure(s.stderr || s.error?.message, timedOut, retryBoot); }
+    return bootedHere ? { ...dev, bootedHere: true } : dev;
+  });
 }
 /** A failed wait for a boot, saying that `simctl boot` had timed out before it when it had; such a boot is retried
  *  as a failed `simctl boot` is. */
@@ -641,27 +644,29 @@ function runCommandAsync(cmd, args, { timeoutMs = 120_000, signal } = {}) {
 
 async function bootSimulatorAsync(dev, retryBoot, { timeoutMs = 120_000, onBootStart, onBootCleared, onBooted, onShutdown, signal } = {}) {
   if (dev.state === 'Booted') return dev;
-  chosenFrom = null;
-  onBootStart?.();
-  const b = await runCommandAsync('xcrun', ['simctl', 'boot', dev.udid], { timeoutMs, signal });
-  // Leave a boot that outlasted its limit to `bootstatus -b`, as [bootSimulator] does
-  if (b.status !== 0 && !b.timedOut && !/current state: Booted/.test(b.stderr)) {
-    if (!signal?.aborted) onBootCleared?.();
-    const error = new Error('simctl boot: ' + (b.stderr || 'failed'));
-    if (retryBoot) error.retrySimulator = true;
-    throw error;
-  }
-  const bootedHere = b.status === 0 || b.timedOut;
-  if (bootedHere) onBooted?.(); else onBootCleared?.();
-  const s = await runCommandAsync('xcrun', ['simctl', 'bootstatus', dev.udid, '-b'], { timeoutMs: Math.max(timeoutMs, BOOT_WAIT_MS), signal });
-  if (s.status !== 0) {
-    if (bootedHere) {
-      const down = read('xcrun', ['simctl', 'shutdown', dev.udid], { timeout: 15_000 });
-      if (down.status === 0) onShutdown?.();
+  return withSlot('sim-boot', { label: `${dev.name} (${dev.udid.slice(0, 8)})`, signal }, async () => {
+    chosenFrom = null;
+    onBootStart?.();
+    const b = await runCommandAsync('xcrun', ['simctl', 'boot', dev.udid], { timeoutMs, signal });
+    // Leave a boot that outlasted its limit to `bootstatus -b`, as [bootSimulator] does
+    if (b.status !== 0 && !b.timedOut && !/current state: Booted/.test(b.stderr)) {
+      if (!signal?.aborted) onBootCleared?.();
+      const error = new Error('simctl boot: ' + (b.stderr || 'failed'));
+      if (retryBoot) error.retrySimulator = true;
+      throw error;
     }
-    throw bootstatusFailure(s.stderr, b.timedOut, retryBoot);
-  }
-  return bootedHere ? { ...dev, bootedHere: true } : dev;
+    const bootedHere = b.status === 0 || b.timedOut;
+    if (bootedHere) onBooted?.(); else onBootCleared?.();
+    const s = await runCommandAsync('xcrun', ['simctl', 'bootstatus', dev.udid, '-b'], { timeoutMs: Math.max(timeoutMs, BOOT_WAIT_MS), signal });
+    if (s.status !== 0) {
+      if (bootedHere) {
+        const down = read('xcrun', ['simctl', 'shutdown', dev.udid], { timeout: 15_000 });
+        if (down.status === 0) onShutdown?.();
+      }
+      throw bootstatusFailure(s.stderr, b.timedOut, retryBoot);
+    }
+    return bootedHere ? { ...dev, bootedHere: true } : dev;
+  });
 }
 
 /** Bring Simulator.app up showing `dev`, so a person watching sees what is

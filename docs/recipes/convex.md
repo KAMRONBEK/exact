@@ -1,9 +1,8 @@
 # Recipe: a Convex backend (live queries, mutations)
 
-`@exact/convex` updates live queries in one commit over one socket. Install
+`@exact/convex` updates live queries in one commit on one socket. Install
 `EXACT_APP_DIR=$PWD bun <exact2>/scripts/exact.mjs add convex`, `bun add convex`,
-then `npx convex dev`. See `bun exact.mjs docs convex live queries` for errors,
-tokens, tests and the HTTP client.
+`npx convex dev`. More: `bun exact.mjs docs convex live queries`.
 
 ```ts
 import { convex, ConvexFailure } from '@exact/convex';
@@ -11,7 +10,7 @@ import { getFunctionName } from 'convex/server';
 import { convexToJson, jsonToConvex } from 'convex/values';
 import { api } from './convex/_generated/api';
 
-// The grant and client share the socket origin.
+// Same socket origin.
 const CONVEX = 'wss://happy-otter-123.convex.cloud';
 export const grants = `net.websocket ${CONVEX}`;
 
@@ -26,10 +25,10 @@ const sources: Sources = {
 ```
 
 ```text
-use ConvexLive from "@exact/convex"   // at the top of the file
+use ConvexLive from "@exact/convex"
 
 component Chat
-  resource live = live() as shape ConvexLive else empty(status="connecting")
+  resource live = live() as shape ConvexLive else empty(status="connecting") transient
   resource messages = messages(channel, live.rev) as shape Message[] else empty()
   mutation sent as shape Reply then afterSend
   state waited = 0
@@ -50,26 +49,30 @@ component Chat
     waited = 0
 ```
 
-- **One `live` resource, at the root:** the socket. Show `live.status`:
-  `connecting`, `open`, `ready`, `closed` (`retry` refreshes it) or `failed`.
-- **Every query takes `live.rev`,** first, in `cx.query`. When a result
-  changes, `rev` rises and each query answers again at once.
-- **No `refreshes` after a write:** a mutation's reply arrives once the queries
-  show what it wrote.
-- **Shape a result in the same call,** `cx.query`'s fourth argument: `(b) => ({
-  tiles: b.cells.map(…) })`. An `async` wrapper makes every change a pending
-  frame.
+- **One `transient` root `live` resource:** the socket; `transient` stops native
+  relaunches from showing a kept `ready` status before the socket opens. Show
+  `live.status`: `connecting`, `open`, `ready`, `closed` (`retry` refreshes) or
+  `failed`.
+- **Pass `live.rev` first** in `cx.query`; changes bump `rev` so queries
+  re-answer at once.
+- **No `refreshes` after writes:** replies arrive once queries show what was
+  written.
+- **Shape in `cx.query`'s 4th arg:** `(b) => ({ tiles: b.cells.map(…) })`; an
+  `async` wrapper adds pending frames.
 - **`cx.setAuth(jwt)`** in a mutation's source, after any `fetch` it awaits:
   a source that does both before its first `await` is refused.
-- **A drive against a real deployment** takes a new `--seed` each
-  launch, or Convex answers the second launch's writes without running them.
+- **Real-deployment drives** need a fresh `--seed` per launch, or Convex answers
+  writes without running them.
 
-Use `apps/mosaic/server.ts` as a model for tests. `test` and `verify` start
-it only when the build's socket origin is a loopback one, as Mosaic's is.
+Tests: see `apps/mosaic/server.ts` (`test`/`verify` start it only for loopback
+origins).
 
 ## Convex Auth v2
 
-Call the deployment's mutations and use `openAuthSession` for the browser step.
-State in `redirectTo`, `convexAuthCode`, resuming, renewing and signing out:
-`bun exact.mjs docs convex auth`. Native setup:
-[HTTPS callbacks](../contract-for-agents.md#https-callbacks).
+Call `startSignInWithGoogle` with `cx.mutation`, open its `redirect` with
+`openAuthSession`, and send the callback code to the completion mutation
+(`bun exact.mjs docs convex auth`: `redirectTo` state, `convexAuthCode`,
+resume, renew, sign-out). Native
+[HTTPS callbacks](../contract-for-agents.md#https-callbacks): list the signed
+application identifier for devices/macOS and `SIMULATORX.<bundle id>` for iOS
+simulators in `apple-app-site-association`.

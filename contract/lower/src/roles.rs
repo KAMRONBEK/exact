@@ -10,6 +10,18 @@ pub(crate) fn check(value: &Expr) -> Result<(), LowerError> {
     Ok(())
 }
 
+/// The role that applies to a written `role` (WAI-ARIA 1.3 §5.4: the first
+/// token that names a concrete role, matched ASCII case-insensitively, as the
+/// web host's `role_is` reads one), in ARIA's own spelling.
+pub(crate) fn applied(written: &str) -> Option<&'static str> {
+    written.split_ascii_whitespace().find_map(|token| {
+        ARIA_ROLES
+            .iter()
+            .find(|role| role.eq_ignore_ascii_case(token))
+            .copied()
+    })
+}
+
 fn check_leaf(value: &Expr) -> Result<(), LowerError> {
     match value {
         Expr::Str(text, span) => {

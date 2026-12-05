@@ -208,6 +208,10 @@ export async function main(argv, injected = {}) {
   }
   const browser = flags.browser ?? (host === 'web' ? process.env.EXACT_WEB_BROWSER : undefined),
     help = argv.includes('--help') || argv.includes('-h'); // help before any work
+  // A page served elsewhere keeps the API address its own build named, so neither its drive nor its tests start a
+  // server of this app's (LLP 1156.006.000 D16): one started here on an empty database would be read by nothing.
+  // That build may be another directory's, so they read nothing of a build here either.
+  const elsewhere = host === 'web' && /^https?:\/\//i.test(flags.url ?? '');
   if (host && flags.test && !help) {
     // A test's `drag` on iOS is a real gesture by itself; `--touch platform` makes every tap one too
     // (LLP 1080.000).
@@ -232,8 +236,11 @@ export async function main(argv, injected = {}) {
         if (at && Date.now() - at.since >= every) console.error(heartbeat(at, Date.now()));
       }, every);
     beat.unref?.();
-    return (await import('./app-server.mjs')).withAppServer(
-      resolveApp(flags.app).dir,
+    const { serverEntry, withAppServer } = await import('./app-server.mjs'), dir = resolveApp(flags.app).dir;
+    const entry = elsewhere && serverEntry(dir)?.entry;
+    if (entry) console.error(`test: the page at ${flags.url} uses the API its build named; ${entry} is not started, and the tests share the data of whatever answers there`);
+    return (elsewhere ? (_dir, run) => run(null) : withAppServer)(
+      dir,
       async (running, appServerUrl) => {
         const r = await (injected.runTests ?? runTests)({
           onMissingCompiler: error => { throw error; },
@@ -429,13 +436,10 @@ export async function main(argv, injected = {}) {
   // The app's own server, if it has one (LLP 1116.008 D1): started under the store's lock, and stopped if the launch
   // fails.
   let served = null;
-  // A page served elsewhere keeps the API address its own build named, so its drive starts no server of this app's
-  // (LLP 1156.006.000 D16): one started here on an empty database would be read by nothing.
-  const elsewhere = host === 'web' && /^https?:\/\//.test(flags.url ?? '');
   const launch = async () => {
     if (elsewhere) {
-      const server = injected.driveServer ? null : (await import('./verify.mjs')).appServer(resolveApp(flags.app).dir);
-      if (server?.url) console.error(`agent: the page at ${flags.url} uses the API its build named; ${server.entry} is not started for this drive`);
+      const entry = (await import('./app-server.mjs')).serverEntry(resolveApp(flags.app).dir)?.entry;
+      if (entry) console.error(`agent: the page at ${flags.url} uses the API its build named; ${entry} is not started for this drive`);
     } else if (injected.driveServer) served = await injected.driveServer();
     else served = await (await import('./verify.mjs')).driveServer(resolveApp(flags.app).dir, flags.storage, undefined, { fresh: fresh && (compares || !!flags.resetStorage) });
     try {

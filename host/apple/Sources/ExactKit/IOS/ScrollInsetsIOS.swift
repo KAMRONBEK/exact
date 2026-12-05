@@ -69,7 +69,24 @@ package struct ScrollInsetsIOS: Equatable {
             if scroll.contentInsetAdjustmentBehavior != rows.adjustment { scroll.contentInsetAdjustmentBehavior = rows.adjustment }
             if scroll.automaticallyAdjustsScrollIndicatorInsets { scroll.automaticallyAdjustsScrollIndicatorInsets = false }
             let adjusted = scroll.adjustedContentInset, inset = scroll.contentInset
-            let platform = edges(UIEdgeInsets(top: adjusted.top - inset.top, left: adjusted.left - inset.left,
+            #if os(iOS)
+            let hasRefresh = scroll.refreshControl != nil
+            let refreshing = scroll.refreshControl?.isRefreshing == true
+            #else
+            let hasRefresh = false
+            let refreshing = false
+            #endif
+            // UIKit's `UIRefreshControl` holds its spinner room either in `contentInset.top` while
+            // refreshing or in the system adjustment above `safeAreaInsets.top` across pull, refresh,
+            // and the async collapse animation after `endRefreshing()`; preserve that room out of
+            // `platform` and on top of the non-refresh baseline so D14's writer neither cancels it
+            // (including on unclamped branches) nor double-counts it across repeated writes.
+            let writtenTop = (scroll as? any SafeIndicators)?.written?.content.top
+            let refreshContent: CGFloat = refreshing ? writtenTop.map { max(0, inset.top - $0) } ?? 0 : 0
+            let rawPlatformTop = adjusted.top - inset.top
+            let safeAdjTop = rows.adjustment == .never ? 0 : scroll.safeAreaInsets.top
+            let refreshPlatform: CGFloat = hasRefresh ? max(0, rawPlatformTop - safeAdjTop) : 0
+            let platform = edges(UIEdgeInsets(top: rawPlatformTop - refreshPlatform, left: adjusted.left - inset.left,
                                               bottom: adjusted.bottom - inset.bottom, right: adjusted.right - inset.right))
             // What a lent scroll view's own layout cleared (`LentScrollIOS`), or a native list's
             let consumed = lent ?? (scroll as? BandConsumer)?.consumedBand ?? [0, 0, 0, 0]
@@ -82,6 +99,7 @@ package struct ScrollInsetsIOS: Equatable {
             let raw = band(of: scroll, in: owner)
             let given = owner.ordinaryBand.map { band(of: scroll, in: owner, insets: $0) } ?? raw
             var held = held
+            if refreshContent > 0 { held[0] += refreshContent }
             if let view = scroll as? ScrollView, view is Viewport || view.scrollingNode == nil, view.implicitRevealRoom != 0 {
                 held[2] += view.implicitRevealRoom
             }
@@ -99,7 +117,11 @@ package struct ScrollInsetsIOS: Equatable {
             let target = PixelGrid.offset(CGPoint(x: left - now.left, y: atEnd?.heldEnd(under: now) ?? top - now.top), in: scroll, clamped: !free)
             if !PixelGrid.same(scroll.contentOffset, target, in: scroll) { ScrollView.writingOffset { scroll.contentOffset = target } }
             (scroll as? ScrollView)?.kept(under: now)
-            (scroll as? any SafeIndicators)?.written = Baseline(of: scroll)
+            if let own = scroll as? any SafeIndicators {
+                var saved = Baseline(of: scroll)
+                if refreshContent > 0 { saved.content.top -= refreshContent }
+                own.written = saved
+            }
         }
         return true
     }
@@ -395,9 +417,11 @@ extension NodeView {
             more.keyboardInset = keyboard
             fitScroll()
         }
-        return ScrollInsetsIOS.write(sv, in: owner, terms: terms, rows: ScrollInsetsIOS.Rows(style: style),
-                                     held: ScrollInsetsIOS.edges(room.adding(UIEdgeInsets(top: 0, left: 0, bottom: extras?.pinnedRoom ?? 0, right: 0))),
-                                     title: inlineTitleDepth)
+        let wrote = ScrollInsetsIOS.write(sv, in: owner, terms: terms, rows: ScrollInsetsIOS.Rows(style: style),
+                                          held: ScrollInsetsIOS.edges(room.adding(UIEdgeInsets(top: 0, left: 0, bottom: extras?.pinnedRoom ?? 0, right: 0))),
+                                          title: inlineTitleDepth)
+        if wrote { presenter?.navigation.syncScrollOrigin(for: self) }
+        return wrote
     }
 
     /// Writes the terms its node kept to the scroll view it now has, with the batch's other scrollers: a new backend

@@ -10,6 +10,7 @@ pub(crate) struct Table(
     BTreeMap<u32, serde_json::Value>,
     BTreeMap<u32, Vec<(u16, String, bool)>>,
     BTreeSet<u32>,
+    BTreeMap<u32, Vec<(u16, String)>>,
 );
 
 impl Table {
@@ -20,6 +21,38 @@ impl Table {
         let bound = self.1.entry(node).or_default();
         if !bound.iter().any(|(r, n, _)| *r == row && n == name) {
             bound.push((row, name.into(), shell));
+        }
+    }
+
+    /// Node `node`'s runtime writes its bound style row `row` as binding code `code` gives it. The table keeps
+    /// each text the code pushes that a document can serve as written (`exact_web::document::kept_as`). A
+    /// keyword that clears the row is kept only where the code pushes no other clear, which the kernel holds
+    /// the same way and the runtime writes as `unset`.
+    pub(crate) fn texts(&mut self, plan: &Plan, node: u32, row: u16, code: &[u8]) {
+        use exact_kernel::{StyleId, StyleValue};
+        let Some(id) = StyleId::from_bit(u32::from(row)) else {
+            return;
+        };
+        // A theme's name, or a role it overrides, is its entry, which the runtime's colour map writes.
+        let themed = |text: &str| {
+            let is = |name| plan.str(name).eq_ignore_ascii_case(text);
+            !text.is_empty() && plan.theme.iter().any(|row| is(row.name) || is(row.role))
+        };
+        let pushed: BTreeSet<&str> = exact_runner::vm::transitive_instructions(plan, code)
+            .flatten()
+            .filter(|i| i.op == exact_plan::Opcode::Str)
+            .map(|i| plan.str(exact_plan::StrId(i.args[0] as u32)).trim())
+            .filter(|text| !themed(text))
+            .collect();
+        let clears = (pushed.iter())
+            .filter(|text| StyleValue::text_unsets(text, id))
+            .count();
+        for text in pushed {
+            let held = exact_web::document::kept_as(id, text);
+            if held.is_some_and(|held| held != "unset" || clears == 1) {
+                let texts = self.3.entry(node).or_default();
+                texts.push((row, text.into()));
+            }
         }
     }
 
@@ -58,6 +91,9 @@ impl Table {
         }
         for node in &self.2 {
             entry(*node, "id", true.into());
+        }
+        for (node, texts) in &self.3 {
+            entry(*node, "texts", serde_json::json!(texts));
         }
         let mut table = serde_json::json!({
             "plan": exact_web::document::plan_digest(plan),
@@ -123,6 +159,14 @@ mod tests {
         let root = project_for_js_with(host.runner(), Some(&tables))
             .unwrap()
             .root;
+        // The document escapes `<` and `"` in text and values, so each `<` opens a tag and quotes pair up.
+        for tag in root.split('<').filter(|tag| !tag.starts_with(['/', '!'])) {
+            let tag = tag.split('>').next().unwrap();
+            let names = tag.split('"').step_by(2).flat_map(str::split_whitespace);
+            let names: Vec<&str> = names.skip(1).map(|n| n.trim_end_matches('=')).collect();
+            let once: BTreeSet<&str> = names.iter().copied().collect();
+            assert_eq!(once.len(), names.len(), "a repeated attribute: <{tag}>");
+        }
         // A page the tree cannot hold is rendered with a kernel.
         if let Ok(tree) = host.runner_mut().document_tree() {
             let writing = Writing {
@@ -134,6 +178,160 @@ mod tests {
             assert_eq!(free.root, root);
         }
         (root, host.document().unwrap().root)
+    }
+
+    /// The start tag of the element `root` gives test id `id`.
+    fn tag<'a>(root: &'a str, id: &str) -> &'a str {
+        let at = root.find(&format!(" data-testid=\"{id}\"")).unwrap();
+        &root[root[..at].rfind('<').unwrap()..at + root[at..].find('>').unwrap()]
+    }
+
+    /// The value start tag `tag` gives attribute `name`.
+    fn attr<'a>(tag: &'a str, name: &str) -> Option<&'a str> {
+        let value = tag.split_once(&format!(" {name}=\""))?.1;
+        Some(&value[..value.find('"')?])
+    }
+
+    /// A bound row is served as the text its binding gave it where the runtime writes that text and the kernel
+    /// holds it another way, so adopting the page writes no style: a keyword that leaves the row to what it
+    /// inherits, which the kernel holds as a clear, and a colour by its name, with an alpha or in `light-dark()`,
+    /// which it holds by its channels. A text both write alike is served as before. So is a row whose binding
+    /// can give two texts the kernel holds alike, or holds its text in state: the table lists what the
+    /// binding's own code pushes.
+    #[test]
+    fn a_bound_row_is_served_as_the_text_its_binding_gave_it() {
+        let arm =
+            |row: &str, other: &str, text: &str| format!("{row}=(hot ? {other} : \"{text}\")");
+        let red = "\"red\"";
+        let mut rows: Vec<(String, &str, &str)> = [
+            ("font-style", "\"italic\"", "inherit", "inherit"),
+            ("font-style", "\"italic\"", "unset", "unset"),
+            ("font-style", "\"italic\"", "", "unset"),
+            ("letter-spacing", "\"2px\"", "inherit", "inherit"),
+            ("width", "\"10px\"", "unset", "unset"),
+            ("width", "\"10px\"", "", "unset"),
+            ("color", red, "currentcolor", "currentcolor"),
+            ("color", red, "Inherit", "Inherit"),
+            ("color", red, "unset", "unset"),
+            ("color", red, "", "unset"),
+            ("color", red, "blue", "blue"),
+            ("color", red, "BLUE", "BLUE"),
+            ("color", red, "transparent", "transparent"),
+            ("color", red, "rgb(0 0 255 / 0.5)", "rgb(0 0 255 / 0.5)"),
+            (
+                "color",
+                red,
+                "light-dark(Red, blue)",
+                "light-dark(Red, blue)",
+            ),
+            ("color", red, "oklch(0.5 0.1 200)", "oklch(0.5 0.1 200)"),
+            ("color", red, "Canvas", "Canvas"),
+            ("color", red, "brand", "rgba(200,16,46,1)"),
+            ("background-color", red, "Blue", "Blue"),
+            ("background-color", red, "currentcolor", "currentcolor"),
+            ("background-color", red, "unset", "unset"),
+            ("border-top-color", red, "blue", "blue"),
+            ("fill", red, "blue", "blue"),
+        ]
+        .into_iter()
+        .map(|(row, other, text, served)| (arm(row, other, text), row, served))
+        .collect();
+        rows.extend([
+            (
+                "color=(pick == 1 ? \"blue\" : (pick == 2 ? \"#00f\" : \"#0000ff\"))".to_string(),
+                "color",
+                "rgba(0,0,255,1)",
+            ),
+            (
+                "color=(pick == 1 ? \"unset\" : \"inherit\")".to_string(),
+                "color",
+                "unset",
+            ),
+            ("color=tone".to_string(), "color", "rgba(0,0,255,1)"),
+        ]);
+        let mut source = "theme\n  brand = \"#c8102e\"\n\ncomponent App\n  state hot = false\n  state pick = 0\n  state tone = \"blue\"\n  view\n    column\n".to_string();
+        for (at, (bound, _, _)) in rows.iter().enumerate() {
+            source.push_str(&format!("      text \"x\" {bound} testId=\"r{at}\"\n"));
+        }
+        let (root, bare) = served(&source);
+        for (at, (bound, row, served)) in rows.iter().enumerate() {
+            let style = attr(tag(&root, &format!("r{at}")), "style").unwrap_or_default();
+            assert!(
+                format!(";{style}").contains(&format!(";{row}:{served};")),
+                "{bound}: {style}"
+            );
+        }
+        // Without the table the document writes each as the kernel holds it, as the wasm runtime's does.
+        assert!(
+            !bare.contains(":blue;") && !bare.contains(":inherit;"),
+            "{bare}"
+        );
+        // The other CSS-wide keywords, `inherit` on a row that does not inherit and `currentcolor` on one that
+        // is no colour are no literal of a binding, so no served row holds one of them as a clear.
+        for (row, other, text) in [
+            ("color", red, "initial"),
+            ("color", red, "revert"),
+            ("color", red, "revert-layer"),
+            ("font-style", "\"italic\"", "initial"),
+            ("font-style", "\"italic\"", "currentcolor"),
+            ("width", "\"10px\"", "revert"),
+            ("width", "\"10px\"", "inherit"),
+            ("background-color", red, "inherit"),
+        ] {
+            let bound = arm(row, other, text);
+            let source =
+                format!("component App\n  state hot = false\n  view\n    text \"x\" {bound}\n");
+            assert!(contract::compile(&source).is_err(), "{bound}");
+        }
+    }
+
+    /// A button that says its bound fill is served the runtime's list: the template's words, and in front of
+    /// them the fill while the node holds one, which the runtime says there when the pointer comes over the
+    /// button and adoption keeps. A word the kernel says of a bound edge is the runtime's mark instead.
+    #[test]
+    fn a_served_button_says_its_bound_fill_before_the_templates_words() {
+        let fill = "background-color=(hot ? \"red\" : \"blue\")";
+        let buttons = [
+            (format!("appearance=\"none\" {fill}"), "background-color appearance"),
+            (fill.to_string(), "background-color"),
+            (
+                "appearance=\"none\" background-color=(hot ? \"red\" : \"transparent\")".to_string(),
+                "appearance",
+            ),
+            (
+                format!("appearance=\"none\" border-top-width=1 border-top-style=\"solid\" {fill}"),
+                "background-color border-top appearance",
+            ),
+            (format!("border-top-width=1 {fill}"), "background-color border-top"),
+            (
+                format!("appearance=\"none\" border-top-width=edge {fill}"),
+                "background-color appearance",
+            ),
+            (
+                "appearance=\"none\" border-bottom-style=(hot ? \"solid\" : \"none\") background-color=\"blue\"".to_string(),
+                "background-color appearance",
+            ),
+        ];
+        let mut source = "component App\n  state hot = false\n  state edge = 1\n  state plain = \"none\"\n  action heat\n    hot = true\n  view\n    column\n      header justify-content=\"center\" appearance=plain testId=\"bar\"\n        text \"t\"\n".to_string();
+        for (at, (rows, _)) in buttons.iter().enumerate() {
+            source.push_str(&format!(
+                "      button \"b\" press=heat {rows} testId=\"b{at}\"\n"
+            ));
+        }
+        let (root, _) = served(&source);
+        for (at, (rows, said)) in buttons.iter().enumerate() {
+            let tag = tag(&root, &format!("b{at}"));
+            assert_eq!(attr(tag, "data-exact-said"), Some(*said), "{rows}: {tag}");
+        }
+        // A bound `appearance` at `none` stays said, for the bar's rules before the runtime's binding says it.
+        let bar = attr(tag(&root, "bar"), "data-exact-said");
+        assert_eq!(bar, Some("justify-content appearance"), "{root}");
+        assert_eq!(root.matches(" data-exact-top-width ").count(), 1, "{root}");
+        assert_eq!(
+            root.matches(" data-exact-bottom-style ").count(),
+            1,
+            "{root}"
+        );
     }
 
     /// The render host's element carries what the runtime writes beside a bound row, so adopting it writes none:
@@ -160,6 +358,22 @@ mod tests {
         );
     }
 
+    /// An attribute the runtime's template holds and the document writes for itself is served once, as a
+    /// repeated attribute is a parse error: a pressable's `data-exact-on`, a link's `data-view`, a list's policy
+    /// mark and a `tabindex`, on elements that also have a class, a test id and bound rows.
+    #[test]
+    fn a_served_element_repeats_no_attribute() {
+        let (root, _) = served(
+            "component App\n  state hot = false\n  state items = [\"a\"]\n  action heat\n    hot = true\n  view\n    column\n      button \"Go\" press=heat appearance=\"none\" padding=\"8px 12px\" background-color=(hot ? \"red\" : \"blue\") testId=\"go\"\n      button \"Hex\" press=heat padding=\"8px 12px\" background-color=(hot ? \"#ff0000\" : \"#0000ff\") testId=\"hex\"\n      text \"Hi\" press=heat focus=heat tabindex=-1 testId=\"t\"\n      link href=\"/x\" press=heat\n        text \"x\"\n      list virtualized=true height=300 press=heat\n        for item in items key=item\n          text item\n",
+        );
+        assert_eq!(
+            root.matches(" data-exact-on=\"press\"").count(),
+            4,
+            "{root}"
+        );
+        assert_eq!(root.matches(" data-exact-on=").count(), 5, "{root}");
+    }
+
     /// A bound `z-index` is served as the runtime writes it for the paint pass (`data-exact-zi`): the integer the
     /// node holds, clamped as the paint summary's, whether or not it applies to the box. `auto` and a value the
     /// row does not take are no attribute.
@@ -168,17 +382,8 @@ mod tests {
         let (root, bare) = served(
             "component App\n  state layer = 20\n  state top = 2147483647\n  state flat = \"auto\"\n  state far = 3000000000\n  view\n    column\n      view position=\"relative\" z-index=layer testId=\"layered\"\n      view position=\"relative\" z-index=top testId=\"top\"\n      view position=\"relative\" z-index=flat testId=\"flat\"\n      view position=\"relative\" z-index=far testId=\"far\"\n      view\n        view z-index=layer testId=\"unapplied\"\n",
         );
-        let z = |id: &str| {
-            let at = root.find(&format!(" data-testid=\"{id}\"")).unwrap();
-            let tag = &root[root[..at].rfind('<').unwrap()..at + root[at..].find('>').unwrap()];
-            let z = tag.split_once(" data-exact-zi=\"")?.1;
-            Some(z[..z.find('"')?].to_string())
-        };
-        let served: Vec<_> = ["layered", "top", "flat", "far", "unapplied"]
-            .map(z)
-            .into_iter()
-            .map(|z| z.unwrap_or_default())
-            .collect();
+        let served = ["layered", "top", "flat", "far", "unapplied"]
+            .map(|id| attr(tag(&root, id), "data-exact-zi").unwrap_or_default());
         assert_eq!(served, ["20", "2147483645", "", "", "20"], "{root}");
         assert!(!bare.contains("data-exact-zi"), "{bare}");
     }

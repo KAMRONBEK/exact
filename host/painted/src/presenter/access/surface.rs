@@ -31,6 +31,7 @@ impl Build {
             name,
             value: String::new(),
             hint: info.hint,
+            test_id: info.test_id,
             action_owner: view,
             actions: info.actions,
         });
@@ -303,6 +304,11 @@ fn build_surface(
             name,
             value: String::new(),
             hint: String::new(),
+            test_id: if alert || select {
+                String::new()
+            } else {
+                metadata.test_id
+            },
             action_owner: shown.node,
             actions: if alert { Vec::new() } else { metadata.actions },
         });
@@ -355,6 +361,7 @@ fn build_surface(
                 name: text.clone(),
                 value: String::new(),
                 hint: String::new(),
+                test_id: String::new(),
                 action_owner: 0,
                 actions: Vec::new(),
             });

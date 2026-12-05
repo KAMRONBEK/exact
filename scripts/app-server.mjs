@@ -9,7 +9,7 @@ import { createRequire } from 'node:module';
 import { constants, networkInterfaces } from 'node:os';
 import { takePort } from './port-lock.mjs';
 import { alive, ancestors, closeJob, commandLine, endJob, endRecord, jobActive, jobHas, jobName, openJob, recordedEnd } from './processes.mjs';
-import { backendOriginSelection, privateNetwork } from '../js/bake/src/typescript.mjs';
+import { backendOrigin, backendOriginSelection, privateNetwork } from '../js/bake/src/typescript.mjs';
 import { appModules, appSettings, appSourceInputs, readsDB } from './app-imports.mjs';
 
 // The app's own server (LLP 1116.006 D3). A local origin the data module calls, with any path under it.
@@ -24,9 +24,10 @@ export function onThisMachine(origin) {
 }
 
 /** App.ts and its transitive app-local imports, with settings inlined (LLP 1153 D4); authored imports when the bake refuses. */
+const unbuilt = (dir, inputs = appSourceInputs(dir)) => !inputs && readIn(dir, 'app.ts') !== null;
 function builtSettings(dir, env) {
   const inputs = appSourceInputs(dir);
-  if (!inputs && readIn(dir, 'app.ts') !== null) throw new Error('build the app before discovering its server: no recorded module inputs');
+  if (unbuilt(dir, inputs)) throw new Error('build the app before discovering its server: no recorded module inputs');
   const ordered = modules => {
     const seen = new Set(), result = new Map(), imports = new Map();
     for (const [file,,,next] of inputs?.edges ?? []) {
@@ -92,18 +93,9 @@ export function serverChoice(dir, env = process.env) {
  * from being run when the app calls no local URL (null when nothing does), `refusal` (LLP 1116.008 D1) the one line for an
  * entry that needs a database but does not read `DB`, which `test` and `verify` stop on. */
 export function appServer(dir, env = process.env) {
-  let named = null, serverArgs = [], manifest = {};
-  try { manifest = JSON.parse(readIn(dir, 'app.json') ?? '{}') ?? {}; } catch {}
-  const argv = manifest.commands?.server, database = manifest.server?.database !== false;
-  let command = null;
-  if (Array.isArray(argv) && /(^|\/)bun$/.test(argv[0])) {
-    const index = argv.findIndex((a, i) => i > 0 && !a.startsWith('-'));
-    if (index >= 0) { named = argv[index]; serverArgs = argv.slice(index + 1); }
-  } else if (Array.isArray(argv) && argv.length && argv.every((a) => typeof a === 'string')) {
-    command = argv; named = argv.find((a, i) => i > 0 && !a.startsWith('-') && readIn(dir, a) != null) ?? null;
-  }
-  const entry = command ? named ?? command.join(' ') : [named, 'server.ts', 'server/index.ts', 'server/server.ts'].find((p) => p && readIn(dir, p) != null);
-  if (!entry) return null;
+  const found = serverEntry(dir);
+  if (!found) return null;
+  const { entry, named, serverArgs, command, database } = found;
   const fixture = /(^|[/\\])fixtures?[/\\]/.test(entry);
   const selected = fixture ? backendOriginSelection(dir, env) : null;
   const local = selected && onThisMachine(selected.origin);
@@ -117,6 +109,35 @@ export function appServer(dir, env = process.env) {
   const port = url ? Number(new URL(url).port || (new URL(url).protocol === 'https:' ? 443 : 80)) : null;
   if (selected && local) { const at = serverArgs.indexOf('--port'); if (at >= 0) serverArgs[at + 1] = String(port); }
   return { entry, args: entry === named ? serverArgs : [], database, url, port, why, refusal, settings: builtSettings(dir, env).values, ...(chosen?.note ? { note: chosen.note } : {}), ...(fixture ? { fixture: true } : {}), ...(command ? { command } : {}) };
+}
+
+/** `appServer`'s entry as app.json and the app's files name it, which needs no build; null without one. */
+export function serverEntry(dir) {
+  let named = null, serverArgs = [], manifest = {};
+  try { manifest = JSON.parse(readIn(dir, 'app.json') ?? '{}') ?? {}; } catch {}
+  const argv = manifest.commands?.server, database = manifest.server?.database !== false;
+  let command = null;
+  if (Array.isArray(argv) && /(^|\/)bun$/.test(argv[0])) {
+    const index = argv.findIndex((a, i) => i > 0 && !a.startsWith('-'));
+    if (index >= 0) { named = argv[index]; serverArgs = argv.slice(index + 1); }
+  } else if (Array.isArray(argv) && argv.length && argv.every((a) => typeof a === 'string')) {
+    command = argv; named = argv.find((a, i) => i > 0 && !a.startsWith('-') && readIn(dir, a) != null) ?? null;
+  }
+  const entry = command ? named ?? command.join(' ') : [named, 'server.ts', 'server/index.ts', 'server/server.ts'].find((p) => p && readIn(dir, p) != null);
+  return entry ? { entry, named, serverArgs, command, database } : null;
+}
+
+/** Where a test's `request` path is (LLP 1116.006 D8): the backend the build selected when it is on this machine (a
+ * checkout's fixture port, LLP 1142 D13), else the address app.ts calls, null with none. A page served `elsewhere`
+ * is this directory's build only when the directory has one (LLP 1156.006.000 D16): with none, only a backend the run
+ * names is the page's, and a selection the directory's own sources or files make is another build's. `why` says
+ * there is no address for such a page, which opens whatever discovery finds: no build here, or discovery's refusal. */
+export function requestServer(dir, env = process.env, elsewhere = false) {
+  const none = elsewhere && unbuilt(dir);
+  const chosen = none && env.EXACT_BACKEND_ORIGIN == null ? null : backendOrigin(dir, env);
+  if (chosen && onThisMachine(chosen)) return { url: chosen.replace(/\/+$/, '') };
+  if (none) return { url: null, why: "this app has no build here to read its server's address from" };
+  try { return { url: serverUrl(dir) }; } catch (e) { if (!elsewhere) throw e; return { url: null, why: e.message }; }
 }
 
 // The app's settings as `appServer` read them: the server listens where the build calls it, as Bun's .env loading may not.

@@ -3,8 +3,6 @@
 use super::*;
 use exact_kernel::CommitReceipt;
 
-const UNCHANGED: &str = "{\"ops\":[],\"unchanged\":true}";
-
 impl<D: DataSource> Host<D> {
     pub(crate) fn launch_store_pending(&self) -> bool {
         self.store_refresh_pending
@@ -81,7 +79,7 @@ impl<D: DataSource> Host<D> {
         match self.runner.data_ref().preload() {
             Ok(false) => {
                 self.preload_wake.ask(self.runner.data_ref());
-                return "{\"ops\":[],\"pending\":true}".into();
+                return self.quiet_reply("\"pending\":true");
             }
             Err(error) => {
                 self.activation_failed = true;
@@ -136,7 +134,7 @@ impl<D: DataSource> Host<D> {
     /// An unchanged counter may retry just the kept names the cap omitted.
     pub(crate) fn refresh_store_after(&mut self, retry_only: bool) -> String {
         if self.secrets.is_none() {
-            return UNCHANGED.into();
+            return self.quiet_reply("\"unchanged\":true");
         }
         if !self.data_activated {
             self.store_refresh_pending = true;
@@ -244,7 +242,10 @@ impl<D: DataSource> Host<D> {
             } else {
                 ""
             };
-            return format!("{{\"ops\":[],\"unchanged\":true{stored},\"storeReadPending\":{},\"storeActivationPending\":{}}}", self.store_refresh_pending, self.store_activation_pending);
+            return self.quiet_reply(&format!(
+                "\"unchanged\":true{stored},\"storeReadPending\":{},\"storeActivationPending\":{}",
+                self.store_refresh_pending, self.store_activation_pending
+            ));
         }
         let mut batch = Batch::new();
         batch.store_status = Some((self.store_refresh_pending, self.store_activation_pending));
@@ -256,6 +257,24 @@ impl<D: DataSource> Host<D> {
             })
             .collect();
         self.commit_into(&receipts, error, batch)
+    }
+
+    /// Every non-busy reply states the session's next deadline; its absence
+    /// means the app has no timer.
+    fn quiet_reply(&self, fields: &str) -> String {
+        use std::fmt::Write as _;
+        debug_assert!(!fields.is_empty());
+        let deadline = self.route_overflow_due(self.runner.timer_due_ms());
+        let native = self
+            .runner
+            .uses_native_timers()
+            .then(|| self.runner.native_timers());
+        let mut out = String::with_capacity(fields.len() + 64);
+        out.push_str("{\"ops\":[],");
+        out.push_str(fields);
+        let timers = crate::batch::write_timer_schedule_json(&mut out, deadline, native.as_deref());
+        let _ = write!(out, ",\"timers\":{timers}}}");
+        out
     }
 }
 

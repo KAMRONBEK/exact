@@ -178,7 +178,14 @@ fn shown_node_value(node: &exact_kernel::NodeRef<'_>) -> Option<String> {
 fn node_text(r: &Runner<Oracle>, id: ViewId) -> Option<String> {
     use exact_kernel::NodeType;
     let node = r.kernel().node(id)?;
-    if let Some(t) = node.props.str(PropId::Text) {
+    let own = node.props.str(PropId::Text);
+    // A paragraph reads as it is drawn: its own value, then its runs. A
+    // Markdown text reads as its source alone.
+    let paragraph = matches!(
+        node.node_type,
+        NodeType::Text | NodeType::SvgText | NodeType::SvgTSpan
+    ) && node.props.str(PropId::Markup) != Some("markdown");
+    if let (Some(t), false) = (own, paragraph) {
         return Some(t.to_string());
     }
     if node.node_type == NodeType::Control {
@@ -203,8 +210,8 @@ fn node_text(r: &Runner<Oracle>, id: ViewId) -> Option<String> {
             collect_descendant_text(r, child, out, any);
         }
     }
-    let mut joined = String::new();
-    let mut any = false;
+    let mut joined = own.unwrap_or_default().to_string();
+    let mut any = own.is_some();
     collect_descendant_text(r, id, &mut joined, &mut any);
     if any {
         return Some(joined);
