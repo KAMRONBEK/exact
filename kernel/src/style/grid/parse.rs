@@ -98,18 +98,36 @@ impl<const CANONICAL: bool> FromCss for Parsed<GridTrack, CANONICAL> {
 fn fit_content_absolute<'i>(p: &mut Parser<'i>) -> CssParseResult<'i, f32> {
     p.expect_function_matching("fit-content")?;
     p.parse_nested_block(|p| {
+        let start = p.position();
         let px = match p.next()?.clone() {
-            Token::Dimension { value, unit, .. } if value >= 0.0 => {
-                super::super::calc::absolute_px(&unit).map(|per| f64::from(value) * per)
+            Token::Dimension { unit, .. } if non_negative(p.slice_from(start), &unit) => {
+                super::super::calc::absolute_px(&unit)
+                    .zip(raw_number(p.slice_from(start), &unit))
+                    .map(|(per, n)| (n * per) as f32 + 0.0) // `-0in` is 0px, not -0px
             }
             _ => None,
         };
+        // Finite after narrowing to f32 px: `1e38in` is finite as f64 and overflows as f32.
         let px = px
             .filter(|px| px.is_finite())
             .ok_or_else(|| ParseError::custom("expected an absolute length"))?;
         p.expect_exhausted()?;
-        Ok(px as f32)
+        Ok(px)
     })
+}
+
+/// The number of a dimension token's source text, in f64: the token's own `f32` value rounds
+/// a tiny negative such as `-1e-46in` to `-0.0`.
+fn raw_number(text: &str, unit: &str) -> Option<f64> {
+    text.trim()
+        .get(..text.trim().len().checked_sub(unit.len())?)?
+        .parse()
+        .ok()
+}
+
+/// A bare track length is not negative; `-0` is zero.
+fn non_negative(text: &str, unit: &str) -> bool {
+    raw_number(text, unit).is_some_and(|n| n >= 0.0)
 }
 
 const MATH: [&str; 4] = ["calc", "min", "max", "clamp"];
@@ -121,8 +139,8 @@ fn calculation<'i, const CANONICAL: bool>(p: &mut Parser<'i>) -> CssParseResult<
         // absolute lengths become px there, as Taffy takes only px.
         // CSS Grid 2 §7.2.1 refuses a bare negative track length; only an explicit
         // math function like `calc(-3rem)` clamps to zero at used-value time.
-        Token::Dimension { value, unit, .. }
-            if value >= 0.0
+        Token::Dimension { unit, .. }
+            if non_negative(p.slice_from(start), &unit)
                 && (unit.eq_ignore_ascii_case("rem")
                     || super::super::calc::ABSOLUTE
                         .iter()
@@ -191,6 +209,8 @@ mod absolute_length_tests {
             ("fit-content(2.54cm)", "fit-content(96px)"),
             ("fit-content(72pt)", "fit-content(96px)"),
             ("fit-content(0mm)", "fit-content(0px)"),
+            ("fit-content(0in)", "fit-content(0px)"),
+            ("fit-content(-0in)", "fit-content(0px)"),
             (
                 "repeat(2, fit-content(6pc))",
                 "repeat(2, fit-content(96px))",
@@ -218,6 +238,8 @@ mod absolute_length_tests {
         // A negative or calculated limit stays refused.
         for value in [
             "fit-content(-1in)",
+            "fit-content(1e38in)",
+            "fit-content(-1e-46in)",
             "fit-content(calc(1in))",
             "fit-content(1in 2in)",
         ] {
@@ -232,6 +254,8 @@ mod absolute_length_tests {
             "repeat(2, -1in)",
             "-1pt",
             "-0.5pc",
+            "-1e-46in",
+            "minmax(-1e-46in, 1fr)",
         ] {
             for id in [StyleId::GridTemplateColumns, StyleId::GridTemplateRows] {
                 let mut style = StyleProps::default();

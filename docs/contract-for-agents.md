@@ -9254,7 +9254,7 @@ with `min-height=0` and positive shrink fits under a bounded flex column.
 `display="grid"` takes `grid-template-columns` and `grid-template-rows` as
 CSS track lists: px, the absolute lengths `in`, `cm`, `mm`, `Q`, `pt` and `pc`
 (as px), `rem`, %, fr, `auto`, `min-content`, `max-content`, named lines,
-`fit-content(px or %)`, `minmax()` and `repeat()` (fixed counts, `auto-fill`,
+`fit-content(px, an absolute length or %)`, `minmax()` and `repeat()` (fixed counts, `auto-fill`,
 or `auto-fit`). Track lengths also accept `calc()`, `min()`, `max()` and
 `clamp()` over px, absolute lengths, `rem`, % and viewport units (`vw`, `vh`, `vmin`, `vmax`, `svw`,
 `svh`, `lvw`, `lvh`, `dvw` and `dvh`, not container units),

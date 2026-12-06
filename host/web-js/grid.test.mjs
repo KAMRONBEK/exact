@@ -84,7 +84,7 @@ test('the grid filter checks browser tokens and unsupported calculations', async
     });`);
     // `fit-content()` takes a bare absolute length, which the kernel turns into px (CSS Grid 2 §7.2.1).
     const fit = await page.evaluate(source + `; [
-      'fit-content(1in)', 'fit-content(2.54CM) 1fr', 'repeat(2, fit-content(72pt))', 'calc(-1in) 1fr'
+      'fit-content(1in)', 'fit-content(2.54CM) 1fr', 'repeat(2, fit-content(72pt))', 'calc(-1in) 1fr', 'fit-content(0in)', 'fit-content(-0in)'
     ].map(v => [normal('grid-template-columns', v), gridValue('tracks', v)]);`);
     for (const [normalized, filtered] of fit) {
       expect(normalized).not.toBe('');
@@ -98,6 +98,9 @@ test('the grid filter checks browser tokens and unsupported calculations', async
       expect(normalized).toBe('');
       expect(filtered).toBe('unset');
     }
+    // The kernel refuses these too (tiny negative, f32 px overflow) whatever the browser accepts, so the filter must.
+    const edges = await page.evaluate(source + `; ['fit-content(1e38in)', 'fit-content(-1e-46in)', 'fit-content(-1e-46cm) 1fr'].map(v => gridValue('tracks', v));`);
+    for (const filtered of edges) expect(filtered).toBe('unset');
     for (const [i, [normalized, filtered, used]] of absolute.entries()) {
       expect(normalized).not.toBe('');
       expect(filtered).toBe(normalized);

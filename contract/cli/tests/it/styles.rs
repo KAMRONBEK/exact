@@ -891,13 +891,9 @@ fn css_grid_rows_compile_with_the_closed_kernel_grammar() {
         r#"component App
   state alternate = false
   view
-    box display="grid" grid-template-columns=(alternate ? "repeat(2, minmax(80px, 1fr))" : "100px 1fr 25%") grid-template-rows="40px auto" grid-auto-flow="column dense" justify-items="center"
+    box display="grid" grid-template-columns=(alternate ? "repeat(2, minmax(80px, 1fr))" : "1in 1fr 25%") grid-template-rows="40px auto" grid-auto-flow="column dense" justify-items="center"
       box grid-column="-3 / span 2" grid-row="2 / -1"
 "#,
-    )
-    .unwrap();
-    contract::compile(
-        "component App\n  state alternate = false\n  view\n    box display=\"grid\" grid-template-columns=(alternate ? \"1in 1fr\" : \"1fr\")\n",
     )
     .unwrap();
 
