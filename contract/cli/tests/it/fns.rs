@@ -218,33 +218,41 @@ fn an_initializer_calls_the_roster_and_fns_not_states_of_that_name() {
 
 /// An app's `fn` named like a standard function shadows the app's own
 /// calls only. The calls the compiler writes for it stay the roster's:
-/// `path()`'s segment encoding and a number parameter's text, and the text
-/// of a bound number on a range, a `progress` or an ARIA range value.
+/// `path()`'s segment encoding and a number parameter's text, the text
+/// of a bound number on a range, a `progress` or an ARIA range value,
+/// and the symbol-vs-raster tint guard on a dynamic `image`.
 #[test]
 fn a_fn_named_like_a_standard_function_never_takes_the_compilers_own_calls() {
     let plan = contract::compile(
-        r#"routes nav
+        r##"routes nav
   home "/"
   item "/item/:id/:n"
 
 fn encodeRouteSegment(s: string): string = "[" + s + "]"
 fn toString(n: number): string = "N"
+fn startsWith(s: string, p: string): string = s + ":" + p
 
 component App
   state id = "a b"
   state v = 3
   state m = 10
+  state pic = "symbol:heart"
+  action toRaster
+    pic = "https://example.com/a.png"
   view
     column
       text path("item", id, v) testId="path"
       text encodeRouteSegment(id) testId="own"
       text toString(v) testId="own-number"
+      text startsWith("a", "b") testId="own-starts"
       progress value=v max=m testId="progress"
       text "x" role="slider" aria-valuenow=v testId="slider"
-"#,
+      button "Raster" press=toRaster testId="to-raster"
+      image pic testId="pic" color="#0000ff" -exact-tint-color="#ff0000" alt="Pic"
+"##,
     )
     .unwrap();
-    let r = Runner::boot(
+    let mut r = Runner::boot(
         plan,
         boxed(NoData),
         Kernel::with_monospace(),
@@ -252,7 +260,7 @@ component App
         "/",
     )
     .unwrap();
-    let prop = |id: &str, name: &str| {
+    let prop = |r: &Runner<Source>, id: &str, name: &str| {
         let key = r.kernel().find_by_test_id(id)[0];
         let node = r.kernel().node_by_key(key).unwrap();
         node.props.iter().find_map(|(p, v)| match v {
@@ -260,16 +268,31 @@ component App
             _ => None,
         })
     };
-    assert_eq!(prop("path", "text").as_deref(), Some("/item/a%20b/3"));
+    let tint = |r: &Runner<Source>, id: &str| {
+        let key = r.kernel().find_by_test_id(id)[0];
+        r.kernel().node_by_key(key).unwrap().style.tint_color
+    };
+    assert_eq!(prop(&r, "path", "text").as_deref(), Some("/item/a%20b/3"));
     // The app's own calls are still its own.
-    assert_eq!(prop("own", "text").as_deref(), Some("[a b]"));
-    assert_eq!(prop("own-number", "text").as_deref(), Some("N"));
-    assert_eq!(prop("progress", "value").as_deref(), Some("3"));
-    assert_eq!(prop("progress", "max").as_deref(), Some("10"));
+    assert_eq!(prop(&r, "own", "text").as_deref(), Some("[a b]"));
+    assert_eq!(prop(&r, "own-number", "text").as_deref(), Some("N"));
+    assert_eq!(prop(&r, "own-starts", "text").as_deref(), Some("a:b"));
+    assert_eq!(prop(&r, "progress", "value").as_deref(), Some("3"));
+    assert_eq!(prop(&r, "progress", "max").as_deref(), Some("10"));
     assert_eq!(
-        prop("slider", "accessibilityValueNow").as_deref(),
+        prop(&r, "slider", "accessibilityValueNow").as_deref(),
         Some("3")
     );
+    // Symbol branch answers the tint with `currentcolor` (None); raster branch keeps `#ff0000`.
+    let red: exact_kernel::ColorValue = exact_kernel::Color::parse_hex("#ff0000").unwrap().into();
+    assert_eq!(tint(&r, "pic"), None);
+    let btn = r
+        .kernel()
+        .node_by_key(r.kernel().find_by_test_id("to-raster")[0])
+        .unwrap()
+        .id;
+    r.dispatch(btn, exact_runner::Event::Press).unwrap();
+    assert_eq!(tint(&r, "pic"), Some(red));
 }
 
 #[test]

@@ -251,10 +251,10 @@ impl Lowerer<'_> {
             None => (&[][..], attrs),
         };
         let styles = |name: &str| self.styles.get(name).map(Vec::as_slice);
-        let (class_label, mut expanded, class_fallbacks) =
+        let (class_label, mut expanded, class_meta) =
             match crate::class::rows_with_fallbacks(attrs, &styles)? {
-                Some((label, rows, fallbacks)) => (Some(label), Some(rows), fallbacks),
-                None => (None, None, std::collections::BTreeSet::new()),
+                Some((label, rows, meta)) => (Some(label), Some(rows), meta),
+                None => (None, None, Default::default()),
             };
         for a in expanded.iter_mut().flatten() {
             values::fold_attr_template(a, &constant);
@@ -308,14 +308,7 @@ impl Lowerer<'_> {
             None => attrs,
         };
         let face = self.button_context == Some("a native button");
-        let inked = crate::symbols::symbol_ink(
-            tag,
-            positional,
-            &expanded[sheet.len()..],
-            face,
-            !self.fns.contains_key("startsWith")
-                && !contract_types::records::is_record_call("startsWith", &self.types.shapes),
-        );
+        let inked = crate::symbols::symbol_ink(tag, positional, &expanded[sheet.len()..], face);
         crate::popover_surface::check_authored(expanded)?;
         let surfaced = crate::popover_surface::implied(attrs, *span, &|name| {
             self.styles.get(name).map(Vec::as_slice)
@@ -626,6 +619,8 @@ impl Lowerer<'_> {
         } else {
             None
         };
+        let class = attrs.iter().find(|a| a.name == "class").map(|a| &a.value);
+        let target = target.map(|kind| (kind, tag.as_str(), *span, class));
         // A run inside a paragraph has no box of its own on every host: its
         // hover, focus and press are its paragraph's (theme2's 08:13 ruling;
         // D7's press rows paint no run on Apple or Linux either).
@@ -673,8 +668,7 @@ impl Lowerer<'_> {
         let (non_media, media_blocks, class_len) =
             crate::media_rules::extract(expanded, class_len, &class_spans)?;
         let expanded = non_media.as_slice();
-        let states =
-            self.fold_states(expanded, target, &class_fallbacks, class_len, scope, locals)?;
+        let states = self.fold_states(expanded, target, &class_meta, class_len, scope, locals)?;
         let expanded = states.as_ref().map_or(expanded, |s| s.attrs.as_slice());
         let mut bindings: Vec<BindingsRow> = Vec::new();
         let mut handlers: Vec<(EventKind, exact_plan::ActionsId, Vec<Code>)> = Vec::new();
@@ -889,7 +883,7 @@ impl Lowerer<'_> {
                     s.fallbacks[index - s.base_len]
                 }
                 Some(s) if index >= s.pressed => false,
-                _ => a.written && class_fallbacks.contains(&(a.name.clone(), a.span)),
+                _ => a.written && class_meta.fallbacks.contains(&(a.name.clone(), a.span)),
             };
             fallbacks.resize(bindings.len(), fallback);
             if let Some(origins) = &mut origins {
@@ -1371,7 +1365,7 @@ impl Lowerer<'_> {
             look_rows.push((state, bindings));
         }
         let media_rows =
-            self.lower_media_blocks(tag, &media_blocks, &bindings, scope, locals, &font)?;
+            self.lower_media_blocks(tag, in_svg, &media_blocks, &bindings, scope, locals, &font)?;
         let id = self.b.node(
             t.node_type as u8,
             parent,

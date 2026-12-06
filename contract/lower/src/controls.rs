@@ -256,6 +256,7 @@ pub(crate) fn control(
         return Ok(None);
     }
     if let Some(a) = attrs.iter().find(|a| a.name == "type") {
+        crate::handlers::check_composition_type(attrs, &a.value)?;
         if let Some(kind) = contract_syntax::unsupported_input_type(&a.value) {
             return err(
                 "lower-input-type",

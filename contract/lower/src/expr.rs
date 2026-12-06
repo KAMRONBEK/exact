@@ -388,10 +388,10 @@ pub(crate) fn compile(
         },
         Expr::Member(obj, field, span) => {
             let t = compile(l, asm, obj, scope, locals)?;
-            let Some((index, ty)) = l.types.shapes.member(&t, field) else {
-                let Ty::Record(shape) = t else {
-                    return err("lower-not-a-record", format!("`{t}` has no fields"), *span);
-                };
+            let Ty::Record(shape) = t else {
+                return err("lower-not-a-record", format!("`{t}` has no fields"), *span);
+            };
+            let Some((index, ty)) = l.types.shapes.field(&shape, field) else {
                 return err(
                     "lower-unknown-field",
                     format!("`{shape}` has no field `{field}`"),
@@ -399,10 +399,20 @@ pub(crate) fn compile(
                 );
             };
             let ty = ty.clone();
+            l.used_event_fields.include(&shape, index);
             asm.field(index as u16);
             ty
         }
         Expr::Call(name, args, span) => {
+            if name == crate::symbols::ROSTER_STARTS_WITH {
+                let [value, prefix] = args.as_slice() else {
+                    unreachable!("roster startsWith takes two arguments");
+                };
+                compile(l, asm, value, scope, locals)?;
+                compile(l, asm, prefix, scope, locals)?;
+                asm.call(Stdlib::StartsWith);
+                return Ok(Ty::Bool);
+            }
             if name == "path" && !l.fns.contains_key(name.as_str()) {
                 return l.path_call(asm, args, *span, scope, locals);
             }

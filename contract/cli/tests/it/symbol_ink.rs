@@ -124,7 +124,7 @@ fn a_computed_sources_state_tint_a_partial_template_and_an_apps_own_starts_with(
     let raster = k.node_by_key(k.find_by_test_id("to-raster")[0]).unwrap().id;
     r.dispatch(raster, exact_runner::Event::Press).unwrap();
     assert_eq!(tint(&r, "computed"), Some(green));
-    // An app's own `startsWith` is the app's: no answer is made through it, so nothing traps.
+    // An app's own `startsWith` is the app's; the compiler's tint guard calls the roster directly.
     let own = "fn startsWith(s: string, p: string): number = 1\ncomponent A\n  state pic = \"symbol:heart\"\n  view\n    column\n      image pic testId=\"computed\" -exact-tint-color=\"#ff0000\" alt=\"Pic\"\n";
     let plan = contract::bake(contract::compile(own).unwrap(), boxed(NoData)).unwrap();
     let r = Runner::boot(
@@ -135,6 +135,7 @@ fn a_computed_sources_state_tint_a_partial_template_and_an_apps_own_starts_with(
         "/",
     )
     .unwrap();
+    assert_eq!(tint(&r, "computed"), None);
     assert!(
         r.journal()
             .all(|l| !l.contains("poisoned") && !l.contains("TypeMismatch")),
@@ -144,8 +145,8 @@ fn a_computed_sources_state_tint_a_partial_template_and_an_apps_own_starts_with(
 }
 
 #[test]
-fn a_shape_named_starts_with_makes_no_answer_through_it() {
-    // (Astra's re-check: a `shape startsWith` is resolved before the roster function, as an app's `fn` is.)
+fn a_shape_named_starts_with_keeps_the_roster_tint_guard() {
+    // A `shape startsWith` shadows authored calls, never the compiler's own tint guard.
     let src = "shape startsWith\n  s: string\ncomponent A\n  state off = true\n  state pic = \"symbol:heart\"\n  view\n    column\n      image pic testId=\"computed\" disabled=off alt=\"Pic\"\n        :disabled\n          -exact-tint-color=\"#00ff00\"\n";
     let plan = contract::bake(contract::compile(src).unwrap(), boxed(NoData)).unwrap();
     let r = Runner::boot(
@@ -156,6 +157,13 @@ fn a_shape_named_starts_with_makes_no_answer_through_it() {
         "/",
     )
     .unwrap();
+    let k = r.kernel();
+    let tint = k
+        .node_by_key(k.find_by_test_id("computed")[0])
+        .unwrap()
+        .style
+        .tint_color;
+    assert_eq!(tint, None);
     assert!(
         r.journal()
             .all(|l| !l.contains("poisoned") && !l.contains("TypeMismatch")),

@@ -16,13 +16,13 @@ use contract_syntax::{Attr, Expr, TemplatePart};
 /// raster (a tint paints it as a silhouette), or a symbol that writes
 /// neither. `rows` are the author's, its classes' included, without the
 /// sheet's.
-pub(crate) fn symbol_ink(
-    tag: &str,
-    positional: &[Expr],
-    rows: &[Attr],
-    face: bool,
-    guard: bool,
-) -> Vec<Attr> {
+/// Internal callee name for the compiler's own `startsWith` tint guard.
+/// Cannot be parsed as a Contract identifier, so lowering emits the roster
+/// `Stdlib::StartsWith` directly and an app's `fn` or `shape` named
+/// `startsWith` never shadows it.
+pub(crate) const ROSTER_STARTS_WITH: &str = "\0startsWith";
+
+pub(crate) fn symbol_ink(tag: &str, positional: &[Expr], rows: &[Attr], face: bool) -> Vec<Attr> {
     let ink = |name: &str, said: &Attr, written: bool| Attr {
         name: name.into(),
         value: Expr::Str("currentcolor".into(), said.span),
@@ -40,8 +40,7 @@ pub(crate) fn symbol_ink(
     if !symbol(source) {
         // A source that may be either at run time (a state's, a choice of a symbol and a file, a
         // template that may yet spell `symbol:`): a symbol's tint, and each state's, answered when it
-        // is one, a raster's kept. A literal file is a raster; with an app's own `startsWith` (`guard`
-        // false) no answer is made, since the call would be the app's.
+        // is one, a raster's kept. A literal file is a raster.
         let raster = match source {
             Expr::Str(..) => true,
             Expr::Template(parts, _) => {
@@ -49,7 +48,7 @@ pub(crate) fn symbol_ink(
             }
             _ => false,
         };
-        if raster || !guard {
+        if raster {
             return Vec::new();
         }
         let mut out: Vec<Attr> = Vec::new();
@@ -60,7 +59,7 @@ pub(crate) fn symbol_ink(
             let tint = rows.iter().rev().find(|r| r.name == a.name).expect("named");
             let at = tint.span;
             let is_symbol = Expr::Call(
-                "startsWith".into(),
+                ROSTER_STARTS_WITH.into(),
                 vec![source.clone(), Expr::Str("symbol:".into(), at)],
                 at,
             );
