@@ -463,7 +463,6 @@ fn style_value(
         }
     }
     scheme_colour(a, rows)?;
-    // Validate every authored literal result, including inactive branches.
     // Only the whole expression is type-checked here: match arms bind their
     // own local names, which the type pass resolves in the proper scope.
     let mut pending: Vec<(&Expr, Span)> = Vec::new();
@@ -479,7 +478,6 @@ fn style_value(
                 pending.push((none, none.span()));
                 pending.push((some, some.span()));
             }
-            // A literal an inline `enum<…>` prop was given is judged as written.
             Expr::Let { body, .. } | Expr::Typed(body, ..) => pending.push((body, body.span())),
             // @ref LLP 1095 D3 — a plan's platform colours are its literals:
             // never built from a template, a concatenation or a call. A
@@ -739,7 +737,8 @@ fn style_value(
                     }
                     if let Err(e) = probe.set_dynamic(*row, &v) {
                         if matches!(e, StyleValueError::BadAnchorInset { .. }) {
-                            return crate::anchor_inset::refuse_value(a, span);
+                            crate::anchor_inset::refuse_value(a, span)?;
+                            continue;
                         }
                         // @ref LLP 1116.014 D1 — the edit leads when the fix is one.
                         if let Some(edit) = edits::value_edit(&a.name, value, rows, &e) {
@@ -1373,7 +1372,6 @@ pub(crate) fn flex_component(value: &Expr, index: usize) -> Result<Expr, LowerEr
             **none = flex_component(none, index)?;
         }
         Expr::Let { body, .. } => **body = flex_component(body, index)?,
-        // A literal given to an inline `enum<…>` prop, which expansion ascribes.
         Expr::Typed(inner, ..) => out = flex_component(inner, index)?,
         Expr::Str(text, span) => {
             let number = |s: &str| s.parse::<f64>().ok().filter(|n| n.is_finite() && *n >= 0.0);

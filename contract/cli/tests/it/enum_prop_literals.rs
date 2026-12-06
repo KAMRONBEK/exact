@@ -3,7 +3,7 @@
 //! prop (docs/contract-grammar.md: "A named enum is interchangeable with an
 //! inline `enum<…>` of the same members").
 
-use crate::source::{NoData, Source, boxed};
+use crate::source::{boxed, NoData, Source};
 use exact_kernel::{Kernel, StyleProps};
 use exact_runner::Runner;
 
@@ -160,4 +160,21 @@ fn glass_group_and_intersect_margin_read_an_inline_enum_literal() {
         let bad = contract::compile(&src(ty, "two px")).unwrap_err();
         assert_eq!(bad.id, "lower-intersect-margin", "{ty}");
     }
+}
+
+#[test]
+fn an_anchor_inset_arm_in_an_inline_enum_prop_does_not_skip_other_arms() {
+    let src = "\
+component App
+  state pick = true
+  view
+    T(p=(pick ? \"anchor(bottom)\" : \"bogus\"))
+component T
+  props
+    p: enum<\"anchor(bottom)\", \"bogus\">
+  view
+    view top=p
+";
+    let bad = contract::compile(src).unwrap_err();
+    assert_eq!(bad.id, "lower-attr-value");
 }
