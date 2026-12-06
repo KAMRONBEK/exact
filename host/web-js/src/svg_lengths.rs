@@ -40,8 +40,9 @@ fn parser() -> String {
     // Rust str::trim's White_Space set; JavaScript \s also includes BOM and omits NEL.
     let space = r"\x09-\x0d \x85\xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000";
     let number = r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:e[+-]?[0-9]+)?";
+    // No white space between the number and its unit or `%` (kernel `number`).
     format!(
-        r#"(v,list,keywords)=>{{const trim=s=>s.replace(/^[{space}]+|[{space}]+$/g,"");const t=String(v);if(keywords.includes(trim(t)))return true;const read=s=>{{const m=/^({number})[{space}]*(?:{units}|%)?$/i.exec(trim(s));return m!==null&&Number.isFinite(Math.fround(Number(m[1])))}};if(!list)return read(t);const words=t.split(/[{separators}]/).filter(Boolean);return words.length>0&&words.every(read)}}"#
+        r#"(v,list,keywords)=>{{const trim=s=>s.replace(/^[{space}]+|[{space}]+$/g,"");const t=String(v);if(keywords.includes(trim(t)))return true;const read=s=>{{const m=/^({number})(?:{units}|%)?$/i.exec(trim(s));return m!==null&&Number.isFinite(Math.fround(Number(m[1])))}};if(!list)return read(t);const words=t.split(/[{separators}]/).filter(Boolean);return words.length>0&&words.every(read)}}"#
     )
 }
 
