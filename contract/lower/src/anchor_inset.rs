@@ -104,6 +104,11 @@ pub(crate) fn filter_folded(
 /// branch inside a conditional or bound expression, or an unbuilt literal
 /// checked directly by lint).
 pub(crate) fn refuse_value(a: &Attr, span: Span) -> Result<(), LowerError> {
+    // A query an inline `enum<…>` prop was given stays an ordinary inset, as
+    // it was before its literal was checked (`filter_folded` leaves it too).
+    if matches!(a.value, Expr::Typed(..)) {
+        return Ok(());
+    }
     if !matches!(a.value, Expr::Str(..)) {
         return err(
             "lower-anchor-inset",

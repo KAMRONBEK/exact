@@ -54,6 +54,7 @@ pub(crate) fn glass_group(e: &Expr) -> Result<Expr, LowerError> {
             format!("`glassGroup` takes a spacing in points or `\"auto\"`; given `\"{s}\"`"),
             *span,
         ),
+        Expr::Typed(inner, ..) => glass_group(inner),
         Expr::Ternary(c, a, b, span) => Ok(Expr::Ternary(
             c.clone(),
             Box::new(glass_group(a)?),
@@ -111,7 +112,7 @@ fn spacing_tree(e: &Expr) -> bool {
         Expr::Str(s, _) => s == "auto",
         Expr::Ternary(_, a, b, _) => spacing_tree(a) && spacing_tree(b),
         Expr::Match { some, none, .. } => spacing_tree(some) && spacing_tree(none),
-        Expr::Let { body, .. } => spacing_tree(body),
+        Expr::Let { body, .. } | Expr::Typed(body, ..) => spacing_tree(body),
         _ => numeric_literal(e).is_some(),
     }
 }
@@ -478,7 +479,8 @@ fn style_value(
                 pending.push((none, none.span()));
                 pending.push((some, some.span()));
             }
-            Expr::Let { body, .. } => pending.push((body, body.span())),
+            // A literal an inline `enum<…>` prop was given is judged as written.
+            Expr::Let { body, .. } | Expr::Typed(body, ..) => pending.push((body, body.span())),
             // @ref LLP 1095 D3 — a plan's platform colours are its literals:
             // never built from a template, a concatenation or a call. A
             // metric's name is the compiler's alone (LLP 1115.002 D6).
@@ -1453,7 +1455,7 @@ pub(crate) fn flex_component(value: &Expr, index: usize) -> Result<Expr, LowerEr
 /// longhands; `None` for a computed one, which the bake's measured-layout
 /// lint judges.
 pub(crate) fn flex_longhands(value: &Expr) -> Option<(f64, f64, String)> {
-    if !matches!(value, Expr::Str(..)) && numeric_literal(value).is_none() {
+    if !matches!(crate::routes::untyped(value), Expr::Str(..)) && numeric_literal(value).is_none() {
         return None;
     }
     let part = |i| flex_component(value, i).ok();
