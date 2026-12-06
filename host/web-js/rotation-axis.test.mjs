@@ -25,6 +25,14 @@ component App
     svgExplicit = "fold 1s linear both"
     svgInherited = "angle 1s linear both"
     svgImplicit = "planar 1s linear both"
+  state svgFirstPlanar = "none"
+  state svgFirstSpatial = "none"
+  action refuseSVGFirst
+    svgFirstPlanar = "angle 1s linear both"
+    svgFirstSpatial = "angle 1s linear both"
+  state planarFirst = "90deg 0 0 1"
+  state spatialFirst = "90deg 1 0 0"
+  state firstAngle = "0deg 1 0 0"
   state negative = "0 0 -1 0deg"
   state spring = false
   action springTurn
@@ -39,6 +47,9 @@ component App
         rect testId="svg-explicit" width=10 height=10 animation=svgExplicit
         rect testId="svg-inherited" width=10 height=10 rotate="0deg x" animation=svgInherited
         rect testId="svg-implicit" width=10 height=10 rotate="10deg x" animation=svgImplicit
+        rect testId="svg-first-planar" width=10 height=10 rotate=planarFirst animation=svgFirstPlanar
+        rect testId="svg-first-spatial" width=10 height=10 rotate=spatialFirst animation=svgFirstSpatial
+      button "SVG first" testId="svg-first" press=refuseSVGFirst
       button "Spring" testId="spring-turn" press=springTurn
       view testId="spring" width=120 height=60 rotate=(spring ? "90deg y" : "90deg x") transition="rotate -exact-spring(100, 10, 1)"
       view testId="negative-literal" rotate="0 0 -1 0deg" animation="negative 1s linear both"
@@ -47,6 +58,7 @@ component App
       view testId="explicit" width=120 height=60 background-color="red" animation="fold 1s linear both"
       view testId="implicit" width=120 height=60 background-color="blue" rotate="0deg x" animation="angle 1s linear both"
       view testId="dynamic" width=120 height=60 background-color="green" rotate=rotation animation="angle 1s linear both"
+      view testId="dynamic-first" width=120 height=60 background-color="green" rotate=firstAngle animation="angle 1s linear both"
       view rotate="0deg x"
         view testId="plane" width=120 height=60 background-color="black" animation="angle 1s linear both"
 `;
@@ -106,7 +118,8 @@ for (const target of ['js', 'wasm']) {
       const size = id => page.locator(`[data-testid="${id}"]`).evaluate(el => {
         const r = el.getBoundingClientRect(); return [r.width, r.height];
       });
-      for (const id of ['explicit', 'implicit', 'dynamic']) {
+      // A bound angle-first rotation keeps its axis for an angle-only keyframe.
+      for (const id of ['explicit', 'implicit', 'dynamic', 'dynamic-first']) {
         const [w, h] = await size(id);
         expect(w).toBeCloseTo(120, 3);
         expect(h).toBeCloseTo(60 * Math.SQRT1_2, 3);
@@ -147,6 +160,11 @@ for (const target of ['js', 'wasm']) {
       for (const id of ['svg-explicit', 'svg-inherited', 'svg-implicit']) {
         expect(await page.locator(`[data-testid="${id}"]`).evaluate(el => el.getAnimations().length)).toBe(0);
       }
+      // `90deg 0 0 1` turns in the plane, so an SVG element keeps its animation;
+      // `90deg 1 0 0` is spatial and is refused, as `1 0 0 90deg` is.
+      await page.locator('[data-testid="svg-first"]').click();
+      expect(await page.locator('[data-testid="svg-first-planar"]').evaluate(el => el.getAnimations().length)).toBeGreaterThan(0);
+      expect(await page.locator('[data-testid="svg-first-spatial"]').evaluate(el => el.getAnimations().length)).toBe(0);
     } finally {
       await browser?.close(); server?.stop(true); rmSync(dir, { recursive: true, force: true });
     }

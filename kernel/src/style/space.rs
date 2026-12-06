@@ -533,6 +533,9 @@ mod tests {
         assert_eq!(rotate("30deg y"), Some(([0.0, 1.0, 0.0], 30.0)));
         assert_eq!(rotate("1 1 0 10deg"), Some(([1.0, 1.0, 0.0], 10.0)));
         assert_eq!(rotate("90deg 1 0 0"), Some(([1.0, 0.0, 0.0], 90.0)));
+        // A unitless first number is an axis component, not an angle.
+        assert_eq!(rotate("0 0 0 45"), None);
+        assert_eq!(rotate("1e-50 0 0 90"), None);
         assert_eq!(rotate("none"), Some(([0.0, 0.0, 1.0], 0.0)));
         assert_eq!(rotate("12"), Some(([0.0, 0.0, 1.0], 12.0)));
         assert_eq!(rotate("w 10deg"), None);

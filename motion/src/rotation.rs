@@ -36,15 +36,30 @@ pub fn parse(text: &str) -> Option<Value> {
             };
             Some(Value::four(angle(a)?, x, y, z))
         }
-        // CSS allows the angle on either side of the three axis numbers.
-        [p, q, r, s] => four(s, p, q, r).or_else(|| four(p, q, r, s)),
+        // CSS allows the angle on either side of the three axis numbers
+        // (Transforms 2 §5). Contract also takes a unitless angle, but only
+        // last: first, a bare number is as likely the axis's own first
+        // component, so the angle-first form needs a unit.
+        [p, q, r, s] => angle(s)
+            .and_then(|a| four(a, p, q, r))
+            .or_else(|| united(p).and_then(|a| four(a, q, r, s))),
         _ => None,
     }
 }
 
-fn four(a: &str, x: &str, y: &str, z: &str) -> Option<Value> {
+/// An angle written with a CSS unit (`deg`, `grad`, `rad`, `turn`).
+fn united(text: &str) -> Option<f64> {
+    let lower = text.to_ascii_lowercase();
+    ["deg", "grad", "rad", "turn"]
+        .iter()
+        .any(|unit| lower.ends_with(unit))
+        .then(|| angle(text))
+        .flatten()
+}
+
+fn four(a: f64, x: &str, y: &str, z: &str) -> Option<Value> {
     let v = Value::four(
-        angle(a)?,
+        a,
         exact_num::parse_f64(x).ok()?,
         exact_num::parse_f64(y).ok()?,
         exact_num::parse_f64(z).ok()?,
@@ -249,6 +264,22 @@ mod tests {
         assert_eq!(parse(&css(v)), Some(v));
         assert_eq!(parse("90deg 1e-50 0 0"), None);
         assert_eq!(parse("90deg 1e100 0 0"), None);
+    }
+
+    #[test]
+    fn a_unitless_first_number_is_no_angle_before_three_axis_numbers() {
+        // Without a unit the first token is an axis component, so these stay
+        // as invalid as they were before the angle-first form (§5).
+        assert_eq!(parse("0 0 0 45"), None);
+        assert_eq!(parse("1e-50 0 0 90"), None);
+        assert!(Keyframes::parse("100%{rotate:0 0 0 45;}").is_err());
+        assert!(Keyframes::parse("100%{rotate:1e-50 0 0 90;}").is_err());
+        // A unitless angle still ends the value, and each unit starts it.
+        assert_eq!(parse("1 0 0 90"), Some(Value::four(90.0, 1.0, 0.0, 0.0)));
+        for unit in ["90deg", "100grad", "0.25turn", "1.5707963267948966rad"] {
+            let v = parse(&format!("{unit} 1 0 0")).unwrap();
+            assert!((v.x - 90.0).abs() < 1e-9 && [v.y, v.z, v.w] == [1.0, 0.0, 0.0]);
+        }
     }
 
     #[test]
