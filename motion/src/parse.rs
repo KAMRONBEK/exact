@@ -331,7 +331,7 @@ fn linear_stops(args: &[String]) -> Option<Vec<LinearStop>> {
         if fields.is_empty() || fields.len() > 3 {
             return None;
         }
-        // `<number> && <percentage>{0,2}` (CSS Easing 2 §2.1.2): the number
+        // `<number> && <percentage>{0,2}` (CSS Easing 2 §2.1): the number
         // comes before the positions or after them, not between two of them.
         let (output, positions) = match word::number(fields[0]) {
             Some(output) => (output, &fields[1..]),
@@ -730,7 +730,7 @@ mod tests {
     }
 
     /// A `linear()` stop is `<number> && <percentage>{0,2}` (CSS Easing 2
-    /// §2.1.2): its positions may come before its number, as in Chrome, but a
+    /// §2.1): its positions may come before its number, as in Chrome, but a
     /// number between two positions is no stop.
     #[test]
     fn a_linear_stops_positions_may_come_before_its_number() {
