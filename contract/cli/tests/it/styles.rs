@@ -896,6 +896,10 @@ fn css_grid_rows_compile_with_the_closed_kernel_grammar() {
 "#,
     )
     .unwrap();
+    contract::compile(
+        "component App\n  state alternate = false\n  view\n    box display=\"grid\" grid-template-columns=(alternate ? \"1in 1fr\" : \"1fr\")\n",
+    )
+    .unwrap();
 
     for (name, value) in [
         ("grid-template-columns", "auto"),
@@ -914,6 +918,8 @@ fn css_grid_rows_compile_with_the_closed_kernel_grammar() {
         ("grid-column", "\\\\31 foo / 2"),
         ("grid-row", "2 /* gap */ / span 2"),
         ("grid-template-columns", "1e2%"),
+        ("grid-template-columns", "1in 1fr"),
+        ("grid-template-rows", "repeat(2, minmax(12pt, 1fr))"),
     ] {
         let source = format!("component App\n  view\n    box {name}=\"{value}\"\n");
         contract::compile(&source).unwrap_or_else(|e| panic!("{name}={value}: {e}"));

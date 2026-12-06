@@ -94,12 +94,16 @@ const MATH: [&str; 4] = ["calc", "min", "max", "clamp"];
 fn calculation<'i, const CANONICAL: bool>(p: &mut Parser<'i>) -> CssParseResult<'i, Comparison> {
     let start = p.position();
     let text = match p.next()?.clone() {
-        // `rem` and viewport lengths resolve through `Env`, as calculations do.
+        // `rem` and viewport lengths resolve through `Env`, as calculations do;
+        // absolute lengths become px there, as Taffy takes only px.
         // CSS Grid 2 §7.2.1 refuses a bare negative track length; only an explicit
         // math function like `calc(-3rem)` clamps to zero at used-value time.
         Token::Dimension { value, unit, .. }
             if value >= 0.0
                 && (unit.eq_ignore_ascii_case("rem")
+                    || super::super::calc::ABSOLUTE
+                        .iter()
+                        .any(|a| a.eq_ignore_ascii_case(&unit))
                     || crate::ViewportUnit::ALL
                         .into_iter()
                         .any(|u| !u.is_container() && u.name().eq_ignore_ascii_case(&unit))) =>
@@ -115,8 +119,60 @@ fn calculation<'i, const CANONICAL: bool>(p: &mut Parser<'i>) -> CssParseResult<
         }
         _ => return Err(ParseError::custom("expected a length calculation")),
     };
-    super::super::calc::grid(&text, CANONICAL)
-        .ok_or_else(|| ParseError::custom("expected a px, rem, viewport or % calculation"))
+    super::super::calc::grid(&text, CANONICAL).ok_or_else(|| {
+        ParseError::custom("expected a px, absolute, rem, viewport or % calculation")
+    })
+}
+
+#[cfg(test)]
+mod absolute_length_tests {
+    use super::*;
+
+    #[test]
+    fn absolute_length_tracks_resolve_to_px() {
+        for (value, css) in [
+            ("1in 1fr", "calc(96px) 1fr"),
+            ("2.54cm 1fr", "calc(96px) 1fr"),
+            ("72pt 1fr", "calc(96px) 1fr"),
+            ("6pc", "calc(96px)"),
+            ("25.4mm", "calc(96px)"),
+            ("101.6Q", "calc(96px)"),
+            ("calc(1in) 1fr", "calc(96px) 1fr"),
+            ("minmax(1in, 1fr)", "minmax(calc(96px), 1fr)"),
+            ("repeat(2, 1IN)", "repeat(2, calc(96px))"),
+            ("min(1cm, 20px)", "calc(20px)"),
+        ] {
+            for id in [StyleId::GridTemplateColumns, StyleId::GridTemplateRows] {
+                let mut style = StyleProps::default();
+                style
+                    .set_dynamic(id, &StyleValue::Text(value.into()))
+                    .expect(value);
+                let tracks = if id == StyleId::GridTemplateColumns {
+                    &style.rare.grid_template_columns
+                } else {
+                    &style.rare.grid_template_rows
+                };
+                assert_eq!(tracks.css(), css, "{value}");
+                assert_eq!(
+                    GridTracks::parse_wire(css).as_ref(),
+                    Some(tracks),
+                    "{value}"
+                );
+            }
+        }
+        for value in ["2em", "2ch", "10cqw", "1lh"] {
+            let mut style = StyleProps::default();
+            assert!(
+                style
+                    .set_dynamic(
+                        StyleId::GridTemplateColumns,
+                        &StyleValue::Text(value.into())
+                    )
+                    .is_err(),
+                "{value}"
+            );
+        }
+    }
 }
 
 #[cfg(test)]

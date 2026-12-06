@@ -74,6 +74,9 @@ enum Ty {
     Length,
 }
 
+/// The CSS absolute lengths besides px, which a calculation turns into px.
+pub(crate) const ABSOLUTE: [&str; 6] = ["in", "cm", "mm", "q", "pt", "pc"];
+
 /// The math functions a length may open with.
 const FUNCTIONS: [&str; 4] = ["calc", "min", "max", "clamp"];
 
@@ -337,11 +340,14 @@ impl Calc {
             && matches!(&token, Token::Dimension { unit, .. }
                 if !unit.eq_ignore_ascii_case("px")
                     && !unit.eq_ignore_ascii_case("rem")
+                    && !ABSOLUTE.iter().any(|a| a.eq_ignore_ascii_case(unit))
                     && !ViewportUnit::ALL
                         .into_iter()
                         .any(|u| !u.is_container() && u.name().eq_ignore_ascii_case(unit)))
         {
-            return why("grid calculations take only px, rem, viewport units and %");
+            return why(
+                "grid calculations take only px, in, cm, mm, q, pt, pc, rem, viewport units and %",
+            );
         }
         match token {
             Token::Function(name) => {

@@ -227,7 +227,7 @@ fn mapped_clears_and_invalid_values_keep_declarations_but_none_removes_them() {
 fn grid_refusals_keep_declarations_but_absent_values_remove_them() {
     let cases: Vec<_> = [
         (StyleId::GridTemplateColumns, "40px 1fr", "subgrid [rails]"),
-        (StyleId::GridTemplateRows, "40px 1fr", "repeat(10001, 1px)"),
+        (StyleId::GridTemplateRows, "1in 1fr", "repeat(10001, 1px)"),
         (StyleId::GridColumn, "1 / span 2", "10001"),
         (StyleId::GridRow, "1 / span 2", "span 10001"),
         (StyleId::GridAutoFlow, "row dense", "inherit"),
