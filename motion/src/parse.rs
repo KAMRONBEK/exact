@@ -331,12 +331,20 @@ fn linear_stops(args: &[String]) -> Option<Vec<LinearStop>> {
         if fields.is_empty() || fields.len() > 3 {
             return None;
         }
-        let output = word::number(fields[0])?;
-        if fields.len() == 1 {
+        // `<number> && <percentage>{0,2}` (CSS Easing 2 §2.1.2): the number
+        // comes before the positions or after them, not between two of them.
+        let (output, positions) = match word::number(fields[0]) {
+            Some(output) => (output, &fields[1..]),
+            None => {
+                let (last, before) = fields.split_last()?;
+                (word::number(last)?, before)
+            }
+        };
+        if positions.is_empty() {
             stops.push((None, output));
             continue;
         }
-        for field in &fields[1..] {
+        for field in positions {
             let input = field
                 .strip_suffix('%')
                 .and_then(word::number)
@@ -719,6 +727,40 @@ mod tests {
             );
         }
         assert!(Transitions::parse("opacity 1s linear(0 0% 50%, 1 50% 100%)").is_ok());
+    }
+
+    /// A `linear()` stop is `<number> && <percentage>{0,2}` (CSS Easing 2
+    /// §2.1.2): its positions may come before its number, as in Chrome, but a
+    /// number between two positions is no stop.
+    #[test]
+    fn a_linear_stops_positions_may_come_before_its_number() {
+        let curve = |text: &str| {
+            let parsed = Transitions::parse(&format!("opacity 1s {text}")).unwrap();
+            let TimingFunction::Easing(Easing::PiecewiseLinear(stops)) = &parsed.0[0].timing else {
+                panic!("{text}")
+            };
+            stops
+                .iter()
+                .map(|stop| (stop.input, stop.output))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            curve("linear(0, 25% 0.5, 1)"),
+            [(0.0, 0.0), (0.25, 0.5), (1.0, 1.0)]
+        );
+        assert_eq!(
+            curve("linear(0, 25% 75% 0.5, 1)"),
+            curve("linear(0, 0.5 25% 75%, 1)")
+        );
+        assert_eq!(curve("linear(25% 0, 1)"), curve("linear(0 25%, 1)"));
+        for text in [
+            "opacity 1s linear(0, 25% 0.5 75%, 1)",
+            "opacity 1s linear(25%, 1)",
+            "opacity 1s linear(0, 25% 50% 75% 0.5, 1)",
+        ] {
+            assert!(Transitions::parse(text).is_err(), "{text}");
+        }
+        assert!(crate::Animations::parse("fade 1s linear(0, 25% 0.5, 1)").is_ok());
     }
 
     /// CSS white space (CSS Syntax 3 §4.2) separates a shorthand's words: a

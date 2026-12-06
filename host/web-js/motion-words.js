@@ -98,10 +98,13 @@
       const stops = [];
       for (const arg of args) {
         const fields = trim(arg).split(/\p{White_Space}+/u);
-        const output = number(fields[0]);
-        if (fields.length > 3 || Number.isNaN(output)) return 0;
-        if (fields.length === 1) stops.push([null, output]);
-        for (const field of fields.slice(1)) {
+        if (fields.length > 3) return 0;
+        // `<number> && <percentage>{0,2}`: the number before the positions or after them.
+        let output = number(fields[0]), positions = fields.slice(1);
+        if (Number.isNaN(output)) { output = number(fields[fields.length - 1]); positions = fields.slice(0, -1); }
+        if (Number.isNaN(output)) return 0;
+        if (!positions.length) stops.push([null, output]);
+        for (const field of positions) {
           const input = field.endsWith("%") ? number(field.slice(0, -1)) / 100 : NaN;
           if (Number.isNaN(input)) return 0;
           stops.push([input, output]);
