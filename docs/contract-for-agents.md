@@ -7247,18 +7247,16 @@ SVG attribute-only lengths accept user units (unitless), `px`, `in`, `cm`, `mm`,
 `pt`, `pc` and `%`: line/linearGradient `x1`/`y1`/`x2`/`y2`, radialGradient
 `fx`/`fy`/`fr`, marker `markerWidth`/`markerHeight`/`refX`/`refY`, and each item
 of SVG text/tspan `x`/`y`/`dx`/`dy`. A unit or `%` follows its number with no
-space (`3px`, not `3 px`). The compiler accepts `3 px`; the runner clears the
-attribute and journals `runtime-svg-length`, but the web JS target passes a
-spaced single length (not a list item) to the browser. Relative units and
-function text such as `calc()`, `env()` and `var()` are refused in literals
+space (`3px`, not `3 px`). The compiler accepts `3 px`; at runtime, every
+target clears the attribute and journals `runtime-svg-length`. Relative units
+and function text such as `calc()`, `env()` and `var()` are refused in literals
 and literal template parts (LLP 1055.000 D4). Literal concatenations are
 checked together; an incomplete fragment that could finish an accepted unit is
 left to runtime. Literal choices in conditionals, matches and inlined derives
 are checked too. Bound values use the same grammar: an unsupported computed
-value clears the attribute and journals `runtime-svg-length` on every target,
-apart from that spaced single length on the web JS target. Marker `refX` also
-accepts `left`/`center`/`right`, and `refY` accepts `top`/`center`/`bottom`;
-native hosts currently place these keywords at 0.
+value clears the attribute and journals `runtime-svg-length` on every target.
+Marker `refX` also accepts `left`/`center`/`right`, and `refY` accepts
+`top`/`center`/`bottom`; native hosts currently place these keywords at 0.
 `foreignObject` renders directly on the web, but draws nothing through SVG `use`.
 The compiler warns at a `use` whose unambiguous, unconditional literal target contains
 one (`lower-svg-use-foreign-object`). Native hosts refuse `foreignObject` at run
