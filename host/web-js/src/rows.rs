@@ -10,6 +10,10 @@ use std::fmt::Write as _;
 #[path = "text_style.rs"]
 mod text_style;
 
+/// JS reader for a bound `rotate` value's non-default axis (matches `exact_motion::rotation::parse`):
+/// validates the angle and f32-rounded axis, omitting invalid values and CSS's default `+z` axis.
+pub(super) const ROTATE_AXIS_JS: &str = r#"v=>{const w=String(v??'').trim().split(/\s+/),D=/^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i,A=/^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?(?:deg|grad|rad|turn)?$/i,U=/^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?(?:deg|grad|rad|turn)$/i;if(w.length===2){const a=/^[xyz]$/i.test(w[0])&&A.test(w[1])&&Number.isFinite(parseFloat(w[1]))?w[0]:/^[xyz]$/i.test(w[1])&&A.test(w[0])&&Number.isFinite(parseFloat(w[0]))?w[1]:null;return a&&!/^z$/i.test(a)?a:null}if(w.length!==4)return null;const o=U.test(w[0])&&Number.isFinite(parseFloat(w[0]))?1:A.test(w[3])&&Number.isFinite(parseFloat(w[3]))?0:-1;if(o<0)return null;const s=w.slice(o,o+3);if(!s.every(x=>D.test(x)))return null;const n=s.map(x=>Math.fround(Number(x)));return n.every(Number.isFinite)&&n.some(x=>x!==0)&&!(n[0]===0&&n[1]===0&&n[2]>0)?s.join(' '):null}"#;
+
 /// A node's bindings with their indices, a tinted image's source last:
 /// image-pass.js `template` reads the tint when the source arrives, and a source
 /// written before its tint would be no template. Its style rows stay together
@@ -477,7 +481,7 @@ impl Em<'_> {
             // zero angle the kernel holds for it, and the z axis, CSS's own, is left unsaid. Each translation's
             // parts share the author's whole text.
             StyleId::Rotate => vec![("rotate".into(), "deg".into(), Some("v=>/^\\s*none\\s*$/i.test(v)?0:v".into()))],
-            StyleId::RotateAxis => one("--exact-rotate-axis", Some("v=>{const w=String(v??'').trim().split(/\\s+/),o=w.length===4&&/(deg|grad|rad|turn)$/i.test(w[0])?1:0;if(w.length===2)return w.find(x=>/^[xy]$/i.test(x))||null;if(w.length!==4)return null;const n=w.slice(o,o+3).map(x=>Math.fround(Number(x)));return n.every(Number.isFinite)&&n.some(x=>x!==0)&&!(n[0]===0&&n[1]===0&&n[2]>0)?w.slice(o,o+3).join(' '):null}".into())),
+            StyleId::RotateAxis => one("--exact-rotate-axis", Some(ROTATE_AXIS_JS.into())),
             StyleId::TranslateZ | StyleId::TranslatePercent | StyleId::PressTranslatePercent => {
                 let pair = if id == StyleId::PressTranslatePercent { StyleId::PressTranslate } else { StyleId::Translate };
                 if binding(pair).is_some_and(|o| plan.code(o.expr) == plan.code(b.expr)) { return Ok(()); }
