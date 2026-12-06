@@ -436,8 +436,7 @@ impl StyleValue<'_> {
                 style, expected: "nonnegative finite length in points/px (percentage shape-margin is not implemented in exact2 v1)",
             });
         }
-        // CSS Text 3 §8.1: `letter-spacing: normal` adds no space between
-        // letters, as a zero does.
+        // CSS Text 3 §7.2: `letter-spacing: normal` computes to zero.
         if style == StyleId::LetterSpacing
             && matches!(self, StyleValue::Text(t)
                 if t.trim_matches(['\t', '\n', '\u{c}', '\r', ' ']).eq_ignore_ascii_case("normal"))
@@ -459,7 +458,11 @@ impl StyleValue<'_> {
             StyleValue::Number(n) if (*n as f32).is_finite() => Ok(*n as f32),
             _ => Err(StyleValueError::WrongKind {
                 style,
-                expected: "number",
+                expected: if style == StyleId::LetterSpacing {
+                    "number, length, or normal"
+                } else {
+                    "number"
+                },
             }),
         }
     }

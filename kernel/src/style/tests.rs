@@ -1110,10 +1110,14 @@ fn the_wire_refuses_a_ratio_that_would_round() {
 
 #[test]
 fn letter_spacing_takes_normal_as_no_added_space() {
-    // CSS Text 3 §8.1: `letter-spacing: normal | <length>`; `normal` adds no
-    // space between letters, as a zero does outside justification.
+    // CSS Text 3 §7.2: `letter-spacing: normal | <length>`, where `normal`
+    // computes to zero and replaces any prior relative length.
     for text in ["normal", " NORMAL\n"] {
         let mut style = StyleProps::default();
+        style
+            .set_dynamic(StyleId::LetterSpacing, &StyleValue::Text("0.1em".into()))
+            .unwrap();
+        assert!(style.relative.get_spec(StyleId::LetterSpacing).is_some());
         style
             .set_dynamic(StyleId::LetterSpacing, &StyleValue::Text(text.into()))
             .unwrap_or_else(|e| panic!("{text:?}: {e:?}"));
@@ -1121,6 +1125,7 @@ fn letter_spacing_takes_normal_as_no_added_space() {
             style.get(StyleId::LetterSpacing),
             crate::RowValue::Number(0.0)
         );
+        assert!(style.relative.get_spec(StyleId::LetterSpacing).is_none());
     }
     for refused in ["norma", "normal 1px", "auto", "none"] {
         let mut style = StyleProps::default();
