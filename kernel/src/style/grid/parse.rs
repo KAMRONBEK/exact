@@ -80,6 +80,10 @@ impl<const CANONICAL: bool> FromCss for Parsed<GridTrack, CANONICAL> {
                 Ok(Self(GridTrack::MinMax(min, max)))
             });
         }
+        // A bare absolute length in `fit-content()` is px, as a track is (Taffy takes only px and %).
+        if let Ok(limit) = parser.try_parse(fit_content_absolute) {
+            return Ok(Self(GridTrack::FitContent(GridFitContent::Points(limit))));
+        }
         if let Ok(c) = parser.try_parse(calculation::<CANONICAL>) {
             return Ok(Self(GridTrack::Calc(c)));
         }
@@ -87,6 +91,25 @@ impl<const CANONICAL: bool> FromCss for Parsed<GridTrack, CANONICAL> {
             .map(Self)
             .ok_or_else(|| ParseError::custom("unsupported track"))
     }
+}
+
+/// `fit-content(<absolute-length>)` as px. A negative limit is invalid (CSS Grid 2 §7.2.1
+/// takes a non-negative length-percentage), and a calculated one stays refused.
+fn fit_content_absolute<'i>(p: &mut Parser<'i>) -> CssParseResult<'i, f32> {
+    p.expect_function_matching("fit-content")?;
+    p.parse_nested_block(|p| {
+        let px = match p.next()?.clone() {
+            Token::Dimension { value, unit, .. } if value >= 0.0 => {
+                super::super::calc::absolute_px(&unit).map(|per| f64::from(value) * per)
+            }
+            _ => None,
+        };
+        let px = px
+            .filter(|px| px.is_finite())
+            .ok_or_else(|| ParseError::custom("expected an absolute length"))?;
+        p.expect_exhausted()?;
+        Ok(px as f32)
+    })
 }
 
 const MATH: [&str; 4] = ["calc", "min", "max", "clamp"];
@@ -159,6 +182,79 @@ mod absolute_length_tests {
                     "{value}"
                 );
             }
+        }
+        // CSS Grid 2 §7.2.1: `fit-content()` takes a non-negative length-percentage, so a bare
+        // absolute length is px there too, for a literal and a bound value alike.
+        for (value, css) in [
+            ("fit-content(1in)", "fit-content(96px)"),
+            ("fit-content(1IN) 1fr", "fit-content(96px) 1fr"),
+            ("fit-content(2.54cm)", "fit-content(96px)"),
+            ("fit-content(72pt)", "fit-content(96px)"),
+            ("fit-content(0mm)", "fit-content(0px)"),
+            (
+                "repeat(2, fit-content(6pc))",
+                "repeat(2, fit-content(96px))",
+            ),
+        ] {
+            for id in [StyleId::GridTemplateColumns, StyleId::GridTemplateRows] {
+                let mut style = StyleProps::default();
+                style
+                    .set_dynamic(id, &StyleValue::Text(value.into()))
+                    .expect(value);
+                let tracks = if id == StyleId::GridTemplateColumns {
+                    &style.rare.grid_template_columns
+                } else {
+                    &style.rare.grid_template_rows
+                };
+                assert_eq!(tracks.css(), css, "{value}");
+                assert_eq!(GridTracks::parse(value).as_ref(), Some(tracks), "{value}");
+                assert_eq!(
+                    GridTracks::parse_wire(css).as_ref(),
+                    Some(tracks),
+                    "{value}"
+                );
+            }
+        }
+        // A negative or calculated limit stays refused.
+        for value in [
+            "fit-content(-1in)",
+            "fit-content(calc(1in))",
+            "fit-content(1in 2in)",
+        ] {
+            assert!(GridTracks::parse(value).is_none(), "{value}");
+        }
+        // CSS Grid 2 §7.2.1: a bare negative track length is refused, absolute units included;
+        // only an explicit `calc(-1in)` is valid, and it clamps to 0.
+        for value in [
+            "-1in",
+            "-2.54cm 1fr",
+            "minmax(-1in, 1fr)",
+            "repeat(2, -1in)",
+            "-1pt",
+            "-0.5pc",
+        ] {
+            for id in [StyleId::GridTemplateColumns, StyleId::GridTemplateRows] {
+                let mut style = StyleProps::default();
+                assert!(
+                    style
+                        .set_dynamic(id, &StyleValue::Text(value.into()))
+                        .is_err(),
+                    "bare negative track must be refused: {value}"
+                );
+            }
+        }
+        for value in [
+            "calc(-1in)",
+            "minmax(calc(-1in), 1fr)",
+            "repeat(2, calc(-1cm))",
+        ] {
+            let mut style = StyleProps::default();
+            style
+                .set_dynamic(
+                    StyleId::GridTemplateColumns,
+                    &StyleValue::Text(value.into()),
+                )
+                .unwrap_or_else(|e| panic!("explicit calc() stays valid: {value}: {e:?}"));
         }
         for value in ["2em", "2ch", "10cqw", "1lh"] {
             let mut style = StyleProps::default();

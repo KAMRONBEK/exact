@@ -17,7 +17,7 @@ test('grid values admit supported tokens and refuse unsupported forms', async ()
     .replace(/^import \{ normal, say \} from "\.\/rt\.js";$/m, 'const normal = (_p, v) => v, say = line => globalThis.__gridSaid.push(line);');
   expect(text).not.toContain('from "./rt.js"');
   const { gridValue } = await import(`data:text/javascript;base64,${Buffer.from(text).toString('base64')}`);
-  for (const v of ['var(--exact-space-md)', 'var(--exact-radius-full)', ' var(--exact-space-xl) ', 'var(--x-card-pad)', 'calc(50% - 10px)', 'repeat(auto-fill, minmax(min(100%, 200px), 1fr))', 'clamp(20px, 25%, 80px) max(10px, 20%)', 'min(1vw, 20px)', 'clamp(160px, 20vw, 280px) 1fr', '10vw 2rem', '1in 1fr', '2.54cm 25.4mm', 'minmax(12pt, 1fr) 6pc', 'repeat(2, 1IN)', 'calc(101.6Q + 10%)', 'min(1cm, 20px)']) {
+  for (const v of ['var(--exact-space-md)', 'var(--exact-radius-full)', ' var(--exact-space-xl) ', 'var(--x-card-pad)', 'calc(50% - 10px)', 'repeat(auto-fill, minmax(min(100%, 200px), 1fr))', 'clamp(20px, 25%, 80px) max(10px, 20%)', 'min(1vw, 20px)', 'clamp(160px, 20vw, 280px) 1fr', '10vw 2rem', '1in 1fr', '2.54cm 25.4mm', 'minmax(12pt, 1fr) 6pc', 'repeat(2, 1IN)', 'calc(101.6Q + 10%)', 'min(1cm, 20px)', 'fit-content(1in)', 'fit-content(2.54cm) 1fr']) {
     expect(gridValue('tracks', v)).toBe(v);
   }
   for (const v of ['var(--exact-accent)', 'var(--exact-space-huge)', 'var(--exact-space-md) 1fr', 'fit-content(min(100%, 200px))', 'min(1cqw, 20px)', 'calc(env(safe-area-inset-top) + 10px)', '2em 1fr', 'min(1ch, 20px)', '1lh']) {
@@ -82,6 +82,22 @@ test('the grid filter checks browser tokens and unsupported calculations', async
       box.remove();
       return [normal('grid-template-columns', v), filtered, used];
     });`);
+    // `fit-content()` takes a bare absolute length, which the kernel turns into px (CSS Grid 2 §7.2.1).
+    const fit = await page.evaluate(source + `; [
+      'fit-content(1in)', 'fit-content(2.54CM) 1fr', 'repeat(2, fit-content(72pt))', 'calc(-1in) 1fr'
+    ].map(v => [normal('grid-template-columns', v), gridValue('tracks', v)]);`);
+    for (const [normalized, filtered] of fit) {
+      expect(normalized).not.toBe('');
+      expect(filtered).toBe(normalized);
+    }
+    // A bare negative track length is refused by the browser and the filter alike; `calc(-1in)` above is not.
+    const negative = await page.evaluate(source + `; [
+      '-1in', '-1in 1fr', 'minmax(-1in, 1fr)', 'repeat(2, -1in)', 'fit-content(-1in)'
+    ].map(v => [normal('grid-template-columns', v), gridValue('tracks', v)]);`);
+    for (const [normalized, filtered] of negative) {
+      expect(normalized).toBe('');
+      expect(filtered).toBe('unset');
+    }
     for (const [i, [normalized, filtered, used]] of absolute.entries()) {
       expect(normalized).not.toBe('');
       expect(filtered).toBe(normalized);
