@@ -477,7 +477,7 @@ impl Em<'_> {
             // zero angle the kernel holds for it, and the z axis, CSS's own, is left unsaid. Each translation's
             // parts share the author's whole text.
             StyleId::Rotate => vec![("rotate".into(), "deg".into(), Some("v=>/^\\s*none\\s*$/i.test(v)?0:v".into()))],
-            StyleId::RotateAxis => one("--exact-rotate-axis", Some("v=>{const w=String(v??'').trim().split(/\\s+/),o=w.length===4&&/(deg|grad|rad|turn)$/i.test(w[0])?1:0,a=w.length===2?w.find(x=>/^[xy]$/i.test(x)):w.length===4&&w.slice(o,o+3).join(' ');return a&&a!=='0 0 1'?a:null}".into())),
+            StyleId::RotateAxis => one("--exact-rotate-axis", Some("v=>{const w=String(v??'').trim().split(/\\s+/),o=w.length===4&&/(deg|grad|rad|turn)$/i.test(w[0])?1:0;if(w.length===2)return w.find(x=>/^[xy]$/i.test(x))||null;if(w.length!==4)return null;const n=w.slice(o,o+3).map(x=>Math.fround(Number(x)));return n.every(Number.isFinite)&&n.some(x=>x!==0)&&!(n[0]===0&&n[1]===0&&n[2]>0)?w.slice(o,o+3).join(' '):null}".into())),
             StyleId::TranslateZ | StyleId::TranslatePercent | StyleId::PressTranslatePercent => {
                 let pair = if id == StyleId::PressTranslatePercent { StyleId::PressTranslate } else { StyleId::Translate };
                 if binding(pair).is_some_and(|o| plan.code(o.expr) == plan.code(b.expr)) { return Ok(()); }

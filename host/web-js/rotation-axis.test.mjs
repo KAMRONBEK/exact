@@ -27,11 +27,20 @@ component App
     svgImplicit = "planar 1s linear both"
   state svgFirstPlanar = "none"
   state svgFirstSpatial = "none"
+  state svgUnderflow = "none"
+  state svgZeroAxis = "none"
+  state svgDotZero = "none"
   action refuseSVGFirst
     svgFirstPlanar = "angle 1s linear both"
     svgFirstSpatial = "angle 1s linear both"
+    svgUnderflow = "angle 1s linear both"
+    svgZeroAxis = "angle 1s linear both"
+    svgDotZero = "angle 1s linear both"
   state planarFirst = "90deg 0 0 1"
   state spatialFirst = "90deg 1 0 0"
+  state underflow = "90deg 1e-50 0 1"
+  state zeroAxis = "90deg 0 0 0"
+  state dotZero = "90deg 0.0 0 1"
   state firstAngle = "0deg 1 0 0"
   state negative = "0 0 -1 0deg"
   state spring = false
@@ -49,6 +58,9 @@ component App
         rect testId="svg-implicit" width=10 height=10 rotate="10deg x" animation=svgImplicit
         rect testId="svg-first-planar" width=10 height=10 rotate=planarFirst animation=svgFirstPlanar
         rect testId="svg-first-spatial" width=10 height=10 rotate=spatialFirst animation=svgFirstSpatial
+        rect testId="svg-underflow" width=10 height=10 rotate=underflow animation=svgUnderflow
+        rect testId="svg-zero-axis" width=10 height=10 rotate=zeroAxis animation=svgZeroAxis
+        rect testId="svg-dot-zero" width=10 height=10 rotate=dotZero animation=svgDotZero
       button "SVG first" testId="svg-first" press=refuseSVGFirst
       button "Spring" testId="spring-turn" press=springTurn
       view testId="spring" width=120 height=60 rotate=(spring ? "90deg y" : "90deg x") transition="rotate -exact-spring(100, 10, 1)"
@@ -165,6 +177,13 @@ for (const target of ['js', 'wasm']) {
       await page.locator('[data-testid="svg-first"]').click();
       expect(await page.locator('[data-testid="svg-first-planar"]').evaluate(el => el.getAnimations().length)).toBeGreaterThan(0);
       expect(await page.locator('[data-testid="svg-first-spatial"]').evaluate(el => el.getAnimations().length)).toBe(0);
+      // The readers round the axis to f32 as the kernel does: `1e-50` is 0, so
+      // `90deg 1e-50 0 1` and `90deg 0.0 0 1` are planar, and a zero-length
+      // axis is no axis, so none of the three refuses an angle-only animation.
+      for (const id of ['svg-underflow', 'svg-zero-axis', 'svg-dot-zero']) {
+        expect(await page.locator(`[data-testid="${id}"]`).evaluate(el => el.getAnimations().length), id).toBeGreaterThan(0);
+        expect(await page.locator(`[data-testid="${id}"]`).evaluate(el => el.style.getPropertyValue('--exact-rotate-axis')), id).toBe('');
+      }
     } finally {
       await browser?.close(); server?.stop(true); rmSync(dir, { recursive: true, force: true });
     }
