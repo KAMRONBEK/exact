@@ -778,7 +778,7 @@ fn one_or(mut items: Vec<Node>, many: impl FnOnce(Vec<Node>) -> Node) -> Node {
 }
 
 /// A numeric token's value from its source text, as an `f64`.
-fn number_of(text: &str) -> f64 {
+pub(crate) fn number_of(text: &str) -> f64 {
     number(text.trim_start_matches(['\t', '\n', '\u{c}', '\r', ' '])).map_or(f64::NAN, |(n, _)| n)
 }
 
