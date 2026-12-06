@@ -474,7 +474,7 @@ pub(crate) fn check_component(
                     Ty::Unknown => Ty::Unknown,
                     _ => {
                         let t = infer(arg, scope, shapes).unwrap_or(Ty::Unknown);
-                        let t = crate::declared_argument(arg, j, &r.source, &t, scope, shapes)
+                        let t = crate::declared::argument(arg, j, &r.source, &t, scope, shapes)
                             .unwrap_or(t);
                         // Every write has now typed the slots; what is still
                         // `?` here has no plan type (a source's parameter

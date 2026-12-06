@@ -489,8 +489,8 @@ pub(super) fn pages_source(
         );
     };
     let mut params = Vec::with_capacity(args.len());
-    for arg in args {
-        params.push(match arg {
+    for (i, arg) in args.iter().enumerate() {
+        let literal = match arg {
             Expr::Number(..) => Ty::Number,
             Expr::Str(..) => Ty::String,
             Expr::Bool(..) => Ty::Bool,
@@ -504,7 +504,13 @@ pub(super) fn pages_source(
                     other.span(),
                 )
             }
-        });
+        };
+        // A declared `source`'s parameter types the literal it takes, so a
+        // member of its enum is that enum, as in a resource's call.
+        let scope = Scope::default();
+        params.push(
+            crate::declared::argument(arg, i, source, &literal, &scope, shapes).unwrap_or(literal),
+        );
     }
     let list = Ty::List(Box::new(Ty::String));
     record_source(ct, source, params, list, false, field.span, shapes)

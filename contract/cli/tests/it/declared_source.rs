@@ -248,3 +248,34 @@ component App
 "#;
     assert!(refused(wide_string).contains("type-source-declared"));
 }
+
+/// A route's `pages=` call and a resource's placeholder call take their
+/// arguments' types from the declared parameters, as a resource's own call
+/// does: a member of an enum parameter is that enum there too.
+#[test]
+fn pages_and_placeholder_calls_take_their_declared_parameter_types() {
+    let pages = |arg: &str| {
+        format!(
+            "source ids(kind: enum<\"a\", \"b\">) as shape string[]\n  url \"https://api.example.com/ids?k={{kind}}\"\n\nroutes nav\n  home \"/\"\n  item \"/item/:id\" render=build pages=ids({arg})\n\ncomponent App\n  view\n    text \"a\"\n"
+        )
+    };
+    if let Err(e) = contract::compile(&pages("\"a\"")) {
+        panic!("pages=ids(\"a\"): {} {}", e.id, e.message);
+    }
+    let message = refused(&pages("\"z\""));
+    assert!(message.contains("type-source-declared"), "{message}");
+    // A number or a bool is no member of the enum either.
+    let message = refused(&pages("1"));
+    assert!(message.contains("type-source-declared"), "{message}");
+
+    let placeholder = |arg: &str| {
+        format!(
+            "shape R\n  n: number\n\nsource search(kind: enum<\"a\", \"b\">) as shape R\n  url \"https://api.example.com/s?k={{kind}}\"\n\ncomponent App\n  resource r = search(\"a\") as shape R else search({arg})\n  view\n    text `${{r.n}}`\n"
+        )
+    };
+    if let Err(e) = contract::compile(&placeholder("\"b\"")) {
+        panic!("else search(\"b\"): {} {}", e.id, e.message);
+    }
+    let message = refused(&placeholder("\"z\""));
+    assert!(message.contains("type-source-declared"), "{message}");
+}
