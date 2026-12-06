@@ -639,10 +639,11 @@ impl Types {
 
 /// A source's argument. The seam's signature (LLP 1027 D2) is built from
 /// the call sites, so a literal `[]` or `none` (or `some(…)` of one) passed
-/// to a source has nothing to complete its `?` and is refused here, at the
-/// argument. Any other argument is inferred as it stands: a state a later
-/// action writes is `?` now and complete once every body has been checked,
-/// which the seam's final pass confirms.
+/// to a source with no declared parameter typing it has nothing to complete
+/// its `?` and is refused here, at the argument. Any other argument is
+/// inferred as it stands: a state a later action writes is `?` now and
+/// complete once every body has been checked, which the seam's final pass
+/// confirms.
 ///
 /// A declared parameter types the argument at `index` it accepts (`declared.rs`).
 pub(crate) fn source_argument(

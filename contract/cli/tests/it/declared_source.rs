@@ -279,3 +279,26 @@ fn pages_and_placeholder_calls_take_their_declared_parameter_types() {
     let message = refused(&placeholder("\"z\""));
     assert!(message.contains("type-source-declared"), "{message}");
 }
+
+#[test]
+fn a_resource_argument_whose_state_resolves_later_still_reports_branch_errors() {
+    let src = r#"shape R
+  n: number
+
+source search(kind: enum<"a", "b">) as shape R
+  url "https://api.example.com/s?k={kind}"
+
+component App
+  state pick = none
+  resource r = search(match pick { case some(v) => v, case none => "a" }) as shape R else empty()
+  action set(v)
+    pick = some(v)
+  view
+    column
+      button press=set(1)
+        text "Set"
+      text `${r.n}`
+"#;
+    let error = contract::compile(src).unwrap_err();
+    assert_eq!(error.id, "type-branches", "{}", error.message);
+}

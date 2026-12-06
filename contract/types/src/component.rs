@@ -357,17 +357,25 @@ pub(crate) fn check_component(
     let arms = super::checks::owned_scopes(c, &ct, types, resource_owners);
     for (i, r) in c.resources.iter().enumerate() {
         let Some(scope) = resource_scope(resource_owners, &arms, i, &scope) else {
-            resource_args.push(vec![Ty::Unknown; r.args.len()]);
+            resource_args.push(vec![false; r.args.len()]);
             continue;
         };
         let (each, errors) = crate::each::args_scope(r, scope, shapes);
         errors.into_iter().for_each(|e| sink.push(e));
         let scope = each.as_ref().unwrap_or(scope);
-        let args: Vec<Ty> = r
+        let args: Vec<bool> = r
             .args
             .iter()
             .enumerate()
-            .map(|(i, arg)| sink.keep(crate::source_argument(arg, i, &r.source, scope, shapes)))
+            .map(
+                |(i, arg)| match crate::source_argument(arg, i, &r.source, scope, shapes) {
+                    Ok(_) => true,
+                    Err(e) => {
+                        sink.push(e);
+                        false
+                    }
+                },
+            )
             .collect();
         resource_args.push(args);
     }
@@ -470,27 +478,33 @@ pub(crate) fn check_component(
                 .iter()
                 .zip(&resource_args[i])
                 .enumerate()
-                .map(|(j, (arg, before))| match before {
-                    Ty::Unknown => Ty::Unknown,
-                    _ => {
-                        let t = infer(arg, scope, shapes).unwrap_or(Ty::Unknown);
-                        let t = crate::declared::argument(arg, j, &r.source, &t, scope, shapes)
-                            .unwrap_or(t);
-                        // Every write has now typed the slots; what is still
-                        // `?` here has no plan type (a source's parameter
-                        // is not filled in by another site).
-                        if t != Ty::Unknown && !t.is_complete() {
-                            sink.push(TypeError {
-                                id: "type-cannot-infer",
-                                message: format!(
-                                    "cannot infer the type of this argument to `{}`: it is `{t}` after every write",
-                                    r.source
-                                ),
-                                span: arg.span(),
-                            });
-                        }
-                        t
+                .map(|(j, (arg, ok))| {
+                    if !ok {
+                        return Ty::Unknown;
                     }
+                    let t = match infer(arg, scope, shapes) {
+                        Ok(t) => t,
+                        Err(e) => {
+                            sink.push(e);
+                            return Ty::Unknown;
+                        }
+                    };
+                    let t = crate::declared::argument(arg, j, &r.source, &t, scope, shapes)
+                        .unwrap_or(t);
+                    // Every write has now typed the slots; what is still
+                    // `?` here has no plan type (a source's parameter
+                    // is not filled in by another site).
+                    if t != Ty::Unknown && !t.is_complete() {
+                        sink.push(TypeError {
+                            id: "type-cannot-infer",
+                            message: format!(
+                                "cannot infer the type of this argument to `{}`: it is `{t}` after every write",
+                                r.source
+                            ),
+                            span: arg.span(),
+                        });
+                    }
+                    t
                 })
                 .collect();
             let result = crate::each::answer(r, &ct.resources[i]);
