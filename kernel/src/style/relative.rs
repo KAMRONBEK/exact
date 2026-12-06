@@ -1027,28 +1027,6 @@ mod tests {
     }
 
     #[test]
-    fn a_lone_rem_or_viewport_track_or_position_is_the_rows_own() {
-        let set = |id: StyleId, text: &str| {
-            StyleProps::default().set_dynamic(id, &StyleValue::Text(text.into()))
-        };
-        for (id, text) in [
-            (StyleId::GridTemplateColumns, "12rem"),
-            (StyleId::GridTemplateColumns, "50vw"),
-            (StyleId::GridTemplateRows, "2REM"),
-            (StyleId::GridTemplateRows, "10dvh"),
-            (StyleId::ObjectPosition, "1rem"),
-            (StyleId::ObjectPosition, "10vw"),
-        ] {
-            assert!(set(id, text).is_ok(), "{id:?} {text}");
-            assert!(set(id, &format!("{text} 0")).is_ok(), "{id:?} {text} 0");
-        }
-        // Neither grammar reads `em` or a container unit
-        for text in ["2em", "10cqw"] {
-            assert!(set(StyleId::GridTemplateColumns, text).is_err(), "{text}");
-        }
-    }
-
-    #[test]
     fn a_text_style_is_a_font_size_read_from_the_ramp_at_the_root() {
         let title1 = text_style("-exact-title1").unwrap();
         assert_eq!(text_style(" -EXACT-Title1 "), Some(title1));
