@@ -436,6 +436,14 @@ impl StyleValue<'_> {
                 style, expected: "nonnegative finite length in points/px (percentage shape-margin is not implemented in exact2 v1)",
             });
         }
+        // CSS Text 3 §8.1: `letter-spacing: normal` adds no space between
+        // letters, as a zero does.
+        if style == StyleId::LetterSpacing
+            && matches!(self, StyleValue::Text(t)
+                if t.trim_matches(['\t', '\n', '\u{c}', '\r', ' ']).eq_ignore_ascii_case("normal"))
+        {
+            return Ok(0.0);
+        }
         // @ref LLP 1053 G3 — a row CSS gives no negative value refuses a
         // negative number, as it refuses a negative length written as text.
         if calc::nonnegative_row(style) {
