@@ -479,10 +479,15 @@ pub(crate) fn range_attrs(
                     return a.clone();
                 }
                 // A literal, negative or not, is its text at compile time; any
-                // other number is written at run time.
+                // other number is written at run time, as a template's
+                // `${n}`: a call named `toString` would be an app's `fn
+                // toString`, which shadows only the app's own calls.
                 let value = match super::values::numeric_literal(&a.value) {
                     Some(n) => Expr::Str(exact_num::js(n), a.value.span()),
-                    None => Expr::Call("toString".into(), vec![a.value.clone()], a.value.span()),
+                    None => Expr::Template(
+                        vec![contract_syntax::TemplatePart::Expr(a.value.clone())],
+                        a.value.span(),
+                    ),
                 };
                 contract_syntax::Attr { value, ..a.clone() }
             })

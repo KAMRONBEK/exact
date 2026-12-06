@@ -216,6 +216,62 @@ fn an_initializer_calls_the_roster_and_fns_not_states_of_that_name() {
     assert_eq!(e.id, "type-initializer-scope", "{}", e.message);
 }
 
+/// An app's `fn` named like a standard function shadows the app's own
+/// calls only. The calls the compiler writes for it stay the roster's:
+/// `path()`'s segment encoding and a number parameter's text, and the text
+/// of a bound number on a range, a `progress` or an ARIA range value.
+#[test]
+fn a_fn_named_like_a_standard_function_never_takes_the_compilers_own_calls() {
+    let plan = contract::compile(
+        r#"routes nav
+  home "/"
+  item "/item/:id/:n"
+
+fn encodeRouteSegment(s: string): string = "[" + s + "]"
+fn toString(n: number): string = "N"
+
+component App
+  state id = "a b"
+  state v = 3
+  state m = 10
+  view
+    column
+      text path("item", id, v) testId="path"
+      text encodeRouteSegment(id) testId="own"
+      text toString(v) testId="own-number"
+      progress value=v max=m testId="progress"
+      text "x" role="slider" aria-valuenow=v testId="slider"
+"#,
+    )
+    .unwrap();
+    let r = Runner::boot(
+        plan,
+        boxed(NoData),
+        Kernel::with_monospace(),
+        Default::default(),
+        "/",
+    )
+    .unwrap();
+    let prop = |id: &str, name: &str| {
+        let key = r.kernel().find_by_test_id(id)[0];
+        let node = r.kernel().node_by_key(key).unwrap();
+        node.props.iter().find_map(|(p, v)| match v {
+            PropValue::Str(s) if p.name() == name => Some(s.to_string()),
+            _ => None,
+        })
+    };
+    assert_eq!(prop("path", "text").as_deref(), Some("/item/a%20b/3"));
+    // The app's own calls are still its own.
+    assert_eq!(prop("own", "text").as_deref(), Some("[a b]"));
+    assert_eq!(prop("own-number", "text").as_deref(), Some("N"));
+    assert_eq!(prop("progress", "value").as_deref(), Some("3"));
+    assert_eq!(prop("progress", "max").as_deref(), Some("10"));
+    assert_eq!(
+        prop("slider", "accessibilityValueNow").as_deref(),
+        Some("3")
+    );
+}
+
 #[test]
 fn fn_dag_expansion_is_bounded_and_refused_promptly() {
     let mut distinct = String::from("fn f0(x: number): number = x\n");

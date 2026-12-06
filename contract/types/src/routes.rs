@@ -427,9 +427,12 @@ pub fn expand_path(
         }
         if segment.starts_with(':') {
             let arg = values.next().expect("arity checked");
+            // A number's text is a template's, `${n}`, not a call: an app's
+            // `fn toString` must not take it (lowering emits the roster's
+            // `encodeRouteSegment` around each value itself, for the same reason).
             let value = match infer(arg, scope, shapes)? {
                 ty if ty.is_string() => arg.clone(),
-                Ty::Number => Expr::Call("toString".into(), vec![arg.clone()], arg.span()),
+                Ty::Number => Expr::Template(vec![TemplatePart::Expr(arg.clone())], arg.span()),
                 ty => {
                     return err(
                         "type-argument",

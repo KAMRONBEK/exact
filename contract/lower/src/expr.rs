@@ -404,8 +404,7 @@ pub(crate) fn compile(
         }
         Expr::Call(name, args, span) => {
             if name == "path" && !l.fns.contains_key(name.as_str()) {
-                let template = l.path_expr(args, *span, scope)?;
-                return compile(l, asm, &template, scope, locals);
+                return l.path_call(asm, args, *span, scope, locals);
             }
             if !l.fns.contains_key(name.as_str())
                 && contract_types::strings::is_text_call(name, *span, scope, &l.types.shapes)

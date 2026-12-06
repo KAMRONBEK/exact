@@ -144,6 +144,49 @@ impl Lowerer<'_> {
             }
         })
     }
+
+    /// `path("route", args…)`: the route's text with each parameter's value
+    /// through the roster's `encodeRouteSegment`, called by the roster's
+    /// entry and never by name, so an app's `fn encodeRouteSegment`, which
+    /// shadows only the app's own calls, does not take the encoding over.
+    pub(crate) fn path_call(
+        &mut self,
+        asm: &mut Asm,
+        args: &[Expr],
+        span: Span,
+        scope: &Scope,
+        locals: &mut u16,
+    ) -> Result<Ty, LowerError> {
+        use contract_syntax::TemplatePart;
+        let template = self.path_expr(args, span, scope)?;
+        let Expr::Template(parts, _) = &template else {
+            unreachable!("expand_path builds a template");
+        };
+        if parts.iter().all(|p| matches!(p, TemplatePart::Text(_))) {
+            // No parameter: one constant, as any literal template.
+            return crate::expr::compile(self, asm, &template, scope, locals);
+        }
+        for (i, part) in parts.iter().enumerate() {
+            match part {
+                TemplatePart::Text(text) => {
+                    let id = self.b.str(text);
+                    asm.str(id);
+                }
+                TemplatePart::Expr(Expr::Call(_, value, _)) => {
+                    let [value] = value.as_slice() else {
+                        unreachable!("one value a segment");
+                    };
+                    crate::expr::compile(self, asm, value, scope, locals)?;
+                    asm.call(exact_plan::Stdlib::EncodeRouteSegment);
+                }
+                TemplatePart::Expr(_) => unreachable!("a segment is encoded"),
+            }
+            if i > 0 {
+                asm.simple(exact_plan::Opcode::Concat);
+            }
+        }
+        Ok(Ty::String)
+    }
 }
 
 /// Table-level external-entry defaults on `routes <slot>` (LLP 1038 D2/D8):
