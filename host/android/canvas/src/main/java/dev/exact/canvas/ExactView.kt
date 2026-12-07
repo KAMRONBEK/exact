@@ -970,6 +970,36 @@ class ExactView(context: Context, private val live: Boolean, private val onFirst
         }
     }
 
+    /** Op 28's props, words compared before they are decoded again. A native view's props come in every stream, and a
+     * map's markers make them hundreds of KB: decoding them a byte at a time on the main thread every stream (and
+     * [Natives.ensure] parsing them again) cost each frame of a sheet drag or a tab switch 10-30 ms on a phone. A
+     * string the view had last stream comes back as the same instance, so its parse is kept too. */
+    private val propsWords = HashMap<Int, IntArray>()
+    private val propsText = HashMap<Int, String>()
+    private fun nativeProps(id: Int, b: IntBuffer, at: Int, len: Int): String {
+        val words = (len + 3) / 4
+        val kept = len >= CACHED_PROPS
+        if (kept) {
+            val was = propsWords[id]
+            if (was != null && was.size == words) {
+                var same = true
+                for (k in 0 until words) if (b.get(at + k) != was[k]) { same = false; break }
+                if (same) propsText[id]?.let { return it }
+            }
+        }
+        val raw = IntArray(words)
+        for (k in 0 until words) raw[k] = b.get(at + k)
+        val bytes = ByteArray(len)
+        for (k in 0 until len) bytes[k] = (raw[k / 4] ushr (8 * (k % 4))).toByte()
+        val text = String(bytes)
+        if (kept) {
+            // Bounded: a page of many large-props views starts over rather than holding every one it ever drew.
+            if (propsWords.size >= 32 && !propsWords.containsKey(id)) { propsWords.clear(); propsText.clear() }
+            propsWords[id] = raw; propsText[id] = text
+        }
+        return text
+    }
+
     /** A new paint: what it announces made, then replayed by [onDraw]. */
     private fun applyStream(stream: IntBuffer) {
         nativeOrigins.publishing = true
@@ -1132,14 +1162,13 @@ class ExactView(context: Context, private val live: Boolean, private val onFirst
                 }
                 28 -> {
                     val id = b.get(i + 1); val kind = b.get(i + 2) and 255; val len = b.get(i + 15)
-                    val bytes = ByteArray(len)
-                    for (k in 0 until len) bytes[k] = (b.get(i + 16 + k / 4) ushr (8 * (k % 4))).toByte()
+                    val props = nativeProps(id, b, i + 16, len)
                     val scale = Device.scale(context)
                     val w = Math.round(f(b, i + 5) * scale); val h = Math.round(f(b, i + 6) * scale)
                     if (ingestRow == 0) unrowedSeen.add(id)
                     // A hosted text field (kind 4) is not the stream's to make: exact2 says its fields apart ([Fields]),
                     // and the stream says only that it draws one.
-                    if (kind == 4) fields?.drawn(id) else natives?.ensure(id, kind, w, h, String(bytes), ingestRow,
+                    if (kind == 4) fields?.drawn(id) else natives?.ensure(id, kind, w, h, props, ingestRow,
                         b.get(i + 2) and 256 != 0, if (slotOwner < 0) -1 - slotOwner else null, b.get(i + 2) and 512 != 0)
                     i += 16 + (len + 3) / 4
                 }
@@ -1495,3 +1524,6 @@ class ExactView(context: Context, private val live: Boolean, private val onFirst
         slotOwner = outer; ingestRow = outerRow; rowW = outerW; rowH = outerH
     }
 }
+
+/** Props at least this long (a map's markers) are kept per view and compared before they are decoded again. */
+internal const val CACHED_PROPS = 4096

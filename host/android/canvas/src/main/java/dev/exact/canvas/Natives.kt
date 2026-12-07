@@ -564,6 +564,16 @@ class Natives internal constructor(
     private var nodes: Map<Int, RenderNode>? = null
     fun snapshot(): Map<Int, RenderNode> = nodes ?: elements.mapValues { it.value.node }.also { nodes = it }
 
+    /** Each large-props view's last props and their parse: the same string again (ExactView hands an unchanged one
+     * back as the same instance) is not parsed again, on the main thread, every stream. */
+    private val parsedProps = HashMap<Int, Pair<String, JSONObject>>()
+    private fun parsed(id: Int, props: String): JSONObject {
+        parsedProps[id]?.let { (text, json) -> if (text === props) return json }
+        val json = JSONObject(props)
+        if (props.length >= CACHED_PROPS) parsedProps[id] = props to json else parsedProps.remove(id)
+        return json
+    }
+
     /** Op 28 seen while ingesting a stream: make or update the element; [row] draws it (0: not in a row). */
     fun ensure(id: Int, kind: Int, w: Int, h: Int, props: String, row: Int, fullWindow: Boolean = false, layer: Int? = null,
                hidden: Boolean = false) {
@@ -575,7 +585,7 @@ class Natives internal constructor(
             return
         }
         if (kind == 3) liveCanvases.add(id)
-        val json = if (kind in 0..2) JSONObject(props) else null
+        val json = if (kind in 0..2) parsed(id, props) else null
         // A top-level WebView cannot enforce an iframe's sandbox (LLP 1020 D2); a partitioned one is refused by [Partitions].
         if (kind == 1 && json?.isNull("sandbox") == false && json.partition() == null) {
             elements[id]?.let { release(it, reuse = false) }
@@ -1383,6 +1393,7 @@ class Natives internal constructor(
 
     private fun release(e: Element, reuse: Boolean = true, forget: Boolean = true) {
         elements.remove(e.id)
+        parsedProps.remove(e.id)
         if (frameElements.remove(e) && frameElements.isEmpty()) origins?.tracksFrames = false
         e.browser?.close()
         nodes = null
