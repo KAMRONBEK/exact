@@ -848,7 +848,7 @@ fn angle(token: &str) -> Option<f32> {
     .into_iter()
     .find_map(|(unit, scale)| lower.strip_suffix(unit).map(|n| (n, scale)))
     .unwrap_or((lower.as_str(), 0.0));
-    let n = exact_num::parse_f32(number).ok()?;
+    let n = css_f32(number)?;
     // A unitless angle is only zero.
     let deg = if per_degree == 0.0 {
         (n == 0.0).then_some(0.0)?
@@ -1020,11 +1020,11 @@ fn position(words: &[&str]) -> Result<[Length; 2], &'static str> {
             "center" => (Length::Percent(50.0), true, true),
             other => {
                 let length = if let Some(p) = other.strip_suffix('%') {
-                    Length::Percent(exact_num::parse_f32(p).ok()?)
+                    Length::Percent(css_f32(p)?)
                 } else if let Some(px) = other.strip_suffix("px") {
-                    Length::Px(exact_num::parse_f32(px).ok()?)
+                    Length::Px(css_f32(px)?)
                 } else {
-                    (exact_num::parse_f32(other).ok()? == 0.0).then_some(Length::Px(0.0))?
+                    (css_f32(other)? == 0.0).then_some(Length::Px(0.0))?
                 };
                 match length {
                     Length::Px(n) | Length::Percent(n) if !n.is_finite() => return None,
@@ -1061,7 +1061,7 @@ fn stops(args: &[&str], conic: bool) -> Result<Vec<Stop>, &'static str> {
     // A conic stop's position may be an angle: its share of the turn.
     let percent = |w: &str| -> Option<f32> {
         if let Some(p) = w.strip_suffix('%') {
-            return exact_num::parse_f32(p).ok();
+            return css_f32(p);
         }
         conic.then(|| angle(w)).flatten().map(|deg| deg / 3.6)
     };
@@ -1102,9 +1102,9 @@ fn stops(args: &[&str], conic: bool) -> Result<Vec<Stop>, &'static str> {
                 (n, StopUnit::Percent)
             } else if !conic {
                 let n = if let Some(px) = w.strip_suffix("px") {
-                    exact_num::parse_f32(px).ok()
+                    css_f32(px)
                 } else {
-                    exact_num::parse_f32(w).ok().filter(|n| *n == 0.0)
+                    css_f32(w).filter(|n| *n == 0.0)
                 }.filter(|n| n.is_finite())
                     .ok_or("a stop's position is a percentage or a px length (or unitless zero); other lengths are not implemented")?;
                 (n, StopUnit::Px)
@@ -1166,13 +1166,21 @@ fn fix_up(stops: &mut [Stop]) {
     }
 }
 
+/// A number token as an `f32`: CSS Syntax 3 §4.3.12's grammar first (a `.`
+/// needs a digit after it; `inf` and `nan` are words), because Rust's float
+/// reader takes `5.`, `inf` and `nan`, which no browser reads as numbers.
+fn css_f32(text: &str) -> Option<f32> {
+    crate::style::parse_css_number(text)?;
+    exact_num::parse_f32(text).ok()
+}
+
 fn is_position(word: &str) -> bool {
     let lower = word.to_ascii_lowercase();
     let number = lower
         .strip_suffix('%')
         .or_else(|| lower.strip_suffix("px"))
         .unwrap_or(&lower);
-    exact_num::parse_f32(number).is_ok()
+    css_f32(number).is_some()
 }
 
 #[cfg(test)]
