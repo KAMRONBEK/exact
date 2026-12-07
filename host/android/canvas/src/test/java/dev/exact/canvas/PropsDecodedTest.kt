@@ -100,6 +100,57 @@ class PropsDecodedTest {
         assertEquals(2, cache.decodes)
     }
 
+    @Test fun aLengthThatChangesWithinTheSameWordIsNotTakenForTheSameProps() {
+        // 4097 and 4098 bytes are both 1025 words, and the extra byte is a 0 the last word already held as padding.
+        val a = props(4097)
+        assertEquals(a, decode(1, a))
+        val longer = a + "\u0000"
+        assertEquals(4098, longer.toByteArray().size)
+        assertEquals(longer, decode(1, longer))
+        assertEquals(2, cache.decodes)
+        // And back to the shorter, which is decoded again and not served as the longer.
+        assertEquals(a, decode(1, a))
+        assertEquals(3, cache.decodes)
+    }
+
+    @Test fun paddingPastTheLengthInTheLastWordIsNotPartOfTheProps() {
+        val a = props(4097)
+        val (b1, len) = words(a)
+        val (b2, _) = words(a)
+        // The stream may leave anything in the last word's bytes past the props' end.
+        val last = 3 + (len + 3) / 4 - 1
+        b2.put(last, b2.get(last) or (0x5A shl 8) or (0x7E shl 16) or (0x33 shl 24))
+        val first = cache.decode(1, b1, 3, len)
+        assertSame(first, cache.decode(1, b2, 3, len))
+        assertEquals(1, cache.decodes)
+    }
+
+    @Test fun theViewThatWasUsedLeastRecentlyIsTheOneDropped() {
+        val texts = (0 until 9).map { props(5000, 'a' + it) }
+        for (id in 0 until 8) decode(id, texts[id])
+        assertEquals(8, cache.decodes)
+        // View 0 is the oldest; a hit makes it the newest.
+        assertSame(decode(0, texts[0]), decode(0, texts[0]))
+        assertEquals(8, cache.decodes)
+        // A ninth view drops view 1, not the hot view 0.
+        decode(8, texts[8])
+        assertEquals(9, cache.decodes)
+        decode(0, texts[0])
+        assertEquals(9, cache.decodes)
+        decode(1, texts[1])
+        assertEquals(10, cache.decodes)
+    }
+
+    @Test fun clearForgetsEveryView() {
+        val text = props(5000)
+        val json = cache.parse(1, decode(1, text))
+        cache.clear()
+        decode(1, text)
+        assertEquals(2, cache.decodes)
+        assertNotSame(json, cache.parse(1, decode(1, text)))
+        assertEquals(2, cache.parses)
+    }
+
     @Test fun smallPropsAreDecodedAndParsedEveryTimeAndKeepNothing() {
         val text = props(CACHED_PROPS - 1)
         val first = cache.parse(1, decode(1, text))

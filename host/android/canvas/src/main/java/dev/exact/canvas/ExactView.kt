@@ -550,7 +550,7 @@ class ExactView(context: Context, private val live: Boolean, private val onFirst
         viewTreeObserver.removeOnPreDrawListener(bootDraw)
         presents.detach(); viewTreeObserver.removeOnDrawListener(warmer)
         running(false, host = false)
-        stopMainWakes()
+        stopMainWakes(); propsDecoded.clear()
         scrolling.stopped()
         val frames = android.view.Choreographer.getInstance()
         for (callback in listOf(laterFrame, regroupFrame, turn, sampler, holder)) frames.removeFrameCallback(callback)
@@ -1130,15 +1130,17 @@ class ExactView(context: Context, private val live: Boolean, private val onFirst
                 }
                 28 -> {
                     val id = b.get(i + 1); val kind = b.get(i + 2) and 255; val len = b.get(i + 15)
-                    val props = propsDecoded.decode(id, b, i + 16, len)
                     val scale = Device.scale(context)
                     val w = Math.round(f(b, i + 5) * scale); val h = Math.round(f(b, i + 6) * scale)
                     if (ingestRow == 0) unrowedSeen.add(id)
                     // A hosted text field (kind 4) is not the stream's to make: exact2 says its fields apart ([Fields]),
                     // and the stream says only that it draws one.
-                    if (kind == 4) fields?.drawn(id) else natives?.ensure(id, kind, w, h, props, ingestRow,
-                        b.get(i + 2) and 256 != 0, if (slotOwner < 0) -1 - slotOwner else null, b.get(i + 2) and 512 != 0,
-                        parse = { propsDecoded.parse(id, it) })
+                    if (kind == 4) fields?.drawn(id) else {
+                        val props = propsDecoded.decode(id, b, i + 16, len)
+                        natives?.ensure(id, kind, w, h, props, ingestRow, b.get(i + 2) and 256 != 0,
+                            if (slotOwner < 0) -1 - slotOwner else null, b.get(i + 2) and 512 != 0,
+                            parse = { propsDecoded.parse(id, it) })
+                    }
                     i += 16 + (len + 3) / 4
                 }
                 26 -> {

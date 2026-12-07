@@ -18,16 +18,20 @@ private const val KEPT_VIEWS = 8
  * A view's props of [CACHED_PROPS] or more are kept as the stream's own words, and a stream whose words are the same
  * gets the same [String] and its parse back. The key is the words themselves (compared one by one), not the view's id
  * or the buffer's identity, so a view recycled for another node, one removed and made again, and props that change
- * by one byte at the same length all decode afresh when they differ and share nothing when they do not. Shorter props
- * take the plain path and keep nothing.
+ * by one byte, at the same length or the same word count, all decode afresh when they differ and share nothing when
+ * they do not. Shorter props take the plain path and keep nothing.
  *
  * The [JSONObject] handed back is shared between streams: it is only read. Used on the main thread, where a stream is
  * ingested, and not safe elsewhere.
  */
 internal class PropsDecoded {
-    private class Kept(val words: IntArray, val text: String) { var json: JSONObject? = null }
+    private class Kept(val len: Int, val words: IntArray, val text: String) { var json: JSONObject? = null }
 
-    private val kept = LinkedHashMap<Int, Kept>()
+    /** Least recently used first: a hit moves a view to the end, and one more than [KEPT_VIEWS] drops the first. */
+    private val kept = LinkedHashMap<Int, Kept>(16, 0.75f, true)
+
+    /** Forgets every view's props, as a view leaving the window should. */
+    fun clear() = kept.clear()
 
     /** How many times props were decoded to text, and how many times text was parsed, for the tests. */
     var decodes = 0
@@ -43,15 +47,21 @@ internal class PropsDecoded {
             decodes++
             return text(len) { b.get(at + it) }
         }
+        // The last word's bytes past [len] are padding, whatever the stream left there: not part of the props.
+        val last = words - 1
+        val mask = if (len % 4 == 0) -1 else (1 shl 8 * (len % 4)) - 1
         val was = kept[id]
-        if (was != null && was.words.size == words) {
+        if (was != null && was.len == len) {
             var same = true
-            for (k in 0 until words) if (b.get(at + k) != was.words[k]) { same = false; break }
+            for (k in 0 until words) {
+                val w = if (k == last) b.get(at + k) and mask else b.get(at + k)
+                if (w != was.words[k]) { same = false; break }
+            }
             if (same) return was.text
         }
-        val raw = IntArray(words) { b.get(at + it) }
+        val raw = IntArray(words) { if (it == last) b.get(at + it) and mask else b.get(at + it) }
         decodes++
-        val now = Kept(raw, text(len) { raw[it] })
+        val now = Kept(len, raw, text(len) { raw[it] })
         if (was == null && kept.size >= KEPT_VIEWS) kept.remove(kept.keys.first())
         kept.remove(id)
         kept[id] = now
@@ -69,6 +79,6 @@ internal class PropsDecoded {
     private inline fun text(len: Int, word: (Int) -> Int): String {
         val bytes = ByteArray(len)
         for (k in 0 until len) bytes[k] = (word(k / 4) ushr (8 * (k % 4))).toByte()
-        return String(bytes)
+        return String(bytes, Charsets.UTF_8)
     }
 }
