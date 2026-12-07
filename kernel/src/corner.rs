@@ -156,8 +156,10 @@ fn corner(word: &str) -> Result<Corner, &'static str> {
         // Through exact-num, never `str::parse`: std's float reader (its
         // tables) would ride every web core, since every style write can
         // reach this check (QUEUE: core crates read numbers through it).
-        n => exact_num::parse_f32(n)
-            .ok()
+        // The token must first be a CSS number (`2.`, `1e` and `1.e2` are
+        // not), which exact-num alone does not check.
+        n => crate::style::parse_css_number(n)
+            .and_then(|_| exact_num::parse_f32(n).ok())
             .filter(|k| k.is_finite())
             .ok_or("superellipse() takes a number, infinity or -infinity")?,
     };
@@ -330,3 +332,4 @@ pub fn apple_radius_limit(width: f32, height: f32) -> f32 {
 
 #[cfg(test)]
 mod tests;
+

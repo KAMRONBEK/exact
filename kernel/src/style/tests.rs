@@ -1134,3 +1134,20 @@ fn letter_spacing_takes_normal_as_no_added_space() {
             .is_err());
     }
 }
+
+/// Chromium 159 `CSS.supports("shape-margin", ...)`.
+#[test]
+fn shape_margin_reads_a_css_number_and_stays_nonnegative() {
+    let margin = |text: &str| StyleValue::Text(text.into()).f32(StyleId::ShapeMargin);
+    assert_eq!(margin("5px").unwrap(), 5.0);
+    assert_eq!(margin(".5px").unwrap(), 0.5);
+    assert_eq!(margin("+.5px").unwrap(), 0.5);
+    assert_eq!(margin("1e2px").unwrap(), 100.0);
+    assert_eq!(margin("1e-50px").unwrap(), 0.0);
+    assert_eq!(margin("-0px").unwrap(), 0.0);
+    for text in [
+        "5.px", "1.e2px", "1epx", "1e+px", "+px", "infpx", "nanpx", "-1px", "-1e-50px",
+    ] {
+        assert!(margin(text).is_err(), "{text}");
+    }
+}

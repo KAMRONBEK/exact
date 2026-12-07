@@ -427,7 +427,13 @@ impl StyleValue<'_> {
                 StyleValue::Text(s) => s
                     .trim()
                     .strip_suffix("px")
-                    .and_then(|s| exact_num::parse_f32(s).ok()),
+                    // A CSS number first, and nonnegative before it rounds to f32
+                    // (`-1e-50px` is negative, not `-0`).
+                    .and_then(|s| {
+                        parse_css_number(s)
+                            .filter(|n| *n >= 0.0)
+                            .and_then(|_| exact_num::parse_f32(s).ok())
+                    }),
                 _ => None,
             };
             return value.filter(|n| n.is_finite() && *n >= 0.0).ok_or(StyleValueError::WrongKind {

@@ -167,3 +167,36 @@ fn a_scoop_is_the_round_corner_turned_inside_out() {
         }
     }
 }
+
+/// Chromium 159 `CSS.supports("corner-shape", ...)`: the argument is a CSS
+/// number token, so a trailing point, a bare `e` and an `inf` are refused.
+#[test]
+fn superellipse_reads_its_number_as_a_css_number() {
+    for text in [
+        "2",
+        "2.5",
+        ".5",
+        "+.5",
+        "-0",
+        "1e2",
+        "1E+2",
+        "1e-400",
+        "-.5e-3",
+        "infinity",
+        "-infinity",
+    ] {
+        assert!(
+            CornerShape::check(&format!("superellipse({text})")).is_ok(),
+            "{text}"
+        );
+    }
+    for text in [
+        "2.", "-2.", "1.e2", "1e", "1e+", "+", ".", "inf", "-inf", "nan", "0x10", "1_0", "5.deg",
+        "2px",
+    ] {
+        assert!(
+            CornerShape::check(&format!("superellipse({text})")).is_err(),
+            "{text}"
+        );
+    }
+}
