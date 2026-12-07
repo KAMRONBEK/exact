@@ -851,7 +851,7 @@ fn angle(token: &str) -> Option<f32> {
     let n = css_f32(number)?;
     // A unitless angle is only zero.
     let deg = if per_degree == 0.0 {
-        (n == 0.0).then_some(0.0)?
+        css_zero(number).then_some(0.0)?
     } else {
         n * per_degree
     };
@@ -1024,7 +1024,8 @@ fn position(words: &[&str]) -> Result<[Length; 2], &'static str> {
                 } else if let Some(px) = other.strip_suffix("px") {
                     Length::Px(css_f32(px)?)
                 } else {
-                    (css_f32(other)? == 0.0).then_some(Length::Px(0.0))?
+                    css_f32(other)?;
+                    css_zero(other).then_some(Length::Px(0.0))?
                 };
                 match length {
                     Length::Px(n) | Length::Percent(n) if !n.is_finite() => return None,
@@ -1104,7 +1105,7 @@ fn stops(args: &[&str], conic: bool) -> Result<Vec<Stop>, &'static str> {
                 let n = if let Some(px) = w.strip_suffix("px") {
                     css_f32(px)
                 } else {
-                    css_f32(w).filter(|n| *n == 0.0)
+                    css_f32(w).filter(|_| css_zero(w))
                 }.filter(|n| n.is_finite())
                     .ok_or("a stop's position is a percentage or a px length (or unitless zero); other lengths are not implemented")?;
                 (n, StopUnit::Px)
@@ -1172,6 +1173,12 @@ fn fix_up(stops: &mut [Stop]) {
 fn css_f32(text: &str) -> Option<f32> {
     crate::style::parse_css_number(text)?;
     exact_num::parse_f32(text).ok()
+}
+
+/// Whether a unitless number is zero as CSS reads it. An f32 underflow is not:
+/// `1e-50` is a number, not the unitless zero a length or angle allows.
+fn css_zero(text: &str) -> bool {
+    crate::style::parse_css_number(text) == Some(0.0)
 }
 
 fn is_position(word: &str) -> bool {

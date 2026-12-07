@@ -760,6 +760,9 @@ fn a_gradient_number_is_a_css_number() {
         "radial-gradient(at 5.px 0px, red, blue)",
         "radial-gradient(at 5.% 0%, red, blue)",
         "radial-gradient(at 0. 0, red, blue)",
+        "linear-gradient(1e-50, red, blue)",
+        "linear-gradient(red 1e-46, blue)",
+        "radial-gradient(at 1e-46 0, red, blue)",
     ] {
         assert!(BackgroundImage::check(bad).is_err(), "{bad}");
         assert!(BackgroundImage::parse(bad).is_none(), "{bad}");
@@ -772,6 +775,10 @@ fn a_gradient_number_is_a_css_number() {
         "conic-gradient(red 5.5deg, blue)",
         "radial-gradient(circle 5.5px at .5px 0, red, blue)",
         "radial-gradient(at 50.5% 0%, red, blue)",
+        "linear-gradient(1e-50deg, red, blue)",
+        "linear-gradient(0, red, blue)",
+        "linear-gradient(-0, red, blue)",
+        "linear-gradient(0.0, red, blue)",
     ] {
         assert!(BackgroundImage::check(good).is_ok(), "{good}");
     }
