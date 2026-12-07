@@ -241,8 +241,30 @@ routes nav
 // replaces it once the page shows, so a moved page and a trailing slash land on their page.
 fn inSidebar(nav: Nav, route: string): bool = nav.groups.filter(g => g.items.filter(i => i.route == route).length > 0).length > 0
 
+shape ShownPage
+  key: string
+  page: Page
+  missing: bool
+  failed: bool
+  ready: bool
+  home: bool
+  holding: bool
+
 component App
   resource page = loadPage(top(nav).name) as shape Page else empty()
+  // While the next page's module downloads, keep the already-mounted outgoing route in place so the detail pane
+  // swaps directly from the outgoing page to the incoming one without clearing to blank or remounting stale content.
+  // Passing `page` through `shown` keeps the retiring column's `for` loop from diffing against the incoming page.
+  state heldId = -1
+  state heldSlug = ""
+  derive pageReady = top(nav).name != "notfound" and not failed(page) and page.slug == top(nav).name
+  derive holding = top(nav).name != "notfound" and not failed(page) and not pageReady and heldSlug != "" and heldSlug == page.slug
+  derive shownKey = holding ? `${heldId}` : `${top(nav).id}`
+  derive shownMissing = not holding and top(nav).name == "notfound"
+  derive shownFailed = not holding and failed(page)
+  derive shownReady = holding or pageReady
+  derive shownHome = holding ? heldSlug == "home" : top(nav).name == "home"
+  derive shown = ShownPage(key=shownKey, page=page, missing=shownMissing, failed=shownFailed, ready=shownReady, home=shownHome, holding=holding)
   resource site = loadNav() as shape Nav else empty()
   // Which chrome a reader can reach: the CSS clamp() layout draws it, and these keep what it hides
   // out of the tab order and the accessibility tree.
@@ -252,8 +274,8 @@ component App
   // The tab that holds the page; a route no tab holds (the not-found page) is shown under Home.
   derive tab = site.tabs.filter(t => t.routes.includes(top(nav).name)).map(t => t.id).concat(["home"]).slice(0, 1).join("")
   derive roomy = viewport.width >= roomyFrom()
-  derive hasRail = roomy and top(nav).name != "notfound" and not failed(page) and page.slug != "home"
-  derive steady = viewport.width >= (page.slug == "home" ? steadyHomeFrom() : (hasRail ? steadyRoomyFrom() : steadyArticleFrom()))
+  derive hasRail = roomy and not shownMissing and not shownFailed and shownReady and not shownHome
+  derive steady = viewport.width >= (shownHome ? steadyHomeFrom() : (hasRail ? steadyRoomyFrom() : steadyArticleFrom()))
   resource moved = resolveMoved(top(nav).name == "notfound" ? top(nav).url : "") as shape Moved else empty()
   mutation markdown as shape Markdown then copyFetched
   mutation address as shape Address then copyAddress
@@ -264,7 +286,7 @@ component App
   state term = ""
   state chosen = 0
   derive tabTitle = site.tabs.filter(t => t.id == tab).map(t => t.title).join("")
-  resource results = searchDocs(term, page.section, tabTitle) as shape SearchSection[] else empty()
+  resource results = searchDocs(term, term == "" ? "" : (pageReady ? page.section : ""), term == "" ? "" : tabTitle) as shape SearchSection[] else empty()
   derive hits = query.trim().length == 1 ? [] : results.map(s => s.hits).flat()
   derive searching = query.trim().length >= 2 and (query.trim() != term or pending(results))
   state menu = false
@@ -285,7 +307,7 @@ component App
   state voted = ""
   state active = ""
   state visible: string[] = []
-  derive from = page.movedFrom.includes(searchParam(top(nav), "from")) ? searchParam(top(nav), "from") : ""
+  derive from = pageReady and page.movedFrom.includes(searchParam(top(nav), "from")) ? searchParam(top(nav), "from") : ""
   derive slashless = top(nav).name == "notfound" and top(nav).url.length > 1 and top(nav).url.endsWith("/") ? top(nav).url.slice(0, top(nav).url.length - 1) : ""
   derive destination = moved.go != "" ? moved.go : slashless
   state askedTool = ""
@@ -343,6 +365,9 @@ component App
           let sameRoute = top(go(nav, target.url)).name == top(nav).name
           openPage(target.url)
           if sameRoute and (failed(page) or pending(page))
+            if failed(page)
+              heldId = -1
+              heldSlug = ""
             refresh page
       case none
         navigationError = "The destination could not be resolved."
@@ -353,6 +378,12 @@ component App
     menu = false
     let next = go(nav, url)
     if top(next).id != top(nav).id
+      if pageReady
+        heldId = top(nav).id
+        heldSlug = page.slug
+      else if top(nav).name == "notfound" or failed(page)
+        heldId = -1
+        heldSlug = ""
       copied = false
       linked = false
       copiedId = ""
@@ -384,19 +415,24 @@ component App
     linked = false
     copies = copies + 1
   action vote(answer: string)
-    voted = answer
+    if pageReady
+      voted = answer
   action retryPage
+    heldId = -1
+    heldSlug = ""
     refresh page
   action toggle(id: string)
     opened = opened.includes(id) ? opened.filter(x => x != id) : opened.concat([id])
   action pick(set: string, id: string)
     opened = opened.filter(x => not x.startsWith(`${set}|`)).concat([id])
   action copyMarkdown
-    awaitedCopy = "markdown"
-    send markdown = fetchMarkdown(top(nav).name)
+    if pageReady
+      awaitedCopy = "markdown"
+      send markdown = fetchMarkdown(top(nav).name)
   action copyLink
-    awaitedCopy = "link"
-    send address = pageAddress(page.path)
+    if pageReady
+      awaitedCopy = "link"
+      send address = pageAddress(page.path)
   action copyAddress
     if awaitedCopy == "link"
       awaitedCopy = ""
@@ -410,13 +446,14 @@ component App
         case none
           linked = false
   action seen(id: string, entry: IntersectionObserverEntry)
-    let now = entry.isIntersecting ? (visible.includes(id) ? visible : visible.concat([id])) : visible.filter(x => x != id)
-    visible = now
-    match first(page.toc.filter(t => now.includes(t.href.slice(1))))
-      case some(t)
-        active = t.href.slice(1)
-      case none
-        visible = now
+    if pageReady
+      let now = entry.isIntersecting ? (visible.includes(id) ? visible : visible.concat([id])) : visible.filter(x => x != id)
+      visible = now
+      match first(page.toc.filter(t => now.includes(t.href.slice(1))))
+        case some(t)
+          active = t.href.slice(1)
+        case none
+          visible = now
   action copyFetched
     if awaitedCopy == "markdown"
       awaitedCopy = ""
@@ -487,27 +524,31 @@ component App
     menu = not menu
   action redirect(entry: IntersectionObserverEntry)
     if entry.isIntersecting and destination != ""
+      heldId = -1
+      heldSlug = ""
       nav = replace(nav, destination)
   view
-    view navigationKey=`${top(nav).id}` navigationBack="back" navigate=follow viewport-fit="cover" width="100%" height="100%" background-color="var(--color-background-default)" font-family="var(--font-sans)" color="var(--color-text-default)"
-      for e in [top(nav)] key=e.id
+    view navigationKey=shownKey navigationBack="back" navigate=follow viewport-fit="cover" width="100%" height="100%" background-color="var(--color-background-default)" font-family="var(--font-sans)" color="var(--color-text-default)"
+      for slot in [shown] key=slot.key
         // Under `viewport-fit="cover"` the backgrounds reach the screen's edges, beside the sensor housing and under the
         // home indicator. The route clears no safe area: each box that holds text or controls pads by its own inset.
         // `border-box` keeps the route's padding for the top bar inside the window's height where the shell gives a
         // document-scrolled route `min-height: 100%`.
-        column navigationKey=`${e.id}` navigationScroll=`page-${e.id}` navigationBar="none" position="absolute" inset=0 box-sizing="border-box" overflow-x="clip" inert=(menu and not wide) -exact-safe-area-ignore="container"
+        column navigationKey=shownKey navigationScroll=`page-${slot.key}` navigationBar="none" position="absolute" inset=0 box-sizing="border-box" overflow-x="clip" inert=(menu and not wide) -exact-safe-area-ignore="container"
           padding-top=below(wideFrom(), "57px")
-          if e.name == "notfound"
-            head title=`${page.title} - ${site.siteName}` description=page.description image=site.shareImage status=404
+          if slot.missing
+            head title=`Page Not Found - ${site.siteName}` description="No page of the Exact docs is at this address." image=site.shareImage status=404
             if destination != ""
               view intersect=redirect height=1 testId="redirect"
-          else
-            head title=(page.path == "/" ? site.homeTitle : `${page.headTitle} - ${site.siteName}`) description=page.description image=site.shareImage canonical=page.canonical
+          else if slot.failed
+            head title=`This page didn't load - ${site.siteName}` image=site.shareImage
+          else if slot.ready
+            head title=(slot.page.path == "/" ? site.homeTitle : `${slot.page.headTitle} - ${site.siteName}`) description=(slot.holding ? "" : slot.page.description) image=site.shareImage canonical=(slot.holding ? "" : slot.page.canonical)
           // A heading a link scrolls to, and the focused control, stop below the top bar, or in the wide layout below the frame
-          scroll document id=`page-${e.id}` flex=1 min-width=0
+          scroll document id=`page-${slot.key}` flex=1 min-width=0
             scroll-padding-top=`max(17px, ${below(wideFrom(), "58px")})`
             margin=`${atLeast(wideFrom(), "16px")} ${atLeast(wideFrom(), "16px")} ${atLeast(wideFrom(), "16px")} 0`
-            Article(page=page, nav=site, missing=(e.name == "notfound"), failed=failed(page), retry=retryPage, url=top(nav).url, moved=moved.to, suggestions=moved.suggestions, from=from, opened=opened, toggle=toggle, pick=pick, seen=seen, active=active, copyMarkdown=copyMarkdown, copied=copied, copyLink=copyLink, linked=linked, copiedId=copiedId, copyBlock=copyBlock, voted=voted, vote=vote, roomy=roomy, sidebar=sidebar, sliding=sliding, steady=steady, still=still, year=site.year, theme=theme, chooseTheme=chooseTheme)
+            Article(page=slot.page, nav=site, missing=slot.missing, failed=slot.failed, ready=slot.ready, home=slot.home, retry=retryPage, url=top(nav).url, moved=moved.to, suggestions=moved.suggestions, from=from, opened=opened, toggle=toggle, pick=pick, seen=seen, active=active, copyMarkdown=copyMarkdown, copied=copied, copyLink=copyLink, linked=linked, copiedId=copiedId, copyBlock=copyBlock, voted=voted, vote=vote, roomy=roomy, sidebar=sidebar, sliding=sliding, steady=steady, still=still, year=site.year, theme=theme, chooseTheme=chooseTheme)
       // The article's border and corners, and the screen's background outside them, fixed over the page. The page's
       // background is the article's, so scrolling past either end moves only the article's text. In the narrow layout
       // the box is larger than the window, so its edges, and what lies outside them, are off-screen.

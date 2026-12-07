@@ -164,6 +164,8 @@ export const LOCAL_NETWORK_LINE = /^([ \t]*net\.(?:fetch|websocket)[ \t]+local-n
  * drive's fixture on this machine stands in for a device on the LAN. A production build's lines stay as written,
  * and its bake refuses the word. */
 export const developmentLocalNetwork = (spec, env=process.env) => developmentTrust(env) ? spec.replace(LOCAL_NETWORK_LINE, '$1 development') : spec;
+/** Effective TypeScript grants from a configured stage, with development local-network promotion. */
+export const effectiveGrants = (stage, parse, env=process.env) => developmentLocalNetwork(String(staticFacts(readFileSync(resolve(stage, 'app.ts'), 'utf8'), parse).grants ?? ''), env);
 
 /** Whether an origin's host is a private-network address: RFC 1918 IPv4, link-local IPv4 (RFC 3927),
  * unique-local IPv6 (fc00::/7, RFC 4193) or link-local IPv6 (fe80::/10, RFC 4291). */

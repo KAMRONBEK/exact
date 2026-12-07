@@ -741,3 +741,46 @@ test('JS router leaves out a deep link ancestor an earlier route names (exact-ro
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('matchPattern preserves declaration order across static and parameterized routes and rejects trailing slashes', async () => {
+  const { matchPattern } = await import('./route-pattern.js');
+  const table = [
+    { name: 'home', pattern: '/', notfound: false },
+    { name: 'before', pattern: '/items/new', notfound: false },
+    { name: 'param', pattern: '/items/:id', notfound: false },
+    { name: 'after', pattern: '/items/edit', notfound: false },
+    { name: 'dup', pattern: '/items/new', notfound: false },
+    { name: 'nf', pattern: '', notfound: true },
+  ];
+  const bound = [];
+  expect(matchPattern(table, '/')).toBe(0);
+  expect(matchPattern(table, '/?a=1')).toBe(0);
+  expect(matchPattern(table, '/items/new')).toBe(1);
+  expect(matchPattern(table, '/items/edit', (k, v) => bound.push([k, v]))).toBe(2);
+  expect(bound).toEqual([['id', 'edit']]);
+  expect(matchPattern(table, '/items/new/')).toBe(-1);
+  expect(matchPattern(table, '/items/')).toBe(-1);
+});
+
+test('JS router resets cached validation on routes() and refuses forged routers', async () => {
+  const dir = mkdtempSync(resolve(tmpdir(), 'exact-router-valid-'));
+  try {
+    stageRuntime(dir, [...RUNTIME, 'document.js']);
+    const router = await import(resolve(dir, 'router.js'));
+    router.routes([
+      ['home', '/', null, false, false],
+      ['about', '/about', 0, false, false],
+    ]);
+    const launched = router.launch('/about', []);
+    expect(router.x_top(launched)[1]).toBe('about');
+    const forged = structuredClone(launched);
+    forged[1][0][1][0][1] = 'bogus';
+    expect(() => router.x_top(forged)).toThrow('invalid router');
+    // Re-declaring routes invalidates the previous table's entries.
+    router.routes([['home', '/', null, false, false]]);
+    expect(router.validRouter(launched)).toBe(false);
+    expect(() => router.x_top(launched)).toThrow('invalid router');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

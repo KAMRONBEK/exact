@@ -20,6 +20,7 @@ const names = p => p.split("/").filter(s => s[0] === ":").map(s => s.slice(1));
 /** The plan's route table: [name, pattern, parent, tab, notfound, ext?, fb?] rows. */
 export function routes(table, ext = null) {
   Routes = table.map(([name, pattern, parent, tab, notfound, external = 0, fb = -1]) => ({ name, pattern, parent, tab, notfound, ext: !!external, fb }));
+  Valid = null;
   ExtDefault = !!ext?.[0];
   ExtFallback = ext?.[1] ?? -1;
   Names = [];
@@ -102,7 +103,7 @@ export function launch(location, before = launchVisits()) {
   }
   if (!chain(location).length) { say(`router launch refused: no route matches ${canonical(location)}`); location = "/"; before = []; }
   const visits = [...before.filter(v => chain(v).length), location];
-  return visits.slice(1).reduce(go_, open_(["", [], 0], visits[0]));
+  return visits.slice(1).reduce(follow_, open_(["", [], 0], visits[0]));
 }
 /** A reload's router carry: keep only a stack the new table still describes; otherwise launch its old top. */
 export function carryRouter(old, location) { const tabs = roots().map(i => Routes[i].name), stacks = old?.[1], valid = Array.isArray(stacks) && stacks.length === tabs.length && stacks.every((t, i) => t?.[0] === tabs[i] && Array.isArray(t[1]) && t[1].every(e => { const m = e?.length === 6 && matchRoute(e[2] ?? ""); return m && Routes[m[0]].name === e[1]; })); if (!valid) return launch(stacks?.find(t => t?.[0] === old?.[0])?.[1]?.at(-1)?.[2] ?? location); const out = copy(old); for (const t of out[1]) for (const e of t[1]) { const clean = canonical(stripShareIdParam(e[2])); if (clean !== e[2]) e[2] = clean; e[4] = matchRoute(e[2])[1]; } return out; }
@@ -171,25 +172,33 @@ function select_(r, name) {
   if (i < 0) return refuse(r, `unknown tab ${name}`);
   const out = copy(r); if (r[0] === name) out[1][i][1].length = 1; out[0] = name; return out;
 }
-function go_(r, location) {
+function go_(r, location, returns = true) {
   const url = canonical(location), fragment = fragmentOf(location);
   if (!matchRoute(url)) return refuse(r, `no route matches ${url}`);
   const s = stack_(r), at = s.map(e => e[2]).lastIndexOf(url);
   if (at === s.length - 1 && s[at][5] === fragment) return r;
   // The top takes the location's fragment; a visit returned to takes it only when the location has one (route/src/router.rs).
-  if (at >= 0) { const i = sel(r); if (i < 0) return r; const out = copy(r), t = out[1][i][1]; if (at === t.length - 1 || fragment) t[at] = arrive(t[at], fragment); t.length = at + 1; return out; }
+  if (at >= 0 && (returns || at === s.length - 1)) { const i = sel(r); if (i < 0) return r; const out = copy(r), t = out[1][i][1]; if (at === t.length - 1 || fragment) t[at] = arrive(t[at], fragment); t.length = at + 1; return out; }
   const other = r[1].findIndex(t => t[0] !== r[0] && t[1].at(-1)?.[2] === url);
   if (other < 0) return push_(r, location);
   const out = copy(r), t = out[1][other][1]; if (fragment) t[t.length - 1] = arrive(t.at(-1), fragment); return select_(out, out[1][other][0]);
+}
+/** `go_` without popping to a visit beneath on the selected stack (LLP 1115.000 D4.3). */
+const follow_ = (r, location) => go_(r, location, false);
+/** Whether `go(r, location)` answers `t`: `r` still shows the visit `t` left and `location` is `t`'s, with no fragment
+ * or `t`'s own (route/src/traversal.rs `Traversal::answers`). Returns `[url, fragment]` when it answers, else null. */
+function answers(r, t, location) {
+  const url = t && canonical(t.url), fragment = t && fragmentOf(t.url), f = fragmentOf(location);
+  return t != null && top_(r)[0] === t.from && canonical(stripShareIdParam(location)) === url && (!f || f === fragment) ? [url, fragment] : null;
 }
 /** `go(r, location)` in answer to the Back or Forward `t` (LLP 1038 §3, a traversal's `go`; route/src/traversal.rs
  * `traverse`): when `r` still shows the visit it left and `location` is its entry's, with no fragment or the entry's,
  * the entry's visit selected, its stack ending at it, at the entry's whole location; else, when `r` no longer holds it, made
  * again in the entry's tab above the longest prefix of the visits beneath it the tab holds, the rest made again first.
  * Its receipt is `Traversed`'s. Null when it does not answer `t`, `t` names no visit, or what the visit needs is unknown: an ordinary `go`. */
-function traverse_(r, t, location) {
-  const url = t && canonical(t.url), fragment = t && fragmentOf(t.url), f = fragmentOf(location);
-  if (t?.visit == null || top_(r)[0] !== t.from || canonical(stripShareIdParam(location)) !== url || (f && f !== fragment)) return null;
+function traverse_(r, t, dest) {
+  if (t?.visit == null || !dest) return null;
+  const [url, fragment] = dest;
   const place = (tab, u) => { const m = matchRoute(u); return m && { name: Routes[m[0]].name, params: m[1], url: u, tab }; };
   const out = copy(r), rebound = [], at = out[1].findIndex(s => s[1].some(e => e[0] === t.visit));
   if (at >= 0) {
@@ -220,8 +229,12 @@ function traverse_(r, t, location) {
 // What each traversal's `go` returned, with its receipt, which the history settles the Back or Forward by when the
 // router is assigned that very value (`changeOf`)
 const Traversed = new WeakMap();
-/** `go` in answer to the Back or Forward `t`, when one delivers it: a navigation as any `go` is (`navigating`). */
-const traversing = t => (r, location) => traverse_(r, t, location) ?? go_(r, location);
+/** `go` in answer to the Back or Forward `t`, when one delivers it; otherwise `follow_`, which adds a visit for a link
+ * instead of popping to one beneath (LLP 1115.000 D4.3). */
+const traversing = t => (r, location) => {
+  const dest = answers(r, t, location);
+  return traverse_(r, t, dest) ?? (dest ? go_(r, location) : follow_(r, location));
+};
 const stack_ = r => r[1].find(t => t[0] === r[0])?.[1] ?? [];
 const top_ = r => stack_(r).at(-1) ?? [0, "", "", "", empty(), ""];
 const depth_ = r => stack_(r).length;
@@ -256,15 +269,13 @@ export const x_path = (name, ...values) => path(Routes.find(r => r.name === name
 let RouterSlot = null, Shown = null, Early = null, Again = null;
 /** The platform's own Back from the selected visit `id`, with no `navigate` handler (LLP 1115 D5): the router's `back`
  * as a commit of its own, the runner's `host_back`, for the Back or Forward `t` when one delivers it. */
-function hostBack(id, t) { const r = RouterSlot?.n.v; if (r && validRouter(r) && top_(r)[0] === id && depth_(r) > 1) { const next = back_(r); if (t) Delivered.set(next, t); Origin.as(Origin.person(), () => commit(() => W(RouterSlot, next), "host back")); } }
+function hostBack(id, t) { const r = RouterSlot?.n.v; if (r && isValid(r) && top_(r)[0] === id && depth_(r) > 1) { const next = back_(r); if (t) Delivered.set(next, t); Origin.as(Origin.person(), () => commit(() => W(RouterSlot, next), "host back")); } }
 /** The platform's own navigation to `location`, with no `navigate` handler (LLP 1115.000 D4.3), as a commit of its
  * own; nothing when it leaves the router as it is. In answer to a Back or Forward `t`, `traverse_` restores the
- * entry's visit by id (LLP 1038 §3, a traversal's `go`). Otherwise, under a navigation root it is the router's `go`,
- * the runner's `host_go`; in a page with no navigation root, a link is a new visit (`push_`) and a new history entry,
- * however often its address was visited. */
+ * entry's visit by id (LLP 1038 §3, a traversal's `go`); otherwise `follow_` adds a visit as a browser link does. */
 function hostGo(location, t) {
-  const r = RouterSlot?.n.v; if (!r || !validRouter(r)) return;
-  const next = navigating(t ? traversing(t) : rooted() ? go_ : push_, r, location); if (next === r) return; if (t) Delivered.set(next, t); Origin.as(Origin.person(), () => commit(() => W(RouterSlot, next), "host go"));
+  const r = RouterSlot?.n.v; if (!r || !isValid(r)) return;
+  const next = navigating(traversing(t), r, location); if (next === r) return; if (t) Delivered.set(next, t); Origin.as(Origin.person(), () => commit(() => W(RouterSlot, next), "host go"));
 }
 // @ref LLP 1153 D5 — the scroll to a fragment, the browser's own step made once the route's data has arrived (the
 // runner's `fragment_command`): no resource waiting for its source and no owned request in flight, a mutation's
@@ -278,7 +289,6 @@ function hostGo(location, t) {
 let Navigations = [], Due = null, Scheduled = null, Activations = 0;
 const fragments = () => loadOnce(loads, "Fragments", () => import("./fragment.js"));
 const pageRoot = () => document.getElementById("exact-root");
-const rooted = () => pageRoot()?.querySelector("[navigationBack]");
 function navigating(f, r, location) {
   location = stripShareIdParam(location);
   let next = f(r, location); const fragment = fragmentOf(location), t = top_(next);
@@ -292,7 +302,7 @@ function assigned() {
   Assigned.v = undefined; Navigations = [];
   return found ?? null;
 }
-const shows = ({ visit, fragment }) => { const r = RouterSlot?.n?.v, t = r && validRouter(r) && top_(r); return !!t && t[0] === visit && t[5] === fragment; };
+const shows = ({ visit, fragment }) => { const r = RouterSlot?.n?.v, t = r && isValid(r) && top_(r); return !!t && t[0] === visit && t[5] === fragment; };
 /** Whether the route's data has arrived: no resource waiting for its source and no owned request in flight, a
  * mutation's included and a held or forgotten one not (held.js `Counting`, the runner's `has_pending`). */
 function arrived() {
@@ -338,7 +348,7 @@ function afterCommit() {
  * the runner's. The slot keeps its equal value (rt.js `write`), so the value assigned (`n[0]`) says which Back or
  * Forward it answers. */
 function again() {
-  const n = assigned(), r = RouterSlot?.n?.v, t = n && r && validRouter(r) && top_(r);
+  const n = assigned(), r = RouterSlot?.n?.v, t = n && r && isValid(r) && top_(r);
   if (!t || t[0] !== n[1] || t[5] !== n[2]) return null;
   const op = changeOf(r, t, true, [], n[0]); History.apply(op);
   return op;
@@ -392,7 +402,7 @@ export function router(slot, history) {
     if (!a || !root?.contains(a) || ev.defaultPrevented) return;
     const press = (a.dataset.exactOn ?? "").split(" ").includes("press");
     if (ev.button !== 0 || ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey || (a.target && a.target !== "_self") || a.hasAttribute("download")) { if (press) ev.stopPropagation(); return; }
-    const r = RouterSlot.n?.v, shown = r && validRouter(r) ? top_(r) : null;
+    const r = RouterSlot.n?.v, shown = r && isValid(r) ? top_(r) : null;
     if (!shown) return;
     const url = linkDestination(a, shown[2]), to = url.pathname + url.search, m = matchRoute(canonical(to));
     const here = canonical(to) === shown?.[2];
@@ -458,6 +468,7 @@ export function validRouter(r) {
 /** At each commit (rt.js), before settlement: the router slot holds a valid router, or the commit is refused, as the
  * runner's `router_change`. The last value found valid is remembered. */
 let Valid = null;
+const isValid = r => r === Valid || validRouter(r);
 function routerValid() {
   const v = RouterSlot.n.v;
   if (v === Valid) return true;
@@ -466,7 +477,7 @@ function routerValid() {
 }
 /** A verb or read of an invalid router traps, as the runner's (its `call_verb`); `searchParam` reads any entry. */
 function check(r) {
-  if (!validRouter(r)) throw new Refusal("a router verb or read of an invalid router");
+  if (!isValid(r)) throw new Refusal("a router verb or read of an invalid router");
 }
 export function x_open(r, location) { check(r); return navigating(open_, r, location); }
 export function x_push(r, location) { check(r); return navigating(push_, r, location); }

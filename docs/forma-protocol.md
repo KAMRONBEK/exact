@@ -1763,8 +1763,7 @@ The tool drives no input into an app; a command changes only what `prefer` would
     when its frame is resent; a lower revision is a new server's.
   - `navigate` (*1.14*, LLP 1122 T7) `{seq, location}`: route to `location`, a path with its
     query and fragment on the build's own origin, in place, as a link to it would: the app's
-    navigation root's `navigate` handler, else the router's own `go` (on the JS target, a new
-    visit in a page with no navigation root), with no reload, so the
+    navigation root's `navigate` handler, else the router's own `go`, with no reload, so the
     app's state is kept. A fragment that differs is then set as the page's own. A location that
     is no route of the app, or a page with no router, answers `unsupported` with `what:
     "navigate"` and that `seq` as its `revision`. It moves the page's `location`, which its next

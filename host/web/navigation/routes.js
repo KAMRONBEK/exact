@@ -72,17 +72,41 @@ function beneathOf(nav) {
   const under = underlayOf(nav);
   return under?.id != null ? delivery(entryBeneath(under.shown, under.id) ?? { id: under.id, url: under.url ?? "", ...placeOf({ ...last, top: under.id }) }) : null;
 }
-/** The router visit id recorded on `el` (`data-exact-visit`), or null for a route not rendered from a router entry. */
+/** The router visit id recorded on `el` (`data-exact-visit`), or null for an element not bound to a router entry. */
 const visitOf = (el) => {
   const v = el?.getAttribute("data-exact-visit");
   return v != null && /^\d+$/.test(v) ? Number(v) : null;
 };
+/** The route selector recorded on `el` (`navigationKey` and, when router-backed, `data-exact-visit`). */
+const selectorOf = (el) => ({ key: el?.getAttribute("navigationKey") ?? null, visit: visitOf(el) });
+/** Find the stack and route in `stacks` that `sel` selects, or null when none matches.
+ * A router-backed selector (`visit !== null`) matches a route with the same `navigationKey` and `data-exact-visit`,
+ * falling back only to unvisited static routes with that key — never a route carrying a different visit.
+ * A local selector (`visit === null`) prefers an unvisited route with that key, falling back to any route with it. */
+function selectIn(stacks, sel) {
+  const { key, visit } = sel;
+  if (key === null) return null;
+  const locate = (pred) => {
+    for (let at = 0; at < stacks.length; at++) {
+      const index = stacks[at].findIndex(pred);
+      if (index >= 0) return { at, routes: stacks[at], index, route: stacks[at][index] };
+    }
+    return null;
+  };
+  if (visit !== null) {
+    return locate((r) => r.getAttribute("navigationKey") === key && visitOf(r) === visit)
+      ?? locate((r) => r.getAttribute("navigationKey") === key && visitOf(r) === null);
+  }
+  return locate((r) => r.getAttribute("navigationKey") === key && visitOf(r) === null)
+    ?? locate((r) => r.getAttribute("navigationKey") === key);
+}
 /** The visit `nav`'s selected route shows (`shown`) and the one beneath it (`id`, at `url`), each null where the route
  * is no visit of the router: read from each route's `data-exact-visit` (LLP 1038 D7), with a router-backed route over a
  * static route beneath reading the visit directly beneath `shown` in the router's stack. A sheet the app shows by its
  * own state carries no `data-exact-visit`: no visit, and its dismissal stays the app's. */
 export function underlayOf(nav) {
-  const routes = routesOf(nav), route = selectedRoute(nav), below = routes[routes.indexOf(route) - 1];
+  const hit = nav ? selectIn(stacksOf(nav), selectorOf(nav)) : null;
+  const route = hit?.route, below = hit && hit.routes[hit.index - 1];
   if (!below) {
     return null;
   }
@@ -442,12 +466,14 @@ function detailRows(routes, found) {
 }
 /** Routes and panels excluded from input or document fields. Only input keeps a visible split list live. */
 function unselectedWithin(nav, keepList) {
-  const key = nav.getAttribute("navigationKey"), panels = panelsOf(nav), stacks = panels.length ? panels.map(routesIn) : [routesIn(nav)];
-  const at = stacks.findIndex((routes) => routes.some((r) => r.getAttribute("navigationKey") === key)), routes = stacks[at] ?? [], top = routes.find((r) => r.getAttribute("navigationKey") === key);
+  const panels = panelsOf(nav), stacks = panels.length ? panels.map(routesIn) : [routesIn(nav)];
+  const hit = selectIn(stacks, selectorOf(nav));
+  if (!hit) return [];
+  const { at, routes, index, route: top } = hit;
   const inspecting = keepList && top?.getAttribute("data-exact-split") === "inspector";
   const beside = keepList && routes[0]?.getAttribute("data-exact-split") === "list" && (!sheet(top) || inspecting) ? routes[0] : top;
-  const detail = inspecting ? routes.findLast((r, i) => i > 0 && i < routes.indexOf(top) && r.getAttribute("data-exact-split") === "detail") : top;
-  return at < 0 ? [] : [...panels.filter((_, i) => i !== at), ...routes.filter((r) => r !== top && r !== beside && r !== detail)];
+  const detail = inspecting ? routes.findLast((r, i) => i > 0 && i < index && r.getAttribute("data-exact-split") === "detail") : top;
+  return [...panels.filter((_, i) => i !== at), ...routes.filter((r) => r !== top && r !== beside && r !== detail)];
 }
 export function unselected(nav) {
   return unselectedWithin(nav, true);
@@ -470,18 +496,18 @@ export function routeFlags(root) {
   return at;
 }
 // LLP 1153 D8 — both runtimes' agent `tree` flags an element as the projection left the page, for one read: 1 (`inactive`) under a route or panel `unselected` names, which a split's list beside its detail is not; 2 (`hidden` too) where the projection hid that route, every one but a page a sheet covers
-export const routesOf = (nav) => stacksOf(nav).find((routes) => routes.some((r) => r.getAttribute("navigationKey") === nav.getAttribute("navigationKey"))) ?? [];
+export const routesOf = (nav) => (nav && selectIn(stacksOf(nav), selectorOf(nav))?.routes) ?? [];
 /** The selected stack through its top. Inputs can read it before this module has projected the tree. */
 export function focusStack(nav) {
-  const key = nav.getAttribute("navigationKey"), projected = shownRoutes.get(nav), top = projected?.at(-1);
-  if (top && top.getAttribute("navigationKey") === key &&
+  const sel = selectorOf(nav), projected = shownRoutes.get(nav), top = projected?.at(-1);
+  if (top && top.getAttribute("navigationKey") === sel.key && visitOf(top) === sel.visit &&
       projected.every((route) => route.isConnected && nav.contains(route) && !leaving(route))) {
     return projected;
   }
-  const routes = routesOf(nav);
-  return routes.slice(0, routes.findIndex((route) => route.getAttribute("navigationKey") === key) + 1);
+  const hit = nav ? selectIn(stacksOf(nav), sel) : null;
+  return hit ? hit.routes.slice(0, hit.index + 1) : [];
 }
-export const selectedRoute = (nav) => routesOf(nav).find((r) => r.getAttribute("navigationKey") === nav.getAttribute("navigationKey"));
+export const selectedRoute = (nav) => (nav && selectIn(stacksOf(nav), selectorOf(nav))?.route) ?? undefined;
 export function historyURL(path) {
   // (exported for its test) the document's URL with the route's path, query and fragment: History refuses a URL whose userinfo differs (HTML, "can have its URL rewritten")
   // "/." keeps a leading "//" a path, as the router has it (route/src/location.rs): the URL parser drops the dot segment, where alone it would read "//b" as a host
@@ -715,8 +741,8 @@ function readProjections(root, log) {
   }) : [];
   // A mark is its header's while that header holds it and is its route's, above the root of a stack this pass projects;
   // any other (a portal moved the control, a header took its place, the route became the root) goes before any read
-  const declares = ({ stacks }, k) => stacks.some((routes) => routes.some((route) => route.getAttribute("navigationKey") === k));
-  const roots = new Set(projections.filter((p) => declares(p, p.nav.getAttribute("navigationKey")) || (shown.get(p.nav) ?? []).some((k) => declares(p, k))).flatMap(({ stacks }) => stacks.map((routes) => routes[0])));
+  const declares = ({ stacks }, sel) => selectIn(stacks, sel) !== null;
+  const roots = new Set(projections.filter((p) => declares(p, selectorOf(p.nav)) || (shown.get(p.nav) ?? []).some((s) => declares(p, s))).flatMap(({ stacks }) => stacks.map((routes) => routes[0])));
   if (BARS) for (const el of root.querySelectorAll("[data-exact-bar-back]")) {
     const header = barOwners.get(el), route = header?.parentElement?.closest("[navigationKey]");
     if (!(header?.contains(el) && route && headerOf(route) === header && !roots.has(route)) && live(el)) {
@@ -726,27 +752,27 @@ function readProjections(root, log) {
   if (TABS) for (const { nav, list } of projections) placeTabBar(nav, list, wide());
   // Placing a root's bar restyles the page, so every root is placed before any computed style is read.
   for (const projection of projections) {
-    const { nav, panels, stacks } = projection, named = (k) => (route) => route.getAttribute("navigationKey") === k;
-    const declared = (k) => stacks.some((routes) => routes.some(named(k)));
-    let key = nav.getAttribute("navigationKey");
-    if (!declared(key)) {
-      if (refused.get(nav) !== key) {
-        refused.set(nav, key);
-        log(`navigationKey "${key}" matches no route among the root's children or those of the tabpanels its tablist names; the stack is unchanged`);
+    const { nav, panels, stacks } = projection;
+    let sel = selectorOf(nav), hit = selectIn(stacks, sel);
+    if (!hit) {
+      if (refused.get(nav) !== sel.key) {
+        refused.set(nav, sel.key);
+        log(`navigationKey "${sel.key}" matches no route among the root's children or those of the tabpanels its tablist names; the stack is unchanged`);
       }
       // @ref LLP 1035.001 D1 — left alone, less the routes that left the tree: the deepest of the stack last shown
       // still declared is selected, so a closed sheet or a popped screen never leaves the route beneath it inert.
-      key = (shown.get(nav) ?? []).findLast(declared);
-      if (key === undefined) {
+      sel = (shown.get(nav) ?? []).findLast((s) => selectIn(stacks, s) !== null);
+      if (sel === undefined) {
         continue;
       }
+      hit = selectIn(stacks, sel);
     } else {
       refused.delete(nav);
     }
-    const at = stacks.findIndex((routes) => routes.some(named(key)));
+    const { at, index: selectedIndex } = hit;
     const facts = stacks.map((routes, stack) => {
       // The selected stack shows the route the root names; another keeps its top laid out.
-      const selected = stack === at ? routes.findIndex(named(key)) : routes.length - 1;
+      const selected = stack === at ? selectedIndex : routes.length - 1;
       // A route pushed inside a sheet is presented as that sheet is: what the sheet covers shows beneath it.
       const host = sheetAt(routes, selected), presented = host >= 0 ? host : selected, over = routes.map(overPage);
       const found = splitOf(routes), inspector = SPLITS && SHEETS && found.width ? inspectorColumn(routes, selected, presented, over, found.detail) : -1;
@@ -770,7 +796,7 @@ function readProjections(root, log) {
       ...panels.filter((_, index) => index !== at),
       ...stacks.flatMap((routes, stack) => routes.filter((_, index) => index !== facts[stack].selected && !(facts[stack].live && index === 0) && index !== facts[stack].detailLive))
     ];
-    Object.assign(projection, { key, at, facts, leaving });
+    Object.assign(projection, { key: sel.key, at, facts, leaving });
   }
   return projections;
 }
@@ -889,7 +915,8 @@ export const closedNone = (route) => sheet(route) && route.getAttribute("closedb
  * to the route before it in the sheet, as Android's Back does there. */
 export function shownSheet() {
   if (NAV_ROOTS) for (const nav of [...(root?.querySelectorAll("[navigationBack]") ?? [])].reverse()) {
-    const route = selectedRoute(nav), routes = routesOf(nav), inSheet = route && sheetAt(routes, routes.indexOf(route)) >= 0;
+    const hit = selectIn(stacksOf(nav), selectorOf(nav));
+    const route = hit?.route, inSheet = !!hit && sheetAt(hit.routes, hit.index) >= 0;
     if (!(inSheet || sheet(route)) || (route?.getAttribute("data-exact-split") === "inspector" && !route.contains(document.activeElement)) || inertAncestor(route) || route.checkVisibility?.({ visibilityProperty: true }) === false) {
       continue;
     }
@@ -1150,7 +1177,7 @@ export const navigation = {
         if (stack === at) {
           const before = shownRoutes.get(nav) ?? [], showing = routes.slice(0, selected + 1);
           shownRoutes.set(nav, showing);
-          shown.set(nav, showing.map((route) => route.getAttribute("navigationKey")));
+          shown.set(nav, showing.map(selectorOf));
           if (SHEETS && sheet(routes[selected]) && inspector < 0 && !before.includes(routes[selected])) {
             slidesEnd(viewParent(routes[selected]));
           }
@@ -1244,7 +1271,7 @@ export const navigation = {
   ...(AGENT_ADMITTED && {
     // @ref LLP 1116.006 D4 — the agent's `back` from a route: the browser's Back where the entry beneath is the route beneath, else (a reload left none) the app bar's.
     back(hostRoot) {
-      const nav = NAV_ROOTS ? hostRoot?.querySelector("[navigationBack]") : null, routes = nav ? routesOf(nav) : [], route = nav && selectedRoute(nav), at = routes.indexOf(route), way = sheet(route) ? "sheet" : "route", key = nav?.getAttribute("navigationKey"), kept = () => nav.getAttribute("navigationKey") === key ? { refused: "the app kept the route: its Back control is disabled, its closedby is \"none\", or its navigate changed nothing (logs say which)" } : {};
+      const nav = NAV_ROOTS ? hostRoot?.querySelector("[navigationBack]") : null, hit = nav ? selectIn(stacksOf(nav), selectorOf(nav)) : null, route = hit?.route, at = hit?.index ?? -1, way = sheet(route) ? "sheet" : "route", sel = selectorOf(nav), kept = () => { const cur = selectorOf(nav); return cur.key === sel.key && cur.visit === sel.visit ? { refused: "the app kept the route: its Back control is disabled, its closedby is \"none\", or its navigate changed nothing (logs say which)" } : {}; };
       if (at < 1) {
         return { error: "back: nothing to go back from: no dialog is open, and no route is beneath the selected one" };
       }
@@ -1278,14 +1305,13 @@ export const navigation = {
     },
     observation(root) {
       const nav = NAV_ROOTS ? root.querySelector("[navigationBack]") : null;
-      const routes = routesOf(nav);
+      const hit = nav ? selectIn(stacksOf(nav), selectorOf(nav)) : null;
       const key = nav?.getAttribute("navigationKey") ?? null;
-      const index = routes.findIndex((r) => r.getAttribute("navigationKey") === key);
-      const selected = index >= 0 ? routes[index] : null;
+      const selected = hit?.route ?? null;
       return {
         url: last?.url ?? null,
         route: key,
-        stack: index >= 0 ? routes.slice(0, index + 1).map((r) => r.getAttribute("navigationKey")) : [],
+        stack: hit ? hit.routes.slice(0, hit.index + 1).map((r) => r.getAttribute("navigationKey")) : [],
         presentation: ["modal", "fullscreen", "popover"].includes(selected?.getAttribute("navigationPresentation")) ? selected.getAttribute("navigationPresentation") : null,
         source: selected?.getAttribute("navigationSource") ?? null,
         closedby: selected?.getAttribute("closedby") ?? null,

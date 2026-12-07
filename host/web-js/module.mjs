@@ -9,20 +9,23 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { dirname, relative, resolve } from 'node:path';
+import { tmpdir } from 'node:os';
+import { basename, dirname, isAbsolute, join, normalize, relative, resolve, sep } from 'node:path';
 import { gzipSync } from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 // Also for its PATH: the pinned binaryen (and Cargo) as every web build has
 // them, so a prebuild optimizes and keeps what an app's build would.
-import { awaitBuildOutput, cargoCheckout, refuseStdLockfile, WEB_STD, WEB_SIZE, WEB_TOOLCHAIN, shaderRoots, shaderPreludeFiles, injectedProfiles, resolveApp, wasmRemapFlags, webToolchainEnv } from '../../scripts/app.mjs';
-import { rustDataOf, undeclaredDataCrate } from '../../scripts/app-shells.mjs';
+import { awaitBuildOutput, bakeWatchEnv, cargoCheckout, refuseStdLockfile, WEB_STD, WEB_SIZE, WEB_TOOLCHAIN, shaderRoots, shaderPreludeFiles, injectedProfiles, resolveApp, wasmRemapFlags, webToolchainEnv } from '../../scripts/app.mjs';
+import { appCrateName, authoredWebBake, rustDataOf, undeclaredDataCrate } from '../../scripts/app-shells.mjs';
 import { namesApp } from '../../scripts/variants.mjs';
 import { appCrates, linkedCrate } from '../../scripts/cargo-check.mjs';
 import { SETUP_FETCHES, filesystemRead, withHostDeployment } from '../../scripts/filesystem.mjs';
+import { appSourceFiles } from '../../scripts/app-imports.mjs';
+import { copyBytes } from './glue.mjs';
 import { withoutBase } from './route-pattern.js';
 import { buildTreeFile, planRows, replaceBuild, webContentType } from '../web/serve.mjs';
 import { builtSettings } from '../../js/bake/src/__exact_env.mjs';
-import { webPackageBindingChanged } from '../../js/bake/src/package-config.mjs';
+import { webPackageBindingChanged, webPackageEntries } from '../../js/bake/src/package-config.mjs';
 import { proofInputs } from '../../game/inputs.mjs';
 import { keptProducts } from '../../scripts/kept.mjs';
 import { RustMissing, compilerFrom, fromSet, fromSets, fetchedTool, launch, rustMissing, freshCompiler } from '../../scripts/tools.mjs';
@@ -518,7 +521,7 @@ export function buildModule(app, out, draw = false, dir = resolve(root, 'apps', 
   // The one the app's own host crates link by path, which they build, else the one beside app.json
   const dataCrate = linkedCrate(resolved.dir, data.krate) ?? appCrates(resolved.dir).find(crate => crate.name === data.krate)?.dir;
   if (!dataCrate) throw new Error(`${app}: app.json's rust.data.crate is ${data.krate}, which neither its host crates link by path nor is a crate beside app.json; name the data crate its host crates link, or link it by path from one of them`);
-  const packageName = `exact-js-module-${app}-${key}${dev ? '-dev' : ''}`;
+  const packageName = `exact-js-module-${resolved.name}-${key}${dev ? '-dev' : ''}`;
   // A stable path lets Cargo keep the dev wrapper fresh across stages. Its
   // own package name keeps Cargo from reusing a stage-local wrapper's artifact.
   const crate = dev ? resolve(MODULES, 'wrappers', packageName) : resolve(out, 'crate');
@@ -602,6 +605,111 @@ function moduleMeta(instance, path) {
   // The id exactly as Rust wrote it, a leading U+FEFF included, since the composition compares it byte for byte.
   const str = (ignoreBOM = false) => { const n = d.getUint32(at, true), t = new TextDecoder('utf-8', { ignoreBOM }).decode(out.subarray(at + 4, at + 4 + n)); at += 4 + n; return t; };
   return { appId: str(true), grants: str() };
+}
+
+const MOUNT_RESERVED = new Set(['assets', 'deck', 'gpu', 'fonts', 'node_modules', 'target', 'dist', 'web', 'apple', 'linux']);
+
+/** Resolve and validate `app.json` `typescript.sources` mounts, matching `js/bake/src/lib.rs` `mounts`. */
+export function resolveTypeScriptMounts(appDir, manifest) {
+  const declared = manifest.typescript?.sources;
+  if (declared === undefined) return [];
+  if (!declared || typeof declared !== 'object' || Array.isArray(declared)) throw new Error('typescript.sources: an object of name → directory');
+  const app = realpathSync(appDir);
+  const mounts = Object.entries(declared).map(([name, path]) => {
+    if (!/^[a-z][a-z0-9_-]*$/.test(name) || MOUNT_RESERVED.has(name))
+      throw new Error(`typescript.sources.${name}: a lowercase name that is not one of ${[...MOUNT_RESERVED].join(', ')}`);
+    if (typeof path !== 'string' || isAbsolute(path)) throw new Error(`typescript.sources.${name}: a path relative to the app`);
+    let dir;
+    try { dir = realpathSync(resolve(appDir, path)); } catch (e) {
+      const driver = /(^|\/)snapback4\/ts\/?$/.test(path) ? `; this checkout's Snapback driver is "${relative(appDir, resolve(root, 'snapback4/ts'))}" from there` : '';
+      throw new Error(`app.json typescript.sources.${name}: "${path}" is resolved from the app's directory, ${appDir}, to ${resolve(appDir, path)}, which ${e.code === 'ENOENT' ? 'does not exist' : `cannot be read (${e.code ?? e.message})`}${driver}`);
+    }
+    if (!statSync(dir).isDirectory() || within(app, dir) || within(dir, app))
+      throw new Error(`typescript.sources.${name}: ${path} must be a directory outside the app that does not contain it`);
+    return [name, dir];
+  });
+  for (const [i, [a, aDir]] of mounts.entries()) for (const [b, bDir] of mounts.slice(i + 1))
+    if (within(bDir, aDir) || within(aDir, bDir))
+      throw new Error(`typescript.sources.${a} and typescript.sources.${b} overlap; mount directories that do not contain each other`);
+  return mounts;
+}
+
+/** Stage an app's TypeScript capture for `configure`, shared by `build.mjs` and `webGrants`. */
+export function stageTypeScript(appDir, stage, { manifest, mounts, output = null, fixture = null, declarations = '', privateInputs = false }) {
+  mkdirSync(stage, { recursive: true });
+  const realStage = realpathSync(stage), realApp = realpathSync(appDir);
+  const captured = new Map(), files = appSourceFiles(appDir, { manifest, mounts, output });
+  if (fixture) files.set(fixture, resolve(realApp, fixture));
+  for (const [file, path] of files) {
+    const dest = resolve(realStage, file);
+    if (dest === realStage || !within(realStage, dest)) throw new Error(`staged source escapes stage directory: ${file}`);
+    mkdirSync(dirname(dest), { recursive: true });
+    if (!within(realStage, realpathSync(dirname(dest)))) throw new Error(`staged source escapes stage directory: ${file}`);
+    copyBytes(path, dest);
+    if ((file === fixture || /\.(ts|[cm]?js)$/.test(file)) && !file.endsWith('.d.ts')) captured.set(file, readFileSync(path, 'utf8'));
+  }
+  writeFileSync(resolve(realStage, 'app.contract.d.ts'), declarations);
+  writeFileSync(resolve(realStage, '__exact_paths.json'), JSON.stringify({ app: realApp, mounts, target: 'web', privateInputs }));
+  writeFileSync(resolve(realStage, '__exact_backend_source.json'), JSON.stringify(Object.fromEntries(captured)));
+  return realStage;
+}
+
+/** Run an authored `web/build.rs` that generates files imported by `app.ts`, shared by `build.mjs` and `webGrants`. */
+export function prepareWebSources(appDir, manifest, app = basename(appDir)) {
+  const webCrate = resolve(appDir, 'web');
+  if (!authoredWebBake(webCrate)) return;
+  if (existsSync(resolve(appDir, 'app.contract'))) resolveApp(appDir).rust();
+  const r = spawnSync('cargo', ['check', '-q', '--locked', '--manifest-path', resolve(webCrate, 'Cargo.toml'), '--message-format=json-render-diagnostics'], { cwd: root, stdio: ['ignore', 'pipe', 'inherit'], encoding: 'utf8', maxBuffer: 1 << 26, env: { ...process.env, ...bakeWatchEnv({ dir: appDir, manifest }) } });
+  for (const line of (r.stdout ?? '').split('\n').filter(Boolean)) { const m = JSON.parse(line); if (m.reason === 'compiler-message' && m.message.rendered) process.stderr.write(m.message.rendered); }
+  if (r.status !== 0) throw new Error(`${app}: its web build script failed`);
+}
+
+const appManifest = dir => existsSync(resolve(dir, 'app.json')) ? JSON.parse(readFileSync(resolve(dir, 'app.json'), 'utf8')) : {};
+
+/** Resolve `./` and `../` imports across `appDir` and its `typescript.sources` mounts, shared by `build.mjs` and `hasWebPackageEntry`. */
+export function mountResolver(appDir, mounts) {
+  const appRoots = [...new Set([resolve(appDir), realpathSync(appDir)])];
+  const logical = path => {
+    const mount = mounts.find(([, dir]) => within(dir, path));
+    if (mount) return join(mount[0], relative(mount[1], path));
+    const at = appRoots.find(dir => within(dir, path));
+    return at === undefined ? null : relative(at, path);
+  };
+  return (spec, importer) => {
+    if (!mounts.length || !importer || !/^\.\.?\//.test(spec)) return null;
+    const from = logical(dirname(importer));
+    if (from === null) return null;
+    const target = normalize(join(from, spec));
+    if (target === '..' || target.startsWith('..' + sep) || isAbsolute(target)) return null;
+    const [first, ...rest] = target.split(sep), mount = mounts.find(([name]) => name === first);
+    const base = mount ? resolve(mount[1], ...rest) : resolve(appRoots[0], target);
+    return [base, `${base}.ts`, `${base}.js`, resolve(base, 'index.ts')].find(path => statSync(path, { throwIfNoEntry: false })?.isFile()) ?? null;
+  };
+}
+
+/** Effective web grant specs `[label, spec]` for `appDir`: `app.ts` and any Rust data module. */
+export async function webGrants(appDir) {
+  const manifest = appManifest(appDir);
+  const parts = [], ts = existsSync(resolve(appDir, 'app.ts'));
+  if (ts) {
+    const mounts = resolveTypeScriptMounts(appDir, manifest);
+    prepareWebSources(appDir, manifest);
+    const stage = mkdtempSync(resolve(tmpdir(), 'exact-web-grants-'));
+    try {
+      const real = stageTypeScript(appDir, stage, { manifest, mounts, privateInputs: true });
+      const [{ parseSync }, { rolldown }, api] = await Promise.all([import('rolldown/utils'), import('rolldown'), import('../../js/bake/src/typescript.mjs')]);
+      await api.configure(real, false, parseSync, true, rolldown, 'app.ts');
+      parts.push(['app.ts', api.effectiveGrants(real, parseSync)]);
+    } finally { rmSync(stage, { recursive: true, force: true }); }
+  }
+  const rust = !!(manifest.rust?.module || rustDataOf(manifest));
+  if (!rust) { const err = undeclaredRustData(basename(appDir), appDir, manifest); if (err) throw new Error(err); }
+  if (rust) {
+    const out = mkdtempSync(resolve(tmpdir(), 'exact-rust-grants-'));
+    try { parts.push([ts ? 'Rust module' : 'app', await moduleGrants(buildModule(appCrateName(appDir), out, false, appDir, { dev: true }))]); }
+    finally { rmSync(out, { recursive: true, force: true }); }
+  }
+  return parts;
 }
 
 /** A logic module's grants: what its storage requests may name, which decides whether the page ships the storage
@@ -1022,11 +1130,31 @@ export function takeWarmGame(app, dist, env = process.env) {
   finally { if (stage) rmSync(stage, {recursive:true,force:true}); }
 }
 
+/** Whether `ext` (`pkg`) binds a web implementation whose entry links its named `implementation` export. */
+async function hasWebPackageEntry(appDir, ext, pkg) {
+  const code = webPackageEntries(appDir, { [ext]: pkg }, process.env.EXACT_UPDATE_TRUST === 'production').get(ext);
+  if (code === 'export const implementation = null;\n') return false;
+  const mounted = mountResolver(appDir, resolveTypeScriptMounts(appDir, appManifest(appDir)));
+  const [{ rolldown }, { bundleOptions }] = await Promise.all([import('rolldown'), import('../../js/bake/src/typescript.mjs')]);
+  const id = '\0exact-web-package-entry', unresolved = [];
+  const bundle = await rolldown({ ...bundleOptions, cwd: appDir, input: id, logLevel: 'warn',
+    onLog(_l, log) { if (log.code === 'UNRESOLVED_IMPORT') unresolved.push(log.message.replace(/\x1b\[[0-9;]*m/g, '')); },
+    plugins: [{ name: 'exact-web-package-entry', resolveId: (s, i) => s === id ? id : mounted(s, i), load: s => s === id ? code : null }] });
+  try { await bundle.generate({ format: 'esm' }); } finally { await bundle.close(); }
+  if (unresolved.length) throw new Error(unresolved.join('\n'));
+  return true;
+}
+
 if (import.meta.main) {
-  if (process.argv.includes('--prebuild')) await prebuild();
-  else {
-    const [app] = process.argv.slice(2);
+  const [flag, app, ext, pkg] = process.argv.slice(2);
+  if (flag === '--prebuild') await prebuild();
+  else if (flag === '--web-probe') {
+    try {
+      const out = ext ? await hasWebPackageEntry(app, ext, pkg) : await webGrants(app);
+      console.log(JSON.stringify(out));
+    } catch (e) { console.error(e?.message ?? String(e)); process.exit(1); }
+  } else {
     const o = process.argv.indexOf('--out');
-    console.log(buildModule(app, o < 0 ? undefined : process.argv[o + 1]));
+    console.log(buildModule(flag, o < 0 ? undefined : process.argv[o + 1]));
   }
 }

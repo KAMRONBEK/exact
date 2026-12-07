@@ -313,7 +313,12 @@ extension NodeView {
         let before = layer.transform
         defer { refreshPressTranslation() }
         defer { overflowClipGeometryChanged() }
-        defer { if !CATransform3DEqualToTransform(before, layer.transform) { ImageLink.pixelated?.refresh(under: self) } }
+        defer {
+            if !CATransform3DEqualToTransform(before, layer.transform) {
+                ImageLink.pixelated?.refresh(under: self)
+                presenter?.owners.transformChanged(self)
+            }
+        }
         // Flying scaled whole in its clip (LLP 1013.000 D4.4): the flight's
         // scale only, so its layer's transform animations come off until it
         // lands. UIKit's anchor is CSS's centre already, so the answer moves

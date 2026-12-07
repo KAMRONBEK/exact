@@ -152,11 +152,45 @@ pub fn call_request(
     }
     let snapshot = store.call_snapshot(store.granted());
     store_pairs(&mut w, &snapshot);
+    let mut turn = Writer::default();
+    encode_socket_turn(&mut turn, store);
     if let Some(outcome) = outcome {
-        encode_outcome(&mut w, outcome);
+        encode_call_outcome(&mut w, outcome, turn.len());
     }
-    encode_socket_turn(&mut w, store);
+    w.bytes(&turn.into_vec());
     finish(w)
+}
+
+/// The JSON around a storage reply's bytes (`fs.readFile`, `fs.readRange`).
+const BASE64_OPEN: &[u8] = br#"{"base64":""#;
+const BASE64_CLOSE: &[u8] = br#""}"#;
+/// A storage reply `{"base64":"…"}` crosses as its bytes (tag 13) when tag 5
+/// would carry its call past [`MAX_MESSAGE`]: the reply to a 12,582,900-byte
+/// read is 16,777,213 bytes of JSON, which no call around it fits. A call that
+/// tag 5 carries keeps tag 5, so a module built before tag 13 is refused only
+/// calls it could never take. `after` counts the bytes the call writes after
+/// the outcome.
+fn encode_call_outcome(w: &mut Writer, outcome: &Outcome, after: usize) {
+    if let Outcome::Storage(reply) = outcome {
+        if w.len() + 1 + 4 + reply.len() + after > MAX_MESSAGE {
+            if let Some(bytes_read) = base64_reply(reply) {
+                w.u8(13);
+                bytes(w, &bytes_read);
+                return;
+            }
+        }
+    }
+    encode_outcome(w, outcome);
+}
+/// The bytes a `{"base64":"…"}` reply carries, when the module can rebuild
+/// the reply from them byte for byte; `None` for any other reply.
+fn base64_reply(reply: &[u8]) -> Option<Vec<u8>> {
+    let text = reply
+        .strip_prefix(BASE64_OPEN)?
+        .strip_suffix(BASE64_CLOSE)?;
+    let text = std::str::from_utf8(text).ok()?;
+    let bytes_read = exact_runner::agent::unbase64(text)?;
+    (exact_runner::agent::base64(&bytes_read) == text).then_some(bytes_read)
 }
 
 /// The call's socket turn (LLP 1016.003 D5): which sockets it may send on,
@@ -415,6 +449,21 @@ fn read_outcome(r: &mut Reader<'_>) -> Result<Outcome, String> {
     }
     if tag == 5 {
         return Ok(Outcome::Storage(read_bytes(r)?.to_vec()));
+    }
+    // The storage reply `encode_call_outcome` carried as its bytes, rebuilt. No
+    // host sends a reply past the host-work bound, as JSON or as its bytes.
+    if tag == 13 {
+        let carried = read_bytes(r)?;
+        let length = BASE64_OPEN.len() + carried.len().div_ceil(3) * 4 + BASE64_CLOSE.len();
+        if length > exact_runner::MAX_HOST_WORK_BYTES {
+            return Err("storage reply exceeds its byte limit".into());
+        }
+        let encoded = exact_runner::agent::base64(carried);
+        let mut reply = Vec::with_capacity(BASE64_OPEN.len() + encoded.len() + BASE64_CLOSE.len());
+        reply.extend_from_slice(BASE64_OPEN);
+        reply.extend_from_slice(encoded.as_bytes());
+        reply.extend_from_slice(BASE64_CLOSE);
+        return Ok(Outcome::Storage(reply));
     }
     if tag == 6 {
         return Ok(Outcome::Surface(SurfaceOutcome::Captured(

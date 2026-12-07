@@ -49,6 +49,8 @@ pub mod pool;
 pub use error::{CodeError, PlanError};
 pub use fns::{MAX_FN_DEPTH, MAX_FN_ENTRIES};
 pub use media::{MEDIA_HAS_MAX, MEDIA_HAS_MIN, MEDIA_MAX_INCLUSIVE, MEDIA_MIN_INCLUSIVE};
+mod sources;
+pub use sources::data_module_source;
 mod unsettled;
 pub use entry::entry_identifier;
 /// ActivityKit's ordered placement identities (LLP 1126.001 WP8).
@@ -1260,7 +1262,7 @@ impl Plan {
     pub fn application_source_rows(&self) -> impl Iterator<Item = &SourcesRow> {
         self.sources.iter().filter(|row| {
             let name = self.str(row.name);
-            !runner_owned_source(name)
+            data_module_source(name)
                 && self.module_named(name).is_none()
                 && self.fetch_named(name).is_none()
         })

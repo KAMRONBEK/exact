@@ -2,10 +2,10 @@
 // beside nodeNote across every output mode without reading outside files (LLP 1027 D5, #3303).
 import { expect, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
-import { webCompiler } from './module.mjs';
+import { resolveTypeScriptMounts, stageTypeScript, webCompiler } from './module.mjs';
 import { webBuildFailure } from '../../scripts/app-cli.mjs';
 import { mountNote, nodeNote } from '../../js/bake/src/typescript.mjs';
 
@@ -200,3 +200,30 @@ export const answer: Answer = (source, args, store, storage, native) => sources[
     rmSync(dir, { recursive: true, force: true });
   }
 }, 120_000);
+
+test('resolveTypeScriptMounts and stageTypeScript refuse invalid or escaping mounts before copying', () => {
+  const dir = mkdtempSync(resolve(tmpdir(), 'exact-mount-validate-'));
+  const app = resolve(dir, 'app'), shared = resolve(dir, 'shared'), inside = resolve(app, 'sub');
+  const stage = resolve(dir, 'stage'), escaped = resolve(dir, 'escaped');
+  mkdirSync(inside, { recursive: true });
+  mkdirSync(shared, { recursive: true });
+  writeFileSync(resolve(shared, 'a.ts'), 'export const a = 1;\n');
+  writeFileSync(resolve(app, 'app.ts'), 'export const grants = "";\n');
+  try {
+    for (const bad of ['UPPER', '..', '../escaped', 'a/b', 'a\\b', '', 'web', 'assets']) {
+      expect(() => resolveTypeScriptMounts(app, { typescript: { sources: { [bad]: '../shared' } } }))
+        .toThrow(/typescript\.sources/);
+    }
+    expect(() => resolveTypeScriptMounts(app, { typescript: { sources: { shared } } }))
+      .toThrow(/a path relative to the app/);
+    expect(() => resolveTypeScriptMounts(app, { typescript: { sources: { sub: './sub' } } }))
+      .toThrow(/must be a directory outside the app/);
+    expect(() => resolveTypeScriptMounts(app, { typescript: { sources: { parent: '..' } } }))
+      .toThrow(/must be a directory outside the app/);
+    expect(() => stageTypeScript(app, stage, { manifest: {}, mounts: [['../escaped', shared]] }))
+      .toThrow(/escapes stage directory/);
+    expect(existsSync(escaped)).toBe(false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

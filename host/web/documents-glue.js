@@ -11,7 +11,7 @@
 // driver's files arrive as bytes and become handles that behave as the
 // browser's do.
 import { coversPath } from './grant-admission.js';
-import { storageKey } from './storage-environment.js';
+import { READ_BYTES, RESULT_LIMIT, parseReadRange, storageKey } from './storage-environment.js';
 import { applyHoverVerdict, carries, dragEvent, editableFieldAt, evaluateAt, hasTransferData, offerFromTransfer, stopPreGlueDropGuard } from './drag-in.js';
 import { captureLiftForDrop, currentLift, endLift } from './page-drag.js';
 const handles = new Map(); // n → FileSystemHandle
@@ -230,7 +230,7 @@ const CODES = { NotFoundError: 'ENOENT', TypeMismatchError: 'ENOTDIR', InvalidMo
 function failure(message, code = 'failed') { return Object.assign(new Error(message), { kind: 'Unavailable', code }); }
 // A name of the wrong kind at the end of the path: what a native host's
 // `read`, `write` or `create_dir_all` says of it.
-const MISMATCH = { readFile: 'EISDIR', copyFile: 'EISDIR', writeFile: 'EISDIR', atomicWriteFile: 'EISDIR', appendFile: 'EISDIR', mkdir: 'EEXIST' };
+const MISMATCH = { readFile: 'EISDIR', readRange: 'EISDIR', copyFile: 'EISDIR', writeFile: 'EISDIR', atomicWriteFile: 'EISDIR', appendFile: 'EISDIR', mkdir: 'EEXIST' };
 const failed = (op, path, e, last = false) => e?.kind ? e
   : failure(`fs.${op} ${path}: ${e?.message ?? e}`, (last && e?.name === 'TypeMismatchError' && MISMATCH[op]) || (CODES[e?.name] ?? 'failed'));
 
@@ -296,19 +296,21 @@ const STAT_DIR = { size: 0, isFile: false, isDirectory: true, modifiedMs: 0 };
  * refused (a native desktop answers `realpath`), and `copyFile` refused
  * except into an app file (`copyFile` below). A Rust source reaches it through storage-request.js, a
  * TypeScript one through `files`. */
-async function operate(op, path, bytes, scope, expect = null) {
+async function operate(op, path, bytes, scope, expect = null, range = null) {
+  const spec = op === 'readRange' ? parseReadRange(range?.position, range?.length, expect != null ? { expect } : undefined) : null;
   if (op === 'copyFile') throw failure('fs.copyFile copies a document only into an app:/ path');
   if (op === 'rename') throw failure('fs.rename is not available on a document; read its bytes and write them');
   // A page has no native path to give (LLP 1069.010 D1, amended 2026-11-04).
   if (op === 'realpath') throw failure(`NotSupportedError: realpath: this host has no native path for a document: ${path}`);
   const write = ['writeFile', 'atomicWriteFile', 'appendFile', 'mkdir', 'rm'].includes(op), grant = write ? 'fs.write' : 'fs.read';
   if (!coversPath(scope, grant, path)) throw failure(`denied: fs.${op} ${path}: needs \`${grant} doc:/\``, 'denied');
+  if (op === 'readRange' && spec.length > READ_BYTES) throw failure(RESULT_LIMIT, 'failed');
   // `mkdir` makes the folders above too, as `create_dir_all` does.
   const found = await locate(op, path, op === 'mkdir', write);
   if (found.root !== undefined) {
     if (op === 'readdir') return [found.root];
     if (op === 'stat') return { ...STAT_DIR };
-    throw failure(`fs.${op} ${path}: a handle's own directory is read-only`);
+    throw failure(`fs.${op} ${path}: a handle's own directory is read-only`, 'EACCES');
   }
   if (op === 'mkdir' && found.entry && found.entry.kind !== 'directory') throw failure(`fs.mkdir ${path}: it is a file`, 'EEXIST');
   try {
@@ -317,6 +319,17 @@ async function operate(op, path, bytes, scope, expect = null) {
         const h = await entry(found);
         if (h.kind === 'directory') throw failure(`fs.readFile ${path}: it is a folder`, 'EISDIR');
         return await (await h.getFile()).arrayBuffer();
+      }
+      case 'readRange': {
+        const h = await entry(found);
+        if (h.kind === 'directory') throw failure(`fs.readRange ${path}: it is a folder`, 'EISDIR');
+        const file = await h.getFile();
+        if (spec.expect && (file.lastModified !== spec.expect.modifiedMs || file.size !== spec.expect.size)) {
+          throw failure(`document ECHANGED: ${path} changed on disk since it was read`, 'ECHANGED');
+        }
+        if (spec.length === 0 || spec.position >= file.size) return new ArrayBuffer(0);
+        const end = Math.min(file.size, spec.position + spec.length);
+        return await file.slice(spec.position, end).arrayBuffer();
       }
       case 'stat': {
         const h = await entry(found);
@@ -356,7 +369,7 @@ async function operate(op, path, bytes, scope, expect = null) {
         await found.folder.getDirectoryHandle(found.name, { create: true }); return null;
       }
       case 'rm': {
-        if (found.entry) throw failure(`fs.rm ${path}: the document itself is the person's; remove what is in it`);
+        if (found.entry) throw failure(`fs.rm ${path}: the document itself is the person's; remove what is in it`, 'EACCES');
         await found.folder.removeEntry(found.name); return null;
       }
       default: throw failure(`fs.${op} is not available on a document`);
@@ -386,7 +399,7 @@ async function image(method, from, to, options, scope, fs) {
 /** The File of the document `from` names, for `op`, which reads it in the host. */
 async function documentFile(op, from) {
   const found = await locate(op, from, false, false);
-  if (found.root !== undefined) throw failure(`fs.${op} ${from}: a handle's own directory is read-only`);
+  if (found.root !== undefined) throw failure(`fs.${op} ${from}: a handle's own directory is read-only`, 'EACCES');
   try {
     const h = await entry(found);
     if (h.kind === 'directory') throw failure(`fs.${op} ${from}: it is a folder`, 'EISDIR');
@@ -398,7 +411,9 @@ function base64(bytes) { let text = ''; for (let i = 0; i < bytes.length; i += 1
 
 /** A storage request's operation (storage-request.js, a Rust source's). */
 async function run(op, args, bytes, scope) {
-  const value = await operate(op.replace(/^fs\./, ''), args.path, bytes, scope, args.expect ?? null);
+  const name = op.replace(/^fs\./, '');
+  const range = name === 'readRange' ? { position: args.position, length: args.length } : null;
+  const value = await operate(name, args.path, bytes, scope, args.expect ?? null, range);
   return value instanceof ArrayBuffer ? { base64: base64(new Uint8Array(value)) } : value;
 }
 
@@ -406,11 +421,17 @@ async function run(op, args, bytes, scope) {
  * the methods of an app path, the bytes copied at the call. */
 function files(scope) {
   const copy = (data) => ArrayBuffer.isView(data) ? new Uint8Array(data.buffer, data.byteOffset, data.byteLength).slice() : new Uint8Array(ArrayBuffer.prototype.slice.call(data, 0));
-  return Object.freeze(Object.fromEntries(['readFile', 'writeFile', 'atomicWriteFile', 'appendFile', 'readdir', 'mkdir', 'rm', 'stat', 'rename', 'copyFile', 'realpath']
+  const entries = ['readFile', 'writeFile', 'atomicWriteFile', 'appendFile', 'readdir', 'mkdir', 'rm', 'stat', 'rename', 'copyFile', 'realpath']
     .map((op) => [op, (path, data, options) => {
       const writes = ['writeFile', 'atomicWriteFile', 'appendFile'].includes(op);
       return operate(op, String(path), writes ? copy(data) : null, scope, writes ? options?.expect ?? null : null);
-    }])));
+    }]);
+  entries.push(['readRange', async (path, position, length, options) => {
+    if (typeof path !== 'string') throw new TypeError('storage.fs.readRange(): path must be a string');
+    const spec = parseReadRange(position, length, options);
+    return operate('readRange', path, null, scope, spec.expect, spec);
+  }]);
+  return Object.freeze(Object.fromEntries(entries));
 }
 
 // Document watches (LLP 1069.010.000 D1, D2): the browser's
@@ -440,14 +461,14 @@ async function observe(path, recursive, scope, changed) {
 // only when a write closes, later than the one it replaces, so a write that
 // expects what was read (`ECHANGED`) compares with something stable.
 function memoryFile(name, data = new Uint8Array()) {
-  let modified = Date.now();
-  return { kind: 'file', name, async getFile() { return new File([data], name, { lastModified: modified }); },
+  let modified = Date.now(), snapshot = new File([data], name, { lastModified: modified });
+  return { kind: 'file', name, async getFile() { return snapshot; },
     async createWritable({ keepExistingData = false } = {}) {
-      let at = 0, next = keepExistingData ? data.slice() : new Uint8Array();
+      let at = 0, next = keepExistingData ? new Uint8Array(await snapshot.arrayBuffer()) : new Uint8Array();
       return { async seek(n) { at = n; }, async write(d) {
         const b = new Uint8Array(await new Blob([d]).arrayBuffer()), out = new Uint8Array(Math.max(next.length, at + b.length));
         out.set(next); out.set(b, at); next = out; at += b.length;
-      }, async close() { data = next; modified = Math.max(Date.now(), modified + 1); }, async abort() { next = new Uint8Array(); } };
+      }, async close() { modified = Math.max(Date.now(), modified + 1); snapshot = new File([next], name, { lastModified: modified }); }, async abort() { next = new Uint8Array(); } };
     },
     async queryPermission() { return 'granted'; } };
 }

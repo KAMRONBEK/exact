@@ -801,6 +801,11 @@ impl<D: DataSource> Runner<D> {
         }
     }
 
+    /// Set the effective page hostname on `"web"` for omitted `"omitted": "page"` grants.
+    pub fn set_page_host(&mut self, host: impl Into<String>) {
+        self.page_host = Some(host.into());
+    }
+
     /// The target a declaration's per-target words are read by: the one the
     /// host said, else the one this runner was built for.
     pub(in crate::runner) fn host_target(&self) -> &str {

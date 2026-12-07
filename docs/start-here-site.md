@@ -106,7 +106,10 @@ component App
 
 A route's entry `e` (from `for e in stack(nav)`) has `e.name`, `e.id` and `e.params.id`;
 `top(nav)` is the page shown. `path("item", id)` writes a route's path, `go(nav, url)` follows
-a link, `replace(nav, url)` changes the location in place, `searchParam(top(nav), "q")` reads
+a link (on the web, adding no entry for the exact location shown — while an explicit fragment can
+still reveal its target — updating a different fragment on the current visit in place, selecting
+another tab's top when it matches, and pushing a fresh visit and history entry otherwise, including
+for an earlier visit beneath on the selected stack), `replace(nav, url)` changes the location in place, `searchParam(top(nav), "q")` reads
 the query and `fragment(top(nav))` what follows `#`.
 
 An `href` such as `"about"` or `"./about"` points to `/about` from every page.

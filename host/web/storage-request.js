@@ -1,8 +1,8 @@
 // Portable Rust storage operations use the same filesystem and SQLite services
 // as TS. Handles never cross this boundary. @ref LLP 1027.001 D2.
-import { bodyTarget, createFileSystem, requestBody } from './storage-fs.js';
+import { authorize, bodyTarget, createFileSystem, requestBody } from './storage-fs.js';
 import { createSqlite } from './storage-sqlite.js';
-import { agentStorageRefusal, storageKey } from './storage-environment.js';
+import { READ_BYTES, RESULT_LIMIT, agentStorageRefusal, parseReadRange, storageKey } from './storage-environment.js';
 import { grantError, knownFolderPath } from './grant-admission.js';
 import './documents-glue.js';
 const maxBytes = 16 << 20;
@@ -34,6 +34,16 @@ const result = r => ({changes:String(r.changes),lastInsertRowid:String(r.lastIns
 // D15), `type`, and `maxBytes` and `quality`, either of which may be unsaid (LLP 1069.002 A1.12).
 const present = (args, keys) => Object.fromEntries(keys.filter(k=>args[k]!=null).map(k=>[k,args[k]]));
 function base64(bytes) { let text='';for (let i=0;i<bytes.length;i+=16384)text+=String.fromCharCode(...bytes.subarray(i,i+16384));return btoa(text); }
+function replyError(error) {
+  const message = String(error?.message ?? error);
+  const code = typeof error?.code === 'string' ? error.code : '';
+  if (!/^E[A-Z]+$/.test(code)) return message;
+  const prefixed = message.startsWith(`${code}: `)
+    || message.startsWith(`document ${code}: `)
+    || message.startsWith(`filesystem: ${code}: `)
+    || message.startsWith(`SQLite ${code}: `);
+  return prefixed ? message : `${code}: ${message}`;
+}
 export function createStorageRequests(appId, admitted) {
   const services = new Map(), key = storageKey(appId); let disposed = false;
   // What the app keeps across launches is read back before a request reaches it (LLP 1069.010.000 D4).
@@ -96,6 +106,12 @@ export function createStorageRequests(appId, admitted) {
           if(encoded.length>maxBytes)throw new Error('storage result exceeds its byte limit');
           return encoded;
         }
+        if (request.version===1 && op==='fs.readRange') {
+          if (!args || typeof args.path!=='string' || !args.path.startsWith('app:/')) throw new Error('invalid portable storage request');
+          const spec=parseReadRange(args.position,args.length,args.expect!=null?{expect:args.expect}:undefined,'fs.readRange');
+          authorize(scope,'fs.read',args.path);
+          if (spec.length>READ_BYTES) throw new Error(RESULT_LIMIT);
+        }
         if (key == null) {
           // The first refused read or write is said once, as on every host (trivia F7): the page's console reaches the driver's logs.
           if (!toldAgent) { toldAgent = true; console.warn(`storage refused (agent): ${agentStorageRefusal}`); }
@@ -130,6 +146,11 @@ export function createStorageRequests(appId, admitted) {
           check();
           switch(op) {
             case 'fs.readFile':value={base64:base64(new Uint8Array(await fs.readFile(args.path)))};break;
+            case 'fs.readRange': {
+              const spec = parseReadRange(args.position, args.length, args.expect != null ? { expect: args.expect } : undefined, 'fs.readRange');
+              value = { base64: base64(new Uint8Array(await fs.readRange(args.path, spec.position, spec.length, spec.expect ? { expect: spec.expect } : undefined))) };
+              break;
+            }
             case 'fs.writeFile':case 'fs.atomicWriteFile':case 'fs.appendFile':value=await fs[op.slice(3)](args.path,bytes(args));break;
             case 'fs.copyFile':
               if(copiesIn){value=await globalThis.exact.documents.copyFile(args.path,args.destination,scope,fs);break;}
@@ -151,7 +172,7 @@ export function createStorageRequests(appId, admitted) {
         const encoded=encoder.encode(JSON.stringify(value??null));
         if(encoded.length>maxBytes)throw new Error('storage result exceeds its byte limit');
         return encoded;
-      } catch(error) { return encoder.encode(JSON.stringify({error:String(error?.message??error)})); }
+      } catch(error) { return encoder.encode(JSON.stringify({error:replyError(error)})); }
     },
     dispose() { disposed=true;for(const service of services.values()){service.fs.dispose();service.sqlite.dispose();}services.clear(); },
   };

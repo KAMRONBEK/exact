@@ -59,6 +59,7 @@ mod viewport;
 pub use row_value::RowValue;
 pub use viewport::ViewportUnit;
 pub mod cells;
+pub mod color_mix;
 mod color_parse;
 mod features;
 pub mod metrics;

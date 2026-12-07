@@ -43,6 +43,10 @@ fn full() -> OwnerUpdate {
             plain: [8.0; 4],
             minimum: Some([0.0, 16.0, 0.0, 16.0]),
             readable_width: Some(672.0),
+            corners: Some(crate::kernel::WindowCorners {
+                size: [390.0, 844.0],
+                radii: [47.0, 47.0, 55.0, 55.0],
+            }),
         }),
         keyboard: KeyboardReport::Shown(Keyboard {
             frame: [0.0, 500.0, 390.0, 344.0],
@@ -214,6 +218,8 @@ fn an_owner_updates_wire_form_is_the_one_hosts_write() {
     f(&mut w, &[0.0, 16.0, 0.0, 16.0]);
     w.push(1);
     f(&mut w, &[672.0]);
+    w.push(1);
+    f(&mut w, &[390.0, 844.0, 47.0, 47.0, 55.0, 55.0]);
     w.push(2);
     f(&mut w, &[0.0, 500.0, 390.0, 344.0]);
     w.push(1);

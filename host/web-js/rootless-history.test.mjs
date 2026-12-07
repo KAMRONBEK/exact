@@ -21,13 +21,13 @@ const SOURCE = `routes nav
 
 component App
   action home
-    nav = go(nav, "/")
+    nav = open(nav, "/")
   action up
-    nav = go(nav, "/list")
+    nav = open(nav, "/list")
   action renamed
     nav = push(replace(nav, "/list?q=updated"), "/list/7")
   action again
-    nav = push(go(nav, "/"), "/list/7")
+    nav = push(open(nav, "/"), "/list/7")
   action requery
     nav = replace(nav, "/list?q=b")
   view
@@ -351,13 +351,13 @@ test('Back and Forward between visits of one route follow each entry', async () 
   } finally { await close(); }
 }, 60_000);
 
-test('Back to a visit the app left by its own go returns to its address', async () => {
+test('Back to a visit the app left by its own open returns to its address', async () => {
   // The launch's chain puts the list's visit and the root's beneath the item's, which alone has an entry.
   const { p, errors, until, refusals, close } = await page('/list/7');
   try {
     await until('item q=', '/list/7');
-    // `go` returns to the list's visit, drops the item's and pushes the list's entry above the item's. The root's visit
-    // is the one beneath the list's, so the item's entry holds no visit to go back to.
+    // `open` returns to the list's visit, drops the item's and pushes the list's entry above the item's. The root's
+    // visit is the one beneath the list's, so the item's entry holds no visit to go back to.
     await p.click('[data-testid=up]');
     await until('list q=', '/list');
     await p.evaluate(() => history.back());
@@ -392,7 +392,7 @@ test('Back to an entry at the address shown, whose visit is gone, is followed', 
   const entry = () => p.evaluate(() => history.state.exact);
   try {
     await until('item q=', '/list/7');
-    // `go` drops the item's visit and `push` makes another at its address: two entries, one address.
+    // `open` drops the item's visit and `push` makes another at its address: two entries, one address.
     await p.click('[data-testid=again]');
     await p.waitForFunction(() => history.state?.exact === 1);
     await p.evaluate(() => history.back());

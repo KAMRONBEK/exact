@@ -227,6 +227,11 @@ impl<D: DataSource> Host<D> {
             if let Some(receipt) = region.receipt() {
                 self.runner.report_flow_skipped(&receipt.shell.flow_skipped);
                 self.runner.moved(&receipt.shell.changed);
+                self.flow_damage.layout(&receipt.shell);
+                self.row_dirty.layout(&receipt.shell);
+                if !receipt.shell.restyled.is_empty() {
+                    self.safe_area.note_restyled();
+                }
             }
             self.height_projection = None;
             self.height_layout_valid = true;
@@ -246,7 +251,12 @@ impl<D: DataSource> Host<D> {
             self.runner.moved(&receipt.changed);
             self.flow_damage.layout(&receipt);
             self.row_dirty.layout(&receipt);
-            changed |= !receipt.changed.is_empty() || !receipt.flow_changed.is_empty();
+            if !receipt.restyled.is_empty() {
+                self.safe_area.note_restyled();
+            }
+            changed |= !receipt.changed.is_empty()
+                || !receipt.flow_changed.is_empty()
+                || !receipt.restyled.is_empty();
         }
         self.height_projection = projection;
         self.height_layout_valid = true;

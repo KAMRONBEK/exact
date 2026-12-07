@@ -72,8 +72,7 @@ final class RouteController: UIViewController, UIScrollViewDelegate {
     /// The resting incoming top band and top bar-region distance observed for the current configuration
     /// (`OwnerUpdateIOS.configuration`), used to filter pull-to-refresh stretching out of owner updates (LLP 1123 D9).
     var restingIncomingTop: (config: UInt64, top: CGFloat, regionTop: CGFloat?)?
-    /// The scroller that is the route's last in-flow child, which reaches
-    /// the screen's bottom edge (LLP 1116 D2).
+    /// The scroller registered on the route's bottom edge (`registerEdges`, LLP 1123 rule 4).
     weak var edgeScroll: NodeView?
     /// The targets of the bar items projected from its header.
     var barPresses: [BarPress] = []

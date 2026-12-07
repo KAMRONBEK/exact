@@ -43,6 +43,8 @@ package struct OwnerUpdateIOS: Equatable {
         package var minimum: UIEdgeInsets
         /// The width UIKit keeps text to, before any view's margins clamp it (`ReadableWidthIOS`).
         package var readableWidth: CGFloat
+        /// The corners of the owner's window (`WindowCornersIOS`), `nil` before iOS 26.
+        package var corners: OwnerUpdateWire.Corners?
     }
 
     /// The kernel's `Kind::bit`s.
@@ -169,7 +171,7 @@ package struct OwnerUpdateIOS: Equatable {
         (update.chain, update.relations) = targets(controller: controller, view: view, session: session)
         let tabs = sequence(first: controller, next: \.parent).lazy.compactMap { $0 as? UITabBarController }.first
         // Out of a window the guides were never laid out: no margins, as there is no band
-        guard view.window != nil else { return update }
+        guard let window = view.window else { return update }
         let minimum = controller.systemMinimumLayoutMargins
         let rtl = view.effectiveUserInterfaceLayoutDirection == .rightToLeft
         // The root's margins less Exact's contributions, as the band is (D8, D11): UIKit measures them from the safe area,
@@ -184,12 +186,13 @@ package struct OwnerUpdateIOS: Equatable {
             root: root, plain: Self.plainLayoutMargins,
             minimum: UIEdgeInsets(top: minimum.top, left: rtl ? minimum.trailing : minimum.leading,
                                   bottom: minimum.bottom, right: rtl ? minimum.leading : minimum.trailing),
-            readableWidth: ReadableWidthIOS.of(in: session.flatMap { $0.window === view.window ? $0 : nil } ?? view))
+            readableWidth: ReadableWidthIOS.of(in: session.flatMap { $0.window === window ? $0 : nil } ?? view),
+            corners: WindowCornersIOS.corners(of: window))
         // The regions are in the view's bounds; the segments and the keyboard are reported from its origin
         let origin = view.bounds.origin
         update.bounds = view.bounds.size
         #if os(iOS)
-        if let window = view.window, let sampler = KeyboardSampleIOS.existing(in: window) {
+        if let sampler = KeyboardSampleIOS.existing(in: window) {
             update.keyboard = .dismissed
             if var keys = sampler.sample {
                 keys.frame = view.convert(keys.frame, from: window).offsetBy(dx: -origin.x, dy: -origin.y)
@@ -331,7 +334,7 @@ package struct OwnerUpdateIOS: Equatable {
         w.contributions = contributions.map { .init(node: $0.identity.node, operation: $0.identity.operation.rawValue, effect: Self.edges($0.effect)) }
         w.chain = chain.map { (Self.wire($0.target), $0.kinds) }
         w.relations = relations.map { ($0.relation, Self.wire($0.target)) }
-        w.margins = margins.map { .init(root: Self.edges($0.root), plain: Self.edges($0.plain), minimum: Self.edges($0.minimum), readableWidth: $0.readableWidth) }
+        w.margins = margins.map { .init(root: Self.edges($0.root), plain: Self.edges($0.plain), minimum: Self.edges($0.minimum), readableWidth: $0.readableWidth, corners: $0.corners) }
         switch keyboard {
         case .unreported: w.keyboard = .unreported
         case .dismissed: w.keyboard = .dismissed

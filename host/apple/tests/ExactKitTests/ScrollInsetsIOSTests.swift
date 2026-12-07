@@ -97,6 +97,9 @@ final class ScrollInsetsIOSTests: XCTestCase {
         // On an edge whose region it ignores, the consumed depth is none of the writer's either way
         let ignored = ScrollInsetsIOS.Terms(container: [true, false, true, true])
         XCTAssertEqual(ScrollInsetsIOS.insets(terms: ignored, rows: rows, band: side, platform: never, consumed: consumed).content.right, 0)
+        // A shallower reservation does not write a negative inset to undo what the layout already cleared
+        let shallower = ScrollInsetsIOS.Terms(reserved: [nil, 20, nil, nil])
+        XCTAssertEqual(ScrollInsetsIOS.insets(terms: shallower, rows: rows, band: side, platform: never, consumed: consumed).content.right, 0)
     }
 
     func testTheIndicatorsTakeTheOccupiedDepthUnlessTheirAdjustmentIsNone() {

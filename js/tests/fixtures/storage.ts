@@ -282,6 +282,124 @@ async function work(_source:string, args:unknown[], store:Store, storage:Storage
     out.push("then written");
     return {text: out.join(" ")};
   }
+  // Stateless bounded range read (#3640): app:/, doc:/, bundle:/, bad args,
+  // EISDIR, expect/ECHANGED, agent no-store ENOENT, and well-known refusal.
+  if (op === "read-range-app") {
+    const out: string[] = [];
+    const boundary = 12_582_900;
+    const hex = (b: ArrayBuffer) => Array.from(new Uint8Array(b)).map(n => n.toString(16).padStart(2, "0")).join("");
+    const big = "app:/data/big.bin";
+    const head = await storage.fs.readRange(big, 0, 8);
+    const mid = await storage.fs.readRange(big, 131072, 8);
+    const tail = await storage.fs.readRange(big, boundary + 60, 100);
+    const atEof = await storage.fs.readRange(big, boundary + 64, 16);
+    const maxSafe = await storage.fs.readRange(big, Number.MAX_SAFE_INTEGER, 16);
+    const zero = await storage.fs.readRange(big, 0, 0);
+    out.push(
+      `head=${head instanceof ArrayBuffer ? hex(head) : "not-ab"}`,
+      `mid=${hex(mid)}`,
+      `tail=${hex(tail)}`,
+      `eof=${atEof.byteLength}`,
+      `max=${maxSafe.byteLength}`,
+      `zero=${zero.byteLength}`
+    );
+    const stat = await storage.fs.stat(big);
+    const checked = await storage.fs.readRange(big, 0, 4, { expect: stat });
+    out.push(`expectOk=${hex(checked)}`);
+    const classify = async (fn: () => Promise<unknown>) => {
+      try { await fn(); return "ok"; }
+      catch (e: any) { return e instanceof TypeError ? "TypeError" : `${e.kind}:${e.code}:${e.name === "NotSupportedError" ? "NotSupported" : ""}:${e.message.includes("storage result exceeds its byte limit") ? "LIMIT" : ""}`; }
+    };
+    // Stale expect (both size and modifiedMs), including length == 0.
+    out.push(
+      `staleSize=${await classify(() => storage.fs.readRange(big, 0, 0, { expect: { modifiedMs: stat.modifiedMs, size: 1 } }))}`,
+      `staleTime=${await classify(() => storage.fs.readRange(big, 0, 4, { expect: { modifiedMs: 0, size: stat.size } }))}`,
+      `over=${await classify(() => storage.fs.readRange(big, 0, boundary + 1))}`,
+      `negPos=${await classify(() => storage.fs.readRange(big, -1, 4))}`,
+      `fracPos=${await classify(() => storage.fs.readRange(big, 1.5, 4))}`,
+      `nanPos=${await classify(() => storage.fs.readRange(big, Number.NaN, 4))}`,
+      `hugePos=${await classify(() => storage.fs.readRange(big, 1e21, 4))}`,
+      `unsafePos=${await classify(() => storage.fs.readRange(big, Number.MAX_SAFE_INTEGER + 1, 4))}`,
+      `negLen=${await classify(() => storage.fs.readRange(big, 0, -1))}`,
+      `fracLen=${await classify(() => storage.fs.readRange(big, 0, 1.5))}`,
+      `badOpts=${await classify(() => storage.fs.readRange(big, 0, 4, null as any))}`,
+      `badExpect=${await classify(() => storage.fs.readRange(big, 0, 4, { expect: { modifiedMs: 0, size: -1 } }))}`,
+      `unsafeMtime=${await classify(() => storage.fs.readRange(big, 0, 4, { expect: { modifiedMs: Number.MIN_SAFE_INTEGER - 1, size: stat.size } }))}`,
+      `negMtime=${await classify(() => storage.fs.readRange(big, 0, 4, { expect: { modifiedMs: -1, size: stat.size } }))}`,
+      `dir0=${await classify(() => storage.fs.readRange("app:/data/sub", 0, 0))}`,
+      `dir4=${await classify(() => storage.fs.readRange("app:/data", 0, 4))}`,
+      `link=${await classify(() => storage.fs.readRange("app:/data/link", 0, 0))}`,
+      `trav=${await classify(() => storage.fs.readRange("app:/data/../cache/secret.bin", 0, 4))}`,
+      `denied=${await classify(() => storage.fs.readRange("app:/cache/secret.bin", 0, boundary + 1))}`,
+      `known=${await classify(() => storage.fs.readRange("desktop:/note.txt", 0, 4))}`,
+    );
+    // Snapshot options at call time: mutating expect after queueing must not affect the read,
+    // each expect field is read once, and non-Error getter throws reject directly.
+    const opts = { expect: { modifiedMs: stat.modifiedMs, size: stat.size } };
+    const queued = storage.fs.readRange(big, 0, 2, opts);
+    opts.expect.size = 999999;
+    out.push(`snap=${hex(await queued)}`);
+    let reads = 0;
+    const once = await storage.fs.readRange(big, 0, 2, {
+      expect: { modifiedMs: stat.modifiedMs, get size() { return ++reads === 1 ? stat.size : -1; } },
+    });
+    out.push(`once=${hex(once)}:${reads}`);
+    const thrown = await storage.fs.readRange(big, 0, 2, { get expect(): any { throw "boom"; } }).then(() => "ok", e => String(e));
+    out.push(`throw=${thrown}`);
+    return { text: out.join(" ") };
+  }
+  if (op === "read-range-doc") {
+    const [selected, folder] = value.split("|");
+    const root = selected.slice(0, selected.lastIndexOf("/"));
+    const boundary = 12_582_900;
+    const decode = (b: ArrayBuffer) => String.fromCharCode(...new Uint8Array(b));
+    const out: string[] = [];
+    out.push(
+      `sel=${decode(await storage.fs.readRange(selected, boundary + 3, 6))}`,
+      `child=${decode(await storage.fs.readRange(folder + "/sub/child.txt", 6, 20))}`
+    );
+    const stat = await storage.fs.stat(selected);
+    out.push(`ok=${decode(await storage.fs.readRange(selected, 0, 4, { expect: stat }))}`);
+    const classify = async (fn: () => Promise<unknown>) => {
+      try { await fn(); return "ok"; }
+      catch (e: any) { return e instanceof TypeError ? "TypeError" : `${e.kind}:${e.code}:${e.message.includes("storage result exceeds its byte limit") ? "LIMIT" : ""}`; }
+    };
+    out.push(
+      `changed=${await classify(() => storage.fs.readRange(selected, 0, 0, { expect: { modifiedMs: stat.modifiedMs, size: 1 } }))}`,
+      `root=${await classify(() => storage.fs.readRange(root, 0, 4))}`,
+      `root0=${await classify(() => storage.fs.readRange(root, 0, 0))}`,
+      `dir=${await classify(() => storage.fs.readRange(folder + "/sub", 0, 0))}`,
+      `link=${await classify(() => storage.fs.readRange(folder + "/link", 0, 4))}`,
+      `gone=${await classify(() => storage.fs.readRange("doc:/999999/gone", 0, 4))}`,
+      `goneLimit=${await classify(() => storage.fs.readRange("doc:/999999/gone", 0, boundary + 1))}`,
+      `limit=${await classify(() => storage.fs.readRange(selected, 0, boundary + 1))}`,
+      `bad=${await classify(() => storage.fs.readRange(selected, -1, 4))}`,
+    );
+    return { text: out.join(" ") };
+  }
+  if (op === "read-range-one") {
+    try {
+      const got = await storage.fs.readRange(value, 2, 4);
+      return { text: "ok:" + String.fromCharCode(...new Uint8Array(got)) };
+    } catch (e: any) {
+      return { text: `${e.kind}:${e.code}` };
+    }
+  }
+  if (op === "read-range-agent") {
+    const boundary = 12_582_900;
+    const classify = async (fn: () => Promise<unknown>) => {
+      try { await fn(); return "ok"; }
+      catch (e: any) { return `${e.kind}:${e.code}:${e.message.includes("storage result exceeds its byte limit") ? "LIMIT" : ""}`; }
+    };
+    const parts = [
+      `missing=${await classify(() => storage.fs.readRange("app:/data/missing", 0, 4))}`,
+      `root0=${await classify(() => storage.fs.readRange("app:/data", 0, 0))}`,
+      `rootSlash=${await classify(() => storage.fs.readRange("app:/data/", 0, 0))}`,
+      `over=${await classify(() => storage.fs.readRange("app:/data/missing", 0, boundary + 1))}`,
+      `denied=${await classify(() => storage.fs.readRange("app:/cache/secret", 0, boundary + 1))}`,
+    ];
+    return { text: parts.join(" ") };
+  }
   // A folder the person chose (LLP 1069.010 D1), `value` its `doc:` path:
   // listed, read, written beside, and refused past what it holds.
   if (op === "doc") {

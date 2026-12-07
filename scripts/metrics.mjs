@@ -251,12 +251,18 @@ if (process.argv.includes('--stress-url')) {
 // `traverse_`, and `data-exact-visit` route bindings via `PropId::NavigationVisit`): the starter's two were raised by
 // 1,821 and 1,833 B, RealWorld's by 1,867 and 1,890 B, Caltrain's by 1,811 and 1,834 B, and the video player's by 89
 // and 87 B for rt.js's delivery tag; hello did not change. Measured on `origin/main` (35ae4d9d18) against this change.
+// On the web `go` outside a traversal follows without popping (`follow_` and `answers` in router.js, reconstructed
+// reload entry keys, tab verification on traversal and app-Back echo, and full stamps in navigation/history.js,
+// `data-exact-visit` on router-backed navigation roots and visit-aware route selection in navigation/routes.js,
+// retiring the JS-only rootless `rooted()` split): the starter's two rose by 405 and 407 B, RealWorld's by 431 and
+// 444 B, the video player's by 138 and 139 B, and Caltrain's by 447 and 440 B; hello links neither router.js nor
+// navigation.js and did not change. Measured on `origin/main` (2fd439320c) against this change.
 const JS_TARGET_BYTES = {
   hello: { target: 14 * 1024, entry: 10754, eager: 10754 },
-  starter: { target: 45 * 1024, entry: 61104, eager: 75050 },
-  realworld: { target: 45 * 1024, entry: 82332, eager: 105292 },
-  'video-player': { target: 17 * 1024, entry: 35368, eager: 44198 },
-  caltrain: { target: 25 * 1024, entry: 76592, eager: 114343 },
+  starter: { target: 45 * 1024, entry: 61509, eager: 75457 },
+  realworld: { target: 45 * 1024, entry: 82763, eager: 105736 },
+  'video-player': { target: 17 * 1024, entry: 35506, eager: 44337 },
+  caltrain: { target: 25 * 1024, entry: 77039, eager: 114783 },
 };
 
 const brotli = (b) => brotliCompressSync(b, { params: { [constants.BROTLI_PARAM_QUALITY]: 11, [constants.BROTLI_PARAM_SIZE_HINT]: b.length } }).length;

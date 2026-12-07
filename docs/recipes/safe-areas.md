@@ -37,6 +37,8 @@ Move a `--exact-safe-area-inset-*` override by hand: `-exact-safe-area-ignore` o
   `-exact-safe-area-bar="bottom"` (or `top`) on the row.
 - Margins and readable content are the box's own. The web has none, so give a fallback:
   `var(--exact-readable-content-inset-left, 16px)`.
+- Corner variants (`--exact-*-corners-inset-*`) adapt only where the box's frame at scroll
+  offset 0 meets display corners; capture one on the route to share a gutter across list rows.
 
 ## Checking a screen
 

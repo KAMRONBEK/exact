@@ -65,7 +65,7 @@ fn source_map(plan: &Plan, out: &mut String) {
         let name = plan.str(row.name);
         // The runner's own sources and a native module's names are not the
         // data module's to answer (LLP 1133.002 D13).
-        if exact_plan::runner_owned_source(name)
+        if !exact_plan::data_module_source(name)
             || plan.module_named(name).is_some()
             || plan.fetch_named(name).is_some()
         {

@@ -72,12 +72,14 @@ impl Dirty {
         self.renewed.extend(&r.renewed);
     }
 
-    /// A layout's moved frames; paragraphs whose exclusions changed, and
-    /// nodes it published anew beside a frame that stayed, as changed.
+    /// A layout's moved frames; paragraphs whose exclusions changed, boxes
+    /// the kernel restyled in place, and nodes it published anew beside a
+    /// frame that stayed, as changed.
     pub fn layout(&mut self, r: &exact_kernel::LayoutReceipt) {
         let moved: IdSet<NodeKey> = r.changed.iter().copied().collect();
         self.moved.extend(&r.changed);
         self.hard.extend(&r.flow_changed);
+        self.hard.extend(&r.restyled);
         self.hard
             .extend(r.updated.iter().filter(|key| !moved.contains(*key)));
     }
@@ -252,8 +254,6 @@ pub(super) struct Rows {
     sticky_scrollers: Option<IdSet<ViewId>>,
     /// Nodes that are, or contain, a vertical scroller eligible for its own group.
     pub(super) scroller_ancestors: Option<(u64, Rc<IdSet<ViewId>>)>,
-    /// The environment the kept rows resolved `env()` against.
-    env: Option<exact_kernel::Env>,
     /// The controls' own states and choices the kept rows drew
     /// ([`Scene::controls`], [`Scene::chosen`]).
     controls: std::collections::BTreeMap<ViewId, bool>,
@@ -600,16 +600,6 @@ impl Painter {
             self.rows.world = Some(world);
             let all: Vec<u32> = self.rows.kept.drain().map(|(_, r)| r.id).collect();
             self.rows.freed.extend(all);
-        }
-        // `Kernel::set_env` restyles the boxes that read `env()` in place,
-        // and no receipt names them, so any kept row may paint and hit by
-        // the old values.
-        let env = walk.scene.kernel.arena().env();
-        if self.rows.env.as_ref() != Some(env) {
-            for row in self.rows.kept.values_mut() {
-                row.stale = true;
-            }
-            self.rows.env = Some(env.clone());
         }
     }
 

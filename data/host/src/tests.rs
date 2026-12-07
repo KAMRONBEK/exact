@@ -3,6 +3,7 @@ use super::*;
 mod composition;
 mod delivery;
 mod image;
+mod read_range;
 mod storage_changed;
 
 use exact_data::storage;

@@ -679,8 +679,7 @@ extension NodeView {
         guard let extras, reach != .zero || reachGiven else { return }
         (extras.reach, extras.reachGiven) = (.zero, false)
     }
-    /// How far its scroll view lies past its box on each edge (`reach`). A grouped list's collection
-    /// also lies over its list's own sides (`scrollFrame(for:)`).
+    /// How far its scroll view lies past its box on each edge (`reach`).
     package var scrollOutset: UIEdgeInsets { reach }
     /// The part of each of `sv`'s insets it draws its content through (LLP 1123 D13): the smaller
     /// of how far it lies past its box (`scrollOutset`) and its inset less native content room
@@ -730,14 +729,10 @@ extension NodeView {
         return x ? point.x >= box.minX + widths[3] && point.x <= box.maxX - widths[1]
             : point.y >= box.minY + widths[0] && point.y <= box.maxY - widths[2]
     }
-    /// Its scroll view's frame: its bounds, and the band or reach past them.
-    package var scrollFrame: CGRect { scrollFrame(for: scrollView) }
-    /// The frame of `sv`, its scroll view now or one it is placing: its bounds and `scrollOutset` past them, and, until
-    /// the kernel gives a reach, the sides a grouped list's collection lies over by its list's own rule
-    /// (`GroupedScroller.ownSides`), so every writer of that frame keeps them and nothing that reads `reach` sees them.
-    package func scrollFrame(for sv: UIScrollView?) -> CGRect {
-        let o = scrollOutset, sides = reachGiven ? .zero : (sv as? GroupedScroller)?.ownSides ?? .zero
-        return bounds.inset(by: UIEdgeInsets(top: -o.top, left: -o.left - sides.left, bottom: -o.bottom, right: -o.right - sides.right))
+    /// Its scroll view's frame: its bounds, outset by `scrollOutset`.
+    package var scrollFrame: CGRect {
+        let o = scrollOutset
+        return bounds.inset(by: UIEdgeInsets(top: -o.top, left: -o.left, bottom: -o.bottom, right: -o.right))
     }
     /// Native padding, footer space, and D14's temporary reveal room (`pinnedRoom`) are content-only,
     /// moving the scroll range without shrinking the scrollport (LLP 1123, "The writer").

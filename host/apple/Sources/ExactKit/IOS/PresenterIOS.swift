@@ -114,7 +114,7 @@ package final class Presenter {
     var scrollers: Set<UInt32> = []
     /// Each scroller's offset, held while the scene is in the background (`holdScrollPlaces`)
     var snapshotPlaces: [UInt32: SnapshotPlace] = [:]
-    var pendingScrolls: Set<UInt32> = []; package var scrollAskCount: UInt64 = 0 // every ask of a scroller to move (`NodeView.lastScrollAsk`)
+    var pendingScrolls: Set<UInt32> = [], scrollFitOwed: Set<UInt32> = []; package var scrollAskCount: UInt64 = 0 // every ask of a scroller to move (`NodeView.lastScrollAsk`)
     var snapOwed: Set<UInt32> = [] // scrollers that may owe a re-snap (`settleOwedSnaps`)
     /// The batch's suppression triggers for scroll anchoring (`ScrollAnchoring.swift`).
     var anchorChanges = ScrollAnchoring.Changes()
@@ -1203,9 +1203,11 @@ package final class Presenter {
         for id in touchedAndAbove(pressChanged) { views[id]?.endPressCrossFade() }
         let reshaped = touchedAndAbove(reshapedIDs); swipeActions.sync(changed: changed, reshaped: reshaped); rowCells.sync(changed: changed)
         groupedLists?.sync(changed: changed)
+        // Frame, fit, and inset scrollers before registering them on route edges so UIKit receives
+        // each new scroller at its native start (LLP 1123, the insets model's rule 4).
+        owners.writeScrollers(); flushScrollFits()
         if rowFill, pageGeometryOwed || listRowDependencies?.scrollers != scrollers { rowFill = false }
-        if !rowFill { pageGeometryOwed = false; reachPageEdges() } // a list mounted now reaches its bands too
-        owners.writeScrollers()
+        if !rowFill { pageGeometryOwed = false; reachPageEdges() }
         if !flightHost.isEmpty { flightHost.batchApplied() }
         #if os(tvOS)
         menuKey.sync()
@@ -1249,7 +1251,7 @@ package final class Presenter {
         #if os(iOS)
         ApplyProfile.time("pass.dragIn") { dragIn?.sync() }
         if #available(iOS 27.1, *) { arrangements.sync() }
-        owners.writeScrollers() // and what the batch's later passes asked for
+        owners.writeScrollers(); flushScrollFits() // and what the batch's later passes asked for
         #endif
         afterBatch { [weak self] in
             guard let self else { return }
@@ -1395,7 +1397,7 @@ package final class Presenter {
             v.content = CGSize(width: op.w, height: op.h)
             v.contentOrigin = CGPoint(x: op.x, y: op.y)
             v.fitContentHeight = op.fitHeight.map { CGFloat($0) }
-            v.fitScroll()
+            if applying { scrollFitOwed.insert(id) } else { v.fitScroll() }
             if v.props["navigationDetent"] != nil { modals.contentChanged(v) }
         case .fieldContent: applyContentGeometry(v, op)
         // A scene is laid out in its content box (its `viewBox` scaled to it)

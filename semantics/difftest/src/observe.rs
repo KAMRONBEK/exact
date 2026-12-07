@@ -235,11 +235,17 @@ pub(crate) fn boot(
     // settle so resources that are unavailable on web (e.g. powerState) use
     // their `else` fallback instead of retaining a macOS boot answer (#2255).
     launch.module_target = Some("web");
+    launch.page_host = Some("localhost".into());
+    let unanswered_source = oracle
+        .web
+        .is_some()
+        .then_some((Oracle::web_query as _, Oracle::note_unanswered as _));
     let mut r = exact_runner::time::launching_with(launch, || {
         Runner::boot_with_delivery_linked(
             exact_runner::RunnerLinks::ALL,
             exact_runner::ModuleLinks {
                 source_answer: Some(Oracle::platform_answer),
+                unanswered_source,
                 ..exact_runner::ModuleLinks::ALL
             },
             plan,

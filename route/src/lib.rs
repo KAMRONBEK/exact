@@ -29,7 +29,7 @@ pub use location::{
     canonical, encode_uri_component, fragment_id, fragment_of, location_of, protocol_location_of,
     search_param, web_path_query, web_reference,
 };
-pub use router::{back, depth, go, open, params, push, replace, root, select, stack, top};
+pub use router::{back, depth, follow, go, open, params, push, replace, root, select, stack, top};
 pub use table::encode_route_segment;
 pub use traversal::{traverse, Traversal, Traversed};
 

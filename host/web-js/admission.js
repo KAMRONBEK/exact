@@ -1,5 +1,5 @@
 import { rt } from './rt-link.js';
-import { bundledAsset, admittingGrant, admitsFetchHop, isSelfGrant, sameOriginRequest, selfWithoutPage, admitsNetwork, admitsSecret, coversPath, createGrantSet, grantError, grantWords, hasGrant, rawGrantText, scopedGrantSet, unionGrantSets, timeoutRefusal } from '../web/grant-admission.js';
+import { bundledAsset, admittingGrant, admitsFetchHop, isSelfGrant, sameOriginRequest, selfWithoutPage, admitsNetwork, admitsSecret, coversPath, createGrantSet, grantError, grantWords, hasGrant, knownFolderPath, rawGrantText, scopedGrantSet, unionGrantSets, timeoutRefusal } from '../web/grant-admission.js';
 import { answeredFetch, captureSyncRequest, countFault, countHoldTimeout, delayFixture, faultMessage, matchFault, matchHold, nextFetchSeq, parkFetch, recordFetch } from '../web/faults.js';
 import { redirectFor, reachRefusal, UNATTRIBUTED } from '../web/address-space.js';
 import { loadOnce } from '../web/load-once.js';
@@ -302,6 +302,41 @@ export function fetchHostAsset(input, init = {}) {
   return browserFetch(url, { ...init, redirect: 'error' });
 }
 
+const READ_RANGE_LIMIT_BYTES = 12_582_900;
+function renderReadRangeError(payload, admitted) {
+  if (typeof payload !== 'string') return null;
+  if (new TextEncoder().encode(payload).length > (16 << 20)) return 'storage request exceeds its byte limit';
+  let request;
+  try { request = JSON.parse(payload); } catch { return null; }
+  if (!request || request.version !== 1 || request.op !== 'fs.readRange') return null;
+  const args = request.args;
+  if (!args || typeof args !== 'object' || typeof args.path !== 'string') return 'invalid portable storage request';
+  if (knownFolderPath(args.path)) return 'NotSupportedError: well-known folders are unavailable on this host';
+  const nonNeg = n => typeof n === 'number' && Number.isSafeInteger(n) && n >= 0;
+  const safeInt = n => typeof n === 'number' && Number.isSafeInteger(n);
+  if (!nonNeg(args.position)) return 'fs.readRange: position must be a non-negative safe integer';
+  if (!nonNeg(args.length)) return 'fs.readRange: length must be a non-negative safe integer';
+  if (args.expect !== undefined && args.expect !== null) {
+    const expect = args.expect;
+    if (!expect || typeof expect !== 'object' || !safeInt(expect.modifiedMs) || !nonNeg(expect.size)) {
+      return 'fs.readRange: expect must be a stat (modifiedMs and size)';
+    }
+  }
+  if (args.path.startsWith('app:/')) {
+    const parts = args.path.slice(5).split('/').filter(Boolean);
+    if (!['data', 'cache', 'tmp'].includes(parts[0])) return 'filesystem: unknown app directory';
+    if (parts.some(p => p === '.' || p === '..' || p.includes('\0'))) return 'filesystem: app path contains traversal or NUL';
+    const normalized = `app:/${parts.join('/')}`;
+    if (!coversPath(admitted, 'fs.read', normalized)) return `denied: fs.read ${normalized}`;
+  } else if (args.path.startsWith('doc:/')) {
+    if (!coversPath(admitted, 'fs.read', args.path)) return `denied: fs.readRange ${args.path}: needs \`fs.read doc:/\``;
+  } else {
+    return 'invalid portable storage request';
+  }
+  if (args.length > READ_RANGE_LIMIT_BYTES) return 'storage result exceeds its byte limit';
+  return null;
+}
+
 export function createRequestExecutor(appId, sourceSet, readBody = response => response.arrayBuffer()) {
   const loads = {};
 
@@ -338,7 +373,11 @@ export function createRequestExecutor(appId, sourceSet, readBody = response => r
       return { status, headers: [['content-type', 'application/json']], body: new TextEncoder().encode(JSON.stringify(value)) };
     }
     if (req.storage != null) {
-      if (globalThis.__exactRender) return { refused: 'storage request' };
+      if (globalThis.__exactRender) {
+        const renderError = renderReadRangeError(req.storage, admitted);
+        if (renderError) return { storage: new TextEncoder().encode(JSON.stringify({ error: renderError })) };
+        return { refused: 'storage request' };
+      }
       loadOnce(loads, "storage", () => import(new URL('./storage-request.js', import.meta.url).href).then(m => m.createStorageRequests(appId, sourceSet)));
       return { storage: await (await loads.storage).run(req.storage, admitted) };
     }

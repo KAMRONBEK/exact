@@ -12,6 +12,10 @@ exact-runner = { path = "../../runner" }
 serde_json = "1.0"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+exact-js-value = { path = "../../js/value" }
 ibex2 = { path = "../../vendor/ibex/crates/ibex2", default-features = false }
 [dev-dependencies]
 ibex2-sqlite = { path = "../../vendor/ibex/crates/ibex2-sqlite" }
+
+[target.'cfg(unix)'.dev-dependencies]
+libc = "0.2"

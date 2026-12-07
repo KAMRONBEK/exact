@@ -884,8 +884,8 @@ extension Agent {
     /// resolves it (`AgentAddressedTap.swift`), nil where it would not land
     /// on `v` (covered, under the keyboard): an SVG
     /// element, an inline run or link, a canvas, a native control, else the
-    /// nearest node from the hit one up that takes a press — or a disabled
-    /// one on the way, which stops it.
+    /// nearest node from the hit one up that takes a press, or on iOS the
+    /// button the touch activates — or a disabled one on the way, which stops it.
     func pressReach(_ v: NodeView, at p: CGPoint, in win: UIWindow) -> PressReach? {
         guard let hit = win.hitTest(p, with: nil), obscured(v, at: p, hit: hit) == nil else { return nil }
         return pressReach(from: hit, at: p)
@@ -909,6 +909,10 @@ extension Agent {
             // A native button's control stands for its node (LLP 1069.011 D4);
             // any other enabled control, or a text editor, takes the touch itself.
             if let button = cur as? NativeButtonIOS, let owner = button.owner { node = owner; break }
+            // An invoker's overlay keeps the touch, and UIKit's menu and `openConfirmation` act on it for an `eligible` invoker alone.
+            if let owner = (cur as? InvokerButton)?.invoker, owner.inert || !presenter.menus.eligible(owner) {
+                return Agent.enclosing(owner).first(where: \.disabled).map(PressReach.blocked) ?? .nothing
+            }
             // tvOS has no editable text view (`isEditable` is unavailable there).
             #if os(tvOS)
             let takes = (cur as? UIControl)?.isEnabled == true
@@ -927,6 +931,12 @@ extension Agent {
         if let run = node.inlineActivationTarget(at: local) { return .part(node, "inline run #\(run.id)", run.id) }
         if let href = node.inlineLink(at: local) { return .part(node, "the link \(href)", nil) }
         if session.canvases.wantsInput(node.id), !node.isSurfaceControl { return .canvas(node) }
+        // The button the touch activates after its press (iOS's `MenuHost.activating`), up the tree it is shown in.
+        #if os(iOS)
+        let activator = presenter.activationButton(from: node).flatMap { presenter.invocation(of: $0) != nil && presenter.menus.eligible($0) ? $0 : nil }
+        #else
+        let activator: NodeView? = nil
+        #endif
         var up: UIView? = node, declared = false
         while let cur = up {
             if let n = cur as? NodeView {
@@ -935,13 +945,18 @@ extension Agent {
                 let box = presenter.pressBox(of: n, from: node)
                 if n.takesPress(bubbled: box !== n) {
                     let inside = (box as? NodeView)?.pressInside(at: p) ?? box.bounds.contains(box.convert(p, from: nil))
-                    return inside ? .node(n) : .nothing
+                    guard let activator, !(box === n && n.isSurfaceControl), !presenter.authored(n, inside: activator) else { return inside ? .node(n) : .nothing }
+                    // The button owns a press n takes from outside it, over its own box too where UIKit overlays it (a menu's, a confirmation's: `MenuHost.sync`).
+                    let overlaid = presenter.invocation(of: activator).map { presenter.menus.pullsDown($0.target) } == true && activator.bounds.contains(activator.convert(p, from: nil))
+                    return (inside || overlaid) && PressPath(from: node, to: n, presenter: presenter, trackOpenings: false).isLive(in: presenter) ? .node(activator) : .nothing
                 }
             }
             declared = declared || presenter.declaredParent(of: cur) != nil
             up = presenter.pressParent(of: cur)
         }
-        return .nothing
+        // With no press, the button owns the touch, unless the agent's `tap` refuses it there (`moduleTouch`, with no pointer listener).
+        guard let button = activator, moduleTouch(hit) == nil || !Agent.fingerPath(from: hit).isEmpty, node.pressInside(at: p) else { return .nothing }
+        return PressPath(from: node, presenter: presenter, trackOpenings: false).isLive(in: presenter) ? .node(button) : .nothing
     }
 
     /// A plain tap's point for `v` (`AgentAddressedTap.swift`): `b` is its

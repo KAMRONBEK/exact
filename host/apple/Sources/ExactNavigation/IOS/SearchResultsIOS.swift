@@ -335,12 +335,6 @@ extension NavigationHost {
         node.container.subviews.compactMap { ($0 as? NodeView)?.id }
     }
 
-    package func barSearchOpen(around view: UIView) -> Bool {
-        guard let search = ViewPresentation.controllers(for: view).lazy.compactMap({ ($0 as? RouteController)?.search }).first else { return false }
-        // A paired search leaves the fallback's grouped padding to UIKit.
-        return !search.paired && (search.presenting || search.controller.isActive)
-    }
-
     var searchInUseRoute: RouteController? {
         controllers.values.first { c in c.search.map { $0.presenting || $0.editor.isFirstResponder } == true }
     }

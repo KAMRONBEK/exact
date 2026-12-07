@@ -611,10 +611,11 @@ impl Kernel {
             std::mem::replace(&mut self.arena, arena),
             self.layout.replace(Box::new(trial)),
             self.region.take(),
+            std::mem::take(&mut self.restyled),
         );
         let out = f(self, slot, node, placing);
         let trial = std::mem::replace(&mut self.arena, kept.0);
-        (self.layout, self.region) = (kept.1, kept.2);
+        (self.layout, self.region, self.restyled) = (kept.1, kept.2, kept.3);
         // A measurer may hold what the trial measured under the text
         // revisions it gave, so no later revision may give one again
         self.arena.spend_text_revisions(&trial);

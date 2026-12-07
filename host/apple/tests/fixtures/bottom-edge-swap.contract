@@ -1,0 +1,679 @@
+// NavigationBottomEdgeIOSTests (#3324): fresh-build differential fixture for a tab
+// route whose bottom-edge scroller is replaced, removed, added later, moved off
+// the foot, wrapped, constrained, placed in a wrapping flex column, sized with
+// calc(200% - 100vh), paired with a flexible sibling route, placed in a
+// content-box route, swapped on an unselected tab, or swapped mid-push.
+routes nav
+  tab home "/"
+    detail "/detail"
+  tab other "/other"
+
+component BottomEdgeSwap
+  state homeKind = "loading"
+  state buttonAbove = false
+  state footerBelow = false
+  state padWrap = false
+  state showHeader = false
+  state padBottomSafe = false
+  state contentBoxRoute = false
+  state absFooter = false
+  state wrapColumnRoute = false
+  state splitFlexRoute = false
+  state raiseMax = false
+  state tallChild = false
+  state shortCap = 735
+  state tallCap = 1100
+  state tint = false
+  state animatedTint = false
+  state absShift = 8
+  state absInFlow = false
+  state flatShrink = false
+  state flatHide = false
+  state flatTint = false
+  state shiftScroller = true
+  state shiftWrap = true
+  state slideFixedX = false
+  state resizePeakH = 0
+  state resizeHideBeside = false
+  state resizeShrinkBeside = false
+  state resizeSettledShrink = false
+  state resizeBesideCount = 2
+  state resizeLastH = 0
+  state resizeObservedH = 0
+  state pressSwapLoaded = false
+  state scaleTargetQuarterY = 874
+  state scaleShiftOn = true
+  state scaleSlideX = false
+  state scaleYWide = true
+  state scaleRotateOn = true
+  state otherKind = "loading"
+  state otherButton = false
+  state detailKind = "loading"
+  action pick(name: string)
+    nav = select(nav, name)
+  action follow(url: string)
+    nav = go(nav, url)
+  action openDetail
+    nav = go(nav, "/detail")
+  action goBack
+    nav = back(nav)
+  action setHome(kind: string)
+    homeKind = kind
+  action toggleButton
+    buttonAbove = not buttonAbove
+  action toggleFooter
+    footerBelow = not footerBelow
+  action togglePadWrap
+    padWrap = not padWrap
+  action toggleHeader
+    showHeader = not showHeader
+  action togglePadBottomSafe
+    padBottomSafe = not padBottomSafe
+  action toggleContentBoxRoute
+    contentBoxRoute = not contentBoxRoute
+  action toggleAbsFooter
+    absFooter = not absFooter
+  action toggleWrapColumnRoute
+    wrapColumnRoute = not wrapColumnRoute
+  action toggleSplitFlexRoute
+    splitFlexRoute = not splitFlexRoute
+  action toggleRaiseMax
+    raiseMax = not raiseMax
+  action toggleTallChild
+    tallChild = not tallChild
+  action setShortCap(v: number)
+    shortCap = v
+  action setTallCap(v: number)
+    tallCap = v
+  action toggleTint
+    tint = not tint
+  action toggleAnimatedTint
+    animatedTint = not animatedTint
+  action nudgeAbs
+    absShift = absShift + 1
+  action toggleAbsInFlow
+    absInFlow = not absInFlow
+  action toggleFlatShrink
+    flatShrink = not flatShrink
+  action toggleFlatHide
+    flatHide = not flatHide
+  action toggleFlatTint
+    flatTint = not flatTint
+  action toggleShiftScroller
+    shiftScroller = not shiftScroller
+  action toggleShiftWrap
+    shiftWrap = not shiftWrap
+  action toggleSlideFixedX
+    slideFixedX = not slideFixedX
+  action resetResize
+    resizePeakH = 0
+    resizeHideBeside = false
+    resizeShrinkBeside = false
+    resizeSettledShrink = false
+    resizeBesideCount = 2
+    resizeLastH = 0
+    resizeObservedH = 0
+  action onResizeRemove(w: number, h: number, r: DOMRectReadOnly)
+    if h > resizePeakH
+      resizePeakH = h
+    if resizePeakH > 0 and h < resizePeakH - 10
+      resizeHideBeside = true
+  action onResizeShrink(w: number, h: number, r: DOMRectReadOnly)
+    if h > resizePeakH
+      resizePeakH = h
+    if resizePeakH > 0 and h < resizePeakH - 10
+      resizeShrinkBeside = true
+  action onResizeSettledShrink(w: number, h: number, r: DOMRectReadOnly)
+    if h > resizePeakH
+      resizePeakH = h
+    if resizePeakH > 0 and h < resizePeakH - 100
+      resizeSettledShrink = true
+  action onResizeRemoveTwo(w: number, h: number, r: DOMRectReadOnly)
+    if h > resizeLastH
+      resizeLastH = h
+    else if h < resizeLastH - 10 and resizeBesideCount > 0
+      resizeBesideCount = resizeBesideCount - 1
+      resizeLastH = h
+  action onResizeObserve(w: number, h: number, r: DOMRectReadOnly)
+    resizeObservedH = h
+  action noop
+    resizeObservedH = resizeObservedH
+  action togglePressSwapLoaded
+    pressSwapLoaded = not pressSwapLoaded
+  action setScaleTargetQuarterY(v: number)
+    scaleTargetQuarterY = v
+  action toggleScaleShift
+    scaleShiftOn = not scaleShiftOn
+  action toggleScaleSlideX
+    scaleSlideX = not scaleSlideX
+  action toggleScaleYWide
+    scaleYWide = not scaleYWide
+  action toggleScaleRotate
+    scaleRotateOn = not scaleRotateOn
+  action setOther(kind: string)
+    otherKind = kind
+  action toggleOtherButton
+    otherButton = not otherButton
+  action setDetail(kind: string)
+    detailKind = kind
+  view
+    main navigationKey=`${top(nav).id}` navigate=follow width="100%" height="100%" display="flex" flex-direction="column"
+      column flex=1 min-height=0 position="relative"
+        for t in nav.tabs key=t.name
+          column role="tabpanel" id=`panel-${t.name}` position="absolute" inset=0 display="flex" flex-direction="column"
+            if t.name == "home" and splitFlexRoute
+              box flex=1 min-height=0 testId="flex-sibling"
+            for e in t.stack key=e.id
+              column navigationKey=`${e.id}` testId=`route-${e.name}` position=(e.name == "home" and splitFlexRoute ? "relative" : "absolute") inset=(e.name == "home" and splitFlexRoute ? "auto" : 0) flex=(e.name == "home" and splitFlexRoute ? 1 : 0) min-height=0 height=(e.name == "home" and contentBoxRoute ? "100%" : "auto") box-sizing=(e.name == "home" and (contentBoxRoute or splitFlexRoute) ? "content-box" : "border-box") display="flex" flex-direction="column" flex-wrap=(e.name == "home" and wrapColumnRoute ? "wrap" : "nowrap") padding-bottom=(e.name == "home" and padBottomSafe ? "var(--exact-safe-area-inset-bottom)" : "0px")
+                if e.name == "home"
+                  if showHeader
+                    header
+                      text "Home" role="heading" aria-level=2
+                  if buttonAbove
+                    button press=setHome("scroll") testId="above-button"
+                      text "Action"
+                  if homeKind == "loading"
+                    scroll flex=1 min-height=0 id="content" testId="content"
+                      button press=setHome("scroll") testId="load"
+                        text "Load"
+                  else if homeKind == "scroll"
+                    scroll flex=1 min-height=0 id="content" testId="content"
+                      for n in [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20] key=n
+                        text `Row ${n}` padding=16
+                  else if homeKind == "list-same"
+                    list flex=1 min-height=0 id="content" testId="content" virtualized=true appearance="none"
+                      for n in [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20] key=n
+                        text `Row ${n}` padding=16
+                  else if homeKind == "list-diff"
+                    list flex=1 min-height=0 id="feed" testId="content" virtualized=true appearance="none"
+                      for n in [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20] key=n
+                        text `Row ${n}` padding=16
+                  else if homeKind == "wrap-column"
+                    row height=32 flex-shrink=0
+                      text "Lead"
+                    scroll flex=1 min-height="calc(100vh - var(--exact-safe-area-inset-top) - 60px)" id="wrap-col" testId="content"
+                      for n in [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20] key=n
+                        text `Row ${n}` padding=16
+                  else if homeKind == "calc-200"
+                    scroll height="calc(200% - 100vh)" flex-shrink=0 id="calc-200" testId="content"
+                      for n in [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20] key=n
+                        text `Row ${n}` padding=16
+                  else if homeKind == "split-half"
+                    scroll flex=1 min-height=0 max-height="50vh" id="split-half" testId="content"
+                      for n in [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20] key=n
+                        text `Row ${n}` padding=16
+                  else if homeKind == "wrapped"
+                    column flex=1 min-height=0 padding-bottom=(padWrap ? 20 : 0) testId="wrap"
+                      scroll flex=1 min-height=0 id="wrapped" testId="content"
+                        column padding=12 min-height="100%" box-sizing="border-box"
+                          text "End" testId="end-line" margin-top="auto"
+                  else if homeKind == "reordered"
+                    scroll flex=1 min-height=0 id="reordered-scroll" testId="content"
+                      for n in [1, 2, 3, 4, 5, 6, 7, 8, 9, 10] key=n
+                        text `Row ${n}` padding=16
+                    row height=44 flex-shrink=0 testId="trailing-bar"
+                      text "After scroller"
+                  else if homeKind == "filled"
+                    scroll flex=1 min-height=0 id="filled" testId="content"
+                      column padding=12 min-height="100%" box-sizing="border-box"
+                        text "End" testId="end-line" margin-top="auto"
+                  else if homeKind == "overflow-footer"
+                    scroll height="100vh" flex-shrink=0 id="overflow" testId="content"
+                      column padding=12 min-height="100%" box-sizing="border-box"
+                        text "End" testId="end-line" margin-top="auto"
+                  else if homeKind == "fixed-short"
+                    scroll height=400 flex-shrink=0 id="fixed" testId="content"
+                      column padding=12 min-height="100%" box-sizing="border-box"
+                        text "End" testId="end-line" margin-top="auto"
+                  else if homeKind == "fixed-at-bar"
+                    row height=32 flex-shrink=0
+                      text "Lead"
+                    scroll height="calc(100vh - var(--exact-safe-area-inset-top) - var(--exact-safe-area-inset-bottom) - 32px)" flex-shrink=0 id="fixed-bar" testId="content"
+                      column padding=12 min-height="100%" box-sizing="border-box"
+                        text "End" testId="end-line" margin-top="auto"
+                  else if homeKind == "scroll-max-binding"
+                    scroll flex=1 min-height=0 max-height="calc(100vh - var(--exact-safe-area-inset-top) - var(--exact-safe-area-inset-bottom) + 11px)" id="max-bind" testId="content"
+                      for n in [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20] key=n
+                        text `Row ${n}` padding=16
+                  else if homeKind == "scroll-max-unbinding"
+                    scroll flex=1 min-height=0 max-height="calc(100vh - var(--exact-safe-area-inset-top))" id="max-free" testId="content"
+                      for n in [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20] key=n
+                        text `Row ${n}` padding=16
+                  else if homeKind == "wrapped-max-binding"
+                    column flex=1 min-height=0 testId="wrap-max"
+                      scroll flex=1 min-height=0 max-height="calc(100vh - var(--exact-safe-area-inset-top) - var(--exact-safe-area-inset-bottom) + 11px)" id="wrap-max-scroll" testId="content"
+                        for n in [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20] key=n
+                          text `Row ${n}` padding=16
+                  else if homeKind == "min-partway"
+                    scroll flex=1 min-height="calc(100vh - var(--exact-safe-area-inset-bottom) + 14px)" id="min-partway" testId="content"
+                      for n in [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20] key=n
+                        text `Row ${n}` padding=16
+                  else if homeKind == "fixed-partway"
+                    scroll height="calc(100vh - var(--exact-safe-area-inset-bottom) + 14px)" flex-shrink=0 id="fixed-partway" testId="content"
+                      column padding=12 min-height="100%" box-sizing="border-box"
+                        text "End" testId="end-line" margin-top="auto"
+                  else if homeKind == "min-max-partway"
+                    scroll flex=1 min-height="calc(100vh - var(--exact-safe-area-inset-bottom) + 14px)" max-height="calc(100vh - var(--exact-safe-area-inset-bottom) + 39px)" id="min-max-partway" testId="content"
+                      for n in [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20] key=n
+                        text `Row ${n}` padding=16
+                  else if homeKind == "masked-flex-grow"
+                    row height=32 flex-shrink=0
+                      text "Lead"
+                    scroll height=shortCap flex-grow=(raiseMax ? 1 : 0) flex-shrink=1 min-height=0 testId="content"
+                      for n in [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20] key=n
+                        text `Row ${n}` padding=16
+                  else if homeKind == "masked-child-growth"
+                    row height=32 flex-shrink=0
+                      text "Lead"
+                    scroll max-height="100%" testId="content"
+                      box height=(tallChild ? tallCap : shortCap) flex-shrink=0
+                        text "Body" padding=16
+                  else if homeKind == "deep-scroll"
+                    Deep64(kind="scroll")
+                  else if homeKind == "deep-list"
+                    Deep64(kind="list")
+                  else if homeKind == "fixed-paint"
+                    box position=(absInFlow ? "relative" : "absolute") top=(absInFlow ? 0 : 120) left=(absInFlow ? 0 : absShift) width=24 height=24 flex-shrink=0 testId="abs-nudge"
+                    scroll height="50vh" flex-shrink=0 id="fixed-paint" testId="content" background-color=(tint ? "#dbeafe" : "#f1f5f9")
+                      column padding=12 min-height="100%" box-sizing="border-box"
+                        text "End" testId="end-line" margin-top="auto"
+                  else if homeKind == "fixed-paint-transition"
+                    scroll height="50vh" flex-shrink=0 id="fixed-paint-transition" testId="content" background-color=(animatedTint ? "#dbeafe" : "#f1f5f9") transition="background-color 120ms linear"
+                      column padding=12 min-height="100%" box-sizing="border-box"
+                        text "End" testId="end-line" margin-top="auto"
+                  else if homeKind == "flat-beside"
+                    row flex=1 min-height=0 testId="beside-row"
+                      box width=(flatHide ? 0 : 20) height=(flatShrink ? 0 : 20) flex-shrink=0 display=(flatHide ? "none" : "flex") background-color=(flatTint ? "#e2e8f0" : "#cbd5e1") border-radius=2
+                      scroll flex=1 min-height=0 id="flat-beside" testId="content"
+                        for n in [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20] key=n
+                          text `Row ${n}` padding=16
+                  else if homeKind == "flat-beside-zero-w"
+                    row flex=1 min-height=0 testId="beside-row"
+                      box width=0 height=20 flex-shrink=0 display=(flatHide ? "none" : "flex") background-color="#cbd5e1" border-radius=2
+                      scroll flex=1 min-height=0 id="flat-beside-zero-w" testId="content"
+                        for n in [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20] key=n
+                          text `Row ${n}` padding=16
+                  else if homeKind == "view-beside"
+                    row flex=1 min-height=0 testId="beside-row"
+                      box width=20 height=(flatShrink ? 0 : 20) flex-shrink=0 display=(flatHide ? "none" : "flex") background-color="#cbd5e1" testId="beside-box"
+                      scroll flex=1 min-height=0 id="view-beside" testId="content"
+                        for n in [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20] key=n
+                          text `Row ${n}` padding=16
+                  else if homeKind == "translate-scroller"
+                    scroll flex=1 min-height=0 id="translate-scroller" testId="content" translate=(shiftScroller ? "0px -40px" : "0px 0px") transition="translate 120ms linear"
+                      for n in [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20] key=n
+                        text `Row ${n}` padding=16
+                  else if homeKind == "translate-wrapper"
+                    column flex=1 min-height=0 testId="translate-wrap" translate=(shiftWrap ? "0px -40px" : "0px 0px") transition="translate 120ms linear"
+                      scroll flex=1 min-height=0 id="translate-wrapper" testId="content"
+                        for n in [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20] key=n
+                          text `Row ${n}` padding=16
+                  else if homeKind == "fixed-slide-x"
+                    scroll height="50vh" flex-shrink=0 id="fixed-slide-x" testId="content" translate=(slideFixedX ? "40px 0px" : "0px 0px") transition="translate 120ms linear"
+                      column padding=12 min-height="100%" box-sizing="border-box"
+                        text "End" testId="end-line" margin-top="auto"
+                  else if homeKind == "resize-remove-beside"
+                    row flex=1 min-height=0 testId="beside-row" resize=onResizeRemove
+                      if not resizeHideBeside
+                        box width=20 height=20 flex-shrink=0 background-color="#cbd5e1"
+                      scroll flex=1 min-height=0 id="resize-remove-beside" testId="content"
+                        for n in [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20] key=n
+                          text `Row ${n}` padding=16
+                  else if homeKind == "resize-shrink-beside"
+                    row flex=1 min-height=0 testId="beside-row" resize=onResizeShrink
+                      box width=20 height=20 max-height=(resizeShrinkBeside ? 0 : 20) flex-shrink=0 background-color="#cbd5e1"
+                      scroll flex=1 min-height=0 id="resize-shrink-beside" testId="content"
+                        for n in [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20] key=n
+                          text `Row ${n}` padding=16
+                  else if homeKind == "resize-settled-shrink-beside"
+                    row flex=1 min-height=0 testId="beside-row" resize=onResizeSettledShrink
+                      box width=20 height=20 max-height=(resizeSettledShrink ? 0 : 20) flex-shrink=0 background-color="#cbd5e1"
+                      scroll flex=1 min-height=0 id="resize-settled-shrink-beside" testId="content"
+                        for n in [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20] key=n
+                          text `Row ${n}` padding=16
+                  else if homeKind == "resize-remove-two-beside"
+                    row flex=1 min-height=0 testId="beside-row" resize=onResizeRemoveTwo
+                      if resizeBesideCount >= 1
+                        box width=20 height=20 flex-shrink=0 background-color="#cbd5e1"
+                      if resizeBesideCount >= 2
+                        box width=20 height=20 flex-shrink=0 background-color="#94a3b8"
+                      scroll flex=1 min-height=0 id="resize-remove-two-beside" testId="content"
+                        for n in [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20] key=n
+                          text `Row ${n}` padding=16
+                  else if homeKind == "resize-observe-beside"
+                    text `Observed ${resizeObservedH}` testId="resize-observed" height=24 flex-shrink=0
+                    row flex=1 min-height=0 testId="beside-row" resize=onResizeObserve
+                      box width=20 height=20 flex-shrink=0 background-color="#cbd5e1"
+                      scroll flex=1 min-height=0 id="resize-observe-beside" testId="content"
+                        for n in [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20] key=n
+                          text `Row ${n}` padding=16
+                  else if homeKind == "scale-translate-wrapper"
+                    column flex=1 min-height=0 testId="scale-wrap" scale="1 0.5" translate=(scaleShiftOn ? (scaleSlideX ? "40px 300px" : "0px 300px") : `0px ${scaleTargetQuarterY / 4}px`) transition="translate 120ms linear"
+                      scroll flex=1 min-height=0 id="scale-translate-wrapper" testId="content"
+                        for n in [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20] key=n
+                          text `Row ${n}` padding=16
+                  else if homeKind == "scale-animate-wrapper"
+                    column flex=1 min-height=0 testId="scale-wrap" scale=(scaleYWide ? "1 0.8" : "1 0.5") translate=`0px ${scaleTargetQuarterY / 4}px` transition="scale 120ms linear"
+                      scroll flex=1 min-height=0 id="scale-animate-wrapper" testId="content"
+                        for n in [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20] key=n
+                          text `Row ${n}` padding=16
+                  else if homeKind == "scale-rotate-wrapper"
+                    column flex=1 min-height=0 testId="scale-wrap" scale="1 0.5" rotate=(scaleRotateOn ? "45deg" : "0deg") translate=`0px ${scaleTargetQuarterY / 4}px` transition="rotate 120ms linear"
+                      scroll flex=1 min-height=0 id="scale-rotate-wrapper" testId="content"
+                        for n in [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20] key=n
+                          text `Row ${n}` padding=16
+                  else if homeKind == "scale-nested-wrapper"
+                    column flex=1 min-height=0 testId="scale-outer" scale="1 0.5" translate=`0px ${scaleTargetQuarterY / 4}px`
+                      column flex=1 min-height=0 testId="scale-inner" translate=(shiftWrap ? "0px -40px" : "0px 0px") transition="translate 120ms linear"
+                        scroll flex=1 min-height=0 id="scale-nested-wrapper" testId="content"
+                          for n in [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20] key=n
+                            text `Row ${n}` padding=16
+                  else if homeKind == "scale-tiny-wrapper"
+                    column flex=1 min-height=0 testId="scale-wrap" scale=(scaleYWide ? "1 0.499" : "1 0.5") translate=`0px ${scaleTargetQuarterY / 4}px` transition="scale 200ms linear"
+                      scroll flex=1 min-height=0 id="scale-tiny-wrapper" testId="content"
+                        for n in [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20] key=n
+                          text `Row ${n}` padding=16
+                  else if homeKind == "press-wrap-swap"
+                    column flex=1 min-height=0 press=noop -exact-press-scale=0.95 testId="press-wrap"
+                      if not pressSwapLoaded
+                        scroll flex=1 min-height=0 id="press-loading" testId="content"
+                          text "Loading" padding=16
+                      else
+                        scroll flex=1 min-height=0 id="press-loaded" testId="content"
+                          for n in [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20] key=n
+                            text `Row ${n}` padding=16
+                  else if homeKind == "press-scroller"
+                    scroll flex=1 min-height=0 press=noop -exact-press-scale=0.95 id="press-scroller" testId="content"
+                      for n in [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20] key=n
+                        text `Row ${n}` padding=16
+                  else
+                    column flex=1 min-height=0 testId="content"
+                      text "Plain content" padding=16
+                  if footerBelow
+                    text "Footer" testId="footer" padding=16
+                  if absFooter
+                    box position="absolute" bottom=0 left=0 right=0 height=40 testId="abs-footer"
+                      text "Abs"
+                  row position="absolute" top=80 right=8 gap=4
+                    button press=setHome("loading") testId="home-loading"
+                      text "L"
+                    button press=setHome("scroll") testId="home-scroll"
+                      text "S"
+                    button press=setHome("list-same") testId="home-list-same"
+                      text "LS"
+                    button press=setHome("list-diff") testId="home-list-diff"
+                      text "LD"
+                    button press=setHome("wrap-column") testId="home-wrap-column"
+                      text "WC"
+                    button press=setHome("calc-200") testId="home-calc-200"
+                      text "C2"
+                    button press=setHome("split-half") testId="home-split-half"
+                      text "SH"
+                    button press=setHome("plain") testId="home-plain"
+                      text "P"
+                    button press=setHome("wrapped") testId="home-wrapped"
+                      text "W"
+                    button press=setHome("reordered") testId="home-reordered"
+                      text "RO"
+                    button press=setHome("filled") testId="home-filled"
+                      text "FI"
+                    button press=setHome("overflow-footer") testId="home-overflow-footer"
+                      text "OF"
+                    button press=setHome("fixed-short") testId="home-fixed-short"
+                      text "FX"
+                    button press=setHome("fixed-at-bar") testId="home-fixed-at-bar"
+                      text "FB"
+                    button press=setHome("scroll-max-binding") testId="home-max-binding"
+                      text "MB"
+                    button press=setHome("scroll-max-unbinding") testId="home-max-unbinding"
+                      text "MF"
+                    button press=setHome("wrapped-max-binding") testId="home-wrapped-max-binding"
+                      text "WM"
+                    button press=setHome("min-partway") testId="home-min-partway"
+                      text "MP"
+                    button press=setHome("fixed-partway") testId="home-fixed-partway"
+                      text "FP"
+                    button press=setHome("min-max-partway") testId="home-min-max-partway"
+                      text "MM"
+                    button press=setHome("masked-flex-grow") testId="home-masked-flex-grow"
+                      text "MG"
+                    button press=setHome("masked-child-growth") testId="home-masked-child-growth"
+                      text "MC"
+                    button press=setHome("deep-scroll") testId="home-deep-scroll"
+                      text "D6"
+                    button press=setHome("deep-list") testId="home-deep-list"
+                      text "DL"
+                    button press=setHome("fixed-paint") testId="home-fixed-paint"
+                      text "FP2"
+                    button press=setHome("fixed-paint-transition") testId="home-fixed-paint-transition"
+                      text "FT"
+                    button press=setHome("flat-beside") testId="home-flat-beside"
+                      text "FL"
+                    button press=setHome("flat-beside-zero-w") testId="home-flat-beside-zero-w"
+                      text "FZ"
+                    button press=setHome("view-beside") testId="home-view-beside"
+                      text "VB"
+                    button press=toggleFlatShrink testId="toggle-flat-shrink"
+                      text "FS"
+                    button press=toggleFlatHide testId="toggle-flat-hide"
+                      text "FH"
+                    button press=toggleFlatTint testId="toggle-flat-tint"
+                      text "FI2"
+                    button press=setHome("translate-scroller") testId="home-translate-scroller"
+                      text "TS"
+                    button press=setHome("translate-wrapper") testId="home-translate-wrapper"
+                      text "TW"
+                    button press=setHome("fixed-slide-x") testId="home-fixed-slide-x"
+                      text "SX"
+                    button press=toggleShiftScroller testId="toggle-shift-scroller"
+                      text "SS"
+                    button press=toggleShiftWrap testId="toggle-shift-wrap"
+                      text "SW"
+                    button press=toggleSlideFixedX testId="toggle-slide-fixed-x"
+                      text "SF2"
+                    button press=resetResize testId="reset-resize"
+                      text "RR"
+                    button press=setHome("resize-remove-beside") testId="home-resize-remove-beside"
+                      text "RB"
+                    button press=setHome("resize-shrink-beside") testId="home-resize-shrink-beside"
+                      text "RS"
+                    button press=setHome("resize-settled-shrink-beside") testId="home-resize-settled-shrink-beside"
+                      text "RT"
+                    button press=setHome("resize-remove-two-beside") testId="home-resize-remove-two-beside"
+                      text "R2"
+                    button press=setHome("resize-observe-beside") testId="home-resize-observe-beside"
+                      text "RO2"
+                    button press=setHome("scale-translate-wrapper") testId="home-scale-translate-wrapper"
+                      text "ST"
+                    button press=setHome("scale-animate-wrapper") testId="home-scale-animate-wrapper"
+                      text "SA"
+                    button press=setHome("scale-rotate-wrapper") testId="home-scale-rotate-wrapper"
+                      text "SR"
+                    button press=setHome("scale-nested-wrapper") testId="home-scale-nested-wrapper"
+                      text "SN"
+                    button press=setHome("scale-tiny-wrapper") testId="home-scale-tiny-wrapper"
+                      text "SM"
+                    button press=setHome("press-wrap-swap") testId="home-press-wrap-swap"
+                      text "PW2"
+                    button press=setHome("press-scroller") testId="home-press-scroller"
+                      text "PS2"
+                    button press=togglePressSwapLoaded testId="toggle-press-swap"
+                      text "PL"
+                    input type="range" min=0 max=4000 value=scaleTargetQuarterY input=setScaleTargetQuarterY aria-label="Scale target" testId="scale-target" width=1 height=1
+                    button press=toggleScaleShift testId="toggle-scale-shift"
+                      text "TS2"
+                    button press=toggleScaleSlideX testId="toggle-scale-slide-x"
+                      text "TX"
+                    button press=toggleScaleYWide testId="toggle-scale-y-wide"
+                      text "SY"
+                    button press=toggleScaleRotate testId="toggle-scale-rotate"
+                      text "TR"
+                    button press=toggleRaiseMax testId="toggle-raise-max"
+                      text "RM"
+                    button press=toggleTallChild testId="toggle-tall-child"
+                      text "TC"
+                    input type="range" min=100 max=3000 value=shortCap input=setShortCap aria-label="Short cap" testId="short-cap" width=1 height=1
+                    input type="range" min=100 max=3000 value=tallCap input=setTallCap aria-label="Tall cap" testId="tall-cap" width=1 height=1
+                    button press=toggleTint testId="toggle-tint"
+                      text "TI"
+                    button press=toggleAnimatedTint testId="toggle-animated-tint"
+                      text "AT"
+                    button press=nudgeAbs testId="nudge-abs"
+                      text "NA"
+                    button press=toggleAbsInFlow testId="toggle-abs-in-flow"
+                      text "NF"
+                    button press=toggleHeader testId="toggle-header"
+                      text "H"
+                    button press=togglePadBottomSafe testId="toggle-pad-bottom-safe"
+                      text "PS"
+                    button press=toggleContentBoxRoute testId="toggle-content-box"
+                      text "CB"
+                    button press=toggleAbsFooter testId="toggle-abs-footer"
+                      text "AF"
+                    button press=toggleWrapColumnRoute testId="toggle-wrap-column"
+                      text "WR"
+                    button press=toggleSplitFlexRoute testId="toggle-split-flex"
+                      text "SF"
+                    button press=toggleButton testId="toggle-button"
+                      text "B"
+                    button press=toggleFooter testId="toggle-footer"
+                      text "F"
+                    button press=togglePadWrap testId="toggle-pad-wrap"
+                      text "PW"
+                    button press=setOther("scroll") testId="other-scroll"
+                      text "OS"
+                    button press=setOther("list-same") testId="other-list"
+                      text "OL"
+                    button press=toggleOtherButton testId="toggle-other-button"
+                      text "OB"
+                    button press=openDetail testId="open-detail"
+                      text "D"
+                    button press=setDetail("scroll") testId="detail-scroll"
+                      text "DS"
+                else if e.name == "detail"
+                  header
+                    text "Detail" role="heading" aria-level=2
+                    button press=goBack testId="detail-back"
+                      text "Back"
+                  if detailKind == "loading"
+                    scroll flex=1 min-height=0 id="detail-content" testId="detail-content"
+                      text "Loading detail" padding=16
+                  else
+                    scroll flex=1 min-height=0 id="detail-content" testId="detail-content"
+                      for n in [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20] key=n
+                        text `Detail ${n}` padding=16
+                else
+                  if otherButton
+                    button press=setOther("scroll") testId="other-above-button"
+                      text "Other action"
+                  if otherKind == "loading"
+                    scroll flex=1 min-height=0 id="other-content" testId="other-content"
+                      text "Other loading" padding=16
+                  else if otherKind == "scroll"
+                    scroll flex=1 min-height=0 id="other-content" testId="other-content"
+                      for n in [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20] key=n
+                        text `Other ${n}` padding=16
+                  else
+                    list flex=1 min-height=0 id="other-content" testId="other-content" virtualized=true appearance="none"
+                      for n in [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20] key=n
+                        text `Other ${n}` padding=16
+      row role="tablist"
+        for t in nav.tabs key=t.name
+          button role="tab" aria-controls=`panel-${t.name}` aria-selected=(nav.tab == t.name) press=pick(t.name) testId=`tab-${t.name}` flex=1
+            image (t.name == "home" ? "symbol:home" : "symbol:star")
+            text (t.name == "home" ? "Home" : "Other")
+
+component Deep64
+  props
+    kind: string
+  view
+    column flex=1 min-height=0
+      column flex=1 min-height=0
+        column flex=1 min-height=0
+          column flex=1 min-height=0
+            column flex=1 min-height=0
+              column flex=1 min-height=0
+                column flex=1 min-height=0
+                  column flex=1 min-height=0
+                    column flex=1 min-height=0
+                      column flex=1 min-height=0
+                        column flex=1 min-height=0
+                          column flex=1 min-height=0
+                            column flex=1 min-height=0
+                              column flex=1 min-height=0
+                                column flex=1 min-height=0
+                                  column flex=1 min-height=0
+                                    Deep48(kind=kind)
+
+component Deep48
+  props
+    kind: string
+  view
+    column flex=1 min-height=0
+      column flex=1 min-height=0
+        column flex=1 min-height=0
+          column flex=1 min-height=0
+            column flex=1 min-height=0
+              column flex=1 min-height=0
+                column flex=1 min-height=0
+                  column flex=1 min-height=0
+                    column flex=1 min-height=0
+                      column flex=1 min-height=0
+                        column flex=1 min-height=0
+                          column flex=1 min-height=0
+                            column flex=1 min-height=0
+                              column flex=1 min-height=0
+                                column flex=1 min-height=0
+                                  column flex=1 min-height=0
+                                    Deep32(kind=kind)
+
+component Deep32
+  props
+    kind: string
+  view
+    column flex=1 min-height=0
+      column flex=1 min-height=0
+        column flex=1 min-height=0
+          column flex=1 min-height=0
+            column flex=1 min-height=0
+              column flex=1 min-height=0
+                column flex=1 min-height=0
+                  column flex=1 min-height=0
+                    column flex=1 min-height=0
+                      column flex=1 min-height=0
+                        column flex=1 min-height=0
+                          column flex=1 min-height=0
+                            column flex=1 min-height=0
+                              column flex=1 min-height=0
+                                column flex=1 min-height=0
+                                  column flex=1 min-height=0
+                                    Deep16(kind=kind)
+
+component Deep16
+  props
+    kind: string
+  view
+    column flex=1 min-height=0
+      column flex=1 min-height=0
+        column flex=1 min-height=0
+          column flex=1 min-height=0
+            column flex=1 min-height=0
+              column flex=1 min-height=0
+                column flex=1 min-height=0
+                  column flex=1 min-height=0
+                    column flex=1 min-height=0
+                      column flex=1 min-height=0
+                        column flex=1 min-height=0
+                          column flex=1 min-height=0
+                            column flex=1 min-height=0
+                              column flex=1 min-height=0
+                                column flex=1 min-height=0
+                                  column flex=1 min-height=0
+                                    if kind == "scroll"
+                                      scroll flex=1 min-height=0 id="deep-scroll" testId="content"
+                                        for n in [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20] key=n
+                                          text `Row ${n}` padding=16
+                                    else
+                                      list flex=1 min-height=0 id="deep-list" testId="content" virtualized=true appearance="none"
+                                        for n in [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20] key=n
+                                          text `Row ${n}` padding=16

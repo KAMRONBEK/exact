@@ -193,9 +193,10 @@ test "a sheet is centred flat, and folded like a book rises on the leading segme
 
 // Closed on the cover screen, Pictures, A long document and the note header keep UIKit's 20-point leading layout
 // margin (aligned with the large title) and 16 points before the 84-point side strip, rather than UIKit's 52-point
-// asymmetric readable-content inset; turned on its side, the side opposite the strip keeps the route's 20-point layout
-// margin. A box inside a route reads a corner variant as its plain region until the host reports the display's corners
-// (LLP 1123 Q3), so that side does not yet keep 16 points inside the 17.33-point corner-adapted safe area.
+// asymmetric readable-content inset; in landscapeLeft the 59-point outer corners lie along the bottom edge that the
+// tall document reaches, so the side opposite the strip keeps 16 points inside the 17.33-point corner-adapted safe
+// area (33.33 points), whereas in landscapeRight those corners sit behind the top navigation bar and the bottom hinge
+// corners are 8 points (2.33-point inset), so the 20-point layout margin stands.
 test "closed, reading screens and the note header keep the layout margin" on ios
   fold 180
   clock settle
@@ -216,7 +217,7 @@ test "closed, reading screens and the note header keep the layout margin" on ios
   expect layout "document" right == 366 within 1
   rotate landscapeLeft
   clock settle
-  expect layout "document" left == 20 within 1
+  expect layout "document" left == 33.33 within 1
   expect layout "document" right == 578 within 1
   rotate landscapeRight
   clock settle

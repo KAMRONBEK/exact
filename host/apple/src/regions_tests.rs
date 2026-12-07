@@ -78,6 +78,7 @@ fn the_host_sets_the_regions_and_the_readers_lay_out_again() {
             plain: [0., 0., 0., 16.],
             minimum: Some([0., 0., 0., 20.]),
             readable_width: None,
+            corners: None,
         }),
         ..Default::default()
     };
@@ -613,4 +614,98 @@ fn the_aspect_fit_guide_rides_the_view() {
     assert_eq!(frame(&h, "root"), [0.0, 324.0, 402.0, 226.125], "unchanged");
     fit(&mut h, None);
     assert_eq!(frame(&h, "root"), [0.0, 0.0, 402.0, 874.0]);
+}
+
+#[test]
+fn an_owner_band_change_resends_only_the_restyled_readers_style() {
+    let source = r##"component App
+  view
+    column width="100%" height="100%"
+      column testId="route" width="100%" height="100%" -exact-safe-area-ignore="container"
+        box testId="plain" width=200 height=750 background-color="#0000ff" border-radius=4
+        box testId="reader" width=200 height=50 background-color="#ff0000" border-radius="var(--exact-safe-area-inset-bottom)"
+"##;
+    let plan = contract::compile(source).unwrap().encode();
+    let (mut h, _) = Host::boot(
+        &plan,
+        NoData,
+        Box::new(MonospaceMeasurer::default()),
+        400.,
+        800.,
+    )
+    .unwrap();
+    let id = |h: &Host<NoData>, name: &str| {
+        let k = h.runner().kernel();
+        k.node_by_key(k.find_by_test_id(name)[0]).unwrap().id
+    };
+    let (route, plain, reader) = (id(&h, "route"), id(&h, "plain"), id(&h, "reader"));
+    let block = exact_kernel::HostBlock {
+        tactic: Default::default(),
+        width: exact_kernel::BlockAxis::Is(400.0),
+        height: exact_kernel::BlockAxis::Is(800.0),
+    };
+    let _ = h.set_claims(
+        &[],
+        &[(route, Some(block))],
+        &[],
+        &[],
+        &[],
+        &[],
+        &[],
+        &[],
+        OwnerReports {
+            updates: vec![(
+                route,
+                exact_kernel::OwnerUpdate {
+                    band: Some([0., 0., 0., 0.]),
+                    ..Default::default()
+                },
+            )],
+            ..Default::default()
+        },
+    );
+    let before_frame = h.runner().kernel().node(reader).unwrap().frame;
+    let batch = h.set_claims(
+        &[],
+        &[],
+        &[],
+        &[],
+        &[],
+        &[],
+        &[],
+        &[],
+        OwnerReports {
+            updates: vec![(
+                route,
+                exact_kernel::OwnerUpdate {
+                    band: Some([0., 0., 24., 0.]),
+                    ..Default::default()
+                },
+            )],
+            ..Default::default()
+        },
+    );
+    assert_eq!(
+        h.runner().kernel().node(reader).unwrap().frame,
+        before_frame,
+        "reader geometry stays unchanged"
+    );
+    let parsed: serde_json::Value = serde_json::from_str(&batch).unwrap();
+    let ops = parsed["ops"].as_array().unwrap();
+    let style_ops: Vec<_> = ops
+        .iter()
+        .filter(|op| op["op"].as_str() == Some("style"))
+        .collect();
+    let reader_style = style_ops
+        .iter()
+        .find(|op| op["id"].as_u64() == Some(u64::from(reader)))
+        .unwrap_or_else(|| panic!("expected style op for reader {reader} in {batch}"));
+    let radius_key = exact_kernel::StyleId::BorderRadiusTopLeft.name();
+    assert_eq!(reader_style["style"][radius_key], 24);
+    assert!(
+        style_ops
+            .iter()
+            .all(|op| op["id"].as_u64() != Some(u64::from(plain))),
+        "sibling plain view must not be resent: {batch}"
+    );
 }

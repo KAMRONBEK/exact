@@ -142,10 +142,16 @@ pub(crate) fn rederive(
     layout: &mut dyn LayoutMirror,
     slot: u32,
     dirty: bool,
+    touched: &mut Vec<crate::id::NodeKey>,
     receipt: &mut crate::CommitReceipt,
 ) {
     let rows = node_rows(&arena.effective_style(slot));
-    crate::txn::style_changed(arena, layout, slot, rows, receipt);
+    if rows.is_empty() {
+        return;
+    }
+    crate::txn::style_changed(arena, layout, slot, rows, touched, receipt);
+    touched.push(arena.key(slot));
+    crate::txn::propagate_inherited(arena, layout, slot, rows, touched, receipt);
     // Measure the box again where a margin reads what moved (D8): its own readings are the
     // ones its margins reach, and a preserving box below it is measured at every layout
     if super::margins::ROWS.iter().any(|&id| rows.has(id)) {
@@ -209,8 +215,7 @@ pub(crate) fn direction_changed(
         return;
     }
     for s in super::readers::Readers::captured_logical(arena, slot) {
-        rederive(arena, layout, s, false, receipt);
-        touched.push(arena.key(s));
+        rederive(arena, layout, s, false, touched, receipt);
     }
 }
 
@@ -237,8 +242,7 @@ pub(crate) fn declarations_changed(
         return;
     }
     for s in super::readers::of_declarations(arena, slot, changed) {
-        rederive(arena, layout, s, false, receipt);
-        touched.push(arena.key(s));
+        rederive(arena, layout, s, false, touched, receipt);
     }
 }
 
@@ -709,7 +713,13 @@ impl NodeArena {
 /// owner, and below other declarations, now: what in its subtree reads a
 /// custom property, a native target, a container unit or an owner segment is
 /// derived again. Whether anything was.
-pub(crate) fn moved(arena: &mut NodeArena, layout: &mut dyn LayoutMirror, slot: u32) -> bool {
+pub(crate) fn moved(
+    arena: &mut NodeArena,
+    layout: &mut dyn LayoutMirror,
+    slot: u32,
+    touched: &mut Vec<crate::id::NodeKey>,
+    receipt: &mut crate::CommitReceipt,
+) -> bool {
     let readers = &arena.readers;
     // With nothing declared, a property reader takes its fallback anywhere
     let properties = !readers.properties.is_empty() && readers.declares();
@@ -721,7 +731,6 @@ pub(crate) fn moved(arena: &mut NodeArena, layout: &mut dyn LayoutMirror, slot: 
     if !properties && !targets && !container && !segments {
         return false;
     }
-    let mut receipt = crate::CommitReceipt::default();
     let mut any = false;
     for s in arena.subtree(slot) {
         let reads = properties && arena.readers.properties.contains(s)
@@ -729,7 +738,7 @@ pub(crate) fn moved(arena: &mut NodeArena, layout: &mut dyn LayoutMirror, slot: 
             || container && arena.readers.container.contains(s)
             || segments && arena.readers.segments.contains(s);
         if reads {
-            rederive(arena, layout, s, false, &mut receipt);
+            rederive(arena, layout, s, false, touched, receipt);
             // The transaction resolves the queued relative rows after its operations
             if container && arena.readers.container.contains(s) {
                 queue_contained(arena, s);
@@ -767,23 +776,59 @@ impl Kernel {
         }
     }
 
+    /// Derive again in place the lengths of `readers`, whose readings moved, and keep each for
+    /// the next layout's receipt to name ([`LayoutReceipt::restyled`]): no commit names them,
+    /// and one whose frame stays is in none of a layout's other lists.
     pub(super) fn restyle_readers(&mut self, readers: &[u32]) {
         if readers.is_empty() {
             return;
         }
-        if let Some(r) = &mut self.region {
-            r.invalidate();
-        }
         let mut unmirrored = crate::layout::Unmirrored;
         let layout = self.layout.as_deref_mut().unwrap_or(&mut unmirrored);
+        let mut touched = Vec::new();
         let mut receipt = crate::CommitReceipt::default();
         for &slot in readers {
-            rederive(&mut self.arena, layout, slot, true, &mut receipt);
+            rederive(
+                &mut self.arena,
+                layout,
+                slot,
+                true,
+                &mut touched,
+                &mut receipt,
+            );
+        }
+        if touched.is_empty() {
+            return;
+        }
+        self.restyled.extend(touched);
+        if let Some(r) = &mut self.region {
+            r.invalidate();
         }
         // A replayed row checks its styles, not what they now resolve to
         if let Some(tree) = self.layout.as_deref_mut().and_then(|l| l.tree()) {
             tree.forget_memo();
         }
+    }
+
+    /// The live boxes under `root` restyled in place since the last receipt, each once in key
+    /// order, for the receipt of `root`'s layout; keys under other roots stay pending and dead
+    /// keys are dropped.
+    pub(super) fn take_restyled(&mut self, root: u32) -> Vec<crate::NodeKey> {
+        if self.restyled.is_empty() {
+            return Vec::new();
+        }
+        let mut taken = Vec::new();
+        let arena = &self.arena;
+        self.restyled.retain(|key| match arena.resolve(*key) {
+            Some(slot) if super::observe::within(arena, slot, root) => {
+                taken.push(*key);
+                false
+            }
+            Some(_) => true,
+            None => false,
+        });
+        taken.sort_unstable();
+        taken
     }
 }
 

@@ -422,6 +422,8 @@ public final class ExactSession {
     public internal(set) var firstLayoutMs: Double?
     /// The first batch and its numbers, once booted (the smoke prints them).
     public private(set) var booted = false
+    /// An asynchronous boot (`startPreboot`) has started reading the store and has not yet finished `finishBoot`.
+    package var bootInFlight = false
     var atomIconRemeasurePending = false
     /// The plan `boot(plan:)` booted (a plan file's, not the library's), which `rebuild` applies again.
     private(set) var bootedPlan: Data?
@@ -927,9 +929,12 @@ public final class ExactSession {
         applyMs = (CACurrentMediaTime() - tApply) * 1000
         bootMs = ExactEnv.wall()
         ExactEnv.stamp("first frame applied")
+        let wasBootInFlight = bootInFlight
+        bootInFlight = false
         bootError = batch.error
         state = batch.error.map(State.failed) ?? .ready
         if batch.error == nil { finishReplacementActivation(restart: restart, replacesTree: false) }
+        if wasBootInFlight { app.sessionBootSettled() }
         return batch
     }
 
@@ -1025,8 +1030,11 @@ public final class ExactSession {
         keyboardGeometryRebooted(); view?.rebooted()
         autofocusHeld = false
         if restart { presenter.restarted(foundFocus: found); if !batch.replacesTree, let kept { presenter.restoreFocus(kept, tree: runtime.ask(exact_tree, "{}")) } }
+        let wasBootInFlight = bootInFlight
+        bootInFlight = false
         state = .ready
         finishReplacementActivation(restart: restart, replacesTree: batch.replacesTree)
+        if wasBootInFlight { app.sessionBootSettled() }
         if restart { fputs("reloaded \(label)\n", stderr) } // a launch generation's first boot is no reload
     }
 
@@ -1447,6 +1455,9 @@ public final class ExactSession {
     /// runtime — and its handle is a stranger from here on.
     public func destroy() {
         guard state != .destroyed else { return }
+        let settleStore = bootInFlight || storeRefresh.pending
+        bootInFlight = false
+        storeRefresh.pending = false
         runtime.completions.close()
         state = .destroyed; keyboardGeometryDestroyed()
         #if os(iOS) || os(tvOS)
@@ -1480,5 +1491,6 @@ public final class ExactSession {
         ExactSession.live.removeValue(forKey: runtime.rt); forgetDocuments()
         rasters?.shutdown(); sound.shutdown(); midi.shutdown(); webviews.endSession()
         textPressure?.cancel(); textPressure = nil; endAgent(); windowStateDidChange = nil; openPanel = nil; openWindow = nil; storeRefresh.activated = nil; runtime.destroy(); natives.destroyModule(); app.forget(self)
+        if settleStore { app.sessionBootSettled() }
     }
 }

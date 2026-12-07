@@ -1081,7 +1081,9 @@ jsi::Object Adapter::storage(const void* grants, const jsi::Function& factory) {
       {"transformImage",121},
       // Exact patch 24 (exact2 LLP 1133.007 D6a).
       {"lstat",122}, {"readlink",123}, {"access",124}, {"chmod",125},
-      {"symlink",126}, {"digest",127}, {"flock",128}, {"unlock",129}};
+      {"symlink",126}, {"digest",127}, {"flock",128}, {"unlock",129},
+      // Exact patch 63 (expo/exact#3640): stateless bounded range read.
+      {"readRange",138}};
   jsi::Object fs(rt);
   for (const auto& method : fs_methods)
     fs.setProperty(rt, method.name, async_binding(method.name, method.op, grants));

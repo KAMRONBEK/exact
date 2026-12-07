@@ -21,6 +21,14 @@ use windows_sys::Win32::{
 pub(super) fn error(e: impl std::fmt::Display) -> HostError {
     HostError::Failed(format!("filesystem: {e}"))
 }
+/// A folder where `what` needs a regular file: typed `EISDIR` emitted only
+/// after same-handle inspection (matching Unix `app_fs_unix::is_directory` and
+/// `js/src/storage.js`'s Windows `storageCode` suffix).
+fn is_directory(what: &str) -> HostError {
+    error(format!(
+        "{what} needs a regular file (filesystem code EISDIR)"
+    ))
+}
 pub(super) fn token() -> io::Result<String> {
     let mut bytes = [0; 24];
     getrandom::getrandom(&mut bytes).map_err(|e| io::Error::other(e.to_string()))?;
@@ -123,6 +131,23 @@ pub(super) fn perform(
             let (p, n) = path.entry()?;
             Ok(FsResult::Bytes(p.read(n).map_err(error)?))
         }
+        FsOp::ReadRange => {
+            let spec = crate::stdlib::fs::parse_read_range(data).map_err(error)?;
+            let Some(leaf) = path.leaf.as_deref() else {
+                return Err(is_directory("read"));
+            };
+            let file = path.parent().open_read(leaf).map_err(error)?;
+            let meta = file.metadata().map_err(error)?;
+            if meta.is_dir() {
+                return Err(is_directory("read"));
+            }
+            if !meta.is_file() {
+                return Err(error("read needs a regular file"));
+            }
+            Ok(FsResult::Bytes(
+                crate::stdlib::fs::read_range_parsed(file, spec).map_err(error)?,
+            ))
+        }
         FsOp::ReadDir => Ok(FsResult::Names(
             path.directory().map_err(error)?.names().map_err(error)?,
         )),
@@ -138,12 +163,7 @@ pub(super) fn perform(
                 size: m.len(),
                 is_file: m.is_file(),
                 is_directory: m.is_dir(),
-                modified_ms: m
-                    .modified()
-                    .ok()
-                    .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-                    .map(|d| d.as_millis() as u64)
-                    .unwrap_or(0),
+                modified_ms: crate::stdlib::fs::modified_ms(&m),
             }))
         }
         FsOp::CopyFile => {
@@ -271,6 +291,9 @@ pub(super) fn run_native(
             .map(|p| std::path::PathBuf::from(p.spelling()))
             .as_deref(),
     )?;
+    if op == FsOp::ReadRange {
+        super::fs::parse_read_range(data.unwrap_or(&[])).map_err(error)?;
+    }
     // One root lookup per drive. Both roots and operand ancestors stay retained
     // until after the common operation, even across namespace replacement.
     let root = Directory::native_drive(path.drive).map_err(error)?;

@@ -52,6 +52,7 @@ const REFUSED: &[(&str, &str)] = &[
     ("store.keepKey()", "rejects"),
     ("store.key()", "rejects"),
     ("storage.readFile()", "rejects"),
+    ("storage.readRange()", "rejects"),
     ("storage.atomicWriteFile()", "rejects"),
     ("storage.recentDocuments()", "rejects"),
     ("storage.forgetDocument()", "rejects"),

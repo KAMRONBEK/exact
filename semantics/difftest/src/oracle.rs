@@ -61,6 +61,10 @@ pub struct Oracle {
     /// What a test's `answer source` lines set, by source: the answer to
     /// every call of it, a record's unnamed fields the seed's.
     answers: Rc<RefCell<Vec<SourceAnswer>>>,
+    /// Lazy web-builder context for effective grants and package bindings.
+    pub(crate) web: Option<std::sync::Arc<crate::launch::WebApp>>,
+    /// Unanswered sources in first-call order, plus any web binding or grant error.
+    unanswered: Rc<RefCell<(Vec<String>, Option<String>)>>,
 }
 
 struct SourceAnswer {
@@ -94,6 +98,8 @@ impl Oracle {
             launch: Default::default(),
             grants: String::new(),
             answers: Rc::default(),
+            web: None,
+            unanswered: Rc::default(),
             commands: Vec::new(),
             command_types: Rc::default(),
         }
@@ -175,6 +181,8 @@ impl Oracle {
             launch: self.launch.clone(),
             grants: self.grants.clone(),
             answers: self.answers.clone(),
+            web: self.web.clone(),
+            unanswered: self.unanswered.clone(),
             commands: Vec::new(),
             command_types: self.command_types.clone(),
         }
@@ -208,9 +216,57 @@ impl Oracle {
         self.answers.borrow().iter().any(|a| a.source == source)
     }
 
-    /// Whether a test installed an answer or ran without any oracle calls.
+    /// Whether a test installed an answer, or ran without asking the seeded
+    /// oracle or a source verify leaves unanswered.
     pub(crate) fn test_owns_data(&self) -> bool {
-        !self.answers.borrow().is_empty() || self.transcript.borrow().is_empty()
+        !self.answers.borrow().is_empty()
+            || (self.transcript.borrow().is_empty() && self.unanswered.borrow().0.is_empty())
+    }
+
+    /// Why a test does not own its data, for `verify`'s `NOTE` line; `None`
+    /// when [`Self::test_owns_data`] is true.
+    pub(crate) fn note_reason(&self) -> Option<String> {
+        if self.test_owns_data() {
+            return None;
+        }
+        let oracle = !self.transcript.borrow().is_empty();
+        let list = &self.unanswered.borrow().0;
+        debug_assert!(oracle || !list.is_empty());
+        let missing = match list.as_slice() {
+            [] => return Some("with the oracle's data".into()),
+            [one] => {
+                format!("unanswered source {one} (answer source {one} with {{…}} supplies it)")
+            }
+            many => format!(
+                "unanswered sources {} (answer source <name> with {{…}} supplies each)",
+                many.join(", ")
+            ),
+        };
+        Some(if oracle {
+            format!("with the oracle's data and {missing}")
+        } else {
+            missing
+        })
+    }
+
+    /// A binding or grant error that decided ownership: only when nothing else
+    /// already settled ownership (no `answer source`, oracle or unanswered call).
+    pub(crate) fn ownership_error(&self) -> Option<String> {
+        (self.answers.borrow().is_empty() && self.test_owns_data())
+            .then(|| self.unanswered.borrow().1.clone())
+            .flatten()
+    }
+
+    /// Query web implementation binding (`Some((ext, pkg))`) or effective grants (`None`).
+    pub fn web_query(&mut self, ext_pkg: Option<(&str, &str)>) -> Result<Option<String>, String> {
+        if !self.answers.borrow().is_empty() {
+            return Ok(None);
+        }
+        let Some(web) = self.web.as_deref() else {
+            return Ok(Some(String::new()));
+        };
+        web.query(ext_pkg)
+            .map(|v| (ext_pkg.is_none() || !v.is_empty()).then_some(v))
     }
 
     /// Keep ordinary data calls on the app's data seam. A scripted platform source
@@ -222,6 +278,23 @@ impl Oracle {
     ) -> Option<Result<Value, DataError>> {
         (self.scripted(source) && platform_source(&self.plan, source))
             .then(|| self.query(source, args))
+    }
+
+    /// Record an unanswered source (in first-call order) or a deciding web error.
+    pub fn note_unanswered(&mut self, outcome: Result<&str, String>) {
+        let mut state = self.unanswered.borrow_mut();
+        let Ok(source) = outcome else {
+            state.1.get_or_insert(outcome.unwrap_err());
+            return;
+        };
+        debug_assert!(
+            self.plan.module_named(source).is_some() || self.plan.fetch_named(source).is_some()
+        );
+        debug_assert!(!self.scripted(source));
+        if !state.0.iter().any(|s| s == source) {
+            state.0.push(source.to_string());
+            debug_assert!(state.0.len() <= self.plan.modules.len() + self.plan.fetches.len());
+        }
     }
 
     /// Sources whose boot answers bypassed the oracle and became host facts.
@@ -706,5 +779,143 @@ mod tests {
             let again = generate(plan, page, &mut Rng::new(seed), 0);
             assert_eq!(text_value(plan, page, &again), text_value(plan, page, &v));
         }
+    }
+
+    #[test]
+    fn ownership_and_note_reason_cover_unanswered_oracle_mixed_and_one_sided() {
+        let mut b = exact_plan::builder::PlanBuilder::new(0, 0);
+        let string = b.primitive(TypeKind::String);
+        let _app_src = b.source("appSrc", &[], string);
+        let pkg_web = b.source("pkgWeb", &[], string);
+        b.module(
+            pkg_web,
+            ("demo", "@demo/feed"),
+            "pkgWeb",
+            false,
+            false,
+            "never",
+            "",
+            r#"{"implementation":true,"implementationTargets":["web"]}"#,
+        );
+        let pkg_ios = b.source("pkgIos", &[], string);
+        b.module(
+            pkg_ios,
+            ("ios", "@demo/ios"),
+            "pkgIos",
+            false,
+            false,
+            "never",
+            "",
+            r#"{"implementation":true,"implementationTargets":["ios"]}"#,
+        );
+        let pkg_overridden = b.source("pkgOverridden", &[], string);
+        b.module(
+            pkg_overridden,
+            ("ovr", "@demo/ovr"),
+            "pkgOverridden",
+            false,
+            false,
+            "never",
+            "",
+            r#"{"implementation":true,"implementationTargets":["web","ios"],"implementationOverrides":["web"]}"#,
+        );
+        let pkg_default = b.source("pkgDefault", &[], string);
+        b.module(
+            pkg_default,
+            ("def", "@demo/def"),
+            "pkgDefault",
+            false,
+            false,
+            "never",
+            "",
+            r#"{"default":"ok"}"#,
+        );
+        let fetch_src = b.source("fetchSrc", &[], string);
+        b.fetch(
+            fetch_src,
+            "GET",
+            "https://example.com/a",
+            "https://example.com",
+            &[],
+            &[],
+            "",
+            "",
+            "",
+        );
+        let plan = b.plan().clone();
+
+        // Uncalled or runner-answered sources keep ownership; `platform_answer`
+        // alone never records unanswered sources before the runner decides.
+        let mut o = Oracle::new(&plan, 1);
+        let handle = o.handle();
+        assert!(o.test_owns_data());
+        assert_eq!(o.note_reason(), None);
+        assert_eq!(o.ownership_error(), None);
+        assert!(o.platform_answer("pkgDefault", &[]).is_none());
+        assert!(o.platform_answer("pkgIos", &[]).is_none());
+        assert!(o.platform_answer("pkgOverridden", &[]).is_none());
+        assert!(o.platform_answer("pkgWeb", &[]).is_none());
+        assert!(o.platform_answer("fetchSrc", &[]).is_none());
+        assert!(o.platform_answer("exactViewport", &[]).is_none());
+        assert!(o.test_owns_data());
+
+        // A recorded error decides ownership only while nothing else settled it.
+        o.note_unanswered(Err("binding failed".into()));
+        assert_eq!(handle.ownership_error().as_deref(), Some("binding failed"));
+
+        // A web-implemented package source noted by the runner is recorded once and shared,
+        // and supersedes any recorded binding/grant error.
+        o.note_unanswered(Ok("pkgWeb"));
+        o.note_unanswered(Ok("pkgWeb"));
+        assert!(!handle.test_owns_data());
+        assert_eq!(handle.ownership_error(), None);
+        assert_eq!(
+            handle.note_reason().as_deref(),
+            Some("unanswered source pkgWeb (answer source pkgWeb with {…} supplies it)")
+        );
+
+        // A second unanswered source (declared fetch) joins the list in call order.
+        o.note_unanswered(Ok("fetchSrc"));
+        assert_eq!(
+            handle.note_reason().as_deref(),
+            Some(
+                "unanswered sources pkgWeb, fetchSrc (answer source <name> with {…} supplies each)"
+            )
+        );
+
+        // Asking the seeded oracle too mentions both.
+        assert!(o.query("appSrc", &[]).is_ok());
+        assert_eq!(
+            handle.note_reason().as_deref(),
+            Some("with the oracle's data and unanswered sources pkgWeb, fetchSrc (answer source <name> with {…} supplies each)")
+        );
+
+        // One-sidedness: installing any `answer source` gives the test ownership of its data
+        // and supersedes any web binding/grant error.
+        o.answer("appSrc", "\"fixed\"").unwrap();
+        assert!(handle.test_owns_data());
+        assert_eq!(handle.note_reason(), None);
+        assert_eq!(handle.ownership_error(), None);
+
+        // Seeded oracle alone keeps origin/main's exact wording and supersedes a web error.
+        let mut oracle_only = Oracle::new(&plan, 1);
+        oracle_only.unanswered.borrow_mut().1 = Some("binding failed".into());
+        assert!(oracle_only.query("appSrc", &[]).is_ok());
+        assert!(!oracle_only.test_owns_data());
+        assert_eq!(oracle_only.ownership_error(), None);
+        assert_eq!(
+            oracle_only.note_reason().as_deref(),
+            Some("with the oracle's data")
+        );
+
+        // A scripted package source is answered rather than recorded unanswered.
+        let mut scripted = Oracle::new(&plan, 1);
+        scripted.set_answer("pkgWeb", "\"hi\"", false).unwrap();
+        assert_eq!(
+            scripted.platform_answer("pkgWeb", &[]).unwrap().unwrap(),
+            Value::str("hi")
+        );
+        assert!(scripted.test_owns_data());
+        assert!(scripted.unanswered.borrow().0.is_empty());
     }
 }

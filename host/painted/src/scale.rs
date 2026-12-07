@@ -75,6 +75,56 @@ impl<D: DataSource> Host<D> {
         }
     }
 
+    /// The safe-area insets (top, right, bottom, left; points) that
+    /// `env(safe-area-inset-*)` and the session band resolve to, laid out again
+    /// when a node reads them. Whether anything changed.
+    pub fn set_safe_area(&mut self, [top, right, bottom, left]: [f32; 4]) -> Result<bool, String> {
+        let before = self.runner.kernel().env();
+        let before_band = self.runner.kernel().session_band();
+        let band = [top, right, bottom, left];
+        let env = before.with_insets(top, right, bottom, left);
+        let mut restyled = self
+            .runner
+            .kernel_mut()
+            .set_env(env)
+            .map_err(|e| format!("safe area: {e:?}"))?;
+        restyled |= self
+            .runner
+            .kernel_mut()
+            .set_session_band(band)
+            .map_err(|e| {
+                let _ = self.runner.kernel_mut().set_env(before.clone());
+                format!("safe area: {e:?}")
+            })?;
+        if band != [before.top, before.right, before.bottom, before.left] || band != before_band {
+            self.safe_area.owner_snapshot = None;
+            if self.navigation.bars.room.is_some() {
+                restyled |= self.project_bars();
+            }
+        }
+        match self
+            .runner
+            .refresh_geometry()
+            .map_err(|e| format!("safe area: {e:?}"))?
+        {
+            Some(receipt) => {
+                self.presence.unauthored |= restyled;
+                match self.commit(
+                    &[Timed {
+                        at_ms: self.now_ms,
+                        receipt,
+                    }],
+                    None,
+                ) {
+                    Some(error) => Err(error),
+                    None => Ok(true),
+                }
+            }
+            None if restyled => self.layout_unauthored().map(|_| true),
+            None => Ok(false),
+        }
+    }
+
     /// What a window's change brings at once, each part when given: the
     /// viewport, the safe-area insets `env(safe-area-inset-*)` resolves to
     /// and the software keyboard's overlap, answered to `exactViewport()`'s

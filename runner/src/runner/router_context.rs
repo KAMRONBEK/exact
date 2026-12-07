@@ -33,6 +33,30 @@ impl RouterContext {
         (pattern, params, self.table.chain(&top.url))
     }
 
+    pub(super) fn entry(&self, value: &Value) -> Option<Entry> {
+        let v = record(value)?;
+        if v.len() != 6 {
+            return None;
+        }
+        let params = record(&v[4])?;
+        if params.len() != self.param_names.len() {
+            return None;
+        }
+        Some(Entry {
+            id: integer(&v[0])?,
+            name: v[1].as_str()?.into(),
+            url: v[2].as_str()?.into(),
+            tab: v[3].as_str()?.into(),
+            params: self
+                .param_names
+                .iter()
+                .zip(params)
+                .map(|(name, value)| Some((name.clone(), value.as_str()?.to_owned())))
+                .collect::<Option<_>>()?,
+            fragment: v[5].as_str()?.into(),
+        })
+    }
+
     pub(super) fn entry_value(&self, e: &Entry) -> Value {
         Value::record(vec![
             Value::Number(e.id as f64),
@@ -289,7 +313,7 @@ impl RouterContext {
                 let r = before
                     .chain([location])
                     .fold(Router::launch(&self.table, &first).0, |r, v| {
-                        exact_route::go(&self.table, r, &v).0
+                        exact_route::follow(&self.table, r, &v).0
                     });
                 return Ok(r);
             }
@@ -451,6 +475,12 @@ impl RouterContext {
         let traversed = traversal.filter(|_| f == Stdlib::Go).and_then(|t| {
             exact_route::traverse(&self.table, &reads.router, t, sanitized.as_deref()?)
         });
+        let answers_traversal = f == Stdlib::Go
+            && traversal.is_some_and(|t| {
+                sanitized
+                    .as_deref()
+                    .is_some_and(|loc| t.answers(&reads.router, loc))
+            });
         let r = reads.router.clone();
         let (after, refusal, traversed) = match (f, traversed) {
             (_, Some((after, traversed))) => (after, None, Some(traversed)),
@@ -461,6 +491,9 @@ impl RouterContext {
             }
             (Stdlib::Back, _) => verb(exact_route::back(&self.table, r)),
             (Stdlib::Select, _) => verb(exact_route::select(&self.table, r, raw_arg?)),
+            (Stdlib::Go, _) if self.web && !answers_traversal => {
+                verb(exact_route::follow(&self.table, r, sanitized.as_deref()?))
+            }
             (Stdlib::Go, _) => verb(exact_route::go(&self.table, r, sanitized.as_deref()?)),
             _ => return None,
         };

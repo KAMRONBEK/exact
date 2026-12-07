@@ -303,6 +303,22 @@ fn a_later_turn_sends_and_fetch_and_timers_are_refused() {
         shown.contains("setTimeout() is unavailable here"),
         "{shown}"
     );
+    let journal_before = r.journal().count();
+    text(&mut r, ticket, "range-bad 1 rb");
+    let shown = turns(&mut r).0.pop().unwrap();
+    assert!(shown.contains("start rb TypeError end rb"), "{shown}");
+    assert!(
+        !r.journal()
+            .skip(journal_before)
+            .any(|l| l.contains("storage refused")),
+        "bad readRange arguments must not journal storage refused"
+    );
+    text(&mut r, ticket, "range-ok 1 ro");
+    let shown = turns(&mut r).0.pop().unwrap();
+    assert!(
+        shown.contains("storage.readRange() called in a stream's mapper"),
+        "{shown}"
+    );
 }
 
 /// Discord's `zlib-stream`: one zlib stream across binary frames, each

@@ -375,6 +375,10 @@ pub(super) fn run_namespaced(
     admit_as(grants, op, Path::new(path), destination.map(Path::new))?;
     #[cfg(unix)]
     {
+        if op == FsOp::ReadRange {
+            super::parse_read_range(data.unwrap_or(&[]))
+                .map_err(|e| HostError::Failed(format!("filesystem: {e}")))?;
+        }
         let (source, native) = below(path)?;
         if op == FsOp::Realpath {
             source.open()?;

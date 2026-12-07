@@ -343,10 +343,9 @@ try {
   });
   await run('focused route teardown ignores retired blur but preserves live blur', async () => {
     await call('Emulation.setDeviceMetricsOverride', {width:800,height:1200,deviceScaleFactor:1,mobile:false});
-    // The JS target has no URL event: its route leaves by the browser's Back
-    // (history.back() moves no focus), so it pushes the route first.
-    if (js) { await fresh(); await tap('push-post'); await until(`location.pathname==='/post/42'`); }
-    else { await fresh('/post/42'); await until(`exact.root.getAttribute('aria-busy')==='false'`); }
+    // The route leaves by the browser's Back (history.back() moves no focus), which returns to a visit beneath on
+    // the web (LLP 1115.000 D4.3), so it pushes the route first.
+    await fresh(); await tap('push-post'); await until(`location.pathname==='/post/42'`);
     const beforeErrors = consoleErrors.length;
     const key = (await state()).navigation.route;
     await tap('editor');
@@ -354,10 +353,9 @@ try {
     await evaluate(`document.activeElement.blur()`);
     assert.equal((await state()).slots.blurPresses, 1, 'a live editor delivers blur');
     await tap('editor');
-    // A URL event leaves focus on the old editor until the route's ancestor
-    // is removed. Clicking a different control first would hide this bug.
-    if (js) await evaluate('history.back()');
-    else await evaluate(`(async()=>exact.agent({op:'type',id:(await exact.agent({op:'tree'})).roots[0],text:'/'}))()`);
+    // Back leaves focus on the old editor until the route's ancestor is
+    // removed. Clicking a different control first would hide this bug.
+    await evaluate('history.back()');
     await until(`location.pathname==='/'`);
     const landed = await state();
     assert.equal(landed.slots.blurPresses, 1, 'retired editor must not dispatch blur');
@@ -402,6 +400,20 @@ try {
     const reopened = await record('Forward reopens the programmatically popped route', '/post/43', n + 1, 2, 3);
     assert.equal(reopened.navigatePresses, 2, 'Forward dispatched another navigate');
     assert.equal(String(reopened.stamp.id), reopened.navigation.route);
+  });
+  // On the web a link to a visit beneath adds one, as a browser's link adds an entry; Back then steps through each
+  // page shown (LLP 1115.000 D4.3)
+  await run('a link to a visit beneath pushes a new one', async () => {
+    const n = await fresh(); await tap('push-post'); await tap('push-person');
+    await record('pages before the link', '/people/7', n + 2, 3, 0);
+    await tap('link-post'); await until(`location.pathname==='/post/42'`);
+    const linked = await record('a link to the visit beneath', '/post/42', n + 3, 4, 0);
+    followed(linked);
+    assert.deepEqual(linked.calls.filter(c => c.name === 'go'), []);
+    await historyTap(-1); await until(`location.pathname==='/people/7'`);
+    await record('Back from the linked page', '/people/7', n + 3, 3, 1);
+    await historyTap(-1); await until(`location.pathname==='/post/42'`);
+    await record('Back to the first visit', '/post/42', n + 3, 2, 2);
   });
   await run('same-origin links to routes are followed in place', async () => {
     const n = await fresh(), boot = await evaluate('fixtureBoot');
@@ -620,6 +632,38 @@ try {
     assert.deepEqual(reloaded.navigation.stack, ['1','5','6']);
     assert.equal(reloaded.stamp.exact, 0);
   });
+  await run('reload with repeated URLs jumps to the right visit and keeps Forward on app Back', async () => {
+    // / -> /post/42 -> /people/7 -> /post/42 -> /notifications, reload, jump -3 to first /post/42, app Back to /, Forward all the way back.
+    const n0 = await fresh('/');
+    await record('reload dup prelude', '/', n0, 1, 0);
+    await tap('link-post'); await record('reload dup first post', '/post/42', n0 + 1, 2, 0);
+    await tap('link-person'); await record('reload dup person', '/people/7', n0 + 2, 3, 0);
+    await tap('link-post'); await record('reload dup second post', '/post/42', n0 + 3, 4, 0);
+    await tap('push-notifications'); await record('reload dup notifications', '/notifications', n0 + 4, 5, 0);
+    const n = await evaluate('history.length');
+    const before = await evaluate('fixtureBoot');
+    await call('Page.reload'); await until(`globalThis.fixtureBoot !== ${JSON.stringify(before)} && ${js ? "document.getElementById('exact-root')?.dataset.bootMs && globalThis.exact?.ready" : 'globalThis.exact?.root?.dataset.bootMs'}`); await evaluate('exact.ready');
+    if (js) await evaluate(`(exact.agent = exact.agentSettled, exact.root = document.getElementById('exact-root'), true)`);
+    since = 0;
+    const reloaded = await record('reload dup at /notifications', '/notifications', n, 5, 0);
+    assert.equal(reloaded.navigation.stack.length, 5);
+    await historyTap(-3);
+    const firstPost = await record('reload dup jump -3 to first /post/42', '/post/42', n, 2, 0);
+    assert.equal(firstPost.navigation.stack.length, 2, 'jump -3 must select the first /post/42 (depth 2), not the second (depth 4)');
+    await tap('back');
+    const atHome = await record('reload dup app Back to /', '/', n, 1, 1);
+    assert.equal(atHome.length, n, 'app Back from reconstructed visit must step back without truncating Forward');
+    for (const [label, wantPath, wantDepth] of [
+      ['reload dup forward 1', '/post/42', 2],
+      ['reload dup forward 2', '/people/7', 3],
+      ['reload dup forward 3', '/post/42', 4],
+      ['reload dup forward 4', '/notifications', 5],
+    ]) {
+      await historyTap(1);
+      const step = await record(label, wantPath, n, wantDepth, 1);
+      assert.equal(step.length, n);
+    }
+  });
   await run('notfound double slash stays a path on this origin', async () => {
     const n = await fresh(); await record('notfound prelude', '/', n, 1, 0);
     await tap('open-unknown');
@@ -658,7 +702,8 @@ try {
       await call('Input.dispatchMouseEvent', { type: 'mousePressed', button: 'left', clickCount: 1, ...at });
       await call('Input.dispatchMouseEvent', { type: 'mouseReleased', button: 'left', clickCount: 1, ...at });
       await until(`location.pathname === '/'`);
-      await record('Go Home opens the first screen', '/', n + 1, 1, 0);
+      // A link to the first screen beneath adds a visit on the web, as a browser's link adds an entry (LLP 1115.000 D4.3)
+      await record('Go Home opens the first screen', '/', n + 1, 3, 0);
     } finally { served = dist; }
   });
   // The same, where no navigation root draws a screen for it: the first screen opens, the refusal journaled (the runner's

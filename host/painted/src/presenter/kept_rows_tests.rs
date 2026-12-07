@@ -1377,3 +1377,4 @@ fn a_removed_pages_rows_scale_in_pixels() {
 
 mod moved;
 mod reach;
+mod restyled;

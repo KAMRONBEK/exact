@@ -821,7 +821,8 @@ extension Agent {
         }
 
         func control(_ n: NodeView, _ b: CGRect, withBacking: Bool = true, into item: inout [String: Any]) {
-            let native = n.subviews.first { $0 is UIControl && !($0 is UITextField) }
+            // `InvokerButton` (including `MenuButton`) is Exact's transparent hit overlay, not a platform-sized control.
+            let native = n.subviews.first { $0 is UIControl && !($0 is UITextField) && !($0 is InvokerButton) }
             guard n.takesPress || n.actsAsButton || n.field != nil || n.textArea != nil || native != nil else { return }
             item["control"] = n.field != nil || n.textArea != nil ? "field" : native.map { String(describing: Swift.type(of: $0)) } ?? (n.kind == "button" ? "button" : "press")
             // UIKit's control at its own size, or a native field, is the platform's; one squeezed under its own size is the author's.
@@ -1028,7 +1029,8 @@ extension Agent {
             }
             guard !b.isEmpty, b.intersects(win.bounds) else { continue }
             edges.append(b)
-            if let control = owner(n) {
+            // Its box joins its nearest control's and that of the button its touch activates (`pressReach`), which a portal moves off that path.
+            for control in [owner(n), presenter.activationButton(from: n).flatMap { controlViews[$0] }].compactMap({ $0 }) {
                 bounds[control.id] = (bounds[control.id] ?? control.convert(control.bounds, to: win)).union(b)
             }
             let corner = n.convert(local.origin, to: win)

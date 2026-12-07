@@ -1569,9 +1569,11 @@ answer in `contract verify`. It applies to every argument list for that source.
 An omitted record field keeps its previous value for those arguments, or the
 seeded value on the first call. Verify checks the named fields against the
 declared result type before running the test. If the run installs a source
-answer or asks the oracle nothing, a false expectation, refused boot or
-poisoned step fails verification. A refused boot or poisoned step reports
-the runner's reason and any source site it names.
+answer, or asks neither the oracle nor a source verify leaves unanswered (a
+package name whose implementation answers under the agent, or a declared
+source's request), a false expectation, refused boot or poisoned step fails
+verification. A refused boot or poisoned step reports the runner's reason and
+any source site it names.
 
 A leading line supplies the answer at boot. A test's leading line replaces the
 file's default for that source. After boot the line changes the answer and asks
@@ -1992,7 +1994,7 @@ says. Every roster function has a row and an example, and each example written
 | `replace(router, location)` | Router; the top visit takes the location and keeps its id. One at another path is a new page, whose scrollers start over (at `scrollTop=`, else at their start) | `top(replace(push(nav, "/item/7"), "/item/8")).url` is `"/item/8"` |
 | `back(router)` | Router | `depth(back(push(nav, "/item/7")))` is `1` |
 | `select(router, tabName)` | Router | `nav = select(nav, "search")`, in an action, shows the `search` tab |
-| `go(router, location)` | Router; the top, a pop to it on the selected stack, another tab whose top it is, or else a push onto the selected stack, whatever tab declares its route (into the route's declared tab: `open`) | `top(go(nav, "/item/7")).name` is `"item"` |
+| `go(router, location)` | Router; on native hosts, the top, a pop to it on the selected stack, another tab whose top it is, or else a push onto the selected stack, whatever tab declares its route (into the route's declared tab: `open`). On the web, in answer to a Back or Forward traversal, `go` returns to the history entry's visit (selecting another tab or remounting dropped visits for a paired entry, or matching by location otherwise); outside a traversal, `go` omits the selected-stack pop — keeping the same-location no-entry rule (an explicit fragment can still reveal its target), the same-visit fragment update, and selecting another tab's top, and pushing a fresh visit and history entry otherwise (including for an earlier visit beneath on the selected stack) | `top(go(nav, "/item/7")).name` is `"item"` |
 | `stack(router)` | `Entry[]` | `stack(push(nav, "/item/7")).length` is `2` |
 | `top(router)` | `Entry` | `top(nav).name` is `"home"` |
 | `depth(router)` | Number | `depth(nav)` is `1` |

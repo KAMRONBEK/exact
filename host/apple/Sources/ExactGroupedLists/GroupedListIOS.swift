@@ -525,9 +525,6 @@ final class GroupedListView: NSObject, UICollectionViewDelegate {
     /// 1115 §2), as it replaces the sheet's grouped ground on the other hosts (LLP 1084 D7): the list's own layer paints
     /// it in its box and UIKit's grounds are clear, so `transparent` shows what is behind the list around its cards.
     var writesGround = false
-    /// The controller's system minimum margins last given the collection view (`directionalLayoutMargins`, which reads
-    /// back with the safe area added)
-    private var rootMargins = NSDirectionalEdgeInsets.zero
     /// In a split's list column beside its detail: UIKit's sidebar list, and on its material (GroupedSidebarIOS.swift).
     var sidebar = false, onMaterial = false
     /// The collection view's background as this list last set it; nil while UIKit chooses it.
@@ -535,9 +532,6 @@ final class GroupedListView: NSObject, UICollectionViewDelegate {
     /// The theme's roles this list last drew with (LLP 1095 D4): a new table
     /// (an update, a dev reload) configures every row and the layout again.
     private var theme = ThemeRoles.generation
-    /// UIKit's top inset of the first section while the route's bar search is closed, kept while it is open, where UIKit adds
-    /// the grouped list's top padding (35 points on iOS 27) in one frame; a sidebar's rows move in the search's animation.
-    private var topWithSearchClosed: CGFloat?
     #if !os(tvOS)
     private var switches: [UInt32: UISwitch] = [:]
     #endif
@@ -561,16 +555,8 @@ final class GroupedListView: NSObject, UICollectionViewDelegate {
     /// learned of its item, the first time from its configured cell's
     /// preferred attributes; a cell reused for another row takes that row's.
     private var heights: [UInt32: CGFloat] = [:]
-    /// How far the collection reaches past the list's box at its left and
-    /// right: over the window's side safe area where the list's edge meets
-    /// it, as a hand-built list spans the screen (iPhone landscape): the
-    /// horizontal outset of its last placing (`placeReach`), which the
-    /// margins it reports subtract.
-    var reach: (left: CGFloat, right: CGFloat) = (0, 0)
     /// CSS padding applied inside the sections, separate from UIKit's card margins.
     private(set) var horizontalPadding = UIEdgeInsets.zero
-    /// The band the sections were last laid out by, UIKit's safe area aside (`placeReach`)
-    var placedBand: [CGFloat] = []
     /// Only the host-hidden bit: CSS display remains authoritative.
     private var hiddenRoots: [UInt32: (node: NodeView, hidden: Bool)] = [:]
     /// The list's padding and final footer space, independent of other insets.
@@ -599,8 +585,6 @@ final class GroupedListView: NSObject, UICollectionViewDelegate {
         collection.setCollectionViewLayout(layout(), animated: false)
         collection.delegate = self
         collection.marginsChanged = { [weak self] in self?.host.tellSoon() }
-        // Not while UIKit moves a row: the move's end syncs the host, which mounts and so places the list
-        collection.placementChanged = { [weak self] in if let self, movingRow == nil { placeReach() } }
         collection.accessibilityIdentifier = owner.props["testId"]
         let cell = UICollectionView.CellRegistration<GroupedCell, UInt32> { [unowned self] cell, _, id in configure(cell, id) }
         let header = UICollectionView.SupplementaryRegistration<GroupedHeaderView>(elementKind: UICollectionView.elementKindSectionHeader) { [unowned self] view, _, path in
@@ -711,20 +695,9 @@ final class GroupedListView: NSObject, UICollectionViewDelegate {
             // the web's space, all of it above the later section; a footer's
             // bottom inset is its own gap under the rows, and stays.
             var insets = section.contentInsets
-            // Record the first section's top while the route's bar search is closed, and keep it while the search is
-            // open (`topWithSearchClosed`)
-            if index == 0, !self.sidebar {
-                if self.host.presenter.navigation.barSearchOpen(around: self.owner) {
-                    insets.top = self.topWithSearchClosed ?? insets.top
-                } else {
-                    self.topWithSearchClosed = insets.top
-                }
-            }
-            // The side safe area UIKit does not give the collection, and the list's padding. The leading inset is on
-            // the left in either direction.
-            let band = self.collection.sideBand
-            insets.leading += band.left + self.horizontalPadding.left
-            insets.trailing += band.right + self.horizontalPadding.right
+            // The list's horizontal padding; the leading inset is on the left in either direction.
+            insets.leading += self.horizontalPadding.left
+            insets.trailing += self.horizontalPadding.right
             if let space, s?.hasHeader != true { insets.top = space }
             if s?.footer == nil {
                 if index + 1 < model.sections.count { if self.section(at: index + 1)?.spaceAbove != nil { insets.bottom = 0 } }
@@ -877,56 +850,23 @@ final class GroupedListView: NSObject, UICollectionViewDelegate {
         if collection.superview !== owner { owner.addSubview(collection); ScrollportBars.raise(in: owner) }
         let horizontal = UIEdgeInsets(top: 0, left: owner.padding("left"), bottom: 0, right: owner.padding("right"))
         if horizontal != horizontalPadding { horizontalPadding = horizontal; resized = true }
-        // Padding is room around the sections; final footer space is below
-        // the footer. Apply only this module's delta, keeping refresh and
-        // keyboard insets on the collection that owns them.
+        // Padding is room around the sections; final footer space is below the footer,
+        // held for D14's writer (`NodeView.writeTerms`, LLP 1123 D14).
         let added = UIEdgeInsets(
             top: owner.padding("top"), left: 0,
             bottom: owner.padding("bottom")
                 + (model.sections.last?.footer != nil ? model.spaceBelow ?? 0 : 0), right: 0)
         let roomChanged = added != addedInsets
         owner.mountNativeScrollView(collection, contentInsets: added)
-        #if os(iOS)
-        // D14's writer holds the collection: the room is its held term, written again with it (LLP 1123 D14)
-        let held = roomChanged && collection.writerHolds
-        if held { addedInsets = added; owner.writeTerms() }
-        #else
-        let held = false
-        #endif
-        if roomChanged, !held {
-            let delta = UIEdgeInsets(top: added.top - addedInsets.top, left: 0,
-                                     bottom: added.bottom - addedInsets.bottom, right: 0)
-            addedInsets = added
-            let atTop = abs(collection.contentOffset.y + collection.adjustedContentInset.top) < 0.5
-            var inset = collection.contentInset
-            inset.top += delta.top
-            inset.bottom += delta.bottom
-            assign(collection, \.contentInset, inset)
-            if delta.top != 0, atTop, !(collection.isTracking || collection.isDragging || collection.isDecelerating) {
-                collection.contentOffset.y = -collection.adjustedContentInset.top
-            }
-            var indicator = collection.verticalScrollIndicatorInsets
-            indicator.top += delta.top
-            indicator.bottom += delta.bottom
-            assign(collection, \.verticalScrollIndicatorInsets, indicator)
-        }
+        if roomChanged { addedInsets = added; if !owner.reachOwed { owner.writeTerms() } }
         // A short settings list bounces, as UIKit's collection default would not.
         assign(collection, \.alwaysBounceVertical, owner.scrollsVertically)
         assign(collection, \.bounces, owner.style["overscroll_behavior_y"]?.string != "none")
-        // Over the side bands the kernel's reach takes it (LLP 1123 D13), where UIKit insets the cards by its own rule
-        placeReach()
-        #if os(iOS)
-        // UIKit puts an inset-grouped list's cards at its layout margins: a hand-built list is its controller's root,
-        // with the controller's system minimum past its safe area (20 in from an iPhone Duo's sidebar, 0 at its side
-        // strip), which the collection view, no controller's root, lacks; none where the route's controller does not
-        // respect the minimum (`-exact-respects-system-minimum-layout-margins`, `followMinimumMargins`)
-        if let controller = ViewPresentation.controller(for: owner, layout: true),
-           case let m = controller.viewRespectsSystemMinimumLayoutMargins ? controller.systemMinimumLayoutMargins : .zero,
-           m.leading != rootMargins.leading || m.trailing != rootMargins.trailing {
-            rootMargins = m
-            collection.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 0, leading: m.leading, bottom: 0, trailing: m.trailing)
-        }
-        #endif
+        // Moved in an animation UIKit has open only where the last frame showed the list (`moveOrPlace`): results
+        // a search shows again take their place at once, as UIKit fades its results in. Not while the batch owes the
+        // list a new reach: its write places the collection with it (`NodeView.reachOwed`, LLP 1123 D13).
+        if !owner.reachOwed { owner.moveOrPlace { assign(collection, \.frame, owner.scrollFrame) } }
+        collection.syncLayoutMargins()
         if looks { refreshLooks() }
         for cell in collection.visibleCells {
             guard let cell = cell as? GroupedCell, let id = cell.row else { continue }
@@ -1063,7 +1003,6 @@ final class GroupedListView: NSObject, UICollectionViewDelegate {
         if cell.row != id { cell.restorePressPresentation() }
         cell.row = id
         cell.listInsets = GroupedCell.listInsets(of: host.presenter.views[id], rtl: direction == .forceRightToLeft)
-        cell.sideReach = plainReach
         cell.target = rows[id]?.target
         #if os(iOS)
         cell.toggle = nil // `accessories` gives a toggle row its switch
@@ -1079,15 +1018,15 @@ final class GroupedListView: NSObject, UICollectionViewDelegate {
             cell.configurationUpdateHandler = nil
             var card = cell.defaultBackgroundConfiguration()
             if !authoredSidebar, let fill = ThemeRoles.color("secondary-grouped-background", in: host.presenter.root) { card.backgroundColor = fill }
-            cell.ground = card
+            cell.backgroundConfiguration = card
         } else {
             cell.configurationUpdateHandler = { [weak self] cell, state in
                 let highlights = row.pressable && !row.disabled && Self.pressIsCells(row, self?.host.presenter.views[id])
                 var ground = highlights && (state.isHighlighted || state.isSelected) ? cell.defaultBackgroundConfiguration().updated(for: state) : .clear()
                 if let insets = (cell as? GroupedCell)?.listInsets.background { ground.backgroundInsets = insets } // UIKit runs this after the cell gave them
-                (cell as? GroupedCell)?.ground = ground
+                cell.backgroundConfiguration = ground
             }
-            cell.ground = .clear()
+            cell.backgroundConfiguration = .clear()
         }
         if row.custom {
             cell.restorePressPresentation()
@@ -1418,10 +1357,8 @@ final class GroupedListView: NSObject, UICollectionViewDelegate {
 
     func collectionView(_ view: UICollectionView, willDisplay cell: UICollectionViewCell, forItemAt path: IndexPath) {
         guard let cell = cell as? GroupedCell, let id = source.itemIdentifier(for: path) else { return }
-        // UIKit may prepare a cell before a batch gives its carried row back,
-        // or before the band changes. Displaying that prepared cell does not
-        // configure it again.
-        cell.sideReach = plainReach
+        // UIKit may prepare a cell before a batch gives its carried row back.
+        // Displaying that prepared cell does not configure it again.
         carry(id, into: cell)
         interact(cell, id)
         if resized { host.presenter.requestProjectionSync() } // a line that moved too

@@ -116,24 +116,127 @@ impl<D: DataSource> Runner<D> {
                 .is_some_and(|targets| targets.iter().any(|t| t == target))
     }
 
+    /// Whether an implementation answers `row` under the agent on `self.host_target()`
+    /// (LLP 1133.006 D8 item 4): `route`'s `Route::Agent` conditions independent of bindings.
+    fn implementation_answers_under_agent(&self, row: &ModulesRow) -> bool {
+        self.implementation_here(row) && self.substitute(row)["implementation"] == true
+    }
+
     /// What answers `row` now (module doc).
     pub(in crate::runner) fn route(&self, row: &ModulesRow) -> Route {
         let extension = self.plan.str(row.extension);
-        if !self.implementation_here(row) {
-            return Route::Substitute;
+        match (
+            self.extensions.bound.contains(extension),
+            self.extensions.agent.contains(extension),
+        ) {
+            (true, _) if self.implementation_here(row) && !self.kept_by_runner(row) => Route::Real,
+            (false, true) if self.implementation_answers_under_agent(row) => Route::Agent,
+            _ => Route::Substitute,
         }
-        if self.extensions.bound.contains(extension) && !self.kept_by_runner(row) {
-            Route::Real
-        } else if self.extensions.bound.contains(extension) {
-            // The runner keeps the list it hands over (`declared/handed.rs`).
-            Route::Substitute
-        } else if self.extensions.agent.contains(extension)
-            && self.substitute(row)["implementation"] == true
+    }
+
+    /// What `Route::Agent` decides for an admitted call of `row`, before the non-app refusal.
+    fn agent_decide(&self, row: &ModulesRow, send: bool, args: &Json, asks: bool) -> Decision {
+        if self.unsupported_here(row) {
+            return Decision::Now(json!({ "error": "NotSupportedError" }));
+        }
+        match (self.owned_call(row).then_some(Decision::Forward))
+            .or_else(|| self.decide_permission(row, send, args))
+            .or_else(|| self.decide_choose(row, send))
+            .or_else(|| self.decide_raise(row, send))
+            .unwrap_or(Decision::Forward)
         {
-            Route::Agent
-        } else {
-            Route::Substitute
+            Decision::Hold(Waits::Permission) if !asks => Decision::Forward,
+            d => d,
         }
+    }
+
+    /// Admission checks shared by dispatch and verify's unanswered-source check:
+    /// value grants, declared options, grant/origin/foreground rules, and member rules.
+    fn admit_gate(
+        &self,
+        row: &ModulesRow,
+        args: &Json,
+        cause: Cause,
+    ) -> Result<(), (Json, String, bool)> {
+        if let Err((code, why)) = self.value_grants(row, args) {
+            return Err((json!({ "error": code, "message": why }), why, false));
+        }
+        if let Some((err, why)) = self.undeclared_refusal(row, args) {
+            return Err((err, why, false));
+        }
+        if let Err(why) = self.admit(row, args, cause) {
+            let person = why.starts_with("person-required");
+            let err = if person {
+                json!({ "error": "NotAllowedError", "message": "person-required" })
+            } else {
+                json!({ "error": "NotAllowedError" })
+            };
+            return Err((err, why, person));
+        }
+        if let Some(refused) = self.members_refused(row, args) {
+            let why = refused["message"].as_str().unwrap_or_default().to_owned();
+            return Err((refused, why, false));
+        }
+        Ok(())
+    }
+
+    /// Record `row` as unanswered if verify's hook is installed and an unbound call
+    /// would forward to a bound implementation under the agent on `self.host_target()`,
+    /// querying binding and effective grants only when needed.
+    fn note_unanswered_module(
+        &mut self,
+        row: &ModulesRow,
+        send: bool,
+        args: &Json,
+        cause: Cause,
+        asks: bool,
+        gate: &Result<(), (Json, String, bool)>,
+    ) {
+        let Some((query, note)) = self.seams.unanswered_source else {
+            return;
+        };
+        if self.route(row) != Route::Substitute
+            || !self.implementation_answers_under_agent(row)
+            || self.unsupported_here(row)
+            || self.listed_kinds(row).is_some()
+            || matches!(gate, Err((_, why, _)) if !why.starts_with("grant-missing"))
+        {
+            return;
+        }
+        let sub = self.substitute(row);
+        let grant_decides =
+            sub["owned"][self.host_target()].is_string() || sub["permissionAny"].is_array();
+        if !grant_decides && !matches!(self.agent_decide(row, send, args, asks), Decision::Forward)
+        {
+            return;
+        }
+        let mut grant_err = None;
+        if gate.is_err() || grant_decides {
+            match query(&mut self.data, None) {
+                Ok(None) => return,
+                Ok(Some(grants)) => {
+                    let prev = self.extensions.call_grants.replace(grants);
+                    let ok = self.admit_gate(row, args, cause).is_ok()
+                        && matches!(self.agent_decide(row, send, args, asks), Decision::Forward);
+                    self.extensions.call_grants = prev;
+                    if !ok {
+                        return;
+                    }
+                }
+                Err(err) => grant_err = Some(err),
+            }
+        }
+        let ext_pkg = (self.plan.str(row.extension), self.plan.str(row.package));
+        let outcome = match query(&mut self.data, Some(ext_pkg)) {
+            Ok(None) => return,
+            Ok(Some(_)) => match grant_err {
+                Some(err) => Err(err),
+                None => Ok(self.plan.str(self.plan.sources[row.source.0 as usize].name)),
+            },
+            Err(err) => Err(grant_err.unwrap_or(err)),
+        };
+        note(&mut self.data, outcome);
     }
 
     /// Admission (module doc) and then what answers: a refusal or the
@@ -168,30 +271,22 @@ impl<D: DataSource> Runner<D> {
                 json!({ "error": "PERMISSION_DENIED", "message": "person-required" }),
             );
         }
-        // A grant matched by the argument's value fails with its own code
-        // (`SecurityError` for an RP ID, LLP 1133.011 D6).
-        if let Err((code, why)) = self.value_grants(row, args) {
+        // A name whose grants are per argument asks permission only for an
+        // argument it was given: `getUserMedia(audio=false)` asks for no
+        // device, and its implementation refuses it at once (LLP 1133.009
+        // D3).
+        let asks = match &self.substitute(row)["nameGrants"] {
+            Json::Object(by_argument) => (by_argument.keys()).any(|a| given(args, a)),
+            _ => true,
+        };
+        let gate = self.admit_gate(row, args, cause);
+        self.note_unanswered_module(row, send, args, cause, asks, &gate);
+        if let Err((err, why, person)) = gate {
             self.log(format!("{}: refused, {why}", self.key(row)));
-            return Decision::Now(json!({ "error": code, "message": why }));
-        }
-        if let Some(refused) = self.undeclared(row, args) {
-            return Decision::Now(refused);
-        }
-        if let Err(why) = self.admit(row, args, cause) {
-            self.log(format!("{}: refused, {why}", self.key(row)));
-            if why.starts_with("person-required") {
+            if person {
                 self.call_person_required();
-                return Decision::Now(
-                    json!({ "error": "NotAllowedError", "message": "person-required" }),
-                );
             }
-            return Decision::Now(json!({ "error": "NotAllowedError" }));
-        }
-        // A member's option on the call, by the member's rules (LLP 1133.014 D10 item 1).
-        if let Some(refused) = self.members_refused(row, args) {
-            let why = refused["message"].as_str().unwrap_or_default();
-            self.log(format!("{}: refused, {why}", self.key(row)));
-            return Decision::Now(refused);
+            return Decision::Now(err);
         }
         if let Some(kinds) = self.listed_kinds(row) {
             return self.decide_listed(row, cause, kinds);
@@ -201,18 +296,7 @@ impl<D: DataSource> Runner<D> {
         }
         let decision = match self.route(row) {
             Route::Real => return Decision::Forward,
-            // A target's own restriction holds under the agent too (D14 step 2).
-            Route::Agent if self.unsupported_here(row) => {
-                Decision::Now(json!({ "error": "NotSupportedError" }))
-            }
-            // No dialog: the implementation opens it as the app's own or fails.
-            Route::Agent if self.owned_call(row) => Decision::Forward,
-            // The permission's ticket, a sheet's, or the raise's on the
-            // runner's own status (LLP 1133.018 D13 item 4); else the implementation.
-            Route::Agent => (self.decide_permission(row, send, args))
-                .or_else(|| self.decide_choose(row, send))
-                .or_else(|| self.decide_raise(row, send))
-                .unwrap_or(Decision::Forward),
+            Route::Agent => self.agent_decide(row, send, args, asks),
             Route::Substitute
                 if self.substitute(row)["shortcuts"] == "pin" && !self.unsupported_here(row) =>
             {
@@ -243,19 +327,10 @@ impl<D: DataSource> Runner<D> {
                 None => self.decide_timed(row, send, timeout, args),
             },
         };
-        // A name whose grants are per argument asks permission only for an
-        // argument it was given: `getUserMedia(audio=false)` asks for no
-        // device, and its implementation refuses it at once (LLP 1133.009
-        // D3).
-        let asks = match &self.substitute(row)["nameGrants"] {
-            Json::Object(by_argument) => (by_argument.keys()).any(|a| given(args, a)),
-            _ => true,
-        };
         let decision = match decision {
-            Decision::Hold(Waits::Permission) if !asks => match self.route(row) {
-                Route::Agent => Decision::Forward,
-                _ => Decision::Now(json!({ "error": "TypeError" })),
-            },
+            Decision::Hold(Waits::Permission) if !asks => {
+                Decision::Now(json!({ "error": "TypeError" }))
+            }
             decision => decision,
         };
         let decision = match decision {
@@ -278,8 +353,12 @@ impl<D: DataSource> Runner<D> {
 
     /// An option whose values are the app's declarations takes one of them
     /// (LLP 1133.004 stage 2): the platform shows only what was registered
-    /// at launch, so data code cannot add to it. The refusal, journaled.
-    pub(super) fn undeclared(&mut self, row: &ModulesRow, args: &Json) -> Option<Json> {
+    /// at launch, so data code cannot add to it.
+    pub(super) fn undeclared_refusal(
+        &self,
+        row: &ModulesRow,
+        args: &Json,
+    ) -> Option<(Json, String)> {
         let sub = self.substitute(row);
         let declares = sub["declares"].as_object()?;
         let source = &self.plan.sources[row.source.0 as usize];
@@ -311,8 +390,7 @@ impl<D: DataSource> Runner<D> {
             "{} not declared: only a literal the app's Contract writes declares them",
             option.0
         );
-        self.log(format!("{}: refused, {why}", self.key(row)));
-        Some(json!({ "error": "TypeError", "message": why }))
+        Some((json!({ "error": "TypeError", "message": why }), why))
     }
 
     /// The permission a call of `row` with `args` asks: its declared one,
@@ -692,7 +770,7 @@ impl<D: DataSource> Runner<D> {
         // D10); the origin rule above has refused a tool's and a wake's.
         let calling = || {
             sub["inCall"] == true
-                && matches!(super::ceremony::target(), "ios" | "android")
+                && matches!(self.host_target(), "ios" | "android")
                 && origin == CallOrigin::App
                 && self.in_call()
         };
@@ -898,5 +976,344 @@ mod tests {
             super::fetch_refusal(None, grants, at, "https://example.com/f").as_deref(),
             Some("grant-missing (requests[0].url=https://example.com/f needs net.fetch)")
         );
+    }
+
+    #[test]
+    fn route_uses_cached_substitute_and_unanswered_source_tracks_only_unanswered_calls() {
+        use super::super::SUBSTITUTE_PARSES;
+        use super::{Cause, Route};
+        use crate::{DataError, DataSource, ModuleLinks, Runner, RunnerLinks};
+        use exact_kernel::{Kernel, NodeType};
+        use exact_plan::{builder::PlanBuilder, TypeKind, Value};
+
+        struct Observer {
+            grants: String,
+            bound_web: Vec<String>,
+            effective_grants: Result<Option<String>, String>,
+            grant_queries: usize,
+            binding_queries: Vec<String>,
+            unanswered: Vec<String>,
+            errors: Vec<String>,
+        }
+        impl Default for Observer {
+            fn default() -> Self {
+                Self {
+                    grants: String::new(),
+                    bound_web: Vec::new(),
+                    effective_grants: Ok(None),
+                    grant_queries: 0,
+                    binding_queries: Vec::new(),
+                    unanswered: Vec::new(),
+                    errors: Vec::new(),
+                }
+            }
+        }
+        impl DataSource for Observer {
+            fn grants(&self) -> &str {
+                &self.grants
+            }
+            fn query(&mut self, source: &str, _: &[Value]) -> Result<Value, DataError> {
+                Err(DataError::Unavailable(source.into()))
+            }
+        }
+        fn web_query(
+            data: &mut Observer,
+            ext_pkg: Option<(&str, &str)>,
+        ) -> Result<Option<String>, String> {
+            match ext_pkg {
+                Some((ext, _)) => {
+                    data.binding_queries.push(ext.to_owned());
+                    Ok(data.bound_web.iter().any(|b| b == ext).then(String::new))
+                }
+                None => {
+                    data.grant_queries += 1;
+                    data.effective_grants.clone()
+                }
+            }
+        }
+        fn note(data: &mut Observer, outcome: Result<&str, String>) {
+            match outcome {
+                Ok(source) => data.unanswered.push(source.to_owned()),
+                Err(err) => data.errors.push(err),
+            }
+        }
+
+        let cases = [
+            ("all", json!({"implementation": true}), [true, true, true]),
+            (
+                "targeted",
+                json!({"implementation": true, "implementationTargets": ["web", "ios"]}),
+                [true, true, false],
+            ),
+            (
+                "overridden",
+                json!({
+                    "implementation": true,
+                    "implementationTargets": ["web", "ios"],
+                    "implementationOverrides": ["web"],
+                }),
+                [false, true, false],
+            ),
+            (
+                "defaulted",
+                json!({"default": {"text": "fallback"}}),
+                [false, false, false],
+            ),
+            (
+                "false_flag",
+                json!({"implementation": false}),
+                [false, false, false],
+            ),
+            (
+                "unsupported_web",
+                json!({"implementation": true, "unsupported": ["web"]}),
+                [true, true, true],
+            ),
+            (
+                "status_source",
+                json!({
+                    "implementation": true,
+                    "default": {"state": "prompt"},
+                    "permission": {
+                        "name": "feed",
+                        "status": "status_source",
+                        "field": "state",
+                        "denied": "NotAllowedError",
+                    },
+                }),
+                [true, true, true],
+            ),
+            (
+                "needs_grant",
+                json!({"implementation": true, "nameGrants": ["device.camera"]}),
+                [true, true, true],
+            ),
+            (
+                "passkey_rp",
+                json!({
+                    "implementation": true,
+                    "nameGrants": {
+                        "rpId": { "line": "auth.passkey", "matches": "target", "omitted": "page", "refuse": "SecurityError" },
+                    },
+                }),
+                [true, true, true],
+            ),
+        ];
+        let mut b = PlanBuilder::new(exact_kernel::SCHEMA_DIGEST, 1);
+        let string = b.primitive(TypeKind::String);
+        for (name, sub, _) in &cases {
+            let source = b.source(name, &[], string);
+            b.module(
+                source,
+                (*name, *name),
+                name,
+                false,
+                false,
+                "never",
+                "",
+                &sub.to_string(),
+            );
+        }
+        let fetch_ok = b.source("fetchOk", &[], string);
+        b.fetch(
+            fetch_ok,
+            "GET",
+            "https://example.com/ok",
+            "https://example.com",
+            &[],
+            &[],
+            "",
+            "",
+            "",
+        );
+        let fetch_secret = b.source("fetchSecret", &[], string);
+        b.fetch(
+            fetch_secret,
+            "GET",
+            "https://example.com/secret",
+            "https://example.com",
+            &[],
+            &[("Authorization", "Bearer {secret:token}")],
+            "",
+            "",
+            "",
+        );
+        b.node(NodeType::View as u8, None, None, 0, &[], &[], None);
+        let plan = b.finish().unwrap();
+        let mut runner = Runner::boot_with_delivery_linked(
+            RunnerLinks::ALL,
+            ModuleLinks {
+                unanswered_source: Some((web_query, note)),
+                ..ModuleLinks::ALL
+            },
+            plan,
+            Observer {
+                bound_web: cases.iter().map(|(n, _, _)| (*n).to_owned()).collect(),
+                ..Observer::default()
+            },
+            Kernel::with_monospace(),
+            None,
+            Vec::new(),
+            Default::default(),
+            Default::default(),
+            "/",
+        )
+        .unwrap();
+
+        let targets = ["web", "ios", "macos"];
+        let rows = runner.plan.modules.clone();
+        // Unbound extensions route to Substitute, and `unanswered_source` records
+        // only calls that would actually reach an implementation on `"web"`.
+        runner.set_module_target("web");
+        for row in &rows[..8] {
+            assert!(runner.route(row) == Route::Substitute);
+            runner.admitted(row, &json!({}), Cause::none(), false, None);
+        }
+        assert!(runner.fetch_answer("fetchOk", &[]).is_ok());
+        assert!(runner.fetch_answer("fetchSecret", &[]).is_err());
+        assert_eq!(
+            runner.data.unanswered,
+            vec!["all", "targeted", "fetchOk"],
+            "unsupported, status, grant-refused, defaulted and secret-refused calls must not be recorded"
+        );
+        assert!(!runner
+            .data
+            .binding_queries
+            .iter()
+            .any(|b| b == "status_source" || b == "needs_grant"));
+        assert_eq!(
+            runner.data.grant_queries, 1,
+            "only needs_grant should query grants"
+        );
+
+        // Effective app grants admit `needs_grant` for unanswered tracking without
+        // altering ordinary runner admission (which still refuses with NotAllowedError).
+        runner.data.unanswered.clear();
+        runner.data.effective_grants = Ok(Some("device.camera purpose.camera".into()));
+        let decision = runner.admitted(&rows[7], &json!({}), Cause::none(), false, None);
+        assert!(matches!(decision, super::Decision::Now(ref v) if v["error"] == "NotAllowedError"));
+        assert_eq!(runner.data.unanswered, vec!["needs_grant"]);
+
+        // A grant-probe error is kept pending while checking binding: discarded if unbound,
+        // recorded if bound.
+        runner.data.unanswered.clear();
+        runner.data.errors.clear();
+        runner.data.effective_grants = Err("grant-parse: malformed".into());
+        runner.data.bound_web.retain(|b| b != "needs_grant");
+        runner.admitted(&rows[7], &json!({}), Cause::none(), false, None);
+        assert!(runner.data.unanswered.is_empty() && runner.data.errors.is_empty());
+        runner.data.bound_web.push("needs_grant".into());
+        runner.admitted(&rows[7], &json!({}), Cause::none(), false, None);
+        assert!(runner.data.unanswered.is_empty());
+        assert_eq!(runner.data.errors, vec!["grant-parse: malformed"]);
+        runner.data.errors.clear();
+
+        // Without a simulated page host (WebAssembly-hosted runner on `https://login.example`),
+        // omitted `rpId` with `omitted: "page"` is deferred rather than rejecting `login.example`.
+        runner.data.grants = "auth.passkey login.example".into();
+        let decision = runner.admitted(&rows[8], &json!({}), Cause::none(), false, None);
+        assert!(
+            !matches!(decision, super::Decision::Now(ref v) if v["error"] == "SecurityError"),
+            "web runner without page_host must not reject auth.passkey login.example"
+        );
+
+        // With an explicit page host (`login.example`), omitted `rpId` checks that exact host.
+        runner.set_page_host("login.example");
+        let decision = runner.admitted(&rows[8], &json!({}), Cause::none(), false, None);
+        assert!(!matches!(decision, super::Decision::Now(ref v) if v["error"] == "SecurityError"));
+        runner.data.grants = "auth.passkey localhost".into();
+        let decision = runner.admitted(&rows[8], &json!({}), Cause::none(), false, None);
+        assert!(matches!(decision, super::Decision::Now(ref v) if v["error"] == "SecurityError"));
+        runner.data.grants.clear();
+
+        // Verify's simulated page host (`localhost`) rejects empty and unrelated grants.
+        runner.set_page_host("localhost");
+        for grants in ["", "auth.passkey other.example"] {
+            runner.data.unanswered.clear();
+            runner.data.effective_grants = Ok(Some(grants.into()));
+            let decision = runner.admitted(&rows[8], &json!({}), Cause::none(), false, None);
+            assert!(
+                matches!(decision, super::Decision::Now(ref v) if v["error"] == "SecurityError")
+            );
+            assert!(
+                runner.data.unanswered.is_empty(),
+                "omitted rpId must not pass with grants={grants:?}"
+            );
+        }
+
+        // Target-dependent admission evaluates `auth.passkey localhost` and `omitted: "page"`
+        // against `host_target()` (`"web"`).
+        runner.data.unanswered.clear();
+        runner.data.effective_grants = Ok(Some("auth.passkey localhost".into()));
+        let decision = runner.admitted(
+            &rows[8],
+            &json!({"rpId": "localhost"}),
+            Cause::none(),
+            false,
+            None,
+        );
+        assert!(matches!(decision, super::Decision::Now(ref v) if v["error"] == "SecurityError"));
+        assert_eq!(runner.data.unanswered, vec!["passkey_rp"]);
+
+        runner.data.unanswered.clear();
+        let decision = runner.admitted(&rows[8], &json!({}), Cause::none(), false, None);
+        assert!(matches!(decision, super::Decision::Now(ref v) if v["error"] == "SecurityError"));
+        assert_eq!(runner.data.unanswered, vec!["passkey_rp"]);
+
+        runner.data.unanswered.clear();
+        runner.set_module_target("linux");
+        runner.admitted(
+            &rows[8],
+            &json!({"rpId": "localhost"}),
+            Cause::none(),
+            false,
+            None,
+        );
+        assert!(runner.data.unanswered.is_empty());
+        runner.set_module_target("web");
+        runner.data.effective_grants = Ok(None);
+
+        // Agent-bound route lookups use the cached substitute once per row per target.
+        for (name, _, _) in &cases {
+            runner.extensions.agent.insert((*name).to_owned());
+        }
+        for (ti, target) in targets.iter().enumerate() {
+            runner.set_module_target(target);
+            runner.extensions.substitutes.borrow_mut().clear();
+            SUBSTITUTE_PARSES.with(|n| n.set(0));
+            for (row, (name, _, expected)) in rows.iter().zip(&cases) {
+                assert_eq!(
+                    runner.route(row) == Route::Agent,
+                    expected[ti],
+                    "route({name}) on {target}"
+                );
+            }
+            let after_route = SUBSTITUTE_PARSES.with(|n| n.get());
+            assert_eq!(
+                after_route,
+                rows.len(),
+                "route parses each agent row once through the cache on {target}"
+            );
+            for (row, (name, _, expected)) in rows.iter().zip(&cases) {
+                assert_eq!(
+                    runner.implementation_answers_under_agent(row),
+                    expected[ti],
+                    "{name} on {target}"
+                );
+                let _ = runner.route(row);
+                let _ = runner.admitted(row, &json!({}), Cause::none(), false, None);
+            }
+            assert_eq!(
+                SUBSTITUTE_PARSES.with(|n| n.get()),
+                after_route,
+                "repeated route/admitted lookups on {target} must not reparse substitutes"
+            );
+        }
+        // Bound extensions take Real (where implementation_here holds), never Agent.
+        runner.set_module_target("web");
+        runner.extensions.bound.insert("all".into());
+        runner.extensions.bound.insert("overridden".into());
+        assert!(runner.route(&rows[0]) == Route::Real);
+        assert!(runner.route(&rows[2]) == Route::Substitute);
     }
 }

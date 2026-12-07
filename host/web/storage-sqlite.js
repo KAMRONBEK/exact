@@ -77,6 +77,12 @@ export async function databaseImage(appId, path, pool, sizeOnly, maxBytes) {
   finally { client.dispose(); }
 }
 
+export async function databaseRange(appId, path, pool, range) {
+  const client = connect(appId);
+  try { return await client.request('range', [path, pool, range]); }
+  finally { client.dispose(); }
+}
+
 export function createSqlite(appId, grants) {
   const { request, dispose } = connect(appId);
   function statement(database, id) {

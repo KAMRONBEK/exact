@@ -1383,6 +1383,7 @@ fn a_solve_reports_the_refusals_of_its_last_round() {
         changed: Vec::new(),
         updated: Vec::new(),
         flow_changed: changed.iter().map(|&i| key(i)).collect(),
+        restyled: Vec::new(),
         flow_skipped: skipped.iter().map(|&i| key(i)).collect(),
         fragment_skipped: skipped.iter().map(|&i| key(i)).collect(),
         flow_passes: 1,

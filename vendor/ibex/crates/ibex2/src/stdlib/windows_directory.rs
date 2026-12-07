@@ -329,9 +329,14 @@ impl Directory {
     pub(crate) fn document_read(&self, leaf: &str) -> io::Result<Vec<u8>> {
         super::fs::read_result(self.document_file(leaf)?)
     }
+    /// Open `leaf` for reading without rejecting directories yet, so callers
+    /// can inspect same-handle metadata (e.g. typed `EISDIR`).
+    pub(crate) fn open_read(&self, leaf: &str) -> io::Result<File> {
+        open(self, leaf, FILE_READ_DATA, FILE_OPEN, false)
+    }
     /// A chosen document's regular file, opened for reading.
     pub(crate) fn document_file(&self, leaf: &str) -> io::Result<File> {
-        let file = open(self, leaf, FILE_READ_DATA, FILE_OPEN, false)?;
+        let file = self.open_read(leaf)?;
         let meta = file.metadata()?;
         if meta.is_dir() {
             return Err(io::Error::new(io::ErrorKind::IsADirectory, "EISDIR"));

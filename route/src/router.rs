@@ -327,13 +327,34 @@ pub fn select(table: &Table, r: Router, name: &str) -> (Router, Option<Refusal>)
 /// tab's top, or push — in that order, comparing canonical locations. The
 /// top takes the location's fragment; a visit popped to or selected takes
 /// it only when the location has one.
-pub fn go(table: &Table, mut r: Router, location: &str) -> (Router, Option<Refusal>) {
+pub fn go(table: &Table, r: Router, location: &str) -> (Router, Option<Refusal>) {
+    move_to(table, r, location, true)
+}
+
+/// [`go`] without the pop: stay at the top, select another tab's top, or
+/// push. On the web an ordinary link or `go` outside a traversal adds a visit
+/// instead of popping to one beneath (LLP 1115.000 D4.3).
+pub fn follow(table: &Table, r: Router, location: &str) -> (Router, Option<Refusal>) {
+    move_to(table, r, location, false)
+}
+
+fn move_to(
+    table: &Table,
+    mut r: Router,
+    location: &str,
+    returns: bool,
+) -> (Router, Option<Refusal>) {
     let url = canonical(location);
     if table.match_index(&url).is_none() {
         return (r, Some(no_match(location)));
     }
     let fragment = fragment_of(location);
-    if let Some(position) = stack(&r).iter().rposition(|entry| entry.url == url) {
+    let top = stack(&r).len().checked_sub(1);
+    if let Some(position) = stack(&r)
+        .iter()
+        .rposition(|entry| entry.url == url)
+        .filter(|&position| returns || Some(position) == top)
+    {
         if let Ok(index) = selected(&r) {
             let stack = &mut r.tabs[index].stack;
             if position + 1 == stack.len() || !fragment.is_empty() {

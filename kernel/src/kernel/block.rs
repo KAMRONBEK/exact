@@ -986,7 +986,9 @@ impl Kernel {
         if queued {
             let mut unmirrored = crate::layout::Unmirrored;
             let layout = self.layout.as_deref_mut().unwrap_or(&mut unmirrored);
-            crate::txn::relative::resolve_queued(&mut self.arena, layout);
+            let mut touched = Vec::new();
+            crate::txn::relative::resolve_queued(&mut self.arena, layout, &mut touched);
+            self.restyled.extend(touched);
         }
     }
 
@@ -1027,8 +1029,10 @@ impl Kernel {
     fn bar_text_changed(&mut self, slot: u32) {
         let mut unmirrored = crate::layout::Unmirrored;
         let layout = self.layout.as_deref_mut().unwrap_or(&mut unmirrored);
-        crate::arena::bar_text::bar_type_changed(&mut self.arena, layout, slot);
-        crate::txn::relative::resolve_queued(&mut self.arena, layout);
+        let mut touched = Vec::new();
+        crate::arena::bar_text::bar_type_changed(&mut self.arena, layout, slot, &mut touched);
+        crate::txn::relative::resolve_queued(&mut self.arena, layout, &mut touched);
+        self.restyled.extend(touched);
     }
 
     /// `slot`'s block root styled again, as its block or what is above it
@@ -1367,6 +1371,7 @@ impl Kernel {
                 receipt.updated.push(key);
             }
             receipt.flow_changed.extend(part.flow_changed);
+            receipt.restyled.extend(part.restyled);
             receipt.flow_skipped.extend(part.flow_skipped);
             receipt.fragment_skipped = part.fragment_skipped;
             receipt.flow_passes += part.flow_passes;

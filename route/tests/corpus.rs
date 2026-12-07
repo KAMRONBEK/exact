@@ -404,6 +404,69 @@ fn law_go_to_the_top_is_unchanged() {
         assert_eq!(success(go(t, r.clone(), &top(r).unwrap().location())), *r);
     });
 }
+/// `follow` is `go` wherever `go` does not pop: a location beneath the top
+/// adds a visit, or selects another tab whose top it is, and leaves the
+/// selected stack's visits as they were (LLP 1115.000 D4.3).
+#[test]
+fn follow_is_go_without_the_pop() {
+    let c = corpus();
+    for sequence in &c.sequences {
+        let t = &c.tables[&sequence.table];
+        for r in sequence.steps.iter().map(|step| &step.expected) {
+            for url in &c.law_locations[&sequence.table] {
+                let (followed, refusal) = follow(t, r.clone(), url);
+                let below = stack(r).split_last().map_or(&[][..], |(_, below)| below);
+                let beneath = below.iter().any(|e| e.url == canonical(url))
+                    && top(r).is_some_and(|e| e.url != canonical(url));
+                if !beneath {
+                    assert_eq!((followed, refusal), go(t, r.clone(), url), "{url} on {r:?}");
+                    continue;
+                }
+                assert_eq!(refusal, None, "{url} on {r:?}");
+                let other = r.tabs.iter().find(|tab| {
+                    tab.name != r.tab && tab.stack.last().is_some_and(|e| e.url == canonical(url))
+                });
+                match other {
+                    Some(tab) => {
+                        assert_eq!(followed.tab, tab.name, "{url} on {r:?}");
+                        let kept = |v: &Router| v.tabs.iter().find(|t| t.name == r.tab).cloned();
+                        assert_eq!(kept(&followed), kept(r), "{url} on {r:?}");
+                    }
+                    None => {
+                        assert_eq!(followed, success(push(t, r.clone(), url)), "{url} on {r:?}")
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_followed_link_to_a_visit_beneath_adds_one_where_go_returns() {
+    let t = &corpus().tables["plain"];
+    let mut r = success(Router::launch(t, "/"));
+    for url in ["/item/7", "/item/7/edit"] {
+        r = success(push(t, r, url));
+    }
+    let returned = success(go(t, r.clone(), "/"));
+    assert_eq!(
+        stack(&returned).iter().map(|e| e.id).collect::<Vec<_>>(),
+        [stack(&r)[0].id]
+    );
+    let followed = success(follow(t, r.clone(), "/item/7"));
+    let urls = stack(&followed)
+        .iter()
+        .map(|e| e.url.as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(urls, ["/", "/item/7", "/item/7/edit", "/item/7"]);
+    assert_eq!(top(&followed).unwrap().id, r.next);
+    // The top's own location stays, a new fragment riding on it, as `go`'s does
+    assert_eq!(success(follow(t, r.clone(), "/item/7/edit")), r);
+    assert_eq!(
+        success(follow(t, r.clone(), "/item/7/edit#notes")),
+        success(go(t, r, "/item/7/edit#notes"))
+    );
+}
 #[test]
 fn law_a_fragment_only_change_is_the_same_visit() {
     // @ref LLP 1153 D5 — identity is the path and query; the fragment rides.

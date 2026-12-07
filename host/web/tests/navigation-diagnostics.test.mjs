@@ -40,6 +40,8 @@ for (const launch of ['/', '/#top', '/item/a%7Cb', '/item/a%7Cb?view=one#top']) 
           root.querySelectorAll('button').forEach(b => b.onclick = () => rt.commit(() => rt.W(router, rt.x_back(router()))));
         });
         rt.router(router, navigation);
+        // Simulate an authored `navigate` handler that pops on a link to an earlier visit so link-pop diagnostics fire
+        rt.navigateTo(url => rt.commit(() => rt.W(router, url === detail ? rt.x_push(router(), url) : rt.x_back(router()))));
       });
       window.fixture = { rt, router, navigation, lines: () => rt.journal.filter(l => l.includes('popped the stack')) };
       if (deferred) { rt.useShared(); rt.pr(document.createElement('div')); await rt.pieces(); }

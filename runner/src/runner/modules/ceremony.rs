@@ -90,6 +90,7 @@ impl<D: DataSource> Runner<D> {
     /// The grants `row` matches by an argument's value: the code and why a
     /// call with `args` is refused, if it is.
     pub(super) fn value_grants(&self, row: &ModulesRow, args: &Json) -> Result<(), (Json, String)> {
+        let on = self.host_target();
         let sub = self.substitute(row);
         // A computed colour that is none fails the call (LLP 1133.022 D10 item 2).
         for option in sub["colorOptions"].as_array().into_iter().flatten() {
@@ -130,14 +131,20 @@ impl<D: DataSource> Runner<D> {
                 None => vec![at(args, path).and_then(Json::as_str).map(str::to_owned)],
             };
             for value in values {
-                let Some(value) = value else {
-                    if spec["omitted"] == "page" && target() == "web" {
-                        continue;
+                let value = match value {
+                    Some(v) => v,
+                    None if spec["omitted"] == "page" && on == "web" => {
+                        match self.page_host.as_deref() {
+                            Some(host) if !host.is_empty() => host.to_owned(),
+                            _ => continue,
+                        }
                     }
-                    return Err((
-                        code,
-                        format!("{path} is omitted, and here no page's host stands for it"),
-                    ));
+                    None => {
+                        return Err((
+                            code,
+                            format!("{path} is omitted, and here no page's host stands for it"),
+                        ));
+                    }
                 };
                 let granted = self.module_grants().lines().any(|l| {
                     let mut words = l.split_whitespace();
@@ -149,10 +156,10 @@ impl<D: DataSource> Runner<D> {
                         format!("grant-missing ({path}={value} needs `{line} {value}`)"),
                     ));
                 }
-                if value == "localhost" && target() != "web" {
+                if value == "localhost" && on != "web" {
                     return Err((
                         code,
-                        format!("{path}=localhost: no association names it on {}", target()),
+                        format!("{path}=localhost: no association names it on {on}"),
                     ));
                 }
             }

@@ -1041,52 +1041,6 @@ impl<D: DataSource> Host<D> {
         std::mem::take(&mut self.renewed)
     }
 
-    /// The safe-area insets (top, right, bottom, left; points) that
-    /// `env(safe-area-inset-*)` resolves to, laid out again when a node
-    /// uses one. Whether anything changed.
-    pub fn set_safe_area(&mut self, [top, right, bottom, left]: [f32; 4]) -> Result<bool, String> {
-        let before = self.runner.kernel().env();
-        let env = exact_kernel::Env {
-            top,
-            right,
-            bottom,
-            left,
-            ..before.clone()
-        };
-        let mut restyled = self
-            .runner
-            .kernel_mut()
-            .set_env(env)
-            .map_err(|e| format!("safe area: {e:?}"))?;
-        if [top, right, bottom, left] != [before.top, before.right, before.bottom, before.left] {
-            self.safe_area.owner_snapshot = None;
-            if self.navigation.bars.room.is_some() {
-                restyled |= self.project_bars();
-            }
-        }
-        match self
-            .runner
-            .refresh_geometry()
-            .map_err(|e| format!("safe area: {e:?}"))?
-        {
-            Some(receipt) => {
-                self.presence.unauthored |= restyled;
-                match self.commit(
-                    &[Timed {
-                        at_ms: self.now_ms,
-                        receipt,
-                    }],
-                    None,
-                ) {
-                    Some(error) => Err(error),
-                    None => Ok(true),
-                }
-            }
-            None if restyled => self.layout_unauthored().map(|_| true),
-            None => Ok(false),
-        }
-    }
-
     /// Several nodes' natural sizes (pictures a sync decoded), then one
     /// layout, when any of them changed: not a layout per picture.
     pub fn set_intrinsics(

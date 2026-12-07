@@ -1,0 +1,27 @@
+<!doctype html>
+<!-- Duo Lab's native-views screen (LLP 1123 C42, D15) shows this page in a web view: it prints the safe-area insets
+     WebKit gives it, which follow the web view's obscured insets, so its text clears what lies over the view. -->
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, viewport-fit=cover">
+<style>
+  :root { color-scheme: light dark; font: -apple-system-body; }
+  body { margin: 0; padding: max(8px, env(safe-area-inset-top)) max(8px, env(safe-area-inset-right)) max(8px, env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left)); }
+  #probe { position: fixed; inset: 0; padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); visibility: hidden; }
+</style>
+</head>
+<body>
+<p>This page reads <code>env(safe-area-inset-*)</code> inside the web view:</p>
+<p id="insets">…</p>
+<div id="probe"></div>
+<script>
+  const show = () => {
+    const s = getComputedStyle(document.getElementById('probe'));
+    document.getElementById('insets').textContent = ['Top', 'Right', 'Bottom', 'Left'].map((e) => parseFloat(s['padding' + e])).join(' ');
+  };
+  addEventListener('resize', show);
+  show();
+</script>
+</body>
+</html>

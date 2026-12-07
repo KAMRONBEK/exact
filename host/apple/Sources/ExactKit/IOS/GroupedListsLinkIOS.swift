@@ -126,9 +126,6 @@ package protocol GroupedScroller: UIScrollView {
     /// The list's node while this collection view is its `scrollView`: nil before the list
     /// mounts and after it is removed.
     var scrollingNode: NodeView? { get }
-    /// The sides it lies over past its list's box by the list's own rule, until the kernel gives a reach
-    /// (`NodeView.scrollFrame(for:)`).
-    var ownSides: UIEdgeInsets { get }
 }
 
 /// The grouped lists module's hooks, installed by the composition.
@@ -145,12 +142,6 @@ package enum GroupedListsLink {
 /// node's context popover: a grouped list's cell, or a navigation bar's title.
 package protocol GroupedMenuSurface: AnyObject {
     var menuSource: NodeView? { get }
-    /// The outline its lift takes in place of its bounds' rounded rectangle: a plain list's cell whose ground runs on
-    /// past its frame (`GroupedCell.groundPath`); nil for none
-    var liftOutline: UIBezierPath? { get }
-}
-extension GroupedMenuSurface {
-    package var liftOutline: UIBezierPath? { nil }
 }
 
 /// A navigation bar's title that stands for its header's pressable group,

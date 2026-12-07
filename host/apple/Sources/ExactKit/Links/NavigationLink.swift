@@ -524,9 +524,6 @@ package protocol NavigationHosting: AnyObject {
     /// Ends the editing of the search in use, through its search, which holds the end back while UIKit moves the bar
     /// into search (`HeaderSearch.resign`); whether there was one.
     func resignSearch() -> Bool
-    /// Whether the header search of the route that holds `view` is open or opening; false for a paired search, whose
-    /// list's top padding UIKit keeps.
-    func barSearchOpen(around view: UIView) -> Bool
 
     // Scrolling.
     var scrollsToTopSelection: UIScrollView? { get set }
@@ -894,7 +891,6 @@ package final class NoNavigation: NavigationHosting {
     package func filterOwnerUpdate(_ update: inout OwnerUpdateIOS, for route: any RouteSurface, view: UIView, commit: Bool) {}
     package func syncScrollOrigin(for node: NodeView) {}
     package func resignSearch() -> Bool { false }
-    package func barSearchOpen(around view: UIView) -> Bool { false }
 
     package func shownScroll(_ node: NodeView?) -> UIScrollView? { node?.scrollView }
     package func scrollBackendChanged(_ node: NodeView) {

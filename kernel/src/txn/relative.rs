@@ -146,9 +146,13 @@ pub(crate) fn resolve(
 /// a bar item or the environment they read, and returns whether layout is
 /// owed. The root font size, display scale and Bold Text the host set wait
 /// for the next commit, whose receipt names the nodes they change.
-pub(crate) fn resolve_queued(arena: &mut NodeArena, layout: &mut dyn LayoutMirror) -> bool {
+pub(crate) fn resolve_queued(
+    arena: &mut NodeArena,
+    layout: &mut dyn LayoutMirror,
+    touched: &mut Vec<NodeKey>,
+) -> bool {
     let mut receipt = CommitReceipt::default();
-    queued(arena, layout, &mut Vec::new(), &mut receipt, true);
+    queued(arena, layout, touched, &mut receipt, true);
     receipt.layout_invalidated
 }
 
@@ -182,9 +186,8 @@ fn host_facts(
                     || arena.neutral_alert(slot)
                     || arena.neutral_content_popover(slot)
                 {
-                    control_env_changed(arena, layout, slot);
+                    control_env_changed(arena, layout, slot, touched, receipt);
                     receipt.layout_invalidated = true;
-                    touched.push(arena.key(slot));
                 }
                 let follows_root_size = arena.inherited_source(slot, StyleId::FontSize).is_none()
                     && !arena
@@ -222,11 +225,12 @@ fn host_facts(
                 }
             }
             for (slot, rows) in readers {
-                style_changed(arena, layout, slot, rows, receipt);
+                style_changed(arena, layout, slot, rows, touched, receipt);
                 if let Some(node) = arena.taffy(slot) {
                     layout.mark_dirty(node);
                 }
                 touched.push(arena.key(slot));
+                propagate_inherited(arena, layout, slot, rows, touched, receipt);
             }
         }
     }
@@ -254,7 +258,7 @@ fn host_facts(
                 .union(StyleMask::of(StyleId::BorderWidthBottom))
                 .union(StyleMask::of(StyleId::BorderWidthLeft));
             for slot in slots {
-                style_changed(arena, layout, slot, rows, receipt);
+                style_changed(arena, layout, slot, rows, touched, receipt);
                 touched.push(arena.key(slot));
             }
         }
@@ -383,7 +387,7 @@ fn queued(
                 arena.relative.record_restated(key, translate_rows, live);
             }
         }
-        style_changed(arena, layout, slot, changed, receipt);
+        style_changed(arena, layout, slot, changed, touched, receipt);
         touched.push(arena.key(slot));
         propagate_inherited(arena, layout, slot, changed, touched, receipt);
         crate::kernel::owner::after_style(arena, layout, slot, before, touched, receipt);

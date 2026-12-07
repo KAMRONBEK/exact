@@ -186,8 +186,12 @@ impl Before {
             return;
         }
         let key = node.props.str(PropId::NavigationKey);
+        let visit = node
+            .props
+            .get(PropId::NavigationVisit)
+            .and_then(exact_kernel::PropValue::as_int);
         if let Some(tabs) = crate::link::linked().tabs {
-            for (id, hidden, inert) in tabs(src, children, key) {
+            for (id, hidden, inert) in tabs(src, children, key, visit).1 {
                 self.routes.insert(id, Route { hidden, inert });
                 if let Some(header) = bar_header(src, handlers, id) {
                     self.bars.insert(header);
@@ -201,9 +205,8 @@ impl Before {
             .filter(|c| c.props.str(PropId::NavigationKey).is_some())
             .collect();
         // A key that names no route leaves the stack as it is.
-        let Some(selected) = routes
-            .iter()
-            .position(|r| r.props.str(PropId::NavigationKey) == key)
+        let Some((_, selected)) =
+            select_route_index(src, std::slice::from_ref(&routes), key, visit, |r| r.id)
         else {
             return;
         };
@@ -226,4 +229,144 @@ impl Before {
             );
         }
     }
+}
+
+/// Match `routes.js`'s `selectIn`: when the navigation root carries a router visit
+/// (`data-exact-visit`), prefer a route with the same `navigationKey` and visit,
+/// falling back only to unvisited static routes with that key; otherwise prefer an
+/// unvisited route with that key before any visited route with it.
+pub(crate) fn select_route_index<S: Source + ?Sized, T>(
+    src: &S,
+    stacks: &[Vec<T>],
+    key: Option<&str>,
+    visit: Option<i64>,
+    id_of: impl Fn(&T) -> ViewId,
+) -> Option<(usize, usize)> {
+    let key = key?;
+    let locate = |want_visit: Option<Option<i64>>| {
+        for (at, stack) in stacks.iter().enumerate() {
+            if let Some(index) = stack.iter().position(|r| {
+                src.facts(id_of(r)).is_some_and(|f| {
+                    f.props.str(PropId::NavigationKey) == Some(key)
+                        && want_visit.is_none_or(|w| {
+                            f.props
+                                .get(PropId::NavigationVisit)
+                                .and_then(exact_kernel::PropValue::as_int)
+                                == w
+                        })
+                })
+            }) {
+                return Some((at, index));
+            }
+        }
+        None
+    };
+    if let Some(v) = visit {
+        locate(Some(Some(v))).or_else(|| locate(Some(None)))
+    } else {
+        locate(Some(None)).or_else(|| locate(None))
+    }
+}
+
+/// A navigation root's routes as `navigation.project` marks them when the
+/// root has tabs (LLP 1075.003 §3.7), the `tabs` capability's walk:
+/// `(selected_route, items)` where `items` is `(view, hidden, inert)` for
+/// each tabpanel and each route. Every panel but the selected one is hidden
+/// and inert, and each stack shows its own route; without tabs the stack is
+/// the root's own rows. Empty when the key names no route, which leaves the
+/// stack as it is.
+pub type TabRoutes = fn(
+    &dyn Source,
+    &[ViewId],
+    Option<&str>,
+    Option<i64>,
+) -> (Option<ViewId>, Vec<(ViewId, bool, bool)>);
+
+/// [`TabRoutes`]: the panels are those the root's own tablist's tabs name
+/// with `aria-controls`, in tab order — `navigation.js`'s `panelsOf`. A
+/// tablist inside a route is that route's, never the root's.
+pub fn tab_routes(
+    src: &dyn Source,
+    children: &[ViewId],
+    key: Option<&str>,
+    visit: Option<i64>,
+) -> (Option<ViewId>, Vec<(ViewId, bool, bool)>) {
+    // The root's tablists and tabpanels in tree order, none inside a route.
+    let (mut lists, mut found) = (Vec::new(), Vec::new());
+    let mut todo: Vec<ViewId> = children.iter().rev().copied().collect();
+    while let Some(id) = todo.pop() {
+        let Some(f) = src.facts(id) else { continue };
+        match f.props.str(PropId::AccessibilityRole) {
+            Some("tablist") => lists.push(id),
+            Some("tabpanel") => found.push(id),
+            _ => {}
+        }
+        if f.props.str(PropId::NavigationKey).is_none() {
+            todo.extend(src.children(id).iter().rev());
+        }
+    }
+    let mut panels = Vec::new();
+    for list in lists {
+        for tab in src.children(list).iter() {
+            let Some(t) = src.facts(*tab) else { continue };
+            let Some(target) = t.props.str(PropId::AccessibilityControls) else {
+                continue;
+            };
+            if t.props.str(PropId::AccessibilityRole) != Some("tab") {
+                continue;
+            }
+            let id = |p: &ViewId| {
+                src.facts(*p)
+                    .is_some_and(|f| f.props.str(PropId::Id) == Some(target))
+            };
+            panels.extend(found.iter().find(|p| id(p)));
+        }
+        if !panels.is_empty() {
+            break;
+        }
+    }
+    // Each stack's routes: (view, modal).
+    let mut stacks = Vec::new();
+    let mut stack = |ids: &[ViewId]| {
+        let mut routes = Vec::new();
+        for id in ids {
+            let Some(f) = src.facts(*id) else { continue };
+            if f.props.str(PropId::NavigationKey).is_some() {
+                let modal = f
+                    .props
+                    .presentation()
+                    .is_some_and(exact_kernel::props::Presentation::sheet_like);
+                routes.push((*id, modal));
+            }
+        }
+        stacks.push(routes);
+    };
+    if panels.is_empty() {
+        stack(children);
+    }
+    for panel in &panels {
+        stack(&src.children(*panel));
+    }
+    let mut out = Vec::new();
+    let Some((at, chosen)) = select_route_index(src, &stacks, key, visit, |r| r.0) else {
+        return (None, out);
+    };
+    let selected_route = stacks[at].get(chosen).map(|r| r.0);
+    for (index, panel) in panels.iter().enumerate() {
+        out.push((*panel, index != at, index != at));
+    }
+    for (index, routes) in stacks.iter().enumerate() {
+        let selected = if index == at {
+            chosen
+        } else {
+            routes.len().saturating_sub(1)
+        };
+        let modal = routes.get(selected).is_some_and(|r| r.1);
+        for (i, route) in routes.iter().enumerate() {
+            let active = i == selected;
+            let shown = active || (modal && i + 1 == selected);
+            out.push((route.0, !shown, !active));
+        }
+    }
+    (selected_route, out)
 }

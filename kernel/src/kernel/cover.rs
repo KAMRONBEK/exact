@@ -218,7 +218,9 @@ impl Kernel {
     }
 
     /// Set or clear (`None`) the margins the platform's list gives the
-    /// grouped list `view`. Nonfinite or negative lengths are refused.
+    /// grouped list `view`. Nonfinite lengths, and negative right-card, cell,
+    /// or cell-width lengths, are refused; `card[0]` may be negative when a
+    /// full-width row spans a left reach past the list's content box.
     pub fn set_grouped_margins(
         &mut self,
         view: ViewId,
@@ -228,17 +230,14 @@ impl Kernel {
             .arena
             .slot_of(view)
             .ok_or(LayoutError::UnknownView(view))?;
-        let lengths = margins.map_or([0.0; 5], |m| {
-            [
-                m.card[0],
-                m.card[1],
-                m.cell[0],
-                m.cell[1],
-                m.width.unwrap_or(0.0),
-            ]
-        });
-        if !lengths.iter().all(|l| l.is_finite() && *l >= 0.0) {
-            return Err(LayoutError::InvalidIntrinsicSize(view).into());
+        if let Some(m) = margins {
+            let valid = m.card[0].is_finite()
+                && [m.card[1], m.cell[0], m.cell[1], m.width.unwrap_or(0.0)]
+                    .iter()
+                    .all(|l| l.is_finite() && *l >= 0.0);
+            if !valid {
+                return Err(LayoutError::InvalidIntrinsicSize(view).into());
+            }
         }
         if self.arena.grouped_margins(slot) == margins {
             return Ok(());

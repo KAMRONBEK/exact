@@ -225,10 +225,6 @@ package enum LiftTarget {
             let lift = LiftTarget.lift(of: source, for: .menu)
             parameters.visiblePath = lift.outline
             if let ground = lift.ground { parameters.backgroundColor = ground }
-        } else if let outline = (view as? GroupedMenuSurface)?.liftOutline {
-            // A standard row's cell whose ground runs on past its frame, which UIKit's preview stands in for while the
-            // press is held
-            parameters.visiblePath = outline
         } else {
             parameters.visiblePath = LiftTarget.rounded(view)
             // UIKit's lifted copy leaves out the view's own layer fill (as a

@@ -64,6 +64,7 @@ extern "C" {
     fn CFBundleGetMainBundle() -> CFTypeRef;
     fn CFBundleGetIdentifier(bundle: CFTypeRef) -> CFTypeRef;
     fn CFBundleGetValueForInfoDictionaryKey(bundle: CFTypeRef, key: CFTypeRef) -> CFTypeRef;
+    fn CFURLCopyFileSystemPath(url: CFTypeRef, style: CFIndex) -> CFTypeRef;
     #[cfg(any(target_os = "watchos", test))]
     fn CFDictionaryGetTypeID() -> usize;
     #[cfg(any(target_os = "watchos", test))]
@@ -290,6 +291,121 @@ pub fn write(app: &str, key: &str, value: Option<&str>) -> Result<(), String> {
         ));
     }
     Ok(())
+}
+
+#[link(name = "Foundation", kind = "framework")]
+extern "C" {}
+
+#[link(name = "objc", kind = "dylib")]
+extern "C" {
+    fn objc_getClass(name: *const std::ffi::c_char) -> *const c_void;
+    fn sel_registerName(name: *const std::ffi::c_char) -> *const c_void;
+    fn objc_msgSend();
+    fn objc_autoreleasePoolPush() -> *mut c_void;
+    fn objc_autoreleasePoolPop(pool: *mut c_void);
+}
+
+/// App Group container resolved from the main bundle's `Info.plist` without
+/// mutating process `environ`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct BundleAppGroup {
+    pub(crate) root: std::path::PathBuf,
+    pub(crate) app_id: String,
+    pub(crate) writer: bool,
+}
+
+enum CachedBundleGroup {
+    /// Main bundle lacks `ExactAppIdentifier` or `ExactAppGroup` (immutable).
+    Absent,
+    Resolved(BundleAppGroup),
+}
+
+struct AutoreleasePool(*mut c_void);
+impl Drop for AutoreleasePool {
+    fn drop(&mut self) {
+        // SAFETY: `self.0` was returned by `objc_autoreleasePoolPush` on this thread.
+        unsafe { objc_autoreleasePoolPop(self.0) };
+    }
+}
+
+fn container_url_path(group: &str) -> Option<std::path::PathBuf> {
+    let group_cf = cf_string(group)?;
+    // SAFETY: runs inside a thread-local autorelease pool; `NSFileManager` and both
+    // selectors are standard Foundation APIs, `objc_msgSend` is cast to the exact
+    // C signature for each call, and `CFURLCopyFileSystemPath` returns an owned CFString.
+    unsafe {
+        let _pool = AutoreleasePool(objc_autoreleasePoolPush());
+        let cls = objc_getClass(c"NSFileManager".as_ptr());
+        if cls.is_null() {
+            return None;
+        }
+        let send0: unsafe extern "C" fn(*const c_void, *const c_void) -> *const c_void =
+            std::mem::transmute(objc_msgSend as *const c_void);
+        let send1: unsafe extern "C" fn(*const c_void, *const c_void, CFTypeRef) -> CFTypeRef =
+            std::mem::transmute(objc_msgSend as *const c_void);
+        let manager = send0(cls, sel_registerName(c"defaultManager".as_ptr()));
+        if manager.is_null() {
+            return None;
+        }
+        let url = send1(
+            manager,
+            sel_registerName(c"containerURLForSecurityApplicationGroupIdentifier:".as_ptr()),
+            group_cf.0,
+        );
+        if url.is_null() {
+            return None;
+        }
+        let path_cf = CFURLCopyFileSystemPath(url, 0);
+        if path_cf.is_null() {
+            return None;
+        }
+        let path_cf = Owned(path_cf);
+        rust_string(path_cf.0)
+            .map(std::path::PathBuf::from)
+            .filter(|p| p.is_absolute())
+    }
+}
+
+/// Resolve and cache the main bundle's App Group configuration (`ExactAppIdentifier`,
+/// `ExactAppGroup`, and `ExactWidgetKinds`). Missing `Info.plist` keys are cached
+/// permanently; a transient `nil` container URL (such as before unlock) is retried
+/// on a later call without touching `environ`.
+pub(crate) fn bundle_app_group() -> Option<BundleAppGroup> {
+    static CACHE: std::sync::Mutex<Option<CachedBundleGroup>> = std::sync::Mutex::new(None);
+    if let Some(cached) = CACHE.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+        return match cached {
+            CachedBundleGroup::Absent => None,
+            CachedBundleGroup::Resolved(group) => Some(group.clone()),
+        };
+    }
+    // SAFETY: the main bundle lives for the duration of the process.
+    let bundle = unsafe { CFBundleGetMainBundle() };
+    if bundle.is_null() {
+        *CACHE.lock().unwrap_or_else(|e| e.into_inner()) = Some(CachedBundleGroup::Absent);
+        return None;
+    }
+    let (Some(app_id), Some(group_id)) = (
+        bundle_string(bundle, "ExactAppIdentifier"),
+        bundle_string(bundle, "ExactAppGroup"),
+    ) else {
+        *CACHE.lock().unwrap_or_else(|e| e.into_inner()) = Some(CachedBundleGroup::Absent);
+        return None;
+    };
+    let writer = cf_string("ExactWidgetKinds")
+        .map(|key| {
+            // SAFETY: `bundle` is the live main bundle and `key.0` is a live CFString.
+            !unsafe { CFBundleGetValueForInfoDictionaryKey(bundle, key.0) }.is_null()
+        })
+        .unwrap_or(false);
+    let root = container_url_path(&group_id)?;
+    let resolved = BundleAppGroup {
+        root,
+        app_id,
+        writer,
+    };
+    *CACHE.lock().unwrap_or_else(|e| e.into_inner()) =
+        Some(CachedBundleGroup::Resolved(resolved.clone()));
+    Some(resolved)
 }
 
 /// Delete one generic-password item from the data-protection Keychain unread.

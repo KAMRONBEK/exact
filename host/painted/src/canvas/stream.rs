@@ -279,6 +279,10 @@ impl Recorder {
 mod bleed_tests;
 
 #[cfg(test)]
+#[path = "color_mix_tests.rs"]
+mod color_mix_tests;
+
+#[cfg(test)]
 #[path = "scroll_stream_tests.rs"]
 mod scroll_stream_tests;
 

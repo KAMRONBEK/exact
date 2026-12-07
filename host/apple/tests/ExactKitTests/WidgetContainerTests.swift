@@ -313,5 +313,41 @@ final class WidgetContainerTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: base.appendingPathComponent("signalled")), try Data(contentsOf: base.appendingPathComponent("current")))
         XCTAssertFalse(try publish())
     }
+
+    func testRootRejectsEmptyAndRelativeEnvPathsAndConfigureDoesNotMutateEnviron() {
+        let fallback = URL(fileURLWithPath: "/Library/Group/fallback")
+        var containerCalls = 0
+        let resolve: (String?, String?, String?, String?) -> URL? = { appID, envApp, envRoot, group in
+            WidgetContainer.root(appID: appID, envApp: envApp, envRoot: envRoot, bundleGroup: group) { _ in
+                containerCalls += 1
+                return fallback
+            }
+        }
+        // Valid absolute path (with or without trailing slash) uses the override without calling containerURL.
+        XCTAssertEqual(resolve("com.example.app", "com.example.app", "/tmp/exact-group", "group.example")?.path, "/tmp/exact-group")
+        XCTAssertEqual(resolve("com.example.app", "com.example.app", "/tmp/exact-group/", "group.example")?.path, "/tmp/exact-group")
+        XCTAssertEqual(containerCalls, 0)
+
+        // Empty or relative paths must be rejected rather than resolved against the working directory.
+        XCTAssertEqual(resolve("com.example.app", "com.example.app", "", "group.example"), fallback)
+        XCTAssertEqual(resolve("com.example.app", "com.example.app", "relative/group", "group.example"), fallback)
+        XCTAssertNil(resolve("com.example.app", "com.example.app", "relative/group", nil))
+        XCTAssertEqual(resolve("com.example.app", "com.other.app", "/tmp/exact-group", "group.example"), fallback)
+        XCTAssertEqual(containerCalls, 3)
+
+        // `WidgetContainer.configure()` must never mutate process `environ`.
+        let keys = ["EXACT_APP_GROUP_ROOT", "EXACT_APP_GROUP_APP", "EXACT_WIDGET_WRITER"]
+        let saved = keys.map { key in (key, getenv(key).map { String(cString: $0) }) }
+        defer {
+            for (key, value) in saved {
+                if let value { setenv(key, value, 1) } else { unsetenv(key) }
+            }
+        }
+        for key in keys { unsetenv(key) }
+        WidgetContainer.configure()
+        for key in keys {
+            XCTAssertNil(getenv(key), "configure() must not set \(key) in environ")
+        }
+    }
 }
 #endif

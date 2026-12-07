@@ -96,14 +96,11 @@ final class GroupedCollectionView: UICollectionView, GroupedScroller, BandConsum
     #endif
     override func safeAreaInsetsDidChange() {
         super.safeAreaInsetsDidChange()
-        // UIKit moved the band over it: D14's writer measures it anew in its layout, as a plain scroller's does
+        // UIKit moved the band over it: D14's writer measures it anew in its layout, as a plain scroller's does.
+        // Margin sync waits for layout too so transient safe-area spikes during search dismissal settle first.
         if writtenWhole, rewrite != nil, !rewriteOwed { rewriteOwed = true; setNeedsLayout() }
-        // Once Exact's own writes to a controller above settle (LLP 1123 D11), so the list reads the settled band
-        SafeAreaSteps.react(self) { [weak self] in self?.placementChanged() }
+        else if safeAreaInsets.left > 0 || safeAreaInsets.right > 0 || appliedMargins != nil { setNeedsLayout() }
     }
-    /// UIKit changed the collection's safe area, or put it in a window, with no mount of the list: the list places it
-    /// by its reach again (`GroupedListView.placeReach`)
-    var placementChanged: () -> Void = {}
     /// An inset UIKit moves outside a layout of the list reaches the arrangement, as a plain scroller's does
     /// (`ScrollView.adjustedContentInsetDidChange`).
     override func adjustedContentInsetDidChange() {
@@ -115,6 +112,7 @@ final class GroupedCollectionView: UICollectionView, GroupedScroller, BandConsum
     /// (`bounds`) and any view no frame has shown are placed (`Presenter.moveOrPlace`): animated, its self-sizing cells
     /// would grow from their estimated size down the list. A list that showed moves its cells with the animation.
     override func layoutSubviews() {
+        syncLayoutMargins()
         layOut()
         // UIKit's list layout dropped the heights its cells gave and moved the offset while they were estimates
         // (`GroupedLayout`): they are given back, the list laid out with them, and the offset put back
@@ -126,7 +124,12 @@ final class GroupedCollectionView: UICollectionView, GroupedScroller, BandConsum
                 if !PixelGrid.same(kept, contentOffset, in: self) { UIView.performWithoutAnimation { contentOffset = kept } }
             }
         }
-        if rewriteOwed { rewriteOwed = false; rewrite?() }
+        if rewriteOwed {
+            rewriteOwed = false
+            let before = appliedMargins
+            rewrite?()
+            if appliedMargins != before { layOut() }
+        }
         var paintsShadows = hasCardShadowStyle
         #if os(iOS)
         // Reordering defers projection sync while card styles can still change.
@@ -150,6 +153,9 @@ final class GroupedCollectionView: UICollectionView, GroupedScroller, BandConsum
     private var laying = false
     override init(frame: CGRect, collectionViewLayout layout: UICollectionViewLayout) {
         super.init(frame: frame, collectionViewLayout: layout)
+        // Side clearance comes through `directionalLayoutMargins` from the controller's system minimum and D14's
+        // allowance (`syncLayoutMargins`), so UIKit does not double-count `safeAreaInsets` into layout margins.
+        insetsLayoutMarginsFromSafeArea = false
         // A size class sets a list section's margins, and the layout measures its rows again: in the background UIKit
         // flips it for the system's snapshots, the width unchanged (a hand-built list, iPhone Duo simulator, iOS 27.1)
         registerForTraitChanges([UITraitHorizontalSizeClass.self, UITraitVerticalSizeClass.self]) { (view: GroupedCollectionView, _: UITraitCollection) in
@@ -163,32 +169,62 @@ final class GroupedCollectionView: UICollectionView, GroupedScroller, BandConsum
     func heightsDropped() {
         if heldOffset == nil { heldOffset = contentOffset }
     }
-    /// The safe area at the sides the collection reaches over: the kernel's side reach (LLP 1123 D13). UIKit gives the
-    /// collection none of it, as it lies past its node's box, so each section takes what it adds to UIKit's own as
-    /// inset (`sideBand`), which places the cards as UIKit places a hand-built list's under that safe area. UIKit's own
-    /// stays its own: a reported one it did not give lays the whole list out again on each frame its bars move, against
-    /// a person's pan.
-    var sideSafeArea: (left: CGFloat, right: CGFloat) = (0, 0) {
-        didSet {
-            guard sideSafeArea != oldValue else { return }
-            let safe = safeAreaInsets
-            guard max(safe.left, sideSafeArea.left) != max(safe.left, oldValue.left)
-                || max(safe.right, sideSafeArea.right) != max(safe.right, oldValue.right) else { return }
-            collectionViewLayout.invalidateLayout()
-        }
+    private struct AppliedMargins: Equatable {
+        var left, right: CGFloat
+        var rtl: Bool
     }
-    /// The sides it lies over by its list's own rule (`GroupedScroller.ownSides`): its side clearance.
-    var ownSides: UIEdgeInsets { UIEdgeInsets(top: 0, left: sideSafeArea.left, bottom: 0, right: sideSafeArea.right) }
-    /// What `sideSafeArea` adds on each side to the safe area UIKit gives the collection, which the sections take.
-    var sideBand: (left: CGFloat, right: CGFloat) {
-        let safe = safeAreaInsets
-        return (max(0, sideSafeArea.left - safe.left), max(0, sideSafeArea.right - safe.right))
+    /// The side clearance D14's writer allows the list's layout (`BandConsumer.allow`), in physical left/right points.
+    private var allowed: (left: CGFloat, right: CGFloat) = (0, 0)
+    /// The margins last written by `syncLayoutMargins`; nil until a controller or side clearance has written them.
+    private var appliedMargins: AppliedMargins?
+
+    /// Sets the physical left and right side clearance D14's writer allows the list's layout to clear (LLP 1123 D15),
+    /// written with the controller's system minimum into `directionalLayoutMargins`. UIKit then insets inset-grouped
+    /// and sidebar cards, and plain/grouped row content, accessories, and separators from the band while plain and
+    /// grouped row backgrounds span the collection natively.
+    package func allow(left: CGFloat, right: CGFloat) {
+        let next = (left: max(0, left), right: max(0, right))
+        guard next != allowed else { return }
+        allowed = next
+        syncLayoutMargins()
     }
-    /// The depth the cards are inset from on each side, UIKit's safe area or `sideSafeArea`, whichever is deeper, top
-    /// right bottom left, which D14's writer leaves to the layout.
+
+    /// The depth the layout clears on each side, UIKit's safe area or `allowed`, whichever is deeper, top right bottom
+    /// left, which D14's writer leaves to the layout.
     package var consumedBand: [CGFloat] {
         let safe = safeAreaInsets
-        return [0, max(safe.right, sideSafeArea.right), 0, max(safe.left, sideSafeArea.left)]
+        return [0, max(safe.right, allowed.right), 0, max(safe.left, allowed.left)]
+    }
+
+    /// Combines the controller's system minimum margins (when respected: `-exact-respects-system-minimum-layout-margins`)
+    /// with the effective side clearance (`max(safe, allowed)`) into `directionalLayoutMargins`, leaving manually set
+    /// margins untouched when neither a controller nor side clearance applies.
+    func syncLayoutMargins() {
+        let safe = safeAreaInsets
+        let clearLeft = max(safe.left, allowed.left), clearRight = max(safe.right, allowed.right)
+        let minimum = controllerMinimumMargins()
+        guard minimum != nil || clearLeft > 0 || clearRight > 0 || appliedMargins != nil else { return }
+        let base = minimum ?? (0, 0)
+        let rtl = effectiveUserInterfaceLayoutDirection == .rightToLeft
+        let next = AppliedMargins(left: base.left + clearLeft, right: base.right + clearRight, rtl: rtl)
+        guard next != appliedMargins else { return }
+        appliedMargins = next
+        let want = NSDirectionalEdgeInsets(top: 0, leading: rtl ? next.right : next.left, bottom: 0, trailing: rtl ? next.left : next.right)
+        if directionalLayoutMargins != want { directionalLayoutMargins = want }
+    }
+
+    /// The nearest layout controller's `systemMinimumLayoutMargins` in physical left/right points, or `(0, 0)` when the
+    /// controller opts out of system minimums; nil when outside any controller.
+    private func controllerMinimumMargins() -> (left: CGFloat, right: CGFloat)? {
+        #if os(iOS)
+        guard let controller = ViewPresentation.controller(for: listNode ?? self, layout: true) else { return nil }
+        guard controller.viewRespectsSystemMinimumLayoutMargins else { return (0, 0) }
+        let m = controller.systemMinimumLayoutMargins
+        let rtl = controller.view.effectiveUserInterfaceLayoutDirection == .rightToLeft
+        return (left: rtl ? m.trailing : m.leading, right: rtl ? m.leading : m.trailing)
+        #else
+        return nil
+        #endif
     }
 
     /// UIKit changed the margins it gives the list's cells, or showed the
@@ -202,10 +238,9 @@ final class GroupedCollectionView: UICollectionView, GroupedScroller, BandConsum
     override func didMoveToWindow() {
         super.didMoveToWindow()
         guard window != nil else { return }
-        marginsChanged(); placementChanged()
-        #if os(iOS)
+        syncLayoutMargins()
+        marginsChanged()
         scrollingNode?.writeKeptTerms() // the writer skipped it out of a window
-        #endif
     }
 
     weak var listNode: NodeView?

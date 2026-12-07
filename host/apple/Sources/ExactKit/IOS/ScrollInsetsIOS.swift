@@ -3,10 +3,13 @@ import ExactCore
 import UIKit
 
 /// A native scroll view whose own layout clears some depth of the occupied region on some edges, top right bottom
-/// left, as a grouped list insets its cards from the side safe area its layout uses (LLP 1123 D9: each native scroll
-/// view an owner hosts reports the band it consumes). D14's writer writes the occupied depth less that there, and the
-/// indicators, which the layout does not move, by D14's indicator rule (`ScrollInsetsIOS.insets`).
+/// left, as a grouped list insets its cards and row content through its layout margins from the side clearance D14's
+/// writer allows it (`allow(left:right:)`). D14's writer writes the occupied depth less what the layout clears, and
+/// the indicators, which the layout does not move, by D14's indicator rule (`ScrollInsetsIOS.insets`, LLP 1123 D9, D15).
 package protocol BandConsumer: AnyObject {
+    /// Gives the scroll view's layout the physical left and right side clearance it may take (`ScrollTerms.container(band:)`),
+    /// before `consumedBand` is read.
+    func allow(left: CGFloat, right: CGFloat)
     var consumedBand: [CGFloat] { get }
 }
 
@@ -90,8 +93,6 @@ package struct ScrollInsetsIOS: Equatable {
             let refreshPlatform: CGFloat = hasRefresh ? max(0, rawPlatformTop - safeAdjTop) : 0
             let platform = edges(UIEdgeInsets(top: rawPlatformTop - refreshPlatform, left: adjusted.left - inset.left,
                                               bottom: adjusted.bottom - inset.bottom, right: adjusted.right - inset.right))
-            // What a lent scroll view's own layout cleared (`LentScrollIOS`), or a native list's
-            let consumed = lent ?? (scroll as? BandConsumer)?.consumedBand ?? [0, 0, 0, 0]
             // The device's own band is the window's safe area over the scroller; the indicators keep inside a padding edge
             // that masks the scroll view (`ScrollView.clip(toPaddingEdge:inset:)`)
             let mask = (scroll as? ScrollView).map { edges($0.paddingInset) } ?? [0, 0, 0, 0]
@@ -100,6 +101,13 @@ package struct ScrollInsetsIOS: Equatable {
             // the keys or the search field, the writer takes D14's signed branch, so what UIKit supplies counts once
             let raw = band(of: scroll, in: owner)
             let given = owner.ordinaryBand.map { band(of: scroll, in: owner, insets: $0) } ?? raw
+            // Tell a native band consumer the resolved side clearance it may take, then read what its layout clears
+            if lent == nil, let consumer = scroll as? BandConsumer {
+                let containers = terms.container(band: given)
+                consumer.allow(left: max(0, containers[3]), right: max(0, containers[1]))
+            }
+            // What a lent scroll view's own layout cleared (`LentScrollIOS`), or a native list's
+            let consumed = lent ?? (scroll as? BandConsumer)?.consumedBand ?? [0, 0, 0, 0]
             var held = held
             if refreshContent > 0 { held[0] += refreshContent }
             if let view = scroll as? ScrollView, view is Viewport || view.scrollingNode == nil, view.implicitRevealRoom != 0 {
@@ -152,6 +160,7 @@ package struct ScrollInsetsIOS: Equatable {
             scroll.horizontalScrollIndicatorInsets = base.horizontalIndicator
             scroll.contentInsetAdjustmentBehavior = base.adjustment
             scroll.automaticallyAdjustsScrollIndicatorInsets = base.indicatorsAdjust
+            (scroll as? BandConsumer)?.allow(left: 0, right: 0)
             own.writtenWhole = false
             let now = scroll.adjustedContentInset
             let target = PixelGrid.offset(CGPoint(x: left - now.left, y: top - now.top), in: scroll, clamped: !scroll.scrollsItself)
@@ -197,7 +206,7 @@ package struct ScrollInsetsIOS: Equatable {
             // What the layout clears of an observed region is not the writer's, and UIKit's adjustment over it is
             // cancelled, unclamped; an inset cannot undo what it clears of an ignored one, which it is to clear none of,
             // nor what it clears past a shallower reservation, which it is to clear no more than
-            let past = occupied[e] - (terms.container[e] ? consumed[e] : 0) - platform[e]
+            let past = occupied[e] - (terms.container[e] ? min(occupied[e], consumed[e]) : 0) - platform[e]
             let clamped = terms.container[e] && terms.reserved[e] == nil && reaches && consumed[e] == 0 && !signed[e]
             content[e] = rows.authored[e] + held[e] + (clamped ? max(0, past) : past)
         }
@@ -403,13 +412,25 @@ extension NodeView {
         guard let sv = scrollView else { return false }
         guard let terms = extras?.scrollTerms else {
             presenter?.pinnedRoom.forget(sv, node: self)
-            if reach != .zero { setReach(.zero) } else { placeScroll(sv) }
+            let reachChanged = reach != .zero
+            let consumedBefore = groupedOwner ? (sv as? BandConsumer)?.consumedBand : nil
+            if reachChanged { setReach(.zero, settleGrouped: false) } else { placeScroll(sv) }
+            if presenter?.scrollFitOwed.remove(id) != nil { fitScroll() }
             ScrollInsetsIOS.release(sv)
+            if groupedOwner, reachChanged || consumedBefore != (sv as? BandConsumer)?.consumedBand {
+                presenter?.groupedLists?.geometryChanged(id)
+            }
             return false
         }
         let reach = ScrollInsetsIOS.edgeInsets(terms.reach)
-        if !reachGiven || self.reach != reach { setReach(reach) } else { placeScroll(sv) }
-        guard let owner = termsOwner else { return false }
+        let reachChanged = !reachGiven || self.reach != reach
+        let consumedBefore = groupedOwner ? (sv as? BandConsumer)?.consumedBand : nil
+        if reachChanged { setReach(reach, settleGrouped: false) } else { placeScroll(sv) }
+        if presenter?.scrollFitOwed.remove(id) != nil { fitScroll() }
+        guard let owner = termsOwner else {
+            if reachChanged, groupedOwner { presenter?.groupedLists?.geometryChanged(id) }
+            return false
+        }
         let room = extras?.nativeScrollContentInsets ?? .zero
         // A keyboard toolbar's term stays out of the content's least height (`scrollFloor`), so short content rises only
         // by what the toolbar covers of it (LLP 1123 D7, `overlays-content`)
@@ -422,6 +443,9 @@ extension NodeView {
                                           held: ScrollInsetsIOS.edges(room.adding(UIEdgeInsets(top: 0, left: 0, bottom: extras?.pinnedRoom ?? 0, right: 0))),
                                           title: inlineTitleDepth, ownerNow: { [weak self] in self?.termsOwner })
         if wrote { presenter?.navigation.syncScrollOrigin(for: self) }
+        if groupedOwner, reachChanged || consumedBefore != (sv as? BandConsumer)?.consumedBand {
+            presenter?.groupedLists?.geometryChanged(id)
+        }
         return wrote
     }
 

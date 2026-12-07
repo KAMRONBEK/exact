@@ -85,13 +85,33 @@ public final class ExactLaunch: NSObject {
 
     // MARK: Host hooks (the adapter's app delegate)
 
+    /// Injectable seam for the C preload entry points and startup env
+    /// sanitization so tests verify the real `ExactLaunch` entry points.
+    package struct PreloadEntry {
+        package var sanitize: () -> Void = { _ = ExactEnv.environment }
+        package var begin: (UInt32) -> Void = { exact_preloads_begin($0) }
+        package var launched: (UInt32) -> Void = { exact_preloads_launched($0) }
+        package var opened: () -> Void = { exact_preloads_opened() }
+        package init() {}
+    }
+    package static var preloadEntry = PreloadEntry()
+
+    /// Finish production environment sanitization (`ExactEnv.environment`) on
+    /// the calling thread before any preload thread spawns and reads `environ`.
+    private static func prepareEnvironment(then start: () -> Void) {
+        preloadEntry.sanitize()
+        start()
+    }
+
     /// Called first thing in the adapter's `main`: what ran between the
     /// constructor and here is every other image's initializers.
     public func main() {
         if marks[.main] == nil { marks[.main] = CACurrentMediaTime() }
         // The app's preloads leave now, before UIKit. iOS prewarming runs this
         // long before a person opens the app, and then they wait (LLP 1162.000 D4).
-        exact_preloads_begin(facts.prewarm != 0 ? 1 : 0)
+        Self.prepareEnvironment {
+            Self.preloadEntry.begin(facts.prewarm != 0 ? 1 : 0)
+        }
     }
 
     /// Called from the app delegate's init, inside `UIApplicationMain` and after
@@ -99,10 +119,10 @@ public final class ExactLaunch: NSObject {
     public func delegateInit() {
         let first = marks[.delegateInit] == nil
         if first { marks[.delegateInit] = CACurrentMediaTime() }
-        // The first code of a prewarmed process's real launch: what `main` deferred leaves here. The adapter's `main`
-        // ran the composition after `main()` above, which configured the app group and installed the presence hook,
-        // so the store is read for the first boot while UIKit launches, unless the device is locked: that boot reads
-        // for itself. Without `main()`, nothing is read.
+        // The first code of a prewarmed process's real launch: what `main` deferred leaves here. The adapter's
+        // composition installed the presence hook before UIKit ran and Rust reads the App Group directly from the
+        // main bundle, so the store is read for the first boot while UIKit launches, unless the device is locked:
+        // that boot reads for itself. Without `main()`, nothing is read.
         #if os(iOS)
         let readStore = first && UIApplication.shared.isProtectedDataAvailable
         if readStore {
@@ -121,17 +141,23 @@ public final class ExactLaunch: NSObject {
         #else
         let readStore = false
         #endif
-        exact_preloads_launched(readStore ? 1 : 0)
+        Self.prepareEnvironment {
+            Self.preloadEntry.launched(readStore ? 1 : 0)
+        }
     }
 
     /// A person has opened the app: the preloads that wait for that leave
     /// (`"when": "foreground"`, LLP 1162.000 D4). On iOS this is the scene
     /// entering the foreground: a background start can connect a scene that is
     /// never drawn.
-    public func opened() { exact_preloads_opened() }
+    public func opened() {
+        Self.prepareEnvironment { Self.preloadEntry.opened() }
+    }
 
     /// macOS has no prewarming: its `main` begins the preloads.
-    public static func beginPreloads() { exact_preloads_begin(0) }
+    public static func beginPreloads() {
+        prepareEnvironment { preloadEntry.begin(0) }
+    }
 
     /// Called as `didFinishLaunching` returns, after the session is made.
     /// `hidden` means macOS launched the app hidden, as a login item does.

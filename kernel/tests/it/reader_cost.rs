@@ -328,3 +328,128 @@ fn reader_cost_of_nested_captures() {
         report(&format!("{depth} nested captures"), 1, cost);
     }
 }
+
+/// A long list in a scroller under an owner whose top band collapses across steps, with
+/// zero, one, or many rows reading that top band through a captured property into a paint-only
+/// length (`border-radius`), plus a settled scroll step where no band moves.
+#[test]
+#[ignore = "times; run with --release --ignored --nocapture"]
+fn reader_cost_of_a_collapsing_title_scroll() {
+    let offer = Offer::definite(390.0, 844.0);
+    let block = exact_kernel::HostBlock {
+        tactic: Default::default(),
+        width: exact_kernel::BlockAxis::Is(390.0),
+        height: exact_kernel::BlockAxis::Is(844.0),
+    };
+    for readers in [0u32, 1, 100] {
+        let mut k = Kernel::with_monospace();
+        let mut ops = vec![
+            Op::CreateView {
+                id: 1,
+                node_type: NodeType::View,
+            },
+            Op::CreateView {
+                id: 2,
+                node_type: NodeType::View,
+            },
+            Op::CreateView {
+                id: 3,
+                node_type: NodeType::View,
+            },
+            style(1, &[(StyleId::Height, "844px")]),
+            style(
+                2,
+                &[
+                    (StyleId::Height, "844px"),
+                    (StyleId::SafeAreaIgnore, "container top"),
+                    (
+                        StyleId::SafeAreaProperties,
+                        "--head: var(--exact-safe-area-inset-top)",
+                    ),
+                ],
+            ),
+            style(
+                3,
+                &[
+                    (StyleId::Height, "844px"),
+                    (StyleId::OverflowY, "scroll"),
+                    (StyleId::SafeAreaIgnore, "container top"),
+                ],
+            ),
+        ];
+        let mut row_ids = Vec::with_capacity(ROWS as usize);
+        for i in 0..ROWS {
+            let id = 10 + i;
+            ops.push(Op::CreateView {
+                id,
+                node_type: NodeType::View,
+            });
+            if i < readers {
+                ops.push(style(
+                    id,
+                    &[
+                        (StyleId::Height, "44px"),
+                        (StyleId::BorderRadiusTopLeft, "var(--head)"),
+                    ],
+                ));
+            } else {
+                ops.push(style(id, &[(StyleId::Height, "44px")]));
+            }
+            row_ids.push(id);
+        }
+        ops.extend([
+            Op::SetChildren {
+                id: 3,
+                children: row_ids,
+            },
+            Op::SetChildren {
+                id: 2,
+                children: vec![3],
+            },
+            Op::SetChildren {
+                id: 1,
+                children: vec![2],
+            },
+            Op::AttachRoot { id: 1 },
+        ]);
+        k.apply(0, 1, &ops).unwrap();
+        k.set_host_block(2, Some(block)).unwrap();
+        k.set_owner_band(2, Some([96.0, 0.0, 0.0, 0.0]), &[])
+            .unwrap();
+        k.compute_layout(1, offer).unwrap();
+
+        let (mut updates, mut layouts, mut restyled, mut frames) = (Vec::new(), Vec::new(), 0, 0);
+        for step in 1..=21u32 {
+            let top = 96.0 - (step % 13) as f32 * 4.0;
+            let t = Instant::now();
+            k.set_owner_band(2, Some([top, 0.0, 0.0, 0.0]), &[])
+                .unwrap();
+            updates.push(t.elapsed());
+            let t = Instant::now();
+            let receipt = k.compute_layout(1, offer).unwrap();
+            layouts.push(t.elapsed());
+            restyled = receipt.restyled.len();
+            frames = receipt.changed.len();
+        }
+        updates.sort();
+        layouts.sort();
+        println!(
+            "collapsing title, {readers:>5} readers: update {:>9.2?}  layout {:>9.2?} ({frames} frames, {restyled} restyled)",
+            updates[10], layouts[10]
+        );
+
+        let mut steady = Vec::new();
+        let mut steady_restyled = 0;
+        for _ in 0..21 {
+            let t = Instant::now();
+            let receipt = k.compute_layout(1, offer).unwrap();
+            steady.push(t.elapsed());
+            steady_restyled = receipt.restyled.len();
+        }
+        steady.sort();
+        println!(
+            "  steady scroll,  {readers:>5} readers: layout {:>9.2?} ({steady_restyled} restyled)",
+            steady[10]
+        );
+    }
+}

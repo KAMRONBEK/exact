@@ -234,7 +234,8 @@ impl<D: DataSource> Runner<D> {
             self.log(format!("{}: refused, {why}", self.key(row)));
             return Effect::Now(json!({ "error": code, "message": why }));
         }
-        if let Some(refused) = self.undeclared(row, &args) {
+        if let Some((refused, why)) = self.undeclared_refusal(row, &args) {
+            self.log(format!("{}: refused, {why}", self.key(row)));
             return Effect::Now(refused);
         }
         if let Err(why) = self.admit(row, &args, cause) {

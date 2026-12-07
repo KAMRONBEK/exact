@@ -19,18 +19,36 @@ export function filePathOf(path) {
  * browser's are compared (page-checkpoint.js `read`; capture.js makes the browser's side itself). */
 export const documentPath = location => '/' + location.split('?')[0].split('/').filter(Boolean).join('/');
 const segments = p => p === "/" ? [] : p.replace(/^\//, "").split("/");
+const Index = new WeakMap();
+function indexOf(table) {
+  let idx = Index.get(table);
+  if (idx) return idx;
+  const exact = new Map(), params = [];
+  for (let i = 0; i < table.length; i++) {
+    const r = table[i]; if (r.notfound) continue;
+    const canon = canonical(r.pattern), pat = segments(canon);
+    if (pat.some(s => s[0] === ":")) params.push([i, pat]);
+    else if (!exact.has(canon)) exact.set(canon, i);
+  }
+  idx = { exact, params };
+  Index.set(table, idx);
+  return idx;
+}
 /** Pattern-only matching (route/src/table.rs): notfound never declares a path.
  * `url` is canonical; escaped slashes stay inside their segment. */
 export function matchPattern(table, url, bind = () => {}) {
-  const path = url.split("?")[0], parts = segments(path);
-  if (path === "/" || !path.endsWith("/")) for (let i = 0; i < table.length; i++) {
-    const r = table[i]; if (r.notfound) continue;
-    const pat = segments(canonical(r.pattern));
+  const path = url.split("?")[0];
+  if (path !== "/" && path.endsWith("/")) return -1;
+  const { exact, params } = indexOf(table), hit = exact.get(path);
+  if (!params.length) return hit ?? -1;
+  const parts = segments(path);
+  for (const [i, pat] of params) {
+    if (hit !== undefined && i > hit) return hit;
     if (pat.length !== parts.length || !pat.every((s, k) => s[0] === ":" ? parts[k] !== "" : s === parts[k])) continue;
     pat.forEach((s, k) => { if (s[0] === ":") bind(s.slice(1), dec(parts[k], false)); });
     return i;
   }
-  return -1;
+  return hit ?? -1;
 }
 
 /** A browser location relative to a mounted site, or null when it is outside it. */

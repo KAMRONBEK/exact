@@ -1,14 +1,13 @@
 import { bundledAsset, grantWords, trimGrant, knownFolderPath, timeoutRefusal } from '../web/grant-admission.js';
-import { asyncContext, bundleOptions, developmentLocalNetwork, lowered, webImplementations } from '../../js/bake/src/typescript.mjs';
+import { asyncContext, bundleOptions, lowered, webImplementations } from '../../js/bake/src/typescript.mjs';
 import { webPackageEntries } from '../../js/bake/src/package-config.mjs';
 import { buildPageFiles, renderEntryPages, writeCrawlerFiles } from '../web/crawl.mjs';
 import { launchModules, moduleRoster } from '../../scripts/launch-modules.mjs';
-import { bakeWatchEnv, cargoEnvironment, checkModuleRoster, hatchWords, injectedProfiles, moduleDirectory, readManifest, resolveApp, webAppManifest, webToolchainEnv } from '../../scripts/app.mjs';
-import { authoredWebBake, webRendererHost, rustDataOf } from '../../scripts/app-shells.mjs';
+import { cargoEnvironment, checkModuleRoster, hatchWords, injectedProfiles, moduleDirectory, readManifest, resolveApp, webAppManifest, webToolchainEnv } from '../../scripts/app.mjs';
+import { webRendererHost, rustDataOf } from '../../scripts/app-shells.mjs';
 import { namesApp } from '../../scripts/variants.mjs';
 import { webIconLinks, webThemeColors } from '../../scripts/app-icons.mjs';
 import { webAudioSession, webCspFile, webHead } from '../../scripts/web-head.mjs';
-import { appSourceFiles } from '../../scripts/app-imports.mjs';
 import { installedFileDependencies } from '../../scripts/file-dependencies.mjs';
 // The web build's JS target: `bun host/web-js/build.mjs <app> [--plan <baked app.plan>] [--out <dir>]`.
 // exact-web-js compiles the Contract or a baked plan with build-time answers to app.js and app.css.
@@ -19,7 +18,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { sourceDateEpoch, sourceProvenance } from '../../scripts/install-page.mjs';
 import { createHash } from 'node:crypto';
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { basename, dirname, isAbsolute, join, normalize, posix, relative, resolve, sep } from 'node:path';
+import { basename, dirname, isAbsolute, posix, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { brotliCompressSync, constants } from 'node:zlib';
 import '../../scripts/installed.mjs';
@@ -31,7 +30,7 @@ import { namesStream } from './stream-names.mjs';
 import { bindRuntimeConstants, bundleHostModule, copyBytes, developmentStatePrefix, localImports, releaseStatePrefix, stageHostGlue, writeFalse } from './glue.mjs';
 import { gateAgent } from './agent-gate.mjs';
 import { collectMediaAssetHashes, contentName, contentNames, createAssetHasher, deferredChunks, inlineScript, languageHead, noopAssetHasher, reachableChunks, rewriteCssAssets, rewriteHtmlHrefAssets, rewriteManifestAssets, rewriteSoundTable, splitLanguages } from './content-names.mjs';
-import { buildEditor, buildFlow, buildMarkdown, buildModule, buildMotion, moduleSources, undeclaredRustData, fresh, recordFrameAssets, frameAnswer, frameFixture, frameURL, leafTaken, givenModule, moduleGrants, moduleHostImports, webCompiler, inspectHooked, withInspectHooks, withoutDev, withRuntimeStamp, sizeWarning, entrySizeReport } from './module.mjs';
+import { buildEditor, buildFlow, buildMarkdown, buildModule, buildMotion, moduleSources, undeclaredRustData, fresh, recordFrameAssets, frameAnswer, frameFixture, frameURL, leafTaken, givenModule, moduleGrants, moduleHostImports, mountResolver, prepareWebSources, resolveTypeScriptMounts, stageTypeScript, webCompiler, inspectHooked, withInspectHooks, withoutDev, withRuntimeStamp, sizeWarning, entrySizeReport } from './module.mjs';
 import { developmentStore, developmentStoreName } from '../../scripts/agent-launch.mjs';
 import { productionManifestImports, settingLines } from '../../js/bake/src/__exact_env.mjs';
 import { colorSchemeMeta, interfaceStyle, launchBackground, launchSplash, schemeHead, withInterfaceStyle, withLook } from '../web/look.mjs';
@@ -125,54 +124,19 @@ const mixed = rust && ts;
 // every load this build makes (the module read below, the server and page
 // bundles), as the type check's capture lays it out.
 // Resolve relative mounts from app.json's directory and name that base when a mount is missing.
-function mountDir(name, path) {
-  try { return realpathSync(resolve(appDir, path)); } catch (e) {
-    const driver = /(^|\/)snapback4\/ts\/?$/.test(path) ? `; this checkout's Snapback driver is "${relative(appDir, resolve(root, 'snapback4/ts'))}" from there` : '';
-    console.error(`error: app.json typescript.sources.${name}: "${path}" is resolved from the app's directory, ${appDir}, to ${resolve(appDir, path)}, which ${e.code === 'ENOENT' ? 'does not exist' : `cannot be read (${e.code ?? e.message})`}${driver}`);
-    process.exit(1);
-  }
-}
-const tsMounts = Object.entries(manifest.typescript?.sources ?? {}).map(([name, path]) => [name, mountDir(name, path)]);
+let tsMounts;
+try { tsMounts = resolveTypeScriptMounts(appDir, manifest); }
+catch (e) { console.error(`error: ${e.message}`); process.exit(1); }
 // A checkout without the Snapback client has no driver for an app to mount.
 const snapbackDriver = existsSync(resolve(root, 'snapback4/ts')) ? realpathSync(resolve(root, 'snapback4/ts')) : null;
 if (tsMounts.some(([, dir]) => dir === snapbackDriver) && !existsSync(resolve(appDir, 'assets/snapback4.wasm'))) {
   console.error(`warning: the app mounts Snapback's driver, and assets/snapback4.wasm, the device it loads by default, is missing (the page will fail with HTTP 404 for /assets/snapback4.wasm). From the app's directory: node ${resolve(root, 'snapback4/web/build.mjs')} assets/snapback4.wasm`);
 }
-// As the bake refuses them (js/bake/src/lib.rs `mounts`): a file reachable
-// through two mounts would have two places in the layout.
-for (const [i, [a, aDir]] of tsMounts.entries()) for (const [b, bDir] of tsMounts.slice(i + 1)) {
-  if (aDir === bDir || aDir.startsWith(bDir + sep) || bDir.startsWith(aDir + sep)) {
-    console.error(`error: typescript.sources.${a} and typescript.sources.${b} overlap; mount directories that do not contain each other`);
-    process.exit(1);
-  }
-}
-const appRoots = [...new Set([resolve(appDir), realpathSync(appDir)])];
 const within = (path, dir) => path === dir || path.startsWith(dir + sep);
 // A classic host script the build copies as it is (`audio-session.js`, `auth-callback.js`), gated in a release as the
 // `.gen` loop gates the rest (LLP 1069.007 D2)
 const hostCopy = path => production ? gateAgent(readFileSync(resolve(root, path), 'utf8'), basename(path), { sourceType: 'script' }) : readFileSync(resolve(root, path));
-// Where a file sits in the captured layout (the app at the root, each mount
-// under its name), and back: an import resolves there, from any importer.
-const logical = path => {
-  const mount = tsMounts.find(([, dir]) => within(path, dir));
-  if (mount) return join(mount[0], relative(mount[1], path));
-  const root = appRoots.find(dir => within(path, dir));
-  return root === undefined ? null : relative(root, path);
-};
-const physical = path => {
-  const [first, ...rest] = path.split(sep);
-  const mount = tsMounts.find(([name]) => name === first);
-  return mount ? resolve(mount[1], ...rest) : resolve(appRoots[0], path);
-};
-function mounted(spec, importer) {
-  if (!tsMounts.length || !importer || !/^\.\.?\//.test(spec)) return null;
-  const from = logical(dirname(importer));
-  if (from === null) return null;
-  const target = normalize(join(from, spec));
-  if (target === '..' || target.startsWith('..' + sep) || isAbsolute(target)) return null;
-  const base = physical(target);
-  return [base, `${base}.ts`, `${base}.js`, resolve(base, 'index.ts')].find(path => statSync(path, { throwIfNoEntry: false })?.isFile()) ?? null;
-}
+const mounted = mountResolver(appDir, tsMounts);
 const devLogic = [];
 // Native modules (LLP 1024): the app's module artifact, `modules/web/` beside
 // the page as `modules/`, with the web host's adapter (native.js).
@@ -257,15 +221,8 @@ if (!checkOnly || prerequisitesOnly || mixed) {
 // page and its server render bundle it, never the app's own directory.
 const tsStage = resolve(realpathSync(gen), 'typescript'), pageAppTs = resolve(tsStage, fixture ? '__exact_frame.ts' : 'app.ts');
 // App generation may create files imported by app.ts: an authored web crate's build script runs first.
-const webCrate = resolve(appDir, 'web');
-if (ts && authoredWebBake(webCrate)) {
-  // With what its bake watches named, as every baking build is (`bakeWatchEnv`): unset, a check reruns it every time.
-  // The workspace's lock is checked first, as every build's is, and `--locked` keeps the check from rewriting it (LLP 1153 D2.1).
-  resolveApp(appDir).rust();
-  const r = spawnSync('cargo', ['check', '-q', '--locked', '--manifest-path', resolve(webCrate, 'Cargo.toml'), '--message-format=json-render-diagnostics'], { cwd: root, stdio: ['ignore', 'pipe', 'inherit'], encoding: 'utf8', maxBuffer: 1 << 26, env: { ...process.env, ...bakeWatchEnv({ dir: appDir, manifest }) } });
-  for (const line of (r.stdout ?? '').split('\n').filter(Boolean)) { const m = JSON.parse(line); if (m.reason === 'compiler-message' && m.message.rendered) process.stderr.write(m.message.rendered); }
-  if (r.status !== 0) { console.error(`${app}: its web build script failed`); process.exit(1); }
-}
+try { if (ts) prepareWebSources(appDir, manifest, app); }
+catch (e) { console.error(e.message); process.exit(1); }
 // The Rust module the page runs, built once: the one this build was given (module.mjs `givenModule`), or else the
 // app's own, which a check, shipping none, builds as a dev one.
 let rustModule; const builtModule = () => rustModule ??= givenModule(dataPath, planPath && dirname(planPath), production)
@@ -411,7 +368,7 @@ const orientationlock = existsSync(resolve(gen, 'orientationlock.flag'));
 const dialogs = existsSync(resolve(gen, 'dialogs.flag'));
 async function typecheck(checking) {
   if (fixture && existsSync(resolve(appDir, '__exact_frame.ts'))) throw new Error('__exact_frame.ts is reserved for the preview frame');
-  const { configure, check, capturedSources, staticFacts, valueExports, CODE_WARNINGS } = await import(resolve(root, 'js/bake/src/typescript.mjs'));
+  const { configure, check, capturedSources, effectiveGrants, valueExports, CODE_WARNINGS } = await import(resolve(root, 'js/bake/src/typescript.mjs'));
   const libraries = resolve(dirname(fileURLToPath(import.meta.resolve(`@typescript/typescript-${process.platform}-${process.arch}/package.json`))), 'lib');
   const declarations = readFileSync(resolve(gen, 'app.contract.d.ts'), 'utf8');
   // Checks keep declarations in their stage (LLP 1172.010 E11). An ordinary
@@ -430,16 +387,7 @@ async function typecheck(checking) {
   // This build's own output may sit inside the app (`--out <app>/web-out`):
   // it is no source, and the stage is inside it (review r4a 2).
   const output = realpathSync(out);
-  const mounts = Object.entries(manifest.typescript?.sources ?? {}).map(([name, path]) => [name, mountDir(name, path)]);
-  const capturedSettings = new Map();
-  const files = appSourceFiles(appDir, { manifest, mounts, output });
-  if (fixture) files.set(fixture, resolve(realpathSync(appDir), fixture));
-  for (const [file, path] of files) {
-    mkdirSync(dirname(resolve(stage, file)), { recursive: true });
-    copyBytes(path, resolve(stage, file));
-    if ((file === fixture || /\.(ts|[cm]?js)$/.test(file)) && !file.endsWith('.d.ts')) capturedSettings.set(file, readFileSync(path, 'utf8'));
-  }
-  writeFileSync(resolve(stage, 'app.contract.d.ts'), declarations);
+  const real = stageTypeScript(appDir, stage, { manifest, mounts: tsMounts, output, fixture, declarations, privateInputs: !!appTypes });
   // The bake's optional data exports (js/bake/src/lib.rs `OPTIONAL_ENTRY`).
   // The web host supplies its own Canvas 2D seam.
   const optional = "import type { Overlay } from './app.contract.d.ts';\ntype Optional<K extends string> = K extends keyof typeof app ? (typeof app)[K] : undefined;\nexport const overlay: Overlay | undefined = (app as { overlay?: unknown }).overlay as Optional<'overlay'>;\nexport const tools = (app as { tools?: unknown }).tools as Optional<'tools'>;\n";
@@ -449,9 +397,6 @@ async function typecheck(checking) {
   const provider = fixture ? './__exact_frame' : './app';
   writeFileSync(resolve(stage, '__exact_entry.ts'), `import * as app from '${provider}';\n${answerType}\nexport const appId: string = ${JSON.stringify(id)};\nexport const grants: string = app.grants;\nexport const answer: TypeScriptAnswer = app.answer;\n` + optional
     + "export const draw: ((...call: never) => unknown) | undefined = (app as { draw?: unknown }).draw as Optional<'draw'>;\nexport const surfaces = (app as { surfaces?: unknown }).surfaces as Optional<'surfaces'>;\n");
-  writeFileSync(resolve(stage, '__exact_paths.json'), JSON.stringify({ app: realpathSync(appDir), mounts, target: 'web', privateInputs: !!appTypes }));
-  writeFileSync(resolve(stage,'__exact_backend_source.json'), JSON.stringify(Object.fromEntries(capturedSettings)));
-  const real = realpathSync(stage);
   if (real !== tsStage) throw new Error(`the TypeScript stage moved: ${real}`);
   const { rolldown } = await import('rolldown');
   const metadata = await configure(real, false, parseSync, true, rolldown, basename(pageAppTs), production);
@@ -508,7 +453,7 @@ async function typecheck(checking) {
     sources.shallow = [...(sources.shallow ?? []), ...packages.flatMap(([, , installed]) => installed.map(path => [dirname(path), basename(path)]))];
     writeFileSync(listed, JSON.stringify(sources));
   }
-  return { facts: { grants: staticFacts(readFileSync(resolve(real, 'app.ts'), 'utf8'), parseSync).grants, appId, exported, streams }, typed, warnings };
+  return { facts: { grants: effectiveGrants(real, parseSync), appId, exported, streams }, typed, warnings };
 }
 const tsDraws = canvas2d && captured?.facts.exported.includes('draw');
 // A Rust module says whether it draws only when it loads (canvas2d.js says so then); with none, a surface no GPU module
@@ -531,7 +476,7 @@ const normalizeGrants = (label, spec, stem) => {
   return set;
 };
 const tsModule = captured?.facts ?? null;
-const grants = ts ? developmentLocalNetwork(String(tsModule.grants ?? '')) : '';
+const grants = ts ? tsModule.grants : '';
 // What the native bake refuses of the module (js/bake/src/lib.rs `bake_in`,
 // bake/src/receipt.rs), refused here as well, so the web loop fails where a
 // native build would (files diary F13).

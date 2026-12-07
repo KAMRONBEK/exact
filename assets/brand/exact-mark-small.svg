@@ -1,5 +1,8 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 53 31" role="img" aria-labelledby="title description">
   <title id="title">Exact mark</title>
-  <desc id="description">A rectangle.</desc>
-  <rect x="1" y="1" width="51" height="29" fill="none" stroke="#737373" stroke-width="2" />
+  <desc id="description">A rectangle split into a large panel on the left and a column on the right divided into smaller panels.</desc>
+  <g fill="none" stroke="#737373" stroke-width="2" stroke-linecap="square" stroke-linejoin="miter">
+    <rect x="1" y="1" width="51" height="29" />
+    <path d="M33 1V30M33 13H52M41 1V13" />
+  </g>
 </svg>

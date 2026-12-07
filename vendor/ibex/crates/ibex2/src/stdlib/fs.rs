@@ -31,6 +31,10 @@ use crate::grant::{GrantSet, Operation};
 // result is {"base64":"..."}, whose fixed JSON overhead is 13 bytes.
 pub const RESULT_BYTES: usize = 16 << 20;
 pub const READ_BYTES: usize = ((RESULT_BYTES - 13) / 4) * 3;
+/// Largest byte offset a range read accepts (`2^53 - 1`, JavaScript's
+/// `Number.MAX_SAFE_INTEGER`): keeps `position + length << i64::MAX`, avoiding
+/// Unix `pread` `EINVAL` and Windows `LARGE_INTEGER` overflow.
+pub const MAX_READ_POSITION: u64 = 9_007_199_254_740_991;
 /// Serialized storage envelope budget. Read bytes include base64 expansion and JSON overhead.
 #[derive(Debug, Clone, Copy)]
 pub struct ResultLimits {
@@ -65,6 +69,8 @@ fn with_result_limits<T>(
     call()
 }
 pub(crate) const RESULT_LIMIT: &str = "storage result exceeds its byte limit";
+pub(crate) const FILE_CHANGED: &str = "ECHANGED: file changed since it was read";
+const RANGE_INVALID: &str = "readRange needs whole non-negative position and length";
 
 /// A same-handle bounded read. The callback runs between chunks with no Ibex lock held.
 pub fn read_bounded_file(
@@ -111,6 +117,134 @@ pub(crate) fn read_result(file: std::fs::File) -> std::io::Result<Vec<u8>> {
     )
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ReadRangeSpec {
+    pub(crate) position: u64,
+    pub(crate) length: usize,
+    pub(crate) expect: Option<(i64, u64)>,
+}
+
+/// Validate an `app:/` `ReadRange` request (path syntax, `fs.read` grant, and
+/// byte-length bound) without opening or creating app directories.
+pub fn admit_app_read_range(grants: &GrantSet, path: &str, data: &[u8]) -> Result<(), HostError> {
+    super::app_fs::parse_app_path(path)?;
+    crate::boundary::admit(grants, &Operation::FsRead { path: path.into() })?;
+    parse_read_range(data).map_err(|e| HostError::Failed(format!("filesystem: {e}")))?;
+    Ok(())
+}
+
+/// Parse and validate `ReadRange`'s packed text argument (`"<position> <length>"`
+/// or `"<position> <length> <modifiedMs> <size>"`) before opening the target.
+pub(crate) fn parse_read_range(range: &[u8]) -> std::io::Result<ReadRangeSpec> {
+    let invalid = || std::io::Error::new(std::io::ErrorKind::InvalidInput, RANGE_INVALID);
+    let text = std::str::from_utf8(range).map_err(|_| invalid())?;
+    let mut parts = text.split(' ');
+    let parse_u64 = |part: Option<&str>| -> std::io::Result<u64> {
+        let part = part
+            .filter(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
+            .ok_or_else(invalid)?;
+        part.parse::<u64>().map_err(|_| invalid())
+    };
+    let parse_signed_safe = |part: &str| -> std::io::Result<i64> {
+        let digits = part.strip_prefix('-').unwrap_or(part);
+        if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) || part == "-0" {
+            return Err(invalid());
+        }
+        let n = part.parse::<i64>().map_err(|_| invalid())?;
+        let max = MAX_READ_POSITION as i64;
+        if !(-max..=max).contains(&n) {
+            return Err(invalid());
+        }
+        Ok(n)
+    };
+    let position = parse_u64(parts.next())?;
+    let length = parse_u64(parts.next())?;
+    let expect = match parts.next() {
+        None => None,
+        Some(modified) => {
+            let modified_ms = parse_signed_safe(modified)?;
+            let size = parse_u64(parts.next())?;
+            if size > MAX_READ_POSITION || parts.next().is_some() {
+                return Err(invalid());
+            }
+            Some((modified_ms, size))
+        }
+    };
+    if position > MAX_READ_POSITION || length > MAX_READ_POSITION {
+        return Err(invalid());
+    }
+    let cap = RESULT_BUDGET.with(|limit| ((limit.get() - 13) / 4 * 3) as u64);
+    if length > cap {
+        return Err(std::io::Error::other(RESULT_LIMIT));
+    }
+    let length = usize::try_from(length).map_err(|_| std::io::Error::other(RESULT_LIMIT))?;
+    debug_assert!(position
+        .checked_add(length as u64)
+        .is_some_and(|end| end <= i64::MAX as u64));
+    Ok(ReadRangeSpec {
+        position,
+        length,
+        expect,
+    })
+}
+
+/// Read at most `spec.length` bytes starting at `spec.position` from an already-opened
+/// regular file handle in bounded 64 KiB chunks, checking `spec.expect` on the same
+/// handle's metadata. Never allocates `spec.length` upfront.
+pub(crate) fn read_range_parsed(
+    file: std::fs::File,
+    spec: ReadRangeSpec,
+) -> std::io::Result<Vec<u8>> {
+    let meta = file.metadata()?;
+    if meta.is_dir() {
+        #[cfg(unix)]
+        return Err(std::io::Error::from_raw_os_error(libc::EISDIR));
+        #[cfg(not(unix))]
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::IsADirectory,
+            "EISDIR",
+        ));
+    }
+    if !meta.is_file() {
+        return Err(std::io::Error::other("read needs a regular file"));
+    }
+    if let Some((expected_modified_ms, expected_size)) = spec.expect {
+        let stat = stat_of(&meta);
+        if stat.modified_ms != expected_modified_ms || stat.size != expected_size {
+            return Err(std::io::Error::other(FILE_CHANGED));
+        }
+    }
+    if spec.length == 0 {
+        return Ok(Vec::new());
+    }
+    let mut bytes = Vec::new();
+    let mut chunk = [0u8; 64 * 1024];
+    while bytes.len() < spec.length {
+        let at = spec
+            .position
+            .checked_add(bytes.len() as u64)
+            .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidInput, RANGE_INVALID))?;
+        let want = chunk.len().min(spec.length - bytes.len());
+        #[cfg(unix)]
+        let read = std::os::unix::fs::FileExt::read_at(&file, &mut chunk[..want], at);
+        #[cfg(windows)]
+        let read = std::os::windows::fs::FileExt::seek_read(&file, &mut chunk[..want], at);
+        #[cfg(not(any(unix, windows)))]
+        let read: std::io::Result<usize> = Err(std::io::ErrorKind::Unsupported.into());
+        match read {
+            Ok(0) => break,
+            Ok(n) => {
+                debug_assert!(n <= want);
+                bytes.extend_from_slice(&chunk[..n]);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(e) => return Err(e),
+        }
+    }
+    debug_assert!(bytes.len() <= spec.length);
+    Ok(bytes)
+}
+
 fn open_native(path: &Path) -> std::io::Result<std::fs::File> {
     let mut options = std::fs::OpenOptions::new();
     options.read(true);
@@ -145,6 +279,8 @@ pub(crate) fn push_name(
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FsOp {
     ReadFile,
+    /// Exact patch 63 (expo/exact#3640): bounded byte range read from an offset.
+    ReadRange,
     WriteFile,
     AppendFile,
     AtomicWriteFile,
@@ -178,6 +314,7 @@ impl FsOp {
     pub fn required(self) -> (bool, bool) {
         match self {
             FsOp::ReadFile
+            | FsOp::ReadRange
             | FsOp::ReadDir
             | FsOp::Stat
             | FsOp::Realpath
@@ -354,7 +491,7 @@ pub struct Stat {
     pub size: u64,
     pub is_file: bool,
     pub is_directory: bool,
-    pub modified_ms: u64,
+    pub modified_ms: i64,
     /// Its permission bits (`0o7777`); on Windows `0o444` or `0o666`.
     pub mode: u32,
     /// An `lstat` of a symbolic link.
@@ -373,6 +510,10 @@ pub fn perform(
         FsOp::AtomicWriteFile => super::app_fs::atomic_native(path, data.unwrap_or(&[])),
         FsOp::ReadFile => open_native(path)
             .and_then(read_result)
+            .map(FsResult::Bytes)
+            .map_err(failed),
+        FsOp::ReadRange => parse_read_range(data.unwrap_or(&[]))
+            .and_then(|spec| read_range_parsed(open_native(path)?, spec))
             .map(FsResult::Bytes)
             .map_err(failed),
         FsOp::WriteFile => std::fs::write(path, data.unwrap_or(&[]))
@@ -457,14 +598,38 @@ pub fn perform(
     }
 }
 
+/// Signed milliseconds since `UNIX_EPOCH` (floor toward `-infinity`), shared by
+/// `stat` and `readRange` `expect` comparisons so pre-epoch files round-trip.
+pub(crate) fn modified_ms_from_time(time: std::time::SystemTime) -> i64 {
+    match time.duration_since(std::time::UNIX_EPOCH) {
+        Ok(d) => i64::try_from(d.as_millis()).unwrap_or(i64::MAX),
+        Err(err) => {
+            let d = err.duration();
+            let extra = u128::from(d.subsec_nanos() % 1_000_000 != 0);
+            let before = d.as_millis().saturating_add(extra);
+            i128::try_from(before)
+                .ok()
+                .and_then(|n| (-n).try_into().ok())
+                .unwrap_or(i64::MIN)
+        }
+    }
+}
+
+pub(crate) fn modified_ms(meta: &std::fs::Metadata) -> i64 {
+    meta.modified().ok().map_or(0, modified_ms_from_time)
+}
+
+#[cfg(unix)]
+pub(crate) fn modified_ms_from_unix(secs: i64, nsecs: i64) -> i64 {
+    let whole_secs = secs.saturating_add(nsecs.div_euclid(1_000_000_000));
+    let sub_ms = nsecs.rem_euclid(1_000_000_000) / 1_000_000;
+    (i128::from(whole_secs) * 1000 + i128::from(sub_ms))
+        .clamp(i128::from(i64::MIN), i128::from(i64::MAX)) as i64
+}
+
 /// A `Stat` from a file's metadata.
 pub(crate) fn stat_of(meta: &std::fs::Metadata) -> Stat {
-    let modified_ms = meta
-        .modified()
-        .ok()
-        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0);
+    let modified_ms = modified_ms(meta);
     #[cfg(unix)]
     let mode = std::os::unix::fs::PermissionsExt::mode(&meta.permissions()) & 0o7777;
     #[cfg(not(unix))]
@@ -574,6 +739,10 @@ fn run_native(
     data: Option<&[u8]>,
 ) -> Result<FsResult, HostError> {
     let (needs_read, needs_write) = op.required();
+    if op == FsOp::ReadRange {
+        parse_read_range(data.unwrap_or(&[]))
+            .map_err(|e| HostError::Failed(format!("filesystem: {e}")))?;
+    }
     // A path is walked from the line its use needs: what is written from an
     // `fs.write` line, a rename's source too, which it removes.
     let written = needs_write && (destination.is_none() || op == FsOp::Rename);
@@ -1180,6 +1349,10 @@ mod namespaces_tests;
 #[cfg(all(test, unix))]
 #[path = "fs_native_tests.rs"]
 mod native_tests;
+
+#[cfg(all(test, unix))]
+#[path = "fs_read_range_tests.rs"]
+mod read_range_tests;
 
 #[cfg(all(test, unix))]
 mod bounded_tests {

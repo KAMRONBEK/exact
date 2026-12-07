@@ -262,6 +262,62 @@ pub(crate) fn refusal(live: bool, reaches: bool, agent: bool) -> Result<Option<S
     Ok((!reaches).then(|| if agent { "agent" } else { "unsupported" }.into()))
 }
 
+/// Validate a `readRange` path against the host's parsed `ibex2::GrantSet`
+/// when an agent drive has no scratch store (`host(5, path, "admitReadRange")`).
+/// Returns `"root"` for directory roots (`app:/{data,cache,tmp}`, `home:/`,
+/// `bundle:/`) that fail with `EISDIR`, `"ok"` otherwise.
+pub(crate) fn admit_read_range(grants: &GrantSet, path: &str) -> Result<Option<String>, String> {
+    use ibex2::grant::Operation;
+    if ibex2::stdlib::fs::is_known_folder(path) {
+        let Err(err) = ibex2::stdlib::fs::run(
+            grants,
+            None,
+            ibex2::stdlib::fs::FsOp::ReadRange,
+            path,
+            None,
+            Some(b"0 0"),
+        ) else {
+            unreachable!("well-known folders never admit ReadRange");
+        };
+        return Err(err.to_string());
+    }
+    if path.starts_with("app:/") {
+        let (_, parts) = ibex2::stdlib::app_fs::parse_app_path(path).map_err(|e| e.to_string())?;
+        ibex2::boundary::admit(grants, &Operation::FsRead { path: path.into() })
+            .map_err(|e| e.to_string())?;
+        return Ok(Some(if parts.is_empty() { "root" } else { "ok" }.into()));
+    }
+    if let Some(rest) = path
+        .strip_prefix("home:/")
+        .or_else(|| path.strip_prefix("bundle:/"))
+    {
+        let mut empty = true;
+        for part in rest.split('/').filter(|part| !part.is_empty()) {
+            if matches!(part, "." | "..") || part.contains('\0') {
+                return Err(format!("TypeError: path has a . or .. part: {path}"));
+            }
+            empty = false;
+        }
+        ibex2::boundary::admit(grants, &Operation::FsRead { path: path.into() })
+            .map_err(|e| e.to_string())?;
+        return Ok(Some(if empty { "root" } else { "ok" }.into()));
+    }
+    if path.starts_with("doc:/") {
+        ibex2::boundary::admit(grants, &Operation::FsRead { path: path.into() })
+            .map_err(|e| e.to_string())?;
+        return Ok(Some("ok".into()));
+    }
+    let normalized = ibex2::stdlib::fs::normalize(path).map_err(|e| e.to_string())?;
+    ibex2::boundary::admit(
+        grants,
+        &Operation::FsRead {
+            path: normalized.to_string_lossy().into_owned(),
+        },
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(Some("ok".into()))
+}
+
 /// The kept files atomic writes from one module are replacing, by the
 /// token the prelude holds until each write settles. Owned by `HostState`
 /// so unloading or retiring a runtime closes every directory handle and
@@ -1164,5 +1220,98 @@ component App
         CompressionHold(gate).release();
         held.join().unwrap();
         assert_eq!(old.held(), 0);
+    }
+
+    #[test]
+    fn admit_read_range_handles_known_folders_home_and_bundle_roots() {
+        use ibex2::{
+            grant::{Grant, GrantSet, PathPrefix},
+            stdlib::fs::{set_roots, Roots},
+        };
+        struct ResetRoots;
+        impl Drop for ResetRoots {
+            fn drop(&mut self) {
+                set_roots(Roots::default());
+            }
+        }
+        let parsed = GrantSet::parse("fs.read home:/allowed\nfs.read bundle:/\n").unwrap();
+        assert_eq!(
+            super::admit_read_range(&parsed, "bundle:/")
+                .unwrap()
+                .as_deref(),
+            Some("root")
+        );
+        assert_eq!(
+            super::admit_read_range(&parsed, "bundle:///")
+                .unwrap()
+                .as_deref(),
+            Some("root")
+        );
+        assert_eq!(
+            super::admit_read_range(&parsed, "bundle:/Resources/asset.bin")
+                .unwrap()
+                .as_deref(),
+            Some("ok")
+        );
+        assert_eq!(
+            super::admit_read_range(&parsed, "home:/allowed/file")
+                .unwrap()
+                .as_deref(),
+            Some("ok")
+        );
+        assert_eq!(
+            super::admit_read_range(&parsed, "home:/").unwrap_err(),
+            "denied: fs.read"
+        );
+        let home_root = GrantSet::none().with(Grant::FsRead(PathPrefix::new("home:/").unwrap()));
+        assert_eq!(
+            super::admit_read_range(&home_root, "home:/")
+                .unwrap()
+                .as_deref(),
+            Some("root")
+        );
+        assert_eq!(
+            super::admit_read_range(&home_root, "home:///")
+                .unwrap()
+                .as_deref(),
+            Some("root")
+        );
+        for bad in [
+            "home:/allowed/./b",
+            "home:/allowed/../b",
+            "home:/allowed/a\0b",
+            "bundle:/.",
+            "bundle:/..",
+            "bundle:/x\0y",
+        ] {
+            let err = super::admit_read_range(&parsed, bad).unwrap_err();
+            assert!(err.starts_with("TypeError:"), "{bad}: {err}");
+        }
+        let narrow = GrantSet::parse("fs.read bundle:/Resources/shipped\n").unwrap();
+        assert_eq!(
+            super::admit_read_range(&narrow, "home:/").unwrap_err(),
+            "denied: fs.read"
+        );
+        assert_eq!(
+            super::admit_read_range(&narrow, "bundle:/").unwrap_err(),
+            "denied: fs.read"
+        );
+        let _reset = ResetRoots;
+        set_roots(Roots::default());
+        assert_eq!(
+            super::admit_read_range(&narrow, "desktop:/note.txt").unwrap_err(),
+            "NotSupportedError: well-known folders are unavailable on this host"
+        );
+        set_roots(Roots {
+            home: None,
+            bundle: None,
+            known_folder: Some(Arc::new(|_| {
+                panic!("known-folder ReadRange must not call resolver")
+            })),
+        });
+        assert_eq!(
+            super::admit_read_range(&narrow, "desktop:/note.txt").unwrap_err(),
+            "denied: well-known folders only create files"
+        );
     }
 }

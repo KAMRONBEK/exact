@@ -11,7 +11,7 @@ import { heldReply } from './held.js';
 // activated, every answer is a synchronous call, as the runner's
 // `DataSource::answer` is. Until then the runtime shows its compiled value or
 // placeholder and asks again at `ready`.
-const ABI = 15, utf8 = new TextEncoder(), text = new TextDecoder(), CALL = Symbol('call'), TARGET = Symbol('target'), CALL_ID = Symbol.for('exact.call-id');
+const ABI = 15, MAX_MESSAGE = 16 << 20, utf8 = new TextEncoder(), text = new TextDecoder(), CALL = Symbol('call'), TARGET = Symbol('target'), CALL_ID = Symbol.for('exact.call-id');
 // The page's call ids (LLP 1029.000 §3), outside every module instance, so a replacement never sees one twice.
 let lastCall = 0n;
 const newCall = () => {
@@ -22,6 +22,21 @@ const newCall = () => {
 const FAILURE_CLASS = Symbol.for('exact.failure-class');
 const FAILURE_CLASSES = ['offline', 'timeout', 'refused', 'shape', 'storage', 'error'];
 
+// The bytes a storage reply `{"base64":"…"}` carries, when the module can rebuild the reply from them byte for byte;
+// null for any other reply (logic/abi `base64_reply`).
+const BASE64_OPEN = utf8.encode('{"base64":"'), BASE64_CLOSE = utf8.encode('"}');
+function base64Reply(reply) {
+  const end = reply.length - BASE64_CLOSE.length;
+  if (end < BASE64_OPEN.length || BASE64_OPEN.some((b, i) => reply[i] !== b) || BASE64_CLOSE.some((b, i) => reply[end + i] !== b)) return null;
+  const encoded = text.decode(reply.subarray(BASE64_OPEN.length, end));
+  let binary;
+  try { binary = atob(encoded); } catch { return null; }
+  if (btoa(binary) !== encoded) return null;
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  return bytes;
+}
+
 function writer() {
   let buf = new Uint8Array(256), at = 0;
   const room = n => { if (at + n > buf.length) { const b = new Uint8Array((at + n) * 2); b.set(buf); buf = b; } };
@@ -31,8 +46,10 @@ function writer() {
     u32(v) { room(4); new DataView(buf.buffer).setUint32(at, v, true); at += 4; },
     f64(v) { room(8); new DataView(buf.buffer).setFloat64(at, v, true); at += 8; },
     u64(v) { room(8); new DataView(buf.buffer).setBigUint64(at, BigInt(v), true); at += 8; },
-    bytes(b) { w.u32(b.length); room(b.length); buf.set(b, at); at += b.length; },
+    bytes(b) { w.u32(b.length); w.raw(b); },
+    raw(b) { room(b.length); buf.set(b, at); at += b.length; },
     str(s) { w.bytes(utf8.encode(s)); },
+    size: () => at,
     done: () => buf.subarray(0, at),
   };
   return w;
@@ -336,6 +353,8 @@ export async function install(data, sources, load = p => fetchHostAsset(p).then(
   let threwRead = false, threwNameless = false, threwWatches = null;
   const callWith = (code, source, args, store, outcome, turn, target, callId) => {
     if (!turn?.mutation) { threwRead = false; threwNameless = false; threwWatches = null; }
+    const after = writer();
+    socketTurn(after, turn);
     const r = op(code, w => {
       w.str(source); w.u8(6); w.u32(args.length);
       const t = (sources[source] ?? '').split('|')[0]; let i = 0; for (const a of args) i = encode(w, a, t, i);
@@ -347,7 +366,11 @@ export async function install(data, sources, load = p => fetchHostAsset(p).then(
       const pairs = globalThis.__exactRender ? [] : [...store.map].filter(([k]) => admitsSecret(rustGrantSet, k));
       w.u32(pairs.length); for (const [k, v] of pairs) { w.str(k); w.str(v); }
       if (outcome) {
-        if (outcome.storage) { w.u8(5); w.bytes(outcome.storage); }
+        // A `{"base64"}` storage reply that would carry its call past the ABI's bound crosses as its bytes, tag 13
+        // (logic/abi `encode_call_outcome`).
+        const read = outcome.storage && w.size() + 1 + 4 + outcome.storage.length + after.size() > MAX_MESSAGE ? base64Reply(outcome.storage) : null;
+        if (read) { w.u8(13); w.bytes(read); }
+        else if (outcome.storage) { w.u8(5); w.bytes(outcome.storage); }
         // One message of a stream (LLP 1016.000), the ABI's tag 8, or 12 for a socket's binary frame; 11 a socket's close.
         else if (outcome.streamed) {
           const m = outcome.streamed, low = m.event === 'bufferedamountlow', binary = !low && typeof m.data !== 'string';
@@ -359,7 +382,7 @@ export async function install(data, sources, load = p => fetchHostAsset(p).then(
         else if (outcome.failed) { w.u8(outcome.failed); w.str(outcome.message); }
         else { w.u8(0); w.u16(outcome.status); w.u32(outcome.headers.length); for (const [k, v] of outcome.headers) { w.str(k); w.str(v); } w.bytes(outcome.body); }
       }
-      socketTurn(w, turn);
+      w.raw(after.done());
     });
     if (r.u8() !== 2) throw new Error('expected a call reply');
     const observed = r.u8() === 1, topics = [];

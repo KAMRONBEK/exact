@@ -165,8 +165,8 @@ final class KeyboardSheetIOSTests: XCTestCase {
 
     /// A grouped list in a sheet reaches across the sheet's side clearance to its edge, as UIKit lays its own list over
     /// the whole sheet, so its vertical indicator lies at the sheet's edge: on an iPhone Duo, outside the vertical bar's
-    /// strip (`GroupedListView.sideReach`, from the list's controller view's safe area, not the window's). Where nothing
-    /// clears the list's side, it keeps its box.
+    /// strip (from the kernel's D13 reach over the presented route's side band, not the window's). Where nothing clears
+    /// the list's side, it keeps its box.
     func testASheetsGroupedListReachesTheSheetsSideClearance() throws {
         guard let scene = hostedWindowScene() else {
             throw missing("scene", "a sheet's side clearance is its window scene's safe area")
@@ -179,8 +179,7 @@ final class KeyboardSheetIOSTests: XCTestCase {
         until("the presentation lands") { !owner.isBeingPresented }
         let list = try XCTUnwrap(p.views.values.first { $0.props["id"] == "form-list" })
         let collection = try XCTUnwrap(sequence(first: list.subviews, next: { $0.flatMap(\.subviews).nilIfEmpty }).joined().first { $0 is UICollectionView } as? UICollectionView)
-        // The presented route's own controller, from the modal stack, and the phone from the window, apart from the
-        // lookup `sideReach` makes
+        // The presented route's own controller, from the modal stack, to verify the list's reach against its container
         let route = try XCTUnwrap(p.modalHost.routes.last?.node)
         let container = try XCTUnwrap(session.presenter.navigationHost.controllers[route.id]?.view)
         XCTAssertTrue(list.isDescendant(of: container), "the list lies in the presented route's view")

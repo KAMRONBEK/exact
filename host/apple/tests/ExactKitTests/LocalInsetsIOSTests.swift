@@ -536,17 +536,25 @@ final class LocalInsetsIOSTests: XCTestCase {
             XCTAssertTrue(clipped.writerHolds, "D14's writer holds it, with its row's policy (LLP 1123 D14)")
             try press("tabs")
         }
-        let page = try XCTUnwrap(node(session, "list")?.scrollView)
+        let listNode = try XCTUnwrap(node(session, "list"))
+        let page = try XCTUnwrap(listNode.scrollView)
         try press("footer")
-        until("the footer keeps the list above the bar") { self.onScreen(page).maxY < safe && route.edgeScroll == nil }
+        until("the footer keeps the list above the bar") {
+            self.onScreen(page).maxY < safe && abs(page.adjustedContentInset.bottom) < 0.5 && listNode.reach.bottom == 0
+                && route.edgeScroll === listNode
+        }
         try press("padded")
         // The route's own padding lies inside its content root, so the list ends that far above it and meets no band
         let padded = safe - (try XCTUnwrap(window)).safeAreaInsets.bottom
         until("the authored padding keeps the list above the bar") {
-            abs(self.onScreen(page).maxY - padded) < 0.5 && abs(page.adjustedContentInset.bottom) < 0.5 && route.edgeScroll == nil
+            abs(self.onScreen(page).maxY - padded) < 0.5 && abs(page.adjustedContentInset.bottom) < 0.5
+                && listNode.reach.bottom == 0 && route.edgeScroll === listNode
         }
         try press("short-route")
-        until("a route ending above the bar gives back the bottom edge") { self.onScreen(page).maxY < safe && route.edgeScroll == nil }
+        until("a route ending above the bar keeps the list clear of it") {
+            self.onScreen(page).maxY < safe && abs(page.adjustedContentInset.bottom) < 0.5
+                && listNode.reach.bottom == 0 && route.edgeScroll === listNode
+        }
         try press("top")
         try press("barless")
         until("a route without a navigation bar still runs under the tabs") {

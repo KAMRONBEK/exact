@@ -29,13 +29,19 @@ package struct OwnerUpdateWire: Equatable {
         package init(node: UInt32, operation: UInt8, effect: Edges) { (self.node, self.operation, self.effect) = (node, operation, effect) }
     }
 
-    /// The owner's margins (D8): its root view's and a plain view's, and the system minimum and the readable width,
-    /// each `nil` where the toolkit has none, as AppKit has neither.
+    /// The owner's margins (D8): its root view's and a plain view's, the system minimum and the readable width, and
+    /// its window's corners (D10), each `nil` where the toolkit has none, as AppKit has none of the last three.
     package struct Margins: Equatable {
-        package var root: Edges, plain: Edges, minimum: Edges?, readableWidth: CGFloat?
-        package init(root: Edges, plain: Edges, minimum: Edges?, readableWidth: CGFloat?) {
-            (self.root, self.plain, self.minimum, self.readableWidth) = (root, plain, minimum, readableWidth)
+        package var root: Edges, plain: Edges, minimum: Edges?, readableWidth: CGFloat?, corners: Corners?
+        package init(root: Edges, plain: Edges, minimum: Edges?, readableWidth: CGFloat?, corners: Corners? = nil) {
+            (self.root, self.plain, self.minimum, self.readableWidth, self.corners) = (root, plain, minimum, readableWidth, corners)
         }
+    }
+
+    /// A window's width and height and its corner radii, top left, top right, bottom right, bottom left.
+    package struct Corners: Equatable {
+        package var size: CGSize, radii: [CGFloat]
+        package init(size: CGSize, radii: [CGFloat]) { (self.size, self.radii) = (size, radii) }
     }
 
     package enum Keyboard: Equatable {
@@ -109,7 +115,8 @@ package struct OwnerUpdateWire: Equatable {
     /// The kernel's encoding: the band after a presence byte, top, right, bottom, left, as `f32`s; the contributions
     /// after their count, each its node (`u32`), operation and effect; the chain after its count, each its target and
     /// kinds; the relations after theirs, each its relation and target; the margins after a presence byte, the root
-    /// view's and a plain view's, then the minimum and the readable width, each after its own. The keyboard is a byte, 0 unreported,
+    /// view's and a plain view's, then the minimum, the readable width and the window's corners (width, height and four
+    /// radii), each after its own. The keyboard is a byte, 0 unreported,
     /// 1 dismissed or 2 shown, and a shown one's frame, x, y, width, height, and a docked byte. Then the segments,
     /// each edge's bar region, the chrome, its vertical bar edge, its sidebar's availability and its auxiliary areas each
     /// optional, the
@@ -132,6 +139,7 @@ package struct OwnerUpdateWire: Equatable {
             w.edges(m.plain)
             w.optional(m.minimum) { $0.edges($1) }
             w.optional(m.readableWidth) { $0.f32($1) }
+            w.optional(m.corners) { w, c in ([c.size.width, c.size.height] + c.radii).forEach { w.f32($0) } }
         }
         w.keyboard(keyboard)
         w.optional(segments) { w, fold in

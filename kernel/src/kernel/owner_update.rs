@@ -7,7 +7,7 @@
 use super::provenance::{Contribution, Operation};
 use super::{
     Kernel, Keyboard, KeyboardReport, OwnerMargins, PairedSearch, RegionKind, ReservedRegion,
-    WindowMap,
+    WindowCorners, WindowMap,
 };
 use crate::error::{KernelError, LayoutError};
 use crate::id::IdMap;
@@ -192,10 +192,24 @@ impl Kernel {
         owed |= self.set_owner_bar_regions(view, update.bar_regions)?;
         self.set_owner_chrome(view, update.chrome)?;
         let slot = self.arena.slot_of(view);
+        let moved = slot.is_some_and(|s| {
+            let obs = &self.arena.observations;
+            obs.margins.get(&s).is_some_and(|m| m.corners.is_some())
+                && (obs.window_maps.get(&s) != update.window_map.as_ref()
+                    || obs.regions.get(&s).map(|r| &**r) != update.regions.as_deref())
+        });
         self.set_window_map(slot, update.window_map);
         owed |= slot.is_some_and(|s| self.track_band(Some(s), update.configuration));
         if let Some(s) = slot {
             self.set_regions(Some(s), update.regions);
+            // A box's corner variants read where its owner lies in its window and the regions
+            // that occlude it (D8), so a change to either moves only those readers
+            if moved {
+                let bits = super::observe::corners_bits();
+                let observations = &mut self.arena.observations;
+                owed |= observations
+                    .forget_readings(&self.arena.readers.observed, bits, |o| o == Some(s));
+            }
         }
         Ok(owed)
     }
@@ -310,8 +324,9 @@ impl OwnerUpdate {
     /// frame in its window (a rect); a chain entry
     /// a target and its kinds' bits (`u8`, `Kind::bit`); a relation its
     /// index in [`Relation::ALL`] (`u8`) and a target; the margins their
-    /// root and plain insets, then the optional minimum insets and the
-    /// optional readable width (`f32`); the
+    /// root and plain insets, then the optional minimum insets, the
+    /// optional readable width (`f32`) and the optional window corners
+    /// (width, height and four radii, six `f32`s); the
     /// keyboard a byte, 0 unreported, 1 dismissed or 2 shown, a shown one's
     /// frame and a docked byte, 0 or 1, after it; segments their columns
     /// and rows (`u8` each) and the `cols × rows` rects, row-major; then each edge's bar region,
@@ -338,6 +353,10 @@ impl OwnerUpdate {
             floats(w, &m.plain);
             optional(w, m.minimum.as_ref(), |w, minimum| floats(w, minimum));
             optional(w, m.readable_width.as_ref(), |w, width| w.f32(*width));
+            optional(w, m.corners.as_ref(), |w, c| {
+                floats(w, &c.size);
+                floats(w, &c.radii);
+            });
         });
         keyboard_out(&mut w, &self.keyboard);
         optional(&mut w, self.segments.as_ref(), |w, g| {
@@ -428,6 +447,13 @@ fn read(r: &mut Reader<'_>) -> Option<OwnerUpdate> {
             minimum: optional_four(r)?,
             readable_width: match present(r)? {
                 true => Some(r.f32().ok()?),
+                false => None,
+            },
+            corners: match present(r)? {
+                true => Some(WindowCorners {
+                    size: [r.f32().ok()?, r.f32().ok()?],
+                    radii: four(r)?,
+                }),
                 false => None,
             },
         }),

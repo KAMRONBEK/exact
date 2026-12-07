@@ -737,6 +737,212 @@ fn a_repeating_gradients_cycle_is_one_period_of_what_placed_expands() {
     assert!(hatch.cycle(0.0, 0.0, false).is_none());
 }
 
+#[test]
+fn modern_schemes_canonicalizes_and_round_trips_wire_without_wide_slots() {
+    let parse_with = |css: &str, mask: u8| {
+        with_modern_schemes([mask, 0, 0, 0], || BackgroundImage::parse(css).unwrap())
+    };
+    // Both schemes modern (`3`) canonicalizes to explicit `in oklab`.
+    let mixed = parse_with("linear-gradient(red, blue)", 3);
+    let explicit = BackgroundImage::parse("linear-gradient(in oklab, red, blue)").unwrap();
+    assert_eq!(mixed, explicit);
+    assert_eq!(mixed.wire(), explicit.wire());
+
+    // Already-modern stops keep `modern_schemes == 0`, or promote to `in oklab`
+    // when the missing scheme completes both.
+    let already_both = parse_with("linear-gradient(red, oklab(0.5 0 0))", 3);
+    let baseline = BackgroundImage::parse("linear-gradient(red, oklab(0.5 0 0))").unwrap();
+    assert_eq!(already_both, baseline);
+
+    let split = parse_with("linear-gradient(light-dark(red, oklab(0.5 0 0)), blue)", 1);
+    let split_oklab =
+        BackgroundImage::parse("linear-gradient(in oklab, light-dark(red, oklab(0.5 0 0)), blue)")
+            .unwrap();
+    assert_eq!(split, split_oklab);
+
+    // Combining a compacted single-arm stop with the opposite scheme mask promotes to `in oklab`.
+    let combined = parse_with(
+        "linear-gradient(light-dark(color(srgb 1 0 0), red), blue)",
+        2,
+    );
+    let combined_oklab =
+        BackgroundImage::parse("linear-gradient(in oklab, light-dark(red, red), blue)").unwrap();
+    assert_eq!(combined, combined_oklab);
+
+    // Unknown `in` interpolation keywords stay refused in the gradient prelude.
+    for bad in [
+        "linear-gradient(in -exact-oklab-light, red, blue)",
+        "linear-gradient(in -exact-oklab-dark, red, blue)",
+    ] {
+        assert!(BackgroundImage::check(bad).is_err(), "{bad}");
+        assert!(BackgroundImage::parse(bad).is_none(), "{bad}");
+    }
+
+    // Single-scheme modern mask encodes via standard `light-dark(color(srgb …), …)`
+    // wire grammar and compacts back to `ColorValue::LightDark` with zero wide slots.
+    for (mask, light_oklab, dark_oklab, want_stop) in [
+        (1u8, true, false, "light-dark(color(srgb 1 0 0), #ff0000ff)"),
+        (2u8, false, true, "light-dark(#ff0000ff, color(srgb 1 0 0))"),
+    ] {
+        let img = parse_with("linear-gradient(light-dark(red, red) 10px, blue)", mask);
+        let wire = img.wire();
+        assert!(wire.contains(want_stop), "{wire}");
+        assert!(!wire.contains("-exact-oklab"), "{wire}");
+        assert_eq!(img.css(), wire);
+        let checked = BackgroundImage::check(&wire).expect("standard wire grammar must check");
+        let decoded = BackgroundImage::parse(&wire).expect("parse must round-trip wire");
+        assert_eq!(checked, img);
+        assert_eq!(decoded, img);
+        let g = decoded.gradient().unwrap();
+        assert!(matches!(g.stops[0].color, ColorValue::LightDark(..)));
+        assert_eq!(
+            g.interpolation(false),
+            light_oklab.then_some(exact_color::Interpolation::OKLAB)
+        );
+        assert_eq!(
+            g.interpolation(true),
+            dark_oklab.then_some(exact_color::Interpolation::OKLAB)
+        );
+    }
+
+    // Every 8-bit channel round-trips through `light-dark(color(srgb …), …)`
+    // compaction without allocating wide slots.
+    for b in 0..=255u8 {
+        let img = parse_with(
+            &format!("linear-gradient(light-dark(#{b:02x}{b:02x}{b:02x}, #112233), white)"),
+            1,
+        );
+        let wire = img.wire();
+        let decoded = BackgroundImage::parse(&wire).expect("all 256 bytes round-trip");
+        assert_eq!(decoded, img, "byte {b}: {wire}");
+        assert!(
+            matches!(
+                decoded.gradient().unwrap().stops[0].color,
+                ColorValue::LightDark(..)
+            ),
+            "byte {b} must stay LightDark: {wire}"
+        );
+    }
+
+    // Unrounded `light-dark(rgb(7.5 0 0), red)` keeps red byte `8` by marking a
+    // sibling fixed stop; when no fixed/LightDark stop exists (role sibling),
+    // it marks the `Wide` stop directly before interning so `wire()` round-trips.
+    let with_fixed = parse_with("linear-gradient(light-dark(rgb(7.5 0 0), red), white)", 1);
+    let fixed_wire = with_fixed.wire();
+    assert_eq!(BackgroundImage::parse(&fixed_wire).unwrap(), with_fixed);
+    assert_eq!(
+        with_fixed.gradient().unwrap().stops[0].color.resolve(false),
+        Color::rgba(8, 0, 0, 255)
+    );
+    let with_role = parse_with(
+        "linear-gradient(light-dark(rgb(7.5 0 0), red), -exact-label)",
+        1,
+    );
+    let role_wire = with_role.wire();
+    let role_decoded = BackgroundImage::parse(&role_wire).unwrap();
+    assert_eq!(role_decoded, with_role);
+    assert_eq!(
+        role_decoded.gradient().unwrap().interpolation(false),
+        Some(exact_color::Interpolation::OKLAB)
+    );
+    assert_eq!(role_decoded.gradient().unwrap().interpolation(true), None);
+
+    // Zero-period repeating collapse clears `modern_schemes` so `wire()` remains valid.
+    let zero_rep = BackgroundImage::parse(
+        "repeating-linear-gradient(light-dark(color(srgb 1 0 0), red) 0px, blue 0px)",
+    )
+    .unwrap();
+    let (solid, _) = zero_rep.gradient().unwrap().placed(100.0, 50.0, false);
+    assert_eq!(
+        BackgroundImage::parse(&solid.wire()).unwrap().gradient(),
+        Some(&solid)
+    );
+}
+
+#[test]
+fn theme_token_fractional_alpha_and_explicit_interpolation_round_trip() {
+    // 1. Theme entry resolves before compaction, matching literal spelling.
+    {
+        let _theme = crate::style::theme::declarations([
+            ("brand", "light-dark(color(srgb 1 0 0), red)", false),
+            ("surface", "light-dark(color(srgb 1 1 1), #161e27)", false),
+        ]);
+        let themed = BackgroundImage::parse("linear-gradient(brand, blue)").unwrap();
+        let literal =
+            BackgroundImage::parse("linear-gradient(light-dark(color(srgb 1 0 0), red), blue)")
+                .unwrap();
+        assert_eq!(themed, literal);
+        assert!(matches!(
+            themed.gradient().unwrap().stops[0].color,
+            ColorValue::LightDark(..)
+        ));
+        assert_eq!(BackgroundImage::parse(&themed.wire()), Some(themed));
+
+        let themed_oklab =
+            BackgroundImage::parse("linear-gradient(in oklab, surface, blue)").unwrap();
+        let literal_oklab = BackgroundImage::parse(
+            "linear-gradient(in oklab, light-dark(color(srgb 1 1 1), #161e27), blue)",
+        )
+        .unwrap();
+        assert_eq!(themed_oklab, literal_oklab);
+        assert_eq!(
+            BackgroundImage::parse(&themed_oklab.wire()),
+            Some(themed_oklab)
+        );
+    }
+
+    // 2. Wide `light-dark()` stops preserve fractional alpha in their wide-table
+    // key before interning, so an earlier `#00000080` wide entry cannot alias
+    // `rgb(0 0 0 / 0.5)` or cause identical wire keys for distinct stops.
+    let pre = BackgroundImage::parse(
+        "linear-gradient(in srgb, light-dark(color(srgb 1 0 0), #00000080), blue)",
+    )
+    .unwrap();
+    assert!(pre.wire().contains("#00000080"), "{}", pre.wire());
+    let frac = BackgroundImage::parse(
+        "linear-gradient(light-dark(color(srgb 1 0 0), rgb(0 0 0 / 0.5)), blue)",
+    )
+    .unwrap();
+    let hex =
+        BackgroundImage::parse("linear-gradient(light-dark(color(srgb 1 0 0), #00000080), blue)")
+            .unwrap();
+    assert_ne!(frac.wire(), hex.wire());
+    assert!(frac.wire().contains("rgb(0 0 0 / 0.5)"), "{}", frac.wire());
+    assert_eq!(BackgroundImage::parse(&frac.wire()), Some(frac.clone()));
+    assert_eq!(BackgroundImage::parse(&hex.wire()), Some(hex));
+    let frac_rgba = BackgroundImage::parse(
+        "linear-gradient(light-dark(color(srgb 1 0 0), rgba(0, 0, 0, 0.5)), blue)",
+    )
+    .unwrap();
+    assert_eq!(frac_rgba, frac);
+    assert_eq!(frac_rgba.wire(), frac.wire());
+
+    let light_frac = BackgroundImage::parse(
+        "linear-gradient(light-dark(rgb(0 0 0 / 0.5), color(srgb 1 0 0)), blue)",
+    )
+    .unwrap();
+    assert!(
+        light_frac.wire().contains("rgb(0 0 0 / 0.5)"),
+        "{}",
+        light_frac.wire()
+    );
+    assert_eq!(BackgroundImage::parse(&light_frac.wire()), Some(light_frac));
+
+    // 3. Explicit interpolation preserves an authored modern arm on wire.
+    let explicit_srgb = BackgroundImage::parse(
+        "linear-gradient(in srgb, light-dark(color(srgb 1 0 0), red), blue)",
+    )
+    .unwrap();
+    assert_eq!(
+        explicit_srgb.wire(),
+        "linear-gradient(180deg in srgb, light-dark(color(srgb 1 0 0), #ff0000ff) 0%, #0000ffff 100%)"
+    );
+    assert_eq!(
+        BackgroundImage::parse(&explicit_srgb.wire()),
+        Some(explicit_srgb)
+    );
+}
+
 /// CSS Syntax 3 §4.3.12 (consume a number) and CSS Values 4 §5: a number's
 /// `.` needs a digit after it, and `inf`/`nan` are no number. Chrome 159 drops
 /// each of these, so a gradient that the browser refuses must not paint on a
@@ -761,8 +967,11 @@ fn a_gradient_number_is_a_css_number() {
         "radial-gradient(at 5.% 0%, red, blue)",
         "radial-gradient(at 0. 0, red, blue)",
         "linear-gradient(1e-50, red, blue)",
+        "linear-gradient(1e-350, red, blue)",
         "linear-gradient(red 1e-46, blue)",
+        "linear-gradient(red 1e-350, blue)",
         "radial-gradient(at 1e-46 0, red, blue)",
+        "radial-gradient(at 1e-350 0, red, blue)",
     ] {
         assert!(BackgroundImage::check(bad).is_err(), "{bad}");
         assert!(BackgroundImage::parse(bad).is_none(), "{bad}");
@@ -779,6 +988,7 @@ fn a_gradient_number_is_a_css_number() {
         "linear-gradient(0, red, blue)",
         "linear-gradient(-0, red, blue)",
         "linear-gradient(0.0, red, blue)",
+        "linear-gradient(0e+99, red, blue)",
     ] {
         assert!(BackgroundImage::check(good).is_ok(), "{good}");
     }

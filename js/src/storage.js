@@ -42,7 +42,7 @@
       unsupported: "storage is unsupported by this host",
     };
     var toldAgent = false,
-      READS = { readFile: true, readdir: true, stat: true, realpath: true };
+      READS = { readFile: true, readRange: true, readdir: true, stat: true, realpath: true };
     // Rust's error numbers are platform-specific: Windows access denial
     // is 5 (EACCES), and its 17/39 are not Unix EEXIST/ENOTEMPTY.
     var windowsStorage = global.__exact_windows_storage === true;
@@ -71,12 +71,14 @@
       if (image) return image[1];
       // Ibex's retained-document boundary and SQLite provider type their codes in a prefix; what
       // follows carries the app's paths and SQL, so infer nothing from it (ibex2-sqlite `BUSY`).
-      var typed = /^document (ENOENT|EEXIST|ENOTDIR|EISDIR|ENOTEMPTY|EBUSY): doc:\/|^SQLite(?: (EBUSY))?: /.exec(
+      var typed = /^document (ENOENT|EEXIST|ENOTDIR|EISDIR|ENOTEMPTY|EBUSY|EACCES|ECHANGED): doc:\/|^SQLite(?: (EBUSY))?: /.exec(
         message
       );
       if (typed) return typed[1] || typed[2] || "failed";
-      // The Windows document adapter emits this only after same-handle type
-      // inspection; incidental text and numeric access denial are insufficient.
+      if (/^filesystem: ECHANGED: /.test(message)) return "ECHANGED";
+      // The Windows filesystem and document adapters emit this only after
+      // same-handle type inspection; incidental text and numeric access denial
+      // are insufficient.
       if (windowsStorage && /\(filesystem code EISDIR\)$/.test(message)) return "EISDIR";
       var errno = /\(os error (\d+)\)$/.exec(message);
       if (errno && ERRNO[errno[1]]) return ERRNO[errno[1]];
@@ -160,11 +162,28 @@
       } // no filesystem or database effects during bake
       // A drive with no scratch store is said once, at its first refused read or write, for the driver's note (LLP 1102
       // §3.17); a read finds an empty store, as on a fresh install (storage-environment.js `emptyRead`, word for word).
-      if (refused === "agent" && !toldAgent) {
-        toldAgent = true;
-        journal("storage refused (agent): " + REFUSED.agent);
+      function tellAgent() {
+        if (!toldAgent) {
+          toldAgent = true;
+          journal("storage refused (agent): " + REFUSED.agent);
+        }
       }
-      if (refused === "agent" && READS[method] && receiver === (nativeStorage && nativeStorage.fs))
+      if (refused === "agent" && READS[method] && receiver === (nativeStorage && nativeStorage.fs)) {
+        if (method === "readRange") {
+          var rangeState;
+          try {
+            rangeState = host(5, String(args[0]), "admitReadRange");
+          } catch (e) {
+            return Promise.reject(storageError((e && e.message) || String(e)));
+          }
+          if (args[2] > 12582900)
+            return Promise.reject(storageError("storage result exceeds its byte limit", "failed"));
+          tellAgent();
+          if (rangeState === "root")
+            return Promise.reject(storageError("filesystem: read needs a regular file", "EISDIR"));
+        } else {
+          tellAgent();
+        }
         return method === "readdir" && /^app:\/(data|cache|tmp)$/.test(args[0])
           ? Promise.resolve([])
           : Promise.reject(
@@ -175,6 +194,8 @@
                 "ENOENT"
               )
             );
+      }
+      if (refused === "agent") tellAgent();
       if (refused) return Promise.reject(storageError(REFUSED[refused], refused));
       var what = method + (path ? " " + path : "");
       // The bound (D3): refusal is the overload policy (LLP 1041 D2).
@@ -477,6 +498,44 @@
         return announcing(result, topics);
       };
     });
+    // Stateless bounded byte-range read (#3640): validates safe integers and
+    // snapshots `{ expect }` at the call before passing primitive arguments
+    // across the JSI/web seam.
+    files.readRange = function (path, position, length, options) {
+      if (env.overlaying()) return Promise.reject(inOverlay("storage.readRange()"));
+      var api = "storage.fs.readRange()",
+        raw;
+      function nonNegative(n) {
+        return typeof n === "number" && Number.isSafeInteger(n) && n >= 0;
+      }
+      function safeInt(n) {
+        return typeof n === "number" && Number.isSafeInteger(n);
+      }
+      try {
+        if (typeof path !== "string") throw new TypeError(api + ": path must be a string");
+        if (!nonNegative(position)) throw new TypeError(api + ": position must be a non-negative safe integer");
+        if (!nonNegative(length)) throw new TypeError(api + ": length must be a non-negative safe integer");
+        raw = [path, position, length];
+        if (options !== undefined) {
+          if (!options || typeof options !== "object") throw new TypeError(api + ": options must be an object");
+          var expect = options.expect;
+          if (expect !== undefined) {
+            if (!expect || typeof expect !== "object")
+              throw new TypeError(api + ": expect must be a stat (modifiedMs and size)");
+            var modifiedMs = expect.modifiedMs,
+              size = expect.size;
+            if (!safeInt(modifiedMs) || !nonNegative(size))
+              throw new TypeError(api + ": expect must be a stat (modifiedMs and size)");
+            raw.push(modifiedMs, size);
+          }
+        }
+      } catch (e) {
+        return Promise.reject(e);
+      }
+      var result = storageCall(nativeStorage && nativeStorage.fs, "readRange", raw);
+      watchTopics(fileTopics(path));
+      return result;
+    };
     // LLP 1069.010.000 D4: a kept file the app replaces with its own atomic write stays kept: the host reads what the
     // write replaces once storageCall admits the operation, then carries the entry to the file written.
     files.atomicWriteFile = function (path) {

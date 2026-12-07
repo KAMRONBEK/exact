@@ -44,6 +44,9 @@ extension RouteController: RouteSurface {
             projectContentScrollView(automaticTopScroll, for: .top)
             // UIKit moves a pushed route's large title into the scroller the bar follows only on the bar's next layout
             navigationController?.navigationBar.setNeedsLayout()
+            // Top scroll indicator insets read `inlineTitleDepth`, which follows `collapseScroll`.
+            if let old, old !== top, old.presenter?.views[old.id] === old { old.writeKeptTerms() }
+            top?.writeKeptTerms()
         }
         if edgeScroll !== bottom { log("bottom", bottom) }
         edgeScroll = bottom

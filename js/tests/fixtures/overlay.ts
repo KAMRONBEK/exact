@@ -29,6 +29,7 @@ function overlay(source: string, _args: unknown[], answer: unknown): unknown {
   attempt(() => store.keepKey("x", null));
   attempt(() => store.key("x"));
   attempt(() => captured!.storage.fs.readFile("app:/x"));
+  attempt(() => captured!.storage.fs.readRange("app:/x", 0, 4));
   attempt(() => captured!.storage.fs.atomicWriteFile(captured!.doc, new Uint8Array([1])));
   attempt(() => captured!.storage.fs.recentDocuments());
   attempt(() => captured!.storage.fs.forgetDocument(captured!.doc));

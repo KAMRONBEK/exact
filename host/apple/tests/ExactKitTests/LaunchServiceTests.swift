@@ -3,6 +3,7 @@ import XCTest
 #if os(iOS)
 import UIKit
 #endif
+@testable import ExactCore
 @testable import ExactKit
 
 final class LaunchServiceTests: XCTestCase {
@@ -198,5 +199,42 @@ final class LaunchServiceTests: XCTestCase {
         XCTAssertTrue(ExactLaunch.serviceIsReady(.afterFirstPixel, presented: true, settled: false, suppressed: false))
         XCTAssertFalse(ExactLaunch.serviceIsReady(.afterStartup, presented: true, settled: false, suppressed: false), "normal startup still waits for interactivity")
         XCTAssertTrue(ExactLaunch.serviceIsReady(.afterStartup, presented: true, settled: true, suppressed: false))
+    }
+
+    func testLaunchPreloadEntryPointsSanitizeEnvironmentBeforeStartingPreloads() {
+        let saved = ExactLaunch.preloadEntry
+        defer { ExactLaunch.preloadEntry = saved }
+
+        var events: [String] = []
+        var entry = ExactLaunch.PreloadEntry()
+        entry.sanitize = { events.append("sanitize") }
+        entry.begin = { _ in events.append("begin") }
+        entry.launched = { _ in events.append("launched") }
+        entry.opened = { events.append("opened") }
+        ExactLaunch.preloadEntry = entry
+
+        let launch = ExactLaunch()
+        launch.main()
+        XCTAssertEqual(events, ["sanitize", "begin"])
+
+        events.removeAll()
+        launch.delegateInit()
+        XCTAssertEqual(events, ["sanitize", "launched"])
+
+        events.removeAll()
+        launch.opened()
+        XCTAssertEqual(events, ["sanitize", "opened"])
+
+        events.removeAll()
+        ExactLaunch.beginPreloads()
+        XCTAssertEqual(events, ["sanitize", "begin"])
+    }
+
+    func testBakedCompatReadsWithoutPostingToOwner() throws {
+        let jobsBefore = Owner.shared.jobsAsked
+        let bytes = Runtime.bakedCompat()
+        let json = try XCTUnwrap(try JSONSerialization.jsonObject(with: bytes) as? [String: Any])
+        XCTAssertNotNil(json["id"])
+        XCTAssertEqual(Owner.shared.jobsAsked, jobsBefore, "bakedCompat must read on the calling thread without using Owner.shared")
     }
 }

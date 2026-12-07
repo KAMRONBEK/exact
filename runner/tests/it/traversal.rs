@@ -249,3 +249,147 @@ fn a_push_over_a_replace_names_the_shown_visits_whole_location() {
     let second_a = r.take_router_change().unwrap();
     assert_eq!((second_a.top, second_a.scroll), (5, false));
 }
+
+/// On the web, `go` outside a traversal follows without popping to a visit beneath, decided from
+/// `BootPlatform::host` before first settlement with no side effect from `set_module_target`, while
+/// owned and unowned traversals and `back(nav)` keep their return rules (LLP 1038 §3, LLP 1115.000 D4.3).
+#[test]
+fn on_the_web_go_follows_unless_answering_a_traversal_and_decides_at_boot() {
+    let plan = contract::compile(
+        r#"routes nav
+  tab home "/"
+    t "/t/:id"
+      details "/t/:id/details"
+  tab search "/search"
+
+component App
+  state probe = depth(go(nav, "/"))
+  action follow(url: string)
+    nav = go(nav, url)
+  action pop
+    nav = back(nav)
+  action pick(tab: string)
+    nav = select(nav, tab)
+  view
+    text `${probe}`
+"#,
+    )
+    .unwrap();
+    let boot_on = |platform: exact_runner::page::Platform, loc: &str| {
+        platform.boot(|| {
+            Runner::boot(
+                plan.clone(),
+                Data,
+                Kernel::with_monospace(),
+                Default::default(),
+                loc,
+            )
+            .unwrap()
+        })
+    };
+    let urls = |r: &Runner<Data>| -> Vec<String> {
+        let Some(Value::Record(router)) = r.slot("nav") else {
+            panic!("missing nav");
+        };
+        let tab_name = router[0].as_str().unwrap();
+        let Value::List(tabs) = &router[1] else {
+            panic!("tabs");
+        };
+        tabs.iter()
+            .find_map(|t| {
+                let Value::Record(t) = t else { return None };
+                if t[0].as_str()? != tab_name {
+                    return None;
+                }
+                let Value::List(stack) = &t[1] else {
+                    return None;
+                };
+                Some(
+                    stack
+                        .iter()
+                        .map(|e| match e {
+                            Value::Record(f) => f[2].as_str().unwrap().to_owned(),
+                            _ => panic!("entry"),
+                        })
+                        .collect(),
+                )
+            })
+            .unwrap()
+    };
+    let tab_of = |r: &Runner<Data>| -> String {
+        let Some(Value::Record(router)) = r.slot("nav") else {
+            panic!("missing nav");
+        };
+        router[0].as_str().unwrap().to_owned()
+    };
+
+    // Boot-time expression evaluates `go` under web policy BEFORE first settlement.
+    let mut r = boot_on(exact_runner::page::Platform::Web, "/t/1/details");
+    assert_eq!(r.slot("probe"), Some(&Value::Number(4.0)));
+    // A link or action `go` to a visit beneath adds a fresh visit instead of popping.
+    r.act("follow", vec![Value::str("/")]).unwrap();
+    assert!(r.host_go("/t/1", None).unwrap().is_some());
+    assert_eq!(urls(&r), ["/", "/t/1", "/t/1/details", "/", "/t/1"]);
+    // The top's own location adds nothing, and another tab's top is selected.
+    r.take_router_change();
+    r.act("follow", vec![Value::str("/t/1")]).unwrap();
+    assert!(r.take_router_change().is_none());
+    r.act("follow", vec![Value::str("/search")]).unwrap();
+    assert_eq!((tab_of(&r).as_str(), urls(&r).len()), ("search", 1));
+    r.act("pick", vec![Value::str("home")]).unwrap();
+    // Changing module target never overrides the boot-time web routing policy.
+    r.set_module_target("macos");
+    r.act("follow", vec![Value::str("/t/1/details")]).unwrap();
+    assert_eq!(
+        urls(&r),
+        ["/", "/t/1", "/t/1/details", "/", "/t/1", "/t/1/details"]
+    );
+    // An owned traversal restores its stamped visit by id.
+    let before = ids(&r);
+    let stamp = Traversal {
+        delivery: 1,
+        source: *before.last().unwrap(),
+        visit: Some(before[2]),
+        tab: "home".into(),
+        location: "/t/1/details".into(),
+        beneath: vec![
+            (before[0], Some("/".into())),
+            (before[1], Some("/t/1".into())),
+        ],
+    };
+    assert!(r.host_go("/t/1/details", Some(&stamp)).unwrap().is_some());
+    assert_eq!(ids(&r), before[..3]);
+    // Redirecting an owned traversal to another URL (even one beneath) follows instead of popping.
+    let redirect = Traversal {
+        delivery: 2,
+        source: before[2],
+        visit: Some(before[1]),
+        tab: "home".into(),
+        location: "/t/1".into(),
+        beneath: vec![(before[0], Some("/".into()))],
+    };
+    assert!(r.host_go("/", Some(&redirect)).unwrap().is_some());
+    assert_eq!(urls(&r), ["/", "/t/1", "/t/1/details", "/"]);
+    // An unowned reload traversal (no visit id) to its matching URL still pops by URL.
+    let top_now = *ids(&r).last().unwrap();
+    let unowned = Traversal {
+        delivery: 3,
+        source: top_now,
+        visit: None,
+        tab: String::new(),
+        location: "/t/1".into(),
+        beneath: Vec::new(),
+    };
+    assert!(r.host_go("/t/1", Some(&unowned)).unwrap().is_some());
+    assert_eq!(urls(&r), ["/", "/t/1"]);
+    // `back(nav)` still pops on the web.
+    r.act("pop", vec![]).unwrap();
+    assert_eq!(urls(&r), ["/"]);
+
+    // Native hosts keep `go`'s URL pop at boot and afterward, unaffected by `set_module_target("web")`.
+    let mut native = boot_on(exact_runner::page::Platform::Macos, "/t/1/details");
+    assert_eq!(native.slot("probe"), Some(&Value::Number(1.0)));
+    native.set_module_target("web");
+    native.act("follow", vec![Value::str("/t/1")]).unwrap();
+    assert_eq!(urls(&native), ["/", "/t/1"]);
+}

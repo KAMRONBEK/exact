@@ -74,7 +74,7 @@ extension Presenter {
             stickies.reset(); fixedOverlay.reset(); tableGrid.reset(); svg?.reset(); boxAnimations.reset(); boxFilters?.reset(); canvas2d.reset(); glassGroups.reset()
             popoverEvents.reset(); anchorChanges.reset()
 
-            scrollers.removeAll(); pendingScrolls.removeAll(); snapOwed.removeAll(); materialNodes.removeAll(); oneAxisClips.removeAll(); contextNodes.removeAll(); contextAnchors.removeAll()
+            scrollers.removeAll(); pendingScrolls.removeAll(); scrollFitOwed.removeAll(); snapOwed.removeAll(); materialNodes.removeAll(); oneAxisClips.removeAll(); contextNodes.removeAll(); contextAnchors.removeAll()
             for entry in awaitingFrame { entry.view?.awaitingShown = false }
             geometryApplied.removeAll(); placedAnew.removeAll(); gridMoved.removeAll(); awaitingFrame.removeAll()
             announcedModal = nil; modalViews.removeAllObjects()
@@ -151,6 +151,7 @@ extension Presenter {
         if !flightHost.isEmpty { flightHost.batchApplied() }
         glassGroups.reconcile()
         if !contextNodes.isEmpty { positionContexts() }
+        if owners.needsScrollerWrite { owners.writeScrollers() }
         applying = false
         if spatial, !fixedGradients.allObjects.isEmpty { reaimFixedGradients() }
         if let boxFilters, !boxFilters.isEmpty { boxFilters.render() }
@@ -166,6 +167,15 @@ extension Presenter {
         if spatial { textSelection.batchEnded() }
         #endif
         return true
+    }
+
+    /// Fits each plain scroll view whose frame or content changed in the batch once all frames,
+    /// content extents, and reaches stand, so `fitScroll` never sees torn geometry mid-batch.
+    func flushScrollFits() {
+        guard !scrollFitOwed.isEmpty else { return }
+        let ids = scrollFitOwed
+        scrollFitOwed.removeAll(keepingCapacity: true)
+        for id in ids { views[id]?.fitScroll() }
     }
 }
 #endif

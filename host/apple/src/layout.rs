@@ -194,6 +194,8 @@ impl<D: DataSource> Host<D> {
             !receipt.updated.is_empty() || !receipt.flow_changed.is_empty();
         self.pending_layout
             .extend(receipt.updated.iter().chain(&receipt.flow_changed).copied());
+        self.pending_restyle
+            .extend(receipt.restyled.iter().copied());
         self.svg
             .note_layout_updated(self.runner.kernel(), &receipt.updated);
     }
@@ -223,6 +225,8 @@ impl<D: DataSource> Host<D> {
     /// frames and scroll content sizes that changed. One that fails is
     /// owed (`layout_owed`) until one succeeds.
     pub(super) fn layout(&mut self, batch: &mut Batch) -> Result<(), String> {
+        // Bind the session's role scope before reading styles across host crossings (LLP 1121 stage 5).
+        let _roles = self.runner.bind_roles();
         // Before the pass, which emits the frames of what the re-send queues
         self.send_bar_text(batch);
         let laid = self.layout_pass(batch);
@@ -276,7 +280,6 @@ impl<D: DataSource> Host<D> {
                     }),
             );
         let (w, h) = self.viewport;
-        let environment = self.runner.kernel().env();
         for root in self.runner.roots() {
             // A miss has filled its cache on main before returning. Re-run
             // silently, collecting both receipts so a final unchanged frame
@@ -311,18 +314,14 @@ impl<D: DataSource> Host<D> {
                 }
             }
         }
-        if environment != self.runner.kernel().env() {
-            let readers: Vec<_> = self
-                .preorder()
+        if !self.pending_restyle.is_empty() {
+            let mut restyled: Vec<_> = std::mem::take(&mut self.pending_restyle)
                 .into_iter()
-                .filter(|&id| {
-                    self.runner
-                        .kernel()
-                        .node(id)
-                        .is_some_and(|node| exact_kernel::uses_env(node.style))
-                })
+                .filter_map(|key| self.runner.kernel().node_by_key(key).map(|n| n.id))
                 .collect();
-            for id in readers {
+            restyled.sort_unstable();
+            restyled.dedup();
+            for id in restyled {
                 self.update(id, batch);
             }
             self.emit_paragraphs(batch);
@@ -649,7 +648,10 @@ impl<D: DataSource> Host<D> {
             .font_hook
             .as_ref()
             .is_some_and(|(_, _, installed)| self.runner.runtime_font_count() != *installed);
-        let owed = self.layout_owed || self.layout_withheld || !self.pending_layout.is_empty();
+        let owed = self.layout_owed
+            || self.layout_withheld
+            || !self.pending_layout.is_empty()
+            || !self.pending_restyle.is_empty();
         // A geometry resource the commit woke reads a report only against a layout after it
         let facts = committed && self.runner.facts_owe_layout();
         if owed || fonts || facts || (committed && self.native_mode()) {

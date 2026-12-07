@@ -161,6 +161,9 @@ pub trait Routing {
     fn traversed(&self, value: &Value) -> Option<exact_route::Traversed>;
     /// A refused commit's navigation goes with it.
     fn forget_activation(&self);
+    /// Whether this runner boots on a web host (`BootPlatform::host`), where
+    /// ordinary `go` follows without popping to a visit beneath (LLP 1115.000 D4.3).
+    fn set_web(&mut self, web: bool);
 }
 
 /// The plan's router, if it declares one (LLP 1038 D2): what a host that
@@ -244,6 +247,7 @@ pub struct RouterContext {
     /// The launch was rooted (LLP 1030.004 D2): a launch or relaunch opens
     /// the location's screen alone, and only the tabs selected are retained.
     rooted: bool,
+    pub(super) web: bool,
 }
 
 /// One router value, validated, and what has been read of it.
@@ -329,31 +333,8 @@ impl RouterContext {
             share_file_tokens: RefCell::new(std::collections::BTreeMap::new()),
             claims: RefCell::new(crate::time::launch_claims()),
             rooted: crate::time::launch_rooted(),
+            web: false,
         }))
-    }
-
-    fn entry(&self, value: &Value) -> Option<Entry> {
-        let v = record(value)?;
-        if v.len() != 6 {
-            return None;
-        }
-        let params = record(&v[4])?;
-        if params.len() != self.param_names.len() {
-            return None;
-        }
-        Some(Entry {
-            id: integer(&v[0])?,
-            name: v[1].as_str()?.into(),
-            url: v[2].as_str()?.into(),
-            tab: v[3].as_str()?.into(),
-            params: self
-                .param_names
-                .iter()
-                .zip(params)
-                .map(|(name, value)| Some((name.clone(), value.as_str()?.to_owned())))
-                .collect::<Option<_>>()?,
-            fragment: v[5].as_str()?.into(),
-        })
     }
 
     fn router(&self, value: &Value) -> Option<Router> {
@@ -1027,6 +1008,10 @@ impl Routing for RouterContext {
     fn forget_activation(&self) {
         self.navigations.borrow_mut().clear();
         self.traversals.borrow_mut().clear();
+    }
+
+    fn set_web(&mut self, web: bool) {
+        self.web = web;
     }
 
     fn take_refusals(&self) -> Vec<String> {

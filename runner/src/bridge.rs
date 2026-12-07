@@ -409,7 +409,20 @@ pub fn set_plan_style(
     // @ref LLP 1095 D4 — the plan's theme, for a colour that names an entry.
     let _theme = (!plan.theme.is_empty() && matches!(value, exact_plan::str_value!()))
         .then(|| exact_kernel::style::theme::bind(&theme_table(plan)));
-    set_style(patch, id, value, plan.stacks.len())
+    match set_style(patch, id, value, plan.stacks.len()) {
+        // @ref LLP 1095 D10 — no row's grammar reads `color-mix()`: retry a
+        // run-time string once with opaque `in srgb` mixes resolved.
+        Err(refused @ BridgeError::Style(_)) => value
+            .as_str()
+            .and_then(exact_kernel::style::color_mix::resolve_layers)
+            .and_then(|(mixed, layers)| {
+                exact_kernel::gradient::with_modern_schemes(layers, || {
+                    set_style(patch, id, &Value::str(&mixed), plan.stacks.len()).ok()
+                })
+            })
+            .ok_or(refused),
+        styled => styled,
+    }
 }
 
 /// The full app tuple `text`'s pins (`axis=value`, space- or comma-
@@ -1464,3 +1477,7 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "bridge_color_mix_tests.rs"]
+mod color_mix_tests;

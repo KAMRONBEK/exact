@@ -292,8 +292,11 @@ final class NativeListScrollIOSTests: GroupedListFixture {
     }
 
     func testPaddingIsContentRoomInLogicalScrollMetrics() throws {
-        let p = presenter(height: 180, handlers: ["scroll"]) { self.model() }
+        let p = presenter(height: 180, handlers: ["scroll"], inController: true) { self.model() }
+        p.viewport.frame = CGRect(x: 0, y: 100, width: 402, height: 600)
+        window.layoutIfNeeded()
         let owner = try XCTUnwrap(p.views[1]), l = try list(p)
+        owner.more.scrollTerms = ScrollTerms(); owner.writeTerms()
         var events: [[Double]] = [], facts: [(UInt32?, Double)] = []
         p.onScroll = { _, values in events.append(values) }
         p.onScrolled = { id, _, top in facts.append((id, top)) }
@@ -343,8 +346,11 @@ final class NativeListScrollIOSTests: GroupedListFixture {
     }
 
     func testChangingTopPaddingKeepsTheNativeReaderAndPublishesItsNewLogicalOffset() throws {
-        let p = presenter(height: 180, handlers: ["scroll"]) { self.model() }
+        let p = presenter(height: 180, handlers: ["scroll"], inController: true) { self.model() }
+        p.viewport.frame = CGRect(x: 0, y: 100, width: 402, height: 600)
+        window.layoutIfNeeded()
         let owner = try XCTUnwrap(p.views[1]), l = try list(p)
+        owner.more.scrollTerms = ScrollTerms(); owner.writeTerms()
         var facts: [Double] = [], events: [[Double]] = []
         p.onScrolled = { id, _, top in if id == 1 { facts.append(top) } }
         p.onScroll = { _, values in events.append(values) }
@@ -675,7 +681,11 @@ final class NativeListScrollIOSTests: GroupedListFixture {
     }
 
     func testRevealingACarriedRowDoesNotReserveContentPaddingForAKeyboard() throws {
-        let p = presenter(height: 180) { self.model(custom: true) }
+        let p = presenter(height: 180, inController: true) { self.model(custom: true) }
+        p.viewport.frame = CGRect(x: 0, y: 100, width: 402, height: 600)
+        window.layoutIfNeeded()
+        let owner = try XCTUnwrap(p.views[1])
+        owner.more.scrollTerms = ScrollTerms(); owner.writeTerms()
         p.apply(wireBatch([["op": "style", "id": 1, "style": ["overflow_y": "scroll", "padding_bottom": 83.0]],
                            contentOp(1, 402, 180, padding: [0, 0, 83, 0]),
                            ["op": "props", "id": 1, "set": ["scrollTop": "99999"]]]))

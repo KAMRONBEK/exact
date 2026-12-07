@@ -41,7 +41,7 @@ extension GroupedCell {
             }
             // The row's background insets, which UIKit gave the cell's ground before this ran, on the ground it shows
             if let insets = (cell as? GroupedCell)?.listInsets.background { ground.backgroundInsets = insets }
-            (cell as? GroupedCell)?.ground = ground
+            cell.backgroundConfiguration = ground
             cell.contentConfiguration = shown
             ActivePresentation.apply(style, to: cell.layer, down: down, origin: NodeView.resolveTransformOrigin(style, in: cell.bounds))
         }
@@ -79,8 +79,7 @@ extension GroupedListHost {
             guard let row = list.rows[node.id] else { continue }
             guard GroupedListView.pressIsCells(row, node), let cell = list.cell(node.id) as? UICollectionViewListCell else { return nil }
             if list.sidebar { return LiftTarget.backgroundShape(of: cell, insets: (cell as? GroupedCell)?.listInsets.background) }
-            // A plain list's row lifts with its ground across the side band, as UIKit's cell under the safe area does
-            return (cell as? GroupedCell)?.groundPath
+            return nil
         }
         #endif
         return nil

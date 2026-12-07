@@ -14,6 +14,8 @@ final class SharedStoreRefresh {
     /// Protected-data unlock observer so unreadable Keychain secrets refresh on first unlock (#2383).
     var protectedDataObserver: NSObjectProtocol?
     #endif
+    /// Protected data became available while a boot was in flight or while a refresh could not complete.
+    var pendingUnlockRefresh = false
     var observing = false
     private var drawn = false
     private var reloads: [() -> Void] = []
@@ -62,16 +64,20 @@ extension ExactApp {
                 object: nil,
                 queue: .main
             ) { [weak self] _ in
-                self?.refreshStore(retryOnly: false) { _ in }
+                self?.protectedDataBecameAvailable()
             }
         }
         #endif
         let writtenKinds = kinds ?? Bundle.main.infoDictionary?["ExactWidgetKinds"] as? [String]
         sharedStore.observer = WidgetLink.publication?.observeStore(root: root, appID: appID, kinds: kinds, foreground: foreground, needsRefresh: { [weak self] in
-            self?.sessions.contains { $0.booted && $0.state != .destroyed && $0.storeRefresh.pending } ?? false
+            guard let self else { return false }
+            return self.sharedStore.pendingUnlockRefresh || self.sessions.contains { $0.booted && $0.state != .destroyed && $0.storeRefresh.pending }
         }) { [weak self] retryOnly, finished in
             guard let self else { finished(true); return }
+            let hadPendingUnlock = self.sharedStore.pendingUnlockRefresh
+            if hadPendingUnlock { self.sharedStore.pendingUnlockRefresh = false }
             let after = { (success: Bool) in
+                if hadPendingUnlock && !success { self.sharedStore.pendingUnlockRefresh = true }
                 if success {
                     self.sharedStore.reloadWhenQuiet {
                         MainActor.assumeIsolated {
@@ -81,16 +87,55 @@ extension ExactApp {
                 }
                 finished(success)
             }
-            self.refreshStore(retryOnly: retryOnly, completion: after)
+            self.refreshStore(retryOnly: retryOnly && !hadPendingUnlock, completion: after)
         }
     }
 
-    /// Every live window finishes its refresh before timelines reload.
+    private var hasBootingSessions: Bool {
+        sessions.contains { $0.bootInFlight && $0.state != .destroyed }
+    }
+
+    /// Protected data became available: refresh booted sessions now, or keep
+    /// the refresh armed until in-flight boots and store activation complete.
+    package func protectedDataBecameAvailable() {
+        sharedStore.pendingUnlockRefresh = true
+        replayUnlockRefreshIfNeeded()
+    }
+
+    private func replayUnlockRefreshIfNeeded() {
+        guard sharedStore.pendingUnlockRefresh else { return }
+        sharedStore.pendingUnlockRefresh = false
+        refreshStore(retryOnly: false) { [weak self] success in
+            guard let self else { return }
+            if !success { self.sharedStore.pendingUnlockRefresh = true }
+        }
+    }
+
+    /// Re-check the shared store observer (and any deferred unlock refresh) once
+    /// an in-flight boot finishes or store activation clears a pending refresh,
+    /// so a widget write or unlock arriving during boot is never lost.
+    func sessionBootSettled() {
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            let replayedUnlock = self.sharedStore.pendingUnlockRefresh
+            self.replayUnlockRefreshIfNeeded()
+            if replayedUnlock && self.sharedStore.pendingUnlockRefresh { return }
+            if let observer = self.sharedStore.observer {
+                WidgetLink.publication?.checkStore(observer)
+            }
+        }
+    }
+
+    /// Every live window finishes its refresh before timelines reload. When any
+    /// session has an asynchronous boot in flight, booted sessions still refresh
+    /// now while `completion(false)` holds the observer's counter until every
+    /// in-flight boot settles (`sessionBootSettled`).
     package func refreshStore(retryOnly: Bool = false, completion: @escaping (Bool) -> Void) {
         let active = sessions.filter { $0.booted && $0.state != .destroyed }
+        let awaitingBoot = hasBootingSessions
         var remaining = active.count
-        var success = true
-        guard remaining > 0 else { completion(true); return }
+        var success = !awaitingBoot
+        guard remaining > 0 else { completion(success); return }
         for session in active {
             session.refreshSharedStore(retryOnly: retryOnly) { refreshed in
                 success = success && refreshed
@@ -150,6 +195,12 @@ extension ExactSession {
         }
     }
 
+    func recordStoreRefresh(_ batch: Batch) {
+        let wasPending = storeRefresh.pending
+        storeRefresh.record(batch)
+        if wasPending && !storeRefresh.pending { app.sessionBootSettled() }
+    }
+
     func refreshSharedStore(retryOnly: Bool = false, attempts: Int = 3, completion: @escaping (Bool) -> Void) {
         guard state != .destroyed else { completion(true); return }
         let retry = { [weak self] in
@@ -167,8 +218,11 @@ extension ExactSession {
             // seq belongs to optional work measurement. A timer-only commit
             // still carries scheduling state and must reach apply.
             if !batch.unchanged { apply(batch) }
+            let ok = batch.error == nil && !batch.storeActivationPending
+            let wasPending = storeRefresh.pending
             storeRefresh.record(batch)
-            completion(batch.error == nil && !batch.storeActivationPending)
+            completion(ok)
+            if wasPending && !storeRefresh.pending { app.sessionBootSettled() }
         }, cancelled: retry)
     }
 }

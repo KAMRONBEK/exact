@@ -31,17 +31,72 @@ impl SecretBackend {
 /// The shared App Group container and its app identifier when the signed host
 /// supplies one for either the installed bundle identity or the baked `app_id`.
 pub(super) fn group_identity(app_id: &str) -> Option<(std::path::PathBuf, String)> {
+    #[cfg(target_vendor = "apple")]
+    let bundle = || crate::defaults::bundle_app_group().map(|g| (g.root, g.app_id));
+    #[cfg(not(target_vendor = "apple"))]
+    let bundle = || None;
+    group_identity_with(
+        app_id,
+        &crate::install_id(app_id),
+        std::env::var("EXACT_APP_GROUP_APP").ok(),
+        std::env::var_os("EXACT_APP_GROUP_ROOT").map(std::path::PathBuf::from),
+        bundle,
+    )
+}
+
+fn group_identity_with(
+    app_id: &str,
+    install_id: &str,
+    env_app: Option<String>,
+    env_root: Option<std::path::PathBuf>,
+    bundle: impl FnOnce() -> Option<(std::path::PathBuf, String)>,
+) -> Option<(std::path::PathBuf, String)> {
     if app_id.is_empty() {
         return None;
     }
-    let group_app = std::env::var("EXACT_APP_GROUP_APP").ok()?;
-    if group_app != app_id && group_app != crate::install_id(app_id) {
+    // Explicit environment overrides (used by tests) take precedence over the
+    // main bundle's App Group so isolated fixtures never touch real containers.
+    if let Some(group_app) = env_app {
+        if group_app != app_id && group_app != install_id {
+            return None;
+        }
+        let root = env_root.filter(|p| p.is_absolute())?;
+        return Some((root, group_app));
+    }
+    let (root, group_app) = bundle()?;
+    if !root.is_absolute() || (group_app != app_id && group_app != install_id) {
         return None;
     }
-    let root = std::env::var_os("EXACT_APP_GROUP_ROOT")
-        .map(std::path::PathBuf::from)
-        .filter(|p| p.is_absolute())?;
     Some((root, group_app))
+}
+
+/// Whether this process publishes widget store change pings for `group_app`.
+pub(super) fn widget_writer_enabled(group_app: &str) -> bool {
+    #[cfg(target_vendor = "apple")]
+    let bundle = || crate::defaults::bundle_app_group().map(|g| (g.app_id, g.writer));
+    #[cfg(not(target_vendor = "apple"))]
+    let bundle = || None;
+    widget_writer_enabled_with(
+        group_app,
+        std::env::var("EXACT_WIDGET_WRITER").ok(),
+        std::env::var_os("EXACT_APP_GROUP_APP").is_some(),
+        bundle,
+    )
+}
+
+fn widget_writer_enabled_with(
+    group_app: &str,
+    env_writer: Option<String>,
+    has_env_group: bool,
+    bundle: impl FnOnce() -> Option<(String, bool)>,
+) -> bool {
+    if let Some(writer) = env_writer {
+        return writer == group_app;
+    }
+    if has_env_group {
+        return false;
+    }
+    bundle().is_some_and(|(app_id, writer)| writer && app_id == group_app)
 }
 
 pub(super) fn secret_namespace(app: &str) -> Namespace {
@@ -235,5 +290,110 @@ fn clear_retired_locked_store(bindings: &ibex2::host::Bindings, app_id: &str, pl
                 let _ = bindings.kv.delete(RECORDS, &name);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{group_identity_with, widget_writer_enabled_with};
+    use std::path::PathBuf;
+
+    #[test]
+    fn group_identity_prefers_env_override_and_rejects_non_absolute_paths() {
+        let env_root = PathBuf::from("/tmp/test-group");
+        let bundle_root = PathBuf::from("/Library/Group/bundle");
+        assert_eq!(
+            group_identity_with(
+                "com.example.app",
+                "com.example.installed",
+                Some("com.example.app".into()),
+                Some(env_root.clone()),
+                || Some((bundle_root.clone(), "com.example.app".into())),
+            ),
+            Some((env_root, "com.example.app".into()))
+        );
+        // An explicit env app with a relative or empty root must not fall back to the bundle.
+        assert_eq!(
+            group_identity_with(
+                "com.example.app",
+                "com.example.installed",
+                Some("com.example.app".into()),
+                Some(PathBuf::from("relative/group")),
+                || Some((bundle_root.clone(), "com.example.app".into())),
+            ),
+            None
+        );
+        assert_eq!(
+            group_identity_with(
+                "com.example.app",
+                "com.example.installed",
+                Some(String::new()),
+                Some(PathBuf::from("/tmp/test-group")),
+                || Some((bundle_root.clone(), "com.example.app".into())),
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn group_identity_falls_back_to_bundle_group_for_app_or_install_id() {
+        let bundle_root = PathBuf::from("/Library/Group/bundle");
+        assert_eq!(
+            group_identity_with(
+                "com.example.app",
+                "com.example.installed",
+                None,
+                None,
+                || Some((bundle_root.clone(), "com.example.installed".into())),
+            ),
+            Some((bundle_root.clone(), "com.example.installed".into()))
+        );
+        assert_eq!(
+            group_identity_with(
+                "com.example.app",
+                "com.example.installed",
+                None,
+                None,
+                || Some((bundle_root, "com.other.app".into())),
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn widget_writer_uses_env_override_else_bundle_without_leaking_across_env_group() {
+        // Explicit env writer overrides everything.
+        assert!(widget_writer_enabled_with(
+            "com.example.app",
+            Some("com.example.app".into()),
+            true,
+            || Some(("com.example.app".into(), false)),
+        ));
+        assert!(!widget_writer_enabled_with(
+            "com.example.app",
+            Some(String::new()),
+            true,
+            || Some(("com.example.app".into(), true)),
+        ));
+        // Env-overridden App Group without EXACT_WIDGET_WRITER stays non-writer.
+        assert!(!widget_writer_enabled_with(
+            "com.example.app",
+            None,
+            true,
+            || Some(("com.example.app".into(), true)),
+        ));
+        // Production bundle without env overrides follows ExactWidgetKinds presence.
+        assert!(widget_writer_enabled_with(
+            "com.example.app",
+            None,
+            false,
+            || Some(("com.example.app".into(), true)),
+        ));
+        assert!(!widget_writer_enabled_with(
+            "com.example.app",
+            None,
+            false,
+            || Some(("com.example.app".into(), false)),
+        ));
     }
 }

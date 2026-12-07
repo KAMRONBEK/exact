@@ -1989,10 +1989,12 @@ name = "exact-data-host"
 version = "0.1.0"
 dependencies = [
  "exact-data",
+ "exact-js-value",
  "exact-plan",
  "exact-runner",
  "ibex2",
  "ibex2-sqlite",
+ "libc",
  "serde_json",
 ]
 

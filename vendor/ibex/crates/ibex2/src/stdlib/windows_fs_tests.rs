@@ -543,3 +543,21 @@ fn rename_keeps_both_distinct_parents_after_destination_replacement() {
     assert!(!f.root.join("outside/file").exists());
     fs::remove_dir(f.root.join("data/to")).unwrap();
 }
+
+#[test]
+fn read_range_returns_typed_eisdir_for_directories() {
+    let f = Fixture::new();
+    fs::create_dir(f.root.join("data/subdir")).unwrap();
+    for dir in ["data", "data/subdir"] {
+        for range in [&b"0 0"[..], &b"0 4"[..]] {
+            let err = f
+                .call(FsOp::ReadRange, dir, None, Some(range))
+                .unwrap_err()
+                .to_string();
+            assert!(
+                err.ends_with("(filesystem code EISDIR)"),
+                "{dir} {range:?}: {err}"
+            );
+        }
+    }
+}

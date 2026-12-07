@@ -66,6 +66,7 @@ extension ExactSession {
         runtime.setProfileResolver(app.resolver)
         let box = LaunchPreboot(size: size, insets: insets, started: started, checkpoint: cp)
         launchPreboot = box
+        bootInFlight = true
         runtime.startBoot(width: size.width, height: size.height) { batch, svg, early in
             box.result = (batch, svg, early)
         }
@@ -86,6 +87,7 @@ extension ExactSession {
         Owner.shared.sync {}
         guard let (batch, svg, early) = box.result else {
             _ = ApplyProfile.end()
+            if bootInFlight { bootInFlight = false; app.sessionBootSettled() }
             return nil
         }
         runtime.finishIslands(svg: svg, evaluatesFromDraw: early)

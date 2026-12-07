@@ -4,9 +4,12 @@ import XCTest
 @testable import ExactKit
 
 /// What UIKit's own tab bar does under `tabBarMinimizeBehavior = .onScrollDown`, with no Exact in it: a tab bar
-/// controller, a navigation controller and a route holding one scroll view. A finger's scroll down minimizes the bar
-/// whether the scroll view fills the route and is registered on its edges or lies away from both edges with none
-/// registered. The bar's frame and the route's bottom safe area stay as they were; a scroll written in code
+/// controller, a navigation controller and a route holding a scroll view. UIKit observes `contentScrollView(for: .bottom)`
+/// or, when nil, walks `subviews.first` recursively: so a finger's scroll down minimizes the bar when the scroll view
+/// fills the route and is registered on both edges, when it lies away from both edges as the sole subview (`subviews[0]`),
+/// and when a sibling precedes it in `subviews` and the route registers it on `.bottom` (which keeps `adjustedContentInset`
+/// zero and a large title uncollapsed); when a sibling precedes it with nothing registered, UIKit's heuristic misses it
+/// and the bar stays whole. The bar's frame and the route's bottom safe area stay as they were; a scroll written in code
 /// minimizes nothing.
 final class UIKitTabMinimizeFactsIOSTests: XCTestCase {
     private var window: UIWindow?
@@ -19,7 +22,13 @@ final class UIKitTabMinimizeFactsIOSTests: XCTestCase {
         }
         let touch = try TouchRunner(self)
         defer { touch.connection.cancel() }
-        for registered in [true, false] {
+        enum Case {
+            case registeredFilling
+            case soleSubviewMiddle
+            case afterSiblingUnregistered
+            case afterSiblingRegisteredBottom
+        }
+        for shape in [Case.registeredFilling, .soleSubviewMiddle, .afterSiblingUnregistered, .afterSiblingRegisteredBottom] {
             let route = UIViewController()
             route.title = "Route"
             route.view.backgroundColor = .systemBackground
@@ -41,11 +50,20 @@ final class UIKitTabMinimizeFactsIOSTests: XCTestCase {
             let scroll = UIScrollView()
             scroll.contentSize = CGSize(width: 100, height: 4000)
             let bounds = route.view.bounds
-            scroll.frame = registered ? bounds : CGRect(x: 0, y: 250, width: bounds.width, height: 300)
+            scroll.frame = shape == .registeredFilling ? bounds : CGRect(x: 0, y: 250, width: bounds.width, height: 300)
+            if shape == .afterSiblingUnregistered || shape == .afterSiblingRegisteredBottom {
+                route.view.addSubview(UIView(frame: CGRect(x: 0, y: 120, width: bounds.width, height: 120)))
+            }
             route.view.addSubview(scroll)
-            if registered { route.setContentScrollView(scroll, for: [.top, .bottom]) }
-            let what = registered ? "registered on both edges" : "away from the edges, none registered"
-            waitFor("the window receives touches") { Agent.frontRefusal(window) == nil }
+            if shape == .registeredFilling { route.setContentScrollView(scroll, for: [.top, .bottom]) }
+            if shape == .afterSiblingRegisteredBottom { route.setContentScrollView(scroll, for: .bottom) }
+            let what = switch shape {
+            case .registeredFilling: "registered on both edges"
+            case .soleSubviewMiddle: "away from the edges as sole subview, none registered"
+            case .afterSiblingUnregistered: "away from the edges after a sibling, none registered"
+            case .afterSiblingRegisteredBottom: "away from the edges after a sibling, registered on bottom"
+            }
+            touch.waitForWindow(window)
             let bar = tabs.tabBar.frame, bottom = route.view.safeAreaInsets.bottom
             XCTAssertEqual(tabBarMinimized(tabs.tabBar), false, what)
             // A scroll written in code minimizes nothing
@@ -55,10 +73,21 @@ final class UIKitTabMinimizeFactsIOSTests: XCTestCase {
             XCTAssertEqual(tabBarMinimized(tabs.tabBar), false, "\(what): a scroll written in code")
             scroll.setContentOffset(start, animated: false)
             try touch.drag(in: window, fromY: 520, toY: 280)
-            waitFor("\(what): a finger's scroll down minimizes the bar", cap: 5) { tabBarMinimized(tabs.tabBar) == true }
+            if shape == .afterSiblingUnregistered {
+                RunLoop.main.run(until: Date().addingTimeInterval(1.0))
+                XCTAssertGreaterThan(scroll.contentOffset.y + scroll.adjustedContentInset.top, 100, what)
+                XCTAssertEqual(tabBarMinimized(tabs.tabBar), false, "\(what): UIKit's heuristic misses a scroll view after a sibling")
+            } else {
+                waitFor("\(what): a finger's scroll down minimizes the bar", cap: 5) { tabBarMinimized(tabs.tabBar) == true }
+                if shape == .afterSiblingRegisteredBottom {
+                    XCTAssertEqual(scroll.adjustedContentInset, .zero, "\(what): bottom registration adds no inset away from the bar")
+                }
+            }
             XCTAssertEqual(tabs.tabBar.frame, bar, "\(what): the bar's frame stays")
             XCTAssertEqual(route.view.safeAreaInsets.bottom, bottom, "\(what): the route's bottom safe area stays")
             window.isHidden = true
+            window.rootViewController = nil
+            window.windowScene = nil
         }
     }
 }

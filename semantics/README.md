@@ -503,10 +503,12 @@ DIVERGE apps/counter/app.contract: increments
 
 `OUTSIDE` means the semantics doesn't model a construct the app uses
 ("What the semantics leaves out"), not that something is wrong. `NOTE`
-means a test's `expect` fails against the seeded oracle's data instead of
-the app's own. If an authored run installs an `answer source` or asks the
-oracle nothing, a false expectation, refused boot or poisoned step prints
-`FAIL` and fails verification. The refusal census includes the boot of a test
+means a test's `expect` fails because the run read the seeded oracle's data
+or a source verify leaves unanswered (a package name whose implementation
+answers under the agent, or a declared source's request). If an authored run
+installs an `answer source`, or asks neither the seeded oracle nor a source
+verify leaves unanswered, a false expectation, refused boot or poisoned step
+prints `FAIL` and fails verification. The refusal census includes the boot of a test
 whose first step cannot be delivered. Verify reports list refusals with their
 source sites. Lean and JS compare the complete steps before a list refusal
 (LLP 1151 D2, D5). `--types` also runs the Lean checker on the program.

@@ -1089,12 +1089,14 @@ for (const engine of ['chromium', 'webkit']) {
     const page = await open(engine);
     try {
       const [home, a1, b, a2, c] = await duplicates(page);
-      // The handler moves the focus instead of the router; the field's blur runs `go(nav, "/a")`, which returns to the
-      // nearest `/a`, not the entry's: the Back is redirected there
+      // The handler moves the focus instead of the router; the field's blur runs `go(nav, "/a")` without the Back's
+      // stamp, so on the web it follows (pushing a fresh `/a`), not returning to `a1`: the Back is redirected from `c`
       await page.press('deflect');
       await page.p.evaluate(c => document.querySelector(`[data-testid="field-${c}"]`).focus(), c);
       await page.go(-3);
-      await page.expectShown({ stack: [home, a1, b, a2], tab: 'home', stamp: a2, entry: 3, at: '/a', entries: 4 }, 'redirected');
+      await page.p.waitForFunction(() => document.querySelectorAll('[data-testid^="route-"]').length === 6);
+      const a3 = (await page.shown()).stack[5];
+      await page.expectShown({ stack: [home, a1, b, a2, c, a3], tab: 'home', stamp: a3, entry: 5, at: '/a', entries: 5 }, 'redirected');
       expect(page.errors).toEqual([]);
     } finally { await page.close(); }
   }, 60_000);

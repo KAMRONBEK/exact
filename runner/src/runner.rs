@@ -608,6 +608,8 @@ pub struct Runner<D: DataSource> {
     presence: seams::PresenceState,
     /// The host's target, once it said ([`Runner::set_module_target`]).
     module_target: Option<String>,
+    /// Effective page hostname on `"web"` for omitted `"omitted": "page"` grants.
+    page_host: Option<String>,
     /// The optional parts this runner links, for its plan.
     seams: ModuleLinks<D>,
     poisoned: bool,
@@ -876,11 +878,14 @@ impl<D: DataSource> Runner<D> {
                     .map(|(_, _, reads)| reads.clone().retain_granted(store.granted()))
             })
             .collect();
-        let router = match links.router {
+        let platform = crate::page::BootPlatform::resolve()?;
+        let mut router = match links.router {
             Some(routing) => routing(plan)?,
             None => None,
         };
-        let platform = crate::page::BootPlatform::resolve()?;
+        if let Some(router) = router.as_mut() {
+            router.set_web(platform.host == crate::page::Platform::Web);
+        }
         let (launched_place, sites) = (crate::time::launch_place(), program.sites(links.keyframes));
         let strings = program.strings_for(platform.page.keyboard());
         // Its own buffers before its role overrides, which forget the token
@@ -1025,6 +1030,7 @@ impl<D: DataSource> Runner<D> {
             calls: Default::default(),
             presence: seams::PresenceState(seams.presence.state()),
             module_target: crate::time::launch_module_target(),
+            page_host: crate::time::launch_page_host(),
             seams,
             delivery,
             viewport,

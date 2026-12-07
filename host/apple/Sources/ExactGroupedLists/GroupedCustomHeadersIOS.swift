@@ -92,7 +92,7 @@ extension GroupedListView {
     private func shift(of view: UICollectionViewListCell) -> CGFloat {
         // Once the kernel has the cell's measured width, it lays the header out in the cell's own frame
         if host.told[owner.id] != nil { return -view.contentView.frame.minX }
-        return reach.left + horizontalPadding.left - view.frame.minX - view.contentView.frame.minX
+        return owner.scrollOutset.left + horizontalPadding.left - view.frame.minX - view.contentView.frame.minX
     }
 
     /// Where a carried view is drawn when layout places it at `place`: a

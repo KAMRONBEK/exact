@@ -31,6 +31,15 @@ for synchronous OPFS selects IndexedDB. On either store, opening a path held by
 another connection follows D10's ten-second Web Lock wait. A timeout returns
 `Unavailable`/`EBUSY` and never switches stores.
 
+**Expanded (Charlie, 2026-12-06, #3640, panel 5–0, take waived):** stateless
+`fs.readRange` (`storage.fs.readRange(path, position, length, options?)` and
+Rust `"fs.readRange"`), reading up to 12,582,900 bytes from a whole-number
+`position` in `0..=2^53 - 1` of a regular file under `fs.read`, with optional
+`expect: { modifiedMs, size }` (`ECHANGED`) on any path, across all native hosts
+and both web targets (LLP 1027.001 D2). Consumer: `#3640` (unpacking >12.5 MiB
+zipped GBA ROMs). Still out: open file handles, file streams, envelopes past
+16 MiB, and host archive unpacking.
+
 **Lifting JS restrictions — Stage 1 (Charlie, 2026-11-26, "Q1-5 recs are ok. 2. accept as is, start impl").**
 LLP 1195.000. Moves npm package global checks past tree-shaking (warning on surviving
 DOM/Node globals while keeping hard refusals on `.node` addons, surviving unresolved

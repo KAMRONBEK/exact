@@ -1249,7 +1249,9 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
             sv.backgroundColor = .clear
             sv.contentInsetAdjustmentBehavior = .never
             sv.delegate = self
-            sv.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            // Placed by its box and its reach as one value (`scrollFrame`; LLP 1123, the insets model's "Frames"), never by
+            // its box alone
+            sv.autoresizingMask = []
             GlassGroups.moving(in: self) {
                 // In the window first, as `syncClipBox` says.
                 let children = subviews.filter { $0 is NodeView }
@@ -1295,7 +1297,7 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
             }
             bindKeyboardDismissal()
         }
-        if scroll != nil { fitScroll() }
+        if scroll != nil { if presenter?.applying == true { presenter?.scrollFitOwed.insert(id) } else { fitScroll() } }
         syncShadowClip()
         if scroll != nil { syncScrollCorner() }
         if materialView != nil, scroll == nil { rehomeMaterialChildren() }
@@ -1320,6 +1322,7 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
     /// for a script to scroll (CSS `overflow: hidden`); a person's scroll
     /// leaves it (`ScrollView.admitsPan`).
     package func fitScroll() {
+        presenter?.scrollFitOwed.remove(id)
         guard let sv = scroll else { return }
         // Ending where its last edge is drawn, from this box's place on the
         // pixel grid, so the furthest offset is a whole pixel and reaches it (`PixelGridIOS.swift`).

@@ -4401,11 +4401,31 @@ that reads storage or calls the native module; show a placeholder), `'agent'` (a
 no scratch store, `--storage <name>`), `'unsupported'` (a host with no app
 storage). The operation was refused: `'denied'` (the grants do not cover it),
 the filesystem's POSIX name (`'ENOENT'`, `'EEXIST'`, `'ENOTDIR'`, `'EISDIR'`,
-`'ENOTEMPTY'`, `'EBUSY'`, `'EACCES'`), `'full'` (256 operations already wait behind the
+`'ENOTEMPTY'`, `'EBUSY'`, `'EACCES'`), `'ECHANGED'` (an `expect` precondition did
+not match), `'full'` (256 operations already wait behind the
 one in flight: the module's storage queue is full, LLP 1097), else `'failed'`. Branch on the code, never the
 message: `catch (e) { if (e.code === 'ENOENT') return empty; throw e; }`.
-Reading a folder with `readFile`, or copying one with `copyFile`, gives `'EISDIR'` and
-makes no copy, except on Windows, where both give `'failed'`.
+Reading a folder with `readRange` gives `'EISDIR'` on every host. Reading one
+with `readFile` or copying one with `copyFile` gives `'EISDIR'` and makes no
+copy, except on Windows, where `app:/` and native paths give `'failed'`.
+
+To read part of a file larger than `readFile`'s 12,582,900-byte single-read limit
+(for example, a ZIP trailer or a chunk of an archive), use
+`storage.fs.readRange(path, position, length, options?)` under `fs.read`
+(`typescriptRuntime` 26). `position` is a whole non-negative safe integer
+(`0..=2^53 - 1`), and `length` is a whole integer in `0..=12,582,900` (a larger
+`length` is refused upfront with `storage result exceeds its byte limit`, never
+shortened). It returns fewer bytes at EOF, empty bytes at or past EOF, and empty
+bytes for `length === 0` after checking the grant, existence, regular-file kind,
+and optional `{ expect: { modifiedMs, size } }`. Unlike write `expect`,
+`readRange`'s `expect` works on any path (`app:/`, `doc:/`, and native paths),
+accepts any signed safe integer for `modifiedMs` (including pre-1970 timestamps
+from `stat`), and rejects with `code: 'ECHANGED'` when the opened file's
+`modifiedMs` or `size` no longer matches. On the web, `Blob`-backed files
+(picked files, `copyFile` from `doc:/`, `exactBodyTo`) slice without reading the
+whole file, and OPFS SQLite files read only the requested byte range inside the
+SQLite worker under its snapshot lock; IndexedDB `ArrayBuffer` records read
+their record once before slicing.
 
 On macOS, Linux and Windows, `desktop:/`, `documents:/`, `downloads:/`, `music:/`,
 `pictures:/`, `videos:/` and `screenshots:/` name the person's well-known
@@ -7195,7 +7215,7 @@ for (const name of await storage.fs.readdir(folder)) {
 
 | Operation on a `doc:` path | Grant | What it does |
 | --- | --- | --- |
-| `readFile`, `stat`, `readdir` | `fs.read doc:/` | `doc:/<n>` itself lists only `<name>` |
+| `readFile`, `readRange`, `stat`, `readdir` | `fs.read doc:/` | `doc:/<n>` itself lists only `<name>`; `readRange` takes `(path, position, length, { expect }?)` and reads up to 12,582,900 bytes per call |
 | `writeFile`, `atomicWriteFile`, `appendFile` | `fs.write doc:/` | Creates a file beneath a chosen folder |
 | `mkdir` | `fs.write doc:/` | Makes the folders above it too |
 | `rm` | `fs.write doc:/` | One file or one empty folder beneath the chosen document; never the document itself, never a tree |
@@ -8630,6 +8650,7 @@ JSON result or the host's message. The operations:
 | `"sqlite"` | `{"path": "app:/data/x.db", "commands": [{"kind": "execute" or "query", "sql", "params"}]}` | One result per command, in order: a query's `{"columns", "rows"}` (an integer is `{"integer": "7"}`, text a string), an execute's `{"changes", "lastInsertRowid"}` |
 | `"sqlite.transaction"` | the same, `execute` commands only | the executes' results, all or none |
 | `"fs.readFile"`, `"fs.atomicWriteFile"`, `"fs.writeFile"`, `"fs.appendFile"` | `{"path"}`, and `"text"` (or `"bytes"`) to write | read: `{"base64"}`; write: `null` |
+| `"fs.readRange"` | `{"path", "position", "length"}`, optional `"expect": {"modifiedMs", "size"}` (`position` in `0..=2^53 - 1`, `length` in `0..=12,582,900`) | `{"base64"}` (fewer bytes at EOF, empty at or past EOF; `ECHANGED` on `expect` mismatch) |
 | `"fs.mkdir"`, `"fs.rm"`, `"fs.stat"`, `"fs.readdir"`, `"fs.rename"`, `"fs.copyFile"` | `{"path"}`, and `"destination"` to move or copy | as `storage.fs` answers |
 | `"fs.compressImage"` | `{"path", "destination", "maxDimension"}`, `"maxBytes"`, `"quality"` or both, and `"type"` (`"image/png"`; absent or `null` is JPEG), `"rotate"`, `"flip"`, `"crop"`; `null` is absent | `{"path", "type", "size", "width", "height"}`, as `storage.fs.compressImage` answers |
 | `"fs.transformImage"` | `{"path", "destination"}` and `storage.fs.transformImage`'s options beside them (`"rotate"`, `"crop"`, `"metadata"`, …; `null` is absent) | `{"path", "type", "size", "width", "height", "colorSpace", "hdr", "metadata"}`, as it answers |

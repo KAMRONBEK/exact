@@ -114,6 +114,9 @@ impl<D: DataSource> Runner<D> {
                     .push(("Content-Type".into(), "application/json".into()));
             }
         }
+        if let Some((_, note)) = self.seams.unanswered_source {
+            note(&mut self.data, Ok(source));
+        }
         Ok(Answer::Later(request))
     }
 

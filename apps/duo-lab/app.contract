@@ -1,8 +1,9 @@
 use ArrangementScreen, PaneViewport, Head, foldSpring, foldPaddingX, foldPaddingY from "./arrangement.contract"
 use ArrangementView, ArrangementSettings from "./arrangement-view.contract"
+use SafeAreaRoute from "./safe-areas/screens.contract"
 
 // Duo Lab (LLP 1078 D8): the iPhone Duo's layout cases, the first consumer of `device-posture` and the viewport
-// segments, and what `bun scripts/smoke.mjs duo` drives fully open, partially folded and closed. Five tabs:
+// segments, and what `bun scripts/smoke.mjs duo` drives fully open, partially folded and closed. Six tabs:
 //
 // - Fold: what a fold does to a layout, as twelve claims in a list and its detail laid on the segments with
 //   `env(viewport-segment-*)`, meeting at a line in the fold band, under a card that reads the posture out. A claim
@@ -16,6 +17,8 @@ use ArrangementView, ArrangementSettings from "./arrangement-view.contract"
 //   951 to 466 points and back), each to fold mid-scroll.
 // - Keyboard: a pushed screen whose sheet holds fields, so keyboard, sheet, pushed screen and fold are one sequence of
 //   taps, and checks run by hand on a phone with an app-local geometry recorder and a native share sheet.
+// - Safe areas: LLP 1123's cases, a screen per group (`safe-areas/screens.contract`), each stating what it expects and
+//   printing what it reads. With six tabs an iPhone's tab bar shows four and UIKit's More holds the last two.
 
 routes nav
   tab fold "/"
@@ -31,6 +34,10 @@ routes nav
     keyboard-editor "/keyboard/editor"
     keyboard-form "/keyboard/form"
     keyboard-search "/keyboard/search"
+  tab safe-areas "/safe-areas"
+    safe-area "/safe-areas/:screen"
+    safe-area-step "/safe-areas/:screen/:step"
+    safe-area-over "/safe-areas/:screen/:step/:over"
 
 // The web's vocabulary, exactly (LLP 1078 D1, D2): two postures, two counts.
 shape Viewport
@@ -193,7 +200,7 @@ component DuoLab
   // not clear.
   // The tablist's tabs, on a book fold, keep at least 20 points either side of the band's middle,
   // as Apple keeps controls off the hinge: the first three share the first segment inside the bar's
-  // left padding, and the last two the second, the fourth starting past the band.
+  // left padding, and the last three the second, the fourth starting past the band.
   // The bar writes that padding itself, since the web drops its own where Safari's keyboard
   // lifts the bar. Duo Lab is left to right (it has no strings table), so the first segment is
   // the left one, and each segment holds its tabs, as the Duo's do; one too narrow for them
@@ -456,6 +463,8 @@ component DuoLab
                   ArrangementScreen(routeKey=`${entry.id}`, routeName=entry.name, prefix="pushed", title="Pushed panes", nextTitle="Back", openNext=back, pushed=true, nativeArrangement=paneSupport.available)
               if t.name == "arrangement"
                 ArrangementView(routeKey=`${entry.id}`, depth=(match parseNumber(entry.params.depth) { case some(n) => n, case none => i + 1 }), native=paneSupport.available, seed=arrangementSeed, openNext=openArrangement)
+              if t.name == "safe-areas"
+                SafeAreaRoute(routeKey=`${entry.id}`, name=entry.name, screen=(entry.name == "safe-areas" ? "" : entry.params.screen), step=(entry.name == "safe-area-step" or entry.name == "safe-area-over" ? entry.params.step : ""), over=(entry.name == "safe-area-over" ? entry.params.over : ""), native=paneSupport.available, open=navigate, back=back)
               if entry.name == "fold" or entry.name == "note"
                 column navigationKey=`${entry.id}` navigationBar="none" -exact-safe-area-ignore="container" class=Screen testId=`screen-${entry.name}` --route-safe-top="max(var(--exact-safe-area-corners-inset-top, var(--exact-safe-area-inset-top)), var(--exact-safe-area-inset-top))" --route-safe-right="max(var(--exact-safe-area-corners-inset-right, var(--exact-safe-area-inset-right)), var(--exact-safe-area-inset-right))" --route-safe-bottom="var(--exact-safe-area-inset-bottom)" --route-safe-left="max(var(--exact-safe-area-corners-inset-left, var(--exact-safe-area-inset-left)), var(--exact-safe-area-inset-left))"
                   // Back's history names each screen by its tab's label, or the note's
@@ -530,8 +539,9 @@ component DuoLab
                           input appearance="none" value=title input=writeTitle focus=focusIn blur=focusOut placeholder="Title" testId="note-title-input" aria-label="Title" width="100%" box-sizing="border-box" padding=10 border-width=1 border-style="solid" border-color="-exact-separator" border-radius=10 font-size=16
                           textarea appearance="none" value=draft input=write focus=focusIn blur=focusOut placeholder="Write, then fold" testId="note-textarea" aria-label="Note" width="100%" min-height=96 box-sizing="border-box" padding=12 border-width=1 border-style="solid" border-color="-exact-separator" border-radius=10 font-size=16 line-height="22px"
       // Hidden on the note screen, an editor, as the guide hides a route's tab bar
-      // (docs/contract-for-agents.md, "Hide the tab bar on a route").
-      row role="tablist" testId="tab-bar" position="sticky" bottom=0 display=(current.name == "note" ? "none" : "flex") padding-left="env(safe-area-inset-left, 0px)"
+      // (docs/contract-for-agents.md, "Hide the tab bar on a route"), and on the toolbar's safe-area screen, whose
+      // toolbar UIKit shows only without the tab bar on an iPhone (LLP 1123 C11b)
+      row role="tablist" testId="tab-bar" position="sticky" bottom=0 display=(current.name == "note" or current.name == "safe-area" and current.params.screen == "nav-toolbar" ? "none" : "flex") padding-left="env(safe-area-inset-left, 0px)"
         button role="tab" aria-controls="panel-fold" aria-selected=(nav.tab == "fold") press=selectTab("fold") testId="tab-fold" -exact-layout-transition=spring flex-grow=(twoAcross ? 0 : 1) flex-shrink=(twoAcross ? 0 : 1) flex-basis=tabBasis
           image "symbol:book"
           text "Fold"
@@ -547,6 +557,9 @@ component DuoLab
         button role="tab" aria-controls="panel-keyboard" aria-selected=(nav.tab == "keyboard") press=selectTab("keyboard") testId="tab-keyboard" -exact-layout-transition=spring flex=1
           image "symbol:icon.keyboard"
           text "Keyboard"
+        button role="tab" aria-controls="panel-safe-areas" aria-selected=(nav.tab == "safe-areas") press=selectTab("safe-areas") testId="tab-safe-areas" -exact-layout-transition=spring flex=1
+          image "symbol:smartphone"
+          text "Safe areas"
 
 // The posture in words, then the three facts and the viewport, so a screenshot is its own evidence. Each line keeps to
 // one line whatever it says, so the claims below never move when a fact changes.

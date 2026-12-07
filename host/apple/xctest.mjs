@@ -329,8 +329,12 @@ export function compileFixtures(root, run, env, dir, prefix, appId) {
   contract([resolve(root, 'host/apple/tests/fixtures/pushed-barless-route.contract'), '-o', env[`${prefix}_PUSHED_BARLESS_ROUTE_PLAN`] = resolve(dir, 'pushed-barless-route.plan')]);
   // FoldRouteIOSTests': a route with no bar on a laptop fold's lower segment.
   contract([resolve(root, 'host/apple/tests/fixtures/fold-route.contract'), '-o', env[`${prefix}_FOLD_ROUTE_PLAN`] = resolve(dir, 'fold-route.plan')]);
+  // NavigationBottomEdgeIOSTests': bottom-edge scroller swap and fresh-build differential.
+  contract([resolve(root, 'host/apple/tests/fixtures/bottom-edge-swap.contract'), '-o', env[`${prefix}_BOTTOM_EDGE_SWAP_PLAN`] = resolve(dir, 'bottom-edge-swap.plan')]);
   // ContentOwnersIOSTests': a virtualized list as an arranged pane that UIKit hides and shows.
   contract([resolve(root, 'host/apple/tests/fixtures/arranged-list.contract'), '-o', env[`${prefix}_ARRANGED_LIST_PLAN`] = resolve(dir, 'arranged-list.plan')]);
+  // NavigationTabsIOSTests': tabs whose routes hold a middle scroller away from both edges and a filling scroller.
+  contract([resolve(root, 'host/apple/tests/fixtures/tabs-middle-scroll.contract'), '-o', env[`${prefix}_TABS_MIDDLE_SCROLL_PLAN`] = resolve(dir, 'tabs-middle-scroll.plan')]);
   // HeldStateTests' own (a card that presses over a flat leaf), beside them.
   contract([resolve(root, 'host/apple/tests/fixtures/held-state.contract'), '-o', env[`${prefix}_HELD_STATE_PLAN`] = resolve(dir, 'held-state.plan')]);
   // ScrollTimelineTests': a scroll timeline's and a view timeline's consumers (LLP 1057.003 D5).
@@ -369,8 +373,12 @@ export function compileFixtures(root, run, env, dir, prefix, appId) {
   contract([resolve(root, 'host/apple/tests/fixtures/timer-admission.contract'), '-o', env[`${prefix}_TIMER_ADMISSION_PLAN`] = resolve(dir, 'timer-admission.plan')]);
   // NativeTargetIOSTests': four boxes, each padding one edge by a registered target's inset.
   contract([resolve(root, 'host/apple/tests/fixtures/registered-target.contract'), '-o', env[`${prefix}_REGISTERED_TARGET_PLAN`] = resolve(dir, 'registered-target.plan')]);
+  // DuoLabEmbeddedIOSTests': Duo Lab's session in a host app's controller.
+  contract([resolve(root, 'apps/duo-lab/fixtures/embedded.contract'), '-o', env[`${prefix}_DUO_LAB_EMBEDDED_PLAN`] = resolve(dir, 'duo-lab-embedded.plan')]);
   // LocalInsetsIOSTests': a route placed by its own left inset.
   contract([resolve(root, 'host/apple/tests/fixtures/route-own-inset.contract'), '-o', env[`${prefix}_ROUTE_OWN_INSET_PLAN`] = resolve(dir, 'route-own-inset.plan')]);
+  // CornerVariantsIOSTests': boxes padded by their corner variants.
+  contract([resolve(root, 'host/apple/tests/fixtures/corner-variants.contract'), '-o', env[`${prefix}_CORNER_VARIANTS_PLAN`] = resolve(dir, 'corner-variants.plan')]);
   contract([resolve(root, 'host/apple/tests/fixtures/reset-gate.contract'), '-o', env[`${prefix}_RESET_GATE_PLAN`] = resolve(dir, 'reset-gate.plan')]);
   contract([resolve(root, 'host/apple/tests/fixtures/still-page.contract'), '-o', env[`${prefix}_STILL_PAGE_PLAN`] = resolve(dir, 'still-page.plan')]);
   contract([resolve(root, 'host/apple/tests/fixtures/reset-gate-admission.contract'), '-o', env[`${prefix}_RESET_GATE_ADMISSION_PLAN`] = resolve(dir, 'reset-gate-admission.plan')]);

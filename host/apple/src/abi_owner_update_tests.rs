@@ -770,11 +770,11 @@ fn a_batch_carries_styled_and_holder_reach_separately_until_the_childs_block_is_
 
 #[test]
 fn a_batch_carries_the_scrollers_each_owner_registers() {
-    // The route's scroller meets its top band and nothing scrolls at its bottom: the batch carries
-    // the scroller on the top and none on the bottom, the same update again carries nothing, and
-    // with the band gone neither edge has one
+    // A scroller away from both bands registers on the bottom edge alone (leaving top null so a
+    // large title does not collapse), the same update again carries nothing, and with the band
+    // gone neither edge has one.
     let plan = contract::compile(
-        "component Page\n  view\n    column\n      box testId=\"route\" width=390 height=844\n        box testId=\"scroller\" height=400 overflow-y=\"scroll\"\n          box height=900\n        box height=363\n",
+        "component Page\n  view\n    column\n      box testId=\"route\" width=390 height=844\n        box height=120\n        box testId=\"scroller\" height=300 overflow-y=\"scroll\"\n          box height=900\n        box height=300\n",
     )
     .unwrap()
     .encode();
@@ -803,7 +803,7 @@ fn a_batch_carries_the_scrollers_each_owner_registers() {
     ));
     assert_eq!(
         first,
-        vec![serde_json::json!({"op": "edgeScrollers", "id": route, "edges": [scroller, null]})]
+        vec![serde_json::json!({"op": "edgeScrollers", "id": route, "edges": [null, scroller]})]
     );
     assert_eq!(
         sent(&covers(&mut bridge, &banded)),

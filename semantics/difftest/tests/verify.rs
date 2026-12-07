@@ -2,6 +2,8 @@
 
 use std::process::{Command, Stdio};
 
+mod unanswered;
+
 /// A program with a persisted state (stored variants), two properties its
 /// walks find false (findings to shrink) and an action that refuses.
 const APP: &str = r#"component App

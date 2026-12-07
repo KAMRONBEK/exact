@@ -71,6 +71,11 @@ pub struct LayoutReceipt {
     pub updated: Vec<NodeKey>,
     /// Leaves whose resolved exclusions changed bitwise, in preorder (LLP 1043.000 D4).
     pub flow_changed: Vec<NodeKey>,
+    /// Boxes under this root that the kernel restyled in place outside a commit since the last
+    /// receipt: observations, captures, native targets, owner segments, container units,
+    /// environment and viewport changes, control fonts, or bar items (LLP 1123 D5, D9, D16). One
+    /// whose frame stayed is in no other list, and a host draws and hits it again by these.
+    pub restyled: Vec<NodeKey>,
     /// Intersecting auto-height paragraphs that auto-height flow refused, in
     /// preorder; each names its `FlowRefusal` (LLP 1043.000 §8).
     pub flow_skipped: Vec<NodeKey>,

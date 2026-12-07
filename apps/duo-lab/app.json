@@ -11,7 +11,7 @@
     "name": "Duo Lab"
   },
   "data": ["keyboard-screen", "focus-on-show", "title-display", "bar-minimization", "safe-area-adjustment", "content-scroll"],
-  "hatches": { "keyboard-field": ["ios"], "keyboard-route": ["ios"], "arrangement-pane": ["ios"] },
+  "hatches": { "keyboard-field": ["ios"], "keyboard-route": ["ios"], "arrangement-pane": ["ios"], "intrinsic-arrangement": ["ios"] },
   "host": {
     "ios": {
       "icon": "art/DuoLab.icon",

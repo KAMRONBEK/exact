@@ -69,7 +69,7 @@ component App
   action toggleOpt
     showOpt = not showOpt
   view
-    main navigationKey=`${current.id}` navigationBack="close" width="100%" height="100%"
+    main navigationKey=`${current.id}` navigationBack="close" testId="nav-root" width="100%" height="100%"
       button "Toggle" press=toggleEditing testId="toggle-editing"
       button "Toggle opt" press=toggleOpt testId="toggle-opt"
       column navigationKey="list" navigationSplit="split" testId="static-list"
@@ -173,6 +173,7 @@ component IdRoute
             }
         }
     }
+    assert_eq!(seen.get("nav-root"), Some(&Some("2".to_owned())));
     assert_eq!(seen.get("static-list"), Some(&None));
     assert_eq!(seen.get("entry-a"), Some(&Some("1".to_owned())));
     assert_eq!(seen.get("entry-ask"), Some(&Some("2".to_owned())));
@@ -202,6 +203,7 @@ component IdRoute
     assert_eq!(seen.get("comp-entry"), Some(&Some("2".to_owned())));
     // Boot SSR HTML agrees with live view on committed visits and omits local/hypothetical ones.
     for (tid, want) in [
+        ("nav-root", Some("2")),
         ("derived-current", Some("2")),
         ("fn-key-for", Some("2")),
         ("ternary-route", None),
@@ -330,6 +332,91 @@ component IdRoute
         !cleared_branch,
         "branch-10 must keep data-exact-visit after toggle: {flipped}"
     );
+    // A name-keyed retained stack carries `data-exact-visit` on both the navigation root and
+    // each router route so duplicate route names resolve to the active visit in SSR and live DOM,
+    // while a conditional local arm clears `data-exact-visit` on the root.
+    let named = r#"routes nav
+  tab home "/"
+    a "/a"
+    b "/b"
+
+component Named
+  state showLocal = false
+  action toggleLocal
+    showLocal = not showLocal
+  action follow(url: string)
+    nav = go(nav, url)
+  view
+    main navigationKey=(showLocal ? "local" : top(nav).name) navigationBack="back" navigate=follow testId="named-root" width="100%" height="100%"
+      button "Toggle local" press=toggleLocal testId="toggle-local"
+      for e in stack(nav) key=e.id
+        column navigationKey=e.name testId=`visit-${e.id}`
+          header
+            text `visit ${e.id}` role="heading" aria-level=1
+          text e.name
+      if showLocal
+        column navigationKey="local" testId="local-screen"
+          header
+            text "Local" role="heading" aria-level=1
+"#;
+    let named_plan = contract::compile(named).unwrap();
+    let (mut named_host, named_first) = exact_web::Host::boot(
+        &named_plan.encode(),
+        Empty,
+        Default::default(),
+        "/\n/a\n/b\n/a",
+    )
+    .unwrap();
+    let named_doc = named_host.document().unwrap();
+    assert_eq!(named_doc.route_title.as_deref(), Some("visit 3"));
+    let visit1_tag = named_doc
+        .root
+        .split('<')
+        .find(|tag| tag.contains(r#"data-testid="visit-1""#))
+        .expect("visit-1 in boot HTML");
+    let visit3_tag = named_doc
+        .root
+        .split('<')
+        .find(|tag| tag.contains(r#"data-testid="visit-3""#))
+        .expect("visit-3 in boot HTML");
+    assert!(
+        visit1_tag.contains("inert"),
+        "earlier duplicate visit 1 must be inert in SSR: <{visit1_tag}"
+    );
+    assert!(
+        !visit3_tag.contains("inert") && !visit3_tag.contains("visibility:hidden"),
+        "selected duplicate visit 3 must be active and visible in SSR: <{visit3_tag}"
+    );
+    let named_batch: serde_json::Value = serde_json::from_str(&named_first).unwrap();
+    let mut named_ids = std::collections::BTreeMap::<String, u32>::new();
+    let mut named_root_visit = None;
+    for op in named_batch["ops"].as_array().unwrap() {
+        if op["op"] == "create" {
+            if let Some(tid) = op["props"]["data-testid"].as_str() {
+                named_ids.insert(tid.to_owned(), op["id"].as_u64().unwrap() as u32);
+                if tid == "named-root" {
+                    named_root_visit = op["props"]["data-exact-visit"].as_str().map(str::to_owned);
+                }
+            }
+        }
+    }
+    assert_eq!(named_root_visit.as_deref(), Some("3"));
+    let local_toggle: serde_json::Value = serde_json::from_str(
+        &named_host.dispatch(named_ids["toggle-local"], exact_runner::Event::Press),
+    )
+    .unwrap();
+    let root_id = named_ids["named-root"] as u64;
+    let cleared_root = local_toggle["ops"].as_array().unwrap().iter().any(|op| {
+        op["op"] == "props"
+            && op["id"].as_u64() == Some(root_id)
+            && op["clear"]
+                .as_array()
+                .is_some_and(|keys| keys.iter().any(|k| k == "data-exact-visit"))
+    });
+    assert!(
+        cleared_root,
+        "local arm must clear data-exact-visit on navigation root: {local_toggle}"
+    );
 }
 
 /// Real Chrome sweep, run by `bun scripts/smoke.mjs web`: the wasm host.
@@ -433,7 +520,7 @@ fn sweep(js: bool) {
         )
         .replace(
             "          if e.name == \"home\"",
-            "          button press=replaceBack testId=`replace-back-${e.id}`\n            text \"Rewrite Back\"\n          button press=refuseBack testId=`refuse-${e.id}`\n            text \"Refuse Back\"\n          button press=replace(\"/post/43\") testId=`replace-${e.id}`\n            text \"Replace\"\n          button press=go(\"/\") testId=`go-home-${e.id}`\n            text \"Go home\"\n          if e.name == \"home\"",
+            "          button press=replaceBack testId=`replace-back-${e.id}`\n            text \"Rewrite Back\"\n          button press=refuseBack testId=`refuse-${e.id}`\n            text \"Refuse Back\"\n          button press=replace(\"/post/43\") testId=`replace-${e.id}`\n            text \"Replace\"\n          button press=home testId=`go-home-${e.id}`\n            text \"Go home\"\n          if e.name == \"home\"",
         );
     assert!(
         source.contains("textarea blur=editorBlur"),

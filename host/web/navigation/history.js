@@ -13,6 +13,9 @@ export const queue = [], waiters = new Set();
 // The visit each stamped id stands for since a traversal made it again (LLP 1038 §3)
 let rebound = new Map();
 const now = (id) => { while (rebound.has(id)) id = rebound.get(id); return id; };
+const fullCanonical = (url) => { const i = url.indexOf("#"); return i < 0 || i === url.length - 1 ? canonicalOf(i < 0 ? url : url.slice(0, i)) : canonicalOf(url.slice(0, i)) + url.slice(i); };
+const matchesReconstructed = (entry, key, state, url) =>
+  !!entry?.reconstructed && !!key && entry.key === key && typeof entry.tab === "string" && state?.tab === entry.tab && entry.url === fullCanonical(url);
 // `under`: the locations of the visits beneath, which a Forward makes again with the visit when the router dropped them
 const stamp = (index, op) => {
   const place = placeOf(op), under = place.beneath?.split(",").map((id) => op.visits.find(([v]) => String(v) === id)?.[1] ?? null);
@@ -22,8 +25,8 @@ const stamp = (index, op) => {
 /** A delivery of the Back or Forward to the entry `stamp` names (LLP 1038 D7): the visit shown, and the visit the entry
  * holds, its tab and location, and the visits beneath it, each id as it stands now. A target that holds the delivery
  * sets `held`; `ran` is the history's to call once it has run. */
-export function delivery(stamp) {
-  const record = { delivery: ++deliveries, from: last?.top, visit: stamp ? now(stamp.id) : null, tab: stamp?.tab ?? "", url: stamp?.url ?? "", beneath: stamp?.beneath?.split(",").map((id, i) => [now(Number(id)), stamp.under?.[i] ?? null]) ?? [] };
+export function delivery(stamp, url = stamp?.url ?? "") {
+  const record = { delivery: ++deliveries, from: last?.top, visit: stamp ? now(stamp.id) : null, tab: stamp?.tab ?? "", url, beneath: stamp?.beneath?.split(",").map((id, i) => [now(Number(id)), stamp.under?.[i] ?? null]) ?? [] };
   record.ran = () => {
     record.done = true;
     if (pop?.record === record && pop.held) {
@@ -112,14 +115,14 @@ function entryIndex(state) {
 }
 /** Step the browser from `written[from]` to `written[to]`, then `finish`. A destination the browser no longer lists is
  * not stepped to, and no echo is awaited: `finish` writes the entry shown in its place. */
-function go(to, from, finish = () => {}) {
+function go(to, from, finish = () => {}, verify = false) {
   if (memory) return finish();
   const delta = browserDelta(to) ?? (globalThis.navigation?.currentEntry ? 0 : to - from);
   if (delta === 0) {
     finish();
     return;
   }
-  echo = { index: to, finish };
+  echo = { index: to, finish, verify };
   if (!traverseBrowser(delta)) {
     echo = null;
     finish();
@@ -132,6 +135,7 @@ function backIndex(op) {
   while (j > first && (gone.has(now(written[j]?.id)) || op.removed.includes(now(written[j]?.id)))) {
     j--;
     if (now(written[j]?.id) === op.top) return j;
+    if (written[j]?.reconstructed) return null;
   }
   return null;
 }
@@ -143,19 +147,32 @@ export function commit(op, carried) {
     // Without the Navigation API the browser's entries are known only by the indices their stamps carry: the launch
     // entry keeps the one a reload left on it, so that an earlier entry is a step back from it. That index is a position
     // alone: the visits a reload's stamps name are another document's (`owned`).
+    const priorTab = !memory && typeof history.state?.tab === "string" ? history.state.tab : null;
     first = cursor = !memory && !globalThis.navigation?.currentEntry && Number.isInteger(history.state?.exact) ? history.state.exact : 0;
     written[cursor] = stamp(cursor, op);
     writeEntry("replaceState", written[cursor]);
-    // After a reload, this document's entries before the current one (`launchVisits`) are the page's too, newest first,
-    // as far as each is at the URL of the visit beneath the one after it: Back, the app bar's as well as the browser's,
-    // then steps back to it rather than pushing it (#527). The JS target's launch builds the stack from those entries.
+    // After a reload, this document's entries before the current one (`launchVisits`) are paired with visits beneath
+    // on the selected tab, newest first, when the reloaded entry's recorded tab agrees with the rebuilt tab and each
+    // entry is at the URL of the visit beneath the one after it: Back, the app bar's as well as the browser's, then
+    // steps back to it rather than pushing it (#527). Browser traversals also verify the entry's recorded tab (`popped`).
     const before = launchVisits(), beneath = op.visits ?? [], listed = globalThis.navigation?.entries?.() ?? [], at = globalThis.navigation?.currentEntry?.index;
-    for (let k = 1, v = beneath.findIndex(([id]) => id === op.top) - 1; k <= before.length && v >= 0; k++, v--) {
-      if (canonicalOf(before[before.length - k].split("#")[0]) !== beneath[v][1]) {
-        break;
+    const topAt = beneath.findIndex(([id]) => id === op.top);
+    const tabRoot = topAt < 0 || !op.roots ? 0 : Math.max(0, beneath.findLastIndex(([id], i) => i <= topAt && op.roots.includes(id)));
+    if (priorTab === null || op.tab === undefined || priorTab === op.tab) {
+      for (let k = 1, v = topAt - 1; k <= before.length && v >= tabRoot; k++, v--) {
+        const prevUrl = fullCanonical(before[before.length - k]);
+        if (prevUrl.split("#")[0] !== beneath[v][1]) {
+          break;
+        }
+        const entry = stamp(cursor - k, { ...op, top: beneath[v][0], url: prevUrl });
+        const key = at !== undefined ? listed[at - k]?.key : undefined;
+        if (key) {
+          entry.key = key;
+          entry.reconstructed = true;
+        }
+        written[cursor - k] = entry;
+        first = cursor - k;
       }
-      written[cursor - k] = { exact: cursor - k, id: beneath[v][0], url: before[before.length - k], key: listed[at - k]?.key };
-      first = cursor - k;
     }
   } else if (now(written[cursor]?.id) === op.top && !(pop === null && written[cursor].url !== op.url && written[cursor].url.split("#")[0] === op.url.split("#")[0])) {
     // another fragment on the visit shown, or none, is one more browser entry of it, as a same-document link's is (LLP 1153 D5)
@@ -166,6 +183,27 @@ export function commit(op, carried) {
     const j = backIndex(op);
     if (j !== null) {
       const from = cursor;
+      if (written[j].reconstructed) {
+        const leaving = carried ?? navigation.places?.sample() ?? null;
+        return go(j, from, (arrived) => {
+          if (arrived && matchesReconstructed(written[j], arrived.key, arrived.state, arrived.url)) {
+            cursor = j;
+            navigation.places?.left(from, leaving);
+            landed(navigation.places, written[j], j, op.url, false, op.top);
+            navigation.places?.echoed();
+            writeEntry("replaceState", written[j] = stamp(j, op));
+            return;
+          }
+          navigation.places?.echoed();
+          for (let k = first; k <= j; k++) if (written[k]?.reconstructed) delete written[k];
+          while (first < cursor && !written[first]) first++;
+          if (arrived) {
+            go(from, j, () => pushCommit(op, leaving));
+          } else {
+            pushCommit(op, leaving);
+          }
+        }, true);
+      }
       cursor = j;
       if (written[j].unshown) op.firstShow = true;
       navigation.places?.left(from, carried);
@@ -176,41 +214,45 @@ export function commit(op, carried) {
         if (written[j].url !== op.url || written[j].id !== op.top || written[j].unshown || misplaced(written[j], op) || !memory && (history.state?.exact !== j || history.state.id !== written[j].id)) { writeEntry("replaceState", written[j] = stamp(j, op)); }
       });
     }
-    // A new visit in the place of the one shown takes its entry (history-replace.js)
-    if (replaces(op, { written, cursor, memory, traversing: waiters.size > 0 }, canonicalOf)) {
-      writeEntry("replaceState", written[cursor] = stamp(cursor, op));
-      globalThis.exact?.fragment?.forget(cursor);
-      navigation.places?.renewed(cursor, cursor);
-      return;
-    }
-    // The visit shown, moved elsewhere in the commit that pushes over it (`replace` then `push`), takes its entry along,
-    // its fragment included, however deep it now stands, as `replaceState` before `pushState` would: a Back restores the
-    // entry's location (LLP 1038 §3). Another fragment of the visit still shown is one more entry of it, not this.
-    // A path change marks the replaced entry unshown and discards the outgoing page's sample so the new page starts fresh.
-    const [shown, at] = op.previous ?? [];
-    let replacedShown = false;
-    if (at !== undefined && shown !== op.top && now(written[cursor]?.id) === shown && written[cursor].url !== at) {
-      replacedShown = restamped(navigation.places, cursor, written[cursor].url, at);
-      if (replacedShown) globalThis.exact?.fragment?.forget(cursor);
-      writeEntry("replaceState", written[cursor] = { ...written[cursor], id: shown, url: at, ...replacedShown && { unshown: true } });
-    }
-    for (const index of Object.keys(written)) { if (Number(index) > cursor) { delete written[index]; } }
-    written.length = Math.max(0, cursor + 1);
-    op.pushed = now(written[cursor]?.id) === op.top;
-    navigation.places?.left(cursor, replacedShown ? null : op.pushed ? navigation.places.sample() : carried);
-    written[++cursor] = stamp(cursor, op);
-    // `pushed`: an entry of the visit shown, whose place fragment.js keeps
-    writeEntry("pushState", written[cursor]);
-    globalThis.exact?.fragment?.forget(cursor);
-    navigation.places?.renewed(cursor);
+    pushCommit(op, carried);
   }
+}
+function pushCommit(op, carried) {
+  // A new visit in the place of the one shown takes its entry (history-replace.js)
+  if (replaces(op, { written, cursor, memory, traversing: waiters.size > 0 }, canonicalOf)) {
+    writeEntry("replaceState", written[cursor] = stamp(cursor, op));
+    globalThis.exact?.fragment?.forget(cursor);
+    navigation.places?.renewed(cursor, cursor);
+    return;
+  }
+  // The visit shown, moved elsewhere in the commit that pushes over it (`replace` then `push`), takes its entry along,
+  // its fragment included, however deep it now stands, as `replaceState` before `pushState` would: a Back restores the
+  // entry's location (LLP 1038 §3). Another fragment of the visit still shown is one more entry of it, not this.
+  // A path change marks the replaced entry unshown and discards the outgoing page's sample so the new page starts fresh.
+  const [shown, at] = op.previous ?? [];
+  let replacedShown = false;
+  if (at !== undefined && shown !== op.top && now(written[cursor]?.id) === shown && written[cursor].url !== at) {
+    replacedShown = restamped(navigation.places, cursor, written[cursor].url, at);
+    if (replacedShown) globalThis.exact?.fragment?.forget(cursor);
+    writeEntry("replaceState", written[cursor] = { ...written[cursor], id: shown, url: at, ...replacedShown && { unshown: true } });
+  }
+  for (const index of Object.keys(written)) { if (Number(index) > cursor) { delete written[index]; } }
+  written.length = Math.max(0, cursor + 1);
+  op.pushed = now(written[cursor]?.id) === op.top;
+  navigation.places?.left(cursor, replacedShown ? null : op.pushed ? navigation.places.sample() : carried);
+  written[++cursor] = stamp(cursor, op);
+  // `pushed`: an entry of the visit shown, whose place fragment.js keeps
+  writeEntry("pushState", written[cursor]);
+  globalThis.exact?.fragment?.forget(cursor);
+  navigation.places?.renewed(cursor);
 }
 /** Deliver the browser's Back or Forward to entry `j` with its stamp, then judge it, or leave it to its delivery's
  * `ran` when the runtime holds the delivery (LLP 1038 D7). A Back control or the root's `navigate` handler claims it;
  * else the router owns it, and the runner's own `go` with the stamp restores the entry's visit, with no app action. */
-function popped({ j, state, url, ua, sample = null }) {
+function popped({ j, key, state, url, ua, sample = null }) {
   const entry = written[j];
-  const owned = entry && state?.exact === j && state.id === entry.id && state.url === entry.url;
+  const reconstructed = matchesReconstructed(entry, key, state, url);
+  const owned = !!entry && (reconstructed || state?.exact === j && state.id === entry.id && state.url === entry.url);
   // After a reload a URL-less stamp can outlive the in-memory entry that wrote it.
   const stamped = state?.address === url && Number.isInteger(state?.exact) && typeof state.url === "string";
   const target = owned ? entry.url : stamped ? state.url : url;
@@ -235,8 +277,9 @@ function popped({ j, state, url, ua, sample = null }) {
     });
     return;
   }
-  // Only an entry this document wrote names a visit of this router: a stamp a reload left names another's
-  const record = delivery(owned ? entry : null);
+  // Only an entry this document wrote names a visit of this router: a stamp a reload left names another's, carrying
+  // `target` so an answering `go` still resolves that unowned traversal by URL
+  const record = delivery(owned ? entry : null, target);
   pop = { ua, sample, entry: owned ? entry : stamped ? state : null, record, j, owned, target, step, beneath, back: sheeted || beneath && !!backControl(nav), own: false, why: null };
   try {
     if (sheeted) {
@@ -389,10 +432,10 @@ export function popstate(event) {
   });
   const j = entryIndex(event.state);
   if (echo !== null && j === echo.index) {
-    navigation.places?.echoed();
-    const finish = echo.finish;
+    const { finish, verify } = echo;
     echo = null;
-    finish();
+    if (!verify) navigation.places?.echoed();
+    finish({ key: globalThis.navigation?.currentEntry?.key ?? null, state: event.state, url: launchLocation() });
     drain();
     settled();
     return;
@@ -401,6 +444,7 @@ export function popstate(event) {
   // before the router hears it and the browser restores the next entry's
   queue.push({
     j,
+    key: globalThis.navigation?.currentEntry?.key ?? null,
     state: event.state,
     url: launchLocation(),
     ua: event.hasUAVisualTransition,
@@ -409,7 +453,7 @@ export function popstate(event) {
   if (echo !== null) {
     const pending = echo;
     echo = null;
-    go(pending.index, j ?? cursor, pending.finish);
+    go(pending.index, j ?? cursor, pending.finish, pending.verify);
   }
   drain();
   settled();

@@ -303,6 +303,55 @@ fn the_wide_table_reclaims_what_no_holder_holds() {
         .is_err());
     assert_eq!(wide::refusals(), refusals + 1);
     assert_eq!(shown(&busy), before);
+    // With all 4,096 slots held, an ordinary legacy gradient stop falls back to
+    // its rounded 8-bit colour (matching `origin/main`), while a marked single-arm
+    // gradient mix that needs a wide stop propagates the refusal instead of
+    // clearing `modern_schemes`.
+    exact_kernel::gradient::link();
+    let legacy_fallback =
+        exact_kernel::gradient::BackgroundImage::parse("linear-gradient(rgb(0.5 0 0), blue)")
+            .expect("full wide table must fall back to Fixed for legacy stops");
+    assert_eq!(
+        legacy_fallback.gradient().unwrap().stops[0].color,
+        ColorValue::Fixed(exact_kernel::Color::rgba(1, 0, 0, 255))
+    );
+    let legacy_pair = exact_kernel::gradient::BackgroundImage::parse(
+        "linear-gradient(light-dark(rgb(0.5 0 0), blue), white)",
+    )
+    .expect("full wide table must fall back to LightDark for legacy pair stops");
+    assert_eq!(
+        legacy_pair.gradient().unwrap().stops[0].color,
+        ColorValue::LightDark(
+            exact_kernel::Color::rgba(1, 0, 0, 255),
+            exact_kernel::Color::rgba(0, 0, 255, 255)
+        )
+    );
+    let mix_stop = "linear-gradient(light-dark(rgb(7.5 0 0), red), -exact-label)";
+    let refusals = wide::refusals();
+    assert!(
+        exact_kernel::gradient::with_modern_schemes([1, 0, 0, 0], || {
+            exact_kernel::gradient::BackgroundImage::parse(mix_stop)
+        })
+        .is_none()
+    );
+    assert_eq!(wide::refusals(), refusals + 1);
+    // Freeing the oldest held slot (past GRACE) leaves 4,095 held and 1 free:
+    // marking the stop before interning uses that single slot and preserves Oklab.
+    drop(many.remove(0));
+    let marked = exact_kernel::gradient::with_modern_schemes([1, 0, 0, 0], || {
+        exact_kernel::gradient::BackgroundImage::parse(mix_stop)
+    })
+    .expect("one remaining slot must suffice for a marked single-arm gradient stop");
+    let g = marked.gradient().unwrap();
+    assert_eq!(
+        g.interpolation(false),
+        Some(exact_color::Interpolation::OKLAB)
+    );
+    assert_eq!(g.interpolation(true), None);
+    assert_eq!(
+        exact_kernel::gradient::BackgroundImage::parse(&marked.wire()),
+        Some(marked)
+    );
     // Once holders let go, there is room again.
     many.clear();
     batch += 1;

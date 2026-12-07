@@ -8,6 +8,7 @@ import UIKit
 final class ArrangementOptions {
     private var routes: [String: ExactRoute] = [:]
     private var panes: [String: ExactElement] = [:]
+    private var arrangements: [String: UIViewController] = [:]
     /// Stacks whose bar starts as a plain UINavigationController's does, without large titles, as in
     /// the reference app: Automatic shows an inline title until Large turns large titles on. Under
     /// More, `route.navigation` is nil, since More's stack is UIKit's, so More's bar, which its list
@@ -49,6 +50,19 @@ final class ArrangementOptions {
     }
 
     func update(_ element: ExactElement) {
+        if element.hatch == .intrinsicArrangement {
+            guard #available(iOS 27.1, *), arrangements[element.id] == nil else { return }
+            let controller = UIArrangementViewController()
+            var split = UISplitArrangement().axes(.vertical)
+            var secondary = split.defaultViewProperties
+            secondary.height.minimum = .absolute(44)
+            secondary.height.preferred = .intrinsic
+            secondary.height.maximum = .fractional(1)
+            split.setViewProperties(secondary, for: .secondary)
+            controller.updateArrangement(split)
+            if element.arrange(using: controller) { arrangements[element.id] = controller }
+            return
+        }
         guard element.hatch == .arrangementPane else { return }
         element.reusable = true
         panes[element.id] = element
@@ -56,6 +70,10 @@ final class ArrangementOptions {
     }
 
     func remove(_ element: ExactElement) {
+        if element.hatch == .intrinsicArrangement, arrangements.removeValue(forKey: element.id) != nil {
+            if #available(iOS 27.1, *) { element.arrange(using: nil) }
+            return
+        }
         if element.hatch == .arrangementPane, panes[element.id] === element { panes[element.id] = nil }
     }
 

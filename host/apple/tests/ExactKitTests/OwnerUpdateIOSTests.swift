@@ -660,7 +660,8 @@ final class OwnerUpdateIOSTests: XCTestCase {
         update.relations = [.init(relation: OwnerUpdateIOS.Relation.window, target: .init(id: 7, generation: 1, insets: UIEdgeInsets(top: 8, left: 0, bottom: 0, right: 0),
                                                                                        frame: CGRect(x: 0, y: 0, width: 402, height: 874)))]
         update.margins = .init(root: UIEdgeInsets(top: 9, left: 12, bottom: 11, right: 10), plain: UIEdgeInsets(top: 8, left: 8, bottom: 8, right: 8),
-                               minimum: UIEdgeInsets(top: 0, left: 16, bottom: 0, right: 16), readableWidth: 672)
+                               minimum: UIEdgeInsets(top: 0, left: 16, bottom: 0, right: 16), readableWidth: 672,
+                               corners: .init(size: CGSize(width: 402, height: 874), radii: [62, 62, 55, 8]))
         update.keyboard = .shown(.init(frame: CGRect(x: 0, y: 538, width: 402, height: 336), docked: true))
         update.barRegions = [nil, nil, .init(distance: 24, sides: (16, 8.5)), nil]
         update.chrome = .init(verticalBarEdge: 2, sidebarAvailable: false)
@@ -677,7 +678,7 @@ final class OwnerUpdateIOSTests: XCTestCase {
         u32(0)
         u32(1); u64(5); u64(6); w.append(0); w.append(0); w.append(1 << 2)
         u32(1); w.append(3); u64(7); u64(1); w.append(1); f(8, 0, 0, 0); w.append(1); f(0, 0, 402, 874)
-        w.append(1); f(9, 10, 11, 12); f(8, 8, 8, 8); w.append(1); f(0, 16, 0, 16); w.append(1); f(672)
+        w.append(1); f(9, 10, 11, 12); f(8, 8, 8, 8); w.append(1); f(0, 16, 0, 16); w.append(1); f(672); w.append(1); f(402, 874, 62, 62, 55, 8)
         w.append(2); f(0, 538, 402, 336); w.append(1)
         w.append(0)
         w += [0, 0, 1]; f(24, 16, 8.5); w.append(0)

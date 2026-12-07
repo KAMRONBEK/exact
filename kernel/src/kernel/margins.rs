@@ -10,6 +10,11 @@ use crate::error::{KernelError, LayoutError};
 use crate::style::Dimension;
 use crate::ViewId;
 
+#[path = "corners.rs"]
+mod corners;
+
+pub use corners::WindowCorners;
+
 /// The rows that hold a box's margins and their options, whose change moves its readings.
 pub(crate) const ROWS: [crate::StyleId; 8] = [
     crate::StyleId::LayoutMarginTop,
@@ -44,6 +49,9 @@ pub struct OwnerMargins {
     /// and the Duo at the Large text size. `None` where the toolkit has no readable width, as
     /// AppKit has none: a box's readable content and its guide are then its margins (D8).
     pub readable_width: Option<f32>,
+    /// The corners of the owner's window, `None` where the toolkit gives none or the owner is
+    /// in no window: a box's corner variants are then its regions' plain values (D10).
+    pub corners: Option<WindowCorners>,
 }
 
 /// What a box reads of D8's families, in `Family::MARGINS`' order, each top right bottom left,
@@ -65,11 +73,39 @@ pub(super) fn regions(
     let safe = safe_area(arena, slot, space, band);
     let (own, own_cap) = own_from_safe(arena, slot, owner, safe);
     let (margins, cap) = preserved(arena, slot, space, band, owner, (own, own_cap));
+    // A corner variant is its plain region raised to the corner's inset, and for the margins
+    // and readable content to what clears an occlusion region their plain margins meet
+    let raise = owner
+        .corners
+        .map(|c| corners::insets(arena, slot, space, &c, margins));
+    let variant = |plain: [f32; 4], occluded: bool| match raise {
+        Some((corner, occlusion)) => std::array::from_fn(|e| {
+            let occlusion = if occluded { occlusion[e] } else { 0.0 };
+            plain[e].max(corner[e]).max(occlusion)
+        }),
+        None => plain,
+    };
+    let (safe_corners, margins_corners) = (variant(safe.0, false), variant(margins, true));
+    let (safe_corners_cap, margins_corners_cap) = (variant(safe.1, false), variant(cap, true));
     let Some(readable_width) = owner.readable_width else {
         // Readable content and its guide are the margins on a toolkit with no readable width
         return Regions {
-            readings: [safe.0, margins, margins, margins, margins, margins],
-            caps: [safe.1, cap, cap, cap, cap, cap],
+            readings: [
+                safe_corners,
+                margins,
+                margins_corners,
+                margins,
+                margins_corners,
+                margins,
+            ],
+            caps: [
+                safe_corners_cap,
+                cap,
+                margins_corners_cap,
+                cap,
+                margins_corners_cap,
+                cap,
+            ],
             minimum: owner.minimum,
         };
     };
@@ -97,11 +133,23 @@ pub(super) fn regions(
         margins[3] + spare,
     ];
     let guide_cap = [cap[0], cap[1] + spare, cap[2], cap[3] + spare];
-    // A corner variant is its region's plain value until the host reports the display's corners
-    // (LLP 1123 Q3)
     Regions {
-        readings: [safe.0, margins, margins, readable, readable, guide],
-        caps: [safe.1, cap, cap, readable_cap, readable_cap, guide_cap],
+        readings: [
+            safe_corners,
+            margins,
+            margins_corners,
+            readable,
+            variant(readable, true),
+            guide,
+        ],
+        caps: [
+            safe_corners_cap,
+            cap,
+            margins_corners_cap,
+            readable_cap,
+            variant(readable_cap, true),
+            guide_cap,
+        ],
         minimum: owner.minimum,
     }
 }
@@ -266,11 +314,13 @@ pub(super) fn check(margins: &OwnerMargins) -> Result<(), KernelError> {
     let m = margins;
     let minimum = m.minimum.iter().flatten();
     let lengths = (m.root.iter().chain(&m.plain).chain(minimum)).chain(&m.readable_width);
-    match lengths.into_iter().all(|v| v.is_finite() && *v >= 0.0) {
+    let corners = m.corners.is_none_or(|c| c.valid());
+    match corners && lengths.into_iter().all(|v| v.is_finite() && *v >= 0.0) {
         true => Ok(()),
         false => Err(LayoutError::Margins(
-            "a length is not finite or is negative: report each margin, the system minimum and \
-             the readable width as the toolkit gives them, in points, or none where it has none",
+            "a length is not finite or is negative: report each margin, the system minimum, \
+             the readable width and the window's corners as the toolkit gives them, in points, \
+             or none where it has none",
         )
         .into()),
     }

@@ -668,6 +668,39 @@ package final class OwnerBlocks {
 
     /// Whether the batch has yet to write scroller `id` (`writeScrollers`).
     func owes(_ id: UInt32) -> Bool { termsQueued.contains(id) }
+
+    /// Whether any scroller or native view waits for a write from `writeScrollers`.
+    var needsScrollerWrite: Bool { !termsCame.isEmpty || !nativeTermsTouched.isEmpty }
+
+    /// Rewrites D14 insets for scrollers and native views at or under `view` after `view`'s transform
+    /// changes (`NodeView.applyTransform`), since UIKit's band overlap depends on the transform chain.
+    func transformChanged(_ view: NodeView) {
+        guard !presenter.scrollers.isEmpty || !nativeTerms.isEmpty else { return }
+        guard view.scrollView != nil || !view.subviews.isEmpty || nativeTerms[view.id] != nil else { return }
+        var affected: [NodeView] = []
+        for id in presenter.scrollers {
+            guard let node = presenter.views[id],
+                  node.extras?.scrollTerms != nil,
+                  node.scrollView != nil,
+                  node === view || node.isDescendant(of: view) else { continue }
+            affected.append(node)
+        }
+        var nativeMoved = false
+        if !nativeTerms.isEmpty {
+            for id in nativeTerms.keys {
+                guard let node = presenter.views[id], node === view || node.isDescendant(of: view) else { continue }
+                nativeTermsTouched.insert(id)
+                nativeMoved = true
+            }
+        }
+        if presenter.applying {
+            for node in affected { write(node.id) }
+            return
+        }
+        if affected.count > 1 { affected.sort { Self.depth(of: $0) < Self.depth(of: $1) } }
+        for node in affected { node.writeTerms() }
+        if nativeMoved { syncEmbeddedSafeAreas() }
+    }
     #endif
 
     /// Every route a navigation holds, the primary stacks' first and each

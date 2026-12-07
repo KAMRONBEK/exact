@@ -509,10 +509,10 @@ pub(crate) fn record_source(
     span: Span,
     shapes: &Shapes,
 ) -> Result<(), TypeError> {
-    // The runner fills each reader's own shape for the sources it answers, so
-    // their uses are not one signature; the plan's source table still names
-    // them (LLP 1030 D7), with the first reader's row.
-    if exact_plan::runner_owned_source(source) {
+    // The runner fills each reader's own shape for the sources it answers, geometry facts
+    // and their optional arguments among them (LLP 1123 D6), so their uses are not one
+    // signature; the plan's source table names them with the first reader's row (LLP 1030 D7).
+    if !exact_plan::data_module_source(source) {
         ct.sources
             .entry(source.to_string())
             .or_insert((params, result));

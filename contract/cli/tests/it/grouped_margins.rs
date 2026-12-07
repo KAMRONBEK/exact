@@ -259,7 +259,7 @@ fn a_plain_lists_rows_follow_its_cells_margins() {
 fn a_margin_that_is_no_length_is_refused() {
     let mut r = boot(&ROWS.replace("STYLE", "inset-grouped"));
     let list = id(&r, "list");
-    for bad in [f32::NAN, -1.0, f32::INFINITY] {
+    for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
         let margins = GroupedMargins {
             card: [bad, 0.0],
             cell: [16.0, 16.0],
@@ -270,6 +270,53 @@ fn a_margin_that_is_no_length_is_refused() {
             .set_grouped_margins(list, Some(margins))
             .is_err());
     }
+    for margins in [
+        GroupedMargins {
+            card: [0.0, -1.0],
+            cell: [16.0, 16.0],
+            width: None,
+        },
+        GroupedMargins {
+            card: [0.0, 0.0],
+            cell: [-1.0, 16.0],
+            width: None,
+        },
+        GroupedMargins {
+            card: [0.0, 0.0],
+            cell: [16.0, -1.0],
+            width: None,
+        },
+        GroupedMargins {
+            card: [0.0, 0.0],
+            cell: [16.0, 16.0],
+            width: Some(-1.0),
+        },
+    ] {
+        assert!(r
+            .kernel_mut()
+            .set_grouped_margins(list, Some(margins))
+            .is_err());
+    }
+}
+
+#[test]
+fn a_reached_plain_lists_negative_card_left_places_custom_rows() {
+    let mut r = boot(&ROWS.replace("STYLE", "plain"));
+    // A plain list whose collection reaches 48 points left and 84 points right past a 334-point
+    // box (466 total) has cell frame x = 0 (-48 from the box) and cell margins (68, 84): the
+    // custom row spans the 466-point cell and its content sits at (20, 334) in the box (68..382
+    // inside the cell).
+    report(
+        &mut r,
+        Some(GroupedMargins {
+            card: [-48.0, 0.0],
+            cell: [68.0, 84.0],
+            width: Some(466.0),
+        }),
+    );
+    assert_eq!(frame(&r, "custom").width, 466.0);
+    assert_eq!(edges(&r, "custom", false), (-48.0, 418.0));
+    assert_eq!(content(&r, "box", "custom-end"), (20.0, 334.0));
 }
 
 /// Two sections without headers are 35 apart, as a hand-built inset-grouped

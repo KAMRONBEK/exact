@@ -1493,3 +1493,50 @@ first write on a full pipe to panic with `EAGAIN` (exit 101).
 pins `--help` against a prefilled `O_NONBLOCK` stdout pipe through Exact's
 shared `contract/cli/tests/it/nonblocking_output.rs` helper. Replay on a
 refresh unless upstream clears `O_NONBLOCK` itself (expo/exact#3584).
+
+## Local patch 63, stateless bounded range read (`FsOp::ReadRange`)
+
+`stdlib/fs.rs` adds `MAX_READ_POSITION` (`2^53 - 1`), `FILE_CHANGED`,
+`FsOp::ReadRange` (under `fs.read`, `required() == (true, false)`),
+`admit_app_read_range` (over `stdlib/app_fs::parse_app_path` so hosts can
+validate `app:/` paths, grants, and byte caps before creating directories or
+falling back to empty agent stores), `parse_read_range`, `read_range_parsed`,
+and signed millisecond timestamp
+conversion (`Stat::modified_ms: i64`, `modified_ms_from_time`, `modified_ms`,
+`modified_ms_from_unix`, floor toward `-infinity`) shared by `stat`, `lstat`,
+and `read_range_parsed` so pre-epoch files round-trip `expect.modifiedMs`.
+`parse_read_range` parses `"<position> <length>"` or
+`"<position> <length> <modifiedMs> <size>"` (with signed safe-integer
+`modifiedMs`) immediately after grant admission and before path pinning or
+opening (`app_fs_unix.rs`, `fs.rs::run_native`, `fs_roots.rs::run_namespaced`,
+`app_fs_windows.rs`, `windows_fs.rs::run_native`, `documents.rs`), rejects unsafe integers with
+`InvalidInput`, and refuses `length` past the `RESULT_BUDGET` byte ceiling
+(`READ_BYTES = 12,582,900` by default) upfront with `RESULT_LIMIT` without
+shortening. `read_range_parsed` checks `is_dir`/`is_file` and optional
+`expect` (`modifiedMs`, `size`) on the opened handle's metadata (returning
+`FILE_CHANGED` on mismatch), returns empty bytes for `length == 0` without
+reading or allocating, and reads with a bounded 64 KiB stack chunk loop using
+`checked_add` and `FileExt::read_at` (Unix) or `FileExt::seek_read` (Windows)
+with `Interrupted` retry.
+
+`stdlib/app_fs_unix.rs` handles `FsOp::ReadRange` in `run_below` (with Local
+patch 42's `EISDIR` parity) and `document`, and extracts its unit tests to
+`stdlib/app_fs_unix_tests.rs` to stay under the 1,500-line file cap.
+`stdlib/windows_fs.rs` handles `FsOp::ReadRange` in `perform` via
+`Directory::open_read` (in `stdlib/windows_directory.rs`), returning typed
+`(filesystem code EISDIR)` for both pinned roots and opened subdirectories, and
+`stdlib/app_fs_windows.rs` handles it in `document`. `stdlib/documents.rs` validates `FsOp::ReadRange` arguments and
+the byte limit before document lookup, adds `DocumentErrorKind::Changed`
+(`"document ECHANGED: {path}"`), and maps `ErrorKind::InvalidInput` to
+`DocumentErrorKind::InvalidPath` (`"document EINVAL: {path}"`) using constant
+messages only so physical selected paths never leak. `host_opcodes.rs`,
+`boundary_abi.rs` (with async dispatch split into `boundary_abi_async.rs` and
+tests in `boundary_abi_tests.rs`), `bindings/install.cc`, and
+`bindings/storage.d.ts` expose `storage.fs.readRange` on async opcode 138
+(130..=137 belong to `intl_datetime`), validating JS number arguments before
+formatting. `stdlib/fs_read_range_tests.rs`,
+`boundary_abi::tests::read_range_validates_js_numbers_before_formatting`,
+`data/host/src/tests/read_range.rs`, and `js/tests/it/read_range.rs` pin the
+path matrix and bounds. Replay on a refresh unless upstream adds
+`FsOp::ReadRange` with the same bounds, `EISDIR`, and `ECHANGED` behavior
+(expo/exact#3640).

@@ -665,6 +665,7 @@ impl<D: DataSource> Links<D> {
             },
             modules: exact_runner::ModuleLinks {
                 source_answer: None,
+                unanswered_source: None,
                 modules: if uses.has(Capability::Modules) {
                     exact_runner::ModuleLinks::<D>::ALL.modules
                 } else {

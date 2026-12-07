@@ -66,6 +66,10 @@ impl Changes {
         if self.full {
             return;
         }
+        if !r.restyled.is_empty() {
+            self.repaint();
+            return;
+        }
         self.flow |= !r.flow_changed.is_empty();
         self.keys.extend(r.changed.iter().copied());
         self.keys.extend(r.flow_changed.iter().copied());

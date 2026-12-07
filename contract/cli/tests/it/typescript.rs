@@ -598,6 +598,21 @@ const escaped: Result<'load'> = { kind: "a\\u2028b" };
 }
 
 #[test]
+fn the_geometry_facts_are_the_runners_not_the_data_modules() {
+    // An app whose data module answers one source and whose view reads each geometry fact (LLP 1123
+    // D6): the seam asks app.ts for its own source alone
+    let source = "shape B\n  available: bool\nshape N\n  count: number\ncomponent App\n  resource items = items() as shape B\n  resource g = exactGeometry(\"x\") as shape B\n  resource c = exactNativeChain(\"x\") as shape B\n  resource u = exactSafeAreaUnsettled() as shape N\n  view\n    text `${u.count}` id=\"x\"\n";
+    let plan = contract::compile(source).unwrap();
+    let declaration = contract::typescript(&plan).unwrap();
+    let map = &declaration[declaration.find("export interface SourceMap {").unwrap()..];
+    let map = &map[..map.find('}').unwrap()];
+    assert!(map.contains("\"items\""), "{map}");
+    for (geometry, _) in exact_runner::native_geometry::SOURCES {
+        assert!(!map.contains(geometry), "{geometry} in {map}");
+    }
+}
+
+#[test]
 fn a_contract_without_sources_has_no_summary() {
     let declaration = contract::typescript(
         &contract::compile("component App\n  view\n    text \"hi\"\n").unwrap(),

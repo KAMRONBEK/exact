@@ -249,6 +249,12 @@ impl SafeArea {
         }
     }
 
+    /// Record that a layout restyled one or more boxes in place (`LayoutReceipt::restyled`), so
+    /// a still frame painted before it is no longer reused without repainting.
+    pub(crate) fn note_restyled(&mut self) {
+        self.generation += 1;
+    }
+
     /// What a still frame keys this on.
     #[cfg(any(target_os = "android", test))]
     pub(crate) fn generation(&self) -> u64 {

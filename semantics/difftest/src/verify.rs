@@ -224,37 +224,27 @@ pub fn run(file: &Path, options: &Options) -> Result<bool, String> {
             .js
             .then(|| crate::js::record(&plan, case, data, observation))
     };
-    let (mut recorded, mut observations, expect_results, owns_data): (
-        Vec<_>,
-        Vec<_>,
-        Vec<_>,
-        Vec<_>,
-    ) = crate::side_by_side(located.len(), jobs, |i| {
+    let web = std::sync::Arc::new(crate::launch::WebApp::for_file(&file));
+    let (mut recorded, mut observations, mut expect_results, mut ownership) =
+        (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    for (r, o, e, own) in crate::side_by_side(located.len(), jobs, |i| {
         let scripted = &located[i].scripted;
-        let (lines, data, expect) = crate::run_expectations(
-            scripted,
-            &plan,
-            oracle::Oracle::for_case(&plan, &scripted.case),
+        let mut oracle = oracle::Oracle::for_case(&plan, &scripted.case);
+        oracle.web = (i < tests).then(|| std::sync::Arc::clone(&web));
+        let (lines, data, expect) = crate::run_expectations(scripted, &plan, oracle);
+        let own = (
+            data.test_owns_data(),
+            data.note_reason(),
+            data.ownership_error(),
         );
-        let owns_data = data.test_owns_data();
-        (
-            record(&scripted.case, &data, &lines),
-            lines,
-            expect,
-            owns_data,
-        )
-    })
-    .into_iter()
-    .fold(
-        (Vec::new(), Vec::new(), Vec::new(), Vec::new()),
-        |(mut rec, mut obs, mut exp, mut owns_data), (r, o, e, owns)| {
-            rec.push(r);
-            obs.push(o);
-            exp.push(e);
-            owns_data.push(owns);
-            (rec, obs, exp, owns_data)
-        },
-    );
+        debug_assert_eq!(own.0, own.1.is_none());
+        (record(&scripted.case, &data, &lines), lines, expect, own)
+    }) {
+        recorded.push(r);
+        observations.push(o);
+        expect_results.push(e);
+        ownership.push(own);
+    }
     let mut rendered = BTreeSet::new();
     let mut walk_census = crate::census::Census::default();
     // Every walk's seed, drawn in walk order before any walk runs.
@@ -313,24 +303,37 @@ pub fn run(file: &Path, options: &Options) -> Result<bool, String> {
     let mut candidates = 0;
     for (i, (l, rust)) in located.iter().zip(&observations).enumerate() {
         let case = &l.scripted.case;
-        let own_data = i < tests && owns_data[i];
+        let (own_data, reason, web_err) = if i < tests {
+            let (own, r, e) = &ownership[i];
+            (*own, r.as_deref(), e.as_deref())
+        } else {
+            (false, None, None)
+        };
         let poison = own_data.then(|| authored_failure(rust)).flatten();
-        if let Some(failure) = &poison {
-            println!("{}", format_authored_failure(case, &l.steps, failure, &map));
+        let failed = poison.is_some() || matches!(expect_results.get(i), Some(Err(_)));
+        if let (true, Some(e)) = (failed, web_err) {
+            println!("REFUSED {}: {e}", show(&file));
             ok = false;
-        }
-        // A walk and a stored variant carry no expectation, so only the
-        // scripts run with theirs above have a result.
-        if let Some(Err(unmet)) = expect_results.get(i) {
-            if poison.as_ref().is_none_or(|f| unmet.step < f.event) {
-                if own_data {
-                    println!("FAIL {}: {unmet}", case.name);
-                    ok = false;
-                } else {
-                    println!(
-                        "NOTE {}: with the oracle's data, {}",
-                        case.name, unmet.summary
-                    );
+        } else {
+            if let Some(failure) = &poison {
+                println!("{}", format_authored_failure(case, &l.steps, failure, &map));
+                ok = false;
+            }
+            // A walk and a stored variant carry no expectation, so only the
+            // scripts run with theirs above have a result.
+            if let Some(Err(unmet)) = expect_results.get(i) {
+                if poison.as_ref().is_none_or(|f| unmet.step < f.event) {
+                    if own_data {
+                        println!("FAIL {}: {unmet}", case.name);
+                        ok = false;
+                    } else {
+                        println!(
+                            "NOTE {}: {}, {}",
+                            case.name,
+                            reason.unwrap_or("with the oracle's data"),
+                            unmet.summary
+                        );
+                    }
                 }
             }
         }

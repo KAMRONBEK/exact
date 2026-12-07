@@ -160,6 +160,8 @@ pub struct Launch {
     /// The host's module target at boot (`web`, `ios`, `macos`, `android`, etc.).
     /// `None` uses the runner's build target until `set_module_target`.
     pub module_target: Option<&'static str>,
+    /// The effective page hostname on `"web"` for omitted `"omitted": "page"` grants.
+    pub page_host: Option<String>,
     /// Extensions answered in production at boot (LLP 1133 D7, "At boot").
     pub bound_extensions: Vec<String>,
     /// Extensions answered under the agent at boot (LLP 1133 D7, "At boot").
@@ -215,6 +217,7 @@ impl Launch {
         natural_text: false,
         faults: None,
         module_target: None,
+        page_host: None,
         bound_extensions: Vec::new(),
         agent_extensions: Vec::new(),
         page: None,
@@ -268,6 +271,7 @@ pub fn launching_with<T>(launch: Launch, boot: impl FnOnce() -> T) -> T {
         natural_text: launch.natural_text,
         faults: launch.faults,
         module_target: launch.module_target,
+        page_host: launch.page_host,
         bound_extensions: launch.bound_extensions,
         agent_extensions: launch.agent_extensions,
         page: launch.page,
@@ -379,6 +383,10 @@ pub(crate) fn launch_faults() -> Option<String> {
 
 pub(crate) fn launch_module_target() -> Option<String> {
     LAUNCH.with(|l| l.borrow().module_target.map(str::to_owned))
+}
+
+pub(crate) fn launch_page_host() -> Option<String> {
+    LAUNCH.with(|l| l.borrow().page_host.clone())
 }
 
 /// The extension roster a boot under [`launching_with`] was told: `(real, agent)`.

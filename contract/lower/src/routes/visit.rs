@@ -1,6 +1,6 @@
 //! @ref LLP 1038 D7 — bind `PropId::NavigationVisit` when a route element's
-//! `navigationKey` value evaluates directly to a committed router `Entry`'s `id`
-//! or `name`.
+//! or navigation root's `navigationKey` value evaluates directly to a committed
+//! router `Entry`'s `id` or `name`.
 
 use crate::{expr, prop_row, LowerError, Lowerer, Origin, IMPLIED};
 use contract_syntax::{Attr, Expr, TemplatePart};
@@ -18,9 +18,9 @@ pub(crate) enum RegionOrigin {
 
 impl Lowerer<'_> {
     /// @ref LLP 1038 D7 — attach `PropId::NavigationVisit` when a route element's
-    /// `navigationKey` evaluates directly to the `id` or `name` of a live router
-    /// `Entry` from the committed router slot. Conditional keys emit `none` on
-    /// local arms so the host clears `data-exact-visit`.
+    /// or navigation root's `navigationKey` evaluates directly to the `id` or `name`
+    /// of a live router `Entry` from the committed router slot. Conditional keys
+    /// emit `none` on local arms so the host clears `data-exact-visit`.
     pub(crate) fn bind_route_visit(
         &mut self,
         attrs: &[Attr],
@@ -29,7 +29,8 @@ impl Lowerer<'_> {
         bindings: &mut Vec<BindingsRow>,
         origins: &mut Option<Vec<Origin>>,
     ) {
-        if self.types.shapes.routes.is_none() || !self.nav_place.is_route(attrs) {
+        let is_nav_root = attrs.iter().any(|a| a.name == "navigationBack");
+        if self.types.shapes.routes.is_none() || (!self.nav_place.is_route(attrs) && !is_nav_root) {
             return;
         }
         let (Some(key), Some((entry_id, _))) = (

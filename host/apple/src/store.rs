@@ -974,7 +974,7 @@ pub(crate) fn widget_changed(app: &str) {
     let Some((root, group_app)) = group_identity(app) else {
         return;
     };
-    if std::env::var("EXACT_WIDGET_WRITER").ok().as_deref() != Some(group_app.as_str()) {
+    if !shared_secrets::widget_writer_enabled(&group_app) {
         return;
     }
     static WRITER: std::sync::OnceLock<std::sync::mpsc::Sender<(std::path::PathBuf, String)>> =

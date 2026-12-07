@@ -22,7 +22,7 @@ pub(super) fn written_direction(arena: &NodeArena, slots: impl Iterator<Item = u
 /// itself. Mark and touch them, stopping under a descendant that overrides
 /// every changed row, so the receipt names what changed and no host has to
 /// re-derive descendants per frame (LLP 1035.000 D4).
-pub(super) fn propagate_inherited(
+pub(crate) fn propagate_inherited(
     arena: &mut NodeArena,
     layout: &mut dyn LayoutMirror,
     slot: u32,

@@ -1,8 +1,7 @@
 // Style invalidation and cascade invariants for `host/web/neutral.css` (#3088):
-// Mounting or retiring a virtualized list row under the full shell and neutral stylesheet must not
-// trigger Blink whole-subtree or sibling invalidation across unrelated list containers, while
-// preserving exact matching and unlayered specificity-0 cascade priority for sheet-bar buttons,
-// transparent route bars, and alert dialogs.
+// Mounting or retiring DOM subtrees under the full shell and neutral stylesheet must not
+// trigger Blink whole-subtree/sibling invalidation or WebKit `:has()` invalidation stalls,
+// while preserving exact matching and unlayered specificity-0 cascade priority.
 import { expect } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -11,7 +10,7 @@ import { engineTests } from '../../../scripts/coverage.mjs';
 import { withLook } from '../look.mjs';
 
 const web = resolve(import.meta.dir, '..');
-const engineTest = await engineTests(['chromium']);
+const engineTest = await engineTests(['chromium', 'webkit']);
 const sheet = withLook(readFileSync(resolve(web, 'index.html'), 'utf8')).match(/<style>([\s\S]*?)<\/style>/)[1];
 
 async function traceEvents(cdp, fn, arg) {
@@ -255,6 +254,156 @@ engineTest.chromium('mounting and retiring virtualized list rows avoids subtree 
       msgMb: getComputedStyle(document.getElementById('layer-msg')).marginBottom,
       afterTop: getComputedStyle(document.getElementById('layer-after')).getPropertyValue('--exact-safe-area-inset-top').trim(),
     }))).toEqual({ msgMb: '16px', afterTop: 'max(10px, 52px)' });
+  } finally {
+    await browser.close();
+  }
+}, 60_000);
+
+engineTest.webkit('DOM mutations avoid WebKit :has() invalidation stalls while preserving dialog, list-row, and tab-bar semantics', async () => {
+  const browser = await suiteBrowser('webkit');
+  const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, colorScheme: 'light' });
+  const page = await context.newPage();
+  try {
+    // Wide semantics: direct and wrapped dialog sheets, stacked sheet-alone expansion, inspector exclusion, list-row press.
+    await page.setContent(`<!doctype html><html><head><style>${sheet}</style></head><body><div id="exact-root">
+      <section id="direct-dialog" navigationPresentation="modal" data-exact-sheet-stacked="">
+        <header><h2>Direct</h2><button data-button-style="bordered">Save</button></header>
+        <div style="height:120px">Body</div>
+      </section>
+      <section id="wrapped-dialog" navigationPresentation="modal" data-exact-sheet-stacked="">
+        <div id="wrapped-frame"><header><h2>Wrapped</h2><button data-button-style="bordered">Save</button></header><div style="height:120px">Body</div></div>
+      </section>
+      <section id="inspector-dialog" navigationPresentation="modal" data-exact-split="inspector">
+        <header><h2>Inspector</h2><button data-button-style="bordered">Close</button></header>
+        <div style="height:120px">Body</div>
+      </section>
+      <div id="rows" role="list" data-listrows="true">
+        <div data-exact-list-item><button id="r0" data-exact-on="press">Row 0</button></div>
+        <div data-exact-list-item><button id="r1" data-exact-on="press">Row 1</button></div>
+        <div data-exact-list-item><button id="r2" data-exact-on="press">Row 2</button></div>
+      </div>
+    </div></body></html>`);
+
+    const wide = await page.evaluate(() => {
+      const direct = document.getElementById('direct-dialog');
+      const wrapped = document.getElementById('wrapped-dialog');
+      const frame = document.getElementById('wrapped-frame');
+      const inspector = document.getElementById('inspector-dialog');
+      const r0 = document.getElementById('r0'), r1 = document.getElementById('r1');
+      const row3 = el => parseFloat(getComputedStyle(el).gridTemplateRows.split(' ')[2]);
+      const stacked = [row3(direct), row3(frame)];
+      direct.setAttribute('data-exact-sheet-alone', '');
+      wrapped.setAttribute('data-exact-sheet-alone', '');
+      frame.setAttribute('data-exact-sheet-alone', '');
+      const alone = [row3(direct), row3(frame)];
+      direct.removeAttribute('data-exact-sheet-alone');
+      wrapped.removeAttribute('data-exact-sheet-alone');
+      frame.removeAttribute('data-exact-sheet-alone');
+      const sepBefore = [getComputedStyle(r0).boxShadow !== 'none', getComputedStyle(r1).boxShadow !== 'none'];
+      r1.setAttribute('data-pressed', '');
+      const sepPressed = [getComputedStyle(r0).boxShadow === 'none', getComputedStyle(r1).boxShadow === 'none'];
+      r1.removeAttribute('data-pressed');
+      const sepAfter = [getComputedStyle(r0).boxShadow !== 'none', getComputedStyle(r1).boxShadow !== 'none'];
+      return {
+        directFits: getComputedStyle(direct).getPropertyValue('--exact-sheet-stack-fits').trim(),
+        wrappedFits: getComputedStyle(wrapped).getPropertyValue('--exact-sheet-stack-fits').trim(),
+        wrappedDisplay: getComputedStyle(wrapped).display,
+        frameMinHeight: getComputedStyle(frame).minHeight,
+        inspectorFits: getComputedStyle(inspector).getPropertyValue('--exact-sheet-stack-fits').trim(),
+        stacked,
+        alone,
+        sepBefore,
+        sepPressed,
+        sepAfter,
+      };
+    });
+    expect(wide).toEqual({
+      directFits: 'route',
+      wrappedFits: 'box',
+      wrappedDisplay: 'grid',
+      frameMinHeight: '0px',
+      inspectorFits: '',
+      stacked: [0, 0],
+      alone: [20, 20],
+      sepBefore: [true, true],
+      sepPressed: [true, true],
+      sepAfter: [true, true],
+    });
+
+    // Narrow semantics and DOM mutation speed (with both narrow tab-bar and sheet rules active).
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.setContent(`<!doctype html><html><head><style>${sheet}</style></head><body><div id="exact-root" style="--exact-safe-area-inset-bottom:20px">
+      <div id="tab-nav" navigationKey="1" navigationBack="back">
+        <div id="above-bar">Panel</div>
+        <div role="tablist"><button role="tab" aria-controls="p1" data-button-style="bordered">Tab</button></div>
+      </div>
+      <div id="plain-nav" navigationKey="1" navigationBack="back">
+        <div id="plain-route" navigationKey="1"><main id="plain-main"></main></div>
+      </div>
+      <div id="listrows" role="list" data-listrows="true"></div>
+      <section id="modal" navigationPresentation="modal">
+        <div><header><h2>Edit</h2><button data-button-style="bordered">Done</button></header><div id="modal-body"></div></div>
+      </section>
+    </div></body></html>`);
+
+    const narrow = await page.evaluate(() => {
+      const aboveBar = getComputedStyle(document.getElementById('above-bar')).getPropertyValue('--exact-safe-area-inset-bottom').trim();
+      const plainRoute = getComputedStyle(document.getElementById('plain-route')).getPropertyValue('--exact-safe-area-inset-bottom').trim();
+
+      // Populate realistic subtrees: 100-block (~2,100-node) article, 120-row list, 60-row modal body.
+      const main = document.getElementById('plain-main');
+      for (let i = 0; i < 100; i++) {
+        const block = document.createElement('div');
+        for (let j = 0; j < 20; j++) { const s = document.createElement('span'); s.textContent = 'x'; block.append(s); }
+        main.append(block);
+      }
+      const list = document.getElementById('listrows');
+      for (let i = 0; i < 120; i++) {
+        const item = document.createElement('div');
+        item.setAttribute('data-exact-list-item', '');
+        const btn = document.createElement('button');
+        btn.setAttribute('data-exact-on', 'press');
+        btn.textContent = `Row ${i}`;
+        item.append(btn);
+        list.append(item);
+      }
+      const mbody = document.getElementById('modal-body');
+      for (let i = 0; i < 60; i++) {
+        const r = document.createElement('div');
+        for (let j = 0; j < 15; j++) { const s = document.createElement('span'); s.textContent = 'x'; r.append(s); }
+        mbody.append(r);
+      }
+      void document.body.offsetHeight;
+
+      const median = (fn) => {
+        const samples = [];
+        for (let i = 0; i < 3; i++) {
+          const t0 = performance.now();
+          fn();
+          samples.push(performance.now() - t0);
+        }
+        return samples.sort((a, b) => a - b)[1];
+      };
+
+      const mainKids = [...main.children];
+      const articleMs = median(() => { for (const k of mainKids) k.remove(); for (const k of mainKids) main.appendChild(k); });
+      const nav = document.getElementById('plain-nav'), route = document.getElementById('plain-route');
+      const routeMs = median(() => { route.remove(); nav.prepend(route); });
+      const listKids = [...list.children].slice(0, 60);
+      const listMs = median(() => { for (const k of listKids) k.remove(); for (const k of listKids) list.appendChild(k); });
+      const modalKids = [...mbody.children];
+      const modalMs = median(() => { for (const k of modalKids) k.remove(); for (const k of modalKids) mbody.appendChild(k); });
+
+      return { aboveBar, plainRoute, articleMs, routeMs, listMs, modalMs };
+    });
+
+    expect(narrow.aboveBar).toBe('0px');
+    expect(narrow.plainRoute).toBe('20px');
+    // WebKit :has() invalidation regressions blow these mutations past hundreds or thousands of milliseconds.
+    expect(narrow.articleMs).toBeLessThan(150);
+    expect(narrow.routeMs).toBeLessThan(150);
+    expect(narrow.listMs).toBeLessThan(100);
+    expect(narrow.modalMs).toBeLessThan(150);
   } finally {
     await browser.close();
   }

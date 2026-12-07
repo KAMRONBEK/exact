@@ -4,7 +4,7 @@ The designs are in the Figma file Exact: the frame ["Exact branding"](https://ww
 
 [`exact-mark.svg`](./exact-mark.svg) is the canonical mark for Exact, Large in "Logo logic": a rectangle split into a large panel on the left and a column on the right that is divided again into smaller panels. Its 420:246 view box, line positions and 3-unit lines are Figma's. The lines are thinner than a pixel below about 140 px wide, so a smaller place draws `exact-mark-small.svg`. The stroke is a portable mid-neutral that remains legible on light and dark surfaces, with square ends and corners. Consumers may tint the monochrome mark for their context, as the docs site does. Preserve its view box, geometry, line weight and accessible title when deriving other formats.
 
-[`exact-mark-small.svg`](./exact-mark-small.svg) is Small in "Logo logic": the mark's outline alone, with no inner lines, on a 53:31 view box with 2-unit lines. Its line is 1 px at 26.5 × 15.5 px.
+[`exact-mark-small.svg`](./exact-mark-small.svg) is the small mark: the outline with its three main interior dividers (omitting the two sub-pixel inner cuts) on a 53:31 view box with 2-unit lines. Its lines are 1 px at 26.5 × 15.5 px.
 
 [`exact-avatar.svg`](./exact-avatar.svg) is the Figma avatar, unchanged: a square mark split into halves and quarters, with "Ex", on a dark square.
 

@@ -269,7 +269,10 @@ impl<D: DataSource> Presenter<D> {
     /// edges reserve: a host drawing under a status bar reports them here.
     pub fn set_safe_area(&mut self, insets: [f32; 4]) -> Option<String> {
         match self.host.set_safe_area(insets) {
-            Ok(true) => self.after_commit(),
+            Ok(true) => {
+                self.dirty = true;
+                self.after_commit()
+            }
             Ok(false) => None,
             Err(e) => Some(e),
         }

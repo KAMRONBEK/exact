@@ -179,6 +179,54 @@ fn a_route_title_uses_the_panel_named_by_the_roots_tabs() {
         .page_head(host.runner().plan(), &SITE, "/")
         .unwrap();
     assert!(head.starts_with("<title>Selected</title>"), "{head}");
+    assert!(
+        head.contains(r#"<meta property="og:title" content="Selected" data-exact-head>"#),
+        "{head}"
+    );
+    // Router-backed multi-tab app launched on a later tab uses that tab's active route heading,
+    // including when routes are keyed by `e.name` with duplicate visits.
+    let tabbed = self::host(
+        r#"routes nav
+  tab first "/"
+    item "/item"
+  tab second "/second"
+
+component App
+  view
+    main navigationBack="back" navigationKey=top(nav).name
+      row role="tablist"
+        for t in nav.tabs key=t.name
+          button role="tab" aria-controls=`panel-${t.name}`
+            text t.name
+      for t in nav.tabs key=t.name
+        column role="tabpanel" id=`panel-${t.name}`
+          for e in t.stack key=e.id
+            column navigationKey=e.name
+              header
+                if e.name == "first"
+                  text "Tabs" role="heading" aria-level=1
+                if e.name == "second"
+                  text "Heading second" role="heading" aria-level=1
+                if e.name == "item"
+                  text `Item ${e.id}` role="heading" aria-level=1
+"#,
+        Says(""),
+        "/second",
+    );
+    let tabbed_head = tabbed
+        .document()
+        .unwrap()
+        .page_head(tabbed.runner().plan(), &SITE, "/second")
+        .unwrap();
+    assert!(
+        tabbed_head.starts_with("<title>Heading second</title>"),
+        "{tabbed_head}"
+    );
+    assert!(
+        tabbed_head
+            .contains(r#"<meta property="og:title" content="Heading second" data-exact-head>"#),
+        "{tabbed_head}"
+    );
 }
 
 #[test]

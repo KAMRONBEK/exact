@@ -115,6 +115,26 @@ fn half(text: &str) -> Option<Wide> {
     }
 }
 
+/// Exact 8-bit sRGB bytes of a `Space::Srgb` colour without `none`.
+pub(crate) fn exact_srgb8(w: &Wide) -> Option<Color> {
+    if w.space != Space::Srgb || w.missing != [false; 4] {
+        return None;
+    }
+    let byte = |v: f64| {
+        if !(0.0..=1.0).contains(&v) {
+            return None;
+        }
+        let b = (v * 255.0).round() as u8;
+        (f64::from(b) / 255.0 == v).then_some(b)
+    };
+    Some(Color::rgba(
+        byte(w.c[0])?,
+        byte(w.c[1])?,
+        byte(w.c[2])?,
+        byte(w.alpha)?,
+    ))
+}
+
 /// A legacy colour that is its bytes, as written.
 fn bytes(c: exact_color::Rgba8) -> Wide {
     Wide::new(
@@ -158,10 +178,14 @@ fn intern(text: &str, legacy: bool) -> Option<ColorValue> {
         Some(exact_color::Parsed::Legacy(c, w)) => w != bytes(c),
         _ => false,
     };
-    // A legacy one as `#rrggbbaa` when its bytes are all it says, else as
-    // written, so the text reads back the same colour.
+    // A legacy one as `#rrggbbaa` when its 8-bit RGBA bytes are all it says, as
+    // canonical `rgb()` when only alpha is fractional (so `#00000080` and
+    // `rgb(0 0 0 / 0.5)` never alias in `by_text`), else as written.
     let css = |w: Wide, t: &str| match exact_color::parse(t) {
-        Some(exact_color::Parsed::Legacy(c, _)) if w == bytes(c) => hex(c),
+        Some(exact_color::Parsed::Legacy(c, _)) if exact_srgb8(&w).is_some() => hex(c),
+        Some(exact_color::Parsed::Legacy(c, _)) if w == bytes(c) => {
+            format!("rgb({} {} {} / {})", c.r, c.g, c.b, exact_num::js(w.alpha))
+        }
         Some(exact_color::Parsed::Legacy(..)) => t.to_ascii_lowercase(),
         _ => w.css(),
     };

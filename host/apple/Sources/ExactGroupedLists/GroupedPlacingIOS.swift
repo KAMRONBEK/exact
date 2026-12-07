@@ -64,7 +64,7 @@ extension GroupedListView {
               let frame = collection.layoutAttributesForItem(at: path)?.frame else { return nil }
         let m = cell.directionalLayoutMargins
         let rtl = cell.effectiveUserInterfaceLayoutDirection == .rightToLeft
-        return GroupedCellMargins(cardLeft: max(0, frame.minX - reach.left - horizontalPadding.left),
+        return GroupedCellMargins(cardLeft: frame.minX - owner.scrollOutset.left - horizontalPadding.left,
                                   cellLeft: rtl ? m.trailing : m.leading, cellRight: rtl ? m.leading : m.trailing, width: frame.width)
     }
 

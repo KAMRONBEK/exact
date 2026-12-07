@@ -337,6 +337,8 @@ struct HostState {
     auth_callback: Option<String>,
     /// The engine has app storage: the host configured directories.
     storage: bool,
+    /// Parsed I/O grants matching `storage::Session`, used for host-side admission.
+    io_grants: ibex2::grant::GrantSet,
     /// The engine reaches the documents the person chose (`doc:`), with or
     /// without app storage: the grants name them (LLP 1069.010 D1).
     documents: bool,
@@ -800,6 +802,7 @@ impl Module {
             io
         };
         self.host.documents = storage::reaches_documents(&io);
+        self.host.io_grants = ibex2::grant::GrantSet::parse(&io).map_err(|e| e.to_string())?;
         let keeps = !self.snapshot && self.grants.lines().any(|line| line.trim() == "doc.keep");
         self.host.kept = keeps.then_some(self.document_owner);
         // The bindings Context must precede the engine and outlive its

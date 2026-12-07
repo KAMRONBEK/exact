@@ -31,6 +31,11 @@ use std::any::Any;
 
 /// A verification host's typed answer for a source it supplies.
 type SourceAnswer<D> = fn(&mut D, &str, &[Value]) -> Option<Result<Value, super::DataError>>;
+/// Verification hooks for calls the runner leaves unanswered: `(web_query, record)`.
+type UnansweredSource<D> = (
+    fn(&mut D, Option<(&str, &str)>) -> Result<Option<String>, String>,
+    fn(&mut D, Result<&str, String>),
+);
 
 /// What a runner links of its optional parts, chosen by an entry's
 /// composition (LLP 1047.001 D11): every part for the plain boots
@@ -38,6 +43,8 @@ type SourceAnswer<D> = fn(&mut D, &str, &[Value]) -> Option<Result<Value, super:
 pub struct ModuleLinks<D: DataSource> {
     /// A verification host can supply a source before dispatch to its usual owner.
     pub source_answer: Option<SourceAnswer<D>>,
+    /// Verification hooks for calls the runner leaves unanswered: `(web_query, record)`.
+    pub unanswered_source: Option<UnansweredSource<D>>,
     /// Native modules (LLP 1133.002), for a plan with module, view or event
     /// rows.
     pub modules: &'static dyn Modules<D>,
@@ -69,6 +76,7 @@ impl<D: DataSource> ModuleLinks<D> {
     /// Every part.
     pub const ALL: ModuleLinks<D> = ModuleLinks {
         source_answer: None,
+        unanswered_source: None,
         modules: &LinkedModules,
         tools: &LinkedTools,
         presence: &LinkedPresence,
@@ -80,6 +88,7 @@ impl<D: DataSource> ModuleLinks<D> {
     /// No part: the core alone.
     pub const NONE: ModuleLinks<D> = ModuleLinks {
         source_answer: None,
+        unanswered_source: None,
         modules: &NoModules,
         tools: &NoTools,
         presence: &NoPresence,
@@ -105,6 +114,7 @@ impl<D: DataSource> ModuleLinks<D> {
             plan.modules.is_empty() && plan.views.is_empty() && plan.module_events.is_empty();
         ModuleLinks {
             source_answer: self.source_answer,
+            unanswered_source: self.unanswered_source,
             modules: match modules {
                 true => &NoModules,
                 false => self.modules,

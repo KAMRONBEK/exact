@@ -274,30 +274,58 @@ function snapshot(sqlite, db, pool, sizeOnly, maxBytes) {
   }
   return pool.exportFile(mainFile).buffer;
 }
+function validRangeReply(value, range) {
+  if (!value || typeof value !== 'object'
+      || !Number.isSafeInteger(value.size) || value.size < 0
+      || !Number.isInteger(value.counter)
+      || !(value.bytes instanceof ArrayBuffer)
+      || typeof value.changed !== 'boolean') {
+    return false;
+  }
+  if (value.changed) return Boolean(range?.expect) && value.bytes.byteLength === 0;
+  const expected = value.size > range.position ? Math.min(range.length, value.size - range.position) : 0;
+  return value.bytes.byteLength === expected;
+}
 // A reader queues for the pool lock in case the owner closes or its tab goes away.
 // While the owner is live it can export between SQL calls. A newly opened owner
 // announces itself to readers that queued during initialization.
+// Range reads use a distinct `readRange` message so an older tab listening only
+// for `read` ignores it instead of exporting the whole database image.
 function serveImages(sqlite, session, id) {
   const key = poolLock(id), channel = session.reader = new BroadcastChannel(key);
   channel.onmessage = ({ data }) => {
-    if (typeof data?.read !== 'string') return;
-    const reply = new BroadcastChannel(key + ':' + data.read);
-    try { reply.postMessage({ value: snapshot(sqlite, session.db, session.pool, data.sizeOnly, data.maxBytes) }); }
+    const isRange = typeof data?.readRange === 'string';
+    const replyId = isRange ? data.readRange : typeof data?.read === 'string' ? data.read : null;
+    if (!replyId) return;
+    const reply = new BroadcastChannel(key + ':' + replyId);
+    try {
+      const value = isRange
+        ? readFileRange(sqlite, session.db, data.range)
+        : snapshot(sqlite, session.db, session.pool, data.sizeOnly, data.maxBytes);
+      reply.postMessage({ value });
+    }
     catch (error) { reply.postMessage({ error: String(error.message || error) }); }
     finally { reply.close(); }
   };
   channel.postMessage({ ready: true });
 }
 
-async function readImage(sqlite, appId, path, id, sizeOnly, maxBytes) {
+async function readImage(sqlite, appId, path, id, sizeOnly, maxBytes, range = null) {
   const key = poolLock(id), channel = new BroadcastChannel(key), read = crypto.randomUUID();
   const reply = new BroadcastChannel(key + ':' + read), abort = new AbortController();
   let timer;
   try {
-    const request = () => channel.postMessage({ read, sizeOnly, maxBytes });
+    const request = () => channel.postMessage(range ? { readRange: read, range } : { read, sizeOnly, maxBytes });
     const live = new Promise((resolve, reject) => {
       channel.onmessage = ({ data }) => { if (data?.ready) request(); };
-      reply.onmessage = ({ data }) => data.error ? reject(new Error(data.error)) : resolve(data.value);
+      reply.onmessage = ({ data }) => {
+        if (data?.error) { reject(new Error(data.error)); return; }
+        if (range && !validRangeReply(data?.value, range)) {
+          reject(new Error('invalid SQLite range snapshot reply'));
+          return;
+        }
+        resolve(data?.value);
+      };
       timer = setTimeout(() => reject(busy(path)), 10000);
     });
     const readClosed = async () => {
@@ -309,11 +337,11 @@ async function readImage(sqlite, appId, path, id, sizeOnly, maxBytes) {
         pool = await openPool(sqlite, id);
         clearTimeout(timer);
         const journal = pool.getFileNames().includes(mainFile + '-journal');
-        if (!journal && !sizeOnly && !Number.isFinite(maxBytes)) return pool.exportFile(mainFile).buffer;
+        if (!journal && !sizeOnly && !Number.isFinite(maxBytes) && !range) return pool.exportFile(mainFile).buffer;
         const db = new pool.OpfsSAHPoolDb(mainFile, 'w');
         try {
           if (journal) db.selectValue('PRAGMA schema_version'); // Recover a hot journal before exporting.
-          return snapshot(sqlite, db, pool, sizeOnly, maxBytes);
+          return range ? readFileRange(sqlite, db, range) : snapshot(sqlite, db, pool, sizeOnly, maxBytes);
         } finally { db.close(); }
       } finally { pausePool(pool); await release(); }
     };
@@ -365,6 +393,54 @@ function inspectFile({ capi: c, wasm: w }, db, source) {
   } finally { w.scopedAllocPop(scope); }
 }
 
+// Read only `[position, position + length)` from an OPFS SQLite file through
+// its VFS handle in 64 KiB chunks, checking both `size` and `modifiedMs`
+// preconditions before reading any payload bytes.
+function readFileRange({ capi: c, wasm: w }, db, range) {
+  const { position, length, expect } = range ?? {};
+  if (!Number.isSafeInteger(position) || position < 0 || !Number.isSafeInteger(length) || length < 0 || length > 12_582_900) {
+    fail('invalid readRange bounds');
+  }
+  const scope = w.scopedAllocPush();
+  try {
+    const out = w.scopedAlloc(8);
+    db.checkRc(c.sqlite3_file_control(db.pointer, 'main', c.SQLITE_FCNTL_FILE_POINTER, out));
+    const file = new c.sqlite3_file(w.peekPtr(out)), methods = new c.sqlite3_io_methods(file.$pMethods);
+    try {
+      db.checkRc(w.functionEntry(methods.$xFileSize)(file.pointer, out));
+      const size = Number(w.peek(out, 'i64'));
+      let counter = 0;
+      if (expect) {
+        if (size !== expect.size) {
+          return { size, counter: 0, bytes: new ArrayBuffer(0), changed: true };
+        }
+        if (size >= 100) {
+          db.checkRc(w.functionEntry(methods.$xRead)(file.pointer, out, 4, 24n));
+          counter = new DataView(w.heap8u().buffer).getUint32(out);
+        }
+        const modifiedMs = expect.beforeCounter === counter ? expect.beforeModifiedMs : expect.recordModifiedMs;
+        if (modifiedMs !== expect.modifiedMs) {
+          return { size, counter, bytes: new ArrayBuffer(0), changed: true };
+        }
+      }
+      if (length === 0 || position >= size) {
+        return { size, counter, bytes: new ArrayBuffer(0), changed: false };
+      }
+      const available = Math.min(length, size - position);
+      const result = new Uint8Array(available);
+      const chunk = Math.min(65536, available), buffer = w.scopedAlloc(chunk);
+      const read = w.functionEntry(methods.$xRead);
+      const base = BigInt(position);
+      for (let at = 0; at < available; at += chunk) {
+        const count = Math.min(chunk, available - at);
+        db.checkRc(read(file.pointer, buffer, count, base + BigInt(at)));
+        result.set(w.heap8u().subarray(buffer, buffer + count), at);
+      }
+      return { size, counter, bytes: result.buffer, changed: false };
+    } finally { methods.dispose(); file.dispose(); }
+  } finally { w.scopedAllocPop(scope); }
+}
+
 async function copyDatabase(pool, contents) {
   const bytes = contents instanceof Blob ? await contents.arrayBuffer() : contents;
   if (bytes.byteLength) pool.importDb(mainFile, bytes);
@@ -404,6 +480,7 @@ async function dispatch(owner, { appId, op, args }) {
   const { databases } = owner;
   const sqlite = await ready;
   if (op === 'image') return readImage(sqlite, appId, ...args);
+  if (op === 'range') return readImage(sqlite, appId, args[0], args[1], false, Infinity, args[2]);
   if (op === 'open') {
     const deadline = performance.now() + 10000;
     const path = normalizePath(args[0]), release = await lockPaths(appId, [path], undefined, undefined, owner.gone.signal);
@@ -565,7 +642,8 @@ onmessage = ({ data }) => {
     try {
       await earlierDisposals;
       const value = await dispatch(owner, data);
-      postMessage({ client: data.client, id: data.id, value }, value instanceof ArrayBuffer ? [value] : []);
+      const transfer = value instanceof ArrayBuffer ? [value] : value?.bytes instanceof ArrayBuffer ? [value.bytes] : [];
+      postMessage({ client: data.client, id: data.id, value }, transfer);
     } catch (error) {
       const id = data.args?.[0];
       if (owner.databases.get(id)?.pool && [10, 13].includes(error.resultCode & 0xff)) {

@@ -161,6 +161,7 @@ test('storage error numbers retain platform meaning and require an exact typed s
   expect(unix('unavailable (os error 39)')).toBe('ENOTEMPTY');
   expect(unix('unavailable (os error 267)')).toBe('failed');
   expect(windows('fs.readFile doc:/1/folder: cannot read a directory (filesystem code EISDIR)')).toBe('EISDIR');
+  expect(windows('filesystem: read needs a regular file (filesystem code EISDIR)')).toBe('EISDIR');
   expect(windows('(filesystem code EISDIR) then access refused (os error 5)')).toBe('EACCES');
   expect(windows('(filesystem code EISDIR) then unavailable (os error 17)')).toBe('failed');
   expect(windows('access refused (os error 5) (filesystem code EISDIR)')).toBe('EISDIR');

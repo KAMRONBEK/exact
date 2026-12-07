@@ -644,7 +644,10 @@ impl<D: DataSource> exact_runner::DataSourceWrapper for Storage<D> {
                 let app_grants = self.source.grants().to_owned();
                 let refused =
                     paths.is_none() && self.agent && !native::independent_storage(&payload);
-                if refused && !self.told_agent {
+                let preflight = refused
+                    .then(|| native::read_range_preflight(&grants, &payload))
+                    .flatten();
+                if refused && preflight.is_none() && !self.told_agent {
                     self.told_agent = true;
                     self.logs.push(format!(
                         "storage refused (agent): {}",
@@ -657,6 +660,9 @@ impl<D: DataSource> exact_runner::DataSourceWrapper for Storage<D> {
                             kind: exact_runner::FailureKind::Aborted,
                             message: "storage source unloaded".into(),
                         };
+                    }
+                    if let Some(outcome) = preflight {
+                        return outcome;
                     }
                     if refused {
                         return native::agent_refusal();

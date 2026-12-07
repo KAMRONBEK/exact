@@ -354,6 +354,8 @@ impl Kernel {
                     || self.arena.neutral_alert(*s)
             })
             .collect();
+        let mut touched = Vec::new();
+        let mut receipt = CommitReceipt::default();
         for slot in &users {
             if let (Some(node), Some(layout)) =
                 (self.arena.taffy(*slot), self.layout.as_deref_mut())
@@ -362,10 +364,29 @@ impl Kernel {
                 layout.mark_dirty(node);
             }
             self.arena.flags_mut(*slot).insert(NodeFlags::STYLE_DIRTY);
+            self.restyled.insert(self.arena.key(*slot));
             self.inline_image_resized(*slot);
             // A run's padding, border and margin are its paragraph's measurement.
             if self.arena.is_inline_run(*slot) {
                 self.remeasure_paragraph(*slot);
+            }
+            if self
+                .arena
+                .style(*slot)
+                .mask
+                .has(StyleId::TextUnderlineOffset)
+            {
+                self.arena.revise_text(*slot, false);
+                let mut unmirrored = Unmirrored;
+                let layout = self.layout.as_deref_mut().unwrap_or(&mut unmirrored);
+                txn::propagate_inherited(
+                    &mut self.arena,
+                    layout,
+                    *slot,
+                    StyleMask::of(StyleId::TextUnderlineOffset),
+                    &mut touched,
+                    &mut receipt,
+                );
             }
         }
         // A replayed row checks its styles, which a handle leaves as they
@@ -386,9 +407,20 @@ impl Kernel {
                     != self.arena.control_font(slot).map(|f| f.family.as_str());
             if !changed.is_empty() || family_changed {
                 if self.arena.hosted_readout(slot) {
-                    crate::arena::bar_text::bar_type_changed(&mut self.arena, layout, slot);
+                    crate::arena::bar_text::bar_type_changed(
+                        &mut self.arena,
+                        layout,
+                        slot,
+                        &mut touched,
+                    );
                 } else {
-                    txn::control_env_changed(&mut self.arena, layout, slot);
+                    txn::control_env_changed(
+                        &mut self.arena,
+                        layout,
+                        slot,
+                        &mut touched,
+                        &mut receipt,
+                    );
                 }
                 controls_dirty = true;
             }
@@ -397,7 +429,8 @@ impl Kernel {
             self.arena.relative.invalidate(slot);
         }
         let resolved = (control_changed || !viewport_users.is_empty())
-            && txn::relative::resolve_queued(&mut self.arena, layout);
+            && txn::relative::resolve_queued(&mut self.arena, layout, &mut touched);
+        self.restyled.extend(touched);
         #[cfg(debug_assertions)]
         self.assert_viewport_translates_synced(&self.arena.translate_env());
         Ok(!users.is_empty() || controls_dirty || resolved)
@@ -439,6 +472,7 @@ impl Kernel {
             self.arena.set_resolved_translate(slot, next);
             let (key, live) = (self.arena.key(slot), self.arena.live_count());
             self.arena.relative.record_restated(key, changed, live);
+            self.restyled.insert(key);
             self.arena.mark_export_dirty(slot, NodeFlags::PAINT_DIRTY);
         }
         #[cfg(debug_assertions)]

@@ -16,6 +16,8 @@ package protocol WidgetPublishing {
     /// app with no widget. An explicit container is a test's or an embedder's.
     func observeStore(root: URL?, appID: String?, kinds: [String]?, foreground: [Notification.Name],
                       needsRefresh: @escaping () -> Bool, changed: @escaping (Bool, @escaping (Bool) -> Void) -> Void) -> AnyObject?
+    /// Re-check the store counter for an observer returned by `observeStore`.
+    func checkStore(_ observer: AnyObject)
     /// After the sessions applied a store change: the timelines of `kinds` reload.
     @MainActor func reloadAfterStoreChange(kinds: [String]?)
     /// Why the last publication failed, which the dev menu shows.

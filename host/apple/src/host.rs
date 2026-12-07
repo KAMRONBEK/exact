@@ -274,6 +274,7 @@ pub struct Host<D: DataSource> {
     canvas_scale: f64,
     dirty_paragraphs: BTreeSet<ViewId>,
     pending_layout: IdSet<NodeKey>,
+    pending_restyle: IdSet<NodeKey>,
     layout_withheld: bool,
     /// A layout failed or a commit's did not run: `inert_layout` lays out.
     layout_owed: bool,
@@ -721,6 +722,7 @@ impl<D: DataSource> Host<D> {
             canvas_scale: layout.canvas_scale.unwrap_or(canvas2d::DEFAULT_SCALE),
             dirty_paragraphs: BTreeSet::new(),
             pending_layout: IdSet::default(),
+            pending_restyle: IdSet::default(),
             layout_withheld: false,
             layout_owed: false,
             inert_entry: false,

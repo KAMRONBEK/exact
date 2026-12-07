@@ -203,14 +203,10 @@ extension Presenter {
         if v.isParagraph { v.textRasterGeometryChanged() }
         // A scroller the kernel gives terms is placed with its reach as the batch writes it (`OwnerBlocks.write`), so a
         // box and a reach that move in one batch place its scroll view once. A native scroll view (a grouped list's) is
-        // placed by its list once the batch's ops stand (`GroupedListView.placeReach`), and at once outside a batch.
+        // placed by its list once the batch's ops stand (`GroupedListView.mount`), and at once outside a batch.
         let native = applying ? nil : v.scrollView
-        #if os(iOS)
-        if applying, v.extras?.scrollTerms != nil, v.scroll != nil { owners.write(v.id) }
+        if applying, v.extras?.scrollTerms != nil, v.scrollView != nil { owners.write(v.id) }
         else if let sv = v.scroll ?? native { let f = v.scrollFrame; if sv.frame != f { sv.frame = f } }
-        #else
-        if let sv = v.scroll ?? native { let f = v.scrollFrame; if sv.frame != f { sv.frame = f } }
-        #endif
         if v.fieldWaits, rect.width > 0 || rect.height > 0 { v.makeWaitingField() } // its box laid out (MenuHost.waitingFields)
         if v.field != nil { v.layoutField() }
         if v.textArea != nil { v.layoutTextArea() }
@@ -219,7 +215,7 @@ extension Presenter {
         if v.boxExtension != nil { v.placeExtension() }
         if let w = v.web, w.frame != v.bounds { w.frame = v.bounds }
         if v.reach != .zero || reached != nil { v.fitArrangement() }
-        if v.scroll != nil || v.extras?.nativeScrollView != nil { v.fitScroll() }
+        if v.scroll != nil { if applying { scrollFitOwed.insert(v.id) } else { v.fitScroll() } }
         v.applyTransform()
         if v.surface != nil { v.applySurface() } // its size is the laid-out one plus `layoutResize`
         menus.framed(v)
@@ -248,6 +244,7 @@ extension Presenter {
                 if child.isParagraph && child.textRaster != nil {
                     moveOrPlace(child) { child.placeTextRaster() } // its text's box is placed from its absolute origin
                 }
+                if child.extras?.scrollTerms != nil, child.scrollView != nil { owners.write(child.id) }
                 menus.framed(child); stickies.regridded(child.id)
                 regridChildren(of: child)
                 return

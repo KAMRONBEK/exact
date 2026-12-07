@@ -23,8 +23,8 @@
 // exits 0, the convention for a missing carrier. The device is turned by the
 // same helper (CoreDevice's orientation commands do not turn the Duo, LLP 1008
 // §9): the suite starts it upright, and the rotate, resize and web legs turn it.
-// `--only insets,keyboard-bar,lab,arrangement,reading,navigation,more-editor,navigation-gestures,host-navigation,host,rotate,resize,web` runs the named legs; the keyboard checks
-// run only when a probe shows a software keyboard on this simulator.
+// `--only insets,keyboard-bar,lab,arrangement,reading,navigation,more-editor,navigation-gestures,host-navigation,host,rotate,resize,web,safe-areas`
+// runs the named legs; the keyboard checks run only when a probe shows a software keyboard on this simulator.
 import { runTests } from './agent-test.mjs';
 import { hasSimulatorHinge, hingeHelper, simulatorTurns } from './duo/hinge.mjs';
 import { spawn, spawnSync } from 'node:child_process';
@@ -775,12 +775,12 @@ async function suite({ open: openSession, check: record }, reset) {
   }
 
   if (leg('reading')) {
-    // The gutter is the plain regions': a box in a route reads a corner variant as its plain region until the host reports the display's corners (LLP 1123 Q3)
-    const gutter = async (s, l, contentId, scrollId, tag) => {
+    // `reflow`'s tall body meets the bottom corner (LLP 1123 D8); the checked image rows and short keyboard bodies sit clear of corners at offset 0
+    const gutter = async (s, l, contentId, scrollId, tag, corners = false) => {
       const content = box(l, contentId), scroll = box(l, scrollId), port = await scrollFrame(s, scrollId);
-      const want = (edge) => Math.max(l.env[`safe-area-inset-${edge}`] + 16, l.env[`-exact-layout-margins-inset-${edge}`]), wantLeft = want('left'), wantRight = l.viewport.w - want('right');
+      const want = (e) => Math.max(l.env[corners ? `-exact-safe-area-corners-inset-${e}` : `safe-area-inset-${e}`] + 16, l.env[corners ? `-exact-layout-margins-corners-inset-${e}` : `-exact-layout-margins-inset-${e}`]), wantLeft = want('left'), wantRight = l.viewport.w - want('right');
       check(port && Math.abs(port.x) <= 0.5 && Math.abs(port.w - l.viewport.w) <= 0.5 && scroll?.rx === 0, `${tag}: ${scrollId}'s scroll view spans the viewport width ${l.viewport.w} with no sideways range: ${JSON.stringify(port)} rx ${scroll?.rx}`);
-      check(content && content.w > 0 && Math.abs(content.x - wantLeft) <= 1 && Math.abs(content.x + content.w - wantRight) <= 1, `${tag}: ${contentId} keeps the layout-margins gutter (${wantLeft}…${wantRight}): ${JSON.stringify(content)}`);
+      check(content && content.w > 0 && Math.abs(content.x - wantLeft) <= 1 && Math.abs(content.x + content.w - wantRight) <= 1, `${tag}: ${contentId} keeps the reading gutter (${wantLeft}…${wantRight}): ${JSON.stringify(content)}`);
     };
     for (const [tag, deg] of POSES) {
       const s = await open({ host: 'ios', app: 'duo-lab' });
@@ -801,7 +801,7 @@ async function suite({ open: openSession, check: record }, reset) {
         await s.tap('image-list', { wheel: [0, 800] }); await settle(s);
         await imageGutters(`${where}-images-scrolled`);
         await s.type('root', '/reflow'); await settle(s);
-        await gutter(s, (await facts(s, where)).l, 'document', 'reflow-scroll', where);
+        await gutter(s, (await facts(s, where)).l, 'document', 'reflow-scroll', where, true);
         // Open the route after choosing its pose to measure gutters independently of panel-switch navigation
         await s.type('root', '/keyboard'); await settle(s);
         await s.tap('keyboard-open-editor'); await settle(s);
@@ -943,9 +943,9 @@ async function suite({ open: openSession, check: record }, reset) {
       });
     } catch (e) { check(false, `duo-lab: ${e.message}`); } finally { await s.close(); }
   }
-
   if (leg('search')) await (await import('./duo/search.mjs')).searchDuo({ root: ROOT, out, compile, plans, open, pose, settle, check });
   if (leg('search-background')) await (await import('./duo/search.mjs')).searchBackgroundDuo({ root: ROOT, compile, plans, open, pose, settle, check });
+  if (leg('safe-areas')) { where = 'safe-areas'; await (await import('./duo/safe-areas.mjs')).safeAreasDuo({ root: ROOT, open, pose, settle, check, record, hinge, scrollFrame }); }
   if (leg('more-editor')) { where = 'more-editor'; await (await import('./duo/more-editor.mjs')).moreEditorDuo({ root: ROOT, compile, plans, open, pose, settle, check, editing, held, keyboard, rose, nativeTabBar, upright: async (s) => s.rotate(TURNED[onCover(await s.layout()) ? 'cover' : 'inner'].portrait[0]) }); }
   // UIKit's Back, located by XCTest rather than the authored placeholder.
   if (leg('navigation') && plans['pushed-title']) {

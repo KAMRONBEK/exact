@@ -489,6 +489,7 @@ fn status_sites(plan: &Plan, sites: &super::Sites) -> StatusSites {
         let root = property(plan, n, PropId::NavigationBack).is_some();
         for prop in [
             PropId::NavigationKey,
+            PropId::NavigationVisit,
             PropId::NavigationBack,
             PropId::AccessibilityRole,
             PropId::AccessibilityControls,
@@ -517,14 +518,17 @@ fn status_sites(plan: &Plan, sites: &super::Sites) -> StatusSites {
                 .filter(|&owner| {
                     prop != PropId::NavigationBack
                         && (prop != PropId::Id || tabs[owner as usize])
-                        && (prop != PropId::NavigationKey
+                        && (!matches!(prop, PropId::NavigationKey | PropId::NavigationVisit)
                             || tabs[owner as usize]
                             || parents[n as usize] == Some(owner as usize))
                 })
                 .collect();
             if root
                 && nodes[n as usize]
-                && matches!(prop, PropId::NavigationKey | PropId::NavigationBack)
+                && matches!(
+                    prop,
+                    PropId::NavigationKey | PropId::NavigationVisit | PropId::NavigationBack
+                )
             {
                 targets.push(n);
             }

@@ -450,6 +450,7 @@ impl RegionState {
                 changed,
                 updated,
                 flow_changed,
+                restyled: Vec::new(),
                 flow_skipped,
                 fragment_skipped: Vec::new(),
                 flow_passes: 0,

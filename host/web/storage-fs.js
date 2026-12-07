@@ -4,7 +4,7 @@
 // Modification times come from the platform's clock, captured when this
 // module evaluates: a realm that later refuses ambient time to app code (the
 // module Worker, LLP 1027.002 D2) still stamps files with the real one.
-import { agentStorageRefusal, directories as roots, fileVersion, now, storageKey } from './storage-environment.js';
+import { READ_BYTES, RESULT_LIMIT, agentStorageRefusal, directories as roots, fileVersion, now, parseReadRange, storageKey } from './storage-environment.js';
 import { coversPath, knownFolderPath } from './grant-admission.js';
 const rootPaths = Object.values(roots);
 // Calls from one host module retain invocation order. Web Locks queue
@@ -187,21 +187,64 @@ export function createFileStore(appId, timers = ownTimers) {
     }
   }
   const modificationTime = (entry, counter) => entry.beforeCounter === counter ? entry.beforeModifiedMs : entry.modifiedMs;
-  async function imageEntry(value, sizeOnly = false, maxBytes = Infinity, metadata = false) {
+  async function imageEntry(value, sizeOnly = false, maxBytes = Infinity, metadata = false, allowDirectory = sizeOnly, range = null) {
     const deadline = now() + 10000;
     while (value.kind === 'sqlite-opfs') {
-      const { databaseImage } = await import('./storage-sqlite.js');
+      const { databaseImage, databaseRange } = await import('./storage-sqlite.js');
       const release = metadata && await holdTimed(mutationLock(value.pool), value.path,
         { mode: 'shared', timeout: deadline - now(), timers });
       try {
+        // Under the shared mutation lock, snapshot metadata before reading any
+        // OPFS payload bytes so stale `expect` fails with ECHANGED before I/O.
+        const before = range
+          ? await run(false, records => (allowDirectory ? entry : file)(records, value.path), value.path)
+          : value;
+        if (before.pool !== value.pool || before.version !== value.version) {
+          if (now() >= deadline) throw failure(`storage is busy after 10000 ms: ${value.path}`, 'EBUSY');
+          value = before;
+          continue;
+        }
+        const workerRange = range && {
+          position: range.position,
+          length: range.length,
+          ...(range.expect ? {
+            expect: {
+              size: range.expect.size,
+              modifiedMs: range.expect.modifiedMs,
+              recordModifiedMs: before.modifiedMs,
+              beforeCounter: before.beforeCounter,
+              beforeModifiedMs: before.beforeModifiedMs,
+            },
+          } : {}),
+        };
         let data, failed;
-        try { data = await databaseImage(appId, value.path, value.pool, sizeOnly, maxBytes); }
+        try {
+          data = range
+            ? await databaseRange(appId, value.path, value.pool, workerRange)
+            : await databaseImage(appId, value.path, value.pool, sizeOnly, maxBytes);
+        }
         catch (error) { failed = error; }
         // A rename changes the namespace version. SQL writes keep it, so even
         // a continuously written file can return the snapshot taken in this call.
-        const current = await run(false, records => (sizeOnly ? entry : file)(records, value.path), value.path);
-        if (current.pool === value.pool && current.version === value.version) {
+        const current = await run(false, records => (allowDirectory ? entry : file)(records, value.path), value.path);
+        const sameMeta = !range?.expect || (current.modifiedMs === before.modifiedMs
+          && current.beforeCounter === before.beforeCounter
+          && current.beforeModifiedMs === before.beforeModifiedMs);
+        if (current.pool === value.pool && current.version === value.version && sameMeta) {
           if (failed) throw failed;
+          if (range) {
+            const expectedBytes = data && typeof data === 'object' && Number.isSafeInteger(data.size) && data.size >= 0
+              ? (data.changed ? 0 : data.size > range.position ? Math.min(range.length, data.size - range.position) : 0)
+              : -1;
+            if (!data || typeof data !== 'object' || !(data.bytes instanceof ArrayBuffer)
+                || expectedBytes < 0 || !Number.isInteger(data.counter)
+                || typeof data.changed !== 'boolean'
+                || (data.changed && !range.expect)
+                || data.bytes.byteLength !== expectedBytes) {
+              throw failure('invalid SQLite range snapshot');
+            }
+            return { ...current, modifiedMs: modificationTime(current, data.counter), size: data.size, contents: data.bytes, ranged: true, changed: data.changed };
+          }
           if (!metadata) return { ...current, contents: data };
           const counter = sizeOnly ? data.counter : data.byteLength >= 100 ? new DataView(data).getUint32(24) : 0;
           return { ...current, modifiedMs: modificationTime(current, counter), contents: sizeOnly ? data.size : data };
@@ -443,6 +486,26 @@ export function createFileStore(appId, timers = ownTimers) {
       const { contents: data } = await imageEntry(value);
       return data instanceof Blob ? data.arrayBuffer() : data;
     },
+    async readRange(path, position, length, options) {
+      const spec = parseReadRange(position, length, options);
+      if (spec.length > READ_BYTES) throw Object.assign(new Error(RESULT_LIMIT), { kind: 'Unavailable', code: 'failed' });
+      path = normalizePath(path);
+      const value = await run(false, records => file(records, path), path);
+      // OPFS SQLite reads only the requested byte range under the snapshot lock
+      // without exporting the whole database; concurrent replacement with a directory
+      // fails with EISDIR (`allowDirectory = false`).
+      const range = { position: spec.position, length: spec.length, ...(spec.expect ? { expect: spec.expect } : {}) };
+      const resolved = await imageEntry(value, false, Infinity, true, false, range);
+      const data = resolved.contents;
+      const size = resolved.ranged ? resolved.size : data instanceof Blob ? data.size : data.byteLength;
+      if (resolved.changed || (spec.expect && (resolved.modifiedMs !== spec.expect.modifiedMs || size !== spec.expect.size))) {
+        throw failure(`ECHANGED: ${path} changed since it was read`, 'ECHANGED');
+      }
+      if (resolved.ranged) return data;
+      if (spec.length === 0 || spec.position >= size) return new ArrayBuffer(0);
+      const end = Math.min(size, spec.position + spec.length);
+      return data instanceof Blob ? data.slice(spec.position, end).arrayBuffer() : data.slice(spec.position, end);
+    },
     // Trusted host only: a file as a Blob, for an `image` or `video` source
     // (LLP 1069.002 D7), its modification time and its version. A picked entry is its File.
     // `bytesOnly` bounds only an entry of bytes, which IndexedDB read whole.
@@ -616,6 +679,12 @@ export function createFileSystem(appId, grants, timers = ownTimers) {
   for (const method of ['readFile', 'readdir', 'stat', 'realpath']) {
     fs[method] = async path => store[method](authorize(grants, 'fs.read', path));
   }
+  fs.readRange = async (path, position, length, options) => {
+    const spec = parseReadRange(position, length, options);
+    path = authorize(grants, 'fs.read', path);
+    if (spec.length > READ_BYTES) throw Object.assign(new Error(RESULT_LIMIT), { kind: 'Unavailable', code: 'failed' });
+    return store.readRange(path, spec.position, spec.length, spec.expect ? { expect: spec.expect } : undefined);
+  };
   for (const method of ['writeFile', 'atomicWriteFile', 'appendFile', 'mkdir', 'rm']) {
     fs[method] = async (path, data) => {
       path = authorize(grants, 'fs.write', path);

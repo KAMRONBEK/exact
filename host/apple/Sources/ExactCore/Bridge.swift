@@ -437,14 +437,16 @@ package final class Runtime {
     package static func bakedCompat() -> Data { baked(exact_baked_compat) }
     /// This binary's baked plan, read on a throwaway runtime: what a baked app boots again with its state carried (`rebuild`).
     package static func bakedPlan() -> Data { baked(exact_baked_plan) }
+    /// Read static baked bytes on a throwaway handle on the calling thread,
+    /// without starting `Owner.shared` (so startup env sanitization can check
+    /// `BakedCompatibility` before any Exact thread exists).
     private static func baked(_ copy: (ExactRuntime) -> UInt32) -> Data {
-        let runtime = Runtime(hooks: .headless)
-        defer { runtime.destroy() }
-        return runtime.on(busy: Data()) {
-            // The copy can move the output buffer, so its address is read after it
-            let length = copy(runtime.rt)
-            return Data(bytes: exact_out(runtime.rt), count: Int(length))
-        }
+        let rt = exact_create()
+        guard rt != 0 else { return Data() }
+        defer { exact_destroy(rt) }
+        // The copy can move the output buffer, so its address is read after it
+        let length = copy(rt)
+        return Data(bytes: exact_out(rt), count: Int(length))
     }
 
     private var profileResolver: AssetResolver?

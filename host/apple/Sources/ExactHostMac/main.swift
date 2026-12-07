@@ -18,6 +18,7 @@ import ExactKit
 import ExactComposition
 
 AgentLink.install()
+_ = ExactEnv.environment
 
 let app = NSApplication.shared
 app.setActivationPolicy(ExactEnv.agentMode ? .accessory : .regular)

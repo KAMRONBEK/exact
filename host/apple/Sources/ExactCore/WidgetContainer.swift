@@ -8,20 +8,31 @@ import CommonCrypto
 public enum WidgetContainer {
     public static var appID: String? { Bundle.main.infoDictionary?["ExactAppIdentifier"] as? String }
     public static var root: URL? {
-        if let appID, getenv("EXACT_APP_GROUP_APP").map({ String(cString: $0) }) == appID,
-           let path = getenv("EXACT_APP_GROUP_ROOT") { return URL(fileURLWithPath: String(cString: path)) }
-        guard let group = Bundle.main.infoDictionary?["ExactAppGroup"] as? String else { return nil }
-        return FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group)
+        root(
+            appID: appID,
+            envApp: getenv("EXACT_APP_GROUP_APP").map { String(cString: $0) },
+            envRoot: getenv("EXACT_APP_GROUP_ROOT").map { String(cString: $0) },
+            bundleGroup: Bundle.main.infoDictionary?["ExactAppGroup"] as? String
+        )
     }
-    /// Called before any session. Only widget-enabled binaries carry these keys.
-    public static func configure() {
-        guard let root, let appID else { return }
-        setenv("EXACT_APP_GROUP_ROOT", root.path, 1)
-        setenv("EXACT_APP_GROUP_APP", appID, 1)
-        if Bundle.main.infoDictionary?["ExactWidgetKinds"] != nil {
-            setenv("EXACT_WIDGET_WRITER", appID, 1)
+    package static func root(
+        appID: String?,
+        envApp: String?,
+        envRoot: String?,
+        bundleGroup: String?,
+        containerURL: (String) -> URL? = { FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: $0) }
+    ) -> URL? {
+        // Match Rust's `Path::is_absolute()` so empty or relative env paths
+        // never resolve against the current working directory.
+        if let appID, envApp == appID, let envRoot, envRoot.hasPrefix("/") {
+            return URL(fileURLWithPath: envRoot)
         }
+        guard let bundleGroup else { return nil }
+        return containerURL(bundleGroup)
     }
+    /// Both Swift and Rust read the App Group directly from the main bundle
+    /// without mutating `environ`; kept as a no-op for existing callers.
+    public static func configure() {}
     /// The updater holds lifetime file locks; only published generations belong in the App Group.
     public static var updateBase: URL? { FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first }
     /// The baked compatibility id (LLP 1030 D3a): the cohort a generation belongs to.

@@ -77,6 +77,7 @@ pub(crate) unsafe extern "C" fn host_door(
         // F28): none at bake or in a validation pass (the device answers what
         // either leaves pending); none for a drive that names no scratch
         // store; none where the host configured no directories.
+        5 if b == "admitReadRange" => super::storage::admit_read_range(&state.io_grants, &a),
         5 => match state.store {
             Some(store) => {
                 // A read even at bake: the build compiles no answer that tried.

@@ -1208,6 +1208,8 @@ fn a_bundle_needs_the_runtime_of_the_newest_option_it_names() {
     assert_eq!(needs(b"Symbol.asyncDispose"), 23);
     // LLP 1195.000 D5 (#2721): Headers.prototype.getSetCookie().
     assert_eq!(needs(b"response.headers.getSetCookie()"), 24);
+    assert_eq!(needs(b"socket.notifyWhenLow(4096)"), 25);
+    assert_eq!(needs(b"await storage.fs.readRange(p, 0, 1024)"), 26);
     assert_eq!(
         needs(b"fetch(u, {exactStream: m, exactProtocols: names})"),
         12

@@ -300,10 +300,13 @@ fn a_launch_after_earlier_visits_has_them_beneath_and_back_pops_to_each() {
     let expected = ["/t/b", "/t/b/details"]
         .into_iter()
         .fold(Router::launch(&table, "/t/a").0, |r, v| {
-            exact_route::go(&table, r, v).0
+            exact_route::follow(&table, r, v).0
         });
     assert_eq!(nav(&r), expected);
     assert_eq!(urls(&r), ["/", "/t/a", "/t/b", "/t/b/details"]);
+    // A location the history holds twice is two visits, one per entry, as a link to each left them
+    let twice = boot(fixture::plan(&table), "/\n/t/a\n/\n/t/a");
+    assert_eq!(urls(&twice), ["/", "/t/a", "/", "/t/a"]);
     assert_eq!(r.slot("initial_url"), Some(&Value::str("/t/b/details")));
     // The browser's Back hands the root's `navigate` the visit beneath: `go` pops to it.
     act(&mut r, "go", "/t/b");

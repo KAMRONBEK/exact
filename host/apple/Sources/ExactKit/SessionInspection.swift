@@ -32,7 +32,7 @@ public extension ExactEnv {
     /// menus (LLP 1021 D4). `EXACT_AGENT_PRESENTATION=native`, which
     /// `--touch platform` launches with (LLP 1080.000 D7), shows UIKit's:
     /// a real touch opens one and picks its item.
-    static let agentPaints = agentDriven && environment["EXACT_AGENT_PRESENTATION"] != "native"
+    nonisolated(unsafe) internal(set) static var agentPaints = agentDriven && environment["EXACT_AGENT_PRESENTATION"] != "native"
 }
 
 extension ExactSession {

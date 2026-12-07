@@ -23,9 +23,10 @@ pub(crate) fn bar_type_changed(
     arena: &mut NodeArena,
     layout: &mut dyn crate::layout::LayoutMirror,
     slot: u32,
+    touched: &mut Vec<crate::id::NodeKey>,
 ) {
-    crate::txn::control_env_changed(arena, layout, slot);
     let mut receipt = crate::CommitReceipt::default();
+    crate::txn::control_env_changed(arena, layout, slot, touched, &mut receipt);
     crate::txn::symbol_font_changed(arena, slot, StyleMask::TEXT, &mut receipt);
     arena.bar_text_flipped(slot);
 }

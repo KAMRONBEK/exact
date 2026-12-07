@@ -112,6 +112,8 @@ component Article
     nav: Nav
     missing: bool
     failed: bool
+    ready: bool
+    home: bool
     retry: action
     url: string
     moved: string
@@ -142,7 +144,7 @@ component Article
     // Keep the outer row fixed at the viewport's left edge so `main` and `Rail` transition from their true
     // horizontal centers when `main` keeps a constant width, without resizing into `Rail` or past the frame edge.
     row justify-content="center" box-sizing="border-box" padding-top="clamp(24px, 5vw, 64px)" padding-right="calc(clamp(20px, 3vw, 32px) + var(--exact-safe-area-inset-right))" padding-bottom="max(24px, var(--exact-safe-area-inset-bottom))" padding-left=`calc(clamp(20px, 3vw, 32px) + var(--exact-safe-area-inset-left) + ${atLeast(wideFrom(), sidebar ? "266px" : "56px")})` testId="page-layout"
-      main flex=1 min-width=0 max-width=(page.slug == "home" ? "60rem" : "48rem") -exact-layout-transition=(not sliding or still or not steady ? "none" : sidebar ? "240ms cubic-bezier(0.32, 0.72, 0, 1)" : "200ms cubic-bezier(0.32, 0.72, 0, 1)") testId="page"
+      main flex=1 min-width=0 max-width=(home ? "60rem" : "48rem") -exact-layout-transition=(not sliding or still or not steady ? "none" : sidebar ? "240ms cubic-bezier(0.32, 0.72, 0, 1)" : "200ms cubic-bezier(0.32, 0.72, 0, 1)") testId="page"
         // Not shown, but in the page's text: an agent that reads the HTML learns where the Markdown is.
         text position="absolute" width="0.0625rem" height="0.0625rem" overflow="hidden" white-space="nowrap" data-markdown-ignore="true" testId="agent-note"
           text "This documentation is available as Markdown for AI agents and LLMs. See the full Markdown index at "
@@ -152,8 +154,8 @@ component Article
           NotFound(url=url, moved=moved, suggestions=suggestions)
         else if failed
           LoadFailed(retry=retry)
-        else
-          if page.slug == "home"
+        else if ready
+          if home
             Home(page=page, nav=nav, copiedId=copiedId, copyBlock=copyBlock)
           else
             if from != ""
@@ -181,7 +183,8 @@ component Article
                 PageLink(link=page.next, label="Next", end=true)
             if page.updated != ""
               text `Last updated ${page.updated}` font-size="var(--text-xs)" color="var(--color-text-secondary)" margin-top=24 testId="updated"
-        view height=48
-        Footer(year=year, theme=theme, choose=chooseTheme)
-      if not missing and not failed and page.slug != "home"
+        if missing or failed or ready
+          view height=48
+          Footer(year=year, theme=theme, choose=chooseTheme)
+      if ready and not missing and not failed and not home
         Rail(page=page, roomy=roomy, active=active, voted=voted, vote=vote, sidebar=sidebar, sliding=sliding, steady=steady, still=still)
