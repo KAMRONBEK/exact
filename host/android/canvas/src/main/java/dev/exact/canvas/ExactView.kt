@@ -554,6 +554,7 @@ class ExactView(context: Context, private val live: Boolean, private val onFirst
 
     /** Every stream the owner published since the last take: each paint ingested in order, the last move applied after
      * the last paint; the feed's group then drawn where the scrolls the owner has not applied put it. */
+    private var drawnInputAt = 0L
     private fun takeOwned(): Boolean {
         if (!running) return false
         val o = owner ?: return false
@@ -568,6 +569,13 @@ class ExactView(context: Context, private val live: Boolean, private val onFirst
             if (next.ops != null && natives?.prepare(next.ops, structure) { post { publish() } } == false) break
             val p = o.queue.poll() ?: break
             any = true
+            if (p.inputAt > drawnInputAt) {
+                drawnInputAt = p.inputAt
+                val at = p.inputAt
+                android.view.Choreographer.getInstance().postFrameCallback {
+                    android.os.Trace.setCounter("exact input age us", (System.nanoTime() - at) / 1000)
+                }
+            }
             publication = p.publication
             presents.ingested(p.picture)
             // The fields first: the stream that came with them draws their nodes.

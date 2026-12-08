@@ -126,7 +126,11 @@ internal class Owner(private val hwbuf: Boolean, private val fast: Boolean, prio
         val bars: IntArray?, val access: IntArray?,
         /** The picture's token for its present ([Presents]), 0 for none. */
         val picture: Long = 0L,
+        /** Measurement: the newest input event time (uptime ns) this stream reflects. */
+        val inputAt: Long = 0L,
     )
+    /** Measurement: the newest input event time (uptime ns) the exact thread has applied. */
+    @Volatile var lastInputAt = 0L
 
     @Volatile var module: ModuleSession? = null
 
@@ -675,6 +679,7 @@ internal class Owner(private val hwbuf: Boolean, private val fast: Boolean, prio
                     Native.touch(if (i == batch.lastIndex) 2 else 5, s.x, s.y, s.tool, s.at)
                     pairTo(s.paired, s.h)
                 }
+                if (batch.isNotEmpty()) lastInputAt = batch.last().at
             }
         }
         endMoves()
@@ -844,7 +849,7 @@ internal class Owner(private val hwbuf: Boolean, private val fast: Boolean, prio
                 for (k in pics.indices step 3) if (!made.containsKey(pics[k])) made[pics[k]] = makePicture(pics[k], pics[k + 1], pics[k + 2], hwbuf)
                 android.os.Trace.endSection()
             }
-            queue.add(Pub(timerReports.publish(), ints, ints.limit() > 0 && ints.get(0) == 22, seq, Native.feed(), told, fields, bars, access, picture))
+            queue.add(Pub(timerReports.publish(), ints, ints.limit() > 0 && ints.get(0) == 22, seq, Native.feed(), told, fields, bars, access, picture, lastInputAt))
             Native.timerObservation(readerScrolling, readerSampling, true, false)
             if (!notifying.getAndSet(true)) postMain { notifying.set(false); published() }
         }
