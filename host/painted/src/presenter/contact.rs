@@ -1401,8 +1401,14 @@ impl<D: DataSource> Presenter<D> {
         // last point does not: applying each laid the page out again per
         // sample, three or four times a frame on a 120 Hz digitizer, and the
         // drag fell behind the finger. Its release velocity reads one sample a
-        // frame, as a platform view that ignores a batch's history does.
-        if c.hold.is_some() && c.canvas.is_none() && c.pinch.is_none() && !c.group {
+        // frame, as a platform view that ignores a batch's history does. A
+        // list sharing a height's drag takes each point: its path decides.
+        let list = |h: &Hold| matches!(h.kind, HeldKind::Height { list: Some(_), .. });
+        if c.hold.as_ref().is_some_and(|h| !list(h))
+            && c.canvas.is_none()
+            && c.pinch.is_none()
+            && !c.group
+        {
             return true;
         }
         if !c.panning || c.canvas.is_some() || c.pinch.is_some() || c.hold.is_some() || c.group {
