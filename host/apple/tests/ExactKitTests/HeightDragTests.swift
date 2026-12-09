@@ -155,6 +155,11 @@ final class HeightDragTests: XCTestCase {
         let dragged = try slots()
         XCTAssertEqual(dragged["releases"], 1)
         XCTAssertEqual(dragged["opened"], -1, "the drag cancelled the row's press")
+        var settled = sheet.bounds.height
+        waitFor("the sheet rests before the tap") {
+            defer { settled = sheet.bounds.height }
+            return abs(sheet.bounds.height - settled) < 0.5 && abs(sheet.bounds.height - 480) < 1
+        }
         var tap = try TouchRunner.aim(port.convert(CGPoint(x: port.bounds.midX, y: port.bounds.minY + 75), to: window), in: window)
         tap["op"] = "tap"
         XCTAssertEqual(try touch.ask(tap)["done"] as? Bool, true)
