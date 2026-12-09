@@ -105,9 +105,17 @@ impl<D: DataSource> Runner<D> {
                 continue;
             };
             let extension = plan.str(row.extension).to_owned();
-            let props: Json = (node.props.str(PropId::NativeViewProps))
-                .and_then(|p| serde_json::from_str(p).ok())
-                .unwrap_or_default();
+            let binds = plan.str(row.binds);
+            // Only a view that declares binding props has its props read: this
+            // runs every host turn, and a map's props (its markers) can be
+            // hundreds of KB of JSON, parsed again each frame of a drag.
+            let props: Json = if binds.split_whitespace().next().is_none() {
+                Json::Null
+            } else {
+                (node.props.str(PropId::NativeViewProps))
+                    .and_then(|p| serde_json::from_str(p).ok())
+                    .unwrap_or_default()
+            };
             let shown = row.displayed && crate::wakelock::displayed(kernel, &self.scrolled, id);
             let mut was = self.extensions.views.seen.remove(&id);
             if was.as_ref().is_some_and(|v| v.tag != tag) {
@@ -129,7 +137,7 @@ impl<D: DataSource> Runner<D> {
                 viewed.bound = std::mem::take(&mut was.bound);
             }
             let first_report = said.len();
-            for prop in plan.str(row.binds).split_whitespace() {
+            for prop in binds.split_whitespace() {
                 if props[prop].is_null() {
                     if viewed.bound.remove(prop).is_none() {
                         continue;
