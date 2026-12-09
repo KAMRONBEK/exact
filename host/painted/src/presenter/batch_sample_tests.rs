@@ -3,6 +3,7 @@
 //! (`canvas/input.rs`, action 5). Taken or moved, the drag ends where every
 //! point as a move would leave it, at the same release velocity.
 use super::stage::tests::{after, phone_source, tap};
+use super::*;
 
 const SHEET: &str = r##"routes nav
   home "/"
@@ -56,4 +57,68 @@ fn a_sheet_lifted_where_its_last_sample_was_settles_from_the_finger() {
     assert!(lifted < before - 50., "{lifted} {before}");
     let (_, batched_lifted, batched_rest) = release(true);
     assert_eq!((batched_lifted, batched_rest), (lifted, rest));
+}
+
+fn boot(source: &str) -> Presenter<()> {
+    let (mut p, error) = Presenter::boot_with_fixture_fonts(
+        &crate::test_plan(source),
+        (),
+        (400., 500.),
+        1.,
+        PathBuf::new(),
+        PainterChoice::Cpu,
+    )
+    .unwrap();
+    assert!(error.is_none(), "{error:?}");
+    for _ in 0..10 {
+        assert!(p.pump(0.).is_none());
+        let _ = p.frame();
+    }
+    p
+}
+
+fn id(p: &Presenter<()>, name: &str) -> ViewId {
+    let k = p.host.kernel();
+    k.node_by_key(k.find_by_test_id(name)[0]).unwrap().id
+}
+
+/// One batch as Android delivers it: each point before the last to
+/// `record_pan_sample`, a full move when it refuses one, then the last.
+fn batch(p: &mut Presenter<()>, points: &[(f32, f32, f64)]) {
+    let (last, before) = points.split_last().unwrap();
+    for &(x, y, at) in before {
+        if !p.record_pan_sample(x, y, at) {
+            p.pointer_move_at(x, y, at, at).unwrap();
+        }
+    }
+    p.pointer_move_at(last.0, last.1, last.2, last.2).unwrap();
+}
+
+const READING: &str = include_str!("../../../apple/tests/fixtures/sheet-scroll.contract");
+
+/// A list that shares a height's drag splits each point's travel between
+/// the sheet and the list from where the last point left them: down 16 at
+/// the sheet's `min-height` and the list's top moves neither, and up 16
+/// then grows the sheet by 16. The batch's ends alone would grow nothing.
+#[test]
+fn a_list_sharing_a_height_drag_takes_a_reversal_at_its_clamp_point_by_point() {
+    let mut p = boot(&READING.replace("state px = 320", "state px = 160"));
+    let sheet = |p: &Presenter<()>| {
+        let height = p.host.kernel().node(id(p, "sheet")).unwrap().frame.height;
+        (height, p.scroll_of(id(p, "port")).1)
+    };
+    assert_eq!(sheet(&p), (160., 0.));
+    p.pointer_down(180., 420., 0.).unwrap();
+    p.pointer_move(180., 430., 10.).unwrap();
+    assert!(!p.record_pan_sample(180., 446., 18.));
+    p.pointer_move_at(180., 446., 18., 18.).unwrap();
+    assert_eq!(sheet(&p), (160., 0.), "held at its min-height");
+    p.pointer_move_at(180., 430., 26., 26.).unwrap();
+    assert_eq!(sheet(&p), (176., 0.));
+    // The same through `batch`.
+    let mut q = boot(&READING.replace("state px = 320", "state px = 160"));
+    q.pointer_down(180., 420., 0.).unwrap();
+    q.pointer_move(180., 430., 10.).unwrap();
+    batch(&mut q, &[(180., 446., 18.), (180., 430., 26.)]);
+    assert_eq!(sheet(&q), (176., 0.));
 }
