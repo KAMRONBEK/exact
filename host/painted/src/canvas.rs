@@ -290,6 +290,7 @@ use picture::WeakPicture;
 pub(crate) use picture::SURFACE_IMAGE_BASE;
 #[cfg(target_os = "android")]
 use reader::{monotonic_ns, Section};
+pub(crate) use reader::Section as TraceSection;
 pub use stream::drawing;
 
 thread_local! {
@@ -1222,6 +1223,7 @@ impl<D: DataSource + Default> CanvasHost<D> {
         let quick = self.scroll_hold.quick();
         let p = &mut self.p;
         p.tick_development(); // a quick frame too: a due dev poll waits on none
+        let pump_trace = Section::begin(c"exact pump");
         if !quick {
             if let Some(e) = p.pump(now) {
                 eprintln!("exact: {e}");
@@ -1236,9 +1238,12 @@ impl<D: DataSource + Default> CanvasHost<D> {
         }
         // The presenter's clock: the runner's frame tasks and timers, and
         // the hatches' tickets and `after`s.
+        drop(pump_trace);
+        let clock_trace = Section::begin(c"exact clock");
         if let Some(e) = p.reader_clock(now, agent::clock(p).is_none(), vsync) {
             eprintln!("exact: {e}");
         }
+        drop(clock_trace);
         if quick {
             // A picture a timer's source change took from the cache sends its
             // load now: a turn is owed for it, and no image fd wakes.
@@ -1280,7 +1285,10 @@ impl<D: DataSource + Default> CanvasHost<D> {
             }
         }
 
-        if let Some(mut shift) = self.shift(now, false) {
+        let shift_trace = Section::begin(c"exact shift");
+        let shifted = self.shift(now, false);
+        drop(shift_trace);
+        if let Some(mut shift) = shifted {
             // A play that changed since the last stream (a row that came
             // into view starts its animations): its layer's tracks go with
             // the move, where the reader takes them there.

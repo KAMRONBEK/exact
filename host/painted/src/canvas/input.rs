@@ -117,7 +117,9 @@ impl<D: DataSource + Default> CanvasHost<D> {
         }
         let now = self.now();
         let at = self.input_clock.android(action == 0, at_ns, now);
+        let deliver = Section::begin(c"exact deliver");
         let ((x, y), r) = deliver_touch(&mut self.p, self.scale, action, (x, y), tool, (now, at));
+        drop(deliver);
         self.touched(action, x, y, now, r);
         if waited {
             self.p.note_pair(self.scale);

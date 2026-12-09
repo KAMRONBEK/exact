@@ -107,9 +107,9 @@ pub(super) fn monotonic_ns() -> i64 {
 }
 
 /// An atrace section for the rest of a scope.
-pub(super) struct Section;
+pub(crate) struct Section;
 impl Section {
-    pub(super) fn begin(name: &'static core::ffi::CStr) -> Section {
+    pub(crate) fn begin(name: &'static core::ffi::CStr) -> Section {
         crate::android::section_begin(name);
         Section
     }

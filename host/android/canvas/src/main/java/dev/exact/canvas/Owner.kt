@@ -415,7 +415,7 @@ internal class Owner(private val hwbuf: Boolean, private val fast: Boolean, prio
      * acts on it. After every turn, and when exact2 wakes this thread for a request no frame follows (a haptic
      * changes no pixel); also while the activity is stopped, when no stream is made. */
     private fun requests(to: Handler = if (awaitingColdDraw) mainNow else main) {
-        Native.requests()?.let { postRequests(it, to) }
+        traceSection("exact requests") { Native.requests() }?.let { postRequests(it, to) }
     }
 
     private class PendingRequest(val words: IntArray, val module: ModuleSession?) {

@@ -1277,6 +1277,8 @@ impl<D: DataSource> Presenter<D> {
     /// Every node's painted box, in paint order (a fresh frame when stale).
     pub fn boxes(&mut self) -> &[PaintedBox] {
         if self.dirty && !self.display.attached() {
+            #[cfg(target_os = "android")]
+        let _trace = crate::canvas::TraceSection::begin(c"exact geometry");
             let _ = self.frame_for(crate::paint::FrameTarget::Geometry);
         }
         &self.boxes

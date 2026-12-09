@@ -42,6 +42,8 @@ impl<D: DataSource> Presenter<D> {
         if token.property() != Property::Height {
             return Ok(false);
         }
+#[cfg(target_os = "android")]
+        let _trace = crate::canvas::TraceSection::begin(c"exact height update");
         let accepted = self.host.hold_update(token, Value::scalar(px), now_ms)?;
         if accepted {
             self.height_feedback()?;
@@ -67,6 +69,8 @@ impl<D: DataSource> Presenter<D> {
     }
 
     fn height_feedback(&mut self) -> Result<(), String> {
+        #[cfg(target_os = "android")]
+        let _trace = crate::canvas::TraceSection::begin(c"exact height feedback");
         self.dirty = true;
         self.clamp_scroll();
         self.queue_collections();
