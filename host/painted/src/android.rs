@@ -143,6 +143,7 @@ extern "C" {
     fn ATrace_isEnabled() -> bool;
     fn ATrace_beginSection(name: *const c_char);
     fn ATrace_endSection();
+    fn ATrace_setCounter(name: *const c_char, value: i64);
     fn AAssetManager_fromJava(env: *mut c_void, asset_manager: *mut c_void) -> *mut c_void;
     fn AAssetManager_open(mgr: *mut c_void, filename: *const c_char, mode: c_int) -> *mut c_void;
     fn AAsset_getLength64(asset: *mut c_void) -> i64;
@@ -685,6 +686,12 @@ pub fn fast_set() -> &'static [usize] {
 pub fn section_begin(name: &core::ffi::CStr) {
     // SAFETY: a NUL-terminated name.
     unsafe { ATrace_beginSection(name.as_ptr()) };
+}
+
+/// Measurement: an atrace counter.
+pub fn counter(name: &core::ffi::CStr, value: i64) {
+    // SAFETY: a NUL-terminated name.
+    unsafe { ATrace_setCounter(name.as_ptr(), value) };
 }
 
 /// Close the innermost atrace section this thread opened.

@@ -1288,6 +1288,7 @@ impl<D: DataSource + Default> CanvasHost<D> {
         let shift_trace = Section::begin(c"exact shift");
         let shifted = self.shift(now, false);
         drop(shift_trace);
+        crate::android::counter(c"exact f shift", shifted.is_some() as i64);
         if let Some(mut shift) = shifted {
             // A play that changed since the last stream (a row that came
             // into view starts its animations): its layer's tracks go with
@@ -1297,6 +1298,7 @@ impl<D: DataSource + Default> CanvasHost<D> {
             }
             return Some(shift);
         }
+        crate::android::counter(c"exact f dirty", self.p.dirty() as i64);
         if !self.p.dirty() && !self.owed_at(now) {
             return None;
         }

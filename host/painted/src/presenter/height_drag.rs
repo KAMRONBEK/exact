@@ -236,7 +236,15 @@ impl<D: DataSource> Presenter<D> {
             return Ok(true);
         }
         let px = (held.motion().value.x + input.y).clamp(0., f32::MAX as f64);
-        if !self.height_update(held.motion().token, px, now_ms)? {
+        let accepted = self.height_update(held.motion().token, px, now_ms)?;
+        #[cfg(target_os = "android")]
+        {
+            crate::android::counter(c"exact h px", px as i64);
+            crate::android::counter(c"exact h accepted", accepted as i64);
+            let shown = self.host.kernel().node_by_key(target).map_or(-1, |n| n.frame.height as i64);
+            crate::android::counter(c"exact h layout", shown);
+        }
+        if !accepted {
             return Ok(false);
         }
         let Some(node) = self.host.kernel().node_by_key(target) else {
