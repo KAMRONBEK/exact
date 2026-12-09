@@ -74,14 +74,8 @@ impl<D: DataSource> Presenter<D> {
     /// moves on its own (motion, a press, a collection's pending correction)
     /// or under a finger on the stage.
     pub(crate) fn still(&self) -> Option<Still> {
-        // A held sample no picture has carried (a finger on a height or
-        // transform handle) moved layout without moving the kernel's epoch:
-        // moving the last paint would show the old height, and clear the
-        // dirt that owes the new one, so the drag painted one move in two
-        // or three.
         if self.needs_animation_frame()
             || self.host.wants_frames()
-            || self.host.holds_uncarried()
             || self.host.pressing()
             || self.stage_follows_finger()
             || self.collection_paint_scroll().is_some()
