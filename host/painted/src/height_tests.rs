@@ -815,3 +815,23 @@ fn viewport_translate_height_drag_panel_em_vh_matches_main_on_resize() {
         assert_eq!(p.host.kernel().node(panel_id).unwrap().frame.height, 60.);
     }
 }
+
+#[test]
+fn each_accepted_held_height_moves_the_presented_generation() {
+    // A held value lays out without a commit (the kernel's epoch stays), so
+    // the presented generation is what marks the last paint stale: a host
+    // that moves its last paint while it is unchanged would show the old
+    // height (Android's reader did, one drag move in two or three).
+    let mut h = boot(Box::new(MonospaceMeasurer::default()));
+    let panel = panel(&h);
+    h.set_height_owner(Some(panel)).unwrap();
+    let held = h.hold_begin(panel, Property::Height, 0.).unwrap().unwrap();
+    let epoch = h.kernel().epoch();
+    let mut was = h.presented_generation;
+    for (at, px) in [(16., 200.), (33., 220.), (50., 240.)] {
+        assert!(h.hold_update(held.token, Value::scalar(px), at).unwrap());
+        assert_ne!(h.presented_generation, was, "held height {px} left the generation");
+        was = h.presented_generation;
+    }
+    assert_eq!(h.kernel().epoch(), epoch, "a held height commits nothing");
+}
