@@ -232,6 +232,15 @@ impl<D: DataSource> Host<D> {
         if accepted {
             self.now_ms = now_ms;
             self.present_hold()?;
+            // A held height lays out without a commit, so the kernel's epoch
+            // stays: the presented generation is what tells a host that the
+            // last paint is stale. Without it Android's reader moved the last
+            // paint (`Still` unchanged) instead of painting the new height,
+            // and a sheet's drag showed one move in two or three. A held
+            // transform needs no paint: the reader moves its layer.
+            if token.property() == Property::Height {
+                self.presented_generation = self.presented_generation.wrapping_add(1);
+            }
         }
         Ok(accepted)
     }
