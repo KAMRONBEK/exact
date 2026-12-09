@@ -405,6 +405,28 @@ impl<D: DataSource> Presenter<D> {
         }
     }
 
+    /// A sample between a batch's points while a sheet's drag is past its
+    /// slop: its velocity and contact only, since the batch's last point
+    /// places the sheet from the finger. Whether it was taken (any other
+    /// stage contact takes every point as a move).
+    pub(in crate::presenter) fn stage_sample(&mut self, x: f32, y: f32, event: f64) -> bool {
+        let Some(Gesture::Drag {
+            moving: true,
+            sampled_ms,
+            velocity,
+            contact,
+            ..
+        }) = &mut self.stage.gesture
+        else {
+            return false;
+        };
+        velocity.push(event / 1000., Value::scalar(y.into()));
+        *sampled_ms = event;
+        contact.at = (x, y);
+        contact.event_ms = event;
+        true
+    }
+
     pub(in crate::presenter) fn clear_pending_sheet_drag(&mut self) {
         self.stage
             .gesture
