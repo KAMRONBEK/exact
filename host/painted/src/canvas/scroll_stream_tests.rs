@@ -594,3 +594,53 @@ fn a_turned_or_sheared_scroller_opens_no_row_group() {
         }
     }
 }
+
+/// A held height lays out with no commit, so only the presented generation
+/// tells `Painted::shift` the last paint is stale: it paints each held
+/// height and never moves the old paint over it (Android's sheet drag).
+#[test]
+fn a_held_height_is_painted_not_shifted() {
+    use crate::presenter::{PainterChoice, Presenter};
+
+    let source = r##"component App
+  view
+    column width=200 height=300
+      column id="panel" testId="panel" width=200 height=100 box-sizing="border-box" background-color="#223344"
+"##;
+    let (mut p, error) = Presenter::boot_with_fixture_fonts(
+        &crate::test_plan(source),
+        (),
+        (200., 300.),
+        1.,
+        std::path::PathBuf::new(),
+        PainterChoice::Canvas,
+    )
+    .unwrap();
+    assert!(error.is_none(), "{error:?}");
+    let paint = |p: &mut Presenter<()>| {
+        let frame = p.display_frame().unwrap();
+        assert!(p.display_complete(&frame));
+    };
+    paint(&mut p);
+    let panel = {
+        let k = p.host().kernel();
+        k.node_by_key(k.find_by_test_id("panel")[0]).unwrap().id
+    };
+    p.set_height_owner(Some(panel)).unwrap();
+    let held = p.height_begin(0.).unwrap().unwrap();
+    paint(&mut p);
+    let mut painted = scroll::Painted::capture(&p).expect("painted snapshot");
+    assert!(
+        painted.shift(&mut p, None, 1., false).is_some(),
+        "nothing changed"
+    );
+    for (at, px) in [(16., 140.), (33., 180.)] {
+        let mut painted = scroll::Painted::capture(&p).expect("painted snapshot");
+        assert!(p.height_update(held.token, px, at).unwrap());
+        assert!(
+            painted.shift(&mut p, None, 1., false).is_none(),
+            "held height {px} must paint"
+        );
+        paint(&mut p);
+    }
+}
