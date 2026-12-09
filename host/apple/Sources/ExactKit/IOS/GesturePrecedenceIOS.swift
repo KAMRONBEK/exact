@@ -17,14 +17,30 @@ extension NodeView {
         dragRecognizers.contains { $0 === gesture } || gesture === transformContact?.pinchRecognizer || gesture === reorderPress
     }
     /// Whether a press between the touch and this node leaves the touch to
-    /// `gesture`: a `pan`'s, and the height drag a list or scroll shares with
-    /// its own pan. The scroll view begins over its pressable rows, so the
-    /// sheet it moves begins there too, as the painted host's `height_candidate`
-    /// lets a list handle pass a press. A text input still keeps the touch.
+    /// `gesture`: a `pan`'s, and every height drag's. A list's or scroll's
+    /// shares its pan with the scroll view, which begins over pressable rows,
+    /// as the painted host's `height_candidate` lets a list handle pass a
+    /// press; a sheet's handle takes a drag that starts on its buttons, as
+    /// UIKit's sheets do over their bars. The drag that begins cancels the
+    /// press; a tap still presses. A text input that is editing keeps the touch.
     func passesPress(_ gesture: UIGestureRecognizer) -> Bool {
         if gesture === layoutPanRecognizer { return true }
         #if os(iOS)
-        if gesture === heightRecognizer, gesture is SheetScrollGesture { return true }
+        if gesture === heightRecognizer { return true }
+        #endif
+        return false
+    }
+    /// Whether `view` is in a single-line field that is not editing, below
+    /// this node: a sheet's handle takes a drag that starts on its search
+    /// field, and a tap still focuses the field (`heightRecognizer` only).
+    func idleField(_ view: UIView?) -> Bool {
+        #if os(iOS)
+        var hit = view
+        while let current = hit, current !== self {
+            if current is UITextView { return false }
+            if let field = current as? UITextField { return !field.isFirstResponder }
+            hit = current.superview
+        }
         #endif
         return false
     }

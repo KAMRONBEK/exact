@@ -285,17 +285,17 @@ package final class NodeView: UIView, UITextViewDelegate, UITextFieldDelegate, U
         if CanvasInputs.owns(touch.view) { return false }
         if let passing = passingReceive(gestureRecognizer, touch) { return passing }
         if gestureRecognizer === swipeRecognizer, gestureRecognizer.numberOfTouches == 0 { swipeDownX = touch.location(in: window).x }
-        if stopsAtPress(gestureRecognizer), pressBoundary(touch, presses: !passesPress(gestureRecognizer)) { return false } // LLP 1057.001 rule 3
+        let idle = gestureRecognizer === heightRecognizer && idleField(touch.view)
+        if stopsAtPress(gestureRecognizer), !idle, pressBoundary(touch, presses: !passesPress(gestureRecognizer)) { return false } // LLP 1057.001 rule 3
         #if os(iOS)
         if gestureRecognizer === contextRecognizer, !hearsLongPress(on: touch.view, at: touch.location(in: self)) { return false }
         #endif
-        if hitsNativeEditor(touch.view) { return false }
+        if hitsNativeEditor(touch.view), !idle { return false }
         var hit = touch.view
         while let current = hit, current !== self {
             #if os(iOS)
-            if gestureRecognizer === heightRecognizer, let scroll = current as? UIScrollView,
-               let sheet = gestureRecognizer as? SheetScrollGesture {
-                if scroll === scrollView { return sheet.receive(touch, in: scroll) }
+            if gestureRecognizer === heightRecognizer, let scroll = current as? UIScrollView {
+                if scroll === scrollView, let sheet = gestureRecognizer as? SheetScrollGesture { return sheet.receive(touch, in: scroll) }
                 if let rail = scroll as? ScrollView, rail.scrollsX && !rail.scrollsY {
                     hit = current.superview
                     continue
