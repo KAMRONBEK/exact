@@ -409,6 +409,7 @@ impl<D: DataSource> Presenter<D> {
     /// slop: its velocity and contact only, since the batch's last point
     /// places the sheet from the finger. Whether it was taken (any other
     /// stage contact takes every point as a move).
+    #[cfg(any(target_os = "android", test))]
     pub(in crate::presenter) fn stage_sample(&mut self, x: f32, y: f32, event: f64) -> bool {
         let Some(Gesture::Drag {
             moving: true,
