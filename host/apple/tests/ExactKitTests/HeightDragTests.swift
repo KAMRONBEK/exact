@@ -115,5 +115,51 @@ final class HeightDragTests: XCTestCase {
         XCTAssertEqual(sheet.bounds.height, 480, accuracy: 1)
         XCTAssertEqual(try slots(), release)
     }
+
+    /// Rows that hear `press` take no contact from the sheet their list
+    /// moves: a drag from a row expands the sheet as one from a plain row
+    /// does, and a tap still presses it.
+    func testADragFromAPressableRowMovesTheSheetAndATapPressesIt() throws {
+        guard let scene = hostedWindowScene() else { throw missing("scene", "a sheet drag reaches UIKit") }
+        guard ProcessInfo.processInfo.environment["EXACT_TOUCH_PORT"] != nil else {
+            throw missing("touch", "the sheet shares a system touch with its scroll view")
+        }
+        let path = try XCTUnwrap(ProcessInfo.processInfo.environment["EXACT_SHEET_PRESS_PLAN"])
+        let touch = try TouchRunner(self)
+        let session = ExactApp.shared.makeSession(label: "sheet-press")
+        let window = UIWindow(windowScene: scene), root = UIViewController(), view = ExactView(session: session)
+        window.rootViewController = root
+        window.makeKeyAndVisible()
+        root.view.addSubview(view)
+        view.frame = root.view.bounds
+        defer { touch.connection.cancel(); session.destroy(); window.isHidden = true }
+        XCTAssertNil(session.boot(plan: try Data(contentsOf: URL(fileURLWithPath: path)), size: window.bounds.size).error)
+        view.layoutIfNeeded()
+        let list = try XCTUnwrap(session.presenter.views.values.first { $0.props["testId"] == "port" })
+        let port = try XCTUnwrap(list.scrollView)
+        let sheet = try XCTUnwrap(session.presenter.views.values.first { $0.props["testId"] == "sheet" })
+        let recognizer = try XCTUnwrap(list.heightRecognizer)
+        XCTAssertTrue(list.passesPress(recognizer), "the list's sheet drag passes a press, as its scroll view's pan does")
+        func slots() throws -> [String: Double] {
+            let reply = try JSONSerialization.jsonObject(with: Data(session.agent(#"{"op":"state"}"#).utf8)) as? [String: Any]
+            return try XCTUnwrap(reply?["slots"] as? [String: Double])
+        }
+        waitFor("the window receives touches") { Agent.frontRefusal(window) == nil }
+        let start = port.convert(CGPoint(x: port.bounds.midX, y: port.bounds.maxY - 75), to: window)
+        var request = try TouchRunner.aim(start, in: window)
+        let end = try TouchRunner.aim(CGPoint(x: start.x, y: start.y - 250), in: window)
+        request.merge(["op": "drag", "to": end["point"]!, "screenTo": end["screen"]!,
+                       "velocity": 400, "press": 0.1, "hold": 0.3]) { _, new in new }
+        XCTAssertEqual(try touch.ask(request)["done"] as? Bool, true)
+        XCTAssertEqual(sheet.bounds.height, 480, accuracy: 1, "the drag from a pressable row expanded the sheet")
+        let dragged = try slots()
+        XCTAssertEqual(dragged["releases"], 1)
+        XCTAssertEqual(dragged["opened"], -1, "the drag cancelled the row's press")
+        var tap = try TouchRunner.aim(port.convert(CGPoint(x: port.bounds.midX, y: port.bounds.minY + 75), to: window), in: window)
+        tap["op"] = "tap"
+        XCTAssertEqual(try touch.ask(tap)["done"] as? Bool, true)
+        waitFor("the tap presses its row") { ((try? slots())?["opened"] ?? -1) >= 0 }
+        XCTAssertEqual(try slots()["releases"], 1, "a tap moves no sheet")
+    }
     #endif
 }
