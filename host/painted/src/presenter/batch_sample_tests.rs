@@ -122,3 +122,133 @@ fn a_list_sharing_a_height_drag_takes_a_reversal_at_its_clamp_point_by_point() {
     batch(&mut q, &[(180., 446., 18.), (180., 430., 26.)]);
     assert_eq!(sheet(&q), (176., 0.));
 }
+
+/// How a drag's batches reach the presenter.
+#[derive(Clone, Copy)]
+enum Sent {
+    /// Every point a move, as on a reader without batches.
+    Moves,
+    /// Android's batches, through `batch`.
+    Batched,
+    /// Only each batch's last point, as when the samples between were dropped.
+    Ends,
+}
+
+/// The held contact's release velocity after `batches` sent as `sent`.
+fn released(
+    source: &str,
+    down: [(f32, f32, f64); 2],
+    batches: &[&[(f32, f32, f64)]],
+    sent: Sent,
+) -> exact_motion::Value {
+    let mut p = boot(source);
+    p.set_pointer_kind(PointerKind::Touch);
+    p.pointer_down(down[0].0, down[0].1, down[0].2).unwrap();
+    p.pointer_move(down[1].0, down[1].1, down[1].2).unwrap();
+    assert!(p.contact.as_ref().unwrap().hold.is_some(), "recognized");
+    for points in batches {
+        match sent {
+            Sent::Moves => {
+                for &(x, y, at) in *points {
+                    p.pointer_move_at(x, y, at, at).unwrap();
+                }
+            }
+            Sent::Batched => batch(&mut p, points),
+            Sent::Ends => {
+                let &(x, y, at) = points.last().unwrap();
+                p.pointer_move_at(x, y, at, at).unwrap();
+            }
+        }
+    }
+    let held = p.contact.as_ref().unwrap().hold.as_ref().unwrap();
+    held.release_velocity()
+}
+
+/// A flick that speeds up, crosses the panel's max-height and turns back
+/// inside its batches releases at the velocity every move gives.
+fn same_release(source: &str, down: [(f32, f32, f64); 2], batches: &[&[(f32, f32, f64)]]) {
+    let moves = released(source, down, batches, Sent::Moves);
+    let batched = released(source, down, batches, Sent::Batched);
+    let ends = released(source, down, batches, Sent::Ends);
+    let close = |a: exact_motion::Value, b: exact_motion::Value| {
+        (a.x - b.x).abs() < 1e-3 && (a.y - b.y).abs() < 1e-3
+    };
+    assert!(close(batched, moves), "{batched:?} vs {moves:?}");
+    // The points between a batch's ends change it: the test can tell.
+    assert!(!close(ends, moves), "{ends:?} vs {moves:?}");
+}
+
+#[test]
+fn a_held_height_flick_and_reversal_release_at_every_samples_velocity() {
+    const HEIGHT: &str = r#"component App
+  state target = 180
+  action release(h: number, v: number)
+    target = h
+  view
+    box width=400 height=500
+      column id="panel" testId="panel" position="absolute" bottom=0 width=400 height=target max-height=480 box-sizing="border-box"
+        box testId="handle" heightDragFor="panel" heightrelease=release height=40 touch-action="none"
+          text "drag"
+"#;
+    let down = [(200., 340., 0.), (200., 330., 10.)];
+    // Up, faster each batch, past max-height (480 at y 30), then back down.
+    same_release(
+        HEIGHT,
+        down,
+        &[
+            &[(200., 320., 18.), (200., 300., 26.), (200., 260., 34.)],
+            &[(200., 190., 42.), (200., 100., 50.), (200., 10., 58.)],
+            &[(200., 40., 66.), (200., 100., 74.), (200., 180., 82.)],
+            &[(200., 230., 90.), (200., 250., 98.), (200., 255., 106.)],
+        ],
+    );
+}
+
+#[test]
+fn a_swipe_flick_and_reversal_release_at_every_samples_velocity() {
+    const SWIPE: &str = r#"component App
+  state count = 0
+  action reply
+    count = count + 1
+  view
+    column width=400 height=500
+      box testId="row" width=400 height=100 swipe=reply swipe-follow="right" touch-action="pan-y" transition="translate -exact-spring(300, 30, 1)"
+        text "swipe me"
+"#;
+    let down = [(20., 40., 0.), (30., 40., 10.)];
+    same_release(
+        SWIPE,
+        down,
+        &[
+            &[(34., 40., 18.), (40., 40., 26.), (60., 40., 34.)],
+            &[(100., 40., 42.), (160., 40., 50.), (240., 40., 58.)],
+            &[(220., 40., 66.), (170., 40., 74.), (150., 40., 82.)],
+        ],
+    );
+}
+
+#[test]
+fn a_transform_flick_and_reversal_release_at_every_samples_velocity() {
+    // A photo larger than its frame, dragged up and left within its bounds.
+    const TRANSFORM: &str = r#"component App
+  state releases = 0
+  action geometry(w: number, h: number, pw: number, ph: number)
+    releases = releases
+  action release(x: number, y: number, s: number, vx: number, vy: number, vs: number)
+    releases = releases + 1
+  view
+    box width=300 height=300 overflow="hidden" box-sizing="border-box"
+      box id="image" width="100%" height="100%" box-sizing="border-box" translate="0px 0px" scale=1
+        box transformDragFor="image" transformgeometry=geometry transformrelease=release touch-action="none" width=300 height=300 testId="photo"
+"#;
+    let down = [(280., 280., 0.), (270., 270., 10.)];
+    same_release(
+        TRANSFORM,
+        down,
+        &[
+            &[(266., 264., 18.), (258., 254., 26.), (240., 230., 34.)],
+            &[(210., 190., 42.), (170., 140., 50.), (120., 80., 58.)],
+            &[(140., 100., 66.), (180., 140., 74.), (200., 160., 82.)],
+        ],
+    );
+}

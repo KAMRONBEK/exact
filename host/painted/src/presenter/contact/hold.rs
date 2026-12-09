@@ -39,6 +39,56 @@ impl Hold {
 }
 
 impl<D: super::DataSource> super::Presenter<D> {
+    /// A sample between a batch's points while a recognized hold has the
+    /// contact; `None` when none has. The target goes where the batch's last
+    /// point puts it, and applying each sample as a move laid the page out
+    /// three or four times a frame on a 120 Hz digitizer, so the drag fell
+    /// behind the finger. The release velocity reads every sample, so each
+    /// still feeds it, with nothing laid out: a swipe records the value it
+    /// would present, a transform presents it (a held transform moves a
+    /// layer) and a height records the height it would present. A list
+    /// sharing a height's drag takes every point as a move: its clamps, its
+    /// split between sheet and list and its `scrolldragstart` follow the
+    /// path, not its ends. A reorder reads no velocity.
+    #[cfg(any(target_os = "android", test))]
+    pub(in crate::presenter) fn hold_sample(&mut self, x: f32, y: f32, at_ms: f64) -> Option<bool> {
+        let c = self.contact.as_ref()?;
+        if c.hold.is_none() || c.canvas.is_some() || c.pinch.is_some() || c.group {
+            return None;
+        }
+        let now = self.pointer_now();
+        let mut contact = self.contact.take()?;
+        let (ox, oy) = contact.origin;
+        let held = contact.hold.as_mut().expect("a hold");
+        let taken = match held.kind {
+            HeldKind::Height { list: Some(_), .. } => false,
+            HeldKind::Arrange(_) => true,
+            HeldKind::Height { .. } => {
+                self.sample_height_drag(held, (oy - y) as f64, at_ms);
+                true
+            }
+            HeldKind::Swipe { .. } => {
+                let (delta, start) = ((x - ox) as f64, held.motion().value);
+                let shown = exact_motion::gesture::swipe_displacement(start.x, delta);
+                held.sample(at_ms, Value::scalar(delta), Value::new(shown, start.y));
+                true
+            }
+            HeldKind::Transform { .. } => {
+                let delta = Value {
+                    x: (x - ox) as f64,
+                    y: (y - oy) as f64,
+                    ..Value::ZERO
+                };
+                matches!(
+                    self.move_transform_drag(held, delta, None, now, at_ms),
+                    Ok(true)
+                )
+            }
+        };
+        self.contact = Some(contact);
+        Some(taken)
+    }
+
     pub(in crate::presenter) fn pending_arrange(
         &self,
     ) -> Option<(exact_runner::ReorderBinding, (f32, f32))> {
