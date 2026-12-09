@@ -120,8 +120,14 @@ impl Contact {
         // last point does not: applying each laid the page out again per
         // sample, three or four times a frame on a 120 Hz digitizer, and the
         // drag fell behind the finger. Its release velocity reads one sample a
-        // frame, as a platform view that ignores a batch's history does.
-        if self.hold.is_some() && self.canvas.is_none() && self.pinch.is_none() && !self.group {
+        // frame, as a platform view that ignores a batch's history does. A
+        // list sharing a height's drag takes each point: its path decides.
+        let list = |h: &Hold| matches!(h.kind, HeldKind::Height { list: Some(_), .. });
+        if self.hold.as_ref().is_some_and(|h| !list(h))
+            && self.canvas.is_none()
+            && self.pinch.is_none()
+            && !self.group
+        {
             return true;
         }
         if !self.panning
