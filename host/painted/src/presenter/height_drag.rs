@@ -130,10 +130,6 @@ impl<D: DataSource> Presenter<D> {
                 return Ok(false);
             };
             let (sheet_id, before) = (sheet.id, sheet.frame.height);
-            let fixed_limit = |d: &exact_kernel::Dimension| match d {
-                exact_kernel::Dimension::Points(v) => Some(*v),
-                _ => None,
-            };
             let min = fixed_limit(&sheet.style.min_height);
             let max = fixed_limit(&sheet.style.max_height);
             let previous = held.sampled.map_or(Value::ZERO, |(_, point)| point);
@@ -250,6 +246,27 @@ impl<D: DataSource> Presenter<D> {
         );
         Ok(true)
     }
+    /// A standalone height's sample between a batch's points
+    /// (`Presenter::hold_sample`): its release velocity only, at the height
+    /// the hold would present `travel` up, without laying the panel out.
+    /// Its fixed `min-height` and `max-height` bound it; a relative one
+    /// bounds the batch's last point, which lays the panel out.
+    #[cfg(any(target_os = "android", test))]
+    pub(super) fn sample_height_drag(&self, held: &mut Hold, travel: f64, at_ms: f64) {
+        let HeldKind::Height { target, .. } = held.kind else {
+            unreachable!()
+        };
+        let mut px = (held.motion().value.x + travel).clamp(0., f32::MAX as f64);
+        if let Some(node) = self.host.kernel().node_by_key(target) {
+            if let Some(max) = fixed_limit(&node.style.max_height) {
+                px = px.min(max as f64);
+            }
+            if let Some(min) = fixed_limit(&node.style.min_height) {
+                px = px.max(min as f64);
+            }
+        }
+        held.sample(at_ms, Value::scalar(travel), Value::scalar(px));
+    }
     pub(super) fn finish_height_drag(&mut self, held: &Hold, now_ms: f64) -> Result<bool, String> {
         let HeldKind::Height {
             handle,
@@ -352,5 +369,13 @@ impl<D: DataSource> Presenter<D> {
             .and_then(|b| b.local_transform())
             .map_or([0., 1.], |t| [t.ky, t.sy]);
         Some((id, velocity, projection))
+    }
+}
+
+/// A `min-height` or `max-height` in points; `None` for none or a relative one.
+fn fixed_limit(d: &exact_kernel::Dimension) -> Option<f32> {
+    match d {
+        exact_kernel::Dimension::Points(v) => Some(*v),
+        _ => None,
     }
 }

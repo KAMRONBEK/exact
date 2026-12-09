@@ -114,22 +114,7 @@ impl Contact {
     }
     #[cfg(any(target_os = "android", test))]
     pub(super) fn record_pan_sample(&mut self, x: f32, y: f32, at_ms: f64) -> bool {
-        // A recognized hold (a height, transform, swipe or reorder drag) places
-        // its target from the contact's origin, or from its last applied
-        // sample, so a sample between a batch's points moves nothing the batch's
-        // last point does not: applying each laid the page out again per
-        // sample, three or four times a frame on a 120 Hz digitizer, and the
-        // drag fell behind the finger. Its release velocity reads one sample a
-        // frame, as a platform view that ignores a batch's history does. A
-        // list sharing a height's drag takes each point: its path decides.
-        let list = |h: &Hold| matches!(h.kind, HeldKind::Height { list: Some(_), .. });
-        if self.hold.as_ref().is_some_and(|h| !list(h))
-            && self.canvas.is_none()
-            && self.pinch.is_none()
-            && !self.group
-        {
-            return true;
-        }
+        // A recognized hold's samples are `Presenter::hold_sample`'s.
         if !self.panning
             || self.canvas.is_some()
             || self.pinch.is_some()
