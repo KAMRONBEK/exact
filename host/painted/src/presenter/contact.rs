@@ -1392,25 +1392,13 @@ impl<D: DataSource> Presenter<D> {
         if self.stage_contact().is_some() {
             return self.stage_sample(x, y, at_ms);
         }
+        // A recognized hold's samples are `hold_sample`'s (`contact/hold.rs`).
+        if let Some(taken) = self.hold_sample(x, y, at_ms) {
+            return taken;
+        }
         let Some(c) = self.contact.as_mut() else {
             return true;
         };
-        // A recognized hold (a height, transform, swipe or reorder drag) places
-        // its target from the contact's origin, or from its last applied
-        // sample, so a sample between a batch's points moves nothing the batch's
-        // last point does not: applying each laid the page out again per
-        // sample, three or four times a frame on a 120 Hz digitizer, and the
-        // drag fell behind the finger. Its release velocity reads one sample a
-        // frame, as a platform view that ignores a batch's history does. A
-        // list sharing a height's drag takes each point: its path decides.
-        let list = |h: &Hold| matches!(h.kind, HeldKind::Height { list: Some(_), .. });
-        if c.hold.as_ref().is_some_and(|h| !list(h))
-            && c.canvas.is_none()
-            && c.pinch.is_none()
-            && !c.group
-        {
-            return true;
-        }
         if !c.panning || c.canvas.is_some() || c.pinch.is_some() || c.hold.is_some() || c.group {
             return false;
         }
