@@ -72,8 +72,18 @@ impl<D: DataSource> Presenter<D> {
         #[cfg(target_os = "android")]
         let _trace = crate::canvas::TraceSection::begin(c"exact height feedback");
         self.dirty = true;
+        {
+        #[cfg(target_os = "android")]
+        let _t = crate::canvas::TraceSection::begin(c"exact hf clamp");
         self.clamp_scroll();
+        }
+        {
+        #[cfg(target_os = "android")]
+        let _t = crate::canvas::TraceSection::begin(c"exact hf queue");
         self.queue_collections();
+        }
+        #[cfg(target_os = "android")]
+        let _t = crate::canvas::TraceSection::begin(c"exact hf refine");
         self.refine_collections().map_or(Ok(()), Err)
     }
 }

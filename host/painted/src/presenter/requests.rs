@@ -915,6 +915,8 @@ impl<D: DataSource> Presenter<D> {
         }
         // A package view's displayed state, by the same rule, now the bars'
         // covers are set (LLP 1133.008 D8 item 2).
+        #[cfg(target_os = "android")]
+        let _t = crate::canvas::TraceSection::begin(c"exact rq views");
         self.host.runner_mut().report_views();
     }
 

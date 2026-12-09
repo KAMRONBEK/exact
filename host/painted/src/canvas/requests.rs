@@ -28,7 +28,9 @@ impl<D: DataSource + Default> CanvasHost<D> {
             ));
         }
         self.launch.record_done();
+        let t = super::Section::begin(c"exact rq journal");
         self.echo_journal();
+        drop(t);
         if self.p.host.sound.ready() {
             let files = self
                 .p
@@ -62,9 +64,14 @@ impl<D: DataSource + Default> CanvasHost<D> {
             if self.p.first_pixel_told() {
                 self.p.connect_hatches();
             }
+            let t = super::Section::begin(c"exact rq shell");
             self.p.tell_shell();
+            drop(t);
+            let t = super::Section::begin(c"exact rq hatches");
             self.p.tell_reader_hatches();
+            drop(t);
         }
+        let _t = super::Section::begin(c"exact rq take");
         self.p.take_requests()
     }
 
