@@ -365,5 +365,8 @@ impl<D: DataSource> Presenter<D> {
 }
 
 #[cfg(test)]
+#[path = "batch_sample_tests.rs"]
+mod batch_sample_tests;
+#[cfg(test)]
 #[path = "scroll_drag_tests.rs"]
 mod tests;
