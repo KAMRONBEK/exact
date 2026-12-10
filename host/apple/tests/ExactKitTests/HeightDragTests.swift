@@ -151,14 +151,17 @@ final class HeightDragTests: XCTestCase {
         request.merge(["op": "drag", "to": end["point"]!, "screenTo": end["screen"]!,
                        "velocity": 400, "press": 0.1, "hold": 0.3]) { _, new in new }
         XCTAssertEqual(try touch.ask(request)["done"] as? Bool, true)
-        XCTAssertEqual(sheet.bounds.height, 480, accuracy: 1, "the drag from a pressable row expanded the sheet")
+        // The sheet's laid-out box, not its view's bounds: on an iPhone with a
+        // home indicator the bottom-pinned sheet's view reaches into the
+        // bottom safe-area margin (BoxReachIOS), 34 pt taller than its box.
+        XCTAssertEqual(sheet.laidOutBox.height, 480, accuracy: 1, "the drag from a pressable row expanded the sheet")
         let dragged = try slots()
         XCTAssertEqual(dragged["releases"], 1)
         XCTAssertEqual(dragged["opened"], -1, "the drag cancelled the row's press")
-        var settled = sheet.bounds.height
+        var settled = sheet.laidOutBox.height
         waitFor("the sheet rests before the tap") {
-            defer { settled = sheet.bounds.height }
-            return abs(sheet.bounds.height - settled) < 0.5 && abs(sheet.bounds.height - 480) < 1
+            defer { settled = sheet.laidOutBox.height }
+            return abs(sheet.laidOutBox.height - settled) < 0.5 && abs(sheet.laidOutBox.height - 480) < 1
         }
         var tap = try TouchRunner.aim(port.convert(CGPoint(x: port.bounds.midX, y: port.bounds.minY + 75), to: window), in: window)
         tap["op"] = "tap"
