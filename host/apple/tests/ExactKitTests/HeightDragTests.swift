@@ -151,14 +151,22 @@ final class HeightDragTests: XCTestCase {
         request.merge(["op": "drag", "to": end["point"]!, "screenTo": end["screen"]!,
                        "velocity": 400, "press": 0.1, "hold": 0.3]) { _, new in new }
         XCTAssertEqual(try touch.ask(request)["done"] as? Bool, true)
-        XCTAssertEqual(sheet.bounds.height, 480, accuracy: 1, "the drag from a pressable row expanded the sheet")
+        // The sheet's laid-out box, not its view's bounds: on an iPhone with a
+        // home indicator the bottom-pinned sheet's view reaches into the
+        // bottom safe-area margin (BoxReachIOS), 34 pt taller than its box.
+        XCTAssertEqual(sheet.laidOutBox.height, 480, accuracy: 1, "the drag from a pressable row expanded the sheet")
         let dragged = try slots()
         XCTAssertEqual(dragged["releases"], 1)
         XCTAssertEqual(dragged["opened"], -1, "the drag cancelled the row's press")
-        var settled = sheet.bounds.height
-        waitFor("the sheet rests before the tap") {
-            defer { settled = sheet.bounds.height }
-            return abs(sheet.bounds.height - settled) < 0.5 && abs(sheet.bounds.height - 480) < 1
+        // At rest: at its stop, its list neither dragging nor coasting, and
+        // its height unchanged for 0.1 s, several frames, since it was first
+        // read, so the first poll never counts as rest.
+        var still: (height: CGFloat, since: Date)?
+        waitFor("the sheet rests before the tap", facts: { "height \(sheet.laidOutBox.height), list offset \(port.contentOffset.y)" }) {
+            let height = sheet.laidOutBox.height
+            if still.map({ abs(height - $0.height) >= 0.5 }) ?? true { still = (height, Date()) }
+            return abs(height - 480) < 1 && !port.isDragging && !port.isDecelerating
+                && Date().timeIntervalSince(still!.since) >= 0.1
         }
         var tap = try TouchRunner.aim(port.convert(CGPoint(x: port.bounds.midX, y: port.bounds.minY + 75), to: window), in: window)
         tap["op"] = "tap"
