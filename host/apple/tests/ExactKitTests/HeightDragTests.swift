@@ -158,10 +158,15 @@ final class HeightDragTests: XCTestCase {
         let dragged = try slots()
         XCTAssertEqual(dragged["releases"], 1)
         XCTAssertEqual(dragged["opened"], -1, "the drag cancelled the row's press")
-        var settled = sheet.laidOutBox.height
-        waitFor("the sheet rests before the tap") {
-            defer { settled = sheet.laidOutBox.height }
-            return abs(sheet.laidOutBox.height - settled) < 0.5 && abs(sheet.laidOutBox.height - 480) < 1
+        // At rest: at its stop, its list neither dragging nor coasting, and
+        // its height unchanged for 0.1 s, several frames, since it was first
+        // read, so the first poll never counts as rest.
+        var still: (height: CGFloat, since: Date)?
+        waitFor("the sheet rests before the tap", facts: { "height \(sheet.laidOutBox.height), list offset \(port.contentOffset.y)" }) {
+            let height = sheet.laidOutBox.height
+            if still.map({ abs(height - $0.height) >= 0.5 }) ?? true { still = (height, Date()) }
+            return abs(height - 480) < 1 && !port.isDragging && !port.isDecelerating
+                && Date().timeIntervalSince(still!.since) >= 0.1
         }
         var tap = try TouchRunner.aim(port.convert(CGPoint(x: port.bounds.midX, y: port.bounds.minY + 75), to: window), in: window)
         tap["op"] = "tap"
