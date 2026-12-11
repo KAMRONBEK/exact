@@ -19,6 +19,7 @@ use exact_kernel::NodeKey;
 use std::cell::RefCell;
 
 pub(super) mod area;
+pub mod event;
 mod input;
 mod inspect;
 mod invoke;
@@ -75,12 +76,17 @@ pub struct Surface {
     pub shape: (f32, f32),
     /// Its picture, as the shell's painter recorded it.
     pub stream: Vec<u32>,
+    /// A translucent menu's backdrop: its `backdrop-filter` blur, a
+    /// standard deviation in pixels, and the ground (0xAARRGGBB) the shell
+    /// puts under its picture where its window cannot blur what is behind.
+    pub backdrop: Option<(f32, u32)>,
 }
 
 impl Surface {
     /// The words after a request's count: the serial, what it is (0 closed,
     /// 1 an alert, 2 a menu), the flags, the frame, the radius and the
-    /// elevation as float bits, then the stream's count and its words.
+    /// elevation as float bits, then the stream's count and its words; and
+    /// for a menu with a backdrop, its blur as float bits and its ground.
     pub(super) fn encode(&self, out: &mut Vec<i32>) {
         let what = self.kind.map_or(0, |kind| kind as i32);
         out.extend([self.serial as i32, what, self.flags as i32]);
@@ -88,40 +94,10 @@ impl Surface {
         out.extend([self.shape.0.to_bits() as i32, self.shape.1.to_bits() as i32]);
         out.push(self.stream.len() as i32);
         out.extend(self.stream.iter().map(|word| *word as i32));
+        if let Some((blur, ground)) = self.backdrop {
+            out.extend([blur.to_bits() as i32, ground as i32]);
+        }
     }
-}
-
-/// What the shell says happened in a surface's window, beside a touch
-/// (0 down, 1 up, 2 move, 3 cancel): the numbers [`Presenter::surface_tool`]
-/// takes.
-pub mod event {
-    /// The system dismissed the window: a tap outside a menu, Back, Escape.
-    pub const DISMISSED: i32 = 8;
-    /// The shell could not make the window.
-    pub const REFUSED: i32 = 9;
-    /// A press on the backdrop outside an alert's window, which the shell
-    /// sends whatever flags it was told: a close request while the
-    /// dialog's `closedby` is `any`, which its `cancel` may refuse, so the
-    /// shell leaves its window open.
-    pub const OUTSIDE: i32 = 10;
-    /// Enter, on a hardware keyboard.
-    pub const ENTER: i32 = 16;
-    /// Tab, and Shift+Tab.
-    pub const TAB: i32 = 17;
-    /// See `TAB`.
-    pub const TAB_BACK: i32 = 18;
-    /// The arrows: up, down, left, right.
-    pub const UP: i32 = 19;
-    /// See `UP`.
-    pub const DOWN: i32 = 20;
-    /// See `UP`.
-    pub const LEFT: i32 = 21;
-    /// See `UP`.
-    pub const RIGHT: i32 = 22;
-    /// Space.
-    pub const SPACE: i32 = 23;
-    /// Escape, on a hardware keyboard.
-    pub const ESCAPE: i32 = 24;
 }
 
 use pointer::{Click, Press};
@@ -1411,6 +1387,10 @@ impl<D: DataSource> Presenter<D> {
             frame: open.frame,
             shape: (layout.radius * scale, layout.elevation * scale),
             stream,
+            backdrop: layout.backdrop.map(|backdrop| {
+                let [r, g, b, a] = backdrop.ground;
+                (backdrop.blur * scale, u32::from_be_bytes([a, r, g, b]))
+            }),
         })
     }
 
@@ -1443,6 +1423,7 @@ impl<D: DataSource> Presenter<D> {
                 flags: 0,
                 frame: [0; 4],
                 shape: (0.0, 0.0),
+                backdrop: None,
                 stream: Vec::new(),
             }));
         }
