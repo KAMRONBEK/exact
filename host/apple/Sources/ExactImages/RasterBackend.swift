@@ -317,6 +317,7 @@ final class RasterBackend: @unchecked Sendable {
     private(set) var testWorkerRequests = 0
     var testBeforeInspect: ((String) -> Void)?
     var testBeforeSubmit: ((String) -> Void)?
+    var testBeforeDecode: (() -> Void)?
     var testAfterInspect: ((String) -> Void)?
     func setHasTestRequest(_ value: Bool) { lock.lock(); hasTestRequest = value; lock.unlock() }
     #endif
@@ -803,7 +804,9 @@ final class RasterBackend: @unchecked Sendable {
                     try input.withBytes { bytes, file in
                         guard exact_raster_is_cancelled(work.permit) == 0 else { throw RasterFailure.decode }
                         #if DEBUG
-                        lock.lock(); let decline = testDeclines > 0; testDeclines = max(0, testDeclines - 1); lock.unlock()
+                        lock.lock(); let decline = testDeclines > 0, beforeDecode = testBeforeDecode
+                        testDeclines = max(0, testDeclines - 1); lock.unlock()
+                        beforeDecode?()
                         if decline { throw RasterFailure.decode }
                         #endif
                         return try RasterImage.decode(bytes, metadata: metadata, plan: plan, charge: charge, sourceOwner: source,

@@ -660,9 +660,13 @@ final class RasterLoader: ImageLoader {
         guard interest.offeredPixel > 0, Self.hasDestination(view) else { return }
         let metadata = backend.metadata(interest.source).0
         let pixel = requestedPixel(view, metadata)
-        if let rendering = view.style["image_rendering"]?.string, rendering != "auto", pixel != interest.offeredPixel { retry(view.id); return }
+        let rendering = view.style["image_rendering"]?.string ?? "auto"
         // Avoid re-decoding for every one-pixel live resize or small rounding.
-        if pixel > interest.offeredPixel * 5 / 4 || pixel * 5 / 4 < interest.offeredPixel { retry(view.id); return }
+        if (rendering != "auto" && pixel != interest.offeredPixel)
+            || pixel > interest.offeredPixel * 5 / 4 || pixel * 5 / 4 < interest.offeredPixel {
+            if !keepBitmapDecode(&interest, offered: pixel, metadata: metadata, view: view) { retry(view.id) }
+            return
+        }
         // An SVG filling its box is drawn at the box's ratio: either axis past the band is another picture.
         if let aspect = metadata.flatMap({ Self.svgAspect(view, $0) }), interest.aspect.count == 2 {
             let moved = zip([aspect.0, aspect.1], interest.aspect).contains { now, was in now > was * 5 / 4 || now * 5 / 4 < was }
