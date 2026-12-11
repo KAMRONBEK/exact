@@ -348,8 +348,11 @@ test('toggling the sidebar keeps the page frame pinned when scrolled, avoids nar
 
 test("a sidebar group's chevron sits at the right end of its row, after a one-line title too", () => withPage({}, async page => {
   await visit(page, '/docs/reference/contract-grammar');
-  const rows = await page.locator('[data-testid^="nav-toggle-"]').evaluateAll(toggles => toggles.map(toggle =>
-    [toggle.previousElementSibling.textContent, Math.round(toggle.parentElement.getBoundingClientRect().right - toggle.getBoundingClientRect().right)]));
+  const rows = await page.locator('[data-testid^="nav-toggle-"]').evaluateAll(toggles => toggles.map(toggle => {
+    const chevron = toggle.querySelector('img');
+    const padRight = parseFloat(getComputedStyle(toggle).paddingRight) + parseFloat(getComputedStyle(toggle).borderRightWidth);
+    return [toggle.textContent.trim(), Math.round(toggle.getBoundingClientRect().right - chevron.getBoundingClientRect().right - padRight)];
+  }));
   expect(rows.map(([title]) => title)).toContain('Exact developer reference');
   expect(rows).toEqual(rows.map(([title]) => [title, 0]));
 }));
@@ -358,20 +361,19 @@ test("a sidebar group's row highlights end to end under the pointer, chevron inc
   for (const colorScheme of ['light', 'dark']) await withPage({ colorScheme }, async page => {
     await visit(page, '/docs/learn/contract-for-humans');
     const pixel = (x, y) => page.screenshot({ clip: { x, y, width: 1, height: 1 } });
-    // The guide this page belongs to is the selected row; the other is not.
+    // The guide this page belongs to is the active collapsed row; the other is not.
     for (const route of ['contractForHumans', 'contractForAgents']) {
-      const title = await page.getByTestId(`nav-${route}`).boundingBox();
-      const chevron = await page.getByTestId(`nav-toggle-${route}`).boundingBox();
-      const titleGapChevron = () => Promise.all([
-        pixel(title.x + 4, title.y + 3),
-        pixel((title.x + title.width + chevron.x) / 2, title.y + 3),
-        pixel(chevron.x + 3, chevron.y + 3),
+      const row = await page.getByTestId(`nav-toggle-${route}`).boundingBox();
+      const edges = () => Promise.all([
+        pixel(row.x + 4, row.y + 3),
+        pixel(row.x + row.width / 2, row.y + 3),
+        pixel(row.x + row.width - 5, row.y + 3),
       ]);
       await page.mouse.move(0, 0);
-      const [rest] = await titleGapChevron();
-      for (const box of [title, chevron]) {
-        await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-        const [first, ...others] = await titleGapChevron();
+      const [rest] = await edges();
+      for (const x of [row.x + 24, row.x + row.width - 16]) {
+        await page.mouse.move(x, row.y + row.height / 2);
+        const [first, ...others] = await edges();
         expect([colorScheme, route, first.equals(rest)]).toEqual([colorScheme, route, false]);
         expect([colorScheme, route, others.map(other => other.equals(first))]).toEqual([colorScheme, route, [true, true]]);
       }
@@ -379,18 +381,21 @@ test("a sidebar group's row highlights end to end under the pointer, chevron inc
   });
 });
 
-test("a sidebar group's title and chevron each show a focus ring from the keyboard", () => withPage({}, async page => {
+test("a sidebar group row opens its Overview link and both show focus rings from the keyboard", () => withPage({}, async page => {
   await visit(page, '/docs/learn/contract-for-humans');
-  await page.getByTestId('nav-contractForAgents').focus();
-  const rings = [];
-  for (const id of ['nav-contractForAgents', 'nav-toggle-contractForAgents']) {
-    if (rings.length) await page.keyboard.press('Tab');
-    rings.push(await page.evaluate(() => {
-      const focused = document.activeElement, style = getComputedStyle(focused);
-      return [focused.dataset.testid, focused.matches(':focus-visible') && style.outlineStyle !== 'none' && parseFloat(style.outlineWidth) > 0];
-    }));
-  }
-  expect(rings).toEqual([['nav-contractForAgents', true], ['nav-toggle-contractForAgents', true]]);
+  await page.getByTestId('nav-toggle-contractForAgents').focus();
+  const ring = () => page.evaluate(() => {
+    const focused = document.activeElement, style = getComputedStyle(focused);
+    return [focused.dataset.testid, focused.matches(':focus-visible') && style.outlineStyle !== 'none' && parseFloat(style.outlineWidth) > 0];
+  });
+  const first = await ring();
+  await page.keyboard.press('Enter');
+  await page.getByTestId('nav-open-contractForAgents').waitFor();
+  await page.keyboard.press('Tab');
+  const second = await ring();
+  expect([first, second]).toEqual([['nav-toggle-contractForAgents', true], ['nav-contractForAgents', true]]);
+  await page.keyboard.press('Enter');
+  await page.waitForURL('**/docs/learn/contract-for-agents');
 }));
 
 test('the sidebar divider sits centered between the section tabs and the navigation list', async () => {

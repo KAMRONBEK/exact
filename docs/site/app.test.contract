@@ -179,15 +179,20 @@ test "the theme choice survives a reload"
   reload
   expect state theme == "dark"
 
-test "a guide's sections open and close only by its chevron"
+test "a guide row opens its dropdown with Overview and its sections"
   size 1440x900
   at "/docs/learn/contract-for-humans/run-an-app"
+  expect tree missing "nav-open-contractForHumans"
   expect tree missing "nav-open-docsLearnContractForHumansValuesAndTypes"
   tap "nav-toggle-contractForHumans"
+  clock settle
+  expect tree has "nav-open-contractForHumans"
   expect tree has "nav-open-docsLearnContractForHumansValuesAndTypes"
-  tap "nav-contractForAgents"
+  tap "nav-contractForHumans"
+  expect state page.slug == "contractForHumans"
   expect tree has "nav-open-docsLearnContractForHumansValuesAndTypes"
   tap "nav-toggle-contractForHumans"
+  expect tree missing "nav-open-contractForHumans"
   expect tree missing "nav-open-docsLearnContractForHumansValuesAndTypes"
 
 test "content tabs show the first tab, then the one picked"
