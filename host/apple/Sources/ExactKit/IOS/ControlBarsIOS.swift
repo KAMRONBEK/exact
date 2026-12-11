@@ -66,10 +66,16 @@ package enum ControlBars {
                 e.bar.addInteraction(made); e.bar.edgeInteraction = made
                 return made
             }()
-            if i.scrollView !== sv { i.scrollView = sv }
+            if i.scrollView !== sv {
+                (i.scrollView as? ScrollView)?.pullingBars[key] = nil
+                i.scrollView = sv
+            }
             if i.edge != e.edge { i.edge = e.edge }
-            bindPull(of: e.bar, to: titleScroller(for: e))
-            viewport.edgeBars[key] = Weak(e.bar)
+            let held = viewport.edgeBars[key] ?? Weak(e.bar)
+            let titleScroll = titleScroller(for: e)
+            (sv as? ScrollView)?.pullingBars[key] = titleScroll == nil ? nil : held
+            setPull(titleScroll.map(pull(of:)) ?? 0, on: e.bar)
+            viewport.edgeBars[key] = held
         }
         #endif
     }
@@ -106,10 +112,13 @@ package enum ControlBars {
 
     /// Takes `bar`'s scroll edge element interaction away: the next sync gives it one again where it is a bar then.
     static func detach(_ bar: NodeView) {
-        #if os(iOS)
-        bindPull(of: bar, to: nil)
-        #endif
         guard let i = bar.edgeInteraction as? UIInteraction else { return }
+        #if os(iOS)
+        if #available(iOS 26.0, *), let edge = i as? UIScrollEdgeElementContainerInteraction {
+            (edge.scrollView as? ScrollView)?.pullingBars[ObjectIdentifier(bar)] = nil
+            setPull(0, on: bar)
+        }
+        #endif
         bar.removeInteraction(i)
         bar.edgeInteraction = nil
     }
@@ -122,17 +131,6 @@ package enum ControlBars {
               route.navigationController?.navigationBar.prefersLargeTitles == true,
               route.navigationItem.largeTitleDisplayMode == .always else { return nil }
         return scroll
-    }
-
-    private static func bindPull(of bar: NodeView, to scroll: ScrollView?) {
-        let old = bar.extras?.controlBarScroller
-        if old !== scroll {
-            let key = ObjectIdentifier(bar)
-            old?.pullingBars[key] = nil
-            bar.more.controlBarScroller = scroll
-            scroll?.pullingBars[key] = Weak(bar)
-        }
-        setPull(scroll.map(pull(of:)) ?? 0, on: bar)
     }
 
     private static func pull(of scroll: ScrollView) -> CGFloat {

@@ -155,7 +155,6 @@ final class NodeExtras {
     var layoutOffset: CGPoint = .zero
     /// How far its scroller's scroll moves a sticky box (LLP 1083, `Sticky.swift`).
     var stickyOffset: CGPoint = .zero
-    weak var controlBarScroller: ScrollView?
     var controlBarPull: CGFloat = 0
     /// A zoomable scroller's zoom, and the scale and shift its zoom draws its child at (`ScrollZoomIOS.swift`).
     var zoom: ScrollZoom?

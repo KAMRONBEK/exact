@@ -263,11 +263,11 @@ extension NavigationHost: NavigationHosting {
         let regionTop = update.barRegions.first.flatMap { $0?.distance }
         if !stretched && !refreshing {
             guard commit, settled else { return }
-            if Self.restsAtTop(sv) || owner.restingIncomingTop?.config != config {
+            if let resting = owner.restingIncomingTop, resting.config == config, !Self.restsAtTop(sv) {
+                let bestRegion = regionTop.map { max(resting.regionTop ?? $0, $0) } ?? resting.regionTop
+                owner.restingIncomingTop = (config, max(resting.top, incomingTop), bestRegion)
+            } else {
                 owner.restingIncomingTop = (config, incomingTop, regionTop)
-            } else if let existing = owner.restingIncomingTop, existing.config == config {
-                let bestRegion = regionTop.map { r in existing.regionTop.map { max($0, r) } ?? r } ?? existing.regionTop
-                owner.restingIncomingTop = (config, max(existing.top, incomingTop), bestRegion)
             }
             return
         }
