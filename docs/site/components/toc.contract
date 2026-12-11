@@ -41,13 +41,13 @@ style SplitRight
     color="var(--color-text-default)"
 
 style TocLink
-  margin-left=-13 padding-left=12 border-left="1.5px solid transparent" color="var(--color-text-secondary)" transition="color 120ms ease, border-color 120ms ease"
+  margin-left=-13 padding="3px 0 3px 12px" border-left="1.5px solid transparent" color="var(--color-text-secondary)" transition="color 120ms ease, border-color 120ms ease"
   :hover
     color="var(--color-text-default)"
     border-color="var(--color-border-hover)"
 
 style TocLinkActive
-  margin-left=-13 padding-left=12 border-left="1.5px solid var(--color-text-default)" color="var(--color-text-default)"
+  margin-left=-13 padding="3px 0 3px 12px" border-left="1.5px solid var(--color-text-default)" color="var(--color-text-default)"
   :hover
     color="var(--color-text-default)"
     border-color="var(--color-text-default)"
@@ -86,16 +86,16 @@ component PageActions
     hidePopover("page-menu")
     openURL(url)
   view
-    row gap=6 align-items="center" flex-shrink=0 margin-left=-12 testId="page-actions"
+    row gap=6 align-items="center" flex-shrink=0 margin-left=-12 margin-top=4 testId="page-actions"
       link href=page.editUrl target="_blank" class=EditPill testId="edit-page"
         row align-items="center" gap=5
           image "symbol:icon.edit" aria-hidden=true width=12 height=12
           text "Edit page" class=ActionText
-      row align-items="center" border=(linked ? "0.5px solid var(--color-border-success)" : "0.5px solid var(--color-border-default)") border-radius="var(--radius-full)" background-color=(linked ? "var(--color-background-success)" : "var(--color-background-default)")
+      row align-items="stretch" border=(linked ? "0.5px solid var(--color-border-success)" : "0.5px solid var(--color-border-default)") border-radius="var(--radius-full)" background-color=(linked ? "var(--color-background-success)" : "var(--color-background-default)")
         button press=copyLink appearance="none" class=SplitLeft testId="copy-link"
           image (linked ? "symbol:icon.check" : "symbol:icon.copy") aria-hidden=true width=12 height=12 color=(linked ? "var(--color-text-success)" : "currentColor")
           text (linked ? "Copied" : "Copy link") class=ActionText color=(linked ? "var(--color-text-success)" : "currentColor")
-        view width=1 height=14 background-color=(linked ? "var(--color-border-success)" : "var(--color-border-secondary)")
+        view width=1 height=14 align-self="center" background-color=(linked ? "var(--color-border-success)" : "var(--color-border-secondary)")
         button popovertarget="page-menu" appearance="none" class=SplitRight aria-label="More page actions" testId="actions"
           image "symbol:icon.chevrondown" aria-hidden=true width=12 height=12
       column id="page-menu" popover="auto" role="menu" aria-label="Page actions" position="absolute" position-area="bottom span-left" margin="6px 0 0" padding=6 gap=2 min-width=208 border="0.5px solid var(--color-border-default)" border-radius=12 background-color="var(--color-background-default)" box-shadow="0 10px 30px rgba(0, 0, 0, 0.12), 0 2px 6px rgba(0, 0, 0, 0.06)" testId="actions-menu"
@@ -156,7 +156,7 @@ component Rail
         if page.toc.length > 0
           column gap=8
             text "On this page" class=Label
-            column gap=8 border-left="1px solid var(--color-border-secondary)" padding-left=12
+            column gap=2 border-left="1px solid var(--color-border-secondary)" padding-left=12
               for i in page.toc key=i.id
                 if i.href == `#${active}`
                   link href=i.href class=TocLinkActive testId="toc-active"
