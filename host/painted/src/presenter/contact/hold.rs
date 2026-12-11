@@ -46,7 +46,9 @@ impl<D: super::DataSource> super::Presenter<D> {
     /// behind the finger. The release velocity reads every sample, so each
     /// still feeds it, with nothing laid out: a swipe records the value it
     /// would present, a transform presents it (a held transform moves a
-    /// layer) and a height records the height it would present. A list
+    /// layer) and a height records the height it would present, each from
+    /// the same `f64` travel a move records. A height bound by a relative
+    /// `min-height` or `max-height` takes every point as a move. A list
     /// sharing a height's drag takes every point as a move: its clamps, its
     /// split between sheet and list and its `scrolldragstart` follow the
     /// path, not its ends. So does a reorder: its drop spring reads the
@@ -63,20 +65,17 @@ impl<D: super::DataSource> super::Presenter<D> {
         let held = contact.hold.as_mut().expect("a hold");
         let taken = match held.kind {
             HeldKind::Height { list: Some(_), .. } | HeldKind::Arrange(_) => false,
-            HeldKind::Height { .. } => {
-                self.sample_height_drag(held, (oy - y) as f64, at_ms);
-                true
-            }
+            HeldKind::Height { .. } => self.sample_height_drag(held, oy as f64 - y as f64, at_ms),
             HeldKind::Swipe { .. } => {
-                let (delta, start) = ((x - ox) as f64, held.motion().value);
+                let (delta, start) = (x as f64 - ox as f64, held.motion().value);
                 let shown = exact_motion::gesture::swipe_displacement(start.x, delta);
                 held.sample(at_ms, Value::scalar(delta), Value::new(shown, start.y));
                 true
             }
             HeldKind::Transform { .. } => {
                 let delta = Value {
-                    x: (x - ox) as f64,
-                    y: (y - oy) as f64,
+                    x: x as f64 - ox as f64,
+                    y: y as f64 - oy as f64,
                     ..Value::ZERO
                 };
                 matches!(
