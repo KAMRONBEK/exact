@@ -56,16 +56,7 @@ async function headingInView(page) {
   });
 }
 
-test('a table-of-contents link scrolls the article to its heading', () => withPage({}, async page => {
-  await visit(page, '/docs/recipes/website');
-  const before = await page.getByTestId('h-a-deep-link').boundingBox();
-  expect(before.y).toBeGreaterThan(900);
-  await page.locator('[data-testid="toc"] a[href="/docs/recipes/website#a-deep-link"]').click();
-  await headingInView(page);
-  expect(new URL(page.url()).hash).toBe('#a-deep-link');
-}));
-
-registerFragmentLinkTests({ visit, withPage });
+registerFragmentLinkTests({ visit, withPage, headingInView });
 registerVersioningTests({ visit, withPage });
 
 test('a fragment survives initial page activation', () => withPage({}, async page => {

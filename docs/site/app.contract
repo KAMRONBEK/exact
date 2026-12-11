@@ -381,6 +381,15 @@ component App
   state voted = ""
   state active = ""
   state visible: string[] = []
+  state tocPinned = ""
+  state tocJumps = 0
+  state tocBarKey = ""
+  state tocBarY = 0
+  state tocBarH = 0
+  state tocBarReady = false
+  state tocBarAnimated = false
+  state tocBarRetries = 0
+  derive tocBarShown = tocBarReady and tocBarKey == shownKey
   derive from = pageReady and page.movedFrom.includes(searchParam(top(nav), "from")) ? searchParam(top(nav), "from") : ""
   derive slashless = top(nav).name == "notfound" and top(nav).url.length > 1 and top(nav).url.endsWith("/") ? top(nav).url.slice(0, top(nav).url.length - 1) + locationHash : ""
   derive destination = moved.go != "" ? moved.go : slashless
@@ -450,6 +459,48 @@ component App
   action follow(url: string)
     close("search")
     openPage(url)
+  action jump(href: string)
+    nav = go(nav, top(nav).url + href)
+    if pageReady and href.startsWith("#")
+      let id = href.slice(1)
+      active = id
+      tocPinned = id
+      tocJumps = tocJumps + 1
+      focus(id, preventScroll=true)
+      if still
+        scrollIntoView(id, block="start", behavior="instant")
+      else
+        scrollIntoView(id, block="start", behavior="smooth")
+  task unpinToc when tocPinned != "" key=tocJumps
+    after(150, releaseTocPin, wait=scrollend, max=2500)
+  action releaseTocPin
+    tocPinned = ""
+  task measureToc when hasRail and active != "" key=`${shownKey}|${active}`
+    change(syncTocBar)
+  task retryTocBar when hasRail and active != "" and not tocBarShown and tocBarRetries < 20 key=`${shownKey}|${tocBarRetries}`
+    after(50, syncTocBar)
+  action syncTocBar
+    if hasRail and active != ""
+      let list = frame("toc-list")
+      let item = frame(`toc-link-${active}`)
+      if not list.unavailable and not item.unavailable and item.height > 0
+        tocBarAnimated = tocBarShown
+        tocBarKey = shownKey
+        tocBarY = item.y - list.y
+        tocBarH = item.height
+        tocBarReady = true
+        tocBarRetries = 0
+      else if not tocBarShown
+        tocBarRetries = tocBarRetries + 1
+  action resizeTocBar(width: number, height: number)
+    if hasRail and active != ""
+      let list = frame("toc-list")
+      let item = frame(`toc-link-${active}`)
+      if not list.unavailable and not item.unavailable and item.height > 0
+        tocBarKey = shownKey
+        tocBarY = item.y - list.y
+        tocBarH = item.height
+        tocBarReady = true
   action openPage(url: string)
     menu = false
     let next = go(nav, url)
@@ -467,6 +518,13 @@ component App
       voted = ""
       visible = []
       active = ""
+      tocPinned = ""
+      tocBarKey = ""
+      tocBarY = 0
+      tocBarH = 0
+      tocBarReady = false
+      tocBarAnimated = false
+      tocBarRetries = 0
     nav = next
     // sidebar scrolling must not cancel the router's pending fragment scroll.
     if fragment(top(next)) == "" and inGroups(versionGroups(site, activeVersionOf(top(next).url, site.archived)), top(next).name)
@@ -525,11 +583,22 @@ component App
     if pageReady
       let now = entry.isIntersecting ? (visible.includes(id) ? visible : visible.concat([id])) : visible.filter(x => x != id)
       visible = now
-      match first(page.toc.filter(t => now.includes(t.href.slice(1))))
-        case some(t)
-          active = t.href.slice(1)
-        case none
-          visible = now
+      if tocPinned == "" or not page.toc.map(t => t.href.slice(1)).includes(tocPinned)
+        match first(page.toc.filter(t => now.includes(t.href.slice(1))))
+          case some(t)
+            active = t.href.slice(1)
+          case none
+            // Leaving below the viewport while scrolling back up activates the chapter above.
+            if not entry.isIntersecting
+              let box = frame(id)
+              if not box.unavailable and box.y > 0
+                let idx = page.toc.map(t => t.href.slice(1)).indexOf(id)
+                if idx > 0
+                  match page.toc.at(idx - 1)
+                    case some(prev)
+                      active = prev.href.slice(1)
+                    case none
+                      visible = now
   action copyFetched
     if awaitedCopy == "markdown"
       awaitedCopy = ""
@@ -650,7 +719,7 @@ component App
                       text "For AI agents" font-size="var(--text-sm)" font-weight=500 color="var(--color-text-default)"
                       image "symbol:icon.arrowright" aria-hidden=true width="0.95rem" height="0.95rem" color="var(--color-icon-tertiary)"
             else
-              Article(page=slot.page, nav=site, missing=slot.missing, failed=slot.failed, ready=slot.ready, home=slot.home, retry=retryPage, url=top(nav).url, moved=moved.to, suggestions=moved.suggestions, from=from, archivedLabel=archivedLabelOf(site, slot.page.version), latestHref=latestSwitchHref(site, slot.page.path, slot.page.version), opened=opened, toggle=toggle, pick=pick, seen=seen, active=active, copyMarkdown=copyMarkdown, copied=copied, copyLink=copyLink, linked=linked, copiedId=copiedId, copyBlock=copyBlock, voted=voted, vote=vote, roomy=roomy, sidebar=sidebar, sliding=sliding, steady=steady, still=still, year=site.year, theme=theme, chooseTheme=chooseTheme)
+              Article(page=slot.page, nav=site, missing=slot.missing, failed=slot.failed, ready=slot.ready, home=slot.home, retry=retryPage, url=top(nav).url, moved=moved.to, suggestions=moved.suggestions, from=from, archivedLabel=archivedLabelOf(site, slot.page.version), latestHref=latestSwitchHref(site, slot.page.path, slot.page.version), opened=opened, toggle=toggle, pick=pick, seen=seen, active=active, copyMarkdown=copyMarkdown, copied=copied, copyLink=copyLink, linked=linked, copiedId=copiedId, copyBlock=copyBlock, voted=voted, vote=vote, jump=jump, tocBarY=tocBarY, tocBarH=tocBarH, tocBarReady=tocBarShown, tocBarAnimated=tocBarAnimated, resizeToc=resizeTocBar, roomy=roomy, sidebar=sidebar, sliding=sliding, steady=steady, still=still, year=site.year, theme=theme, chooseTheme=chooseTheme)
       view aria-hidden=true pointer-events="none" position="fixed" top=0 left=0 height=0 width=`calc(${atLeast(wideFrom(), "1px")} + ${atLeast(roomyFrom(), "1px")})` resize=measureLayout testId="layout-probe"
       if not shownPlaceholder
         // The article's border and corners, and the screen's background outside them, fixed over the page. The page's

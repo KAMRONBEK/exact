@@ -177,6 +177,12 @@ component Article
     copyBlock: action
     voted: string
     vote: action
+    jump: action
+    tocBarY: number
+    tocBarH: number
+    tocBarReady: bool
+    tocBarAnimated: bool
+    resizeToc: action
     roomy: bool
     sidebar: bool
     sliding: bool
@@ -234,4 +240,4 @@ component Article
           view height=36
           Footer(year=year, theme=theme, choose=chooseTheme)
       if ready and not missing and not failed and not home
-        Rail(page=page, roomy=roomy, active=active, voted=voted, vote=vote, sidebar=sidebar, sliding=sliding, steady=steady, still=still)
+        Rail(page=page, roomy=roomy, active=active, voted=voted, vote=vote, jump=jump, tocBarY=tocBarY, tocBarH=tocBarH, tocBarReady=tocBarReady, tocBarAnimated=tocBarAnimated, resizeToc=resizeToc, sidebar=sidebar, sliding=sliding, steady=steady, still=still)

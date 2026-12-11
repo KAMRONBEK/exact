@@ -41,16 +41,16 @@ style SplitRight
     color="var(--color-text-default)"
 
 style TocLink
-  margin-left=-13 padding="3px 0 3px 12px" border-left="1.5px solid transparent" color="var(--color-text-secondary)" transition="color 120ms ease, border-color 120ms ease"
+  margin-left=-13 padding="3px 0 3px 12px" border-left="1.5px solid transparent" color="var(--color-text-secondary)"
   :hover
     color="var(--color-text-default)"
     border-color="var(--color-border-hover)"
 
 style TocLinkActive
-  margin-left=-13 padding="3px 0 3px 12px" border-left="1.5px solid var(--color-text-default)" color="var(--color-text-default)"
+  margin-left=-13 padding="3px 0 3px 12px" border-left="1.5px solid transparent" color="var(--color-text-default)"
   :hover
     color="var(--color-text-default)"
-    border-color="var(--color-text-default)"
+    border-color="var(--color-border-hover)"
 
 component Helpful
   props
@@ -145,6 +145,12 @@ component Rail
     active: string
     voted: string
     vote: action
+    jump: action
+    tocBarY: number
+    tocBarH: number
+    tocBarReady: bool
+    tocBarAnimated: bool
+    resizeToc: action
     sidebar: bool
     sliding: bool
     steady: bool
@@ -156,13 +162,9 @@ component Rail
         if page.toc.length > 0
           column gap=8
             text "On this page" class=Label
-            column gap=2 border-left="1px solid var(--color-border-secondary)" padding-left=12
+            column id="toc-list" position="relative" gap=2 border-left="1px solid var(--color-border-secondary)" padding-left=12 resize=resizeToc
               for i in page.toc key=i.id
-                if i.href == `#${active}`
-                  link href=i.href class=TocLinkActive testId="toc-active"
-                    row
-                      text i.title font-size="var(--text-sm)" font-weight=500 line-height=1.4
-                else
-                  link href=i.href class=TocLink testId=`toc-${i.id}`
-                    row
-                      text i.title font-size="var(--text-sm)" line-height=1.4
+                link id=`toc-link-${i.href.slice(1)}` href=i.href press=jump(i.href) class=(i.href == `#${active}` ? TocLinkActive : TocLink) transition=(still ? "none" : "color 240ms cubic-bezier(0.22, 1, 0.36, 1), border-color 160ms ease") testId=(i.href == `#${active}` ? "toc-active" : `toc-${i.id}`)
+                  row
+                    text i.title font-size="var(--text-sm)" font-weight=(i.href == `#${active}` ? 500 : 400) line-height=1.4
+              view aria-hidden=true pointer-events="none" position="absolute" left=-1.5 top=0 width=2 border-radius=1 background-color="var(--color-text-default)" height=tocBarH translate=`0px ${tocBarY}px` opacity=(tocBarReady ? 1 : 0) transition=(still ? "none" : tocBarReady and tocBarAnimated ? "translate 260ms cubic-bezier(0.22, 1, 0.36, 1), height 260ms cubic-bezier(0.22, 1, 0.36, 1), opacity 160ms ease" : "opacity 160ms ease") testId="toc-indicator"

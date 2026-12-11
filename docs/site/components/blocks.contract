@@ -93,7 +93,7 @@ component Blocks
     if block.kind == "heading"
       if block.depth == 2
         row align-items="baseline" gap=8 margin="40px 0 8px" intersect=seen(block.href)
-          h2 id=block.href testId=`h-${block.href}` font-size="var(--text-xl)" font-weight=600 letter-spacing="-0.02em" text-wrap="balance" color="var(--color-text-default)"
+          h2 id=block.href tabindex=-1 outline="none" testId=`h-${block.href}` font-size="var(--text-xl)" font-weight=600 letter-spacing="-0.02em" text-wrap="balance" color="var(--color-text-default)"
             Runs(runs=block.runs, weight=600)
           Permalink(slug=block.href)
       else
