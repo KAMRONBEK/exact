@@ -251,6 +251,7 @@
   var work = global.__exact_module_work({
     host: host,
     route: moduleWide,
+    current: function () { return currentCall; }, readyAll: readyAll,
     live: function (c) {
       return !!c && c !== background && !c.stream && !c.module && c.status === "pending" && !c.replied && !c.letGo;
     },

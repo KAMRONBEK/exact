@@ -179,8 +179,22 @@ impl Writes<'_> {
                 Stmt::If {
                     then, otherwise, ..
                 } => {
-                    out.extend(self.body(then)?);
-                    out.extend(self.body(otherwise)?);
+                    let (mut then, mut otherwise) = (then.as_slice(), otherwise.as_slice());
+                    loop {
+                        out.extend(self.body(then)?);
+                        if let [Stmt::If {
+                            then: nt,
+                            otherwise: no,
+                            ..
+                        }] = otherwise
+                        {
+                            then = nt.as_slice();
+                            otherwise = no.as_slice();
+                        } else {
+                            out.extend(self.body(otherwise)?);
+                            break;
+                        }
+                    }
                 }
                 Stmt::Match { some, none, .. } => {
                     out.extend(self.body(&some.1)?);

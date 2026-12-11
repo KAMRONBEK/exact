@@ -10,6 +10,11 @@ package enum FontRegistry {
     /// The painter and the measurer each register the catalog they install.
     private static let lock = NSLock()
 
+    package static func isRegistered(_ url: URL) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        return registered.contains(url)
+    }
+
     package static func register(_ url: URL) -> Bool {
         lock.lock(); defer { lock.unlock() }
         if registered.contains(url) { return true }

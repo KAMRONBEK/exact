@@ -284,7 +284,7 @@ impl Facts {
     }
 
     /// Whether row `i` shows the answer the delivery being made installed for `args`.
-    fn installs(&self, i: usize, args: &[Value]) -> bool {
+    pub(super) fn installs(&self, i: usize, args: &[Value]) -> bool {
         self.installed.contains(&i) && self.candidate(i, args).is_some()
     }
 

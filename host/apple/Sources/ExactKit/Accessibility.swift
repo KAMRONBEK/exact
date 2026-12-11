@@ -18,7 +18,7 @@ extension NodeView {
             let said = super.accessibilityLabel
             if said?.isEmpty ?? true, isTableCellElement { return spokenContent }
             guard said?.isEmpty ?? true, actsAsButton || isReorderAccessibilityButton, !isNativeButton, authoredLabel == nil else { return said }
-            return onlySymbol?.image?.accessibilityLabel ?? said
+            return onlySymbol?.accessibilityLabel ?? said
         }
         set {
             super.accessibilityLabel = newValue
@@ -43,11 +43,11 @@ extension NodeView {
         }
     }
     /// Its one shown symbol, when it holds no words and no other picture.
-    private var onlySymbol: UIImageView? {
-        var symbols: [UIImageView] = [], other = false
+    private var onlySymbol: UIImage? {
+        var symbols: [UIImage] = [], other = false
         func walk(_ node: NodeView) {
             for child in node.childNodes where !child.isHidden && child.props["accessibilityElementsHidden"] != "true" {
-                if let leaf = child.symbolView, leaf.image != nil { symbols.append(leaf) } else if child.kind == "image" || child.props["text"]?.isEmpty == false { other = true }
+                if let shown = child.symbolView?.image ?? (child.symbolLayer != nil ? child.image : nil) { symbols.append(shown) } else if child.kind == "image" || child.props["text"]?.isEmpty == false { other = true }
                 walk(child)
             }
         }
@@ -66,18 +66,14 @@ extension NodeView {
     /// role (LLP 1069.011.000 D1).
     package var isButton: Bool { kind == "button" || isNativeButton }
     /// Its face, as the kernel reads it (LLP 1069.011.000 D1); nil when the
-    /// presenter cannot read one. UIKit's presenter keeps a native button's
+    /// presenter cannot read one. The presenter keeps a native button's face
     /// until a batch changes it (`ControlHost.face`); a custom button's face
     /// is read from its child views, whose ops do not name the button, so
     /// it is read each time.
-    #if os(macOS)
-    package var face: ButtonFace? { presenter?.buttonFace?(id) }
-    #else
     package var face: ButtonFace? {
         guard let presenter, presenter.buttonFace != nil else { return nil }
         return isNativeButton ? presenter.controls.face(id) : presenter.buttonFace?(id)
     }
-    #endif
 
     #if !os(macOS)
     /// Referenced labels can arrive or disappear without an image props update.
@@ -95,20 +91,28 @@ extension NodeView {
     /// ARIA disabled applies to focusable descendants, without changing input.
     package var ariaUnavailable: Bool {
         guard AriaCarriers.any else { return false }
-        #if os(macOS)
-        var ancestor: NSView? = self
-        #else
-        var ancestor: UIView? = self
-        #endif
+        var memo: [ObjectIdentifier: Bool] = [:]
+        return ariaUnavailable(memo: &memo)
+    }
+
+    func ariaUnavailable(memo: inout [ObjectIdentifier: Bool]) -> Bool {
+        guard AriaCarriers.any else { return false }
+        var chain: [ObjectIdentifier] = [], ancestor: PlatformView? = self, unavailable = false
         while let view = ancestor {
-            if let value = (view as? NodeView)?.props["accessibilityDisabled"] { return value == "true" }
+            let oid = ObjectIdentifier(view)
+            if let cached = memo[oid] { unavailable = cached; break }
+            if let value = (view as? NodeView)?.props["accessibilityDisabled"] {
+                unavailable = value == "true"; memo[oid] = unavailable; break
+            }
+            chain.append(oid)
             #if os(macOS)
             ancestor = presenter?.menus.parent(of: view) ?? view.superview
             #else
             ancestor = presenter?.accessibilityParent(of: view) ?? view.superview
             #endif
         }
-        return false
+        for oid in chain { memo[oid] = unavailable }
+        return unavailable
     }
     /// A button to assistive technology: a `button`, or a box whose ARIA
     /// role is `button` or `link`, as the web's tree has a `div` with one
@@ -318,13 +322,16 @@ extension NodeView {
     /// repeated one where `repeats`, and "up" the keyup.
     package func adjustKeys(up: Bool, vertical: Bool = false, phase: String? = nil, repeats: Bool = false, step: () -> Void = {}) {
         guard let presenter else { return }
+        let token = incarnation
         let key = if vertical {
             up ? "ArrowUp" : "ArrowDown"
         } else {
             up == ((style["direction"]?.string ?? presenter.documentDirection) != "rtl") ? "ArrowRight" : "ArrowLeft"
         }
-        if phase != "up", !presenter.keyDown(at: self, key, code: key, repeats: repeats) { step() }
-        if phase != "down" { presenter.keyUp(at: self, key, code: key) }
+        if phase != "up", !presenter.keyDown(at: self, key, code: key, repeats: repeats) {
+            if incarnation == token, presenter.views[id] === self { step() }
+        }
+        if phase != "down", incarnation == token, presenter.views[id] === self { presenter.keyUp(at: self, key, code: key) }
     }
     var accessibilityVisible: Bool {
         guard paragraphOwner.window != nil, !inert, accessibilityExposed else { return false }
@@ -347,7 +354,7 @@ extension NodeView {
     /// UIKit's hint) and, on AppKit, `aria-required` (AXRequired) and a
     /// field's name. Each AppKit write posts a notification, so only a
     /// change is written.
-    func applyFormAccessibility() {
+    func applyFormAccessibility(ariaUnavailable cachedUnavailable: Bool? = nil) {
         let description = accessibleDescription
         #if os(macOS)
         // A control's typed values are what AppKit serves its cell.
@@ -355,16 +362,18 @@ extension NodeView {
         let target: NSView = field ?? control ?? textArea as NSView? ?? self
         let required = props["accessibilityRequired"] == "true"
         // A control a hatch disabled reads disabled, as AppKit reports one.
-        let enabled = !disabled && !ariaUnavailable && control?.isEnabled != false
+        let enabled = !disabled && !(cachedUnavailable ?? ariaUnavailable) && control?.isEnabled != false
         if target === self {
             // The host owns these values on the node; native controls still
             // read their cell's values below.
-            // Help is written at the first sync even when nil, or AppKit serves
-            // the tooltip as help. Required is AppKit's false on a new view and
-            // nothing else writes it, so it is written only once it differs.
+            // Help is written only when non-nil, changed, or a tooltip is set
+            // (AppKit otherwise serves a tooltip as AXHelp, and defaults to nil
+            // when no tooltip exists). Required is AppKit's false on a new view.
             var last = lastAccessibilityWrite
             if !last.formInitialized || last.enabled != enabled { setAccessibilityEnabled(enabled); last.enabled = enabled }
-            if !last.formInitialized || last.help != description { setAccessibilityHelp(description); last.help = description }
+            if (hasToolTip && !last.helpInitialized) || last.help != description {
+                setAccessibilityHelp(description); last.help = description; last.helpInitialized = true
+            }
             if last.required != required { setAccessibilityRequired(required); last.required = required }
             last.formInitialized = true
             lastAccessibilityWrite = last
@@ -383,7 +392,7 @@ extension NodeView {
         #else
         // UIKit has no property for `aria-required`, `aria-invalid`, `aria-haspopup` or `aria-current` (a button's current is its selected trait, NodeViewIOS).
         let target: UIView = field ?? presenter?.controls.controls[id] ?? textArea as UIView? ?? self
-        let unavailable = disabled || ariaUnavailable
+        let unavailable = disabled || (cachedUnavailable ?? ariaUnavailable)
         // Only on change: a set is kept in UIKit's associated object table.
         if target === self {
             if heldAccessibilityTraits.contains(.notEnabled) != unavailable {
@@ -450,14 +459,16 @@ final class FieldCell: NSTextFieldCell {
         drawFieldLines(withFrame: cellFrame, in: controlView)
     }
     /// A borderless cell puts the field editor at the rect it is given (the
-    /// field's bounds), not at its drawing rect: an author-drawn field's
-    /// editor gets its line's rect, so the text and the placeholder stand
-    /// where the cell draws them while it is edited too.
+    /// field's bounds), not at its drawing rect: pass the node's line rect for
+    /// borderless fields (authored and grouped/themed native alike) so the text
+    /// and placeholder stay aligned while editing.
     override func select(withFrame rect: NSRect, in controlView: NSView, editor textObj: NSText, delegate: Any?, start selStart: Int, length selLength: Int) {
-        super.select(withFrame: fieldNode?.authoredEditorRect(rect, in: rect) ?? rect, in: controlView, editor: textObj, delegate: delegate, start: selStart, length: selLength)
+        let target = fieldNode?.editorRect(for: rect, framed: isBezeled || isBordered) ?? rect
+        super.select(withFrame: target, in: controlView, editor: textObj, delegate: delegate, start: selStart, length: selLength)
     }
     override func edit(withFrame rect: NSRect, in controlView: NSView, editor textObj: NSText, delegate: Any?, event: NSEvent?) {
-        super.edit(withFrame: fieldNode?.authoredEditorRect(rect, in: rect) ?? rect, in: controlView, editor: textObj, delegate: delegate, event: event)
+        let target = fieldNode?.editorRect(for: rect, framed: isBezeled || isBordered) ?? rect
+        super.edit(withFrame: target, in: controlView, editor: textObj, delegate: delegate, event: event)
     }
     override func accessibilityAttributeNames() -> [NSAccessibility.Attribute] {
         super.accessibilityAttributeNames() + NodeView.ariaAttributes.filter { fieldNode?.ariaAttribute($0) != nil }.map { .init(rawValue: $0) }
@@ -503,96 +514,18 @@ final class SecureFieldCell: NSSecureTextFieldCell {
     }
     /// As `FieldCell`'s.
     override func select(withFrame rect: NSRect, in controlView: NSView, editor textObj: NSText, delegate: Any?, start selStart: Int, length selLength: Int) {
-        super.select(withFrame: fieldNode?.authoredEditorRect(rect, in: rect) ?? rect, in: controlView, editor: textObj, delegate: delegate, start: selStart, length: selLength)
+        let target = fieldNode?.editorRect(for: rect, framed: isBezeled || isBordered) ?? rect
+        super.select(withFrame: target, in: controlView, editor: textObj, delegate: delegate, start: selStart, length: selLength)
     }
     override func edit(withFrame rect: NSRect, in controlView: NSView, editor textObj: NSText, delegate: Any?, event: NSEvent?) {
-        super.edit(withFrame: fieldNode?.authoredEditorRect(rect, in: rect) ?? rect, in: controlView, editor: textObj, delegate: delegate, event: event)
+        let target = fieldNode?.editorRect(for: rect, framed: isBezeled || isBordered) ?? rect
+        super.edit(withFrame: target, in: controlView, editor: textObj, delegate: delegate, event: event)
     }
     override func accessibilityAttributeNames() -> [NSAccessibility.Attribute] {
         super.accessibilityAttributeNames() + NodeView.ariaAttributes.filter { fieldNode?.ariaAttribute($0) != nil }.map { .init(rawValue: $0) }
     }
     override func accessibilityAttributeValue(_ attribute: NSAccessibility.Attribute) -> Any? {
         fieldNode?.ariaAttribute(attribute.rawValue) ?? super.accessibilityAttributeValue(attribute)
-    }
-}
-
-extension NodeView {
-    /// What VoiceOver reaches, as the web's accessibility tree and iOS's
-    /// traits have it: a pressable is a button — a link, checkbox, radio,
-    /// switch or menu item when its role says so — a labelled image (or
-    /// `role="img"`, an svg's) an image, and a `group`, `radiogroup`, `menu`
-    /// or `menubar` a container of its children
-    /// (`containerRoles`). Headings are paragraphs (`updateTextAccessibility`); names
-    /// come from `syncAccessibility`.
-    func updateRoleAccessibility() {
-        let role = props["accessibilityRole"]
-        let declaresActions = props["accessibilityActions"].map { !Self.idRefs($0).isEmpty } ?? false
-        if !declaresActions { lastAccessibilityWrite.actionGroup = false }
-        // A role over a paragraph writes over its text's (`updateTextAccessibility`).
-        if actsAsButton { lastAccessibilityWrite.text = nil
-            setAccessibilityElement(true)
-            if let checked = checkedRole { setAccessibilityChecked(checked.role, checked.state) }
-            else { setAccessibilityToggle(pressedState, else: buttonRole) }
-            // A link's `AXURL` is its `href`, as a run's is (X78).
-            let url = role == "link" ? linkDestination.flatMap { URL(string: $0) } : nil
-            if accessibilityURL() != url { setAccessibilityURL(url) }
-            setAccessibilitySelected(props["accessibilitySelected"] == "true")
-        } else if kind == "image" || role == "img" { lastAccessibilityWrite.text = nil
-            let labelled = authoredLabel != nil
-            setAccessibilityElement(labelled)
-            setAccessibilityRole(labelled ? .image : nil)
-        } else if let container = role.flatMap({ Self.containerRoles[$0] }) { lastAccessibilityWrite.text = nil
-            setAccessibilityElement(true)
-            if accessibilityRole() != container { setAccessibilityRole(container) }
-            if accessibilitySubrole() != nil { setAccessibilitySubrole(nil) }
-        } else if let subrole = groupSubrole.map(NSAccessibility.Subrole.init(rawValue:)) { lastAccessibilityWrite.text = nil
-            // A live-region, dialog or region role as WebKit serves it (Core-AAM): a
-            // group whose subrole is the role, named only by its author, a
-            // paragraph's words its children (`textAccessibilityChildren`).
-            setAccessibilityElement(true)
-            if accessibilityRole() != .group { setAccessibilityRole(.group) }
-            if accessibilitySubrole() != subrole { setAccessibilitySubrole(subrole) }
-            if isParagraph, accessibilityValue() != nil { setAccessibilityValue(nil); setAccessibilityLabel(props["accessibilityLabel"]) }
-        } else if let range = rangeRole { lastAccessibilityWrite.text = nil
-            // A range role is one element, its value between its bounds and
-            // its `aria-valuetext` the description, as WebKit serves a drawn
-            // one (LLP 1116 D8). Only a change is written: each posts.
-            // A meter names the authored view for VoiceOver. It has no native gauge to tint.
-            let axRole: NSAccessibility.Role = ["slider": .slider, "meter": .levelIndicator, "scrollbar": .scrollBar, "spinbutton": .incrementor][range] ?? .progressIndicator
-            setAccessibilityElement(true)
-            if accessibilityRole() != axRole { setAccessibilityRole(axRole) }
-            let n = rangeNumbers
-            let now = n.map { NSNumber(value: $0.now) }, low = n?.min.map { NSNumber(value: $0) }, high = n?.max.map { NSNumber(value: $0) }
-            if (accessibilityValue() as? NSNumber) != now { setAccessibilityValue(now) }
-            if (accessibilityMinValue() as? NSNumber) != low { setAccessibilityMinValue(low) }
-            if (accessibilityMaxValue() as? NSNumber) != high { setAccessibilityMaxValue(high) }
-            let text = props["accessibilityValueText"].flatMap { $0.isEmpty ? nil : $0 }
-            if accessibilityValueDescription() != text { setAccessibilityValueDescription(text) }
-        } else if let table = tableRole { lastAccessibilityWrite.text = nil
-            // A table's or a description list's element (`TableAccessibility`).
-            setAccessibilityElement(true)
-            if accessibilityRole() != table.role { setAccessibilityRole(table.role) }
-            if accessibilitySubrole() != table.subrole { setAccessibilitySubrole(table.subrole) }
-        } else if !isParagraph, field == nil, textArea == nil, kind == "view",
-                  (declaresActions && (hasReferencedAction() || lastAccessibilityWrite.actionGroup)) || authoredRoleDescription != nil {
-            setAccessibilityElement(true)
-            // The stored role: both of this view's own getters answer button for a grip.
-            if super.accessibilityAttributeValue(.role) as? String != NSAccessibility.Role.group.rawValue { setAccessibilityRole(.group) }
-            if declaresActions { lastAccessibilityWrite.actionGroup = true }
-            let name = accessibleName
-            if accessibilityLabel() != name { setAccessibilityLabel(name) }
-        } else if !isParagraph, super.isAccessibilityElement() {
-            // None of these roles now (one removed at runtime): a plain view
-            // again, as a new one is, without the role's subrole or values.
-            // A paragraph is reset by `updateTextAccessibility`.
-            setAccessibilityElement(false)
-            setAccessibilityRole(nil)
-            if accessibilitySubrole() != nil { setAccessibilitySubrole(nil) }
-            if accessibilityValue() != nil { setAccessibilityValue(nil) }
-            if accessibilityMinValue() != nil { setAccessibilityMinValue(nil) }
-            if accessibilityMaxValue() != nil { setAccessibilityMaxValue(nil) }
-            if accessibilityValueDescription() != nil { setAccessibilityValueDescription(nil) }
-        }
     }
 }
 
@@ -710,8 +643,9 @@ extension NodeView {
         return focusedMenuRow.map { [presenter.keyView(of: $0)] } ?? []
     }
     package override func isAccessibilitySelected() -> Bool {
-        guard isMenuItem, let menu = owningMenu else { return super.isAccessibilitySelected() }
-        return menu.focusedMenuRow === self
+        if isMenuItem, let menu = owningMenu { return menu.focusedMenuRow === self }
+        if isReorderAccessibilityButton { return props["accessibilitySelected"] == "true" }
+        return super.isAccessibilitySelected()
     }
     private var offersUnansweredMenu: Bool {
         guard let presenter, presenter.views[id] === self, presenter.contextTarget(self) == nil, presenter.contextUnanswered(self),
@@ -836,18 +770,6 @@ extension Presenter {
             ?? (view as? NodeView).flatMap { navigation.logicalParent(of: $0) } ?? navigation.lifted?.parent(of: view) ?? view.superview
     }
     #endif
-    /// What `syncAccessibility` writes of a node a staged batch made, while
-    /// it is prepared (LLP 1072 T13): its form facts. False for what the
-    /// reveal's pass writes instead: a live region or an autofocus, which
-    /// speak or move the focus when the node is seen, and a button, whose
-    /// name is read from content.
-    func prepareAccessibility(_ node: NodeView) -> Bool {
-        guard node.livePoliteness == nil, node.props["autofocus"] != "true" else { return false }
-        guard !node.usesButtonName else { return false }
-        node.applyFormAccessibility()
-        return true
-    }
-
     /// Names, live regions and autofocus. `changed` limits the pass to the
     /// views a batch touched and their ancestors — a button's name reads its
     /// subtree — plus every live region and pending autofocus; nil reads
@@ -869,21 +791,37 @@ extension Presenter {
                 if !extra.isEmpty { ids.formUnion(extra) }
             }
             if !disabledRoots.isEmpty {
-                for node in views.values {
-                    #if os(macOS)
-                    var ancestor: NSView? = node
-                    #else
-                    var ancestor: UIView? = node
-                    #endif
-                    while let view = ancestor {
-                        if let owner = view as? NodeView, disabledRoots.contains(owner.id) { ids.insert(node.id); break }
-                        #if os(macOS)
-                        ancestor = menus.parent(of: view)
-                        #else
-                        ancestor = accessibilityParent(of: view)
-                        #endif
+                #if os(macOS)
+                var stack: [NodeView] = disabledRoots.compactMap { views[$0] }
+                var visited = Set(stack.map(ObjectIdentifier.init))
+                while let node = stack.popLast() {
+                    ids.insert(node.id)
+                    node.forEachChildNode { child in
+                        if visited.insert(ObjectIdentifier(child)).inserted { stack.append(child) }
+                    }
+                    for popover in menus.hostedPopovers(under: node.container) where visited.insert(ObjectIdentifier(popover)).inserted {
+                        stack.append(popover)
+                    }
+                    if node.container !== node {
+                        for popover in menus.hostedPopovers(under: node) where visited.insert(ObjectIdentifier(popover)).inserted {
+                            stack.append(popover)
+                        }
                     }
                 }
+                #else
+                var underDisabled: [ObjectIdentifier: Bool] = [:]
+                for node in views.values where !ids.contains(node.id) {
+                    var chain: [ObjectIdentifier] = [], ancestor: UIView? = node, found = false
+                    while let view = ancestor {
+                        let oid = ObjectIdentifier(view)
+                        if let cached = underDisabled[oid] { found = cached; break }
+                        if let owner = view as? NodeView, disabledRoots.contains(owner.id) { found = true; break }
+                        chain.append(oid); ancestor = accessibilityParent(of: view)
+                    }
+                    for oid in chain { underDisabled[oid] = found }
+                    if found { ids.insert(node.id) }
+                }
+                #endif
             }
             nodes = ids.compactMap { views[$0] }.sorted { $0.id < $1.id }
         } else {
@@ -904,11 +842,11 @@ extension Presenter {
             if node.isNativeButton {
                 #if os(macOS)
                 guard let button = controls.controls[node.id] as? NativeButtonMac else { continue }
-                let name = node.authoredLabel ?? button.written?.face.title
+                let name = node.authoredLabel ?? button.written?.face.accessibleTitle
                 if button.accessibilityLabel() != name { button.setAccessibilityLabel(name) }
                 #else
                 guard let button = controls.controls[node.id] as? NativeButtonIOS else { continue }
-                let name = node.authoredLabel ?? button.written?.face.title
+                let name = node.authoredLabel ?? button.written?.face.accessibleTitle
                 if button.accessibilityLabel != name { button.accessibilityLabel = name }
                 #endif
                 // Keep the configuration guard current without rewriting the
@@ -934,8 +872,10 @@ extension Presenter {
                 node.video?.update()
             }
         }
+        var unavailableMemo: [ObjectIdentifier: Bool] = [:]
         for node in nodes {
-            node.applyFormAccessibility()
+            let unavailable = AriaCarriers.any ? node.ariaUnavailable(memo: &unavailableMemo) : false
+            node.applyFormAccessibility(ariaUnavailable: unavailable)
             if node.usesButtonName {
                 #if os(macOS)
                 let name = node.accessibleName
@@ -999,7 +939,7 @@ extension Presenter {
                 focusNode(node)
                 continue
             }
-            let target: UIResponder = node.textArea ?? node.field ?? node, caret = pressCaret(in: node)
+            let target: UIResponder = node.headerField ?? node.textArea ?? node.field ?? node, caret = pressCaret(in: node)
             autofocused(node) // the app's focus now, as Tab's and focus(id)'s
             #if !os(tvOS)
             session?.view?.installKeyboardProbe()
@@ -1131,39 +1071,56 @@ extension Presenter {
         if let active = dialogs.active, active.accessibilityVisible,
            active.props["accessibilityElementsHidden"] != "true", !hidden(active),
            leaving[active.id] == nil { return active }
+        let root = fixedOverlay.modalRoot(for: viewport)
         func path(_ view: NSView) -> [NSView] {
-            Array(sequence(first: view, next: \.superview).prefix { $0 !== viewport }.reversed())
+            Array(sequence(first: view, next: \.superview).prefix { $0 !== root }.reversed())
         }
         func inFront(_ a: NSView, of b: NSView) -> Bool {
             if a.isDescendant(of: b) { return true }
             if b.isDescendant(of: a) { return false }
             for (left, right) in zip(path(a), path(b)) where left !== right {
-                if left.layer?.zPosition != right.layer?.zPosition { return (left.layer?.zPosition ?? 0) > (right.layer?.zPosition ?? 0) }
+                let lz = left.layer?.zPosition ?? 0, rz = right.layer?.zPosition ?? 0
+                if lz != rz { return lz > rz }
                 let siblings = left.superview?.subviews ?? []
                 return (siblings.firstIndex(of: left) ?? 0) > (siblings.firstIndex(of: right) ?? 0)
             }
             return false
+        }
+        func opaqueCover(_ cover: NodeView, over node: NodeView) -> Bool {
+            guard !cover.cssVisibilityHidden, !cover.isHidden, !hidden(cover),
+                  !isLeaving(cover), cover.alphaValue == 1, let layer = cover.layer,
+                  layer.opacity == 1, (layer.backgroundColor ?? cover.boxFill?.backgroundColor)?.alpha == 1,
+                  layer.cornerRadius == 0, (cover.boxFill?.cornerRadius ?? 0) == 0,
+                  layer.mask == nil, CATransform3DIsIdentity(layer.transform)
+            else { return false }
+            // Only a painted opaque rectangle covering the entire
+            // dialog establishes occlusion. Intersecting boxes do not.
+            // AppKit's visibleRect can extend beyond an unclipped box.
+            return cover.convert(cover.visibleRect.intersection(cover.ownBox), to: node).contains(node.ownBox)
+        }
+        func holderCovers(_ holder: FixedHolder, inFrontOf view: NSView, covering node: NodeView) -> Bool {
+            guard !holder.isHidden, !hidden(holder), holder.alphaValue == 1, (holder.layer?.opacity ?? 1) == 1,
+                  inFront(holder, of: view) else { return false }
+            return holder.mountedViews.contains { opaqueCover($0, over: node) }
         }
         func exposed(_ node: NodeView) -> Bool {
             guard node.props["accessibilityModal"] == "true", node.accessibilityVisible,
                   !hidden(node), leaving[node.id] == nil else { return false }
             for view in sequence(first: node as NSView, next: \.superview) {
                 if hidden(view) { return false }
+                if view === fixedOverlay.viewportHolder { break }
+                if view === viewport {
+                    if fixedOverlay.isViewportSibling(of: viewport),
+                       holderCovers(fixedOverlay.viewportHolder, inFrontOf: viewport, covering: node) { return false }
+                    break
+                }
                 guard let parent = view.superview else { break }
                 if parent.subviews.contains(where: { sibling in
-                    guard sibling !== view, let cover = sibling as? NodeView,
-                          !cover.cssVisibilityHidden, !cover.isHidden, !hidden(cover),
-                          !isLeaving(cover), cover.alphaValue == 1, let layer = cover.layer,
-                          layer.opacity == 1, (layer.backgroundColor ?? cover.boxFill?.backgroundColor)?.alpha == 1,
-                          layer.cornerRadius == 0, (cover.boxFill?.cornerRadius ?? 0) == 0,
-                          layer.mask == nil, CATransform3DIsIdentity(layer.transform)
-                    else { return false }
-                    // Only a painted opaque rectangle covering the entire
-                    // dialog establishes occlusion. Intersecting boxes do not.
-                    // AppKit's visibleRect can extend beyond an unclipped box.
-                    return cover.convert(cover.visibleRect.intersection(cover.ownBox), to: node).contains(node.ownBox) && inFront(cover, of: view)
+                    guard sibling !== view else { return false }
+                    if let cover = sibling as? NodeView { return opaqueCover(cover, over: node) && inFront(cover, of: view) }
+                    if let holder = sibling as? FixedHolder { return holderCovers(holder, inFrontOf: view, covering: node) }
+                    return false
                 }) { return false }
-                if view === viewport { break }
             }
             return true
         }
@@ -1190,27 +1147,38 @@ extension Presenter {
             return (order.firstIndex(of: a) ?? 0) > (order.firstIndex(of: b) ?? 0)
         }
         // A cover is either a painted opaque node fully occluding the modal (matching macOS
-        // `macAccessibilityModal`), or a controller's view (a sheet's stack) over it.
+        // `macAccessibilityModal`), a `FixedHolder` carrying one, or a controller's view over it.
+        func opaqueCover(_ cover: NodeView, over modal: NodeView, clippedTo holder: FixedHolder? = nil) -> Bool {
+            guard !cover.isHidden, !cover.accessibilityElementsHidden, !cover.bounds.isEmpty else { return false }
+            let progressTrack = cover.kind == "control" && cover.props["type"] == "progress" && cover.props["value"] != nil
+            let fill = (segments.control(of: cover.id) == nil && !cover.groundIsSheets && !cover.groundIsSplitColumns && !progressTrack ? cover.cgColor("background_color") : nil) ?? cover.fieldGround
+            // Read committed style rather than `layer.backgroundColor` / `layer.cornerRadius`:
+            // `syncModal()` runs at the end of `apply(_:)`, before `NodeLayer.display()` updates the layer.
+            guard !cover.cssVisibilityHidden, cover.style["display"]?.string != "none",
+                  !cover.drawnBySurface, !isLeaving(cover),
+                  cover.alpha == 1, cover.layer.shownOpacity == 1,
+                  cover.surface == nil, cover.vibrancyView == nil || cover.isParagraph,
+                  cover.backgroundClip == "border-box", fill?.alpha == 1,
+                  cover.cornerRadii(in: cover.ownBox).allSatisfy({ $0 == 0 }),
+                  cover.clipPath == nil, cover.style["mask_image"] == nil, cover.layer.boxMask == nil,
+                  CATransform3DIsIdentity(cover.layer.transform)
+            else { return false }
+            // Only a painted opaque rectangle covering the entire dialog establishes occlusion.
+            if let holder, holder.clipsToBounds {
+                let visible = cover.convert(cover.ownBox, to: holder).intersection(holder.bounds)
+                return !visible.isNull && !visible.isEmpty && holder.convert(visible, to: modal).contains(modal.ownBox)
+            }
+            return cover.convert(cover.ownBox, to: modal).contains(modal.ownBox)
+        }
         func covers(_ sibling: UIView, inFrontOf at: UIView, covering modal: NodeView) -> Bool {
             guard sibling !== at, !sibling.isHidden, !sibling.accessibilityElementsHidden,
-                  !sibling.bounds.isEmpty, inFront(sibling, of: at) else { return false }
-            if let cover = sibling as? NodeView {
-                let progressTrack = cover.kind == "control" && cover.props["type"] == "progress" && cover.props["value"] != nil
-                let fill = (segments.control(of: cover.id) == nil && !cover.groundIsSheets && !cover.groundIsSplitColumns && !progressTrack ? cover.cgColor("background_color") : nil) ?? cover.fieldGround
-                // Read committed style rather than `layer.backgroundColor` / `layer.cornerRadius`:
-                // `syncModal()` runs at the end of `apply(_:)`, before `NodeLayer.display()` updates the layer.
-                guard !cover.cssVisibilityHidden, cover.style["display"]?.string != "none",
-                      !cover.drawnBySurface, !isLeaving(cover),
-                      cover.alpha == 1, cover.layer.shownOpacity == 1,
-                      cover.surface == nil, cover.vibrancyView == nil || cover.isParagraph,
-                      cover.backgroundClip == "border-box", fill?.alpha == 1,
-                      cover.cornerRadii(in: cover.ownBox).allSatisfy({ $0 == 0 }),
-                      cover.clipPath == nil, cover.style["mask_image"] == nil, cover.layer.boxMask == nil,
-                      CATransform3DIsIdentity(cover.layer.transform)
-                else { return false }
-                // Only a painted opaque rectangle covering the entire dialog establishes occlusion.
-                return cover.convert(cover.ownBox, to: modal).contains(modal.ownBox)
+                  inFront(sibling, of: at) else { return false }
+            if let holder = sibling as? FixedHolder {
+                guard holder.alpha == 1, holder.layer.shownOpacity == 1 else { return false }
+                return holder.mountedViews.contains { opaqueCover($0, over: modal, clippedTo: holder) }
             }
+            guard !sibling.bounds.isEmpty else { return false }
+            if let cover = sibling as? NodeView { return opaqueCover(cover, over: modal) }
             guard sibling.next is UIViewController, sibling.alpha > 0 else { return false }
             return sibling.convert(sibling.bounds, to: modal).contains(modal.bounds)
         }
@@ -1222,8 +1190,16 @@ extension Presenter {
             // Hidden, undisplayed or painted over, it or any ancestor (a sheet's stack beside a root overlay).
             var below = true // covers are judged inside the session's viewport
             for at in ancestors(view) {
-                if at === viewport || at === documentMount || at === fixedOverlay.viewportHolder { below = false }
-                if at.accessibilityElementsHidden || (at as? NodeView)?.style["display"]?.string == "none" || (below && covered(at, covering: view)) { return false }
+                if at.accessibilityElementsHidden || (at as? NodeView)?.style["display"]?.string == "none" { return false }
+                if at === viewport || at === documentMount {
+                    below = false
+                    if fixedOverlay.isViewportSibling(of: at),
+                       covers(fixedOverlay.viewportHolder, inFrontOf: at, covering: view) { return false }
+                } else if at === fixedOverlay.viewportHolder {
+                    below = false
+                } else if below && covered(at, covering: view) {
+                    return false
+                }
             }
             return true
         }
@@ -1304,14 +1280,31 @@ extension Presenter {
     /// The node holding the focus: itself, its field (through its editor on
     /// AppKit) or its text area.
     package var focusedNode: NodeView? {
-        views.values.filter { node in
-            #if os(macOS)
-            guard let responder = node.window?.firstResponder else { return false }
-            return keyTarget(responder) === node
-            #else
-            return node.isFirstResponder || node.field?.isFirstResponder == true || node.textArea?.isFirstResponder == true || node.focusedSvgKeyView != nil
-            #endif
+        #if os(macOS)
+        // A prompt's lent field lives in its NSAlert sheet window, which hosts no NodeView of its own.
+        if let alertWindow = alerts.sheet, let node = keyTarget(alertWindow.firstResponder),
+           node.pageField != nil, node.field?.window === alertWindow, views[node.id] === node {
+            return node
+        }
+        // Each window keeps its first responder when it resigns key, including
+        // unordered, ordered-out, or closed-but-retained windows hosting a view.
+        var best: NodeView?
+        for window in attachedWindows.allObjects {
+            guard let node = keyTarget(window.firstResponder),
+                  node.window === window || (node.pageField != nil && node.field?.window === window),
+                  views[node.id] === node else { continue }
+            if best == nil || node.id < best!.id { best = node }
+        }
+        return best
+        #elseif os(tvOS)
+        return views.values.filter { node in
+            node.isFirstResponder || node.headerField?.isFirstResponder == true || node.field?.isFirstResponder == true || node.textArea?.isFirstResponder == true || node.focusedSvgKeyView != nil
+        }.min(by: { $0.id < $1.id }) ?? remoteFocusedItem?.node
+        #else
+        return views.values.filter { node in
+            node.isFirstResponder || node.headerField?.isFirstResponder == true || node.field?.isFirstResponder == true || node.textArea?.isFirstResponder == true || node.focusedSvgKeyView != nil
         }.min(by: { $0.id < $1.id })
+        #endif
     }
     func focusPlace(tree json: String) -> FocusPlace? {
         focusedNode.flatMap { FocusTree(json)?.place(of: $0.id) }
@@ -1347,7 +1340,7 @@ extension Presenter {
         let target = keyView(of: node)
         if target.acceptsFirstResponder { _ = node.window?.makeFirstResponder(target) }
         #else
-        let target: UIResponder = node.textArea ?? node.field ?? node
+        let target: UIResponder = node.headerField ?? node.textArea ?? node.field ?? node
         _ = target.becomeFirstResponder()
         #endif
     }

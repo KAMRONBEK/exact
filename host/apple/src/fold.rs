@@ -8,6 +8,80 @@ use super::{Batch, Host, Timed};
 use exact_kernel::Env;
 use exact_runner::DataSource;
 
+/// A validated view or viewport change waiting for a yielded `needs_apply` step
+/// to finish before applying.
+#[derive(Debug)]
+pub(crate) struct PendingView {
+    pub(super) screen: Option<Option<(f32, f32)>>,
+    pub(super) insets: Option<[f32; 4]>,
+    pub(super) regions: Option<Option<[[f32; 4]; 5]>>,
+    pub(super) size: Option<(f32, f32)>,
+    pub(super) segments: Option<Vec<exact_kernel::Rect>>,
+    pub(super) keyboard: Option<f64>,
+    pub(super) fit: Option<Option<[f32; 4]>>,
+    pub(super) window_mode: Option<(exact_runner::viewport::DisplayMode, bool)>,
+    pub(super) blocks: Vec<(exact_kernel::ViewId, Option<exact_kernel::HostBlock>)>,
+    pub(super) placements: Vec<(exact_kernel::ViewId, Option<exact_runner::BlockPlacement>)>,
+    pub(super) owners: crate::host::OwnerReports,
+    pub(super) at_ms: f64,
+}
+
+impl PendingView {
+    pub(super) fn resize(size: (f32, f32), at_ms: f64) -> Self {
+        Self {
+            screen: None,
+            insets: None,
+            regions: None,
+            size: Some(size),
+            segments: None,
+            keyboard: None,
+            fit: None,
+            window_mode: None,
+            blocks: Vec::new(),
+            placements: Vec::new(),
+            owners: crate::host::OwnerReports::default(),
+            at_ms,
+        }
+    }
+
+    pub(super) fn merge(&mut self, next: Self) {
+        if next.screen.is_some() {
+            self.screen = next.screen;
+        }
+        if next.insets.is_some() {
+            self.insets = next.insets;
+        }
+        if next.regions.is_some() {
+            self.regions = next.regions;
+        }
+        if next.size.is_some() {
+            self.size = next.size;
+        }
+        if next.segments.is_some() {
+            self.segments = next.segments;
+        }
+        if next.keyboard.is_some() {
+            self.keyboard = next.keyboard;
+        }
+        if next.fit.is_some() {
+            self.fit = next.fit;
+        }
+        if next.window_mode.is_some() {
+            self.window_mode = next.window_mode;
+        }
+        self.blocks.extend(next.blocks);
+        self.placements.extend(next.placements);
+        self.owners.updates.extend(next.owners.updates);
+        self.owners.registrations.extend(next.owners.registrations);
+        self.owners.bar_items.extend(next.owners.bar_items);
+        self.owners.side_bars.extend(next.owners.side_bars);
+        self.owners.sessions.extend(next.owners.sessions);
+        self.owners.fit_unsettled.extend(next.owners.fit_unsettled);
+        self.owners.fit_adopts.extend(next.owners.fit_adopts);
+        self.at_ms = self.at_ms.max(next.at_ms);
+    }
+}
+
 #[cfg(test)]
 #[path = "regions_tests.rs"]
 mod regions_tests;
@@ -107,6 +181,7 @@ impl<D: DataSource> Host<D> {
     }
 
     pub(super) fn set_environment(&mut self, env: Env) -> String {
+        let _roles = self.runner.bind_roles(); // Its own (LLP 1121 stage 5).
         let previous = self.runner.kernel().env();
         let mut batch = Batch::new();
         let changed = self.environment_into(env, None, &[], &mut batch);
@@ -134,13 +209,40 @@ impl<D: DataSource> Host<D> {
                 }
                 Ok(None) => {}
             }
-            if changed == Ok(true) {
+            if changed == Ok(true) || self.env_invalidated_pending_region(&previous) {
                 error = self.layout(&mut batch).err();
             }
         } else {
             batch.refused = true;
         }
         self.finish(batch, error)
+    }
+
+    /// Whether an environment or segment change invalidated a pending content
+    /// region so layout must re-enter to issue a replacement request.
+    fn env_invalidated_pending_region(&self, previous: &Env) -> bool {
+        self.runner.kernel().env() != *previous
+            && (self.pending_region_request().is_some()
+                || (self.native_mode() && !self.native_current()))
+    }
+
+    /// Mark a native content region dirty when an environment or segment change
+    /// restyled a captured node whose update was suppressed while protected.
+    fn mark_native_env_dirty(&mut self) {
+        if !self.native_mode() {
+            return;
+        }
+        let dirty = self.preorder().into_iter().any(|id| {
+            self.native_captured_id(id)
+                && self
+                    .runner
+                    .kernel()
+                    .node(id)
+                    .is_some_and(|n| exact_kernel::uses_env(n.style))
+        });
+        if dirty {
+            self.native_moved();
+        }
     }
 
     /// Restore a refused environment while keeping any operations already
@@ -151,6 +253,7 @@ impl<D: DataSource> Host<D> {
         mut error: String,
         previous: Option<Env>,
     ) -> String {
+        let _roles = self.runner.bind_roles(); // Its own (LLP 1121 stage 5).
         if let Some(env) = previous {
             let kernel = self.runner.kernel_mut();
             let _ = kernel.set_env(env.clone());
@@ -276,6 +379,7 @@ impl<D: DataSource> Host<D> {
             self.presence.unauthored = true;
             self.height_targets_dirty = true;
             let _ = self.runner.kernel_mut().take_restated_styles();
+            self.mark_native_env_dirty();
             let held: super::IdMap<_, _> = held_press.iter().copied().collect();
             for id in self.preorder() {
                 if let Some(&prev) = held.get(&id) {
@@ -417,6 +521,9 @@ impl<D: DataSource> Host<D> {
         if !env.is_finite() {
             return (self.refuse_call("view: invalid environment".into()), false);
         }
+        if now_ms.is_some_and(|now| !now.is_finite()) {
+            return (self.refuse_call("NonFiniteClock".into()), false);
+        }
         if size.is_some() || keyboard.is_some() {
             let now = self.runner.viewport();
             let (width, height) =
@@ -444,8 +551,151 @@ impl<D: DataSource> Host<D> {
         if let Some(why) = self.refused_report(&owners) {
             return (self.refuse_call(why), false);
         }
-        // The window's aspect-fit guide for the first root (LLP 1123 D16): the kernel refuses a
-        // malformed rectangle before it changes anything, and so before the blocks are applied
+        // Validate the window's aspect-fit guide before settling timers so a
+        // `needs_apply` yield leaves kernel state untouched (LLP 1123 D16).
+        if let (Some(Some(r)), Some(_)) = (fit, self.runner.roots().first()) {
+            if !r.iter().all(|v| v.is_finite()) || r[2] <= 0.0 || r[3] <= 0.0 {
+                return (
+                    self.refuse_call(format!(
+                        "view: the aspect-fit guide is refused: {:?}",
+                        exact_kernel::KernelError::Layout(exact_kernel::LayoutError::InvalidOffer)
+                    )),
+                    false,
+                );
+            }
+        }
+        // A window that widens beside a page that keeps its width is a resize to
+        // what reads the width: due timers see the old one, and motion snaps. A
+        // new screen that moves a retained viewport-relative translate's basis
+        // restates it from the call's sample (LLP 1008 §1): due timers run before it too
+        let told = screen.map(|s| f64::from(s.map_or(self.viewport.0, |(w, _)| w)));
+        let widens = size.is_none() && told.is_some_and(|w| w != self.runner.viewport().width);
+        let restates = self.runner.kernel().restates_viewport_translate(&env);
+        let moves_viewport = size.is_none() && self.runner.kernel().reads_viewport_change(&env);
+        let settle = size.is_some()
+            || widens
+            || restates
+            || moves_viewport
+            || self.presence.pending_view.is_some();
+        let owned = self.runner.enter_fire_budget();
+        let (batch, error) = if settle {
+            if let Some(now) = now_ms {
+                self.now_ms = now.max(self.now_ms);
+            }
+            self.settle_resize_clock(Batch::new(), None)
+        } else {
+            (Batch::new(), None)
+        };
+        let change = PendingView {
+            screen,
+            insets,
+            regions,
+            size,
+            segments,
+            keyboard,
+            fit,
+            window_mode,
+            blocks: blocks.to_vec(),
+            placements: placements.to_vec(),
+            owners,
+            at_ms: self.now_ms,
+        };
+        let out = if batch.needs_apply {
+            self.defer_pending_view(change);
+            (self.finish(batch, error), false)
+        } else {
+            let change = match self.presence.pending_view.take() {
+                Some(mut pending) => {
+                    pending.merge(change);
+                    pending
+                }
+                None => change,
+            };
+            self.apply_pending_view(change, batch, error)
+        };
+        if owned {
+            self.runner.clear_fire_budget();
+        }
+        out
+    }
+
+    pub(super) fn defer_pending_view(&mut self, change: PendingView) {
+        match &mut self.presence.pending_view {
+            Some(pending) => pending.merge(change),
+            slot => *slot = Some(change),
+        }
+    }
+
+    pub(super) fn take_ready_pending_view(&mut self) -> Option<PendingView> {
+        if self.runner.is_poisoned() {
+            self.presence.pending_view = None;
+            return None;
+        }
+        let ready = self
+            .presence
+            .pending_view
+            .as_ref()
+            .is_some_and(|p| self.runner.timer_due_ms().is_none_or(|d| d > p.at_ms));
+        ready.then(|| self.presence.pending_view.take()).flatten()
+    }
+
+    pub(super) fn finish_advanced(&mut self, a: exact_runner::Advanced) -> String {
+        if !self.engine.starts_on_frame() {
+            self.now_ms = a.now_ms.max(self.now_ms);
+        }
+        if let Some(canvas) = self.turn.canvas {
+            (canvas.frame)(self);
+        }
+        let error = a.error.map(|e| format!("{e:?}"));
+        let mut batch = Batch::new();
+        batch.needs_apply = a.needs_apply;
+        if !a.needs_apply && !a.stopped_on_request {
+            if let Some(pending) = self.take_ready_pending_view() {
+                let owned = self.runner.enter_fire_budget();
+                let (batch, error) = self
+                    .in_inert_entry(|host| host.commit_settled_receipts(&a.receipts, error, batch));
+                let out = self.apply_pending_view(pending, batch, error).0;
+                if owned {
+                    self.runner.clear_fire_budget();
+                }
+                return out;
+            }
+        }
+        self.in_inert_entry(|host| host.commit_into(&a.receipts, error, batch))
+    }
+
+    pub(super) fn apply_pending_view(
+        &mut self,
+        change: PendingView,
+        mut batch: Batch,
+        error: Option<String>,
+    ) -> (String, bool) {
+        let _roles = self.runner.bind_roles();
+        let PendingView {
+            screen,
+            insets,
+            regions,
+            size,
+            segments,
+            keyboard,
+            fit,
+            window_mode,
+            blocks,
+            placements,
+            owners,
+            ..
+        } = change;
+        let previous = self.runner.kernel().env();
+        let mut env = previous.clone();
+        if let Some(screen) = screen {
+            env = env.with_screen(screen);
+        }
+        if let Some([top, right, bottom, left]) = insets {
+            env = env.with_insets(top, right, bottom, left);
+        }
+        if let Some(regions) = regions {
+            env = env.with_regions(regions);
+        }
         let fitted = match (fit, self.runner.roots().first().copied()) {
             (Some(fit), Some(root)) => match self.runner.kernel_mut().set_root_fit(root, fit) {
                 Ok(fitted) => fitted,
@@ -458,30 +708,25 @@ impl<D: DataSource> Host<D> {
             },
             _ => false,
         };
-        // A window that widens beside a page that keeps its width is a resize to
-        // what reads the width: due timers see the old one, and motion snaps. A
-        // new screen that moves a retained viewport-relative translate's basis
-        // restates it from the call's sample (LLP 1008 §1): due timers run before it too
         let told = screen.map(|s| f64::from(s.map_or(self.viewport.0, |(w, _)| w)));
         let widens = size.is_none() && told.is_some_and(|w| w != self.runner.viewport().width);
         let restates = self.runner.kernel().restates_viewport_translate(&env);
+        let moves_viewport = size.is_none() && self.runner.kernel().reads_viewport_change(&env);
         self.presence.snap |= widens;
-        let (mut batch, error) = if size.is_some() || widens || restates {
-            if let Some(now) = now_ms {
-                self.now_ms = now.max(self.now_ms);
-            }
-            self.settle_resize_clock(Batch::new(), None)
-        } else {
-            (Batch::new(), None)
-        };
         // A refusal past here keeps any blocks or aspect-fit guide already applied;
         // without them, a geometry or viewport error refuses the whole call.
+        let live_blocks = blocks
+            .iter()
+            .any(|&(view, _)| !self.runner.kernel().view_was_removed(view));
+        let live_placements = placements
+            .iter()
+            .any(|&(view, _)| !self.runner.kernel().view_was_removed(view));
         let refusable = !fitted
-            && blocks.is_empty()
-            && placements.is_empty()
+            && !live_blocks
+            && !live_placements
             && owners == crate::host::OwnerReports::default();
         debug_assert!(window_mode.is_none() || refusable);
-        let (blocked, owed) = self.blocks_into(blocks, placements, owners);
+        let (blocked, owed) = self.blocks_into(&blocks, &placements, owners);
         let error = error.or(blocked);
         // With the screen cleared, viewport lengths read the pane: give them its
         // new size now, so none is restated through the old one. The runner can
@@ -493,6 +738,7 @@ impl<D: DataSource> Host<D> {
                 self.set_basis(s);
                 held
             }
+            _ if restates => self.runner.kernel().viewport_press_translates(),
             _ => Vec::new(),
         };
         let changed = self.environment_into(env, segments, &held_press, &mut batch);
@@ -502,6 +748,10 @@ impl<D: DataSource> Host<D> {
                 self.geometry_refused(batch, join_error(error, env_error), Some(previous)),
                 false,
             );
+        }
+        let region_owed = self.env_invalidated_pending_region(&previous);
+        if region_owed {
+            self.layout_owed = true;
         }
         match size {
             Some(size) => self.resize_inner(
@@ -555,8 +805,13 @@ impl<D: DataSource> Host<D> {
                     }
                     Ok(None) => {}
                 }
-                if changed != Ok(true) && blocks.is_empty() && !owed && !fitted {
-                    return (self.finish(batch, error), true);
+                if changed != Ok(true) && !owed && !fitted && !region_owed {
+                    let laid_out = self.inert_layout(&mut batch, false).err();
+                    return (self.finish(batch, error.or(laid_out)), true);
+                }
+                if widens || moves_viewport {
+                    let seek = self.engine.advance(self.engine_time(self.now_ms));
+                    debug_assert!(seek.is_ok(), "the clock never runs backwards here");
                 }
                 let laid_out = self.layout(&mut batch).err();
                 if let Some(canvas) = self.turn.canvas {
@@ -588,6 +843,7 @@ impl<D: DataSource> Host<D> {
                 Some(format!("segments: {cols}x{rows} is past the kernel's grid")),
             );
         };
+        let previous = self.runner.kernel().env();
         let mut batch = Batch::new();
         let restyled = match self.runner.kernel_mut().set_segments(c, r, rects) {
             Ok(changed) => changed,
@@ -596,11 +852,13 @@ impl<D: DataSource> Host<D> {
         if restyled {
             self.presence.unauthored = true;
             self.height_targets_dirty = true;
+            self.mark_native_env_dirty();
             for id in self.preorder() {
                 self.update(id, &mut batch);
             }
             self.emit_paragraphs(&mut batch);
         }
+        let region_owed = self.env_invalidated_pending_region(&previous);
         let fold = exact_runner::Fold {
             posture: exact_runner::Posture::from_bits(posture),
             cols,
@@ -615,7 +873,7 @@ impl<D: DataSource> Host<D> {
                 None,
                 batch,
             ),
-            Ok(None) if restyled => {
+            Ok(None) if restyled || region_owed => {
                 let error = self.layout(&mut batch).err();
                 self.finish(batch, error)
             }

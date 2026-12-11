@@ -64,9 +64,11 @@ pub(super) fn load(
         file: Some(file.into()),
         related: Box::new([]),
     };
-    let manifest = app_root.join("app.json");
-    crate::observe_file(&manifest);
-    let declared = if manifest.is_file() {
+    let manifest = Manifest::file_in(app_root);
+    if manifest.is_none() {
+        crate::observe_file(&app_root.join("app.json"));
+    }
+    let declared = if let Some(manifest) = manifest {
         let json = Manifest::read(app_root)
             .map_err(|message| {
                 vec![CompileError {

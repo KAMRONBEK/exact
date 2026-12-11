@@ -15,6 +15,7 @@ import android.util.Log
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.MotionEvent
+import android.view.PointerIcon
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewOutlineProvider
@@ -39,6 +40,7 @@ internal class Pane(
     context: Context, private val faces: HashMap<List<Int>, Font>,
     private val touch: (Int, Float, Float, Int) -> Unit, internal var key: ((Int) -> Unit)?,
     private val picture: (Int, Int, Int) -> Bitmap = { id, w, h -> makePicture(id, w, h, false) },
+    private val hover: ((Float, Float, Boolean, Boolean, Long) -> Unit)? = null,
 ) : View(context) {
     private val fonts = HashMap<Int, Font>()
     private val bitmaps = HashMap<Int, Bitmap>()
@@ -64,7 +66,17 @@ internal class Pane(
         if (access?.heard(event) != true) super.sendAccessibilityEventUnchecked(event)
     }
 
-    override fun dispatchHoverEvent(event: MotionEvent): Boolean = access?.hover(event) == true || super.dispatchHoverEvent(event)
+    override fun dispatchHoverEvent(event: MotionEvent): Boolean {
+        val finger = Hover.pointer(event) == Hover.NONE
+        if (finger) return access?.hover(event) == true || super.dispatchHoverEvent(event)
+        val handled = super.dispatchHoverEvent(event)
+        return access?.hover(event) == true || handled
+    }
+
+    override fun onHoverEvent(event: MotionEvent): Boolean {
+        val tell = hover ?: return super.onHoverEvent(event)
+        return Hover.pane(event, tell) || super.onHoverEvent(event)
+    }
 
     init {
         player.image = { bitmaps[it] }
@@ -153,13 +165,13 @@ internal class Pane(
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
         val tell = key ?: return super.onKeyDown(keyCode, event)
         val key = when (keyCode) {
-            // A held Select or Enter chooses once (LLP 1115.001.003 D3).
+            // A held Select, Enter or Space chooses once (LLP 1115.001.003 D3).
             KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER, KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_BUTTON_SELECT ->
                 if (event.repeatCount > 0) return true else Surfaces.ENTER
             KeyEvent.KEYCODE_TAB -> if (event.isShiftPressed) Surfaces.TAB_BACK else Surfaces.TAB
             KeyEvent.KEYCODE_DPAD_UP -> Surfaces.UP; KeyEvent.KEYCODE_DPAD_DOWN -> Surfaces.DOWN
             KeyEvent.KEYCODE_DPAD_LEFT -> Surfaces.LEFT; KeyEvent.KEYCODE_DPAD_RIGHT -> Surfaces.RIGHT
-            KeyEvent.KEYCODE_SPACE -> Surfaces.SPACE
+            KeyEvent.KEYCODE_SPACE -> if (event.repeatCount > 0) return true else Surfaces.SPACE
             KeyEvent.KEYCODE_ESCAPE -> if (event.repeatCount > 0) return true else Surfaces.ESCAPE
             else -> return super.onKeyDown(keyCode, event)
         }
@@ -234,6 +246,11 @@ internal class Surfaces(private val activity: ExactActivity, private val root: V
     }
 
     private var shown: Shown? = null
+    /** Show exact2's resolved [PointerIcon] on the open surface's pane, if any. */
+    fun pointerIcon(icon: PointerIcon?) {
+        shown?.pane?.pointerIcon = icon
+    }
+
     /** exact2's accessibility tree while it is a surface's ([Access.Told], LLP 1115.001 D13): the one that is open,
      * or one whose window is about to be made (the tree comes with the stream, the window's request after it). */
     private var tree: Access.Told? = null
@@ -283,7 +300,13 @@ internal class Surfaces(private val activity: ExactActivity, private val root: V
     }
 
     private fun open(serial: Int, what: Int, flags: Int, frame: IntArray, radius: Float, elevation: Float, stream: IntBuffer) {
-        val pane = Pane(activity, faces, { action, x, y, tool -> Exact.surface(serial, action, x, y, tool) }, { key -> Exact.surface(serial, key, 0f, 0f) }) { id, w, h -> picture(id, w, h) }
+        val pane = Pane(
+            activity, faces,
+            { action, x, y, tool -> Exact.surface(serial, action, x, y, tool) },
+            { key -> Exact.surface(serial, key, 0f, 0f) },
+            { id, w, h -> picture(id, w, h) },
+            { x, y, pen, left, at -> Hover.surface(serial, x, y, pen, left, at) },
+        )
         pane.radius = radius
         if (log) {
             val asked = SystemClock.uptimeMillis() - Exact.touched

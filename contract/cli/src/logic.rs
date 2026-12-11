@@ -701,7 +701,8 @@ pub fn web_linked(plan: &exact_plan::Plan, inputs: &serde_json::Value) -> String
             | Capability::DragIn
             | Capability::Calls
             | Capability::ShowFile
-            | Capability::FoldAccents => {}
+            | Capability::FoldAccents
+            | Capability::FrameHealth => {}
         }
     }
     entry
@@ -733,6 +734,7 @@ pub fn apple_linked(uses: exact_runner::Uses, host: &str) -> String {
         (Capability::Svg, "svg_exports"),
         (Capability::ContentRegions, "content_region_exports"),
         (Capability::Surfaces, "canvas_exports"),
+        (Capability::FrameHealth, "frame_health_exports"),
     ] {
         if uses.has(capability) {
             entry.push_str(&format!("{apple}::{group}!();\n"));
@@ -1002,6 +1004,11 @@ mod tests {
         assert!(
             markdown.contains("::exact_apple::markup_exports!();"),
             "{markdown}"
+        );
+        let health = super::apple_linked(Uses::NONE.with(Capability::FrameHealth), "exact_apple");
+        assert!(
+            health.contains("::exact_apple::frame_health_exports!();"),
+            "{health}"
         );
         let presence = Uses::NONE.with_grants("secret.keep token user-presence optional");
         for host in ["exact_apple", "exact_apple_update"] {

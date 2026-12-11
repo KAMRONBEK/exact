@@ -24,6 +24,11 @@ package final class ScrollportHolder: UIView {
     @available(*, unavailable)
     package required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
+    #if os(tvOS)
+    @available(tvOS 18.0, *)
+    package override var isTransparentFocusItem: Bool { true }
+    #endif
+
     // Send touches to bars in paint order, then to the scroll view beneath
     // Allow D12 `region` bars outside the scrollport bounds to hit-test in the owner's bar region
     package override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {

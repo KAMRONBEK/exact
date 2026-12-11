@@ -157,6 +157,18 @@ enum Shape {
     Other,
 }
 
+fn matrix_shape([a, b, c, d, ..]: [f64; 6]) -> Shape {
+    let size = a.abs().max(b.abs()).max(c.abs()).max(d.abs());
+    let near = |x: f64, y: f64| (x - y).abs() <= 1e-9 * size;
+    if !(size > 0.0 && size.is_finite() && near(a, d) && near(b, -c)) {
+        Shape::Other
+    } else if near(b, 0.0) {
+        Shape::Upright
+    } else {
+        Shape::Turned
+    }
+}
+
 /// The least a box keeps of its `rotate` and `scale`, and of its list,
 /// each taken alone. A box whose `translate`, `rotate` or `scale` the reader
 /// plays records only its list around what it holds (`Presented::unplayed`),
@@ -169,18 +181,81 @@ fn shape(style: &exact_kernel::StyleProps) -> Shape {
         TransformFn::Scale(style.scale.x, style.scale.y).matrix_f64(),
     );
     let list = (!style.transform.0.is_empty()).then(|| style.transform.matrix_f64());
-    let shape = |[a, b, c, d, ..]: [f64; 6]| {
-        let size = a.abs().max(b.abs()).max(c.abs()).max(d.abs());
-        let near = |x: f64, y: f64| (x - y).abs() <= 1e-9 * size;
-        if !(size > 0.0 && size.is_finite() && near(a, d) && near(b, -c)) {
-            Shape::Other
-        } else if near(b, 0.0) {
-            Shape::Upright
-        } else {
-            Shape::Turned
-        }
-    };
-    list.map_or(shape(own), |list| shape(own).max(shape(list)))
+    list.map_or(matrix_shape(own), |list| {
+        matrix_shape(own).max(matrix_shape(list))
+    })
+}
+
+/// Whether `node` has a running `prop` transition, hold, or keyframe
+/// animation that the engine samples (the reader does not play it).
+pub(super) fn engine_running(engine: &exact_motion::Engine, node: u64, prop: Property) -> bool {
+    if engine.is_active(node, prop) && !engine.is_played(node, prop) {
+        return true;
+    }
+    if engine.lowered_for(node, prop) {
+        return false;
+    }
+    let now = engine.sample_time();
+    let bound = engine.timeline_binding(node).is_some();
+    engine.animation_plays(node).iter().any(|play| {
+        play.animation.keyframes.properties().contains(&prop)
+            && (play.hold.is_none() && play.local(now) < play.animation.end_time()
+                || bound && play.follows_timeline() && play.hold.is_some_and(|h| !h.is_nan()))
+    })
+}
+
+fn ancestor_node_shape(engine: &exact_motion::Engine, a: &exact_kernel::NodeRef<'_>) -> Shape {
+    use exact_kernel::svg::transform::{mul_f64, TransformFn};
+    let aid = node_u64(a.key);
+    if engine.is_active(aid, Property::Transform)
+        || engine.presented_transform(aid).is_some()
+        || engine_running(engine, aid, Property::Transform)
+    {
+        return Shape::Other;
+    }
+    if engine_running(engine, aid, Property::Scale) {
+        return Shape::Other;
+    }
+    let mut out = shape(a.style);
+    if engine_running(engine, aid, Property::Rotate) {
+        out = out.max(Shape::Turned);
+    }
+    // A settled `forwards`-filled or paused engine animation still records
+    // its presented `rotate`/`scale` around descendants.
+    let rot = (!engine.lowered_for(aid, Property::Rotate))
+        .then(|| {
+            engine.animated(
+                aid,
+                Property::Rotate,
+                exact_motion::Value::scalar(f64::from(a.style.rotate)),
+            )
+        })
+        .flatten();
+    if rot.is_some_and(|v| v.y != 0.0 || v.z != 0.0) {
+        return Shape::Other;
+    }
+    let scl = (!engine.lowered_for(aid, Property::Scale))
+        .then(|| {
+            engine.animated(
+                aid,
+                Property::Scale,
+                exact_motion::Value::new(f64::from(a.style.scale.x), f64::from(a.style.scale.y)),
+            )
+        })
+        .flatten();
+    if rot.is_some() || scl.is_some() {
+        let r = rot.map_or(a.style.rotate, |v| {
+            exact_motion::rotation::presented(v).x as f32
+        });
+        let sx = scl.map_or(a.style.scale.x, |v| v.x as f32);
+        let sy = scl.map_or(a.style.scale.y, |v| v.y as f32);
+        let own = mul_f64(
+            TransformFn::Rotate(r, 0.0, 0.0).matrix_f64(),
+            TransformFn::Scale(sx, sy).matrix_f64(),
+        );
+        out = out.max(matrix_shape(own));
+    }
+    out
 }
 
 fn ancestor_shape(
@@ -190,23 +265,14 @@ fn ancestor_shape(
 ) -> Shape {
     ancestors(kernel, n)
         .filter(|a| !a.node_type.is_svg_element())
-        .map(|a| {
-            let aid = node_u64(a.key);
-            if engine.is_active(aid, Property::Transform)
-                || engine.presented_transform(aid).is_some()
-            {
-                Shape::Other
-            } else {
-                shape(a.style)
-            }
-        })
+        .map(|a| ancestor_node_shape(engine, &a))
         .max()
         .unwrap_or(Shape::Upright)
 }
 
-/// Active `rotate`, `scale`, or `transform` transitions on `n` (or an ancestor
-/// `transform` transition) that keep a held `translate` play off the reader
-/// until they finish.
+/// Active `rotate`, `scale`, or `transform` animations/transitions on `n` or
+/// an ancestor (when sampled by the engine rather than played by the reader)
+/// that keep a held transform play off the reader until they finish.
 pub(super) fn awaited_transform<'k>(
     kernel: &'k exact_kernel::Kernel,
     engine: &'k exact_motion::Engine,
@@ -226,15 +292,29 @@ pub(super) fn awaited_transform<'k>(
     ]
     .into_iter()
     .flatten();
-    let around_tf = ancestors(kernel, n)
+    let around = ancestors(kernel, n)
         .filter(|a| !a.node_type.is_svg_element())
-        .filter_map(move |a| {
+        .flat_map(move |a| {
             let aid = node_u64(a.key);
-            engine
-                .transition_ends(aid, Property::Transform)
-                .map(|_| (aid, Property::Transform))
+            [
+                (
+                    engine.transition_ends(aid, Property::Transform).is_some()
+                        || engine_running(engine, aid, Property::Transform),
+                    Property::Transform,
+                ),
+                (
+                    engine_running(engine, aid, Property::Scale),
+                    Property::Scale,
+                ),
+                (
+                    engine_running(engine, aid, Property::Rotate),
+                    Property::Rotate,
+                ),
+            ]
+            .into_iter()
+            .filter_map(move |(runs, p)| runs.then_some((aid, p)))
         });
-    own_watches.chain(around_tf)
+    own_watches.chain(around)
 }
 
 /// Whether a box around `n` draws it where the Canvas recorder opens no

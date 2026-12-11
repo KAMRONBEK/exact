@@ -89,7 +89,19 @@ pub fn targets_mask<'a>(shipped: impl IntoIterator<Item = &'a str>, other: bool)
 
 /// Target bitmask for the owning app at `manifest_dir`, unioned with the bake's
 /// actual `target` when known (`ALL_PLATFORMS` when manifest targets are unknown).
+/// A watch entry (`Profile::Watch`) runs only on watchOS (`OTHER_PLATFORM`).
 pub fn targets_mask_for(manifest_dir: &Path, profile: Profile, target: Option<&str>) -> u16 {
+    if profile == Profile::Watch {
+        let out = match target {
+            Some(name) => {
+                debug_assert!(!name.is_empty());
+                OTHER_PLATFORM | platform_bit(name)
+            }
+            None => OTHER_PLATFORM,
+        };
+        debug_assert!(out != 0 && out & !ALL_PLATFORMS == 0);
+        return out;
+    }
     let (shipped, has_watch) = crate::icons::shipped_targets_and_watch(manifest_dir);
     let other = has_other_platform(manifest_dir, profile, has_watch);
     let mask = targets_mask(shipped.iter().map(String::as_str), other);
@@ -342,6 +354,7 @@ mod tests {
             targets_mask_for(&dir, Profile::Web, None),
             ios | OTHER_PLATFORM
         );
+        assert_eq!(targets_mask_for(&dir, Profile::Watch, None), OTHER_PLATFORM);
         assert_eq!(
             targets_mask_for(&dir, Profile::Web, Some("tvos")),
             ios | tvos | OTHER_PLATFORM

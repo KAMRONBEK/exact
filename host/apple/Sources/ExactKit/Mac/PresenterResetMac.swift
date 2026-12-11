@@ -25,6 +25,7 @@ extension Presenter {
             followLink?.invalidate(); followLink = nil
             scrollRestFollow?.cancel(); scrollRestFollow = nil
             followWake.cancel()
+            restScheduler.cancel()
             pointerHeld = nil; pointerPath = []; pointerSource = nil; pointerDrag = nil
             mouseChain.clearPointerDown()
             trackedPointerEvent = nil; trackedCanvas = nil
@@ -66,6 +67,8 @@ extension Presenter {
             registeredDragTypes = []
             planDragTypes = nil
             loggedDropRuleProps.removeAll()
+            dragIndex.reset()
+            decoratedNodeCount = 0; accentNodeCount = 0; symbolNodeCount = 0
             SpringLoadMac.reset(of: self)
             toolbar.reset() // its header's cover goes with `covers.reset()` below, untold
             navigation.reset()
@@ -82,7 +85,7 @@ extension Presenter {
             fieldSelections.reset()
             edited = nil
             session?.canvases.reset()
-            revealing = nil; preparing = nil; teardown.finish()
+            teardown.finish()
 
             for id in Array(leaving.keys) { _ = endExit(id) }
             views.values.forEach { $0.forget() }
@@ -108,10 +111,11 @@ extension Presenter {
             toldModal = nil; shownMenus.removeAll(); landing = VoiceOverLanding(); menusHeldFocus.removeAllObjects()
             tabStart = nil; keyViewBefore.removeAllObjects(); keyViewLoopStale = false; keyViewLoopMode = nil
             renewing.removeAll()
+            hasRenewedLists = false
             drags.reset()
             videoVisibility?.reset()
             selection.reset()
-            visibleText.removeAll(); textNamespace = nil
+            visibleText.removeAll(); textWorkOwed.removeAll(); textWorkNeedsScan = false; textNamespace = nil
             textViewportIndex = nil
             stopPump()
             listTravel.removeAll()
@@ -127,7 +131,9 @@ extension Presenter {
         guard !scrollFitOwed.isEmpty else { return }
         let ids = scrollFitOwed
         scrollFitOwed.removeAll(keepingCapacity: true)
-        for id in ids { views[id]?.fitScroll() }
+        ScrollEnd.whileClamping {
+            for id in ids { views[id]?.fitScroll() }
+        }
     }
 }
 #endif

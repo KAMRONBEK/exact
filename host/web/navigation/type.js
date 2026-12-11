@@ -160,30 +160,36 @@ function fitLayoutParent(node, win) {
   }
   return p;
 }
-function fitLayoutChildren(container, win, out = []) {
+function fitLayoutChildren(container, win, out = [], watch = null, watchZero = null) {
   for (const c of childrenOf(container)) {
     if (leaving(c)) continue;
     const cs = win.getComputedStyle(c);
-    if (cs.display === "none" || cs.position === "absolute" || cs.position === "fixed") continue;
+    if (cs.position === "absolute" || cs.position === "fixed") continue;
+    if (cs.display === "none") {
+      watch?.add(c);
+      watchZero?.add(c);
+      continue;
+    }
     if (hasAttr(c, "data-exact-list-item") || cs.display === "contents") {
-      fitLayoutChildren(c, win, out);
+      fitLayoutChildren(c, win, out, watch, watchZero);
     } else {
       out.push([c, cs]);
+      watch?.add(c);
     }
   }
   return out;
 }
-function fitFreeInParent(parent, ps, parentAvail, child, cs, childZoomed, win) {
+function fitFreeInParent(parent, ps, parentAvail, child, cs, childZoomed, win, plannedZoom = null, watch = null, watchZero = null) {
   const mPos = fitPosMargins(child, cs);
   if (fitIsRowFlex(ps) && ps.flexWrap === "nowrap") {
-    const items = fitLayoutChildren(parent, win);
+    const items = fitLayoutChildren(parent, win, [], watch, watchZero);
     const gap = fitPx(ps.columnGap);
     let used = gap * Math.max(0, items.length - 1);
     const childGrows = fitPx(cs.flexGrow) > 0;
     const doc = parent.ownerDocument;
     for (const [sib, ss] of items) {
       if (sib === child) continue;
-      const sz = parseFloat(ss.zoom) || 1;
+      const sz = plannedZoom?.get(sib) ?? (parseFloat(ss.zoom) || 1);
       let bw = fitLocalBorderWidth(sib, ss);
       if (childZoomed && !childGrows && fitPx(ss.flexGrow) > 0) {
         const minBorder = fitResolveBound(ss.minWidth, ss, parentAvail, false) ?? 0;
@@ -206,7 +212,8 @@ function fitFreeInParent(parent, ps, parentAvail, child, cs, childZoomed, win) {
   }
   return Math.max(0, parentAvail - mPos);
 }
-function fitAvailableContent(node, zoomedDescendant, wrapped, win) {
+function fitAvailableContent(node, zoomedDescendant, wrapped, win, plannedZoom = null, watch = null, watchZero = null) {
+  watch?.add(node);
   const s = win.getComputedStyle(node);
   const ownContent = fitLocalContentWidth(node, s);
   const doc = node.ownerDocument;
@@ -232,9 +239,9 @@ function fitAvailableContent(node, zoomedDescendant, wrapped, win) {
   if (!canConstrain) {
     return ownContent;
   }
-  const parentAvail = fitAvailableContent(parent, zoomedDescendant, wrapped, win);
+  const parentAvail = fitAvailableContent(parent, zoomedDescendant, wrapped, win, plannedZoom, watch, watchZero);
   const nz = parseFloat(s.zoom) || 1;
-  let roomBorder = fitFreeInParent(parent, ps, parentAvail, node, s, zoomedDescendant, win) / nz;
+  let roomBorder = fitFreeInParent(parent, ps, parentAvail, node, s, zoomedDescendant, win, plannedZoom, watch, watchZero) / nz;
   const minBorder = fitResolveBound(s.minWidth, s, parentAvail, false);
   if (minBorder !== null) roomBorder = Math.max(roomBorder, minBorder);
   const maxBorder = fitResolveBound(s.maxWidth, s, parentAvail, true);
@@ -327,135 +334,450 @@ function fitMeasureIntrinsic(el, cs, doc, win, widthMode) {
   if (!m.shadow) m.probe.textContent = "";
   return width;
 }
+const FIT_PROBE_CACHE_MAX = 512;
+let fitSeen = false, fitListeners = false, fitScheduled = 0, fitFontGen = 0, fitGlobalGen = 0;
+let fitRO = null;
+const zoomed = new Set();
+const fitTracked = new Set();
+const fitState = new WeakMap();
+const fitDirty = new Set();
+const fitWatchers = new Map();
+const fitObservedSize = new WeakMap();
+const fitProbeCache = new Map();
+
+function fitFontKey(cs) {
+  let k = "";
+  for (const p of FIT_TEXT_PROPS) k += `${cs[p]}\0`;
+  return k;
+}
+function fitContentKey(el) {
+  return el.childElementCount === 0 ? el.textContent : el.innerHTML;
+}
+function fitRootKey(doc) {
+  const root = doc.documentElement;
+  if (!root) return `${fitGlobalGen}|${fitFontGen}`;
+  let k = `${fitGlobalGen}|${fitFontGen}|${root.className}|${root.getAttribute("style") ?? ""}|${root.getAttribute("lang") ?? ""}|${root.getAttribute("dir") ?? ""}`;
+  if (root.dataset) {
+    for (const key in root.dataset) k += `|${key}=${root.dataset[key]}`;
+  }
+  return k;
+}
+function fitSnapshotAncestors(el, doc) {
+  const out = [];
+  const root = doc.documentElement;
+  for (let p = el.parentElement; p && p !== root; p = p.parentElement) {
+    out.push(p, p.className, p.getAttribute("style") ?? "", p.getAttribute("dir") ?? "", p.getAttribute("lang") ?? "", p.childElementCount);
+  }
+  return out;
+}
+function fitAncestorsUnchanged(el, doc, snap) {
+  const root = doc.documentElement;
+  let i = 0;
+  for (let p = el.parentElement; p && p !== root; p = p.parentElement) {
+    if (
+      i + 5 >= snap.length
+      || snap[i] !== p
+      || snap[i + 1] !== p.className
+      || snap[i + 2] !== (p.getAttribute("style") ?? "")
+      || snap[i + 3] !== (p.getAttribute("dir") ?? "")
+      || snap[i + 4] !== (p.getAttribute("lang") ?? "")
+      || snap[i + 5] !== p.childElementCount
+    ) return false;
+    i += 6;
+  }
+  return i === snap.length;
+}
+function fitElementUnchanged(el, memo, doc, rootKey) {
+  if (!memo || memo.rootKey !== rootKey) return false;
+  if (memo.styleAttr !== (el.getAttribute("style") ?? "")) return false;
+  if (memo.className !== el.className) return false;
+  if (memo.zoom !== el.style.zoom) return false;
+  if (!fitAncestorsUnchanged(el, doc, memo.ancestors)) return false;
+  if (memo.off) return true;
+  if (memo.childCount !== el.childElementCount) return false;
+  return memo.text === fitContentKey(el);
+}
+function fitCollectAtomicChildren(el, watch) {
+  if (!watch || el.childElementCount === 0) return;
+  for (const c of el.children) {
+    if (FIT_ATOMIC_TAGS.has(c.tagName)) watch.add(c);
+    else if (c.childElementCount > 0) fitCollectAtomicChildren(c, watch);
+  }
+}
+function fitEnsureRO() {
+  if (fitRO || typeof ResizeObserver !== "function") return fitRO;
+  fitRO = new ResizeObserver((entries) => {
+    let changed = false;
+    for (const entry of entries) {
+      const node = entry.target;
+      const deps = fitWatchers.get(node);
+      if (!deps || deps.size === 0) continue;
+      const cInline = entry.contentBoxSize?.[0]?.inlineSize ?? entry.contentRect?.width ?? 0;
+      const bInline = entry.borderBoxSize?.[0]?.inlineSize ?? cInline;
+      const prev = fitObservedSize.get(node);
+      fitObservedSize.set(node, [cInline, bInline]);
+      if (prev == null) {
+        if (bInline > 0) {
+          for (const dep of [...deps]) {
+            if (!dep.isConnected) { fitUntrack(dep); continue; }
+            if (fitState.get(dep)?.hadZeroWidth) {
+              fitDirty.add(dep);
+              changed = true;
+            }
+          }
+        }
+        continue;
+      }
+      if (Math.abs(prev[0] - cInline) > 0.01 || Math.abs(prev[1] - bInline) > 0.01) {
+        for (const dep of [...deps]) {
+          if (!dep.isConnected) { fitUntrack(dep); continue; }
+          fitDirty.add(dep);
+          changed = true;
+        }
+      }
+    }
+    if (changed) scheduleRefitTexts();
+  });
+  return fitRO;
+}
+function fitSyncObserved(el, next, zeroNodes = null) {
+  const prev = fitState.get(el)?.observed ?? null;
+  if (prev) {
+    for (const node of prev) {
+      if (next && next.has(node)) continue;
+      const deps = fitWatchers.get(node);
+      if (!deps) continue;
+      deps.delete(el);
+      if (deps.size === 0) {
+        fitWatchers.delete(node);
+        fitObservedSize.delete(node);
+        fitRO?.unobserve(node);
+      }
+    }
+  }
+  if (!next || next.size === 0) return;
+  const ro = fitEnsureRO();
+  if (!ro) return;
+  for (const node of next) {
+    if (prev && prev.has(node)) continue;
+    let deps = fitWatchers.get(node);
+    if (!deps) {
+      deps = new Set();
+      fitWatchers.set(node, deps);
+      fitObservedSize.set(node, zeroNodes?.has(node) ? [0, 0] : null);
+      ro.observe(node);
+    }
+    deps.add(el);
+  }
+}
+function fitUntrack(el) {
+  fitSyncObserved(el, null);
+  fitTracked.delete(el);
+  fitDirty.delete(el);
+  fitState.delete(el);
+}
 function fitClearZoom(el) {
   if (el.style.zoom) el.style.zoom = "";
   zoomed.delete(el);
   fitShrinkWrapped.delete(el);
   fitPctConstrained.delete(el);
 }
+function fitMeasureBatch(elements, doc, win, rootKey, track = true) {
+  if (!elements.length) return;
+  const rootSize = readRootFontSize(win);
+  const plannedZoom = new Map();
+  const writes = [];
+  let probeBox = null, rulerScale = 0;
+  const getRulerScale = () => {
+    if (rulerScale) return rulerScale;
+    probeBox ??= fitMeasurer(doc);
+    if (!probeBox) return 0;
+    return rulerScale = probeBox.ruler.getBoundingClientRect().width / 1000 || 1;
+  };
+  for (const el of elements) {
+    const cs = win.getComputedStyle(el);
+    if (cs.getPropertyValue("--exact-fit").trim() !== "shrink") {
+      writes.push({ el, off: true });
+      continue;
+    }
+    if (cs.display === "none" || !el.offsetWidth) {
+      const watch = new Set([el]);
+      const watchZero = new Set([el]);
+      const up = fitLayoutParent(el, win);
+      if (up) watch.add(up);
+      writes.push({ el, zero: true, watch, watchZero });
+      continue;
+    }
+    const prev = fitState.get(el);
+    const leaf = el.childElementCount === 0;
+    const text = fitContentKey(el);
+    const fontKey = fitFontKey(cs);
+    const lang = el.closest?.("[lang]")?.getAttribute("lang") ?? "";
+    const cacheKey = leaf ? `${lang}\0${fontKey}\0${text}` : null;
+    let natural = null;
+    if (prev && !prev.off && !prev.zero && prev.fontGen === fitFontGen && prev.text === text && prev.fontKey === fontKey && prev.lang === lang && prev.natural > 0 && (leaf || !prev.hasAtomic)) {
+      natural = prev.natural;
+    } else if (cacheKey !== null && fitProbeCache.has(cacheKey)) {
+      natural = fitProbeCache.get(cacheKey);
+    } else {
+      probeBox = fitPrepareProbe(el, cs, doc, win);
+      if (!probeBox) continue;
+      const scale = getRulerScale();
+      natural = probeBox.probe.getBoundingClientRect().width / scale;
+      if (cacheKey !== null && natural > 0) {
+        if (fitProbeCache.size >= FIT_PROBE_CACHE_MAX) fitProbeCache.clear();
+        fitProbeCache.set(cacheKey, natural);
+      }
+    }
+    if (!(natural > 0)) {
+      writes.push({ el, empty: true, text, fontKey, lang, natural: 0, rootSize });
+      continue;
+    }
+    const watch = new Set([el]);
+    const watchZero = new Set();
+    let hasAtomic = false;
+    if (!leaf) {
+      const before = watch.size;
+      fitCollectAtomicChildren(el, watch);
+      hasAtomic = watch.size > before;
+    }
+    const ownZoom = parseFloat(cs.zoom) || 1;
+    const inset = fitPadH(cs) + fitBdrH(cs);
+    const localContent = fitLocalContentWidth(el, cs);
+    const visualContent = cs.boxSizing === "border-box"
+      ? Math.max(0, fitLocalBorderWidth(el, cs) * ownZoom - inset)
+      : localContent * ownZoom;
+    const up = fitLayoutParent(el, win);
+    let room;
+    if (!up) {
+      room = localContent;
+    } else {
+      const ps = win.getComputedStyle(up);
+      let wrapped = fitShrinkWrapped.get(el);
+      if (!wrapped) fitShrinkWrapped.set(el, wrapped = new Set());
+      const upAvail = fitAvailableContent(up, ownZoom < 1, wrapped, win, plannedZoom, watch, watchZero);
+      let parentRoomBorder = fitFreeInParent(up, ps, upAvail, el, cs, ownZoom < 1, win, plannedZoom, watch, watchZero);
+      const maxBorder = fitResolveBound(cs.maxWidth, cs, upAvail, true);
+      if (maxBorder !== null) parentRoomBorder = Math.min(parentRoomBorder, maxBorder);
+      const parentRoomContent = Math.max(0, parentRoomBorder - inset);
+      const rawW = fitRawStyle(el, "width");
+      const rawFb = fitIsRowFlex(ps) ? fitRawStyle(el, "flex-basis") : null;
+      const pctSized = (rawW && rawW.includes("%"))
+        || (rawFb && rawFb.includes("%") && fitPx(cs.flexGrow) === 0);
+      const gridParent = ps.display === "grid" || ps.display === "inline-grid";
+      const js = cs.justifySelf === "auto" ? ps.justifyItems : cs.justifySelf;
+      const gridStretched = gridParent && (js === "normal" || js === "stretch" || js === "auto");
+      if (localContent + .5 < natural) {
+        room = Math.min(localContent, parentRoomContent);
+        if (rawW === null && ownZoom === 1 && localContent + .5 < parentRoomContent) {
+          fitPctConstrained.add(el);
+        }
+      } else if (pctSized || gridStretched || (rawW === null && ownZoom < 1 && fitPctConstrained.has(el))) {
+        room = Math.min(visualContent, parentRoomContent);
+      } else {
+        room = parentRoomContent;
+      }
+    }
+    let nextZoom = "";
+    if (prev && !prev.off && !prev.zero && prev.fontGen === fitFontGen && prev.natural === natural && prev.room === room && prev.rootSize === rootSize && prev.fontKey === fontKey && prev.lang === lang && prev.text === text) {
+      nextZoom = prev.nextZoom;
+    } else if (natural > room + .01) {
+      const size = fitPx(cs.fontSize);
+      const floor = size > 0 && rootSize > 0 ? Math.min(.5, rootSize / size) : .5;
+      let scale = Math.max(floor, Math.max(0, room) / natural);
+      if (scale > floor && scale < 1) {
+        probeBox ??= fitMeasurer(doc);
+        if (probeBox) {
+          if (probeBox.owner !== el) fitPrepareProbe(el, cs, doc, win);
+          const rs = getRulerScale();
+          probeBox.probe.style.zoom = String(scale);
+          const scaled = probeBox.probe.getBoundingClientRect().width / rs;
+          probeBox.probe.style.zoom = "1";
+          if (scaled > room + .01) {
+            scale = Math.max(floor, scale * Math.max(0, room) / scaled);
+          }
+        }
+      }
+      nextZoom = String(scale);
+    }
+    plannedZoom.set(el, nextZoom ? parseFloat(nextZoom) : 1);
+    writes.push({ el, nextZoom, natural, room, rootSize, fontKey, lang, text, hasAtomic, watch, watchZero });
+  }
+  if (probeBox && !probeBox.shadow) {
+    probeBox.probe.textContent = "";
+    probeBox.owner = null;
+  }
+  for (const w of writes) {
+    const { el } = w;
+    if (w.off) {
+      fitClearZoom(el);
+      if (track) {
+        fitSyncObserved(el, null);
+        fitTracked.add(el);
+        fitState.set(el, {
+          off: true, styleAttr: el.getAttribute("style") ?? "", className: el.className,
+          zoom: el.style.zoom, rootKey, ancestors: fitSnapshotAncestors(el, doc), observed: null,
+        });
+      }
+      continue;
+    }
+    if (w.zero) {
+      if (el.style.zoom) el.style.zoom = "";
+      if (track) {
+        fitSyncObserved(el, w.watch, w.watchZero);
+        fitTracked.add(el);
+        fitState.set(el, {
+          zero: true, hadZeroWidth: true, childCount: el.childElementCount, text: fitContentKey(el),
+          styleAttr: el.getAttribute("style") ?? "", className: el.className, zoom: el.style.zoom,
+          rootKey, ancestors: fitSnapshotAncestors(el, doc), observed: w.watch,
+        });
+      }
+      continue;
+    }
+    if (w.empty) {
+      fitClearZoom(el);
+      if (track) {
+        fitSyncObserved(el, null);
+        fitTracked.add(el);
+        fitState.set(el, {
+          childCount: el.childElementCount, text: w.text, styleAttr: el.getAttribute("style") ?? "",
+          className: el.className, zoom: el.style.zoom, rootKey, fontGen: fitFontGen,
+          ancestors: fitSnapshotAncestors(el, doc), fontKey: w.fontKey, lang: w.lang,
+          natural: 0, room: 0, rootSize: w.rootSize, nextZoom: "", hadZeroWidth: false, observed: null,
+        });
+      }
+      continue;
+    }
+    const cur = el.style.zoom;
+    if (w.nextZoom) {
+      if (!cur || Math.abs(parseFloat(cur) - parseFloat(w.nextZoom)) * w.natural > .25) {
+        el.style.zoom = w.nextZoom;
+      }
+      zoomed.add(el);
+    } else {
+      fitClearZoom(el);
+    }
+    if (track) {
+      fitSyncObserved(el, w.watch, w.watchZero);
+      fitTracked.add(el);
+      fitState.set(el, {
+        childCount: el.childElementCount, text: w.text, styleAttr: el.getAttribute("style") ?? "",
+        className: el.className, zoom: el.style.zoom, rootKey, fontGen: fitFontGen,
+        ancestors: fitSnapshotAncestors(el, doc), fontKey: w.fontKey, lang: w.lang,
+        natural: w.natural, room: w.room, rootSize: w.rootSize, nextZoom: w.nextZoom,
+        hasAtomic: w.hasAtomic, hadZeroWidth: false, observed: w.watch,
+      });
+    }
+  }
+}
 export function fitText(el) {
   const doc = el?.ownerDocument || (typeof document !== "undefined" ? document : null);
   const win = doc?.defaultView || globalThis;
   if (!doc || typeof win.getComputedStyle !== "function") return;
-  const cs = win.getComputedStyle(el);
-  if (cs.getPropertyValue("--exact-fit").trim() !== "shrink") {
-    fitClearZoom(el);
+  fitDirty.delete(el);
+  fitMeasureBatch([el], doc, win, fitRootKey(doc), fitSeen);
+}
+function runRefitPass(force) {
+  if (!fitSeen || typeof document === "undefined") return;
+  const doc = document, win = doc.defaultView || globalThis;
+  if (typeof win.getComputedStyle !== "function") return;
+  const fittedList = doc.querySelectorAll("[style*=\"--exact-fit\"]");
+  const fitted = new Set(fittedList);
+  for (const el of zoomed) {
+    if (!fitted.has(el)) fitClearZoom(el);
+  }
+  for (const el of fitTracked) {
+    if (!fitted.has(el)) fitUntrack(el);
+  }
+  if (fitted.size === 0) {
+    fitDirty.clear();
     return;
   }
-  if (cs.display === "none" || !el.offsetWidth) {
-    if (el.style.zoom) el.style.zoom = "";
-    return;
-  }
-  const probeBox = fitPrepareProbe(el, cs, doc, win);
-  if (!probeBox) return;
-  const rulerScale = probeBox.ruler.getBoundingClientRect().width / 1000 || 1;
-  const natural = probeBox.probe.getBoundingClientRect().width / rulerScale;
-  if (!(natural > 0)) {
-    if (!probeBox.shadow) probeBox.probe.textContent = "";
-    fitClearZoom(el);
-    return;
-  }
-  const ownZoom = parseFloat(cs.zoom) || 1;
-  const inset = fitPadH(cs) + fitBdrH(cs);
-  const localContent = fitLocalContentWidth(el, cs);
-  const visualContent = cs.boxSizing === "border-box"
-    ? Math.max(0, fitLocalBorderWidth(el, cs) * ownZoom - inset)
-    : localContent * ownZoom;
-  const up = fitLayoutParent(el, win);
-  let room;
-  if (!up) {
-    room = localContent;
-  } else {
-    const ps = win.getComputedStyle(up);
-    let wrapped = fitShrinkWrapped.get(el);
-    if (!wrapped) fitShrinkWrapped.set(el, wrapped = new Set());
-    const upAvail = fitAvailableContent(up, ownZoom < 1, wrapped, win);
-    let parentRoomBorder = fitFreeInParent(up, ps, upAvail, el, cs, ownZoom < 1, win);
-    const maxBorder = fitResolveBound(cs.maxWidth, cs, upAvail, true);
-    if (maxBorder !== null) parentRoomBorder = Math.min(parentRoomBorder, maxBorder);
-    const parentRoomContent = Math.max(0, parentRoomBorder - inset);
-    const rawW = fitRawStyle(el, "width");
-    const rawFb = fitIsRowFlex(ps) ? fitRawStyle(el, "flex-basis") : null;
-    const pctSized = (rawW && rawW.includes("%"))
-      || (rawFb && rawFb.includes("%") && fitPx(cs.flexGrow) === 0);
-    const gridParent = ps.display === "grid" || ps.display === "inline-grid";
-    const js = cs.justifySelf === "auto" ? ps.justifyItems : cs.justifySelf;
-    const gridStretched = gridParent && (js === "normal" || js === "stretch" || js === "auto");
-    if (localContent + .5 < natural) {
-      room = Math.min(localContent, parentRoomContent);
-      if (rawW === null && ownZoom === 1 && localContent + .5 < parentRoomContent) {
-        fitPctConstrained.add(el);
-      }
-    } else if (pctSized || gridStretched || (rawW === null && ownZoom < 1 && fitPctConstrained.has(el))) {
-      room = Math.min(visualContent, parentRoomContent);
-    } else {
-      room = parentRoomContent;
+  const rootKey = fitRootKey(doc);
+  const dirty = [];
+  for (const el of fitted) {
+    const wasDirty = fitDirty.delete(el);
+    if (force || wasDirty || !fitElementUnchanged(el, fitState.get(el), doc, rootKey)) {
+      dirty.push(el);
     }
   }
-  let nextZoom = "";
-  if (natural > room + .01) {
-    const size = fitPx(cs.fontSize), rootSize = readRootFontSize(win);
-    const floor = size > 0 && rootSize > 0 ? Math.min(.5, rootSize / size) : .5;
-    let scale = Math.max(floor, Math.max(0, room) / natural);
-    if (scale > floor && scale < 1) {
-      if (probeBox.owner !== el) fitPrepareProbe(el, cs, doc, win);
-      probeBox.probe.style.zoom = String(scale);
-      const scaled = probeBox.probe.getBoundingClientRect().width / rulerScale;
-      probeBox.probe.style.zoom = "1";
-      if (scaled > room + .01) {
-        scale = Math.max(floor, scale * Math.max(0, room) / scaled);
-      }
-    }
-    nextZoom = String(scale);
-  }
-  if (!probeBox.shadow) {
-    probeBox.probe.textContent = "";
-    probeBox.owner = null;
-  }
-  const cur = el.style.zoom;
-  if (nextZoom) {
-    if (!cur || Math.abs(parseFloat(cur) - parseFloat(nextZoom)) * natural > .25) {
-      el.style.zoom = nextZoom;
-    }
-    zoomed.add(el);
-  } else {
-    fitClearZoom(el);
+  fitDirty.clear();
+  if (dirty.length) {
+    fitMeasureBatch(dirty, doc, win, rootKey);
   }
 }
-// What `fitText` scaled: one whose row went (a bound `-exact-fit`) is let go.
-let fitSeen = false, zoomed = new Set();
+function scheduleRefitTexts() {
+  if (!fitSeen || typeof document === "undefined" || globalThis.__exactRender) return;
+  if (typeof requestAnimationFrame !== "function") {
+    runRefitPass(false);
+    return;
+  }
+  if (fitScheduled) return;
+  fitScheduled = requestAnimationFrame(() => {
+    fitScheduled = 0;
+    runRefitPass(false);
+  });
+}
+/** Synchronously finish any pending rAF refit before layout inspection. */
+export function flushFits() {
+  if (!fitScheduled) return;
+  if (typeof cancelAnimationFrame === "function") cancelAnimationFrame(fitScheduled);
+  fitScheduled = 0;
+  runRefitPass(false);
+}
+function onFitResize() {
+  fitGlobalGen++;
+  scheduleRefitTexts();
+}
+function onFitFonts() {
+  fitFontGen++;
+  fitGlobalGen++;
+  fitProbeCache.clear();
+  scheduleRefitTexts();
+}
+function installFitListeners() {
+  if (fitListeners || typeof document === "undefined" || typeof addEventListener !== "function" || globalThis.__exactRender) {
+    return;
+  }
+  fitListeners = true;
+  (globalThis.exact ??= {}).flushFits = flushFits;
+  addEventListener("resize", onFitResize);
+  document.fonts?.ready.then(onFitFonts);
+  document.fonts?.addEventListener?.("loadingdone", onFitFonts);
+}
 /** Whether a style the page writes fits a text: then every pass refits. */
 export const noteFit = (css) => {
   if (!fitSeen && css?.includes("--exact-fit")) {
     fitSeen = true;
-    fitRefit = refitTexts;
+    fitRefit = () => { fitGlobalGen++; refitTexts(); };
+    installFitListeners();
   }
 };
-/** Every fitted text again: after a tree update, a resize, the fonts' arrival. */
-export function refitTexts() {
+/** Every fitted text again: synchronously when called directly, or rAF-coalesced when `defer` is true. */
+export function refitTexts(defer = false) {
   if (!fitSeen) {
     return;
   }
-  const fitted = new Set(document.querySelectorAll("[style*=\"--exact-fit\"]"));
-  for (const el of zoomed) {
-    if (!fitted.has(el)) {
-      fitClearZoom(el);
-    }
+  if (defer) {
+    scheduleRefitTexts();
+    return;
   }
-  for (const el of fitted) {
-    fitText(el);
+  if (fitScheduled) {
+    if (typeof cancelAnimationFrame === "function") cancelAnimationFrame(fitScheduled);
+    fitScheduled = 0;
   }
+  fitGlobalGen++;
+  runRefitPass(true);
 }
-/** The JS target's: after each tree update (rt.js `After`), on resize and once the fonts are in. */
+/** The JS target's: coalesced after tree updates (rt.js `After`), on resize and when fonts load. */
 export function installFits(after) {
   if (fitSeen || typeof document === "undefined" || typeof addEventListener !== "function" || globalThis.__exactRender) {
     return;
   }
   fitSeen = true;
-  fitRefit = refitTexts;
-  after.push(refitTexts);
-  addEventListener("resize", refitTexts);
-  document.fonts?.ready.then(refitTexts);
+  fitRefit = () => { fitGlobalGen++; refitTexts(); };
+  after.push(scheduleRefitTexts);
+  installFitListeners();
 }
 // What `read` gives with the app's rule set aside: the host's own reading.
 function beneathApp(platform, read) {

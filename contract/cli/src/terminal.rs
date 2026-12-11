@@ -78,39 +78,9 @@ fn refusal(id: &str, message: String, span: Span) -> CompileError {
     }
 }
 
-/// Whether one written length is a terminal length on `row`: a base scale
-/// name is, cells in the terminal's column (LLP 1121 stage 11 B2), and so is
-/// a size keyword the row takes (LLP 1001.001 D5): content sizes are whole
-/// cells.
-fn cell_length(part: &str, row: StyleId) -> bool {
-    let part = part.trim();
-    matches!(part, "0" | "auto" | "none")
-        || exact_kernel::SizeKeyword::parse(part).is_some_and(|k| row.admits_size_keyword(k))
-        || part.ends_with('%')
-        || exact_kernel::style::cells::parse(part).is_some()
-        || exact_kernel::style::scale::is_base(part)
-}
-
-/// The literal lengths in `value` that are not in cells on `row`.
-fn non_cells(value: &Expr, row: StyleId, out: &mut Vec<String>) {
-    match value {
-        Expr::Number(n, _) if *n != 0.0 => out.push(format!("{n}")),
-        Expr::Str(text, _) => out.extend(
-            text.split_whitespace()
-                .filter(|p| !cell_length(p, row))
-                .map(str::to_string),
-        ),
-        Expr::Ternary(cond, yes, no, _) => match contract_syntax::class::eval_const_bool(cond) {
-            Some(true) => non_cells(yes, row, out),
-            Some(false) => non_cells(no, row, out),
-            None => {
-                non_cells(yes, row, out);
-                non_cells(no, row, out);
-            }
-        },
-        _ => {}
-    }
-}
+#[path = "terminal_lengths.rs"]
+mod lengths;
+use lengths::non_cells;
 
 fn expr_words(value: &Expr, accepts: &impl Fn(&str) -> bool) -> bool {
     match value {
@@ -447,10 +417,14 @@ fn check_attrs<'a>(
             if exempt {
                 continue;
             }
+            let mut inner = &value;
+            while let Expr::Typed(v, _, _) = inner {
+                inner = v;
+            }
             if matches!(
                 row,
                 StyleId::Top | StyleId::Right | StyleId::Bottom | StyleId::Left
-            ) && matches!(&value, Expr::Str(v, _) if exact_kernel::position_try::anchor::names_anchor(v))
+            ) && matches!(inner, Expr::Str(v, _) if exact_kernel::position_try::anchor::names_anchor(v))
             {
                 errors.push(refusal(
                     "terminal-anchor-inset",
@@ -595,9 +569,10 @@ pub(super) fn check(file: &File) -> Result<(), Vec<CompileError>> {
     let mut errors = Vec::new();
     let empty = HashSet::new();
     let empty_names = HashSet::new();
+    let folder = contract_lower::TemplateFolder::new(file);
     contract_lower::with_lint_scope(file, || {
-        for c in &file.components {
-            for n in Node::walk(&c.view) {
+        let mut check_view = |view: &[Node]| {
+            for n in Node::walk(view) {
                 let Node::Element {
                     tag, attrs, span, ..
                 } = n
@@ -611,6 +586,8 @@ pub(super) fn check(file: &File) -> Result<(), Vec<CompileError>> {
                         *span,
                     ));
                 }
+                let folded = folder.fold_attrs(attrs);
+                let attrs = folded.as_ref();
                 let unseen = own_unseen(file, attrs);
                 check_attrs(
                     tag,
@@ -622,23 +599,26 @@ pub(super) fn check(file: &File) -> Result<(), Vec<CompileError>> {
                     &unseen,
                     &mut errors,
                 );
+                classes(file, attrs, &mut errors);
             }
-        }
+        };
         match contract_syntax::inline::expand(file) {
             Ok(expanded) => {
-                for n in Node::walk(&expanded.root.view) {
-                    if let Node::Element { attrs, .. } = n {
-                        classes(file, attrs, &mut errors);
+                check_view(&expanded.root.view);
+                let used: HashSet<&str> = expanded
+                    .instances
+                    .iter()
+                    .map(|i| i.component.as_str())
+                    .collect();
+                for c in &file.components {
+                    if !used.contains(c.name.as_str()) {
+                        check_view(&c.view);
                     }
                 }
             }
             Err(_) => {
                 for c in &file.components {
-                    for n in Node::walk(&c.view) {
-                        if let Node::Element { attrs, .. } = n {
-                            classes(file, attrs, &mut errors);
-                        }
-                    }
+                    check_view(&c.view);
                 }
             }
         }
@@ -649,6 +629,10 @@ pub(super) fn check(file: &File) -> Result<(), Vec<CompileError>> {
         Err(CompileError::distinct(errors, usize::MAX))
     }
 }
+
+#[cfg(test)]
+#[path = "terminal_length_tests.rs"]
+mod length_tests;
 
 #[cfg(test)]
 mod tests {
@@ -716,6 +700,22 @@ mod tests {
         assert_eq!(
             ids("component A\n  view\n    column\n      column popover=\"auto\" left=\"1ch\" right=\"1ch\" top=\"anchor(bottom)\"\n"),
             ["terminal-anchor-inset"]
+        );
+    }
+
+    #[test]
+    fn constant_template_anchor_insets_and_lengths_hit_terminal_admission() {
+        assert_eq!(
+            ids("component A\n  view\n    column\n      column popover=\"auto\" height=`30px` top=`anchor(bottom)`\n"),
+            ["terminal-length", "terminal-anchor-inset"]
+        );
+        assert_eq!(
+            ids("fn edge(): string = \"bottom\"\ncomponent A\n  view\n    column\n      column popover=\"auto\" left=\"1ch\" right=\"1ch\" top=`anchor(${edge()})`\n"),
+            ["terminal-anchor-inset"]
+        );
+        assert_eq!(
+            ids("component A\n  view\n    column\n      column popover=\"auto\" left=\"1ch\" right=\"1ch\" top=`anchor(bottom)` inset=\"1lh\"\n"),
+            Vec::<String>::new()
         );
     }
 

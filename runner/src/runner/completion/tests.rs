@@ -568,5 +568,33 @@ fn retiring_a_subscription_preserves_integer_drop_behavior() {
     assert_eq!(r.data().parses, 0);
 }
 
+#[test]
+fn stream_let_go_before_handoff_is_dropped_by_take_requests() {
+    // Unmounting / switching to `Now` before handoff drops the queued stream completely.
+    let mut r = subscription_runner(false, false);
+    assert_eq!(r.requests.len(), 1);
+    let dropped_ticket = r.requests[0].ticket;
+    assert!(r.requests[0].request.stream);
+    r.act("wave", vec![Value::Number(0.)]).unwrap();
+    assert!(!r.holds(dropped_ticket));
+    assert!(r.take_requests().is_empty());
+
+    // Retiring a stream and starting a replacement before handoff hands out only the replacement.
+    let mut r2 = subscription_runner(false, false);
+    let superseded = r2.requests[0].ticket;
+    r2.act("wave", vec![Value::Number(0.)]).unwrap();
+    r2.act("wave", vec![Value::Number(2.)]).unwrap();
+    assert!(!r2.holds(superseded));
+    let handed = r2.take_requests();
+    assert_eq!(handed.len(), 1);
+    assert_ne!(handed[0].ticket, superseded);
+    assert!(handed[0].request.stream);
+    assert!(handed[0]
+        .completion
+        .as_ref()
+        .and_then(CompletionReply::subscription)
+        .is_some());
+}
+
 #[path = "retained_tests.rs"]
 mod retained_tests;

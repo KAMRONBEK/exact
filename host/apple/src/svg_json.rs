@@ -229,7 +229,10 @@ pub(crate) fn path_json(path: Option<&Path>, s: &mut String) {
             s.push_str(&num(*v));
         }
     };
-    for seg in path.map_or(&[][..], |p| p.0.as_slice()) {
+    for seg in path
+        .filter(|p| p.is_finite())
+        .map_or(&[][..], |p| p.0.as_slice())
+    {
         match *seg {
             Seg::Move(x, y) => push(s, &[0.0, x, y]),
             Seg::Line(x, y) => push(s, &[1.0, x, y]),
@@ -331,5 +334,76 @@ pub(super) fn paint_json(paint: Option<&ShapePaint>, s: &mut String) {
         | ColorValue::Wide(_)
         | ColorValue::Moving(..)
         | ColorValue::Profiled(_) => s.push_str("null"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Host;
+    use exact_kernel::MonospaceMeasurer;
+    use exact_plan::Value;
+    use exact_runner::{DataError, DataSource};
+
+    #[derive(Clone, Default)]
+    struct NoData;
+    impl DataSource for NoData {
+        fn query(&mut self, source: &str, _: &[Value]) -> Result<Value, DataError> {
+            Err(DataError::UnknownSource(source.into()))
+        }
+    }
+
+    #[test]
+    fn path_json_rejects_non_finite_coordinates() {
+        for bad in [
+            Path(vec![Seg::Move(0.0, 0.0), Seg::Line(f32::INFINITY, 0.0)]),
+            Path(vec![Seg::Move(0.0, 0.0), Seg::Line(f32::NEG_INFINITY, 0.0)]),
+            Path(vec![Seg::Move(0.0, f32::NAN)]),
+            Path(vec![Seg::Cubic(0.0, 0.0, 1.0, 1.0, f32::INFINITY, 2.0)]),
+        ] {
+            let mut out = String::new();
+            path_json(Some(&bad), &mut out);
+            assert_eq!(out, "[]");
+            let parsed: serde_json::Value = serde_json::from_str(&out).unwrap();
+            assert_eq!(parsed, serde_json::json!([]));
+        }
+    }
+
+    #[test]
+    fn extreme_svg_paths_emit_valid_json_without_infinities() {
+        let src = r##"component App
+  view
+    svg width=100 height=100 viewBox="0 0 100 100"
+      defs
+        clipPath id="overflowClip"
+          path d="M0 0 L3e38 0" transform="scale(2)"
+      path d="M0 0 L3e38 0" transform="scale(2)" vector-effect="non-scaling-stroke" stroke="#000" stroke-width=2
+      path d="M-3e38 0 L3e38 0" vector-effect="non-scaling-stroke" pointer-events="bounding-box" stroke="#000" stroke-width=2
+      rect x=0 y=0 width=20 height=20 fill="#16a34a" clip-path="url(#overflowClip)"
+"##;
+        let (_, reply) = Host::boot(
+            &contract::compile(src).unwrap().encode(),
+            NoData,
+            Box::new(MonospaceMeasurer::default()),
+            100.,
+            100.,
+        )
+        .unwrap();
+        // Every number emitted across the whole batch must be valid JSON (no `inf` or `NaN`).
+        let batch: serde_json::Value = serde_json::from_str(&reply).expect("valid batch JSON");
+        let svg_op = batch["ops"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|op| op["op"] == "svg")
+            .expect("an svg op");
+        let els = svg_op["scene"]["els"].as_array().unwrap();
+        assert_eq!(els.len(), 3, "{svg_op}");
+        // Non-scaling stroke path overflowing f32 under scale(2) becomes empty `[]`.
+        assert_eq!(els[0]["p"], serde_json::json!([]), "{svg_op}");
+        // Span overflowing f32 in bounds() drops to empty `"bb":[]`.
+        assert_eq!(els[1]["bb"], serde_json::json!([]), "{svg_op}");
+        // Clip path overflowing f32 under scale(2) becomes empty `[]`.
+        assert_eq!(els[2]["cl"]["s"][0][0], serde_json::json!([]), "{svg_op}");
     }
 }

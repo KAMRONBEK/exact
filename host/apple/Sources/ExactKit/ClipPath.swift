@@ -45,14 +45,15 @@ extension NodeView {
         return ellipticalClipPath(clips: clips)
     }
 
-    func ellipticalClipPath(clips: Bool) -> CGPath? {
+    func ellipticalClipPath(clips: Bool, uniform: Bool = false) -> CGPath? {
         guard clips else { return nil }
         let sizes = cornerSizes(in: bounds)
-        guard let first = sizes.first else { return nil }
+        guard let first = sizes.first, sizes.contains(where: { $0.width > 0 && $0.height > 0 }) else { return nil }
         // Core Animation's corner radius is one circular radius: an
-        // elliptical corner, or corners that differ (a chat bubble's 18 and 4
-        // where it joins its run), clip through this outline instead.
-        guard !(first.width == first.height && sizes.allSatisfy({ $0 == first })) else { return nil }
+        // elliptical corner, corners that differ (a chat bubble's 18 and 4
+        // where it joins its run), or a drawn box whose layer has no radius
+        // (`uniform`) clip through this outline instead.
+        guard uniform || !(first.width == first.height && sizes.allSatisfy({ $0 == first })) else { return nil }
         return BorderPaint.roundedRect(bounds, sizes)
     }
 
@@ -63,6 +64,12 @@ extension NodeView {
         #if os(macOS)
         let outline = clipBox == nil && !materialClipsContent && frameHolder?.clipView == nil ? overflowShapedOutline() : nil
         #else
+        // Keep the outline even where the layer's own radius rounds the
+        // corners, which `applyBoxMask` leaves to the radius: a filtered
+        // box's clip is chosen as a batch ends, before the box displays its
+        // new style and its layer takes the new corners. It masks the
+        // picture, which `BoxFilter` draws with a partial radius cleared, or,
+        // under a lone `opacity()`, the box itself.
         let outline = clipBox == nil && !materialClipsContent ? shapedOutline() : nil
         #endif
         let image = style["mask_image"]

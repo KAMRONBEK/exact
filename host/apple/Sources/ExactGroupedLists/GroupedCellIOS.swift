@@ -55,6 +55,23 @@ final class GroupedCell: UICollectionViewListCell {
     private weak var actionGrip: NodeView?
     private(set) weak var reorderControl: UIView?
     private var moveActions: [UIAccessibilityCustomAction] = []
+    /// The reorder control UIKit draws for `grip`. `reorderControl` finds it as an
+    /// accessibility element once UIKit's accessibility runtime loads; before then,
+    /// UIKit's reorder accessory is the interactive `UIControl` outside `contentView`,
+    /// `toggle`, and `detailButton` carrying UIKit's lift recognizer.
+    var drawnReorderControl: UIView? {
+        guard grip != nil else { return nil }
+        if let control = reorderControl, control.isDescendant(of: self), !control.isHidden, control.window != nil,
+           control.bounds.width > 0, control.bounds.height > 0 { return control }
+        let prune: (UIView) -> Bool = { $0 === self.contentView || $0 === self.toggle || $0 === self.detailButton || $0.isHidden }
+        return firstInTree({ view in
+            view !== self && view is UIControl && view.isUserInteractionEnabled
+                && view.gestureRecognizers?.contains(where: { $0 is UILongPressGestureRecognizer || $0 is UIPanGestureRecognizer }) == true
+                ? view : nil
+        }, prune: prune) ?? firstInTree({ view in
+            view !== self && view is UIControl && view.isUserInteractionEnabled ? view : nil
+        }, prune: prune)
+    }
 
     /// UIKit may replace its reorder button on layout. The content, switch and detail
     /// button have their own actions. Only the remaining accessory button moves the row.

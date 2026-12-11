@@ -203,13 +203,18 @@ impl<D: DataSource> Presenter<D> {
 
     /// Viewport-space `PaintedBox` for rendered SVG child element `id`.
     pub(super) fn svg_box(&self, id: ViewId) -> Option<PaintedBox> {
+        self.svg_box_in(id, false)
+    }
+
+    /// Viewport-space `PaintedBox` for rendered SVG child element `id`,
+    /// optionally reading boxes from an unacknowledged probe frame.
+    pub(super) fn svg_box_in(&self, id: ViewId, allow_unacknowledged: bool) -> Option<PaintedBox> {
         let svg_id = self.svg_owner(id)?;
         let kernel = self.host.kernel();
         let svg = kernel.node(svg_id)?;
-        let svg_box = self
-            .boxes
-            .iter()
-            .find(|b| b.id == svg_id && self.display.allows(kernel, svg_id))?;
+        let svg_box = self.boxes.iter().find(|b| {
+            b.id == svg_id && (allow_unacknowledged || self.display.allows(kernel, svg_id))
+        })?;
         let content = exact_kernel::svg::scene::content_box(kernel, &svg);
         if content.2 <= 0.0 || content.3 <= 0.0 {
             return None;

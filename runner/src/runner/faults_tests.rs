@@ -501,6 +501,23 @@ fn launch_checks_for_unknown_keys_before_selecting_the_fixture_kind() {
         Faults::parse(&unknown).unwrap_err(),
         "fault entry kind `sourceHold` is unavailable"
     );
+    assert_eq!(
+        Faults::parse("/feed\t0\t0\t0\t1\t{\"sourceHold\":true}\t0").unwrap_err(),
+        "fault entry kind `sourceHold` is unavailable"
+    );
+    assert_eq!(
+        Faults::parse_admitting("/feed\t0\t0\t0\t1\t{\"holdSource\":true}\t0", |f| {
+            (f != FaultFamily::HoldSource)
+                .then_some(())
+                .ok_or_else(|| "hold source is unavailable on the web".into())
+        })
+        .unwrap_err(),
+        "hold source is unavailable on the web"
+    );
+    assert_eq!(
+        Faults::parse("/feed\t0\t0\t0\t1\t{\"holdSource\":true}\t0").unwrap_err(),
+        "hold source does not take a count"
+    );
     let response = r#""status":201,"headers":{},"body":"ok""#;
     let table = Faults::parse(&format!("{head}{{{response},\"source\":false}}")).unwrap();
     assert_eq!(

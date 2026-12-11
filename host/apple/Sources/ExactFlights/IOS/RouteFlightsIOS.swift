@@ -20,13 +20,26 @@ extension Presenter {
 
     func holdFlights(leaving: UIView, arriving: UIView, zoom: String?) {
         guard !DisplayPreferences.reducedMotion, zoom == nil else { return }
+        let leavingID = ObjectIdentifier(leaving)
+        holds = holds.filter { $0.value.leavingID != leavingID }
         let pairs = Self.routePairs(leaving: named(in: leaving), arriving: named(in: arriving))
         for pair in pairs {
-            holds[ObjectIdentifier(pair.from)] = Hold(view: pair.from, to: pair.to, toID: pair.to.id, source: flightSource(pair.from), lines: pair.from.flightLines,
+            holds[ObjectIdentifier(pair.from)] = Hold(view: pair.from, to: pair.to, toID: pair.to.id,
+                                                      leavingID: leavingID, leaving: leaving,
+                                                      source: flightSource(pair.from), lines: pair.from.flightLines,
                                                       picture: pair.to.kind == "image" ? nil : Self.picture(of: pair.from))
         }
         // An unanimated pop takes its route out of the window at once and flies nothing: let its holds go.
-        DispatchQueue.main.async { [weak self] in self?.holds = self?.holds.filter { $0.value.view.window != nil } ?? [:] }
+        DispatchQueue.main.async { [weak self] in self?.dropHeldFlights(leaving: nil) }
+    }
+
+    /// Drop holds belonging to `leaving` (if given) and any holds whose leaving route or view left its window.
+    func dropHeldFlights(leaving: UIView?) {
+        let target = leaving.map(ObjectIdentifier.init)
+        holds = holds.filter { _, hold in
+            if let target, hold.leavingID == target { return false }
+            return hold.view.window != nil && hold.leaving?.window != nil
+        }
     }
 
     /// The pairs a route change flies: each name `leaving` holds once and
@@ -46,15 +59,23 @@ extension Presenter {
     private func named(in route: UIView) -> [NodeView] {
         var candidates: [ObjectIdentifier: NodeView] = [:]
         for node in views.values where node.props["sharedElement"]?.isEmpty == false { candidates[ObjectIdentifier(node)] = node }
-        for held in holds.values { candidates[ObjectIdentifier(held.view)] = held.view }
+        let routeID = ObjectIdentifier(route)
+        for held in holds.values where held.leavingID == routeID { candidates[ObjectIdentifier(held.view)] = held.view }
+        materializeGrouped(candidates.values, in: route)
         return candidates.values.filter { draws($0, in: route) }
     }
 
     private func draws(_ node: NodeView, in route: UIView) -> Bool {
-        // One flying in its page is its route's where it lands.
-        let at: UIView = flights[node.id].flatMap { $0.view === node ? $0.slot : nil } ?? node
-        guard at.isDescendant(of: route), !node.bounds.isEmpty else { return false }
-        return !sequence(first: at, next: { $0 === route ? nil : $0.superview }).contains {
+        // One flying in its page is its route's where it lands: `liftFlight` hides `slot`,
+        // so check the flying node's own visibility and walk ancestors above `slot`.
+        if let f = flights[node.id], f.view === node, let slot = f.slot {
+            guard slot.isDescendant(of: route), let parent = slot.superview, !node.bounds.isEmpty, !node.isHidden, node.alpha >= 0.01 else { return false }
+            return !sequence(first: parent, next: { $0 === route ? nil : $0.superview }).contains {
+                $0 !== route && ($0.isHidden || $0.alpha < 0.01)
+            }
+        }
+        guard node.isDescendant(of: route), !node.bounds.isEmpty else { return false }
+        return !sequence(first: node, next: { $0 === route ? nil : $0.superview }).contains {
             $0 !== route && ($0.isHidden || $0.alpha < 0.01)
         }
     }
@@ -106,15 +127,21 @@ extension Presenter {
     /// Pair `leaving` and `arriving` (or consume `holds` from a pop/close commit), hide leavers, and register
     /// cross-route `Flight`s. Does not lift yet — lifting happens once `containerView` holds both routes.
     private func prepareCross(leaving: UIView, arriving: UIView, zoom: String?, keepHoldsWhenEmpty: Bool = false) -> [HeldCross] {
-        guard !DisplayPreferences.reducedMotion, zoom == nil else { holds = [:]; return [] }
+        guard !DisplayPreferences.reducedMotion else { holds = [:]; return [] }
+        guard zoom == nil else { dropHeldFlights(leaving: leaving); return [] }
+        let leavingID = ObjectIdentifier(leaving)
+        let matching = holds.values.filter { $0.leavingID == leavingID }
         // A pop flies the pairs its Back commit held, taken before it ran (LLP 1013.004 D1).
-        let kept = holds.values.filter { $0.view.isDescendant(of: leaving) && $0.to.id == $0.toID && views[$0.toID] === $0.to && draws($0.to, in: arriving) }
-        let pairs = (kept.isEmpty ? Self.routePairs(leaving: named(in: leaving), arriving: named(in: arriving))
-                                  : kept.map { (from: $0.view, to: $0.to) }.sorted { $0.from.id < $1.from.id })
+        materializeGrouped(matching.map(\.to), in: arriving)
+        let kept = matching.filter { $0.to.id == $0.toID && views[$0.toID] === $0.to && draws($0.to, in: arriving) }
+        // When holds were taken for `leaving`, never re-pair against live routes if every held destination is gone.
+        let pairs = (!matching.isEmpty
+            ? kept.map { (from: $0.view, to: $0.to) }.sorted { $0.from.id < $1.from.id }
+            : Self.routePairs(leaving: named(in: leaving), arriving: named(in: arriving)))
             .filter { $0.from.window != nil }
-        let sources = holds
-        // A hold lasts until the transition that starts with it, unless the arriving route has not laid out yet.
-        if !keepHoldsWhenEmpty || !pairs.isEmpty { holds = [:] }
+        let sources = Dictionary(uniqueKeysWithValues: matching.map { (ObjectIdentifier($0.view), $0) })
+        // Consume only this leaving route's holds (keeping holds for other concurrent dismissals in the same batch).
+        if !keepHoldsWhenEmpty || !pairs.isEmpty { dropHeldFlights(leaving: leaving) }
         guard !pairs.isEmpty else { return [] }
         // An in-commit handoff of a name the routes pair yields to the pair: the name flies once (LLP 1013.004 D1).
         for pair in pairs { if let f = flights[pair.to.id] { landFlight(f) } }
@@ -200,7 +227,7 @@ extension Presenter {
     }
 
     func rehomeFlights(inside view: UIView, clearHolds: Bool) {
-        if clearHolds { holds = [:] }
+        if clearHolds { dropHeldFlights(leaving: nil) }
         for f in Array(flights.values) where !f.crossing && f.view != nil {
             guard let slot = f.slot, slot.isDescendant(of: view),
                   f.container.map({ !$0.isDescendant(of: view) }) ?? true,
@@ -256,7 +283,8 @@ extension Presenter {
         // own spring, and follows a drag to dismiss, where neither the coordinator's clock nor public API
         // reads it, so the names stay in their routes and the destination's ride the card, as in a
         // hand-built screen.
-        guard coordinator.isAnimated, !DisplayPreferences.reducedMotion, zoom == nil else { holds = [:]; return false }
+        guard !DisplayPreferences.reducedMotion else { holds = [:]; return false }
+        guard coordinator.isAnimated, zoom == nil else { dropHeldFlights(leaving: leaving); return false }
         let arrivingUnready = arriving.bounds.isEmpty || views.values.contains {
             $0.props["sharedElement"]?.isEmpty == false && $0.isDescendant(of: arriving) && $0.bounds.isEmpty
         }

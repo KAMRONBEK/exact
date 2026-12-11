@@ -121,7 +121,7 @@ enum NumeralRoll {
         if let specs = node?.specs, !specs.hasNumeralRoll { return }
         node?.specs?.hasNumeralRoll = false
         objc_setAssociatedObject(ink, &key, nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
-        ink.removeAnimation(forKey: "exact.numeric")
+        ink.removeAnimation(forKey: kCATransition)
     }
     /// Answers the roll it began, for the layer of the text's HDR shadow,
     /// which rolls with it (`CALayer.applyTextCast`).
@@ -136,7 +136,7 @@ enum NumeralRoll {
         let last = objc_getAssociatedObject(ink, &key) as? String
         node.textMore.hasNumeralRoll = true
         objc_setAssociatedObject(ink, &key, text, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
-        let ready = (ink.delegate as? CoverageImageView).map { $0.image != nil } ?? (ink.contents != nil)
+        let ready = (ink as? CoverageLayer).map(\.hasDisplayedCoverage) ?? (ink.contents != nil)
         guard let last, last != text, ready, !UIAccessibility.isReduceMotionEnabled else { return nil }
         let roll = CATransition()
         roll.type = .push
@@ -144,7 +144,8 @@ enum NumeralRoll {
         roll.subtype = down ? .fromBottom : .fromTop
         roll.duration = 0.3
         roll.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-        ink.add(roll, forKey: "exact.numeric")
+        // Core Animation files every transition under `kCATransition`, whatever key it is added with
+        ink.add(roll, forKey: kCATransition)
         return roll
     }
 }

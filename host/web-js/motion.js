@@ -116,16 +116,18 @@ export async function engine({ clock, wall, views, viewId, hooks, say, inflight 
     removeEventListener('resize', syncEnv);
   };
   const observe = (id, args, resolvedRoot = null, resolvedW = null, resolvedH = null) => {
-    const [tr, scale, rotate, opacity, transition, velocity, height, drag] = args;
     let n = nodes.get(id);
     if (!n) nodes.set(id, n = {});
     const rPx = resolvedRoot ?? rootPx();
     const vpW = resolvedW ?? vpDim(globalThis.innerWidth);
     const vpH = resolvedH ?? vpDim(globalThis.innerHeight);
+    let mediaFlag = 0;
+    const val = a => (typeof a === 'function' ? (mediaFlag = 4, a(vpW)) : a);
+    const tr = val(args[0]), scale = val(args[1]), rotate = val(args[2]), opacity = val(args[3]), transition = val(args[4]), velocity = val(args[5]), height = val(args[6]), drag = args[7];
     const trKind = typeof tr === 'string' ? w.m_translate(put(tr), rPx, vpW, vpH) : 0;
     const [x, y, px, py] = trKind ? [0, 1, 2, 3].map(i => w.m_scratch(i)) : [0, 0, 0, 0];
     const prevFlags = n.envFlags ?? 0;
-    const envFlags = trKind & 6;
+    const envFlags = (trKind & 6) | mediaFlag;
     n.envFlags = envFlags;
     if (envFlags) {
       n.envArgs = args;

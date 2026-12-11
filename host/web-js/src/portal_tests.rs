@@ -262,3 +262,37 @@ fn project_for_js_without_tables_still_writes_portal_anchors_and_holder() {
         page.held
     );
 }
+
+#[test]
+fn portal_page_marks_only_portal_and_destination_lists_sync() {
+    let plan = contract::compile(
+        r#"component App
+  state rows = ["a", "b"]
+  view
+    column
+      box id="dock"
+      column testId="plain"
+        for r in rows key=r
+          text r
+      column testId="dest"
+        for r in rows key=r
+          box id=`d-${r}`
+      column testId="mover"
+        for r in rows key=r
+          box portal="dock"
+            text r
+      box portal="dock" testId="inside"
+        for r in rows key=r
+          text r
+"#,
+    )
+    .unwrap();
+    let out = crate::emit::emit(&plan, false, false).unwrap();
+    let sync_calls = out.js.matches(",void 0,void 0,1);").count();
+    assert_eq!(sync_calls, 3, "expected 3 sync each calls in:\n{}", out.js);
+    assert!(
+        out.js.contains(",1);"),
+        "expected plain list to omit sync tail in:\n{}",
+        out.js
+    );
+}

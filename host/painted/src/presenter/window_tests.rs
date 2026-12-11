@@ -1053,6 +1053,7 @@ component App
     )
     .unwrap();
     assert!(error.is_none(), "{error:?}");
+    p.host.pin_lowering(false);
     let boot_journal: Vec<String> = p.host.runner().journal().map(str::to_owned).collect();
     assert!(
         boot_journal.len() >= 2
@@ -1197,6 +1198,7 @@ component App
     )
     .unwrap();
     assert!(error.is_none(), "{error:?}");
+    p.host.pin_lowering(false);
     if marked {
         p.host.mark_inputs();
     }
@@ -1300,8 +1302,8 @@ component App
 fn differential_no_viewport_translate_matches_main() {
     // Exact ordered step trace, post-boot journal entries (from a captured boot
     // baseline so OS trust-store lines cannot skew the check), rendered CPU
-    // frame digest, and 40-step generated unmarked & marked sequences captured
-    // on origin/main with zero exceptions.
+    // frame digest, and 40-step generated unmarked & marked sequences covering
+    // atomic scaled resizes and report-timestamp geometry commits.
     let expected_steps = [
         r#"boot|vp=(400.0, 800.0)|sc=1|now=0|rnow=0|op=0.2500|rf=(0.0,0.0,400.0,800.0)|cf=(0.0,0.0,400.0,800.0)|j=0|added=[]|err=None"#,
         r#"set_window_phone|vp=(400.0, 800.0)|sc=1|now=0|rnow=0|op=0.2500|rf=(0.0,0.0,400.0,800.0)|cf=(0.0,0.0,400.0,800.0)|j=1|added=[t=0 viewport (1 asked again) → epoch 1 (+0 −0 ~0)]|err=None"#,
@@ -1311,13 +1313,13 @@ fn differential_no_viewport_translate_matches_main() {
         r#"set_window_kbd_overlay|vp=(400.0, 800.0)|sc=1|now=120|rnow=120|op=0.3400|rf=(0.0,0.0,400.0,800.0)|cf=(0.0,0.0,400.0,800.0)|j=6|added=[t=120 viewport (1 asked again) → epoch 5 (+0 −0 ~2)]|err=None"#,
         r#"set_window_zero|vp=(400.0, 800.0)|sc=1|now=120|rnow=120|op=0.3400|rf=(0.0,0.0,400.0,800.0)|cf=(0.0,0.0,400.0,800.0)|j=6|added=[]|err=Some("window refused: Window { size: (0.0, 600.0), bars: [24.0, 0.0, 16.0, 0.0], cutout: [30.0, 0.0, 0.0, 0.0], keyboard: [0.0, 0.0, 0.0, 0.0], gestures: [30.0, 12.0, 16.0, 12.0] }")"#,
         r#"resize_refused_derive|vp=(400.0, 800.0)|sc=1|now=120|rnow=120|op=0.3400|rf=(0.0,0.0,400.0,800.0)|cf=(0.0,0.0,400.0,800.0)|j=7|added=[t=120 viewport (1 asked again) refused: NonFiniteValue { name: "guard" }]|err=Some("viewport: NonFiniteValue { name: \"guard\" }")"#,
-        r#"resize_scaled_ok|vp=(480.0, 720.0)|sc=2|now=120|rnow=120|op=0.3400|rf=(0.0,0.0,480.0,720.0)|cf=(0.0,0.0,400.0,800.0)|j=9|added=[t=120 display scale (1 asked again) → epoch 5 (+0 −0 ~0) ;; t=120 viewport (1 asked again) → epoch 6 (+0 −0 ~1)]|err=None"#,
-        r#"clock_620|vp=(480.0, 720.0)|sc=2|now=620|rnow=620|op=0.2500|rf=(0.0,0.0,480.0,720.0)|cf=(0.0,0.0,400.0,800.0)|j=9|added=[]|err=None"#,
-        r#"person_resized_bad_scale|vp=(480.0, 720.0)|sc=2|now=620|rnow=620|op=0.2500|rf=(0.0,0.0,480.0,720.0)|cf=(0.0,0.0,400.0,800.0)|j=9|added=[]|err=Some("display scale must be finite and positive")"#,
-        r#"person_resized_ok|vp=(420.0, 550.0)|sc=1.5|now=620|rnow=620|op=0.2500|rf=(0.0,0.0,420.0,550.0)|cf=(0.0,0.0,400.0,800.0)|j=11|added=[t=620 display scale (1 asked again) → epoch 6 (+0 −0 ~0) ;; t=620 viewport (1 asked again) → epoch 7 (+0 −0 ~2)]|err=None"#,
-        r#"set_window_display_ok|vp=(640.0, 700.0)|sc=1.25|now=620|rnow=620|op=0.2500|rf=(0.0,0.0,640.0,700.0)|cf=(0.0,0.0,400.0,800.0)|j=12|added=[t=620 viewport (1 asked again) → epoch 8 (+0 −0 ~2)]|err=None"#,
-        r#"person_window_display_ok|vp=(640.0, 580.0)|sc=1.25|now=620|rnow=620|op=0.2500|rf=(0.0,0.0,640.0,580.0)|cf=(0.0,0.0,400.0,800.0)|j=13|added=[t=620 viewport (1 asked again) → epoch 9 (+0 −0 ~2)]|err=None"#,
-        r#"frame|vp=(640.0, 580.0)|sc=1.25|now=620|rnow=620|op=0.2500|rf=(0.0,0.0,640.0,580.0)|cf=(0.0,0.0,400.0,800.0)|j=13|added=[]|err=None"#,
+        r#"resize_scaled_ok|vp=(480.0, 720.0)|sc=2|now=120|rnow=120|op=0.3400|rf=(0.0,0.0,480.0,720.0)|cf=(0.0,0.0,400.0,800.0)|j=8|added=[t=120 viewport (1 asked again) → epoch 6 (+0 −0 ~1)]|err=None"#,
+        r#"clock_620|vp=(480.0, 720.0)|sc=2|now=620|rnow=620|op=0.2500|rf=(0.0,0.0,480.0,720.0)|cf=(0.0,0.0,400.0,800.0)|j=8|added=[]|err=None"#,
+        r#"person_resized_bad_scale|vp=(480.0, 720.0)|sc=2|now=620|rnow=620|op=0.2500|rf=(0.0,0.0,480.0,720.0)|cf=(0.0,0.0,400.0,800.0)|j=8|added=[]|err=Some("display scale must be finite and positive")"#,
+        r#"person_resized_ok|vp=(420.0, 550.0)|sc=1.5|now=800|rnow=620|op=0.2500|rf=(0.0,0.0,420.0,550.0)|cf=(0.0,0.0,400.0,800.0)|j=9|added=[t=620 viewport (1 asked again) → epoch 7 (+0 −0 ~2)]|err=None"#,
+        r#"set_window_display_ok|vp=(640.0, 700.0)|sc=1.25|now=800|rnow=620|op=0.2500|rf=(0.0,0.0,640.0,700.0)|cf=(0.0,0.0,400.0,800.0)|j=10|added=[t=620 viewport (1 asked again) → epoch 8 (+0 −0 ~2)]|err=None"#,
+        r#"person_window_display_ok|vp=(640.0, 580.0)|sc=1.25|now=1100|rnow=620|op=0.2500|rf=(0.0,0.0,640.0,580.0)|cf=(0.0,0.0,400.0,800.0)|j=11|added=[t=620 viewport (1 asked again) → epoch 9 (+0 −0 ~2)]|err=None"#,
+        r#"frame|vp=(640.0, 580.0)|sc=1.25|now=1100|rnow=620|op=0.2500|rf=(0.0,0.0,640.0,580.0)|cf=(0.0,0.0,400.0,800.0)|j=11|added=[]|err=None"#,
     ];
     let expected_journal = [
         "t=0 viewport (1 asked again) → epoch 1 (+0 −0 ~0)",
@@ -1327,9 +1329,7 @@ fn differential_no_viewport_translate_matches_main() {
         "t=120 press view 2 (toggle_overlay) → epoch 4 (+0 −0 ~2)",
         "t=120 viewport (1 asked again) → epoch 5 (+0 −0 ~2)",
         "t=120 viewport (1 asked again) refused: NonFiniteValue { name: \"guard\" }",
-        "t=120 display scale (1 asked again) → epoch 5 (+0 −0 ~0)",
         "t=120 viewport (1 asked again) → epoch 6 (+0 −0 ~1)",
-        "t=620 display scale (1 asked again) → epoch 6 (+0 −0 ~0)",
         "t=620 viewport (1 asked again) → epoch 7 (+0 −0 ~2)",
         "t=620 viewport (1 asked again) → epoch 8 (+0 −0 ~2)",
         "t=620 viewport (1 asked again) → epoch 9 (+0 −0 ~2)",
@@ -1341,17 +1341,17 @@ fn differential_no_viewport_translate_matches_main() {
     assert_eq!(
         differential_generated(false),
         (
-            12490064260672546293,
-            667272042567056844,
+            17710237607266111906,
+            6687145310994425060,
             (600, 630, 15104291650546358757)
         )
     );
     assert_eq!(
         differential_generated(true),
         (
-            7307105710235132440,
-            3559737152429328615,
-            (600, 725, 13122795842023282022)
+            544060375962880500,
+            16216629077321952544,
+            (600, 725, 8626268952082616198)
         )
     );
 }

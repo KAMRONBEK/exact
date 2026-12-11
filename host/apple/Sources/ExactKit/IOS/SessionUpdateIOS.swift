@@ -66,13 +66,15 @@ extension Presenter {
         return facts
     }
 
-    /// `region`, as `ReservedRegions.all(of: view)` gives it, where a person sees it in the document: its margins
-    /// converted with its frame, so they scale with it under the agent's explicit size.
+    /// `region`, as `ReservedRegions.all(of: view)` gives it, where a person sees it in the document, its margins scaled
+    /// as its frame is (under the agent's explicit size). The margins are scaled on their own: they can be wider than
+    /// the frame, as where Split View clips a division region at the window's edge, and the frame inset by them would be
+    /// a rectangle of negative size, which conversion standardizes.
     package func documentRegion(_ region: ReservedRegions.Region, of view: UIView) -> OwnerUpdateWire.Region {
         let frame = region.frame.offsetBy(dx: view.bounds.minX, dy: view.bounds.minY)
-        let whole = documentRect(frame, from: view), inner = documentRect(frame.inset(by: region.margins), from: view)
-        let margins = OwnerUpdateWire.Edges(top: inner.minY - whole.minY, right: whole.maxX - inner.maxX, bottom: whole.maxY - inner.maxY, left: inner.minX - whole.minX)
-        return .init(id: region.id, kind: region.kind, frame: whole, margins: margins, active: region.active)
+        let scale = viewport.convert(CGRect(x: 0, y: 0, width: 1, height: 1), from: view).size, m = region.margins
+        let margins = OwnerUpdateWire.Edges(top: m.top * scale.height, right: m.right * scale.width, bottom: m.bottom * scale.height, left: m.left * scale.width)
+        return .init(id: region.id, kind: region.kind, frame: documentRect(frame, from: view), margins: margins, active: region.active)
     }
 
     /// `rect` in `view`'s coordinates (the window's for `nil`) where a person sees it in the document: in the viewport,

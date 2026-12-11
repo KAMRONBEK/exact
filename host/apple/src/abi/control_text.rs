@@ -238,17 +238,18 @@ impl<D: DataSource> Bridge<D> {
             ),
             None => (not_booted(), false),
         };
-        // A reload boots with the window's mode once the runtime accepts it (`boot_viewport`);
-        // a refusal preserves previously recorded preferences for the next boot.
         if accepted {
-            if let (Some((mode, full)), Some(h)) = (window_mode, self.host.as_ref()) {
-                let held = h.runner().viewport().preferences;
-                debug_assert_eq!((held.display_mode, held.fullscreen), (mode, full));
-                (self.preferences.display_mode, self.preferences.fullscreen) =
-                    (held.display_mode, held.fullscreen);
-            }
+            self.sync_window_mode();
         }
         self.emit(out)
+    }
+
+    pub(super) fn sync_window_mode(&mut self) {
+        if let Some(h) = self.host.as_ref() {
+            let held = h.runner().viewport().preferences;
+            (self.preferences.display_mode, self.preferences.fullscreen) =
+                (held.display_mode, held.fullscreen);
+        }
     }
     /// The safe-area insets changed. Before a boot, the next boot's first
     /// layout takes them (the latest told).

@@ -6,7 +6,8 @@
 import { test, expect, mock } from "bun:test";
 
 mock.module("./rt.js", () => ({ After: [], PropHooks: {}, inflight: { n: 0 }, onEnd: () => {}, onMount: (f) => f(), owner: () => null, say: () => {} }));
-mock.module("./navigation.js", () => import("../web/navigation.js"));
+const nav = await import("../web/navigation.js");
+mock.module("./navigation.js", () => nav);
 const { After } = await import("./rt.js");
 const { packagePictures } = await import("./pictures.js");
 

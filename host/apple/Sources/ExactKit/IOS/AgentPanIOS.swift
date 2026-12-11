@@ -50,6 +50,8 @@ struct FingerReach {
     var invocation: PressPath?
     /// A native control in the reached node took the touch (`controlTakesTouch`).
     var consumed = false
+    /// The finger landed in UIKit's views of a controller the reached node hosts (`NodeView.landing(_:)`).
+    var inHostedController = false
     var presentationsOpen: Bool { path?.presentationsOpen ?? true }
 
     /// A touch's contact begins in `touchesBegan`, after `PointerRecognizer`
@@ -115,13 +117,22 @@ extension Agent {
         return offered ? .contested : .finger
     }
 
+    /// Whether `node` is hidden from pointer delivery. Ordinary hits exclude any hidden view or ancestor;
+    /// native projections (`projected: true`) hide their authored container (`hostHidden`) while UIKit draws
+    /// the control, so only detachment or author hiding (`display: none`, `fixedHidden`, disclosure) excludes them.
+    private static func isPointerHidden(_ node: NodeView, projected: Bool) -> Bool {
+        guard projected else { return node.isHiddenOrHiddenAncestor }
+        return node.window == nil || enclosing(node).contains(where: \.hiddenByAuthor)
+    }
+
     /// The pointer observer is independent of the pan recognizer, as for a
     /// real touch. Its nearest enabled owner may be a child of the pan node.
-    private static func pointerNode(from view: UIView) -> NodeView? {
+    private static func pointerNode(from view: UIView, projected: Bool = false) -> NodeView? {
         var current: UIView? = view
         var crossed = false
         while let v = current {
-            if let n = v as? NodeView, !n.disabled, !(crossed ? n.authoredInert : n.inert), !n.isHiddenOrHiddenAncestor,
+            if let n = v as? NodeView, !n.disabled, !(crossed ? n.authoredInert : n.inert),
+               !isPointerHidden(n, projected: projected),
                !n.handlers.isDisjoint(with: ["pointerdown", "pointermove", "pointerup", "pointercancel"]) { return n }
             // Through a `portal` mover's declaration, and a sheet's or a lifted popover's authored parents, as `MountRelay`
             let presenter = (v as? NodeView)?.presenter
@@ -135,9 +146,9 @@ extension Agent {
     /// The nodes a finger on `view` sends its `pointerdown` and `pointerup`
     /// to, as `PointerRecognizer` resolves a real touch's: from the innermost
     /// enabled node hearing the pointer up, each that hears either.
-    static func fingerPath(from view: UIView) -> [HeldNode] {
+    static func fingerPath(from view: UIView, projected: Bool = false) -> [HeldNode] {
         #if os(iOS)
-        return (pointerNode(from: view).map(PointerRecognizer.bubbling(from:)) ?? []).map(HeldNode.init)
+        return (pointerNode(from: view, projected: projected).map(PointerRecognizer.bubbling(from:)) ?? []).map(HeldNode.init)
         #else
         return [] // tvOS touches no node (PointerIOS.swift)
         #endif
@@ -201,9 +212,9 @@ extension Agent {
         }
         let at = point ?? windowPoint(.zero), held = Agent.heldPrefix(request)
         if lands { passingDown(at: at) }
-        let path = Agent.fingerPath(from: node) // after a handle's down, as `touchesBegan` resolves it
-        fingerPointer(.down, path, at: at, held: held)
-        fingerPointer(.up, path, at: at, held: held)
+        let path = Agent.fingerPath(from: node, projected: true) // after a handle's down, as `touchesBegan` resolves it
+        fingerPointer(.down, path, at: at, held: held, projected: true)
+        fingerPointer(.up, path, at: at, held: held, projected: true)
         return snapshot.live(in: presenter) != nil && !node.disabled && !node.inert && node.window != nil
     }
 
@@ -223,14 +234,15 @@ extension Agent {
     /// touch's: the down to each node still the tree's, enabled and hearing
     /// it, the up to each still the tree's (one its down disabled hears its
     /// release too), until a handler stops it; `held`, the modifiers.
-    func fingerPointer(_ kind: PointerKind, _ path: [HeldNode], at window: CGPoint, held: String = "") {
+    func fingerPointer(_ kind: PointerKind, _ path: [HeldNode], at window: CGPoint, held: String = "", projected: Bool = false) {
         let name = kind == .down ? "pointerdown" : kind == .cancel ? "pointercancel" : "pointerup"
         guard path.contains(where: { $0.live(in: presenter)?.handlers.contains(name) == true }) else { return }
         presenter.propagating {
             // Each resolved at its turn: a handler further in may have
             // removed a node, or the pool given its view to another.
             for snapshot in path {
-                guard let n = snapshot.live(in: presenter), n.handlers.contains(name), !n.isHiddenOrHiddenAncestor,
+                guard let n = snapshot.live(in: presenter), n.handlers.contains(name),
+                      !Agent.isPointerHidden(n, projected: projected),
                       kind == .up || kind == .cancel || !n.disabled else { continue }
                 if kind == .down || kind == .up {
                     let bubbled = snapshot.node !== path.first?.node
@@ -286,9 +298,8 @@ extension Agent {
 
     /// What a finger at `p` (a window point) on `hit` reaches, taken now.
     func fingerReach(_ hit: UIView, at p: CGPoint) -> FingerReach {
-        var n: UIView? = hit
-        while let cur = n, !(cur is NodeView) { n = cur.superview }
-        guard let node = n as? NodeView else { return FingerReach() }
+        let landing = NodeView.landing(hit)
+        guard let node = landing.node else { return FingerReach() }
         let local = node.local(p)
         let element = node.kind == "svg" && !node.inert ? presenter.svg?.target(node.id, at: local) : nil
         let run = element == nil && !node.disabled && !node.inert ? node.inlineActivationTarget(at: local) : nil
@@ -298,6 +309,7 @@ extension Agent {
         reach.layoutHit = LayoutHits.touched(hit, at: p)
         reach.lifetime = PressPath(from: node, presenter: presenter, trackOpenings: false)
         reach.consumed = node.controlTakesTouch(at: p)
+        reach.inHostedController = landing.inHostedController
         // An inline run or link takes the touch first: no press crosses then.
         if run == nil, href == nil, let action {
             reach.path = PressPath(from: node, to: action, presenter: presenter)
@@ -360,12 +372,11 @@ extension Agent {
            let row = presenter.groupedLists?.selectRadioRow(from: node, pressing: reach.action?.live(in: presenter)) {
             return ["pressed": Int(row), "delivery": "host-activation", "native": "grouped-list"]
         }
-        var f: UIView? = node
-        var took = false
         var handoff: PressHandoff?
         defer { handoff?.dispatched() }
-        while let cur = f {
-            if let node = cur as? NodeView, let field = (node.textArea as UIView?) ?? node.field {
+        // As `touchesEnded`: a finger that presses nothing in UIKit's views of a controller the node hosts leaves the focus
+        if reach.action != nil || !reach.inHostedController {
+            if let field = (node.textArea as UIView?) ?? node.field {
                 // A pill's press, as its tap recognizer takes a finger's (FieldAtoms.swift, LLP 1045.000 D7).
                 if let area = field as? TextArea, let hit = area.atom(at: area.convert(p, from: nil)) {
                     guard area.pressAtom(hit.range) else { return ["pressed": NSNull()] }
@@ -373,20 +384,11 @@ extension Agent {
                 }
                 handoff = presenter.beginPress(control: field)
                 if !field.isFirstResponder { _ = field.becomeFirstResponder() }
-                took = true; break
+            } else {
+                // The node settles the press's focus as a finger's does
+                handoff = node.focusForPress(target: reach.action?.live(in: presenter))
             }
-            // A node settles the press's focus as a finger's does
-            if let node = cur as? NodeView { handoff = node.focusForPress(target: reach.action?.live(in: presenter)); took = true; break }
-            // A native module's responder takes it, unless under `retainFocus`
-            if cur.canBecomeFirstResponder {
-                if !presenter.contextRetainsFocus(cur) { if !cur.isFirstResponder { _ = cur.becomeFirstResponder() }; took = true }
-                break
-            }
-            f = cur.superview
         }
-        // Nothing settled the focus, as in `focusForPress`: the text being
-        // edited loses it, and any other focus stays.
-        if !took, presenter.hasKeyboardEditor, !presenter.contextRetainsFocus(node) { presenter.endEditing() }
         guard reach.layoutHit?.isLive ?? true, reach.lifetime?.survivesFocus(in: presenter) ?? true else { return ["pressed": NSNull()] }
         // The press, its target checked after the focus's callbacks too.
         var pressed: Any = NSNull()
@@ -435,6 +437,32 @@ extension Agent {
         MainActor.assumeIsolated { HeldState.input(at: win.hitTest(p, with: nil)) } // the finger's accepted down: real input, which lets a held state go
         let scrollsX = (sv as? ScrollView)?.scrollsX ?? false, scrollsY = (sv as? ScrollView)?.scrollsY ?? true
         let o = sv.contentOffset
+        // Match UIKit's pan admission: no pan begins when the drag lies mostly along an axis the
+        // scroll view hides or has no range on, or where touch-action / input ownership refuses it.
+        let move = CGPoint(x: CGFloat(delta[0]), y: CGFloat(delta[1]))
+        let admitted: Bool = {
+            guard move != .zero else { return true }
+            let horizontal = abs(move.x) > abs(move.y)
+            if let scroll = sv as? ScrollView,
+               !scroll.admitsPan(velocity: .zero, translation: move, start: scroll.convert(p, from: nil), chain: false) {
+                return false
+            }
+            guard horizontal ? scrollsX : scrollsY else { return false }
+            let i = sv.adjustedContentInset
+            let range = horizontal
+                ? sv.contentSize.width + i.left + i.right - sv.bounds.width
+                : sv.contentSize.height + i.top + i.bottom - sv.bounds.height
+            #if os(iOS)
+            let hasRefresh = sv.refreshControl != nil
+            #else
+            let hasRefresh = false
+            #endif
+            return range > 0.5 || (horizontal ? sv.alwaysBounceHorizontal : (sv.alwaysBounceVertical || hasRefresh))
+        }()
+        if !admitted {
+            return ["tapped": Int(v.id), "at": [Agent.r2(start.x), Agent.r2(start.y)], "scrolledBy": [0.0, 0.0],
+                    "delivery": "recognized", "native": "scroll", "refreshed": false]
+        }
         // A drag ends a smooth correction, as a wheel does (LLP 1070.000 §11).
         if let owner = sv.superview as? NodeView, presenter.collections.animating.contains(owner.id) { presenter.collections.animationEnded(owner.id, dragging: true) }
         let held = HeldNode(v), generation = session.generation

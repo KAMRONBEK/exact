@@ -216,6 +216,43 @@ class LayersTest {
         assertEquals(0, recorded)
     }
 
+    @Test fun aRowDrawingALayerRefillsDiscardedLayerNestedLayerAndSlots() {
+        val recorded = ArrayList<Int>()
+        val refilledSlots = ArrayList<Int>()
+        var child: RenderNode? = null
+        val layers = Layers({ node, _, _, _, _, _ ->
+            recorded.add(if (node === child) 2 else 1)
+            node.beginRecording(); node.endRecording()
+        })
+        val parent = layers.node(1); child = layers.node(2)
+        // Outer layer draws child layer 2 via op 29.
+        val parentWords = identityLayer() + intArrayOf(29, 2)
+        layers.set(1, IntBuffer.wrap(parentWords), 0, parentWords.size)
+        layers.set(2, IntBuffer.wrap(layerWords), 0, layerWords.size)
+        parent.beginRecording(); parent.endRecording()
+        child!!.beginRecording(); child!!.endRecording()
+        layers.inRow(1, 10)
+        layers.inRow(1, 20)
+        // Row 10 frees and HWUI discards both layers before row 20 (already recorded) is drawn.
+        layers.rowGone(10)
+        parent.discardDisplayList(); child!!.discardDisplayList()
+        assertFalse(parent.hasDisplayList()); assertFalse(child!!.hasDisplayList())
+        layers.refill(20) { refilledSlots.add(it) }
+        assertTrue(parent.hasDisplayList()); assertTrue(child!!.hasDisplayList())
+        assertEquals(listOf(1, 2), recorded)
+        assertEquals(listOf(1, 2), refilledSlots)
+        // A second draw when display lists are live does not re-record layers, while still checking layer slots.
+        refilledSlots.clear()
+        layers.refill(20) { refilledSlots.add(it) }
+        assertEquals(listOf(1, 2), recorded)
+        assertEquals(listOf(1, 2), refilledSlots)
+        // Once row 20 is also freed, refilling it does nothing.
+        layers.rowGone(20)
+        parent.discardDisplayList()
+        layers.refill(20) { refilledSlots.add(it) }
+        assertFalse(parent.hasDisplayList())
+    }
+
     private fun identityLayer(
         dashWord: Int = -1,
         tx: Float = 0f,

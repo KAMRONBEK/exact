@@ -84,7 +84,7 @@ extension NodeView {
             }
             let press = { [weak self, weak offeredBy] (expected: UInt32?) in
                 guard let self, let (node, id, _) = currentTarget(), expected == nil || expected == id, let presenter = self.presenter else { return false }
-                let focusBefore = self.focusedActionID
+                let focusBefore = self.focusedActionID, incarnation = self.incarnation // the press may renew it (`still`)
                 if id == node.id { presenter.press(id) }
                 else if !node.activateInline(id) { return false }
                 let focusAfter = self.focusedActionID
@@ -96,7 +96,7 @@ extension NodeView {
                     restore = responder == nil || responder === self.window
                 }
                 #endif
-                if restore, self.id == ownerID, presenter.views[self.id] === self {
+                if restore, self.id == ownerID, self.still(incarnation) {
                     #if os(macOS)
                     let source = run.flatMap(presenter.inlineKeyView) ?? presenter.keyView(of: self)
                     self.window?.makeFirstResponder(source.acceptsFirstResponder ? source : nil)
@@ -113,10 +113,14 @@ extension NodeView {
                 return true
             }
             #if os(macOS)
-            let action = ReferencedAction(name: name) {
-                guard let accepted = currentTarget()?.id else { return false }
+            let action = ReferencedAction(name: name) { [weak self] in
+                guard let target = currentTarget(), let incarnation = self?.incarnation else { return false }
                 // Updating a control's AX properties inside AppKit's action callback can fail the client's request.
-                DispatchQueue.main.async { _ = press(accepted) }
+                // A list may renew this row, or the target's, for another item before then.
+                let accepted = target.id, owner = target.node, targetIncarnation = owner.incarnation
+                DispatchQueue.main.async { [weak owner] in
+                    if self?.incarnation == incarnation, owner?.still(targetIncarnation) == true { _ = press(accepted) }
+                }
                 return true
             }
             #else
@@ -208,6 +212,108 @@ extension NodeView {
 }
 
 #if os(macOS)
+extension NodeView {
+    /// Clears AppKit accessibility attributes left behind by a previous role
+    /// when a node's role changes or is removed at runtime.
+    private func clearRoleAccessibilityValues(subrole: Bool = true, value: Bool = true, range: Bool = true, button: Bool = true) {
+        if subrole, accessibilitySubrole() != nil { setAccessibilitySubrole(nil) }
+        if value, accessibilityValue() != nil { setAccessibilityValue(nil) }
+        if range {
+            if accessibilityMinValue() != nil { setAccessibilityMinValue(nil) }
+            if accessibilityMaxValue() != nil { setAccessibilityMaxValue(nil) }
+            if accessibilityValueDescription() != nil { setAccessibilityValueDescription(nil) }
+        }
+        if button {
+            if accessibilityURL() != nil { setAccessibilityURL(nil) }
+            if isAccessibilitySelected() { setAccessibilitySelected(false) }
+        }
+    }
+
+    /// What VoiceOver reaches, as the web's accessibility tree and iOS's
+    /// traits have it: a pressable is a button — a link, checkbox, radio,
+    /// switch or menu item when its role says so — a labelled image (or
+    /// `role="img"`, an svg's) an image, and a `group`, `radiogroup`, `menu`
+    /// or `menubar` a container of its children
+    /// (`containerRoles`). Headings are paragraphs (`updateTextAccessibility`); names
+    /// come from `syncAccessibility`.
+    func updateRoleAccessibility() {
+        let role = props["accessibilityRole"]
+        let declaresActions = props["accessibilityActions"].map { !Self.idRefs($0).isEmpty } ?? false
+        if !declaresActions { lastAccessibilityWrite.actionGroup = false }
+        let hadElement = super.isAccessibilityElement()
+        // A role over a paragraph writes over its text's (`updateTextAccessibility`).
+        if actsAsButton { lastAccessibilityWrite.text = nil
+            setAccessibilityElement(true)
+            if let checked = checkedRole { setAccessibilityChecked(checked.role, checked.state) }
+            else { setAccessibilityToggle(pressedState, else: buttonRole) }
+            // A link's `AXURL` is its `href`, as a run's is (X78).
+            let url = role == "link" ? linkDestination.flatMap { URL(string: $0) } : nil
+            if accessibilityURL() != url { setAccessibilityURL(url) }
+            setAccessibilitySelected(props["accessibilitySelected"] == "true")
+            if hadElement { clearRoleAccessibilityValues(subrole: false, value: false, button: false) }
+        } else if kind == "image" || role == "img" { lastAccessibilityWrite.text = nil
+            let labelled = authoredLabel != nil
+            setAccessibilityElement(labelled)
+            setAccessibilityRole(labelled ? .image : nil)
+            if hadElement { clearRoleAccessibilityValues() }
+        } else if let container = role.flatMap({ Self.containerRoles[$0] }) { lastAccessibilityWrite.text = nil
+            setAccessibilityElement(true)
+            if accessibilityRole() != container { setAccessibilityRole(container) }
+            if hadElement { clearRoleAccessibilityValues() }
+        } else if let subrole = groupSubrole.map(NSAccessibility.Subrole.init(rawValue:)) { lastAccessibilityWrite.text = nil
+            // A live-region, dialog or region role as WebKit serves it (Core-AAM): a
+            // group whose subrole is the role, named only by its author, a
+            // paragraph's words its children (`textAccessibilityChildren`).
+            setAccessibilityElement(!(isParagraph && allWordsAriaHidden))
+            if accessibilityRole() != .group { setAccessibilityRole(.group) }
+            if accessibilitySubrole() != subrole { setAccessibilitySubrole(subrole) }
+            let hadValue = isParagraph && accessibilityValue() != nil
+            if hadElement { clearRoleAccessibilityValues(subrole: false) }
+            if hadValue { setAccessibilityLabel(props["accessibilityLabel"]) }
+        } else if let range = rangeRole { lastAccessibilityWrite.text = nil
+            // A range role is one element, its value between its bounds and
+            // its `aria-valuetext` the description, as WebKit serves a drawn
+            // one (LLP 1116 D8). Only a change is written: each posts.
+            // A meter names the authored view for VoiceOver. It has no native gauge to tint.
+            let axRole: NSAccessibility.Role = ["slider": .slider, "meter": .levelIndicator, "scrollbar": .scrollBar, "spinbutton": .incrementor][range] ?? .progressIndicator
+            setAccessibilityElement(true)
+            if accessibilityRole() != axRole { setAccessibilityRole(axRole) }
+            let n = rangeNumbers
+            let now = n.map { NSNumber(value: $0.now) }, low = n?.min.map { NSNumber(value: $0) }, high = n?.max.map { NSNumber(value: $0) }
+            if (accessibilityValue() as? NSNumber) != now { setAccessibilityValue(now) }
+            if (accessibilityMinValue() as? NSNumber) != low { setAccessibilityMinValue(low) }
+            if (accessibilityMaxValue() as? NSNumber) != high { setAccessibilityMaxValue(high) }
+            let text = props["accessibilityValueText"].flatMap { $0.isEmpty ? nil : $0 }
+            if accessibilityValueDescription() != text { setAccessibilityValueDescription(text) }
+            if hadElement { clearRoleAccessibilityValues(value: false, range: false) }
+        } else if let table = tableRole { lastAccessibilityWrite.text = nil
+            // A table's or a description list's element (`TableAccessibility`).
+            setAccessibilityElement(true)
+            if accessibilityRole() != table.role { setAccessibilityRole(table.role) }
+            if accessibilitySubrole() != table.subrole { setAccessibilitySubrole(table.subrole) }
+            if hadElement { clearRoleAccessibilityValues(subrole: false) }
+        } else if !isParagraph, field == nil, textArea == nil, kind == "view",
+                  (declaresActions && (hasReferencedAction() || lastAccessibilityWrite.actionGroup)) || authoredRoleDescription != nil {
+            setAccessibilityElement(true)
+            // The stored role: both of this view's own getters answer button for a grip.
+            if super.accessibilityAttributeValue(.role) as? String != NSAccessibility.Role.group.rawValue { setAccessibilityRole(.group) }
+            if hadElement { clearRoleAccessibilityValues() }
+            if declaresActions { lastAccessibilityWrite.actionGroup = true }
+            let name = accessibleName
+            if accessibilityLabel() != name { setAccessibilityLabel(name) }
+        } else if !isParagraph, hadElement {
+            // None of these roles now (one removed at runtime): a plain view
+            // again, as a new one is, without the role's subrole or values.
+            // A paragraph is reset by `updateTextAccessibility`.
+            setAccessibilityElement(false)
+            setAccessibilityRole(nil)
+            clearRoleAccessibilityValues()
+        } else if isParagraph, hadElement, lastAccessibilityWrite.text == nil {
+            clearRoleAccessibilityValues(subrole: false, value: false)
+        }
+    }
+}
+
 /// What `Presenter.tellLanding` tells VoiceOver on the turn after a commit.
 struct VoiceOverLanding {
     var scheduled = false

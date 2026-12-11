@@ -50,8 +50,10 @@ for (const engine of ['chromium', 'firefox', 'webkit']) test(`${engine}: a compo
       const [direct, wrapped] = await page.evaluate(height => {
         const route = document.getElementById('first');
         route.innerHTML = `<header><h2>Edit</h2><button>Save</button></header><div style="overflow:auto"><div style="height:${height}px">Content</div></div>`;
+        project();
         const direct = layout(route);
         route.innerHTML = `<div style="display:flex;flex-direction:column">${route.innerHTML}</div>`;
+        project();
         return [direct, layout(route)];
       }, height);
       expect(direct.reachable).toBe(true);
@@ -90,6 +92,7 @@ for (const [bodyHeight, bodyWrapped] of [[null, false], [2000, false], [200, fal
             ? '<header><h2>Sheet</h2></header><button>Open</button><div></div>'
             : `<header><h2>Dialog</h2><button style="margin-bottom:0">Save</button></header><div style="${bodyStyle}"><div style="height:${bodyHeight}px">Content</div></div>`;
           if (bodyWrapped) route.innerHTML = `<div style="display:flex;flex-direction:column">${route.innerHTML}</div>`;
+          project();
           settle();
           const action = route.querySelector('header button');
           const naturalHeight = bodyHeight === null ? Infinity : 20 + bodyHeight + outer + route.querySelector('h2').getBoundingClientRect().height + action.getBoundingClientRect().height + parseFloat(getComputedStyle(action).marginTop);
@@ -221,6 +224,7 @@ for (const [below, above] of [[508, 308], [308, 508], [308, 309], [308, 308.4]])
         // A dialog that tall alone, which over a sheet stands shorter by twice the stack's offset.
         const dialog = (route, height) => {
           route.innerHTML = '<header><h2>Dialog</h2><button>Save</button></header><div style="height:200px"></div>';
+          if (route.getAttribute('data-exact-dialog-frame') !== 'route') project();
           const alone = route.getBoundingClientRect().height + 2 * parseFloat(getComputedStyle(route).getPropertyValue('--exact-sheet-stack-offset'));
           route.lastElementChild.style.height = `${200 + height - alone}px`;
         };

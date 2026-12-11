@@ -7,6 +7,19 @@ impl Kernel {
         self.epoch
     }
 
+    /// Bumps on any commit that can change `handoff::pair_routes` (creating,
+    /// destroying, reparenting, reordering, re-displaying, or changing a
+    /// `sharedElement` prop) and on [`Kernel::reset`].
+    pub fn shared_element_epoch(&self) -> u64 {
+        self.shared_element_epoch
+    }
+
+    /// Monotonic count of commits that changed the displayed `value` of `key`
+    /// (`bound_field_value` for text inputs, raw `PropId::Value` otherwise).
+    pub fn value_revision(&self, key: NodeKey) -> u64 {
+        self.value_revisions.get(&key).copied().unwrap_or(0)
+    }
+
     /// What moves whenever a trial measure (`Kernel::measure_block`) could
     /// answer differently: the incarnation, the epoch (a commit that changed
     /// something) and the layout publications. A host that keeps measures
@@ -25,6 +38,7 @@ impl Kernel {
     /// Continue a session's commit sequence in a replacement kernel (LLP 1029.000.002 D10).
     pub fn continue_epoch(&mut self, previous: u64) {
         self.epoch = self.epoch.max(previous);
+        self.shared_element_epoch = self.shared_element_epoch.max(previous);
     }
 
     /// Restore the host's previous scale report after a refused update, including
@@ -214,6 +228,63 @@ impl Kernel {
         );
         let mut reading = self.translates_reading_change(&now, &next);
         reading.next().is_some()
+    }
+
+    /// Whether `env` in place of the environment moves the viewport basis read
+    /// by any live node's non-translate viewport length (dimension, object
+    /// position, grid track, or relative style/look row).
+    pub fn reads_viewport_change(&self, env: &Env) -> bool {
+        let old = self.arena.env();
+        let old_vp = old
+            .screen
+            .unwrap_or((old.viewport_width, old.viewport_height));
+        let new_vp = env
+            .screen
+            .unwrap_or((env.viewport_width, env.viewport_height));
+        if old_vp == new_vp {
+            return false;
+        }
+        let dim = |d: &Dimension| match d {
+            Dimension::Viewport(u, _) => !u.is_container() && u.basis(old) != u.basis(env),
+            Dimension::Compare(c) => c.reads_viewport_change(old, env),
+            _ => false,
+        };
+        let relative = |rel: &crate::style::relative::Relative| {
+            rel.iter_specs().any(|(_, spec)| {
+                !matches!(spec, crate::style::relative::LengthSpec::Translate(_))
+                    && spec.reads_viewport_change(old, env)
+            })
+        };
+        self.arena.iter_live().any(|slot| {
+            let style = self.arena.style(slot);
+            if relative(&style.relative)
+                || self
+                    .arena
+                    .looks(slot)
+                    .iter()
+                    .any(|(_, p)| relative(&p.relative))
+            {
+                return true;
+            }
+            style.mask.iter().any(|id| match style.get(id) {
+                RowValue::Dimension(d) => dim(&d),
+                RowValue::ObjectPosition(p) => {
+                    dim(&p.x)
+                        || dim(&p.y)
+                        || p.calculations()
+                            .into_iter()
+                            .flatten()
+                            .any(|c| c.reads_viewport_change(old, env))
+                }
+                _ => match id {
+                    StyleId::GridTemplateColumns => {
+                        style.rare.grid_template_columns.reads_viewport()
+                    }
+                    StyleId::GridTemplateRows => style.rare.grid_template_rows.reads_viewport(),
+                    _ => false,
+                },
+            })
+        })
     }
 
     /// The resolved `PressTranslate` of each node whose `:active translate`
@@ -447,7 +518,11 @@ impl Kernel {
         } else {
             Vec::new()
         };
-        self.arena.set_env(env);
+        if only_keyboard_inset {
+            self.arena.set_keyboard_inset_env(env);
+        } else {
+            self.arena.set_env(env);
+        }
         self.arena.set_translate_viewport(next_tr_basis);
         let users: Vec<u32> = if only_keyboard_inset {
             self.arena

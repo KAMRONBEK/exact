@@ -49,6 +49,8 @@ const presenceRead = (store, op, name) => {
 
 // `body`: a page Blob a fetch sends (op 1), posted with its request for the page to read (module-glue.js `run`).
 self.__exact_host = (op, name, value, body) => {
+  // The runtime's own journal lines reach the page's log queue (LLP 1097 D8).
+  if (op === 13) { self.postMessage({ op: 'journal', line: String(name) }); return '1'; }
   // The runner's clock as the turn was dispatched: when a timer armed now is due; none outside a turn.
   if (op === 21) return context?.clock === undefined ? undefined : String(context.clock);
   // The prelude asks at load whether this host has a local listener (LLP 1133.005), is baking, or is dev.

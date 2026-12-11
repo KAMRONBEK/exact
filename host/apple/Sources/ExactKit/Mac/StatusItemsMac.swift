@@ -132,7 +132,8 @@ final class StatusItemHost: NSObject {
         node.isHidden = true
         guard let button = item.button else { return }
         button.tag = Int(node.id)
-        let label = presenter.menus.title(of: node)
+        let drawn = presenter.menus.title(of: node)
+        let spoken = node.accessibleName
         let imageKey = presenter.menus.imageKey(of: node)
         if images[node.id] != imageKey {
             images[node.id] = imageKey
@@ -146,10 +147,11 @@ final class StatusItemHost: NSObject {
         }
         // Guard AppKit writes: redundant assignments trigger NSStatusItem
         // replicant redraws on every batch (LLP 1156.007 §5.1).
-        let title = button.image == nil ? label : ""
+        let title = button.image == nil ? drawn : ""
         if button.title != title { button.title = title }
-        if button.toolTip != label { button.toolTip = label }
-        if button.accessibilityLabel() != label { button.setAccessibilityLabel(label) }
+        if button.toolTip != drawn { button.toolTip = drawn }
+        if button.accessibilityLabel() != spoken { button.setAccessibilityLabel(spoken) }
+        if button.accessibilityTitle() != spoken { button.setAccessibilityTitle(spoken) }
         if button.appearsDisabled != node.disabled { button.appearsDisabled = node.disabled }
         // A menu AppKit opens on the click, filled from the rows then; a
         // disabled item has neither menu nor press.

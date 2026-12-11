@@ -2,7 +2,9 @@
 //! root, so a misspelled or mistyped argument is reported at its call site
 //! rather than inside the component it was substituted into.
 
-use super::{checks, err, infer, ComponentTypes, Ref, Scope, Sink, Ty, TypeError, Types};
+use super::{
+    checks, err, err_if_unknown, infer, ComponentTypes, Ref, Scope, Sink, Ty, TypeError, Types,
+};
 use contract_syntax::{Attr, Component, Expr, File, Node, Span};
 use std::collections::BTreeSet;
 
@@ -310,11 +312,11 @@ fn walk_use(
                     let Some(arg) = args.iter().find(|a| a.name == p.name) else {
                         // At a use the root expands, a missing prop is expansion's refusal.
                         if actions {
-                            errors.sink.push(TypeError {
-                                id: "type-missing-prop",
-                                message: target_c.missing_props_message(args),
-                                span: *span,
-                            });
+                            errors.sink.push(TypeError::rejected(
+                                "type-missing-prop",
+                                target_c.missing_props_message(args),
+                                *span,
+                            ));
                         }
                         continue;
                     };
@@ -365,7 +367,8 @@ fn walk_use(
             } => {
                 let lt = infer(list, scope, &types.shapes)?;
                 let Ty::List(item) = lt else {
-                    return err(
+                    return err_if_unknown(
+                        &lt,
                         "type-each-list",
                         format!("`for` needs a list, given `{lt}`"),
                         list.span(),
@@ -383,7 +386,8 @@ fn walk_use(
             } => {
                 let st = infer(subject, scope, &types.shapes)?;
                 let Ty::Option(item) = st else {
-                    return err(
+                    return err_if_unknown(
+                        &st,
                         "type-match-subject",
                         format!("`match` needs an option, given `{st}`"),
                         subject.span(),
@@ -556,6 +560,67 @@ pub(crate) fn routes_owner(e: &mut TypeError, file: &File) {
         let first = &first.name;
         e.message.push_str(&format!(
             "; `routes {slot}` belongs to the file's first component, `{first}`: if `{first}` is a helper, move it below the component the app starts from"
+        ));
+    }
+}
+
+/// A bare read or call of a name listed on an enclosing `slot` in its fill:
+/// a `slot` hands listed names only to an `inject`, never directly into the
+/// fill's scope.
+pub(crate) fn slot_exposure_hint(e: &mut TypeError, file: &File) {
+    let name = match e.id {
+        "type-unknown-name" => e
+            .message
+            .strip_prefix("unknown name `")
+            .and_then(|rest| rest.split('`').next()),
+        "type-unknown-function" => e
+            .message
+            .strip_prefix('`')
+            .and_then(|rest| rest.split("` is not in the stdlib roster").next()),
+        "type-handler-action" => e
+            .message
+            .strip_prefix('`')
+            .and_then(|rest| rest.split("` is an action of ").next()),
+        _ => None,
+    };
+    let Some(name) = name else {
+        return;
+    };
+    let suppliers: Vec<&str> = file
+        .components
+        .iter()
+        .filter(|c| c.exposes.iter().any(|b| b.name == name))
+        .map(|c| c.name.as_str())
+        .collect();
+    if suppliers.is_empty() {
+        return;
+    }
+    let has_site = |node: &Node| {
+        node.exprs().flat_map(Expr::walk).any(|expr| match expr {
+            Expr::Ident(ident, span) | Expr::Call(ident, _, span) => {
+                ident == name && *span == e.span
+            }
+            _ => false,
+        })
+    };
+    let group = file.components.iter().find_map(|c| {
+        Node::walk_with(&c.view, None::<&str>, |node, around| {
+            let inner = match node {
+                Node::Use { name: used, .. } if suppliers.iter().any(|s| s == used) => {
+                    Some(used.as_str())
+                }
+                _ => *around,
+            };
+            [Some(inner), Some(inner)]
+        })
+        .find_map(|(node, around)| {
+            let group = around?;
+            has_site(node).then_some(group)
+        })
+    });
+    if let Some(group) = group {
+        e.message.push_str(&format!(
+            "; `{group}`'s `slot` hands `{name}` only to an `inject`: use it in a component that declares `inject` for `{name}`"
         ));
     }
 }

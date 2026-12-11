@@ -16,8 +16,9 @@ use build_advice::compile_path_all_warned_with;
 pub mod controls;
 pub use build_advice::{
     compile_frame_with_warnings, compile_path_advised, compile_path_for_target_with_warnings,
-    compile_path_in_app_with_warnings, compile_web_js, information, resource_clock_warnings,
-    surface_findings, warning_rank, web_only, web_only_line, web_only_said, Advised,
+    compile_path_in_app_with_warnings, compile_web_js, compile_web_js_details, information,
+    resource_clock_warnings, surface_findings, warning_rank, web_only, web_only_line,
+    web_only_said, Advised, WebJsDetails,
 };
 
 mod activities;
@@ -108,7 +109,7 @@ pub(crate) fn observed_read_to_string(path: &Path) -> std::io::Result<String> {
     observe_file(path);
     std::fs::read_to_string(path)
 }
-pub use contract_lower::vocab::collection_edge_refusal;
+pub use contract_lower::vocab::{collection_edge_refusal, collection_visible_range_refusal};
 use contract_lower::{Profile, SourceOutput};
 pub use contract_types::strings::Strings;
 /// The data seam, re-exported for an app's build script: the bake asks the
@@ -189,9 +190,10 @@ impl std::fmt::Display for BakeError {
                  the refusal in the source (`e.code === 'bake'` in TypeScript) and answer a \
                  placeholder; every host asks the source again at launch"
             ),
-            BakeError::Runner(RunnerError::Plan(e @ exact_plan::PlanError::BadCount { .. })) => {
-                write!(f, "{e}")
-            }
+            BakeError::Runner(RunnerError::Plan(
+                e @ (exact_plan::PlanError::BadCount { .. }
+                | exact_plan::PlanError::SiteTooDeep { .. }),
+            )) => write!(f, "{e}"),
             BakeError::Runner(e) => write!(f, "{e:?}"),
             BakeError::Lint { id, message, .. } => write!(f, "[{id}] {message}"),
         }
@@ -303,28 +305,33 @@ macro_rules! from_pass {
         }
     };
 }
-from_pass!(contract_syntax::SyntaxError, "syntax");
-from_pass!(contract_types::TypeError, "types");
-impl From<contract_analyze::AnalyzeError> for CompileError {
-    fn from(error: contract_analyze::AnalyzeError) -> Self {
-        Self {
-            pass: "analyze",
-            id: error.id.into(),
-            message: error.message,
-            span: error.span,
-            file: None,
-            related: error
-                .related
-                .into_iter()
-                .map(|related| RelatedLocation {
-                    span: related.span,
+macro_rules! from_pass_related {
+    ($ty:path, $pass:expr) => {
+        impl From<$ty> for CompileError {
+            fn from(error: $ty) -> Self {
+                Self {
+                    pass: $pass,
+                    id: error.id.into(),
+                    message: error.message,
+                    span: error.span,
                     file: None,
-                    note: related.note,
-                })
-                .collect(),
+                    related: error
+                        .related
+                        .into_iter()
+                        .map(|related| RelatedLocation {
+                            span: related.span,
+                            file: None,
+                            note: related.note,
+                        })
+                        .collect(),
+                }
+            }
         }
-    }
+    };
 }
+from_pass_related!(contract_syntax::SyntaxError, "syntax");
+from_pass!(contract_types::TypeError, "types");
+from_pass_related!(contract_analyze::AnalyzeError, "analyze");
 from_pass!(contract_lower::LowerError, "lower");
 /// A source text's components' `param.` names as their tokens (LLP 1121
 /// D15), as the loader writes them for a file; a text with no path is
@@ -677,19 +684,7 @@ pub fn compile_watch(app: &Path, entry: &manifest::WatchEntry) -> Result<Plan, V
             .map(|e| sources.resolve(e))
             .collect::<Vec<_>>()
     })?;
-    if file.components.first().map(|c| c.name.as_str()) != Some(entry.component.as_str()) {
-        return Err(vec![CompileError {
-            pass: "watch",
-            id: "watch-component".to_owned(),
-            message: format!(
-                "app.json's watch.component is `{}`, which is not the first component of {}; make it the first, or name the first",
-                entry.component, entry.source
-            ),
-            span: Span::default(),
-            file: Some(path.clone().into_boxed_path()),
-            related: Box::default(),
-        }]);
-    }
+    watch::check_component(&file, &path, entry).map_err(|e| vec![e])?;
     compile_path_warned(
         &path,
         &src,
@@ -848,9 +843,17 @@ fn compile_path_checked(
     )
 }
 
+pub(crate) struct WebJsCapture {
+    pub(crate) want_graph: bool,
+    pub(crate) entry_app: Option<PathBuf>,
+    pub(crate) graph: Option<SourceGraph>,
+    pub(crate) entries: Option<Result<std::collections::BTreeMap<String, snapshot::Entry>, String>>,
+}
+
 enum CompileCapture<'a> {
     Swift(&'a mut Option<String>),
     Watch(rerun::WatchOutput),
+    WebJs(&'a mut WebJsCapture),
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -871,8 +874,25 @@ fn compile_path_warned(
     // A file's syntax refusals do not stop the passes after it: they check
     // what parsed, and the refusals lead what they report (`Refused::join`).
     let mut refused = sources::Refused::default();
-    let loaded = sources::load_partial_with(path, src, &app_root, &mut refused, None, frame);
+    let loaded = sources::load_partial_with(
+        path,
+        src,
+        &app_root,
+        Some(&manifest.dir),
+        &mut refused,
+        None,
+        frame,
+    );
     let mut own = Vec::new();
+    let mut web_capture = None;
+    let capture = match capture {
+        Some(CompileCapture::WebJs(slot)) => {
+            web_capture = Some(slot);
+            None
+        }
+        other => other,
+    };
+    let mut entry_loaded: Option<(PathBuf, File, Vec<PathBuf>)> = None;
     let compiled = loaded.and_then(|(file, sources)| {
         let watch = match capture {
             Some(CompileCapture::Swift(output)) => {
@@ -882,6 +902,31 @@ fn compile_path_warned(
             Some(CompileCapture::Watch(output)) if refused.errors.is_empty() => Some(output),
             _ => None,
         };
+        if let Some(slot) = web_capture.as_deref_mut() {
+            if slot.want_graph {
+                slot.graph = Some(sources::graph_from_loaded(path, &app_root, &file, &sources));
+            }
+            if frame.is_none() && refused.errors.is_empty() {
+                if let Some(app_dir) = slot.entry_app.as_deref() {
+                    let same_entry = app_dir
+                        .canonicalize()
+                        .ok()
+                        .zip(path.canonicalize().ok())
+                        .is_some_and(|(a, p)| a.join("app.contract") == p);
+                    if same_entry
+                        && Manifest::read(app_dir).is_ok_and(|m| snapshot::has_entries(&m))
+                    {
+                        let mut paths = sources.paths().to_vec();
+                        if let Some(first) = paths.first_mut() {
+                            if let Ok(canon) = path.canonicalize() {
+                                *first = canon;
+                            }
+                        }
+                        entry_loaded = Some((app_dir.to_path_buf(), file.clone(), paths));
+                    }
+                }
+            }
+        }
         let selection = warned.as_ref().map(|_| {
             manifest.warning_selection(
                 usize::MAX,
@@ -905,6 +950,22 @@ fn compile_path_warned(
             &mut refused,
         )
     });
+    if compiled.is_ok() && refused.errors.is_empty() {
+        if let (Some(slot), Some((app_dir, file, paths))) = (web_capture, entry_loaded) {
+            let compiled_entries = Manifest::read(&app_dir).and_then(|m| {
+                snapshot::compile_entries_loaded(&app_dir, &m, Some((file, paths))).map_err(
+                    |errors| {
+                        errors
+                            .iter()
+                            .map(ToString::to_string)
+                            .collect::<Vec<_>>()
+                            .join("\n")
+                    },
+                )
+            });
+            slot.entries = Some(compiled_entries);
+        }
+    }
     // A warning about a program some of which was refused may be about what
     // is missing: none is said until the syntax is whole.
     if let Some(warned) = warned.filter(|_| refused.errors.is_empty()) {
@@ -931,23 +992,30 @@ fn compile_loaded(
     if let Some((selection, _)) = warned {
         debug_assert_eq!(Some(selection.targets()), manifest.targets.get().copied());
     }
-    let views = native::check(&file, app_root, profile, &sources, &mut refused.data_words)?;
+    let manifest_dir = &manifest.dir;
+    let views = native::check(
+        &file,
+        manifest_dir,
+        profile,
+        &sources,
+        &mut refused.data_words,
+    )?;
     let _declared = contract_lower::DeclaredViews::set(
         (views.iter())
             .map(|v| (v.tag.clone(), v.declared.clone()))
             .collect(),
     );
     let components = sources.frame_components.as_deref();
-    picker::check(&file, Some(app_root))
-        .and(orientationlock::check(&file, Some(app_root)))
-        .and(snapshot::placed::check(&file, app_root, components))
+    picker::check(&file, Some(manifest_dir))
+        .and(orientationlock::check(&file, Some(manifest_dir)))
+        .and(snapshot::placed::check(&file, manifest_dir, components))
         .map_err(|all| {
             all.into_iter()
                 .map(|e| sources.resolve(e))
                 .collect::<Vec<_>>()
         })?;
     // Surface findings join the compile's own refusals; neither hides the other.
-    let surface: Vec<CompileError> = match surfaces.then(|| surface::arguments(app_root)) {
+    let surface: Vec<CompileError> = match surfaces.then(|| surface::arguments(manifest_dir)) {
         Some(declared) => match declared.map_err(|e| vec![e])? {
             Some(declared) => contract_analyze::check_surface_arguments(&file, &declared)
                 .err()
@@ -964,13 +1032,13 @@ fn compile_loaded(
         CompileError::distinct(all, MAX_DIAGNOSTICS)
     };
     retained::keep_paths(sources.paths());
-    let strings = strings::load(app_root, path).map_err(joined)?;
+    let strings = strings::load(manifest_dir, path).map_err(joined)?;
     let mut own = match warned {
-        Some(_) => grants::check(&file, app_root, strings.as_deref()),
+        Some(_) => grants::check(&file, manifest_dir, strings.as_deref()),
         None => Vec::new(),
     };
     if warned.is_some() {
-        own.extend(shortcut_warnings(&file, app_root));
+        own.extend(shortcut_warnings(&file, manifest_dir));
         let fallbacks = contract_lower::var_tokens::fallback_warning(&sources.var_fallbacks);
         own.extend(fallbacks.map(CompileError::warning));
         let undeclared = contract_lower::var_tokens::undeclared_warning(&sources.var_undeclared);
@@ -980,7 +1048,8 @@ fn compile_loaded(
         &file,
         contract_lower::Roots {
             assets: Some(app_root),
-            manifest: Some(&manifest.dir),
+            assets_real: sources.real_dir.as_deref(),
+            manifest: Some(manifest_dir),
         },
         strings,
         mapped,
@@ -1007,7 +1076,7 @@ fn compile_loaded(
         )
     })?;
     if !surface.is_empty() {
-        return Err(surface);
+        return Err(CompileError::distinct(surface, MAX_DIAGNOSTICS));
     }
     let placed = package_views::placed(&plan);
     for v in views.iter().filter(|v| placed.contains(&v.tag)) {
@@ -1020,8 +1089,8 @@ fn compile_loaded(
             &v.agent,
         );
     }
-    native::implementation_imports(path, app_root, &mut plan)?;
-    reach::from_manifest(path, manifest, &file, &mut plan)?;
+    native::implementation_imports(path, manifest_dir, &mut plan)?;
+    reach::from_manifest(path, manifest, profile, &file, &mut plan)?;
     declaration::origin::check_plan(Some(path), &plan)?;
     Ok((plan, sites.map(|sites| SourceMap::new(sites, sources))))
 }
@@ -1134,7 +1203,7 @@ fn compile_file_warned(
         .and_then(|built| {
             // A component nothing uses is not lowered; its literal values
             // are checked as the lint checks them (LLP 1156.005 D3).
-            let unused = contract_lower::lint_unused(file, &checked.types.shapes);
+            let unused = contract_lower::lint_unused(file, &checked.types);
             if !unused.is_empty() {
                 return Err(each(unused, |e| e));
             }
@@ -1382,10 +1451,15 @@ fn first_frame<D: DataSource>(
     surface::shape(plan)?;
     // The bake answers `presented` false: no picture of it was presented.
     let was = exact_runner::page::set_awaits_present(true);
+    let kernel = if answered {
+        Kernel::with_monospace()
+    } else {
+        Kernel::with_monospace_on_demand()
+    };
     let runner = Runner::boot_with_delivery(
         plan.clone(),
         data,
-        Kernel::with_monospace(),
+        kernel,
         None,
         Vec::new(),
         delivery,

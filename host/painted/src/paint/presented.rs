@@ -205,7 +205,7 @@ impl Presented {
                 .is_some_and(|m| m.singular || m.matrix[..4] != [1., 0., 0., 1.])
     }
 
-    pub(super) fn moves(&self) -> bool {
+    pub(crate) fn moves(&self) -> bool {
         self.translate != (0.0, 0.0)
             || self.translate_percent != (0.0, 0.0)
             || self.scale != (1.0, 1.0)

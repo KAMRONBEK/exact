@@ -326,6 +326,8 @@ struct NodePaint {
     pointer_hit: bool,
     visible: bool,
     scrollbar: bool,
+    hit_slop: Option<Box<[f32; 4]>>,
+    is_svg: bool,
     paint: BoxPaint,
     payload: Payload,
     opacity: f32,
@@ -361,6 +363,9 @@ pub(super) struct Picture {
 impl Picture {
     pub(super) fn belongs_to(&self, region: &crate::content_region::ContentRegionState) -> bool {
         Rc::ptr_eq(&self.incarnation, region.incarnation())
+    }
+    pub(super) fn matches_scale(&self, scale: f32) -> bool {
+        self.scale == scale.to_bits()
     }
     pub(super) fn publication(&self) -> &Rc<RegionPublication> {
         &self.publication
@@ -701,6 +706,8 @@ impl Picture {
                     != exact_kernel::PointerEvents::None,
                 visible: super::visibility::paints_with(scene.kernel, scene.presented, id, None),
                 scrollbar: node.style.scrollbar_width != exact_kernel::ScrollbarWidth::None,
+                hit_slop: super::fragments::node_hit_slop(scene.kernel, &node),
+                is_svg: node.node_type == NodeType::Svg,
                 paint,
                 payload,
                 opacity,
@@ -1118,6 +1125,8 @@ impl<'a> Replay<'a> {
                             pointer_hit: n.pointer_hit,
                             visible: n.visible,
                             masked: false,
+                            hit_slop: n.hit_slop.clone(),
+                            is_svg: n.is_svg,
                             projective: None,
                             affine: Some((parent, g.outer.rect)),
                             unpress: None,
@@ -1299,6 +1308,8 @@ mod hit_tests {
                 pointer_hit: true,
                 visible: true,
                 masked: false,
+                hit_slop: None,
+                is_svg: false,
                 id: 1,
                 rect: bbox(ts, rect),
                 clip: None,

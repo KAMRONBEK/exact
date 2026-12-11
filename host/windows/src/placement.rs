@@ -486,12 +486,12 @@ mod os {
             return Err(format!("SetWindowPos: {}", std::io::Error::last_os_error()));
         }
         let mut actual = RECT::default();
-        if unsafe { GetWindowRect(raw, &mut actual) } != 0 && rect(actual) != target {
-            if unsafe { SetWindowPos(raw, std::ptr::null_mut(), left, top, width, height, flags) }
+        if unsafe { GetWindowRect(raw, &mut actual) } != 0
+            && rect(actual) != target
+            && unsafe { SetWindowPos(raw, std::ptr::null_mut(), left, top, width, height, flags) }
                 == 0
-            {
-                return Err(format!("SetWindowPos: {}", std::io::Error::last_os_error()));
-            }
+        {
+            return Err(format!("SetWindowPos: {}", std::io::Error::last_os_error()));
         }
         Ok(())
     }

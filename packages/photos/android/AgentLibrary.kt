@@ -25,7 +25,10 @@ import kotlin.math.ceil
 import kotlin.math.max
 import kotlin.math.min
 
-internal class AgentLibrary(assets: AssetManager) {
+internal class AgentLibrary(
+    assets: AssetManager,
+    openFixture: (Int) -> ByteArray = { n -> assets.open("app/assets/photos-fixture/agent-$n.jpg").use { it.readBytes() } },
+) {
     class Asset(
         val id: String,
         val bytes: ByteArray,
@@ -66,6 +69,7 @@ internal class AgentLibrary(assets: AssetManager) {
     }
 
     val assets = ArrayList<Asset>()
+    private var nextNumber = 1
     var access = "none"
     /** A new selection names a new store, so a token from before it expires. */
     var selection = defaultSelection
@@ -95,7 +99,7 @@ internal class AgentLibrary(assets: AssetManager) {
     init {
         // 2026-0(7-n)-1n 10:(7n):00 UTC, as the fixtures' EXIF dates say.
         for (n in 1..6) {
-            val bytes = try { assets.open("app/assets/photos-fixture/agent-$n.jpg").use { it.readBytes() } } catch (e: java.io.IOException) {
+            val bytes = try { openFixture(n) } catch (e: java.io.IOException) {
                 missing = "the APK carries no assets/photos-fixture/agent-$n.jpg"
                 continue
             }
@@ -103,6 +107,7 @@ internal class AgentLibrary(assets: AssetManager) {
             val (w, h, type) = size(bytes) ?: continue
             val location = ExifLocation.read(ByteArrayInputStream(bytes))
             this.assets += Asset("agent-$n", bytes, w, h, created, false, type, "agent-$n.jpg", screenshot = n == 2, location = location)
+            nextNumber = max(nextNumber, n + 1)
         }
     }
 
@@ -130,7 +135,11 @@ internal class AgentLibrary(assets: AssetManager) {
      * advancing the library's generation. Null for bytes that are no image, or where [write] refuses to store the file. */
     fun add(bytes: ByteArray, now: Double, write: (String, ByteArray) -> Boolean): Asset? {
         val (w, h, type) = size(bytes) ?: return null
-        val id = "agent-${assets.size + 1}"
+        val highest = assets.mapNotNull {
+            if (it.id.startsWith("agent-")) it.id.removePrefix("agent-").toIntOrNull() else null
+        }.maxOrNull() ?: 0
+        nextNumber = max(nextNumber, highest + 1)
+        val id = "agent-$nextNumber"
         val name = "$id.${extension(type)}"
         if (!write(name, bytes)) return null
         // The session's clock counts from 0 under the agent, so an add is dated a day after the newest fixture, plus
@@ -139,6 +148,7 @@ internal class AgentLibrary(assets: AssetManager) {
         generation += 1L
         val location = ExifLocation.read(ByteArrayInputStream(bytes))
         val asset = Asset(id, bytes, w, h, newest + 86_400_000 + now, true, type, name, generationModified = generation, location = location)
+        nextNumber += 1
         assets += asset
         journal += id to true
         return asset

@@ -735,7 +735,7 @@ impl Read {
                                 .get(&(node as *const Node as usize))
                                 .copied()
                                 .unwrap_or(0),
-                            authored_whole: whole_literals.contains(r),
+                            authored_whole: whole_literals.contains_attr(r),
                         });
                     }
                     // The element's rows as written, where lowering rewrites
@@ -903,7 +903,7 @@ impl Read {
                                 .get(&(node as *const Node as usize))
                                 .copied()
                                 .unwrap_or(0),
-                            authored_whole: whole_literals.contains(r),
+                            authored_whole: whole_literals.contains_attr(r),
                         });
                     }
                     style_judged.extend(pushed.iter().copied());
@@ -1161,7 +1161,12 @@ impl Read {
             ..Default::default()
         };
         for (text, span, strict) in &self.literals {
-            said.words.extend(words(text).map(str::to_string));
+            for w in words(text) {
+                said.words.insert(w.to_string());
+                if let Some(name) = w.strip_prefix("--").filter(|n| !n.is_empty()) {
+                    said.words.insert(name.to_string());
+                }
+            }
             for expr in expressions(text, &is_token) {
                 match said.synthetic.iter_mut().find(|s| s.expr == expr) {
                     Some(s) if *strict && !s.strict => {
@@ -1204,7 +1209,12 @@ fn leave_expr(left: &mut super::rows::Left, e: &Expr) {
     let mut found = Vec::new();
     e.walk().for_each(|e| strings(e, false, &mut found));
     for (text, _, _) in &found {
-        left.words.extend(words(text).map(str::to_string));
+        for w in words(text) {
+            left.words.insert(w.to_string());
+            if let Some(name) = w.strip_prefix("--").filter(|n| !n.is_empty()) {
+                left.words.insert(name.to_string());
+            }
+        }
     }
 }
 
@@ -1302,34 +1312,14 @@ fn strings(e: &Expr, strict: bool, out: &mut Vec<(String, Span, bool)>) {
 
 /// Every expression an action's statements hold.
 pub(crate) fn stmts(body: &[Stmt], f: &mut dyn FnMut(&Expr)) {
-    for s in body {
+    for s in Stmt::walk(body) {
         match s {
             Stmt::Let { expr, .. } | Stmt::Assign { expr, .. } => f(expr),
-            Stmt::Command { args, .. } | Stmt::Send { args, .. } => args.iter().for_each(&mut *f),
-            Stmt::If {
-                cond,
-                then,
-                otherwise,
-                ..
-            } => {
-                f(cond);
-                stmts(then, f);
-                stmts(otherwise, f);
+            Stmt::Command { args, .. } | Stmt::Send { args, .. } | Stmt::Call { args, .. } => {
+                args.iter().for_each(&mut *f)
             }
-            Stmt::Match {
-                subject,
-                some,
-                none,
-                ..
-            } => {
-                f(subject);
-                stmts(&some.1, f);
-                stmts(none, f);
-            }
-            Stmt::Call { args, body, .. } => {
-                args.iter().for_each(&mut *f);
-                stmts(body, f);
-            }
+            Stmt::If { cond, .. } => f(cond),
+            Stmt::Match { subject, .. } => f(subject),
             Stmt::Forget { .. } | Stmt::Refresh { .. } => {}
         }
     }
@@ -1372,6 +1362,69 @@ fn expressions<'t>(text: &'t str, is_token: &dyn Fn(&str) -> bool) -> Vec<&'t st
     out
 }
 
+/// Whether `text` contains a colour function referencing a bound theme token
+/// (the expressions the build folds as synthetic tokens).
+pub(crate) fn has_synthetic_expr(text: &str) -> bool {
+    text.contains('(') && !expressions(text, &exact_kernel::style::theme::names).is_empty()
+}
+
+/// `text` with CSS `url(...)` arguments blanked so URL paths and SVG fragment
+/// ids (such as `url(#palette/ink.filter)`, `url(assets/*)` and
+/// `url(ink.shadow)`) are not read as design token names.
+fn blank_urls(text: &str) -> std::borrow::Cow<'_, str> {
+    if !text.contains('(') {
+        return std::borrow::Cow::Borrowed(text);
+    }
+    let bytes = text.as_bytes();
+    let mut out = String::new();
+    let mut copied = 0;
+    let mut i = 0;
+    while i < bytes.len() {
+        let prev_ident =
+            i > 0 && (bytes[i - 1].is_ascii_alphanumeric() || matches!(bytes[i - 1], b'-' | b'_'));
+        if !prev_ident
+            && bytes
+                .get(i..i + 4)
+                .is_some_and(|p| p.eq_ignore_ascii_case(b"url("))
+        {
+            out.push_str(&text[copied..i]);
+            out.push(' ');
+            i += 4;
+            let mut quote = 0u8;
+            while i < bytes.len() {
+                let b = bytes[i];
+                if quote != 0 {
+                    if b == b'\\' && i + 1 < bytes.len() {
+                        i += 2;
+                        continue;
+                    }
+                    if b == quote {
+                        quote = 0;
+                    }
+                    i += 1;
+                } else if b == b'"' || b == b'\'' {
+                    quote = b;
+                    i += 1;
+                } else if b == b')' {
+                    i += 1;
+                    break;
+                } else {
+                    i += 1;
+                }
+            }
+            copied = i;
+        } else {
+            i += 1;
+        }
+    }
+    if copied == 0 {
+        std::borrow::Cow::Borrowed(text)
+    } else {
+        out.push_str(&text[copied..]);
+        std::borrow::Cow::Owned(out)
+    }
+}
+
 /// Whether `word` is a dotted identifier, a name a design's token may have
 /// (`eu.glow`, `_eu.glow`): Forma's own name grammar (`is_name`), with a
 /// `.`. A number, a dimension (`-1.5px`) or a function (`rgb(0.5 0 0)`) is
@@ -1402,7 +1455,8 @@ pub(crate) fn literal_word(
         StyleCodec::TextShadow => Some("text-shadow"),
         _ => None,
     });
-    let words = text
+    let scanned = blank_urls(text);
+    let words = scanned
         .split(|c: char| c.is_whitespace() || matches!(c, ',' | '(' | ')' | '/'))
         .filter(|w| w.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_'));
     for word in words {

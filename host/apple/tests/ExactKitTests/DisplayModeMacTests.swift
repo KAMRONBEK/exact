@@ -1367,5 +1367,42 @@ final class DisplayModeMacTests: XCTestCase {
         XCTAssertEqual(session.presenter.titlebarArea, [0, 0, 0, 0])
         XCTAssertEqual(try XCTUnwrap(barHeight()), 0, accuracy: 0.5)
     }
+
+    /// An embedded view with `windowSpan` primes that span before booting so
+    /// viewport units (`50vw`, `100vw`) and `exactViewport()` resolve against
+    /// the window span on the very first batch rather than the pane width.
+    func testEmbeddedViewBootsWithWindowSpanOnFirstBatch() throws {
+        _ = NSApplication.shared
+        let session = ExactApp.shared.makeSession(label: "display-mode-embedded-span-boot")
+        let window = Window(contentRect: NSRect(x: 100, y: 100, width: 1200, height: 400), styleMask: [.titled, .closable, .resizable, .miniaturizable], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        let span = try XCTUnwrap(window.contentView)
+        defer { window.close(); session.destroy() }
+        // Fails boot if the first batch sees the 600 pt pane width instead of the 1200 pt window span.
+        session.launchPlan = try Self.viewer(
+            "  derive spanCheck = 1 / (viewport.width - 600)",
+            column: " overflow=\"hidden\" testId=\"pane\"",
+            child: "box width=\"50vw\" height=20 testId=\"half\"\n              box width=\"100vw\" height=20 testId=\"full\"\n              text `${spanCheck}`"
+        )
+        var firstBatchWidths: [String: CGFloat]?
+        session.onApplyForTests = { [weak session] _ in
+            guard firstBatchWidths == nil, let views = session?.presenter.views.values else { return }
+            let widths = Dictionary(uniqueKeysWithValues: views.compactMap { v in
+                v.props["testId"].map { ($0, v.frame.width) }
+            })
+            if widths["half"] != nil { firstBatchWidths = widths }
+        }
+        let view = ExactView(session: session)
+        view.windowSpan = span
+        span.addSubview(view)
+        view.frame = NSRect(x: 0, y: 0, width: 600, height: 400)
+        view.layoutSubtreeIfNeeded()
+        XCTAssertTrue(session.booted)
+        XCTAssertNil(session.bootError)
+        XCTAssertEqual(firstBatchWidths?["pane"], 600, "pane keeps its own layout width on the first batch")
+        XCTAssertEqual(firstBatchWidths?["half"], 600, "50vw resolves against the 1200 pt windowSpan on the first batch")
+        XCTAssertEqual(firstBatchWidths?["full"], 1200, "100vw resolves against the 1200 pt windowSpan on the first batch")
+        XCTAssertEqual(try seen(session), "standalone false 1200x400")
+    }
 }
 #endif

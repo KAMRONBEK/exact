@@ -961,6 +961,56 @@ final class FileDragMacTests: XCTestCase {
         FileDrag.ended()
         XCTAssertEqual(heard, ["start"])
     }
+
+    /// The window registers for drags while a node hears them (`dragIndex`), and a disabled box's descendants
+    /// follow it (`disabledRoots`).
+    func testDragDestinationIndexTracksMutationsAndDisabledRootsWalksSubtree() throws {
+        _ = NSApplication.shared
+        let p = Presenter()
+        p.viewport.frame = NSRect(x: 0, y: 0, width: 400, height: 600)
+        window = NSWindow(contentRect: p.viewport.frame, styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = p.viewport
+        // Root 9001 holds box 9002 (text 9003) and box 9004.
+        p.apply(wireBatch([9001, 9002, 9004].map { ["op": "create", "id": $0, "kind": "view", "style": [String: Any]()] } + [
+            ["op": "create", "id": 9003, "kind": "text", "style": [String: Any](), "props": ["text": "old"]],
+            ["op": "children", "id": 9001, "ids": [9002, 9004]], ["op": "children", "id": 9002, "ids": [9003]], ["op": "roots", "ids": [9001]],
+        ]))
+        XCTAssertFalse(p.dragDestinations)
+        XCTAssertTrue(p.dragIndex.listenerNodes.isEmpty)
+
+        // Adding a drop handler + custom type activates drag destinations; removing them clears them.
+        p.apply(wireBatch([
+            ["op": "create", "id": 9100, "kind": "view", "style": [String: Any](),
+             "props": ["dropAccept": "x-exact/card", "dataTransferType": "x-exact/card"],
+             "handlers": ["drop", "dragover"]],
+            ["op": "children", "id": 9001, "ids": [9002, 9004, 9100]],
+        ]))
+        XCTAssertTrue(p.dragDestinations)
+        XCTAssertTrue(p.dragIndex.listenerNodes.contains(9100))
+        XCTAssertTrue(p.dragIndex.hoverNodes.contains(9100))
+        XCTAssertTrue(p.dragIndex.customTypeNodes.contains(9100))
+        XCTAssertTrue(p.registeredDragTypes.contains { $0.rawValue.contains("card") })
+
+        p.apply(wireBatch([
+            ["op": "destroy", "id": 9100],
+            ["op": "children", "id": 9001, "ids": [9002, 9004]],
+        ]))
+        XCTAssertFalse(p.dragDestinations)
+        XCTAssertTrue(p.dragIndex.listenerNodes.isEmpty)
+        XCTAssertTrue(p.dragIndex.customTypeNodes.isEmpty)
+
+        // Downward disabledRoots walk updates nested descendants without scanning unrelated views.
+        p.apply(wireBatch([
+            ["op": "props", "id": 9002, "set": ["accessibilityDisabled": "true"]],
+        ]))
+        XCTAssertFalse(try XCTUnwrap(p.views[9003]).isAccessibilityEnabled())
+        XCTAssertTrue(try XCTUnwrap(p.views[9004]).isAccessibilityEnabled())
+        p.apply(wireBatch([
+            ["op": "props", "id": 9002, "clear": ["accessibilityDisabled"]],
+        ]))
+        XCTAssertTrue(try XCTUnwrap(p.views[9003]).isAccessibilityEnabled())
+    }
 }
 
 /// The source of a drag a node of the app began, as the drop side meets it.

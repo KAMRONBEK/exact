@@ -92,18 +92,24 @@ const Q = {
     const e = refused();
     if (!e) return ok; // the commit poisoned the runner: `forget` ran
     m.next = Infinity;
+    let refusal;
     if (Q.own) {
       m.wait.shift();
       const shown = m.ended(); // its write ends: the resources it showed in drop it (overlay.js)
       say(`${m.name} queued send refused: ${e.message}`);
+      refusal = journal.at(-1);
       // Nothing waits behind it and nothing is in flight: the view hears `pending` end, as after a failed reply.
-      if ((!m.wait.length && !m.ticket && !m.unsent.length) || shown) { pending(m); sender(() => recommit(() => {}, "a refused queued send")); }
+      if ((!m.wait.length && !m.ticket && !m.unsent.length) || shown) {
+        pending(m);
+        if (sender(() => recommit(() => {}, "a refused queued send")) === false) refusal = journal.at(-1);
+      }
     } else {
       m.stall = untracked(basis);
       say(`${m.name} next refused (${e.message}); waits for a change`);
+      refusal = journal.at(-1);
     }
     Q.scan(false);
-    return false;
+    return refusal;
   },
 };
 /** Prepare owning instances inside the commit's refusal boundary. */

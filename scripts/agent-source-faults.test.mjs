@@ -1,7 +1,11 @@
 // Driver plumbing for `fail source` / `pass source`: launch specs, CLI fault requests,
 // and arranged vs unarranged resource and mutation failure accounting (#2294 Phase 1).
 import { expect, test } from 'bun:test';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { faultSpecOf } from '../host/web/faults.js';
+import { main } from './agent.mjs';
 import { failureMark, faultSpec, leadingFaultStep, runFaultStep, unarranged } from './agent-launch-facts.mjs';
 import { faultRequest } from './agent-prefer.mjs';
 import { sourceHoldRefusal } from './agent-test.mjs';
@@ -308,3 +312,68 @@ test('native runTests reload carries an armed holdSource entry and its hit count
     rmSync(dir, { recursive: true, force: true });
   }
 }, 600_000);
+
+test('CLI fault operations unwrap quoted prefixes and multi-word source messages (#3904)', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'exact-fault-quotes-'));
+  const warnings = [], requests = [];
+  const origWarn = console.warn, origLog = console.log;
+  console.warn = msg => warnings.push(String(msg));
+  console.log = () => {};
+  try {
+    mkdirSync(join(dir, '.exact'), { recursive: true });
+    writeFileSync(join(dir, 'app.contract'), 'component App\n  view\n    text "hi"\n');
+    writeFileSync(join(dir, 'app.json'), JSON.stringify({ name: 'Fault Quotes', app: { id: 'com.exact.fault-quotes', name: 'Fault Quotes' } }));
+    writeFileSync(join(dir, 'app.ts'), "export const grants = 'net.fetch loopback';\n");
+    writeFileSync(join(dir, '.exact/typescript-inputs.json'), JSON.stringify({ modules: [['app.ts', join(dir, 'app.ts')]], types: [] }));
+    const injected = {
+      driveServer: async () => null,
+      resolveDevice: () => 'fixture',
+      exclusiveNativeStore: async (_, launch) => launch(),
+      open: async () => ({
+        close: async () => {},
+        op: async req => {
+          if (req?.faults) requests.push(req.faults);
+          return {};
+        },
+      }),
+    };
+    const code = await main(
+      [
+        'macos',
+        '--app',
+        dir,
+        '--storage',
+        'fault-quotes',
+        '--json',
+        'hold fetch http://127.0.0.1:4123/raw',
+        'hold fetch "http://127.0.0.1:4123"',
+        "release fetch 'http://127.0.0.1:4123' method post",
+        'fail fetch "http://127.0.0.1:4123/items" times 2',
+        'pass fetch "http://127.0.0.1:4123/items"',
+        'fail source loadItems "disk full" times 3',
+        'hold source "loadItems"',
+        'release source "loadItems"',
+        'pass source "loadItems"',
+      ],
+      injected,
+    );
+    expect(code).toBe(0);
+    expect(warnings).toEqual([]);
+    expect(requests).toEqual([
+      { hold: 'http://127.0.0.1:4123/raw' },
+      { hold: 'http://127.0.0.1:4123' },
+      { release: 'http://127.0.0.1:4123', method: 'POST' },
+      { fail: 'http://127.0.0.1:4123/items', times: 2 },
+      { pass: 'http://127.0.0.1:4123/items' },
+      { failSource: 'loadItems', message: 'disk full', times: 3 },
+      { holdSource: 'loadItems' },
+      { releaseSource: 'loadItems' },
+      { passSource: 'loadItems' },
+    ]);
+    await expect(main(['macos', '--app', dir, '--storage', 'fault-quotes', '--json', 'hold fetch ""'], injected)).rejects.toThrow(/hold fetch/);
+  } finally {
+    console.warn = origWarn;
+    console.log = origLog;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

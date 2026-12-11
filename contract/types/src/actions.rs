@@ -1,7 +1,10 @@
 //! Action bodies (LLP 1017 P2): statements through every branch, and the
 //! block-scoped, immutable `let` locals of LLP 1035.005.000 D2.
 
-use super::{calls, checks, err, infer, ComponentTypes, Ref, Scope, Shapes, Sink, Ty, TypeError};
+use super::{
+    calls, checks, err, err_if_unknown, infer, ComponentTypes, Ref, Scope, Shapes, Sink, Ty,
+    TypeError,
+};
 use contract_syntax::{Action, Component, Expr, Span, Stmt};
 
 /// The `let`s a block sees: those in force (declared above, in it or a
@@ -316,17 +319,42 @@ impl Cx<'_, '_> {
                 otherwise,
                 ..
             } => {
-                match infer(cond, scope, shapes) {
-                    Ok(Ty::Bool) => {}
-                    Ok(_) => self.sink.push(TypeError {
-                        id: "type-condition",
-                        message: "`if` needs a bool".into(),
-                        span: cond.span(),
-                    }),
-                    Err(e) => self.sink.push(e),
+                // Unwind `else if` and value-`match` chains iteratively so
+                // long chains stay off the call stack.
+                let (mut cond, mut then, mut otherwise) =
+                    (cond, then.as_slice(), otherwise.as_slice());
+                loop {
+                    match infer(cond, scope, shapes) {
+                        Ok(Ty::Bool) => {}
+                        Ok(t) => self.sink.push(
+                            TypeError::rejected("type-condition", "`if` needs a bool", cond.span())
+                                .provisional_if(&t),
+                        ),
+                        Err(e) => self.sink.push(e),
+                    }
+                    self.block(then, scope, lets);
+                    let [next @ Stmt::If {
+                        cond: next_cond,
+                        then: next_then,
+                        otherwise: next_otherwise,
+                        ..
+                    }] = otherwise
+                    else {
+                        self.block(otherwise, scope, lets);
+                        break;
+                    };
+                    if let Some(e) = read_too_early(next, scope, lets) {
+                        self.sink.push(e);
+                        break;
+                    }
+                    if let Some(e) = calls::called_for_value(next, scope, self.shapes) {
+                        self.sink.push(e);
+                        break;
+                    }
+                    cond = next_cond;
+                    then = next_then.as_slice();
+                    otherwise = next_otherwise.as_slice();
                 }
-                self.block(then, scope, lets);
-                self.block(otherwise, scope, lets);
             }
             Stmt::Match {
                 subject,
@@ -336,7 +364,8 @@ impl Cx<'_, '_> {
             } => {
                 let ts = infer(subject, scope, shapes)?;
                 let Ty::Option(inner) = ts else {
-                    return err(
+                    return err_if_unknown(
+                        &ts,
                         "type-match-subject",
                         format!("`match` needs an option, given `{ts}`"),
                         subject.span(),
@@ -387,13 +416,15 @@ fn read_too_early(stmt: &Stmt, scope: &Scope, lets: &Lets<'_>) -> Option<TypeErr
     }
     reads.into_iter().find_map(|(name, span)| {
         let (_, at) = lets.later.iter().find(|(n, _)| *n == name)?;
-        scope.lookup(name).is_none().then(|| TypeError {
-            id: "type-let-before-declaration",
-            message: format!(
-                "`{name}` is read before the `let` on line {} declares it: a local is visible only to the statements after it",
-                at.line
-            ),
-            span,
+        scope.lookup(name).is_none().then(|| {
+            TypeError::rejected(
+                "type-let-before-declaration",
+                format!(
+                    "`{name}` is read before the `let` on line {} declares it: a local is visible only to the statements after it",
+                    at.line
+                ),
+                span,
+            )
         })
     })
 }
@@ -421,6 +452,7 @@ fn assign_error(
     span: Span,
     shapes: &Shapes,
 ) -> Result<(), TypeError> {
+    let target = contract_syntax::inline::calls::shown(target);
     err(
         "type-assign",
         format!(

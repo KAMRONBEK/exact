@@ -431,7 +431,7 @@ const stillBuild = (dist, was) => { const now = buildRoot(dist); return !!now &&
 /** Resolve and read together, retrying when a build rename moved the path
  * between those operations. The opened response is wholly old or wholly
  * new; a request never observes the rename window as a synthetic 404. */
-function* publishedFile(dist, pathname, unread) {
+function* publishedFile(dist, pathname, unread, head) {
   let route;
   try { route = installRoute(decodeURIComponent(pathname === '/' ? '/index.html' : pathname)); }
   catch { return null; }
@@ -451,9 +451,13 @@ function* publishedFile(dist, pathname, unread) {
     return body === null ? null : { path: resolve(dist, rel), route: '/' + name, body: Buffer.from(body, 'base64'), immutable: true, published: true };
   }
   if (route.startsWith('/.exact/') && !INSTALL_PUBLIC.includes(route)) return undefined; // native heads/blobs and the web pointer
-  const raw = (yield { op: 'get', root: resolve(dist), path: webRootPath });
-  if (raw === null) return undefined; // a local build, not a deployed root
-  const root = parseWebRoot(Buffer.from(raw, 'base64'));
+  let root = head?.root;
+  if (root === undefined) {
+    const raw = (yield { op: 'get', root: resolve(dist), path: webRootPath });
+    root = raw === null ? null : parseWebRoot(Buffer.from(raw, 'base64'));
+    if (head) head.root = root;
+  }
+  if (!root) return undefined; // a local build, not a deployed root
   const card = root.files.find((file) => '/' + file.name === route);
   if (!card || !releaseFile(card.name)) return null;
   const rel = `${webReleasePath(root.id)}/${card.name}`;
@@ -467,9 +471,9 @@ function* publishedFile(dist, pathname, unread) {
 /** The file at a path, or null. `unread` is the answer for a file that is there and was not read (a read that failed,
  * a published file that is not its card's bytes, a pointer that does not parse), for a caller that tells that from
  * a file that is absent. */
-function* staticRead(dist, pathname, unread = null) {
+function* staticRead(dist, pathname, unread = null, head) {
   try {
-    const published = yield* publishedFile(dist, pathname, unread);
+    const published = yield* publishedFile(dist, pathname, unread, head);
     if (published !== undefined) return published;
   } catch { return unread; } // a malformed pointer or a failed read never falls back to stale files
   for (let attempt = 0; attempt < 4; attempt++) {
@@ -520,7 +524,7 @@ export function listPublicFiles(dist) {
     }
     out.push(asset.name);
   }
-  for (const tree of ['rust', 'gpu', 'stages', 'packages']) if (existsSync(resolve(root, tree))) for (const name of listStaticFiles(resolve(root, tree))) out.push(`${tree}/${name}`);
+  for (const tree of ['rust', 'gpu', 'stages', 'packages', 'modules']) if (existsSync(resolve(root, tree))) for (const name of listStaticFiles(resolve(root, tree))) out.push(`${tree}/${name}`);
   return out.sort();
 }
 
@@ -627,6 +631,11 @@ export function planRows(bytes, name, fields) {
   return rows;
 }
 const servedRoutePlans = new Map();
+const rememberRoutePlan = (key, entry) => {
+  if (servedRoutePlans.size >= 32) servedRoutePlans.delete(servedRoutePlans.keys().next().value);
+  servedRoutePlans.set(key, entry);
+  return entry.plan;
+};
 function routeFileIdentity(dist, files) {
   const was = buildRoot(dist);
   if (!was) return null;
@@ -661,9 +670,7 @@ function* servedRouteTable(dist) {
       kept = new Set(Object.values(table?.files ?? {}).filter((name) => typeof name === 'string').map((name) => `/${name}`));
       if (authCallbackValid(table?.authCallback)) callback = table.authCallback;
     } catch { /* not a route table */ }
-    if (servedRoutePlans.size >= 32) servedRoutePlans.delete(servedRoutePlans.keys().next().value);
-    servedRoutePlans.set(key, {identity, plan: routes, kept, callback});
-    return routes;
+    return rememberRoutePlan(key, {identity, plan: routes, kept, callback});
   }
   return null;
 }
@@ -674,34 +681,32 @@ function* servedContentRoutes(dist) {
   return servedRoutePlans.get(`routes:${resolve(dist)}`) ?? { kept: new Set(), callback: AUTH_CALLBACK };
 }
 export const authCallbackHeaders = { 'cache-control': 'no-store', 'referrer-policy': 'no-referrer' }; // the sign-in callback's (LLP 1069.006 D4)
-/** The route table a static root's plan declares, with where it was read (`path`; for a release's, `published` and
- * the release's `inventory`). `{ routes: [] }` where there is no plan: a directory with neither a plan nor a published pointer, and a published
- * inventory that lists none. Null for a plan that is there and was not read. The build, the plan and the published
- * head are checked before and after the read: a producer may rewrite a local plan without replacing its build
- * directory. */
-function* servedRoutePlan(dist) {
-  const key = `plan:${resolve(dist)}`;
-  const files = ['app.plan', webRootPath];
+/** The route table a static root's plan declares, or `{ routes: [] }` where it has none (a local directory with no
+ * plan, or a captured published inventory that lists none). Null for a plan that is there and was not read. A local
+ * root checks the build and plan before and after the read: a producer may rewrite a local plan without replacing
+ * its build directory. */
+function* servedRoutePlan(dist, head) {
+  if (head?.root) {
+    const root = head.root, card = root.files.find((file) => file.name === 'app.plan');
+    if (!card) return { routes: [] };
+    const key = `plan:${resolve(dist)}:${root.id}:${card.sha256}`;
+    const cached = servedRoutePlans.get(key);
+    if (cached) return cached.plan;
+    const plan = yield* staticRead(dist, '/app.plan', UNREAD, head);
+    return !plan || plan === UNREAD ? null : rememberRoutePlan(key, { plan: routePlan(plan.body) });
+  }
+  const key = `plan:${resolve(dist)}`, files = ['app.plan'];
   for (let attempt = 0; attempt < 4; attempt++) {
     try {
       const snapshot = routeFileIdentity(dist, files);
       // No build root just now (one is being put in place): asked again.
       if (!snapshot) continue;
       if (snapshot.missing) return { routes: [] };
-      const identity = snapshot.key;
-      const cached = servedRoutePlans.get(key);
+      const identity = snapshot.key, cached = servedRoutePlans.get(key);
       if (cached?.identity === identity) return cached.plan;
-      let plan = yield* staticRead(dist, '/app.plan');
+      const plan = yield* staticRead(dist, '/app.plan', null, head);
       if (routeFileIdentity(dist, files)?.key !== identity) continue;
-      if (!plan) {
-        const head = yield {op: 'get', root: resolve(dist), path: webRootPath};
-        const root = head === null ? null : parseWebRoot(Buffer.from(head, 'base64'));
-        return root && !root.files.some((file) => file.name === 'app.plan') ? {routes: [], path: resolve(dist, webReleasePath(root.id), 'app.plan'), published: true, inventory: root.files} : null;
-      }
-      plan = routePlan(plan.body, {path: plan.path, published: plan.published, inventory: plan.inventory});
-      if (servedRoutePlans.size >= 32) servedRoutePlans.delete(servedRoutePlans.keys().next().value);
-      servedRoutePlans.set(key, {identity, plan});
-      return plan;
+      return plan ? rememberRoutePlan(key, { identity, plan: routePlan(plan.body) }) : null;
     } catch { return null; }
   }
   return null;
@@ -1117,7 +1122,9 @@ const UNREAD = new Error('a file that is there was not read');
  * itself (`liveEnvelope`). Without `pages` the answer is a file at the path or none. */
 export async function readWebRequest(dist, pathname, accept = '', { admittedPlan, liveEnvelope = false, pages = true } = {}) {
   if (!webRequestURL(pathname)) return { found: null, index: false, status: 404 };
-  let found = await runReadsAsync(staticRead(dist, pathname, UNREAD));
+  // Capture the published head once so the file lookup, route plan, documents and envelope all read one release.
+  const head = {};
+  let found = await runReadsAsync(staticRead(dist, pathname, UNREAD, head));
   // A file that is there and was not read is no answer yet (503), and never another page in its place.
   const unread = found === UNREAD;
   if (unread) found = null;
@@ -1126,10 +1133,11 @@ export async function readWebRequest(dist, pathname, accept = '', { admittedPlan
   const navigation = acceptsHTML(accept), wantsEnvelope = accept.includes('application/vnd.exact.envelope+json');
   let index = pathname === '/' || pathname === '/index.html' || found?.route === '/index.html'
     || (!found && !unread && appDocumentPath(pathname, navigation));
+  if (unread) return { found: null, index, status: 503 };
   // Dev generations can carry a plan newer than the build on disk.
-  const routePlanHere = async () => admittedPlan === undefined ? runReadsAsync(servedRoutePlan(dist)) : admittedPlan === null ? { routes: [] } : routePlan(admittedPlan);
+  const routePlanHere = async () => admittedPlan === undefined ? runReadsAsync(servedRoutePlan(dist, head)) : admittedPlan === null ? { routes: [] } : routePlan(admittedPlan);
   let plan = null, page = false;
-  if (!found && !unread && (navigation || wantsEnvelope) && !(index && wantsEnvelope)) {
+  if (!found && (navigation || wantsEnvelope) && !(index && wantsEnvelope)) {
     plan = await routePlanHere();
     // A plan that is there and was not read is no answer yet for a request its routes decide.
     if (!plan) return { found: null, index, status: 503 };
@@ -1141,7 +1149,8 @@ export async function readWebRequest(dist, pathname, accept = '', { admittedPlan
     if (liveEnvelope) return { found: null, index, status: 200, envelope: true };
     const release = found?.immutable && /^\/\.exact\/root\/web\/releases\/[0-9a-f]{64}\//.exec(decodeURIComponent(pathname));
     const route = release ? release[0] + 'exact.json' : '/exact.json';
-    found = await readStaticFileAsync(dist, route);
+    found = await runReadsAsync(staticRead(dist, route, UNREAD, head));
+    if (found === UNREAD) return { found: null, index, status: 503 };
     // An envelope resolves against its response URL, not HTML's <base>.
     // A deep location must still name the root's payloads (1023 D2).
     if (found && !found.published && route === '/exact.json' && pathname !== '/' && pathname !== '/index.html') {
@@ -1154,22 +1163,11 @@ export async function readWebRequest(dist, pathname, accept = '', { admittedPlan
     }
     return { found, index, status: found ? 200 : 404 };
   }
-  if (unread) return { found: null, index, status: 503 };
   if (!found) {
-    // A published route table belongs to that immutable release, even if another publish moves the head before the
-    // document is read: the shell and the 404 page are that release's, each by the release's own inventory.
-    const releaseOf = (file) => '/' + slashRelative(resolve(dist), dirname(file.path));
-    const release = plan?.published ? releaseOf(plan) : '';
     // A document of the root: null where it has none, `UNREAD` where it is there and was not read.
     const document = function* (name) {
-      if (!release) {
-        const held = yield* staticRead(dist, name, UNREAD);
-        return held === null && existsSync(resolve(dist, name.slice(1))) ? UNREAD : held;
-      }
-      const card = plan.inventory.find((file) => '/' + file.name === name);
-      if (!card) return null;
-      const held = yield* staticRead(dist, release + name, UNREAD);
-      return held && held !== UNREAD && held.body.length === card.bytes && sha256(held.body) === card.sha256 ? { ...held, immutable: false } : UNREAD;
+      const held = yield* staticRead(dist, name, UNREAD, head);
+      return held === null && !head.root && existsSync(resolve(dist, name.slice(1))) ? UNREAD : held;
     };
     const rule = (asked) => hostedPage(pathname, { routes: plan?.routes ?? null, single: plan?.single, ...asked });
     let result;
@@ -1182,7 +1180,7 @@ export async function readWebRequest(dist, pathname, accept = '', { admittedPlan
         if (!held) return null;
         // Native HTML discovery scans the alternate link without executing HTML, so at a location the link names
         // the envelope from the root: a published document's in its release, as `webRelease` writes index.html's.
-        const body = held.body.toString().replace('href="./exact.json"', `href="${held.published ? releaseOf(held) : ''}/exact.json"`);
+        const body = held.body.toString().replace('href="./exact.json"', `href="${held.published ? '/' + webReleasePath(head.root.id) : ''}/exact.json"`);
         return { ...held, body: Buffer.from(body) };
       } }));
     } catch (error) { if (error !== UNREAD) throw error; return { found: null, index, status: 503 }; }
@@ -1362,7 +1360,7 @@ function settleBuild(dist) {
  * as resolveApp takes it, dot directories but `.env`s, generated types, test reports). `newest`: the latest modification
  * time among them. `digest`: of their paths, which a build's receipt records as `sources`, so that a file come or gone
  * since the build is a change whatever its time; it names no file. As real paths: the app may be named through a link. */
-export function appSources(app, out) {
+export function appSources(app, out, { stat = true } = {}) {
   const real = (p) => { try { return realpathSync(p); } catch { try { return resolve(realpathSync(dirname(p)), basename(p)); } catch { return resolve(p); } } };
   const SKIP = new Set(['node_modules', 'target', 'test-results', 'playwright-report']), cargo = process.env.CARGO_TARGET_DIR ? real(process.env.CARGO_TARGET_DIR) : null;
   let paths = [], newest = 0, root = real(app), output = real(out);
@@ -1370,7 +1368,7 @@ export function appSources(app, out) {
     for (const e of readdirSync(dir, { withFileTypes: true })) {
       const path = resolve(dir, e.name);
       if (SKIP.has(e.name) || (cargo && within(cargo, path)) || (e.name.startsWith('.') && !e.name.startsWith('.env')) || e.name.endsWith('.d.ts') || within(output, path) || path.startsWith(`${output}.`)) continue;
-      if (e.isDirectory()) walk(path); else if (e.isFile()) { paths.push(slashRelative(root, path)); newest = Math.max(newest, statSync(path).mtimeMs); }
+      if (e.isDirectory()) walk(path); else if (e.isFile()) { paths.push(slashRelative(root, path)); if (stat) newest = Math.max(newest, statSync(path).mtimeMs); }
     }
   };
   walk(root); return { newest, digest: sha256(Buffer.from(paths.sort().join('\n'))) };

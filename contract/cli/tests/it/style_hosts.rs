@@ -70,6 +70,24 @@ fn popover_anchor_insets_draw_on_every_graphical_host() {
         undrawn(&app("anchor-prop-all", all_targets, prop_view)),
         Vec::<String>::new()
     );
+    let tpl_view = "fn edge(): string = \"bottom\"\ncomponent App\n  view\n    column\n      Card(side=\"bottom\")\n      column popover=\"auto\" left=14 right=14 top=`anchor(bottom)`\n      column popover=\"auto\" left=14 right=14 top=`anchor(${edge()})`\n      column popover=\"auto\" left=14 right=14 top=`anchor(bottom)` inset=10\ncomponent Card\n  props\n    side: string\n  view\n    column id=\"card\" popover=\"auto\" left=14 right=14 top=`anchor(${side})` position-try-fallbacks=\"flip-block\"\n";
+    assert_eq!(
+        undrawn(&app("anchor-tpl-all", all_targets, tpl_view)),
+        Vec::<String>::new()
+    );
+}
+
+#[test]
+fn style_undrawn_folds_constant_templates_like_lowering() {
+    let svg_tpl = "component App\n  view\n    svg width=20 height=20\n      Shade(mode=\"normal\")\n      Shade(mode=\"multiply\")\ncomponent Shade\n  props\n    mode: string\n  view\n    rect width=10 height=10 mix-blend-mode=`${mode}`\n";
+    assert_eq!(
+        undrawn(&app(
+            "blend-tpl-svg",
+            "\"ios\": {}, \"macos\": {}, \"android\": {}, \"web\": {}",
+            svg_tpl
+        )),
+        Vec::<String>::new()
+    );
 }
 
 /// Every host times a press by `:active`'s `transition` (LLP 1061 D7

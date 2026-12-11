@@ -5,6 +5,7 @@ import ExactKit
 
 final class BottomToolbarItems: ProjectedBarItems {
     var rows: [NodeView] = []
+    let faceTint = BarFaceTintView()
 }
 
 extension NavigationHost {
@@ -30,6 +31,7 @@ extension NavigationHost {
         }
         guard let row = rows.first else {
             let hadItems = c.toolbarItems?.isEmpty == false
+            c.bottomToolbar?.faceTint.removeFromSuperview()
             c.bottomToolbar = nil
             c.setToolbarItems(nil, animated: false)
             if let nav { layoutToolbarBadges(in: nav) }
@@ -42,6 +44,17 @@ extension NavigationHost {
         let store = c.bottomToolbar ?? BottomToolbarItems(c)
         c.bottomToolbar = store
         store.rows = rows
+        if let nav {
+            let owner = ownerStack(of: nav)
+            store.faceTint.changed = { [weak self, weak presenter = livePresenter, weak store] in
+                guard presenter != nil, let self, let store else { return }
+                let route = store.controller as? RouteController
+                if let current = route?.arriving ?? store.navigationController {
+                    self.retintBarFaces(in: current)
+                }
+            }
+            if let toolbar = owner.toolbar, store.faceTint.superview !== toolbar { toolbar.addSubview(store.faceTint) }
+        }
         let needsHiding = rows.contains { !$0.isHidden }
         if needsHiding { for source in rows { source.isHidden = true } }
         if changed || needsHiding { presenter.controls.syncShown() }
@@ -54,6 +67,7 @@ extension NavigationHost {
         let live = Set(shown)
         store.barPresses.removeAll(keepingCapacity: true)
         store.barItemsMade = store.barItemsMade.filter { live.contains($0.key) }
+        store.barItemDimmed = store.barItemDimmed.filter { live.contains($0.key) }
         store.barSpaces = store.barSpaces.filter { live.contains($0.key) }
         #if EXACT_INSPECT
         store.itemNodes.removeAll(keepingCapacity: true)
@@ -81,6 +95,10 @@ extension NavigationHost {
         guard shows || stack.showingRouteToolbar else { return }
         stack.showingRouteToolbar = shows
         if shows == nav.isToolbarHidden { nav.setToolbarHidden(!shows, animated: animated) }
+        if let bottom = route?.bottomToolbar, let toolbar = ownerStack(of: nav).toolbar, bottom.faceTint.superview !== toolbar {
+            toolbar.addSubview(bottom.faceTint)
+        }
+        retintBarFaces(in: ownerStack(of: nav), onlyIfChanged: true)
         layoutToolbarBadges(in: nav)
     }
 

@@ -741,32 +741,49 @@ impl<D: DataSource> Host<D> {
         })
     }
 
+    /// Whether an awaited transition or engine-sampled ancestor animation is
+    /// still running (and not played by the reader).
+    pub(super) fn awaited_active(&self, node: u64, property: Property) -> bool {
+        playable::engine_running(&self.engine, node, property)
+    }
+
     /// Hand the reader every transition it can play (opacity, translate,
     /// scale, rotate of a node it can layer): the engine presents their
     /// targets from now on and the reader moves the layer. Before the
     /// presentation, so the painter draws the target. Ended or reclaimed
-    /// tracks go.
-    pub(super) fn play_transitions(&mut self) {
+    /// tracks go. Returns whether any played track started, ended or was
+    /// reclaimed.
+    pub(super) fn play_transitions(&mut self) -> bool {
         if !self.lowering {
-            return;
+            return false;
         }
         let now = self.engine.now();
-        // Reclaim tracks when a blend, spatial box, press or look needs
-        // the engine's sampled presentation (LLP 1121 D8).
-        for (node, t) in &self.played {
-            let Some(n) = self
-                .runner
-                .kernel()
-                .node_by_key(exact_kernel::motion::node_key(*node))
-            else {
-                continue;
-            };
-            for (property, _) in t {
-                if !playable(self.runner.kernel(), &self.engine, &n, &[*property])
-                    || self.spatial_rotation(*node)
-                {
-                    self.engine.reclaim_played(*node, *property);
+        // Reclaim tracks when a blend, spatial box, press, look or ancestor
+        // engine-sampled transform needs the engine's sampled presentation
+        // (LLP 1121 D8). Repeat until fixed point so reclaiming a parent
+        // transition also reclaims dependent child tracks in the same frame.
+        loop {
+            let mut reclaimed = false;
+            for (node, t) in &self.played {
+                let Some(n) = self
+                    .runner
+                    .kernel()
+                    .node_by_key(exact_kernel::motion::node_key(*node))
+                else {
+                    continue;
+                };
+                for (property, _) in t {
+                    if self.engine.is_played(*node, *property)
+                        && (!playable(self.runner.kernel(), &self.engine, &n, &[*property])
+                            || self.spatial_rotation(*node))
+                    {
+                        self.engine.reclaim_played(*node, *property);
+                        reclaimed = true;
+                    }
                 }
+            }
+            if !reclaimed {
+                break;
             }
         }
         let mut ended = Vec::new();
@@ -870,6 +887,7 @@ impl<D: DataSource> Host<D> {
                 self.row_dirty.node(exact_kernel::motion::node_key(node));
             }
         }
+        changed
     }
 
     // A transition or keyframe animation that turns about another axis than z,
@@ -948,7 +966,6 @@ impl<D: DataSource> Host<D> {
 
     /// Bumped whenever a lowered node's plays may have changed: the reader's
     /// tracks are encoded again only then.
-    #[cfg(any(target_os = "android", test))]
     pub(crate) fn lowered_epoch(&self) -> u64 {
         self.lowered_epoch
     }

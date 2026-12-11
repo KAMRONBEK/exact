@@ -14,7 +14,7 @@
 // dialog, a menu or a popover (host/web-js/build.mjs `dialogs.flag`). A page
 // rendered ahead loads either when it activates, so a menu may already be
 // open.
-import { inertAncestor, knowsPopoverOpen, live, navigation, openPopover, popoverSource, routeInactive, menuItemSelector, syncMenuItem } from "./navigation.js";
+import { inertAncestor, knowsPopoverOpen, live, navigation, openPopover, popoverSource, routeInactive, menuItemSelector, menuRowFocusable, syncMenuItem } from "./navigation.js";
 
 // Written false on the JS target when the plan has no menu, tablist or chooser (glue.mjs `stageHostGlue`, LLP 1047.002 D4.2).
 const ROVING = true;
@@ -146,7 +146,15 @@ function menuRows() {
   // colors) never waits: its highlight is the browser's ring, which Firefox does not turn on for a key that moves
   // no focus.
   let focused = document.activeElement, keyboard;
-  addEventListener("keydown", () => { keyboard = true; }, true);
+  addEventListener("keydown", e => {
+    keyboard = true;
+    // A pointer-opened quiet menu has no highlighted row yet: Enter and Space choose nothing until a row is highlighted.
+    if (!e.defaultPrevented && !e.isComposing && e.keyCode !== 229 && e.key !== "Process" && !e.metaKey && !e.ctrlKey && !e.altKey
+        && (e.key === "Enter" || e.key === " ") && e.target instanceof Element) {
+      const menu = Element.prototype.closest.call(e.target, '[popover][role="menu"][data-exact-quiet]');
+      if (menu && contains(menu, e.target) && !matches(e.target, "input, textarea, select, [contenteditable]")) e.preventDefault();
+    }
+  }, true);
   addEventListener("pointerdown", () => { keyboard = false; }, true);
   addEventListener("click", e => { if (e.isTrusted && e.detail === 0) keyboard = true; }, true);
   const quietOpening = () => !(keyboard ?? document.activeElement?.matches(":focus-visible")) && !matchMedia("(forced-colors: active)").matches;
@@ -206,11 +214,17 @@ function menuRows() {
         if (!claim.isTop() || at !== claim.invoker || contains(menu, at)) return;
         state.before = claim.invoker;
       } else if (contains(menu, at) || ![document.body, state.before, state.source].includes(at)) return;
-      const items = [...Element.prototype.querySelectorAll.call(menu, 'button, a[href], [role^="menuitem"]')];
-      const eligible = el => Element.prototype.closest.call(el, '[role="menu"]') === menu && usable(el);
-      const row = ROVING && claim?.end === -1 ? items.findLast(eligible) : items.find(eligible);
+      const items = Element.prototype.querySelectorAll.call(menu, 'button, a[href], [role^="menuitem"]');
+      const eligible = el => Element.prototype.closest.call(el, '[role="menu"]') === menu && usable(el) && menuRowFocusable(el);
+      const rev = ROVING && claim?.end === -1;
+      let row = null;
+      for (let i = rev ? items.length - 1 : 0; rev ? i >= 0 : i < items.length; i += rev ? -1 : 1) {
+        const candidate = items[i];
+        if (!eligible(candidate)) continue;
+        candidate.focus({ preventScroll: true });
+        if (document.activeElement !== at) { row = candidate; break; }
+      }
       if (row) {
-        row.focus({ preventScroll: true });
         if (ROVING && claim && document.activeElement === row) claim.reveal(menu, row);
         Element.prototype.toggleAttribute.call(menu, "data-exact-quiet", !(ROVING && claim) && state.quiet && document.activeElement === row && matches(row, "button[data-button-style]"));
       } else {
@@ -302,6 +316,29 @@ function menuRows() {
     else if (ROVING) globalThis.exact?.menuArrow?.delete(pop);
     toggled(pop, true, source);
   }
+  // Bridge menu arrow navigation before after-paint input-glue.js installs (`exact.strayClick`), so pressing
+  // ArrowDown/ArrowUp/Home/End inside a menu that woke a rendered page moves focus immediately instead of dropping.
+  if (ROVING) document.addEventListener("keydown", e => {
+    if (globalThis.exact?.strayClick || e.defaultPrevented || e.isComposing || e.keyCode === 229 || e.key === "Process" || e.metaKey || e.ctrlKey || e.altKey) return;
+    if (!/^(Arrow(Up|Down)|Home|End)$/.test(e.key)) return;
+    const el = e.target, root = document.getElementById("exact-root");
+    if (!(el instanceof Element) || !root || !contains(root, el) || matches(el, "input, textarea, select, [contenteditable]")) return;
+    const menu = Element.prototype.closest.call(el, '[role="menu"]');
+    if (!menu || !contains(root, menu)) return;
+    const all = [...Element.prototype.querySelectorAll.call(menu, 'button, a[href], [role^="menuitem"]')].filter(n => Element.prototype.closest.call(n, '[role="menu"]') === menu);
+    const ok = all.filter(n => usable(n) && menuRowFocusable(n));
+    const quiet = hasAttr(menu, "data-exact-quiet");
+    if (!quiet && !all.includes(el)) return;
+    const step = e.key === "ArrowDown" ? 1 : e.key === "ArrowUp" ? -1 : 0;
+    const rows = all.filter(n => n === el || ok.includes(n));
+    const next = quiet ? ok.at(e.key === "ArrowDown" || e.key === "Home" ? 0 : -1)
+      : step ? rows[(rows.indexOf(el) + step + rows.length) % rows.length]
+      : e.key === "Home" ? ok[0] ?? el : ok.at(-1) ?? el;
+    if (!next) return;
+    e.preventDefault();
+    if (next !== el) next.focus();
+    if (document.activeElement === next) removeAttr(menu, "data-exact-quiet");
+  });
 }
 
 (globalThis.exact ??= {}).menuRows = menuRows;

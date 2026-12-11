@@ -1,6 +1,6 @@
-export { liveById, sheetLeaves, panelsOf, overPage, pushingList, isListRow, splitOf, unselected, unselectedForHead, routeFlags, historyURL, markBars, routeTitle, pageTitle, pageSaid, navigation, navigationRoots, focusStack, shownStacks, holdRoutes, routeInactive, NAV_ROOTS } from "./navigation/routes.js";
+export { liveById, visitOf, sheetLeaves, panelsOf, overPage, pushingList, isListRow, splitOf, unselected, unselectedForHead, routeFlags, historyURL, markBars, syncDialogFrame, routeTitle, pageTitle, pageSaid, navigation, navigationRoots, focusStack, shownStacks, holdRoutes, routeInactive, NAV_ROOTS } from "./navigation/routes.js";
 export { treeWatch, withId } from "./navigation/watch.js";
-export { live, markLeaving, listRow, viewChildren, viewParent, listOwner, listItem, syncListItemRoles, unwrapListItem, adoptVirtualRowPosition, syncVirtualRow, syncVirtualRowsFor, watchVirtualLists, virtualRowFor, virtualRowRoleAttr, menuItemSelector, syncMenuItem, authorRole, projectedRole, markMenuItems } from "./navigation/lists.js";
+export { live, markLeaving, listRow, viewChildren, viewParent, listOwner, listItem, syncListItemRoles, unwrapListItem, adoptVirtualRowPosition, syncVirtualRow, syncVirtualRowsFor, watchVirtualLists, virtualRowFor, virtualRowRoleAttr, menuItemSelector, menuRowFocusable, syncMenuItem, authorRole, projectedRole, markMenuItems, hasAttr, childrenOf } from "./navigation/lists.js";
 export { afterPaint, afterPaintPieces, presenceLoader, animationClock, animationClocks, installClipPrecedence } from "./navigation/motion.js";
 export { carry } from "./navigation/inputs.js";
 export { scrollFollowers, scrollDrag, scrollPadding, pageScroller, scrollPort, scrollValues, isDocumentScroll, syncDocumentScrollLock, isDocumentScrollLocked } from "./navigation/scroll.js";
@@ -17,7 +17,7 @@ export { environment, resolveShortcuts, shortcutKeyboard, formatShortcut, launch
 export { contextAt, modalCommand, popoverCommand, popoverSource, placePopovers, moveDialogExitLast } from "./navigation/popover.js";
 export { appendExit, dismissalLeaves } from "./navigation/dismissal.js";
 export { containsFixed, drawnBox, knowsPopoverOpen, openPopover, topLayer, withOpenPopovers } from "./navigation/facts.js";
-export { appRootFontSize, readRootFontSize, fitText, noteFit, refitTexts, installFits } from "./navigation/type.js";
+export { appRootFontSize, readRootFontSize, fitText, noteFit, refitTexts, flushFits, installFits } from "./navigation/type.js";
 export { noteSymbolEffect, playSymbolEffects, installSymbolEffects } from "./navigation/symbol.js";
 export { storeInPage, pageStore } from "./navigation/store.js";
 export { suppressPointerClick, capturePointer, recapturePointer, holdsPointerCapture, releaseCapturedPointer, reconcileCapturedClick, valuedControl, settleValue, typedControl, textField, sourceField, editMenu, fieldSelection, settleRadios, fieldText, replaceFieldText, setFieldSelection, setFieldRangeText, controlEvent, compositionSession } from "./navigation/controls.js";

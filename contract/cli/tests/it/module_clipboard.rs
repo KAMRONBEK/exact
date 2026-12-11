@@ -566,26 +566,37 @@ fn asked(r: &Runner<Source>) -> Json {
     serde_json::from_slice(&call(WRITE_SUPPORT.as_bytes()).unwrap()).unwrap()
 }
 
-/// expo/exact#1588 part 1: `writeSupportSync`, which a development bake serving several hosts asks when `write` is
-/// called, is answered natively only on a real Android host. Its implementation targets are Android's alone, so the
-/// agent's route on Android and every other host, bound or not, answer from the substitute's table.
+/// expo/exact#1588: `writeSupportSync` is answered natively only on a bound real Android host;
+/// `writeOrder` is routed natively on Android whenever `clipboard.write` is answered by the Android
+/// implementation (both bound real and unbound agent drives), and refused `NotSupportedError` elsewhere.
 #[test]
 fn write_support_is_asked_natively_only_on_a_bound_android_host() {
-    let android = json!({ "types": ["text/plain", "text/html"], "promised": false });
+    let android = json!({ "types": ["text/plain", "text/html", "image/png"], "promised": true });
     let everything = json!({ "types": ["text/plain", "text/html", "image/png"], "promised": true });
+    let order_req =
+        br#"{"extension":"clipboard","sync":"writeOrder","args":{"waiting":false,"paths":[]}}"#;
+    let ask_order = |r: &Runner<Source>| -> Json {
+        let call = r.native_slot().hosted_call().expect("a host call");
+        serde_json::from_slice(&call(order_req).unwrap()).unwrap()
+    };
     let (_a, r) = sync_runner("ws-unbound", "android", false, false, Some(native_answer()));
     assert_eq!(asked(&r), android);
+    assert_eq!(ask_order(&r), json!({ "error": "NotSupportedError" }));
     let (_b, r) = sync_runner("ws-agent", "android", false, true, Some(native_answer()));
     assert_eq!(asked(&r), android);
+    assert_eq!(ask_order(&r), json!({ "native": true }));
     let (_c, r) = sync_runner("ws-real", "android", true, false, Some(native_answer()));
     assert_eq!(asked(&r), json!({ "native": true }));
+    assert_eq!(ask_order(&r), json!({ "native": true }));
     let (_d, r) = sync_runner("ws-ios", "ios", true, false, Some(native_answer()));
     assert_eq!(asked(&r), everything);
+    assert_eq!(ask_order(&r), json!({ "error": "NotSupportedError" }));
     let (_e, r) = sync_runner("ws-windows", "windows", true, false, Some(native_answer()));
     assert_eq!(
         asked(&r),
         json!({ "types": ["text/plain", "image/png"], "promised": true })
     );
+    assert_eq!(ask_order(&r), json!({ "error": "NotSupportedError" }));
 }
 
 /// A host that installs no synchronous call (Windows and Linux today) has none to ask, whatever the table holds: the

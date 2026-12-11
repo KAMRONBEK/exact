@@ -207,6 +207,16 @@ pub(super) struct State {
     last: Vec<i32>,
 }
 
+impl State {
+    pub(super) fn composing_ids(&self) -> impl Iterator<Item = ViewId> + '_ {
+        self.composing.keys().copied()
+    }
+
+    pub(super) fn known_generations(&self) -> impl Iterator<Item = (ViewId, u32)> + '_ {
+        self.known.iter().map(|(&id, k)| (id, k.generation))
+    }
+}
+
 fn bits(v: f32) -> i32 {
     v.to_bits() as i32
 }
@@ -368,6 +378,7 @@ impl<D: DataSource> Presenter<D> {
             return None;
         }
         self.hosted.last.clone_from(&out);
+        self.sync_field_drafts();
         Some(out)
     }
 
@@ -457,7 +468,7 @@ impl<D: DataSource> Presenter<D> {
         let style = node.computed_style(StyleMask::INHERITED);
         let dark = node.color_scheme_dark().unwrap_or(self.brush.dark);
         let textarea = props.str(PropId::SemanticTag) == Some("textarea");
-        let kind = props.str(PropId::Type).unwrap_or("text");
+        let kind = exact_kernel::control::resolved_input_type(props);
         let disabled = props.bool(PropId::Disabled) == Some(true);
         let off = |id: PropId| matches!(props.str(id), Some("off" | "false"));
         let face = crate::fields::face(
@@ -705,6 +716,9 @@ impl<D: DataSource> Presenter<D> {
             self.keyboard_changed();
             return;
         }
+        if focused {
+            self.dismiss_popovers_for(Some(id), now_ms);
+        }
         let next = match focused {
             true if self.focusable(id) => Some(id),
             false if self.focus == Some(id) => None,
@@ -730,7 +744,13 @@ impl<D: DataSource> Presenter<D> {
             self.host.flights.focus_prevent_scroll = false;
             self.hold_input(Some(id));
             match kind {
-                1 => self.touched(),
+                1 => {
+                    self.touched();
+                    if !self.top_inert(id) {
+                        let now = self.host.now();
+                        self.dismiss_popovers_for(Some(id), now);
+                    }
+                }
                 2 => self.key_shows_ring("Unidentified"),
                 _ => {}
             }
@@ -866,6 +886,7 @@ impl<D: DataSource> Presenter<D> {
         let before = self.field_text(id);
         let (own, heard) = (before.clone(), before.clone());
         self.hosted.composing.insert(id, Composing { own, heard });
+        self.sync_field_drafts();
         let start = self.send_composition(id, EventKind::Compositionstart, before, now_ms, true);
         self.run_commands_now();
         let end = match self.field_editable(id) && self.focus == Some(id) {
@@ -1002,6 +1023,7 @@ impl<D: DataSource> Presenter<D> {
         let Some(c) = self.hosted.composing.remove(&id) else {
             return (false, None);
         };
+        self.sync_field_drafts();
         self.hosted.refused.insert(id);
         self.send_composition(id, EventKind::Compositionend, c.heard, now_ms, service)
     }

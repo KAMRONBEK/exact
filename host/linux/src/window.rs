@@ -57,7 +57,7 @@ pub(super) fn run<D: DataSource + Default>(
     debug_assert!(!config.headless());
     // Consume and clear XDG_ACTIVATION_TOKEN before booting data crates or child processes.
     let startup_token = spec::take_startup_activation_token();
-    let receipt: serde_json::Value = serde_json::from_str(&config.compat).unwrap_or_default();
+    let receipt: serde_json::Value = exact_painted::compat_json(&config.compat).unwrap_or_default();
     let app_id = receipt["inputs"]["app"]
         .as_str()
         .filter(|id| !id.is_empty())
@@ -352,8 +352,13 @@ impl<D: DataSource + Default> App<'_, D> {
     }
 
     fn boot(&mut self, events: &ActiveEventLoop) -> Result<(), String> {
-        let token = self.startup_token.take();
-        let had_startup_token = token.is_some();
+        let startup = self.startup_token.take();
+        let had_startup_token = startup.is_some();
+        let token = self
+            .lifecycle
+            .pending_token
+            .take(Instant::now())
+            .or(startup);
         let view = self.create_surface(events, self.config.size, &self.app_name, token)?;
         let phys = view.window.inner_size();
         let scale = view.window.scale_factor() as f32;
@@ -536,6 +541,9 @@ impl<D: DataSource + Default> App<'_, D> {
     /// Recreate a hidden window or raise an already-mapped window using any pending
     /// Wayland activation token.
     fn bring_forward(&mut self, events: &ActiveEventLoop) {
+        if self.view.is_none() && self.session.is_none() {
+            return;
+        }
         let token = self.lifecycle.pending_token.take(Instant::now());
         debug_assert!(self.backend != WindowBackend::X11 || token.is_none());
         if let Some(view) = self.view.as_ref() {
@@ -630,20 +638,14 @@ impl<D: DataSource + Default> App<'_, D> {
             return;
         }
         let Some(session) = self.session.as_mut() else {
+            self.lifecycle.queue_handoffs(arguments);
             return;
         };
-        warn(session.presenter.advance(now));
-        let host_now = session.presenter.host().now();
-        for argument in arguments {
-            match argument {
-                LaunchArgument::Document(path) => session.presenter.open_document_when_active(path),
-                LaunchArgument::Location(href) => {
-                    if let Some(refused) = session.presenter.open_location(&href, host_now) {
-                        session.presenter.host_mut().log(refused);
-                    }
-                }
-            }
-        }
+        warn(spec::deliver_instance_arguments(
+            &mut session.presenter,
+            arguments,
+            now,
+        ));
     }
 }
 
@@ -1053,6 +1055,12 @@ impl<D: DataSource + Default> ApplicationHandler<Event> for App<'_, D> {
             if let Err(error) = self.boot(events) {
                 self.error = Some(error);
                 self.end(events);
+                return;
+            }
+            let pending = self.lifecycle.take_handoffs();
+            if !pending.is_empty() {
+                let now = self.started.elapsed().as_secs_f64() * 1000.0;
+                self.deliver_instance_arguments(pending, now);
             }
         }
     }
@@ -1276,8 +1284,13 @@ fn draw_frame<D: DataSource + Default>(
             watchdog.disarm();
         }
     }
-    p.display_complete(&frame);
-    warn(p.display_presented(&frame, started.elapsed().as_secs_f64() * 1000.0));
+    let (_, warning) = spec::complete_visible_frame(
+        p,
+        &frame,
+        started.elapsed().as_secs_f64() * 1000.0,
+        D::default,
+    );
+    warn(warning);
     p.follow_pointer();
     view.access
         .sync(p, &view.window, session.title.caption(app_name));

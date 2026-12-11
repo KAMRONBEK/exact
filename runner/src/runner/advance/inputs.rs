@@ -91,7 +91,7 @@ impl<D: DataSource> Runner<D> {
         }
         let seq = self.next_held_seq();
         self.clock.held.push_back(Held { input, at, seq });
-        let mut a = self.run_held(self.seek_cutoff(at), false, true, Some(seq));
+        let mut a = self.run_held(self.seek_cutoff(at), false, true, Some(seq), false);
         a.now_ms = self.now_ms;
         a
     }
@@ -189,6 +189,7 @@ impl<D: DataSource> Runner<D> {
         until_request: bool,
         timers: bool,
         arriving: Option<u64>,
+        had_receipts: bool,
     ) -> Advanced {
         let mut a = Advanced {
             receipts: Vec::new(),
@@ -207,7 +208,13 @@ impl<D: DataSource> Runner<D> {
             let due = self.seek_cutoff(at);
             for _ in 0..TIMER_FIRE_LIMIT {
                 self.queues.stopped_on_next = false;
-                let step = self.advance_due(due, until_request, timers, false);
+                let step = self.advance_due(
+                    due,
+                    until_request,
+                    timers,
+                    false,
+                    had_receipts || !a.receipts.is_empty(),
+                );
                 a.receipts.extend(step.receipts);
                 let stops = step.error.is_none()
                     || self.poisoned
@@ -229,7 +236,7 @@ impl<D: DataSource> Runner<D> {
                 }
                 // The receipts so far are applied before a change action
                 // runs, as within one advance.
-                if !a.receipts.is_empty() && self.change_due_by(due) {
+                if (had_receipts || !a.receipts.is_empty()) && self.change_due_by(due) {
                     a.needs_apply = true;
                     break 'held;
                 }
@@ -277,6 +284,12 @@ impl<D: DataSource> Runner<D> {
                     Ok(None)
                 }
                 Input::Navigation(NativeNavigation::Forward(root)) => self.host_forward(root),
+                Input::Navigation(NativeNavigation::Back {
+                    root,
+                    from,
+                    to,
+                    acted,
+                }) => self.host_back_navigate(root, from, to, acted),
                 Input::Navigation(NativeNavigation::BackToFirstTab { root, from }) => {
                     self.host_tab_back(root, from)
                 }

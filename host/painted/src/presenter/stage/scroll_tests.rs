@@ -355,9 +355,11 @@ fn nan_y_move_on_pending_nested_sheet_preserves_sheet_drag() {
     let t = p.host().now();
     p.pointer_down(200., y, t).unwrap();
     assert!(p.stage_drag_pending());
-    assert_eq!(p.pointer_move(220., f32::NAN, t + 16.), Ok(true));
-    assert!(p.stage_follows_finger());
+    assert!(p.pointer_move(220., f32::NAN, t + 16.).is_err());
+    assert!(!p.stage_follows_finger());
+    assert!(p.stage_drag_pending());
     assert_eq!(p.pointer_move(200., y + 40., t + 32.), Ok(true));
+    assert!(p.stage_follows_finger());
     assert!(near(p.top_sheet().unwrap().1 .1, before.1 + 32.));
     p.pointer_cancel(t + 48.).unwrap();
 }

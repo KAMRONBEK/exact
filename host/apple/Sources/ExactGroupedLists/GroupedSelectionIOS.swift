@@ -129,7 +129,7 @@ extension GroupedListView {
     /// lets go.
     func pressSelected(_ id: UInt32, on screen: UIViewController?, _ press: () -> Void) {
         host.presenter.navigation.listPress(id, in: owner, press)
-        if sidebar { return host.presenter.afterBatch { [weak self] in self?.selectDetailRow() } }
+        if keepsPaneSelection { return host.presenter.afterBatch { [weak self] in self?.selectDetailRow() } }
         if let screen, let stack = screen.navigationController, stack.viewControllers.contains(screen), stack.topViewController !== screen { return }
         for selected in collection.indexPathsForSelectedItems ?? [] { collection.deselectItem(at: selected, animated: !ExactEnv.agentFreezes) }
     }
@@ -141,7 +141,7 @@ extension GroupedListView {
     func deselect(alongside coordinator: UIViewControllerTransitionCoordinator?) {
         // A sidebar beside its detail keeps its row (LLP 1127 D3), as its list's
         // screen appears with the split expanding or the list coming over the detail
-        if host.presenter.navigation.showsAsSidebar(owner) { return }
+        if host.presenter.navigation.keepsSelection(owner) { return }
         #if os(iOS)
         pressedRow = nil
         #endif

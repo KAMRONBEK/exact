@@ -595,6 +595,191 @@ fn a_turned_or_sheared_scroller_opens_no_row_group() {
     }
 }
 
+/// A carousel in a feed: a strip that scrolls only across, inside a scroller
+/// that scrolls down. The strip keeps its own group, so swiping it moves its
+/// rows without a paint, in either writing direction.
+#[test]
+fn a_sideways_strip_in_a_feed_moves_without_a_paint() {
+    use crate::presenter::{PainterChoice, Presenter};
+
+    for dir in ["ltr", "rtl"] {
+        let source = format!(
+            r##"component App
+  view
+    scroll testId="feed" width=360 height=400
+      column
+        column height=120 background-color="#112233"
+          text "Header"
+        scroll testId="strip" overflow-x="scroll" overflow-y="hidden" direction="{dir}"
+          row gap=8
+            for i in [0, 1, 2, 3, 4, 5, 6, 7] key=i
+              column width=130 height=160 flex-shrink=0 background-color="#445566"
+                text `Tile ${{i}}`
+        column height=400 background-color="#778899"
+          text "Footer"
+"##
+        );
+        let (mut p, error) = Presenter::boot_with_fixture_fonts(
+            &crate::test_plan(&source),
+            (),
+            (360., 400.),
+            2.,
+            std::path::PathBuf::new(),
+            PainterChoice::Canvas,
+        )
+        .unwrap();
+        assert!(error.is_none(), "{error:?}");
+        p.frame();
+        FINISHED.with(|f| f.borrow_mut().take()).unwrap();
+        let k = p.host().kernel();
+        let strip = k.node_by_key(k.find_by_test_id("strip")[0]).unwrap().id;
+        let mut painted = scroll::Painted::capture(&p).expect("painted snapshot");
+        assert!(
+            painted.groups.iter().any(|(id, _)| *id == strip),
+            "{dir}: the strip is a group: {:?}",
+            painted.groups
+        );
+        assert!(
+            p.scrollers_at(100., 200.)
+                .chain
+                .iter()
+                .any(|s| s.id == strip && s.node),
+            "{dir}: the reader places the strip's group"
+        );
+        let toward = if dir == "rtl" { -40. } else { 40. };
+        p.reader_under(200., 400., 2.);
+        assert!(p.reader_scrolled(strip, (toward, 0.), 0).is_some());
+        let shift = painted
+            .shift(&mut p, None, 2., false)
+            .unwrap_or_else(|| panic!("{dir}: a swipe of the strip moves without a paint"));
+        let moved = shift[2..]
+            .chunks(3)
+            .find(|g| g[0] == strip)
+            .map(|g| f32::from_bits(g[1]));
+        assert!(
+            moved.is_some_and(|dx| dx != 0.),
+            "{dir}: the strip's group moves across: {moved:?}"
+        );
+    }
+}
+
+/// A strip below the fold stays in its feed row's kept drawing, which a move
+/// of the feed shifts with it. The strip's first move, which no group holds,
+/// paints; that paint gives the strip its own group, and the next swipe moves
+/// only that group (`pixel_delta`: where it was painted less where it is,
+/// in device pixels).
+#[test]
+fn a_sideways_strip_out_of_view_opens_its_group_once_it_shows() {
+    use crate::presenter::{PainterChoice, Presenter};
+
+    let source = r##"component App
+  view
+    scroll testId="feed" width=360 height=400
+      column
+        column height=600 background-color="#112233"
+          text "Header"
+        scroll testId="strip" overflow-x="scroll" overflow-y="hidden"
+          row gap=8
+            for i in [0, 1, 2, 3, 4, 5, 6, 7] key=i
+              column width=130 height=160 flex-shrink=0 background-color="#445566"
+                text `Tile ${i}`
+        column height=400 background-color="#778899"
+          text "Footer"
+"##;
+    let (mut p, error) = Presenter::boot_with_fixture_fonts(
+        &crate::test_plan(source),
+        (),
+        (360., 400.),
+        2.,
+        std::path::PathBuf::new(),
+        PainterChoice::Canvas,
+    )
+    .unwrap();
+    assert!(error.is_none(), "{error:?}");
+    let paint = |p: &mut Presenter<()>| {
+        p.frame();
+        FINISHED.with(|f| f.borrow_mut().take()).unwrap();
+        scroll::Painted::capture(p).expect("painted snapshot")
+    };
+    let k = p.host().kernel();
+    let feed = k.node_by_key(k.find_by_test_id("feed")[0]).unwrap().id;
+    let strip = k.node_by_key(k.find_by_test_id("strip")[0]).unwrap().id;
+    let is_group = |painted: &scroll::Painted| painted.groups.iter().any(|(id, _)| *id == strip);
+
+    let mut painted = paint(&mut p);
+    assert!(!is_group(&painted), "out of view, the strip is no group");
+    assert!(p.scroll_by(feed, 400.));
+    assert!(
+        painted.shift(&mut p, None, 2., false).is_some(),
+        "the feed moves with the strip in its row"
+    );
+
+    // The strip now shows at 200 to 360 points down. Its first move is the
+    // app's: a reader's drag needs the hit boxes of a paint that shows it.
+    assert!(p.scroll_to(strip, (40., 0.)).is_some());
+    assert!(
+        painted.shift(&mut p, None, 2., false).is_none(),
+        "the strip's first move paints"
+    );
+    let mut painted = paint(&mut p);
+    assert!(is_group(&painted), "{:?}", painted.groups);
+
+    p.reader_under(200., 500., 2.);
+    assert!(p.reader_scrolled(strip, (40., 0.), 0).is_some());
+    let shift = painted
+        .shift(&mut p, None, 2., false)
+        .expect("the second swipe moves without a paint");
+    let moved = shift[2..]
+        .chunks(3)
+        .find(|g| g[0] == strip)
+        .map(|g| (f32::from_bits(g[1]), f32::from_bits(g[2])));
+    assert_eq!(moved, Some((-80., 0.)));
+}
+
+/// A carousel that is its feed's only child keeps its own group: it is no
+/// wrapper whose children are the feed's rows (`wraps_rows`).
+#[test]
+fn a_feeds_only_child_carousel_keeps_its_own_group() {
+    use crate::presenter::{PainterChoice, Presenter};
+
+    let source = r##"component App
+  view
+    scroll testId="feed" width=360 height=400
+      scroll testId="strip" overflow-x="scroll" overflow-y="hidden" display="flex" flex-direction="row" gap=8
+        for i in [0, 1, 2, 3, 4, 5, 6, 7] key=i
+          column width=130 height=160 flex-shrink=0 background-color="#445566"
+            text `Tile ${i}`
+"##;
+    let (mut p, error) = Presenter::boot_with_fixture_fonts(
+        &crate::test_plan(source),
+        (),
+        (360., 400.),
+        2.,
+        std::path::PathBuf::new(),
+        PainterChoice::Canvas,
+    )
+    .unwrap();
+    assert!(error.is_none(), "{error:?}");
+    p.frame();
+    FINISHED.with(|f| f.borrow_mut().take()).unwrap();
+    let k = p.host().kernel();
+    let strip = k.node_by_key(k.find_by_test_id("strip")[0]).unwrap().id;
+    let mut painted = scroll::Painted::capture(&p).expect("painted snapshot");
+    assert!(
+        painted.groups.iter().any(|(id, _)| *id == strip),
+        "{:?}",
+        painted.groups
+    );
+    p.reader_under(200., 100., 2.);
+    assert!(p.reader_scrolled(strip, (40., 0.), 0).is_some());
+    let shift = painted
+        .shift(&mut p, None, 2., false)
+        .expect("a swipe moves without a paint");
+    assert!(shift[2..]
+        .chunks(3)
+        .any(|g| g[0] == strip && f32::from_bits(g[1]) == -80.));
+}
+
 /// A held height lays out with no commit, so only the presented generation
 /// tells `Painted::shift` the last paint is stale: it paints each held
 /// height and never moves the old paint over it (Android's sheet drag).

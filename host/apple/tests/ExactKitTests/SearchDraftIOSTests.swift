@@ -191,6 +191,34 @@ extension SearchLevelsIOSTests {
         try checkDraft(fixture, bar: "xyz", heard: "xyz", cancels: 1)
     }
 
+    /// A script's replacement (`replaceFieldValue` / `replaceFieldRange`) while a paired search close is in flight
+    /// advances `queryRevision` so `settlePairedClose` keeps the replacement instead of putting back the pre-close text.
+    func testScriptReplacementDuringPairedCloseSurvivesSettlement() throws {
+        guard UIApplication.shared.connectedScenes.first is UIWindowScene else { throw missing("scene", "UIKit presents search in a scene's window") }
+        let fixture = try draftFixture()
+        let search = fixture.search, controller = search.controller, bar = controller.searchBar
+        let input = try fixture.node("search")
+
+        // 1. Script replaces text via `replaceFieldValue` while paired close is dismissing.
+        search.searchBarCancelButtonClicked(bar)
+        XCTAssertTrue(search.dismissing)
+        input.replaceFieldValue("script-paired")
+        fixture.settle("paired close settles without overwriting script replacement")
+        XCTAssertFalse(controller.isActive)
+        XCTAssertEqual(bar.text, "script-paired", "settlePairedClose must preserve replaceFieldValue text")
+
+        // 2. Script replaces text via `replaceFieldRange` while paired close is dismissing.
+        try fixture.openQuery("Fuji")
+        typeDraft("xyz", in: fixture)
+        search.searchBarCancelButtonClicked(bar)
+        XCTAssertTrue(search.dismissing)
+        input.replaceFieldRange("script-range", selecting: FieldSelection(start: 12, end: 12),
+                                fields: fixture.session.presenter.fieldSelections)
+        fixture.settle("paired close settles without overwriting replaceFieldRange text")
+        XCTAssertFalse(controller.isActive)
+        XCTAssertEqual(bar.text, "script-range", "settlePairedClose must preserve replaceFieldRange text")
+    }
+
     private func draftFixture(binding: String = "Fuji", detail: Bool = false) throws -> Fixture {
         let fixture = try boot(regular: true, detailSearch: detail)
         if binding.isEmpty { try fixture.navigate("/suggestions") }

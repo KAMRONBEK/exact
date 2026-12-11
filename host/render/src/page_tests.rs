@@ -324,4 +324,136 @@ fn wasm_page_emits_exact_state_meta_only_for_persisted_slots() {
         ),
         "{with_state}"
     );
+
+    let scoped_shell = shell.replace(
+        "<title>Exact</title>\n",
+        "<meta name=\"exact-state\" content=\"exact.app/com.exact.alpha/state.\">\n<title>Exact</title>\n",
+    );
+    let scoped_state = page(&scoped_shell, &rendered).unwrap();
+    assert!(
+        scoped_state.contains(
+            "<meta name=\"exact-state\" content=\"exact.app/com.exact.alpha/state.\" data-app=\"tone\" data-window=\"draft\">\n"
+        ),
+        "{scoped_state}"
+    );
+    rendered.persisted_state = (Vec::new(), Vec::new());
+    let scoped_plain = page(&scoped_shell, &rendered).unwrap();
+    assert!(
+        !scoped_plain.contains("meta name=\"exact-state\""),
+        "{scoped_plain}"
+    );
+}
+
+#[test]
+fn only_a_page_that_does_not_wait_for_interaction_names_its_webmcp_tools_before_the_capture_script()
+{
+    use exact_plan::ActivatePolicy::{Idle, Inferred, Interaction, Never};
+    let shell = |meta: &str| {
+        format!("<!doctype html>\n<html lang=\"en\">\n<meta charset=\"utf-8\">\n<base href=\"/\">\n{meta}<title>App</title>\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<link rel=\"modulepreload\" href=\"./app.js\">\n<style>p{{margin:0}}</style>\n<div id=\"exact-root\"></div>\n<script type=\"module\" data-entry src=\"./app.js\"></script>\n")
+    };
+    let mut rendered = Rendered {
+        document: exact_web::document::Document {
+            lang: "en".into(),
+            dir: "ltr".into(),
+            root: "<div></div>".into(),
+            held: String::new(),
+            viewport_fit: None,
+            interactive_widget: None,
+            head: Default::default(),
+            route_title: None,
+            keyframes: String::new(),
+            scroll_document: false,
+            hero_image: None,
+            controls: Vec::new(),
+        },
+        head: "<title>App</title>".into(),
+        checkpoint: "{}".into(),
+        digest: "0".into(),
+        state: Default::default(),
+        settled: crate::Settled::Complete,
+        activate: Inferred,
+        wake: String::new(),
+        runtime_form: false,
+        chooses_scheme: false,
+        persisted_state: (Vec::new(), Vec::new()),
+        drew: false,
+    };
+    for (meta, activate, named) in [
+        (WEBMCP_META, Inferred, true),
+        (WEBMCP_META, Idle, true),
+        (WEBMCP_META, Never, true),
+        (WEBMCP_META, Interaction, false),
+        ("", Idle, false),
+    ] {
+        rendered.activate = activate;
+        let html = page(&shell(meta), &rendered).unwrap();
+        assert_eq!(
+            html.matches(WEBMCP_META).count(),
+            usize::from(named),
+            "{activate:?}: {html}"
+        );
+        if named {
+            assert!(
+                html.find(WEBMCP_META) < html.find("<script>"),
+                "{activate:?}: {html}"
+            );
+        }
+    }
+    let offering = shell(WEBMCP_META);
+    let js = Js::of(&offering).unwrap();
+    for preload in [true, false] {
+        let head = head_js(&offering, &js, "en", "ltr", preload, false, false);
+        assert_eq!(head.contains(WEBMCP_META), preload, "{head}");
+    }
+}
+
+#[test]
+fn preloads_early_sends_webmcp_head_for_undeclared_route_offering_web_tools() {
+    use exact_plan::ActivatePolicy::{Idle, Interaction};
+    let src = "routes nav\n  home \"/\" render=build\n  quiet \"/quiet\" render=build activate=interaction\ncomponent App\n  state n = 0\n  action ping\n    n = n + 1\n  tool ping writes \"Ping.\" = ping\n  view\n    text \"Hello\"\n";
+    let plain = contract::compile(src).unwrap();
+    assert!(!preloads_early(&plain, "/"));
+    assert!(!preloads_early(&plain, "/quiet"));
+
+    let mut with_tool = plain.clone();
+    with_tool.set_tool_face(0, r#"{"doors":["web"]}"#);
+    assert!(preloads_early(&with_tool, "/"));
+    assert!(!preloads_early(&with_tool, "/quiet"));
+
+    // Offering web tools must still infer `Idle` (not `Inferred`/eager) on the undeclared route.
+    let (policy, wake) = crate::activation(
+        &with_tool,
+        "/",
+        &Default::default(),
+        &Default::default(),
+        false,
+        &Default::default(),
+        true,
+    );
+    assert_eq!(policy, Idle);
+    assert!(wake.is_empty());
+    let (quiet_policy, _) = crate::activation(
+        &with_tool,
+        "/quiet",
+        &Default::default(),
+        &Default::default(),
+        false,
+        &Default::default(),
+        true,
+    );
+    assert_eq!(quiet_policy, Interaction);
+
+    let shell = format!("<!doctype html>\n<html lang=\"en\">\n<meta charset=\"utf-8\">\n<base href=\"/\">\n{WEBMCP_META}<title>App</title>\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<link rel=\"modulepreload\" href=\"./app.js\">\n<style>p{{margin:0}}</style>\n<div id=\"exact-root\"></div>\n<script type=\"module\" data-entry src=\"./app.js\"></script>\n");
+    let js = Js::of(&shell).unwrap();
+    let head = head_js(
+        &shell,
+        &js,
+        "en",
+        "ltr",
+        preloads_early(&with_tool, "/"),
+        false,
+        false,
+    );
+    assert!(head.contains(WEBMCP_META), "{head}");
+    assert!(head.contains("modulepreload"), "{head}");
 }

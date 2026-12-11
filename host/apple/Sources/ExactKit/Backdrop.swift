@@ -19,9 +19,10 @@
 //
 // iOS has no public arbitrary-radius backdrop blur (`backgroundFilters` is
 // macOS-only and `CABackdropLayer` is private), so a blur maps to the
-// blur style nearest it by measured pixels (`.light`, Charlie 2026-09-27), drawn as the node's
-// material view under its children: a declared deviation with its measured
-// bound (LLP 1053.000 §3). `backgroundMaterial` stays the host-policy
+// blur style nearest it by measured pixels (`.light`, Charlie 2026-09-27),
+// or `.dark` in the dark appearance, drawn as the node's material view
+// under its children: a declared deviation with its measured bound
+// (LLP 1053.000 §3). `backgroundMaterial` stays the host-policy
 // spelling and wins on a node that has both, on every host.
 import CExact
 import CoreGraphics
@@ -143,10 +144,15 @@ enum BackdropOperation: Equatable {
 extension NodeView {
     /// Its `-exact-glass-tint` in its colour scheme, nil where unset: the
     /// tint of its glass material (`UIGlassEffect`, `NSGlassEffectView`).
-    var glassTint: CGColor? { cgColor("glass_tint") }
+    package var glassTint: CGColor? { cgColor("glass_tint") }
 
     var backdropOperations: [BackdropOperation] {
         style["backdrop_filter"]?.array?.compactMap(BackdropOperation.init) ?? []
+    }
+
+    /// A dialog's `::backdrop` `backdrop-filter` (LLP 1035.001 D11).
+    var backdropPartOperations: [BackdropOperation] {
+        style["backdrop_part_filter"]?.array?.compactMap(BackdropOperation.init) ?? []
     }
 
     /// The material this node asks for: the host-policy prop, else a
@@ -277,6 +283,20 @@ extension NodeView {
 /// The system material approximation, remembering its authored functions.
 final class BackdropEffectView: UIVisualEffectView {
     var operations: [BackdropOperation] = []
+    /// The style it draws, its appearance's (`Backdrop.style`)
+    private(set) var style: UIBlurEffect.Style = .light
+    private var appearance: (any UITraitChangeRegistration)?
+
+    /// The blur for its appearance, which it draws again while it shows one
+    /// as the appearance changes, as a `::backdrop`'s does
+    func blur() -> UIBlurEffect {
+        style = Backdrop.style(traitCollection)
+        appearance = appearance ?? registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (view: BackdropEffectView, _: UITraitCollection) in
+            guard view.effect != nil, Backdrop.style(view.traitCollection) != view.style else { return }
+            view.effect = view.blur()
+        }
+        return UIBlurEffect(style: style)
+    }
 }
 
 extension NodeView {
@@ -286,9 +306,10 @@ extension NodeView {
     }
 
     /// Whether its glass reacts to a touch (`UIGlassEffect.isInteractive`):
-    /// its `glassInteractive`, else whether it can be pressed now.
-    var glassInteracts: Bool {
-        props["glassInteractive"].map { $0 == "true" } ?? (handlers.contains("press") && !disabled)
+    /// its `glassInteractive`, else whether it can be pressed now. `aria-disabled`
+    /// leaves the press to run, so only `disabled` and `inert` stop the glass.
+    package var glassInteracts: Bool {
+        props["glassInteractive"].map { $0 == "true" } ?? (handlers.contains("press") && !disabled && !inert)
     }
 
     /// The effect for material `kind` (LLP 1053.000 D4): a glass effect on
@@ -316,22 +337,32 @@ extension NodeView {
         #endif
     }
 
+    /// Its `::backdrop`'s `backdrop-filter` (LLP 1035.001 D11): the system's
+    /// blur a box's draws (`Backdrop.style`). Nil where none is written or
+    /// where every function is the identity (`blur(0)`, `saturate(1)`).
+    package var backdropPartBlur: UIBlurEffect.Style? {
+        guard backdropPartOperations.contains(where: { $0 != .blur(0) && $0 != .saturate(1) }) else { return nil }
+        return Backdrop.style(traitCollection)
+    }
+
     /// The backdrop blur's effect, nil when this is not a backdrop.
     func backdropEffect() -> UIVisualEffect? {
         guard let view = materialView as? BackdropEffectView else { return nil }
         view.operations = backdropOperations
-        return UIBlurEffect(style: Backdrop.material)
+        return view.blur()
     }
 }
 
 enum Backdrop {
-    /// The style for a blur of σ points. The system styles blur with their
-    /// own Gaussian (σ ≈ 19–33 pt on the iOS simulator, whatever σ was
-    /// asked) and tint, so none is nearer another σ. Measured against
-    /// Chrome over the parity page, `.light` is nearest in every case, the
-    /// tinted glass included (LLP 1053.000 §3; Charlie, 2026-09-27: "yes
-    /// switch to regular or light"). It does not follow the appearance.
-    static var material: UIBlurEffect.Style { .light }
+    /// The style for a blur of any σ in `traits`' appearance. The system
+    /// styles blur with their own Gaussian (σ ≈ 19–33 pt on the iOS
+    /// simulator, whatever σ was asked) and tint, so none is nearer another
+    /// σ. Measured against Chrome over the parity page, `.light` is nearest
+    /// in every case, the tinted glass included (LLP 1053.000 §3; Charlie,
+    /// 2026-09-27: "yes switch to regular or light"). The dark appearance
+    /// takes `.dark`, whose tint darkens what it blurs as `.light`'s
+    /// lightens it.
+    static func style(_ traits: UITraitCollection) -> UIBlurEffect.Style { traits.userInterfaceStyle == .dark ? .dark : .light }
 }
 #else
 import CoreImage
@@ -414,6 +445,29 @@ extension NodeView {
         // The mask would clip the outer shadows: they cast beside the layer,
         // which they follow as it moves (`BackdropShadowMac.swift`).
         syncShadowStand()
+    }
+}
+
+/// What lies beneath a modal dialog on macOS, over the page or the window a
+/// sheet is attached to: its `::backdrop` filter beneath its colour (LLP
+/// 1035.001 D11).
+class DialogDim: NSView {
+    private var drawn: BackdropDrawn?
+
+    /// `operations` over what lies beneath this view in its superview, as a
+    /// box's `backdrop-filter` is drawn. It covers what it filters, so its
+    /// frame is the box.
+    func filterBackdrop(_ operations: [BackdropOperation]) {
+        let drawn = operations.isEmpty ? nil : BackdropDrawn(operations: operations, box: frame)
+        guard drawn != self.drawn else { return }
+        if drawn != nil { wantsLayer = true }
+        guard let layer else { return }
+        self.drawn = drawn
+        guard let drawn else { return layer.backgroundFilters = nil }
+        if !layerUsesCoreImageFilters { layerUsesCoreImageFilters = true }
+        // AppKit filters the backdrop only inside a masking layer.
+        if !layer.masksToBounds { layer.masksToBounds = true }
+        layer.backgroundFilters = Backdrop.filters(drawn)
     }
 }
 

@@ -337,6 +337,8 @@ package final class AlertHost {
     private func withdrawNow(_ owner: Presented) {
         guard presented === owner else { return }
         let sheet = owner.alert.window
+        presenter?.dialogs.clear(above: sheet)
+        guard presented === owner else { return }
         let wasKey = sheet.isKeyWindow
         if let window = owner.window, window.attachedSheet === sheet {
             SheetTransitions.animate { window.endSheet(sheet, returnCode: .abort) }
@@ -362,6 +364,7 @@ package final class AlertHost {
         endPrompt(owner)
         let sheet = owner.alert.window
         SheetTransitions.perform { [weak self, weak window = owner.window, weak keyPopover] in
+            self?.presenter?.dialogs.clear(above: sheet)
             let sheetWasKey = wasKey || sheet.isKeyWindow
             if let window, window.attachedSheet === sheet { SheetTransitions.animate { window.endSheet(sheet, returnCode: .abort) } }
             sheet.orderOut(nil)
@@ -588,7 +591,13 @@ package final class AlertHost {
     func reset() {
         if let owner = presented {
             owner.keyPopover = nil
-            withdraw(owner)
+            if owner.withdrawn {
+                SheetTransitions.perform { [weak self, weak owner] in
+                    if let owner { self?.withdrawNow(owner) }
+                }
+            } else {
+                withdraw(owner)
+            }
         }
         answering = nil
     }

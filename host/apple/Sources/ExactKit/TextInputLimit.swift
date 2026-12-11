@@ -2,9 +2,34 @@
 import Foundation
 
 package enum TextInputLimit {
+    /// HTML Living Standard §4.10.5's known `<input>` `type` keywords; any absent
+    /// or unrecognized value falls back to `"text"`.
+    private static let knownTypes: Set<String> = [
+        "hidden", "text", "search", "tel", "url", "email", "password",
+        "date", "month", "week", "time", "datetime-local",
+        "number", "range", "color", "checkbox", "radio", "file",
+        "submit", "image", "reset", "button",
+    ]
+
+    package static func resolvedType(_ props: [String: String]) -> String {
+        guard let raw = props["type"]?.lowercased(), knownTypes.contains(raw) else { return "text" }
+        return raw
+    }
+
+    package static func isTextEntry(_ props: [String: String]) -> Bool {
+        ["text", "search", "url", "tel", "email", "password"].contains(resolvedType(props))
+    }
+
+    package static func isPlainText(_ props: [String: String]) -> Bool {
+        ["text", "search", "url", "tel", "email"].contains(resolvedType(props))
+    }
+
+    package static func hasSelectionAPI(_ props: [String: String]) -> Bool {
+        ["text", "search", "url", "tel", "password"].contains(resolvedType(props))
+    }
+
     static func maximum(_ props: [String: String]) -> Int? {
-        let type = (props["type"] ?? "text").lowercased()
-        guard props["semanticTag"] == "textarea" || ["text", "search", "email", "url", "tel", "password"].contains(type),
+        guard props["semanticTag"] == "textarea" || isTextEntry(props),
               let value = props["maxlength"].flatMap(Int.init), value >= 0 else { return nil }
         return value
     }

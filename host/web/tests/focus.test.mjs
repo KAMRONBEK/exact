@@ -1033,17 +1033,17 @@ component App
         ::placeholder
           color = "#008800"
         :disabled
-          text-decoration = "underline currentcolor 5px"
+          text-decoration = "underline currentcolor 2px"
       input value="" disabled=true placeholder="Disabled hint" color="#cc0000" testId="dis-static" width=140 height=36
         ::placeholder
           color = "#008800"
         :disabled
-          text-decoration = "underline currentcolor 5px"
+          text-decoration = "underline currentcolor 2px"
       input value="" disabled=disOff placeholder="Disabled hint" color="#cc0000" testId="dis-explicit" width=140 height=36
         ::placeholder
           color = "#008800"
         :disabled
-          text-decoration = "underline #0000ff 5px"
+          text-decoration = "underline #0000ff 2px"
       button "FillDis" appearance="none" press=fillDis testId="fill-dis" width=140 height=36
       textarea markup="markdown" value=mdVal input=setMd placeholder="Write" color="#cc0000" testId="md-current" width=140 height=48
         ::placeholder
@@ -1272,15 +1272,16 @@ component App
       }
       return n;
     };
-    // Empty disabled inputs with `:disabled text-decoration="underline currentcolor 5px"` draw in
+    // Empty disabled inputs with `:disabled text-decoration="underline currentcolor 2px"` draw in
     // placeholder ink while empty (no red underline pixels), switch to value ink when filled,
-    // and preserve explicit colors.
+    // and preserve explicit colors. Thickness is 2px because Blink clips thicker underlines below
+    // `<input>`'s internal placeholder box at 16px system-ui.
     expect(await decColorOf('dis-current')).toEqual({ line: 'underline', color: 'rgb(0, 136, 0)' });
     expect(await decColorOf('dis-static')).toEqual({ line: 'underline', color: 'rgb(0, 136, 0)' });
     expect(await decColorOf('dis-explicit')).toEqual({ line: 'underline', color: 'rgb(0, 0, 255)' });
     const disShot = decodePng(await page.locator('[data-testid="dis-current"]').screenshot());
     const disExplicitShot = decodePng(await page.locator('[data-testid="dis-explicit"]').screenshot());
-    // `dis-explicit` draws the same green placeholder text with a blue 5px underline, so its
+    // `dis-explicit` draws the same green placeholder text with a blue 2px underline, so its
     // green pixels are text alone and its blue pixels are the underline alone.
     const disTextGreen = countColor(disExplicitShot, [0, 136, 0]);
     const disLineBlue = countColor(disExplicitShot, [0, 0, 255]);

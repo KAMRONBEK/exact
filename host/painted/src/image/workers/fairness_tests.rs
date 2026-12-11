@@ -320,3 +320,178 @@ fn app_file_overwrite_removal_and_recreation_invalidate_cached_source() {
     drop((missing, shared, first, same, replaced, removed, gone));
     let _ = std::fs::remove_dir_all(&base);
 }
+
+#[test]
+fn published_capture_and_cold_app_decode_evict_on_inplace_rewrite_and_rest() {
+    if !crate::own_process() {
+        return;
+    }
+    let base =
+        std::env::temp_dir().join(format!("exact-painted-app-publish-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let data = base.join("data");
+    let cache = base.join("cache");
+    let tmp = base.join("tmp");
+    std::fs::create_dir_all(&data).unwrap();
+    std::fs::create_dir_all(&cache).unwrap();
+    std::fs::create_dir_all(&tmp).unwrap();
+    crate::picker::set_roots(data, cache.clone(), tmp);
+
+    let png = |color: tiny_skia::Color| {
+        let mut pixmap = tiny_skia::Pixmap::new(4, 4).unwrap();
+        pixmap.fill(color);
+        let encoded = pixmap.encode_png().unwrap();
+        (encoded, pixmap)
+    };
+    let (red_bytes, red_pixels) = png(tiny_skia::Color::from_rgba8(240, 20, 60, 255));
+    let (blue_bytes, blue_pixels) = png(tiny_skia::Color::from_rgba8(60, 20, 240, 255));
+    assert_eq!(red_bytes.len(), blue_bytes.len());
+
+    let workers = Workers::isolated(Gate::with_limits(1, exact_raster::DELIVERY_CELLS));
+    let backend = Backend::for_workers_local(&workers);
+    let assets = Arc::new(Assets::embedded(Default::default()));
+    let generation = backend.generation();
+    let publisher = super::super::Publisher::new(&backend, generation);
+
+    // 1. A same-length in-place rewrite that restores mtime invalidates both
+    //    a cold `app:/` decode and a capture's published pixels (and forgets the
+    //    stale published pixels immediately).
+    let path = "app:/cache/capture.png";
+    let disk = cache.join("capture.png");
+    std::fs::write(&disk, &red_bytes).unwrap();
+    let original_mtime = std::fs::metadata(&disk).unwrap().modified().unwrap();
+
+    let source = backend.source(generation, path, &assets, false).unwrap();
+    assert!(backend.prepare());
+    let Prepared::Ready(header) = backend.prepared(source.id).unwrap() else {
+        panic!("expected ready header");
+    };
+    let plan = png_decode::DecodePlan::new(header, (4, 4)).unwrap();
+    let req = backend
+        .request(
+            Demand {
+                key: RasterKey {
+                    source: source.id,
+                    generation,
+                    pixels: plan.pixels,
+                    crop: plan.crop,
+                    variant: exact_raster::variant::SRGB8,
+                },
+                view: ViewKey {
+                    view: 1,
+                    generation,
+                },
+                metadata: header.metadata,
+                cost: plan.cost,
+                priority: Priority::Visible,
+                rank: 0,
+            },
+            false,
+        )
+        .unwrap();
+    let mut turn = false;
+    workers.turn(&mut turn, || {});
+    let lease = backend.session.take_ready(req).expect("decoded app:/ file");
+    backend.cancel(req);
+    drop(lease);
+    drop(source);
+    assert!(
+        backend.session.stats().resident_bytes > 0,
+        "decode stays cold while file is unchanged"
+    );
+
+    publisher.offer(
+        path,
+        super::super::PublishedImage::new(&red_bytes, red_pixels.clone()).unwrap(),
+    );
+    assert!(backend.published(generation, path).is_some());
+
+    // Rewrite in place with identical byte length and restored modification time.
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .truncate(true)
+        .open(&disk)
+        .unwrap();
+    file.write_all(&blue_bytes).unwrap();
+    file.set_modified(original_mtime).unwrap();
+    drop(file);
+
+    assert!(
+        backend.published(generation, path).is_none(),
+        "same-length rewrite with restored mtime invalidates published capture"
+    );
+    let next = backend.source(generation, path, &assets, false).unwrap();
+    assert_eq!(
+        backend.session.stats().resident_bytes,
+        0,
+        "stale cold decode and published pixels are dropped immediately"
+    );
+    drop(next);
+
+    // 2. `forget_source` preserves a fresh publication whose file still matches
+    //    (`publish_image` notifies `picture_changed` immediately after `offer`),
+    //    and drops it once the file changes or vanishes; rest trim drops it too.
+    let path2 = "app:/cache/untaken.png";
+    let disk2 = cache.join("untaken.png");
+    std::fs::write(&disk2, &blue_bytes).unwrap();
+    publisher.offer(
+        path2,
+        super::super::PublishedImage::new(&blue_bytes, blue_pixels.clone()).unwrap(),
+    );
+    assert!(backend.session.stats().resident_bytes > 0);
+    backend.forget_source(generation, path2);
+    assert!(
+        backend.published(generation, path2).is_some(),
+        "forget_source keeps a freshly offered publication matching the file on disk"
+    );
+    std::fs::remove_file(&disk2).unwrap();
+    backend.forget_source(generation, path2);
+    assert_eq!(
+        backend.session.stats().resident_bytes,
+        0,
+        "forget_source drops stale untaken published capture pixels"
+    );
+
+    std::fs::write(&disk2, &blue_bytes).unwrap();
+    publisher.offer(
+        path2,
+        super::super::PublishedImage::new(&blue_bytes, blue_pixels.clone()).unwrap(),
+    );
+    assert!(backend.session.stats().resident_bytes > 0);
+    std::fs::remove_file(&disk2).unwrap();
+    backend.trim_app_files(generation, false);
+    assert_eq!(
+        backend.session.stats().resident_bytes,
+        0,
+        "trim_app_files drops untaken published pixels once file is removed"
+    );
+
+    // 3. Even when the file still exists, a hidden/memory rest drops untaken
+    //    published captures, while a non-hidden trim keeps unchanged ones.
+    std::fs::write(&disk2, &blue_bytes).unwrap();
+    publisher.offer(
+        path2,
+        super::super::PublishedImage::new(&blue_bytes, blue_pixels).unwrap(),
+    );
+    backend.trim_app_files(generation, false);
+    assert!(backend.published(generation, path2).is_some());
+    backend.trim_app_files(generation, true);
+    assert_eq!(backend.session.stats().resident_bytes, 0);
+    assert!(backend.published(generation, path2).is_none());
+
+    drop(publisher);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
+fn published_capture_filter_enforces_ordinary_2048_side_cap() {
+    let px = |width, height| exact_raster::PixelSize { width, height };
+    // A 2800^2 published capture is within 2.5x of 2048^2 by area, yet must not serve
+    // a 2048-capped ordinary view (canvas and explicit >2048 demands still adopt it).
+    assert!(!published_fits(px(2800, 2800), px(2048, 2048), false));
+    assert!(!published_fits(px(2800, 2800), px(1800, 1800), false));
+    assert!(published_fits(px(2800, 2800), px(2048, 2048), true));
+    assert!(published_fits(px(2800, 2800), px(2800, 2800), false));
+    assert!(published_fits(px(2048, 2048), px(1500, 1500), false));
+    assert!(!published_fits(px(2048, 2048), px(1024, 1024), false));
+}

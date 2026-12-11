@@ -1,3 +1,5 @@
+use Rect from "./safe-areas/facts.contract"
+
 // A route's header as the web and the agent draw it: one row of Back, the title and the bar's buttons, clear of the
 // panel's corners, at least 3.5rem tall on every screen (56 points at the default text size). That holds a large
 // title's line, which grows with the text, and a Back button sized for a finger (44 points); a long title shortens with
@@ -28,6 +30,12 @@ shape PaneViewport
   verticalViewportSegments: number
   prefersReducedMotion: bool
   segments: Segment[]
+
+shape DuoPage
+  platform: string
+
+shape PaneFrame
+  frame: option<Rect>
 
 // A fold, for boxes laid out in CSS: across it the narrower segment's width, and down the viewport where it starts and
 // ends. A browser drops `env(viewport-segment-*)` as the device opens, before Exact commits the new segments; until then
@@ -86,7 +94,7 @@ component ArrangementScreen
   action layout(value: string)
     mode = value
   view
-    column navigationKey=routeKey navigationBar=(anchored ? "none" : "auto") -exact-safe-area-ignore=(anchored ? "container" : sidesOff ? "container left right" : none) testId=`screen-${routeName}` position="absolute" inset=0
+    column id=`${prefix}-screen` navigationKey=routeKey navigationBar=(anchored ? "none" : "auto") -exact-safe-area-ignore=(anchored ? "container" : sidesOff ? "container left right" : none) testId=`screen-${routeName}` position="absolute" inset=0
       if not anchored
         ArrangementChrome(title=title, nextTitle=nextTitle, pushed=pushed, prefix=prefix, mode=mode, controls=nativeArrangement, bar=true, openNext=openNext, showSplit=layout("split"), showOverlay=layout("overlay"), showAuthored=layout("css"))
       // Segment edges are viewport-relative. Keep the chrome inside the first pane whenever the panes anchor, so it adds no
@@ -104,7 +112,7 @@ component ArrangementScreen
           if not anchored and nativeArrangement
             text layoutDescription(true, mode) color="-exact-secondary-label" testId=`${prefix}-policy`
         // Where the app's CSS lays both panes out on one segment, they meet at a line between them, across or below the
-        // first in either reading direction; UIKit spaces its own Split and Overlay
+        // first in either reading direction
         if not folded and not native
           Seam(vertical=(direction == "row"), testId=`${prefix}-divider`)
         Pane(name="Activity", prefix=`${prefix}-activity`, routeKey=routeKey, anchored=anchored, flowed=flowed, leading=false, across=across, down=down, sidesOff=sidesOff, native=native, segment=foldWidth(viewport), lowerTop=foldBottom(viewport), foldPadding=(across ? foldPaddingX(viewport) : foldPaddingY(viewport)), spring=spring)
@@ -114,8 +122,36 @@ component ArrangementScreen
         if folded
           column position="absolute" pointer-events="none" flex-direction=(across ? "row" : "column") left=(across ? bandMiddleX(viewport) : "0px") right=(across ? "auto" : "0px") top=(across ? "0px" : bandMiddleY(viewport)) bottom=(across ? "0px" : "auto")
             Seam(vertical=across, testId=`${prefix}-hinge-line`)
+      if native
+        NativePaneSeam(prefix=prefix)
       if flowed and down
         column flex="none" height=`calc(100% - ${foldTop(viewport)})`
+
+component NativePaneSeam
+  props
+    prefix: string
+  resource screenBox = exactGeometry(`${prefix}-screen`, "window") as shape PaneFrame
+  resource workspaceBox = exactGeometry(`${prefix}-workspace-pane`, "window") as shape PaneFrame
+  resource activityBox = exactGeometry(`${prefix}-activity-pane`, "window") as shape PaneFrame
+  derive screen = paneFrame(screenBox)
+  derive workspace = paneFrame(workspaceBox)
+  derive activity = paneFrame(activityBox)
+  derive left = max(workspace.x, activity.x)
+  derive right = min(workspace.x + workspace.width, activity.x + activity.width)
+  derive top = max(workspace.y, activity.y)
+  derive bottom = min(workspace.y + workspace.height, activity.y + activity.height)
+  derive middleX = (left + right) / 2
+  derive middleY = (top + bottom) / 2
+  derive vertical = right <= left + 0.5 and bottom > top + 0.5 and middleX > screen.x and middleX < screen.x + screen.width
+  derive horizontal = bottom <= top + 0.5 and right > left + 0.5 and middleY > screen.y and middleY < screen.y + screen.height
+  derive bothPlaced = workspace.width > 0 and workspace.height > 0 and activity.width > 0 and activity.height > 0
+  view
+    // Draw in the gap between UIKit's allocations only when both panes appear side by side or stacked
+    if bothPlaced and (vertical or horizontal)
+      column position="absolute" pointer-events="none" flex-direction=(vertical ? "row" : "column") left=`${(vertical ? middleX : left) - screen.x}px` top=`${(vertical ? top : middleY) - screen.y}px` width=(vertical ? "1px" : `${right - left}px`) height=(vertical ? `${bottom - top}px` : "1px")
+        Seam(vertical=vertical, testId=`${prefix}-native-divider`)
+
+fn paneFrame(box: PaneFrame): Rect = match box.frame { case some(frame) => frame, case none => Rect(x=0, y=0, width=0, height=0) }
 
 component ArrangementChrome
   props
@@ -269,5 +305,19 @@ component Seam
   props
     vertical: bool
     testId: string
+  resource page = exactPage() as shape DuoPage
+  derive color = paneSeparatorColor(page.platform)
   view
-    column flex="none" align-self="stretch" box-sizing="border-box" pointer-events="none" width=(vertical ? "1px" : "auto") height=(vertical ? "auto" : "1px") border-left=(vertical ? "-exact-hairline solid -exact-separator" : none) border-top=(vertical ? none : "-exact-hairline solid -exact-separator") testId=testId
+    column position="relative" flex="none" align-self="stretch" box-sizing="border-box" pointer-events="none" aria-hidden=true width=(vertical ? "1px" : "auto") height=(vertical ? "auto" : "1px") border-left=(vertical ? "-exact-hairline solid" : none) border-top=(vertical ? none : "-exact-hairline solid") border-left-color=color border-top-color=color testId=testId
+      if page.platform == "ios" and not vertical
+        PaneSeparatorFade(color=color, top=0, testId=`${testId}-shadow`)
+
+fn paneSeparatorColor(platform: string): string = platform == "ios" ? "-exact-opaque-separator" : "-exact-separator"
+
+component PaneSeparatorFade
+  props
+    color: string
+    top: number
+    testId: string
+  view
+    column position="absolute" pointer-events="none" top=top left=0 right=0 height=4 background-image=`linear-gradient(to bottom, ${color}, transparent)` testId=testId

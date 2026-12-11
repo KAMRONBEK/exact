@@ -16,6 +16,7 @@ async function watchPage(browser) {
   await page.setContent(`<!doctype html><div id="exact-root"></div><script type="module">${source}
     window.treeWatch = treeWatch;
     window.withId = withId;
+    window.panelsOf = panelsOf;
     window.after = () => new Promise(done => setTimeout(done));
     window.ready = true;</script>`);
   await page.waitForFunction('window.ready === true');
@@ -310,6 +311,50 @@ check('a document\'s elements with an id are those a query lists, as they arrive
     expect(got).toEqual({
       first: ['route', 'shared'], moved: ['shared', 'route'], left: ['route'], arrived: ['route', 'inner'],
       last: ['route', 'form', 'aside'], queries: 0, again: ['route', 'form', 'aside'], mismatches: [],
+    });
+    await page.close();
+  } finally { await browser.close(); }
+}, 60000);
+
+check('panelsOf honors id shadowing inside routes without re-querying on route text edits', async () => {
+  const browser = await suiteBrowser('chromium');
+  try {
+    const page = await watchPage(browser);
+    const got = await page.evaluate(() => {
+      const root = document.getElementById('exact-root');
+      root.innerHTML = `<main id="nav" navigationBack="" navigationKey="first">
+        <div role="tablist">
+          <button role="tab" aria-controls="p1">One</button>
+          <button role="tab" aria-controls="p2">Two</button>
+        </div>
+        <div role="tabpanel" id="p1"><div navigationKey="second"><p>Row</p></div></div>
+        <div role="tabpanel" id="p2"><div navigationKey="first"></div></div>
+      </main>`;
+      const nav = document.getElementById('nav'), route = nav.querySelector('[navigationKey="second"]');
+      const ids = () => panelsOf(nav).map(p => p.id);
+      const before = ids();
+      const all = Document.prototype.querySelectorAll;
+      let queries = 0;
+      Document.prototype.querySelectorAll = function (selector) { queries++; return all.call(this, selector); };
+      let afterText, shadowed, restored;
+      try {
+        route.querySelector('p').textContent = 'Typed';
+        afterText = ids();
+        const shadow = document.createElement('div');
+        shadow.id = 'p2';
+        route.append(shadow);
+        shadowed = ids();
+        shadow.remove();
+        restored = ids();
+      } finally { Document.prototype.querySelectorAll = all; }
+      return { before, afterText, shadowed, restored, queries };
+    });
+    expect(got).toEqual({
+      before: ['p1', 'p2'],
+      afterText: ['p1', 'p2'],
+      shadowed: ['p1'],
+      restored: ['p1', 'p2'],
+      queries: 0,
     });
     await page.close();
   } finally { await browser.close(); }

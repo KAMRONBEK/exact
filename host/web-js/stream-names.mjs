@@ -8,9 +8,13 @@ import '../../scripts/installed.mjs';
 import { parseSync } from 'rolldown/utils';
 import { bare } from '../../js/bake/src/__exact_portable.mjs';
 
-const NAME = 'exactStream';
-const WORD = /(?:^|[^A-Za-z0-9_$])exactStream(?![A-Za-z0-9_$])/;
-const ESCAPED = /\\(?:[ux0-3eacSm\r\n\u2028\u2029])/;
+const NAMES = ['exactStream', 'exactHeld', 'exactBodyTo'];
+const WORD_FOR = {
+  exactStream: /(?:^|[^A-Za-z0-9_$])exactStream(?![A-Za-z0-9_$])/,
+  exactHeld: /(?:^|[^A-Za-z0-9_$])exactHeld(?![A-Za-z0-9_$])/,
+  exactBodyTo: /(?:^|[^A-Za-z0-9_$])exactBodyTo(?![A-Za-z0-9_$])/,
+};
+const ESCAPED = /\\(?:[ux0-3\r\n\u2028\u2029]|[A-Za-z])/;
 const CODE_EXT = /\.[cm]?[jt]sx?$/i;
 const NON_CODE_EXT = /\.(?:d\.[cm]?ts|json|txt|md|mdx|css|scss|less|html|htm|svg|png|jpe?g|webp|gif|avif|ico|woff2?|ttf|otf|eot|wasm|map|ya?ml|toml|xml)$/i;
 const TS_CODE = new Set([
@@ -70,24 +74,29 @@ const isStaticDataModule = program => {
   return (value?.type === 'ObjectExpression' || value?.type === 'ArrayExpression') && isStaticValue(value);
 };
 
-const matches = node => {
+const matchName = (node, want) => {
   switch (node.type) {
     case 'Identifier':
-      return node.name === NAME;
+      return want.has(node.name) ? node.name : null;
     case 'Literal':
-      return node.value === NAME || node.regex?.pattern === NAME;
+      if (want.has(node.value)) return node.value;
+      if (node.regex && want.has(node.regex.pattern)) return node.regex.pattern;
+      return null;
     case 'TemplateElement':
-      return node.value?.cooked === NAME || node.value?.raw === NAME;
+      if (want.has(node.value?.cooked)) return node.value.cooked;
+      if (want.has(node.value?.raw)) return node.value.raw;
+      return null;
     case 'JSXAttribute':
-      return node.name?.type === 'JSXIdentifier' && node.name.name === NAME;
+      return node.name?.type === 'JSXIdentifier' && want.has(node.name.name) ? node.name.name : null;
     case 'JSXMemberExpression':
-      return node.property?.type === 'JSXIdentifier' && node.property.name === NAME;
+      return node.property?.type === 'JSXIdentifier' && want.has(node.property.name) ? node.property.name : null;
     default:
-      return false;
+      return null;
   }
 };
 
-const walk = program => {
+const walk = (program, want) => {
+  const found = new Set();
   const stack = [program];
   while (stack.length) {
     const node = stack.pop();
@@ -102,7 +111,11 @@ const walk = program => {
     if (node.declare || node.exportKind === 'type' || node.type === 'ImportDeclaration') continue;
     if (node.type === 'MethodDefinition' && node.value?.type === 'TSEmptyBodyFunctionExpression') continue;
     if (node.type?.startsWith('TS') && !TS_CODE.has(node.type)) continue;
-    if (matches(node)) return true;
+    const hit = matchName(node, want);
+    if (hit) {
+      found.add(hit);
+      if (found.size === want.size) return found;
+    }
     if (node.type === 'JSXAttribute') {
       if (node.value && node.value.type !== 'Literal') stack.push(node.value);
       continue;
@@ -113,24 +126,35 @@ const walk = program => {
       if (child && typeof child === 'object') stack.push(child);
     }
   }
-  return false;
+  return found;
 };
 
-/** Whether the module `id`, whose text is `code`, names `exactStream` in executable code. */
-export function namesStream(code, id) {
+/** Whether the module `id`, whose text is `code`, names `exactStream`, `exactHeld`, or `exactBodyTo` in executable code. */
+export function namesFetchOptions(code, id, names = NAMES) {
+  const result = { streams: false, held: false, bodyTo: false };
   let virtual = id.startsWith('\0');
   let file = virtual ? 'virtual.ts' : fileName(id);
   if (!virtual) {
-    if (NON_CODE_EXT.test(file)) return false;
+    if (NON_CODE_EXT.test(file)) return result;
     if (!CODE_EXT.test(file)) {
       virtual = true;
       file = 'virtual.ts';
     }
   }
-  if (!WORD.test(code) && !ESCAPED.test(code)) return false;
+  const hasEscaped = ESCAPED.test(code);
+  const want = new Set(hasEscaped ? names : names.filter(n => WORD_FOR[n].test(code)));
+  if (!want.size) return result;
   let parsed = parseSync(file, code);
   if (parsed.errors.length && virtual) parsed = parseSync('virtual.tsx', code);
-  if (parsed.errors.length) return true;
-  if (isStaticDataModule(parsed.program)) return false;
-  return walk(parsed.program);
+  if (parsed.errors.length) {
+    return { streams: want.has('exactStream'), held: want.has('exactHeld'), bodyTo: want.has('exactBodyTo') };
+  }
+  if (isStaticDataModule(parsed.program)) return result;
+  const found = walk(parsed.program, want);
+  return { streams: found.has('exactStream'), held: found.has('exactHeld'), bodyTo: found.has('exactBodyTo') };
+}
+
+/** Whether the module `id`, whose text is `code`, names `exactStream` in executable code. */
+export function namesStream(code, id) {
+  return namesFetchOptions(code, id, ['exactStream']).streams;
 }

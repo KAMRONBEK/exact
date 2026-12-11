@@ -308,8 +308,9 @@ fn enter(real: &Path, folder: bool, directory: File, owner: u64, reuse: bool) ->
 /// What a host's own routes deliver for a real path (Finder, Open With,
 /// the command line, ⌘O, Open Recent, a path typed into the `open-file`
 /// field): a folder is its own handle; a file is delivered beneath a handle
-/// to its folder, so a reader can list what is beside it. `None` for a path
-/// that is not absolute or does not exist.
+/// to its folder, so a reader can list what is beside it, or as its own
+/// handle when it sits directly under a filesystem root with no final name.
+/// `None` for a path that is not absolute or does not exist.
 pub fn open_route(path: &str, owner: u64) -> Option<String> {
     let real = Path::new(path);
     if !real.is_absolute() {
@@ -321,8 +322,18 @@ pub fn open_route(path: &str, owner: u64) -> Option<String> {
     if std::fs::metadata(&real).ok()?.is_dir() {
         return mint(&real, owner);
     }
+    open_file(&real, owner)
+}
+
+fn open_file(real: &Path, owner: u64) -> Option<String> {
     let name = real.file_name()?.to_str()?.to_owned();
-    mint(real.parent()?, owner).map(|folder| format!("{folder}/{name}"))
+    let parent = real.parent()?;
+    if parent.file_name().is_none() {
+        // A file directly under `/` (or a drive root) has a parent with no final
+        // name to mint; mint the file itself so only it is readable.
+        return mint(real, owner);
+    }
+    mint(parent, owner).map(|folder| format!("{folder}/{name}"))
 }
 
 /// Forget every handle `owner` minted that its app does not keep: its
@@ -1417,5 +1428,43 @@ mod tests {
             size(&folder_doc, owner).unwrap_err().kind(),
             std::io::ErrorKind::NotFound
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_file_directly_under_root_mints_itself_without_exposing_root() {
+        let owner = 99_991;
+        assert_eq!(open_route("/", owner), None);
+
+        let root_file = open_file(Path::new("/exact-root-note.md"), owner)
+            .expect("a file directly under `/` mints a single-file handle");
+        assert!(root_file.starts_with(PREFIX), "{root_file}");
+        assert!(root_file.ends_with("/exact-root-note.md"), "{root_file}");
+
+        let handle_prefix = root_file.rsplit_once('/').unwrap().0;
+        let Resolved::Real {
+            path,
+            selected_file,
+            ..
+        } = resolve(&root_file, owner).expect("selected root file resolves")
+        else {
+            panic!("expected Resolved::Real for root file");
+        };
+        assert_eq!(path, "exact-root-note.md");
+        assert_eq!(selected_file.as_deref(), Some("exact-root-note.md"));
+        assert!(
+            resolve(&format!("{handle_prefix}/etc"), owner).is_err(),
+            "siblings under `/` must not be reachable through a root-file handle"
+        );
+
+        if Path::new("/.file").is_file() {
+            let live = open_route("/.file", owner).expect("open_route mints /.file");
+            assert!(
+                live.starts_with(PREFIX) && live.ends_with("/.file"),
+                "{live}"
+            );
+        }
+
+        forget(owner);
     }
 }

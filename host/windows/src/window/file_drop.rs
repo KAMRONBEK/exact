@@ -786,6 +786,24 @@ impl<D: DataSource + Default + 'static, const DEVELOPMENT: bool> ApplicationHand
             .borrow_mut()
             .service_event::<DEVELOPMENT>(events, event);
     }
+    fn device_event(
+        &mut self,
+        _: &ActiveEventLoop,
+        _: winit::event::DeviceId,
+        event: winit::event::DeviceEvent,
+    ) {
+        if let winit::event::DeviceEvent::MouseWheel {
+            delta: winit::event::MouseScrollDelta::LineDelta(x, y),
+        } = event
+        {
+            if let Ok(mut app) = self.app.try_borrow_mut() {
+                if !app.ended {
+                    let at_ms = app.now();
+                    app.wheel.record_raw_mouse_wheel(x, y, at_ms);
+                }
+            }
+        }
+    }
     fn window_event(&mut self, events: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
         let _running = self.handler.enter();
         self.app

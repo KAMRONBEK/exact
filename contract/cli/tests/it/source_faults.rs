@@ -151,9 +151,20 @@ component App
     assert!(errs[0].message.contains("runner-owned source"), "{errs:?}");
 
     // Refuse geometry fact sources too (LLP 1123 D6)
-    let geom_file = contract_syntax::parse("test \"geom\"\n  fail source exactGeometry\n").unwrap();
-    let errs = contract::check_test_substitutes(&app_path, &geom_file, Some(&plan)).unwrap_err();
-    assert!(errs[0].message.contains("geometry fact"), "{errs:?}");
+    for geom in [
+        "exactGeometry",
+        "exactNativeChain",
+        "exactSafeAreaUnsettled",
+    ] {
+        let geom_file =
+            contract_syntax::parse(&format!("test \"geom\"\n  fail source {geom}\n")).unwrap();
+        let errs =
+            contract::check_test_substitutes(&app_path, &geom_file, Some(&plan)).unwrap_err();
+        assert!(
+            errs[0].message.contains("geometry fact") && errs[0].message.contains(geom),
+            "{geom}: {errs:?}"
+        );
+    }
 }
 
 /// `hold source` / `release source` (LLP 1103 D5a, #3073): a leading hold is a

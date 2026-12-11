@@ -61,6 +61,7 @@ mod presence;
 pub(crate) mod press;
 #[path = "scale.rs"]
 mod scale;
+pub(crate) use scale::ViewOutcome;
 #[path = "store_writer.rs"]
 mod store_writer;
 #[path = "system_support.rs"]
@@ -196,6 +197,9 @@ pub struct Host<D: DataSource> {
     pub(crate) presented_generation: u64,
     /// Bumped when an active presented `visibility` override changes (`paint_motion.rs`).
     pub(crate) visibility_generation: u64,
+    /// Bumped when host-side presentation state read by SVG hit scenes changes
+    /// outside a kernel commit or `presented_generation` bump.
+    pub(crate) svg_hit_generation: u64,
     /// False until boot's initial presentation finishes, so boot restates seed without motion.
     pub(super) booted: bool,
     /// True once a display host acknowledges a picture or takes over presentation.
@@ -206,14 +210,13 @@ pub struct Host<D: DataSource> {
     canvas2d: crate::canvas2d::Canvases,
     /// Views commits renewed (LLP 1078) the presenter has yet to reset.
     renewed: Vec<ViewId>,
+    pops_renewed: u64,
     /// The commit each media session claimant mounted in (LLP 1098 D9).
     media_mounts: crate::media_session::Mounts,
     /// The `value`s the presenter keeps typed text against (LLP 1069.001 D4).
     pub(crate) values: value_watch::ValueWatch,
     /// The plan marks nodes `hatch` (`presenter/hatches.rs` says what follows).
     pub(crate) hatched: bool,
-    /// Discrete person input eligible to arm a D6 reveal wait on the next visible paint.
-    pub(crate) reveal_cause: Option<crate::image::reveal::RevealCause>,
 }
 
 impl<D: DataSource> Host<D> {
@@ -336,6 +339,7 @@ impl<D: DataSource> Host<D> {
         exact_kernel::style::link_segments();
         exact_kernel::style::link_wide_colors();
         exact_kernel::timeline::link();
+        crate::text::markup::link_reader();
         let mut kernel = Kernel::new(measurer);
         // Under the neutral look a field and a button take the page's
         // type, as they do on the web (LLP 1104 D4; LLP 1115.000 D17), so
@@ -464,15 +468,16 @@ impl<D: DataSource> Host<D> {
             painted_press_generation: 0,
             presented_generation: 0,
             visibility_generation: 0,
+            svg_hit_generation: 0,
             booted: false,
             picture_acknowledged: false,
             restated_motion: false,
             canvas2d: Default::default(),
             renewed: Vec::new(),
+            pops_renewed: 0,
             media_mounts: Default::default(),
             values: Default::default(),
             hatched,
-            reveal_cause: None,
         };
         host.runner
             .set_canvas_limits(exact_runner::Limits::native(physical_memory(), false));
@@ -841,6 +846,15 @@ impl<D: DataSource> Host<D> {
         shown
     }
 
+    /// Whether any node currently carries active press feedback.
+    pub(crate) fn has_presses(&self) -> bool {
+        !self.presses.is_empty()
+    }
+
+    pub(crate) fn invalidate_svg_hit(&mut self) {
+        self.svg_hit_generation = self.svg_hit_generation.wrapping_add(1);
+    }
+
     /// Whether any node shows press feedback now.
     #[cfg(any(target_os = "android", test))]
     pub(crate) fn pressing(&self) -> bool {
@@ -851,9 +865,7 @@ impl<D: DataSource> Host<D> {
     /// time, and every node with press feedback now.
     pub(crate) fn take_row_dirty(&mut self) -> crate::paint::rows::Dirty {
         let mut dirty = std::mem::take(&mut self.row_dirty);
-        for key in self.presses.keys() {
-            dirty.node(*key);
-        }
+        self.add_press_dirty(&mut dirty);
         dirty
     }
 
@@ -1255,16 +1267,12 @@ impl<D: DataSource> Host<D> {
                 || !r.destroyed.is_empty()
                 || !r.touched.is_empty();
             self.note_receipt(r, t.at_ms.min(self.now_ms));
-            for node in r
-                .touched
-                .iter()
-                .filter_map(|k| self.runner.kernel().node_by_key(*k))
-            {
-                self.values
-                    .committed(node.id, |at| crate::paint::control::bound_at(&node, at));
-            }
+            self.values.sync_touched(self.runner.kernel(), r);
             // A renewed node is a new mount (LLP 1078): nothing presented
             // or pressed carries over; the presenter resets the rest.
+            if !r.renewed.is_empty() {
+                self.pops_renewed += 1;
+            }
             for key in &r.renewed {
                 self.cancel_press(*key);
                 if let Some(id) = self.keys.get(key).copied() {
@@ -1272,7 +1280,7 @@ impl<D: DataSource> Host<D> {
                     self.transformed_presented.remove(&id);
                     self.renewed.push(id);
                     self.scroll_anchors.renewed(id, *key);
-                    self.values.committed(id, |_| false);
+                    self.values.replace(id);
                 }
             }
             self.media_mounts.commit(self.runner.kernel(), r);
@@ -1342,6 +1350,9 @@ impl<D: DataSource> Host<D> {
                 paint = true;
             }
         }
+        // Restate viewport-relative translations before retiring holds so a
+        // cancelled transform drag targets the new viewport basis, not the stale one.
+        self.restate_translation();
         self.retire_height_binding();
         self.retire_transform_binding();
         let seek = self.engine.advance(self.now_ms / 1000.0);

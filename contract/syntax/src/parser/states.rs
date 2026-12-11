@@ -41,8 +41,7 @@ impl Parser {
             return Err(SyntaxError {
                 id: "syntax-state",
                 message: "`:not(...)` is not a state part: Contract has no negated or compound states (LLP 1121 D8); choose between two elements or a face child with `if`/`else` when `:hover` or `:focus-visible` varies by state, or use a conditional `class=` for base, `:checked`, `:disabled`, or `:active` styles".to_string(),
-                span,
-            });
+                span, related: Vec::new() });
         }
         if !STATES.contains(&name.as_str()) {
             return Err(SyntaxError {
@@ -51,15 +50,13 @@ impl Parser {
                     "`{state}` is not a state Contract has; a state part is one of {} (LLP 1121 D8)",
                     STATES.iter().map(|s| format!("`:{s}`")).collect::<Vec<_>>().join(", ")
                 ),
-                span,
-            });
+                span, related: Vec::new() });
         }
         if matches!(self.peek_kind(), TokenKind::Punct(":")) {
             return Err(SyntaxError {
                 id: "syntax-state",
                 message: format!("`{state}` stands alone: a state part names one state, never a combination (LLP 1121 D8); choose between two elements or a face child with `if`/`else` when `:hover` or `:focus-visible` varies by state, or use a conditional `class=` for base, `:checked`, `:disabled`, or `:active` styles"),
-                span,
-            });
+                span, related: Vec::new() });
         }
         if attrs
             .iter()
@@ -69,6 +66,7 @@ impl Parser {
                 id: "syntax-state",
                 message: format!("a second `{state}` in {owner}: write its rows in one block"),
                 span,
+                related: Vec::new(),
             });
         }
         self.newline()?;
@@ -101,8 +99,7 @@ impl Parser {
                 message: format!(
                     "`{state}` needs its rows indented under it: `background-color = \"accent.fill-pressed\"`"
                 ),
-                span,
-            });
+                span, related: Vec::new() });
         }
         for a in declared {
             let name = state_attr(&state, &a.name);
@@ -111,6 +108,7 @@ impl Parser {
                     id: "syntax-duplicate-attr",
                     message: format!("`{}` appears twice in `{state}` of {owner}", a.name),
                     span: a.span,
+                    related: Vec::new(),
                 });
             }
             attrs.push(Attr { name, ..a });

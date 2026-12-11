@@ -109,6 +109,20 @@ impl<D: DataSource> Runner<D> {
         std::iter::successors(Some(related), |&id| self.event_parent(id)).any(|id| id == listener)
     }
 
+    /// Whether `event` at `view` is a focus-loss event (`blur` on the control
+    /// or bubbling `focusout` on it or an ancestor) that must not spend the
+    /// `input -> change` pairing (`own_input`) when `input` disabled the control.
+    pub(super) fn keeps_own_input(&self, view: ViewId, event: &Event) -> bool {
+        let Some(own) = self.own_input else {
+            return false;
+        };
+        match event {
+            Event::Blur => view == own,
+            Event::Focusout { .. } => self.focus_within(view, Some(own)),
+            _ => false,
+        }
+    }
+
     /// Snapshot a bubbling path before any handler can change the tree. A
     /// host that runs handlers before it dispatches one of these events
     /// reads its `within` again with [`Runner::focus_heard`].
@@ -480,5 +494,94 @@ mod tests {
         for refused in ["4:é\n1", "1:a", "1:a3b", "1:a0b", "1:aéb"] {
             assert!(Event::focus_payload(true, refused).is_none(), "{refused}");
         }
+    }
+
+    #[test]
+    fn select_change_after_own_input_allows_cleared_value_and_survives_disabled_blur() {
+        let boot = |source: &str| {
+            crate::Runner::boot(
+                contract::compile(source).unwrap(),
+                (),
+                exact_kernel::Kernel::with_monospace(),
+                Default::default(),
+                "/",
+            )
+            .unwrap()
+        };
+        let id = |r: &crate::Runner<()>, name: &str| {
+            let key = r.kernel().find_by_id(name)[0];
+            r.kernel().node_by_key(key).unwrap().id
+        };
+        let source = r#"component App
+  state pick = "a"
+  state off = false
+  state log = ""
+  action on_input(v: string)
+    pick = ""
+    off = true
+    log = `${log}i:${v} `
+  action on_change(v: string)
+    log = `${log}c:${v} `
+  action on_blur
+    log = `${log}blur `
+  action on_out
+    log = `${log}out `
+  view
+    box focusout=on_out
+      select id="pick" value=pick disabled=off input=on_input change=on_change blur=on_blur
+        option "A" value="a"
+        option "B" value="b"
+"#;
+        let mut r = boot(source);
+        let pick = id(&r, "pick");
+        let parent = r.kernel().node(pick).unwrap().parent.unwrap();
+
+        // A standalone `change("")` with no option `""` is still refused.
+        assert!(r.dispatch(pick, Event::Change("".into())).is_err());
+
+        // `input` clears `pick` to `""` (no matching option) and disables the select;
+        // `blur` and bubbling `focusout` on the parent do not spend `own_input`.
+        r.dispatch(pick, Event::Input("b".into())).unwrap();
+        r.dispatch(pick, Event::Blur).unwrap();
+        r.dispatch(
+            parent,
+            Event::Focusout {
+                target: "pick".into(),
+                related_target: None,
+                within: false,
+            },
+        )
+        .unwrap();
+        r.dispatch(pick, Event::Change("".into())).unwrap();
+        assert_eq!(
+            r.slot("log").and_then(exact_plan::Value::as_str),
+            Some("i:b blur out c: ")
+        );
+
+        // Once consumed by `change`, a second `change("")` is refused again.
+        assert!(r.dispatch(pick, Event::Change("".into())).is_err());
+
+        // Unrelated non-option bound value also permits web-style empty `change("")`.
+        let web_source = r#"component App
+  state pick = "a"
+  state log = ""
+  action on_input(v: string)
+    pick = "missing"
+    log = `${log}i:${v} `
+  action on_change(v: string)
+    log = `${log}c:${v} `
+  view
+    select id="pick" value=pick input=on_input change=on_change
+      option "A" value="a"
+      option "B" value="b"
+"#;
+        let mut rw = boot(web_source);
+        let wp = id(&rw, "pick");
+        rw.dispatch(wp, Event::Input("b".into())).unwrap();
+        rw.dispatch(wp, Event::Change("".into())).unwrap();
+        assert_eq!(
+            rw.slot("log").and_then(exact_plan::Value::as_str),
+            Some("i:b c: ")
+        );
     }
 }

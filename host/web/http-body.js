@@ -1,4 +1,7 @@
 import { socketProtocols } from './grant-admission.js';
+// A driver's fixtures and faults answer only where the agent may drive the page: a release has none, and its bundle
+// drops their code (agent-gate.mjs writes this false).
+const AGENT_ADMITTED = true;
 // Native ordered HTTP defaults to 64 MiB; independent requests may lower it.
 // A body over it is the host refusing the response (kind `Refused`, `failure(x)`'s
 // `refused`, LLP 1109 D3), on every host and executor, as a stream's event over its ceiling is.
@@ -417,7 +420,7 @@ export async function readLongPoll(op, init, limit, message, controller, admits,
     const signal = deadline ? AbortSignal.any([controller.signal, deadline]) : controller.signal;
     let wait, error = null;
     try {
-      if (takeFault(url.href)) throw new TypeError(faultMessage(url.href));
+      if (AGENT_ADMITTED && takeFault(url.href)) throw new TypeError(faultMessage(url.href));
       const options = { ...init, signal };
       const response = globalThis.__exactFetchSelf !== false && self && !globalThis.__exactRender ? await fetch(sameOriginRequest(new Request(url.href, options)), undefined, admits) : await fetch(url.href, options, admits);
       const drop = () => response.body?.cancel().catch(() => {});
@@ -727,7 +730,7 @@ export async function request(op, { grantSet, loadPageNative, moduleLoader, loca
   catch (error) { return failed(4, `invalid request body: ${error}`); }
   // @ref LLP 1103 — scripted HTTP stream fixture (`answer stream`): checked after
   // grants, reach, and request limits, before any file I/O or live network call.
-  const streamFixture = op.stream && !op.longPoll && !op.upload && !socket && !asset && /^https?:/i.test(url) && matchStreamFault(url, method);
+  const streamFixture = AGENT_ADMITTED && op.stream && !op.longPoll && !op.upload && !socket && !asset && /^https?:/i.test(url) && matchStreamFault(url, method);
   if (streamFixture) {
     if (op.bodyFrom != null) return failed(2, 'answer stream does not support exactBodyFrom');
     if (op.bodyTo != null) return failed(2, 'answer stream does not support exactBodyTo');
@@ -953,7 +956,7 @@ export async function request(op, { grantSet, loadPageNative, moduleLoader, loca
   // `exactBodyFrom` (LLP 1108 D6 R2): the app file, read now under the
   // request's `fs.read` grant into a Blob body (a picked file is its own
   // File, never copied into a string), or refused before anything is sent.
-  const issueSeq = !asset && !op.stream ? nextFetchSeq() : 0;
+  const issueSeq = AGENT_ADMITTED && !asset && !op.stream ? nextFetchSeq() : 0;
   let fileBody;
   if (op.bodyFrom != null) {
     // Nothing is sent on any of these ends, and the idle timeout is over with them.
@@ -1012,10 +1015,10 @@ export async function request(op, { grantSet, loadPageNative, moduleLoader, loca
     const early = !asset && !self && moduleLoader?.claim?.(url, init);
     // @ref LLP 1103 D1, D2 — a driver fault is a refused connection, never sent; a GET
     // `fetchEarly` already sent (before the fault was armed) is not one it decides.
-    if (!early && !asset && !op.stream && matchHold(url, method)) {
+    if (AGENT_ADMITTED && !early && !asset && !op.stream && matchHold(url, method)) {
       return failed(2, 'hold fetch / release fetch is not supported on the wasm web host; use the JS web host or a native host');
     }
-    const fixture = !early && !asset && !op.stream && matchFault(url, true, method);
+    const fixture = AGENT_ADMITTED && !early && !asset && !op.stream && matchFault(url, true, method);
     if (fixture && !fixture.response) { countFault(url, fixture); return failed(1, faultMessage(url)); }
     if (!early && expired()) return failed(10, `the request timed out after ${op.timeoutMs} ms`);
     if (fixture && signal.aborted) return failed(4, 'request aborted');

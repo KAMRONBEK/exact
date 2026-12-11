@@ -384,12 +384,44 @@ pub(super) fn subst_stmts(
                 then,
                 otherwise,
                 span,
-            } => Stmt::If {
-                cond: subst_expr(cond, s),
-                then: subst_stmts(then, s, names),
-                otherwise: subst_stmts(otherwise, s, names),
-                span: *span,
-            },
+            } => {
+                let mut links = Vec::new();
+                let (mut c, mut t, mut o, mut sp) =
+                    (cond, then.as_slice(), otherwise.as_slice(), *span);
+                let tail = loop {
+                    links.push((subst_expr(c, s), subst_stmts(t, s, names), sp));
+                    if let [Stmt::If {
+                        cond: nc,
+                        then: nt,
+                        otherwise: no,
+                        span: nsp,
+                    }] = o
+                    {
+                        c = nc;
+                        t = nt.as_slice();
+                        o = no.as_slice();
+                        sp = *nsp;
+                    } else {
+                        break subst_stmts(o, s, names);
+                    }
+                };
+                let mut iter = links.into_iter().rev();
+                let (last_c, last_t, last_sp) = iter.next().expect("at least one link");
+                iter.fold(
+                    Stmt::If {
+                        cond: last_c,
+                        then: last_t,
+                        otherwise: tail,
+                        span: last_sp,
+                    },
+                    |next, (cond, then, span)| Stmt::If {
+                        cond,
+                        then,
+                        otherwise: vec![next],
+                        span,
+                    },
+                )
+            }
             Stmt::Match {
                 subject,
                 some,
@@ -492,37 +524,48 @@ fn occurs(e: &Expr, name: &str) -> bool {
 }
 
 pub(super) fn stmt_occurs(st: &Stmt, name: &str) -> bool {
-    match st {
+    Stmt::walk(std::slice::from_ref(st)).any(|s| match s {
         Stmt::Assign { target, expr, .. } => target == name || occurs(expr, name),
         Stmt::Forget { target, .. } => target == name,
         Stmt::Let { name: n, expr, .. } => n == name || occurs(expr, name),
-        Stmt::Command { args, .. } | Stmt::Send { args, .. } => {
+        Stmt::Command { args, .. } | Stmt::Send { args, .. } | Stmt::Call { args, .. } => {
             args.iter().any(|a| occurs(a, name))
         }
-        Stmt::Call { args, body, .. } => {
-            args.iter().any(|a| occurs(a, name)) || body.iter().any(|s| stmt_occurs(s, name))
-        }
         Stmt::Refresh { .. } => false,
-        Stmt::If {
-            cond,
-            then,
-            otherwise,
-            ..
-        } => {
-            occurs(cond, name)
-                || then.iter().any(|s| stmt_occurs(s, name))
-                || otherwise.iter().any(|s| stmt_occurs(s, name))
-        }
-        Stmt::Match {
-            subject,
-            some,
-            none,
-            ..
-        } => {
-            some.0 == name
-                || occurs(subject, name)
-                || some.1.iter().any(|s| stmt_occurs(s, name))
-                || none.iter().any(|s| stmt_occurs(s, name))
-        }
+        Stmt::If { cond, .. } => occurs(cond, name),
+        Stmt::Match { subject, some, .. } => some.0 == name || occurs(subject, name),
+    })
+}
+
+/// A literal through the type ascriptions typed expansion puts on a prop's
+/// argument (`expand_typed`), so both expansions make the same arm.
+pub(super) fn literal(mut e: &Expr) -> &Expr {
+    while let Expr::Typed(inner, _, _) = e {
+        e = inner;
     }
+    e
+}
+
+fn constant_string(e: &Expr, out: &mut String) -> bool {
+    match literal(e) {
+        Expr::Str(s, _) => {
+            out.push_str(s);
+            true
+        }
+        Expr::Template(parts, _) => parts.iter().all(|part| match part {
+            TemplatePart::Text(s) => {
+                out.push_str(s);
+                true
+            }
+            TemplatePart::Expr(inner) => constant_string(inner, out),
+        }),
+        _ => false,
+    }
+}
+
+/// Whether `e` is a constant string (literal or constant template, matching
+/// lowering's template folding) equal to `"tabpanel"`.
+pub(super) fn is_tabpanel(e: &Expr) -> bool {
+    let mut text = String::new();
+    constant_string(e, &mut text) && text == "tabpanel"
 }

@@ -673,12 +673,20 @@ mod seed_tests {
             .collect();
         assert_eq!(entries, vec!["note.txt"]);
 
-        // Directories, traversal, and Windows reserved names are refused.
+        // Directories, traversal, and root-level `.exact-staging` are refused.
         assert!(open_read(&roots, "app:/data/nested").is_err());
         assert!(write_atomic(&roots, "app:/data/nested", b"x").is_err());
         assert!(open_read(&roots, "app:/data/../outside/secret.txt").is_err());
-        assert!(write_atomic(&roots, "app:/data/CON.txt", b"x").is_err());
+        assert!(write_atomic(&roots, "app:/data/.exact-staging", b"x").is_err());
         assert!(write_atomic(&roots, "app:/data/.exact-staging/x", b"x").is_err());
+        // Nested `.exact-staging` below a subdirectory is permitted.
+        write_atomic(&roots, "app:/data/nested/.exact-staging", b"ok").unwrap();
+
+        // Windows reserved names are refused on Windows and allowed on Unix.
+        #[cfg(windows)]
+        assert!(write_atomic(&roots, "app:/data/CON.txt", b"x").is_err());
+        #[cfg(not(windows))]
+        write_atomic(&roots, "app:/data/CON.txt", b"x").unwrap();
 
         #[cfg(unix)]
         {

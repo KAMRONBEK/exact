@@ -22,6 +22,7 @@ import {gameShells} from '../game/app/shells.mjs';
 import {formatProofError, proofFailureRow} from '../game/proof.mjs';
 import {pendingBuildInputs, readManifest} from './app.mjs';
 import {carriesWebView, noWindowsHost, webViewArgs, webViewProduct} from '../host/windows/build.mjs';
+mkdirSync(resolve(import.meta.dir, '../target'), { recursive: true });
 
 test('TypeScript captures accept physical path aliases and reject declarations outside them', async () => {
   const {check, configure} = await import('../js/bake/src/typescript.mjs');

@@ -129,6 +129,18 @@ extension GroupedListHost {
 }
 
 extension GroupedListView {
+    /// Whether a tap presses the row: a button, or a radio's row, not
+    /// disabled, not inert (its node or an ancestor, the section included).
+    func pressable(_ id: UInt32) -> Bool {
+        guard let row = rows[id], row.pressable || radio(row) != nil, !row.disabled, let node = host.presenter.views[id] else { return false }
+        return !(carried[id]?.inert ?? false) && !node.inert
+    }
+    /// The radio a row's tap checks, unless it is disabled or inert.
+    func radio(_ row: GroupedListModel.Row) -> UInt32? {
+        guard row.accessory == "radio", let target = row.target, let node = host.presenter.views[target], !node.disabled, !node.inert else { return nil }
+        return target
+    }
+
     /// Whether row `node`'s press is its cell's highlight: a standard row's
     /// always; a custom row's where the list presses it (a `button` or `link`
     /// row) and its author left the press to the platform (`platformOwnsPress`;

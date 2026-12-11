@@ -920,8 +920,11 @@ impl<D: DataSource> Runner<D> {
             .flatten();
         let commands = self.commands.len();
         // A control's `change` straight after its own `input` reports what
-        // the control shows (`control_payload`).
-        let reports = self.own_input.take() == Some(view) && matches!(event, Event::Change(_));
+        // the control shows (`control_payload`). Focus loss (`blur`/`focusout`)
+        // from an `input` that disabled the control does not spend the pairing.
+        let reports = !self.keeps_own_input(view, &event)
+            && self.own_input.take() == Some(view)
+            && matches!(event, Event::Change(_));
         let input = matches!(event, Event::Input(_));
         let result = self.dispatch_inner(view, event, &mut what, reports);
         if input && result.is_ok() {

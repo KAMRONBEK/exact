@@ -336,10 +336,25 @@ pub fn check_and_resolve_test_substitutes(
     }
 }
 
-/// Refuse `fail source` / `pass source` targeting unknown or runner-owned
-/// sources, and `hold source` / `release source` naming a source no resource
-/// reads: only a resource's result is held (LLP 1103 D5a), so the step would
-/// test nothing.
+/// Whether `source` is an answerless module command (`effect`) or a data-only
+/// module name (`contract: false`, `bytes`, or a handle member). Neither passes
+/// Contract's source-fault hook, and commands record no `state.sent` entry.
+fn module_row_flags(plan: &exact_plan::Plan, source: &str) -> (bool, bool) {
+    let Some(row) = plan.module_named(source) else {
+        return (false, false);
+    };
+    let Ok(sub) = serde_json::from_str::<serde_json::Value>(plan.str(row.substitute)) else {
+        return (false, false);
+    };
+    let effect = row.send && sub["effect"] == true;
+    let data_only = sub["dataOnly"] == true || sub["bytes"] == true || sub["memberOf"].is_string();
+    (effect, data_only)
+}
+
+/// Refuse `fail source` / `pass source` targeting unknown, runner-owned,
+/// answerless module command, or data-only module sources, and `hold source` /
+/// `release source` naming a source no resource reads: only a resource's result
+/// is held (LLP 1103 D5a), so the step would test nothing.
 fn check_test_source_faults(
     plan: &exact_plan::Plan,
     steps: &[(&'static str, &str, contract_syntax::Span)],
@@ -351,7 +366,8 @@ fn check_test_source_faults(
     let mut known: std::collections::BTreeSet<&str> = std::collections::BTreeSet::new();
     for s in &plan.sources {
         let name = plan.str(s.name);
-        if exact_plan::data_module_source(name) {
+        let (effect, data_only) = module_row_flags(plan, name);
+        if exact_plan::data_module_source(name) && !effect && !data_only {
             known.insert(name);
         }
     }
@@ -365,6 +381,7 @@ fn check_test_source_faults(
     }
     for &(verb, source, span) in steps {
         let holds = verb == "hold source" || verb == "release source";
+        let (effect, data_only) = module_row_flags(plan, source);
         if !exact_plan::data_module_source(source) {
             let kind = if exact_plan::is_geometry_source(source) {
                 "a geometry fact"
@@ -376,6 +393,20 @@ fn check_test_source_faults(
                 "test-source-fault",
                 format!(
                     "`{verb} {source}`: `{source}` is {kind} and cannot be {done}; use `prefer` to control host facts"
+                ),
+                span,
+            ));
+        } else if effect || data_only {
+            let kind = if effect {
+                "an answerless module command"
+            } else {
+                "a data-only module name"
+            };
+            let done = if holds { "held" } else { "failed" };
+            errors.push(crate::modules::error(
+                "test-source-fault",
+                format!(
+                    "`{verb} {source}`: `{source}` is {kind} and cannot be {done}; source faults do not intercept it, so use `prefer extension` or `prefer permission` to control it"
                 ),
                 span,
             ));
@@ -425,6 +456,7 @@ fn check_test_sent(
         .sources
         .iter()
         .map(|s| plan.str(s.name))
+        .filter(|name| !module_row_flags(plan, name).0)
         .chain(plan.resources.iter().map(|r| plan.str(r.source)))
         .collect();
     let mutations: std::collections::BTreeSet<&str> =
@@ -438,12 +470,8 @@ fn check_test_sent(
         )
     };
     for &(source, span) in steps {
-        if plan.module_named(source).is_some_and(|row| {
-            row.send
-                && serde_json::from_str::<serde_json::Value>(plan.str(row.substitute))
-                    .is_ok_and(|sub| sub["effect"] == true)
-        }) {
-            debug_assert!(known.contains(source));
+        if module_row_flags(plan, source).0 {
+            debug_assert!(plan.sources.iter().any(|s| plan.str(s.name) == source));
             errors.push(crate::modules::error(
                 "test-sent-source",
                 format!(
@@ -824,7 +852,7 @@ fn test_substitute(
     value: Option<&str>,
     hosts: &[String],
     declarations: &mut std::collections::BTreeMap<String, serde_json::Value>,
-    mut extra_inputs: Option<&mut Vec<std::path::PathBuf>>,
+    extra_inputs: Option<&mut Vec<std::path::PathBuf>>,
 ) -> Result<(), String> {
     let (extension, name) = key.split_once('.').unwrap();
     let value = value
@@ -891,7 +919,7 @@ fn test_substitute(
         std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
         std::collections::btree_map::Entry::Vacant(entry) => {
             let (shapes, inputs) = crate::declaration::agent_shapes_with_inputs(root, package)?;
-            if let Some(out) = extra_inputs.as_deref_mut() {
+            if let Some(out) = extra_inputs {
                 out.extend(inputs);
             }
             entry.insert(shapes)
@@ -981,15 +1009,13 @@ pub(crate) fn extract_state_facts(
         &file,
         false,
         contract_lower::tags::style,
-        crate::strings_tables(path.parent().unwrap_or_else(|| Path::new("."))).map_err(
-            |message| {
-                vec![CompileError::from(TypeError {
-                    id: "type-test-state",
-                    message,
-                    span: contract_syntax::Span::point(1, 1),
-                })]
-            },
-        )?,
+        crate::strings_tables(&crate::app_root(path)?).map_err(|message| {
+            vec![CompileError::from(TypeError::rejected(
+                "type-test-state",
+                message,
+                contract_syntax::Span::point(1, 1),
+            ))]
+        })?,
     )
     .map_err(|errors| {
         errors
@@ -1042,10 +1068,12 @@ fn check_state_relations(steps: &[&Step], facts: &StateTypes) -> Result<(), Vec<
     use contract_syntax::{StateComparison as C, StateOperand};
     use contract_types::{Ty, TypeError};
     let path_type = |path: &str, span| -> Result<Ty, TypeError> {
-        let bad = || TypeError {
-            id: "type-test-state",
-            message: format!("`state {path}` is not a state path in the app"),
-            span,
+        let bad = || {
+            TypeError::rejected(
+                "type-test-state",
+                format!("`state {path}` is not a state path in the app"),
+                span,
+            )
         };
         let mut parts = path.split('.');
         let name = parts.next().unwrap();
@@ -1095,13 +1123,13 @@ fn check_state_relations(steps: &[&Step], facts: &StateTypes) -> Result<(), Vec<
                     C::AtMost => "<=",
                     C::In => "in",
                 };
-                Err(TypeError {
-                    id: "type-test-state",
-                    message: format!(
+                Err(TypeError::rejected(
+                    "type-test-state",
+                    format!(
                         "cannot compare `state {name}` ({left}) {operator} `state {other}` ({right})"
                     ),
-                    span: *span,
-                })
+                    *span,
+                ))
             }
             Step::ExpectSent {
                 source,
@@ -1129,13 +1157,13 @@ fn check_state_relations(steps: &[&Step], facts: &StateTypes) -> Result<(), Vec<
                     C::AtMost => "<=",
                     C::In => "in",
                 };
-                Err(TypeError {
-                    id: "type-test-state",
-                    message: format!(
+                Err(TypeError::rejected(
+                    "type-test-state",
+                    format!(
                         "cannot compare `sent {source} times` (number) {operator} `state {other}` ({right})"
                     ),
-                    span: *span,
-                })
+                    *span,
+                ))
             }
             _ => unreachable!(),
         };
@@ -1233,14 +1261,13 @@ pub fn check_suggestions(
 pub fn property_program(
     path: &Path,
 ) -> Result<(contract_syntax::File, contract_syntax::Expanded), Vec<CompileError>> {
-    // A relative path makes the `use` containment check compare a canonical
-    // sibling against a relative root and refuse it as leaving the app directory
-    // (`docs/agent-pitfalls.md`); the device runner passes the test file as typed.
-    let canonical = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-    let path = canonical.as_path();
+    // Canonicalize the parent directory rather than `path` itself: a relative
+    // path still gets a canonical root, and a linked-out entry keeps its
+    // staging directory as `app_root` while `sources::load` admits its real
+    // directory too (LLP 1091 D9).
     let src = crate::read_source(path)?;
-    let root = path.parent().unwrap_or_else(|| Path::new("."));
-    let (file, sources) = crate::sources::load(path, &src, root)?;
+    let root = crate::app_root(path)?;
+    let (file, sources) = crate::sources::load(path, &src, &root)?;
     let expanded = contract_syntax::expand(&file).map_err(|e| sources.resolve(e.into()))?;
     Ok((file, expanded))
 }

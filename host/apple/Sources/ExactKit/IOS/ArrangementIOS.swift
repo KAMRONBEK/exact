@@ -419,6 +419,15 @@ package final class ArrangementHost {
         return entry.holders.filter { !entry.isHidden($0) && presenter.views[$0.node.id] === $0.node }.map(\.node)
     }
 
+    /// Authored panes held by UIKit for `node`, preserving box text when its children sit in pane controllers.
+    /// The authored panes currently held in this arrangement box's pane controllers, in pane order.
+    func authoredPanes(in node: NodeView) -> [NodeView]? {
+        guard let entry = entries[node.id] else { return nil }
+        return entry.holders.compactMap {
+            $0.node.superview === $0.view && presenter.views[$0.node.id] === $0.node ? $0.node : nil
+        }
+    }
+
     /// A pane's scroll inset changed; notify layout when arrangements are active.
     func scrollInsetMoved(_ id: UInt32) { if paneHolders[id] != nil { layoutChanged() } }
 

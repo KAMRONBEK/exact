@@ -22,6 +22,7 @@ component Fixture
   action setCustom(value: string)
     custom = value
   mutation wrote as shape Line
+  mutation toolWrote as shape Line
   resource supported = supports() as shape Line
   resource mounted = readOnMount() as shape Line
   resource probed = probeOnMount() as shape Line
@@ -29,7 +30,10 @@ component Fixture
     send wrote = copy("read")
   action openURL
     send wrote = copy("readText")
+  action toolWrite
+    send toolWrote = copy("text")
   tool readClipboard writes "Try a clipboard read." = openURL
+  tool writeClipboard writes "Try a clipboard write." = toolWrite
   action contractCopy
     copyText("Contract copy")
   action copy(kind: string)

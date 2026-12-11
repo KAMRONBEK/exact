@@ -115,23 +115,22 @@ pub(crate) fn action_targets(
     }
     let checking = contract_checking::Checking::new(checked);
     let view = checking.expanded();
-    let mut wanted = std::collections::HashSet::new();
-    for node in view.walk() {
-        let Some((_, _, attrs)) = node.element() else {
-            continue;
-        };
-        if let Some(actions) = attrs.iter().find(|a| a.name == "aria-actions") {
-            if let Expr::Str(names, _) = &actions.value {
-                wanted.extend(names.split_ascii_whitespace());
-            }
-        }
-    }
-    if wanted.is_empty() {
+    // Skip the branch walk when no element carries a non-blank literal `aria-actions`,
+    // without splitting or hashing every name before the diagnostic cap can stop.
+    let has_actions = view.walk().any(|node| {
+        node.element().is_some_and(|(_, _, attrs)| {
+            attrs.iter().any(|a| {
+                a.name == "aria-actions"
+                    && matches!(&a.value, Expr::Str(names, _) if !names.trim_ascii().is_empty())
+            })
+        })
+    });
+    if !has_actions {
         return;
     }
     let mut refs = Vec::new();
-    let mut targets: std::collections::BTreeMap<&str, ActionTargets<contract_checking::Site>> =
-        std::collections::BTreeMap::new();
+    let mut targets: std::collections::HashMap<&str, ActionTargets<contract_checking::Site>> =
+        std::collections::HashMap::new();
     let branches =
         view.structure()
             .walk_regions_with((Vec::new(), false), |node, (arms, inline)| {
@@ -154,17 +153,17 @@ pub(crate) fn action_targets(
         let attr = |name: &str| attrs.iter().find(|a| a.name == name);
         let id = attr("id").map(|a| &a.value);
         if let Some(Expr::Str(id, _)) = id {
-            if wanted.contains(id.as_str()) {
-                let presses = attr("press").is_some()
-                    || (matches!(tag, "link" | "button") || inline && crate::prose::phrasing(tag))
-                        && attr("href")
-                            .is_some_and(|a| !matches!(&a.value, Expr::Str(s, _) if s.is_empty()));
-                targets.entry(id.as_str()).or_default().push(&arms, presses);
-            }
+            let presses = attr("press").is_some()
+                || (matches!(tag, "link" | "button") || inline && crate::prose::phrasing(tag))
+                    && attr("href")
+                        .is_some_and(|a| !matches!(&a.value, Expr::Str(s, _) if s.is_empty()));
+            targets.entry(id.as_str()).or_default().push(&arms, presses);
         }
         if let Some(actions) = attr("aria-actions") {
             if let Expr::Str(names, _) = &actions.value {
-                refs.push((names, id, actions.span, arms));
+                if !names.trim_ascii().is_empty() {
+                    refs.push((names, id, actions.span, arms));
+                }
             }
         }
     }
@@ -685,15 +684,19 @@ impl<'a> Substituted<'a> {
 /// tokens are judged across the arms, as lowering judges them
 /// (`type_tokens`), with what a lint does not know left out: declared fonts
 /// and the node's children.
-fn shorthand(a: &Attr, names: &Substituted) -> Result<(), LowerError> {
+fn shorthand(
+    a: &Attr,
+    names: &Substituted,
+    whole_literals: &crate::theme::WholeLiterals<'_>,
+) -> Result<(), LowerError> {
     let mut budget = DERIVE_READS;
     let Some(value) = known_arms(&a.value, names, &mut budget) else {
         return Ok(());
     };
-    let a = Attr { value, ..a.clone() };
-    if a.name == "font"
+    let checked = Attr { value, ..a.clone() };
+    if checked.name == "font"
         && crate::type_tokens::tokens_named(
-            &a,
+            &checked,
             exact_forma::Kind::Type,
             &[],
             &Default::default(),
@@ -703,7 +706,34 @@ fn shorthand(a: &Attr, names: &Substituted) -> Result<(), LowerError> {
     {
         return Ok(());
     }
-    shorthands::component(&a.value, &a.name, 0).map(|_| ())
+    let first = shorthands::component(&checked.value, &checked.name, 0)?;
+    if checked.name == "columns" {
+        let authored_map = crate::theme::authored_literals_in(&checked.value);
+        let authored_ok = a.written && !a.name.starts_with("::");
+        let part = Attr {
+            value: first,
+            ..checked.clone()
+        };
+        let mut errs = Vec::new();
+        values::check_style_all(
+            &part,
+            &[StyleId::ColumnWidth],
+            &Ty::Unknown,
+            &[],
+            &Default::default(),
+            &Default::default(),
+            Some(&authored_map),
+            &|s, raw| authored_ok && whole_literals.contains_literal(s, raw),
+            &mut errs,
+        );
+        if let Some(e) = crate::theme::reconcile_split_errors(&checked, errs)
+            .into_iter()
+            .next()
+        {
+            return Err(e);
+        }
+    }
+    Ok(())
 }
 
 /// A press offset's known derive arms, with local names retaining their scope.
@@ -789,7 +819,8 @@ fn known_arms(v: &Expr, names: &Substituted, budget: &mut usize) -> Option<Expr>
 /// rows. The driver runs this when an earlier pass refused, so a misspelled
 /// tag or a bad colour is reported in the same run as a type error.
 pub fn lint(file: &File) -> Vec<LowerError> {
-    let mut out = lint_components(file, |_| true, &Default::default(), None);
+    let shapes = contract_types::Shapes::from_decls(file);
+    let mut out = lint_components(file, |_| true, &shapes, None, None);
     for s in &file.styles {
         for a in &s.attrs {
             out.extend(crate::anchor_inset::style(a).err());
@@ -800,17 +831,15 @@ pub fn lint(file: &File) -> Vec<LowerError> {
     out
 }
 
-/// A bad literal value (`color="notacolor"`) in a component of the root's
-/// file that nothing the root renders uses (LLP 1156.005 D3). Lowering walks
-/// from the root, so without this it built clean and was refused only at the
-/// component's first use, far from the edit.
-pub fn lint_unused(file: &File, shapes: &contract_types::Shapes) -> Vec<LowerError> {
-    let Some(root) = file.components.first() else {
-        return Vec::new();
-    };
+/// Which of `file`'s components the root's view uses, directly or through
+/// another it uses: the ones lowering inlines. The root is the first.
+pub(crate) fn reached(file: &File) -> Vec<bool> {
     let mut reached = vec![false; file.components.len()];
-    reached[0] = true;
-    let mut todo = vec![0];
+    let mut todo = Vec::new();
+    if let Some(first) = reached.first_mut() {
+        *first = true;
+        todo.push(0);
+    }
     while let Some(i) = todo.pop() {
         fn uses<'n>(nodes: &'n [Node], out: &mut Vec<&'n str>) {
             for n in nodes {
@@ -838,6 +867,18 @@ pub fn lint_unused(file: &File, shapes: &contract_types::Shapes) -> Vec<LowerErr
             }
         }
     }
+    reached
+}
+
+/// A bad literal value (`color="notacolor"`) in a component of the root's
+/// file that nothing the root renders uses (LLP 1156.005 D3). Lowering walks
+/// from the root, so without this it built clean and was refused only at the
+/// component's first use, far from the edit.
+pub fn lint_unused(file: &File, types: &contract_types::Types) -> Vec<LowerError> {
+    let Some(root) = file.components.first() else {
+        return Vec::new();
+    };
+    let reached = reached(file);
     let own = root.span.source_id;
     let unused = |i: usize| !reached[i] && file.components[i].span.source_id == own;
     // The lint stands beside a type error; as the only verdict it may judge
@@ -851,7 +892,6 @@ pub fn lint_unused(file: &File, shapes: &contract_types::Shapes) -> Vec<LowerErr
     let non_svg = |n: &Node, _: &()| {
         [(!matches!(n, Node::Element { tag, .. } if tag == "svg")).then_some(()); 2]
     };
-    let lit = |e: &Expr| matches!(e, Expr::Str(..) | Expr::Number(..) | Expr::Template(..));
     for (i, c) in file.components.iter().enumerate() {
         if !unused(i) {
             continue;
@@ -859,14 +899,32 @@ pub fn lint_unused(file: &File, shapes: &contract_types::Shapes) -> Vec<LowerErr
         for (n, _) in Node::walk_with(&c.view, (), non_svg) {
             if let Node::Element { tag, attrs, .. } = n {
                 if tag != "svg" {
-                    spans.extend(attrs.iter().filter(|a| lit(&a.value)).map(|a| a.span));
+                    spans.extend(
+                        attrs
+                            .iter()
+                            .filter_map(|a| match &a.value {
+                                Expr::Str(_, s) | Expr::Number(_, s) | Expr::Template(_, s) => {
+                                    Some([a.span, *s])
+                                }
+                                _ => None,
+                            })
+                            .flatten(),
+                    );
                 }
             }
         }
     }
-    let mut errors = lint_components(file, unused, shapes, Some(&mut set_errors));
+    let mut errors = lint_components(
+        file,
+        unused,
+        &types.shapes,
+        Some(types),
+        Some(&mut set_errors),
+    );
     errors.retain(|e| {
-        e.id == "lower-anchor-inset" || (e.id == "lower-attr-value" && spans.contains(&e.span))
+        e.id == "lower-anchor-inset"
+            || (matches!(e.id, "lower-attr-value" | "forma-unknown-token")
+                && spans.contains(&e.span))
     });
     errors.extend(set_errors);
     error::shown_distinct(errors, MAX_REFUSALS, |_| {})
@@ -939,15 +997,18 @@ fn lint_components(
     file: &File,
     checked: impl Fn(usize) -> bool,
     shapes: &contract_types::Shapes,
+    types: Option<&contract_types::Types>,
     mut set: Option<&mut Vec<LowerError>>,
 ) -> Vec<LowerError> {
     // A theme's names are colours (LLP 1095 D4); the lint asks only whether a
     // row's value is one, so each stands for any.
-    crate::theme::bind_axes(file);
     let _theme = crate::theme::lint_scope(file);
+    crate::theme::bind_axes(file);
+    let whole_literals = crate::theme::WholeLiterals::collect_file(file);
     type Ctx<'a> = (
         &'a [contract_syntax::StyleDecl],
         &'a crate::keyframes::Context<'a>,
+        &'a crate::theme::WholeLiterals<'a>,
     );
     fn walk(
         nodes: &[Node],
@@ -970,11 +1031,6 @@ fn lint_components(
                     values::fold_attr_templates(&mut folded, &|e, string_only| {
                         ctx.1.template_constant(e, string_only)
                     });
-                    errors.extend(crate::anchor_inset::filter_folded(
-                        attrs,
-                        &mut folded,
-                        &Default::default(),
-                    ));
                     let attrs = folded.as_ref();
                     if tags::tag(tag).is_none() && !native::is_module_tag(tag) {
                         errors.push(unknown_tag(tag, *span));
@@ -1060,6 +1116,22 @@ fn lint_components(
                                 let out = set.as_deref_mut().unwrap_or(errors);
                                 out.extend(crate::roles::check_aria_number_value(p, a).err());
                                 out.extend(crate::roles::check_aria_state_value(p, a).err());
+                                if p == exact_kernel::PropId::GlassGroup {
+                                    out.extend(values::glass_group(&a.value).err());
+                                } else if p != exact_kernel::PropId::ImageSource {
+                                    let aria_bool = values::aria_bool_literal(&a.name, p, &a.value);
+                                    let value = aria_bool.as_ref().unwrap_or(&a.value);
+                                    out.extend(
+                                        values::check_prop_value(
+                                            &a.name,
+                                            value,
+                                            a.span,
+                                            p,
+                                            &Ty::Unknown,
+                                        )
+                                        .err(),
+                                    );
+                                }
                                 continue;
                             }
                             let check = |a: &contract_syntax::Attr| match tags::attr_valued(
@@ -1070,20 +1142,43 @@ fn lint_components(
                                 Some(tags::AttrTarget::Styles([StyleId::SafeAreaProperties])) => {
                                     let mut value = a.value.clone();
                                     crate::values::call_tokens(&mut value, &mut None);
-                                    crate::nodes::custom_props::refusal(&a.name, &value).map_or(Ok(()), Err)
+                                    crate::nodes::custom_props::refusal(
+                                        &a.name,
+                                        &value,
+                                        ctx.2.contains_attr(a),
+                                    )
+                                    .map_or(Ok(()), Err)
                                 }
                                 // A family is resolved against declared fonts.
                                 Some(tags::AttrTarget::Styles(rows))
                                     if rows != [StyleId::FontFamily] =>
                                 {
-                                    values::check_style_value(
+                                    let fallback = values::fallback_tokens(a, rows)?;
+                                    let unchanged_fallback =
+                                        matches!(fallback, std::borrow::Cow::Borrowed(_));
+                                    let a = &*fallback;
+                                    let grid = values::grid_tokens(a, rows);
+                                    let authored_map = grid
+                                        .as_ref()
+                                        .map(|_| crate::theme::authored_literals_in(&a.value));
+                                    let orig = a;
+                                    let a = grid.as_ref().unwrap_or(a);
+                                    let authored_ok = unchanged_fallback
+                                        && orig.written
+                                        && !orig.name.starts_with("::");
+                                    let mut errs = Vec::new();
+                                    values::check_style_all(
                                         a,
                                         rows,
                                         &Ty::Unknown,
                                         &[],
                                         &Default::default(),
                                         &Default::default(),
-                                    )
+                                        authored_map.as_ref(),
+                                        &|s, raw| authored_ok && ctx.2.contains_literal(s, raw),
+                                        &mut errs,
+                                    );
+                                    errs.into_iter().next().map_or(Ok(()), Err)
                                 }
                                 // The shorthand's parts, as lowering checks them: `flex="none"`
                                 // was refused here as a grow number beside another error
@@ -1105,17 +1200,15 @@ fn lint_components(
                                             )
                                         })
                                 }
-                                Some(tags::AttrTarget::Shorthand) => shorthand(a, names),
+                                Some(tags::AttrTarget::Shorthand) => shorthand(a, names, ctx.2),
                                 Some(_) => Ok(()),
                             };
-                            // An expression over a token is folded by the
+                            // A colour expression over a token is folded by the
                             // build (a synthetic token, LLP 1121 D3), not here,
                             // in a choice's arm as in a whole value; the other
-                            // arms are checked here.
-                            let folded = |t: &str| {
-                                t.contains('(')
-                                    && crate::theme::words(t).any(exact_kernel::style::theme::names)
-                            };
+                            // arms (and math over length tokens, which the
+                            // bound lint scope resolves) are checked here.
+                            let folded = crate::theme::scan::has_synthetic_expr;
                             let mut leaves = Vec::new();
                             crate::theme::literal_leaves(&a.value, &mut leaves);
                             if leaves.iter().any(|(t, _)| folded(t)) {
@@ -1131,6 +1224,40 @@ fn lint_components(
                     }
                     let tag_parent = crate::anchor_inset::Parent::Tag(tag);
                     walk(children, tag_parent, ctx, names, errors, set);
+                }
+                Node::Each {
+                    var,
+                    index,
+                    list,
+                    body,
+                    ..
+                } => {
+                    let inner = ctx.1.for_each(var, index.as_deref(), list);
+                    let mut binds = vec![var.as_str()];
+                    if let Some(index) = index {
+                        binds.push(index.as_str());
+                    }
+                    let hidden = names.hiding(binds);
+                    walk(body, parent, (ctx.0, &inner, ctx.2), &hidden, errors, set);
+                }
+                Node::Match {
+                    subject,
+                    some,
+                    none,
+                    ..
+                } => {
+                    let some_ctx = ctx.1.for_match_some(&some.0, subject);
+                    let hidden = names.hiding([some.0.as_str()]);
+                    walk(
+                        &some.1,
+                        parent,
+                        (ctx.0, &some_ctx, ctx.2),
+                        &hidden,
+                        errors,
+                        set,
+                    );
+                    let none_ctx = ctx.1.for_none();
+                    walk(none, parent, (ctx.0, &none_ctx, ctx.2), names, errors, set);
                 }
                 node => {
                     let child_parent = if matches!(node, Node::Use { .. }) {
@@ -1184,14 +1311,16 @@ fn lint_components(
                 imported: imported.clone(),
             },
         };
-        let scope = Scope::default();
+        let scope = types
+            .and_then(|t| t.components.get(i).map(|ct| t.component_scope(c, ct)))
+            .unwrap_or_default();
         let constants = crate::keyframes::Context::new(&file.fns, &scope, shapes);
         let root_parent = if i == 0 {
             crate::anchor_inset::Parent::Root
         } else {
             crate::anchor_inset::Parent::Unknown
         };
-        let ctx = (&file.styles[..], &constants);
+        let ctx = (&file.styles[..], &constants, &whole_literals);
         walk(&c.view, root_parent, ctx, &names, &mut errors, &mut set);
     }
     // A component's anatomy, which no type is needed to check (LLP 1139 D2).

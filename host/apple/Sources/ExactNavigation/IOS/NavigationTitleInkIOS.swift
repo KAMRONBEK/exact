@@ -17,6 +17,7 @@ final class NavigationTitleInk {
     private var projected: [UINavigationBarAppearance?]?
     #if os(iOS)
     private var written: [UINavigationBarAppearance?]?
+    private var customScrollEdge = [false, false]
     #endif
     private var ink: UIColor?
     private var fonts: Fonts?
@@ -97,17 +98,44 @@ final class NavigationTitleInk {
         if applyingAppearance { return false }
         let current = [item.standardAppearance, item.compactAppearance, item.scrollEdgeAppearance, item.compactScrollEdgeAppearance]
         if color == ink, fonts == self.fonts, transparent == self.transparent, current == projected { return false }
+        #if os(iOS)
+        let prevTransparent = self.transparent
+        if transparent != prevTransparent { customScrollEdge = [false, false] }
+        #endif
         ink = color
         self.fonts = fonts
         self.transparent = transparent
         let styled = color != nil || fonts != nil
         if saved == nil, styled || transparent { saved = current }
+        #if os(iOS)
+        if var merged = saved, let prevProjected = projected, current != prevProjected {
+            let standard = bar?.standardAppearance ?? UINavigationBarAppearance()
+            let defaults = [standard, bar?.compactAppearance, bar?.scrollEdgeAppearance, bar?.compactScrollEdgeAppearance]
+            for i in current.indices where current[i] != prevProjected[i] {
+                if current[i] == nil {
+                    merged[i] = nil
+                } else {
+                    let inherited = defaults[i] ?? (i == 3 ? merged[2] ?? defaults[2] ?? merged[1] ?? defaults[1] : nil) ?? merged[0] ?? standard
+                    let base = merged[i] ?? inherited
+                    let edited = HeaderFamily.nativeEdit(current[i], after: prevProjected[i], base: base, ownFonts: false)
+                    if edited != base { merged[i] = edited }
+                }
+                if i >= 2, prevTransparent, transparent { customScrollEdge[i - 2] = true }
+            }
+            saved = merged
+        }
+        #endif
         guard let saved else { return false }
         let next = appearances(saved, color: color, fonts: fonts, bar: bar, transparent: transparent)
         applyingAppearance = true
         apply(next, over: current, to: item, bar: bar)
         projected = next
-        if !styled, !transparent { self.saved = nil }
+        if !styled, !transparent {
+            self.saved = nil
+            #if os(iOS)
+            customScrollEdge = [false, false]
+            #endif
+        }
         finishApplyingAppearance()
         return true
     }
@@ -151,16 +179,24 @@ final class NavigationTitleInk {
             #endif
             #if os(iOS)
             if let font = fonts?.back {
-                for path in HeaderFamily.backAttributes { copy[keyPath: path][.font] = font }
+                let attrFont = HeaderShape.Item.barAttributeFont(font, traits: bar?.traitCollection ?? .current)
+                for path in HeaderFamily.backAttributes { copy[keyPath: path][.font] = attrFont }
             }
             #endif
             return copy
         }
+        #if os(iOS)
+        let scrollClear = transparent && !customScrollEdge[0]
+        let compactScrollClear = transparent && !customScrollEdge[1]
+        #else
+        let scrollClear = transparent
+        let compactScrollClear = transparent
+        #endif
         return [
             painted(saved[0]),
             painted(styled ? saved[1] ?? bar?.compactAppearance : saved[1]),
-            painted(transparent ? NavigationHost.clearScrollEdge : styled ? saved[2] ?? bar?.scrollEdgeAppearance : saved[2]),
-            painted(transparent ? NavigationHost.clearScrollEdge : styled ? saved[3] ?? bar?.compactScrollEdgeAppearance : saved[3])
+            painted(scrollClear ? NavigationHost.clearScrollEdge : styled ? saved[2] ?? bar?.scrollEdgeAppearance : saved[2]),
+            painted(compactScrollClear ? NavigationHost.clearScrollEdge : styled ? saved[3] ?? bar?.compactScrollEdgeAppearance : saved[3])
         ]
     }
 
@@ -196,6 +232,7 @@ final class NavigationTitleInk {
             self.saved = saved
             self.ink = color
             self.fonts = fonts
+            if transparent != self.transparent { customScrollEdge = [false, false] }
             self.transparent = transparent
             hasHeaderFamily = family != nil
             next = appearances(saved, color: color, fonts: fonts, bar: bar, transparent: transparent)

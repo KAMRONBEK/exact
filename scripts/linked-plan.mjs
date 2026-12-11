@@ -106,7 +106,8 @@ function stripTrustGateExtern(text) {
 
 /** Whether this Apple entry can read a linked plan. Standard TypeScript
  * entries bake with exact-js-bake; Rust build scripts opt in with
- * exact_bake::take_linked and register their own compiled executable.
+ * exact_bake::take_linked (a Rust-data app's generated one through
+ * exact_bake::host::app) and register their own compiled executable.
  * Other scripts and entries declaring their own PLAN/COMPAT still embed.
  * Embedding archives keep their plans, since their caller supplies no
  * linked sections. Widget builds link the plan into their shared framework. */
@@ -114,7 +115,9 @@ export function linkable(app, pkg) {
   const read = (target) => { try { return readFileSync(target.src_path, 'utf8'); } catch { return null; } };
   const script = pkg.targets.find(t => t.kind.includes('custom-build')), entry = pkg.targets.find(t => t.kind.some(k => ['lib', 'rlib', 'staticlib'].includes(k)));
   if (!script || !entry) return false;
-  if (read(script)?.includes('exact_bake::take_linked(')) return !/^(?:pub )?const (?:PLAN|COMPAT):/m.test(read(entry) ?? '');
+  // `bakeOutside` runs the registered Rust baker for an app with data/Cargo.toml, where `exact new --rust` puts it.
+  const rust = read(script) ?? '';
+  if (rust.includes('exact_bake::take_linked(') || (rust.includes('exact_bake::host::app(') && existsSync(resolve(app.dir, 'data/Cargo.toml')))) return !/^(?:pub )?const (?:PLAN|COMPAT):/m.test(read(entry) ?? '');
   if (!existsSync(resolve(app.dir, 'app.ts')) || existsSync(resolve(app.dir, 'data/Cargo.toml'))) return false;
   if (![APPLE_BUILD_SCRIPT, EARLIER_APPLE_BUILD_SCRIPT, appleBuildScript('../../..')].includes(stripTrustGateExtern(read(script)))) return false;
   const source = read(entry) ?? '';
@@ -177,13 +180,15 @@ export function compiledBakeDir(dir, root) {
 /** Where an Apple build for `target` keeps the bake it links. */
 export const linkedBakeDir = (env, platform, target) => resolve(env.EXACT_BAKE_OUTPUT, `${platform}-${target}.baked`);
 
-/** What the bake in `dir` read (its watched paths, those absent and its package directories' entries), or null
+/** What the bake in `dir` read (its watched paths, those absent and its package directories' entries), and the
+ * digest of the Rust baker that made it (`baker`, a build script's executable `take_linked` registered), or null
  * without a readable record. The build that links the bake keeps a copy: the next bake rewrites `inputs.json`
- * before its own build has replaced this one. */
+ * and the registration before its own build has replaced this one. */
 export function linkedInputs(dir) {
   try {
     const {paths, digest, missing = [], watchedDirectories = []} = JSON.parse(readFileSync(resolve(dir, 'inputs.json'), 'utf8'));
-    return [paths, missing, watchedDirectories].every(Array.isArray) ? {paths, missing, watchedDirectories, ...(digest === null ? {unstable:resolve(dir, 'inputs.json')} : {})} : null;
+    let baker = null; try { baker = JSON.parse(readFileSync(resolve(dir, 'rust-baker.json'), 'utf8')).sha256 ?? null; } catch { /* no Rust baker */ }
+    return [paths, missing, watchedDirectories].every(Array.isArray) ? {paths, missing, watchedDirectories, ...(digest === null ? {unstable:resolve(dir, 'inputs.json')} : {}), ...(baker ? {baker} : {})} : null;
   } catch { return null; }
 }
 

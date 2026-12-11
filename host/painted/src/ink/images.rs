@@ -6,9 +6,12 @@ use std::sync::Weak;
 const IDLE_BYTES: u64 = 8 << 20;
 const IDLE_BITMAPS: usize = 64;
 
+type BitmapKey = (usize, [u32; 2], bool);
+type BitmapEntry = (Arc<Bitmap>, TextureId);
+
 #[derive(Default)]
 pub(super) struct Images {
-    bitmaps: HashMap<(usize, [u32; 2], bool), (Arc<Bitmap>, TextureId)>,
+    bitmaps: HashMap<BitmapKey, BitmapEntry>,
     idle: IdleBitmaps,
     pixmaps: HashMap<usize, Uploaded>,
     /// A recorded revision keeps its texture without holding the CPU pixels.

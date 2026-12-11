@@ -137,7 +137,7 @@ color-profile = "color-profile" "--" IDENT style-line ;  (* CSS's @color-profile
 font          = "font" STRING ( "=" STRING NL | block(font-face) ) ;
 font-face     = NUMBER [ NUMBER ] [ "italic" ] "=" STRING NL ;  (* a weight, or a variable face's range *)
 sound         = "sound" STRING NL ;
-routes        = "routes" IDENT { attribute } block(route-row) ;
+routes        = "routes" IDENT { attribute } block(route-row) ;  (* external=, fallback=, launch=(…) *)
 route-row     = [ "tab" ] IDENT STRING { attribute } NL [ route-children ]
               | "notfound" { attribute } NL ;
 route-children = INDENT route-row { route-row } DEDENT ;
@@ -152,6 +152,20 @@ redirected to `fallback=` once in the router, while normal app launch and
 internal navigation are unaffected. Route admission reduces blast radius and is
 not an authorization boundary; sensitive screens must still authorize actions in
 place.
+
+`routes <slot> launch=(<expression>)` names where a launch that no link, page or
+window named opens: a location string, such as `path("thread", selected)`, or
+`""` for the start (`start_url`, else `/`; LLP 1038 D5). It is read once, before
+the router is filled, from the root's states alone, each as it boots (its stored
+value, else its initializer's): a derive, a resource, the router, or a state
+whose initializer reads the router is refused (`type-initializer-scope`), as is
+a value that is not a string (`type-route-launch`). A link, a notification, a
+reload's carried router, a window other than the first and a web page keep
+their own location. A value no route but `notfound` matches, or one that
+fails, opens the start and journals one line. The place opens as a link's
+does: a folded split shows it, not the list. A state whose meaning a new
+version changed is migrated in the expression, which reads the states the
+installed version stored.
 
 A `source` is one HTTP request the runner makes for a `resource` or a `send`
 of its name ([Declared sources](contract-for-agents.md#declared-sources)): `url`
@@ -194,9 +208,9 @@ indented beneath it, in a `style` (literal) or under its element before its
 children (where a value may compute, as the element's own attributes do).
 `::placeholder`, under an `input` or `textarea`, admits `color` alone (CSS
 `::placeholder { color }`, LLP 1104 D3); `::backdrop`, under a `dialog`, admits
-`background-color` alone (CSS `::backdrop { background-color }`, LLP 1035.001
-D11: what lies over the page beneath the modal dialog, fading in and out with
-it). Each colour's alpha is its own; the element's own block wins over its
+`background-color` and `backdrop-filter` (CSS `::backdrop { background-color;
+backdrop-filter }`, LLP 1035.001 D11: what lies over the page beneath the
+modal dialog, fading in and out with it). Each colour's alpha is its own; the element's own block wins over its
 class's, and without one the platform's colour or dim stays. Another property
 in either is `lower-unknown-attr`; on another element `lower-attr-tag`.
 
@@ -793,7 +807,9 @@ its sequence). `onMIDIMessage` and `midiInputs` are refused with
 these names.
 
 `else if c` is `else` around one nested `if c`, in an action and in a view
-alike: the same tree, so the same plan. A view refuses `when` and `each`
+alike: the same tree, so the same plan. Each `else if` is a level of the 64
+that an action's statements may nest (`syntax-statement-depth`); a value
+`match`'s arms are not. A view refuses `when` and `each`
 (`syntax-view-keyword`) and `else when` (`syntax-else-keyword`), naming the
 edit.
 
@@ -813,7 +829,10 @@ payload is appended. A call gives no value (`type-call-value`), passes no action
 as an argument (`type-call-action-arg`; an alias of an action is refused too, and a list
 or option that holds an action is `type-action-held`), and never recurses, directly or through
 other actions (`syntax-call-cycle`). An action whose calls would expand past
-1,024 statements is `syntax-call-size`. `let` is recognized as the
+1,024 statements is `syntax-call-size`, which gives the size it would reach,
+the statements it holds itself and what its calls of the three largest
+callees hold, the rest summed; an action that reaches a call back to one
+on the way is told the cycle instead. `let` is recognized as the
 local-declaration statement when followed by a name; a writable slot named `let`
 can still appear in an ordinary assignment.
 
@@ -1117,7 +1136,8 @@ step          = "tap" "midi" STRING ( HEX { HEX } | "clock" NUMBER NUMBER ) NL
               | "clock" ( "settle" | "data" | "+" NUMBER [ "real" ] | NUMBER ) NL
               | "clock" "held" { IDENT } [ NUMBER ( "s" | "ms" ) ] NL
                                                      (* real time, the clock frozen, until held requests reply *)
-              | "clock" "until" "state" IDENT { "." ( IDENT | NUMBER ) } "==" scalar "within" NUMBER NL
+              | "clock" "until" "state" [ "." ] state-path
+                  "==" ( scalar | "[" [ scalar { "," scalar } ] "]" ) "within" NUMBER NL
                                                      (* real time, the clock frozen, until it holds *)
               | "resize" NUMBER "x" NUMBER NL        (* the window, mid-test: 800x600 *)
               | "prefer" IDENT { "." IDENT } ( IDENT | STRING ) NL
@@ -1158,6 +1178,11 @@ step          = "tap" "midi" STRING ( HEX { HEX } | "clock" NUMBER NUMBER ) NL
                   ( ( "==" | "!=" ) state-literal
                   | ( ">=" | "<=" ) [ "-" ] NUMBER
                   | "in" state-literal { state-literal } ) NL
+              | "expect" "sent" ( IDENT [ "." IDENT ] | STRING )
+                  ( "times" | { "." ( IDENT | NUMBER ) } )
+                  ( ( "==" | "!=" ) ( state-literal | "state" state-path )
+                  | ( ">=" | "<=" ) ( [ "-" ] NUMBER | "state" state-path )
+                  | "in" ( state-literal { state-literal } | "state" state-path ) ) NL
               | "expect" "sound" ( "has" | "missing" ) STRING
                   [ "at" NUMBER ] [ "gain" NUMBER ] [ "ends" NUMBER ]
                   [ "playbackRate" NUMBER ] [ "pan" [ "-" ] NUMBER ] [ "by" IDENT ] NL
@@ -1199,10 +1224,13 @@ answers are the test's, on the agent's clock, so `clock … real` is refused in 
 block in a run under platform timing. `query` and `built` read the same on every host;
 `evaluated` is each runtime's own, so a test that compares it names one host. The development
 source map names components; a host without one says so. A `perf` read lists at most 500 plan
-sites and walks at most 20,000 views (LLP 1079 D2). On a page past either bound `query` still
-counts, and `built` and `evaluated` are refused for a component and count under a `testId`
-whose view is within the bounds. A drive's `perf <target> during "…"` shows the same counts
-while a test is being written.
+sites, the lowest-numbered, and walks at most 20,000 views (LLP 1079 D2). On a page past the
+site bound `query` still counts, and `built` and `evaluated` are refused for a component and
+count under a `testId` whose view is within the bounds. Past the walk bound alone, a read of the
+whole page still lists every site with work, so its counts hold; a read under a `testId` can
+leave out a view placed there past the walk (a portal, a moved view), so a count there is
+refused. A drive's
+`perf <target> during "…"` shows the same counts while a test is being written.
 
 `tap "@<target>" <choice>` and `type "@<target>" "<text>"` wait as `clock data` does,
 with the virtual clock frozen, then answer the held device or package ticket named by
@@ -1240,6 +1268,12 @@ the ask it ended: `fail source` failed the ask, or a `fail fetch`, a failing `an
 `hold fetch` timeout failed one of its requests. A fault that failed something else meanwhile
 does not count. Without it, a test still prints those as `unarranged:` notes, and verify counts
 them as findings.
+
+A step that can run an action, a timer, a `then` or a navigation (`tap`, `type`, including
+`type "<id>" key "<name>"`, `clock`, `back`, `reload` and the like) fails the test there when
+the journal shows a refused commit or a poisoned runner that no earlier check reported; a
+refusal while the app loads fails it before the first step. Once the window has closed, no
+step checks. An event with no handler or an unknown view does not count.
 
 Properties live beside the scripts in a test file; a file declaring a component
 cannot declare a property. They compile to nothing an app runs. `contract verify`
@@ -1842,8 +1876,9 @@ web page reloads its current URL in the same profile, keeping Back and Forward
 entries; each separate test starts with an isolated history. A native app
 relaunches on the same scratch store with a fresh navigation stack. On Linux,
 Windows, macOS and iOS, a path or app scheme `--url` supplies the launch
-location. Without one, the host uses its no-link cold launch location: the
-manifest's `start_url` on Apple (`/` by default), `/` on Linux and Windows.
+location. Without one, the host uses its no-link cold launch location: where the
+routes' `launch=` names, else the manifest's `start_url` on Apple (`/` by
+default), `/` on Linux and Windows.
 An HTTP(S) `--url` selects a development
 server and does not override that launch location. A leading `at` changes
 only the test's first launch, not the native reload destination. On every
@@ -1937,7 +1972,13 @@ reads a list's item count; a missing field fails
 naming the fields there. A leading dot (`expect state.badge == 3`,
 `expect state.notifications.0.title == "Ready"`) reads a record of the `state`
 reply itself instead of the app's own state, with the same comparisons against a
-literal (never `state <path>` on the right). The expected value uses the expression grammar's literals:
+literal (never `state <path>` on the right); keys that are not identifiers (such
+as `failed` entries keyed by call arguments or keys with punctuation or digits
+after a hyphen) use bracketed strings (`expect state.failed["fetch(\"a\")"] ==
+"offline"`), and reserved words are accepted after `.`. `clock until state.badge == 3
+within 100` waits on such a record too (`==` only, against a string, a number,
+`true`, `false`, `null` or a list of them). For `expect state`, the expected
+value uses the expression grammar's literals:
 numbers, including negatives (`== -3`), strings, bools, `none`, `some(literal)`,
 lists (`["a", "b"]`, `[[1, -2], []]`), and shapes with literal fields
 (`Point(x=1, y=-2)`). Lists and shapes may span lines and keep a trailing comma.
@@ -2068,7 +2109,7 @@ says. Every roster function has a row and an example, and each example written
 | `performanceNow()` | Milliseconds on the runner's clock since this launch of the app (it restarts at 0 on every launch; the driver's clock under the agent, from 0), as the web's `performance.now()`, not `Date.now()`: the date is `time.epochAtZero + performanceNow()`, with `resource time = exactTime() as shape T` declared, and that sum is what anything stored or sent takes ([timer recipe](recipes/timer-that-survives-relaunch.md)). `now()` is refused (`type-now-renamed`, LLP 1109 D1) with both repairs. A read does not schedule a render, and a derive that reads it is not read again as time passes (when it is depends on the host's clock), so a value that follows the clock comes from a timer: keep the time in state that a `task … every` action writes | `performanceNow() - startedAt`, in a timer's action, is the milliseconds since `startedAt` |
 | `formatShortcut(chord)` | String in the reader’s keyboard notation, empty during server rendering | `formatShortcut("Mod+Shift+O")` gives ⇧⌘O on a Mac |
 | `formatTime(ms, offsetMinutes, "short" or "2-digit" or "iso")` | String; fixed offset east of UTC, in the [format locale](#formatting-by-locale) (`exactTime().utcOffset` is the zone's offset now, answered again when it changes). `"short"` is `Intl.DateTimeFormat`'s `{ timeStyle: "short" }`; `"2-digit"` is `{ hour: "2-digit", minute: "2-digit" }`, each locale's own pattern for it (`01:02 AM` in en-US, `凌晨01:02` in zh-TW); `"iso"` is locale-free 24-hour zero-padded ASCII `HH:MM:SS` (time of day only, `""` for invalid input or an offset outside ±1080 minutes) | `formatTime(1790000000000, 0, "short")` is `"2:13 PM"`; `formatTime(3720000, 0, "2-digit")` is `"01:02 AM"`; `formatTime(1790000000000, 0, "iso")` is `"14:13:20"` |
-| `formatDate(msOrDayKey, offsetMinutes, "medium" or "month-year" or "month-day" or "iso")` | String; format is a literal choice, not an expression containing `or`. `"medium"` is `Intl.DateTimeFormat`'s `{ dateStyle: "medium" }`, `"month-year"` `{ month: "long", year: "numeric" }`, `"month-day"` `{ month: "short", day: "numeric" }` (`Sep 21`, `21. Sept.` in de). A number is epoch milliseconds shifted by the offset; `"iso"` is the date at that wall time, `toISOString`'s date part at a whole-minute offset (a fractional offset's sub-millisecond wall time is not clipped again) (LLP 1102 §3.4). A string must be exactly `YYYY-MM-DD` in ASCII digits and a real Gregorian date in years 0001–9999; it keeps its calendar day regardless of the offset. Every style prints `""` for invalid input, years outside 1–9999, or a non-finite offset or one outside ±1080 minutes ([dates recipe](recipes/dates-and-days.md)) | `formatDate("2026-10-16", 0, "medium")` is `"Oct 16, 2026"` in en-US |
+| `formatDate(msOrDayKey, offsetMinutes, "medium" or "month-year" or "month-day" or "weekday" or "weekday-short" or "weekday-narrow" or "month" or "month-short" or "iso")` | String; format is a literal choice, not an expression containing `or`. `"medium"` is `Intl.DateTimeFormat`'s `{ dateStyle: "medium" }`, `"month-year"` `{ month: "long", year: "numeric" }`, `"month-day"` `{ month: "short", day: "numeric" }` (`Sep 21`, `21. Sept.` in de); five styles print one field alone in the locale's standalone form with no case change (LLP 1054.000.003 D2): `"weekday"` `{ weekday: "long" }` (`Friday`), `"weekday-short"` `{ weekday: "short" }` (`Fri`), `"weekday-narrow"` `{ weekday: "narrow" }` (`F`), `"month"` `{ month: "long" }` (`October`), `"month-short"` `{ month: "short" }` (`Oct`). A number is epoch milliseconds shifted by the offset; `"iso"` is the date at that wall time, `toISOString`'s date part at a whole-minute offset (a fractional offset's sub-millisecond wall time is not clipped again) (LLP 1102 §3.4). A string must be exactly `YYYY-MM-DD` in ASCII digits and a real Gregorian date in years 0001–9999; it keeps its calendar day regardless of the offset. Every style prints `""` for invalid input, years outside 1–9999, or a non-finite offset or one outside ±1080 minutes ([dates recipe](recipes/dates-and-days.md)) | `formatDate("2026-10-16", 0, "medium")` is `"Oct 16, 2026"`; `formatDate("2026-10-16", 0, "weekday-short")` is `"Fri"`; `formatDate("2026-10-16", 0, "month")` is `"October"` (en-US) |
 | `formatDay(then, now, offsetMinutes, "day" or "day-time" or "list" or "section")` | String; `then`'s day named from `now`'s, both at the one offset (its calendar days, so a DST change between them is not applied), in the [format locale](#formatting-by-locale) (LLP 1116.020 D8); in en-US: `"day"` is `Today`, `Yesterday`, `Tomorrow`, else `formatDate`'s `"medium"`; `"day-time"` adds ` at ` and `formatTime`'s time (`Today at 4:42 PM`, `Oct 11, 2026 at 4:42 PM`); `"list"` is Mail's and Notes' list label: the time today, `Yesterday`, the weekday two to six days back, else `10/11/26` (a later day too); `"section"` is a chat's day separator (LLP 1168.000 D5): `Today`, `Yesterday`, `Tomorrow`, the weekday two to six days either side, else `Thu, Oct 15`, with the year when it is not `now`'s (`Sun, May 4, 2025`). Pure: `now` is the app's ticked clock ([dates recipe](recipes/dates-and-days.md)); `""` when either instant is outside years 1–9999 | `formatDay(1790000000000, 1790000000000 + 86400000, 0, "day")` is `"Yesterday"` |
 | `formatNumber(n, "compact")` | String; admitted deterministic compact format (`1.2K`) | `formatNumber(1249, "compact")` is `"1.2K"` |
 | `formatNumber(n, "decimal")`, `formatNumber(n, "decimal", digits)`, `formatNumber(n, "percent")`, `formatNumber(n, "currency", code)` | String; `Intl.NumberFormat`'s deterministic forms in the [format locale](#formatting-by-locale) (LLP 1116 D8), in en-US: `"decimal"` is grouped with at most three fraction digits (`1,234.567`), and with `digits`, a whole number from 0 to 100, exactly that many (`minimumFractionDigits` and `maximumFractionDigits` both `digits`: `formatNumber(1, "decimal", 1)` is `1.0`, `1,0` in de), `"percent"` multiplies by 100 with none (`0.256` is `26%`), `"currency"` takes an ISO 4217 code and prints its symbol and fraction digits (`$1,481.47`, `-$5.00`, `¥1,235`, `CHF 5.00`; the codes are USD, EUR, GBP, JPY, CNY, INR, CAD, AUD, NZD, HKD, SGD, CHF, SEK, NOK, DKK, PLN, MXN, BRL, KRW, ZAR, TWD, ILS, PHP and VND). Each rounds the value's shortest decimal digits half away from zero, as `Intl` does (`1.005` is `$1.01`, where `toFixed` says `1.00`), and signs a negative zero (`-0`). The style is a literal; `code` and `digits` may be computed (`string` with `"currency"`, `number` with `"decimal"`): a literal is checked at compile time, and a computed code outside the 24, a computed count that is not a whole number from 0 to 100 (`-0` is `0`), or a non-finite `n` prints `""` (LLP 1054.000.003 D7/D9). A third argument is refused with `"compact"` and `"percent"` (`type-format-style`) | `formatNumber(1481.47, "currency", "USD")` is `"$1,481.47"` |
@@ -2088,6 +2129,8 @@ says. Every roster function has a row and an example, and each example written
 | `cos(rad)` | Number; `Math.cos`, CSS's `cos()`, computed as `sin` is (a point on a ring is `cx + r * cos(a)`, `cy + r * sin(a)`) | `cos(0)` is `1` |
 | `cbrt(x)` | Number; `Math.cbrt`, computed as `sin` is (`libm` on native targets; the web's `Math.cbrt` may differ in the last bits). Signed zero, negative inputs, infinities and NaN follow ECMA-262 | `cbrt(-8)` is `-2` |
 | `atan2(y, x)` | Number; `Math.atan2`, CSS's `atan2()`, computed as `sin` is (radians from the positive x-axis to `(x, y)`, e.g. an OKLCH hue `atan2(b, a)`). Signed zeros on both axes, infinities and NaN follow ECMA-262 | `atan2(0, 1)` is `0` |
+| `sqrt(x)` | Number; `Math.sqrt`, CSS's `sqrt()`. Correctly rounded IEEE-754 binary64 square root across all targets; signed zero (`sqrt(-0)` is `-0`), negative inputs (`NaN`), `+Infinity` and NaN follow ECMA-262 | `sqrt(9)` is `3` |
+| `exp(x)` | Number; `Math.exp`, CSS's `exp()`, computed as `sin` is (`libm` on native targets; the web's `Math.exp` may differ in the last bits). Signed zero (`exp(±0)` is `1`), infinities, overflow/underflow and NaN follow ECMA-262 | `exp(0)` is `1` |
 | `sum(xs)` | Number; a list of numbers added left to right from 0, as `xs.reduce((a, x) => a + x, 0)` (`sum([])` is `0`), a list step an item; `sum(xs.map(x => …))` totals a field | `sum([1, 2, 3])` is `6` |
 | `range(n)` | `number[]`; Exact's own, not the web's: the whole numbers from 0 to `n - 1` in order (`range(0)` is `[]`), a list step an item. `n` is a whole number at least 0: another literal is refused, and another computed value traps (`TypeMismatch`), refusing the commit that made it. `range(a, b)` is refused: the numbers from `a` are `range(b).slice(a)`, a window `range(n).slice(a, b)` | `range(4)` is `[0, 1, 2, 3]` |
 | `text.includes(substring)` | Boolean, case-sensitive literal substring | `"grocery".includes("roc")` is `true` |
@@ -2133,7 +2176,7 @@ says. Every roster function has a row and an example, and each example written
 | `t("key", name=value, …)` | Localized string; validates tables/placeholders | `t("greeting", name=user.name)` is the `greeting` string of the app's locale with `{name}` filled |
 | `frame(id)` | `Geometry`, actions only; last layout where the viewer sees it, as `getBoundingClientRect`: in the viewport, every scroll offset and transform applied | `frame("card").height`, in an action, is the card's height as drawn |
 | `scrollMetrics(id)` | `option<ScrollMetrics>`, actions only. Reports `scrollLeft`, `scrollTop`, `scrollWidth`, `scrollHeight`, `clientWidth` and `clientHeight` in CSS pixels, as `scroll=` does. On the web (JS and wasm), painted hosts (Linux, Windows, Android) and Apple hosts (macOS, iOS, tvOS), mounted, visible scrollports answer even when their content fits. These include `scroll`, `scroll document=true`, `list`, boxes with `overflow` set to `auto`, `scroll` or `hidden`, textareas, Markdown editors and single-line text inputs, plus scrolling listbox `select` controls on the web. Virtualized lists report their measured and estimated extent without mounting more rows. On painted hosts, that extent includes overflow from authored transforms on mounted row content. Reorder previews leave the range unchanged. With a display attached on painted hosts, the acknowledged picture determines which boxes have a scrollport and supplies its dimensions and scroll range. A `resize=` action reads the layout that triggered it. Missing, hidden or leaving elements and boxes without a scrollport answer `none`, as do platform-hosted single-line text inputs on Apple, Android and Windows RichEdit. The terminal always answers `none`. | In an action, compare `scrollHeight` with `clientHeight` to detect vertical overflow before the first scroll. |
-| `rangeFrame(id, start, end)` | `Geometry`, actions only; a textarea's UTF-16 range as `Range.getBoundingClientRect()` (on a `text markup="markdown"`, the union of the atom pills the range meets, [inline atoms](#inline-atoms-atom-atoms-atomfaces-atompress)): collapsed, the caret's rectangle; unavailable past the text, while composing, or with no host reader ([decorations](#plain-textarea-decorations), LLP 1114.007) | `rangeFrame("composer", caret, caret)`, in an action, is where a mention popover goes |
+| `rangeFrame(id, start, end)` | `Geometry`, actions only; a textarea's or plain text `input`'s (`text`, `search`, `email`, `url`, `tel`) UTF-16 range as `Range.getBoundingClientRect()` (on a `text` with `atoms`, the union of the atom pills the range meets, [inline atoms](#inline-atoms-atom-atoms-atomfaces-atompress)): collapsed, the caret's rectangle; unavailable past the text, while composing, for non-plain-text inputs, or when the host cannot supply a verified rectangle ([decorations](#plain-textarea-decorations), LLP 1114.007) | `rangeFrame("composer", caret, caret)`, in an action, is where a mention popover goes |
 | `measure("id")` | `Geometry`, actions only; literal id, the border box as if `height` were `auto`, other styles kept (padding, border, `min-height`, `max-height`, insets): 0 for a bare box whose children are all absolutely positioned (a navigation root); motion in flight counts at its end (a `height` transition's end value, a layout transition's laid-out box); `unavailable` before the first layout, for an id no element has, for a box with no single size (an inline run, `display: none`) and, on the web, under a `keyframes` animation of a font axis in or above it; `frame` is the laid-out box | `measure("note").height`, in an action, is the note's natural height |
 | `elementFromPoint(x, y)` | `option<string>`, actions only; the `id` of the front-most of `frame`'s boxes at the viewport point, or of its nearest ancestor with one (DOM's `elementFromPoint(x, y)?.closest("[id]")?.id`): a box reaches as far as its `-exact-hit-slop`, ancestors' overflow clips apply, `pointer-events: none` and hidden boxes are passed over. The front modal's host-reported backdrop also hits where it accepts input, beneath later top-layer content | `elementFromPoint(x, y)`, in a pointer action, is `some("card-3")` over that card |
 | `elementsFromPoint(x, y)` | `string[]`, actions only; own ids of every hit box, including hit ancestors, front to back; id-less boxes skipped, with `elementFromPoint`'s clips, transforms and skips. The front modal's host-reported backdrop includes its own id once where it accepts input, beneath later top-layer content | `elementsFromPoint(e.clientX, e.clientY)` sees through an Inspect overlay |
@@ -2493,9 +2536,9 @@ the page's first one is preloaded at high priority. An image a `for` repeats is 
 `loading="lazy"` unless it sets `decoding="sync"`, the first screen's rows included: the
 browser fetches lazy rows at the page's first layout, not while it parses the document,
 and the rest as they come near. Web targets pass the authored `decoding` word (defaulting
-to `"async"`) and set both `decoding` and `loading` before `src`. Native hosts take
-`"auto"` as `"async"`, decode displayed pictures as they arrive, and may wait briefly
-(up to 4 ms) on a discrete-input reveal for small on-device `"sync"` still rasters.
+to `"async"`) and set both `decoding` and `loading` before `src`. Native hosts decode
+displayed pictures as they arrive, whatever the word: a frame shows the pixels already
+decoded for it, and a picture still decoding shows in a later frame (LLP 1145 D6).
 
 A `button` is the platform's own control by default (LLP
 1104 D1). Your bare box
@@ -2622,23 +2665,31 @@ current record against the composing text on the next paint. The web also report
 `painted`: false when the browser cannot paint OpaqueRange highlights, even though the
 snapshot is resolved.
 
-An action may call `rangeFrame(id, start, end)` for the `Geometry` of a textarea's UTF-16
-range, plain or `markup="markdown"` (source offsets), as DOM's
+An action may call `rangeFrame(id, start, end)` for the `Geometry` of a UTF-16 range in a
+`textarea` (plain or `markup="markdown"`, source offsets) or a single-line plain text
+`input` (`type` absent, `text`, `search`, `email`, `url` or `tel`), as DOM's
 `Range.getBoundingClientRect()` gives it: a collapsed range is the caret's rectangle where
 the caret is painted (width 0, the height of the text there: its font's content area, as
-Chrome measures it; an empty line's caret on that line, an empty field's at its start), a
-wider one the union of its lines' text boxes (a line break's empty box counted only when
-every box is empty), in viewport coordinates and not trimmed by scrolling or the field's
-clip. Offsets are truncated toward zero; a non-finite or negative offset, a start past the
-end, an end past the text, a missing or hidden field, composition, an `input`, and a host
-with no reader (Android, whose field is the platform's own; the terminal; a browser without
-`createValueRange` for a plain textarea) give `unavailable`. Linux and Windows read the
-field as they last painted it: its text boxes (its glyphs across, their font's content area
-down) through the transform it was painted with, bounded; a field placed by a perspective
-is `unavailable` there (Windows by construction, the same presenter, not yet run on
-Windows). The web measures an empty line's and an empty field's caret from a copy of the
-field's text laid out in its box, as Chrome's `createValueRange` answers those at the text
-before the line and at the viewport's origin. It reads the layout last drawn, so a `setRangeText` earlier in the same action is
+Chrome measures it; on a textarea, an empty line's caret on that line and an empty field's
+at its start), a wider one the union of its lines' text boxes (a line break's empty box
+counted only when every box is empty), in viewport coordinates and not trimmed by scrolling
+or the field's clip. Offsets are truncated toward zero; a non-finite or negative offset, a
+start past the end, an end past the text, a missing or hidden field, composition, masked or
+non-plain-text inputs (`password`, `number`, `date`, `color`, `checkbox`, `radio`, `range`,
+`file`), and a host without a verified reader (the terminal; Windows RichEdit-hosted
+single-line fields; a browser without `createValueRange` for a plain textarea) give
+`unavailable`. On the web, a plain text `input` answers from the browser's own value range
+or `caretPositionFromPoint` caret rectangle when it passes geometry checks, and
+`unavailable` otherwise (including empty inputs, scrolled-out or occluded offsets without
+`createValueRange`, and Safari/WebKit, which supplies no caret rectangle for text controls).
+Apple hosts read `UITextField` and `NSTextField` (active field editor when focused, Core
+Text layout when unfocused); Android reads its hosted `EditText` snapshot (cross-checked
+against the live `Layout` caret, unavailable under non-translation transforms); Linux and
+non-hosted Windows read the field as last painted through its paint transform (a field under
+a perspective is `unavailable`). On a textarea, the web measures an empty line's and an
+empty field's caret from a copy of the field's text laid out in its box, as Chrome's
+`createValueRange` answers those at the text before the line and at the viewport's origin.
+`rangeFrame` reads the layout last drawn, so a `setRangeText` earlier in the same action is
 not yet measured.
 
 ### Markdown: `markup`, `format`, `select`
@@ -2747,12 +2798,12 @@ and Android, which show the source, ignore it
 
 ### Inline atoms: `atom`, `atoms`, `atomFaces`, `atompress`
 
-An atom is a span of a Markdown source that the editor and the reader show as
+An atom is a span of source text that the editor and the reader show as
 one pill: a label that is not its source, an optional icon, a tooltip
 (LLP 1045.000). A caret cannot stand
 inside it, a selection takes it whole, Backspace at its end (Delete at its start)
 removes its whole source as one undo step, ⌥⌫ takes it with the spaces before
-the caret, and a press selects it and then is the node's `atompress`. The value
+the caret, and a press selects it and, unless declared `role="none"`, is the node's `atompress`. The value
 stays the source; copy takes the source, ⌘⇧C the labels.
 
 ```text
@@ -2777,7 +2828,11 @@ component Composer
   space; or `prefix="@"`, one of the characters at the start of a word, then a
   bare run or a `"…"` string, followed by white space. A relative link and a
   prefix token are atoms only when a face names their source; a scheme link
-  always is. It may take `role="link"` (a button by default) and its style,
+  always is. It may take `role="link"` or `role="none"` (`button` by default). An
+  atom declared `role="none"` is a token that only shows: it is read once as part
+  of the field's or text's value, is not announced as a button, is no stop of its
+  own for a screen reader, and raises no `atompress` (in the editor a press still
+  selects it). It also takes its style,
   CSS's rows on its line or in an indented block under it: `color`,
   `background-color`, `border-color`, `border-radius` (one length in px),
   `outline` (a width, `solid` and a colour, or `none`), `outline-offset` (px,
@@ -2803,10 +2858,22 @@ component Composer
       outline-offset="-2px"
       border-radius="6px"
   ```
-- `atoms="a b"` on a `text` or `textarea` with `markup="markdown"` lists the
-  kinds it recognizes (`lower-atom-field`, `lower-atom-unknown`); two kinds with
-  one scheme, a shared prefix character, or both relative are refused
-  (`lower-atom-duplicate`).
+- `atoms="a b"` on a `text` or `textarea` lists the kinds it recognizes
+  (`lower-atom-field`, `lower-atom-unknown`). Two kinds with one scheme,
+  a shared prefix character, or both relative are refused
+  (`lower-atom-duplicate`). On the web and Apple hosts (macOS, iOS, tvOS),
+  omit `markup="markdown"` or write `markup="none"` for a plain field with
+  pills. The declared forms still
+  match, including bracketed links with a declared scheme or relative kind.
+  All other text is literal, so `*word*` keeps its asterisks, `# heading`
+  stays text, and Return inserts only a newline. A plain textarea with atoms
+  counts UTF-16 source units for `maxlength` and sends `change` with the source
+  and selection when an edit commits on blur. Its `select` takes
+  `MarkdownSelection`, whose `atom` is the source of the selected pill and
+  whose `unavailable` lists all format commands. Selection offsets in a
+  plain reader count the pill's source in UTF-16 units. A plain textarea
+  takes either `atoms` or `decorations`. watchOS, Linux, Windows, Android,
+  and the terminal host require `markup="markdown"` with `atoms`.
 - `atomFaces` takes `AtomFace(source, label, icon, title, color,
   backgroundColor, direction, ariaLabel)` records, keyed by an atom's whole source: equal
   source is one atom, and new text is a new key. An empty label is a link's text
@@ -2840,15 +2907,17 @@ component Composer
   over a label of `"a.png 40%"`).
 - `atompress` hands its action an optional `AtomEvent`: `kind`, `source`,
   `href` (a link's destination as written), `start`, `end` (UTF-16) and the
-  modifiers. It never navigates. In the reader an atom is a tab stop that
-  Return or Space presses (a link atom, Return only); in the editor it is not.
+  modifiers. It never navigates. In the reader an interactive atom (`button` or
+  `link`) is a tab stop that Return or Space presses (a link atom, Return only);
+  a `role="none"` atom is not focusable and raises no `atompress`. In the editor
+  none is a tab stop.
   `rangeFrame` over its range is its pill, in the editor and the reader alike,
   where a popover anchors; elsewhere in a reader's text it is unavailable, as
   it is in a macOS paragraph that lays out off the main thread (LLP 1072): 64
   KB of text, or 16 KB in 256 runs or more, a Markdown text being one run per
   piece.
 
-The web, macOS and iOS draw atoms in the editor and the reader (on Apple the
+With Markdown, the web, macOS and iOS draw atoms in the editor and the reader (on Apple the
 reader's pill draws icons, but no border, ring or `:hover` paint, and UIKit's smart
 delete takes one of the two spaces an atom's deletion leaves). In the editor,
 VoiceOver on macOS and iOS reads an atom's accessible name in place and its
@@ -2911,7 +2980,7 @@ stop is that event's alone. A
 stopped `pointerdown` still sends its `pointerup` to every node it passed, and
 the pointer's moves stay with the node that holds them. The event's default
 action still happens: only `preventDefault()` stops a key's typing, a
-wheel's scroll, a press's focus move or a `contextmenu`'s browser menu,
+wheel's scroll, a press's focus move or a `contextmenu`'s system menu,
 and a stopped `pointerdown` or `pointerup` leaves the click's `press` alone.
 A `pointerdown` action that
 calls `preventDefault()` keeps the focus where it is, places no caret and
@@ -2989,9 +3058,9 @@ its `href` without reaching an ancestor's `press` handler.
 | One number | `timeupdate`, `durationchange` |
 | One number, then optionally an `InputEvent` | `change`, `input` on `type="range"` |
 | One `Picked[]`, then optionally an `InputEvent` | `change`, `input` on `type="file"` |
-| One `MarkdownSelection` | `select` on the Markdown editor (`textarea markup="markdown"`) |
+| One `MarkdownSelection` | `select` on a `textarea` with Markdown or atoms |
 | One `InputEvent` | `select` on a text field or any other `textarea` ([form controls](#form-controls-radio-inputevent-setselectionrange)) |
-| Two numbers | `pan`, `panrelease`, `heightrelease` |
+| Two numbers | `pan`, `panrelease`, `heightrelease`; `visiblerangechange` on `list virtualized=true` (half-open `[start, end)` row indices intersecting the visible viewport; `(0, 0)` when empty) |
 | Three numbers | `pinch`, `pinchrelease` (scale, viewport x, viewport y) |
 | A string, an `option<string>`, then optionally a `ReorderEvent` | `reorderdrop`, on a vertical `list virtualized=true` or a grouped settings list, whose reorder rows are keyed by strings: the dragged row's key, then the key it lands before (`none` at the end); an action taking one more parameter also hears `ReorderEvent { from, to }`, the two lists' `id`s (equal within one list; LLP 1094 D2) |
 | Four numbers | `transformgeometry` |
@@ -3058,6 +3127,19 @@ the `cancel` action joins that commit, as the action of any event dispatched the
 does, and the dialog closes. Host commands such as `focus(id)` run after that
 phase, so a close request dispatched from a DOM `focus` listener runs in its own
 commit and can still be refused.
+
+A presented route's `cancel=action` (a route with `navigationPresentation` of
+`"modal"`, `"popover"`, or `"fullscreen"`) runs with no payload when a user's
+dismissal attempt is refused by `closedby="none"` or a disabled or inert
+`navigationBack` control, while the sheet stays open so the action can present a
+confirmation (`showModal` on a `dialog role="alertdialog"`). It fires on an
+attempted swipe-down, popover outside tap, zoomed interactive dismiss, or agent
+`back` on iOS/iPadOS (`presentationControllerDidAttemptToDismiss`), on Escape,
+Command-period, refused backdrop click, or agent `back` on macOS, on a refused
+scrim tap, downward drag past the lowest detent, or refused system Back on
+Android/Linux/Windows, and on a refused Escape, outside click, or browser Back
+on both web targets. A dismissal that succeeds goes through the route's Back
+path without firing `cancel`.
 
 An `audio` is HTML's: `video`'s props and events without `poster`, `playsinline`
 or `playbackVisibilityThreshold`; no box unless `controls` (then Chrome's 300×54,
@@ -3335,7 +3417,7 @@ An action that takes one more parameter than the binding captures gets a
 | Field | Meaning |
 | --- | --- |
 | `offsetX`, `offsetY` | The point from the node's content box, CSS px (DOM measures from the target's padding edge; a canvas draws in its content box) |
-| `button` | The button that went down or came up, DOM's number: 0 primary, a touch or a pen's contact; 1 auxiliary; 2 secondary; 3 back; 4 forward; -1 on a move |
+| `button` | The button that went down or came up, DOM's number: 0 primary, a touch or a pen's contact; 1 auxiliary; 2 secondary; 3 back; 4 forward; -1 on a move, on Android's long press, on the menu key's `contextmenu` on iOS and macOS, and on macOS VoiceOver's show menu |
 | `buttons` | DOM's bits: 1 primary, a touch or a pen in contact; 2 secondary; 4 auxiliary; 8 back; 16 forward; 0 on `pointerup` and a hover |
 | `pressure` | 0 to 1: a pen's or a pressed touch's force where the platform measures one, else 0.5 while down and 0 while not |
 | `pointerType` | `mouse`, `pen` or `touch` |
@@ -3364,16 +3446,20 @@ and the contact's `pointerType`. A secondary click in a modal dialog reaches an 
 `contextmenu` behind it, but that ancestor's `contextPopover` stays shut,
 since the modal makes it inert; a press bubbling to an invoker behind the
 modal follows the same rule ([Events](#events)).
-On Apple hosts, the unmodified `ContextMenu` key and Shift+F10 open it at the
-focused node's centre, after `key` handlers run, with `buttons=0` and
-`pressure=0`. A `key` handler's `preventDefault()` cancels it. The nearest
+On iOS and macOS, the unmodified `ContextMenu` key and Shift+F10 open it at the
+focused node's centre, after `key` handlers run, with `button=-1`, `buttons=0`
+and `pressure=0`. A `key` handler's `preventDefault()` cancels it. The nearest
 `contextmenu` handler runs before its `contextPopover` opens; either declaration
-is sufficient. On the web the `contextPopover` hides the browser's own menu,
-and a `contextmenu` action hides it only by calling `preventDefault()`, so an
-action that draws its own menu calls it; on the wasm web target, when the
-event is queued behind a held batch, a due `change()` task or a loading
-module and cannot answer before its DOM listener returns, the listener
-prevents the browser's menu. A text field keeps its editing menu.
+is sufficient. On the web, on macOS for a right-click or Control-click, and on
+Windows over a text field, a `contextPopover` hides the system's menu (the
+browser's, on macOS the view's, selectable text's or responder chain's, or on
+Windows the field's editing menu), and a `contextmenu` action hides it only by
+calling `preventDefault()` (on macOS a canvas that takes the pointer hides it
+too), so an action that draws its own menu calls it; on the wasm web target,
+when the event is queued behind a held batch, a due `change()` task or a
+loading module and cannot answer before its DOM listener returns, the listener
+prevents the browser's menu. On the web and Apple hosts, a text field keeps its
+editing menu.
 Drive it with `type "row" key "ContextMenu"` or `type "row" key "Shift+F10"`. UIKit presents
 keyboard-invoked actions through its native menu without the long-press preview.
 Disabled controls and inert nodes do not open menus. On macOS a request that
@@ -3831,9 +3917,11 @@ Clipboard API's `write([new ClipboardItem({"image/png": path, "text/plain":
 text})])`, with an `app:/` path to a PNG (or at most 2 MiB of PNG bytes)
 and `writeText(text)`. The host writes a new PNG of the image's pixels, frame
 0 of an animation; convert another format first with
-`storage.fs.compressImage(…, {type: "image/png"})`. Web, macOS and iOS;
-Android writes `writeText` and text items (their strings must fit 256 KiB)
-and refuses `image/png` until expo/exact#1588's part 3;
+`storage.fs.compressImage(…, {type: "image/png"})`. Web, macOS, iOS and Android
+(Android holds an item's strings, including any image URI, to 256 KiB, serves
+sanitized PNGs read-only through its unexported `Files` provider in a bounded
+8-file / 128 MiB cache, and writes promised `ClipboardItem` data in per-call
+order across native Copy/Cut and `copyText`);
 Windows accepts the `app:/` path form and `writeText`, but refuses in-memory
 image bytes with `NotSupportedError`. A path's file is at most 64 MiB and
 its image at most 64,000,000 pixels. Windows offers registered `PNG` first,
@@ -4311,14 +4399,14 @@ macOS, iOS, iPadOS and Android with a hardware keyboard, Linux, Windows):
   follows it.
 - **Claiming a key.** An action run by a `key` event that calls the host
   command `preventDefault()` is the handler's `event.preventDefault()`: that
-  default does not happen. Ancestors' handlers still hear the key, as they do
-  on the web, unless the action also calls `stopPropagation()`, which ends
-  Exact's dispatch to the remaining handlers of that key ([Events](#events)):
-  no ancestor's `key` handler hears it, the default still happens (an inline
-  rename field's Enter submits without the list around it opening the
-  selection), and on the web the browser goes on delivering the DOM event. Call
-  either only for the keys you
-  handle, so typing still works:
+  default does not happen, while ancestors' handlers still hear the key, as on
+  the web. Calling `stopPropagation()` ends Exact's dispatch to the remaining
+  handlers of that key ([Events](#events)) and, on the web, lets the browser go
+  on delivering the DOM event. Called alone, `stopPropagation()` keeps the
+  default (an inline rename field's Enter submits without the list around it
+  opening the selection); called alongside `preventDefault()`, both take effect:
+  no ancestor hears the key and the default does not happen. Call either only
+  for the keys you handle, so typing still works:
 
 ```text
 action move(k: string)
@@ -4419,10 +4507,16 @@ the virtual clock).
   ⌥⇧⌘V) follows Paste, as Paste and Match Style does in TextEdit, Safari and
   Chrome ("Paste as Text"); the rest follow Select All. Any other host item
   whose chord a button declares keeps its place without the chord (File ▸
-  Close Window beside the app's ⌘W). Drop the chord while a field is being
-  edited and the host's text Undo, Cut, Copy and Paste come back (studio
-  diary R16). Edit also holds Speech ▸ Start Speaking and Stop Speaking, which
-  read the selected text aloud, in a field or out of one.
+  Close Window beside the app's ⌘W). A button that is inert (`inert` on itself
+  or an ancestor, a route behind a modal route, a modal dialog or a
+  full-screen route's cover over it), or whose window has a sheet, claims no
+  chord: the host's item keeps its chord and its place, so ⌘C copies in a
+  field. A button in the app menu or Help gives up its chord only for `inert`,
+  a route behind a modal route or a cover. The button's own `disabled` still
+  claims the chord. Drop the chord while a field is being edited and the
+  host's text Undo, Cut, Copy and Paste come back (studio diary R16). Edit
+  also holds Speech ▸ Start Speaking and Stop Speaking, which read the
+  selected text aloud, in a field or out of one.
 
   Explicit placement: `button "Check for Updates…" -exact-menu="about"
   press=checkUpdates` also becomes a menu item without a shortcut. The literal
@@ -4437,13 +4531,19 @@ the virtual clock).
   type, and one press runs the command once whichever of the window and the
   menu takes it. ⌃Space is macOS's default shortcut for Select the Previous
   Input Source; where it is on, the system takes it before the app. The label
-  remains the button's `aria-label` or text. `disabled`/inert disable the item; hidden or removed buttons leave the
-  menu. An item in the app menu or Help (`about`, `app`, `help`, and Settings…)
+  remains the button's `aria-label` or text. `disabled`/inert disable the
+  item; hidden or removed buttons leave the menu. A menu lists its
+  items in document order, so the buttons a `for` makes follow their data as
+  it is inserted or reordered. Of two commands sharing a
+  chord in the same layer (the page, or the same open popover), the one earlier
+  in the document takes it; a command in an open popover still takes the chord
+  from one on the page beneath it.
+  An item in the app menu or Help (`about`, `app`, `help`, and Settings…)
   is the app's, not its window's: it stays enabled, and its chord works, while
   no window is key, under a sheet and under a Contract modal dialog, as in a
-  hand-built Mac app; an authored `inert`, or a route behind a modal route,
-  still disables it, and an app-modal panel (`NSApp.runModal`) disables it
-  as AppKit disables every item then. The agent uses `tap` on that
+  hand-built Mac app; an authored `inert`, a route behind a modal route or a
+  full-screen route's cover still disables it, and an app-modal panel
+  (`NSApp.runModal`) disables it as AppKit disables every item then. The agent uses `tap` on that
   same button. Help retains the system search field; the standard menus, and
   Develop in a development build, remain unless removed. Other hosts keep the ordinary button
   and ignore this Mac presentation hint. On a top-level root,
@@ -4480,7 +4580,7 @@ the virtual clock).
 
   The Dock menu and the status item (LLP 1133.025
   D4, D5): `dock` beside one menu id, or alone, files the button in the Dock
-  menu too, above AppKit's own items, in declaration order, from the key
+  menu too, above AppKit's own items, in document order, from the key
   window's session. `-exact-menu="status"` stands alone (with another id it
   fails `lower-menu-status`) and presents the button as the app's
   `NSStatusItem` on macOS, taking its place in the page; its `popovertarget`
@@ -4682,9 +4782,9 @@ argument validation. Use the working implementation when selecting arguments:
 | `startIn=` on the three pickers and `saveFile`: where the panel opens, the File System Access API's option. A well-known folder, `"desktop"`, `"documents"`, `"downloads"`, `"music"`, `"pictures"`, `"videos"` or `"screenshots"`, or a `doc:/` path the person chose earlier (its folder, or a chosen file's folder). A literal outside the names fails the build (`type-file-picker-argument`, `type-save-file-argument`); at run time a value that is neither, or a handle the session does not hold, is journalled (`<command>: startIn: refused: …`) and the panel opens where it would. macOS opens the folder each time, Linux's portal and Chromium likewise (Chromium's `screenshots` is `pictures`), and iOS opens a handle's folder and ignores a name (LLP 1173 D2) | Same corpus, [picker tests](../contract/cli/tests/it/picker.rs) |
 | `requestPermission(id, path, mode)`: a kept document's access asked for again, `mode` `"read"` or `"readwrite"`, from a press (the web asks the browser under its activation; a native host answers `granted` for a document that resolves); `change` at `id` hears `granted` or `denied` ([documents kept across launches](reference.md#documents-the-person-chose-doc)) | No app fixture; [the web's kept documents test](../host/web/documents-kept.test.mjs) |
 | `cancelReorder(id)` cancels an active reorder from the list with that string id. The ghost springs home, the previews close, and the list receives no `reorderdrop`. With no active reorder from that list, or while a sent drop awaits its answer, the command does nothing. | LLP 1094 D8 |
-| `scrollIntoView(id, block=, inline=, behavior=)`: `Element.scrollIntoView()` on any element by its `id` (a string, dynamic as `focus`'s): every scroll container above it, innermost first, then the page, align it by the web's `ScrollIntoViewOptions` (`block` default `start`, `inline` `nearest`). `scrollIntoView(listId, key, …, row=, offset=)` reveals a virtualized list's row by key. The command evaluates the string `listId` once at runtime. A missing list or key leaves every scroller in place and records `refused` in the journal and `state.scrollIntoView` (LLP 1070.000). macOS, iOS and tvOS animate the element form with the platform's scroll animation unless `behavior="instant"` (LLP 1115.000 D8.4), landing immediately under reduced motion; `scrollend` comes once the animation ends. Linux and Android glide the element form the same way while the display owns the clock, and land it at once under the agent's (LLP 1070.000 §14). Either form owns its scrollers until it settles: `scrollFollowEnd` moves nothing meanwhile, and follows afterwards only where it rests at the end (LLP 1070.000 §15) | [collection tests](../contract/cli/tests/it/collection_into_view.rs) |
-| `scrollBy(x, y)` scrolls the current window's document viewport (`Window.scrollBy`). `scrollBy(id, x, y)` scrolls the container with that `id` (`Element.scrollBy`). Both take CSS pixels and clamp to the available travel, so zero travel moves zero with no refusal (in a terminal, a row is 16 px and a column is 8 px). Both web targets (JS and wasm) and painted hosts (Linux, Android, Windows) run both forms; macOS, iOS and tvOS run `scrollBy(x, y)`. The terminal and watchOS refuse `scrollBy(x, y)` at compile time (`lower-scroll-by-host`); watchOS also refuses it in `exact-bake`, and the terminal refuses it at boot. On the web `scrollBy(x, y)` neither follows nor releases a `scroll document` with `scrollFollowEnd` (LLP 1010 §6.5, LLP 1101.004 R3). The terminal runs `scrollBy(id, x, y)`. | [the LLP terminal reader](../apps/llp/terminal.contract), [`reading.rs`](../host/terminal/tests/it/reading.rs), [document scroll tests](../host/web-js/document-scroll.test.mjs), [wasm document scroll tests](../host/web/tests/wasm-document-scroll.test.mjs), [Apple document scroll tests](../host/apple/tests/ExactKitTests/DocumentScrollByTests.swift) |
-| `showPopover(id, source="trigger")`, `hidePopover(id)`, `togglePopover(id, source="trigger")`: HTML's methods by element id. `popover` takes HTML's four values — `""` (same as `"auto"`), `"auto"`, `"hint"`, or `"manual"`. The compiler refuses (`lower-attr-value`) another word, compared by exact spelling (so `"Hint"` is refused), written as a string literal (including a template whose interpolations fold to a constant before this check runs, such as `` `bogus` `` or `` `bo${tail()}` `` when `tail()` returns a constant), as a string literal among the attribute expression's result leaves (arms of `?:` or `match`, an ascription, a read `let`, or the result leaves of a `some(…)` leaf), or as a member when the expression's inferred type is an `enum` or `option<enum>`. A `popover` word the compiler reaches only through a name (a `derive`, a `fn` call, a binding, a runtime-interpolated template, or an enum a conditional widens to `string`), or in a component nothing uses, is not checked at build; at run time on every host, HTML's four keywords match ASCII case-insensitively (so a runtime string `"Hint"` acts as `"hint"`) and words that match none of the four fall back to `"manual"` (HTML's invalid value default). Showing a `"hint"` hides open hints that are not its ancestors (those that hold it or its source) along with any `"auto"` popovers opened from inside a dismissed hint, leaving independent `"auto"` popovers (such as an open menu or select list) open; showing an `"auto"` popover hides open hints that are not its ancestors (when opened from inside a hint, it keeps its ancestor hints open and stacks with them) and leaves `"manual"` popovers open. On Apple hosts a `"hint"` is drawn in the window it was shown in (never as `NSPopover`, `NSMenu`, `UIMenu` or an alert) and takes no keyboard focus unless a descendant has `autofocus`. On macOS a menu-shaped `"manual"` popover is still an `NSMenu`, which Escape and a press outside close, and an alert-shaped one's cancel still answers Escape; a runtime word that is none of the four is never an `NSMenu` or `UIMenu`, and on iOS/tvOS never becomes a `UIAlertController`, while on macOS its alert's cancel answers no Escape. Both `"auto"` and `"hint"` light dismiss on a press outside and close on Escape (a browser without `"hint"` shows it as `"manual"`). On Android, a shell menu or select list opens in a focusable, touch-modal `PopupWindow` stacked above the activity canvas, so a `"hint"` that overlaps the popup is drawn behind it, and a touch outside the popup (including on a hint drawn beside it) reaches nothing of the page: it dismisses a menu or a select's own list, and does nothing at the list of a `<select>` shown in the `"manual"` state, so the page beside that list takes no touch or text until an option is chosen or `hidePopover` closes it. System Back and hardware Escape dismiss a newer hint first; at a manual select's list, Back then goes to the page. `popover=(expanded ? some("manual") : none)` adds or removes that property on the same node; removing it closes the top layer and restores inline placement. `source=` is optional and explicit; it need not carry `popovertarget`, and the key handler's node is not inferred. Repeated show/hide is a no-op. Visibility changes immediately in command order, including hide then show during native dismissal. Bad targets or sources are refused in the journal. A popover's `toggle=changed` action may take `e: ToggleEvent`, with `oldState` and `newState` (`"open"` or `"closed"`); events follow logical visibility, coalescing changes in one turn. Without a source the popover has no invoker. A following `focus(id)` in the opening action selects a native menu row on macOS and windowed Linux; AppKit refuses changing the highlight once native tracking begins. A navigation-bar item's pull-down on iOS reports `open` as UIKit reads its rows, and `closed` at a pick, at a touch on the app's own views outside it, at `hidePopover` or another auto popover's showing, which dismiss it, and when its button leaves the bar; a close by a hardware keyboard's Escape or VoiceOver's escape gesture is reported only when the next pull-down opens, and the others as UIKit begins to dismiss the menu, not when it is gone (expo/exact#1462). A macOS toolbar or status item's menu reports both edges as AppKit tracks it. Linux, windowed or headless, and Windows present popovers, menus and confirmations over the page in the app's window. | LLP 1021 |
+| `scrollIntoView(id, block=, inline=, behavior=)`: `Element.scrollIntoView()` on any element by its `id` (a string, dynamic as `focus`'s): every scroll container above it, innermost first, then the page, align it by the web's `ScrollIntoViewOptions` (`block` default `start`, `inline` `nearest`). `scrollIntoView(listId, key, …, row=, offset=)` reveals a virtualized list's row by key. The command evaluates the string `listId` once at runtime. A literal `listId` that no `list virtualized=true` in the view can carry is refused at build (`type-scroll-into-view`); the list is looked for outside every virtualized list's rows, or with `row=` in an outer one's row. A computed `listId` that names no list, or a missing key, leaves every scroller in place and records `refused` in the journal and `state.scrollIntoView` (LLP 1070.000). macOS, iOS and tvOS animate the element form with the platform's scroll animation unless `behavior="instant"` (LLP 1115.000 D8.4), landing immediately under reduced motion; `scrollend` comes once the animation ends. Linux and Android glide the element form the same way while the display owns the clock, and land it at once under the agent's (LLP 1070.000 §14). Either form owns its scrollers until it settles: `scrollFollowEnd` moves nothing meanwhile, and follows afterwards only where it rests at the end (LLP 1070.000 §15) | [collection tests](../contract/cli/tests/it/collection_into_view.rs) |
+| `scrollBy(x, y)` scrolls the current window's document viewport (`Window.scrollBy`). `scrollBy(id, x, y)` scrolls the container with that `id` (`Element.scrollBy`). Both take CSS pixels and clamp to the available travel, so zero travel moves zero with no refusal (in a terminal, a row is 16 px and a column is 8 px). Both web targets (JS and wasm), painted hosts (Linux, Android, Windows), and Apple graphical hosts (macOS, iOS, tvOS) run both forms. The terminal and watchOS refuse `scrollBy(x, y)` at compile time (`lower-scroll-by-host`); watchOS also refuses it in `exact-bake`, and the terminal refuses it at boot. On the web `scrollBy(x, y)` neither follows nor releases a `scroll document` with `scrollFollowEnd` (LLP 1010 §6.5, LLP 1101.004 R3). The terminal runs `scrollBy(id, x, y)`. | [the LLP terminal reader](../apps/llp/terminal.contract), [`reading.rs`](../host/terminal/tests/it/reading.rs), [document scroll tests](../host/web-js/document-scroll.test.mjs), [wasm document scroll tests](../host/web/tests/wasm-document-scroll.test.mjs), [Apple document scroll tests](../host/apple/tests/ExactKitTests/DocumentScrollByTests.swift) |
+| `showPopover(id, source="trigger")`, `hidePopover(id)`, `togglePopover(id, source="trigger")`: HTML's methods by element id. `popover` takes HTML's four values — `""` (same as `"auto"`), `"auto"`, `"hint"`, or `"manual"`. The compiler refuses (`lower-attr-value`) another word, compared by exact spelling (so `"Hint"` is refused), written as a string literal (including a template whose interpolations fold to a constant before this check runs, such as `` `bogus` `` or `` `bo${tail()}` `` when `tail()` returns a constant), as a string literal among the attribute expression's result leaves (arms of `?:` or `match`, an ascription, a read `let`, or the result leaves of a `some(…)` leaf), or as a member when the expression's inferred type is an `enum` or `option<enum>`. A `popover` word the compiler reaches only through a name (a `derive`, a `fn` call, a binding, a runtime-interpolated template, or an enum a conditional widens to `string`), or as an `enum` or `option<enum>` member in a component nothing uses, is not checked at build; at run time on every host, HTML's four keywords match ASCII case-insensitively (so a runtime string `"Hint"` acts as `"hint"`) and words that match none of the four fall back to `"manual"` (HTML's invalid value default). Showing a `"hint"` hides open hints that are not its ancestors (those that hold it or its source) along with any `"auto"` popovers opened from inside a dismissed hint, leaving independent `"auto"` popovers (such as an open menu or select list) open; showing an `"auto"` popover hides open hints that are not its ancestors (when opened from inside a hint, it keeps its ancestor hints open and stacks with them) and leaves `"manual"` popovers open. On Apple hosts a `"hint"` is drawn in the window it was shown in (never as `NSPopover`, `NSMenu`, `UIMenu` or an alert) and takes no keyboard focus unless a descendant has `autofocus`. On macOS a menu-shaped `"manual"` popover is still an `NSMenu`, which Escape and a press outside close, and an alert-shaped one's cancel still answers Escape; a runtime word that is none of the four is never an `NSMenu` or `UIMenu`, and on iOS/tvOS never becomes a `UIAlertController`, while on macOS its alert's cancel answers no Escape. Both `"auto"` and `"hint"` light dismiss on a press outside and close on Escape (a browser without `"hint"` shows it as `"manual"`). On Android, a shell menu or select list opens in a focusable, touch-modal `PopupWindow` stacked above the activity canvas, so a `"hint"` that overlaps the popup is drawn behind it, and a touch outside the popup (including on a hint drawn beside it) reaches nothing of the page: it dismisses a menu or a select's own list, and does nothing at the list of a `<select>` shown in the `"manual"` state, so the page beside that list takes no touch or text until an option is chosen or `hidePopover` closes it. System Back and hardware Escape dismiss a newer hint first; at a manual select's list, Back then goes to the page. `popover=(expanded ? some("manual") : none)` adds or removes that property on the same node; removing it closes the top layer and restores inline placement. `source=` is optional and explicit; it need not carry `popovertarget`, and the key handler's node is not inferred. Repeated show/hide is a no-op. Visibility changes immediately in command order, including hide then show during native dismissal. Bad targets or sources are refused in the journal. A popover's `toggle=changed` action may take `e: ToggleEvent`, with `oldState` and `newState` (`"open"` or `"closed"`); events follow logical visibility, coalescing changes in one turn. Without a source the popover has no invoker. A following `focus(id)` in the opening action selects a native menu row on macOS and windowed Linux; AppKit refuses changing the highlight once native tracking begins. A navigation-bar item's pull-down on iOS reports `open` as UIKit reads its rows, and `closed` at a pick, at a touch on the app's own views outside it, at `hidePopover` or another auto popover's showing, which dismiss it, and when its button leaves the bar; a close by a hardware keyboard's Escape or VoiceOver's escape gesture is reported only when the next pull-down opens, and the others as UIKit begins to dismiss the menu, not when it is gone (expo/exact#1462). A macOS toolbar or status item's menu reports both edges as AppKit tracks it. Linux, windowed or headless, and Windows present popovers, menus and confirmations over the page in the app's window. | LLP 1021 |
 | `showModal(id)`, `close(id)`: `HTMLDialogElement.showModal()` and `close()` on a dialog by its `id`, from an action (bare `close()` is the window's). The terminal takes them (LLP 1101.001 P5); iOS presents a `dialog` or `role="alertdialog"` popover by its id as its confirmation (an alert or action sheet, with no invoker) and any other `dialog` as a sheet as tall as its content (LLP 1115.000 D11.5), the web shows the dialog (or the alertdialog popover), macOS the dialog in its top layer, or a `role="alertdialog"` one in the alert's shape as `NSAlert`, a sheet on the window (LLP 1115 D6, LLP 1115.000 D7.6). A `dialog`'s `id` names one mounted dialog (LLP 1021): the compiler refuses (`lower-duplicate-id`) a literal `dialog` `id` that can be mounted twice at once — two non-exclusive dialogs after component expansion, or one under a `for` (such as a tab's stack). Give each dialog its own `id` (a prop on a component, or ``id=`edit-${e.id}` `` under a `for`) or move it out of the repetition; computed `id`s are never refused, and where two mounted elements end up with one, every host takes the first in tree order, as `document.getElementById` does, and the action journals the `id` | [the harness](../apps/harness/terminal.contract), [the native fixture](../apps/native-fixture/app.contract) (`askClear`) |
 | `fastSeek(id, seconds)`, `load(id)`: a `video` or `audio`, by HTML's method names (LLP 1042 §3). `fastSeek` seeks each time it runs, where a bound `currentTime` seeks only when its value changes; every host seeks to the exact time, which HTML's approximate-for-speed allows. `load` loads the source again, as a changed `src` does: the bound `currentTime` waits for its metadata and a bound `paused` false plays | [media tests](../contract/cli/tests/it/media.rs), [media conformance plan](../host/web-js/conformance/media.contract) |
 | `requestPictureInPicture(id)`, `exitPictureInPicture()`: the `image` with that `id` floats in the platform's picture-in-picture window, which shows each picture its `src` names next, live (HTML has it only on `video`; this stands for the canvas `captureStream()` and hidden video a page builds). The image hears `enterpictureinpicture`, `leavepictureinpicture` (the person closed the window, or `exitPictureInPicture()`), and `pictureinpictureerror` with the reason when the request fails, as HTML's promise rejects; an image that leaves the document closes it with no event. One image floats in that window at a time, so `exitPictureInPicture()` takes no id, as HTML's `document.exitPictureInPicture()`. macOS (AVKit's sample-buffer source) and the web's JS target (`captureStream()` into `requestPictureInPicture()`) float it; iOS, tvOS, the wasm target, Linux and Windows refuse it in the journal and with the event. `requestPictureInPicture(id, presentation="window", title=…, width=…, height=…)` asks for a window Exact draws instead, by name as `scrollIntoView` takes its options: `"window"` a browser's picture-in-picture window as Chromium draws it on the Mac (bottom right, its title, Minimize, Back to tab and Close shown while the pointer moves over it), `"panel"` a floating panel with the platform's title bar, one per image beside the picture-in-picture window, which `exitPictureInPicture()` leaves open (LLP 1042 §9.2); `title`, `width` and `height` go only with `presentation`. The web shows either in Document Picture-in-Picture's window where the browser has it, else floats the default way; iOS and tvOS refuse it. The agent reads each window in `tree` (`pictureInPicture` on its image's row), presses it with `tap <image> pictureinpicture minimize\|back\|close\|hover` and pictures it with `screenshot <png> window pictureinpicture [<image>]` | LLP 1042 §9 and §9.1, [compiler tests](../contract/cli/tests/it/picture_in_picture.rs), [web test](../host/web-js/picture-in-picture.test.mjs), [window tests](../host/apple/Tests/ExactKitTests/PictureInPictureWindowMacTests.swift) |
@@ -4808,10 +4908,12 @@ margins when the margin box overflows its inset-modified containing block;
 follows the flip. Omitting `position-try-fallbacks` or writing `"none"` keeps
 only the authored option.
 
-A string literal passed to a `string` or named `enum` parameter is checked and
-lowered as that literal written in its place; a terminal entry refuses it as
-`lower-anchor-inset`. An inline `enum<...>` parameter stays a computed inset,
-unset at run time.
+A string literal or constant template (including one whose interpolations
+substitute component parameters or pure functions, such as
+`` top=`anchor(${side})` ``) is checked and lowered as that literal written in
+its place; a terminal entry refuses it as `terminal-anchor-inset`.
+An inline `enum<...>` parameter passed directly stays a computed inset, unset at
+run time.
 
 ```contract
 component App
@@ -4828,7 +4930,7 @@ component Card
 `lower-anchor-inset` names unsupported literal forms: `calc()` around
 `anchor()`, inline-axis (`left`/`right`) and `inset` shorthand queries,
 fallback arguments, percentages, logical sides, class, state, and media rules,
-templates and conditionals, queries outside the popover's own box,
+conditionals, queries outside the popover's own box,
 positions other than `fixed`, and combinations with `position-area`. A computed
 inset that evaluates to `anchor()` at run time is unset and journaled as
 `popover-anchor-inset`. Both web targets (JS and wasm) place these insets

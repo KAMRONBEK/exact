@@ -92,13 +92,16 @@ fn svg_owed_attributes_refuse_with_stage_and_alternative() {
     }
     let sw = format!("{later} `swipe` with `swipe-flick` or `swipe-follow` on the `svg`");
     path_err("action h", " swipe=h", "swipe", &sw);
-    let stage = "an SVG element takes `press`, `hover`, `focus` and `blur`; its other handlers are a later stage (LLP 1055.000 D17)";
     let tx_acts = "action geom(bw: number, bh: number, pw: number, ph: number)\n    s = \"x\"\n  action rel(x: number, y: number, scale: number, vx: number, vy: number, vs: number)";
     let pair = " transformgeometry=geom transformrelease=rel";
     let rev = " transformrelease=rel transformgeometry=geom";
-    for (attr, rest) in [("transformgeometry", pair), ("transformrelease", rev)] {
-        let msg = path_err(tx_acts, rest, attr, stage);
-        assert!(!msg.contains("Today, put"), "{attr}: {msg}");
+    let tx = format!("{later} `transformgeometry` and `transformrelease` on the `svg`");
+    for (attr, rest) in [
+        ("transformgeometry", pair),
+        ("transformrelease", rev),
+        ("transformgeometry", " transformgeometry=geom"),
+    ] {
+        path_err(tx_acts, rest, attr, &tx);
     }
     contract::compile(&wrap(tx_acts, pair, "")).unwrap_or_else(|e| panic!("svg transform: {e}"));
     let plain = "it requires a plain text `input` or `textarea`";

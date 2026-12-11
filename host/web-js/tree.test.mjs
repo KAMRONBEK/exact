@@ -694,7 +694,8 @@ test('shared transition probes count in perf, keep journal onsets, and alert onl
     trapReal = true;
     rt.commit(() => rt.W(value, 'd'));
     const afterRealTrap = { id: el.id, alerts: alerts() };
-    // A probe that sees a valid value clears `$tg` as on main, so a later real trap reports again.
+    // A probe that sees a valid value clears `$tg` for the journal, but leaves the console's onset marker (`$tgc`) intact
+    // so a binding that traps again before the flush does not print a second console alert.
     trapReal = false;
     probe(binding);
     trapReal = true;
@@ -709,7 +710,6 @@ test('shared transition probes count in perf, keep journal onsets, and alert onl
     afterProbeRecovery: { alerts: 3 },
   });
   expect(errors).toEqual([
-    expect.stringMatching(/^exact: site 1: id trapped .*; unset$/),
     expect.stringMatching(/^exact: site 1: id trapped .*; unset$/),
   ]);
 }, 'chromium', { dev: true }));

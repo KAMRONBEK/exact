@@ -36,12 +36,14 @@ extension ExactSession {
 
 extension Presenter {
     /// The mounted buttons with `dock` among their `-exact-menu` ids, not
-    /// hidden by the page.
+    /// hidden by the page, in document order.
     func dockButtons() -> [NodeView] {
-        chrome.ids("menuPlacement").sorted().compactMap { views[$0] }.filter { node in
-            node.isButton && node.props["menuPlacement"]?.split(whereSeparator: \.isWhitespace).contains("dock") == true
-                && !menus.hidden(node)
-        }
+        chrome.inTreeOrder(Array(chrome.ids("menuPlacement").filter { id in
+            views[id].map { node in
+                node.isButton && node.props["menuPlacement"]?.split(whereSeparator: \.isWhitespace).contains("dock") == true
+                    && !menus.hidden(node)
+            } ?? false
+        })).compactMap { views[$0] }
     }
 }
 

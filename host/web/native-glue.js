@@ -190,7 +190,8 @@ globalThis.exact.nativeHost = ({ dispatch, log, packages = null }) => {
 // Connected after first paint, independently of whether anything calls later.
 globalThis.exact.pageNative = async (present, { changed, ready, generation, agent = false, now = () => performance.now() }) => {
   if (!present) throw new Error('this app has no module artifact (modules/web/index.js) to answer native.later');
-  const module = await artifact();
+  let module;
+  try { module = await artifact(); } catch (error) { globalThis.exact.nativeFlush?.(false); throw error; }
   const topics = new Map();
   let scheduled = null;
   function drain() {
@@ -216,7 +217,11 @@ globalThis.exact.pageNative = async (present, { changed, ready, generation, agen
     globalThis.exact.nativeChanged = announce;
     for (const topic of early) announce(topic);
     early.clear();
-  } else module.connect?.({ agent, now, changed: announce, replayed: () => false });
+  } else {
+    module.connect?.({ agent, now, changed: announce, replayed: () => false });
+    globalThis.exact.nativeConnected = true;
+    globalThis.exact.nativeFlush?.();
+  }
   const decoder = new TextDecoder();
   return {
     drain,

@@ -8,13 +8,19 @@ import { unopenedHint } from './agent-compare.mjs';
  * A descendant with a `text` speaks for what it holds: the kernel's hosts draw no run of a text that has a value, and
  * the web's tree gives such a text its runs' words too (agent.js). A `text` that draws nothing reads as "".
  * `nodes` is a `tree` reply's, in preorder. */
-export function textOf(nodes, node, live = false) {
-  if (node.props.text != null) return node.props.text;
+function readText(nodes, node, live = false) {
+  if (node.props.text != null) return { text: node.props.text, runs: [] };
   // A checkbox or switch (only those take `checked`): `true` or `false`.
-  if (node.type === 'Control' && node.props.checked != null) return String(node.props.checked);
-  if (node.type === 'Control' && node.props.value != null) return node.props.value;
+  if (node.type === 'Control' && node.props.checked != null) return { text: String(node.props.checked), runs: [] };
+  if (node.type === 'Control' && node.props.value != null) return { text: node.props.value, runs: [] };
   const runs = runsOf(nodes, node, live);
-  return runs.length ? runs.join('') : node.props.value ?? (/^(Text|SvgText|SvgTSpan)$/.test(node.type) ? '' : undefined);
+  return runs.length
+    ? { text: runs.join(''), runs }
+    : { text: node.props.value ?? (/^(Text|SvgText|SvgTSpan)$/.test(node.type) ? '' : undefined), runs: [] };
+}
+
+export function textOf(nodes, node, live = false) {
+  return readText(nodes, node, live).text;
 }
 
 // The descendants' texts `textOf` joins. `live`: only what an active screen shows (a covered descendant's text is not
@@ -41,8 +47,7 @@ export const targetNode = (nodes, target) => {
  * `unshown` when the tree's text is right but the shipped app does not show the node: a header node the iOS
  * navigation bar leaves out, which the agent's own chrome still paints (LLP 1116 D2). No clock can change that. */
 export function textExpectation(nodes, target, value) {
-  const n = targetNode(nodes, target), got = n ? textOf(nodes, n) : undefined;
-  const runs = n && n.props.text == null && got !== n.props.value ? runsOf(nodes, n) : [];
+  const n = targetNode(nodes, target), { text: got, runs } = n ? readText(nodes, n) : { text: undefined, runs: [] };
   const parts = runs.length > 1 ? ` (joined from its descendants: ${runs.map((r) => JSON.stringify(r)).join(' + ')}; to assert one, give that text its own testId)` : '';
   if (got !== value) return { message: `text of "${target}" is ${n ? JSON.stringify(got) : `absent (no view carries that testId${unopenedHint(nodes)})`}, expected ${JSON.stringify(value)}${parts}` };
   return n.unshown ? { message: `text of "${target}" is ${JSON.stringify(got)}, but ${n.unshown}`, unshown: true } : null;

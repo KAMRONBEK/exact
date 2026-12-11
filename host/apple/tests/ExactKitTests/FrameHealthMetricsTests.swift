@@ -1,12 +1,12 @@
-import Foundation
 import QuartzCore
 import SwiftUI
 import XCTest
-import CExact
+import CExact.FrameHealth
 #if os(macOS)
 import AppKit
 #endif
 @testable import ExactKit
+@testable import ExactFrameHealth
 
 final class FrameHealthMetricsTests: XCTestCase {
     override class func setUp() {
@@ -456,7 +456,7 @@ final class FrameHealthMetricsTests: XCTestCase {
         let lines = (host.sublayers ?? []).compactMap { $0.sublayers?.first }
         lines.forEach { $0.displayIfNeeded() }
         let tiles = lines[0].sublayers ?? []
-        XCTAssertGreaterThan(tiles.count, 25, "a layer's tiles are about a second of axis each")
+        XCTAssertTrue((7...12).contains(tiles.count), "a layer's tiles are about four seconds of axis each: \(tiles.count)")
         XCTAssertTrue(tiles.allSatisfy { $0.contents != nil && $0.isOpaque })
         func pictures() -> [AnyObject?] { tiles.map { $0.contents as AnyObject? } }
         // A second of frames at 120 FPS, shown as each column ends: each drawing paints only the tiles around the newest
@@ -471,7 +471,7 @@ final class FrameHealthMetricsTests: XCTestCase {
             most = max(most, zip(before, pictures()).filter { $0 !== $1 }.count)
         }
         XCTAssertGreaterThan(most, 0)
-        XCTAssertLessThanOrEqual(most, 3)
+        XCTAssertLessThanOrEqual(most, 2)
         // Once the layer has moved the five seconds it reaches, its pictures move left by whole tiles, and only the tiles
         // that come in are drawn
         let before = pictures()
@@ -480,7 +480,7 @@ final class FrameHealthMetricsTests: XCTestCase {
         lines[0].displayIfNeeded()
         let after = pictures(), count = tiles.count
         let shift = (1..<count).first { after[0] === before[$0] } ?? 0
-        XCTAssertGreaterThan(shift, 3)
+        XCTAssertGreaterThanOrEqual(shift, 1)
         XCTAssertTrue((0..<count - shift).allSatisfy { after[$0] === before[$0 + shift] }, "the rest keep their pictures")
         XCTAssertTrue((count - shift..<count).allSatisfy { index in after[index] != nil && !before.contains { $0 === after[index] } },
             "the tiles that come in are drawn")
@@ -916,7 +916,7 @@ final class FrameHealthMetricsTests: XCTestCase {
         session.agentInstance.handle(op: "perf", ["frames": true, "source": "scroll", "health": true], line: "")
         let missing = try XCTUnwrap(JSONSerialization.jsonObject(with: pipe.fileHandleForReading.availableData) as? [String: Any])
         XCTAssertEqual(missing["error"] as? String, "native-scroll-unobserved")
-        XCTAssertNil(session.frameHealth.nativeHealth)
+        XCTAssertNil(session.health.nativeHealth)
         session.agentInstance.handle(op: "perf", ["frames": true], line: "")
         let reply = try XCTUnwrap(JSONSerialization.jsonObject(with: pipe.fileHandleForReading.availableData) as? [String: Any])
         XCTAssertEqual(reply["format"] as? String, FrameHealthMetrics.format)
@@ -927,7 +927,7 @@ final class FrameHealthMetricsTests: XCTestCase {
         let session = ExactApp.shared.makeSession(label: "frame-health-clock-guard")
         defer { session.destroy() }
         session.clock = nil
-        let health = session.frameHealth
+        let health = session.health
         health.setHUDVisible(true)
         _ = health.setAgentCapture("start")
         for request: [String: Any] in [["take": true], ["data": true], ["settle": true], ["to": 500]] {

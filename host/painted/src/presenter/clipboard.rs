@@ -54,16 +54,22 @@ impl<D: DataSource> Presenter<D> {
             .is_some_and(|action| self.clipboard_action(id, action, now))
     }
 
+    fn clipboard_event_kind(&self, name: &str) -> Option<EventKind> {
+        Some(match self.clipboard_chord(name)? {
+            "c" => EventKind::Copy,
+            "x" => EventKind::Cut,
+            "v" => EventKind::Paste,
+            _ => return None,
+        })
+    }
+
     /// A copy, cut or paste chord with nothing focused: the first root's
     /// handler hears the event, a paste with what the clipboard holds, as
     /// the DOM's goes to `<body>` (docs/contract-grammar.md#clipboard).
     /// True when the handler prevented the key's default.
     pub(super) fn root_clipboard_key(&mut self, name: &str, now: f64) -> bool {
-        let kind = match self.clipboard_chord(name) {
-            Some("c") => EventKind::Copy,
-            Some("x") => EventKind::Cut,
-            Some("v") => EventKind::Paste,
-            _ => return false,
+        let Some(kind) = self.clipboard_event_kind(name) else {
+            return false;
         };
         let root = (self.host.roots().first().copied())
             .filter(|root| self.host.runner().handlers_of(*root).contains(&kind));
@@ -71,6 +77,20 @@ impl<D: DataSource> Presenter<D> {
             && self
                 .clipboard_event_at(kind, root, now)
                 .is_some_and(|(_, prevented)| prevented)
+    }
+
+    /// A copy, cut or paste chord with a non-field focused: the nearest
+    /// handler on or above the focused node hears the event, a paste with what
+    /// the clipboard holds. True when a handler was dispatched.
+    pub(super) fn focused_clipboard_key(&mut self, id: ViewId, name: &str, now: f64) -> bool {
+        let Some(kind) = self.clipboard_event_kind(name) else {
+            return false;
+        };
+        let Some(listener) = self.clipboard_listener(id, kind) else {
+            return false;
+        };
+        let _ = self.clipboard_event_at(kind, Some(listener), now);
+        true
     }
 
     /// The clipboard event `kind` at `listener`, a paste with what the
@@ -605,5 +625,74 @@ pub(super) mod tests {
             p.host.runner().journal().collect::<Vec<_>>()
         );
         exact_data::documents::forget(other_owner);
+    }
+
+    #[test]
+    fn focused_non_field_hears_clipboard_chords_and_respects_prevent_default() {
+        let source = r#"component App
+  state log = ""
+  state block = false
+  action onCopy
+    log = `${log}copy,`
+  action onCut
+    log = `${log}cut,`
+  action onPaste(event: ClipboardEvent)
+    log = `${log}paste:${event.text},`
+  action onKey(k: string)
+    if block && k != ""
+      preventDefault()
+  action toggleBlock
+    block = !block
+  view
+    column width=300 height=200 paste=onPaste
+      button "Cell" testId="cell" copy=onCopy cut=onCut key=onKey
+      button "Block" testId="block" press=toggleBlock
+"#;
+        let (mut p, error) = Presenter::boot_with(
+            &crate::test_plan(source),
+            (),
+            (300., 200.),
+            1.,
+            PathBuf::new(),
+            PainterChoice::Cpu,
+        )
+        .unwrap();
+        assert!(error.is_none(), "{error:?}");
+        p.frame();
+        let cell = p
+            .host
+            .kernel()
+            .node_by_key(p.host.kernel().find_by_test_id("cell")[0])
+            .unwrap()
+            .id;
+        let block = p
+            .host
+            .kernel()
+            .node_by_key(p.host.kernel().find_by_test_id("block")[0])
+            .unwrap()
+            .id;
+        p.set_clipboard(Box::new(Memory(Rc::new(RefCell::new("hello".into())))));
+        p.set_focus(Some(cell), 0.);
+
+        chord(&mut p, "c");
+        chord(&mut p, "x");
+        chord(&mut p, "v");
+        assert_eq!(
+            p.host.runner().slot("log"),
+            Some(&exact_runner::Value::str("copy,cut,paste:hello,")),
+            "focused non-field must hear own copy/cut and bubbled paste"
+        );
+
+        // `preventDefault()` on `key` suppresses clipboard chords.
+        p.tap(block).unwrap();
+        p.set_focus(Some(cell), 10.);
+        chord(&mut p, "c");
+        chord(&mut p, "x");
+        chord(&mut p, "v");
+        assert_eq!(
+            p.host.runner().slot("log"),
+            Some(&exact_runner::Value::str("copy,cut,paste:hello,")),
+            "preventDefault on key must suppress non-field clipboard chords"
+        );
     }
 }

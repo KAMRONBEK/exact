@@ -33,13 +33,17 @@ import dev.exact.canvas.AgentClipboard
 import dev.exact.canvas.Cause
 import dev.exact.canvas.ExactExtension
 import dev.exact.canvas.ExtensionContext
+import dev.exact.canvas.Files
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.IOException
 import java.io.OutputStream
 import java.lang.ref.WeakReference
 import java.nio.ByteBuffer
 import java.security.MessageDigest
+import java.util.UUID
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.SynchronousQueue
 import java.util.concurrent.ThreadPoolExecutor
@@ -171,13 +175,28 @@ private class ClipStamp(val empty: Boolean, val digest: ByteArray, val status: I
 
 class ClipboardModule(context: ExtensionContext) : ExactExtension(context) {
     companion object {
-        /** What a write takes on Android now (expo/exact#1588 part 1): text and HTML whose data is given at the call.
+        /** What a write takes on Android (expo/exact#1588): text, HTML, PNG, and promised data.
          * A bake serving several hosts asks it when `write` is called (the `writeSupport` precondition). */
-        internal fun writeSupport(): JSONObject = JSONObject().put("types", JSONArray(WRITE_TYPES)).put("promised", false)
+        internal fun writeSupport(): JSONObject = JSONObject().put("types", JSONArray(WRITE_TYPES)).put("promised", true)
 
-        /** The synchronous form, answered on the calling thread without the module ([dev.exact.canvas.SynchronousExtension]). */
-        fun read(app: Context, request: JSONObject): JSONObject? =
-            if (request.isNull("owner") && request.opt("sync") == "writeSupportSync") writeSupport() else null
+        /** The synchronous forms, answered on the calling thread without the module ([dev.exact.canvas.SynchronousExtension]). */
+        fun read(app: Context, request: JSONObject): JSONObject? {
+            if (!request.isNull("owner")) return null
+            return when (request.opt("sync") as? String) {
+                "writeSupportSync" -> writeSupport()
+                "writeOrder" -> {
+                    val args = request.optJSONObject("args")
+                    val check = args?.optString("order", "")?.toLongOrNull()
+                    if (check != null) {
+                        JSONObject().put("current", AgentClipboard.isCurrentWrite(check))
+                    } else {
+                        val waiting = args?.optBoolean("waiting", false) == true
+                        JSONObject().put("order", AgentClipboard.beginWrite(waiting = waiting, notify = false).toString())
+                    }
+                }
+                else -> null
+            }
+        }
     }
 
     private class HeldProbe(val key: Any, val name: String, val args: JSONObject, val request: Int?, val reply: (JSONObject) -> Unit)
@@ -264,6 +283,7 @@ class ClipboardModule(context: ExtensionContext) : ExactExtension(context) {
         emptyFlushPosted = false
         main.removeCallbacks(emptyFlush)
         pending.values.toList().also { pending.clear() }.forEach { it() }
+        writer.destroy()
         watchFocus(null)
         done()
     }
@@ -448,8 +468,12 @@ class ClipboardModule(context: ExtensionContext) : ExactExtension(context) {
         }
         val type = if (name != "has") null
             else args.opt("type") as? String ?: return reply(refused("TypeError", "has takes a MIME type string"))
-        if (AgentClipboard.active) return reply(
-            answer(if (type == null) AgentClipboard.changeCount.toString() else type == "text/plain" && AgentClipboard.text != null))
+        if (AgentClipboard.active) return reply(answer(when (type) {
+            null -> AgentClipboard.changeCount.toString()
+            "text/plain" -> AgentClipboard.text != null
+            "image/png" -> AgentClipboard.image?.let(Files::regular) == true
+            else -> false
+        }))
         if (type != null && type != "text/plain" && type != "image/png") return reply(answer(false))
         val track = type == null || changeGeneration >= 0
         if (pendingProbes() >= MAX_PENDING_PROBES && emptyBatches.any { it.epoch == fgEpoch && it.activity.get() === a })
@@ -475,8 +499,11 @@ class ClipboardModule(context: ExtensionContext) : ExactExtension(context) {
         val view = activity.window.decorView
         if (!view.hasWindowFocus()) return reply(denied())
         if (AgentClipboard.active) {
-            val clip = if (want.text) AgentClipboard.text?.let { ClipData.newPlainText(null, it) } else null
-            return reply(TextItems(clip, first).answer())
+            if (first) {
+                val clip = AgentClipboard.text?.let { ClipData.newPlainText(null, it) }
+                return reply(TextItems(clip, true).answer())
+            }
+            return reply(readAgentClipboard(want))
         }
         val clip = try {
             val board = activity.getSystemService(ClipboardManager::class.java)
@@ -513,6 +540,33 @@ class ClipboardModule(context: ExtensionContext) : ExactExtension(context) {
         val read = PendingRead(view, items, complete)
         if (request != null) pending[request] = read::cancel
         read.start(context.application)
+    }
+
+    private fun readAgentClipboard(want: ReadSelection): JSONObject {
+        val text = if (want.text) AgentClipboard.text else null
+        val image = if (want.image) AgentClipboard.image?.takeIf(Files::regular) else null
+        if (text == null && image == null) return JSONObject().put("exact:answer", JSONArray())
+        val record = JSONObject()
+        if (text != null) {
+            if (text.length > MAX_TEXT || text.toByteArray().size > MAX_TEXT) return tooLarge()
+            record.put("text/plain", text)
+        }
+        if (image != null) {
+            if (image.length() > MAX_IMAGE_BYTES) return refused("DataError", "image/png is over 64 MiB")
+            val dir = context.temporary
+            if (!dir.isDirectory && !dir.mkdirs() && !dir.isDirectory) {
+                return refused("NotReadableError", "temporary storage unavailable")
+            }
+            val dest = File(dir, "clipboard-${UUID.randomUUID()}.png")
+            try {
+                image.inputStream().use { input -> Files.output(dest).use { output -> input.copyTo(output) } }
+            } catch (_: IOException) {
+                dest.delete()
+                return refused("NotReadableError", "clipboard image unavailable")
+            }
+            record.put("image/png", "app:/tmp/${dest.name}")
+        }
+        return JSONObject().put("exact:answer", JSONArray().put(record))
     }
 }
 
@@ -655,7 +709,8 @@ internal fun readable(app: Context, uri: Uri, image: Boolean = false): Boolean {
         // ClipboardService verifies the copying app can grant each URI before accepting its clip.
         // Only the host's unexported Files provider serves our own pasted images; no other private provider is opened.
         return image && !owner.exported && owner.name == dev.exact.canvas.Files::class.java.name &&
-            uri.authority == "${app.packageName}.exact.files" && uri.pathSegments.firstOrNull() == "app"
+            uri.authority == "${app.packageName}.exact.files" &&
+            uri.pathSegments.firstOrNull() in setOf("app", "clipboard")
     }
     // A foreign clip must not borrow an unrelated read permission held by this app.
     val public = owner != null && owner.exported && owner.readPermission == null && owner.pathPermissions.isNullOrEmpty()

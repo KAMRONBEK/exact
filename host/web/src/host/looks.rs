@@ -214,7 +214,7 @@ pub fn colour_below(at: &str, looks: &[(u8, String)], below: impl Fn(&str) -> St
 
 /// A disabled box says `disabled` (a bool's text; none, or "false", is enabled).
 const ENABLED: &str = ":not(:disabled,[disabled]:not([disabled=\"false\"]))";
-const INVALID_FIELD: &str = ":is(input[data-native],textarea[data-native],input[data-exact-field],select:not([multiple]))[aria-invalid=\"true\"]";
+const INVALID_FIELD: &str = ":is(input[data-native],:is(textarea,div:where(.exact-plain-atom-editor))[data-native],input[data-exact-field],select:not([multiple]))[aria-invalid=\"true\"]";
 const HELD_PLATFORM_OUTLINE: &str = "outline-style:auto;outline-width:1px;outline-color:AccentColor;outline-color:-webkit-focus-ring-color;";
 const HELD_INVALID_OUTLINE: &str =
     "outline-style:solid;outline-width:2px;outline-color:var(--exact-system-red);";

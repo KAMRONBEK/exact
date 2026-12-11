@@ -126,10 +126,10 @@ final class NodePool {
     private var claims: [UInt32: NodeView] = [:]
     private var tried = Set<UInt32>()
     private var pendingHideRoots: [NodeView] = []
-    private var pendingClearImages: [CoverageImageView] = []
+    private var pendingClearLayers: [CoverageLayer] = []
 
-    func notePendingClear(_ view: CoverageImageView) {
-        pendingClearImages.append(view)
+    func notePendingClear(_ layer: CoverageLayer) {
+        pendingClearLayers.append(layer)
     }
 
     func hideNewlyParked() {
@@ -144,11 +144,11 @@ final class NodePool {
     }
 
     func finishDeferredClears() {
-        guard !pendingClearImages.isEmpty else { return }
-        for view in pendingClearImages where view.needsDeferredClear {
-            view.clear()
+        guard !pendingClearLayers.isEmpty else { return }
+        for layer in pendingClearLayers where layer.needsDeferredClear {
+            layer.clear()
         }
-        pendingClearImages.removeAll(keepingCapacity: true)
+        pendingClearLayers.removeAll(keepingCapacity: true)
     }
 
     /// Batches applied inside a batch (`Presenter.applying`) neither park
@@ -444,7 +444,7 @@ final class NodePool {
             && v.overlay == nil && v.canvasInput == nil
             && idle(v)
             && v.swipeHold == nil && v.swipeHandoffTarget == nil && v.panSwipeHold == nil && v.heightHold == nil && v.reorderHold == nil && v.transformHold == nil && v.transformRecognizer == nil
-            && !v.pressed && !v.hasPressContact && !presenter.isTouchedSource(v) && (v.gestureRecognizers ?? []).allSatisfy({ ($0 as? PointerRecognizer)?.idle == true || reportingPinchIdle($0) || contextual($0, of: v) || lookAtRest($0, of: v) || swipeAtRest($0, of: v) })
+            && !v.pressed && !v.hasPressContact && !presenter.isTouchedSource(v) && !presenter.fixedOverlay.isLifted(v) && !presenter.fixedOverlay.ownsHolder(for: v) && (v.gestureRecognizers ?? []).allSatisfy({ ($0 as? PointerRecognizer)?.idle == true || reportingPinchIdle($0) || contextual($0, of: v) || lookAtRest($0, of: v) || swipeAtRest($0, of: v) })
             && v.interactions.allSatisfy({ contextual($0, of: v) })
             && v.flowShapes.isEmpty && v.contextTransform.isIdentity
             && v.pendingScrollLeft == nil && v.pendingScrollTop == nil
@@ -715,7 +715,7 @@ extension NodeView {
             il.sublayers?.forEach { $0.contents = nil }
         }
         imageSource = nil; hasPresenterFrame = false
-        if symbolView == nil { image = nil }
+        if !hasSymbol { image = nil }
         // Its effect is the last row's: the next row's starts afresh (LLP 1077 D12).
         if let leaf = symbolView { SymbolEffectState.of(leaf).endEffect(on: leaf) }
         symbolRefusal = nil
@@ -859,7 +859,7 @@ extension NodeView {
     func finishReuse() {
         guard kind == "image" else { return }
         if imageSource?.hasPrefix("symbol:") != true { clearSymbol(); image = nil; return }
-        if symbolView != nil { presenter?.queueIntrinsicSize(self, generation: loadGeneration, image?.size) }
+        if hasSymbol { presenter?.queueIntrinsicSize(self, generation: loadGeneration, image?.size) }
     }
 }
 #endif

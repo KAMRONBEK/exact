@@ -14,7 +14,8 @@
 // the swipe down; `closerequest`, HTML's default, permits it; `any` also
 // takes a tap on the dimmed page. A dismissal the person made fires HTML's
 // `cancel` at the dialog. An authored `::backdrop` colour takes the place of
-// UIKit's dimming (LLP 1035.001 D11), fading with the sheet.
+// UIKit's dimming (LLP 1035.001 D11), fading with the sheet; an authored
+// `::backdrop` `backdrop-filter` blurs the window beneath the dim.
 //
 // A dialog whose author painted its surface (a `background-color` or a
 // `background-image` on the dialog) is the author's box, not the
@@ -41,6 +42,19 @@ final class DialogSheetController: UIViewController, UIGestureRecognizerDelegate
     /// `::backdrop` colour, else the top layer's dimming. A sheet keeps
     /// UIKit's own dimming unless its author wrote one.
     let backdrop = UIView()
+    /// The `::backdrop`'s `backdrop-filter`, beneath the dim. It fades by its
+    /// effect, not its alpha: a visual effect view under an opacity below 1
+    /// draws incorrectly (`UIVisualEffectView`).
+    let blur = UIVisualEffectView()
+    /// Whether the presentation shows its backdrop: from `viewWillAppear`,
+    /// again when it is back after a cover or a swipe down let go, until
+    /// `viewWillDisappear` or its exit.
+    private var backdropShown = false
+    /// The dialog's `::backdrop` blur as last painted, which the top layer's
+    /// leaving fade reads after the dialog has left the scroller.
+    private var partBlur: UIBlurEffect.Style?
+    /// The blur `blur` shows or is fading to.
+    private var shownBlur: UIBlurEffect.Style?
     weak var host: DialogSheets?
     /// The author's box in the top layer, not a sheet.
     let topLayer: Bool
@@ -276,10 +290,12 @@ final class DialogSheetController: UIViewController, UIGestureRecognizerDelegate
             ThemeRoles.adopt(view, from: host?.root)
             if let tint = ThemeRoles.color("AccentColor", in: view) { view.tintColor = tint }
             #endif
-            backdrop.frame = view.bounds
-            backdrop.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-            backdrop.isUserInteractionEnabled = false
-            view.addSubview(backdrop)
+            for layer in [blur, backdrop] {
+                layer.frame = view.bounds
+                layer.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+                layer.isUserInteractionEnabled = false
+                view.addSubview(layer)
+            }
             scroller.backgroundColor = .clear
             scroller.contentInsetAdjustmentBehavior = .never
             scroller.delegate = self
@@ -303,7 +319,8 @@ final class DialogSheetController: UIViewController, UIGestureRecognizerDelegate
             return
         }
         #if os(tvOS)
-        view.backgroundColor = .white
+        ThemeRoles.adopt(view, from: host?.root)
+        view.backgroundColor = .platformBackground(in: view)
         installMenuCancel(on: view)
         #else
         ThemeRoles.adopt(view, from: host?.root)
@@ -326,6 +343,13 @@ final class DialogSheetController: UIViewController, UIGestureRecognizerDelegate
         scroller.contentInsetAdjustmentBehavior = .always
         view.addSubview(scroller)
         self.view = view
+    }
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        // The blur follows the appearance (`backdropPartBlur`)
+        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (controller: DialogSheetController, _: UITraitCollection) in
+            controller.paintBackdrop()
+        }
     }
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
@@ -390,6 +414,12 @@ final class DialogSheetController: UIViewController, UIGestureRecognizerDelegate
     /// in place of UIKit's dimming, which it then turns off.
     func paintBackdrop() {
         let authored = authoredBackdrop
+        if let dialog { partBlur = dialog.backdropPartBlur }
+        let target = backdropShown ? partBlur : nil
+        if target != shownBlur {
+            shownBlur = target
+            blur.effect = target.map(UIBlurEffect.init(style:))
+        }
         if topLayer {
             backdrop.backgroundColor = authored ?? Self.dimming
             return
@@ -408,47 +438,82 @@ final class DialogSheetController: UIViewController, UIGestureRecognizerDelegate
         presentation?.containerView?.accessibilityViewIsModal = authored != nil
         #endif
     }
-    /// The dim fades in with the presentation: a sheet's in UIKit's
+    /// The backdrop fades in with the presentation: a sheet's in UIKit's
     /// transition, the top layer's, which UIKit does not animate, over
-    /// `backdropFade`.
+    /// `backdropFade`. Back after a cover, or after a swipe down let go, it
+    /// fades in again from where it is.
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
-        paintBackdrop()
-        if !topLayer {
-            guard let container = presentation?.containerView, backdrop.superview !== container else { return }
-            backdrop.frame = container.bounds
-            backdrop.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-            container.insertSubview(backdrop, at: 0)
+        if !topLayer, let container = presentation?.containerView, backdrop.superview !== container {
+            for layer in [backdrop, blur] {
+                layer.frame = container.bounds
+                layer.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+                container.insertSubview(layer, at: 0)
+            }
         }
-        backdrop.alpha = 0
-        fadeBackdrop(to: 1)
+        if (navigationController ?? self).isBeingPresented {
+            backdrop.alpha = 0
+            blur.effect = nil
+            shownBlur = nil
+        }
+        paintBackdrop()
+        showBackdrop(true)
     }
     /// Any dismissal (the app's, a swipe, UIKit's of a stack) or a cover
-    /// begins while its container is still in the window. The dim fades out
-    /// with it: a sheet's in UIKit's transition (reversed when a swipe gives
-    /// it up). The top layer leaves at once, so what its dim still showed
-    /// fades out in the window over `backdropFade`.
+    /// begins while its container is still in the window. The backdrop fades
+    /// out with it: a sheet's in UIKit's transition, which UIKit reverses
+    /// when a swipe gives it up. The top layer leaves at once, so what its
+    /// backdrop still showed fades out in the window from there.
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
         host?.disappearing(self)
-        guard topLayer else { return fadeBackdrop(to: 0) }
-        guard !ExactEnv.agentFreezes, backdrop.alpha > 0, let window = view.window else { return }
+        guard topLayer else { return showBackdrop(false) }
+        let shown = backdrop.layer.presentation().map { CGFloat($0.opacity) } ?? backdrop.alpha
+        backdropShown = false
+        guard !ExactEnv.agentFreezes, shown > 0, let window = view.window else { return }
+        let blurring = UIVisualEffectView(effect: partBlur.map(UIBlurEffect.init(style:)))
         let fading = UIView(frame: window.bounds)
+        blurring.frame = window.bounds
         fading.backgroundColor = backdrop.backgroundColor
-        fading.alpha = backdrop.alpha
-        fading.isUserInteractionEnabled = false
-        window.addSubview(fading)
-        UIView.animate(withDuration: Self.backdropFade, animations: { fading.alpha = 0 }, completion: { _ in fading.removeFromSuperview() })
-    }
-    /// The dim to `alpha`: alongside UIKit's transition where there is one,
-    /// else over `backdropFade`, and at once under the agent's clock.
-    func fadeBackdrop(to alpha: CGFloat) {
-        if ExactEnv.agentFreezes { backdrop.alpha = alpha; return }
-        if let coordinator = (navigationController ?? self).transitionCoordinator, coordinator.isAnimated {
-            coordinator.animate(alongsideTransition: { [backdrop] _ in backdrop.alpha = alpha })
-        } else {
-            UIView.animate(withDuration: Self.backdropFade, delay: 0, options: .beginFromCurrentState) { [backdrop] in backdrop.alpha = alpha }
+        for layer in [blurring, fading] {
+            layer.isUserInteractionEnabled = false
+            window.addSubview(layer)
         }
+        let leave = UIViewPropertyAnimator(duration: Self.backdropFade, curve: .easeInOut) {
+            fading.alpha = 0
+            blurring.effect = nil
+        }
+        leave.addCompletion { _ in
+            fading.removeFromSuperview()
+            blurring.removeFromSuperview()
+        }
+        // From as far as its fade in, or its exit's fade out, had reached:
+        // the dim and the blur moved together, so the dim's opacity says
+        leave.pauseAnimation()
+        leave.fractionComplete = 1 - shown
+        leave.continueAnimation(withTimingParameters: nil, durationFactor: shown)
+    }
+    /// The backdrop in or out: alongside UIKit's transition where there is
+    /// one, else over `backdropFade`, and at once under the agent's clock.
+    func showBackdrop(_ shown: Bool) {
+        backdropShown = shown
+        let alpha: CGFloat = shown ? 1 : 0, target = shown ? partBlur : nil
+        shownBlur = target
+        let fade = { [backdrop, blur] in
+            backdrop.alpha = alpha
+            blur.effect = target.map(UIBlurEffect.init(style:))
+        }
+        if ExactEnv.agentFreezes { return fade() }
+        if let coordinator = (navigationController ?? self).transitionCoordinator, coordinator.isAnimated, !coordinator.isCancelled,
+           coordinator.animate(alongsideTransition: { _ in fade() }, completion: { [weak self] context in
+               // UIKit puts back what a cancelled transition animated: the state goes back with it
+               guard context.isCancelled, let self else { return }
+               self.backdropShown = !shown
+               self.shownBlur = shown ? nil : self.partBlur
+           }) {
+            return
+        }
+        UIView.animate(withDuration: Self.backdropFade, delay: 0, options: .beginFromCurrentState, animations: fade)
     }
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
@@ -639,8 +704,7 @@ final class DialogSheetController: UIViewController, UIGestureRecognizerDelegate
                                           container: [true, true, true, true])
         var rows = ScrollInsetsIOS.Rows()
         rows.adjustment = .always
-        let title = ScrollInsetsIOS.inlineTitleDepth(for: scroller, in: navigationController, item: navigationItem)
-        ScrollInsetsIOS.write(scroller, in: view, terms: terms, rows: rows, title: title)
+        ScrollInsetsIOS.write(scroller, in: view, terms: terms, rows: rows)
     }
 }
 
@@ -666,9 +730,10 @@ final class DialogSheets: NSObject, UIAdaptivePresentationControllerDelegate, Di
         package var frame: CGRect
         var usedBlock: CGSize?
         @NodeRef var source: NodeView? = nil
-        /// What held the keyboard's focus when it opened, and its node incarnation.
+        /// What held the keyboard's focus when it opened, its node incarnation, and whether its ring showed.
         weak var previous: UIView?
         @NodeRef var previousNode: NodeView? = nil
+        let previousRinged: Bool
         @NodeRef var focused: NodeView? = nil
         let controller: DialogSheetController
         /// What UIKit presents: a sheet's navigation controller, else the controller.
@@ -691,8 +756,8 @@ final class DialogSheets: NSObject, UIAdaptivePresentationControllerDelegate, Di
         /// The dismissal of a sheet closed while UIKit was still presenting
         /// it, which UIKit would drop: run when the presentation ends.
         var afterPresenting: (() -> Void)?
-        package init(_ dialog: NodeView, source: NodeView?, previous: UIView?, previousNode: NodeView?, controller: DialogSheetController) {
-            self.dialog = dialog; self.source = source; self.previous = previous; self.previousNode = previousNode; self.controller = controller
+        package init(_ dialog: NodeView, source: NodeView?, previous: UIView?, previousNode: NodeView?, previousRinged: Bool = false, controller: DialogSheetController) {
+            self.dialog = dialog; self.source = source; self.previous = previous; self.previousNode = previousNode; self.previousRinged = previousRinged; self.controller = controller
             presented = controller
             incarnation = dialog.incarnation
             parent = dialog.superview
@@ -858,8 +923,9 @@ final class DialogSheets: NSObject, UIAdaptivePresentationControllerDelegate, Di
         // editing on the page ends its editing, and takes it back at the close.
         let previousNode: NodeView? = old == nil ? presenter.focusedNode : old?.previousNode
         let previous: UIView? = old == nil ? previousNode.map { $0.textArea ?? $0.field ?? $0 } : (previousNode != nil ? old?.previous : nil)
+        let previousRinged = old == nil ? previousNode?.focusVisible == true : old?.previousRinged == true
         let controller = DialogSheetController(host: self, topLayer: DialogShape.paintsOwnSurface(dialog))
-        let entry = Entry(dialog, source: sourceRef.wrappedValue, previous: previous, previousNode: previousNode, controller: controller)
+        let entry = Entry(dialog, source: sourceRef.wrappedValue, previous: previous, previousNode: previousNode, previousRinged: previousRinged, controller: controller)
         let under: UIView = top?.viewIfLoaded ?? presenter.modals.coordinateView ?? presenter.session?.view ?? presenter.viewport
         entry.under = under
         entry.underHidden = under.accessibilityElementsHidden
@@ -1037,7 +1103,7 @@ final class DialogSheets: NSObject, UIAdaptivePresentationControllerDelegate, Di
         guard let presenter else { return }
         // Unless the closing action sent the keyboard somewhere itself.
         if restoreFocus, let node = entry.previousNode, live(node), let previous = entry.previous, previous.window != nil, presenter.focusedNode == nil {
-            previous.becomeFirstResponder()
+            if previous.becomeFirstResponder(), entry.previousRinged { node.keyboardFocused() }
         }
         presenter.syncAccessibility()
         // VoiceOver goes back to what opened it, as a closed dialog's focus does.
@@ -1211,7 +1277,7 @@ final class DialogSheets: NSObject, UIAdaptivePresentationControllerDelegate, Di
             // A top-layer dialog leaving with its exit stays until the exit
             // ends; its dim fades out as the exit begins.
             if exiting(entry) {
-                if !entry.backdropLeaving { entry.backdropLeaving = true; entry.controller.fadeBackdrop(to: 0) }
+                if !entry.backdropLeaving { entry.backdropLeaving = true; entry.controller.showBackdrop(false) }
                 continue
             }
             if !live(dialog) || !entry.matches(dialog) || dialog.props["semanticTag"] != "dialog" || dialog.props["popover"] != nil || !shown {

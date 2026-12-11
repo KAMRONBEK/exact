@@ -38,6 +38,33 @@ extension NodeView {
     /// acts on, with no side effect, so `wantsUpdateLayer` can ask it.
     var boxNeedsDraw: Bool { hasBoxPaint && boxPlan.drawn }
 
+    /// Repainting a layer-backed box on a window move is only needed when
+    /// the backing scale or dark appearance differs from the last paint.
+    func syncWindowPaintCache(_ win: NSWindow) {
+        guard layerBoxEligible && hasBoxPaint else { return }
+        let scale = win.backingScaleFactor, dark = drawsDark
+        if layerPaintCache == nil || lastPaintScale != scale || lastPaintDark != dark {
+            lastPaintScale = scale; lastPaintDark = dark
+            layerPaintCache = nil; needsDisplay = true
+        }
+    }
+
+    /// Skip redundant text and box invalidation when AppKit notifies a view
+    /// moved between superviews within the same window at unchanged scale and
+    /// color space (such as a rebound table row moving into a new cell).
+    func backingPropertiesChanged() -> Bool {
+        guard let win = window else { return lastBackingProps.scale == 0 }
+        let scale = win.backingScaleFactor * (presenter?.viewport.magnification ?? 1)
+        let layerScale = layer?.contentsScale ?? 0
+        let colorSpace = win.colorSpace
+        if lastBackingProps.scale > 0, lastBackingProps.scale == scale,
+           lastBackingProps.layerScale == layerScale, lastBackingProps.colorSpace == colorSpace {
+            return false
+        }
+        lastBackingProps = (scale, layerScale, colorSpace)
+        return true
+    }
+
     /// Paint only `draw(_:)` makes (outside a capture).
     var drawsPaint: Bool {
         if let cached = layerPaintCache { return cached }
@@ -261,7 +288,7 @@ extension NodeView {
         if let old = boxBorder, (old is CAShapeLayer) != (p.edges || p.partialCorners) { old.removeFromSuperlayer(); boxBorder = nil }
         let b = boxBorder ?? ((p.edges || p.partialCorners) ? CAShapeLayer() : CALayer())
         boxBorder = b
-        if b.superlayer !== layer { if p.own { layer.addSublayer(b) } else { insertBoxSublayer(b) } }
+        if b.superlayer !== layer { insertBoxSublayer(b) }
         if b.frame != paintBox { b.frame = paintBox }
         if let shape = b as? CAShapeLayer, p.partialCorners {
             let width = p.widths[0], cornerShape = CornerShape(style["corner_shape"])
@@ -541,11 +568,13 @@ extension NodeView {
     }
 
     /// The box's sublayers keep CSS's paint order, all under the children:
-    /// shadow, fill, gradient, image, border.
+    /// shadow, fill, gradient, pattern, inset shadow, image, border, column rules.
     package func insertBoxSublayer(_ l: CALayer) {
         guard let own = layer, let host = pictureLayers.contains(where: { $0 === l }) ? pictureHost : own else { return }
-        let order: [CALayer?] = [shadowCaster, boxFill, boxGradient, boxPattern, insetCaster, imageLayer, boxBorder]
+        let order: [CALayer?] = [shadowCaster, boxFill, boxGradient, boxPattern, insetCaster, imageLayer, boxBorder, columnRulesLayer]
         guard let rank = order.firstIndex(where: { $0 === l }) else { return }
+        let z: CGFloat = host === own ? boxDecorationDepth : 0
+        if l.zPosition != z { l.zPosition = z }
         if let below = order[..<rank].reversed().compactMap({ $0 }).first(where: { $0.superlayer === host }) {
             host.insertSublayer(l, above: below)
         } else {
@@ -565,7 +594,7 @@ extension NodeView {
     /// The highest of the box's sublayers, which replaced content (a Canvas
     /// 2D bitmap) goes over.
     package var boxSublayersTop: CALayer? {
-        [boxBorder, imageLayer, insetCaster, boxPattern, boxGradient, boxFill, shadowCaster].compactMap { $0 }.first { $0.superlayer === layer }
+        [columnRulesLayer, boxBorder, imageLayer, insetCaster, boxPattern, boxGradient, boxFill, shadowCaster].compactMap { $0 }.first { $0.superlayer === layer }
     }
 
     /// Everything the layer can say, before `draw(_:)` or instead of it.
@@ -579,6 +608,16 @@ extension NodeView {
         // What the plan just decided is what `wantsUpdateLayer` answers
         // until something it reads changes.
         layerPaintCache = (hasBoxPaint && p.drawn) || (kind == "image" && !hasSymbolLeaf && raster != nil && imageLayer == nil)
+    }
+}
+
+extension NodeView: BoxDecorationHost {
+    func syncBoxDecorationDepth(_ z: CGFloat) {
+        guard let own = layer else { return }
+        let layers: [CALayer?] = [shadowCaster, boxFill, boxGradient, boxPattern, insetCaster, imageLayer, boxBorder, columnRulesLayer]
+        for l in layers.compactMap({ $0 }) where l.superlayer === own {
+            if l.zPosition != z { l.zPosition = z }
+        }
     }
 }
 

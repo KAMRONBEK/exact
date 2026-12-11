@@ -1271,6 +1271,7 @@ dependencies = [
  "exact-color",
  "exact-forma",
  "exact-kernel",
+ "exact-markdown",
  "exact-motion",
  "exact-num",
  "exact-plan",
@@ -2709,6 +2710,7 @@ name = "exact-web-js"
 version = "0.1.0"
 dependencies = [
  "contract",
+ "exact-color",
  "exact-kernel",
  "exact-motion",
  "exact-plan",

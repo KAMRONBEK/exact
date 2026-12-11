@@ -126,6 +126,91 @@ final class BoxLayerIOSTests: XCTestCase {
         XCTAssertTrue(path.contains(CGPoint(x: 1.5, y: 1.5)), "the 4-point corner keeps nearly all")
     }
 
+    /// One radius on some corners and none on the others (a grouped list's first row) clips the children with the
+    /// clip layer's radius over its masked corners and no mask: a mask keeps the size it was built at while a resize
+    /// animates the row. `applyStyle` builds the mask before the layer displays the new style, and the display pass
+    /// builds it again from the corners `applyBoxLayer` gives the layer: a mask comes for corners the radius does not
+    /// say and for a box too short for the radius, and goes when the radius says them.
+    func testOneRadiusOnSomeCornersClipsWithTheLayersRadiusAndNoMask() {
+        for shadowed in [false, true] {
+            var plain: NodeStyle = ["overflow_x": "clip", "overflow_y": "clip", "background_color": white]
+            // An outer shadow puts the clip on a clip box
+            if shadowed { plain["box_shadow"] = [["o": [0, 2], "b": 12, "s": 0, "c": [0, 0, 0, 51]]] }
+            var rounded = plain
+            rounded["border_radius_top_left"] = 18; rounded["border_radius_top_right"] = 18
+            var differing = rounded; differing["border_radius_top_right"] = 4
+            var dashed = rounded
+            dashed["border_width"] = 2; dashed["border_color_top"] = blue
+            for side in ["top", "right", "bottom", "left"] { dashed["border_style_" + side] = "dashed" }
+            var bevelled = rounded; bevelled["corner_shape"] = [0, 0, 0, 0]
+            var continuous = rounded; continuous["corner_shape"] = ["apple", "apple", "apple", "apple"]
+            let n = node(plain, size: CGSize(width: 264, height: 57))
+            let clip = n.clipBox?.layer ?? n.layer
+            XCTAssertEqual(n.clipBox != nil, shadowed)
+            func masked() -> Bool { (n.clipBox?.layer.mask ?? n.layer.mask) is CAShapeLayer }
+            for (style, mask, why) in [(rounded, false, "a radius that arrives in a later style"), (differing, true, "corners that differ"),
+                                       (rounded, false, "one radius again"), (dashed, true, "a drawn box, whose layer has no radius"),
+                                       (bevelled, true, "a corner shape the layer cannot draw"), (continuous, false, "Apple's curve, the layer's own"),
+                                       (rounded, false, "one radius")] {
+                n.applyStyle(style)
+                n.layer.displayIfNeeded()
+                XCTAssertEqual(masked(), mask, "\(why), shadowed: \(shadowed)")
+            }
+            XCTAssertTrue(clip.masksToBounds)
+            XCTAssertEqual(clip.cornerRadius, 18)
+            XCTAssertEqual(clip.maskedCorners, [.layerMinXMinYCorner, .layerMaxXMinYCorner])
+            n.frame.size.height = 30
+            n.setNeedsLayout(); n.layoutIfNeeded()
+            XCTAssertTrue(masked(), "past half the shorter side as soon as the box is laid out, shadowed: \(shadowed)")
+            n.layer.displayIfNeeded()
+            XCTAssertTrue(masked(), "and once the layer displays, shadowed: \(shadowed)")
+        }
+    }
+
+    /// The clip layer's radius follows a resize that changes it: a transparent row that grows back past twice its
+    /// radius, and a percentage radius on a box that shrinks. Its mask goes when the radius says the corners again.
+    func testTheClipLayersRadiusFollowsAResize() {
+        let row = node(["overflow_x": "clip", "overflow_y": "clip", "border_radius_top_left": 18, "border_radius_top_right": 18],
+                       size: CGSize(width: 264, height: 57))
+        var percent: NodeStyle = ["overflow_x": "clip", "overflow_y": "clip"]
+        percent["border_radius_top_left"] = ["pct": 20]; percent["border_radius_top_right"] = ["pct": 20]
+        let square = node(percent, size: CGSize(width: 100, height: 100))
+        XCTAssertEqual(square.layer.cornerRadius, 20)
+        func resize(_ n: NodeView, _ size: CGSize) {
+            n.frame.size = size
+            n.setNeedsLayout(); n.layoutIfNeeded(); n.layer.displayIfNeeded()
+        }
+        resize(row, CGSize(width: 264, height: 30))
+        XCTAssertEqual(row.layer.cornerRadius, 0, "past half the shorter side")
+        XCTAssertTrue(row.layer.mask is CAShapeLayer)
+        resize(row, CGSize(width: 264, height: 57))
+        XCTAssertEqual(row.layer.cornerRadius, 18, "within it again")
+        XCTAssertNil(row.layer.mask)
+        resize(square, CGSize(width: 80, height: 80))
+        XCTAssertEqual(square.layer.cornerRadius, 16, "20% of the new size")
+        XCTAssertNil(square.layer.mask)
+    }
+
+    /// A flight writes its own radius over all four of a flying image's corners (`FlightsIOS.swift`), whatever the
+    /// style rounds: the mask stays where that radius does not say the style's corners.
+    func testALayerRadiusThatDoesNotSayTheCornersKeepsTheMask() {
+        var style: NodeStyle = ["overflow_x": "clip", "overflow_y": "clip", "background_color": white,
+                                "border_radius_top_left": 18, "border_radius_top_right": 18]
+        let n = node(style, size: CGSize(width: 264, height: 57))
+        XCTAssertNil(n.layer.mask)
+        let all: CACornerMask = [.layerMinXMinYCorner, .layerMaxXMinYCorner, .layerMaxXMaxYCorner, .layerMinXMaxYCorner]
+        n.layer.maskedCorners = all
+        n.applyBoxMask()
+        XCTAssertTrue(n.layer.mask is CAShapeLayer, "the radius rounds the corners the style leaves square")
+        style["border_radius_bottom_right"] = 18; style["border_radius_bottom_left"] = 18
+        style["corner_shape"] = [0, 0, 0, 0]
+        n.applyStyle(style)
+        n.layer.displayIfNeeded()
+        n.layer.cornerRadius = 18; n.layer.maskedCorners = all
+        n.applyBoxMask()
+        XCTAssertTrue(n.layer.mask is CAShapeLayer, "the radius cannot draw a bevel")
+    }
+
     func testVideoPercentageRadiusUsesTheContentEdgeAndClears() throws {
         var style: NodeStyle = ["padding_left": 10, "padding_top": 10, "padding_right": 10, "padding_bottom": 10]
         for corner in ["top_left", "top_right", "bottom_right", "bottom_left"] {
@@ -1180,6 +1265,73 @@ final class BoxLayerIOSTests: XCTestCase {
         bars = try indicators()
         XCTAssertGreaterThan(bars.vertical.maxX, 112, "the indicators are back at the box's edge")
         XCTAssertGreaterThan(bars.horizontal.maxY, 112)
+    }
+
+    /// A drawn box (for example one with a dashed border) sets no layer `cornerRadius`, so
+    /// clipping overflow with four equal circular radii builds a uniform rounded mask outline
+    /// instead of clipping children square, while keeping that outline off flying views.
+    func testDrawnBoxWithFourEqualRadiiClipsChildrenRoundedAndSkipsMaskInFlight() throws {
+        let p = Presenter()
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 200, height: 200))
+        p.viewport.frame = window.bounds
+        window.addSubview(p.viewport)
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+
+        let dashed: [String: Any] = [
+            "background_color": [255, 255, 255, 255],
+            "border_radius": 32.0,
+            "border_width": 2.0,
+            "border_color_top": [0, 0, 0, 255],
+            "border_style_top": "dashed", "border_style_right": "dashed",
+            "border_style_bottom": "dashed", "border_style_left": "dashed",
+            "overflow_x": "hidden", "overflow_y": "hidden",
+        ]
+        p.apply(wireBatch([
+            ["op": "create", "id": 1, "kind": "view", "style": ["background_color": [0, 255, 0, 255]]],
+            ["op": "create", "id": 2, "kind": "view", "style": dashed],
+            ["op": "create", "id": 3, "kind": "view", "style": ["background_color": [255, 0, 0, 255]]],
+            ["op": "children", "id": 2, "ids": [3]],
+            ["op": "children", "id": 1, "ids": [2]],
+            ["op": "roots", "ids": [1]],
+            ["op": "frame", "id": 1, "x": 0.0, "y": 0.0, "w": 200.0, "h": 200.0],
+            ["op": "frame", "id": 2, "x": 20.0, "y": 20.0, "w": 120.0, "h": 120.0],
+            ["op": "frame", "id": 3, "x": 0.0, "y": 0.0, "w": 120.0, "h": 120.0],
+        ]))
+        let root = try XCTUnwrap(p.views[1])
+        let box = try XCTUnwrap(p.views[2])
+        window.layoutIfNeeded()
+        box.layer.displayIfNeeded()
+        XCTAssertTrue(box.boxDrawn, "dashed border is drawn in draw(_:)")
+        XCTAssertEqual(box.layer.cornerRadius, 0, "drawn box leaves layer.cornerRadius at 0")
+        XCTAssertNotNil(box.layer.mask, "four equal radii on a drawn overflow-clipping box get a rounded mask")
+
+        func rgb(at point: CGPoint) throws -> [Int] {
+            let bitmap = try XCTUnwrap(Bitmap.blank(width: 200, height: 200))
+            Capture.draw(root, scale: 1, into: bitmap)
+            let bytes = try XCTUnwrap(bitmap.bytes).assumingMemoryBound(to: UInt8.self)
+            let offset = (Int(point.y) * bitmap.bytesPerRow) + Int(point.x) * 4
+            return [Int(bytes[offset]), Int(bytes[offset + 1]), Int(bytes[offset + 2])]
+        }
+        // Inside the clipped corner of the 120x120 box at (20,20) with r=32: (22,22) lies outside the arc.
+        XCTAssertEqual(try rgb(at: CGPoint(x: 22, y: 22)), [0, 255, 0], "corner outside rounded radius is clipped to background")
+        XCTAssertEqual(try rgb(at: CGPoint(x: 80, y: 80)), [255, 0, 0], "center shows red child")
+
+        // With an outer shadow (`clipBox != nil`), the mask clips `clipBox.layer`.
+        var shadowed = dashed
+        shadowed["box_shadow"] = [["o": [0, 4], "b": 8, "s": 0, "c": [0, 0, 0, 80]]]
+        p.apply(wireBatch([["op": "style", "id": 2, "style": shadowed]]))
+        window.layoutIfNeeded()
+        box.layer.displayIfNeeded()
+        let clipBox = try XCTUnwrap(box.clipBox)
+        XCTAssertEqual(clipBox.layer.cornerRadius, 0)
+        XCTAssertNotNil(clipBox.layer.mask, "shadowed drawn box clips its clipBox rounded")
+
+        // While flying, a uniform-corner outline stays off so the flight's own radius owns the corners.
+        box.flightLook = FlightLook(image: box.bounds, contentClip: box.bounds)
+        XCTAssertNil(box.shapedOutline(), "flight keeps uniform outline off")
+        box.flightLook = nil
+        XCTAssertNotNil(box.shapedOutline(), "after flight ends, uniform outline returns")
     }
 }
 #endif

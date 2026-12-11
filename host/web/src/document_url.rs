@@ -7,20 +7,39 @@
 /// relative to the page's https base; an http(s) authority whose host does
 /// not parse is refused, as the parser's failure is (IDNA aside).
 pub fn navigable(href: &str) -> bool {
+    navigable_for(href, None)
+}
+
+/// Whether `href` navigates on a page served under `protocol` (`"http:"` or
+/// `"https:"`; `None` defaults to `"https:"`, matching [`navigable`]).
+pub fn navigable_for(href: &str, protocol: Option<&str>) -> bool {
     let url = parsed(href);
     if let Some(at) = scheme_end(&url) {
         let (scheme, rest) = (&url[..at], &url[at + 1..]);
         let is = |name: &str| scheme.eq_ignore_ascii_case(name);
-        return if is("mailto") || is("tel") {
-            true
-        } else if is("https") && !rest.starts_with("//") {
-            // The base's own scheme reads the rest as relative
-            // unless it starts `//`; another special scheme's
-            // authority follows whatever slashes there are.
-            true
-        } else {
-            (is("http") || is("https")) && authority_parses(rest)
-        };
+        if is("mailto") || is("tel") {
+            return true;
+        }
+        if !(is("http") || is("https")) {
+            return false;
+        }
+        let two_slashes = rest
+            .as_bytes()
+            .get(..2)
+            .is_some_and(|b| matches!(b[0], b'/' | b'\\') && matches!(b[1], b'/' | b'\\'));
+        if !two_slashes {
+            let base = protocol.unwrap_or("https:");
+            if base
+                .strip_suffix(':')
+                .is_some_and(|p| p.eq_ignore_ascii_case(scheme))
+            {
+                // The base's own scheme reads the rest as relative
+                // unless it starts with two slashes; another special scheme's
+                // authority follows whatever slashes there are.
+                return true;
+            }
+        }
+        return authority_parses(rest);
     }
     // Relative: a leading pair of slashes (either way) starts an authority.
     let mut slashes = url.chars().take_while(|c| matches!(c, '/' | '\\'));
@@ -28,6 +47,18 @@ pub fn navigable(href: &str) -> bool {
         return authority_parses(&url);
     }
     true
+}
+
+/// Whether `href` navigates on either an `http:` or an `https:` page: used by
+/// build-time JS templates that defer scheme-dependent validation to runtime `writeLinkHref`.
+pub fn navigable_any(href: &str) -> bool {
+    navigable_for(href, Some("http:")) || navigable_for(href, Some("https:"))
+}
+
+/// Whether `href`'s navigability differs between `http:` and `https:` pages
+/// (for example `http:?section=home` or `https:#help`).
+pub fn scheme_dependent_navigable(href: &str) -> bool {
+    navigable_for(href, Some("http:")) != navigable_for(href, Some("https:"))
 }
 
 /// Whether an iframe in `sandbox` (its attribute, `None` when absent) shows
@@ -92,8 +123,8 @@ pub(super) fn parsed(href: &str) -> std::borrow::Cow<'_, str> {
 
 /// Whether `href` leaves the app on a page served under `protocol` (`"http:"`
 /// or `"https:"`, or `None` when unknown): a network-path or `http(s)://` URL,
-/// or a slashless `http(s):` URL whose scheme differs from `protocol`
-/// (`urls.js` `leavesApp`).
+/// or a slashless `http(s):` URL with a path or host whose scheme is not known
+/// to match `protocol` (`urls.js` `leavesApp`).
 pub fn leaves_app_for(href: &str, protocol: Option<&str>) -> bool {
     let url = parsed(href);
     let (scheme, rest) = if url
@@ -116,10 +147,10 @@ pub fn leaves_app_for(href: &str, protocol: Option<&str>) -> bool {
     if two_slashes {
         return true;
     }
-    let Some((scheme, protocol)) = scheme.zip(protocol) else {
+    let Some(scheme) = scheme else {
         return false;
     };
-    if scheme.eq_ignore_ascii_case(protocol) {
+    if protocol.is_some_and(|protocol| scheme.eq_ignore_ascii_case(protocol)) {
         return false;
     }
     let after = rest.trim_start_matches(['/', '\\']);
@@ -129,6 +160,18 @@ pub fn leaves_app_for(href: &str, protocol: Option<&str>) -> bool {
 /// Whether `href`'s [`leaves_app_for`] result differs between `http:` and `https:`.
 pub fn scheme_dependent_href(href: &str) -> bool {
     leaves_app_for(href, Some("http:")) != leaves_app_for(href, Some("https:"))
+}
+
+/// Whether `href`'s written destination changes its [`leaves_app_for`] classification
+/// under a non-root `host.web.base`: a leading pair of slashes containing a backslash
+/// (`/\`, `\/`, `\\`), which `urls.js` `mountedHref` mounts as an app path under `/sub/`.
+pub fn base_dependent_href(href: &str) -> bool {
+    let url = parsed(href);
+    let bytes = url.as_bytes();
+    bytes.len() >= 2
+        && matches!(bytes[0], b'/' | b'\\')
+        && matches!(bytes[1], b'/' | b'\\')
+        && (bytes[0] == b'\\' || bytes[1] == b'\\')
 }
 
 /// The normalized HTTP(S) protocol of an origin URL or protocol string (`"http:"` or `"https:"`).
@@ -206,11 +249,7 @@ fn authority_parses(rest: &str) -> bool {
         let Some((v6, after)) = inner.split_once(']') else {
             return false;
         };
-        if v6.is_empty()
-            || !v6
-                .chars()
-                .all(|c| c.is_ascii_hexdigit() || c == ':' || c == '.')
-        {
+        if v6.parse::<std::net::Ipv6Addr>().is_err() {
             return false;
         }
         match after {
@@ -359,14 +398,23 @@ mod tests {
             assert!(!leaves_app_for(href, Some("https:")), "{href}");
         }
         assert!(leaves_app_for("HTTP:docs.example/help", Some("https:")));
+        assert!(leaves_app_for("HTTP:docs.example/help", None));
         assert!(!leaves_app_for("HTTP:docs.example/help", Some("http:")));
         assert!(leaves_app_for("https:/docs.example/help", Some("http:")));
+        assert!(leaves_app_for("https:/docs.example/help", None));
         assert!(!leaves_app_for("https:/docs.example/help", Some("https:")));
         assert!(!leaves_app_for("https:#help", Some("http:")));
+        assert!(!leaves_app_for("https:#help", None));
+        assert!(!leaves_app_for("http:?tab=b", None));
         assert!(scheme_dependent_href("http:docs.example/help"));
         assert!(scheme_dependent_href("https:/docs.example/help"));
         assert!(!scheme_dependent_href("https:#help"));
         assert!(!scheme_dependent_href("https://example.invalid/"));
+        assert!(base_dependent_href("/\\docs.example/guide"));
+        assert!(base_dependent_href(" \\\\example.invalid\\guide "));
+        assert!(base_dependent_href("\\/docs.example/guide"));
+        assert!(!base_dependent_href("//docs.example/guide"));
+        assert!(!base_dependent_href("/about"));
         assert_eq!(
             origin_protocol(Some("https://site.invalid")),
             Some("https:")
@@ -376,5 +424,21 @@ mod tests {
             Some("http:")
         );
         assert_eq!(origin_protocol(None), None);
+    }
+
+    #[test]
+    fn unusual_and_scheme_dependent_urls_match_browser_admission() {
+        assert!(!navigable("http://[a]/invalid"));
+        assert!(!navigable_any("http://[a]/invalid"));
+        assert!(navigable("http://[::1]/valid"));
+        assert!(navigable_for("http:?section=home", Some("http:")));
+        assert!(!navigable_for("http:?section=home", Some("https:")));
+        assert!(navigable_any("http:?section=home"));
+        assert!(scheme_dependent_navigable("http:?section=home"));
+        assert!(navigable_for("https:#help", Some("https:")));
+        assert!(!navigable_for("https:#help", Some("http:")));
+        assert!(scheme_dependent_navigable("https:#help"));
+        assert!(!navigable_any("ftp://example.com/"));
+        assert!(!scheme_dependent_navigable("ftp://example.com/"));
     }
 }

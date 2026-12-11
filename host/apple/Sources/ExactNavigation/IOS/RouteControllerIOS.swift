@@ -164,6 +164,8 @@ final class RouteController: UIViewController, UIScrollViewDelegate {
     /// The bar items last made, by node: one whose kind is unchanged is
     /// updated in place, so UIKit's glass animates the change (`barItemMade`).
     var barItemsMade: [UInt32: (item: HeaderShape.Item, bar: UIBarButtonItem, press: BarPress, menuFrom: UInt64?)] = [:]
+    /// Last `tintAdjustmentMode == .dimmed` state each bar item image was baked for (`BarFaceIOS.swift`).
+    var barItemDimmed: [UInt32: Bool] = [:]
     /// Kept bar item IDs currently mid-write so an aborted projection never trusts stale cache on retry.
     var dirtyBarItems: Set<UInt32> = []
     /// Whether the bar has been projected: the items of a later projection animate where it shows.
@@ -220,13 +222,16 @@ final class RouteController: UIViewController, UIScrollViewDelegate {
         while let parent = held.parent, parent !== nav { held = parent }
         return to === held && !held.isMovingToParent && !nav.viewControllers.contains(from)
     }
+    var hasAppeared = false
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         appearing = false
+        hasAppeared = true
         #if os(iOS)
         if #unavailable(iOS 27.0) { finishInitialTitleLayout() }
         #endif
         appeared?()
+        host?.presenter.flushPendingFocus()
     }
     required init?(coder: NSCoder) { nil }
 
@@ -455,6 +460,13 @@ final class RouteController: UIViewController, UIScrollViewDelegate {
     }
 
     // Its route is laid out in this view's bounds (LLP 1123 D2).
+    override func didMove(toParent parent: UIViewController?) {
+        super.didMove(toParent: parent)
+        if let nav = parent as? UINavigationController {
+            host?.retintBarFaces(for: self, in: nav, onlyIfChanged: true)
+        }
+    }
+
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         guard !NodeView.probingScroll else { return }
@@ -532,17 +544,12 @@ final class RouteController: UIViewController, UIScrollViewDelegate {
         guard view.backgroundColor == nil || !unchanged else { return }
         backdropKey = (modal, colours)
         if overPage { view.backgroundColor = .clear; return }
-        #if os(tvOS)
-        // tvOS has no system backgrounds; white stands in, as the viewport's.
-        let system = UIColor.white
-        #else
         // Where nothing is painted, the platform's surface (LLP 1115 D2).
         let system = UIColor.platformBackground(in: host?.presenter.root ?? view)
-        #endif
         view.backgroundColor = UIColor { [weak self] traits in
             let dark = traits.userInterfaceStyle == .dark
             let colour = modal ? self?.ownBackdrop(dark: dark, in: traits) : self?.backdrop(dark: dark, in: traits)
-            return colour.map { TextEngine.color($0) } ?? (modal ? .clear : system)
+            return colour.map { TextEngine.color($0) } ?? (modal ? .clear : system.resolvedColor(with: traits))
         }
     }
 
@@ -687,10 +694,18 @@ final class RouteController: UIViewController, UIScrollViewDelegate {
         host?.presenter.elementScrolls.userScrolled(scrollView)
         if let session = host?.presenter.session { session.frameHealth.beginScroll(scrollView, session: session) }
     }
+    #if os(iOS) || DEBUG
+    /// Leaves UIKit's rest as UIKit proposed it unless a pinch just lifted from the page, as the session's viewport does
+    /// (`ScrollPump`), and checks the page has no range on an axis it does not scroll
     func scrollViewWillEndDragging(_ scrollView: UIScrollView, withVelocity velocity: CGPoint, targetContentOffset: UnsafeMutablePointer<CGPoint>) {
-        guard let scroll = contentViewport, scrollView === scroll else { return }
-        scroll.constrainDragEnd(&targetContentOffset.pointee, velocity: velocity)
+        #if os(iOS)
+        host?.presenter.scrollPump.scrollViewWillEndDragging(scrollView, withVelocity: velocity, targetContentOffset: targetContentOffset)
+        #endif
+        #if DEBUG
+        if let scroll = contentViewport, scrollView === scroll { scroll.assertKernelRangeOnHiddenAxes() }
+        #endif
     }
+    #endif
     func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
         if !decelerate { host?.presenter.session?.frameHealth.endScroll(scrollView); host?.presenter.scrollPump.scrollEnded() }
     }
@@ -744,6 +759,9 @@ final class RouteController: UIViewController, UIScrollViewDelegate {
     private func finishRetirement() {
         guard let retiringRoot else { return }
         self.retiringRoot = nil
+        #if os(iOS)
+        if let view = viewIfLoaded { node.presenter?.flightHost.dropHolds(leaving: view) }
+        #endif
         releasePage()
         (viewIfLoaded as? PresentationMount)?.didLeaveWindow = nil
         retiringRoot.removeFromSuperview()
@@ -764,6 +782,7 @@ final class RouteController: UIViewController, UIScrollViewDelegate {
         super.viewDidDisappear(animated)
         // A transition that made it appear was cancelled
         appearing = false
+        hasAppeared = false
         #if os(iOS)
         // Off the screen, the route leaves its scene's background hold too
         backgroundedScene = nil
@@ -777,7 +796,10 @@ final class RouteController: UIViewController, UIScrollViewDelegate {
         super.willMove(toParent: parent)
         guard let parent else { return }
         held = true
-        if let nav = parent as? UINavigationController { lastStack = nav }
+        if let nav = parent as? UINavigationController {
+            lastStack = nav
+            host?.retintBarFaces(for: self, in: nav, onlyIfChanged: true)
+        }
         host?.moved(into: parent)
         host?.moved(root: self)
     }

@@ -739,9 +739,29 @@ pub fn theme_table_at(plan: &exact_plan::Plan, tuple: u32) -> exact_kernel::styl
                 let varies =
                     edit.map_or(row.slices.len > 0, |(_, _, _, slices)| !slices.is_empty());
                 let value: std::borrow::Cow<str> = match kind {
-                    Some(k @ (Kind::Type | Kind::Family)) => {
-                        exact_kernel::style::theme::typeface::entry(k, value, stack)
-                            .map_or(std::borrow::Cow::Borrowed(value), std::borrow::Cow::Owned)
+                    Some(Kind::Family) => {
+                        exact_kernel::style::theme::typeface::entry(Kind::Family, value, stack)
+                            // Never keep raw text: `#N` would be read as a bound font stack id.
+                            .map_or(std::borrow::Cow::Borrowed(""), std::borrow::Cow::Owned)
+                    }
+                    Some(Kind::Type) => {
+                        match exact_kernel::style::theme::typeface::entry(Kind::Type, value, stack)
+                        {
+                            Some(bound) => std::borrow::Cow::Owned(bound),
+                            None => {
+                                let trimmed = value.trim();
+                                let without_family =
+                                    exact_kernel::style::theme::typeface::parts(trimmed)
+                                        .map(|p| match p.family {
+                                            Some(family) => {
+                                                trimmed[..trimmed.len() - family.len()].trim_end()
+                                            }
+                                            None => trimmed,
+                                        })
+                                        .unwrap_or("");
+                                std::borrow::Cow::Borrowed(without_family)
+                            }
+                        }
                     }
                     _ => std::borrow::Cow::Borrowed(value),
                 };
@@ -849,6 +869,7 @@ fn plan_stacks(plan: &exact_plan::Plan) -> Vec<(String, u16)> {
     plan.stacks
         .iter()
         .enumerate()
+        .take(usize::from(HOST_FONT_STACK))
         .map(|(id, stack)| {
             let names: Vec<(bool, &str)> = stack
                 .members

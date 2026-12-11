@@ -49,7 +49,7 @@ pub(crate) use overlay::TopSurface;
 pub(crate) mod field;
 mod fixed;
 mod fragments;
-pub(crate) use fragments::{center as tap_point, hits, slop_hits};
+pub(crate) use fragments::{center as tap_point, hits, painted_slop_hits, slop_hits};
 pub(crate) use lift::{scheme_of, Ghost, Lift};
 mod alert;
 pub(crate) mod inline;
@@ -257,11 +257,15 @@ pub struct PaintedBox {
     pub(crate) visible: bool,
     /// Whether this box or an ancestor painted inside a `mask-image` group.
     pub(crate) masked: bool,
+    /// Resolved painted hit slop (`[top, right, bottom, left]`), `None` when zero.
+    pub(crate) hit_slop: Option<Box<[f32; 4]>>,
+    /// Whether the node is an `svg`, so hit tests skip overflow/SVG checks on ordinary boxes.
+    pub(crate) is_svg: bool,
     /// Rounded box or control face in local space, used for scrollbar coverage.
     rounded_border: Option<Rc<exact_kernel::svg::Path>>,
     shape_clips: Vec<shape::HitClip>,
     projective: Option<Box<ProjectiveHit>>,
-    affine: Option<(Transform, Rect4)>,
+    pub(crate) affine: Option<(Transform, Rect4)>,
     unpress: Option<Box<Transform>>,
     hit: Option<Box<presented::HitGeometry>>,
 }
@@ -644,7 +648,7 @@ impl Painter {
                 } else {
                     self.region_picture
                         .as_ref()
-                        .filter(|p| p.belongs_to(region))
+                        .filter(|p| p.belongs_to(region) && p.matches_scale(self.scale))
                         .cloned()
                         .ok_or("retained content has no matching native picture")?
                 };
@@ -776,15 +780,25 @@ impl Painter {
         self.replay_kept(&walk, &kept, scene.roots.len(), space);
         self.flush_fixed(&mut walk);
         self.paint_sheets(&mut walk);
-        self.paint_ghost(&mut walk);
         let top = self.top_layer_split(scene.menu.as_ref());
         self.paint_alerts(&mut walk, top, false);
+        let ghost_above = top.is_some_and(|(top_serial, manual_surface)| {
+            self.alerts
+                .iter()
+                .any(|a| a.serial > top_serial && (a.above_surface || manual_surface))
+        });
+        if !ghost_above {
+            self.paint_ghost(&mut walk);
+        }
         self.window_fade(&mut walk, page, last, target != FrameTarget::Geometry);
         if let Some(menu) = &scene.menu {
             self.menu(menu);
         }
         self.paint_top_surface(viewport);
         self.paint_alerts(&mut walk, top, true);
+        if ghost_above {
+            self.paint_ghost(&mut walk);
+        }
         self.finish_native_passes(&mut walk);
         self.rows_end();
         if let Some((px, py)) = scene.pointer {
@@ -974,6 +988,8 @@ impl Painter {
                 && visible,
             visible,
             masked: false,
+            hit_slop: fragments::node_hit_slop(walk.scene.kernel, &node),
+            is_svg: node.node_type == NodeType::Svg,
             projective: None,
             affine: Some((
                 if walk.in_drag_transform { hit_ts } else { ts },
@@ -1205,7 +1221,7 @@ impl Painter {
             ..surface.outer
         };
         let clip = field::overflow_clip(&port, paint.widths, (ox, oy));
-        let mut cover = surface.outer;
+        let mut cover = (surface.outer, None);
         match node.node_type {
             NodeType::Video
                 if native::is_audio(node)
@@ -1318,12 +1334,12 @@ impl Painter {
             NodeType::Control if node.props.str(PropId::Type) == Some("select") => {
                 let label =
                     control::select_label(walk.scene.kernel, node, walk.scene.chosen.get(&node.id));
-                let focused = walk.scene.focus == Some(node.id);
                 let label = label.as_deref().unwrap_or("");
-                let field = &surface.outer;
-                cover = self
-                    .field_control(walk, node, content, field, focused, ts, label, true)
-                    .unwrap_or(cover);
+                if let Some(c) =
+                    self.paint_field_cover(walk, node, content, &paint, &surface, ts, label, true)
+                {
+                    cover = c;
+                }
             }
             // @ref LLP 1069.001 D7 — a date control is a field showing its
             // value (`control::date_text`); `type` sets it.
@@ -1333,13 +1349,13 @@ impl Painter {
                     Some("date" | "time" | "datetime-local")
                 ) =>
             {
-                let chosen = walk.scene.chosen.get(&node.id);
-                let shown = control::date_text(node, chosen, self.dates.as_ref());
-                let focused = walk.scene.focus == Some(node.id);
-                let field = &surface.outer;
-                cover = self
-                    .field_control(walk, node, content, field, focused, ts, &shown, false)
-                    .unwrap_or(cover);
+                let shown =
+                    control::date_text(node, walk.scene.chosen.get(&node.id), self.dates.as_ref());
+                if let Some(c) =
+                    self.paint_field_cover(walk, node, content, &paint, &surface, ts, &shown, false)
+                {
+                    cover = c;
+                }
             }
             NodeType::Control if node.props.str(PropId::Type) == Some("range") => {
                 self.range_control(node, content, ts, walk.scene.chosen.get(&node.id))
@@ -1358,7 +1374,7 @@ impl Painter {
                     .kernel
                     .button_face_style(node.id)
                     .expect("button");
-                cover = self.button_control(node, surface.outer.rect, ts, &face, &rows, walk);
+                cover.0 = self.button_control(node, surface.outer.rect, ts, &face, &rows, walk);
             }
             NodeType::Control
                 if look::neutral() && node.props.str(PropId::Type) == Some("file") =>
@@ -1369,7 +1385,8 @@ impl Painter {
             _ => {}
         }
         if walk.scrollbar_cover {
-            walk.boxes[owner].rounded_border = cover.rounded_outline();
+            walk.boxes[owner].rounded_border =
+                Shape::cover_outline(cover.0, cover.1, surface.outer.rect);
         }
         // Children, moved by this box's scroll offset when it scrolls.
         if !walk.played.active() {

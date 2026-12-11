@@ -343,10 +343,9 @@ fn summarize_outbox(outbox: &[RequestOut]) -> Vec<(String, String, bool)> {
         .collect()
 }
 
-/// Seeded idle-member digests recorded from unmodified `origin/main` (`7e5928f7f`),
-/// then re-recorded for `Request::fetch_body_pull`, `Request::call`,
-/// `Request::keepalive`, and `Request::source_turn`, which change only each
-/// request's `Debug` text: with those fields removed, the recorded digests match.
+/// Seeded idle-member digests recorded from `origin/main` (`7e5928f7f`), then
+/// updated for `Request` `Debug` fields and for stopping departed rows from
+/// leaking forced refreshes onto newly joined members reusing those slots.
 /// Every trace hashes every step's `CommitReceipt`s and `RequestOut`s in full.
 #[test]
 fn source_changes_with_idle_members_match_recorded_origin_main() {
@@ -371,44 +370,44 @@ component App
         (
             0,
             TraceDigest {
-                hash: 8433995937891551044,
+                hash: 8161163737718209875,
                 steps: 97,
                 commits: 119,
                 requests: 106,
-                forced: 52,
+                forced: 47,
                 uploads: 0,
             },
         ),
         (
             1,
             TraceDigest {
-                hash: 3475027213654298106,
+                hash: 13232149010306560331,
                 steps: 97,
                 commits: 124,
                 requests: 113,
-                forced: 56,
+                forced: 53,
                 uploads: 0,
             },
         ),
         (
             0x3073,
             TraceDigest {
-                hash: 10176245088869956249,
+                hash: 9231951370642230108,
                 steps: 97,
                 commits: 104,
                 requests: 85,
-                forced: 30,
+                forced: 29,
                 uploads: 0,
             },
         ),
         (
             0xffff_ffff,
             TraceDigest {
-                hash: 7170197411731566417,
+                hash: 11247279267486532980,
                 steps: 97,
                 commits: 117,
                 requests: 117,
-                forced: 49,
+                forced: 48,
                 uploads: 0,
             },
         ),
@@ -417,44 +416,44 @@ component App
         (
             0,
             TraceDigest {
-                hash: 4113551706401373981,
+                hash: 7789952631329127761,
                 steps: 97,
                 commits: 86,
                 requests: 41,
-                forced: 33,
+                forced: 27,
                 uploads: 1,
             },
         ),
         (
             1,
             TraceDigest {
-                hash: 16678923918126146915,
+                hash: 3679834228103351230,
                 steps: 97,
                 commits: 77,
                 requests: 31,
-                forced: 24,
+                forced: 17,
                 uploads: 1,
             },
         ),
         (
             0x3073,
             TraceDigest {
-                hash: 15187955024065565471,
+                hash: 9664469953688233247,
                 steps: 97,
                 commits: 78,
                 requests: 34,
-                forced: 29,
+                forced: 23,
                 uploads: 1,
             },
         ),
         (
             0xffff_ffff,
             TraceDigest {
-                hash: 15469653953685012395,
+                hash: 10664729696272687661,
                 steps: 97,
                 commits: 65,
                 requests: 28,
-                forced: 24,
+                forced: 14,
                 uploads: 1,
             },
         ),
@@ -464,11 +463,11 @@ component App
             0,
             false,
             TraceDigest {
-                hash: 6019002572452673078,
+                hash: 5730287344803268598,
                 steps: 97,
                 commits: 94,
                 requests: 86,
-                forced: 48,
+                forced: 44,
                 uploads: 1,
             },
         ),
@@ -476,11 +475,11 @@ component App
             0,
             true,
             TraceDigest {
-                hash: 6149920955797439504,
+                hash: 17991041298403444105,
                 steps: 97,
                 commits: 111,
                 requests: 103,
-                forced: 62,
+                forced: 59,
                 uploads: 1,
             },
         ),
@@ -488,11 +487,11 @@ component App
             1,
             false,
             TraceDigest {
-                hash: 5491882809621128779,
+                hash: 17338642691531865208,
                 steps: 97,
                 commits: 78,
                 requests: 71,
-                forced: 35,
+                forced: 34,
                 uploads: 1,
             },
         ),
@@ -500,11 +499,11 @@ component App
             1,
             true,
             TraceDigest {
-                hash: 11147574820705797842,
+                hash: 5010835303024943925,
                 steps: 97,
                 commits: 101,
                 requests: 95,
-                forced: 57,
+                forced: 52,
                 uploads: 1,
             },
         ),
@@ -512,11 +511,11 @@ component App
             0x3073,
             false,
             TraceDigest {
-                hash: 8595381387446013797,
+                hash: 5308375088356562715,
                 steps: 97,
                 commits: 85,
                 requests: 82,
-                forced: 38,
+                forced: 36,
                 uploads: 1,
             },
         ),
@@ -524,11 +523,11 @@ component App
             0x3073,
             true,
             TraceDigest {
-                hash: 16255300818423879214,
+                hash: 7200595127362025804,
                 steps: 97,
                 commits: 97,
                 requests: 97,
-                forced: 50,
+                forced: 48,
                 uploads: 1,
             },
         ),
@@ -536,11 +535,11 @@ component App
             0xffff_ffff,
             false,
             TraceDigest {
-                hash: 15842203622197247958,
+                hash: 2321395627911943668,
                 steps: 97,
                 commits: 97,
                 requests: 90,
-                forced: 49,
+                forced: 47,
                 uploads: 1,
             },
         ),
@@ -548,11 +547,11 @@ component App
             0xffff_ffff,
             true,
             TraceDigest {
-                hash: 5067261163875941606,
+                hash: 952250185274060222,
                 steps: 97,
                 commits: 112,
                 requests: 110,
-                forced: 64,
+                forced: 62,
                 uploads: 1,
             },
         ),

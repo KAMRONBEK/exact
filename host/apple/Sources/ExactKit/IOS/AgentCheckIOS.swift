@@ -294,7 +294,7 @@ extension Agent {
         func paints(_ s: UIView, at p: CGPoint) -> Bool {
             guard !s.isHidden, s.alpha > 0.01, (s as? NodeView)?.drawnBySurface != true, s.convert(s.bounds, to: nil).contains(p) else { return false }
             if let n = s as? NodeView {
-                if n.kind == "image" || n.symbolView != nil || n.style["background_image"] != nil || (n.channels("background_color")?[3] ?? 0) > 0 { return true }
+                if n.kind == "image" || n.hasSymbol || n.style["background_image"] != nil || (n.channels("background_color")?[3] ?? 0) > 0 { return true }
             } else if s.layer.contents != nil || s is UIVisualEffectView || s is UIImageView || (s.backgroundColor.flatMap { rgba($0, traits: s.traitCollection) } != nil) {
                 return true
             }
@@ -661,7 +661,7 @@ extension Agent {
             let baseFg: [Double]? = rgba(spec.color).map { var c = $0; c[3] = Double(r2(CGFloat(c[3]) * alpha)); return c }
             let paraSize = Double(n.number("font_size", PageFacts.defaultRootFontSize))
             let paraWeight = Double(n.number("font_weight", 400))
-            let paintedInlines = (n.props["markup"] != "markdown" && n.props["text"] == nil) ? n.inlineText.filter(\.paints) : []
+            let paintedInlines = (!n.usesAtomMarkup && n.props["text"] == nil) ? n.inlineText.filter(\.paints) : []
             let under = backing(n, b)
             func composite(_ over: [Double], onto under: [Double]?) -> [Double] {
                 let oa = over[3]
@@ -718,7 +718,7 @@ extension Agent {
                 runFg[3] = Double(r2(CGFloat(runFg[3]) * fgLocalAlpha))
                 guard runFg[3] * Double(sharedGroupAlpha) > 0.005 else { continue }
                 let runRole: String? = {
-                    if n.props["markup"] == "markdown" {
+                    if n.usesAtomMarkup {
                         return (run.color == nil || run.color == spec.color) ? baseRole : nil
                     }
                     if n.props["text"] != nil {
@@ -878,7 +878,7 @@ extension Agent {
         /// text or control (an illustration's, a map's), whether it shows or not. host/web-js/check.js's is the web's.
         /// `faded`: an ancestor's opacity composites it with what lies behind that ancestor, which the capture cannot separate.
         func fill(_ n: NodeView, _ b: CGRect, alpha: CGFloat, faded: Bool, into item: inout [String: Any]) {
-            guard n.kind != "image", n.kind != "list", n.symbolView == nil, n.style["background_image"] == nil, b.width >= 16, b.height >= 16,
+            guard n.kind != "image", n.kind != "list", !n.hasSymbol, n.style["background_image"] == nil, b.width >= 16, b.height >= 16,
                   var fill = rgba(n.channels("background_color")) else { return }
             let radius = n.cornerRadii(in: n.bounds).max() ?? 0
             let page = vp.convert(vp.bounds.inset(by: vp.safeAreaInsets), to: nil).intersection(port)
@@ -1092,7 +1092,7 @@ extension Agent {
                 }
             }
             let reach = witness.map { [$0] } ?? Self.hitStrips(in: r, edges: edges, curved: curved, takes: takes)
-            var dx: CGFloat = 0, dy: CGFloat = 0, revealable = box
+            var dx: CGFloat = 0, dy: CGFloat = 0, revealable = n.convert(n.hitBounds, to: win)
             // Whether a scroller's port cuts it, and each that does and moves it can show it whole
             var cut = false, whole = true, stuck = pinned.contains(n)
             Self.scrollClips(of: n, clipped: { ancestor in
@@ -1187,8 +1187,11 @@ extension Agent {
     /// both edges after a spacer shift; an integer per distinct coordinate space (`spaces`)
     /// and its owning node id or `null` (`spaceOwners`) so a moving nested scroller's own displacement is subtracted;
     /// each shown virtualized list spacer's main axis and unsnapped layout extent (`spacers`); the kernel's
-    /// containing-block anchors (`anchors`) for out-of-flow nodes; and the sticky rules and their expected
-    /// translation in each box's coordinate space. The box includes any reach past its laid-out bounds.
+    /// containing-block anchors (`anchors`) for out-of-flow nodes; the sticky rules and their expected
+    /// translation in each box's coordinate space; and, for each node whose animations follow a scroll or view
+    /// timeline, the offset its scroller stands at on the timeline's axis (`timelines`), since that offset places
+    /// the node and a fresh build starts every scroller at its start. The box includes any reach past its laid-out
+    /// bounds.
     func boxes() -> [String: Any] {
         guard let data = session.agent(#"{"op":"boxLayout"}"#).data(using: .utf8),
               let parsed = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
@@ -1197,7 +1200,8 @@ extension Agent {
         if let error = parsed["error"] as? String { return ["error": error] }
         guard let anchors = parsed["anchors"] as? [String: Any],
               let spacers = parsed["spacers"] as? [String: Any],
-              let constraints = parsed["stickies"] as? [String: [String: Any]] else {
+              let constraints = parsed["stickies"] as? [String: [String: Any]],
+              let timelines = parsed["timelines"] as? [String: Any] else {
             return ["error": "boxes: missing comparison layout from the runner"]
         }
         var stickyRules: [String: [Any]] = [:]
@@ -1290,6 +1294,7 @@ extension Agent {
             "anchors": anchors,
             "stickies": stickies,
             "stickyRules": stickyRules,
+            "timelines": timelines,
         ]
     }
 }

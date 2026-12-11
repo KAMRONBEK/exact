@@ -223,6 +223,9 @@ impl exact_runner::DataSourceWrapper for Seeded {
     fn abandoned_work_in_flight(&self) -> bool {
         self.module.abandoned_work_in_flight()
     }
+    fn sequence_advanced(&mut self, key: &str, order: &str) -> bool {
+        self.module.sequence_advanced(key, order)
+    }
     fn answer(
         &mut self,
         store: &mut Store,

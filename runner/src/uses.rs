@@ -14,21 +14,21 @@ use exact_kernel::{NodeType, PropId, StyleId};
 use exact_plan::{BindingKind, EventKind, NodesId, Opcode, Plan, Stdlib, StrId};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
-
 mod apple;
+mod atoms;
 mod value_flow;
 pub use apple::{
     action_prevents_default, apple_grant_uses, apple_uses, data_url,
     dialog_cancel_prevents_default, image_sources, lays_out_grid, svg_element_uses_focus,
     uses_focus_prevent_scroll, ImageSource,
 };
+pub use atoms::uses_plain_atoms;
 pub(crate) use value_flow::str_can_be;
-
 /// A capability beyond the core, linked into an artifact only when its plan
 /// uses it (LLP 1047 §4's roster, as each one moves behind its seam).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Capability {
-    /// `markup="markdown"` text: its source styled as pieces.
+    /// Markdown or inline atoms: text styled as pieces.
     Markdown,
     /// Springs and holds: a `transition` that can be a `-exact-spring()`, and the
     /// gestures that hold a value (a swipe, a height, transform or reorder
@@ -279,11 +279,16 @@ pub enum Capability {
     /// their baked capability set; no wasm artifact links it yet, so one
     /// refuses such a plan at boot (LLP 1047 D6).
     FoldAccents,
+    /// Frame health (LLP 1079.000): the collectors, the developer menu's
+    /// card, the reports and the agent's `perf frames` reads. No plan
+    /// selects it: the Apple bake links it unless the manifest's
+    /// `frame_health` mode is `off`. Native only.
+    FrameHealth,
 }
 
 impl Capability {
     /// Every capability, in bit order.
-    pub const ALL: [Capability; 66] = [
+    pub const ALL: [Capability; 67] = [
         Capability::Markdown,
         Capability::Motion,
         Capability::Collections,
@@ -350,6 +355,7 @@ impl Capability {
         Capability::Calls,
         Capability::ShowFile,
         Capability::FoldAccents,
+        Capability::FrameHealth,
     ];
 
     /// Packed capability names in [`Self::ALL`] order, delimited by `\0`, so
@@ -362,7 +368,8 @@ impl Capability {
         "symbol_palette\0presence\0modules\0tools\0svg\0images\0native_views\0content_regions\0",
         "traces\0controls\0flights\0sticky\0notifications\0host_events\0activities\0wakes\0",
         "wake_lock\0video\0web_views\0sound\0midi\0navigation\0text_selection\0widgets\0",
-        "content_index\0dialogs\0drag_out\0drag_in\0calls\0show_file\0fold_accents"
+        "content_index\0dialogs\0drag_out\0drag_in\0calls\0show_file\0fold_accents\0",
+        "frame_health"
     );
 
     /// The name an entry, a refusal and a report use.
@@ -444,7 +451,8 @@ impl Uses {
         .with(Capability::Dialogs)
         .with(Capability::DragIn)
         .with(Capability::Calls)
-        .with(Capability::ShowFile);
+        .with(Capability::ShowFile)
+        .with(Capability::FrameHealth);
 
     /// The native roster's entries the Mac's core presents itself, which a
     /// macOS set never names: a `dialog` is an entry of the top-layer stack
@@ -524,7 +532,6 @@ impl Uses {
     }
 }
 
-/// The names, comma-separated: `markdown, router`.
 impl fmt::Display for Uses {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         for (i, capability) in self.iter().enumerate() {
@@ -608,7 +615,9 @@ fn plan_uses(plan: &Plan, mut uses: Uses) -> Uses {
     for binding in plan.bindings.iter() {
         match binding.kind {
             BindingKind::Prop => match PropId::from_wire(binding.id) {
-                Some(PropId::Markup) if can_be(&binding, &|v| v == "markdown") => {
+                Some(prop @ (PropId::Markup | PropId::Atoms))
+                    if prop == PropId::Atoms || can_be(&binding, &|v| v == "markdown") =>
+                {
                     uses = uses.with(Capability::Markdown);
                 }
                 Some(PropId::HeightDragFor | PropId::TransformDragFor) => {
@@ -670,7 +679,10 @@ fn plan_uses(plan: &Plan, mut uses: Uses) -> Uses {
                 if let Some(style) = StyleId::from_bit(u32::from(binding.id)) {
                     uses = uses.with_style(style);
                 }
-                if StyleId::from_bit(u32::from(binding.id)) == Some(StyleId::BackdropFilter) {
+                if matches!(
+                    StyleId::from_bit(u32::from(binding.id)),
+                    Some(StyleId::BackdropFilter | StyleId::BackdropPartFilter)
+                ) {
                     uses = uses.with(Capability::Backdrop);
                 }
                 if matches!(
@@ -736,6 +748,7 @@ fn plan_uses(plan: &Plan, mut uses: Uses) -> Uses {
             h.event,
             EventKind::Reachstart
                 | EventKind::Reachend
+                | EventKind::Visiblerangechange
                 | EventKind::Reorderdrop
                 | EventKind::Reordertargetchange
         )
@@ -843,8 +856,8 @@ pub fn svg_filters(plan: &Plan) -> bool {
 // Walk each code range once for the capabilities selected by calls and commands.
 fn code_uses(plan: &Plan, mut command_capability: impl FnMut(&str) -> Option<Capability>) -> Uses {
     let mut uses = Uses::NONE;
-    plan.each_code(&mut |code| {
-        for i in crate::vm::instructions(plan.read_code(plan.code(code)).0).flatten() {
+    plan.each_shared(&mut |code| {
+        for i in crate::vm::instructions(plan.read_code(plan.shared(code)).0).flatten() {
             if i.op == Opcode::Call {
                 match Stdlib::from_wire(i.args[0] as u8) {
                     Some(
@@ -1354,10 +1367,10 @@ mod grant_tests {
     fn capability_names_round_trip() {
         const FIRST: &str = Capability::Markdown.name();
         const FORMAT: &str = Capability::Format.name();
-        const LAST: &str = Capability::FoldAccents.name();
+        const LAST: &str = Capability::FrameHealth.name();
         assert_eq!(FIRST, "markdown");
         assert_eq!(FORMAT, "format");
-        assert_eq!(LAST, "fold_accents");
+        assert_eq!(LAST, "frame_health");
         let mut seen = std::collections::HashSet::new();
         for cap in Capability::ALL {
             let name = cap.name();

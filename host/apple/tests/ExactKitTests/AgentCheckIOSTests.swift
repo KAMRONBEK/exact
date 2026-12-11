@@ -1,6 +1,7 @@
 #if os(iOS)
 import XCTest
 @testable import ExactKit
+@testable import ExactFrameHealth
 @testable import ExactNativeViews
 @testable import ExactGroupedLists
 import UIKit
@@ -431,7 +432,7 @@ final class AgentCheckIOSTests: XCTestCase {
             ["op": "frame", "id": 1, "x": 20.0, "y": 20.0, "w": 100.0, "h": 44.0],
             ["op": "roots", "ids": [1]]])
         let session = try XCTUnwrap(session), window = try XCTUnwrap(window)
-        let overlay = FrameHealthOverlay(health: session.frameHealth)
+        let overlay = FrameHealthOverlay(health: session.health)
         overlay.frame = window.bounds
         window.rootViewController?.view.addSubview(overlay)
         overlay.setVisible(true)

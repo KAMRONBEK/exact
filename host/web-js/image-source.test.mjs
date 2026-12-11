@@ -557,13 +557,16 @@ for (const held of ['style-', 'symbols-', 'symbol-roles-']) for (const engine of
     });
     if (held === 'style-') {
       await page.waitForFunction(() => globalThis.symbolsRan);
+      expect([engine, await mask()]).toEqual([engine, [false, '', true]]);
       late.release();
     }
     await booted(page);
     await twoFrames(page);
     expect([engine, await mask()]).toEqual([engine, [false, '', true]]);
     late.release();
-    await page.waitForFunction(() => !!document.querySelector('[data-testid="pic"]').style.getPropertyValue('--exact-symbol-fit'));
+    await page.waitForFunction(() => !!document.querySelector('[data-testid="pic"]').style.getPropertyValue('--exact-symbol-fit') && exact.inflight.n === 0);
+    await page.evaluate(() => Promise.resolve(exact.ready));
+    await twoFrames(page);
     expect([engine, await mask(), errors]).toEqual([engine, [false, '', true], []]);
   } finally { late.release(); await browser.close(); server.stop(true); }
 }, 90000);
@@ -729,3 +732,77 @@ for (const engine of ['chromium', 'webkit']) engineTest[engine](`${engine}: a se
     expect([engine, await pollFor(page, () => getComputedStyle(document.querySelector('[data-testid="own"]')).maskSize === 'auto')]).toEqual([engine, true]);
   } finally { await browser.close(); server.stop(true); }
 }, 90000);
+
+// A served page hidden before its first frame drains Late into the hidden pass even when a commit only changes
+// a flex sibling's size, and drops a removed picture from Late when its scope ends.
+const HIDDEN_SIBLING = `${ROUTES}component App
+  state loads = 0
+  state narrow = false
+  action loaded
+    loads = loads + 1
+  action step
+    narrow = true
+  view
+    column
+      row width=100 height=40
+        view width=(narrow ? 20 : 10) height=40
+        image "assets/bar.svg" flex=1 height=40 object-fit="scale-down" -exact-tint-color="#ff0000" load=loaded testId="pic"
+      button "Step" press=step testId="step"
+`;
+for (const engine of ['chromium', 'webkit']) engineTest[engine](`${engine}: a served page hidden before its first frame fits a queued scale-down picture on a sibling-only layout change`, async () => {
+  const server = serve(servedDist('hidden-sibling', [HIDDEN_SIBLING])), browser = await suiteBrowser(engine);
+  try {
+    const page = await browser.newPage({ viewport: { width: 800, height: 900 } });
+    await watchReads(page, true);
+    await page.goto(server.url.href);
+    expect([engine, await pollFor(page, () => document.getElementById('exact-root')?.dataset.bootMs != null && document.querySelector('[data-testid="pic"]')?.naturalWidth > 0)]).toEqual([engine, true]);
+    expect([engine, await maskSize(page, 'pic')]).toEqual([engine, 'contain']);
+    await page.evaluate(() => { hidden = true; document.querySelector('[data-testid="step"]').click(); });
+    expect([engine, await pollFor(page, () => getComputedStyle(document.querySelector('[data-testid="pic"]')).maskSize === 'auto')]).toEqual([engine, true]);
+  } finally { await browser.close(); server.stop(true); }
+}, 90000);
+
+test('a picture removed before its adoption frame is dropped from Late when its scope ends', async () => {
+  const dir = mkdtempSync(resolve(tmpdir(), 'exact-image-pass-late-'));
+  made.push(dir);
+  mkdirSync(resolve(dir, 'web'), { recursive: true });
+  mkdirSync(resolve(dir, 'web-js'), { recursive: true });
+  const seen = [];
+  globalThis.__lateTestTint = els => seen.push(...els);
+  writeFileSync(resolve(dir, 'web/symbol-geometry.js'), 'export const symbolPlaceholder = () => ""; export const tintPass = els => globalThis.__lateTestTint(els);\n');
+  const ends = [];
+  globalThis.__lateTestRt = { After: [], Hooks: {}, clock: { agent: false }, adopting: () => true, isInputClick: () => false, onEnd: f => ends.push(f) };
+  writeFileSync(resolve(dir, 'web-js/rt-link.js'), 'export const rt = globalThis.__lateTestRt;\n');
+  copyFileSync(resolve(import.meta.dir, 'image-pass.js'), resolve(dir, 'web-js/image-pass.js'));
+  const frames = [];
+  const prev = { window: globalThis.window, document: globalThis.document, raf: globalThis.requestAnimationFrame, ui: globalThis.UIEvent, focus: globalThis.FocusEvent, mo: globalThis.MutationObserver };
+  try {
+    globalThis.window = globalThis;
+    globalThis.document = { visibilityState: 'visible', getElementById: () => null, documentElement: null, head: null };
+    globalThis.requestAnimationFrame = f => (frames.push(f), frames.length);
+    globalThis.UIEvent = class {};
+    globalThis.FocusEvent = class {};
+    globalThis.MutationObserver = class { observe() {} disconnect() {} takeRecords() { return []; } };
+    globalThis.addEventListener = () => {};
+    globalThis.matchMedia = () => ({ addEventListener() {} });
+    const { rasters } = await import(resolve(dir, 'web-js/image-pass.js'));
+    const template = rasters('', '');
+    const style = { getPropertyValue: k => (k === '--exact-tint' ? '#f00' : ''), setProperty() {}, removeProperty() {} };
+    const el = { localName: 'img', isConnected: true, style, classList: [], hasAttribute: () => false, setAttribute() {}, removeAttribute() {}, getAttribute: () => 'assets/a.svg' };
+    template(el, 'assets/a.svg', false);
+    await Promise.resolve();
+    expect(frames.length).toBeGreaterThan(0);
+    for (const end of ends) end();
+    for (const f of frames.splice(0)) f();
+    expect(seen).toEqual([]);
+  } finally {
+    delete globalThis.__lateTestTint;
+    delete globalThis.__lateTestRt;
+    globalThis.window = prev.window;
+    globalThis.document = prev.document;
+    globalThis.requestAnimationFrame = prev.raf;
+    globalThis.UIEvent = prev.ui;
+    globalThis.FocusEvent = prev.focus;
+    globalThis.MutationObserver = prev.mo;
+  }
+});

@@ -1,8 +1,9 @@
 import { test, expect } from 'bun:test';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, mkdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import process from 'node:process';
 import { suiteBrowser } from '../../scripts/agent-launch.mjs';
+mkdirSync(resolve(import.meta.dir, '../../target'), { recursive: true });
 
 test('Duo panes retain state and avoid book and laptop hinges in both reading directions', async () => {
   const root = resolve(import.meta.dirname, '../..'), dir = mkdtempSync(resolve(root, 'target/duo-panes-test-'));

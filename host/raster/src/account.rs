@@ -235,6 +235,16 @@ impl AllocationCharge {
     pub fn bytes(&self) -> u64 {
         self.0.bytes.load(Ordering::Acquire)
     }
+    /// Bytes this allocation currently holds in `Stats::retiring_bytes`
+    /// (resident, unpinned and no longer cached).
+    pub fn retiring_bytes(&self) -> u64 {
+        let s = self.0.state.lock().unwrap();
+        if s.resident && s.pins == 0 && !s.cached {
+            s.bytes
+        } else {
+            0
+        }
+    }
     pub(crate) fn pins(&self) -> usize {
         self.0.pins.load(Ordering::Acquire)
     }

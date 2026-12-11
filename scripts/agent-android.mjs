@@ -22,9 +22,9 @@ import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync,
 import { createConnection } from 'node:net';
 import { homedir, tmpdir, userInfo } from 'node:os';
 import { basename, dirname, resolve } from 'node:path';
-import { adbInstallError, relaySession } from './agent-android-requests.mjs';
+import { adbInstallError, adbOutput, relaySession } from './agent-android-requests.mjs';
 import { within, writeStream } from './paths.mjs';
-import { packageDirectories } from './cargo-dep-info.mjs';
+import { packageDirectories, refreshWorkspaceBindings } from './cargo-dep-info.mjs';
 import { parseColour, schemeColours } from './scheme-colours.mjs';
 import { missingDependencies } from './package-libraries.mjs';
 import { withSeedTempFile } from './agent-secrets.mjs';
@@ -39,11 +39,11 @@ import { androidImplementations } from '../js/bake/src/typescript.mjs';
 import { packageConfigs, sourceString } from '../js/bake/src/package-config.mjs';
 import { recordBuiltSettings } from '../js/bake/src/__exact_env.mjs';
 export { composeArgs } from './android-manifest.mjs';
-import { androidLibraryArgs, assetStatementsArgs, backupExcludeArgs, systemWidgets, carAppService, configMetaData, assembleWithManifestPermissions, extensionFactories, mlKitInitializer, fragmentPermissions, manifestFragment, withAppLinks, withAssetStatements, withProtocolHandlers, withMetaData, withAuthCallbacks } from './android-manifest.mjs';
+import { androidLibraryArgs, assetStatementsArgs, backupExcludeArgs, systemWidgets, carAppService, callsRosterOverrides, configMetaData, assembleWithManifestPermissions, extensionFactories, mlKitInitializer, fragmentPermissions, manifestFragment, withAppLinks, withAssetStatements, withCallsPush, withProtocolHandlers, withMetaData, withAuthCallbacks } from './android-manifest.mjs';
 import { APP_ANDROID_LOCK_COMMAND, mavenRepositories, mavenRepositoryProvenance } from './android-maven.mjs';
 import { androidLinkFilters, androidLinkNotes, rawAndroidWebCredentials } from './links.mjs';
 import { androidShareActivity } from './share-target.mjs';
-import { CHANNELS_RECEIVER, androidNotificationResources, googleServices } from './android-channels.mjs';
+import { CHANNELS_RECEIVER, androidNotificationResources, googleServices, writeAndroidBakeOutputs } from './android-channels.mjs';
 import { pickIcon, placeRgba, readPng, resize } from './app-icons.mjs';
 import { decodePng, encodePng } from './png.mjs';
 import { LAYER, MASKABLE, iconBackgroundOverride, writeIconBackground } from './android-icon-background.mjs';
@@ -236,7 +236,8 @@ export function androidDeploy(app, bin, env, appServerUrl, backend) {
       const child = lease.ports.length
         ? spawnCarrier(['headless', tool, serial, command, JSON.stringify(lease)], env)
         : spawn(tool, ['-s', serial, 'shell', '-T', command], { stdio: ['pipe', 'pipe', 'pipe'] });
-      return child.on('close', releasePorts).on('error', releasePorts);
+      const end = () => { try { releasePorts(); } catch (error) { console.error(`android cleanup: ${error.message}`); } };
+      return child.on('close', end).on('error', end);
     },
     pull(path) {
       const r = spawnSync(tool, ['-s', serial, 'pull', shot, resolve(path)], { encoding: 'utf8' });
@@ -344,7 +345,7 @@ function readerDeploy(app, apk, env, reverse) {
   const dir = `/data/local/tmp/exact/${id}`, shot = `${dir}/reader-shot-${process.pid}.png`;
   const run = (args, what) => {
     const r = spawnSync(tool, ['-s', serial, ...args], { encoding: 'utf8' });
-    if (r.status !== 0 || /^Failure/m.test(r.stdout)) throw new Error(adbInstallError(r.stderr || r.stdout || r.error?.message, `adb ${what}`));
+    if (r.status !== 0 || /^Failure/m.test(r.stdout)) throw new Error(adbInstallError(adbOutput(r), `adb ${what}`, id));
   };
   // An APK the device already holds, byte for byte, is not installed again: an install is tens of seconds on an emulator.
   const local = createHash('sha256').update(readFileSync(apk)).digest('hex');
@@ -368,9 +369,12 @@ function readerDeploy(app, apk, env, reverse) {
   const { EXACT_AGENT_STORED: storedSeed, ...publicVars } = vars;
   return {
     serial, dir, shot, cleanup,
-    spawn: () => spawnCarrier(['relay', serial, id, JSON.stringify(publicVars), JSON.stringify(lease)],
-      storedSeed ? { ...env, EXACT_ANDROID_RELAY_STORED: storedSeed } : env)
-      .on('close', cleanup).on('error', releasePorts),
+    spawn: () => {
+      const safe = (fn) => (...args) => { try { fn(...args); } catch (error) { console.error(`android cleanup: ${error.message}`); } };
+      return spawnCarrier(['relay', serial, id, JSON.stringify(publicVars), JSON.stringify(lease)],
+        storedSeed ? { ...env, EXACT_ANDROID_RELAY_STORED: storedSeed } : env)
+        .on('close', safe(cleanup)).on('error', safe(releasePorts));
+    },
     pull(path) {
       const r = spawnSync(tool, ['-s', serial, 'pull', shot, resolve(path)], { encoding: 'utf8' });
       if (r.status !== 0) throw new Error(`adb pull the screenshot: ${(r.stderr || r.stdout).trim()}`);
@@ -1130,20 +1134,21 @@ function assembleApk(app, env, profile, writeLocks, bundle, abis, dirs, androidP
   try { gpu = bake(abis[0]); }
   catch (error) { console.error(error.message); return null; }
   const extensions = JSON.parse(readFileSync(resolve(out, 'artifacts.json'), 'utf8')).extensions;
-  const bound = androidImplementations(app.dir, extensions);
+  const compat = JSON.parse(readFileSync(resolve(out, 'compat.json'), 'utf8')), development = compat.embedded?.trust !== 'production';
+  const callsPush = (compat.reach?.rows ?? []).some((r) => r.grant === 'device.calls-push');
+  const bound = withCallsPush(androidImplementations(app.dir, extensions), callsPush);
   const maven = mavenCoordinates(app, bound), repos = mavenRepositories(app, bound, maven);
   if (!writeLocks && !mavenLocksPresent(app, maven)) return null;
-  const compat = JSON.parse(readFileSync(resolve(out, 'compat.json'), 'utf8')), development = compat.embedded?.trust !== 'production';
   let config; const release = ANDROID_RELEASE_PROFILES.includes(profile) || !development;
   try { config = packageConfigs(app.dir, 'android', { extensions, release, development, env, warn: (m) => console.warn(`${app.name}: ${m}`) }); configMetaData(config); } catch (error) { console.error(`${app.name}: ${error.message}`); return null; }
-  // Firebase's options for an app that pushes (LLP 1133.004.000 D6). The file beside app.json needs no configuration
-  // line, so the refusal is the push implementation's own rather than a `required` key's.
+  // Firebase's options for an app that pushes or receives incoming-call FCM wakes (LLP 1133.004.000 D6, LLP 1133.033 D12).
   let firebase = null;
-  if (bound.some((b) => b.extension === 'push')) {
-    const id = androidPackageId(app.manifest);
-    firebase = googleServices(app.dir, id, config.find((c) => c.extension === 'push')?.values.googleServices);
-    const missing = `google-services.json from Firebase with a client whose package_name is ${id}, beside app.json or at the path app.json "packages": {"@exact/push": {"android": {"googleServices": "<path>"}}} names`;
-    if (!firebase && release) { console.error(`${app.name}: push-google-services-missing: a release build that pushes needs a ${missing}`); return null; }
+  const wantsPush = bound.some((b) => b.extension === 'push'), wantsCallsPush = bound.some((b) => b.callsPush);
+  if (wantsPush || wantsCallsPush) {
+    const id = androidPackageId(app.manifest), pkgName = wantsPush ? '@exact/push' : '@exact/calls';
+    firebase = googleServices(app.dir, id, config.find((c) => c.extension === 'push')?.values.googleServices ?? config.find((c) => c.extension === 'calls')?.values.googleServices);
+    const missing = `google-services.json from Firebase with a client whose package_name is ${id}, beside app.json or at the path app.json "packages": {"${pkgName}": {"android": {"googleServices": "<path>"}}} names`;
+    if (!firebase && release) { console.error(`${app.name}: ${wantsPush ? 'push' : 'calls-push'}-google-services-missing: a release build that pushes needs a ${missing}`); return null; }
     if (!firebase) console.warn(`${app.name}: push is unavailable in this development build, which finds no ${missing} (a release build refuses it)`);
   }
   try { for (const abi of abis.slice(1)) bake(abi); }
@@ -1192,11 +1197,8 @@ function assembleApk(app, env, profile, writeLocks, bundle, abis, dirs, androidP
   writeAndroidBuildReceipts(app, env, bakes);
   return apk;
 }
-/** Write Android's `.build.json` receipts preserving exact JSON numbers (e.g. `1.0`). */
-export function writeAndroidBuildReceipts(app, env, bakes) {
-  const dir = bakeOutput(app, env); mkdirSync(dir, { recursive: true });
-  for (const r of bakes) { const p = resolve(dir, `android-${r.compat.target}.build.json`); writeFileSync(`${p}.${process.pid}.tmp`, `${stringifyExactJson(r)}\n`); renameSync(`${p}.${process.pid}.tmp`, p); }
-}
+/** Write Android's `.build.json` and packaging receipts after Gradle succeeds, preserving exact JSON numbers (e.g. `1.0`). */
+export const writeAndroidBuildReceipts = (app, env, bakes) => writeAndroidBakeOutputs(bakeOutput(app, env), bakes, stringifyExactJson);
 
 /** Where to run the lock-writing command, through the app's launcher or this repository. */
 export function androidLockCommand(app) {
@@ -1320,6 +1322,7 @@ export function extensionArgs(app, out, config, bound, firebase, development) {
       `    override val startAtLoad: List<String> = listOf(${bound.filter((b) => b.start).map((b) => JSON.stringify(b.extension)).join(', ')})`,
       // Each extension's configuration as JSON (LLP 1133.021 §9 item 7).
       `    override val config: Map<String, String> = mapOf(${config.filter((c) => bound.some((b) => b.extension === c.extension) && Object.keys(c.values).length).map((c) => `${JSON.stringify(c.extension)} to ${sourceString(JSON.stringify(c.values), 'kotlin')}`).join(', ')})`,
+      ...callsRosterOverrides(bound),
       '}', ...mlKitInitializer(bound), ''].join('\n'));
   }
   // The app’s and packages’ queries and the packages’ components, under the allow-list (LLP 1133.030 D9), with
@@ -1362,7 +1365,7 @@ function installApk(app, apk, { run = false, url = null, built = 0, installed: o
   }
   const id = androidPackageId(app.manifest ?? { app }), started = Date.now();
   const installed = spawnSync(adb(), ['-s', serial, 'install', '-r', apk], { encoding: 'utf8' });
-  if (installed.status !== 0 || /^Failure/m.test(installed.stdout)) { console.error(adbInstallError(installed.stderr || installed.stdout)); return 1; }
+  if (installed.status !== 0 || /^Failure/m.test(installed.stdout)) { console.error(adbInstallError(adbOutput(installed), 'adb install', id)); return 1; }
   console.error(`built in ${(built / 1000).toFixed(1)} s, installed on ${serial} as ${id} in ${((Date.now() - started) / 1000).toFixed(1)} s`);
   onInstalled(serial);
   if (!run) return 0;
@@ -1482,6 +1485,7 @@ if (import.meta.main && process.argv[2] === 'reverse') {
     delete buildEnv.EXACT_UPDATE_TRUST_GATE;
     try { checkUpdateTrustGate(app, { kind: 'linux', target: ANDROID_TARGET, env: buildEnv }); }
     catch (error) { console.error(error.message); return { status: 1 }; }
+    refreshWorkspaceBindings(app.workspace ?? app.dir, ANDROID_TARGET, HOST_DEV, buildEnv);
     return spawnSync(...androidCargo(cmd, rest, { cwd: app.workspace ?? app.dir, env: buildEnv, stdio: 'inherit' }));
   });
   if (built.status === 0 && !existsSync(binary)) { console.error(`the Android build did not make ${binary}`); process.exit(1); }

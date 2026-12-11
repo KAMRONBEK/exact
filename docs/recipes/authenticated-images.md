@@ -78,4 +78,4 @@ test "authenticated avatar downloads and renders"
 
 ## 4. Long lists and grids
 
-One resource per row (`mediaPath(...) for m in rows key=m.id`) commits each reply on its own: the answering member settles alone while list, keys, shared inputs, and writes stay unchanged; otherwise the family revisits. For long lists or grids, ask one resource per page to batch commits.
+Consecutive ready replies to a keyed family (`mediaPath(...) for m in rows key=m.id`) coalesce into one commit per wake (up to 32 per batch), settling only the answering members. For large remote galleries where HTTP fan-out dominates, ask one resource per page.

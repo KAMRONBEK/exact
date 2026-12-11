@@ -6,9 +6,12 @@
 
 // A `<form>`'s named controls shadow its members, `style` among them, so its inline declarations are reached through the
 // platform's own getter.
-const styleOf = globalThis.HTMLElement?.prototype && Object.getOwnPropertyDescriptor(HTMLElement.prototype, "style")?.get;
+let styleOf;
 /** `el`'s inline style declarations. */
-export const inlineStyle = (el) => (styleOf && el instanceof HTMLElement ? styleOf.call(el) : el.style);
+export const inlineStyle = (el) => {
+  if (styleOf === undefined) styleOf = (globalThis.HTMLElement?.prototype && Object.getOwnPropertyDescriptor(HTMLElement.prototype, "style")?.get) ?? null;
+  return styleOf && el instanceof HTMLElement ? styleOf.call(el) : el.style;
+};
 
 /** Each element's owned declarations, by name, and their text once a carry has built it. */
 const owned = new WeakMap();

@@ -18,9 +18,14 @@ import UIKit
 import ExactCore
 import ExactKit
 
-/// A leaver held for a route change (`BuiltInFlights.holds`), with its destination's id then: the list pool can rebind
-/// that view to another row before the transition starts.
-struct Hold { let view: NodeView, to: NodeView, toID: UInt32, source: FlightSource, lines: CGRect, picture: UIView? }
+/// A leaver held for a route change (`BuiltInFlights.holds`), scoped to its leaving route and keeping its
+/// destination's id then: the list pool can rebind that view to another row before the transition starts.
+struct Hold {
+    let view: NodeView, to: NodeView, toID: UInt32
+    let leavingID: ObjectIdentifier
+    weak var leaving: UIView?
+    let source: FlightSource, lines: CGRect, picture: UIView?
+}
 
 /// Where a leaver was shown when its name moved on.
 struct FlightSource {
@@ -99,8 +104,13 @@ final class BuiltInFlights: FlightHosting {
     }
     func regridSlots() { presenter?.regridSlots() }
     func slot(of view: NodeView) -> UIView? { flights[view.id].flatMap { $0.view === view ? $0.slot : nil } }
+    func flyingChildren(in container: UIView) -> [NodeView] {
+        guard !flights.isEmpty else { return [] }
+        return flights.values.compactMap { $0.slot?.superview === container ? $0.view : nil }
+    }
     func owns(_ view: UIView) -> Bool { flights.values.contains { $0.container === view || $0.slot === view } }
     func frame(_ op: BatchOp) -> Bool { presenter?.flightFrame(op) ?? false }
+    func presentOpacity(_ view: NodeView) { presenter?.presentFlightOpacity(view) }
     #if os(iOS)
     func hold(leaving: UIView, arriving: UIView, zoom: String?) {
         presenter?.holdFlights(leaving: leaving, arriving: arriving, zoom: zoom)
@@ -113,6 +123,9 @@ final class BuiltInFlights: FlightHosting {
     }
     func rehome(inside view: UIView, clearHolds: Bool) {
         presenter?.rehomeFlights(inside: view, clearHolds: clearHolds)
+    }
+    func dropHolds(leaving: UIView?) {
+        presenter?.dropHeldFlights(leaving: leaving)
     }
     #endif
 }
@@ -190,6 +203,18 @@ extension Presenter {
     /// The `flight` progress the host presents this frame.
     func presentFlight(_ id: UInt32, _ progress: CGFloat) {
         flights[id]?.progress = progress
+    }
+
+    /// A `present` op updated `view`'s opacity while it flies: carry that target alpha through
+    /// dissolve frames and landing so `showFlight` and `restore` do not clobber it.
+    func presentFlightOpacity(_ view: NodeView) {
+        guard let f = flights[view.id], f.view === view, f.saved != nil else { return }
+        let alpha = view.alpha
+        f.saved?.alpha = alpha
+        if f.fade != nil {
+            let t = min(max((f.progress - 0.2) / 0.4, 0), 1)
+            view.alpha = min(1, 2 * t) * alpha
+        }
     }
 
     /// A flying view's frame op waits in its slot until it lands.
@@ -284,7 +309,7 @@ extension Presenter {
             // touches (LLP 1156.008.001 A2).
             view.transform = .identity
             view.removeFromSuperview()
-            if views[f.id] === view, let parent = f.parent, parent.window != nil {
+            if views[f.id] === view || isLeavingMember(view), let parent = f.parent, parent.window != nil {
                 parent.addSubview(view)
                 home = parent
             }
@@ -292,12 +317,17 @@ extension Presenter {
         slot.removeFromSuperview()
         f.clip?.removeFromSuperview()
         if home != nil {
-            applyGeometry(f.geometry ?? {
-                var op = BatchOp(op: .frame, nodeID: f.id)
-                let r = view.grid?.layout ?? slot.frame // layout's, not the drawn one the slot took
-                op.x = r.minX; op.y = r.minY; op.w = r.width; op.h = r.height
-                return op
-            }())
+            let r = f.geometry.map { CGRect(x: $0.x, y: $0.y, width: $0.w, height: $0.h) } ?? view.grid?.layout ?? slot.frame
+            if views[f.id] === view {
+                applyGeometry(f.geometry ?? {
+                    var op = BatchOp(op: .frame, nodeID: f.id)
+                    op.x = r.minX; op.y = r.minY; op.w = r.width; op.h = r.height
+                    return op
+                }())
+            } else {
+                // An exiting view has already left `views`: frame the ghost itself (as `FlightsMac` does).
+                applyFrame(view, r)
+            }
         }
         // At its landed size: a radius CSS reduces to fit is the size's.
         restore(view, f)
@@ -307,7 +337,8 @@ extension Presenter {
     }
 
     private func restore(_ view: NodeView, _ f: Flight) {
-        if let s = f.saved {
+        // An exit started after lift made the view an inert, accessibility-hidden ghost and owns its alpha.
+        if let s = f.saved, !isLeavingMember(view) {
             view.isUserInteractionEnabled = s.interaction
             view.accessibilityElementsHidden = s.hidden
             view.alpha = s.alpha

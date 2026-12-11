@@ -1,5 +1,6 @@
 package exact.clipboard
 
+import dev.exact.canvas.AgentClipboard
 import dev.exact.canvas.ExtensionInvokeTest.Host
 import dev.exact.canvas.Extensions
 import dev.exact.canvas.ModuleSession
@@ -7,7 +8,9 @@ import dev.exact.canvas.SynchronousExtension
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -38,11 +41,11 @@ class AndroidWriteSupportTest {
         }.toList()
     }
 
-    @Test fun theReaderAnswersTheDeclaredAndroidTypesAndNoPromisedData() {
+    @Test fun theReaderAnswersTheDeclaredAndroidTypesAndPromisedData() {
         val answer = ClipboardModule.read(RuntimeEnvironment.getApplication(), JSONObject(body))!!
         assertEquals(declaredForAndroid(), strings(answer.getJSONArray("types")))
         assertEquals(WRITE_TYPES, strings(answer.getJSONArray("types")))
-        assertEquals(false, answer.getBoolean("promised"))
+        assertEquals(true, answer.getBoolean("promised"))
         // The agent route reads the substitute: it must say the same.
         val source = (0 until declaration.getJSONArray("names").length()).map { declaration.getJSONArray("names").getJSONObject(it) }
             .single { it.optString("source") == "writeSupport" }
@@ -50,6 +53,18 @@ class AndroidWriteSupportTest {
         // Another form, or another owner's, is not this reader's.
         assertNull(ClipboardModule.read(RuntimeEnvironment.getApplication(), JSONObject("""{"extension":"clipboard","sync":"other"}""")))
         assertNull(ClipboardModule.read(RuntimeEnvironment.getApplication(), JSONObject(body).put("owner", "other")))
+    }
+
+    @Test fun writeOrderReservesMonotonicTicketsAndChecksCurrent() {
+        val app = RuntimeEnvironment.getApplication()
+        val first = ClipboardModule.read(app, JSONObject("""{"extension":"clipboard","sync":"writeOrder","args":{"waiting":true,"paths":[]}}"""))!!
+        val t1 = first.getString("order").toLong()
+        assertTrue(t1 > 0L)
+        assertTrue(ClipboardModule.read(app, JSONObject("""{"extension":"clipboard","sync":"writeOrder","args":{"order":"$t1"}}"""))!!.getBoolean("current"))
+        val t2 = ModuleSession.beginClipboardWrite()
+        assertTrue(t2 > t1)
+        assertFalse(ClipboardModule.read(app, JSONObject("""{"extension":"clipboard","sync":"writeOrder","args":{"order":"$t1"}}"""))!!.getBoolean("current"))
+        assertTrue(AgentClipboard.isCurrentWrite(t2))
     }
 
     @Test fun theHostsSynchronousCallReachesTheReaderWithNoModule() {

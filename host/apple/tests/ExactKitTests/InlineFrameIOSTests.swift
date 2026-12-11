@@ -47,7 +47,7 @@ final class InlineFrameIOSTests: XCTestCase {
         window.layoutIfNeeded()
         let agent = Agent(session: session), id = NSNumber(value: 3)
         var contexts: [UInt32] = [], presses: [UInt32] = []
-        p.onContextmenu = { contexts.append($0) }
+        p.onClipboard = { id, kind, _ in if kind == 10 { contexts.append(id) } }
         p.onPress = { presses.append($0) }
         let reply = agent.tap(["id": id, "contextmenu": true])
         XCTAssertNil(reply["error"], "\(reply)")
@@ -99,6 +99,89 @@ final class InlineFrameIOSTests: XCTestCase {
                 XCTAssertEqual(try XCTUnwrap(row[key] as? Double), Double(want), accuracy: 0.01)
             }
         }
+    }
+
+    /// Bulk `layout` (`inlineLayout()`) applies `PresentedScrolls.shift` to
+    /// inline runs during an animated scroll, matching targeted `layout`.
+    func testBulkLayoutAppliesPresentedScrollShiftToInlineRuns() throws {
+        guard let scene = UIApplication.shared.connectedScenes.first as? UIWindowScene else {
+            throw missing("scene", "a running scroll's presentation layer requires a window in a scene")
+        }
+        let session = ExactApp.shared.makeSession(label: "inline-presented-scroll-ios")
+        defer { session.destroy() }
+        let view = ExactView(session: session), hostVC = UIViewController()
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = hostVC
+        window.makeKeyAndVisible()
+        hostVC.view.addSubview(view)
+        defer { window.isHidden = true }
+        XCTAssertNil(session.boot(plan: try InlineFrameFixture.plan(), size: CGSize(width: 600, height: 120)).error)
+        view.frame = CGRect(x: 0, y: 0, width: 600, height: 120)
+        view.layoutIfNeeded()
+
+        let p = session.presenter
+        let run = try XCTUnwrap(p.inlineOwners.keys.compactMap { p.inlineText($0) }.first { $0.props["testId"] == "padded" })
+        let owner = try XCTUnwrap(p.textHost(run.id))
+        let scroller = p.viewport
+        scroller.contentInsetAdjustmentBehavior = .never
+        func until(_ why: String, _ ready: () -> Bool) {
+            let limit = Date(timeIntervalSinceNow: 5)
+            while !ready(), Date() < limit { RunLoop.main.run(mode: .default, before: Date(timeIntervalSinceNow: 0.01)) }
+            XCTAssertTrue(ready(), why)
+        }
+        until("fixture content exceeds the 120 pt viewport") {
+            scroller.contentSize.height > scroller.bounds.height + 100
+        }
+        let travel = min(CGFloat(120), scroller.contentSize.height - scroller.bounds.height - 10)
+        XCTAssertGreaterThan(travel, 80, "enough vertical scroll range for an animated shift")
+        scroller.setContentOffset(.zero, animated: false)
+
+        let agent = Agent(session: session)
+        func bulkY(_ id: Int) throws -> Double {
+            let rows = try XCTUnwrap(agent.layout()["nodes"] as? [[String: Any]])
+            let row = try XCTUnwrap(rows.first { ($0["id"] as? Int) == id })
+            return try XCTUnwrap(row["y"] as? Double)
+        }
+        func targetedY(_ id: Int) throws -> Double {
+            let reply = agent.layout(["id": id])
+            let node = try XCTUnwrap(reply["node"] as? [String: Any], "\(reply)")
+            let space = try XCTUnwrap(node["space"] as? [String: Any], "\(node)")
+            let viewport = try XCTUnwrap(space["viewport"] as? [String: Any], "\(space)")
+            return try XCTUnwrap(viewport["y"] as? Double, "\(viewport)")
+        }
+        let id = Int(run.id)
+        let startY = try bulkY(id)
+        XCTAssertEqual(startY, try targetedY(id), accuracy: 0.01)
+
+        // Hold an in-flight bounds animation at startBounds while the model sits at +travel.
+        let startBounds = scroller.bounds
+        scroller.contentOffset.y = startBounds.minY + travel
+        let motion = CABasicAnimation(keyPath: "bounds")
+        motion.fromValue = NSValue(cgRect: startBounds)
+        motion.toValue = NSValue(cgRect: scroller.bounds)
+        motion.duration = 10
+        motion.speed = 0
+        motion.timeOffset = 0
+        motion.fillMode = .both
+        motion.isRemovedOnCompletion = false
+        scroller.layer.add(motion, forKey: "inline-test-scroll")
+        defer { scroller.layer.removeAllAnimations() }
+        until("presentation layer holds start offset") {
+            abs((scroller.layer.presentation()?.bounds.minY ?? .nan) - startBounds.minY) < 0.5
+        }
+
+        let shift = PresentedScrolls(p.viewport).shift(of: owner)
+        XCTAssertEqual(shift.y, travel, accuracy: 0.5, "presentation layer trails model offset by \(travel) pt")
+        let animatedTargetedY = try targetedY(id)
+        let animatedBulkY = try bulkY(id)
+        XCTAssertEqual(animatedTargetedY, startY, accuracy: 0.5, "shown inline run stays near start position while animating")
+        XCTAssertEqual(animatedBulkY, animatedTargetedY, accuracy: 0.01, "bulk inlineLayout matches targeted layout during an animated scroll")
+
+        scroller.layer.removeAllAnimations()
+        until("presentation layer lands on model offset") { scroller.layer.presentation()?.bounds == scroller.bounds }
+        let landedBulkY = try bulkY(id)
+        XCTAssertEqual(landedBulkY, startY - Double(travel), accuracy: 0.5)
+        XCTAssertEqual(landedBulkY, try targetedY(id), accuracy: 0.01)
     }
 }
 #endif

@@ -136,8 +136,14 @@ final class GroupedCollectionView: UICollectionView, GroupedScroller, BandConsum
         // UIKit moved the band over it: D14's writer measures it anew in its layout, as a plain scroller's does.
         // Margin sync waits for layout too so transient safe-area spikes during search dismissal settle first.
         // Re-entry during terms reach settlement loses nothing: `writeTermsInsets` writes the settled terms next.
-        if writtenWhole, rewrite != nil, rewriteSuppressionDepth == 0, !rewriteOwed { rewriteOwed = true; setNeedsLayout() }
+        if writtenWhole, rewrite != nil, rewriteSuppressionDepth == 0, !rewriteOwed { scheduleRewrite() }
         else if safeAreaInsets.left > 0 || safeAreaInsets.right > 0 || appliedMargins != nil { setNeedsLayout() }
+    }
+    func scheduleRewrite() {
+        // Re-entry during terms reach settlement loses nothing: `writeTermsInsets` writes the settled terms next.
+        guard writtenWhole, rewrite != nil, rewriteSuppressionDepth == 0 else { return }
+        rewriteOwed = true
+        setNeedsLayout()
     }
     /// An inset UIKit moves outside a layout of the list reaches the arrangement, as a plain scroller's does
     /// (`ScrollView.adjustedContentInsetDidChange`).
@@ -169,8 +175,7 @@ final class GroupedCollectionView: UICollectionView, GroupedScroller, BandConsum
                 if !PixelGrid.same(kept, contentOffset, in: self) { UIView.performWithoutAnimation { contentOffset = kept } }
             }
         }
-        if shadowsOwed {
-            shadowsOwed = false
+        if shadowsOwed, window != nil {
             castCardShadows()
             return
         }
@@ -293,6 +298,7 @@ final class GroupedCollectionView: UICollectionView, GroupedScroller, BandConsum
         super.didMoveToWindow()
         guard window != nil else { return }
         syncLayoutMargins(force: true)
+        if shadowsOwed { setNeedsLayout() }
         marginsChanged()
         scrollingNode?.writeKeptTerms() // the writer skipped it out of a window
     }
@@ -313,7 +319,8 @@ final class GroupedCollectionView: UICollectionView, GroupedScroller, BandConsum
     private var referred: [UIContentInsetsReference?] = [nil, nil, nil]
     private var insets: [(clip: CALayer, caster: InsetShadowCaster)] = []
     private var hasActiveCardShadows = false
-    /// Whether `castCardShadows()` was deferred until `owners.writeScrollers()` settles this collection's frame.
+    /// Whether `castCardShadows()` waits for the collection's next layout in a window: the one after
+    /// `owners.writeScrollers()` settles its frame, or the one it asks for as it joins a window (`didMoveToWindow()`).
     var shadowsOwed = false
 
     /// How far a section's card's outer shadows reach; nil when it casts none.

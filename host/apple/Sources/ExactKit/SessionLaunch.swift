@@ -113,15 +113,31 @@ extension ExactSession {
         return runtime.locationBeneath(key)
     }
 
+    #if DEBUG
+    nonisolated(unsafe) static var onWorkEndedForTests: ((ExactSession, Bool) -> Void)?
+    #endif
+
+    func beginApply() -> (apply: UInt64, saved: UInt64?) {
+        let saved = activeApply
+        nextApply &+= 1
+        activeApply = nextApply
+        return (nextApply, saved)
+    }
+
     /// Releases completed background actions and tells launch and navigation TTI to read outstanding work
     /// again. Work that shows nothing new can end the last of it (a skipped
     /// batch, owner work landing, a canvas replay or an SVG picture done), so
-    /// this follows every end of work, not only an apply.
-    func workEnded() {
+    /// this follows every end of work, not only an apply. `changedScreen` is
+    /// true when a completion installed pixels without a batch (`SvgFilterLive`,
+    /// `Canvas2DHost`), clearing any pending startup candidate vsync.
+    func workEnded(changedScreen: Bool = false, apply: UInt64? = nil) {
         workEndedAt = CACurrentMediaTime()
         notificationHost.backgroundActionsApplied(self)
-        ExactLaunch.shared.workEnded(self)
-        NavigationMarks.shared.workEnded(self)
+        ExactLaunch.shared.workEnded(self, changedScreen: changedScreen)
+        NavigationMarks.shared.workEnded(self, apply: apply)
+        #if DEBUG
+        Self.onWorkEndedForTests?(self, changedScreen)
+        #endif
     }
 }
 

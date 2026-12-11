@@ -726,11 +726,15 @@ func openWindow(asTab: Bool = false, named: String? = nil, at location: String? 
     windows.append(w)
     if DevMenu.session == nil { DevMenu.select(session: w.session) }
     AgentLink.route(w.label, w.session)
-    if restoring != nil { return w } // AppKit positions and orders restored windows.
     // A named window is where the person left it, as `main` is (not on a drive's named display).
-    let frame = scripted || agentScreen != nil || named == nil ? nil : (ExactEnv.appMetadata["CFBundleIdentifier"] as? String).map { $0 + "." + label }
-    if let frame, w.window.setFrameUsingName(frame) {
-        w.window.setFrameAutosaveName(frame)
+    let frame = NSWindow.namedFrameAutosaveName(bundleID: ExactEnv.appMetadata["CFBundleIdentifier"] as? String,
+                                                named: named, scripted: scripted, pinnedDisplay: agentScreen != nil)
+    if restoring != nil {
+        w.window.prepareNamedFrameAutosave(frame, restoring: true)
+        return w // AppKit positions and orders restored windows.
+    }
+    if w.window.prepareNamedFrameAutosave(frame, restoring: false) {
+        // Placed from the saved frame; autosave name is bound.
     } else if let beside {
         if !panel && !(beside.window is RoutePanel) && (asTab || beside.window.tabGroup?.isTabBarVisible == true) {
             beside.window.addTabbedWindow(w.window, ordered: .above)

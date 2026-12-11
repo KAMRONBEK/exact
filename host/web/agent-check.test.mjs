@@ -2,7 +2,7 @@
 // host/web-js/check.js's observations and a capture's pixels): one fixture view per finding class, found on the page in
 // each scheme and absent from a page that has none; and a screenshot shows a transition where it ends, unless filmed.
 import { afterAll, test, expect } from 'bun:test';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
@@ -13,6 +13,7 @@ import { decodePng, encodePng } from '../../scripts/png.mjs';
 import { serveBuildTree } from './serve.mjs';
 import { fileURLToPath } from 'node:url';
 import { webCompiler } from '../web-js/module.mjs';
+mkdirSync(resolve(import.meta.dir, '../../target'), { recursive: true });
 
 const ROOT = resolve(fileURLToPath(new URL('../..', import.meta.url)));
 const compiler = resolve(process.env.CARGO_TARGET_DIR ?? resolve(ROOT, 'target'), 'debug', process.platform === 'win32' ? 'contract.exe' : 'contract');
@@ -515,6 +516,51 @@ test('check observes tap areas in the viewport even when their boxes are not', a
     expect(controls[4]).toEqual({ id: 'word', x: 300, y: 100, w: 0, h: 16, ...press, reach: [[278, 78, 322, 138]] });
     // The 2 px gap fails WCAG 2.5.8's spacing exception. The 44 px target needs none, and `padded` stands alone.
     expect(judge(obs, null).map(f => [f.kind, names.get(f.id), f.detail.tap])).toEqual([['overflow', 'padded', undefined], ['target', 'outside', [12, 16]], ['target', 'neighbor', [16, 16]]]);
+  } finally { await session.close(); }
+}, 120_000);
+
+test('check aligns offscreen control facts with iOS and includes hit-slop in scrollGain', async () => {
+  const session = await open({ host: 'web', url: await built('slop-scroll-offscreen', `component App
+  state taps = 0
+  action go
+    taps = taps + 1
+  view
+    column position="relative" height=200 width=320
+      column height=110 width=320 overflow-y="scroll"
+        column height=400 width=320 position="relative"
+          button press=go position="absolute" left=16 top=100 width=120 height=36 -exact-hit-slop="4px 0px" testId="cut-box" "Pill A"
+          button press=go position="absolute" left=160 top=112 width=120 height=36 -exact-hit-slop="4px 0px" testId="cut-slop" "Pill B"
+      button press=go disabled=true position="fixed" left=16 top=2000 width=100 height=44 testId="off-disabled" "Off"
+      column press=go position="fixed" left=16 top=-24 width=100 height=20 -exact-hit-slop-bottom="10px" testId="off-slop"
+`) });
+  try {
+    const obs = await session.op({ op: 'check' });
+    const names = new Map((await session.op({ op: 'tree' })).nodes.map(n => [n.id, n.props?.testId]));
+    const byName = name => obs.items.find(it => names.get(it.id) === name && it.control);
+
+    // 1. 36 px pill with 4 px vertical slop cut 10 px into its box -> 14 px reach + 30 px scrollGain = 44 px (no target finding).
+    const cutBox = byName('cut-box');
+    expect(cutBox.reach).toEqual([[16, 96, 136, 110]]);
+    expect(cutBox.scrollGain).toEqual([0, 30]);
+
+    // 2. 36 px pill with 4 px vertical slop whose box starts 2 px below the 110 px port (top slop at 108..110) -> 2 px reach + 42 px scrollGain = 44 px.
+    const cutSlop = byName('cut-slop');
+    expect(cutSlop.reach).toEqual([[160, 108, 280, 110]]);
+    expect(cutSlop.scrollGain).toEqual([0, 42]);
+    expect(judge({ ...obs, target: 44 }, null, { host: 'ios' })
+      .filter(f => f.kind === 'target' && ['cut-box', 'cut-slop'].includes(names.get(f.id)))).toEqual([]);
+
+    // 3. Offscreen controls observe control kind, sized, and disabled identically to iOS.
+    const offDisabled = byName('off-disabled');
+    expect(offDisabled).toMatchObject({ control: 'button', sized: 'author', disabled: true, cover: { kind: 'offscreen' } });
+    expect(judge(obs, null).filter(f => f.kind === 'covered' && names.get(f.id) === 'off-disabled')).toEqual([]);
+
+    // 4. An offscreen pressable whose slop reaches 6 px into the viewport is `control: 'press', sized: 'author'`.
+    const offSlop = byName('off-slop');
+    expect(offSlop).toMatchObject({ control: 'press', sized: 'author', cover: { kind: 'offscreen' } });
+    expect(offSlop.reach).toEqual([[16, 0, 116, 6]]);
+    expect(judge({ ...obs, target: 44 }, null, { host: 'ios' })
+      .filter(f => f.kind === 'target' && names.get(f.id) === 'off-slop').length).toBe(1);
   } finally { await session.close(); }
 }, 120_000);
 

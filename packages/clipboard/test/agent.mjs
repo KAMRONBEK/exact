@@ -22,27 +22,6 @@ const texts = async (s) => {
   const text = (n) => n.props?.text ?? n.children.map((c) => text(byId.get(c))).join('');
   return Object.fromEntries(nodes.filter((n) => n.props?.testId).map((n) => [n.props.testId, text(n)]));
 };
-/** What Android answers where it differs from the other hosts: the image writes it does not make yet
- * (expo/exact#1588). */
-const PNG_REFUSED = 'NotAllowedError: clipboard.write: NotAllowedError: Type image/png not supported on write.';
-const PROMISE_REFUSED = 'NotSupportedError: clipboard.write: NotSupportedError: data given as a promise is not written on this host yet';
-/** Kinds only Android answers at once, typed into the fixture's kind input: what each answers. */
-const ANDROID_ONLY = [
-  // A promise that never settles is refused when `write` is called, not awaited.
-  ['promise-never', PROMISE_REFUSED],
-  // A path outside the app's `fs.read` lines meets the type refusal, never admission.
-  ['png-ungranted', PNG_REFUSED],
-];
-const ON_ANDROID = {
-  supports: 'image/png=false text/plain=true text/html=true image/svg+xml=false',
-  ...Object.fromEntries(['png', 'png-bytes', 'apng', 'both', 'bad', 'large', 'overflow', 'big-bytes']
-    .map(k => [k, [PNG_REFUSED, null]])),
-  // Promised data is refused when `write` is called (expo/exact#1588 part 2 waits): A is refused, B lands.
-  race: [`${PROMISE_REFUSED} | B ok`, { types: ['text/plain'], text: 'B' }],
-  'refused-first': [`${PROMISE_REFUSED} | ${PNG_REFUSED}`, null],
-};
-const expected = (host, kind, answer, landed) => host === 'android' && ON_ANDROID[kind] ? ON_ANDROID[kind] : [answer, landed];
-
 /** What a `lastWrite` must hold of `want`: its types, text and image size. */
 const holds = (got, want) => JSON.stringify(got?.types) === JSON.stringify(want.types) && (want.text === undefined || got?.text === want.text)
   && (!want.image || (got?.image?.width === want.image.width && got?.image?.height === want.image.height && /^[0-9a-f]{64}$/.test(got?.image?.sha256 ?? '')));
@@ -60,7 +39,7 @@ for (const host of hosts.length ? hosts : ['web']) {
   try {
     await s.clock('data');
     const supports = (await texts(s)).supports;
-    const declared = host === 'android' ? ON_ANDROID.supports : 'image/png=true text/plain=true text/html=true image/svg+xml=false';
+    const declared = 'image/png=true text/plain=true text/html=true image/svg+xml=false';
     check(host, 'ClipboardItem.supports answers from the declaration', supports === declared, supports);
     const { mount: denied, probe } = await texts(s);
     check(host, 'mount cannot read', denied === 'NotAllowedError: clipboard.readText: NotAllowedError: person-required', denied);
@@ -68,8 +47,7 @@ for (const host of hosts.length ? hosts : ['web']) {
       ? probe === 'NotSupportedError | NotSupportedError | NotSupportedError'
       : probe === 'false | false | string', probe);
     let writes = 0, sha = {};
-    for (const [kind, ...declared] of KINDS) {
-      const [answer, landed] = expected(host, kind, ...declared);
+    for (const [kind, answer, landed] of KINDS) {
       await s.tap(kind);
       for (let i = 0; i < 4; i++) await s.clock('data');
       const got = (await texts(s)).wrote;
@@ -104,20 +82,43 @@ for (const host of hosts.length ? hosts : ['web']) {
       }
       if (landed?.image) sha[kind] = own.lastWrite?.image?.sha256;
     }
-    if (host === 'android') for (const [kind, answer] of ANDROID_ONLY) {
-      await s.type('custom', kind);
+    if (host === 'android') {
+      // Promised HTML & PNG land cleanly, and ungranted paths never supersede a pending promised write (expo/exact#1588).
+      for (const [kind, answer, landed] of [
+        ['promised-html', 'ok promised-html', { types: ['text/plain', 'text/html'], text: 'Promised fallback' }],
+        ['promised-png', 'ok promised-png', { types: ['text/plain', 'image/png'], text: 'promised-png', image: { width: 8, height: 8 } }],
+        ['promised-ungranted-after', 'A ok | NotAllowedError: clipboard.write: NotAllowedError', { types: ['text/plain'], text: 'A-after-ungranted' }],
+      ]) {
+        await s.type('custom', kind);
+        await s.tap('custom-copy');
+        await s.clock('+50');
+        for (let i = 0; i < 4; i++) await s.clock('data');
+        const got = (await texts(s)).wrote;
+        check(host, `${kind}: answers ${answer}`, got === answer, got);
+        const own = (await s.state()).extensions?.clipboard?.implementation ?? {};
+        writes++;
+        check(host, `${kind}: lands`, (own.writes ?? 0) === writes && holds(own.lastWrite, landed), JSON.stringify(own));
+      }
+      // A never-settling promised write is untouched by a refused tool write, and immediately aborts when copyText runs.
+      await s.type('custom', 'promise-never');
       await s.tap('custom-copy');
       await s.clock('data');
-      const got = (await texts(s)).wrote;
-      check(host, `${kind}: answers ${answer} at once`, got === answer, got);
-      const own = (await s.state()).extensions?.clipboard?.implementation ?? {};
-      check(host, `${kind}: leaves the clipboard as it was`, (own.writes ?? 0) === writes, JSON.stringify(own));
+      await s.op({ op: 'call', tool: 'writeClipboard', args: '{}', door: 'agent' });
+      await s.clock('data');
+      const beforeCopy = (await texts(s)).wrote;
+      check(host, 'promise-never: refused tool write does not supersede awaiting promise', beforeCopy !== 'AbortError: clipboard.write: a later call superseded it', beforeCopy);
+      await s.tap('contract-copy');
+      for (let i = 0; i < 4; i++) await s.clock('data');
+      const aborted = (await texts(s)).wrote;
+      check(host, 'promise-never: copyText immediately aborts awaiting promise', aborted === 'AbortError: clipboard.write: a later call superseded it', aborted);
+      await s.tap('open-url');
+      await s.clock('data');
+      const copied = (await texts(s)).wrote;
+      check(host, 'promise-never: copyText stays on clipboard', copied === 'Contract copy', copied);
     }
     // The sanitized PNG of the red file and of its bytes are the same; the APNG's frame 0 (green) differs from both.
-    if (host !== 'android') {
-      check(host, 'a path and bytes of one PNG write the same sanitized image', sha.png && sha.png === sha['png-bytes'] && sha.png === sha.both, JSON.stringify(sha));
-      check(host, 'the APNG writes frame 0, not its default image', sha.apng && sha.apng !== sha.png, JSON.stringify(sha));
-    }
+    check(host, 'a path and bytes of one PNG write the same sanitized image', sha.png && sha.png === sha['png-bytes'] && sha.png === sha.both, JSON.stringify(sha));
+    check(host, 'the APNG writes frame 0, not its default image', sha.apng && sha.apng !== sha.png, JSON.stringify(sha));
     await s.tap('expiry');
     await s.clock('data');
     const written = (await texts(s)).wrote;
@@ -127,8 +128,8 @@ for (const host of hosts.length ? hosts : ['web']) {
     const remaining = (await texts(s)).wrote;
     check(host, 'an elapsed deadline expires an iOS copy', remaining === (host === 'ios' ? '' : 'ephemeral note'), remaining);
     const logs = (await s.logs?.()) ?? '';
-    const wrote = host === 'android' ? /clipboard: wrote text\/plain/ : /clipboard: wrote image\/png 8×8/;
-    const refusedLine = host === 'android' ? /clipboard: write refused: NotAllowedError/ : /clipboard: write refused: DataError/;
+    const wrote = /clipboard: wrote image\/png 8×8/;
+    const refusedLine = /clipboard: write refused: DataError/;
     if (logs) check(host, 'the journal names each write and refusal', wrote.test(JSON.stringify(logs)) && refusedLine.test(JSON.stringify(logs)), String(JSON.stringify(logs)).slice(-600));
   } finally {
     await s.close();

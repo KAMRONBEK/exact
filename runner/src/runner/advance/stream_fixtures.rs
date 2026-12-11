@@ -141,8 +141,10 @@ impl<D: DataSource> Runner<D> {
     ) {
         if count_hit {
             self.faults.count_stream_hit(prefix, method, count_failure);
-            self.faults
-                .push_log(format!("stream answered (driver fixture): {url}"));
+            self.faults.push_log(format!(
+                "stream answered (driver fixture): {}",
+                super::super::faults::Faults::log_url(url)
+            ));
         } else if count_failure {
             self.faults.count_stream_failure(prefix, method);
         }
@@ -780,7 +782,10 @@ impl<D: DataSource> Runner<D> {
             }
             return Some(Dispatch::Run(Work::HttpResponse(Arc::new(move || {
                 faults.count_stream_hit(&prefix, method.as_deref(), response.status >= 400);
-                faults.push_log(format!("stream answered (driver fixture): {url}"));
+                faults.push_log(format!(
+                    "stream answered (driver fixture): {}",
+                    super::super::faults::Faults::log_url(&url)
+                ));
                 Outcome::Response(response.clone())
             }))));
         }
@@ -904,7 +909,10 @@ impl<D: DataSource> Runner<D> {
         Some(Dispatch::Run(Work::Later(Box::new(move |mut reply| {
             admitted.store(true, Ordering::Release);
             faults.count_stream_hit(&prefix, method.as_deref(), leading_failed);
-            faults.push_log(format!("stream answered (driver fixture): {url}"));
+            faults.push_log(format!(
+                "stream answered (driver fixture): {}",
+                super::super::faults::Faults::log_url(&url)
+            ));
             if let Some(end_outcome) = terminal {
                 for msg in leading {
                     reply.message(msg);

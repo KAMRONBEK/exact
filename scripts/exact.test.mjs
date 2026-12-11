@@ -1260,12 +1260,12 @@ test("setup's Cargo crates row fails on a registry without exact2's locked crate
 }, 60_000);
 
 test.skipIf(process.platform === 'win32')("the setup report's Rust row and exact contract name another's cargo, rustup's rustc working", async () => {
-  const { sdkReport } = await import('./exact.mjs');
-  const { freshCompiler } = await import('../host/web-js/module.mjs');
+  const [{ sdkReport }, { freshCompiler }, { hostTriple }] = await Promise.all([import('./exact.mjs'), import('../host/web-js/module.mjs'), import('./tools.mjs')]);
   const pin = Bun.TOML.parse(readFileSync(resolve(import.meta.dir, '../rust-toolchain.toml'), 'utf8')).toolchain.channel;
   inDir((brew) => {
     writeFileSync(resolve(brew, 'cargo'), `#!/bin/sh\necho 'error: no such command: \`+${pin}\`' >&2\nexit 101\n`, { mode: 0o755 });
-    const proxy = resolve(brew, 'proxy'); mkdirSync(proxy);
+    const proxy = resolve(brew, 'proxy'), rustup = resolve(brew, '.rustup');
+    mkdirSync(proxy); mkdirSync(resolve(rustup, 'toolchains', `${pin}-${hostTriple()}`), { recursive: true });
     for (const tool of ['cargo', 'rustup', 'rustc']) writeFileSync(resolve(proxy, tool), `#!/bin/sh\necho '${tool} ${pin}'\n`, { mode: 0o755 });
     const env = { ...process.env, PATH: `${brew}:${proxy}:${process.env.PATH}` };
     assert.equal(spawnSync(resolve(proxy, 'cargo'), [`+${pin}`, '--version'], { env }).status, 0);
@@ -1274,9 +1274,9 @@ test.skipIf(process.platform === 'win32')("the setup report's Rust row and exact
     assert.equal(rust.ok, false);
     assert.equal(rust.fix, fault);
     // `exact contract` reaches Cargo only where this checkout's compiler is not fresh and no tool set matches; a HOME
-    // with no sets leaves the checkout's own build to decide (LLP 1174 D5).
+    // with no sets and a stubbed pinned toolchain leaves the checkout's own build to decide (LLP 1174 D5).
     const compiler = resolve(import.meta.dir, '../target/debug', 'contract');
-    const vocab = spawnSync(process.execPath, [resolve(import.meta.dir, 'exact.mjs'), 'contract', 'vocab', 'button'], { env: { ...env, HOME: brew }, encoding: 'utf8' });
+    const vocab = spawnSync(process.execPath, [resolve(import.meta.dir, 'exact.mjs'), 'contract', 'vocab', 'button'], { env: { ...env, HOME: brew, RUSTUP_HOME: rustup, EXACT_TOOLS_ORIGIN: 'none' }, encoding: 'utf8' });
     if (freshCompiler(compiler)) assert.equal(vocab.status, 0, vocab.stderr);
     else {
       assert.equal(vocab.status, 101);

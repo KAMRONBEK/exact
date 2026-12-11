@@ -5,7 +5,7 @@ import { open } from '../../scripts/agent.mjs';
 import { runTests } from '../../scripts/agent-test.mjs';
 import { webCompiler } from './module.mjs';
 
-async function withClockApp(contract, run, forma, appTs) {
+async function withClockApp(contract, run, forma, appTs, onRequest) {
   if (webCompiler().cmd === 'cargo') throw new Error('build the compiler first: cargo build -p exact-web-js');
   const root = resolve(import.meta.dir, '../..');
   mkdirSync(resolve(root, 'target'), { recursive: true });
@@ -22,8 +22,12 @@ async function withClockApp(contract, run, forma, appTs) {
     });
     const [status, stdout, stderr] = await Promise.all([build.exited, new Response(build.stdout).text(), new Response(build.stderr).text()]);
     expect({ status, error: status ? stdout + stderr : '' }).toEqual({ status: 0, error: '' });
-    server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch(req) {
+    server = Bun.serve({ hostname: '127.0.0.1', port: 0, async fetch(req) {
       const path = new URL(req.url).pathname;
+      if (onRequest) {
+        const custom = await onRequest(path, req);
+        if (custom) return custom;
+      }
       const file = path.startsWith('/shared/') ? resolve(root, 'host/web', path.slice(8))
         : resolve(dist, path === '/' ? 'index.html' : path.slice(1));
       return existsSync(file) ? new Response(Bun.file(file)) : new Response('Not found', { status: 404 });
@@ -225,6 +229,9 @@ test('clock data drains action microtasks before due timers and clock settle tol
   expect((await session.state()).resources.micro).toBe('false');
   await session.carrier.evaluate(`globalThis.exact.clock.timers.push({ due: 50, once: true, data: true, action: () => true })`);
   expect(await session.clock('settle')).toMatchObject({ settled: true });
+  expect(await session.clock('100')).toMatchObject({ clock: 100 });
+  await expect(session.clock('99')).rejects.toThrow('the clock cannot go backwards (100 → 99)');
+  expect(await session.clock('100')).toMatchObject({ clock: 100 });
 }, undefined, `export const grants = '';
 export async function answer(source: string, args: [boolean?]) {
   if (source === 'gate') {
@@ -238,3 +245,183 @@ export async function answer(source: string, args: [boolean?]) {
   return String(flag);
 }
 `), 120_000);
+
+test('entrance animations inside @media display boxes settle, remount and hold red on screenshots', () => withClockApp(`keyframes fadeIn
+  from opacity=0
+
+routes nav
+  home "/"
+
+component EntranceSide
+  state open = true
+  action flip
+    open = not open
+  view
+    main navigationKey=\`\${top(nav).id}\` width="100%" height="100%" background-color="#ffffff"
+      for e in stack(nav) key=e.id
+        column navigationKey=\`\${e.id}\` position="absolute" inset=0 padding=16 gap=16
+          button press=flip testId="toggle"
+            text "Toggle"
+          view display="none" height=40
+            @media (min-width: 768px)
+              display="flex"
+            if open
+              view width=40 height=40 background-color="#d00000" animation="fadeIn 200ms ease" testId="box-media"
+          view display="flex" height=40
+            @media (max-width: 767px)
+              display="none"
+            if open
+              view width=40 height=40 background-color="#d00000" animation="fadeIn 200ms ease" testId="box-media-rev"
+          view display="none" width=40 height=40 background-color="#d00000" animation="fadeIn 200ms ease" testId="box-self"
+            @media (min-width: 10px)
+              display="flex"
+`, async (_session, { dir, url }) => {
+  const testFile = resolve(dir, 'app.test.contract');
+  writeFileSync(testFile, `test "initial settle"
+  size 1440x900
+  clock settle
+  expect sample "box-media" at 20 20 == "#d00000" within 8
+  expect sample "box-media-rev" at 20 20 == "#d00000" within 8
+  expect sample "box-self" at 20 20 == "#d00000" within 8
+
+test "remount after tap"
+  size 1440x900
+  clock settle
+  tap "toggle"
+  clock settle
+  tap "toggle"
+  clock settle
+  expect sample "box-media" at 20 20 == "#d00000" within 8
+  expect sample "box-media-rev" at 20 20 == "#d00000" within 8
+
+test "after clock +3000"
+  size 1440x900
+  clock settle
+  clock +3000
+  expect sample "box-media" at 20 20 == "#d00000" within 8
+  expect sample "box-media-rev" at 20 20 == "#d00000" within 8
+  expect sample "box-self" at 20 20 == "#d00000" within 8
+`);
+  const run = await runTests({ host: 'web', app: dir, url, file: testFile });
+  expect({ failed: run.failed, passed: run.passed, failures: run.results.flatMap(r => r.failures) }).toEqual({ failed: 0, passed: 3, failures: [] });
+}), 120_000);
+
+test('clock settle rechecks motion at timed commits instead of seeking past view removal (#3242)', () => withClockApp(`component App
+  state active = false
+  state keep = false
+  state shown = true
+  state ticks = 0
+  state step = 0
+  resource note = note(step) as shape string
+  task drop when active
+    after(100, hide)
+  task later when active and keep
+    after(150, bump)
+  action startDrop
+    active = true
+    keep = false
+  action startKeep
+    active = true
+    keep = true
+  action hide
+    ticks = ticks + 1
+    step = 1
+    if not keep
+      shown = false
+  action bump
+    step = 2
+  view
+    column
+      button "Drop" press=startDrop testId="drop"
+      button "Keep" press=startKeep testId="keep"
+      text note testId="note"
+      if shown
+        view width=40 height=40 background-color="#2244cc" opacity=(active ? 0 : 1) transition="opacity 200ms linear" testId="fader"
+`, async (session) => {
+  expect(await session.clock('settle')).toMatchObject({ settled: true, clock: 0 });
+  await session.tap('drop');
+  const dropped = await session.clock('settle');
+  expect(dropped).toMatchObject({ settled: true, clock: 100 });
+  const afterDrop = await session.state();
+  expect(afterDrop.slots.shown).toBe(false);
+  expect(afterDrop.resources.note).toBe('step:1');
+}, undefined, `export const grants = '';
+export async function answer(_source: string, [step]: [number]) {
+  if (step === 0) return 'step:0';
+  return await (await fetch('/assets/step' + step + '.txt')).text();
+}
+`, async (path) => {
+  if (path === '/assets/step1.txt') {
+    await new Promise(r => setTimeout(r, 25));
+    return new Response('step:1');
+  }
+}), 120_000);
+
+test('clock settle still finishes a 200 ms transition when a 100 ms timer keeps the view (#3242)', () => withClockApp(`component App
+  state active = false
+  state ticks = 0
+  state step = 0
+  resource note = note(step) as shape string
+  task mid when active
+    after(100, onMid)
+  task later when active
+    after(150, onLater)
+  action start
+    active = true
+  action onMid
+    ticks = ticks + 1
+    step = 1
+  action onLater
+    step = 2
+  view
+    column
+      button "Start" press=start testId="start"
+      text note testId="note"
+      view width=40 height=40 background-color="#2244cc" opacity=(active ? 0 : 1) transition="opacity 200ms linear" testId="fader"
+`, async (session) => {
+  expect(await session.clock('settle')).toMatchObject({ settled: true, clock: 0 });
+  await session.tap('start');
+  const settled = await session.clock('settle');
+  expect(settled).toMatchObject({ settled: true, clock: 200 });
+  const st = await session.state();
+  expect(st.slots.ticks).toBe(1);
+  expect(st.resources.note).toBe('seen:1,2');
+}, undefined, `export const grants = '';
+const seen: string[] = [];
+export async function answer(_source: string, [step]: [number]) {
+  if (step === 0) return 'seen:0';
+  seen.push(await (await fetch('/assets/step' + step + '.txt')).text());
+  return 'seen:' + seen.join(',');
+}
+`, async (path) => {
+  if (path === '/assets/step1.txt') {
+    await new Promise(r => setTimeout(r, 35));
+    return new Response('1');
+  }
+  if (path === '/assets/step2.txt') {
+    await new Promise(r => setTimeout(r, 5));
+    return new Response('2');
+  }
+}), 120_000);
+
+test('bound panel link href preserves authored and default tabindex on Web JS', () => withClockApp(`component App
+  state url = "/first"
+  action next
+    url = "/next"
+  view
+    column
+      link id="p" href=url target="hud" windowKind="panel" tabindex=-1 testId="authored"
+        text "Authored"
+      link id="d" href=url target="hud" windowKind="panel" testId="default"
+        text "Default"
+      button "Next" press=next testId="next"
+`, async (session) => {
+  const read = () => session.carrier.evaluate(`({
+    authored: document.querySelector('[data-testid="authored"]')?.getAttribute('tabindex'),
+    def: document.querySelector('[data-testid="default"]')?.getAttribute('tabindex'),
+  })`);
+  expect(await read()).toEqual({ authored: '-1', def: '0' });
+  await session.tap('next');
+  expect(await session.clock('settle')).toMatchObject({ settled: true });
+  expect(await read()).toEqual({ authored: '-1', def: '0' });
+}), 120_000);

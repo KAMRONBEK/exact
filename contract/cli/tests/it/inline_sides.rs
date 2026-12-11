@@ -344,8 +344,50 @@ fn a_none_arm_over_an_earlier_side_is_refused_beside_a_logical_one() {
     for attrs in [
         "padding=(on ? 8 : none) padding-inline-start=12",
         "padding=8 padding-left=(on ? 16 : none)",
+        "padding=4 padding-inline-start=(on ? 16 : none) padding-inline=8",
+        "padding=4 padding-inline=(on ? 16 : none) padding-inline-start=8 padding-inline-end=8",
     ] {
         contract::compile(&app(attrs)).unwrap_or_else(|e| panic!("{attrs}: {e}"));
+    }
+    // Overwriting only one of the two sides leaves the other side's optional fallback refused.
+    let partial = contract::compile(&app(
+        "padding=4 padding-inline=(on ? 16 : none) padding-inline-end=8",
+    ))
+    .unwrap_err();
+    assert_eq!(partial.id, "lower-logical-sides", "{partial}");
+
+    // Overwriting a class's padding with an optional logical side is accepted when a later
+    // declaration on the node writes that side unconditionally, and refused otherwise.
+    let conditional = "style A\n  padding=4\ncomponent App\n  state on = true\n  view\n    column class=(on ? A : none) padding-inline-start=(on ? 16 : none)\n      text \"a\"\n";
+    let err = contract::compile(conditional).unwrap_err();
+    assert_eq!(err.id, "lower-logical-sides", "{err}");
+    let overwritten = "style A\n  padding=4\ncomponent App\n  state on = true\n  view\n    column class=(on ? A : none) padding-inline-start=(on ? 16 : none) padding-inline=8\n      text \"a\"\n";
+    contract::compile(overwritten).unwrap();
+}
+
+#[test]
+fn a_long_template_naming_an_edge_across_parts_is_still_refused() {
+    let tail = "${(on ? \" + 1px\" : \"\")}";
+    let six = tail.repeat(6);
+    for value in [
+        // More than 64 spellings with the edge split before six interpolations.
+        format!("`calc(env(safe-area-inset-${{(on ? \"left\" : \"right\")}}){six})`"),
+        // More than 64 spellings with six interpolations before the split edge.
+        format!("`calc(1px{six} + env(safe-area-inset-${{(on ? \"left\" : \"right\")}}))`"),
+        // More than 64 spellings entirely inside `env(...)`.
+        "`calc(env(safe-area-inset-${(on ? \"l\" : \"r\")}${(on ? \"e\" : \"i\")}${(on ? \"f\" : \"g\")}${(on ? \"t\" : \"h\")}${(on ? \"\" : \"t\")}${(on ? \"\" : \" \")}${(on ? \"\" : \" \")}))`".into(),
+    ] {
+        let attrs = format!("padding-inline-start={value}");
+        let err = contract::compile(&app(&attrs)).unwrap_err();
+        assert_eq!(err.id, "lower-logical-sides", "{value}: {err}");
+    }
+    // Benign long templates past 64 spellings still compile.
+    for value in [
+        format!("`calc(1px{six}{tail})`"),
+        format!("`calc(env(titlebar-area-${{(on ? \"width\" : \"height\")}}){six})`"),
+    ] {
+        let attrs = format!("padding-inline-start={value}");
+        contract::compile(&app(&attrs)).unwrap_or_else(|e| panic!("{value}: {e}"));
     }
 }
 

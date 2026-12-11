@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test';
-import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { createServer } from 'node:http';
@@ -16,6 +16,9 @@ import { registerArticleLayoutTests } from './article-layout.mjs';
 import { registerBottomDividerTests } from './bottom-dividers.mjs';
 import { registerSidebarShadowTests } from './sidebar-shadow.mjs';
 import { registerScrollbarLayoutTests } from './scrollbar-layout.mjs';
+import { registerDocsRouteTests } from './docs-routes.mjs';
+import { registerVersioningTests } from './versioning.mjs';
+import { registerWebMcpTests } from './webmcp.mjs';
 
 const dist = resolve(import.meta.dir, '../dist');
 let browser, server, origin;
@@ -54,19 +57,20 @@ async function headingInView(page) {
 }
 
 test('a table-of-contents link scrolls the article to its heading', () => withPage({}, async page => {
-  await visit(page, '/recipes/website');
+  await visit(page, '/docs/recipes/website');
   const before = await page.getByTestId('h-a-deep-link').boundingBox();
   expect(before.y).toBeGreaterThan(900);
-  await page.locator('[data-testid="toc"] a[href="/recipes/website#a-deep-link"]').click();
+  await page.locator('[data-testid="toc"] a[href="/docs/recipes/website#a-deep-link"]').click();
   await headingInView(page);
   expect(new URL(page.url()).hash).toBe('#a-deep-link');
 }));
 
 registerFragmentLinkTests({ visit, withPage });
+registerVersioningTests({ visit, withPage });
 
 test('a fragment survives initial page activation', () => withPage({}, async page => {
   await page.clock.install();
-  await visit(page, '/recipes/website#a-deep-link');
+  await visit(page, '/docs/recipes/website#a-deep-link');
   await page.clock.runFor(350);
   await headingInView(page);
 }));
@@ -75,28 +79,28 @@ test('a fragment survives initial page activation', () => withPage({}, async pag
 // Back's place before the page returned to has its article, which would cut a deep place on a long page, returned to
 // from a short one, to the short one's end: the runtime puts it back once the article is in.
 test('the document scrolls the article under the fixed sidebar, a page opened from it starts at its top, and Back and Forward return to their places', () => withPage({}, async page => {
-  await visit(page, '/recipes/combobox');
+  await visit(page, '/docs/recipes/combobox');
   const sidebar = await page.getByTestId('sidebar-shown').boundingBox();
   await page.mouse.move(700, 500);
   await page.mouse.wheel(0, 1500);
   await page.waitForFunction(() => scrollY === 1500);
   expect(await page.getByTestId('sidebar-shown').boundingBox()).toEqual(sidebar);
   await page.getByTestId('nav-recipeFloatingWindow').click();
-  await page.waitForURL('**/recipes/floating-window');
+  await page.waitForURL('**/docs/recipes/floating-window');
   await page.getByTestId('crumb-current').filter({ hasText: 'floating Mac window' }).waitFor();
   expect(await page.evaluate(() => scrollY)).toBe(0);
   await page.evaluate(() => scrollTo(0, 60));
   await page.waitForFunction(() => scrollY === 60);
   await page.goBack();
-  await page.waitForFunction(() => location.pathname === '/recipes/combobox' && scrollY === 1500);
+  await page.waitForFunction(() => location.pathname === '/docs/recipes/combobox' && scrollY === 1500);
   await page.goForward();
-  await page.waitForFunction(() => location.pathname === '/recipes/floating-window' && scrollY === 60);
+  await page.waitForFunction(() => location.pathname === '/docs/recipes/floating-window' && scrollY === 60);
 }));
 
 // A page opened at a fragment and left in the task that scrolled it: Back returns to where it was left, not to the
 // place fragment.js last heard from a scroll event.
 test('Back to a page opened at a fragment returns to where it was left', () => withPage({}, async page => {
-  await visit(page, '/recipes/website#a-deep-link');
+  await visit(page, '/docs/recipes/website#a-deep-link');
   await page.waitForFunction(() => !!globalThis.exact?.fragment);
   // Scrolled to 300 and its scroll event heard, which comes with the next frame
   await page.evaluate(async () => {
@@ -104,7 +108,7 @@ test('Back to a page opened at a fragment returns to where it was left', () => w
     for (let i = 0; i < 2; i++) await new Promise(requestAnimationFrame);
   });
   await page.evaluate(() => { scrollTo(0, 650); document.querySelector('[data-testid="nav-recipeWebsiteHosting"]').click(); });
-  await page.waitForURL('**/recipes/website-hosting');
+  await page.waitForURL('**/docs/recipes/website-hosting');
   await page.getByTestId('crumb-current').filter({ hasText: 'serving and hosting' }).waitFor();
   await page.goBack();
   await page.waitForFunction(() => location.hash === '#a-deep-link' && scrollY === 650);
@@ -116,7 +120,7 @@ test('Back to a page opened at a fragment returns to where it was left', () => w
 }));
 
 for (const interactive of [true, false]) test(`at a phone's width a fragment opens its heading below the top bar ${interactive ? 'after activation' : 'without JavaScript'}`, () => withPage({ viewport: { width: 390, height: 844 }, javaScriptEnabled: interactive }, async page => {
-  await visit(page, '/recipes/website#a-deep-link', interactive);
+  await visit(page, '/docs/recipes/website#a-deep-link', interactive);
   // Boxes read through the protocol, which needs no script in the page; with JavaScript the runtime scrolls once the
   // page's data has arrived
   const below = async () => {
@@ -127,7 +131,7 @@ for (const interactive of [true, false]) test(`at a phone's width a fragment ope
 }));
 
 test('the main container keeps equal top, right and bottom margins in the wide layout, and fragments clear its top border', () => withPage({}, async page => {
-  await visit(page, '/recipes/website#the-markup');
+  await visit(page, '/docs/recipes/website#the-markup');
   const read = () => page.evaluate(() => {
     const frame = document.querySelector('[data-testid="page-frame"]').getBoundingClientRect();
     const heading = document.querySelector('[data-testid="h-the-markup"]').getBoundingClientRect();
@@ -152,9 +156,9 @@ test('the main container keeps equal top, right and bottom margins in the wide l
 test('in landscape the sidebar and its rail keep their controls clear of the left safe area', () => withPage({ viewport: { width: 874, height: 390 } }, async page => {
   const cdp = await page.context().newCDPSession(page);
   await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: { left: 60, right: 60, top: 0, bottom: 21 } });
-  await visit(page, '/recipes/combobox');
+  await visit(page, '/docs/recipes/combobox');
   const sidebar = await page.getByTestId('sidebar-shown').boundingBox();
-  const link = await page.locator('[data-testid="sidebar-shown"] a[href="/recipes/combobox"]').boundingBox();
+  const link = await page.locator('[data-testid="sidebar-shown"] a[href="/docs/recipes/combobox"]').boundingBox();
   const heading = await page.locator('h1').boundingBox();
   expect([link.x >= 60, Math.round(sidebar.width), heading.x - (sidebar.x + sidebar.width) < 60]).toEqual([true, 266 + 60, true]);
   await page.getByTestId('sidebar-hide').click();
@@ -164,7 +168,7 @@ test('in landscape the sidebar and its rail keep their controls clear of the lef
 
 test('the sidebar can be shown after a full reload with it hidden', () => withPage({}, async page => {
   const { app } = JSON.parse(readFileSync(resolve(dist, '.exact-build.json'), 'utf8'));
-  await visit(page, '/start');
+  await visit(page, '/docs/start');
   await page.getByTestId('sidebar-hide').click();
   await page.waitForFunction(key => localStorage.getItem(key) === 'false', releaseStatePrefix(app.id) + 'sidebar');
   await page.reload();
@@ -176,7 +180,7 @@ test('the sidebar can be shown after a full reload with it hidden', () => withPa
   });
   await page.getByTestId('nav-recipeWebsite').click();
   await page.getByTestId('h-a-deep-link').waitFor();
-  expect(new URL(page.url()).pathname).toBe('/recipes/website');
+  expect(new URL(page.url()).pathname).toBe('/docs/recipes/website');
 }));
 
 test('hiding and showing the sidebar keeps rail icons on-screen, avoids sidebar-rail overlap, stays behind the frame, and moves the article monotonically', async () => {
@@ -213,7 +217,7 @@ test('hiding and showing the sidebar keeps rail icons on-screen, avoids sidebar-
   };
 
   await withPage({}, async page => {
-    await visit(page, '/start');
+    await visit(page, '/docs/start');
     const close = await sampleMotion(
       page,
       () => page.getByTestId('sidebar-hide').click(),
@@ -238,7 +242,7 @@ test('hiding and showing the sidebar keeps rail icons on-screen, avoids sidebar-
   });
 
   await withPage({ reducedMotion: 'reduce' }, async page => {
-    await visit(page, '/start');
+    await visit(page, '/docs/start');
     await page.getByTestId('sidebar-hide').click();
     await page.waitForFunction(() => Math.round(document.querySelector('[data-testid="page-frame"]').getBoundingClientRect().left) === 56);
     const runningLayout = await page.evaluate(() => document.getAnimations().filter(a => a.id === 'exact-layout-move').length);
@@ -286,7 +290,7 @@ test('toggling the sidebar keeps the page frame pinned when scrolled, avoids nar
     ['narrow-1000', { width: 1000, height: 900 }, 0],
   ]) {
     await withPage({ viewport }, async page => {
-      await visit(page, '/start');
+      await visit(page, '/docs/start');
       if (scrollY) await page.evaluate(y => window.scrollTo(0, y), scrollY);
       const close = await sampleFrame(
         page,
@@ -313,7 +317,7 @@ test('toggling the sidebar keeps the page frame pinned when scrolled, avoids nar
 
   // Reloading with the sidebar hidden paints the frame and article in their collapsed places before hydration.
   await withPage({}, async page => {
-    await visit(page, '/start');
+    await visit(page, '/docs/start');
     await page.getByTestId('sidebar-hide').click();
     await page.waitForFunction(() => Math.round(document.querySelector('[data-testid="page-frame"]').getBoundingClientRect().left) === 56);
     const release = Promise.withResolvers();
@@ -322,7 +326,7 @@ test('toggling the sidebar keeps the page frame pinned when scrolled, avoids nar
       await route.continue();
     });
     try {
-      await page.goto(origin + '/start', { waitUntil: 'domcontentloaded' });
+      await page.goto(origin + '/docs/start', { waitUntil: 'domcontentloaded' });
       const prepaint = await page.evaluate(() => ({
         booted: document.getElementById('exact-root').hasAttribute('data-boot-ms'),
         frameLeft: Math.round(document.querySelector('[data-testid="page-frame"]').getBoundingClientRect().left),
@@ -343,7 +347,7 @@ test('toggling the sidebar keeps the page frame pinned when scrolled, avoids nar
 });
 
 test("a sidebar group's chevron sits at the right end of its row, after a one-line title too", () => withPage({}, async page => {
-  await visit(page, '/reference/contract-grammar');
+  await visit(page, '/docs/reference/contract-grammar');
   const rows = await page.locator('[data-testid^="nav-toggle-"]').evaluateAll(toggles => toggles.map(toggle =>
     [toggle.previousElementSibling.textContent, Math.round(toggle.parentElement.getBoundingClientRect().right - toggle.getBoundingClientRect().right)]));
   expect(rows.map(([title]) => title)).toContain('Exact developer reference');
@@ -352,7 +356,7 @@ test("a sidebar group's chevron sits at the right end of its row, after a one-li
 
 test("a sidebar group's row highlights end to end under the pointer, chevron included, in light and dark", async () => {
   for (const colorScheme of ['light', 'dark']) await withPage({ colorScheme }, async page => {
-    await visit(page, '/learn/contract-for-humans');
+    await visit(page, '/docs/learn/contract-for-humans');
     const pixel = (x, y) => page.screenshot({ clip: { x, y, width: 1, height: 1 } });
     // The guide this page belongs to is the selected row; the other is not.
     for (const route of ['contractForHumans', 'contractForAgents']) {
@@ -376,7 +380,7 @@ test("a sidebar group's row highlights end to end under the pointer, chevron inc
 });
 
 test("a sidebar group's title and chevron each show a focus ring from the keyboard", () => withPage({}, async page => {
-  await visit(page, '/learn/contract-for-humans');
+  await visit(page, '/docs/learn/contract-for-humans');
   await page.getByTestId('nav-contractForAgents').focus();
   const rings = [];
   for (const id of ['nav-contractForAgents', 'nav-toggle-contractForAgents']) {
@@ -404,14 +408,14 @@ test('the sidebar divider sits centered between the section tabs and the navigat
   }, prefix);
 
   await withPage({}, async page => {
-    for (const path of ['/reference/contract-grammar', '/start']) {
+    for (const path of ['/docs/reference/contract-grammar', '/docs/start']) {
       await visit(page, path);
       expect([path, await gaps(page, '')]).toEqual([path, [10, 10]]);
     }
   });
 
   await withPage({ viewport: { width: 390, height: 844 } }, async page => {
-    await visit(page, '/reference/contract-grammar');
+    await visit(page, '/docs/reference/contract-grammar');
     await page.getByTestId('menu').click();
     await page.getByTestId('site-menu').waitFor({ state: 'visible' });
     expect(await gaps(page, 'menu-')).toEqual([10, 10]);
@@ -429,7 +433,7 @@ for (const interactive of [false, true]) {
   for (const width of [WIDE - 1, WIDE, WIDE + 1, ROOMY - 1, ROOMY, ROOMY + 1]) {
     test(`navigation and page actions are visible at ${width}px ${interactive ? 'after activation' : 'before JavaScript'}`, () =>
       withPage({ viewport: { width, height: 900 }, javaScriptEnabled: interactive }, async page => {
-        await visit(page, '/recipes/website', interactive);
+        await visit(page, '/docs/recipes/website', interactive);
         const nav = page.getByTestId(width >= WIDE ? 'sidebar-shown' : 'menu');
         const actions = page.getByTestId(width >= ROOMY ? 'toc' : 'page-actions');
         for (const control of [nav, actions]) {
@@ -441,7 +445,7 @@ for (const interactive of [false, true]) {
         if (interactive && width < WIDE) {
           await nav.click();
           await page.getByTestId('menu-nav-startHere').click();
-          expect(new URL(page.url()).pathname).toBe('/start');
+          expect(new URL(page.url()).pathname).toBe('/docs/start');
         }
       }));
   }
@@ -455,7 +459,7 @@ test('copying delivers the onboarding prompt and the current article after navig
       value: { writeText: text => { window.clipboardWrites.push(text); return Promise.resolve(); } },
     });
   });
-  await visit(page, '/start');
+  await visit(page, '/docs/start');
   await page.getByTestId('agent-prompt-copy').click();
   await page.waitForFunction(() => window.clipboardWrites.length === 1);
   const prompt = await page.evaluate(() => window.clipboardWrites[0]);
@@ -488,10 +492,10 @@ test('after a link opens another page, also from the 404 page, and after Back, e
     await visit(page, path);
     const direct = await headTags(page);
     await page.getByTestId('nav-recipeWebsite').click();
-    await page.waitForURL('**/recipes/website');
+    await page.waitForURL('**/docs/recipes/website');
     return direct;
   };
-  await visit(page, '/recipes/website');
+  await visit(page, '/docs/recipes/website');
   const website = await headTags(page);
   const home = await openWebsiteFrom('/');
   expect(await headBecomes(page, website)).toEqual(website);
@@ -503,18 +507,18 @@ test('after a link opens another page, also from the 404 page, and after Back, e
 }));
 
 test('a late failed answer for a page the reader left and opened again does not take its head tags away', () => withPage({}, async page => {
-  await visit(page, '/recipes/website');
+  await visit(page, '/docs/recipes/website');
   const website = await headTags(page);
   let answerFirst, firstAnswered;
   const released = new Promise(resolve => { answerFirst = resolve; });
   const answered = new Promise(resolve => { firstAnswered = resolve; });
-  await page.route('**/assets/head/recipes/website.json', async route => {
+  await page.route('**/assets/head/docs/recipes/website.json', async route => {
     await released;
     await route.fulfill({ status: 503 });
     firstAnswered();
   }, { times: 1 });
   await visit(page, '/');
-  for (const [testId, path] of [['nav-recipeWebsite', '/recipes/website'], ['nav-startHere', '/start'], ['nav-recipeWebsite', '/recipes/website']]) {
+  for (const [testId, path] of [['nav-recipeWebsite', '/docs/recipes/website'], ['nav-startHere', '/docs/start'], ['nav-recipeWebsite', '/docs/recipes/website']]) {
     await page.getByTestId(testId).click();
     await page.waitForURL(`**${path}`);
   }
@@ -527,7 +531,7 @@ test('a late failed answer for a page the reader left and opened again does not 
 
 test('small labels have at least 4.5:1 contrast in light and dark (WCAG 1.4.3)', async () => {
   for (const colorScheme of ['light', 'dark']) await withPage({ colorScheme }, async page => {
-    await visit(page, '/recipes/website');
+    await visit(page, '/docs/recipes/website');
     const ratios = labels => page.evaluate(labels => {
       const channel = value => (value /= 255) <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
       const luminance = css => { const [r, g, b] = css.match(/[\d.]+/g).map(Number); return 0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b); };
@@ -554,7 +558,7 @@ test('small labels have at least 4.5:1 contrast in light and dark (WCAG 1.4.3)',
 });
 
 test('the theme buttons are at least 24 by 24 px before the footer scrolls into view (WCAG 2.5.8)', () => withPage({}, async page => {
-  await visit(page, '/start-site');
+  await visit(page, '/docs/start-site');
   const small = await page.locator('[data-testid^="theme-"]').evaluateAll(buttons => buttons
     .map(button => [button.dataset.testid, button.getBoundingClientRect()])
     .filter(([, box]) => box.width < 24 || box.height < 24)
@@ -570,12 +574,12 @@ test('the release theme agrees with the scheme before and after boot', () => wit
 
   async function check(choice, scheme) {
     await page.route('**/*.js', route => route.abort());
-    await visit(page, '/start', false);
+    await visit(page, '/docs/start', false);
     expect(await page.locator('#exact-root').getAttribute('data-boot-ms')).toBeNull();
     expect(await page.evaluate(() => document.documentElement.style.colorScheme)).toBe(scheme);
     await page.unroute('**/*.js');
 
-    await visit(page, '/start');
+    await visit(page, '/docs/start');
     expect(await page.getByTestId(`theme-${choice}`).getAttribute('aria-checked')).toBe('true');
     expect(await page.evaluate(() => document.documentElement.style.colorScheme)).toBe(scheme);
   }
@@ -614,7 +618,7 @@ test('a late Copy markdown answer copies nothing after a later copy or a page ch
     await (await answered).finished();
     await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
   };
-  await visit(page, '/start');
+  await visit(page, '/docs/start');
 
   const beforeCopy = await askMarkdown();
   await page.getByTestId('agent-prompt-copy').click();
@@ -633,12 +637,12 @@ test('a late Copy markdown answer copies nothing after a later copy or a page ch
 
 for (const kind of ['table of contents', 'permalink']) {
   test(`${kind} URLs retain their article without JavaScript`, () => withPage({ javaScriptEnabled: false }, async page => {
-    await visit(page, '/recipes/website', false);
+    await visit(page, '/docs/recipes/website', false);
     const link = kind === 'table of contents'
       ? page.getByTestId('toc').locator('a').filter({ hasText: 'A deep link' })
       : page.getByTestId('h-a-deep-link').locator('..').getByRole('link', { name: 'Link to this section' });
     const href = await link.evaluate(a => a.href);
-    expect(new URL(href).pathname).toBe('/recipes/website');
+    expect(new URL(href).pathname).toBe('/docs/recipes/website');
     const opened = await page.context().newPage();
     await opened.goto(href);
     await headingInView(opened);
@@ -648,7 +652,7 @@ for (const kind of ['table of contents', 'permalink']) {
 
 for (const width of [800, 1440]) {
   test(`the search shortcut works with the sidebar hidden at ${width}px`, () => withPage({ viewport: { width, height: 900 } }, async page => {
-    await visit(page, '/start');
+    await visit(page, '/docs/start');
     if (width === 1440) await page.getByTestId('sidebar-hide').click();
     await page.keyboard.press('ControlOrMeta+k');
     await page.getByTestId('search-input').waitFor({ state: 'visible' });
@@ -657,7 +661,7 @@ for (const width of [800, 1440]) {
 }
 
 test('published Markdown feedback follows the app policy', async () => {
-  const response = await fetch(origin + '/start', { headers: { Accept: 'text/markdown' } });
+  const response = await fetch(origin + '/docs/start', { headers: { Accept: 'text/markdown' } });
   expect(response.headers.get('content-type')).toContain('text/markdown');
   const instructions = (await response.text()).match(/<AgentInstructions>([\s\S]*?)<\/AgentInstructions>/)?.[1] ?? '';
   expect(instructions).toContain('bun exact.mjs feedback status');
@@ -687,11 +691,13 @@ test('the home page copies the instruction to read the repository guide, and the
   expect(guide).toContain('https://github.com/expo/exact/blob/main/docs/start-here.md');
 
   const setup = page.getByTestId('setup');
+  const setupPrompt = readSetupPrompt();
   expect(await setup.getByTestId('setup-prompt').count()).toBe(1);
+  expect(await setup.getByTestId('setup-prompt').textContent()).toBe(setupPrompt.split('\n\n').slice(0, 3).join('\n\n'));
   expect(await setup.getByTestId('setup-prompt-full').count()).toBe(0);
   await setup.getByTestId('copy').click();
   await page.waitForFunction(previous => window.copiedText !== previous, guide);
-  expect(await page.evaluate(() => window.copiedText)).toBe(readSetupPrompt());
+  expect(await page.evaluate(() => window.copiedText)).toBe(setupPrompt);
 }));
 
 registerAgentPillTests({ visit, withPage });
@@ -707,16 +713,16 @@ test('without JavaScript the setup prompt links to the home page\'s Markdown, wh
 }));
 
 test('the prompt follows every introductory paragraph', () => withPage({}, async page => {
-  await visit(page, '/recipes/porting-and-release');
+  await visit(page, '/docs/recipes/porting-and-release');
   const last = page.getByText('What ships.', { exact: true });
   await last.waitFor();
   expect(await last.evaluate(e => !!(e.compareDocumentPosition(document.querySelector('[data-testid="agent-prompt-copy"]')) & Node.DOCUMENT_POSITION_FOLLOWING))).toBe(true);
 }));
 
-for (const path of ['/start?from=https%3A%2F%2Fevil.example%2Flogin', '/recipes/website?from=%2Fstart-here']) {
+for (const path of ['/docs/start?from=https%3A%2F%2Fevil.example%2Flogin', '/docs/recipes/website?from=%2Fstart-here']) {
   test(`the redirect banner rejects an unrelated source on ${path}`, () => withPage({}, async page => {
     await visit(page, path);
-    await page.getByRole('heading', { level: 1, name: path.startsWith('/start') ? 'Start here: building an app with Exact' : 'Recipe: a website', exact: true }).waitFor();
+    await page.getByRole('heading', { level: 1, name: path.startsWith('/docs/start') ? 'Start here: building an app with Exact' : 'Recipe: a website', exact: true }).waitFor();
     expect(await page.getByTestId('redirected').count()).toBe(0);
   }));
 }
@@ -727,7 +733,7 @@ test('a page module is fetched when opened, and a failed download offers to try 
   const chunk = /\/recipeWebsite-[\w-]+\.js$/, requested = [];
   page.on('request', request => { if (chunk.test(request.url())) requested.push(request.url()); });
   // A page's authored `import()` module is fetched when opened, not prepared on visit.
-  await visit(page, '/start');
+  await visit(page, '/docs/start');
   expect(await page.evaluate(() => [...document.querySelectorAll('link[rel=modulepreload]')].some(l => /\/recipeWebsite-[\w-]+\.js$/.test(l.href)))).toBe(false);
   expect(requested).toEqual([]);
   await page.route(chunk, route => route.abort('internetdisconnected'));
@@ -735,7 +741,7 @@ test('a page module is fetched when opened, and a failed download offers to try 
   await page.getByTestId('load-failed').waitFor();
   expect(requested.length).toBeGreaterThan(0);
   expect(await page.getByTestId('not-found').count()).toBe(0);
-  expect(new URL(page.url()).pathname).toBe('/recipes/website');
+  expect(new URL(page.url()).pathname).toBe('/docs/recipes/website');
   await page.unroute(chunk);
   await page.getByTestId('load-retry').click();
   await page.getByTestId('h-a-deep-link').waitFor();
@@ -743,7 +749,7 @@ test('a page module is fetched when opened, and a failed download offers to try 
 }));
 
 test('navigating to another page keeps the mounted outgoing page until the incoming page lands, without remounting stale blocks or carrying its canonical link', () => withPage({}, async page => {
-  await visit(page, '/start');
+  await visit(page, '/docs/start');
   await page.evaluate(() => scrollTo(0, 420));
   const startTitle = await page.title();
   const release = Promise.withResolvers();
@@ -766,7 +772,7 @@ test('navigating to another page keeps the mounted outgoing page until the incom
   });
   try {
     await page.getByTestId('nav-recipeWebsite').click();
-    await page.waitForURL('**/recipes/website');
+    await page.waitForURL('**/docs/recipes/website');
     await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
     expect(await page.evaluate(() => ({
       title: document.title,
@@ -791,7 +797,7 @@ test('navigating to another page keeps the mounted outgoing page until the incom
       addedBlocks: window.__addedBlocks,
     }));
     expect(afterForward.title).toStartWith('Recipe: a website');
-    expect(afterForward.canonical).toEqual([`${site.origin}/recipes/website`]);
+    expect(afterForward.canonical).toEqual([`${site.origin}/docs/recipes/website`]);
     expect(afterForward.scrollY).toBe(0);
     expect(afterForward.blocks).toBeGreaterThan(0);
     expect(afterForward.addedBlocks).toBe(afterForward.blocks);
@@ -843,7 +849,7 @@ test('the Back and Forward buttons swap directly without blank frames, restore s
     blankFrames: window.__blankFrames,
   }));
 
-  await visit(page, '/start');
+  await visit(page, '/docs/start');
   await page.evaluate(() => scrollTo(0, 420));
   await page.waitForFunction(() => scrollY === 420);
   await page.getByTestId('nav-recipeWebsite').click();
@@ -857,11 +863,11 @@ test('the Back and Forward buttons swap directly without blank frames, restore s
 
   await installCounters();
   await page.goBack();
-  await page.waitForFunction(() => location.pathname === '/recipes/website' && !!document.querySelector('[data-testid="h-a-deep-link"]') && scrollY === 260);
+  await page.waitForFunction(() => location.pathname === '/docs/recipes/website' && !!document.querySelector('[data-testid="h-a-deep-link"]') && scrollY === 260);
   const backToWebsite = await readState();
   expect(backToWebsite).toMatchObject({
-    pathname: '/recipes/website',
-    canonical: [`${site.origin}/recipes/website`],
+    pathname: '/docs/recipes/website',
+    canonical: [`${site.origin}/docs/recipes/website`],
     scrollY: 260,
     addedBlocks: backToWebsite.blocks,
     blankFrames: 0,
@@ -870,11 +876,11 @@ test('the Back and Forward buttons swap directly without blank frames, restore s
 
   await resetCounters();
   await page.goBack();
-  await page.waitForFunction(() => location.pathname === '/start' && document.querySelector('main h1')?.textContent === 'Start here: building an app with Exact' && scrollY === 420);
+  await page.waitForFunction(() => location.pathname === '/docs/start' && document.querySelector('main h1')?.textContent === 'Start here: building an app with Exact' && scrollY === 420);
   const backToStart = await readState();
   expect(backToStart).toMatchObject({
-    pathname: '/start',
-    canonical: [`${site.origin}/start`],
+    pathname: '/docs/start',
+    canonical: [`${site.origin}/docs/start`],
     scrollY: 420,
     addedBlocks: backToStart.blocks,
     blankFrames: 0,
@@ -883,11 +889,11 @@ test('the Back and Forward buttons swap directly without blank frames, restore s
 
   await resetCounters();
   await page.goForward();
-  await page.waitForFunction(() => location.pathname === '/recipes/website' && !!document.querySelector('[data-testid="h-a-deep-link"]') && scrollY === 260);
+  await page.waitForFunction(() => location.pathname === '/docs/recipes/website' && !!document.querySelector('[data-testid="h-a-deep-link"]') && scrollY === 260);
   const forwardToWebsite = await readState();
   expect(forwardToWebsite).toMatchObject({
-    pathname: '/recipes/website',
-    canonical: [`${site.origin}/recipes/website`],
+    pathname: '/docs/recipes/website',
+    canonical: [`${site.origin}/docs/recipes/website`],
     scrollY: 260,
     addedBlocks: forwardToWebsite.blocks,
     blankFrames: 0,
@@ -904,9 +910,9 @@ test('the Back and Forward buttons swap directly without blank frames, restore s
   try {
     await page.evaluate(() => { window.__websiteH1 = document.querySelector('main h1'); window.__addedBlocks = 0; window.__blankFrames = 0; });
     await page.getByTestId('nav-startHereSite').click();
-    await page.waitForURL('**/start-site');
+    await page.waitForURL('**/docs/start-site');
     await page.goBack();
-    await page.waitForURL('**/recipes/website');
+    await page.waitForURL('**/docs/recipes/website');
     await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
     expect(await page.evaluate(() => ({
       sameH1: document.querySelector('main h1') === window.__websiteH1,
@@ -916,7 +922,7 @@ test('the Back and Forward buttons swap directly without blank frames, restore s
       blankFrames: window.__blankFrames,
     }))).toEqual({
       sameH1: true,
-      canonical: [`${site.origin}/recipes/website`],
+      canonical: [`${site.origin}/docs/recipes/website`],
       scrollY: 260,
       addedBlocks: 0,
       blankFrames: 0,
@@ -942,7 +948,7 @@ test('the Back and Forward buttons swap directly without blank frames, restore s
     await installCounters();
     await page.evaluate(() => { window.__reloadedH1 = document.querySelector('main h1'); });
     const back = page.goBack();
-    await page.waitForURL('**/start');
+    await page.waitForURL('**/docs/start');
     await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
     expect(await page.evaluate(() => ({
       sameH1: document.querySelector('main h1') === window.__reloadedH1,
@@ -960,8 +966,8 @@ test('the Back and Forward buttons swap directly without blank frames, restore s
     await page.getByRole('heading', { level: 1, name: 'Start here: building an app with Exact', exact: true }).waitFor();
     const afterReloadBack = await readState();
     expect(afterReloadBack).toMatchObject({
-      pathname: '/start',
-      canonical: [`${site.origin}/start`],
+      pathname: '/docs/start',
+      canonical: [`${site.origin}/docs/start`],
       addedBlocks: afterReloadBack.blocks,
       blankFrames: 0,
     });
@@ -973,26 +979,21 @@ test('the Back and Forward buttons swap directly without blank frames, restore s
   }
 }));
 
-test('a known moved page keeps its redirect banner', () => withPage({}, async page => {
-  await visit(page, '/start-here');
-  await page.getByTestId('redirected').waitFor();
-  expect(new URL(page.url()).pathname).toBe('/start');
-  expect(await page.getByTestId('redirected').innerText()).toContain('/start-here');
-}));
+registerDocsRouteTests({ visit, withPage, visitWithTools, headingInView, getOrigin: () => origin });
 
 test('Open in AI uses the public page or its repository source', () => withPage({}, async page => {
-  await visit(page, '/recipes/website');
+  await visit(page, '/docs/recipes/website');
   await page.getByTestId('actions').click();
   const href = await page.getByTestId('open-chatgpt').getAttribute('href');
   const prompt = new URL(href).searchParams.get('q');
-  if (site.origin) expect(prompt).toContain(site.origin + '/recipes/website.md');
+  if (site.origin) expect(prompt).toContain(site.origin + '/docs/recipes/website.md');
   else {
     expect(prompt).toContain('https://github.com/expo/exact/blob/main/docs/recipes/website.md');
   }
   expect(prompt).not.toContain('docs.exact.example');
 }));
 
-async function visitWithTools(page, path = '/start', open = visit) {
+async function visitWithTools(page, path = '/docs/start', open = visit) {
   await page.addInitScript(() => {
     window.offered = [];
     Object.defineProperty(Document.prototype, 'modelContext', {
@@ -1009,9 +1010,9 @@ async function visitWithTools(page, path = '/start', open = visit) {
   return (name, input) => page.evaluate(([name, input]) => window.offered.find(tool => tool.name === name).execute(input), [name, input]);
 }
 
-const searchHit = { objectID: '1', url: 'https://exact.expo.dev/recipes/website#a-deep-link', hierarchy: { lvl0: 'Recipes', lvl1: 'Recipe: a website', lvl2: 'A deep link' } };
+const searchHit = { objectID: '1', url: 'https://exact.expo.dev/docs/recipes/website#a-deep-link', hierarchy: { lvl0: 'Recipes', lvl1: 'Recipe: a website', lvl2: 'A deep link' } };
 const searchHeaders = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*' };
-const searchAnswer = JSON.stringify([{ title: 'Recipes > Recipe: a website > A deep link', path: '/recipes/website#a-deep-link' }]);
+const searchAnswer = JSON.stringify([{ title: 'Recipes > Recipe: a website > A deep link', path: '/docs/recipes/website#a-deep-link' }]);
 
 test('search puts the reader\'s section first, then the others by name, each page with its description or matching text', () => withPage({}, async page => {
   const hit = (objectID, path, hierarchy, more) => ({ objectID, url: `https://exact.expo.dev${path}`, hierarchy, ...more });
@@ -1020,22 +1021,22 @@ test('search puts the reader\'s section first, then the others by name, each pag
   await page.route('https://*.algolia.net/**', route => {
     requests.push(route.request().postDataJSON());
     return route.fulfill({ headers: searchHeaders, json: { hits: [
-      hit('1', '/recipes/game#the-loop', { ...game, lvl2: 'The loop' }, { description: 'A starter game that plays.' }),
-      hit('2', '/learn/contract-for-humans', { lvl0: 'Learn', lvl1: 'Contract: a guide for humans' }, {
+      hit('1', '/docs/recipes/game#the-loop', { ...game, lvl2: 'The loop' }, { description: 'A starter game that plays.' }),
+      hit('2', '/docs/learn/contract-for-humans', { lvl0: 'Learn', lvl1: 'Contract: a guide for humans' }, {
         description: 'The language of an Exact app.', _snippetResult: { content: { value: 'a \u0001game\u0002 loop' } } }),
-      hit('3', '/reference/game-pitfalls', { lvl0: 'Reference', lvl1: 'Pitfalls when writing Exact games' }, { _snippetResult: { content: { value: 'run new &lt;path&gt; --game' } } }),
-      hit('4', '/recipes/game', game, { description: 'A starter game that plays.' }),
+      hit('3', '/docs/reference/game-pitfalls', { lvl0: 'Reference', lvl1: 'Pitfalls when writing Exact games' }, { _snippetResult: { content: { value: 'run new &lt;path&gt; --game' } } }),
+      hit('4', '/docs/recipes/game', game, { description: 'A starter game that plays.' }),
     ] } });
   });
-  await visit(page, '/reference/game-pitfalls');
+  await visit(page, '/docs/reference/game-pitfalls');
   await page.keyboard.press('ControlOrMeta+k');
   await page.getByTestId('search-input').fill('game');
   await page.getByTestId('search-hit-3-page').waitFor();
   expect(requests.at(-1)).toMatchObject({ optionalFilters: ['section:"Reference"', 'mainSection:"Reference"'], sumOrFiltersScores: true });
   expect(await page.locator('[role="group"][data-testid^="search-section-"]').evaluateAll(groups => groups.map(group => group.getAttribute('aria-label')))).toEqual(['Reference', 'Home › Recipes', 'Learn']);
-  expect(await page.getByTestId('search-hit-1-page').getAttribute('href')).toBe('/recipes/game');
+  expect(await page.getByTestId('search-hit-1-page').getAttribute('href')).toBe('/docs/recipes/game');
   expect(await page.getByTestId('search-hit-1-page').innerText()).toContain('A starter game that plays.');
-  expect(await page.getByTestId('search-hit-1').getAttribute('href')).toBe('/recipes/game#the-loop');
+  expect(await page.getByTestId('search-hit-1').getAttribute('href')).toBe('/docs/recipes/game#the-loop');
   expect(await page.getByTestId('search-hit-2-page').innerText()).toContain('a game loop');
   expect(await page.getByTestId('search-hit-3-page').innerText()).toContain('run new <path> --game');
 }));
@@ -1043,7 +1044,7 @@ test('search puts the reader\'s section first, then the others by name, each pag
 // Closing the dialog returns the focus to the button that opened it, where the browser finishes an Enter the app did
 // not claim and opens the dialog again. The keyboard opens Search first, so that the button has the focus.
 test('Enter on a search hit, and a click on one, open its page and leave Search closed', () => withPage({}, async page => {
-  await visit(page, '/recipes/combobox');
+  await visit(page, '/docs/recipes/combobox');
   const searchOpen = () => page.evaluate(() => document.getElementById('search').open);
   await page.getByTestId('search-open').focus();
   await page.keyboard.press('Enter');
@@ -1068,20 +1069,20 @@ test('a page offers its tools to a browser\'s agent, and each tool answers a cal
   expect(await call('search_docs', { query: 'deep link', limit: 3 })).toMatchObject({
     outcome: 'ok', value: searchAnswer });
   expect((await call('get_page_markdown', { path: '', section: '' })).value).toStartWith('# Start here: building an app with Exact');
-  expect((await call('get_page_markdown', { path: `${site.origin || origin}/recipes/website.md`, section: 'a deep link' })).value).toStartWith('# Recipe: a website\n## A deep link');
-  expect(JSON.parse((await call('get_page_info', { path: '/recipes/website/' })).value)).toMatchObject({
-    path: '/recipes/website', title: 'Recipe: a website', modificationDate: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/),
+  expect((await call('get_page_markdown', { path: `${site.origin || origin}/docs/recipes/website.md`, section: 'a deep link' })).value).toStartWith('# Recipe: a website\n## A deep link');
+  expect(JSON.parse((await call('get_page_info', { path: '/docs/recipes/website/' })).value)).toMatchObject({
+    path: '/docs/recipes/website', title: 'Recipe: a website', modificationDate: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/),
     headings: expect.arrayContaining([{ level: 2, text: 'A deep link' }]) });
   expect((await call('get_site_overview', {})).value).toBe(readFileSync(resolve(dist, 'llms.txt'), 'utf8'));
   expect(JSON.parse((await call('list_sections', { area: '', section: '' })).value).map(area => area.area)).toEqual(['home', 'learn', 'reference']);
   expect(JSON.parse((await call('list_sections', { area: 'home', section: 'Get started' })).value)[0]).toEqual({
-    section: 'Get started', title: 'Start here: building an app with Exact', path: '/start' });
+    section: 'Get started', title: 'Start here: building an app with Exact', path: '/docs/start' });
   expect(await call('get_page_markdown', { path: '/no-such-page', section: '' })).toMatchObject({ outcome: 'failed', value: expect.stringContaining('No page is at /no-such-page') });
 
-  expect(await call('navigate_page', { path: '/recipes/website' })).toMatchObject({ outcome: 'ok', value: 'Opened /recipes/website.' });
+  expect(await call('navigate_page', { path: '/docs/recipes/website' })).toMatchObject({ outcome: 'ok', value: 'Opened /docs/recipes/website.' });
   await page.getByTestId('h-a-deep-link').waitFor();
   expect(await call('navigate_page', { path: '/no-such-page' })).toMatchObject({ outcome: 'failed' });
-  expect(new URL(page.url()).pathname).toBe('/recipes/website');
+  expect(new URL(page.url()).pathname).toBe('/docs/recipes/website');
 }));
 
 test('a WebMCP search retries the same request after a transient failure', () => withPage({}, async page => {
@@ -1108,10 +1109,10 @@ test('a table-of-contents link scrolls to its heading while a WebMCP search wait
   let asked;
   const searching = new Promise(resolve => { asked = resolve; });
   await page.route('https://*.algolia.net/**', () => asked());
-  const call = await visitWithTools(page, '/recipes/website');
+  const call = await visitWithTools(page, '/docs/recipes/website');
   call('search_docs', { query: 'deep link', limit: 3 }).catch(() => {});
   await searching;
-  await page.locator('[data-testid="toc"] a[href="/recipes/website#a-deep-link"]').click();
+  await page.locator('[data-testid="toc"] a[href="/docs/recipes/website#a-deep-link"]').click();
   await headingInView(page);
   expect(new URL(page.url()).hash).toBe('#a-deep-link');
 }));
@@ -1125,7 +1126,7 @@ test('WebMCP search and section tools explain invalid inputs', () => withPage({}
 }));
 
 test('WebMCP reads headings after an inline code span that starts with three backticks', () => withPage({}, async page => {
-  const path = '/reference/developer/generate-typescript-data-source-types';
+  const path = '/docs/reference/developer/generate-typescript-data-source-types';
   const call = await visitWithTools(page, path);
   const info = await call('get_page_info', { path });
   const section = await call('get_page_markdown', { path, section: 'Notifications' });
@@ -1144,7 +1145,7 @@ test('WebMCP page info uses metadata and headings from one build', () => withPag
   const call = await visitWithTools(page);
   const pages = JSON.parse(readFileSync(resolve(import.meta.dir, '../content/pages.json'), 'utf8'));
   const { title, description, updated } = pages.find(page => page.route === 'recipeWebsite');
-  const result = await call('get_page_info', { path: '/recipes/website' });
+  const result = await call('get_page_info', { path: '/docs/recipes/website' });
   expect(result.outcome).toBe('ok');
   expect(JSON.parse(result.value)).toMatchObject({
     title, description, modificationDate: updated,
@@ -1167,7 +1168,7 @@ test('WebMCP rereads section offsets when a deployment replaces the Markdown', (
   });
   await page.route('**/assets/markdown/recipeWebsite.md', route => route.fulfill({ body }));
   const call = await visitWithTools(page);
-  expect(await call('get_page_markdown', { path: '/recipes/website', section: 'A setting' })).toMatchObject({
+  expect(await call('get_page_markdown', { path: '/docs/recipes/website', section: 'A setting' })).toMatchObject({
     outcome: 'ok', value: '# A newer recipe\n## A setting\n\nNew text.',
   });
   expect(requests).toEqual([
@@ -1186,12 +1187,12 @@ test('WebMCP navigation is a consequential write', () => withPage({}, async page
 test('WebMCP navigation resolves paths against the published pages', () => withPage({}, async page => {
   const call = await visitWithTools(page);
   const cases = [
-    ['/recipes/website/#a-deep-link', 'ok', 'Opened /recipes/website.', '/recipes/website#a-deep-link'],
-    ['', 'ok', 'Opened /recipes/website.', '/recipes/website#a-deep-link'],
-    ['/start-here', 'ok', 'Opened /start.', '/start'],
-    ['/_components', 'failed', expect.stringContaining('No page is at /_components.'), '/start'],
-    ['#a-deep-link', 'failed', expect.stringContaining('path must start with'), '/start'],
-    [`${site.origin || origin}/recipes/website.md#a-deep-link`, 'ok', 'Opened /recipes/website.', '/recipes/website#a-deep-link'],
+    ['/docs/recipes/website/#a-deep-link', 'ok', 'Opened /docs/recipes/website.', '/docs/recipes/website#a-deep-link'],
+    ['', 'ok', 'Opened /docs/recipes/website.', '/docs/recipes/website#a-deep-link'],
+    ['/start-here', 'ok', 'Opened /docs/start.', '/docs/start'],
+    ['/_components', 'failed', expect.stringContaining('No page is at /_components.'), '/docs/start'],
+    ['#a-deep-link', 'failed', expect.stringContaining('path must start with'), '/docs/start'],
+    [`${site.origin || origin}/docs/recipes/website.md#a-deep-link`, 'ok', 'Opened /docs/recipes/website.', '/docs/recipes/website#a-deep-link'],
   ];
   for (const [path, outcome, value, location] of cases) {
     expect(await call('navigate_page', { path })).toMatchObject({ outcome, value });
@@ -1202,27 +1203,27 @@ test('WebMCP navigation resolves paths against the published pages', () => withP
 
 test('WebMCP accepts uppercase URL schemes on the docs origin', () => withPage({}, async page => {
   const call = await visitWithTools(page);
-  const path = `${site.origin || origin}/start`.replace(/^https?:/, scheme => scheme.toUpperCase());
+  const path = `${site.origin || origin}/docs/start`.replace(/^https?:/, scheme => scheme.toUpperCase());
   expect(await call('get_page_info', { path })).toMatchObject({ outcome: 'ok' });
   expect(await call('get_page_markdown', { path, section: '' })).toMatchObject({ outcome: 'ok' });
   expect(await call('navigate_page', { path })).toMatchObject({ outcome: 'ok' });
-  expect(await call('navigate_page', { path: 'HTTPS://example.invalid/start' })).toMatchObject({
+  expect(await call('navigate_page', { path: 'HTTPS://example.invalid/docs/start' })).toMatchObject({
     outcome: 'failed', value: expect.stringContaining('path must start with'),
   });
 }));
 
 test('WebMCP same-visit navigation keeps the helpful vote and active heading', () => withPage({}, async page => {
-  const call = await visitWithTools(page, '/recipes/website');
+  const call = await visitWithTools(page, '/docs/recipes/website');
   await page.getByTestId('helpful-yes').click();
   const active = page.getByTestId('toc-active');
   const heading = await active.getAttribute('href');
-  expect(await call('navigate_page', { path: '' })).toMatchObject({ outcome: 'ok', value: 'Opened /recipes/website.' });
+  expect(await call('navigate_page', { path: '' })).toMatchObject({ outcome: 'ok', value: 'Opened /docs/recipes/website.' });
   expect(await page.evaluate(() => ({
     vote: document.querySelector('[data-testid="helpful-thanks"]')?.textContent,
     heading: document.querySelector('[data-testid="toc-active"]')?.getAttribute('href'),
   }))).toEqual({ vote: 'Thanks for the feedback.', heading });
 
-  expect(await call('navigate_page', { path: '/recipes/website#a-deep-link' })).toMatchObject({ outcome: 'ok' });
+  expect(await call('navigate_page', { path: '/docs/recipes/website#a-deep-link' })).toMatchObject({ outcome: 'ok' });
   await headingInView(page);
   expect(await page.getByTestId('helpful-thanks').textContent()).toBe('Thanks for the feedback.');
 }));
@@ -1232,12 +1233,12 @@ const websiteChunk = /\/recipeWebsite-[\w-]+\.js$/;
 test('WebMCP navigation retries the current page after a failed download', () => withPage({}, async page => {
   await page.route(websiteChunk, route => route.abort('internetdisconnected'));
   const call = await visitWithTools(page);
-  const input = { path: '/recipes/website' };
+  const input = { path: '/docs/recipes/website' };
   const result = await call('navigate_page', input);
   await page.getByTestId('load-failed').waitFor();
-  expect(result).toMatchObject({ outcome: 'failed', value: 'The page at /recipes/website did not load.' });
+  expect(result).toMatchObject({ outcome: 'failed', value: 'The page at /docs/recipes/website did not load.' });
   await page.unroute(websiteChunk);
-  expect(await call('navigate_page', input)).toMatchObject({ outcome: 'ok', value: 'Opened /recipes/website.' });
+  expect(await call('navigate_page', input)).toMatchObject({ outcome: 'ok', value: 'Opened /docs/recipes/website.' });
   await page.getByTestId('h-a-deep-link').waitFor();
 }));
 
@@ -1251,14 +1252,14 @@ test('WebMCP navigation reports a pending current-page download that fails', () 
   try {
     await visitWithTools(page);
     await page.getByTestId('nav-recipeWebsite').click();
-    await page.waitForURL('**/recipes/website');
+    await page.waitForURL('**/docs/recipes/website');
     const invocation = await page.evaluateHandle(() => ({
-      result: window.offered.find(tool => tool.name === 'navigate_page').execute({ path: '/recipes/website#a-deep-link' }),
+      result: window.offered.find(tool => tool.name === 'navigate_page').execute({ path: '/docs/recipes/website#a-deep-link' }),
     }));
-    await page.waitForURL('**/recipes/website#a-deep-link');
+    await page.waitForURL('**/docs/recipes/website#a-deep-link');
     release.resolve();
     expect(await invocation.evaluate(({ result }) => result)).toMatchObject({
-      outcome: 'failed', value: 'The page at /recipes/website did not load.',
+      outcome: 'failed', value: 'The page at /docs/recipes/website did not load.',
     });
     await page.getByTestId('load-failed').waitFor();
   } finally {
@@ -1275,13 +1276,13 @@ test('WebMCP navigation to a fragment just after the tools register ends at its 
     Object.defineProperty(Document.prototype, 'modelContext', {
       configurable: true,
       value: { registerTool: tool => {
-        if (tool.name === 'navigate_page') window.navigated = new Promise(done => setTimeout(() => done(tool.execute({ path: '/recipes/website#a-deep-link' }))));
+        if (tool.name === 'navigate_page') window.navigated = new Promise(done => setTimeout(() => done(tool.execute({ path: '/docs/recipes/website#a-deep-link' }))));
         return Promise.resolve();
       } },
     });
   });
-  await visit(page, '/start');
-  expect(await page.evaluate(() => window.navigated)).toMatchObject({ outcome: 'ok', value: 'Opened /recipes/website.' });
+  await visit(page, '/docs/start');
+  expect(await page.evaluate(() => window.navigated)).toMatchObject({ outcome: 'ok', value: 'Opened /docs/recipes/website.' });
   await headingInView(page);
 }));
 
@@ -1299,8 +1300,8 @@ test('WebMCP navigation stays unavailable when the search dialog closes and open
     await new Promise(requestAnimationFrame);
     return dialog.open;
   })).toBe(true);
-  expect(await navigate.evaluate(execute => execute({ path: '/recipes/website' }))).toMatchObject({ outcome: 'refused', reason: 'unavailable' });
-  expect(new URL(page.url()).pathname).toBe('/start');
+  expect(await navigate.evaluate(execute => execute({ path: '/docs/recipes/website' }))).toMatchObject({ outcome: 'refused', reason: 'unavailable' });
+  expect(new URL(page.url()).pathname).toBe('/docs/start');
 }));
 
 test('WebMCP navigation is unavailable while the search dialog is modal', () => withPage({}, async page => {
@@ -1308,20 +1309,20 @@ test('WebMCP navigation is unavailable while the search dialog is modal', () => 
   const navigate = await page.evaluateHandle(() => window.offered.find(tool => tool.name === 'navigate_page').execute);
   await page.keyboard.press('ControlOrMeta+k');
   await page.getByTestId('search-input').waitFor({ state: 'visible' });
-  const result = await navigate.evaluate(execute => execute({ path: '/recipes/website' }));
+  const result = await navigate.evaluate(execute => execute({ path: '/docs/recipes/website' }));
   expect(result).toMatchObject({ outcome: 'refused', reason: 'unavailable' });
   expect(await page.evaluate(() => window.offered.some(tool => tool.name === 'navigate_page'))).toBe(false);
-  expect(new URL(page.url()).pathname).toBe('/start');
+  expect(new URL(page.url()).pathname).toBe('/docs/start');
 
   await page.keyboard.press('Escape');
   await page.waitForFunction(() => window.offered.some(tool => tool.name === 'navigate_page'));
-  expect(await call('navigate_page', { path: '/recipes/website' })).toMatchObject({ outcome: 'ok' });
+  expect(await call('navigate_page', { path: '/docs/recipes/website' })).toMatchObject({ outcome: 'ok' });
   await page.getByTestId('h-a-deep-link').waitFor();
 }));
 
 for (const mode of ['default', '--loopback', '--lan']) {
   test(`start serves the published site on the requested port (${mode})`, async () => {
-    const fixture = mkdtempSync(resolve(import.meta.dir, '../../../target/docs-start-'));
+    mkdirSync(resolve(import.meta.dir, '../../../target'), { recursive: true }); const fixture = mkdtempSync(resolve(import.meta.dir, '../../../target/docs-start-'));
     let child;
     try {
       cpSync(resolve(import.meta.dir, '..'), fixture, { recursive: true, preserveTimestamps: true, filter: path => !path.split('/').some(part => ['node_modules', 'target', '.exact'].includes(part)) });
@@ -1348,7 +1349,7 @@ for (const mode of ['default', '--loopback', '--lan']) {
       const index = await fetch(url + '/llms.txt');
       expect(index.status).toBe(200);
       expect(await index.text()).toContain('# Exact Docs');
-      expect((await fetch(url + '/start.md')).headers.get('content-type')).toContain('text/markdown');
+      expect((await fetch(url + '/docs/start.md')).headers.get('content-type')).toContain('text/markdown');
       const lan = Object.values(networkInterfaces()).flat().find(a => a && !a.internal && a.family === 'IPv4');
       if (!lan) throw new Error('the LAN binding check needs a non-loopback IPv4 interface');
       const response = await fetch(`http://${lan.address}:${new URL(url).port}/llms.txt`, { signal: AbortSignal.timeout(2000) }).catch(() => null);
@@ -1367,8 +1368,8 @@ for (const mode of ['default', '--loopback', '--lan']) {
 }
 
 for (const [from, label, path, title] of [
-  ['/recipes/permissions', 'error alert', '/recipes/error-alert', 'Recipe: tell the person something failed'],
-  ['/recipes/app-json', 'Release', '/recipes/porting-and-release', 'Recipe: porting an app, a release build, splitting the work'],
+  ['/docs/recipes/permissions', 'error alert', '/docs/recipes/error-alert', 'Recipe: tell the person something failed'],
+  ['/docs/recipes/app-json', 'Release', '/docs/recipes/porting-and-release', 'Recipe: porting an app, a release build, splitting the work'],
 ]) {
   test(`the short recipe label ${label} opens its titled page`, () => withPage({}, async page => {
     await visit(page, from);
@@ -1378,7 +1379,7 @@ for (const [from, label, path, title] of [
   }));
 }
 
-for (const path of ['/', '/recipes/website', '/learn/website-recipe', '/_components']) {
+for (const path of ['/', '/docs/recipes/website', '/learn/website-recipe', '/_components']) {
   test(`no link on ${path} takes the accent colour or an underline on hover`, () => withPage({}, async page => {
     await visit(page, path);
     const devtools = await page.context().newCDPSession(page);
@@ -1452,39 +1453,30 @@ test('analytics posts page views, home page clicks and section views, and page v
   await page.getByTestId('for-agents').scrollIntoViewIfNeeded();
   await until(() => named(seen, 'home_section_view').some(p => p.section === 'for-ai-agents'));
   await page.getByTestId('card-startHere').click();
-  await page.waitForURL(/\/start$/);
+  await page.waitForURL(/\/docs\/start$/);
   await until(() => named(seen, 'page_view').length === 2);
   await page.getByTestId('helpful-yes').click();
   await until(() => named(seen, 'page_vote_up').length === 1);
 
   const [home, start] = named(seen, 'page_view');
   expect(home).toMatchObject({ page_location: `${PRODUCTION}/`, page_referrer: '' });
-  expect(start).toEqual({ page_location: `${PRODUCTION}/start`, page_title: expect.stringMatching(/^Start here/) });
-  expect(named(seen, 'home_click')[0]).toEqual({ page_location: `${PRODUCTION}/`, page_title: expect.any(String), section: 'explore-the-docs', link_text: expect.stringContaining('Start here'), link_url: `${PRODUCTION}/start` });
-  expect(named(seen, 'page_vote_up')).toEqual([{ page_location: `${PRODUCTION}/start`, page_title: start.page_title, event_category: 'Page vote', value: '/start' }]);
+  expect(start).toEqual({ page_location: `${PRODUCTION}/docs/start`, page_title: expect.stringMatching(/^Start here/) });
+  expect(named(seen, 'home_click')[0]).toEqual({ page_location: `${PRODUCTION}/`, page_title: expect.any(String), section: 'explore-the-docs', link_text: expect.stringContaining('Start here'), link_url: `${PRODUCTION}/docs/start` });
+  expect(named(seen, 'page_vote_up')).toEqual([{ page_location: `${PRODUCTION}/docs/start`, page_title: start.page_title, event_category: 'Page vote', value: '/docs/start' }]);
   // One session for the page's life, no cookie, and no request to another host.
   expect(new Set(seen.events.map(e => e.session)).size).toBe(1);
   expect(seen.elsewhere).toEqual([]);
   expect(await page.context().cookies()).toEqual([]);
 }));
 
-test('analytics posts each WebMCP tool call with its tool, its outcome and the page it started on', () => withPage({}, async page => {
-  const seen = await withProduction(page);
-  const call = await visitWithTools(page, '/start', visitProduction);
-  await call('get_page_markdown', { path: '', section: '' });
-  await until(() => named(seen, 'webmcp_tool_call').length === 1);
-  await call('navigate_page', { path: '/no-such-page' });
-  await until(() => named(seen, 'webmcp_tool_call').length === 2);
-  const posted = (tool, outcome) => ({ page_location: `${PRODUCTION}/start`, page_title: expect.any(String), webmcp_tool_name: tool, webmcp_outcome: outcome, webmcp_tool_page: '/start' });
-  expect(named(seen, 'webmcp_tool_call')).toEqual([posted('get_page_markdown', 'ok'), posted('navigate_page', 'failed')]);
-}));
+registerWebMcpTests({ withPage, withProduction, visitProduction, visitWithTools, until, named, production: PRODUCTION });
 
 test('analytics posts nothing away from exact.expo.dev, or under Global Privacy Control', async () => {
   for (const [label, open] of [
-    ['a local build', page => visit(page, '/start')],
+    ['a local build', page => visit(page, '/docs/start')],
     ['Global Privacy Control', async page => {
       await page.addInitScript(() => Object.defineProperty(Navigator.prototype, 'globalPrivacyControl', { get: () => true }));
-      await visitProduction(page, '/start');
+      await visitProduction(page, '/docs/start');
     }],
   ]) {
     await withPage({}, async page => {

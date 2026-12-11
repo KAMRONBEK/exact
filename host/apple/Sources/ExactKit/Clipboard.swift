@@ -320,7 +320,7 @@ extension Presenter {
         let deliver = { [weak self, weak node] in
             guard let self, let node, views[id] === node, node.incarnation == incarnation,
                   node.handlers.contains("drop"), !node.inert, !node.disabled,
-                  let onDrop, session?.admits(id) != false, let line = payload() else { return settled(false) }
+                  let onDrop, let line = payload() else { return settled(false) }
             settled(onDrop(id, line))
         }
         #if os(macOS)

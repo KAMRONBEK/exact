@@ -8,7 +8,7 @@ impl Lowerer<'_> {
     pub(super) fn declare_fonts(
         &mut self,
         file: &File,
-        asset_root: Option<&Path>,
+        roots: Roots<'_>,
     ) -> Result<(), LowerError> {
         const GENERICS: &[(&str, u32)] = &[
             ("system-ui", 0),
@@ -25,21 +25,23 @@ impl Lowerer<'_> {
                 .iter()
                 .map(|(name, id)| ((*name).to_string(), StacksId(*id))),
         );
-        let root = if file.fonts.is_empty() {
-            None
+        let (root, real_root) = if file.fonts.is_empty() {
+            (None, None)
         } else {
-            let Some(root) = asset_root else {
+            let Some(root) = roots.assets else {
                 return err(
                     "lower-font-path",
                     "a font source is relative to its app directory; compile this source with `compile_path`",
                     file.fonts[0].span,
                 );
             };
-            Some(root.canonicalize().map_err(|e| LowerError {
+            let root = root.canonicalize().map_err(|e| LowerError {
                 id: "lower-font-unreadable",
                 message: format!("font asset root `{}` is unreadable: {e}", root.display()),
                 span: file.fonts[0].span,
-            })?)
+            })?;
+            let real_root = roots.assets_real.and_then(|r| r.canonicalize().ok());
+            (Some(root), real_root)
         };
         for font in &file.fonts {
             // `-apple-system` unquoted is the system face, as a generic is.
@@ -134,23 +136,26 @@ impl Lowerer<'_> {
                     );
                 }
                 let root = root.as_ref().expect("fonts have an asset root");
-                let full = root.join(source);
-                crate::inputs::observe(&full, crate::inputs::InputRead::Bytes);
-                let canonical = full.canonicalize().map_err(|e| LowerError {
-                    id: "lower-font-unreadable",
-                    message: format!("font source `{}` is unreadable: {e}", face.source),
-                    span: face.span,
-                })?;
-                if !canonical.starts_with(root) {
-                    return err(
-                        "lower-font-unreadable",
-                        format!(
+                let (full, canonical) = crate::icons::resolve_asset_file(
+                    root,
+                    real_root.as_deref(),
+                    source,
+                )
+                .map_err(|e| match e {
+                    crate::icons::AssetFileError::Io(e) => LowerError {
+                        id: "lower-font-unreadable",
+                        message: format!("font source `{}` is unreadable: {e}", face.source),
+                        span: face.span,
+                    },
+                    crate::icons::AssetFileError::Outside => LowerError {
+                        id: "lower-font-unreadable",
+                        message: format!(
                             "font source `{}` is unreadable under the app directory",
                             face.source
                         ),
-                        face.span,
-                    );
-                }
+                        span: face.span,
+                    },
+                })?;
                 let bytes = std::fs::read(&canonical).map_err(|e| LowerError {
                     id: "lower-font-unreadable",
                     message: format!("font source `{}` is unreadable: {e}", face.source),

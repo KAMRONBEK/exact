@@ -1281,11 +1281,16 @@ fn a_wheel_does_not_overtake_a_timer_made_due_during_its_pre_input_advance() {
 
     let run = |mode: Mode| {
         let services = exact_painted::app::Services::default().marking_acts();
-        let mut config =
-            exact_painted::app::Config::from_bake::<true>(&plan, r#"{"painter":"cpu"}"#, services);
-        config.mark_the_persons_acts();
-        let (mut p, warning) =
-            exact_painted::app::boot_presenter::<()>(&mut config, (160., 80.)).unwrap();
+        let (mut p, warning) = Presenter::boot_with_services(
+            &plan,
+            (),
+            (160., 80.),
+            1.,
+            Default::default(),
+            exact_painted::presenter::PainterChoice::Cpu,
+            services,
+        )
+        .unwrap();
         assert!(warning.is_none(), "{warning:?}");
         let phase = Rc::new(Cell::new(0u8));
         let read = phase.clone();
@@ -1336,14 +1341,8 @@ fn a_wheel_does_not_overtake_a_timer_made_due_during_its_pre_input_advance() {
                 }
             }
         }
-        let log = p
-            .host()
-            .runner()
-            .slot("log")
-            .unwrap()
-            .as_str()
-            .unwrap()
-            .to_owned();
+        let r = p.host().runner();
+        let log = r.slot("log").unwrap().as_str().unwrap().to_owned();
         (log, p.timer_due_ms())
     };
 

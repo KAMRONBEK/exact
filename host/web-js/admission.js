@@ -599,15 +599,16 @@ export function createSecretFacade(store, admitted, keys, writeCause = null, rea
       if (mustLock(admitted, name)) throw unsupported(name);
       const handle = 'exact.key:' + crypto.randomUUID(), latest = keeping(store), key = String(name);
       latest.set(key, handle);
+      let kept;
       try {
-        await keys().then(service => service.put(handle, pair));
+        kept = await keys().then(service => service.put(handle, pair));
       } catch (e) {
         if (latest.get(key) === handle) latest.delete(key);
         throw e;
       }
       if (latest.get(key) !== handle) return;
       latest.delete(key);
-      store.set(name, handle, writeCause?.(), writer);
+      store.set(name, kept ?? handle, writeCause?.(), writer);
     },
     key(name) { if (overlaying.on) return Promise.reject(inOverlay('store.key()')); const handle = seen.get(name); return handle == null ? Promise.resolve(null) : keys().then(service => service.get(handle) ?? null); },
   };

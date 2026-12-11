@@ -3,6 +3,7 @@ use Blocks, tabShown from "./blocks.contract"
 use Rail, PageActions, Helpful from "./toc.contract"
 use Footer from "./footer.contract"
 use Home from "./home.contract"
+use ArchivedBanner from "./version.contract"
 use wideFrom, roomyFrom, below, atLeast from "./widths.contract"
 
 style Eyebrow
@@ -117,15 +118,15 @@ component NotFound
                   text s.title font-size="var(--text-base)" color="var(--color-text-default)" text-decoration="underline"
         text "Or start from" class=Eyebrow
         row flex-wrap="wrap" gap=12
-          link href="/start" class=MissingCard testId="missing-home"
+          link href="/docs/start" class=MissingCard testId="missing-home"
             row align-items="center" justify-content="space-between"
               text "Start here" font-size="var(--text-sm)" font-weight=600 color="var(--color-text-default)"
               image "symbol:icon.arrowright" aria-hidden=true width=13 height=13 color="var(--color-icon-tertiary)"
-          link href="/learn/contract-for-humans" class=MissingCard
+          link href="/docs/learn/contract-for-humans" class=MissingCard
             row align-items="center" justify-content="space-between"
               text "Learn Contract" font-size="var(--text-sm)" font-weight=600 color="var(--color-text-default)"
               image "symbol:icon.arrowright" aria-hidden=true width=13 height=13 color="var(--color-icon-tertiary)"
-          link href="/recipes/website" class=MissingCard
+          link href="/docs/recipes/website" class=MissingCard
             row align-items="center" justify-content="space-between"
               text "Website recipe" font-size="var(--text-sm)" font-weight=600 color="var(--color-text-default)"
               image "symbol:icon.arrowright" aria-hidden=true width=13 height=13 color="var(--color-icon-tertiary)"
@@ -157,6 +158,8 @@ component Article
     moved: string
     suggestions: Link[]
     from: string
+    archivedLabel: string
+    latestHref: string
     opened: string[]
     toggle: action
     pick: action
@@ -196,6 +199,8 @@ component Article
           if home
             Home(page=page, nav=nav, copiedId=copiedId, copyBlock=copyBlock, still=still)
           else
+            if archivedLabel != ""
+              ArchivedBanner(label=archivedLabel, latestHref=latestHref)
             if from != ""
               row gap=8 align-items="center" margin-bottom=20 padding="10px 14px" border="0.5px solid var(--color-border-info)" border-radius="var(--radius-lg)" background-color="var(--color-background-info)" testId="redirected"
                 image "symbol:icon.info" aria-hidden=true width="1.05rem" height="1.05rem" color="var(--color-icon-info)"

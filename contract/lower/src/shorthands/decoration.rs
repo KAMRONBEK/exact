@@ -4,7 +4,7 @@ use crate::LowerError;
 use contract_syntax::Span;
 use exact_kernel::StyleId;
 
-pub(super) fn parse(text: &str, span: Span) -> Result<[String; 4], LowerError> {
+pub(super) fn parse(text: &str, span: Span, authored_ok: bool) -> Result<[String; 4], LowerError> {
     if let Some(rows) = super::unset::<4>(text) {
         return Ok(rows);
     }
@@ -22,6 +22,7 @@ pub(super) fn parse(text: &str, span: Span) -> Result<[String; 4], LowerError> {
     let mut style: Option<String> = None;
     let mut color: Option<String> = None;
     let mut thickness: Option<String> = None;
+    let mut unknowns: Vec<&str> = Vec::new();
     for word in tokens {
         let lower = word.to_ascii_lowercase();
         match lower.as_str() {
@@ -90,7 +91,7 @@ pub(super) fn parse(text: &str, span: Span) -> Result<[String; 4], LowerError> {
                 }
             }
             _ => {
-                use exact_kernel::style::{relative, scale, theme, TextDecorationThickness};
+                use exact_kernel::style::{relative, scale, TextDecorationThickness};
                 let length = scale::is_base(word)
                     || crate::theme::measure_named(word) == Some(exact_forma::Kind::Length);
                 let is_thickness = word == "0"
@@ -134,33 +135,40 @@ pub(super) fn parse(text: &str, span: Span) -> Result<[String; 4], LowerError> {
                     }
                     continue;
                 }
-                if let Some(edit) = crate::edits::role_hint(word, true) {
-                    let edit = edit.shifted(text.find(word).unwrap_or(0));
-                    return err(
-                        "lower-css-shorthand",
-                        edit.lead("text-decoration", text),
-                        span,
-                    );
-                }
-                if crate::theme::scan::dotted_name(word) && theme::bound() && !theme::names(word) {
-                    return err(
-                        "forma-unknown-token",
-                        format!("`text-decoration=\"{text}\"`: `{word}` is no token of this app's design and no role"),
-                        span,
-                    );
-                }
-                return err(
-                    "lower-css-shorthand",
-                    format!(
-                        "`{word}` is not an admitted `text-decoration` line, style, color or thickness{}",
-                        crate::edits::role_hint(word, false)
-                            .map(|e| format!("; {}", e.clause()))
-                            .unwrap_or_default()
-                    ),
-                    span,
-                );
+                unknowns.push(word);
             }
         }
+    }
+    if let Some(&word) = unknowns.first() {
+        if let Some(edit) = crate::edits::role_hint(word, true) {
+            let edit = edit.shifted(text.find(word).unwrap_or(0));
+            return err(
+                "lower-css-shorthand",
+                edit.lead("text-decoration", text),
+                span,
+            );
+        }
+        if let Some(e) = crate::theme::shorthand_unknown_token(
+            "text-decoration",
+            text,
+            span,
+            thickness.is_none(),
+            color.is_none(),
+            &unknowns,
+            authored_ok,
+        ) {
+            return Err(e);
+        }
+        return err(
+            "lower-css-shorthand",
+            format!(
+                "`{word}` is not an admitted `text-decoration` line, style, color or thickness{}",
+                crate::edits::role_hint(word, false)
+                    .map(|e| format!("; {}", e.clause()))
+                    .unwrap_or_default()
+            ),
+            span,
+        );
     }
     let line = match (underline, strike) {
         (true, true) => "underline line-through",

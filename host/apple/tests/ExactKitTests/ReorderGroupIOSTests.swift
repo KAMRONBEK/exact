@@ -453,7 +453,7 @@ final class ReorderGroupIOSTests: XCTestCase {
     func testTheListIdCancelsItsKeyboardReorder() throws {
         let calls = ReorderGroupRecorder(), (p, grip) = fixture(calls)
         p.views[1]?.applyProps(set: ["id": "backlog"], clear: [])
-        grip.applyProps(set: ["tabIndex": "0"], clear: [])
+        grip.applyProps(set: ["reorderFor": "backlog", "tabIndex": "0"], clear: [])
         XCTAssertTrue(grip.becomeFirstResponder())
         key(" ", .keyboardSpacebar, at: grip)
         p.reorders.cancel("done")
@@ -479,6 +479,71 @@ final class ReorderGroupIOSTests: XCTestCase {
         key(" ", .keyboardSpacebar, at: grip)
         XCTAssertEqual(heard, [3])
         XCTAssertTrue(calls.log.isEmpty)
+    }
+
+    func testAGripNamingAnotherListTakesNoKeysOrReorderGroup() throws {
+        let calls = ReorderGroupRecorder(), (p, grip) = fixture(calls)
+        XCTAssertNotNil(grip.reorderGroupList)
+        XCTAssertTrue(grip.canBecomeFirstResponder)
+
+        p.apply(wireBatch([["op": "props", "id": 3, "set": ["reorderFor": "col-b"]]]))
+        XCTAssertNil(grip.reorderGroupList)
+        XCTAssertFalse(grip.canBecomeFirstResponder)
+
+        p.apply(wireBatch([["op": "props", "id": 3, "set": ["reorderFor": "col-a"]]]))
+        XCTAssertNotNil(grip.reorderGroupList)
+        p.apply(wireBatch([["op": "props", "id": 1, "set": ["id": "renamed"]]]))
+        XCTAssertNil(grip.reorderGroupList)
+        XCTAssertFalse(grip.canBecomeFirstResponder)
+    }
+
+    /// A grouped `section` or `article` grip becomes an implicit button matching the web,
+    /// and `aria-pressed`, `aria-expanded`, `aria-selected`, and `aria-current` apply on it.
+    func testSectionAndArticleGripsAndAriaButtonStatesMatchWeb() throws {
+        guard Presenter.axRuntimeLoaded else { throw missing("accessibility", "read the reorder grip's UIKit accessibility tree") }
+        let (p, grip) = fixture(ReorderGroupRecorder())
+
+        for tag in ["section", "article"] {
+            p.apply(wireBatch([["op": "props", "id": 3, "set": ["semanticTag": tag]]]))
+            XCTAssertTrue(grip.isAccessibilityElement, tag)
+            XCTAssertTrue(grip.accessibilityTraits.contains(.button), tag)
+            XCTAssertEqual(grip.accessibilityLabel, "Reorder", tag)
+            XCTAssertEqual(grip.accessibilityCustomActions?.count, 4, tag)
+        }
+
+        // aria-pressed, aria-expanded, aria-selected, aria-current on the implicit button.
+        p.apply(wireBatch([["op": "props", "id": 3, "set": [
+            "accessibilityPressed": "true",
+            "accessibilityExpanded": "true",
+            "accessibilitySelected": "true",
+        ]]]))
+        XCTAssertTrue(grip.accessibilityTraits.contains(.button))
+        XCTAssertTrue(grip.accessibilityTraits.contains(.toggleButton))
+        XCTAssertTrue(grip.accessibilityTraits.contains(.selected))
+        XCTAssertEqual(grip.accessibilityValue, "1")
+        if #available(iOS 18, *) {
+            XCTAssertEqual(grip.accessibilityExpandedStatus, .expanded)
+        }
+
+        let elements = try XCTUnwrap(p.axElements(roots: [p.viewport])["elements"] as? [[String: Any]])
+        let ax = try XCTUnwrap(elements.first { $0["testId"] as? String == "grip" })
+        let states = try XCTUnwrap(ax["states"] as? [String: Any])
+        XCTAssertEqual(ax["role"] as? String, "button")
+        XCTAssertEqual(states["pressed"] as? Bool, true)
+        XCTAssertEqual(states["selected"] as? Bool, true)
+        if #available(iOS 18, *) { XCTAssertEqual(states["expanded"] as? Bool, true) }
+
+        // aria-current also sets .selected when aria-selected is cleared.
+        p.apply(wireBatch([["op": "props", "id": 3, "set": ["accessibilityCurrent": "page", "accessibilityPressed": "mixed"], "clear": ["accessibilitySelected"]]]))
+        XCTAssertTrue(grip.accessibilityTraits.contains(.selected))
+        XCTAssertEqual(grip.accessibilityValue, "2")
+
+        // Losing grip button eligibility drops derived button, toggle, and selected traits.
+        grip.handlers = ["press"]
+        XCTAssertFalse(grip.isAccessibilityElement)
+        XCTAssertFalse(grip.accessibilityTraits.contains(.button))
+        XCTAssertFalse(grip.accessibilityTraits.contains(.toggleButton))
+        XCTAssertFalse(grip.accessibilityTraits.contains(.selected))
     }
 }
 #endif

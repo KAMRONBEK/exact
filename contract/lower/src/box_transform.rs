@@ -568,6 +568,25 @@ pub(crate) fn lower_attr(transform: &Attr, mode: BoxTransform) -> Result<Lowered
     )?))
 }
 
+/// Rewrite a box's `transform` using `keyframes`, computing keyframe names only
+/// when `attrs` actually writes a `transform` row.
+pub(crate) fn lower_with_map(
+    keyframes: &std::collections::BTreeMap<String, exact_motion::Keyframes>,
+    tag: &str,
+    in_svg: bool,
+    attrs: &[Attr],
+) -> Result<Option<Vec<Attr>>, LowerError> {
+    if !attrs.iter().any(|a| base_attr_name(&a.name) == "transform") {
+        return Ok(None);
+    }
+    let transform_kfs = if keyframes.is_empty() {
+        Vec::new()
+    } else {
+        keyframe_names_from_map(keyframes)
+    };
+    lower(tag, in_svg, attrs, &transform_kfs)
+}
+
 /// Rewrite a box's `transform` to individual rows when expressible alone, or
 /// validate and normalize it as a box-grammar 2D list on `StyleId::Transform`.
 pub(crate) fn lower(

@@ -1157,6 +1157,7 @@ mod tests {
                 args: &[Value::str("ab")],
                 fetch: None,
                 continuation: Some(1),
+                call: None,
             }],
         );
         assert_eq!(module.waiting.len(), 2);

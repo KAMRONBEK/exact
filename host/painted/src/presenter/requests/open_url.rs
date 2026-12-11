@@ -89,14 +89,12 @@ fn declares(compat: &str, scheme: &str) -> bool {
     ) {
         return false;
     }
-    serde_json::from_str::<serde_json::Value>(compat)
-        .ok()
-        .is_some_and(|compat| {
-            compat
-                .pointer("/inputs/capabilities/openUrlSchemes")
-                .and_then(serde_json::Value::as_array)
-                .is_some_and(|list| list.iter().any(|s| s.as_str() == Some(name.as_str())))
-        })
+    crate::compat_json(compat).ok().is_some_and(|compat| {
+        compat
+            .pointer("/inputs/capabilities/openUrlSchemes")
+            .and_then(serde_json::Value::as_array)
+            .is_some_and(|list| list.iter().any(|s| s.as_str() == Some(name.as_str())))
+    })
 }
 
 /// RFC 3986's `scheme`, lowercased: a letter, then letters, digits, `+`, `-` or `.`.

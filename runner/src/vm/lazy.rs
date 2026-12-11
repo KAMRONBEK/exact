@@ -102,8 +102,7 @@ fn stack_floor(op: Opcode, a0: u64, a1: u64, a2: u64, depth: usize) -> usize {
         | Opcode::FailureResource
         | Opcode::FailedMutation
         | Opcode::FailureMutation
-        | Opcode::PendingMutation
-        | Opcode::CallFn => depth,
+        | Opcode::PendingMutation => depth,
         Opcode::Some
         | Opcode::Field
         | Opcode::Neg
@@ -131,10 +130,18 @@ fn stack_floor(op: Opcode, a0: u64, a1: u64, a2: u64, depth: usize) -> usize {
         Opcode::NativeProps => depth.saturating_sub((a0 as usize).saturating_mul(2)),
         Opcode::Command => depth.saturating_sub(a1 as usize),
         Opcode::Send => depth.saturating_sub(a2 as usize),
-        Opcode::Record | Opcode::Map | Opcode::Filter | Opcode::Call => {
+        Opcode::Record | Opcode::Map | Opcode::Filter | Opcode::Call | Opcode::CallFn => {
             unreachable!("handled directly in lazy::run")
         }
     }
+}
+
+/// Result of evaluating a body under [`run_with`]: either a materialized
+/// [`Value`] or an unmaterialized [`Held`] persistent list returned from a
+/// `CallFn` helper.
+pub(super) enum LazyValue {
+    Value(Value),
+    Lazy(Held),
 }
 
 /// Step `m` until it returns a value or traps, serving `.length`, `.isEmpty`,
@@ -143,11 +150,32 @@ pub(super) fn run(
     host: &mut Run<'_, '_>,
     m: &mut Machine<Value, super::Extent>,
 ) -> Result<Value, Trap> {
-    if host.constant && host.observer.is_none() {
-        return machine::run(host, m);
+    match run_with(host, m, Vec::new(), false)? {
+        LazyValue::Value(v) => Ok(v),
+        LazyValue::Lazy(held) => Ok(held.read(host.env.plan)),
+    }
+}
+
+/// Step a `CallFn` body with `lazy_locals` carried from its caller's local
+/// window, preserving lazy list returns to the caller without materializing.
+pub(super) fn run_fn(
+    host: &mut Run<'_, '_>,
+    m: &mut Machine<Value, super::Extent>,
+    lazy_locals: Vec<(usize, Held)>,
+) -> Result<LazyValue, Trap> {
+    run_with(host, m, lazy_locals, true)
+}
+
+fn run_with(
+    host: &mut Run<'_, '_>,
+    m: &mut Machine<Value, super::Extent>,
+    mut lazy_locals: Vec<(usize, Held)>,
+    allow_lazy_return: bool,
+) -> Result<LazyValue, Trap> {
+    if host.constant && host.observer.is_none() && lazy_locals.is_empty() {
+        return machine::run(host, m).map(LazyValue::Value);
     }
     let mut lazy_stack: Vec<(usize, Held)> = Vec::new();
-    let mut lazy_locals: Vec<(usize, Held)> = Vec::new();
     let mut lazy_callers: Vec<Vec<(usize, Held)>> = Vec::new();
     loop {
         let cb_len = m.callbacks.len();
@@ -157,7 +185,7 @@ pub(super) fn run(
             }
             let cb_locals = m.callbacks[cb_len - 1].locals;
             if let Some(v) = machine::step(host, m)? {
-                return Ok(v);
+                return Ok(LazyValue::Value(v));
             }
             if m.callbacks.len() < cb_len {
                 lazy_stack = lazy_callers
@@ -254,13 +282,63 @@ pub(super) fn run(
                     materialize_from(m, &mut lazy_stack, from, host.env.plan);
                 }
                 if let Some(v) = machine::exec(host, m, ins)? {
-                    return Ok(v);
+                    return Ok(LazyValue::Value(v));
                 }
                 if m.callbacks.len() > cb_len {
                     lazy_callers.push(std::mem::take(&mut lazy_stack));
                 }
                 debug_assert_eq!(lazy_callers.len(), m.callbacks.len());
                 continue;
+            }
+            Opcode::CallFn => {
+                let callee_lazy = if !lazy_locals.is_empty() {
+                    let base = ins.args[1] as usize;
+                    let arity = usize::try_from(a0)
+                        .ok()
+                        .filter(|&id| id < host.env.plan.fn_count())
+                        .map(|id| host.env.plan.fn_row(exact_plan::FnsId(id as u32)).arity as usize)
+                        .unwrap_or(0);
+                    if let Some(end) = base.checked_add(arity) {
+                        lazy_locals
+                            .iter()
+                            .filter(|&&(lpos, _)| {
+                                lpos >= base && lpos < end && lpos < m.locals.len()
+                            })
+                            .map(|(lpos, held)| (lpos - base, held.clone()))
+                            .collect()
+                    } else {
+                        Vec::new()
+                    }
+                } else {
+                    Vec::new()
+                };
+                match host.call_fn_lazy(a0, ins.args[1], &m.locals, callee_lazy, pc)? {
+                    LazyValue::Value(v) => m.stack.push(v),
+                    LazyValue::Lazy(held) => {
+                        let slot = m.stack.len();
+                        m.stack.push(Value::Unit);
+                        lazy_stack.push((slot, held));
+                        debug_assert!(lazy_stack.windows(2).all(|w| w[0].0 < w[1].0));
+                    }
+                }
+                continue;
+            }
+            Opcode::Return if allow_lazy_return && !lazy_stack.is_empty() => {
+                if m.callbacks.is_empty()
+                    && lazy_stack
+                        .last()
+                        .is_some_and(|&(pos, _)| !m.stack.is_empty() && pos == m.stack.len() - 1)
+                {
+                    let (_, held) = lazy_stack.pop().expect("checked");
+                    m.stack.pop();
+                    return Ok(LazyValue::Lazy(held));
+                }
+                materialize_from(
+                    m,
+                    &mut lazy_stack,
+                    m.stack.len().saturating_sub(1),
+                    host.env.plan,
+                );
             }
             Opcode::Call if !lazy_stack.is_empty() => {
                 let arity = host.arity(a0, pc)?;
@@ -283,7 +361,7 @@ pub(super) fn run(
             _ => {}
         }
         if let Some(v) = machine::exec(host, m, ins)? {
-            return Ok(v);
+            return Ok(LazyValue::Value(v));
         }
     }
 }

@@ -208,3 +208,95 @@ test('a page wider than the device reads no keyboard in mobile Chromium', async 
     await browser.close();
   }
 }, 30_000);
+
+// Web `check.js` (`observe`) and web agents (`state.keyboard.policy`): overlap uses `keyboardInset()`,
+// and `policy` reads only `#exact-root`'s root element, ignoring descendant `interactiveWidget` attributes.
+test('web check overlap uses keyboardInset and web agents ignore descendant interactiveWidget', async () => {
+  const { mkdtempSync, rmSync, writeFileSync, mkdirSync, readFileSync, existsSync } = await import('node:fs');
+  const { spawnSync } = await import('node:child_process');
+  const { webCompiler } = await import('../../web-js/module.mjs');
+  const rootDir = resolve(import.meta.dir, '../../..');
+  const webDir = resolve(import.meta.dir, '..'), webJsDir = resolve(import.meta.dir, '../../web-js');
+  const browser = await suiteBrowser('chromium');
+  const tmp = mkdtempSync(resolve(rootDir, 'target/keyboard-policy-test-'));
+  try {
+    // 1. `host/web-js/check.js` (`observe`) uses `keyboardInset()`: pinch zoom => none, panned => 200, VK => 280.
+    const page = await browser.newPage({ viewport: { width: 390, height: 800 } });
+    const server = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch(request) {
+      const path = new URL(request.url).pathname;
+      if (path === '/') {
+        return new Response(`<!doctype html>
+          <meta name="viewport" content="width=device-width, initial-scale=1">
+          <body style="margin:0"><div id="exact-root"><div id="app" style="height:800px"><input id="field" interactiveWidget="overlays-content" style="position:fixed;left:20px;top:620px;width:200px;height:40px"></div></div></body>`,
+        { headers: { 'content-type': 'text/html' } });
+      }
+      if (path === '/navigation.js') return new Response(Bun.file(resolve(webDir, 'navigation.js')), { headers: { 'content-type': 'text/javascript' } });
+      if (path.startsWith('/navigation/')) return new Response(Bun.file(resolve(webDir, path.slice(1))), { headers: { 'content-type': 'text/javascript' } });
+      for (const base of [webJsDir, webDir]) {
+        const candidate = resolve(base, path.slice(1));
+        if (existsSync(candidate)) return new Response(Bun.file(candidate), { headers: { 'content-type': 'text/javascript' } });
+      }
+      return new Response('', { status: 404 });
+    } });
+    try {
+      await page.goto(server.url.href);
+      const checked = await page.evaluate(async () => {
+        const { observe } = await import('/check.js');
+        const app = document.getElementById('app'), field = document.getElementById('field');
+        const views = new Map([[1, app], [2, field]]);
+        let vv = { height: 400, scale: 2, offsetTop: 0 }, vkHeight = 0;
+        Object.defineProperty(window, 'visualViewport', { configurable: true, get: () => vv });
+        Object.defineProperty(navigator, 'virtualKeyboard', { configurable: true, get: () => ({ overlaysContent: false, boundingRect: { height: vkHeight } }) });
+        const pinch = observe(views).keyboard;
+        vv = { height: 500, scale: 1, offsetTop: 100 };
+        const panned = observe(views).keyboard;
+        vv = { height: 800, scale: 1, offsetTop: 0 };
+        vkHeight = 280;
+        const vk = observe(views).keyboard;
+        return { pinch, panned, vk };
+      });
+      expect(checked).toEqual({ pinch: undefined, panned: 600, vk: 520 });
+    } finally {
+      server.stop(true);
+    }
+
+    // 2. Both web targets' `state.keyboard.policy` read `#exact-root`'s root element, ignoring a descendant's `interactiveWidget`.
+    expect(readFileSync(resolve(webDir, 'wasm/agent.js'), 'utf8')).toContain('root.firstElementChild?.getAttribute("interactiveWidget")');
+    if (webCompiler().cmd !== 'cargo') {
+      const appDir = resolve(tmp, 'app'), dist = resolve(tmp, 'dist');
+      mkdirSync(appDir, { recursive: true });
+      writeFileSync(resolve(appDir, 'app.json'), JSON.stringify({ name: 'KbPolicy', app: { id: 'test.kb-policy', name: 'KbPolicy' }, host: { web: {} } }));
+      writeFileSync(resolve(appDir, 'app.contract'), `component App
+  view
+    column testId="root"
+      column interactive-widget="overlays-content" testId="child"
+        text "Child"
+`);
+      const built = spawnSync(process.execPath, ['host/web-js/build.mjs', 'kb-policy', '--out', dist, '--render', 'none'], {
+        cwd: rootDir, encoding: 'utf8', env: { ...process.env, EXACT_APP_DIR: appDir },
+      });
+      expect(built.status, built.stderr).toBe(0);
+      const appServer = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch(request) {
+        const file = new URL(request.url).pathname.slice(1) || 'index.html';
+        const full = resolve(dist, file);
+        return existsSync(full) ? new Response(Bun.file(full)) : new Response('', { status: 404 });
+      } });
+      try {
+        await page.goto(`${appServer.url.href}?agent=1`);
+        await page.waitForFunction(() => typeof globalThis.exact?.agentSettled === 'function');
+        const policies = await page.evaluate(async () => {
+          const before = (await exact.agentSettled({ op: 'state' })).keyboard.policy;
+          document.getElementById('exact-root').firstElementChild.setAttribute('interactiveWidget', 'overlays-content');
+          const after = (await exact.agentSettled({ op: 'state' })).keyboard.policy;
+          return { before, after };
+        });
+        expect(policies).toEqual({ before: 'resizes-visual', after: 'overlays-content' });
+      } finally {
+        appServer.stop(true);
+      }
+    }
+  } finally {
+    await browser.close();
+    rmSync(tmp, { recursive: true, force: true });
+  }
+}, 60_000);

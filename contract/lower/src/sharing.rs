@@ -72,12 +72,15 @@ fn admitted_cut(site: AdmissionAt<'_>) -> Option<u32> {
 pub(super) struct Sharing {
     thunks: Vec<Thunk>,
     by_span: BTreeMap<Span, BTreeMap<u32, Vec<usize>>>,
+    /// Cached child derives keyed by `(action_expr.span(), instance) -> Vec<(thunk_idx, canonical_idx)>`.
+    by_action_span: BTreeMap<Span, BTreeMap<u32, Vec<(usize, usize)>>>,
     rows: Vec<Option<(DerivesId, Ty, usize)>>,
     active: BTreeSet<usize>,
     body_depths: Vec<usize>,
     pub root_scope: Scope,
     pub arm: Option<ArmsId>,
     pub instance: u32,
+    pub in_action: bool,
     regions: BTreeMap<u32, u32>,
     parents: Vec<Option<u32>>,
 }
@@ -90,6 +93,7 @@ impl Sharing {
     pub fn new(ex: &contract_syntax::Expanded) -> Self {
         let thunks = &ex.thunks;
         let mut by_span = BTreeMap::<_, BTreeMap<_, Vec<usize>>>::new();
+        let mut by_action_span = BTreeMap::<_, BTreeMap<_, Vec<(usize, usize)>>>::new();
         for (i, thunk) in thunks.iter().enumerate() {
             let candidates = by_span
                 .entry(thunk.expr.span())
@@ -98,22 +102,48 @@ impl Sharing {
                 .or_default();
             // Equivalent declarations in one instance are one body. Registering
             // each alias would let an active body call an equivalent sibling.
-            if !candidates
+            // Prefer a cached child derive over an equivalent uncached argument thunk.
+            let canonical = if let Some(pos) = candidates
                 .iter()
-                .any(|&j| thunks[j].owner == thunk.owner && thunks[j].expr == thunk.expr)
+                .position(|&j| thunks[j].owner == thunk.owner && thunks[j].expr == thunk.expr)
             {
+                let existing = candidates[pos];
+                if thunk.cached && !thunks[existing].cached {
+                    candidates[pos] = i;
+                    i
+                } else {
+                    existing
+                }
+            } else {
                 candidates.push(i);
+                i
+            };
+            if thunk.cached {
+                if let Some(action_expr) = &thunk.action_expr {
+                    let action_candidates = by_action_span
+                        .entry(action_expr.span())
+                        .or_default()
+                        .entry(thunk.instance)
+                        .or_default();
+                    if !action_candidates.iter().any(|&(j, _)| {
+                        thunks[j].owner == thunk.owner && thunks[j].action_expr == thunk.action_expr
+                    }) {
+                        action_candidates.push((i, canonical));
+                    }
+                }
             }
         }
         Self {
             thunks: thunks.to_vec(),
             by_span,
+            by_action_span,
             rows: vec![None; thunks.len()],
             active: BTreeSet::new(),
             body_depths: Vec::new(),
             root_scope: Scope::default(),
             arm: None,
             instance: 0,
+            in_action: false,
             regions: ex.region_instances.clone(),
             parents: ex.instances.iter().map(|i| i.group.or(i.parent)).collect(),
         }
@@ -157,6 +187,9 @@ impl Lowerer<'_> {
         e: &Expr,
         scope: &Scope,
     ) -> Result<Option<(DerivesId, Ty)>, LowerError> {
+        if self.sharing.in_action {
+            return self.shared_action_expression(e, scope);
+        }
         let Some(by_instance) = self.sharing.by_span.get(&e.span()) else {
             return Ok(None);
         };
@@ -218,23 +251,87 @@ impl Lowerer<'_> {
             return Ok(Some((*row, ty.clone())));
         }
         let own_scope = own_scope.clone();
+        self.emit_shared_row(i, owner, &own_scope)
+    }
+
+    fn shared_action_expression(
+        &mut self,
+        e: &Expr,
+        scope: &Scope,
+    ) -> Result<Option<(DerivesId, Ty)>, LowerError> {
+        let Some(candidates) = self
+            .sharing
+            .by_action_span
+            .get(&e.span())
+            .and_then(|by_instance| by_instance.get(&self.sharing.instance))
+        else {
+            return Ok(None);
+        };
+        let found = candidates.iter().copied().find_map(|(cand, canonical)| {
+            if self.sharing.active.len() >= MAX_SHARED_DEPTH
+                || self.sharing.active.contains(&canonical)
+                || self.sharing.thunks[cand].action_expr.as_ref() != Some(e)
+            {
+                return None;
+            }
+            let (owner, own_scope) = match self.sharing.thunks[canonical].owner {
+                Owner::Root | Owner::Instance => (None, &self.sharing.root_scope),
+                Owner::Arm { tag, arm } => {
+                    let (id, scope) = self.arm_scopes.get(&(tag, arm))?;
+                    (Some(*id), scope)
+                }
+            };
+            self.b.plan().frame_cut(self.sharing.arm, owner)?;
+            if !no_local_shadow(e, scope, &mut Vec::new()) {
+                return None;
+            }
+            Some((canonical, owner, own_scope.clone()))
+        });
+        let Some((canonical, owner, own_scope)) = found else {
+            return Ok(None);
+        };
+        if let Some((row, ty, depth)) = &self.sharing.rows[canonical] {
+            if self.sharing.active.len() + *depth > MAX_SHARED_DEPTH {
+                return Ok(None);
+            }
+            return Ok(Some((*row, ty.clone())));
+        }
+        self.emit_shared_row(canonical, owner, &own_scope)
+    }
+
+    fn emit_shared_row(
+        &mut self,
+        i: usize,
+        owner: Option<ArmsId>,
+        own_scope: &Scope,
+    ) -> Result<Option<(DerivesId, Ty)>, LowerError> {
         let thunk = self.sharing.thunks[i].clone();
-        let (arm, instance) = (self.sharing.arm, self.sharing.instance);
+        let (arm, instance, in_action) = (
+            self.sharing.arm,
+            self.sharing.instance,
+            self.sharing.in_action,
+        );
         self.sharing.active.insert(i);
         self.sharing.body_depths.push(0);
         self.sharing.arm = owner;
         self.sharing.instance = thunk.instance;
+        self.sharing.in_action = false;
         let mut asm = Asm::new();
-        let result = expr::compile(self, &mut asm, &thunk.expr, &own_scope, &mut 0);
+        let result = expr::compile(self, &mut asm, &thunk.expr, own_scope, &mut 0);
         let depth = self.sharing.body_depths.pop().unwrap() + 1;
         self.sharing.active.remove(&i);
         self.sharing.arm = arm;
         self.sharing.instance = instance;
+        self.sharing.in_action = in_action;
         let ty = result?;
         let type_id = self.ty_id(&ty)?;
         let body = self.b.code(asm);
         let row = self.b.derive(&thunk.name, type_id, body);
-        self.b.set_derive_unsettled(row, owner);
+        if thunk.cached {
+            self.b.set_derive_cached(row, owner);
+        } else {
+            self.b.set_derive_unsettled(row, owner);
+        }
         if let Some(sites) = &mut self.sites {
             sites.derives.push(crate::sites::Declared {
                 name: thunk.name,
@@ -248,6 +345,56 @@ impl Lowerer<'_> {
             *parent = (*parent).max(depth);
         }
         Ok(Some((row, ty)))
+    }
+}
+
+/// True when no free identifier in `e` resolves to a statement-local or match binder in `scope`.
+fn no_local_shadow(e: &Expr, scope: &Scope, bound: &mut Vec<String>) -> bool {
+    use contract_types::Ref;
+    if let Expr::Ident(name, _) = e {
+        if bound.contains(name) {
+            return true;
+        }
+        return !matches!(
+            scope.lookup(name).map(|(r, _)| r),
+            Some(Ref::Local(_) | Ref::Bound(_) | Ref::Item(_) | Ref::Index(_))
+        );
+    }
+    match e {
+        Expr::Let {
+            name, value, body, ..
+        } => {
+            if !no_local_shadow(value, scope, bound) {
+                return false;
+            }
+            bound.push(name.clone());
+            let yes = no_local_shadow(body, scope, bound);
+            bound.pop();
+            yes
+        }
+        Expr::Arrow { params, body, .. } => {
+            let n = bound.len();
+            bound.extend(params.iter().cloned());
+            let yes = no_local_shadow(body, scope, bound);
+            bound.truncate(n);
+            yes
+        }
+        Expr::Match {
+            subject,
+            var,
+            some,
+            none,
+            ..
+        } => {
+            if !no_local_shadow(subject, scope, bound) || !no_local_shadow(none, scope, bound) {
+                return false;
+            }
+            bound.push(var.clone());
+            let yes = no_local_shadow(some, scope, bound);
+            bound.pop();
+            yes
+        }
+        _ => e.operands().all(|e| no_local_shadow(e, scope, bound)),
     }
 }
 

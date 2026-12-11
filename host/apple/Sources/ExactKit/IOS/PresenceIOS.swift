@@ -45,6 +45,8 @@ extension Presenter {
             member.cancelPressContact()
             member.retireActiveLayoutPan()
             member.handOffPointerContacts()
+            ControlBars.left(member)
+            if let v = viewport as? Viewport { v.authoredBars[member.id] = nil }
             release(member.id, exiting: true) { _ in }
             member.isUserInteractionEnabled = false
             member.accessibilityElementsHidden = true
@@ -64,6 +66,9 @@ extension Presenter {
     }
 
     package func isLeaving(_ view: NodeView) -> Bool { leaving[view.id]?.view === view }
+    package func isLeavingMember(_ view: NodeView) -> Bool {
+        isLeaving(view) || leaving.values.contains { $0.members.contains { $0 === view } }
+    }
 
     /// Presented surface boxes and opacity, including ghosts absent from `tree`.
     func presenceObservation() -> [[String: Any]] {

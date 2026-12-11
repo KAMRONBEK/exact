@@ -22,24 +22,30 @@
 
 use super::element::symbol::{document_symbol, SymbolStyle};
 use super::element::{
-    blocks, contents, css_style_of, folds, host_css_with_assets, props_of, props_of_with_protocol,
-    restricts_touch, svg_props_of, tag_of,
+    blocks, contents, css_style_with_rows, folds, host_css_with_assets, props_of,
+    props_of_with_protocol, restricts_touch, svg_props_of, tag_of,
 };
 use super::fonts::font_names_for_runner;
-use super::roles::{list_item_role, menu_for_children, menu_item, virtual_row, RowProjection};
+use super::roles::{
+    implied_link_role, list_item_role, menu_for_children, menu_item, strip_implied_link_role,
+    virtual_row, RowProjection,
+};
 use super::{layers, Host};
 use crate::document_keys::{attribute, escape};
 
 #[path = "document_assets.rs"]
 mod assets;
-pub use assets::nodes::{kept_as, plan_digest, unnamed_digest, NodeMarks};
+use assets::nodes::KernelSource;
+pub use assets::nodes::{held_as, kept_as, plan_digest, unnamed_digest, NodeMarks};
 pub use assets::{rewrite_media_asset, NodeTables};
 
 #[path = "document_url.rs"]
 mod document_url;
 use document_url::anchor_href;
+pub(crate) use document_url::mounted_href;
 pub use document_url::{
-    frame_app_source, frame_navigable, leaves_app_for, navigable, scheme_dependent_href,
+    base_dependent_href, frame_app_source, frame_navigable, leaves_app_for, navigable,
+    navigable_any, navigable_for, scheme_dependent_href, scheme_dependent_navigable,
 };
 
 #[path = "document_bars.rs"]
@@ -236,73 +242,9 @@ pub trait Source {
     ) -> Cow<'s, exact_kernel::StyleProps> {
         style
     }
-}
-
-/// A kernel's tree; `bare`: the live wasm host's resolved text-style fills.
-struct KernelSource<'k> {
-    kernel: &'k exact_kernel::Kernel,
-    bare: bool,
-}
-
-impl Source for KernelSource<'_> {
-    fn js_styles(&self) -> bool {
-        !self.bare
-    }
-    fn facts(&self, id: ViewId) -> Option<NodeFacts<'_>> {
-        self.kernel.node(id).map(|n| n.facts())
-    }
-    fn children(&self, id: ViewId) -> Cow<'_, [ViewId]> {
-        Cow::Owned(
-            self.kernel
-                .node(id)
-                .map(|n| n.children())
-                .unwrap_or_default(),
-        )
-    }
-    fn resolve(&self, from: ViewId, id: &str) -> Option<ViewId> {
-        self.kernel.resolve_id(from, id)
-    }
-    fn resolve_among(
-        &self,
-        from: ViewId,
-        id: &str,
-        keep: &dyn Fn(ViewId) -> bool,
-    ) -> Option<ViewId> {
-        self.kernel.resolve_id_among(from, id, keep)
-    }
-    fn with_style_rows<'s>(
-        &self,
-        id: ViewId,
-        style: Cow<'s, exact_kernel::StyleProps>,
-    ) -> Cow<'s, exact_kernel::StyleProps> {
-        match self.kernel.node(id) {
-            Some(node) if self.bare => super::element::with_style_rows(
-                super::element::animation_style(self.kernel, &node, style),
-                self.kernel,
-                &node,
-            ),
-            _ => style,
-        }
-    }
-}
-
-impl Source for DocTree {
-    fn facts(&self, id: ViewId) -> Option<NodeFacts<'_>> {
-        DocTree::facts(self, id)
-    }
-    fn children(&self, id: ViewId) -> Cow<'_, [ViewId]> {
-        Cow::Borrowed(self.node(id).map_or(&[][..], |n| n.children.as_slice()))
-    }
-    fn resolve(&self, from: ViewId, id: &str) -> Option<ViewId> {
-        self.resolve_id(from, id)
-    }
-    fn resolve_among(
-        &self,
-        from: ViewId,
-        id: &str,
-        keep: &dyn Fn(ViewId) -> bool,
-    ) -> Option<ViewId> {
-        self.resolve_id_among(from, id, keep)
+    /// Whether `id`'s `style` row read a theme token when it was set.
+    fn row_themed(&self, _id: ViewId, _style: exact_kernel::StyleId) -> bool {
+        false
     }
 }
 
@@ -459,8 +401,10 @@ fn walk<D: DataSource>(
     origin: Option<&str>,
 ) -> Result<(Document, Option<Computed>), DocumentError> {
     let _roles = runner.bind_roles(); // Its own (LLP 1121 stage 5).
+    let row_themed = |id: ViewId, style: exact_kernel::StyleId| runner.row_themed(id, style);
     let src = KernelSource {
         kernel: runner.kernel(),
+        row_themed: &row_themed,
         bare,
     };
     let roots = runner.roots();
@@ -566,6 +510,8 @@ fn write<S: Source>(
         routes: before.routes,
         bars: before.bars,
         sites: SortedSet::new(),
+        clear_bars: SortedMap::new(),
+        dialog_frames: SortedMap::new(),
         keyframes: SortedMap::new(),
         out: String::new(),
         links: 0,
@@ -725,6 +671,10 @@ struct Walk<'r, 'w, S: Source> {
     bars: SortedSet<ViewId>,
     /// The routes' headers marked as a site's ([`bars::site_header`]).
     sites: SortedSet<ViewId>,
+    /// The headers marked clear on a transparent-bar route ([`bars::mark_clear_bar`]).
+    clear_bars: SortedMap<ViewId, &'static str>,
+    /// Modal/popover dialog frames marked as `route`, `box`, or `inner` ([`bars::mark_dialog_frame`]).
+    dialog_frames: SortedMap<ViewId, &'static str>,
     keyframes: SortedMap<String, String>,
     out: String,
     /// Open `a` and `button` elements: the parser closes an open one when a
@@ -798,34 +748,48 @@ impl<S: Source> Walk<'_, '_, S> {
             _ => {}
         }
         // The runtime's template names a reference's target among the literal ids, each for its plan node
-        // (`NodeTables::binds_id`, `NodeTables::view`).
+        // unless its site repeats under a `for`, where each instance keeps its own view id
+        // (`NodeTables::binds_id`, `NodeTables::per_view_id`, `NodeTables::view`).
         let site = |v| self.tables.zip((self.site_of)(v));
         let own = |v| site(v).is_some_and(|(t, site)| t.binds_id(site));
-        let named = |v| site(v).map_or(v, |(_, site)| NodeTables::view(site));
-        let resolve = |from: ViewId, target: &str| match src.resolve(from, target) {
-            Some(to) if own(to) => src.resolve_among(from, target, &|v| !own(v)).map(named),
-            to => to.map(named),
+        let named = |v| {
+            site(v).map_or(v, |(t, site)| {
+                if t.per_view_id(site) {
+                    v
+                } else {
+                    NodeTables::view(site)
+                }
+            })
+        };
+        let resolve = |from: ViewId, row: u16, target: &str| {
+            let live = match src.resolve(from, target) {
+                Some(to) if own(to) => src.resolve_among(from, target, &|v| !own(v)).map(named),
+                to => to.map(named),
+            };
+            live.or_else(|| site(from).and_then(|(t, site)| t.static_ref(site, row, target)))
         };
         let mut props = props_of_with_protocol(&node, self.protocol);
+        let implied_link = strip_implied_link_role(self.plan, (self.site_of)(id), &mut props);
         let symbol_style = symbol_style.at(&node, tag, &props);
-        // A decoration's and an atom kind's paint rows as CSS text by name (LLP 1114.007, 1045.000 D3).
         for name in ["data-decoration-styles", "data-atom-styles"] {
             if let Some(raw) = props.get(name) {
-                let css = crate::css::decoration_styles(raw, &self.fonts);
-                props.insert(name.into(), css);
+                props.insert(name.into(), crate::css::decoration_styles(raw, &self.fonts));
             }
         }
         super::element::router_press(&mut props, self.presses.get(&id).copied());
-        svg_props_of(&resolve, &node, &mut props, (!own(id)).then(|| named(id)));
-        // A page scroller in a route `navigation.project` hides is off the
-        // page (`markDocument`): an inner scroller, not the document's.
+        let href = |from, target: &str| resolve(from, 0, target);
+        svg_props_of(&href, &node, &mut props, (!own(id)).then(|| named(id)));
         let route_hidden = self.routes.get(&id).is_some_and(|r| r.hidden);
         let page_scroller = props
             .get("data-scrolldocument")
             .is_some_and(|v| v == "true");
         let offpage = page_scroller && (route_hidden || self.hidden > 0);
         self.scroll_document |= page_scroller && !offpage;
-        let mut text = match src.with_style_rows(id, css_style_of(&resolve, &node)) {
+        let styled = css_style_with_rows(
+            &|from, row, target| resolve(from, row as u16 + 1, target),
+            &node,
+        );
+        let mut text = match src.with_style_rows(id, styled) {
             Cow::Borrowed(style) => {
                 let fonts = &self.fonts;
                 self.css
@@ -881,6 +845,21 @@ impl<S: Source> Walk<'_, '_, S> {
         // `glue.js` create: a canvas is a `div` holding the surface element.
         let element = if tag == "canvas" { "div" } else { tag };
         bars::mark_sites(self.src, &node, &children, &mut self.sites);
+        let bar_route = bars::mark_clear_bar(
+            self.src,
+            &node,
+            &children,
+            &self.sites,
+            &mut self.clear_bars,
+        );
+        bars::mark_dialog_frame(
+            self.src,
+            id,
+            &node,
+            &children,
+            &self.sites,
+            &mut self.dialog_frames,
+        );
         let chosen = (element == "select").then(|| props.get("value").cloned());
         // A waiting keyed row is opaque to adoption. Its complete paint
         // summary lets the JS target decide siblings without visiting it.
@@ -933,7 +912,11 @@ impl<S: Source> Walk<'_, '_, S> {
         for (name, value) in &props {
             match name.as_str() {
                 "decoding" if element == "img" => {}
-                "aria-keyshortcuts" if exact_plan::shortcut::portable(value) => {}
+                "aria-keyshortcuts" if exact_plan::shortcut::portable(value) => {
+                    if self.js_target || self.tables.is_some() {
+                        attrs.push(("data-exact-keyshortcuts".into(), Some(value.clone())));
+                    }
+                }
                 "data-listitemkey" => attrs.push(self.keys.attr(id, &self.anchors, node, value)?),
                 // As the JavaScript runtime keeps it (focus.js `autofocusProp`): the browser
                 // focuses the served field at load, and a false one is kept for the agent's tree.
@@ -991,7 +974,7 @@ impl<S: Source> Walk<'_, '_, S> {
                 }
                 // `navigates` + `navigableURL`, `frameURL`: a refused link
                 // loses its href; a refused frame shows about:blank.
-                "href" if !navigable(value) => {}
+                "href" if !navigable_for(value, self.protocol) => {}
                 "href" if element == "a" => anchor_href(&mut attrs, value, &self.location),
                 "src" if element == "iframe" && frame_app_source(value) => {
                     attrs.push(("data-app-src".into(), Some(value.clone())));
@@ -1029,13 +1012,28 @@ impl<S: Source> Walk<'_, '_, S> {
         }
         let row = if node.props.str(PropId::ListItemKey).is_some() {
             above.as_ref().and_then(|owner| {
-                virtual_row(src, &node, owner, in_menu, self.in_button > 0, &mut attrs)
+                let focus = (&self.handlers, self.first_root);
+                let implied = |v| {
+                    (self.site_of)(v)
+                        .is_some_and(|s| implied_link_role(self.plan, &self.plan.node(s)))
+                };
+                virtual_row(
+                    src,
+                    &node,
+                    owner,
+                    in_menu,
+                    self.in_button > 0,
+                    focus,
+                    &implied,
+                    self.protocol,
+                    &mut attrs,
+                )
             })
         } else {
             row
         };
         let row = row.and_then(|projection| projection.apply(id, &mut attrs));
-        if menu_item(&node, tag, in_menu) {
+        if menu_item(&node, tag, in_menu, implied_link, self.protocol) {
             debug_assert!(!attrs.iter().any(|(name, _)| name == "role"));
             attrs.push(("role".into(), Some("menuitem".into())));
             attrs.push(("data-exact-menuitem".into(), None));
@@ -1046,6 +1044,7 @@ impl<S: Source> Walk<'_, '_, S> {
         if let Some(route) = self.routes.get(&id).copied() {
             if route.hidden {
                 style.push_str("visibility:hidden;");
+                attrs.push(("data-exact-route-hidden".into(), None));
             }
             if route.inert && !attrs.iter().any(|(n, _)| n == "inert") {
                 attrs.push(("inert".into(), None));
@@ -1063,6 +1062,21 @@ impl<S: Source> Walk<'_, '_, S> {
         if self.sites.contains(&id) {
             attrs.push(("data-exact-site".into(), None));
         }
+        if let Some(value) = bar_route {
+            attrs.push((
+                "data-exact-bar-route".into(),
+                (!value.is_empty()).then(|| value.into()),
+            ));
+        }
+        if let Some(&value) = self.clear_bars.get(&id) {
+            attrs.push((
+                "data-exact-clear".into(),
+                (!value.is_empty()).then(|| value.into()),
+            ));
+        }
+        if let Some(&mode) = self.dialog_frames.get(&id) {
+            attrs.push(("data-exact-dialog-frame".into(), Some(mode.into())));
+        }
         if self.unbuilt.contains(&id) {
             attrs.push(("data-exact-unbuilt".into(), None));
         }
@@ -1073,7 +1087,9 @@ impl<S: Source> Walk<'_, '_, S> {
             attrs.push(("data-exact-media".into(), Some(media_id.to_string())));
         }
         if let (Some(tables), Some(site)) = (self.tables, (self.site_of)(id)) {
-            tables.write(site.0, &node, &mut attrs, &mut style);
+            tables.write(site.0, &node, &mut attrs, &mut style, &|s| {
+                self.src.row_themed(id, s)
+            });
         }
         // The runtime places a `portal` element by its key, with no `data-portal`.
         let portal = self.portal_key(id);
@@ -1205,7 +1221,7 @@ impl<S: Source> Walk<'_, '_, S> {
         let only = children.len() == 1;
         let list = node.node_type == exact_kernel::NodeType::List
             && node.props.bool(PropId::Virtualized) != Some(true);
-        let child_menu = menu_for_children(&node, tag, in_menu);
+        let child_menu = menu_for_children(&node, tag, in_menu, self.protocol);
         let (declared, arriving) = self.placed_children(id, &children);
         for child in declared.iter().copied() {
             self.anchor(|anchors| anchors.before(child));
@@ -1337,35 +1353,16 @@ impl<S: Source> Walk<'_, '_, S> {
         // At a paragraph's start; inside a list item's block.
         let (mut start, mut block) = (true, false);
         for piece in markup_pieces(json).map_err(refuse)? {
+            if piece.flags & 128 != 0 {
+                escape(&mut self.out, &piece.text, false).map_err(|why| refuse(why.into()))?;
+                continue;
+            }
             let link = piece.flags & 8 != 0 && !piece.href.is_empty() && navigable(&piece.href);
             if link && self.links > 0 {
                 return Err(refuse("a Markdown link inside a link".into()));
             }
             let hang = piece.flags & 32 != 0;
-            let mut style = String::new();
-            if piece.scale != "1" {
-                style.push_str(&format!("font-size:{}em;", piece.scale));
-            }
-            if piece.weight != "0" {
-                style.push_str(&format!("font-weight:{};", piece.weight));
-            }
-            if piece.flags & 1 != 0 {
-                style.push_str("font-style:italic;");
-            }
-            if piece.flags & 2 != 0 {
-                style.push_str("font-family:ui-monospace, monospace;");
-            }
-            if piece.flags & 4 != 0 {
-                style.push_str("text-decoration:line-through;");
-            }
-            if piece.flags & 16 != 0 {
-                style.push_str("opacity:0.62;");
-            }
-            if hang {
-                style.push_str(
-                    "display:inline-flex;justify-content:flex-end;width:40px;white-space:pre;text-indent:0;",
-                );
-            }
+            let style = piece.style(hang);
             let element = if link { "a" } else { "span" };
             let mut attrs = Vec::new();
             if let Some(kind) = &piece.atom {
@@ -1377,7 +1374,10 @@ impl<S: Source> Walk<'_, '_, S> {
             if link {
                 anchor_href(&mut attrs, &piece.href, &self.location);
                 // It leaves the app, as natively: renderMarkup's rule (navigation.js).
-                if document_url::leaves_app_for(&piece.href, self.protocol) {
+                if document_url::leaves_app_for(
+                    &document_url::mounted_href(&piece.href),
+                    self.protocol,
+                ) {
                     attrs.push(("target".to_owned(), Some("_blank".to_owned())));
                     attrs.push(("rel".to_owned(), Some("external noopener".to_owned())));
                 }

@@ -32,7 +32,7 @@ class El {
   addEventListener(type, f, o) { this.listeners.push({ type, f, signal: o?.signal }); }
   fire(type) { for (const l of this.listeners) if (l.type === type && !l.signal?.aborted) l.f({}); }
   scrollIntoView() { this.aligned++; }
-  scrollTo({ top, left }) { this.scrollTop = top; this.scrollLeft = left; }
+  scrollTo({ top, left }) { if (top !== undefined) this.scrollTop = top; if (left !== undefined) this.scrollLeft = left; }
   focus() {}
 }
 const page = new El(), root = new El({}, page), port = new El({}, root);
@@ -95,6 +95,35 @@ test('a page that arrives with no fragment starts each scroller over, and leaves
     .toEqual([0, 120, 700, 2000, 2000, 1]);
   r.isConnected = false;
   root.children.splice(root.children.indexOf(r), 1);
+});
+
+test('a horizontal list that opens at its end arrives at its inline end in LTR and RTL', () => {
+  const prevStyle = globalThis.getComputedStyle;
+  try {
+    const styles = new WeakMap();
+    globalThis.getComputedStyle = el => styles.get(el) ?? { flexDirection: 'column', direction: 'ltr' };
+    const r = new El({ navigationKey: '10' }, root);
+    r.querySelector = () => null;
+    const jsLtr = new El({}, r), jsRtl = new El({}, r);
+    const wasmLtr = new El({ 'data-scrollstart': 'end' }, r), wasmRtl = new El({ 'data-scrollstart': 'end' }, r);
+    for (const e of [jsLtr, jsRtl, wasmLtr, wasmRtl]) Object.assign(e, { scrollWidth: 25000, clientWidth: 400, scrollHeight: 120, clientHeight: 120 });
+    jsLtr.$list = { manual: false, opensAtEnd: true, axis: 'x' };
+    jsRtl.$list = { manual: false, opensAtEnd: true, axis: 'x' };
+    styles.set(jsLtr, { flexDirection: 'row', direction: 'ltr' });
+    styles.set(jsRtl, { flexDirection: 'row', direction: 'rtl' });
+    styles.set(wasmLtr, { flexDirection: 'row', direction: 'ltr' });
+    styles.set(wasmRtl, { flexDirection: 'row', direction: 'rtl' });
+    jsLtr.scrollLeft = 3000; wasmLtr.scrollLeft = 3000;
+    jsRtl.scrollLeft = -3000; wasmRtl.scrollLeft = -3000;
+    f.arm(root, { top: 10, fragment: '', activation: 21, since: person.personScrolls }, person);
+    f.scroll(root, 10, '', log, 21);
+    expect([jsLtr.scrollLeft, wasmLtr.scrollLeft, jsRtl.scrollLeft, wasmRtl.scrollLeft])
+      .toEqual([25000, 25000, -25000, -25000]);
+    r.isConnected = false;
+    root.children.splice(root.children.indexOf(r), 1);
+  } finally {
+    if (prevStyle === undefined) delete globalThis.getComputedStyle; else globalThis.getComputedStyle = prevStyle;
+  }
 });
 
 test('Back puts back the scrollers above the route, as those in it', () => {
@@ -495,4 +524,19 @@ test('traversal restores the latest scroll event on both axes while the route is
     fragment.scroll(root, 1, 'moves', () => {});
     return [port.scrollTop, port.scrollLeft];
   })).toEqual([200, 80]);
+}), 30_000);
+
+test('named routes match visit ids via data-exact-visit rather than navigationKey', () => inBrowser(async page => {
+  expect(await page.evaluate(async () => {
+    const fragment = await import('./fragment.js'), root = document.getElementById('root');
+    root.innerHTML = `<main navigationBack="back" navigationKey="detail" data-exact-visit="2">
+      <section navigationKey="home" data-exact-visit="1" style="height:100px;overflow:auto"><div style="height:600px"></div><div id="hit" style="height:20px">Home</div><div style="height:600px"></div></section>
+      <section navigationKey="detail" data-exact-visit="2" style="height:100px;overflow:auto"><div style="height:800px"></div><div id="hit" style="height:20px">Detail</div><div style="height:800px"></div></section>
+    </main>`;
+    const [home, detail] = root.querySelectorAll('section');
+    history.replaceState({ exact: 1, id: 2, url: '/detail#hit' }, '');
+    fragment.arm(root, { top: 2, fragment: 'hit', traversal: false }, { personScrolls: 0 });
+    fragment.scroll(root, 2, 'hit', () => {});
+    return [home.scrollTop, detail.scrollTop >= 790];
+  })).toEqual([0, true]);
 }), 30_000);

@@ -552,15 +552,22 @@ const recentSimulators = () => (chosenFrom && Date.now() - chosenFrom.at < 5000 
 /** `simulator`'s choice, booting nothing: what a drive locks before it launches (agent.mjs `resolveDevice`).
  * `cached` keeps that choice for the runner's later launches, including a test's reloads. */
 export function chooseSimulator(pick = process.env.EXACT_SIM, { tv = false, hint = 'EXACT_SIM=<udid|name>', app, dir, cached = false, rememberChoice = true, exactUdid = false } = {}) {
-  const key = pick => JSON.stringify([pick, tv, app, dir, exactUdid]);
   const used = dir ? resolve(dir, '.exact', tv ? 'simulator-tv' : 'simulator') : null;
   const lastUsed = () => { try { return used && readFileSync(used, 'utf8').trim(); } catch { return null; } };
+  const key = (selected, remembered = null) => JSON.stringify([selected || null, tv, app, dir, exactUdid, ...(selected ? [] : [remembered])]);
   const remember = (dev, last) => {
-    if (rememberChoice && !process.env.EXACT_SIM_NO_REMEMBER && used && dev.udid !== last) try { mkdirSync(dirname(used), { recursive: true }); writeFileSync(used, `${dev.udid}\n`); } catch { /* remembered next time, if it can be */ }
+    if (rememberChoice && !process.env.EXACT_SIM_NO_REMEMBER && used && dev.udid !== last) {
+      try { mkdirSync(dirname(used), { recursive: true }); writeFileSync(used, `${dev.udid}\n`); } catch { /* remembered next time, if it can be */ }
+      for (const cachedKey of driveSimulators.keys()) {
+        const [cachedPick, cachedTv, , cachedDir] = JSON.parse(cachedKey);
+        if (!cachedPick && cachedTv === tv && cachedDir === dir) driveSimulators.delete(cachedKey);
+      }
+    }
   };
-  const kept = cached && driveSimulators.get(key(pick));
+  const last = lastUsed();
+  const kept = cached && driveSimulators.get(key(pick, last));
   if (kept) {
-    if (pick) remember(kept, lastUsed());
+    if (pick) remember(kept, last);
     return kept.state === 'Booted' ? { ...kept, cachedBooted: true } : kept;
   }
   const all = recentSimulators();
@@ -572,7 +579,6 @@ export function chooseSimulator(pick = process.env.EXACT_SIM, { tv = false, hint
   // Several booted: whose is which is not this process's to guess (an install onto another drive's simulator,
   // 2026-10-09: build.mjs --ios takes --sim, not --phone, for a simulator). One booted, or none, is still chosen.
   const booted = iphones.filter((d) => d.state === 'Booted');
-  const last = lastUsed();
   // What `used` remembers: a simulator named, or one the installed-app check chose.
   let chosen = Boolean(pick);
   if (!pick && booted.length > 1) {
@@ -589,7 +595,7 @@ export function chooseSimulator(pick = process.env.EXACT_SIM, { tv = false, hint
   dev ??= booted[0] ?? iphones.find((d) => /^iPhone-\d+-Pro$/.test(kind(d))) ?? iphones[0];
   if (!dev) throw new Error(`no ${tv ? 'Apple TV' : 'iPhone'} simulator on ${tv ? 'tvOS' : 'iOS'}; add one in Xcode, or name any simulator by udid or name with EXACT_SIM (or --sim)`);
   if (chosen) remember(dev, last);
-  if (cached) { driveSimulators.set(key(pick), dev); driveSimulators.set(key(dev.udid), dev); }
+  if (cached) { driveSimulators.set(key(pick, chosen ? lastUsed() : last), dev); driveSimulators.set(key(dev.udid), dev); }
   return dev;
 }
 /** How long `simctl bootstatus -b` may wait for a boot to finish. Under heavy load (2026-11-27) `simctl boot`
@@ -616,11 +622,11 @@ function bootSimulator(dev, retryBoot, { timeoutMs = 120_000 } = {}) {
     return bootedHere ? { ...dev, bootedHere: true } : dev;
   });
 }
-/** A failed wait for a boot, saying that `simctl boot` had timed out before it when it had; such a boot is retried
- *  as a failed `simctl boot` is. */
+/** A failed wait for a boot, saying that `simctl boot` had timed out before it when it had; during shutdown recovery
+ *  (`retryBoot`) it is retried as a failed `simctl boot` is. */
 function bootstatusFailure(reason, timedOut, retryBoot) {
   const error = new Error('simctl bootstatus: ' + (reason || 'failed') + (timedOut ? ' (after `simctl boot` timed out, as it does when the Mac is short of memory or heavily loaded: free memory or wait for the load to fall, then run again)' : ''));
-  if (retryBoot && timedOut) error.retrySimulator = true;
+  if (retryBoot) error.retrySimulator = true;
   return error;
 }
 
@@ -808,20 +814,27 @@ export async function withSoftwareKeyboard(dev, open, { records = resolve(homedi
     const record = resolve(records, `${dev.udid}.json`);
     if (existsSync(record)) keyboardNotes.delete(record);
     keyboardLeft(dev.udid, record, (verb) => read('xcrun', keyboardArgs(dev.udid, verb), { timeout: 20000 }));
-    const said = keyboardNotes.get(record) ?? new Promise((done) => {
-      useXcode();
-      let out = '';
-      const child = spawn('xcrun', keyboardArgs(dev.udid, 'read'), { stdio: ['ignore', 'pipe', 'ignore'] });
-      const bound = setTimeout(() => child.kill('SIGKILL'), 20000);
-      child.stdout.on('data', (d) => { out += d; });
-      child.on('error', () => { clearTimeout(bound); done(); });
-      child.on('close', (status) => {
-        clearTimeout(bound);
-        if (minimized({ status, stdout: out }) && !saidKeyboard.has(dev.udid)) { saidKeyboard.add(dev.udid); console.error(`note: ${minimizedNote(dev.udid)}`); }
-        done();
+    let said = keyboardNotes.get(record);
+    if (!said) {
+      let keep = true;
+      said = new Promise((done) => {
+        useXcode();
+        let out = '', err = '', failed = false;
+        const child = spawn('xcrun', keyboardArgs(dev.udid, 'read'), { stdio: ['ignore', 'pipe', 'pipe'] });
+        const bound = setTimeout(() => { failed = true; child.kill('SIGKILL'); }, 20000);
+        const drop = () => { keep = false; if (keyboardNotes.get(record) === said) keyboardNotes.delete(record); };
+        child.stdout?.on('data', (d) => { out += d; });
+        child.stderr?.on('data', (d) => { err += d; });
+        child.on('error', () => { clearTimeout(bound); drop(); done(); });
+        child.on('close', (status, signal) => {
+          clearTimeout(bound);
+          if (failed || signal || (status !== 0 && !/does not exist/i.test(err))) drop();
+          else if (minimized({ status, stdout: out }) && !saidKeyboard.has(dev.udid)) { saidKeyboard.add(dev.udid); console.error(`note: ${minimizedNote(dev.udid)}`); }
+          done();
+        });
       });
-    });
-    keyboardNotes.set(record, said);
+      if (keep) keyboardNotes.set(record, said);
+    }
     let carrier;
     try { carrier = await open(); } finally { if (!carrier) await said; }
     const close = carrier.close.bind(carrier);

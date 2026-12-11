@@ -24,7 +24,7 @@ function prop(e, name, v, role, authored = v) {
   if (name === "href") {
     writeLinkHref(e, authored, v);
     const give = () => { if (!e.hasAttribute("href") && !e.hasAttribute("role")) e.setAttribute("role", role); };
-    if (role && v == null) { give(); queueMicrotask(give); }
+    if (role && !e.hasAttribute("href")) { give(); queueMicrotask(give); }
     else if (role && e.getAttribute("role") === role) e.removeAttribute("role");
   }
   else if (name !== "rel" || e.getAttribute("role") !== "tab") e["$" + name] = v;

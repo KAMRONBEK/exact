@@ -101,6 +101,10 @@ extension Presenter {
         if !composing, let target { fieldSelections.flushEndedCompositionIfUnmarked(target) }
         #if canImport(UIKit)
         supersedePress()
+        if !held.contains("Meta+"), !held.contains("Control+"), !held.contains("Alt+"),
+           !["Meta", "Control", "Alt"].contains(name) {
+            focusByKeyboard = true
+        }
         #endif
         let prevented = keyEvent("key", at: target, KeyPress(held + name, code: code, repeats: repeats, composing: composing))
         #if os(iOS)

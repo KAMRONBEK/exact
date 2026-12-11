@@ -1,11 +1,12 @@
 import { test, expect } from 'bun:test';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { suiteBrowser } from '../../../scripts/agent-launch.mjs';
 import { need } from '../../../scripts/coverage.mjs';
 import { withLook } from '../look.mjs';
 import { webCompiler } from '../../web-js/module.mjs';
+mkdirSync(resolve(import.meta.dir, '../../../target'), { recursive: true });
 
 // expo/exact#2788 (LLP 1001 §1): `inset-inline-start`, `inset-inline-end` and
 // `inset-inline` resolve against the element's own `direction` on both web

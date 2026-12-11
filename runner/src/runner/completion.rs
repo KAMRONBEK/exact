@@ -265,6 +265,10 @@ impl<D: DataSource> Runner<D> {
         self.pending.get(ticket)?.completion.clone()
     }
 
+    pub(super) fn owns_ticket(&mut self, ticket: u64) -> bool {
+        self.completion_record(ticket).is_some()
+    }
+
     pub(super) fn issue_completions(&mut self, requests: &mut [RequestOut]) {
         for request in requests {
             let subscription = self

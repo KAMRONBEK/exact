@@ -431,4 +431,38 @@ final class DocumentOverflowTests: XCTestCase {
         XCTAssertEqual(reach2.maxX, 400, accuracy: 0.5)
         XCTAssertEqual(reach2.maxY, 200, accuracy: 0.5)
     }
+
+    #if os(macOS)
+    func testDocumentOverflowMatchesConvertUnderOppositeFlipAndBoundsScaling() throws {
+        let p = Presenter()
+        // Non-flipped document holding a flipped NodeView: coordinate conversion flips Y.
+        let unflipped = NSView(frame: NSRect(x: 0, y: 0, width: 200, height: 240))
+        let node = NodeView(id: 1, kind: "view", presenter: p)
+        node.frame = NSRect(x: 10, y: 20, width: 100, height: 100)
+        unflipped.addSubview(node)
+        XCTAssertEqual(node.documentOverflow(in: unflipped), node.convert(node.bounds, to: unflipped))
+
+        // Bounds-scaled parent inside flipped document: child bounds scale by 2x into document space.
+        let doc = FlippedView(frame: NSRect(x: 0, y: 0, width: 400, height: 200))
+        let scaled = NodeView(id: 2, kind: "view", presenter: p)
+        scaled.frame = NSRect(x: 0, y: 0, width: 400, height: 200)
+        scaled.bounds = NSRect(x: 0, y: 0, width: 200, height: 100)
+        let child = NodeView(id: 3, kind: "view", presenter: p)
+        child.frame = NSRect(x: 80, y: 0, width: 100, height: 20)
+        scaled.addSubview(child)
+        doc.addSubview(scaled)
+        XCTAssertEqual(child.documentOverflow(in: doc), child.convert(child.bounds, to: doc))
+
+        // Combined bounds scaling and opposite flipping: flipped scaled parent inside unflipped document.
+        let unflippedScaledDoc = NSView(frame: NSRect(x: 0, y: 0, width: 400, height: 200))
+        let scaled2 = NodeView(id: 4, kind: "view", presenter: p)
+        scaled2.frame = NSRect(x: 0, y: 0, width: 400, height: 200)
+        scaled2.bounds = NSRect(x: 0, y: 0, width: 200, height: 100)
+        let child2 = NodeView(id: 5, kind: "view", presenter: p)
+        child2.frame = NSRect(x: 80, y: 0, width: 100, height: 20)
+        scaled2.addSubview(child2)
+        unflippedScaledDoc.addSubview(scaled2)
+        XCTAssertEqual(child2.documentOverflow(in: unflippedScaledDoc), child2.convert(child2.bounds, to: unflippedScaledDoc))
+    }
+    #endif
 }

@@ -21,7 +21,11 @@ type Retain<R> = fn(&R) -> Result<R, DataError>;
 /// A call an ordered member recorded, to run at dispatch.
 enum Recorded {
     /// The worker already recorded its resume while parsing a timer yield.
-    WorkerTurn { key: Key, child: u64 },
+    WorkerTurn {
+        key: Key,
+        child: u64,
+        call: Option<u64>,
+    },
     Answer {
         rust: bool,
         call: Option<u64>,
@@ -92,6 +96,7 @@ pub struct Mixed<J, R> {
     javascript_reached: bool,
     app_id: String,
     grants: String,
+    child_grants: [exact_runner::ParsedGrants; 2],
     revision: String,
     retain_rust: Option<Retain<R>>,
     // The last bit keeps a tool reply's child token through dispatch.
@@ -123,10 +128,6 @@ pub struct Mixed<J, R> {
 
 fn unavailable(message: impl Into<String>) -> DataError {
     DataError::Unavailable(message.into())
-}
-
-fn kept_names(grants: &str) -> BTreeSet<String> {
-    Store::new(grants, []).granted().iter().cloned().collect()
 }
 
 impl<J: DataSource, R: DataSource> Mixed<J, R> {
@@ -209,7 +210,15 @@ impl<J: DataSource, R: DataSource> Mixed<J, R> {
             javascript.placement() == Placement::Worker,
             rust.placement() == Placement::Worker,
         ];
-        let overlap = !kept_names(javascript.grants()).is_disjoint(&kept_names(rust.grants()));
+        let child_grants = [
+            exact_runner::ParsedGrants::parse(javascript.grants()),
+            exact_runner::ParsedGrants::parse(rust.grants()),
+        ];
+        let overlap = !child_grants[0]
+            .granted()
+            .iter()
+            .collect::<BTreeSet<_>>()
+            .is_disjoint(&child_grants[1].granted().iter().collect::<BTreeSet<_>>());
         let mut sets = Vec::new();
         let mut set_of = [None, None];
         if workers.iter().any(|w| *w) {
@@ -243,6 +252,7 @@ impl<J: DataSource, R: DataSource> Mixed<J, R> {
             javascript_reached: true,
             app_id,
             grants,
+            child_grants,
             revision,
             retain_rust,
             continuations: BTreeMap::new(),
@@ -393,7 +403,7 @@ impl<J: DataSource, R: DataSource> Mixed<J, R> {
             return Dispatch::Missing;
         };
         let (rust, call) = match &recorded {
-            Recorded::WorkerTurn { key, .. } => (key.0, None),
+            Recorded::WorkerTurn { key, call, .. } => (key.0, *call),
             Recorded::Answer { rust, call, .. } | Recorded::Resume { rust, call, .. } => {
                 (*rust, *call)
             }
@@ -404,9 +414,8 @@ impl<J: DataSource, R: DataSource> Mixed<J, R> {
             key: recorded_key(&recorded),
             child: None,
         });
-        let grants = self.child_grants(rust);
         if self.child_placement(rust) == Placement::Worker {
-            let mut scratch = Store::new(&grants, []);
+            let mut scratch = Store::new_parsed(&self.child_grants[rust as usize], []);
             scratch.set_call(call);
             let answer = match recorded {
                 Recorded::WorkerTurn { child, .. } => Ok(Answer::Later(Request::source_turn::<
@@ -481,16 +490,13 @@ impl<J: DataSource, R: DataSource> Mixed<J, R> {
                     if let Some(Running::Turn { child: c, .. }) = self.sets[set].running.as_mut() {
                         *c = Some(child);
                     }
-                    // `dispatch` always sees `store.call() == None`; a child's
-                    // recorded ask or resume already got `call` on `scratch`.
-                    let outer = store.call();
-                    store.set_call(None);
+                    let _reset = turns::ResetCall::set(store, call);
                     let dispatch = if rust {
                         self.rust.dispatch(child, store)
                     } else {
                         self.javascript.dispatch(child, store)
                     };
-                    store.set_call(outer);
+                    drop(_reset);
                     if matches!(dispatch, Dispatch::Missing | Dispatch::Held) {
                         self.sets[set].busy = false;
                         self.sets[set].running = None;
@@ -506,7 +512,7 @@ impl<J: DataSource, R: DataSource> Mixed<J, R> {
                 }
             };
         }
-        let mut local = turns::child_store(&grants, store, call);
+        let mut local = turns::child_store_parsed(&self.child_grants[rust as usize], store, call);
         let first = matches!(recorded, Recorded::Answer { .. });
         let result = match recorded {
             Recorded::WorkerTurn { .. } => unreachable!("a worker turn belongs to a worker"),
@@ -584,6 +590,10 @@ impl<J: DataSource, R: DataSource> exact_runner::DataSourceWrapper for Mixed<J, 
     fn note_storage_changed(&mut self) {
         self.javascript.note_storage_changed();
         self.rust.note_storage_changed();
+    }
+
+    fn sequence_advanced(&mut self, key: &str, order: &str) -> bool {
+        self.javascript.sequence_advanced(key, order) | self.rust.sequence_advanced(key, order)
     }
 
     fn set_document_owner(&mut self, owner: u64) {

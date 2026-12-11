@@ -184,7 +184,14 @@ impl<D: DataSource> Runner<D> {
 
     /// Resource `i`'s answer was refused (D4): counted while measuring.
     pub(super) fn count_failure(&mut self, i: usize) {
-        self.resources[i].source_fault_failure = self.source_fault_ask.take() == Some(i);
+        let source_fault = self.source_fault_ask.take() == Some(i);
+        self.count_failure_with(i, source_fault);
+    }
+
+    /// [`Self::count_failure`] with a `source_fault` flag captured when the
+    /// failure settled, before later resources in the same pass query.
+    pub(super) fn count_failure_with(&mut self, i: usize, source_fault: bool) {
+        self.resources[i].source_fault_failure = source_fault;
         if self.ids.work.sites.is_empty() {
             return;
         }

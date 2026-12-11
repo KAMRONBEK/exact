@@ -15,7 +15,8 @@ import { androidBinary } from './agent-android.mjs';
 import { linuxRebuild, ownVerb } from './agent-build.mjs';
 import { appSettings } from './app-imports.mjs';
 import { findLinuxBin } from './app-shells.mjs';
-import { bakeOutput, executableName, linuxBinary, readBuilds, resolveApp, scopeAppTarget } from './app.mjs';
+import { HOST_DEV, bakeOutput, executableName, linuxBinary, readBuilds, resolveApp, scopeAppTarget } from './app.mjs';
+import { hostTriple } from './tools.mjs';
 import { faultRequest as rawFaultRequest } from './agent-prefer.mjs';
 
 const snapbackDevice = existsSync(new URL('../snapback4/web/device-build.mjs', import.meta.url))
@@ -174,7 +175,12 @@ export function resolveNativeBinary(app, host, env = process.env, { reader, devi
     if (env.EXACT_LINUX_BIN) return resolve(env.EXACT_LINUX_BIN);
     if (!existsSync(scopedApp.target)) return null;
     const name = findLinuxBin(scopedApp);
-    return name ? linuxBinary(scopedApp, name) : null;
+    if (!name) return null;
+    // Check candidate Linux output paths before letting `hasGpu` / `bakeTarget` spawn Cargo or rustc.
+    const plain = resolve(scopedApp.target, HOST_DEV, name);
+    const targeted = resolve(scopedApp.target, hostTriple(), HOST_DEV, name);
+    if (!existsSync(plain) && !existsSync(targeted)) return null;
+    try { return linuxBinary(scopedApp, name); } catch { return existsSync(targeted) ? targeted : plain; }
   }
   if (host === 'android') {
     if (env.EXACT_ANDROID_BIN) return resolve(env.EXACT_ANDROID_BIN);

@@ -557,8 +557,51 @@ component Card
 ```
 
 Declare `slot` on the receiving component and place `children` in its view.
-The supplied children retain their caller's lexical scope and providers. This
-is one slot, not named slots or an arbitrary render-function API.
+The supplied children retain their caller's lexical scope and providers rather
+than the receiving component's `provide` section. This is one slot, not named
+slots or an arbitrary render-function API.
+
+A `slot` section may also list indented `name = expr` or bare `name` entries,
+evaluated in the receiving component's own scope, to satisfy matching `inject`
+fields of components inside that use's fill at any depth:
+
+```contract
+component App
+  view
+    ToggleGroup(label="Formatting")
+      ToggleItem(value="bold", label="Bold")
+      ToggleItem(value="italic", label="Italic")
+
+component ToggleGroup
+  props
+    label: string
+  state current = "bold"
+  action select(v: string)
+    current = v
+  slot
+    groupValue = current
+    groupSelect = select
+  view
+    row role="group" aria-label=label gap=4
+      children
+
+component ToggleItem
+  props
+    value: string
+    label: string
+  inject
+    groupValue: string
+    groupSelect: action
+  view
+    button label aria-pressed=(groupValue == value) press=groupSelect(value)
+```
+
+Slot entries reach only that use's fill, never the receiving component's own
+view, so sibling uses hold independent state. An action listed under `slot` is
+typed from the receiving component alone, so any parameter not inferred there
+must declare its type. Shadowing an enclosing `provide` section or another
+component's `slot` is a compile error, while nesting the same component reads
+the nearer use.
 
 ## Resources and mutations
 
@@ -1793,7 +1836,9 @@ an `iframe` in the system's WPE WebKit 2.54 or later and draws its picture as pa
 of the app's own paint, on every display and headless; where WPE WebKit is not
 installed (Debian testing and unstable package it; Debian 13 has 2.48, and Ubuntu
 and Fedora do not package it yet) the frame keeps its box and
-draws nothing, and the journal says why.
+draws nothing, the journal says why, and the frame's `error` fires with that
+reason in place of `load`, so the app can show something else. A Windows frame
+without the WebView2 runtime does the same.
 
 A hyphenated tag can address the app's native module: the bake checks the tag
 against `app.json`'s `modules` list, and its unknown attributes pass to the

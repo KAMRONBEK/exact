@@ -44,6 +44,7 @@ extension NodeView {
         if isParagraph {
             if !presenter.movingText.isEmpty { presenter.movingText.remove(id) }
             presenter.noteOwedText(self)
+            if inWindow && !textRasterSettled && usesTextRaster { presenter.scrollPump.noteTextMovedIntoWindow() }
         }
         if presenter.menusLoaded { presenter.menus.kept.syncOwed = true }
         if !inWindow {
@@ -91,6 +92,7 @@ extension NodeView {
                 presenter.flushFragment()
             }
             materializeJoiningGlass()
+            if symbolLayer != nil { refreshSymbolLayer() }
             if isParagraph, cachedTextSpecKey != nil { refreshTextForAppearance() }
             if !presenter.applying, presenter.collectionsLoaded, scrollView?.bounds.isEmpty == false,
                presenter.collections.snapshot(id)?.atEnd == true {

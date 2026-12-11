@@ -289,7 +289,7 @@ class AndroidWriteTest {
         assertTrue(has("text/plain"))
         assertFalse(has("text/html"))
         // A refused write leaves the token as it was.
-        assertEquals("NotAllowedError", write(JSONObject().put("image/png", "app:/red.png")).getString("error"))
+        assertEquals("NotAllowedError", write(JSONObject().put("image/jpeg", "app:/red.jpg")).getString("error"))
         assertEquals(written, token())
         // A write superseded by a later copy lands nothing: only the copy moves the token, and it clears the HTML.
         val answers = mutableMapOf<Int, JSONObject>()

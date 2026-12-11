@@ -305,12 +305,12 @@ extension Presenter {
             chooseFocus(node)
             let became = responder.becomeFirstResponder()
             if became, responder === node { node.keyboardFocused() }
-            if became { reveal(node) }
+            if became, responder.isFirstResponder { reveal(node) }
             return became
         case .svg(let owner, let shape):
             chooseFocus(owner)
             let became = shape.becomeFirstResponder()
-            if became {
+            if became, shape.isFirstResponder {
                 shape.keyboardFocused()
                 reveal(owner)
             }

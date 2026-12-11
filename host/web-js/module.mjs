@@ -1,5 +1,5 @@
 // An app's Rust data source as a standalone logic module (LLP 1029.000,
-// ABI 19) for the JS runtime, when the app declares none of its own: a
+// ABI 20) for the JS runtime, when the app declares none of its own: a
 // generated crate exporting the source app.json's `rust.data` names (LLP
 // 1153.003 D2), which the native hosts bake with too.
 // usage: bun host/web-js/module.mjs <app> [--out <dir>] → <dir>/app.module.wasm
@@ -29,7 +29,7 @@ import { builtSettings } from '../../js/bake/src/__exact_env.mjs';
 import { webPackageBindingChanged, webPackageEntries } from '../../js/bake/src/package-config.mjs';
 import { proofInputs } from '../../game/inputs.mjs';
 import { keptProducts } from '../../scripts/kept.mjs';
-import { RustMissing, compilerFrom, fromSet, fromSets, fetchedTool, launch, rustMissing, freshCompiler } from '../../scripts/tools.mjs';
+import { RustMissing, compilerCargo, compilerFrom, fromSet, fromSets, fetchedTool, launch, pinnedToolchain, rustMissing, freshCompiler } from '../../scripts/tools.mjs';
 import { EXE, physicalPath, slashRelative, within, writtenPath } from '../../scripts/paths.mjs';
 import { sourceDateEpoch } from '../../scripts/install-page.mjs';
 import { runnerOwnedSource } from '../../scripts/source-compat.mjs';
@@ -285,7 +285,7 @@ const checkStd = (cwd, what) => {
 const WASM_FLAGS_KEY = () => WASM_FLAGS().map(f => f.replaceAll(root, '.'));
 // Under this checkout's own target/ (AGENTS.md: never another checkout's):
 // a module built from one worktree's sources is never another's.
-const TARGET_DIR = process.env.CARGO_TARGET_DIR ? resolve(process.env.CARGO_TARGET_DIR) : resolve(root, 'target');
+const TARGET_DIR = process.env.CARGO_TARGET_DIR ? resolve(root, process.env.CARGO_TARGET_DIR) : resolve(root, 'target');
 const MODULES = resolve(TARGET_DIR, 'web-js-modules');
 const TARGET = resolve(MODULES, 'target');
 // A leaf module's own target directory: the leaves build at once, and one
@@ -596,7 +596,7 @@ function ownModule(app, out, dir, dev) {
 /** A logic module's `meta`, the seam's first call: the app id its data names and its grants, or null if it fails. */
 function moduleMeta(instance, path) {
   const e = instance.exports, abi = e.exact_logic_abi();
-  if (abi !== 19) throw new Error(`${path}: Rust module ABI ${abi} is not 19; rebuild it with this checkout`);
+  if (abi !== 20) throw new Error(`${path}: Rust module ABI ${abi} is not 20; rebuild it with this checkout`);
   const session = e.exact_logic_create(), request = new Uint8Array(5), p = e.exact_logic_alloc(request.length);
   if (!p) throw new Error(`${path}: Rust module refused to allocate ${request.length} bytes for meta`);
   new DataView(request.buffer).setUint32(0, abi, true);
@@ -732,8 +732,8 @@ export const moduleGrants = async (path, options = {}) => (await moduleInfo(path
  * module it ships is the one it baked through, whatever replaces the given one meanwhile (expo/exact#3608). */
 export function givenModule(data, bake, production, stage) {
   const at = dir => dir && existsSync(resolve(dir, 'rust/wasm/app.module.wasm')) ? resolve(dir, 'rust/wasm/app.module.wasm') : null;
-  const given = (production && at(bake)) || at(data ?? bake), copy = given && stage && resolve(stage, 'given.module.wasm');
-  return copy ? (cpSync(given, copy), copy) : given;
+  const given = (production && at(bake)) || at(data ?? bake), copy = given && stage && !within(stage, given) && resolve(stage, 'given.module.wasm');
+  return copy ? (copyBytes(given, copy), copy) : given;
 }
 
 /** What a logic module imports of the host, which decides what its page links: `loader`, the module that installs
@@ -779,14 +779,14 @@ pub extern "C" fn alloc(len: usize) -> *mut u8 { let mut v = Vec::<u8>::with_cap
 /// # Safety: \`ptr\` holds \`len\` UTF-8 bytes from \`alloc\`: the source, then
 /// \`atoms\` bytes of its \`atoms\` JSON and \`faces\` of its \`atomFaces\`.
 #[no_mangle]
-pub unsafe extern "C" fn pieces(ptr: *mut u8, len: usize, atoms: usize, faces: usize) -> usize {
+pub unsafe extern "C" fn pieces(ptr: *mut u8, len: usize, atoms: usize, faces: usize, plain: bool) -> usize {
     let all = std::slice::from_raw_parts(ptr, len);
     let (source, rest) = all.split_at(len - atoms - faces);
     let (atoms, faces) = rest.split_at(atoms);
     let text = |b: &[u8]| String::from_utf8_lossy(b).into_owned();
     let (source, atoms, faces) = (text(source), text(atoms), text(faces));
     drop(Vec::from_raw_parts(ptr, len, len));
-    OUT = exact_web_capabilities::markdown::pieces(&source, &atoms, &faces).into_bytes();
+    OUT = exact_web_capabilities::markdown::pieces(&source, &atoms, &faces, plain).into_bytes();
     #[allow(static_mut_refs)]
     OUT.len()
 }
@@ -964,7 +964,7 @@ export const withRuntimeStamp = (text, files) => text.replace('"exact-runtime-un
 export const withoutDev = (text) => text.replace(/^[ \t]*\/\/ dev-only \{.*\n[\s\S]*?^[ \t]*\/\/ dev-only \}.*\n/gm, '');
 
 const COMPILER = resolve(TARGET_DIR, `debug/exact-web-js${EXE}`);
-const compilerKept = () => kept({ crate: 'exact-web-js', product: COMPILER, depInfo: depInfoOf(COMPILER), group: ['debug'], buildDirs: [resolve(TARGET_DIR, 'debug/build')], stamp: resolve(MODULES, 'kept', 'exact-web-js.json') });
+const compilerKept = () => kept({ crate: 'exact-web-js', product: COMPILER, depInfo: depInfoOf(COMPILER), toolchain: pinnedToolchain(), group: ['debug'], buildDirs: [resolve(TARGET_DIR, 'debug/build')], stamp: resolve(MODULES, 'kept', 'exact-web-js.json') });
 export function webCompilerFrom(env = process.env, { rehash = false, sayKept } = {}) {
   // The dev loop can lend a fresh copy of its optimized design reader to this build.
   const fast = env.EXACT_WEB_COMPILER;
@@ -978,9 +978,8 @@ export function webCompiler(options) {
   if (selected) return launch(selected.path);
   if (rustMissing()) throw new RustMissing('exact-web-js');
   const started = Date.now();
-  const tool = launch('cargo', ['run', '-q', '-p', 'exact-web-js', '--'], () => compilerKept().keep(started));
-  if (tool.env?.CARGO_TARGET_DIR) tool.env = { ...tool.env, CARGO_TARGET_DIR: resolve(tool.env.CARGO_TARGET_DIR) };
-  return tool;
+  const cargo = compilerCargo('run', process.env, process.env.CARGO_TARGET_DIR, { pkg: 'exact-web-js' });
+  return launch(cargo.cmd, cargo.pre, () => compilerKept().keep(started), cargo.env);
 }
 /** The selected compiler's tool set supplies the web build's Cargo metadata (LLP 1174 D5). */
 export function compilerSet() {
@@ -1105,8 +1104,8 @@ async function prebuild() {
     rmSync(COMPILER, { force: true });
     // Already kept from these sources (this checkout took it): nothing to do.
     if (compiler.find()) return held.set('exact-web-js', true);
-    const started = Date.now();
-    if ((await run('cargo', ['build', '-q', '-p', 'exact-web-js'], { cwd: root })).status !== 0) throw new Error('exact-web-js did not build');
+    const started = Date.now(), cargo = compilerCargo('build', process.env, process.env.CARGO_TARGET_DIR, { pkg: 'exact-web-js' });
+    if ((await run(cargo.cmd, cargo.pre, { cwd: root, env: cargo.env })).status !== 0) throw new Error('exact-web-js did not build');
     held.set('exact-web-js', compiler.keep(started));
   })();
   await Promise.all([buildMarkdown, buildMotion, buildEditor, buildFlow].map(build => build({ keepFresh: true })));

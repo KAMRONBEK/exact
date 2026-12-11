@@ -132,6 +132,11 @@ package final class PopoverLayer: UIView {
         sequence(first: view, next: { $0?.superview }).compactMap { $0 as? PopoverLayer }.first
     }
 
+    #if os(tvOS)
+    @available(tvOS 18.0, *)
+    package override var isTransparentFocusItem: Bool { true }
+    #endif
+
     /// The layer takes no touch itself, only what it holds.
     package override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
         guard !isHidden, isUserInteractionEnabled, bounds.contains(point) else { return nil }

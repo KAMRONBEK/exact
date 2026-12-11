@@ -86,6 +86,10 @@ impl<D: DataSource> Host<D> {
             self.transform_bindings.owner = first;
         }
     }
+    pub(crate) fn transform_bindings_empty(&self) -> bool {
+        self.transform_bindings.handles.is_empty()
+    }
+
     /// Source-valid handles for the sole target; geometry remains Presenter policy.
     pub fn transform_bindings(&self) -> Vec<TransformDragBinding> {
         self.transform_bindings

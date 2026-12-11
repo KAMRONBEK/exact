@@ -86,7 +86,16 @@ impl<D: DataSource> Runner<D> {
             failed_mutations: &self.failed_mut,
             store_dependent_derives: &[],
             store_dependent_resources: (&[]).into(),
+            child_derives: Some(crate::vm::ChildDerives::new(
+                self.sites.deps(),
+                &self.child_derives,
+            )),
         }
+    }
+
+    /// Number of cached child derive evaluations (cache misses) since boot.
+    pub fn child_derives_evaluated(&self) -> u64 {
+        self.child_derives.evaluations()
     }
 
     pub(super) fn eval(
@@ -122,11 +131,12 @@ impl<D: DataSource> Runner<D> {
         let source = self.plan.str(row.source).to_string();
         let resource = self.plan.str(row.name).to_string();
         check_arguments(&resource, args)?;
+        let ty = row.ty;
         if let Some(answer) = (!self.is_listed_source(&source))
             .then(|| {
                 self.seams
                     .source_answer
-                    .and_then(|f| f(&mut self.data, &source, args))
+                    .and_then(|f| f(&mut self.data, &source, args, ty))
             })
             .flatten()
         {

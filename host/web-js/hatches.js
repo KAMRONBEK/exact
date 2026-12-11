@@ -306,7 +306,12 @@ function run({ h, what, kind, text }) {
   if (!field) return refuse(what, `input refused: ${e.isContentEditable ? "a contenteditable editor" : "not an editable text field"}`);
   if (e.disabled || e.readOnly) return refuse(what, `input refused: the field is ${e.disabled ? "disabled" : "readonly"}`);
   if (A.composing === e) return refuse(what, "input refused: the field is composing");
-  const max = e.maxLength >= 0 ? e.maxLength : Infinity, value = [...text].length > max ? [...text].slice(0, max).join("") : text;
+  let value = text;
+  if (e.type !== "number" && e.maxLength >= 0 && text.length > e.maxLength) {
+    let n = e.maxLength;
+    if (n > 0 && (text.charCodeAt(n - 1) & 0xfc00) === 0xd800 && (text.charCodeAt(n) & 0xfc00) === 0xdc00) n--;
+    value = text.slice(0, n);
+  }
   // `email` and `number` have no selection API: the HTML standard has `setRangeText` throw there.
   if (e.type === "email" || e.type === "number") e.value = value; else e.setRangeText(value, 0, e.value.length, "end");
   e.dispatchEvent(new InputEvent("input", { inputType: "insertReplacementText", bubbles: true }));

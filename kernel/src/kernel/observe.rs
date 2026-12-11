@@ -127,6 +127,7 @@ pub(crate) struct Observations {
     pub(super) ranges_pass: u64,
     /// Per-layout cached `scroll_extent::scroll_max` per `(slot, x)` for settled layouts, keyed
     /// by `NodeArena::last_pass` and cleared on document commits and observation invalidations.
+    #[allow(clippy::type_complexity)]
     scroll_max_cache: std::cell::RefCell<(u64, IdMap<u32, [Option<f64>; 2]>)>,
     /// The scrollers that ignore and passed a docked keyboard to their
     /// content when its readers were last measured (D7).

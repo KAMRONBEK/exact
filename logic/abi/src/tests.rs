@@ -1085,7 +1085,7 @@ fn a_locked_name_crosses_the_seam_as_occupancy_alone() {
 
 #[test]
 fn cache_modes_cross_the_rust_module_seam() {
-    assert_eq!(ABI, 19);
+    assert_eq!(ABI, 20);
     let mut old = header(0).into_vec();
     old[..4].copy_from_slice(&(ABI - 1).to_le_bytes());
     assert!(matches!(reader(&old), Err(e) if e == "logic ABI version differs"));

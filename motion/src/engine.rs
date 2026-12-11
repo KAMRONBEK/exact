@@ -287,9 +287,6 @@ pub struct Engine {
     carried: f64,
     // Keys whose running curve may be pending, for the frame that starts them.
     pending: BTreeSet<(u64, Property)>,
-    // Nodes no presented frame shows yet though they are committed (a batch
-    // the host prepares off screen): what is pending on them waits on.
-    unshown: BTreeSet<u64>,
     // Missing means `all 0s`; an empty list is explicit `none`.
     transitions: BTreeMap<u64, Transitions>,
     slots: slots::Slots,
@@ -352,6 +349,9 @@ pub struct Engine {
     // `Property::Transform` slot, and `@keyframes` read the list as their
     // missing ends.
     transforms: BTreeMap<u64, path::Track<crate::transform::TransformValue>>,
+    // Known laid-out box sizes (width, height) in points, used to resolve
+    // percentage `translate` springs into points before the rest test.
+    box_sizes: BTreeMap<u64, (f64, f64)>,
     // While true, running transitions present their targets without moving the
     // clock or retiring curves, for a picture or check at rest (LLP 1116.003 D8).
     picture_hold: bool,
@@ -522,9 +522,31 @@ impl Engine {
             && none(&self.replaced)
     }
 
+    /// Record a node's laid-out box size in points so percentage `translate`
+    /// springs test rest in points rather than percent.
+    pub fn set_box_size(&mut self, node: u64, size: Option<(f64, f64)>) {
+        match size {
+            Some((w, h)) if w.is_finite() && h.is_finite() && w >= 0.0 && h >= 0.0 => {
+                self.box_sizes.insert(node, (w, h));
+            }
+            _ => {
+                self.box_sizes.remove(&node);
+            }
+        }
+    }
+
+    pub(super) fn box_size(&self, node: u64) -> Option<(f64, f64)> {
+        self.box_sizes.get(&node).copied().or_else(|| {
+            self.slots
+                .get(&(node, Property::Layout))
+                .map(|slot| (slot.target.z, slot.target.w))
+        })
+    }
+
     /// Forget a node entirely.
     pub fn remove(&mut self, node: u64) {
         self.transitions.remove(&node);
+        self.box_sizes.remove(&node);
         self.layout.remove(&node);
         self.node_dark.remove(&node);
         self.animations.remove(&node);
@@ -661,6 +683,9 @@ impl Engine {
             self.played.remove(&key);
             return Ok(());
         }
+        let box_size = (change.property == Property::Translate)
+            .then(|| self.box_size(change.node))
+            .flatten();
         let Some(slot) = self.slots.get_mut(&key) else {
             self.keep(key, Slot::settled(change.value));
             self.dirty.insert(key);
@@ -696,6 +721,7 @@ impl Engine {
                             now,
                             before,
                             1.0,
+                            box_size,
                         );
                         running.pending = pend;
                         let presented = running.sample(now).value;
@@ -776,6 +802,7 @@ impl Engine {
                     now,
                     adjusted,
                     factor,
+                    box_size,
                 );
                 next.pending = pend;
                 let presented = next.sample(now).value;

@@ -920,6 +920,7 @@ impl PendingReq {
             args,
             asked_args: None,
             continuation: None,
+            continuation_dispatched: false,
             source_turn: false,
             worker_revision: None,
             fetch: None,
@@ -964,6 +965,7 @@ impl PendingReq {
             args: self.source_args(),
             fetch: self.fetch,
             continuation: self.continuation,
+            call: self.call,
         }
     }
 
@@ -990,6 +992,7 @@ impl PendingReq {
             args: self.args.clone(),
             asked_args: None,
             continuation: None,
+            continuation_dispatched: false,
             source_turn: false,
             worker_revision: None,
             fetch: None,
@@ -1045,22 +1048,27 @@ impl<D: DataSource> Runner<D> {
                     .unwrap_or(&[]);
                 self.is_current(i, self.resources[i].state.as_ref(), args)
             };
-            self.resources[i].current = current;
+            if self.resources[i].current != current {
+                self.resources[i].current = current;
+            }
         }
         // A family is current when every member it lists is.
         let declared = self.plan.resources.len();
         for i in 0..declared {
             if self.is_family(i) {
-                if self.geometry.list_latched(i) {
+                let next = if self.geometry.list_latched(i) {
                     let members: Vec<usize> = (declared..self.resources.len())
                         .filter(|&m| self.member(m).is_some_and(|x| x.family == i && !x.gone))
                         .collect();
                     let all = members.iter().all(|&m| self.resources[m].current);
-                    self.resources[i].current = self.list_current(i, &members, all);
+                    self.list_current(i, &members, all)
                 } else {
-                    self.resources[i].current = (declared..self.resources.len())
+                    (declared..self.resources.len())
                         .filter(|&m| self.member(m).is_some_and(|x| x.family == i && !x.gone))
-                        .all(|m| self.resources[m].current);
+                        .all(|m| self.resources[m].current)
+                };
+                if self.resources[i].current != next {
+                    self.resources[i].current = next;
                 }
             }
         }
@@ -1093,16 +1101,12 @@ impl<D: DataSource> Runner<D> {
     /// The pending flags `pending(x)` reads, from the tickets in flight and
     /// what waits for its source.
     pub(super) fn sync_pending_flags(&mut self) {
-        for row in &mut self.resources {
-            #[cfg(test)]
-            super::each::count_publish_visit();
-            row.pending = false;
-        }
+        let mut next_pending = vec![false; self.resources.len()];
         self.pending_mut = vec![false; self.mutation_rows()];
         // A stream is pending until its first value commits (LLP 1016.000 D1).
         for p in self.pending.iter().filter(|p| p.in_flight()) {
             match p.target {
-                Target::Resource(i) => self.resources[i].pending = true,
+                Target::Resource(i) => next_pending[i] = true,
                 Target::Mutation(m) | Target::Sent(m, _) => self.pending_mut[m] = true,
             }
         }
@@ -1112,8 +1116,13 @@ impl<D: DataSource> Runner<D> {
         }
         // A placeholder shown until the source can answer is pending too,
         // and so is a send waiting for it.
-        for row in &mut self.resources {
-            row.pending |= row.awaiting;
+        for i in 0..self.resources.len() {
+            #[cfg(test)]
+            super::each::count_publish_visit();
+            let pending = next_pending[i] || self.resources[i].awaiting;
+            if self.resources[i].pending != pending {
+                self.resources[i].pending = pending;
+            }
         }
         for m in self.unsent.iter().filter_map(|u| u.0.mutation()) {
             self.pending_mut[m] = true;

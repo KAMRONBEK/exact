@@ -591,6 +591,10 @@ impl<D: DataSource> Runner<D> {
                 &self.resources[..declared],
                 |row| &row.store_reader,
             ),
+            child_derives: Some(crate::vm::ChildDerives::new(
+                self.sites.deps(),
+                &self.child_derives,
+            )),
         }
     }
 
@@ -1186,6 +1190,7 @@ impl<D: DataSource> Runner<D> {
         retired: &super::super::writes::Retired,
         force: Vec<usize>,
         mutations_unsynced: bool,
+        pass_effects: super::effects::PassEffects,
     ) {
         let declared = self.plan.resources.len();
         let n = self.resources.len();
@@ -1283,11 +1288,27 @@ impl<D: DataSource> Runner<D> {
         {
             #[cfg(test)]
             super::super::each::count_publish_visit();
+            let next_value = work.resources[slot].take();
+            let next_state = work.states[slot].take();
+            let next_awaiting = work.awaiting[slot];
+            let value_same = match (&self.resources[i].value, &next_value) {
+                (Some(a), Some(b)) => a.ptr_eq(b),
+                (None, None) => true,
+                _ => false,
+            };
+            let state_same = match (&self.resources[i].state, &next_state) {
+                (Some(a), Some(b)) => a.same_as(b),
+                (None, None) => true,
+                _ => false,
+            };
+            if value_same && state_same && self.resources[i].awaiting == next_awaiting {
+                continue;
+            }
             let row = &mut self.resources[i];
-            row.value = work.resources[slot].take();
-            row.state = work.states[slot].take();
-            if row.awaiting != work.awaiting[slot] {
-                row.awaiting = work.awaiting[slot];
+            row.value = next_value;
+            row.state = next_state;
+            if row.awaiting != next_awaiting {
+                row.awaiting = next_awaiting;
                 affected_pending.push(i);
             }
         }
@@ -1372,8 +1393,12 @@ impl<D: DataSource> Runner<D> {
         // The flags follow the tickets and what awaits its source.
         if work.is_sparse() && leaving.is_empty() && self.unsent.is_empty() && !mutations_unsynced {
             for (i, slot) in work.ordered_pairs() {
-                self.resources[i].pending = work.pending_res[slot];
-                self.resources[i].current = work.current_res[slot];
+                if self.resources[i].pending != work.pending_res[slot] {
+                    self.resources[i].pending = work.pending_res[slot];
+                }
+                if self.resources[i].current != work.current_res[slot] {
+                    self.resources[i].current = work.current_res[slot];
+                }
             }
             affected_pending.sort_unstable();
             affected_pending.dedup();
@@ -1393,6 +1418,7 @@ impl<D: DataSource> Runner<D> {
         // that can ask it (LLP 1054.000.000 D2).
         self.refresh_next = force;
         debug_assert!(self.reconciling.is_empty(), "{:?}", self.reconciling);
+        pass_effects.publish(self);
         self.clear_dirty_members();
     }
 
@@ -1425,6 +1451,7 @@ impl<D: DataSource> Runner<D> {
         failure: crate::failure::Failure,
         hold: Option<u64>,
         keep_order: &mut usize,
+        pass_effects: &mut super::effects::PassEffects,
     ) -> Result<(RequestEffect, bool), RunnerError> {
         if let Some(before) = hold {
             self.source_fault_ask = None;
@@ -1432,7 +1459,15 @@ impl<D: DataSource> Runner<D> {
             let kept = Kept::Failure(failure, self.faults.source_failures(source) > before);
             return Ok((self.keep_now(i, args, kept, keep_order)?, true));
         }
-        self.record_failure(i, args.to_vec(), failure);
+        let source_fault = self.source_fault_ask.take() == Some(i);
+        pass_effects.record_failure(
+            i,
+            failure.message.clone(),
+            failure.is_overrun(),
+            source_fault,
+        );
+        self.resources[i].failed_args = Some(args.to_vec());
+        self.resources[i].failed_why = Some(failure);
         Ok((RequestEffect::Answered, false))
     }
 

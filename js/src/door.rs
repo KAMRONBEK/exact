@@ -158,10 +158,9 @@ pub(crate) unsafe extern "C" fn host_door(
                 }
                 // A synchronous package read belongs to the host, even when
                 // the app has a native data module of its own.
-                let extension = state.hosted_call.is_some()
-                    && serde_json::from_str::<serde_json::Value>(&b)
-                        .ok()
-                        .is_some_and(|v| exact_runner::Native::sync_form(&v).is_some());
+                let parsed = serde_json::from_str::<serde_json::Value>(&b).ok();
+                let sync_form = parsed.as_ref().and_then(exact_runner::Native::sync_form);
+                let extension = state.hosted_call.is_some() && sync_form.is_some();
                 let deferring = state.deferring();
                 match (&mut state.native, state.store) {
                     // Bake and candidate validation link no live app module:
@@ -169,10 +168,40 @@ pub(crate) unsafe extern "C" fn host_door(
                     // validation defers the resource until live activation
                     // adopts the module (LLP 1067 D4, #2470).
                     _ if deferring => Err("bake".into()),
-                    (_, Some(_)) if extension => {
-                        let call = state.hosted_call.as_ref().expect("checked above");
-                        call(b.as_bytes())
-                            .map(|reply| Some(String::from_utf8_lossy(&reply).into_owned()))
+                    (_, Some(store)) if extension => {
+                        // A clipboard write-order reservation checks origin and any resolved
+                        // `app:/` read paths before taking an Android sequence ticket, so a
+                        // tool, wake, or ungranted-path call never supersedes an admitted write
+                        // (LLP 1133.006 D2). Refused calls skip reservation and fall through to
+                        // normal runner admission for the exact error and journal entry.
+                        let skip = sync_form == Some(("clipboard", "writeOrder")) && {
+                            let args = parsed.as_ref().map(|v| &v["args"]);
+                            let checking = args
+                                .and_then(|a| a["order"].as_str())
+                                .is_some_and(|o| !o.is_empty());
+                            !checking && {
+                                let denied_path = args
+                                    .and_then(|a| a["paths"].as_array())
+                                    .is_some_and(|paths| {
+                                        paths.iter().any(|p| {
+                                            p.as_str().is_none_or(|path| {
+                                                !super::storage::admit_app_read(
+                                                    &state.io_grants,
+                                                    path,
+                                                )
+                                            })
+                                        })
+                                    });
+                                !(*store).app_origin() || denied_path
+                            }
+                        };
+                        if skip {
+                            Ok(Some(r#"{"skip":true}"#.into()))
+                        } else {
+                            let call = state.hosted_call.as_ref().expect("checked above");
+                            call(b.as_bytes())
+                                .map(|reply| Some(String::from_utf8_lossy(&reply).into_owned()))
+                        }
                     }
                     (Some(module), Some(_)) => exact_js_value::json::parse(b.as_bytes())
                         .map(serde_json::Value::from)

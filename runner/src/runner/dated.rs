@@ -662,7 +662,42 @@ fn writes_dated(
                 changed |=
                     (stack.pop().unwrap_or(false) || decided) && mark(&mut dated.slots, target);
             }
-            Refresh | CallFn => {}
+            Refresh => {}
+            CallFn => {
+                let base = i.args[1] as usize;
+                let mut taint = decided;
+                if target < plan.fn_count() {
+                    let row = plan.fn_row(exact_plan::FnsId(target as u32));
+                    let arity = row.arity as usize;
+                    if let Option::Some(win) = base
+                        .checked_add(arity)
+                        .and_then(|end| locals.get(base..end))
+                    {
+                        taint |= win.iter().any(|&t| t);
+                    }
+                    if !taint {
+                        for ins in crate::vm::transitive_instructions(plan, plan.shared(row.body))
+                            .flatten()
+                        {
+                            let Option::Some(input) = load_input(&ins) else {
+                                continue;
+                            };
+                            taint |= match input {
+                                Input::Slot(k) => dated.slots.get(k).copied().unwrap_or(false),
+                                Input::Derive(k) => dated.derives.get(k).copied().unwrap_or(false),
+                                Input::Resource(k) => {
+                                    dated.resources.get(k).copied().unwrap_or(false)
+                                }
+                                _ => false,
+                            };
+                            if taint {
+                                break;
+                            }
+                        }
+                    }
+                }
+                stack.push(taint);
+            }
             Command => {
                 _ = pop(&mut stack, i.args[1] as usize);
                 if let Option::Some(s) = forgotten(plan, body, n).filter(|_| decided) {

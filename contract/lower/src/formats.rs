@@ -29,7 +29,7 @@
 //! | `compact` | from 10⁰ to the last magnitude with a pattern of its own (a larger number takes the last): none, or the integer digits shown, the template, and each plural category's own that differs, after its letter (`f{#} آلاف`), then a negative number's own when it is not the decimal style's negative around the template, after `-` (`sw`'s `-elfu -{#}`) |
 //! | `plurals` | none, or the plural category letters of 0–199 and of 1.0–9.9 by tenths |
 //! | `medium`, `monthYear`, `short` | a date template, then its month names |
-//! | `weekdays` | Sunday's first |
+//! | `weekdays` | Sunday's first (`formatDay`'s `"list"`, `formatDate`'s `"weekday"`) |
 //! | `time`, `time12`, `time23` | a time template, then its day periods: their first minute and their name |
 //! | `dateTime` | the medium date with the short time |
 //! | `days` | today, yesterday and tomorrow, in a label's case |
@@ -37,12 +37,14 @@
 //! | `weekdayLabels` | `"section"`'s weekdays, Sunday's first, with a capital |
 //! | `monthDay` | `formatDate`'s `"month-day"` (`{ month: "short", day: "numeric" }`): a template, then its month names |
 //! | `time2Digit`, `time2Digit12`, `time2Digit23` | `formatTime`'s `"2-digit"` (`{ hour: "2-digit", minute: "2-digit" }`), as `time`: a locale's own pattern and day periods, not the short time's hour padded |
+//! | `weekdaysShort`, `weekdaysNarrow` | `formatDate`'s `"weekday-short"` and `"weekday-narrow"` (`{ weekday: "short" }` and `{ weekday: "narrow" }`), Sunday's first |
+//! | `months`, `monthsShort` | `formatDate`'s `"month"` and `"month-short"` (`{ month: "long" }` and `{ month: "short" }`), January's first |
 
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
 /// The record's fields, in order.
-pub const FIELDS: [&str; 38] = [
+pub const FIELDS: [&str; 42] = [
     "digits",
     "decimal",
     "group",
@@ -81,6 +83,10 @@ pub const FIELDS: [&str; 38] = [
     "time2Digit12Periods",
     "time2Digit23",
     "time2Digit23Periods",
+    "weekdaysShort",
+    "weekdaysNarrow",
+    "months",
+    "monthsShort",
 ];
 
 type Locales = BTreeMap<String, serde_json::Map<String, serde_json::Value>>;

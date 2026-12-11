@@ -290,9 +290,13 @@ function measuredIn(el) {
   return p;
 }
 
-// What a layout transition moves: an element's box, or a native button's centre with no size, as the kernel's
-// `layout_box` gives it. The browser draws its chrome at its laid-out size, so only its place moves (LLP 1069.011 D6).
-const moving = (el, at) => at && el.matches('button[data-button-style]') ? [at[0] + at[2] / 2, at[1] + at[3] / 2, 0, 0, at[4] + at[2] / 2, at[5] + at[3] / 2, at[6]] : at;
+// What a layout transition moves: an element's box, a native button's centre with no size (LLP 1069.011 D6),
+// or a page scroller without its content-given block size (LLP 1048.003 D4).
+const moving = (el, at) => !at ? at
+  : el.matches('button[data-button-style]') ? [at[0] + at[2] / 2, at[1] + at[3] / 2, 0, 0, at[4] + at[2] / 2, at[5] + at[3] / 2, at[6]]
+  : el.matches('[data-exact-page-scroller],[data-scrolldocument=true]:not([data-exact-offpage])')
+    ? (at = [...at], at[getComputedStyle(el).writingMode?.[0] === 'v' ? 2 : 3] = 0, at)
+  : at;
 // How far a box measured at `at` moved from `was` (`measure`), `[dx, dy, dw, dh]`: in the points of its measure when
 // the page's scroll treats the box and the one it is measured in the same way in both, else by its viewport point, as
 // for a box made fixed or no longer fixed between them. No measure reads the window's scroll offset (#2647).

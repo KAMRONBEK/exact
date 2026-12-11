@@ -580,7 +580,7 @@ component Page
       }))).toEqual({ rebuilt: 0, inLateDock: true, abandoned: false, row: false });
       await adopted.close();
 
-      // Unmarked served page: `Portals.index` finds zero markers yet `AdoptBy = Infinity` keeps adoption synchronous and abandons whole, never per-row.
+      // Unmarked served page: `Portals.index` finds zero markers yet `sync` on portal/id lists keeps adoption synchronous and abandons whole, never per-row.
       served = unmarked;
       const page = await browser.newPage({ viewport: { width: 390, height: 800 } });
       await (await page.context().newCDPSession(page)).send('Emulation.setCPUThrottlingRate', { rate: 4 });

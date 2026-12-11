@@ -1,39 +1,66 @@
 // Prototype accessors so `<form>` controls named after DOM properties cannot shadow them in browser walks.
-let parentElGet, parentNodeGet, nodeTypeGet, childrenGet;
-export const hasAttr = (el, name) => !!(el && (globalThis.Element?.prototype?.hasAttribute && el instanceof Element
-  ? Element.prototype.hasAttribute.call(el, name) : el.hasAttribute?.(name)));
-export const getAttr = (el, name) => !el ? null : (globalThis.Element?.prototype?.getAttribute && el instanceof Element
-  ? Element.prototype.getAttribute.call(el, name) : el.getAttribute?.(name) ?? null);
-const matchesEl = (el, sel) => !!(el && (globalThis.Element?.prototype?.matches && el instanceof Element
-  ? Element.prototype.matches.call(el, sel) : el.matches?.(sel)));
+let hasEl, hasFn, getEl, getFn, matchEl, matchFn, childEl, childrenGet;
+let parentElCtor, parentElGet, parentNodeCtor, parentNodeGet, nodeTypeCtor, nodeTypeGet;
+export const hasAttr = (el, name) => {
+  if (!el) return false;
+  const E = globalThis.Element;
+  if (E && el instanceof E) {
+    if (hasEl !== E) { hasEl = E; hasFn = E.prototype?.hasAttribute ?? null; }
+    if (hasFn) return hasFn.call(el, name);
+  }
+  return !!el.hasAttribute?.(name);
+};
+export const getAttr = (el, name) => {
+  if (!el) return null;
+  const E = globalThis.Element;
+  if (E && el instanceof E) {
+    if (getEl !== E) { getEl = E; getFn = E.prototype?.getAttribute ?? null; }
+    if (getFn) return getFn.call(el, name);
+  }
+  return el.getAttribute?.(name) ?? null;
+};
+const matchesEl = (el, sel) => {
+  if (!el) return false;
+  const E = globalThis.Element;
+  if (E && el instanceof E) {
+    if (matchEl !== E) { matchEl = E; matchFn = E.prototype?.matches ?? null; }
+    if (matchFn) return matchFn.call(el, sel);
+  }
+  return !!el.matches?.(sel);
+};
 const parentEl = (el) => {
   if (!el) return null;
-  if (globalThis.Node?.prototype && el instanceof Node) {
-    parentElGet ??= Object.getOwnPropertyDescriptor(Node.prototype, "parentElement")?.get ?? false;
-    return parentElGet ? parentElGet.call(el) : el.parentElement ?? null;
+  const N = globalThis.Node;
+  if (N && el instanceof N) {
+    if (parentElCtor !== N) { parentElCtor = N; parentElGet = N.prototype ? (Object.getOwnPropertyDescriptor(N.prototype, "parentElement")?.get ?? null) : null; }
+    if (parentElGet) return parentElGet.call(el);
   }
   return el.parentElement ?? null;
 };
 export const childrenOf = (el) => {
-  if (globalThis.Element?.prototype && el instanceof Element) {
-    childrenGet ??= Object.getOwnPropertyDescriptor(Element.prototype, "children")?.get ?? false;
+  if (!el) return [];
+  const E = globalThis.Element;
+  if (E && el instanceof E) {
+    if (childEl !== E) { childEl = E; childrenGet = E.prototype ? (Object.getOwnPropertyDescriptor(E.prototype, "children")?.get ?? null) : null; }
     if (childrenGet) return childrenGet.call(el);
   }
   return el.children ?? [];
 };
 const parentNodeOf = (el) => {
   if (!el) return null;
-  if (globalThis.Node?.prototype && el instanceof Node) {
-    parentNodeGet ??= Object.getOwnPropertyDescriptor(Node.prototype, "parentNode")?.get ?? false;
-    return parentNodeGet ? parentNodeGet.call(el) : el.parentNode ?? null;
+  const N = globalThis.Node;
+  if (N && el instanceof N) {
+    if (parentNodeCtor !== N) { parentNodeCtor = N; parentNodeGet = N.prototype ? (Object.getOwnPropertyDescriptor(N.prototype, "parentNode")?.get ?? null) : null; }
+    if (parentNodeGet) return parentNodeGet.call(el);
   }
   return el.parentNode ?? null;
 };
 const nodeTypeOf = (el) => {
   if (!el) return 0;
-  if (globalThis.Node?.prototype && el instanceof Node) {
-    nodeTypeGet ??= Object.getOwnPropertyDescriptor(Node.prototype, "nodeType")?.get ?? false;
-    return nodeTypeGet ? nodeTypeGet.call(el) : el.nodeType ?? 0;
+  const N = globalThis.Node;
+  if (N && el instanceof N) {
+    if (nodeTypeCtor !== N) { nodeTypeCtor = N; nodeTypeGet = N.prototype ? (Object.getOwnPropertyDescriptor(N.prototype, "nodeType")?.get ?? null) : null; }
+    if (nodeTypeGet) return nodeTypeGet.call(el);
   }
   return el.nodeType ?? 0;
 };
@@ -111,6 +138,26 @@ const itemRoles = new Map([
 ]);
 // Menu rows without a role of their own take the role of the platform menu's items (LLP 1021).
 export const menuItemSelector = "button, a[href], [data-exact-menuitem]";
+const FOCUSABLE_MENU_NATIVE = 'button, a[href], area[href], input:not([type="hidden"]), select, textarea, details > summary:first-of-type, iframe, audio[controls], video[controls], [contenteditable]:not([contenteditable="false"])';
+const TABINDEX = /^\s*[+-]?\d+/;
+/** Whether a menu row can receive programmatic focus (HTML §6.6.3): natively focusable or carrying a valid integer `tabindex`. */
+export const menuRowFocusable = (el) => {
+  if (!el) return false;
+  if (matchesEl(el, FOCUSABLE_MENU_NATIVE)) return true;
+  const ti = getAttr(el, "tabindex");
+  return ti !== null && TABINDEX.test(ti);
+};
+const isDisabled = (el) => hasAttr(el, "disabled") || (globalThis.Element && el instanceof Element && matchesEl(el, ":disabled"));
+const rowFocusable = (el) => {
+  const tag = el.localName;
+  if (tag === "input" || tag === "button" || tag === "select" || tag === "textarea") {
+    return !isDisabled(el) && (tag !== "input" || getAttr(el, "type")?.toLowerCase() !== "hidden");
+  }
+  const ce = getAttr(el, "contenteditable");
+  if (ce !== null && ce.toLowerCase() !== "false") return true;
+  const ti = getAttr(el, "tabindex");
+  return ti !== null && TABINDEX.test(ti);
+};
 const menuItemMark = "data-exact-menuitem";
 const nativeMenuItem = el => el.matches("button, a[href]");
 function parentElementOf(node) {
@@ -140,15 +187,17 @@ function writeMenuItemRole(el, wrapper, owner) {
 }
 
 // An author's `role` is never the projection's, even where it is the same word: writing one takes the element from
-// writeMenuItemRole, which would otherwise take it off where the element leaves its menu.
-export const authorRole = el => el.removeAttribute(menuItemMark);
-// Whether the element's role is the menu projection's, which a role bound to none leaves in place.
-export const projectedRole = el => el.hasAttribute(menuItemMark);
+// writeMenuItemRole and reorder grip projection, which would otherwise take it off when leaving a menu or grip.
+export const authorRole = el => { el.removeAttribute(menuItemMark); delete el.$gripRole; };
+// Whether the element's role is a host projection (`menuitem`, modal route `dialog`, or reorder grip `button`),
+// which a role bound to none leaves in place.
+export const projectedRole = el => el.hasAttribute(menuItemMark) || el.hasAttribute("data-exact-dialog") || !!el.$gripRole;
 
 export function syncMenuItem(el) {
   const wrapper = virtualRowFor(el);
   const row = wrapper && listRow(wrapper);
-  if (wrapper?.$listPosition && (el === row || (el.id && row?.getAttribute("swipeContent") === el.id))) {
+  const id = getAttr(el, "id");
+  if (wrapper?.$listPosition && (el === row || (id && getAttr(row, "swipeContent") === id))) {
     syncVirtualRow(wrapper);
   } else {
     writeMenuItemRole(el);
@@ -162,12 +211,16 @@ export function markMenuItems(root) {
 }
 
 export const virtualRowRoleAttr = name =>
-  name === "role" || name === "id" || name === "swipeContent" || name === "type" || name === "href" || name === "popover";
+  name === "role" || name === "id" || name === "swipeContent" || name === "type" || name === "href" || name === "popover" || name === "tabindex" || name === "disabled" || name === "contenteditable";
 
 function rowRole(el) {
   if (!el) return;
-  const radio = el.localName === "input" && el.getAttribute("type")?.toLowerCase() === "radio";
-  return listRole(el) ?? (radio ? "radio" : el.localName === "article" ? "article" : undefined);
+  const authored = listRole(el);
+  const implicit = el.localName === "input" && getAttr(el, "type")?.toLowerCase() === "radio" ? "radio"
+    : el.localName === "article" ? "article" : undefined;
+  // WAI-ARIA 1.2 §5.2.8.1: a focusable element ignores `none`/`presentation` and keeps its native role.
+  if (authored === "none" || authored === "presentation") return implicit && rowFocusable(el) ? implicit : authored;
+  return authored ?? implicit;
 }
 
 function containingVirtualRow(el) {
@@ -176,13 +229,14 @@ function containingVirtualRow(el) {
   }
 }
 
-function swipeContent(wrapper, row) {
-  const name = row?.getAttribute("swipeContent");
-  if (!name) return null;
+function swipeContents(wrapper, row) {
+  const name = getAttr(row, "swipeContent");
+  if (!name) return [];
+  const found = [];
   for (const content of row.getElementsByTagName("*")) {
-    if (content.id === name && containingVirtualRow(content) === wrapper && live(content)) return content;
+    if (getAttr(content, "id") === name && containingVirtualRow(content) === wrapper && live(content)) found.push(content);
   }
-  return null;
+  return found;
 }
 
 function roleBearer(wrapper, ownerRole, wrapperRole, row, swipe) {
@@ -235,10 +289,10 @@ export function syncVirtualRow(wrapper, owner = parentElementOf(wrapper)) {
   const ownerRole = listOwnerRole(owner), row = listRow(wrapper);
   const role = listItemRole(ownerRole, row && listRole(row));
   if (wrapper.getAttribute("role") !== role) wrapper.setAttribute("role", role);
-  const swipe = swipeContent(wrapper, row);
+  const swipes = swipeContents(wrapper, row);
   writeMenuItemRole(row, wrapper, owner);
-  writeMenuItemRole(swipe, wrapper, owner);
-  const bearer = position[0] == null || position[1] == null ? null : roleBearer(wrapper, ownerRole, role, row, swipe);
+  for (const content of swipes) writeMenuItemRole(content, wrapper, owner);
+  const bearer = position[0] == null || position[1] == null ? null : roleBearer(wrapper, ownerRole, role, row, swipes[0] ?? null);
   const previous = wrapper.$listRoleBearer;
   if (previous !== bearer) {
     clearVirtualRowBearer(wrapper);
@@ -251,8 +305,9 @@ export function syncVirtualRow(wrapper, owner = parentElementOf(wrapper)) {
       if (globalThis.__exactRender) bearer.setAttribute(renderedPosition, "");
     }
   }
-  if (bearer) for (const [i, attr] of positionAttrs.entries()) {
-    if (bearer.getAttribute(attr) !== String(position[i])) bearer.setAttribute(attr, position[i]);
+  if (bearer) {
+    if (bearer.getAttribute("aria-posinset") !== String(position[0])) bearer.setAttribute("aria-posinset", position[0]);
+    if (bearer.getAttribute("aria-setsize") !== String(position[1])) bearer.setAttribute("aria-setsize", position[1]);
   }
 }
 export function syncVirtualRowsFor(el, name, lists) {

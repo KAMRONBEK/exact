@@ -590,3 +590,160 @@ fn a_dialog_cancel_batch_reports_its_own_prevent_default() {
     }
     assert_eq!(send("d", 27, 40.)["prevented"], true);
 }
+
+/// Draining due `change()` tasks via `advance(at, 0)` before dispatching a cancelable input
+/// (`keydown`, `wheel`, `beforeinput`, `pointerdown`, `contextmenu`) lets the input answer
+/// synchronously inside its DOM listener while keeping any `change()` task's own `preventDefault()`
+/// isolated to the advance batch (#2778).
+#[test]
+fn cancelable_inputs_answer_synchronously_after_draining_due_change_tasks() {
+    let src = r#"component App
+  state armed = 0
+  state log = ""
+  action arm
+    armed = armed + 1
+  action sneak
+    log = `${log}sneak;`
+    preventDefault()
+  task watch when armed > 0 key=armed
+    change(sneak)
+  action onKey(k: string)
+    log = `${log}key;`
+    preventDefault()
+    stopPropagation()
+  action onWheel(e: WheelEvent)
+    log = `${log}wheel;`
+    preventDefault()
+    stopPropagation()
+  action onBefore(e: InputEvent)
+    log = `${log}before;`
+    preventDefault()
+  action onDown(e: PointerEvent)
+    log = `${log}down;`
+    preventDefault()
+    stopPropagation()
+  action onMenu(e: PointerEvent)
+    log = `${log}menu;`
+  view
+    column
+      button "Arm" testId="arm" press=arm
+      box testId="pad" key=onKey wheel=onWheel pointerdown=onDown contextmenu=onMenu
+      input value="abc" aria-label="Field" testId="field" beforeinput=onBefore
+"#;
+    let plan = contract::compile(src).unwrap().encode();
+    let mut bridge = Bridge::<NoData>::new();
+    let boot_len = bridge.boot(&plan, NoData, 400., 400., "/") as usize;
+    assert!(
+        bridge.host.is_some(),
+        "boot failed: {}",
+        String::from_utf8_lossy(&bridge.output[..boot_len])
+    );
+    let view = |b: &Bridge<NoData>, test_id: &str| {
+        let k = b.host.as_ref().unwrap().runner().kernel();
+        k.node_by_key(k.find_by_test_id(test_id)[0]).unwrap().id
+    };
+    let (arm_id, pad_id, field_id) = (
+        view(&bridge, "arm"),
+        view(&bridge, "pad"),
+        view(&bridge, "field"),
+    );
+    let send = |b: &mut Bridge<NoData>,
+                target: u32,
+                kind: u32,
+                payload: &str,
+                at: f64|
+     -> serde_json::Value {
+        let len = b.input_write(payload.as_bytes());
+        let out_len = b.dispatch(target, kind, len, at) as usize;
+        serde_json::from_slice(&b.output[..out_len]).expect("json batch")
+    };
+    let drain = |b: &mut Bridge<NoData>, at: f64| {
+        let mut saw_yield = false;
+        for _ in 0..8 {
+            let out_len = b.advance(at, 0) as usize;
+            let batch: serde_json::Value = serde_json::from_slice(&b.output[..out_len]).unwrap();
+            if batch.get("needsApply").and_then(|v| v.as_bool()) == Some(true) {
+                saw_yield = true;
+            } else {
+                break;
+            }
+        }
+        assert!(saw_yield, "expected due change() task to yield needsApply");
+    };
+    let commands = |batch: &serde_json::Value| -> Vec<String> {
+        batch["ops"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|op| op["op"] == "command")
+            .filter_map(|op| op["name"].as_str().map(str::to_owned))
+            .collect()
+    };
+
+    let cases: &[(u32, u32, &str, &[&str], Option<bool>, f64)] = &[
+        (
+            pad_id,
+            6,
+            "a\nKeyA\nfalse\nfalse",
+            &["preventDefault", "stopPropagation"],
+            None,
+            10.,
+        ),
+        (
+            pad_id,
+            37,
+            "4,4,0,10,0,",
+            &["preventDefault", "stopPropagation"],
+            None,
+            20.,
+        ),
+        (
+            field_id,
+            53,
+            "insertText,1,0,1,x0,0,forward,abc",
+            &["preventDefault"],
+            None,
+            30.,
+        ),
+        (
+            pad_id,
+            29,
+            "4,4,2,2,0.5,mouse,1,4,4",
+            &["preventDefault", "stopPropagation"],
+            None,
+            40.,
+        ),
+        (pad_id, 10, "4,4,2,2,0.5,mouse,1,4,4", &[], Some(false), 50.),
+    ];
+    for &(target, kind, payload, want_cmds, want_prevented, at) in cases {
+        let _ = send(&mut bridge, arm_id, 0, "", at);
+        drain(&mut bridge, at);
+        let batch = send(&mut bridge, target, kind, payload, at);
+        assert!(
+            batch.get("needsApply").is_none(),
+            "kind {kind} must run synchronously after drain: {batch}"
+        );
+        let cmds = commands(&batch);
+        for &cmd in want_cmds {
+            assert!(
+                cmds.iter().any(|c| c == cmd),
+                "kind {kind} missing {cmd} in {cmds:?}"
+            );
+        }
+        if let Some(prev) = want_prevented {
+            assert_eq!(batch["prevented"], prev, "kind {kind} prevented mismatch");
+        }
+    }
+    let log = bridge
+        .host
+        .as_ref()
+        .unwrap()
+        .runner()
+        .slot("log")
+        .and_then(|v| v.as_str())
+        .unwrap();
+    assert_eq!(
+        log,
+        "sneak;key;sneak;wheel;sneak;before;sneak;down;sneak;menu;"
+    );
+}

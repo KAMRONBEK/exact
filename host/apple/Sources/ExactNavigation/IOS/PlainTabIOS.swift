@@ -155,7 +155,7 @@ extension NavigationHost {
     /// the one stack of a root without tabs: a split's two columns.
     var primaryStacks: [UIViewController] {
         if let bootOwner { return [bootOwner] }
-        guard !tabPanels.isEmpty else { return [primaryNavigation, split?.detail, split?.inspector].compactMap { $0 } }
+        guard !tabPanels.isEmpty else { return [primaryNavigation, split?.supplementary, split?.detail, split?.inspector].compactMap { $0 } }
         let held = moreTab
         return tabPanels.indices.flatMap { index -> [UIViewController] in
             if let columns = tabSplits[tabPanels[index]] { return [columns.list, columns.detail] + [columns.inspector].compactMap { $0 } }
@@ -199,8 +199,7 @@ extension NavigationHost {
             if tabPanels.indices.contains(routerTab), tabPanels[routerTab] == panel {
                 split = columns
                 primaryNavigation = columns.list
-                // A launch no link started shows the list first where the split starts folded (LLP 1127 D4)
-                columns.startDetailUnchosen = routes.count > 1 && presenter.session.map { $0.openedAtStartLocation && $0.firstDrawMs == nil } == true
+                columns.launchTop = SplitIOS.launchTop(presenter.session, routes: routes.count)
             }
             startSplit(columns, first: routes, forTab: true)
             guard tabHandoff.generation == gen else {

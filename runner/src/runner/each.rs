@@ -605,6 +605,7 @@ impl<D: DataSource> Runner<D> {
             || crate::native_geometry::is_geometry(self.plan.str(row.source))
             || !self.source_ready(self.plan.str(row.source))
             || force.contains(&i)
+            || self.reconciling.contains(&i)
             || refreshing.contains(&i)
             || ordinary == Some(i)
             || (self.store.revision() != base.store_revision && prev.has_wildcard_store_reader())
@@ -1127,17 +1128,20 @@ impl<D: DataSource> Runner<D> {
         elements: Vec<(String, Value)>,
     ) -> (Vec<usize>, HashSet<usize>, Vec<usize>, Vec<usize>) {
         let mut by_key = HashMap::with_capacity(elements.len());
+        let mut free_rows = Vec::new();
         for (m, row) in self.resources.iter().enumerate() {
             #[cfg(test)]
             scale_tests::count_row();
-            if let Some(member) = row
-                .member
-                .as_ref()
-                .filter(|row| row.family == i && !row.gone)
-            {
+            let Some(member) = row.member.as_ref().filter(|row| row.family == i) else {
+                continue;
+            };
+            if member.gone && !self.pending.has_target(Target::Resource(m)) {
+                free_rows.push(m);
+            } else if !member.gone {
                 by_key.entry(member.key.clone()).or_insert(m);
             }
         }
+        free_rows.reverse();
         let mut order = Vec::with_capacity(elements.len());
         let mut rows = HashSet::with_capacity(elements.len());
         let mut added = Vec::new();
@@ -1157,7 +1161,7 @@ impl<D: DataSource> Runner<D> {
             let m = match found {
                 Some(m) => m,
                 None => {
-                    let m = self.add_member(i, key.clone(), item.clone());
+                    let m = self.add_member(i, free_rows.pop(), key.clone(), item.clone());
                     by_key.insert(key, m);
                     added.push(m);
                     m
@@ -1201,12 +1205,14 @@ impl<D: DataSource> Runner<D> {
     /// reuses a departed member's row to bound growth across settlements,
     /// unless a request still holds it (LLP 1133.007 D13). A member a pass
     /// leaves unlisted keeps its row until the settlement stands.
-    fn add_member(&mut self, i: usize, key: String, item: Value) -> usize {
-        let free =
-            (self.resources.iter().map(|row| &row.member).enumerate()).position(|(m, row)| {
-                row.as_ref().is_some_and(|row| row.family == i && row.gone)
-                    && !self.pending.has_target(Target::Resource(m))
-            });
+    fn add_member(&mut self, i: usize, free: Option<usize>, key: String, item: Value) -> usize {
+        debug_assert!(free.is_none_or(|m| {
+            self.resources[m]
+                .member
+                .as_ref()
+                .is_some_and(|row| row.family == i && row.gone)
+                && !self.pending.has_target(Target::Resource(m))
+        }));
         let mut row = self.resource_row(i).clone();
         row.ty = self.plan.types[row.ty.0 as usize]
             .elem
@@ -1478,21 +1484,17 @@ fn member_key(v: &Value) -> Option<String> {
 }
 
 #[cfg(test)]
-#[path = "each_tests.rs"]
-mod tests;
-
-#[cfg(test)]
-#[path = "each_scale_tests.rs"]
-mod scale_tests;
-
+#[path = "each_deps_tests.rs"]
+mod deps_tests;
 #[cfg(test)]
 #[path = "each_incremental_tests.rs"]
 mod incremental_tests;
-
 #[cfg(test)]
 #[path = "each_parity_tests.rs"]
 mod parity_tests;
-
 #[cfg(test)]
-#[path = "each_deps_tests.rs"]
-mod deps_tests;
+#[path = "each_scale_tests.rs"]
+pub(super) mod scale_tests;
+#[cfg(test)]
+#[path = "each_tests.rs"]
+mod tests;

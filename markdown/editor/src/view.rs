@@ -5,6 +5,7 @@
 use exact_markdown::{Paragraph, ParagraphKind as K};
 
 use crate::projection::Deco;
+use crate::text::utf8;
 use crate::Editor;
 
 /// A segment's code units are hidden syntax (the rest are `exact_markdown`'s
@@ -51,6 +52,55 @@ pub struct Line {
 }
 
 impl Editor {
+    /// The source with every hidden code unit removed and each atom as its
+    /// label: what a person reads.
+    pub fn visible_text(&self) -> String {
+        // Hidden clusters drop out; each atom is its label. Neither overlaps
+        // the other, and both are sorted.
+        let mut skips: Vec<(u32, u32, Option<&str>)> = self
+            .proj
+            .clusters
+            .iter()
+            .map(|&(a, b)| (a, b, None))
+            .collect();
+        skips.extend(
+            self.styled
+                .atoms
+                .iter()
+                .map(|a| (a.range.start, a.range.end, Some(a.label.as_str()))),
+        );
+        skips.sort_by_key(|k| k.0);
+        let mut out = String::new();
+        let mut at = 0;
+        for (a, b, label) in skips {
+            out.push_str(&utf8(&self.source()[at as usize..a as usize]));
+            out.push_str(label.unwrap_or(""));
+            at = b;
+        }
+        out.push_str(&utf8(&self.source()[at as usize..]));
+        out
+    }
+
+    pub(crate) fn plain_atom_labels(&self, (from, to): (u32, u32)) -> String {
+        if from == to {
+            return String::new();
+        }
+        let source = self.source();
+        let mut units = Vec::new();
+        let mut at = from;
+        for atom in self
+            .atoms()
+            .iter()
+            .filter(|a| a.range.start < to && a.range.end > from)
+        {
+            units.extend_from_slice(&source[at as usize..atom.range.start.max(from) as usize]);
+            units.extend(atom.label.encode_utf16());
+            at = atom.range.end.min(to);
+        }
+        units.extend_from_slice(&source[at as usize..to as usize]);
+        crate::text::utf8(&units)
+    }
+
     /// The source as lines to draw.
     pub fn lines(&self) -> Vec<Line> {
         let src = self.source();

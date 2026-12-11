@@ -3,7 +3,7 @@
 // subtree invalidations and removing leading-symbol separator indents when the symbol is hidden.
 import { beforeAll, expect } from 'bun:test';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { resolve } from 'node:path';
 import { suiteBrowser } from '../../../scripts/agent-launch.mjs';
@@ -12,6 +12,7 @@ import { EXE } from '../../../scripts/paths.mjs';
 import { renderedPages, warmRustRenderer } from '../../web-js/rendered-pages.mjs';
 import { withLook } from '../look.mjs';
 import { serveStatic } from '../serve.mjs';
+mkdirSync(resolve(import.meta.dir, '../../../target'), { recursive: true });
 
 const ROOT = resolve(import.meta.dir, '../../..');
 const engineTest = await engineTests(['chromium', 'webkit']);

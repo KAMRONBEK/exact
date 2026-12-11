@@ -421,6 +421,7 @@ impl Engine {
             now,
             Value::scalar(0.0),
             factor,
+            None,
         );
         T::tracks_mut(self).insert(
             node,

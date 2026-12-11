@@ -28,7 +28,12 @@ extension NodeView {
         // (`Surface.swift`) until it ends.
         guard surface == nil else { return }
         let clipLayer = clipBox?.layer ?? (materialClipsContent ? materialView?.contentView.layer : nil)
-        let outline = shapedOutline(), effect = materialView, image = style["mask_image"]
+        // No outline where the clip's own radius rounds the corners: Core
+        // Animation resizes that clip with the layer as a resize animates,
+        // while a mask's path keeps the size it was built at.
+        let target = clipLayer ?? layer
+        let outline = radiusSaysCorners(of: target) ? nil : shapedOutline(for: target)
+        let effect = materialView, image = style["mask_image"]
         // Most boxes are masked by nothing and never were: they keep no state
         // (an associated object, about 0.5 KB a view) to learn so.
         if outline == nil, effect == nil, image == nil, clipPath == nil, clipLayer == nil, !hasBoxFilter,
@@ -109,20 +114,42 @@ extension NodeView {
         return shaped
     }
 
-    /// The border box's outline when the node clips its overflow and the
-    /// layer's radius cannot say it: shaped corners, or four equal elliptical
-    /// ones (`ClipPath.swift`).
-    func shapedClip() -> CALayer? { ClipPath.mask(shapedOutline()) }
-    func shapedOutline() -> CGPath? {
+    /// The border box's outline when the node clips its overflow and one
+    /// radius on all four corners cannot say it (`ClipPath.swift`).
+    func shapedOutline(for target: CALayer? = nil) -> CGPath? {
         // A one-axis clip is square (CSS Overflow 3 §3.1).
         if clipsOneAxis { return nil }
         let clipLayer = clipBox?.layer ?? (materialClipsContent ? materialView?.contentView.layer : nil)
         guard clipsToBounds || clipLayer != nil else { return nil }
+        let target = target ?? clipLayer ?? layer
         if let shape = CornerShape(style["corner_shape"]),
-           !(shape.isAppleContinuous && (clipLayer?.cornerRadius ?? layer.cornerRadius) > 0) {
+           !(shape.isAppleContinuous && target.cornerRadius > 0) {
             return roundedPath(in: bounds).cgPath
         }
-        return ellipticalClip
+        // A flight writes its own radius over all four corners (`FlightsIOS.swift`),
+        // so keep a uniform-corner outline off flying views. Also wait until
+        // `applyBoxLayer` has decided the layer's radius so plain rounded boxes
+        // do not build a mask before their first display.
+        let flying = flightLook != nil || presenter?.flightHost.slot(of: self) != nil
+        return ellipticalClipPath(clips: true, uniform: !flying && target.cornerRadius == 0 && (boxDrawn || boxLayerDisplayed))
+    }
+
+    /// Whether `clip` clips the box's corners as the style rounds them: each
+    /// corner it masks has its radius, each other corner is square, the
+    /// radius is within Core Animation's limit of half the shorter side, and
+    /// a corner shape, if any, is Apple's curve on a layer drawn with it.
+    /// The layer is compared with the style, not trusted: besides the
+    /// style's radius, which `applyBoxLayer` gives it, it can hold a field's
+    /// bezel radius or one a flight writes over all four corners
+    /// (`FlightsIOS.swift`).
+    private func radiusSaysCorners(of clip: CALayer) -> Bool {
+        let r = clip.cornerRadius
+        guard clip.masksToBounds, r > 0, r <= min(clip.bounds.width, clip.bounds.height) / 2 else { return false }
+        if let shape = CornerShape(style["corner_shape"]), !(shape.isAppleContinuous && clip.cornerCurve == .continuous) { return false }
+        let corners: [CACornerMask] = [.layerMinXMinYCorner, .layerMaxXMinYCorner, .layerMaxXMaxYCorner, .layerMinXMaxYCorner]
+        return zip(cornerSizes(in: bounds), corners).allSatisfy { size, corner in
+            size == (clip.maskedCorners.contains(corner) ? CGSize(width: r, height: r) : .zero)
+        }
     }
 }
 

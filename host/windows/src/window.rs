@@ -442,12 +442,7 @@ pub(super) fn run<D: DataSource + Default + 'static, const DEVELOPMENT: bool>(
         eprintln!("exact-windows: the first-screen readiness target was not painted");
         state.failed = true;
     }
-    frames::report(
-        state.frames,
-        state.paint_ms,
-        state.present_ms,
-        &state.samples,
-    );
+    state.report_frames();
     i32::from(state.failed)
 }
 
@@ -490,6 +485,7 @@ impl<D: DataSource + Default + 'static> App<D> {
         let Some(frame_started) = self.admit_frame::<DEVELOPMENT>(events) else {
             return Ok(false);
         };
+        let slot = frames::slot();
         if self.frames == 0 {
             boot_phase("first-draw-entered");
         }
@@ -720,6 +716,7 @@ impl<D: DataSource + Default + 'static> App<D> {
         let present_ms = present.elapsed().as_secs_f64() * 1000. + direct_present_ms;
         let presented_at = frame_started.elapsed().as_secs_f64() * 1000.;
         let render_ms = p.last_frame_ms().map_or(0., |(render, _)| render);
+        frames::worked(p, frame_started, slot);
         self.present_ms += present_ms;
         if let Some(previous) = self.previous_frame.replace(frame_started) {
             let sample = (
@@ -1084,6 +1081,12 @@ impl<D: DataSource + Default + 'static> App<D> {
                     p.serve_file_dialogs();
                 }
                 p.set_window_active(self.focused);
+                frames::record(
+                    &mut p,
+                    self.config.agent,
+                    self.frame_limit.is_some(),
+                    DEVELOPMENT,
+                );
                 // A drive owns the clock even when its pixels go to a real window.
                 if !self.config.agent {
                     p.use_native_timers(true);

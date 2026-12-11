@@ -16,9 +16,10 @@ import { rustRuntime } from '../web/rust-glue.js';
 import { sealEnvelope } from '../../scripts/deploy-signing.mjs';
 import { rustCards } from '../../scripts/rust.mjs';
 import { webEnvelope } from '../web/serve.mjs';
+mkdirSync(resolve(import.meta.dir, '../../target'), { recursive: true });
 
 const ROOT = resolve(import.meta.dir, '../..');
-const ABI = 19;
+const ABI = 20;
 const chromeTest = need('chrome', chromium().unavailable);
 
 // Minimal Wasm binary encoder for focused import-table tests (no external wat binary required).

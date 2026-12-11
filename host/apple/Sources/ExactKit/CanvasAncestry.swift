@@ -33,17 +33,32 @@ extension NSView {
 #endif
 
 extension NodeView {
-    #if os(iOS) || os(tvOS)
-    static let canvasOverlays = NSHashTable<PlainView>.weakObjects()
-    #else
-    static let canvasOverlays = NSHashTable<FlippedView>.weakObjects()
-    #endif
+    /// Live canvas overlays and surface-placed views. Tracked by object
+    /// identity rather than `NSHashTable.count`, which retains zeroed weak
+    /// slots after deallocation and would keep every ancestry walk live.
+    nonisolated(unsafe) private(set) static var liveCanvasOverlays = Set<ObjectIdentifier>()
+    nonisolated(unsafe) private(set) static var livePlacedViews = Set<ObjectIdentifier>()
 
-    static let placedViews = NSHashTable<NodeView>(options: [.weakMemory, .objectPointerPersonality])
+    static var hasCanvasOverlays: Bool { !liveCanvasOverlays.isEmpty }
+    static var hasPlacedViews: Bool { !livePlacedViews.isEmpty }
+
+    func trackCanvasOverlay(_ view: PlatformView) {
+        Self.liveCanvasOverlays.insert(ObjectIdentifier(view))
+    }
+
+    func untrackCanvasOverlay() {
+        guard let overlay else { return }
+        Self.liveCanvasOverlays.remove(ObjectIdentifier(overlay))
+    }
+
+    func setPlacedTracked(_ placed: Bool) {
+        let key = ObjectIdentifier(self)
+        if placed { Self.livePlacedViews.insert(key) } else { Self.livePlacedViews.remove(key) }
+    }
 
     /// The node whose surface placement maps this subtree.
     package var placedAncestor: NodeView? {
-        guard Self.placedViews.count > 0 else { return nil }
+        guard Self.hasPlacedViews else { return nil }
         var view: PlatformView? = self
         while let current = view {
             if let node = current as? NodeView, node.placement != nil || node.placementHidden { return node }
@@ -56,7 +71,7 @@ extension NodeView {
     /// The nearest canvas whose overlay holds this node. With no live
     /// overlays, text and input need no ancestor walk.
     package var canvasAbove: NodeView? {
-        guard Self.canvasOverlays.count > 0 else { return nil }
+        guard Self.hasCanvasOverlays else { return nil }
         var view = superview
         while let current = view {
             if let canvas = current.canvasOverlayOwner { return canvas }

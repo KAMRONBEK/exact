@@ -142,12 +142,13 @@ class PlayerTest {
 
     /** Four materials, the last three under a rotation, a scale and a fractional translation, the third also inside
      * a CSS `filter` (op 53), so a reused node is drawn under a shift other than the one it was built under. */
-    private fun transformedMaterials(): IntArray {
+    private fun transformedMaterials(resetAfterFilter: Boolean = false): IntArray {
         val material = { y: Int -> blur(y) + intArrayOf(2, 0x40FFFFFF) + rect(y) }
         val (cos, sin) = Math.cos(Math.toRadians(10.0)).toFloat() * 1.2f to Math.sin(Math.toRadians(10.0)).toFloat() * 1.2f
         return stackedMaterials(0) + material(10) +
             intArrayOf(1, f(cos), f(sin), f(-sin), f(cos), f(3.5f), f(2.25f)) + material(40) +
             intArrayOf(53, 9, f(0), f(60), f(200), f(140), 0, 1, 0, f(2), f(2)) + material(70) + intArrayOf(54) +
+            (if (resetAfterFilter) identity else intArrayOf()) +
             material(100)
     }
 
@@ -162,7 +163,11 @@ class PlayerTest {
             pixels(page) { it.getPixels(out, 0, 200, 0, 0, 200, 200) }
             return out
         }
-        for ((name, ops) in listOf("stacked" to stackedMaterials(4), "transformed" to transformedMaterials())) {
+        for ((name, ops) in listOf(
+            "stacked" to stackedMaterials(4),
+            "transformed" to transformedMaterials(),
+            "transformed-reset" to transformedMaterials(resetAfterFilter = true),
+        )) {
             val reused = draw(ops, true); val rebuilt = draw(ops, false)
             assertTrue("$name: the materials blurred nothing", reused.toSet().size > 8)
             var worst = 0

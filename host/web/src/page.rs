@@ -264,7 +264,7 @@ pub fn route_title(src: &impl Source, roots: &[ViewId]) -> Option<String> {
             if let Some(json) = props.get("markupPieces").filter(|_| children.is_empty()) {
                 for piece in super::markup_pieces(json).ok()? {
                     // Markdown line breaks are `<br>`s, which add no textContent.
-                    if piece.flags & 32 != 0 {
+                    if piece.flags & (32 | 128) != 0 {
                         text.push_str(&piece.text);
                     } else {
                         text.extend(piece.text.chars().filter(|&c| c != '\n'));
@@ -827,7 +827,7 @@ impl<D: DataSource> crate::Host<D> {
         });
         let boot = || {
             exact_runner::page::Platform::Web.boot(|| {
-                Runner::boot_checkpoint_linked(
+                let mut runner = Runner::boot_checkpoint_linked(
                     crate::link::runner_links(),
                     exact_runner::ModuleLinks::ALL,
                     plan,
@@ -839,7 +839,11 @@ impl<D: DataSource> crate::Host<D> {
                     delivery,
                     viewport,
                     launch,
-                )
+                )?;
+                // Rendered pages hold every tab panel (`host/render/src/lib.rs`,
+                // LLP 1075.003 §9.14), so build every panel before hashing the first tree.
+                runner.build_every_tab()?;
+                Ok(runner)
             })
         };
         // A checkpoint on its renderer's clock is no clock the page's date

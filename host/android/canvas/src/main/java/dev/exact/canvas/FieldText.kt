@@ -357,6 +357,9 @@ internal class FieldText(context: Context) : EditText(unadjusted(context)) {
     override fun performAccessibilityAction(action: Int, arguments: android.os.Bundle?): Boolean {
         if (stand?.node?.performCustom(action) == true) return true
         if (keyListener == null && action == android.view.accessibility.AccessibilityNodeInfo.ACTION_SET_TEXT) return false
+        if (AgentClipboard.active && action == android.view.accessibility.AccessibilityNodeInfo.ACTION_PASTE) {
+            return onTextContextMenuItem(android.R.id.paste)
+        }
         return super.performAccessibilityAction(action, arguments)
     }
 
@@ -365,6 +368,8 @@ internal class FieldText(context: Context) : EditText(unadjusted(context)) {
         if (keyListener == null) {
             info.isEditable = false
             info.removeAction(android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction.ACTION_SET_TEXT)
+        } else if (AgentClipboard.active && (AgentClipboard.clip != null || AgentClipboard.text != null)) {
+            info.addAction(android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction.ACTION_PASTE)
         }
         stand?.place(info)
     }
@@ -377,10 +382,108 @@ internal class FieldText(context: Context) : EditText(unadjusted(context)) {
         super.autofill(value)
     }
 
+    private fun isPasswordField(): Boolean {
+        if (transformationMethod is android.text.method.PasswordTransformationMethod) return true
+        val cls = inputType and InputType.TYPE_MASK_CLASS
+        val variation = inputType and InputType.TYPE_MASK_VARIATION
+        return (cls == InputType.TYPE_CLASS_TEXT &&
+            (variation == InputType.TYPE_TEXT_VARIATION_PASSWORD || variation == InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD)) ||
+            (cls == InputType.TYPE_CLASS_NUMBER && variation == InputType.TYPE_NUMBER_VARIATION_PASSWORD)
+    }
+
+    private fun copyCutRange(): IntRange? {
+        val current = text ?: return null
+        if (current.isEmpty() || isPasswordField()) return null
+        val start: Int
+        val end: Int
+        if (isFocused) {
+            val s = selectionStart
+            val e = selectionEnd
+            start = max(0, min(s, e))
+            end = max(0, max(s, e))
+        } else {
+            start = 0
+            end = current.length
+        }
+        return if (start < end) start until end else null
+    }
+
+    override fun onKeyShortcut(keyCode: Int, event: KeyEvent): Boolean {
+        if (AgentClipboard.active && event.hasModifiers(KeyEvent.META_CTRL_ON)) {
+            when (keyCode) {
+                KeyEvent.KEYCODE_V -> return onTextContextMenuItem(android.R.id.paste)
+                KeyEvent.KEYCODE_C -> return onTextContextMenuItem(android.R.id.copy)
+                KeyEvent.KEYCODE_X -> return onTextContextMenuItem(android.R.id.cut)
+            }
+        }
+        if (AgentClipboard.active && event.hasModifiers(KeyEvent.META_CTRL_ON or KeyEvent.META_SHIFT_ON) &&
+            keyCode == KeyEvent.KEYCODE_V) {
+            return onTextContextMenuItem(android.R.id.pasteAsPlainText)
+        }
+        return super.onKeyShortcut(keyCode, event)
+    }
+
+    override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
+        if (AgentClipboard.active) {
+            when {
+                keyCode == KeyEvent.KEYCODE_PASTE ||
+                    (keyCode == KeyEvent.KEYCODE_INSERT && event.hasModifiers(KeyEvent.META_SHIFT_ON)) ->
+                    return onTextContextMenuItem(android.R.id.paste)
+                keyCode == KeyEvent.KEYCODE_COPY -> return onTextContextMenuItem(android.R.id.copy)
+                keyCode == KeyEvent.KEYCODE_CUT -> return onTextContextMenuItem(android.R.id.cut)
+            }
+        }
+        return super.onKeyDown(keyCode, event)
+    }
+
     override fun onTextContextMenuItem(id: Int): Boolean {
         if (keyListener == null && (id == android.R.id.cut || id == android.R.id.paste ||
                 id == android.R.id.pasteAsPlainText || id == android.R.id.replaceText ||
                 id == android.R.id.undo || id == android.R.id.redo)) return false
+        if (AgentClipboard.active) {
+            when (id) {
+                android.R.id.copy, android.R.id.cut -> {
+                    val range = copyCutRange() ?: return false
+                    val current = text ?: return false
+                    val slice = current.subSequence(range.first, range.last + 1)
+                    if (AgentClipboard.copyField(slice) == 0L) return false
+                    if (id == android.R.id.cut) {
+                        editableText?.delete(range.first, range.last + 1)
+                    }
+                    return true
+                }
+                android.R.id.paste, android.R.id.pasteAsPlainText -> {
+                    val clip = AgentClipboard.clip
+                    val pasted: CharSequence = when {
+                        clip != null && clip.itemCount > 0 -> {
+                            val item = clip.getItemAt(0)
+                            if (id == android.R.id.pasteAsPlainText) item.coerceToText(context).toString()
+                            else item.coerceToStyledText(context)
+                        }
+                        AgentClipboard.text != null -> AgentClipboard.text!!
+                        else -> return false
+                    }
+                    val editable = editableText ?: return false
+                    val s = selectionStart
+                    val e = selectionEnd
+                    val start = if (s >= 0 && e >= 0) min(s, e) else editable.length
+                    val end = if (s >= 0 && e >= 0) max(s, e) else editable.length
+                    editable.replace(start, end, pasted)
+                    setSelection(min(start + pasted.length, editable.length))
+                    return true
+                }
+            }
+        } else if (id == android.R.id.copy || id == android.R.id.cut) {
+            val range = copyCutRange() ?: return false
+            val slice = text?.subSequence(range.first, range.last + 1)
+            if (slice != null && !AgentClipboard.fitsBinderText(slice)) return false
+            val ok = super.onTextContextMenuItem(id)
+            if (ok) {
+                val ticket = AgentClipboard.beginWrite()
+                AgentClipboard.noteLanded(ticket)
+            }
+            return ok
+        }
         return super.onTextContextMenuItem(id)
     }
 

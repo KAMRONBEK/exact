@@ -176,7 +176,7 @@ impl<D: DataSource> Runner<D> {
             _ => crate::SocketCall::None,
         };
         self.store.set_socket_call(call);
-        let parsed = self.with_source_store(p.call, |r| {
+        let parsed = self.source_turn(p.call, &p.source, |r| {
             r.data.parse_fetch_for(
                 p.target,
                 p.fetch,
@@ -264,6 +264,14 @@ impl<D: DataSource> Runner<D> {
     /// socket that is not open are refused while healthy sockets still go.
     pub(super) fn stage_answer(&mut self, target: Target) {
         let staged = self.store.take_answer_sockets();
+        self.stage_answer_ops(target, staged);
+    }
+
+    pub(super) fn stage_answer_ops(
+        &mut self,
+        target: Target,
+        staged: Vec<(usize, crate::SocketOp)>,
+    ) {
         if staged.is_empty() {
             return;
         }

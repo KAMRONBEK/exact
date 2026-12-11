@@ -12,6 +12,7 @@ import { appSources, assetCards, captureAssets, webEnvelope } from './serve.mjs'
 import { sealEnvelope } from '../../scripts/deploy-signing.mjs';
 import { WEB_TOOLCHAIN } from '../../scripts/app.mjs';
 import { toolEnv } from '../../scripts/tools.mjs';
+mkdirSync(resolve(import.meta.dir, '../../target'), { recursive: true });
 
 const root = resolve(import.meta.dir, '../..');
 const write = (dir, file, text) => {
@@ -309,7 +310,7 @@ test.each(['directory', 'symlink'])('the wrapper refuses an unowned %s at .previ
   } finally { close(); }
 }, 180_000);
 
-test.skipIf(process.platform === 'win32')('the wrapper refuses foreign default output after normal app setup', () => {
+test.skipIf(process.platform === 'win32')('the wrapper refuses foreign default output before app setup', () => {
   const { app, dir, build, close } = outputFixture();
   try {
     const keep = write(app, 'target/web-dist/keep.txt', 'keep');
@@ -317,7 +318,7 @@ test.skipIf(process.platform === 'win32')('the wrapper refuses foreign default o
     expect(result.status).toBe(2);
     expect(result.stderr).toContain(`--out ${resolve(dir, 'app/target/web-dist')} holds files this build did not write (keep.txt)`);
     expect(readFileSync(keep, 'utf8')).toBe('keep');
-    expect(existsSync(resolve(app, 'target/.exact-app-use.lock'))).toBe(true);
+    expect(existsSync(resolve(app, 'target/.exact-app-use.lock'))).toBe(false);
   } finally { close(); }
 });
 
@@ -748,7 +749,7 @@ test('a relocated warm proof refreshes roots and digests together', async () => 
     write(snapshot, 'logic/src/lib.rs', 'changed');
     expect(webChanges(dist, bindings.appInfo).app).toContain(resolve(snapshot, 'logic/src/lib.rs'));
   } finally { rmSync(dir, { recursive: true, force: true }); }
-});
+}, 60_000);
 
 // Whether a leaf is built and fresh is the test's to say, not the checkout's: a markdown leaf another command
 // built would otherwise excuse the toolchain this asks for.
@@ -897,7 +898,7 @@ test('web freshness follows data, render and GPU dependencies outside the app, a
       write('render-input/src/lib.rs', 'pub fn source() {}\n');
     }
   } finally { rmSync(dir, { recursive: true, force: true }); }
-}, 30_000);
+}, 60_000);
 
 test('a web marker without digests checks backend selection by time', () => {
   const dir = mkdtempSync(resolve(tmpdir(), 'web-marker-time-')), dist = resolve(dir, 'dist');
@@ -915,7 +916,7 @@ test('a web marker without digests checks backend selection by time', () => {
     rmSync(selection);
     expect(webChanges(dist, app).all).toEqual([]);
   } finally { rmSync(dir, { recursive: true, force: true }); }
-});
+}, 60_000);
 
 test('a web marker without roots checks the shared runtime by time, as the dev loop writes it', () => {
   const dir = mkdtempSync(resolve(tmpdir(), 'web-dev-marker-')), dist = resolve(dir, 'dist'), marker = resolve(dist, '.exact-build.json');

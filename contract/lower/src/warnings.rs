@@ -19,6 +19,7 @@ use exact_kernel::StyleId;
 use exact_plan::Stdlib;
 use std::collections::{BTreeMap, BTreeSet};
 
+mod accept;
 mod border;
 mod container;
 mod counts;
@@ -64,36 +65,34 @@ pub const MAX_WARNINGS: usize = 20;
 /// line where the warning is reported, including lines in imported files.
 pub struct WarningSelection {
     limit: usize,
-    accepted: BTreeMap<(u32, u32), String>,
+    accepted: accept::Accepts,
     omitted: std::cell::Cell<usize>,
     targets: u16,
+    profile: crate::Profile,
 }
 
 impl WarningSelection {
     /// Read whole-line `// exact-accept <warning-id> …` comments from the
     /// texts being compiled. A comment applies only to the next physical line.
     pub fn new<'a>(limit: usize, sources: impl IntoIterator<Item = &'a str>) -> Self {
-        let mut accepted = BTreeMap::new();
-        for (source, text) in sources.into_iter().enumerate() {
-            if !text.contains("exact-accept") {
-                continue;
-            }
-            for (line, text) in text.trim_start_matches('\u{feff}').lines().enumerate() {
-                let Some(comment) = text.trim_start().strip_prefix("//") else {
-                    continue;
-                };
-                if let Some(("exact-accept", ids)) = comment.trim().split_once(char::is_whitespace)
-                {
-                    accepted.insert((source as u32, line as u32 + 2), ids.to_owned());
-                }
-            }
-        }
         Self {
             limit,
-            accepted,
+            accepted: accept::Accepts::read(sources),
             omitted: std::cell::Cell::new(0),
             targets: crate::platform_reach::ALL_PLATFORMS,
+            profile: crate::Profile::Web,
         }
+    }
+
+    /// Set the lowering profile whose warnings are collected.
+    pub fn with_profile(mut self, profile: crate::Profile) -> Self {
+        self.profile = profile;
+        self
+    }
+
+    /// The lowering profile for this warning collection.
+    pub fn profile(&self) -> crate::Profile {
+        self.profile
     }
 
     /// Set the bitmask of hosts the owning app ships (computed from the
@@ -119,9 +118,7 @@ impl WarningSelection {
     }
 
     pub(crate) fn accepts(&self, id: &str, span: Span) -> bool {
-        self.accepted
-            .get(&(span.source_id, span.line))
-            .is_some_and(|ids| ids.split_whitespace().any(|word| word == id))
+        self.accepted.accepts(id, span)
     }
 }
 
@@ -215,9 +212,15 @@ pub(crate) fn with_text_styles(
     let checking = contract_checking::Checking::new(checked);
     let checked_view = checking.expanded();
     let controlled = roles::controlled(&checked_view);
-    let targets = crate::icons::shipped();
+    let watch = selection.profile() == crate::Profile::Watch;
+    let targets = if watch {
+        Vec::new()
+    } else {
+        crate::icons::shipped()
+    };
     // Back's history names the routes under the top of a stack, so an app whose stacks never hold two routes has none
-    let names_history = (targets.is_empty() || targets.iter().any(|t| t.name == "ios"))
+    let names_history = !watch
+        && (targets.is_empty() || targets.iter().any(|t| t.name == "ios"))
         && route_untitled::stacks_grow(checked.file.routes.as_ref());
     // The unnamed routes, named once the walk has seen two pushed routes: a stack whose other routes are presented over
     // it never shows Back's history
@@ -229,7 +232,7 @@ pub(crate) fn with_text_styles(
         .structure()
         .walk_regions_with(start, warning_regions);
     let (mut seen, mut platform) = (BTreeSet::new(), Vec::new());
-    let (mut seen_buttons, mut seen_symbols) = (BTreeSet::new(), BTreeSet::new());
+    let (mut seen_roles, mut seen_symbols) = (BTreeSet::new(), BTreeSet::new());
     let mut owned = BTreeSet::new();
     let mut seen_route_flex = BTreeSet::new();
     let mut seen_alert_font = BTreeSet::new();
@@ -269,10 +272,14 @@ pub(crate) fn with_text_styles(
                     out.extend(said);
                 }
             }
-            // A later inline may be the first to produce a button warning.
+            // A later use of a component may be the first to warn, or warn for a different
+            // slot fill or `role` prop at the same component element span.
             out.extend(
                 roles::button(tag, attrs, visit, span, &guards)
-                    .filter(|w| seen_buttons.insert((w.id, w.span))),
+                    .chain(roles::dialog_role(tag, attrs, span))
+                    .chain(roles::level_without_heading(tag, attrs, span))
+                    .chain(roles::keys(attrs, visit, span, &controlled))
+                    .filter(|w| seen_roles.insert((w.id, w.span, w.message.clone()))),
             );
             // A later specialization of a component may be the first whose role reaches alertdialog.
             out.extend(
@@ -287,11 +294,6 @@ pub(crate) fn with_text_styles(
                 )
                 .filter(|w| seen_alert_font.insert(w.span)),
             );
-            if fresh {
-                out.extend(roles::dialog_role(tag, attrs, span));
-                out.extend(roles::level_without_heading(tag, attrs, span));
-                out.extend(roles::keys(attrs, visit, span, &controlled));
-            }
             if fresh {
                 line_height::multiplier(attrs, &mut out);
                 if tag == "video" && !has(attrs, "metadata") {
@@ -317,19 +319,20 @@ pub(crate) fn with_text_styles(
                 let declared = checked.file.routes.as_ref().map(|r| r.span);
                 miswiring::navigation_keys(attrs, visit.regions()[0], declared, fresh, &mut out);
             }
-            // `navigationSplit` as lowering folded it at this instance, where it recorded a constant
-            let split = visit
-                .instance()
-                .and_then(|i| lowered.get(&(span, i, tag.to_owned())));
-            let split = split.and_then(|style| style.as_ref()?.split.as_deref());
+            // `navigationSplit` as lowering folded it at this instance, where it recorded a constant.
             // Where a value is read speaks of a build lowering takes: while lowering, which judges the value and its place,
-            // refuses this build, its refusals stand alone
-            if !refused {
+            // refuses this build, its refusals stand alone.
+            if !refused && has(attrs, "navigationSplit") {
+                let split = visit
+                    .instance()
+                    .and_then(|i| lowered.get(&(span, i, tag.to_owned())))
+                    .and_then(|style| style.as_ref()?.split.as_deref());
                 miswiring::navigation_split(tag, attrs, keyed, keyed && !in_root, split, &mut out);
             }
             let route = in_root && keyed && !has(attrs, "navigationBack");
             // A route that says it has no bar (LLP 1115.000 D5.2) draws its header as written.
-            let no_bar = literal(attrs, "navigationBar") == Some("none");
+            // The watch driver draws every route's header as written too (LLP 1126.002).
+            let no_bar = watch || literal(attrs, "navigationBar") == Some("none");
             let headers = if route && !no_bar {
                 header_bar::route_headers(visit.regions()[0], &checked.file.styles)
             } else {
@@ -410,7 +413,7 @@ pub(crate) fn with_text_styles(
     transform::owners(checked, &mut out);
     transform_drag::check(&checked_view, &checked.file.styles, &drag_rows, &mut out);
     // @ref LLP 1027.005 D6 — an identifying argument of the launch's own.
-    launch::launch_identity(root, &checked.file.fns, &mut out);
+    launch::launch_identity(root, checked.file, &mut out);
     width::width_padding(&checked_view, &checked.file.styles, &mut out);
     scroll_bound::scroll_grows(&checked_view, &checked.file.styles, &mut out);
     container::flex_on_block(&checked_view, &checked.file.styles, &mut out);
@@ -419,6 +422,17 @@ pub(crate) fn with_text_styles(
     svg::use_foreign_object(&checked_view, &mut out);
     menu_shape::check(&checked_view, selection.targets(), &mut out);
     safe_area_readers::check(&checking, checked.file, selection.targets(), &mut out);
+    // These two depend on the build's hosts: an accept a bake for another
+    // host needs is not one that accepts nothing.
+    let all = crate::platform_reach::ALL_PLATFORMS;
+    if selection.accepted.any() && selection.targets() != all {
+        let mut wider = Vec::new();
+        menu_shape::check(&checked_view, all, &mut wider);
+        safe_area_readers::check(&checking, checked.file, all, &mut wider);
+        for w in wider {
+            selection.accepted.reported(w.id, w.span);
+        }
+    }
     out.extend(crate::icons::warnings());
     out.extend(
         contract_analyze::warnings(checked)
@@ -447,8 +461,17 @@ pub(crate) fn with_text_styles(
     let ranked = out.len();
     crate::warning_rank::keep_first(&mut out, selection.limit);
     selection.omitted.set(ranked - out.len());
-    crate::control_roles::unreachable(&checked_view, &checked.file.styles, &mut platform);
-    crate::style_hosts::undrawn(&checked_view, &checked.file.styles, &mut platform);
+    // Watch targets watchOS alone, without D9 control-role or `style-undrawn` host columns.
+    if !watch {
+        crate::control_roles::unreachable(&checked_view, &checked.file.styles, &mut platform);
+        let constants = crate::keyframes::Context::checked(checked);
+        crate::style_hosts::undrawn(
+            &checked_view,
+            &checked.file.styles,
+            &constants,
+            &mut platform,
+        );
+    }
     out.extend(platform.into_iter().filter(unaccepted));
     one_scheme(
         &checking,
@@ -462,6 +485,18 @@ pub(crate) fn with_text_styles(
         selection,
         &mut out,
     );
+    // Every warning has now been offered for acceptance. A refused or
+    // retention-only lowering offered only some, so it judges no comment.
+    if !refused && !crate::theme::retained::stops_at_retention() {
+        let unused = selection.accepted.unused(checked.file);
+        // Within the text build's limit, after the ranked warnings it kept.
+        let kept = ranked - selection.omitted.get();
+        let room = selection.limit.saturating_sub(kept).min(unused.len());
+        selection
+            .omitted
+            .set(selection.omitted.get() + unused.len() - room);
+        out.extend(unused.into_iter().take(room));
+    }
     crate::theme::shown_errors(out) // a param by the name its author wrote
 }
 
@@ -733,28 +768,13 @@ impl Clock<'_> {
 
 /// The states an assignment computes from themselves (`mark = performanceNow() - mark`).
 fn self_assigned(body: &[Stmt], out: &mut BTreeSet<String>) {
-    for s in body {
-        match s {
-            Stmt::Assign { target, expr, .. } => {
-                let mut read = Vec::new();
-                screens::idents(expr, &mut read);
-                if read.contains(target) {
-                    out.insert(target.clone());
-                }
+    for s in Stmt::walk(body) {
+        if let Stmt::Assign { target, expr, .. } = s {
+            let mut read = Vec::new();
+            screens::idents(expr, &mut read);
+            if read.contains(target) {
+                out.insert(target.clone());
             }
-            Stmt::If {
-                then, otherwise, ..
-            } => {
-                self_assigned(then, out);
-                self_assigned(otherwise, out);
-            }
-            Stmt::Match { some, none, .. } => {
-                self_assigned(&some.1, out);
-                self_assigned(none, out);
-            }
-            Stmt::Call { body, .. } => self_assigned(body, out),
-            Stmt::Let { .. } | Stmt::Command { .. } | Stmt::Send { .. } | Stmt::Refresh { .. } => {}
-            Stmt::Forget { .. } => {}
         }
     }
 }
@@ -779,8 +799,22 @@ fn assigned(
             Stmt::If {
                 then, otherwise, ..
             } => {
-                assigned(clock, then, locals, out);
-                assigned(clock, otherwise, locals, out);
+                let (mut then, mut otherwise) = (then.as_slice(), otherwise.as_slice());
+                loop {
+                    assigned(clock, then, locals, out);
+                    if let [Stmt::If {
+                        then: nt,
+                        otherwise: no,
+                        ..
+                    }] = otherwise
+                    {
+                        then = nt.as_slice();
+                        otherwise = no.as_slice();
+                    } else {
+                        assigned(clock, otherwise, locals, out);
+                        break;
+                    }
+                }
             }
             Stmt::Match {
                 subject,
@@ -824,8 +858,22 @@ fn sent(
             Stmt::If {
                 then, otherwise, ..
             } => {
-                sent(clock, then, locals, out);
-                sent(clock, otherwise, locals, out);
+                let (mut then, mut otherwise) = (then.as_slice(), otherwise.as_slice());
+                loop {
+                    sent(clock, then, locals, out);
+                    if let [Stmt::If {
+                        then: nt,
+                        otherwise: no,
+                        ..
+                    }] = otherwise
+                    {
+                        then = nt.as_slice();
+                        otherwise = no.as_slice();
+                    } else {
+                        sent(clock, otherwise, locals, out);
+                        break;
+                    }
+                }
             }
             Stmt::Match {
                 subject,
@@ -1372,64 +1420,40 @@ fn one_scheme(
             s.colours.iter().take(3).map(|c| format!("`{c}`")).collect::<Vec<_>>().join(", ")
         )
     };
-    if let [s] = sites.as_slice() {
-        if s.token {
-            out.push(LowerError {
-                id: "lower-colour-one-scheme",
-                message: token(s),
-                span: s.span,
-            });
-            return;
-        }
+    let mut push = |message, span| {
         out.push(LowerError {
             id: "lower-colour-one-scheme",
-            message: format!(
+            message,
+            span,
+        });
+    };
+    if let [s] = sites.as_slice() {
+        let message = if s.token {
+            token(s)
+        } else {
+            format!(
                 "{} the same in dark mode while the platform's text and controls change: {}. {why}",
                 shown(s),
                 s.paints.repair()
-            ),
-            span: s.span,
-        });
-        return;
+            )
+        };
+        return push(message, s.span);
     }
     for s in &sites {
-        out.push(LowerError {
-            id: "lower-colour-one-scheme",
-            message: match s.token {
-                true => token(s),
-                false => format!("{} the same in dark mode: {}", shown(s), s.paints.repair()),
-            },
-            span: s.span,
-        });
+        let message = if s.token {
+            token(s)
+        } else {
+            format!("{} the same in dark mode: {}", shown(s), s.paints.repair())
+        };
+        push(message, s.span);
     }
+    let Some(first) = sites.first() else { return };
     // Every line a token's: their closer is a token's repair.
-    if let Some(first) = sites.first().filter(|_| sites.iter().all(|s| s.token)) {
-        out.push(LowerError {
-            id: "lower-colour-one-scheme",
-            message: format!(
-                "these {} tokens are the same colour in light and dark: each line above says how to repair it",
-                sites.len()
-            ),
-            span: first.span,
-        });
-        return;
+    if sites.iter().all(|s| s.token) {
+        return push(format!("these {} tokens are the same colour in light and dark: each line above says how to repair it", sites.len()), first.span);
     }
-    if let Some(first) = sites.first() {
-        out.push(LowerError {
-            id: "lower-colour-one-scheme",
-            message: format!(
-                "these {} {}colours stay the same in dark mode while the platform's text and controls change, so a light card keeps its colour under the platform's white text: name a role for each{} or leave it unsaid. {why}",
-                sites.len(),
-                if sites.iter().any(|s| s.token) { "" } else { "literal " },
-                if sites.iter().any(|s| s.token) {
-                    " literal (each token's line says its own repair)"
-                } else {
-                    ""
-                }
-            ),
-            span: first.span,
-        });
-    }
+    let has_token = sites.iter().any(|s| s.token);
+    push(format!("these {} {}colours stay the same in dark mode while the platform's text and controls change, so a light card keeps its colour under the platform's white text: name a role for each{} or leave it unsaid. {why}", sites.len(), if has_token { "" } else { "literal " }, if has_token { " literal (each token's line says its own repair)" } else { "" }), first.span);
 }
 
 #[cfg(test)]

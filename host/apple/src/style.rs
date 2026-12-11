@@ -1122,7 +1122,7 @@ pub fn style_json_presented(
     env: &Env,
     shown: &Shown,
 ) -> (String, Vec<Skipped>) {
-    style_json_shown(node, env, shown, true, None)
+    style_json_with_shown(node, env, shown, true, None)
 }
 
 /// [`style_json_presented`] with `shown` an ancestor's moving `color`,
@@ -1132,20 +1132,10 @@ pub fn style_json_inherited(
     env: &Env,
     shown: &Shown,
 ) -> (String, Vec<Skipped>) {
-    style_json_shown(node, env, shown, false, None)
+    style_json_with_shown(node, env, shown, false, None)
 }
 
-/// [`style_json_for`] with `press_translate` for the node's resolved `:active
-/// translate`.
-pub(crate) fn style_json_holding_press(
-    node: &NodeRef<'_>,
-    env: &Env,
-    press_translate: exact_kernel::Vec2,
-) -> (String, Vec<Skipped>) {
-    style_json_shown(node, env, &Shown::default(), true, Some(press_translate))
-}
-
-fn style_json_shown(
+pub(crate) fn style_json_with_shown(
     node: &NodeRef<'_>,
     env: &Env,
     shown: &Shown,

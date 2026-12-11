@@ -368,6 +368,11 @@ impl<D: DataSource> Presenter<D> {
         self.drag_edge().is_some()
     }
 
+    /// Whether a drag is over the window.
+    pub(super) fn drag_over_window(&self) -> bool {
+        self.drag_in.over
+    }
+
     /// Whether a drag needs a frame: it is held near an edge, or the last
     /// step's move is yet to be found under it.
     pub(super) fn drag_needs_frame(&self) -> bool {

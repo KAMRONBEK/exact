@@ -327,6 +327,7 @@ fn an_exact_name_is_looked_up_and_the_platforms_spellings_name_it() {
 #[test]
 fn a_handler_and_a_tag_say_what_they_are() {
     assert!(stdout(&vocab(&["press"])).contains("press: handler attribute"));
+    assert!(stdout(&vocab(&["key"])).contains("A list's key goes on its `for`"));
     let column = stdout(&vocab(&["column"]));
     assert!(column.contains("column: tag, View"), "{column}");
     assert!(column.contains("flex_direction: column"), "{column}");
@@ -503,6 +504,7 @@ fn contextual_attributes_are_refused_elsewhere() {
         ("keyboardgeometrychange", "view", "done"),
         ("reachstart", "view", "done"),
         ("reachend", "view", "done"),
+        ("visiblerangechange", "view", "pair"),
         ("text-transform", "input", "\"uppercase\""),
         ("transform", "view", "\"rotate(45 10 10)\""),
         ("selectionchange", "view", "done"),
@@ -550,11 +552,12 @@ fn contextual_attributes_are_refused_elsewhere() {
     assert_eq!(listed, tested, "every CONTEXTUAL entry needs a case");
     for (name, tag, val) in cases.iter().chain([&("robots", "view", "\"x\"")]) {
         let source = format!(
-            "component App\n  action done\n    let x = 1\n  action got(data: string)\n    let y = data\n  view\n    {tag} {name}={val}\n"
+            "component App\n  action done\n    let x = 1\n  action got(data: string)\n    let y = data\n  action pair(s: number, e: number)\n    let z = s + e\n  view\n    {tag} {name}={val}\n"
         );
         let error = contract::compile(&source).unwrap_err();
         let id = match *name {
             "reachstart" | "reachend" => "lower-collection-edge",
+            "visiblerangechange" => "lower-list-virtualized",
             "historyswipe" => "lower-navigate-root",
             "keyboardgeometrychange" => "lower-keyboardgeometrychange-root",
             "-exact-control-size" => "lower-button-style-attr",
@@ -1167,7 +1170,10 @@ fn menu_bar_attributes_explain_the_fixed_removal_ids() {
 /// part's declaration is no attribute.
 #[test]
 fn parts_answer_with_their_blocks() {
-    let (colour, background) = ("admits `color` alone", "admits `background-color` alone");
+    let (colour, background) = (
+        "admits `color` alone",
+        "`::backdrop { background-color; backdrop-filter }`",
+    );
     for (name, part, admits) in [
         ("::placeholder", "::placeholder", colour),
         ("placeholder-color", "::placeholder", colour),

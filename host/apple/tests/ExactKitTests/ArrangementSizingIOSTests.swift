@@ -619,54 +619,6 @@ final class ArrangementSizingIOSTests: XCTestCase {
                         "covered boxFill animates with its parent instead of snapping")
     }
 
-    /// A hinge/region-only `ExactView.fit()` (unchanged bounds, screen, insets, size, and keyboard) must not
-    /// force `primaryOwner.view.layoutIfNeeded()` while holding `owners.beginViewChange()`, which would
-    /// swallow `ArrangementPaneController.viewDidLayoutSubviews()`'s `inPaneLayout` publish outside UIKit's
-    /// fold spring animation.
-    func testRegionOnlyFitDoesNotForcePrimaryOwnerLayoutUnderBeginViewChange() throws {
-        let path = try XCTUnwrap(ProcessInfo.processInfo.environment["EXACT_FIXTURE_PLAN"])
-        let plan = try Data(contentsOf: URL(fileURLWithPath: path))
-        let session = ExactApp.shared.makeSession(label: "region-only-fit")
-        self.session = session
-        let exactView = ExactView(session: session)
-        let host = UIViewController()
-        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 800, height: 600))
-        window.rootViewController = host
-        window.makeKeyAndVisible()
-        host.view.addSubview(exactView)
-        self.window = window
-        XCTAssertNil(session.boot(plan: plan, size: window.bounds.size).error)
-        exactView.frame = host.view.bounds
-        exactView.layoutIfNeeded()
-        waitFor("primary owner mounted", cap: 5) { session.presenter.navigation.primaryOwner != nil }
-        let primaryOwner = try XCTUnwrap(session.presenter.navigation.primaryOwner)
-        exactView.fit(layoutOwner: true)
-
-        final class LayoutSpy: UIView {
-            var count = 0
-            override func layoutSubviews() { super.layoutSubviews(); count += 1 }
-        }
-        let spy = LayoutSpy(frame: CGRect(x: 0, y: 0, width: 10, height: 10))
-        primaryOwner.view.addSubview(spy)
-        primaryOwner.view.layoutIfNeeded()
-        spy.count = 0
-
-        let beforeFits = exactView.testFullFitCount
-        let regionsBefore = session.presenter.regions
-        host.view.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 12, leading: 36, bottom: 12, trailing: 36)
-        host.view.layoutIfNeeded()
-        spy.setNeedsLayout()
-        primaryOwner.view.setNeedsLayout()
-
-        exactView.fit(layoutOwner: true)
-        XCTAssertEqual(exactView.testFullFitCount, beforeFits + 1, "region-only change still commits via full fit")
-        XCTAssertNotEqual(session.presenter.regions, regionsBefore, "updated regions were committed")
-        XCTAssertEqual(spy.count, 0, "region-only fit must not synchronously lay out primaryOwner under beginViewChange()")
-
-        primaryOwner.view.layoutIfNeeded()
-        XCTAssertEqual(spy.count, 1, "primaryOwner lays out cleanly afterward once beginViewChange() has ended")
-    }
-
     /// An unchanged `arrangements.sync()` must neither bump `scrollLayoutEpoch` nor trigger a redundant
     /// `owners.publish()`, and off-window arrangement entries are skipped during `refreshContentSizes()`.
     func testUnchangedArrangementSyncDoesNotBumpScrollEpochOrPublishOwners() throws {

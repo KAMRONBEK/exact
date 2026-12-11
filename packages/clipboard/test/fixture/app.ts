@@ -47,11 +47,18 @@ const sources: Sources = {
           return { text: [await items[0].getType('text/plain'), text].join(' | ') };
         }
         case 'readText': return { text: await readText() };
-        // The device's own clip, read by the fixture's Kotlin module (android-device.mjs): its HTML, which `read()` does not return.
+        // The device's own clip, read by the fixture's Kotlin module (android-device.mjs): its HTML, which `read()`
+        // does not return, and its raw Files provider image URI and pixels.
         case 'android-html': {
           if (!native?.available) throw new Error('the Android clipboard receiver is unavailable');
           return await native.later({ representation: 'text/html' }) as { text: string };
         }
+        case 'android-image': {
+          if (!native?.available) throw new Error('the Android clipboard receiver is unavailable');
+          return await native.later({ representation: 'image/png' }) as { text: string };
+        }
+        case 'has-image': return { text: String(await has('image/png')) };
+        case 'has-text': return { text: String(await has('text/plain')) };
         case 'token': return { text: await changeCount() };
         case 'read':
         case 'read-image': {
@@ -102,6 +109,27 @@ const sources: Sources = {
           return { text: `${await a} | ${second}` };
         }
         case 'promise-never': await write([new ClipboardItem({ 'text/plain': new Promise<string>(() => {}) })]); break;
+        case 'promised-html':
+          await write([new ClipboardItem({
+            'text/plain': Promise.resolve('Promised fallback'),
+            'text/html': sleep(10).then(() => '<b>Promised HTML</b>'),
+          })]);
+          break;
+        case 'promised-png': {
+          const p = await file('red.png', RED);
+          await write([new ClipboardItem({
+            'image/png': sleep(10).then(() => p),
+            'text/plain': Promise.resolve('promised-png'),
+          })]);
+          break;
+        }
+        case 'promised-ungranted-after': {
+          let late: (v: string) => void = () => {};
+          const a = write([new ClipboardItem({ 'text/plain': new Promise<string>(r => { late = r; }) })]).then(() => 'A ok', said);
+          const denied = await write([new ClipboardItem({ 'image/png': 'app:/elsewhere/red.png' })]).then(() => 'denied ok', said);
+          late('A-after-ungranted');
+          return { text: `${await a} | ${denied}` };
+        }
         case 'png-ungranted': await write([new ClipboardItem({ 'image/png': 'app:/elsewhere/red.png' })]); break;
         case 'refused-first': {
           // A write refused before it is sent supersedes nothing: A, still awaiting its data, lands.

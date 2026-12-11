@@ -169,10 +169,12 @@ impl Causes {
 }
 
 impl Origins {
-    /// A booting runner's: boot is the app's.
-    pub(in crate::runner) fn booting() -> Origins {
+    /// A booting runner's: the app's, or the cold background entry that
+    /// started the session before the entry itself is delivered (LLP 1133.023
+    /// D7a).
+    pub(in crate::runner) fn booting_for(cold: Option<crate::time::ColdEntry>) -> Origins {
         Origins {
-            current: Some(Cause::boot()),
+            current: Some(cold.map_or_else(Cause::boot, Cause::cold_boot)),
             booting: true,
             ..Default::default()
         }
@@ -294,6 +296,20 @@ impl Cause {
         Cause {
             independent: true,
             ..Cause::person()
+        }
+    }
+
+    /// A cold background boot for a tool call or control press before the call
+    /// itself is delivered (LLP 1133.023 D7a): keeps boot lineage, holds no
+    /// invocation grants, and refuses window-showing commands while hidden.
+    pub(in crate::runner) const fn cold_boot(entry: crate::time::ColdEntry) -> Cause {
+        let base = match entry {
+            crate::time::ColdEntry::ToolCall => Cause::model_tool(),
+            crate::time::ColdEntry::BackgroundAction => Cause::background_action(0),
+        };
+        Cause {
+            independent: true,
+            ..base
         }
     }
 
@@ -431,6 +447,12 @@ impl Cause {
     /// Whether `origin` is its only contributor's.
     pub(in crate::runner) fn only(self, origin: CallOrigin) -> bool {
         self.causes == Causes(Causes::bit(origin))
+    }
+
+    /// Whether every contributor is the app's or the device's (LLP 1133.023 D7a).
+    pub(in crate::runner) fn only_app_or_device(self) -> bool {
+        let allowed = Causes::bit(CallOrigin::App) | Causes::bit(CallOrigin::Device);
+        self.causes.0 != 0 && self.causes.0 & !allowed == 0
     }
 
     /// Whether every contributor traces to the boot, a named action or a
@@ -917,7 +939,14 @@ impl<D: DataSource> Runner<D> {
                     cause.independent = traced && !peer;
                 }
             }
-            cause.input = None;
+            let keep_input = !o.reasking
+                && o.current.is_some()
+                && self.has_listed_registrations()
+                && i < self.resources.len()
+                && self.is_listed_registration_source(self.plan.str(self.resource_row(i).source));
+            if !keep_input {
+                cause.input = None;
+            }
             // A commit with no cause of its own (a report's, a delivery's, a
             // topic's announcement) clears the lineage of what it asks
             // (LLP 1133.023 D7a).
@@ -1224,18 +1253,25 @@ impl<D: DataSource> Runner<D> {
     /// resource's ask is its readers' cause for the device's re-asks.
     pub(in crate::runner) fn note_asked(&mut self, target: Target, ticket: u64) {
         let cause = self.cause_for(target);
+        let stored = match target {
+            Target::Resource(_) => cause.without_input(),
+            Target::Mutation(_) | Target::Sent(..) => cause,
+        };
         let o = &mut self.origins.tables;
-        o.insert_ticket(ticket, cause);
+        o.insert_ticket(ticket, stored);
         if let Target::Resource(i) = target {
             o.remove_deferred(i);
-            o.insert_asked(i, cause.unowned());
+            o.insert_asked(i, stored.unowned());
             self.asked_now(i);
         }
     }
 
     /// Kept ask `ticket` for an at-once answer keeps the ask's unowned cause (LLP 1103 D5a).
     pub(in crate::runner) fn note_kept_asked(&mut self, i: usize, ticket: u64) {
-        let cause = self.cause_for(Target::Resource(i)).unowned();
+        let cause = self
+            .cause_for(Target::Resource(i))
+            .unowned()
+            .without_input();
         let o = &mut self.origins.tables;
         o.insert_ticket(ticket, cause);
         o.remove_deferred(i);

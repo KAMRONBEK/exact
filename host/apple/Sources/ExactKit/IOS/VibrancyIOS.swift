@@ -69,6 +69,7 @@ extension NodeView {
                 (glassSlot?.contentView ?? self).insertSubview(effect, at: 0)
                 materialView = effect
                 materialKind = kind
+                if textBoxLayer == nil, let ink = textRasterLayer, ink.superlayer === layer { insertBoxSublayer(ink) }
             }
             // The children move before the old effect goes, so they never
             // leave the window: UIKit cancels the touches of a view that

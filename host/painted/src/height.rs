@@ -163,7 +163,7 @@ impl<D: DataSource> Host<D> {
             if let Some(id) = self.keys.remove(key) {
                 self.presented.remove(&id);
                 self.transformed_presented.remove(&id);
-                self.values.committed(id, |_| false);
+                self.values.replace(id);
             }
         }
         for key in &r.created {

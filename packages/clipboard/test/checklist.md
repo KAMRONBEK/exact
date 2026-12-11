@@ -264,12 +264,14 @@ Boot an emulator (API 29 needs `host.android.minimumOS` `"10"` in the fixture's
 2. `bun packages/clipboard/test/android-device.mjs`: bound to the device's clipboard,
    plain text, CJK, emoji and text with HTML each at the 256 KiB bound land and
    paste back exactly (the HTML read by the fixture's Kotlin module), one step
-   past it is refused and the at-bound write's text and HTML stay, a promised
-   write is refused at the call, `changeCount()` moves after a write, and a
-   write made while the app is at Home lands.
+   past it is refused and the at-bound write's text and HTML stay, PNG, PNG bytes,
+   APNG (frame 0 green) and mixed PNG + text land through the `Files` provider and
+   read back cleanly, invalid/oversized PNG refusals leave the prior clip intact,
+   promised text/HTML/PNG writes land in call order, a never-settling promised
+   write is immediately superseded by `copyText` (and left untouched by refused
+   tool writes), `changeCount()` moves after a write, and a write made while
+   the app is at Home lands.
 3. Paste into another app: open a page with a `contenteditable` in Chrome and
-   paste. The text a write left must appear, and after **html** its formatting.
-4. On API 33 and later the system's copy preview shows the written text.
-
-Android does not write `image/png` or data given as a promise yet (expo/exact#1588
-parts 2 and 3): a write naming either is refused when it is called.
+   paste. The text a write left must appear, after **html** its formatting, and
+   after **png** or **both** the 8×8 image.
+4. On API 33 and later the system's copy preview shows the written text or image.

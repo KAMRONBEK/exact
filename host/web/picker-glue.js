@@ -10,12 +10,15 @@
 // and by a `share` with `files=` (LLP 1125 D12): `share`.
 const picked = new Map(); // app:/tmp/picked/… → File
 const urls = new Map(); // app:/… → [its object URL, the version it was made from], for `image`/`video` (D7)
+const urlReaders = new Map(); // app:/… → Set<(url: string) => void>, for mounted readers when a URL is replaced or retired
 let opened; // the app's file store, or null when it has none (a drive without --storage)
 let emptied; // the store once `app:/tmp/picked/` is emptied, at this page's first pick (D4)
+let lastAppId;
 
 // The store the app's own sources open (storage-environment.js `storageKey`,
 // the page's launch URL's), so what a pick puts there the data module reads.
 function fileStore(appId) {
+  if (appId) lastAppId = appId;
   return opened ??= (async () => {
     let store;
     try {
@@ -61,7 +64,10 @@ async function appURL(path, appId) {
       if (urlPending.get(path) !== promise) return urlPending.get(path) ?? urls.get(path)?.[0] ?? '';
       const was = urls.get(path);
       urls.delete(path);
-      if (was) retire(was[0]);
+      if (was) {
+        notifyReaders(path, '');
+        retire(was[0]);
+      }
       return ''; // no such file, or not an app:/data|cache|tmp path: nothing to show
     } finally {
       if (urlPending.get(path) === promise) urlPending.delete(path);
@@ -70,26 +76,57 @@ async function appURL(path, appId) {
   urlPending.set(path, promise);
   return promise;
 }
+function notifyReaders(path, url) {
+  const set = urlReaders.get(path);
+  if (!set) return;
+  for (const listener of [...set]) listener(url);
+}
+function watchAppURL(path, listener) {
+  let set = urlReaders.get(path);
+  if (!set) urlReaders.set(path, set = new Set());
+  set.add(listener);
+  return () => {
+    set.delete(listener);
+    if (!set.size) urlReaders.delete(path);
+  };
+}
 function made(path, blob, version) {
   const was = urls.get(path);
   if (was && was[1] === version) return was[0];
   const url = URL.createObjectURL(blob);
   urls.set(path, [url, version]);
+  notifyReaders(path, url);
   if (was) retire(was[0]);
   return url;
 }
 // A URL the cache has stopped answering is revoked in the next task, not at
-// once. An element shown the cached URL earlier in this task (symbols.js
-// `appSource`, at its mount) resolves it in a microtask (HTML, "update the
-// image data"), and in Chromium a URL revoked before that microtask fails to
-// load. By the next task that fetch holds its blob, which a revoke does not
-// take from it (URL Standard, "blob URL entry"), and the reader this lookup
-// answers has taken the new URL.
+// once. Mounted readers (including below-the-fold `loading="lazy"` images) are
+// notified with the replacement URL before retirement so they never fetch a
+// revoked URL; an element shown the cached URL earlier in this task still
+// resolves it in a microtask before the next task revokes it.
 function retire(url) {
   setTimeout(() => URL.revokeObjectURL(url), 0);
 }
+function appFileChanged(path) {
+  if (typeof path !== 'string' || !path.startsWith('app:/')) return;
+  const hits = new Set(), prefix = path.endsWith('/') ? path : `${path}/`;
+  for (const map of [urlReaders, urlPending]) {
+    if (map.has(path)) hits.add(path);
+    for (const key of map.keys()) if (key.startsWith(prefix)) hits.add(key);
+  }
+  for (const key of [...urls.keys()]) {
+    if ((key === path || key.startsWith(prefix)) && !hits.has(key)) {
+      const was = urls.get(key);
+      urls.delete(key);
+      if (was) retire(was[0]);
+    }
+  }
+  if (hits.size) return Promise.all([...hits].map(p => appURL(p, lastAppId)));
+}
 globalThis.exact.appURL = appURL;
 globalThis.exact.appURLCached = path => urls.get(path)?.[0] ?? null;
+globalThis.exact.watchAppURL = watchAppURL;
+globalThis.exact.appFileChanged = appFileChanged;
 
 // A bundled page's given files (LLP 1020.001 D7): for a page of the app's origin
 // under its `assets/` or `deck/` (an .html or .htm file), read as the URL parser
@@ -171,6 +208,7 @@ export async function appFrame(el, state, appId, committed = () => {}, admit = (
 }
 
 globalThis.exact.picker = function install(host) {
+  if (host.appId) lastAppId = host.appId;
   // host: { dispatch(id, kind, payload), generation() (none on the JS target), pickedPath(name), appId, log(line) }
   // A view id names a view only in the generation that asked: an answer that
   // outlives a restart, which reuses ids, is dropped. `at(g)` is these
@@ -328,6 +366,8 @@ globalThis.exact.picker = function install(host) {
     change: (el, id) => el.files?.length ? deliver(id, [...el.files], since()).finally(() => { el.value = ''; }) : Promise.resolve(),
     cancel: (id) => since()(id, 27, ''),
     appURL: (path) => appURL(path, host.appId),
+    appURLCached: path => urls.get(path)?.[0] ?? null,
+    watchAppURL,
     appFrame: (el, state, committed, admit) => appFrame(el, state, host.appId, committed, admit),
     /** The agent's answer (D9): `files` as the driver sent them, or null for `tap @t cancel`. */
     answer(id, files) {

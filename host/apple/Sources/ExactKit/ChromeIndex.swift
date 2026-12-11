@@ -63,13 +63,51 @@ package struct ChromeIndex {
     mutating func place(_ parent: UInt32, _ ids: [UInt32]) {
         placed += ids.count - (children[parent]?.count ?? 0)
         children[parent] = ids.isEmpty ? nil : ids
+        #if os(macOS)
+        for (index, id) in ids.enumerated() { places[id] = (parent, index) }
+        #endif
     }
     mutating func place(roots ids: [UInt32]) {
         placed += ids.count - roots.count
         roots = ids
+        #if os(macOS)
+        for (index, id) in ids.enumerated() { places[id] = (nil, index) }
+        #endif
     }
+    #if os(macOS)
+    /// Where `children` or `roots` last put each node: its parent (none for a root) and its
+    /// index there. An entry a later op made stale no longer matches those lists.
+    private var places: [UInt32: (parent: UInt32?, index: Int)] = [:]
+    /// `ids` in tree order, each placed by its indexes from a root down, so a few nodes are
+    /// ordered without a walk of the tree. A node no root reaches goes last, by id.
+    func inTreeOrder(_ ids: [UInt32]) -> [UInt32] {
+        guard ids.count > 1 else { return ids }
+        func path(_ id: UInt32) -> [Int]? {
+            var path: [Int] = [], at = id
+            while let place = places[at], path.count <= placed {
+                let siblings = place.parent.map { children[$0] ?? [] } ?? roots
+                guard place.index < siblings.count, siblings[place.index] == at else { return nil }
+                path.append(place.index)
+                guard let parent = place.parent else { return path.reversed() }
+                at = parent
+            }
+            return nil
+        }
+        return ids.map { (id: $0, path: path($0)) }.sorted { a, b in
+            switch (a.path, b.path) {
+            case let (x?, y?): return x.lexicographicallyPrecedes(y)
+            case (_?, nil): return true
+            case (nil, _?): return false
+            case (nil, nil): return a.id < b.id
+            }
+        }.map(\.id)
+    }
+    #endif
     mutating func unplace(_ id: UInt32) {
         if let gone = children.removeValue(forKey: id) { placed -= gone.count }
+        #if os(macOS)
+        places[id] = nil
+        #endif
     }
     func childIDs(of id: UInt32) -> [UInt32] { children[id] ?? [] }
     /// Visits the nodes under the roots in tree order (preorder) until `done` answers true.
@@ -93,6 +131,8 @@ package struct ChromeIndex {
     private var changedAccessibilityNames = Set<String>()
     private var labelledByRefs: [UInt32: [String]] = [:]
     private var labelledByCarriers: [String: Set<UInt32>] = [:]
+    private var popoverParentOf: [UInt32: UInt32] = [:]
+    private var popoversByParent: [UInt32: Set<UInt32>] = [:]
     package private(set) var dropHandlerIDs = Set<UInt32>()
     package private(set) var dragoverHandlerIDs = Set<UInt32>()
     private static let dropEvents: Set<String> = ["dragenter", "dragover", "dragleave", "drop"]
@@ -166,10 +206,27 @@ package struct ChromeIndex {
         nameOf[id] = name
     }
 
+    private mutating func setPopoverParent(_ id: UInt32, _ parent: UInt32?) {
+        let prior = popoverParentOf[id]
+        guard prior != parent else { return }
+        if let prior {
+            popoversByParent[prior]?.remove(id)
+            if popoversByParent[prior]?.isEmpty == true { popoversByParent.removeValue(forKey: prior) }
+        }
+        if let parent {
+            popoversByParent[parent, default: []].insert(id)
+        }
+        popoverParentOf[id] = parent
+    }
+
+    func popovers(forParent parent: UInt32) -> Set<UInt32> { popoversByParent[parent] ?? [] }
+    var regionPopoverIDs: Dictionary<UInt32, UInt32>.Keys { popoverParentOf.keys }
+
     mutating func note(_ id: UInt32, props: [String: String]) {
         if props.isEmpty {
             if nameOf[id] != nil { rename(id, nil) }
             if labelledByRefs[id] != nil { setLabelledBy(id, nil) }
+            if popoverParentOf[id] != nil { setPopoverParent(id, nil) }
             if let prior = keysOf.removeValue(forKey: id) {
                 for bucket in prior { byKey[bucket]?.remove(id) }
             }
@@ -177,10 +234,14 @@ package struct ChromeIndex {
         }
         var nextName: String?
         var nextLabelledBy: String?
+        var isPopover = false
+        var nextPopoverParent: UInt32?
         var nextBuckets: [String] = []
         for (key, value) in props {
             if key == "id" { nextName = value }
             if key == "accessibilityLabelledBy" { nextLabelledBy = value }
+            if key == "popover" { isPopover = true }
+            if key == "popoverParent" { nextPopoverParent = UInt32(value) }
             guard let rule = Self.rules[key] else { continue }
             switch rule {
             case .presence(let bucket):
@@ -191,6 +252,8 @@ package struct ChromeIndex {
         }
         if nextName != nil || nameOf[id] != nil { rename(id, nextName) }
         if nextLabelledBy != nil || labelledByRefs[id] != nil { setLabelledBy(id, nextLabelledBy) }
+        let resolvedPopoverParent = isPopover ? nextPopoverParent : nil
+        if resolvedPopoverParent != nil || popoverParentOf[id] != nil { setPopoverParent(id, resolvedPopoverParent) }
         if let prior = keysOf[id] {
             if prior == nextBuckets { return }
             for bucket in prior where !nextBuckets.contains(bucket) { byKey[bucket]?.remove(id) }
@@ -207,6 +270,7 @@ package struct ChromeIndex {
         for id in ids {
             if nameOf[id] != nil { rename(id, nil) }
             if labelledByRefs[id] != nil { setLabelledBy(id, nil) }
+            if popoverParentOf[id] != nil { setPopoverParent(id, nil) }
             dropHandlerIDs.remove(id)
             dragoverHandlerIDs.remove(id)
             if let buckets = keysOf.removeValue(forKey: id) { touched.formUnion(buckets) }
@@ -220,6 +284,7 @@ package struct ChromeIndex {
     mutating func forget(_ id: UInt32) {
         if nameOf[id] != nil { rename(id, nil) }
         if labelledByRefs[id] != nil { setLabelledBy(id, nil) }
+        if popoverParentOf[id] != nil { setPopoverParent(id, nil) }
         dropHandlerIDs.remove(id)
         dragoverHandlerIDs.remove(id)
         if let buckets = keysOf.removeValue(forKey: id) {

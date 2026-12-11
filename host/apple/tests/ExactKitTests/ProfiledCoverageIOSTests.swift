@@ -31,16 +31,14 @@ final class ProfiledCoverageIOSTests: XCTestCase {
         ]
         for color in colors {
             let coverage = TextCoverage(image, color: color)
-            let view = CoverageImageView()
-            view.frame = CGRect(x: 0, y: 0, width: width, height: height)
-            view.show(coverage, scale: 1)
-            view.layoutIfNeeded()
-            view.layer.displayIfNeeded()
-            XCTAssertNil(view.layer.mask)
-            XCTAssertTrue(view.image?.cgImage === image)
-            XCTAssertEqual(view.tintAdjustmentMode, .normal)
+            let layer = CoverageLayer()
+            layer.frame = CGRect(x: 0, y: 0, width: width, height: height)
+            layer.show(coverage, scale: 1)
+            layer.displayIfNeeded()
+            XCTAssertTrue((layer.mask?.contents as AnyObject?) === image)
+            XCTAssertNil(layer.delegate)
             let expected = try XCTUnwrap(coverage.color.converted(to: space, intent: .relativeColorimetric, options: nil)?.components)
-            let pixels = try read(view.layer, width: width, height: height)
+            let pixels = try read(layer, width: width, height: height)
             for y in 0..<height {
                 for x in 0..<width {
                     let a = x < 20 ? alpha[x / 4] : 0.75
@@ -54,7 +52,7 @@ final class ProfiledCoverageIOSTests: XCTestCase {
             }
             let baked = try XCTUnwrap(coverage.painted())
             let copied = CALayer()
-            copied.bounds = view.bounds
+            copied.bounds = layer.bounds
             copied.contents = baked
             let copyPixels = try read(copied, width: width, height: height)
             XCTAssertLessThan(zip(pixels, copyPixels).map { abs($0 - $1) }.max() ?? 1, 0.008, "capture colorization matches native tint at every pixel")
@@ -71,14 +69,13 @@ final class ProfiledCoverageIOSTests: XCTestCase {
         context.fill(CGRect(x: 11, y: 7, width: 4, height: 5))
         let color = CGColor(colorSpace: CGColorSpace(name: CGColorSpace.displayP3)!, components: [1, 0, 0, 0.5])!
         let coverage = TextCoverage(try XCTUnwrap(context.makeImage()), color: color)
-        let view = CoverageImageView()
-        view.bounds = CGRect(x: 0, y: 0, width: width, height: height)
-        view.show(coverage, scale: 1)
-        view.layoutIfNeeded()
-        view.layer.displayIfNeeded()
-        let live = try read(view.layer, width: width, height: height)
+        let layer = CoverageLayer()
+        layer.bounds = CGRect(x: 0, y: 0, width: width, height: height)
+        layer.show(coverage, scale: 1)
+        layer.displayIfNeeded()
+        let live = try read(layer, width: width, height: height)
         let copy = CALayer()
-        copy.bounds = view.bounds
+        copy.bounds = layer.bounds
         copy.contents = try XCTUnwrap(coverage.painted())
         let captured = try read(copy, width: width, height: height)
         XCTAssertLessThan(zip(live, captured).map { abs($0 - $1) }.max() ?? 1, 0.008)
@@ -99,7 +96,7 @@ final class ProfiledCoverageIOSTests: XCTestCase {
             let drawing = TextDrawing(text, color: color, baseline: 15, frame: frame, scale: 3)
             node.textRasterKey = key; node.textRasterReady = false
             node.showTextRaster(TextRasterImage(drawing, covered: node.bounds), for: key)
-            return try XCTUnwrap((node.textRasterLayer?.delegate as? CoverageImageView)?.coverage?.mask)
+            return try XCTUnwrap((node.textRasterLayer as? CoverageLayer)?.coverage?.mask)
         }
         let srgb = CGColor(colorSpace: CGColorSpace(name: CGColorSpace.sRGB)!, components: [1, 0, 0, 0.5])!
         let p3 = CGColor(colorSpace: CGColorSpace(name: CGColorSpace.displayP3)!, components: [1, 0, 0, 0.5])!
@@ -126,18 +123,20 @@ final class ProfiledCoverageIOSTests: XCTestCase {
         let key = TextRasterKey(spec: node.paragraphSpec(), size: node.bounds.size, box: node.paragraphBox(), scale: 1)
         node.textRasterKey = key; node.textRasterReady = false
         node.showTextRaster(TextRasterImage(TextDrawing("HH", color: UIColor.red.cgColor, baseline: 15, frame: node.bounds), covered: node.bounds), for: key)
-        let box = try XCTUnwrap(node.textView)
+        let ink = try XCTUnwrap(node.textLayer)
+        XCTAssertTrue(node.subviews.isEmpty, "bare coverage layer adds no child UIView")
         presenter.apply(wireBatch([
             ["op": "create", "id": 2, "kind": "view"], ["op": "create", "id": 3, "kind": "view"],
             ["op": "children", "id": 1, "ids": [2, 3]]
         ]))
         let first = try XCTUnwrap(presenter.views[2]), second = try XCTUnwrap(presenter.views[3])
-        XCTAssertTrue(node.subviews.first === box)
+        XCTAssertEqual(node.subviews, [first, second])
         let layers = try XCTUnwrap(node.layer.sublayers)
-        XCTAssertLessThan(try XCTUnwrap(layers.firstIndex(of: box.layer)), try XCTUnwrap(layers.firstIndex(of: first.layer)))
+        XCTAssertLessThan(try XCTUnwrap(layers.firstIndex(of: ink)), try XCTUnwrap(layers.firstIndex(of: first.layer)))
         presenter.apply(wireBatch([["op": "children", "id": 1, "ids": [3, 2]]]))
-        XCTAssertTrue(node.subviews.first === box)
-        XCTAssertTrue(node.subviews.dropFirst().first === second)
+        let reorderedLayers = try XCTUnwrap(node.layer.sublayers)
+        XCTAssertLessThan(try XCTUnwrap(reorderedLayers.firstIndex(of: ink)), try XCTUnwrap(reorderedLayers.firstIndex(of: second.layer)))
+        XCTAssertTrue(node.subviews.first === second)
         XCTAssertTrue(node.subviews.last === first)
     }
 
@@ -166,18 +165,19 @@ final class ProfiledCoverageIOSTests: XCTestCase {
         presenter.textRasters.ensureUrgent(nodes)
         presenter.textRasters.settleVisible(nodes)
         for node in nodes {
-            let view = try XCTUnwrap(node.textRasterLayer?.delegate as? CoverageImageView)
-            // In the paragraph's own view, with no text box (LLP 1171 D7)
-            XCTAssertTrue(view.superview === node && view.layer.superlayer === node.layer)
-            XCTAssertTrue(node.textView === view)
+            let ink = try XCTUnwrap(node.textRasterLayer as? CoverageLayer)
+            // Bare layer directly in the paragraph's own layer, with no child UIView or text box
+            XCTAssertTrue(ink.superlayer === node.layer)
+            XCTAssertNil(node.textView)
+            XCTAssertTrue(node.subviews.isEmpty)
             XCTAssertNil(node.specs?.rasterView)
-            let coverage = try XCTUnwrap(view.coverage)
+            let coverage = try XCTUnwrap(ink.coverage)
             XCTAssertEqual(coverage.mask.bitsPerPixel, 8)
             XCTAssertEqual(coverage.color.alpha, 1)
             XCTAssertEqual(coverage.color, TextEngine.color(node.paragraphSpec().color).cgColor.copy(alpha: 1))
-            XCTAssertNil(view.layer.mask)
+            XCTAssertTrue((ink.mask?.contents as AnyObject?) === coverage.mask)
             let width = coverage.mask.width, height = coverage.mask.height
-            let pixels = try read(view.layer, width: width, height: height)
+            let pixels = try read(ink, width: width, height: height)
             let maximumAlpha = stride(from: 3, to: pixels.count, by: 4).map { pixels[$0] }.max() ?? 0
             XCTAssertEqual(maximumAlpha, 0.5, accuracy: 0.015, "opacity is in coverage once")
             XCTAssertGreaterThan(stride(from: 0, to: pixels.count, by: 4).map { pixels[$0] }.max() ?? 0, 0.60,
@@ -234,13 +234,13 @@ final class ProfiledCoverageIOSTests: XCTestCase {
             weak var displayed: TextCoverage?
             var cachedDrawing: TextDrawing?
             try autoreleasepool {
-                let views = try nodes.map { try XCTUnwrap($0.textRasterLayer?.delegate as? CoverageImageView) }
-                let first = try XCTUnwrap(views.first?.coverage)
+                let layers = try nodes.map { try XCTUnwrap($0.textRasterLayer as? CoverageLayer) }
+                let first = try XCTUnwrap(layers.first?.coverage)
                 displayed = first
                 guard case .drawn(let drawing)? = nodes.first?.textRaster else { return XCTFail("plain text keeps reusable glyph values") }
                 cachedDrawing = drawing
-                XCTAssertTrue(views.allSatisfy { $0.coverage?.mask === first.mask }, "identical paragraphs share in a cold batch and after priming")
-                let pixels = try read(try XCTUnwrap(views.first?.layer), width: first.mask.width, height: first.mask.height)
+                XCTAssertTrue(layers.allSatisfy { $0.coverage?.mask === first.mask }, "identical paragraphs share in a cold batch and after priming")
+                let pixels = try read(try XCTUnwrap(layers.first), width: first.mask.width, height: first.mask.height)
                 XCTAssertEqual(stride(from: 3, to: pixels.count, by: 4).map { pixels[$0] }.max() ?? 0, 128.0 / 255, accuracy: 0.015)
                 for node in nodes { node.dropTextRaster() }
             }
@@ -267,13 +267,13 @@ final class ProfiledCoverageIOSTests: XCTestCase {
         guard case .coverage(let prepared) = result.content else { return XCTFail("the result owns its prepared mask and glyph values together") }
         node.textRasterKey = key; node.textRasterReady = false
         node.showTextRaster(result, for: key)
-        XCTAssertTrue((node.textRasterLayer?.delegate as? CoverageImageView)?.coverage === prepared)
+        XCTAssertTrue((node.textRasterLayer as? CoverageLayer)?.coverage === prepared)
         node.textRasterReady = false
         if let drawing = result.drawing {
             let other = TextDrawing(drawing.lines, at: drawing.positions, frame: drawing.frame, scale: drawing.scale,
                 color: UIColor.blue.cgColor, smooths: drawing.smooths)
             node.showTextRaster(TextRasterImage(other, covered: key.box), for: key)
-            XCTAssertTrue((node.textRasterLayer?.delegate as? CoverageImageView)?.coverage?.mask === prepared.mask)
+            XCTAssertTrue((node.textRasterLayer as? CoverageLayer)?.coverage?.mask === prepared.mask)
         } else { XCTFail("plain text prepares reusable glyph values") }
     }
 
@@ -296,14 +296,15 @@ final class ProfiledCoverageIOSTests: XCTestCase {
                     space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.alphaOnly.rawValue))
                 context.setFillColor(gray: 1, alpha: alpha)
                 context.fill(CGRect(x: 0, y: 0, width: 16, height: 16))
-                let template = CoverageImageView()
-                template.frame = CGRect(x: 20, y: y, width: 16, height: 16)
-                template.show(TextCoverage(try XCTUnwrap(context.makeImage()), color: color), scale: 1)
+                let coverageLayer = CoverageLayer()
+                coverageLayer.frame = CGRect(x: 20, y: y, width: 16, height: 16)
+                coverageLayer.show(TextCoverage(try XCTUnwrap(context.makeImage()), color: color), scale: 1)
                 let reference = UIView(frame: CGRect(x: 60, y: y, width: 16, height: 16))
                 reference.backgroundColor = UIColor(cgColor: color)
                 let unprofiled = UIView(frame: CGRect(x: 100, y: y, width: 16, height: 16))
                 unprofiled.backgroundColor = UIColor(red: components[0], green: components[1], blue: components[2], alpha: alpha)
-                for view in [template, reference, unprofiled] { root.addSubview(view) }
+                root.layer.addSublayer(coverageLayer)
+                for view in [reference, unprofiled] { root.addSubview(view) }
                 centers.append(CGPoint(x: 28, y: y + 8))
             }
         }
@@ -364,7 +365,7 @@ final class ProfiledCoverageIOSTests: XCTestCase {
         presenter.textRasters.ensureUrgent(nodes)
         presenter.textRasters.settleVisible(nodes)
         for (channel, node) in nodes.enumerated() {
-            let coverage = try XCTUnwrap((node.textRasterLayer?.delegate as? CoverageImageView)?.coverage)
+            let coverage = try XCTUnwrap((node.textRasterLayer as? CoverageLayer)?.coverage)
             var components = [CGFloat](repeating: 0, count: 3)
             components[channel] = 1
             let authored = try XCTUnwrap(CGColor(colorSpace: CGColorSpace(name: CGColorSpace.displayP3)!, components: components + [1]))

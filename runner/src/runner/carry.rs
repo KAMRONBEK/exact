@@ -378,6 +378,11 @@ impl<D: super::DataSource> super::Runner<D> {
         let epoch_changed = (self.time.epoch_at_zero - c.epoch_at_zero).abs() >= 1000.0;
         let carried_states: Vec<_> = (0..self.plan.resources.len())
             .map(|i| {
+                // Family rows assemble member answers in settlement and never
+                // adopt a plain resource's answer or watched topics.
+                if self.is_family(i) {
+                    return (false, None, Vec::new());
+                }
                 let name = self.plan.str(self.plan.resources[i].name);
                 let source = self.plan.str(self.plan.resources[i].source);
                 let is_clock = c
@@ -1057,5 +1062,100 @@ mod tests {
         assert_eq!(reloaded.resource("answer"), Some(&Value::str("ended")));
         assert!(reloaded.take_requests().is_empty());
         assert_eq!(reloaded.data().asks, 0);
+    }
+
+    #[test]
+    fn reloading_a_topic_watching_plain_resource_as_a_keyed_family_drops_the_watch() {
+        use crate::{Answer, DataError, DataSource, Outcome, Request, ResourceChange, Store};
+
+        struct TopicPost {
+            watch_topic: bool,
+        }
+        impl DataSource for TopicPost {
+            fn query(&mut self, source: &str, _: &[Value]) -> Result<Value, DataError> {
+                Err(DataError::UnknownSource(source.into()))
+            }
+
+            fn answer(
+                &mut self,
+                store: &mut Store,
+                source: &str,
+                args: &[Value],
+            ) -> Result<Answer, DataError> {
+                assert_eq!(source, "post");
+                if self.watch_topic {
+                    store.observe_topic("news");
+                    return Ok(Answer::Now(Value::str(args[0].text())));
+                }
+                let mut req = Request::get(&format!("https://example.test/{}", args[0].text()));
+                req.method = "POST".into();
+                Ok(Answer::Later(req))
+            }
+
+            fn parse(
+                &mut self,
+                _: &mut Store,
+                _: &str,
+                args: &[Value],
+                _: Outcome,
+            ) -> Result<Answer, DataError> {
+                Ok(Answer::Now(Value::str(args[0].text())))
+            }
+        }
+
+        let plain_plan = contract::compile(
+            r#"component App
+  resource items = post("a") as shape string
+  view
+    text items
+"#,
+        )
+        .unwrap();
+        let first = Runner::boot(
+            plain_plan,
+            TopicPost { watch_topic: true },
+            Kernel::with_monospace(),
+            Default::default(),
+            "/",
+        )
+        .unwrap();
+        assert_eq!(first.resources[0].watching, ["news"]);
+        let carried = first.carry();
+        assert_eq!(carried.watched.len(), 1);
+
+        let family_plan = contract::compile(
+            r#"component App
+  resource items = post(k) for k in ["a"] key=k as shape string
+  view
+    text items.join(",")
+"#,
+        )
+        .unwrap();
+        let mut reloaded = Runner::boot_carrying(
+            family_plan,
+            TopicPost { watch_topic: false },
+            Kernel::with_monospace(),
+            &carried,
+            Default::default(),
+            "/",
+        )
+        .unwrap();
+        assert!(reloaded.is_family(0));
+        assert_eq!(
+            reloaded.resource("items"),
+            Some(&Value::list(vec![Value::str("")])),
+            "family row must assemble member placeholders rather than adopt the carried plain value"
+        );
+        assert!(reloaded.resources[0].watching.is_empty());
+
+        let pending = reloaded.take_requests();
+        assert_eq!(pending.len(), 1);
+        assert_eq!(pending[0].request.method, "POST");
+        assert!(reloaded
+            .changed(ResourceChange::Topic("news"))
+            .unwrap()
+            .is_none());
+        assert!(reloaded.holds(pending[0].ticket));
+        assert!(reloaded.take_requests().is_empty());
     }
 }

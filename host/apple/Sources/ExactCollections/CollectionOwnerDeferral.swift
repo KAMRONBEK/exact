@@ -23,6 +23,7 @@ extension CollectionHost {
         guard forRescue ? Owner.shared.hasNonFillWork : Owner.shared.isBusy else { return false }
         if !waitingForOwner {
             waitingForOwner = true
+            requestFill?()
             let captured = generation
             Owner.shared.whenIdle { [weak self] in
                 guard let self, self.generation == captured else { return }

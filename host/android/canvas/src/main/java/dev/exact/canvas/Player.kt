@@ -111,7 +111,7 @@ internal class Player(private val fonts: Map<Int, Font>) {
     }
     private fun restoreMatrix() { current.set(savedMatrices[--matrixDepth].matrix) }
     private val backdropBounds = RectF()
-    private val backdropInv = Matrix()
+    private val backdropShift = Matrix()
     private val sampleValues = FloatArray(9)
 
     /** A backdrop's blurred node, the stream it was built from, and the shift its bounds are in. */
@@ -227,9 +227,9 @@ internal class Player(private val fonts: Map<Int, Font>) {
             c.save()
             c.setMatrix(here)
             path.rewind(); path.addRoundRect(rect, radii, Path.Direction.CW); c.clipPath(path)
-            here.invert(backdropInv)
-            c.concat(backdropInv)
-            c.translate(built.shiftX - shiftX, built.shiftY - shiftY)
+            // Back to this canvas's own coordinates, shifted by the difference between the two replays.
+            backdropShift.setTranslate(built.shiftX - shiftX, built.shiftY - shiftY)
+            c.setMatrix(backdropShift)
             c.drawRenderNode(built.node)
             c.restore()
             return
@@ -278,8 +278,7 @@ internal class Player(private val fonts: Map<Int, Font>) {
         c.setMatrix(here)
         path.rewind(); path.addRoundRect(savedRect, savedRadii, Path.Direction.CW); c.clipPath(path)
         // Back to this canvas's own coordinates, where the node sits at (l, t).
-        here.invert(backdropInv)
-        c.concat(backdropInv)
+        c.setMatrix(identityMatrix)
         c.drawRenderNode(node)
         c.restore()
     }

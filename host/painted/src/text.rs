@@ -304,11 +304,11 @@ impl Spec {
         spec.shown(request.runs, request.paragraph.markup)
     }
 
-    /// Whether there is nothing to shape.
+    /// Whether there is nothing to shape or measure.
     pub fn is_empty(&self) -> bool {
         self.runs
             .iter()
-            .all(|r| r.text.is_empty() && r.inline.is_none())
+            .all(|r| r.text.is_empty() && r.inline.is_none() && r.edges.is_empty())
     }
 }
 
@@ -943,6 +943,19 @@ impl TextEngine {
         Some(self.paragraph_for(&spec, width, key))
     }
 
+    /// Cached empty paragraph layout for a container `Text` node whose runs
+    /// have no glyphs or edges yet still carry shown inline `Text` children
+    /// (for insertion-rectangle reads without duplicating layout work).
+    pub(crate) fn empty_paragraph_identified(
+        &mut self,
+        stamp: &ParagraphStamp,
+        width: Option<f32>,
+        build: impl FnOnce() -> Spec,
+    ) -> Rc<Paragraph> {
+        let (key, spec) = self.identified_spec(stamp, build);
+        self.paragraph_for(&spec, width, key)
+    }
+
     fn measure_identified(
         &mut self,
         stamp: &ParagraphStamp,
@@ -1288,7 +1301,7 @@ mod tests {
                 )),
                 Path::new(concat!(
                     env!("CARGO_MANIFEST_DIR"),
-                    "/../../docs/site/assets/fonts/JetBrainsMono-Regular.ttf"
+                    "/tests/fonts/JetBrainsMono-Regular.ttf"
                 )),
             ],
             "DejaVu Sans",

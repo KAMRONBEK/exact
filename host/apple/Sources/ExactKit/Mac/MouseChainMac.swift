@@ -470,8 +470,9 @@ extension NodeView {
         // A handler may remove or disable a node further up before its turn,
         // or stop this down there; the up's path and the hold stay.
         presenter.defaultPrevented = false
+        let incarnations = path.map(\.incarnation) // a handler may renew one further up (`still`)
         presenter.propagating {
-            for node in path where node.handlers.contains("pointerdown") && presenter.views[node.id] === node && !node.disabled {
+            for (node, incarnation) in zip(path, incarnations) where node.handlers.contains("pointerdown") && node.still(incarnation) && !node.disabled {
                 presenter.pointer(node.id, .down, node.pointerSample(event))
                 if presenter.propagationStopped { break }
             }
@@ -554,9 +555,10 @@ extension NodeView {
         presenter.pointerHeld = nil
         presenter.pointerPath = []
         presenter.defaultPrevented = false
+        let incarnations = path.map { presenter.views[$0]?.incarnation } // a handler may renew one further up (`still`)
         presenter.propagating {
-            for id in path {
-                guard let node = presenter.views[id],
+            for (id, incarnation) in zip(path, incarnations) {
+                guard let node = presenter.views[id], node.incarnation == incarnation,
                       node.handlers.contains(cancelled ? "pointercancel" : "pointerup"),
                       !node.isHiddenOrHasHiddenAncestor else { continue }
                 if !cancelled, (crossedPath[id] == true ? node.authoredInert : node.inert) { continue }

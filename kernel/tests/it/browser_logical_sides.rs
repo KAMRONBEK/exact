@@ -134,14 +134,15 @@ fn a_cover_adds_to_a_logical_pairs_sides_where_layout_placed_them() {
 
 /// The UA sheet's sides (HTML §15.3.3, §15.3.7) yield to a side its author
 /// sets, a logical one where its direction places it: right to left, a
-/// list's start padding is its right. A side its author clears (`unset`)
-/// keeps the sheet's value, as it does when written physically.
+/// list's start padding is its right. A side its author clears (`unset`,
+/// `written: true`) resolves to 0 (CSS Cascading 4 §7.3.3), while an
+/// unauthored clear (`written: false`) restores the sheet's value.
 #[test]
 fn a_user_agent_side_yields_to_a_set_side_where_its_direction_places_it() {
     // Node 2, a `tag` with `css` and the row `cleared`, under a flex column
     // of `direction`: a `p` reading "First", or a list holding node 3. Node
     // 2's top, and node 3's inset from the list's left and right.
-    let lay_out = |direction: &str, tag: &str, css: &str, cleared: Option<StyleId>| {
+    let lay_out = |direction: &str, tag: &str, css: &str, cleared: Option<(StyleId, bool)>| {
         let list = tag != "p";
         let mut ops = Vec::new();
         let root = format!("direction:{direction};display:flex;flex-direction:column");
@@ -167,12 +168,12 @@ fn a_user_agent_side_yields_to_a_set_side_where_its_direction_places_it() {
                 value: "First".into(),
             });
         }
-        if let Some(row) = cleared {
+        if let Some((row, written)) = cleared {
             let mask = StyleMask::of(row);
             ops.push(Op::ClearStyle {
                 id: 2,
                 mask,
-                written: true,
+                written,
             });
         }
         ops.push(Op::SetChildren {
@@ -199,9 +200,17 @@ fn a_user_agent_side_yields_to_a_set_side_where_its_direction_places_it() {
         });
         (outer.y, indent)
     };
-    // A paragraph's 1em top margin stays where its author clears it.
+    // A paragraph's 1em top margin yields to an authored clear (`unset`),
+    // while an unauthored clear restores the UA margin.
     assert_eq!(lay_out("ltr", "p", "", None).0, 16.0);
-    assert_eq!(lay_out("ltr", "p", "", Some(StyleId::MarginTop)).0, 16.0);
+    assert_eq!(
+        lay_out("ltr", "p", "", Some((StyleId::MarginTop, true))).0,
+        0.0
+    );
+    assert_eq!(
+        lay_out("ltr", "p", "", Some((StyleId::MarginTop, false))).0,
+        16.0
+    );
     let indent = |direction, css, cleared| lay_out(direction, "ul", css, cleared).1.unwrap();
     assert_eq!(indent("rtl", "", None), [0.0, 40.0]);
     let (start, end) = ("padding-inline-start:12px", "padding-inline-end:12px");
@@ -210,9 +219,16 @@ fn a_user_agent_side_yields_to_a_set_side_where_its_direction_places_it() {
     assert_eq!(indent("rtl", end, None), [12.0, 40.0]);
     assert_eq!(indent("ltr", end, None), [40.0, 12.0]);
     let logical = "padding-inline-start:0px";
-    let cleared = indent("rtl", logical, Some(StyleId::PaddingLeft));
-    assert_eq!(cleared, [0.0, 40.0]);
-    assert_eq!(cleared, indent("rtl", "", Some(StyleId::PaddingRight)));
+    let cleared = indent("rtl", logical, Some((StyleId::PaddingLeft, true)));
+    assert_eq!(cleared, [0.0, 0.0]);
+    assert_eq!(
+        cleared,
+        indent("rtl", "", Some((StyleId::PaddingRight, true)))
+    );
+    assert_eq!(
+        indent("rtl", logical, Some((StyleId::PaddingLeft, false))),
+        [0.0, 40.0]
+    );
 }
 
 #[test]

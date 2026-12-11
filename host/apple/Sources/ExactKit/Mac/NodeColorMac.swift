@@ -45,6 +45,8 @@ extension NodeView {
             paragraphOwner.needsDisplay = true
             applyStyle(style)
             needsDisplay = true
+        } else {
+            refreshTextForAppearance()
         }
         presenter?.controls.appearanceChanged(self)
     }
@@ -139,6 +141,29 @@ extension NodeView {
     private func recolorTintedPaint() {
         recolorFieldDecorations()
         if showsFocusRingLayer { updateAuthoredFocusRing() }
+    }
+    /// Maintain presenter-wide counts of decorated and accent-bearing nodes
+    /// so move hooks skip ancestor walks and subtree retints when none exist.
+    func noteStyleCounts(from oldValue: NodeStyle) {
+        if oldValue["text_decoration_line"] != style["text_decoration_line"] {
+            let had = oldValue["text_decoration_line"]?.string.map { !$0.isEmpty && $0 != "none" } ?? false
+            let has = style["text_decoration_line"]?.string.map { !$0.isEmpty && $0 != "none" } ?? false
+            if had != has { presenter?.decoratedNodeCount += has ? 1 : -1 }
+            Self.textTemplateEpoch &+= 1
+        } else if oldValue["text_decoration_style"] != style["text_decoration_style"]
+            || oldValue["text_decoration_color"] != style["text_decoration_color"]
+            || oldValue["text_decoration_thickness"] != style["text_decoration_thickness"] {
+            Self.textTemplateEpoch &+= 1
+        }
+        if oldValue["accent_color"] != style["accent_color"] {
+            let had = oldValue["accent_color"] != nil, has = style["accent_color"] != nil
+            if had != has { presenter?.accentNodeCount += has ? 1 : -1 }
+        }
+    }
+    func releaseStyleCounts() {
+        if let lines = style["text_decoration_line"]?.string, !lines.isEmpty, lines != "none" { presenter?.decoratedNodeCount -= 1 }
+        if style["accent_color"] != nil { presenter?.accentNodeCount -= 1 }
+        if symbolView != nil { presenter?.symbolNodeCount -= 1 }
     }
 }
 #endif

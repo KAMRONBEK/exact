@@ -278,7 +278,9 @@ internal object Auth {
         }
     }
 
-    fun stopped() { waits.values.forEach { it.stopped = true } }
+    fun stopped(inMultiWindow: Boolean = false) {
+        if (!inMultiWindow) waits.values.forEach { it.stopped = true }
+    }
 
     private fun expire() {
         // Handler delays exclude deep sleep; the auth deadline includes it.
@@ -321,12 +323,14 @@ internal object Auth {
      * before or after onStop, cancels the same way [MINIMIZING_MS] later, unless the browser reports it minimized or
      * shown by then. Once the session has reported the tab, a return after onStop keeps the wait while the session
      * lasts. Other browsers cancel on return after onStop; a pause alone can be a permission dialog or a focus change
-     * while the browser is still open. */
-    fun resumed() {
+     * while the browser is still open. In multi-window mode, stop and resume leave non-Auth-Tab waits open because the
+     * browser can remain visible in another pane. */
+    fun resumed(inMultiWindow: Boolean = false) {
         expire()
-        val cancelled = waits.filterValues { it.stopped && it.returnCancels }.keys.toList()
+        val cancelled = if (inMultiWindow) emptyList()
+        else waits.filterValues { it.stopped && it.returnCancels }.keys.toList()
         // A session that reported the tab holds a stopped return, which cancels if the session is lost ([lost]).
-        waits.values.forEach { if (it.tabs == null) it.stopped = false }
+        waits.values.forEach { if (inMultiWindow || it.tabs == null) it.stopped = false }
         for (id in cancelled) { end(id); Exact.answerQueued(id, "cancelled") }
         for ((id, wait) in waits) {
             if (wait.canceled) scheduleCancel(id, wait)

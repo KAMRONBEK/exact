@@ -2,7 +2,7 @@
 import { test } from 'bun:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import { assertAppleIdentity, entitlements, moduleTripleFor } from './build.mjs';
@@ -119,4 +119,42 @@ test('prepareWidgetCore strips -internalize-at-link from dynamic ExactCore frame
   assert.ok(!prepared.args.includes('-internalize-at-link'));
   assert.ok(prepared.args.includes('-Osize'));
   assert.ok(prepared.args.includes('/tmp/swift/core'));
+});
+
+test.skipIf(process.platform !== 'darwin')('widget and alarm extension swiftc compiles run inside the extension build directory', async () => {
+  const { packageWidgets, packageAlarmExtension } = await import('./widgets.mjs');
+  const { plistFile } = await import('./assets.mjs');
+  const dir = mkdtempSync(resolve(tmpdir(), 'exact-widget-cwd-'));
+  try {
+    const bundle = resolve(dir, 'App.app'), directory = resolve(dir, 'build-ext');
+    mkdirSync(bundle, { recursive: true });
+    mkdirSync(directory, { recursive: true });
+    writeFileSync(resolve(bundle, 'Info.plist'), plistFile({
+      CFBundleVersion: '1', CFBundleShortVersionString: '1.0', MinimumOSVersion: '17.0',
+      UIDeviceFamily: [1], CFBundleSupportedPlatforms: ['iPhoneOS'],
+    }));
+    const app = { dir, id: 'com.exact.cwd', displayName: 'Cwd', manifest: {} };
+    const cwds = [];
+    const runApple = (command, args, options) => {
+      if (command === 'plutil') {
+        return { stdout: JSON.stringify({ CFBundleVersion: '1', CFBundleShortVersionString: '1.0', MinimumOSVersion: '17.0', UIDeviceFamily: [1], CFBundleSupportedPlatforms: ['iPhoneOS'] }) };
+      }
+      if (args.includes('swiftc')) {
+        cwds.push(options?.cwd);
+        copyFileSync('/usr/bin/true', args[args.indexOf('-o') + 1]);
+      }
+      return { stdout: '' };
+    };
+    packageWidgets({
+      app, bundle, shared: null, directory, sdk: '/sdk', triple: 'arm64-apple-ios17.0',
+      device: true, entitlements: plistFile({}), sign() {}, runApple, production: false,
+      platform: 'ios', entries: [{ kind: 'card', families: ['systemSmall'] }], controls: [],
+    });
+    packageAlarmExtension({
+      app, bundle, directory, sdk: '/sdk', triple: 'arm64-apple-ios17.0',
+      device: true, entitlements: plistFile({}), sign() {}, runApple, production: false,
+      alarm: 'ExactAlarm',
+    });
+    assert.deepEqual(cwds, [resolve(directory), resolve(directory)]);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });

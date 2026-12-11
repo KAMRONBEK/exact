@@ -112,13 +112,15 @@ final class GlassGroups {
         }
         let held = root.window == nil ? nil : focused(root)
         let range = (held as? UITextInput)?.selectedTextRange
+        let ringed = held?.hasKeyboardFocusRing == true
         // The authored parent stays: a press held in a moved child goes on
         // (`NodeView.didMoveToSuperview`, `pressResponder`).
         NodeView.containerMoves += 1
         move()
         NodeView.containerMoves -= 1
-        if let held, !held.isFirstResponder, held.window != nil, held.becomeFirstResponder(), let range {
-            (held as? UITextInput)?.selectedTextRange = range
+        if let held, !held.isFirstResponder, held.window != nil, held.becomeFirstResponder() {
+            if ringed { held.restoreKeyboardFocusRing() }
+            if let range { (held as? UITextInput)?.selectedTextRange = range }
         }
         #else
         guard let window = root.window else { return move() }
@@ -350,11 +352,11 @@ extension NodeView {
             moveOrPlace(new: true) { made.frame = base.bounds }
             made.autoresizingMask = [.flexibleWidth, .flexibleHeight]
             let children = NodeView.structural(base.subviews)
+            glassGroupView = made
             GlassGroups.moving(in: self) {
                 base.insertSubview(made, at: 0)
                 for child in children { made.contentView.addSubview(child) }
             }
-            glassGroupView = made
             presenter?.glassGroups.groups.add(self)
             presenter?.flats.containerChanged(id)
             return made
@@ -419,6 +421,7 @@ extension NodeView {
                 made.contentView.addSubview(material)
             }
             glassSlot = made
+            if textBoxLayer == nil, let ink = textRasterLayer, ink.superlayer === layer { insertBoxSublayer(ink) }
             sizeMaterial() // made during a layout transition, at its shown size
             return made
         }()
@@ -486,11 +489,11 @@ extension NodeView {
             content.setAccessibilityElement(false)
             made.contentView = content
             let children = NodeView.structural(base.subviews)
+            glassGroupView = made
             GlassGroups.moving(in: self) {
                 base.addSubview(made, positioned: .below, relativeTo: base.subviews.first)
                 for child in children { content.addSubview(child) }
             }
-            glassGroupView = made
             presenter?.glassGroups.groups.add(self)
             return made
         }()

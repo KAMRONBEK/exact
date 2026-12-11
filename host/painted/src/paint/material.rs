@@ -365,7 +365,10 @@ impl super::Painter {
     }
 
     /// `node`'s label in its field's box `rect`, where it has one: resting
-    /// while `empty` and not `focused`, else floated. Whether it has one.
+    /// while `empty` and not `focused`, else floated. A resting `textarea`
+    /// placeholder wraps within the inner content width from the top inset;
+    /// single-line fields keep a vertically centred resting line. Whether it
+    /// has one.
     pub(super) fn field_label(
         &mut self,
         walk: &super::Walk<'_, '_>,
@@ -383,21 +386,39 @@ impl super::Painter {
         let dark = self.dark;
         let (now, still) = (self.numerals.now, self.numerals.still);
         let up = self.labels.float(node.id, focused || !empty, now, still);
+        let multiline = node.props.str(PropId::SemanticTag) == Some("textarea");
+        let (x, y, w, h) = rect;
+        // `textarea` chrome stays at `Medium` (`kernel/src/layout/fields.rs`).
+        let s = if multiline {
+            1.0
+        } else {
+            exact_kernel::control::size_scale(node.style.control_size)
+        };
+        let pad = inset() * s;
+        let inner_w = (w - 2.0 * pad).max(0.0);
         let mut style = node.computed_style(StyleMask::INHERITED);
         let size = style.font_size;
         style.font_size = size + (size * 0.75 - size) * up;
+        let wrap = multiline && up == 0.0;
+        if wrap && !style.white_space.model().preserves() {
+            style.white_space = exact_kernel::WhiteSpace::PreWrap;
+        }
         let paragraph = self
             .text
             .borrow_mut()
-            .paragraph(&super::text_spec(&style, text), None);
-        let (x, y, w, h) = rect;
-        let s = exact_kernel::control::size_scale(node.style.control_size);
-        let pad = inset() * s;
-        let rest = y + (h - paragraph.height) / 2.0;
+            .paragraph(&super::text_spec(&style, text), wrap.then_some(inner_w));
+        let rest = if multiline {
+            y + pad
+        } else {
+            y + (h - paragraph.height) / 2.0
+        };
         let floated = y + label_top() * s + (label_line() * s - paragraph.height) / 2.0;
         let oy = rest + (floated - rest) * up;
         let rtl = style.direction == Direction::Rtl;
-        let ox = if rtl {
+        // A wrapped paragraph aligns its own lines within `inner_w`.
+        let ox = if wrap {
+            x + pad
+        } else if rtl {
             x + w - pad - paragraph.width
         } else {
             x + pad
@@ -414,7 +435,7 @@ impl super::Painter {
         };
         let painted = FieldText::painted(&paragraph, (ox, oy), ts);
         self.row_field_text(node.id, Part::Label, painted);
-        let clip = (x + pad, y, (w - 2.0 * pad).max(0.0), h);
+        let clip = (x + pad, y, inner_w, h);
         let palette = [crate::text::RunPaint {
             color: ink,
             source: node.id,

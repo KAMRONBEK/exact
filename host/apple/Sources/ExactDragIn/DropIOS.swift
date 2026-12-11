@@ -301,8 +301,8 @@ final class DropTarget: NSObject, DragInTarget, UITextDropDelegate {
     /// cancels its held enter.
     private(set) var waiting: [Node: Int] = [:]
     private var held: Set<Node> = []
-    /// Each field's own text drop while its node declares `drop`, taken off
-    /// it and kept here: UIKit answers `textDropInteraction` only while the
+    /// Each field's own text drop while its node declares `drop` or is not editable,
+    /// taken off it and kept here: UIKit answers `textDropInteraction` only while the
     /// interaction is on the field.
     private let parked = NSMapTable<UIView, UIInteraction>.weakToStrongObjects()
     /// LLP 1094.000 D18, LLP 1094.002 D2: what each node in the chain last heard of
@@ -478,19 +478,24 @@ final class DropTarget: NSObject, DragInTarget, UITextDropDelegate {
             drops = window
             window?.join(self)
         }
-        guard listens else { return }
+        guard listens else {
+            if parked.count > 0 {
+                for f in (parked.keyEnumerator().allObjects as? [UIView] ?? []) {
+                    if let own = parked.object(forKey: f) { f.addInteraction(own); parked.removeObject(forKey: f) }
+                }
+            }
+            return
+        }
         owe()
         drops?.moved()
         for view in presenter.views.values {
             for field in [view.field as (UIView & UITextDroppable)?, view.textArea].compactMap({ $0 }) {
                 field.textDropDelegate = self
-                if view.handlers.contains("drop"), let own = field.textDropInteraction {
-                    fieldInvalidated(field)
-                    field.removeInteraction(own)
-                    parked.setObject(own, forKey: field)
-                } else if !view.handlers.contains("drop"), let own = parked.object(forKey: field) {
-                    field.addInteraction(own)
-                    parked.removeObject(forKey: field)
+                let park = view.handlers.contains("drop") || Self.editable(view) !== field
+                if park, let own = field.textDropInteraction {
+                    fieldInvalidated(field); field.removeInteraction(own); parked.setObject(own, forKey: field)
+                } else if !park, let own = parked.object(forKey: field) {
+                    field.addInteraction(own); parked.removeObject(forKey: field)
                 }
             }
         }
@@ -1207,6 +1212,7 @@ final class DropTarget: NSObject, DragInTarget, UITextDropDelegate {
     }
 
     private static func editable(_ node: NodeView) -> UIView? {
+        guard !node.disabled, !node.inert, node.props["editable"] != "false" else { return nil }
         if let area = node.textArea, area.isEditable { return area }
         if let field = node.field, field.isEnabled { return field }
         return nil
@@ -1467,8 +1473,8 @@ final class DropTarget: NSObject, DragInTarget, UITextDropDelegate {
     }
 
     private func takes(_ node: Node) -> Bool {
-        guard let view = view(node), view.handlers.contains("drop"), !view.inert, !view.disabled else { return false }
-        return presenter?.session?.admits(node.id) != false
+        guard let view = view(node) else { return false }
+        return view.handlers.contains("drop") && !view.inert && !view.disabled
     }
 
     private func view(_ node: Node) -> NodeView? { presenter?.views[node.id].flatMap { Node($0) == node ? $0 : nil } }

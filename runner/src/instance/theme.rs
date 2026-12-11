@@ -715,4 +715,106 @@ mod tests {
         assert!(theme.look(2).is_none());
         assert!(checkpoint.look(2).is_some());
     }
+
+    #[test]
+    fn hosted_readout_with_color_scheme_keeps_bar_label_color() {
+        use crate::{DataError, DataSource, Runner};
+        use exact_kernel::{ColorValue, ControlFont, FontStyle, HostBlock, HostCover, Kernel};
+
+        struct Empty;
+        impl DataSource for Empty {
+            fn query(&mut self, _: &str, _: &[Value]) -> Result<Value, DataError> {
+                unreachable!()
+            }
+        }
+
+        const APP: &str = r#"theme
+  ink="light-dark(#22221b, #d4d1c9)"
+  accent="light-dark(#4a5a3a, #a2b585)"
+
+component App
+  view
+    column
+      header testId="hdr" color="ink"
+        row testId="readout" color-scheme="dark"
+          text "Count" testId="label"
+        row testId="nested"
+          row color-scheme="dark"
+            text "Nested" testId="nested-label"
+        row testId="authored" color-scheme="dark" color="accent"
+          text "Authored" testId="authored-label"
+"#;
+        let plan = contract::compile(APP).unwrap();
+        let mut r = Runner::boot(
+            plan,
+            Empty,
+            Kernel::with_monospace(),
+            Default::default(),
+            "/",
+        )
+        .unwrap();
+
+        let view_of = |r: &Runner<Empty>, id: &str| {
+            let k = r.kernel();
+            k.node_by_key(k.find_by_test_id(id)[0]).unwrap().id
+        };
+        let hdr = view_of(&r, "hdr");
+        let readout = view_of(&r, "readout");
+        let label_view = view_of(&r, "label");
+        let nested = view_of(&r, "nested");
+        let nested_label = view_of(&r, "nested-label");
+        let authored = view_of(&r, "authored");
+        let authored_label = view_of(&r, "authored-label");
+
+        let mut env = r.kernel().env().clone();
+        env.bar_item_font = Some(ControlFont {
+            family: "system-ui".into(),
+            family_id: 0,
+            size: 17.0,
+            weight: 500,
+            style: FontStyle::Normal,
+        });
+        r.kernel_mut().set_env(env).unwrap();
+        r.kernel_mut()
+            .set_host_cover(hdr, Some(HostCover::Bar))
+            .unwrap();
+        let block = HostBlock {
+            tactic: Default::default(),
+            width: exact_kernel::BlockAxis::AtMost(300.0),
+            height: exact_kernel::BlockAxis::AtMost(44.0),
+        };
+        for item in [readout, nested, authored] {
+            r.kernel_mut().set_host_block(item, Some(block)).unwrap();
+            r.set_bar_item(item, true).unwrap();
+        }
+
+        let bar_label = ColorValue::Role(
+            exact_kernel::style::roles::role("-exact-label").expect("schema role"),
+        );
+        let color_of = |r: &Runner<Empty>, view| r.kernel().node(view).unwrap().text_color();
+
+        assert_eq!(
+            color_of(&r, label_view),
+            bar_label,
+            "hosted readout writing color-scheme must take the bar's label colour, not the header's implied ink"
+        );
+        assert_eq!(
+            color_of(&r, nested_label),
+            bar_label,
+            "mode boundary inside a hosted readout must also keep the bar's label colour"
+        );
+        assert_ne!(
+            color_of(&r, authored_label),
+            bar_label,
+            "authored color on a hosted readout must win over the bar's label colour"
+        );
+
+        // Unhosting restores the header's implied dark-mode ink token colour.
+        r.set_bar_item(readout, false).unwrap();
+        assert_ne!(
+            color_of(&r, label_view),
+            bar_label,
+            "unhosting a readout restores the header's implied token colour"
+        );
+    }
 }

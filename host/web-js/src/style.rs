@@ -12,11 +12,13 @@ use exact_kernel::{
     Kernel, NodeType, Op, PropId, PropKind, PropValue, StyleCodec, StyleId, ViewId,
 };
 use exact_plan::{BindingKind, Opcode, Plan};
-use exact_runner::bridge;
 use exact_runner::vm::instructions;
 use exact_web::host::template::{self, Parts};
 
 mod bound;
+mod cache;
+#[cfg(test)]
+use cache::style_binding_error;
 pub(crate) mod owner_rows;
 pub(crate) use bound::binding_literal;
 pub use bound::bound_tokens;
@@ -59,16 +61,18 @@ pub fn canvas_setting(b: &exact_plan::BindingsRow) -> Option<&'static str> {
 /// A literal binding's value, if the code is one push and `Return`.
 pub fn literal(plan: &Plan, code: &[u8]) -> Option<exact_plan::Value> {
     let code = plan.read_code(code).0;
-    let ins: Vec<_> = instructions(code).collect::<Result<_, _>>().ok()?;
-    match ins.as_slice() {
-        [a, r] if r.op == Opcode::Return => match a.op {
-            Opcode::Number => Some(exact_plan::Value::Number(a.number)),
-            Opcode::Bool => Some(exact_plan::Value::Bool(a.args[0] != 0)),
-            Opcode::Str => Some(exact_plan::Value::str(
-                plan.str(exact_plan::StrId(a.args[0] as u32)),
-            )),
-            _ => None,
-        },
+    let mut it = instructions(code);
+    let a = it.next()?.ok()?;
+    let r = it.next()?.ok()?;
+    if it.next().is_some() || r.op != Opcode::Return {
+        return None;
+    }
+    match a.op {
+        Opcode::Number => Some(exact_plan::Value::Number(a.number)),
+        Opcode::Bool => Some(exact_plan::Value::Bool(a.args[0] != 0)),
+        Opcode::Str => Some(exact_plan::Value::str(
+            plan.str(exact_plan::StrId(a.args[0] as u32)),
+        )),
         _ => None,
     }
 }
@@ -146,139 +150,8 @@ pub fn static_tree(
     plan: &Plan,
     sites: &crate::emit::Sites,
 ) -> Result<(Kernel, Vec<Vec<u32>>), String> {
-    let mut kernel: Kernel = template::kernel();
-    let view = |i: usize| -> ViewId { i as u32 + 1 };
-    let mut ops = Vec::new();
-    for (i, node) in plan.nodes.iter().enumerate() {
-        let node_type = NodeType::from_wire(node.node_type).ok_or("unknown node type")?;
-        ops.push(Op::CreateView {
-            id: view(i),
-            node_type,
-        });
-        let mut patch = exact_kernel::StyleProps::default();
-        let mut styled = false;
-        for b in node.bindings.iter() {
-            let row = plan.binding(b);
-            match (row.kind, binding_literal(plan, &row)) {
-                (BindingKind::Prop, Some(v)) => match bridge::prop_value(node_type, row.id, &v) {
-                    Ok((prop, value)) => ops.push(Op::SetProp {
-                        id: view(i),
-                        prop,
-                        value,
-                    }),
-                    Err(bridge::BridgeError::Unset(_)) => {}
-                    Err(e) if crate::emit::said::deferred_prop_refusal(&e) => {}
-                    Err(e) => return Err(format!("node {i}: {e:?}")),
-                },
-                (BindingKind::Prop, None) => {
-                    let prop = PropId::from_wire(row.id).ok_or("unknown prop")?;
-                    if decides_tag(plan, &node, prop) {
-                        ops.push(Op::SetProp {
-                            id: view(i),
-                            prop,
-                            value: sample(prop.kind()),
-                        });
-                    }
-                }
-                // An explicit clear has no own value but still beats host defaults.
-                (BindingKind::Style, Some(v)) if bridge::unsets(row.id, &v) => {
-                    if row.written {
-                        patch
-                            .written
-                            .set(StyleId::from_bit(row.id as u32).ok_or("unknown style")?);
-                        styled = true;
-                    }
-                }
-                // With what the binding says of the row (the author wrote it, or the compiler
-                // implied it: LLP 1115.000 D2), which the page's marks read (`data-exact-said`).
-                (BindingKind::Style, Some(v)) => {
-                    bridge::set_binding_style(&mut patch, &row, &v, plan)
-                        .map_err(|e| style_binding_error(i, e))?;
-                    styled = true;
-                }
-                (BindingKind::Style, None) => {}
-            }
-        }
-        // A side its author binds keeps the other of its pair where the sheet
-        // set it, as css.rs keeps both when the author wrote one (`inline_side`;
-        // the kernel's `inline_relative` reads the bound row's written bit too).
-        for row in node.bindings.iter().map(|b| plan.binding(b)) {
-            let bound = row.kind == BindingKind::Style
-                && row.written
-                && binding_literal(plan, &row).is_none();
-            if let Some(other) = StyleId::from_bit(row.id as u32)
-                .filter(|_| bound)
-                .and_then(other_side)
-            {
-                if patch.mask.has(other) {
-                    patch.written.set(other);
-                }
-            }
-        }
-        if styled {
-            let keyframes = bridge::keyframes(plan);
-            let _ = keyframes.resolve(&mut patch.animation);
-            let _ = keyframes.resolve(&mut patch.rare.exit_animation);
-            ops.push(Op::SetStyle {
-                id: view(i),
-                patch: Box::new(patch),
-            });
-        }
-        // Its host-known state looks (LLP 1121 D8): literal rows, tokens
-        // kept by name, as its own static rows are.
-        let at = plan.looks.partition_point(|l| (l.node.0 as usize) < i);
-        let mut looks = Vec::new();
-        for look in plan.looks[at..]
-            .iter()
-            .take_while(|l| l.node.0 as usize == i)
-        {
-            let mut patch = exact_kernel::StyleProps::default();
-            for row in look.bindings.iter().map(|b| plan.binding(b)) {
-                let v = literal(plan, plan.code(row.expr)).ok_or("a look's row is literal")?;
-                if bridge::unsets(row.id, &v) {
-                    let style = StyleId::from_bit(row.id as u32).ok_or("unknown style")?;
-                    if row.written {
-                        patch.written.set(style);
-                    }
-                    continue;
-                }
-                bridge::set_look_style(&mut patch, look.state, row.id, row.written, &v, plan)
-                    .map_err(|e| style_binding_error(i, e))?;
-            }
-            looks.push((look.state, patch));
-        }
-        if !looks.is_empty() {
-            ops.push(Op::SetLooks { id: view(i), looks });
-        }
-    }
-    let tree = element_children(plan, sites);
-    for (i, children) in tree.iter().cloned().enumerate() {
-        if !children.is_empty() {
-            ops.push(Op::SetChildren {
-                id: view(i),
-                children: children.into_iter().map(|c| view(c as usize)).collect(),
-            });
-        }
-    }
-    ops.push(Op::AttachRoot {
-        id: view(sites.root as usize),
-    });
-    kernel
-        .apply(0, 1, &ops)
-        .map_err(|e| format!("kernel refused the static tree: {e:?}"))?;
-    Ok((kernel, tree))
-}
-
-fn style_binding_error(node: usize, err: bridge::BridgeError) -> String {
-    match err {
-        bridge::BridgeError::StyleKind {
-            style: StyleId::FontFamily,
-            value,
-        } => format!(
-            "node {node}: computed `font-family` cannot take a CSS family string ({value:?}): declare `style` classes with literal `font-family` stacks (or theme tokens) and switch `class` instead"
-        ),
-        other => format!("node {node}: {other:?}"),
-    }
+    let built = cache::build_static_tree(plan, sites)?;
+    Ok((built.kernel, built.tree))
 }
 
 /// Every node's parts, by node index (`None` for a head, which is no element).
@@ -288,16 +161,34 @@ pub fn project(
     sites: &crate::emit::Sites,
     warnings: &mut Vec<String>,
 ) -> Result<Vec<Option<Parts>>, String> {
-    project_with_media(plan, sites, warnings).map(|(parts, _)| parts)
+    project_with_media(plan, sites, warnings).map(|(parts, _, _)| parts)
 }
 
 pub(crate) fn project_with_media(
     plan: &Plan,
     sites: &crate::emit::Sites,
     warnings: &mut Vec<String>,
-) -> Result<(Vec<Option<Parts>>, crate::paint::MediaPaintMap), String> {
-    let (kernel, tree) = static_tree(plan, sites)?;
+) -> Result<
+    (
+        Vec<Option<Parts>>,
+        crate::paint::MediaPaintMap,
+        crate::emit::svg_refs::RepeatedSvg,
+    ),
+    String,
+> {
+    let built = cache::build_static_tree(plan, sites)?;
+    let (kernel, tree, style_ids, looks_ids, dyn_style, dyn_non_text, bound_press_all) = (
+        built.kernel,
+        built.tree,
+        built.style_ids,
+        built.looks_ids,
+        built.dyn_style,
+        built.dyn_non_text,
+        built.bound_press,
+    );
     let view = |i: usize| -> ViewId { i as u32 + 1 };
+    let mut parts_cache =
+        cache::PartsCache::new(&kernel, &tree, sites.root, &style_ids, &looks_ids);
     // A text folds into its box's content (LLP 1007.001) only when the
     // template holds all of it: no bound row or prop but its text, no
     // handler, and not a repeated row (copies would join one block). A box
@@ -308,7 +199,6 @@ pub(crate) fn project_with_media(
     for i in each_rows(plan, sites) {
         repeated[i] = true;
     }
-    let bound = |i: usize, only_text: bool| crate::media::has_dynamic_or_media(plan, i, only_text);
     let parents = {
         let mut p = vec![None; plan.nodes.len()];
         for (i, c) in tree.iter().enumerate() {
@@ -322,11 +212,11 @@ pub(crate) fn project_with_media(
         .map(|i| {
             plan.nodes.get(i).unwrap().handlers.len == 0
                 && !repeated[i]
-                && !bound(i, true)
+                && !dyn_non_text[i]
                 && parents[i].is_some_and(|p| {
                     let button = NodeType::from_wire(plan.nodes.get(p).unwrap().node_type)
                         == Some(NodeType::Pressable);
-                    !bound(p, false) && !(button && parents[p].is_none_or(|g| bound(g, false)))
+                    !dyn_style[p] && !(button && parents[p].is_none_or(|g| dyn_style[g]))
                 })
         })
         .collect();
@@ -337,27 +227,59 @@ pub(crate) fn project_with_media(
             continue;
         }
         let child_may_fold = matches!(tree[i].as_slice(), [c] if may_fold[*c as usize]);
-        let mut bound_press = exact_kernel::StyleMask::default();
-        for binding in node.bindings.iter().map(|b| plan.binding(b)) {
-            if binding.kind == BindingKind::Style
-                && literal(plan, plan.code(binding.expr)).is_none()
-            {
-                for (id, _) in exact_web::css::PRESS_ROWS {
-                    if id as u16 == binding.id {
-                        bound_press.set(id);
+        let bound_press = bound_press_all[i];
+        let mut parts = parts_cache
+            .parts_with(
+                &kernel,
+                plan,
+                i,
+                view(i),
+                &tree,
+                &parents,
+                may_fold[i],
+                child_may_fold,
+                bound_press,
+            )
+            .ok_or("a view the kernel lost")?;
+        // Remove lowering's implied `link` role so a link with no/empty/refused `href`
+        // and no authored `role` carries no `role="link"` (LLP 1115.000 D3.5 / #2782).
+        exact_web::host::strip_implied_link_role(
+            plan,
+            Some(exact_plan::NodesId(i as u32)),
+            &mut parts.props,
+        );
+        // Keep an authored `role="link"` statically when host role projection
+        // (`dialog` for modal routes, `button` for reorder grips) could otherwise
+        // claim the element while its `href` is valid or bound (#2782).
+        if crate::emit::commands::keeps_link_role(plan, &node, &parts)
+            && crate::emit::commands::authored_literal_link_role(plan, &node)
+        {
+            parts.props.insert("role".into(), "link".into());
+        }
+        // Warn when a literal `href` is refused by the web host (#2782).
+        if parts.tag == "a" {
+            for b in node.bindings.iter().map(|b| plan.binding(b)) {
+                if b.kind == BindingKind::Prop && b.id == PropId::Href as u16 {
+                    if let Some(h) = literal(plan, plan.code(b.expr))
+                        .as_ref()
+                        .and_then(|v| v.as_str())
+                    {
+                        if !h.is_empty() && !exact_web::host::document::navigable_any(h) {
+                            warnings.push(format!(
+                                "node {i}: link href {h:?} refused by the web host: only http, https, mailto and tel navigate"
+                            ));
+                        } else if exact_web::host::document::scheme_dependent_navigable(h) {
+                            parts.props.remove("href");
+                            if crate::emit::commands::authored_literal_link_role(plan, &node)
+                                && !crate::emit::commands::projects_host_role(plan, &node)
+                            {
+                                parts.props.remove("role");
+                            }
+                        }
                     }
                 }
             }
         }
-        let mut parts = template::parts_with(
-            &kernel,
-            plan,
-            view(i),
-            may_fold[i],
-            child_may_fold,
-            bound_press,
-        )
-        .ok_or("a view the kernel lost")?;
         let node_ref = kernel.node(view(i)).ok_or("a view the kernel lost")?;
         bound::popover_position(
             plan,
@@ -365,7 +287,7 @@ pub(crate) fn project_with_media(
             node_ref.style.written.has(StyleId::PositionType),
             &mut parts.css,
         );
-        crate::media::populate(plan, i, node_ref, &mut parts)?;
+        crate::media::populate(plan, i, node_ref, bound_press, &mut parts)?;
         if node_ref.style.rare.animation_trigger == exact_kernel::AnimationTrigger::None {
             parts
                 .props
@@ -386,7 +308,9 @@ pub(crate) fn project_with_media(
                     || crate::emit::admitted_on_the_page(row.id))
             {
                 if let Some(prop) = PropId::from_wire(row.id).filter(|p| {
-                    decides_tag(plan, &node, *p) || crate::emit::admitted_on_the_page(row.id)
+                    *p != PropId::PanelHref
+                        && (decides_tag(plan, &node, *p)
+                            || crate::emit::admitted_on_the_page(row.id))
                 }) {
                     if let Ok(name) = prop_name(NodeType::from_wire(node.node_type).unwrap(), prop)
                     {
@@ -405,6 +329,28 @@ pub(crate) fn project_with_media(
                 && binding_literal(plan, &b).is_none()
         }) {
             parts.props.remove("data-exact-hidden");
+        }
+        // Only keep template SVG reference targets for literal rows; a dynamic binding
+        // resolves its own target at runtime (`Sr` / `Pr`).
+        if !parts.svg_refs.is_empty() {
+            parts.svg_refs.retain(|(ref_row, _, _)| {
+                !node
+                    .bindings
+                    .iter()
+                    .map(|b| plan.binding(b))
+                    .any(|b| match *ref_row {
+                        0 => {
+                            b.kind == BindingKind::Prop
+                                && b.id == PropId::Href as u16
+                                && literal(plan, plan.code(b.expr)).is_none()
+                        }
+                        r => {
+                            b.kind == BindingKind::Style
+                                && b.id + 1 == r
+                                && binding_literal(plan, &b).is_none()
+                        }
+                    })
+            });
         }
         for (row, reason) in &parts.skipped {
             let form = StyleId::from_name(row).and_then(|id| owner_rows::warning(i, id));
@@ -450,7 +396,9 @@ pub(crate) fn project_with_media(
             crate::sized::own_css(&node, canvas[i], reads_alt, &mut parts.css);
         }
     }
-    Ok((out, media_paint))
+    let repeated_svg =
+        crate::emit::svg_refs::RepeatedSvg::detect_and_strip(plan, &kernel, &mut out);
+    Ok((out, media_paint, repeated_svg))
 }
 
 /// Every `for` row's roots, through any region at its top.
@@ -488,6 +436,13 @@ fn each_rows(plan: &Plan, sites: &crate::emit::Sites) -> Vec<usize> {
 /// The DOM prop name the live host gives `prop` on a node of `node_type`,
 /// found by projecting a lone node with and without a sample value.
 pub fn prop_name(node_type: NodeType, prop: PropId) -> Result<String, String> {
+    if prop == PropId::PanelHref {
+        return Err(format!(
+            "prop {} has no DOM name on {}",
+            prop.name(),
+            node_type.name()
+        ));
+    }
     let keys = |with: bool| -> Result<Vec<String>, String> {
         let mut k = template::kernel();
         let id: ViewId = 1;
@@ -534,161 +489,10 @@ pub struct Write {
     pub map: Option<&'static str>,
 }
 
-/// A bound value naming a colour role (LLP 1095 D2) as the role's CSS: each
-/// whole ident token that is a role's name or its WebKit `-apple-system-*`
-/// alias, so a role inside a gradient, a shadow or a shorthand is one too;
-/// the kernel's table, so literal and bound values agree. A `url()`, a
-/// string, a comment, a hash and a function's name are tokens of their own,
-/// and an ident is matched whole, so `context-fill`, `--exact-label` and
-/// `url(label.png)` stay as written.
-pub static SYSTEM_COLOR_MAP: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
-    use exact_kernel::{ColorValue, COLOR_ROLES};
-    // `main` sets the web's column before it emits; a test process does here,
-    // so the map does not depend on which test builds it first.
-    #[cfg(test)]
-    exact_kernel::style::roles::set_column(exact_kernel::style::roles::Column::Neutral);
-    let mut pairs = Vec::new();
-    for (i, r) in COLOR_ROLES.iter().enumerate() {
-        let mut css = String::new();
-        exact_kernel::gradient::color_css(&mut css, ColorValue::Role(i as u8));
-        // A CSS colour by its name; an Exact role as `-exact-<role>` (LLP
-        // 1081 D2), so a bare role name stays as written and is no colour.
-        let name = if exact_kernel::style::roles::is_css_system(r) {
-            r.name.to_ascii_lowercase()
-        } else {
-            format!("-exact-{}", r.name)
-        };
-        pairs.push(format!("{name:?}:{css:?}"));
-        if !r.alias.is_empty() {
-            pairs.push(format!("{:?}:{css:?}", r.alias));
-        }
-    }
-    format!(
-        r#"(M=>v=>typeof v==="string"?v.replace(/url\(\s*(?:"[^"]*"|'[^']*'|[^)]*)\)|"[^"]*"|'[^']*'|\/\*[\s\S]*?\*\/|#[-\w]*|[-\w\\\u0080-\uffff]+\(?/gi,t=>M[t.toLowerCase()]??t):v)({{{}}})"#,
-        pairs.join(",")
-    )
-});
-
-/// [`SYSTEM_COLOR_MAP`] for a binding of `plan`, gated as the runner's
-/// `set_plan_style` is (LLP 1095 D3): a value with a `-exact-platform-color()` is
-/// admitted only as one of the plan's own string literals, and writes what
-/// the literal path writes for each of its functions; any other is refused
-/// (an invalid computed declaration: CSS unset, with a diagnostic). A site
-/// that says a refusal in its own words passes a function as the second
-/// argument, which the map returns the result of instead (`shape.js`'s faces).
-pub fn color_map(plan: &Plan) -> String {
-    let map = platform_map(plan);
-    match theme_map(plan) {
-        Some(theme) => format!("((T,M)=>(v,r)=>M(T(v),r))({theme},{map})"),
-        None => map,
-    }
-}
-
-/// @ref LLP 1095 D4 — a bound colour that names a theme entry, or a role the
-/// theme overrides, writes what the literal path writes for the entry: the
-/// kernel's CSS for the colour it stands for. `None` without a theme.
-fn theme_map(plan: &Plan) -> Option<String> {
-    if plan.theme.is_empty() {
-        return None;
-    }
-    let _theme = exact_kernel::style::theme::bind(&exact_runner::bridge::theme_table(plan));
-    let _profiles = exact_kernel::style::profiled::declarations(
-        plan.profiles
-            .iter()
-            .map(|row| (plan.str(row.name), plan.str(row.src), plan.str(row.intent))),
-    );
-    let [mut names, mut written, mut roles, mut written_roles] = [(); 4].map(|()| Vec::new());
-    let varying = crate::modes::properties(plan);
-    for row in &plan.theme {
-        let value = plan.str(row.value);
-        let Some(colour) = exact_kernel::ColorValue::parse_light_dark(value)
-            .or_else(|| exact_kernel::Color::parse(value).map(exact_kernel::ColorValue::Fixed))
-        else {
-            continue;
-        };
-        let role = plan.str(row.role);
-        // The tint's roles stay themselves (`ColorValue::themed`): the page's
-        // `--exact-accent` carries the theme's colour under an authored one.
-        if exact_kernel::style::roles::role(role).is_some_and(exact_kernel::style::roles::tint) {
-            continue;
-        }
-        let mut css = String::new();
-        exact_kernel::gradient::color_css(&mut css, colour);
-        // A token that varies by an app axis is its property (LLP 1121 D7).
-        let varies = varying.iter().find(|(n, _)| n == plan.str(row.name));
-        let text = match varies {
-            Some((_, prop)) => {
-                css = format!("var({prop})");
-                None
-            }
-            None => crate::modes::written_colour(value, colour),
-        };
-        let json = |s: &str| serde_json::to_string(s).unwrap();
-        let entry = |name: String, to: &mut Vec<String>, written: &mut Vec<String>| {
-            to.push(format!("{name}:{}", json(&css)));
-            written.extend(text.map(|text| format!("{name}:{}", json(text))));
-        };
-        entry(json(plan.str(row.name)), &mut names, &mut written);
-        if !role.is_empty() {
-            entry(
-                json(&role.to_ascii_lowercase()),
-                &mut roles,
-                &mut written_roles,
-            );
-        }
-    }
-    // A name is read where the kernel reads one, as it reads it: a shadow's
-    // colour as its bytes (`N`, a role `R`); a gradient's stop, and a
-    // `color-mix()`'s operand after its `in <space>`, as the text the plan
-    // carries (`X`, a role's override `Y`), so the browser interpolates a
-    // stop as the kernel does and mixes as the build's fold does (LLP 1095
-    // D10). A role drawn in the tint is in neither map, as it is in no
-    // kernel table: its row keeps the role. A `light-dark()` half names
-    // nothing (D1), but a mix in one is read; any other colour function is
-    // copied whole, and so is one that is a synthetic token's text, which is
-    // its name (LLP 1121 D3), as are a comment, a `url()` and a quoted
-    // string. `E` finds the end of a function or a mix's method by CSS's
-    // tokens: a parenthesis or a comma in a comment or a string is neither.
-    Some(format!(
-        r#"((N,X,R,Y,H)=>{{X=Object.assign({{}},N,X);Y=Object.assign({{}},R,Y);const F=/\/\*[\s\S]*?\*\/|url\(\s*(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|[^)]*)\)|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|(?<![-\w])(?:light-dark|color-mix|rgba?|hsla?|hwb|lab|lch|oklab|oklch|color|-exact-platform-color|(?:repeating-)?(?:linear|radial|conic)-gradient)\(/gi,T=/url\(\s*(?:"[^"]*"|'[^']*'|[^)]*)\)|"[^"]*"|'[^']*'|\/\*[\s\S]*?\*\/|#[-\w]*|[-\w.\\\u0080-￿]+\(?/gi,M=(s,D,Q)=>s.replace(T,t=>Object.hasOwn(D,t)?H(D[t]):Object.hasOwn(Q,t.toLowerCase())?H(Q[t.toLowerCase()]):t),E=(v,j,c)=>{{let d=0;while(j<v.length){{const x=v[j++];if(x==="\\")j++;else if(x==="/"&&v[j]==="*"){{const e=v.indexOf("*/",j+1);if(e<0)return -1;j=e+2}}else if(x==='"'||x==="'"){{while(j<v.length&&v[j]!==x)j+=v[j]==="\\"?2:1;j++}}else if(x==="(")d++;else if(d&&x===")")d--;else if(!d&&x===c)return j}}return -1}},S=(v,k)=>{{let o="",at=0,m;const W=k===2?s=>s:k?s=>M(s,X,Y):s=>M(s,N,R);if(k===1&&/^(?:\s|\/\*[\s\S]*?\*\/)*in(?:\s|\/\*)/i.test(v)){{at=E(v,0,",");if(at<0)return v;o=v.slice(0,at)}}F.lastIndex=at;while((m=F.exec(v))){{if(m[0].slice(-1)!=="("){{o+=W(v.slice(at,m.index))+m[0];at=F.lastIndex;continue}}let j=E(v,F.lastIndex,")");const open=j<0;if(open)j=v.length;const f=v.slice(m.index,j),n=F.lastIndex-m.index,x=open?-1:/gradient\($/i.test(m[0])?2:["color-mix(","light-dark("].indexOf(m[0].toLowerCase());o+=W(v.slice(at,m.index))+(Object.hasOwn(N,f)?H(N[f]):x<0?f:f.slice(0,n)+S(f.slice(n,-1),x+1)+")");at=j;F.lastIndex=j}}return o+W(v.slice(at))}};return v=>typeof v!=="string"?v:S(v,0)}})({{{}}},{{{}}},{{{}}},{{{}}},{})"#,
-        names.join(","),
-        written.join(","),
-        roles.join(","),
-        written_roles.join(","),
-        // Whether a row read a token, which a mode boundary asks (modes.js).
-        match crate::modes::runtime(plan) {
-            true => "v=>((globalThis.exact??={}).$th=1,v)",
-            false => "v=>v",
-        }
-    ))
-}
-
-/// [`SYSTEM_COLOR_MAP`] behind the platform-colour gate.
-fn platform_map(plan: &Plan) -> String {
-    let admitted: Vec<String> = plan
-        .strings
-        .iter()
-        .filter(|s| s.contains(PLATFORM))
-        .map(|s| {
-            format!(
-                "{}:{}",
-                serde_json::to_string(s).unwrap(),
-                serde_json::to_string(&platform_css(s)).unwrap()
-            )
-        })
-        .collect();
-    if admitted.is_empty() {
-        return SYSTEM_COLOR_MAP.clone();
-    }
-    format!(
-        "((P,M)=>(v,r)=>typeof v===\"string\"&&v.includes(\"{PLATFORM}\")?Object.hasOwn(P,v)?M(P[v]):typeof r===\"function\"?r(v):{refused}:M(v))({{{}}},{m})",
-        admitted.join(","),
-        m = SYSTEM_COLOR_MAP.as_str(),
-        refused = invalid_unset("color")
-    )
-}
-
-const PLATFORM: &str = "-exact-platform-color(";
+mod colors;
+pub use colors::color_map;
+#[cfg(test)]
+use colors::SYSTEM_COLOR_MAP;
 
 /// A bound row whose code can push a metric's name (LLP 1115.002 D6: a
 /// sheet the compiler wrote, choosing between two by a flag) reads each as
@@ -795,41 +599,6 @@ pub(super) fn transition_entries(sampler: &str) -> String {
     format!("v=>{{const spring={spring};return v.replace(/\\/\\*[\\s\\S]*?\\*\\//g,\" \").split(/,(?![^(]*\\))/).map(t=>t.trim().replace(/[A-Z]+/g,c=>c.toLowerCase())).filter(t=>t&&!/(^|\\s)(--exact-\\S*|tint-color|exit-animation|layout-transition|press-scale|drag-timeline|symbol-rendering|symbol-palette|symbol-value|symbol-effect|press-haptic|content-transition|scroll-edge-effect|hover-effect|smart-invert|animation-trigger)(?=\\s|$)/i.test(t)).flatMap(t=>/spring\\(/i.test(t)?spring(t):[t]).map(t=>t.replace(/(^|\\s)-exact-tint-color(?=\\s|$)/i,\"$1--exact-tint\"))}}")
 }
 
-/// `text` with each `-exact-platform-color()` in it as its CSS (its `web` colour or
-/// its fallback), as the kernel writes a literal's.
-fn platform_css(text: &str) -> String {
-    let mut out = String::new();
-    let mut rest = text;
-    while let Some(at) = rest.find(PLATFORM) {
-        out.push_str(&rest[..at]);
-        let call = &rest[at..];
-        let mut depth = 0usize;
-        let end = call
-            .char_indices()
-            .find_map(|(i, c)| {
-                match c {
-                    '(' => depth += 1,
-                    ')' => {
-                        depth -= 1;
-                        if depth == 0 {
-                            return Some(i + 1);
-                        }
-                    }
-                    _ => {}
-                }
-                None
-            })
-            .unwrap_or(call.len());
-        match exact_kernel::ColorValue::parse_light_dark(&call[..end]) {
-            Some(c) => exact_kernel::gradient::color_css(&mut out, c),
-            None => out.push_str(&call[..end]),
-        }
-        rest = &call[end..];
-    }
-    out.push_str(rest);
-    out
-}
-
 mod lengths;
 pub use lengths::{length_value, TEXT_STYLE_MAP, TEXT_STYLE_ROWS, TEXT_STYLE_TABLE};
 
@@ -849,8 +618,11 @@ const NONE: &str = "v=>v==null||/^\\s*none\\s*$/i.test(v)?null:v";
 pub(super) const ANONYMOUS_TIMELINE: &str =
     "v=>v!=null&&/^\\s*(?:none\\s*$|(?:scroll|view)\\()/i.test(v)?v:null";
 
-/// `animation-range` as CSS's own row.
-pub(super) const ANIMATION_RANGE: &str = "v=>v==null||/^\\s*normal\\s*$/i.test(v)?null:v";
+/// `animation-range` as CSS's own row (validated without double-journaling;
+/// `--exact-animation-range` journals invalid values once).
+pub(super) fn animation_range_css() -> &'static str {
+    &ANIMATION_RANGE_SILENT
+}
 
 /// Per-entry authored `animation-play-state` from an `animation` shorthand,
 /// recorded only when at least one entry has a standalone `paused` token so
@@ -876,7 +648,10 @@ pub fn corner_list(id: StyleId) -> String {
     )
 }
 
-use bound::{invalid_unset, CORNER_MAP, CURSOR_MAP, OUTLINE_STYLE_MAP, SCHEME_MAP, Z_INDEX_MAP};
+use bound::{
+    invalid_unset, ANIMATION_RANGE_MAP, ANIMATION_RANGE_SILENT, CORNER_MAP, CURSOR_MAP,
+    OUTLINE_STYLE_MAP, POSITION_AREA_MAP, SCHEME_MAP, Z_INDEX_MAP,
+};
 // Match the kernel's basic-shape subset for computed values too: the browser
 // also accepts relative units and calculations that the native parser refuses.
 const BASIC_CLIP: &str = r#"v=>{
@@ -1096,6 +871,7 @@ pub fn style_writes(id: u16, timeline: bool, written: bool) -> Result<Vec<Write>
             with("--exact-accent", "v=>v==null||typeof v===\"string\"&&v.trim()===\"var(--exact-accent, AccentColor)\"?null:/^\\s*auto\\s*$/i.test(v)?\"AccentColor\":typeof v===\"string\"&&v.trim()===\"var(--exact-accent-text, AccentColorText)\"?\"AccentColorText\":v"),
             with("--exact-accent-said", "v=>typeof v===\"string\"&&/^\\s*auto\\s*$/i.test(v)?\"var(--exact-accent-design)\":null"),
         ],
+        StyleId::PositionArea => vec![with("position-area", &POSITION_AREA_MAP)],
         StyleId::PositionTryFallbacks => vec![with(
             "position-try-fallbacks",
             r#"v=>v==null||/^\s*none\s*$/i.test(v)||String(v).split(",").every(a=>{const w=a.replace(/[A-Z]/g,c=>c.toLowerCase()).split(/[\t\n\f\r ]+/).filter(Boolean);return w.length>0&&new Set(w).size===w.length&&w.every(t=>/^flip-(?:block|inline|start)$/.test(t))})?v:"invalid""#,
@@ -1125,11 +901,8 @@ pub fn style_writes(id: u16, timeline: bool, written: bool) -> Result<Vec<Write>
             ),
         ],
         StyleId::AnimationRange => vec![
-            with(
-                "--exact-animation-range",
-                "v=>v==null||/^\\s*normal\\s*$/i.test(v)?null:v",
-            ),
-            with("animation-range", ANIMATION_RANGE),
+            with("--exact-animation-range", &ANIMATION_RANGE_MAP),
+            with("animation-range", &ANIMATION_RANGE_SILENT),
         ],
         StyleId::ScrollTimelineName => vec![
             with("scroll-timeline-name", NONE),
@@ -1335,6 +1108,7 @@ pub(crate) fn css_property(id: StyleId) -> String {
         // @ref LLP 1104 D3 — css.rs's `spell_property`.
         StyleId::PlaceholderColor => return "--exact-placeholder-color".into(),
         StyleId::BackdropColor => return "--exact-backdrop-color".into(),
+        StyleId::BackdropPartFilter => return "--exact-backdrop-filter".into(),
         StyleId::GlassTint => return "--exact-glass-tint".into(),
         StyleId::PositionType => return "position".into(),
         StyleId::BackdropFilter => return "backdrop-filter".into(),

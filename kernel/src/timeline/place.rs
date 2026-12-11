@@ -71,6 +71,18 @@ impl crate::kernel::Kernel {
     pub fn timeline_scrollers(&self) -> &[TimelineScroller] {
         &self.arena().timelines.scrollers
     }
+
+    /// Each consumer the last placement bound to a scroller: the consumer,
+    /// the scroller's engine node, and whether it reads the horizontal
+    /// offset.
+    pub fn timeline_consumers(&self) -> impl Iterator<Item = (NodeKey, u64, bool)> + '_ {
+        (self.arena().timelines.placed.iter()).filter_map(|&(consumer, (timeline, _), _)| {
+            match timeline {
+                NamedTimeline::Scroll { scroller, x } => Some((consumer, scroller, x)),
+                _ => None,
+            }
+        })
+    }
 }
 
 /// [`crate::Kernel::place_timelines`], linked.

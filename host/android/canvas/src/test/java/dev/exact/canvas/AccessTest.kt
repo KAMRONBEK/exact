@@ -923,6 +923,209 @@ class AccessTest {
         assertEquals(1, info(16).collectionItemInfo!!.rowIndex)
     }
 
+    /** LLP 1080.002 D7: `tree --ax` cuts `name`, `value`, and `description` past 200 characters, counts cuts in
+     * `truncated.fields`, and sets `nameTruncated: true` only when a name is shortened. */
+    @Test fun axReplyCutsElementFieldsAt200CharactersAndMarksNameTruncated() {
+        val exact200 = "a".repeat(200)
+        val longName = "b".repeat(201)
+        val blankName = " ".repeat(201)
+        val longValue = "v".repeat(205)
+        val longDesc = "d".repeat(210)
+        val exactAccess = told(listOf(
+            Said(1, 0, Access.BUTTON, exact200, value = exact200, hint = exact200, flags = Access.CLICK),
+        ))
+        val exactReply = axReply(exactAccess, 500, surface = false)
+        assertFalse(exactReply.has("truncated"))
+        val exactEl = exactReply.getJSONArray("elements").getJSONObject(0)
+        assertEquals(exact200, exactEl.getString("name"))
+        assertEquals(exact200, exactEl.getString("value"))
+        assertEquals(exact200, exactEl.getString("description"))
+        assertFalse(exactEl.has("nameTruncated"))
+
+        val access = told(listOf(
+            Said(1, 0, Access.BUTTON, longName, flags = Access.CLICK),
+            Said(2, 0, Access.BUTTON, blankName, flags = Access.CLICK),
+            Said(3, 0, Access.BUTTON, "Status", value = longValue, hint = longDesc, flags = Access.CLICK),
+            Said(4, 0, Access.EDIT, "Secret", value = longValue, flags = Access.CLICK),
+        ))
+        // Verify hosted password EditText values stay protected and are neither emitted nor counted as truncated.
+        val activity = org.robolectric.Robolectric.buildActivity(android.app.Activity::class.java).setup().get()
+        val host = Root(activity).also { activity.setContentView(it); it.accessible = true }
+        val fields = Fields(activity).also { host.addView(it); host.access.fields = it }
+        fields.told(FieldsTest.statement(listOf(
+            FieldsTest.Companion.Told(5, 0f, 0f, 200f, 48f, 1, value = longValue),
+        )))
+        fields.text(5)!!.apply {
+            hint = "Password"
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+        }
+        val withField = host.access
+        withField.told(Access.Told(statement(listOf(
+            Said(1, 0, Access.BUTTON, longName, flags = Access.CLICK),
+            Said(2, 0, Access.BUTTON, blankName, flags = Access.CLICK),
+            Said(3, 0, Access.BUTTON, "Status", value = longValue, hint = longDesc, flags = Access.CLICK),
+            Said(5, 0, Access.FIELD, "Password"),
+        ))))
+        val reply = axReply(
+            withField,
+            500,
+            surface = false,
+            hosted = listOf(HostedAx(9, 2, "{}", "m".repeat(210))),
+        )
+        val elements = reply.getJSONArray("elements")
+        assertEquals(4, elements.length())
+
+        val first = elements.getJSONObject(0)
+        assertEquals("b".repeat(199) + "\u2026", first.getString("name"))
+        assertEquals(200, first.getString("name").length)
+        assertTrue(first.getBoolean("nameTruncated"))
+
+        val second = elements.getJSONObject(1)
+        assertEquals("", second.getString("name"))
+        assertTrue(second.getBoolean("nameTruncated"))
+
+        val third = elements.getJSONObject(2)
+        assertEquals("Status", third.getString("name"))
+        assertFalse(third.has("nameTruncated"))
+        assertEquals("v".repeat(199) + "\u2026", third.getString("value"))
+        assertEquals("d".repeat(199) + "\u2026", third.getString("description"))
+
+        val fourth = elements.getJSONObject(3)
+        assertEquals("Password", fourth.getString("name"))
+        assertFalse(fourth.has("nameTruncated"))
+        assertFalse(fourth.has("value"))
+        assertTrue(fourth.getJSONObject("states").getBoolean("protected"))
+
+        // 4 element cuts (first name, second blank name, third value, third description) + 1 excluded root cut = 5.
+        val truncated = reply.getJSONObject("truncated")
+        assertEquals(0, truncated.getInt("elements"))
+        assertEquals(5, truncated.getInt("fields"))
+
+        // Non-hosted edit value cut is counted too.
+        val editReply = axReply(access, 500, surface = false)
+        assertEquals("v".repeat(199) + "\u2026", editReply.getJSONArray("elements").getJSONObject(3).getString("value"))
+        assertEquals(5, editReply.getJSONObject("truncated").getInt("fields"))
+    }
+
+    @Test @Config(sdk = [34]) @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+    fun iframeTestIdReachesHostedWebViewRootOnce() {
+        val activity = org.robolectric.Robolectric.buildActivity(android.app.Activity::class.java).setup().get()
+        val pkg = activity.packageName
+        val manager = activity.getSystemService(android.view.accessibility.AccessibilityManager::class.java)
+        val shadow = org.robolectric.Shadows.shadowOf(manager).apply { setEnabled(true) }
+        val root = Root(activity).also { activity.setContentView(it); it.accessible = true }
+        val natives = Natives(activity, { java.io.File(".") }, emptyMap())
+        root.addView(natives, android.widget.FrameLayout.LayoutParams(400, 400))
+        root.access.others = { listOfNotNull(natives.takeIf { it.childCount > 0 }) }
+        root.access.webView = { natives.webView(it) }
+        val decor = activity.window.decorView
+        val exact = android.view.View.MeasureSpec.EXACTLY
+        decor.measure(android.view.View.MeasureSpec.makeMeasureSpec(400, exact), android.view.View.MeasureSpec.makeMeasureSpec(600, exact))
+        decor.layout(0, 0, 400, 600)
+        val attach = android.view.View::class.java.getDeclaredField("mAttachInfo").apply { isAccessible = true }.get(root)
+        attach.javaClass.getDeclaredField("mWindowVisibility").apply { isAccessible = true }.setInt(attach, android.view.View.VISIBLE)
+        attach.javaClass.getDeclaredField("mAccessibilityWindowId").apply { isAccessible = true }.setInt(attach, 7)
+        try {
+            fun frameProps(src: String, testId: String? = null) = org.json.JSONObject()
+                .put("src", src)
+                .put("testId", testId ?: org.json.JSONObject.NULL)
+                .put("generation", 1).put("slot", 1).put("session", 1)
+                .toString()
+
+            // Hosted WebView reports <package>:id/<testId> only under FLAG_REPORT_VIEW_IDS.
+            natives.ensure(10, 1, 200, 120, frameProps("https://example.com/a", "deck-frame"), 0)
+            natives.unrowed(setOf(10))
+            val web = checkNotNull(natives.webView(10))
+            assertNull(queryNode(web, Access.HOST, reportIds = false)!!.viewIdResourceName)
+            assertEquals("$pkg:id/deck-frame", queryNode(web, Access.HOST, reportIds = true)!!.viewIdResourceName)
+
+            // When a focusable/pressable iframe also has a shared semantic node in Access, that node stays intact
+            // while viewIdResourceName is emitted once (on the hosted WebView root, not duplicated on the virtual node).
+            root.access.told(Access.Told(statement(listOf(
+                Said(10, 0, Access.BUTTON, "Deck", flags = Access.CLICK, testId = "deck-frame"),
+            ))))
+            val virtualDeck = queryNode(root, 10, reportIds = true)!!
+            assertEquals("Deck", virtualDeck.text)
+            assertTrue(virtualDeck.isClickable)
+            assertNull("virtual node must not duplicate hosted WebView testId", virtualDeck.viewIdResourceName)
+            assertEquals("$pkg:id/deck-frame", queryNode(web, Access.HOST, reportIds = true)!!.viewIdResourceName)
+
+            // Updating and clearing testId updates viewIdResourceName and emits a content-changed invalidation.
+            val beforeEvents = shadow.sentAccessibilityEvents.size
+            natives.ensure(10, 1, 200, 120, frameProps("https://example.com/a", "deck-2"), 0)
+            natives.unrowed(setOf(10))
+            assertTrue(shadow.sentAccessibilityEvents.drop(beforeEvents).any {
+                it.eventType == android.view.accessibility.AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED &&
+                    it.contentChangeTypes == android.view.accessibility.AccessibilityEvent.CONTENT_CHANGE_TYPE_UNDEFINED
+            })
+            assertEquals("$pkg:id/deck-2", queryNode(web, Access.HOST, reportIds = true)!!.viewIdResourceName)
+
+            natives.ensure(10, 1, 200, 120, frameProps("https://example.com/a", null), 0)
+            natives.unrowed(setOf(10))
+            assertNull(queryNode(web, Access.HOST, reportIds = true)!!.viewIdResourceName)
+            assertEquals("", Access.webViewTestId(web))
+
+            // Returning a WebView with a testId to the pool and reusing it for a frame without testId clears the id.
+            natives.ensure(10, 1, 200, 120, frameProps("https://example.com/a", "pooled-id"), 0)
+            natives.unrowed(setOf(10))
+            assertEquals("$pkg:id/pooled-id", queryNode(web, Access.HOST, reportIds = true)!!.viewIdResourceName)
+            natives.unrowed(emptySet())
+            assertEquals("", Access.webViewTestId(web))
+            natives.ensure(11, 1, 200, 120, frameProps("https://example.com/b", null), 0)
+            natives.unrowed(setOf(11))
+            val reused = checkNotNull(natives.webView(11))
+            assertNull(queryNode(reused, Access.HOST, reportIds = true)!!.viewIdResourceName)
+
+            // A WebView with a DOM AccessibilityNodeProvider gets testId on its root only; child nodes and actions stay intact.
+            val domQueries = ArrayList<Int>()
+            val domActions = ArrayList<Pair<Int, Int>>()
+            val providerWeb = object : FrameWebView(activity) {
+                private val self get() = this
+                private val domProvider = object : android.view.accessibility.AccessibilityNodeProvider() {
+                    override fun createAccessibilityNodeInfo(virtualViewId: Int): AccessibilityNodeInfo? {
+                        domQueries += virtualViewId
+                        return when (virtualViewId) {
+                            Access.HOST -> AccessibilityNodeInfo(self).also { info ->
+                                onInitializeAccessibilityNodeInfo(info)
+                                info.contentDescription = "DOM root"
+                            }
+                            42 -> AccessibilityNodeInfo(self, 42).also { info ->
+                                info.packageName = pkg
+                                info.className = "android.widget.TextView"
+                                info.text = "Inside frame"
+                                info.setParent(self)
+                                info.isVisibleToUser = true
+                                info.isImportantForAccessibility = true
+                            }
+                            else -> null
+                        }
+                    }
+
+                    override fun performAction(virtualViewId: Int, action: Int, arguments: android.os.Bundle?): Boolean {
+                        domActions += virtualViewId to action
+                        return virtualViewId == 42
+                    }
+                }
+                override fun innerAccessibilityNodeProvider(): android.view.accessibility.AccessibilityNodeProvider = domProvider
+            }
+            root.addView(providerWeb, android.widget.FrameLayout.LayoutParams(200, 120))
+            providerWeb.layout(0, 0, 200, 120)
+            Access.setWebViewTestId(providerWeb, "provider-frame")
+            assertNull(queryNode(providerWeb, Access.HOST, reportIds = false)!!.viewIdResourceName)
+            val providerRoot = queryNode(providerWeb, Access.HOST, reportIds = true)!!
+            assertEquals("$pkg:id/provider-frame", providerRoot.viewIdResourceName)
+            assertEquals("DOM root", providerRoot.contentDescription)
+            val childNode = queryNode(providerWeb, 42, reportIds = true)!!
+            assertEquals("Inside frame", childNode.text)
+            assertNull("WebView DOM child node must not inherit root testId", childNode.viewIdResourceName)
+            assertEquals(listOf(Access.HOST, Access.HOST, 42), domQueries)
+            assertTrue(providerWeb.accessibilityNodeProvider!!.performAction(42, AccessibilityNodeInfo.ACTION_CLICK, null))
+            assertEquals(listOf(42 to AccessibilityNodeInfo.ACTION_CLICK), domActions)
+        } finally {
+            natives.destroyAll()
+        }
+    }
+
     /** exact2's side of an act: each node and act asked, all taken. */
     @Implements(Native::class, isInAndroidSdk = false)
     class Acts {

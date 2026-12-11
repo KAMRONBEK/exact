@@ -185,7 +185,9 @@ final class RoutePresenting: NSObject, UIViewControllerTransitioningDelegate {
             onCut: { [weak modal] context in
                 guard let modal, let presenter = modal.host?.presenter,
                       let arrivingView = context.view(forKey: .to) ?? context.viewController(forKey: .to)?.view else { return }
-                presenter.flightHost.rehome(inside: arrivingView, clearHolds: true)
+                let leaving = context.view(forKey: .from) ?? context.viewController(forKey: .from)?.view
+                presenter.flightHost.dropHolds(leaving: leaving)
+                presenter.flightHost.rehome(inside: arrivingView, clearHolds: false)
             }
         )
         #else
@@ -251,7 +253,9 @@ extension NavigationHost {
             onCut: { [weak self] context in
                 guard let presenter = self?.livePresenter,
                       let arrivingView = context.view(forKey: .to) ?? context.viewController(forKey: .to)?.view else { return }
-                presenter.flightHost.rehome(inside: arrivingView, clearHolds: true)
+                let leaving = context.view(forKey: .from) ?? context.viewController(forKey: .from)?.view
+                presenter.flightHost.dropHolds(leaving: leaving)
+                presenter.flightHost.rehome(inside: arrivingView, clearHolds: false)
             }
         )
         #else

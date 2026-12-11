@@ -47,6 +47,31 @@ impl DataSource for Module {
         self.host.storage_changed = true;
     }
 
+    fn sequence_advanced(&mut self, key: &str, order: &str) -> bool {
+        let Some(engine) = self.engine.as_mut() else {
+            return false;
+        };
+        let _ = engine.call("__exact_turn", ["", "", ""]);
+        let fired = engine
+            .call("__exact_sequence_advanced", [key, order, ""])
+            .ok()
+            .is_some_and(|s| !s.is_empty());
+        if fired {
+            let prev = std::mem::replace(&mut self.host.between_answers, true);
+            let mut drained = engine.drain();
+            for _ in 0..1024 {
+                if drained.is_ok() {
+                    break;
+                }
+                self.watch.take();
+                drained = engine.drain();
+            }
+            self.host.between_answers = prev;
+        }
+        self.retire_oom();
+        fired
+    }
+
     fn set_document_owner(&mut self, owner: u64) {
         self.document_owner = owner;
     }

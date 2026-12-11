@@ -42,7 +42,7 @@ function resetHead() {
 /** The checkpoint keeps the render time and each resource's source and answers. List elements look first at `next`.
  * Owned answers are indexed by instance path. A page rendered at another location, or whose named answers did not
  * come, keeps nothing and is built afresh (`afresh`). */
-function read() {
+function read(strict = false) {
   const el = typeof document !== 'undefined' && document.querySelector('script[type="application/vnd.exact.checkpoint"]');
   if (!el) return { kept: null };
   // A named checkpoint (LLP 1048.007 D10) is empty when its answers did not come (build.mjs). The document shows what
@@ -53,7 +53,7 @@ function read() {
     return { kept: null, afresh: true };
   }
   // A drive starts at zero even when its document was rendered on a wall clock.
-  const driven = agentMode() && !globalThis.__exactRender;
+  const driven = !globalThis.__exactProduction && agentMode() && !globalThis.__exactRender;
   // A row, value or rule the runner's reader refuses makes the whole checkpoint unreadable there (`read_checkpoint`,
   // host/web/src/page.rs), and so here: all of it is read before anything is restored or any rule it carried spent.
   let cp, answers, faultRows, open, readers, effects, paths;
@@ -67,24 +67,26 @@ function read() {
     if (cp.logic !== undefined && cp.logic !== null && !str(cp.logic)) bad('logic: expected a string or null');
     if (cp.urls !== undefined && !(Array.isArray(cp.urls) && cp.urls.every(u => Array.isArray(u) && u.every(str)))) bad('urls: invalid list');
     if (cp.pending !== undefined && !(Array.isArray(cp.pending) && cp.pending.every(str))) bad('pending: invalid list');
-    if (cp.faults !== undefined && !str(cp.faults)) bad('faults: expected a string');
+    if (!globalThis.__exactProduction && cp.faults !== undefined && !str(cp.faults)) bad('faults: expected a string');
     if (cp.revalidate !== undefined && !bool(cp.revalidate)) bad('revalidate: expected a boolean');
     if (!Array.isArray(cp.answers) || !cp.answers.every(answerRow)) bad('answers: invalid row');
     answers = cp.answers.map(([name, source, args, value]) => [name, source, value_(args), value_(value)]);
     open = new Set(indexList(cp.open, answers.length));
     readers = new Set(indexList(cp.readers, answers.length));
     effects = new Set(indexList(cp.effects, answers.length));
-    paths = new Map([...indexedStrings(cp.instances, answers.length), ...indexedStrings(cp.memberKeys, answers.length)]);
-    if (cp.faultRows !== undefined && !(Array.isArray(cp.faultRows) && cp.faultRows.every(faultRow)))
-      bad('faultRows: invalid row');
-    // A row a source rule settled (`FaultRow`), which `answers` omits; `fail` is the failure's arguments, code,
-    // message, reason and overrun flag.
-    faultRows = (cp.faultRows ?? []).map(([[name, source, args, value], path, placeholder, again, asleep, slept, fail, reads]) => {
-      const asked = Array.isArray(again) ? value_(again) : null, failed = fail && [value_(fail[0]), ...fail.slice(1)];
-      return [name, source, [value_(args), value_(value), !!again, reads, path ?? undefined, { placeholder, asleep, slept, asked, fail: failed }]];
-    });
+    paths = new Map([...indexedStrings(cp.instances, answers.length), ...(!globalThis.__exactProduction ? indexedStrings(cp.memberKeys, answers.length) : [])]);
+    if (!globalThis.__exactProduction) {
+      if (cp.faultRows !== undefined && !(Array.isArray(cp.faultRows) && cp.faultRows.every(faultRow)))
+        bad('faultRows: invalid row');
+      // A row a source rule settled (`FaultRow`), which `answers` omits; `fail` is the failure's arguments, code,
+      // message, reason and overrun flag.
+      faultRows = (cp.faultRows ?? []).map(([[name, source, args, value], path, placeholder, again, asleep, slept, fail, reads]) => {
+        const asked = Array.isArray(again) ? value_(again) : null, failed = fail && [value_(fail[0]), ...fail.slice(1)];
+        return [name, source, [value_(args), value_(value), !!again, reads, path ?? undefined, { placeholder, asleep, slept, asked, fail: failed }]];
+      });
+    }
   } catch (error) {
-    if (error?.launchFault) throw error;
+    if (strict || error?.launchFault) throw error;
     say(`document: the checkpoint doesn't read (${error.message}); rendering fresh`);
     return { kept: null, afresh: true };
   }
@@ -118,7 +120,7 @@ function read() {
   };
   answers.forEach(([name, source, args, value], k) =>
     add(name, source, [args, value, open.has(k), readers.has(k), paths.get(k), undefined, effects.has(k)]));
-  for (const [name, source, row] of driven ? faultRows : []) {
+  if (driven) for (const [name, source, row] of faultRows) {
     if ((kept.get(name)?.source ?? source) === source) add(name, source, row);
   }
   return { kept, alias, revalidate: !!cp.revalidate, time: (clock.now = driven ? 0 : cp.time || 0) };
@@ -126,8 +128,7 @@ function read() {
 // A fault row as the runner reads one (`read_fault_row`, host/web/src/page.rs) and holds it (`FaultRow::valid`,
 // runner/src/runner/checkpoint.rs): `again` is a bool or the arguments asked, `fail` null or arguments, code (one of
 // `FailureCode::ALL`, runner/src/failure.rs), message, reason and overrun flag.
-const FIELDS = new Set(['location', 'time', 'logic', 'answers', 'urls', 'pending', 'open', 'readers', 'effects', 'instances', 'memberKeys', 'faults', 'faultRows', 'revalidate']),
-  CODES = ['offline', 'timeout', 'refused', 'shape', 'storage', 'error'],
+const FIELDS = new Set(['location', 'time', 'logic', 'answers', 'urls', 'pending', 'open', 'readers', 'effects', 'instances', 'revalidate', ...(!globalThis.__exactProduction ? ['memberKeys', 'faults', 'faultRows'] : [])]),
   bool = x => typeof x === 'boolean',
   str = x => typeof x === 'string',
   bad = msg => { throw new Error(msg); },
@@ -137,11 +138,12 @@ const FIELDS = new Set(['location', 'time', 'logic', 'answers', 'urls', 'pending
   indexedStrings = (xs, n) => xs === undefined ? [] : Array.isArray(xs) && xs.every(p => Array.isArray(p) && p.length === 2 && idx(p[0], n) && str(p[1])) ? xs : bad('an index past the answers');
 function faultRow(row) {
   if (!Array.isArray(row) || row.length !== 9) return false;
+  const codes = ['offline', 'timeout', 'refused', 'shape', 'storage', 'error'];
   const [answer, path, placeholder, again, asleep, slept, fail, reads, valueFault] = row, failed = fail !== null;
   return answerRow(answer) &&
     (path === null || str(path)) && [placeholder, asleep, slept, reads, valueFault].every(bool) &&
     (bool(again) || Array.isArray(again)) &&
-    (!failed || (Array.isArray(fail) && fail.length === 5 && Array.isArray(fail[0]) && CODES.includes(fail[1]) &&
+    (!failed || (Array.isArray(fail) && fail.length === 5 && Array.isArray(fail[0]) && codes.includes(fail[1]) &&
       str(fail[2]) && str(fail[3]) && bool(fail[4]) && (!fail[4] || (fail[1] === 'error' && fail[3] === 'overrun')))) &&
     (valueFault || failed) && !(placeholder && valueFault) && (!asleep || (slept && again === false && !failed)) &&
     !(failed && again !== false);
@@ -205,6 +207,31 @@ function copy(t, to) {
 }
 /** Whether the live connected page module already heard early act `t` (false if `connect` threw and cleared `nativeTopics`). */
 const heardByModule = t => !!(t.native && (t.native === true || t.native === globalThis.exact?.nativeTopics));
+/** Whether the page module has connected already (via capture.js or native-glue.js). */
+const moduleConnected = () => !!(globalThis.exact?.nativeTopics || globalThis.exact?.nativeConnected);
+let deferredCopies = null;
+function keepModuleCopy(type, to, t) {
+  if (PAGE_MODULE && deferredCopies && !moduleConnected()) deferredCopies.push([type, to, t]);
+}
+function dispatchForModule(kept) {
+  for (const [type, to, t] of kept) {
+    if (!to.isConnected) continue;
+    const ev = type === 'click'
+      ? new PointerEvent('click', { bubbles: true, cancelable: true, composed: true, pointerId: -1 })
+      : EARLY_FOCUS && (type === 'focus' || type === 'focusin')
+        ? new FocusEvent(type, { bubbles: type === 'focusin', composed: true, relatedTarget: t.related })
+        : new Event(type, { bubbles: true });
+    // Prevent default after the module's listeners so a copy never double-toggles a checkbox or navigates a link.
+    const cancel = e => { if (e === ev) e.preventDefault(); };
+    if (type === 'click') to.addEventListener('click', cancel);
+    ev.$copy = 1;
+    try { to.dispatchEvent(ev); }
+    finally {
+      ev.$copy = 0;
+      if (type === 'click') to.removeEventListener('click', cancel);
+    }
+  }
+}
 /** The focus's arrival at `to` that the capture script kept (`t`): `focus`, then `focusin`, each while the focus is
  * still there, as the browser sends no `focusin` to a field whose `focus` handler moved the focus on. Only a field the
  * focus is still on has had its autofocus offer. */
@@ -213,7 +240,10 @@ function arrive(t, to) {
     if (document.activeElement !== to) return;
     if (BOOT_AUTOFOCUS && type === 'focus') markOffered(to);
     if (PAGE_MODULE && heardByModule(t)) replay({ ...t, type }, to);
-    else copy({ ...t, type }, to);
+    else {
+      copy({ ...t, type }, to);
+      if (PAGE_MODULE) keepModuleCopy(type, to, t);
+    }
   }
 }
 
@@ -302,6 +332,7 @@ function early(rows, root) {
     }
     for (const x of waiting) rows.adopt(x);
     EarlyControls = null;
+    if (PAGE_MODULE) deferredCopies = [];
     // `moved` becomes true before `offer` when a mount hook or a rebuilt waiting row (`keep`) focused a control,
     // whose `focus` handler may have blurred to `body`; a disabled replacement leaves `moved` false.
     if (BOOT_AUTOFOCUS) {
@@ -319,16 +350,9 @@ function early(rows, root) {
         continue;
       }
       const to = targetFor(t), edit = edits.get(t);
-      if (!to) {
-        say(`document: an early ${t.type} was dropped (its control could not be matched)`);
-        continue;
-      }
-      if (!to.isConnected) {
-        say(`document: an early ${t.type} was dropped (its element is gone)`);
-        continue;
-      }
-      if (edit && edit.type !== to.type) {
-        say(`document: an early ${t.type} was dropped (its control type changed)`);
+      const why = !to ? 'its control could not be matched' : !to.isConnected ? 'its element is gone' : edit && edit.type !== to.type ? 'its control type changed' : '';
+      if (why) {
+        say(`document: an early ${t.type} was dropped (${why})`);
         continue;
       }
       const s = t.s === undefined ? edit?.fallback : t.s;
@@ -340,8 +364,43 @@ function early(rows, root) {
       // The page module heard an act kept after it connected (`native`) whose event has the copy's type. A key kept
       // as a press was no click to it, so that copy is the first it hears.
       if (PAGE_MODULE && heardByModule(t) && (t.event ?? t).type === t.type) replay(t, to);
-      else if (t.type === 'click') replayClick(t, to);
-      else to.dispatchEvent(new Event(t.type, { bubbles: true }));
+      else if (t.type === 'click') {
+        const target = PAGE_MODULE ? (Portals ? Portals.replaysAt(to) : to) : null;
+        replayClick(t, to);
+        if (PAGE_MODULE) keepModuleCopy('click', target, t);
+      } else {
+        to.dispatchEvent(new Event(t.type, { bubbles: true }));
+        if (PAGE_MODULE) keepModuleCopy(t.type, to, t);
+      }
+    }
+    if (PAGE_MODULE) {
+      const kept = deferredCopies.splice(0);
+      deferredCopies = null;
+      if (!moduleConnected() && globalThis.exact && (kept.length || document.head?.querySelector('meta[name=exact-native]'))) {
+        const ac = new AbortController();
+        const record = ev => {
+          if (ev.$copy || moduleConnected()) return;
+          const target = ev.target;
+          if (!(target instanceof Element) || (!root?.contains(target) && !target.closest('[data-exact-portal]'))) return;
+          if (ev.type === 'click') {
+            if (ev.button || target.closest('a[href]')) return;
+            const press = pressAt(target);
+            if (!press) return;
+            kept.push(['click', press, null]);
+          } else {
+            kept.push([ev.type, target, ev.type === 'focus' || ev.type === 'focusin' ? { related: ev.relatedTarget } : null]);
+          }
+        };
+        for (const type of ['click', 'input', 'change', ...(EARLY_FOCUS ? ['focus', 'focusin'] : [])]) {
+          document.addEventListener(type, record, { capture: true, signal: ac.signal });
+        }
+        globalThis.exact.nativeFlush = (deliver = true) => {
+          ac.abort();
+          globalThis.exact.nativeFlush = null;
+          if (deliver !== false) dispatchForModule(kept.splice(0));
+          else kept.length = 0;
+        };
+      }
     }
     // The focus and the pointer may rest on a waiting row, with no sign of either to come.
     const over = document.querySelectorAll(':hover');
@@ -386,12 +445,23 @@ function focusName(e) {
 }
 /** Snapshot the rendered identity and focus before adoption writes attributes or moves the caret. */
 function keep(old) {
-  const doc = old.ownerDocument, active = doc.activeElement;
-  const focused = !UnprovenFocus?.has(active) && old.contains(active);
-  const queued = EarlyControls, targets = queued?.byAncestor.get(old);
+  const els = Array.isArray(old) ? old : [old];
+  if (!els.length) return;
+  const doc = els[0].ownerDocument, active = doc.activeElement;
+  const focusEl = !UnprovenFocus?.has(active) ? els.find(e => e.contains(active)) : null;
+  const focused = !!focusEl;
+  const queued = EarlyControls;
+  let targets = null;
+  if (queued) {
+    for (const e of els) {
+      const list = queued.byAncestor.get(e);
+      if (list) (targets ??= []).push(...list);
+    }
+  }
   if (!focused && !targets) return;
   const focusId = focused ? ServedControls?.get(active) : undefined;
-  const fallback = focused && focusId === undefined ? focusAt(old, active) : null;
+  const fallback = focused && focusId === undefined
+    ? focusAt(focusEl, active, Array.isArray(old) ? els.indexOf(focusEl) : -1) : null;
   const selection = focused ? [,, active.selectionStart, active.selectionEnd, active.selectionDirection] : null;
   return (frag, sites) => {
     const replacement = id => {
@@ -410,12 +480,12 @@ function keep(old) {
   };
 }
 // Browser navigation may continue at a matching tab stop when a checkpoint has no identity for it.
-function focusAt(old, active) {
+function focusAt(old, active, index = -1) {
   const path = [], name = focusName(active);
   for (let e = active; e !== old; e = e.parentElement)
     path.push(Array.prototype.indexOf.call(e.parentElement.children, e));
   return frag => {
-    let to = frag.childNodes.length === 1 ? frag.firstElementChild : null;
+    let to = index >= 0 ? frag.children[index] : (frag.childNodes.length === 1 ? frag.firstElementChild : null);
     for (let i = path.length - 1; i >= 0 && to; i--) to = to.children[path[i]];
     return to && focusName(to) === name ? to : null;
   };
@@ -441,6 +511,7 @@ function hear(root, rows) {
   for (const t of SIGNS) root?.[rows ? 'addEventListener' : 'removeEventListener'](t, reach, { capture: true, passive: !LOST.has(t) });
 }
 function reach(ev) {
+  if (PAGE_MODULE && ev.$copy) return;
   if (EARLY_FOCUS) {
     if (ev.type === 'focusin' && ev.target === droppedFocus) {
       droppedFocus = null;

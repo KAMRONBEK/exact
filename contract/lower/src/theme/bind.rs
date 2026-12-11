@@ -89,10 +89,7 @@ pub(crate) fn profiles(
         .tokens
         .iter()
         .enumerate()
-        .filter(|(_, t)| {
-            let text = t.value.value.trim();
-            bounded(t) && text.to_ascii_lowercase().starts_with("color(--") && parses(text)
-        })
+        .filter(|(_, t)| is_profile_color(&t.value.value))
         .map(|(i, _)| i)
         .collect();
     let mut taken = HashSet::new();
@@ -353,10 +350,21 @@ fn admitted(
         )),
         // The tint is the app's: `AccentColor` sets it; a role drawn in
         // it follows (LLP 1095 D1, an authored accent over the design).
-        Some((id, _)) if roles::tint(*id) && *id != roles::accent() => Some(refuse(
-            "lower-theme-tint",
-            format!("`{name}` is drawn in the app's tint: a theme sets the tint with `AccentColor`"),
-        )),
+        Some((id, _)) if roles::tint(*id) && *id != roles::accent() => {
+            let others: Vec<_> = (0..=u8::MAX)
+                .filter(|&other| other != *id && other != roles::accent() && roles::tint(other))
+                .filter_map(|other| roles::role_of(other).map(|r| format!("`{}`", r.name)))
+                .collect();
+            let others = match others.split_last() {
+                Some((last, [])) => format!(", as {last} is,"),
+                Some((last, rest)) => format!(", as {} and {last} are,", rest.join(", ")),
+                None => String::new(),
+            };
+            Some(refuse(
+                "lower-theme-tint",
+                format!("`{name}` is a role drawn in the app's tint{others} so a theme cannot set it: name the token otherwise, or set the tint with `AccentColor` (the roles: `contract vocab color`)"),
+            ))
+        }
         Some((id, _)) if *id == roles::accent() => match value {
             forma::Folded::Host(forma::Host::Role(row))
                 if roles::role(row).is_some_and(roles::tint) =>

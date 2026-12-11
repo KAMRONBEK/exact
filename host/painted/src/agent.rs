@@ -25,6 +25,10 @@ use exact_runner::Align;
 use exact_runner::DataSource;
 use std::io::Write;
 
+pub(crate) fn native_module_unavailable(host: &str) -> String {
+    format!("the {host} host loads no native modules")
+}
+
 /// The host this agent runs on, as a refusal names it: the Windows host and
 /// the Android reader run this code too.
 pub(crate) const HOST_NAME: &str = if cfg!(windows) {
@@ -191,111 +195,22 @@ fn answer_line<D: DataSource>(p: &mut Presenter<D>, line: &str) -> String {
         Some("tree") => tree(p, line),
         Some("check") => p.agent_check(&q),
         Some("keyboard") => p.agent_keyboard(&q),
-        // The agent's clock presents no frame (LLP 1079 D4); the display
-        // loop's are sampled there (frames.rs). `perf <target>` is the runner's.
-        Some("perf") if field_bool(line, "frames") => r#"{"virtual":true}"#.to_string(),
+        // A display loop's frames where its host records them (LLP 1079.000
+        // §6.4); the agent's clock presents none (LLP 1079 D4). `perf
+        // <target>` is the runner's.
+        Some("perf") if field_bool(line, "frames") => p
+            .display_frames_answer(&q)
+            .unwrap_or_else(|| r#"{"virtual":true}"#.to_string()),
         // `perf hatches` (LLP 1075.003.000.001 §3.3): the hatches' calls,
         // timed, and what their code counted; a hatched site's row in
         // `perf <target>` names its hatch's calls and time.
         Some("perf") if field_bool(line, "hatches") => p.hatch_perf().to_string(),
         Some("perf") => p.hatch_sites(p.host().agent(line)),
-        Some("state") => {
-            p.boxes();
-            p.tell_replacement_pending();
-            // Host-only sections report `unavailable` instead of disappearing
-            // (LLP 1035.002 D2), distinguishing no keyboard from no report.
-            let mut s = state::reply(p, line, p.live_time());
-            if s.ends_with('}') && !s.starts_with("{\"error\"") {
-                s.pop();
-                s.push_str(&p.state_sections());
-                let mut decorations: Vec<_> = p
-                    .brush
-                    .field_text
-                    .iter()
-                    .filter_map(|(id, field)| {
-                        Some(serde_json::json!({"id":id,"applied":field.decoration_state()?}))
-                    })
-                    .collect();
-                decorations.sort_by_key(|value| value["id"].as_u64());
-                s.push_str(&format!(
-                    ",\"decorations\":{}",
-                    serde_json::json!(decorations)
-                ));
-                p.boxes();
-                let presence: Vec<_> = p
-                    .resolved_boxes()
-                    .iter()
-                    .filter_map(|b| {
-                        let node = p.host().kernel().node(b.id)?;
-                        if node.style.rare.layout_transition.0.is_empty()
-                            && node.style.rare.exit_animation.0.is_empty()
-                        {
-                            return None;
-                        }
-                        let shown = p.host().shown(b.id);
-                        let (x, y, w, h) = b.surface(shown)?;
-                        Some(
-                            serde_json::json!({"id": b.id, "x": x, "y": y, "w": w, "h": h,
-                        "opacity": shown.opacity, "exiting": false}),
-                        )
-                    })
-                    .collect();
-                s.push_str(&format!(",\"presence\":{}", serde_json::json!(presence)));
-                s.push_str(&format!(",\"raster\":{}", p.images().diagnostics()));
-                s.push_str(&format!(
-                    ",\"focus\":{{\"logical\":{}}}",
-                    p.focus().map_or("null".into(), |id| id.to_string())
-                ));
-                if let Some((paint, readback)) = p.last_frame_ms() {
-                    s.push_str(&format!(
-                        ",\"paint\":{{\"ms\":{paint},\"readbackMs\":{readback}}}"
-                    ));
-                }
-                // A `video` or `audio` (LLP 1042 §8, LLP 1042.001 D7): as its player reports it.
-                let media = p.media_json();
-                s.push_str(&format!(",\"media\":{}", serde_json::json!(media)));
-                // The media session's record; nothing is published (LLP 1098 D9).
-                let session = crate::media_session::state(p);
-                s.push_str(&format!(",\"mediaSession\":{session}"));
-                // The drive's app storage (trivia F7): none unless it names a scratch store.
-                let storage = match std::env::var("EXACT_AGENT_STORAGE") {
-                    Ok(store) => serde_json::json!({"available": true, "store": store}),
-                    Err(_) => {
-                        serde_json::json!({"available": false, "code": "agent", "message": "storage is unavailable in agent mode unless the drive names a scratch store (--storage <name>)"})
-                    }
-                };
-                s.push_str(&format!(",\"storage\":{storage}"));
-                if let Some(hatches) = p.hatch_state() {
-                    s.push_str(&format!(",\"hatches\":{hatches}"));
-                }
-                // The top layer's open surface (LLP 1115.001 D10): each row's node and its box,
-                // which `tap` takes by that node, whether a shell draws it or the author laid it out.
-                let surface = if p.neutral_alerts() {
-                    p.alert_json()
-                } else if p.has_windows() {
-                    p.surface_json()
-                } else {
-                    serde_json::json!({"unavailable": true})
-                };
-                s.push_str(&format!(",\"surface\":{surface}"));
-                // The shell's bars (LLP 1115.001 D11): each target's authored
-                // node and its box in the window. No shell has bars here.
-                let bars = match p.has_bars() {
-                    true => p.bars_json(),
-                    false => serde_json::json!({"unavailable": true}),
-                };
-                s.push_str(&format!(",\"bars\":{bars}"));
-                s.push_str(&format!(",\"split\":{}", p.split_json()));
-                let navigation = match p.host().router_op().filter(|op| !op.url.is_empty()) {
-                    Some(op) => serde_json::json!({"url": op.location(), "unavailable": true}),
-                    None => serde_json::json!({"unavailable": true}),
-                };
-                s.push_str(&format!(
-                    ",\"keyboard\":{{\"unavailable\":true}},\"navigation\":{navigation}}}"
-                ));
-            }
-            s
-        }
+        Some("state") => handle_state(
+            p,
+            line,
+            std::env::var("EXACT_AGENT_STORAGE").ok().as_deref(),
+        ),
         Some("layout") => p.layout_request(line, &q, id()),
         Some("tap") => {
             // Input variants use the full JSON parser before any delivery.
@@ -707,12 +622,12 @@ pub(crate) fn tree_value<D: DataSource>(p: &mut Presenter<D>, line: &str) -> ser
             {
                 row["unavailable"] = true.into();
             }
-            // @ref LLP 1024 D1 — declared, but this host loads no module.
+            // @ref LLP 1024 D1, D5 — declared, but this host loads no module.
             if row["type"] == "NativeView" {
                 row["module"] = serde_json::json!({
                     "name": row["props"]["nativeViewModuleName"],
                     "state": "unavailable",
-                    "error": "the Linux host loads no native modules"
+                    "error": native_module_unavailable(HOST_NAME)
                 });
             }
         }
@@ -869,7 +784,11 @@ fn clock_within<D: DataSource>(
     }
     let (mut rounds, mut hatch_drains) = (0, 0);
     loop {
-        let (landed, e) = sensors::clock_framed(p, to, deadline);
+        let (landed, e) = if settle_to_end {
+            clock_settle_framed(p, &mut to, deadline)
+        } else {
+            sensors::clock_framed(p, to, deadline)
+        };
         if let Some(e) = e {
             let mut s = String::from("{\"error\":");
             exact_runner::json::quote(&format!("clock: {e}"), &mut s);
@@ -972,6 +891,54 @@ fn clock_within<D: DataSource>(
         }
         to = next;
     }
+}
+
+/// [`sensors::clock_framed`] during `clock settle`, stopping at each timed commit
+/// before `to` so motion removed or shortened by a timer ends at that commit's
+/// instant instead of seeking past it (#3242), while preserving request and frame order.
+fn clock_settle_framed<D: DataSource>(
+    p: &mut Presenter<D>,
+    to: &mut f64,
+    deadline: std::time::Instant,
+) -> (f64, Option<String>) {
+    for _ in 0..4096 {
+        let now = p.host().now();
+        let Some(due) = p
+            .host()
+            .runner()
+            .timer_due_ms()
+            .into_iter()
+            .chain(p.hatch_instant(*to))
+            .filter(|due| *due < *to)
+            .reduce(f64::min)
+        else {
+            return sensors::clock_framed(p, *to, deadline);
+        };
+        let step = due.max(now);
+        let (landed, e) = sensors::clock_framed(p, step, deadline);
+        if e.is_some() || landed < step {
+            return (landed, e);
+        }
+        if p.pending() && !wait_for_replies(p, deadline) {
+            return (p.host().now(), None);
+        }
+        if p.dirty() {
+            let _ = p.frame();
+        }
+        p.sync_surfaces();
+        let world = p.worlds(serde_json::json!({"op":"clock","settle":true}));
+        p.sync_surfaces();
+        let now = p.host().now();
+        *to = world
+            .iter()
+            .filter(|w| w["quiescent"] == false)
+            .filter_map(|w| w["settleAt"].as_f64())
+            .fold(now.max(settle(p).unwrap_or(now)), f64::max);
+        if now >= *to && !p.host().timer_due_by(*to) {
+            return (now, None);
+        }
+    }
+    sensors::clock_framed(p, *to, deadline)
 }
 
 /// [`clock_stepped`], stopping at each hatch instant on the way (LLP
@@ -1234,5 +1201,159 @@ fn digit_index(name: &str) -> Option<usize> {
     ch.is_ascii_digit().then(|| (ch as usize) - ('0' as usize))
 }
 
+fn handle_state<D: DataSource>(p: &mut Presenter<D>, line: &str, store: Option<&str>) -> String {
+    p.boxes();
+    p.tell_replacement_pending();
+    // Host-only sections report `unavailable` instead of disappearing
+    // (LLP 1035.002 D2), distinguishing no keyboard from no report.
+    let mut s = state::reply(p, line, p.live_time());
+    if s.ends_with('}') && !s.starts_with("{\"error\"") {
+        let mut tail = String::from("{");
+        let sections = p.state_sections();
+        tail.push_str(sections.strip_prefix(',').unwrap_or(&sections));
+        let mut decorations: Vec<_> = p
+            .brush
+            .field_text
+            .iter()
+            .filter_map(|(id, field)| {
+                Some(serde_json::json!({"id":id,"applied":field.decoration_state()?}))
+            })
+            .collect();
+        decorations.sort_by_key(|value| value["id"].as_u64());
+        tail.push_str(&format!(
+            ",\"decorations\":{}",
+            serde_json::json!(decorations)
+        ));
+        p.boxes();
+        let presence: Vec<_> = p
+            .resolved_boxes()
+            .iter()
+            .filter_map(|b| {
+                let node = p.host().kernel().node(b.id)?;
+                if node.style.rare.layout_transition.0.is_empty()
+                    && node.style.rare.exit_animation.0.is_empty()
+                {
+                    return None;
+                }
+                let shown = p.host().shown(b.id);
+                let (x, y, w, h) = b.surface(shown)?;
+                Some(
+                    serde_json::json!({"id": b.id, "x": x, "y": y, "w": w, "h": h,
+                        "opacity": shown.opacity, "exiting": false}),
+                )
+            })
+            .collect();
+        tail.push_str(&format!(",\"presence\":{}", serde_json::json!(presence)));
+        tail.push_str(&format!(",\"raster\":{}", p.images().diagnostics()));
+        tail.push_str(&format!(
+            ",\"focus\":{{\"logical\":{}}}",
+            p.focus().map_or("null".into(), |id| id.to_string())
+        ));
+        if let Some((paint, readback)) = p.last_frame_ms() {
+            tail.push_str(&format!(
+                ",\"paint\":{{\"ms\":{paint},\"readbackMs\":{readback}}}"
+            ));
+        }
+        // A `video` or `audio` (LLP 1042 §8, LLP 1042.001 D7): as its player reports it.
+        let media = p.media_json();
+        tail.push_str(&format!(",\"media\":{}", serde_json::json!(media)));
+        // The media session's record; nothing is published (LLP 1098 D9).
+        let session = crate::media_session::state(p);
+        tail.push_str(&format!(",\"mediaSession\":{session}"));
+        // The drive's app storage (trivia F7): none unless it names a scratch store.
+        let storage = match store {
+            Some(store) => serde_json::json!({"available": true, "store": store}),
+            None => {
+                serde_json::json!({"available": false, "code": "agent", "message": "storage is unavailable in agent mode unless the drive names a scratch store (--storage <name>)"})
+            }
+        };
+        tail.push_str(&format!(",\"storage\":{storage}"));
+        if let Some(hatches) = p.hatch_state() {
+            tail.push_str(&format!(",\"hatches\":{hatches}"));
+        }
+        // The top layer's open surface (LLP 1115.001 D10): each row's node and its box,
+        // which `tap` takes by that node, whether a shell draws it or the author laid it out.
+        let surface = if p.neutral_alerts() {
+            p.alert_json()
+        } else if p.has_windows() {
+            p.surface_json()
+        } else {
+            serde_json::json!({"unavailable": true})
+        };
+        tail.push_str(&format!(",\"surface\":{surface}"));
+        // The shell's bars (LLP 1115.001 D11): each target's authored
+        // node and its box in the window. No shell has bars here.
+        let bars = match p.has_bars() {
+            true => p.bars_json(),
+            false => serde_json::json!({"unavailable": true}),
+        };
+        tail.push_str(&format!(",\"bars\":{bars}"));
+        tail.push_str(&format!(",\"split\":{}", p.split_json()));
+        let navigation = match p.host().router_op().filter(|op| !op.url.is_empty()) {
+            Some(op) => serde_json::json!({"url": op.location(), "unavailable": true}),
+            None => serde_json::json!({"unavailable": true}),
+        };
+        tail.push_str(&format!(
+            ",\"keyboard\":{{\"unavailable\":true}},\"navigation\":{navigation}}}"
+        ));
+        let tail = state::mask(p, line, tail);
+        s.pop();
+        if s.len() > 1 {
+            s.push(',');
+        }
+        s.push_str(&tail[1..]);
+    }
+    s
+}
+
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod native_view_tests {
+    use super::*;
+    use crate::presenter::{PainterChoice, Presenter};
+
+    #[test]
+    fn native_view_without_factory_reports_unavailable_naming_its_host() {
+        assert_eq!(
+            native_module_unavailable("Linux"),
+            "the Linux host loads no native modules"
+        );
+        assert_eq!(
+            native_module_unavailable("Windows"),
+            "the Windows host loads no native modules"
+        );
+        let plan = crate::test_plan(
+            r#"component App
+  view
+    box width=200 height=100
+      demo-widget testId="widget" width=100 height=50
+"#,
+        );
+        let (mut p, error) = Presenter::boot_with(
+            &plan,
+            (),
+            (200., 100.),
+            1.,
+            std::path::PathBuf::new(),
+            PainterChoice::Cpu,
+        )
+        .unwrap();
+        assert!(error.is_none(), "{error:?}");
+        let tree = tree_value(&mut p, r#"{"op":"tree"}"#);
+        let widget = tree["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|n| n["props"]["testId"] == "widget")
+            .expect("NativeView node in tree");
+        assert_eq!(widget["type"], "NativeView");
+        assert_eq!(widget["module"]["name"], "demo-widget");
+        assert_eq!(widget["module"]["state"], "unavailable");
+        assert_eq!(
+            widget["module"]["error"],
+            native_module_unavailable(HOST_NAME)
+        );
+    }
+}

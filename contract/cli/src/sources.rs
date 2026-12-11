@@ -7,11 +7,13 @@ mod library;
 mod load;
 use load::digest;
 mod members;
+pub(crate) mod parse_cache;
 pub(crate) use members::standalone_members;
 pub(crate) mod packages;
 mod refused;
 mod tail;
 mod uses;
+pub(crate) use tail::graph_from_loaded;
 pub use tail::GraphBase;
 
 pub(crate) use refused::Refused;
@@ -37,10 +39,15 @@ thread_local! {
 }
 
 pub(crate) struct Sources {
+    /// Canonical directory of a linked-out entry's real file, when it lies
+    /// outside `app_root` (LLP 1091 D9).
+    pub(crate) real_dir: Option<PathBuf>,
     pub(crate) frame_components: Option<Vec<contract_syntax::Component>>,
     paths: Vec<PathBuf>,
     /// Where each source came from, by source id (LLP 1091 D10).
     pub(crate) origins: Vec<Origin>,
+    /// The entry's real parent directory when linked out of `app_root` and used to admit app imports.
+    pub(crate) entry_real_dir: Option<PathBuf>,
     /// Every name a `use` brought, resolved, for navigation.
     pub(crate) imports: Vec<Import>,
     /// Every package a `use` reached, by each name it was reached by (one
@@ -172,7 +179,7 @@ pub(crate) fn load_partial(
     app_root: &Path,
     refused: &mut Refused,
 ) -> Result<(File, Sources), Vec<CompileError>> {
-    load_partial_with(path, src, app_root, refused, None, None)
+    load_partial_with(path, src, app_root, None, refused, None, None)
 }
 
 pub(crate) type ViewVisitor<'a> = &'a mut dyn FnMut(&Sources, &File);
@@ -182,22 +189,12 @@ pub(crate) fn load_partial_with(
     path: &Path,
     src: &str,
     app_root: &Path,
+    manifest_dir: Option<&Path>,
     refused: &mut Refused,
     visit: Option<ViewVisitor<'_>>,
     frame: Option<&Path>,
 ) -> Result<(File, Sources), Vec<CompileError>> {
-    #[cfg(test)]
-    LOADS.with(|loads| loads.set(loads.get() + 1));
-    let root_key = path.canonicalize().unwrap_or_else(|_| {
-        path.file_name()
-            .map(|name| app_root.join(name))
-            .unwrap_or_else(|| app_root.to_path_buf())
-    });
-    let mut loader = Loader::new(app_root, path, path.to_path_buf(), src, &root_key);
-    loader.view_ranges = visit.is_some();
-    let loaded = loader.load_all(path, src, root_key, visit, frame);
-    *refused = std::mem::take(&mut loader.refused);
-    loaded.map(|file| (file, loader.sources))
+    Loader::run_partial(path, src, app_root, manifest_dir, refused, visit, frame)
 }
 
 /// Every source [`load_partial`] would read, read on past a `use` or
@@ -743,14 +740,18 @@ struct Loader<'a> {
 impl<'a> Loader<'a> {
     /// A loader of the root `src`, the file `first` names, canonically `root_key`.
     fn new(app_root: &'a Path, path: &Path, first: PathBuf, src: &str, root_key: &Path) -> Self {
+        let root = Root::new(path, root_key, app_root);
+        let real_dir = root.real.clone();
         Loader {
             app_root,
-            root: Root::new(path, root_key, app_root),
+            root,
             entry: 0,
             sources: Sources {
+                real_dir,
                 frame_components: None,
                 paths: vec![first],
                 origins: vec![Origin::App],
+                entry_real_dir: None,
                 digests: vec![digest(src)],
                 homes: Vec::new(),
                 texts: vec![src.into()],
@@ -810,12 +811,13 @@ impl Loader<'_> {
         // Every syntax refusal in this file, not only its first; what parsed
         // is still loaded and checked, unless the file's declarations
         // cannot be told apart.
-        let parse = if self.view_ranges {
-            contract_syntax::parse_source_with_view_ranges
-        } else {
-            contract_syntax::parse_source_partial
-        };
-        let file = match parse(src, source_id) {
+        let digest = self
+            .sources
+            .digests
+            .get(source_id as usize)
+            .map(String::as_str)
+            .unwrap_or("");
+        let file = match parse_cache::parse(src, digest, source_id, self.view_ranges) {
             Ok(file) => file,
             Err(partial) => {
                 let sources = &self.sources;

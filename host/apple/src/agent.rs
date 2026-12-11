@@ -89,13 +89,18 @@ impl<D: DataSource> Host<D> {
             Some("state") => self.state_reply(request),
             Some("boxLayout") => self.box_layout_reply(),
             Some("clockCounts") => format!(
-                "{{\"inflight\":{},\"background\":{}{}}}",
+                "{{\"inflight\":{},\"background\":{}{}{}}}",
                 self.runner.in_flight().len(),
                 self.runner.background_operations(),
                 if exact_runner::json::field_bool(request, "data")
                     && self.runner.answer_timer_due_now()
                 {
                     ",\"answerTimerDue\":true"
+                } else {
+                    ""
+                },
+                if self.route_overflow_requested() {
+                    ",\"routeOverflowPending\":true"
                 } else {
                     ""
                 },
@@ -117,6 +122,9 @@ impl<D: DataSource> Host<D> {
 
     /// The runner's `state`, with the kernel's provisional layouts.
     pub fn state_reply(&self, request: &str) -> String {
+        if exact_runner::agent::has_mask_payload(request) {
+            return exact_runner::agent::mask_state_request(&self.runner, request);
+        }
         let reply = exact_runner::agent::state_with(&self.runner, request);
         let mut reply = exact_runner::agent::tagged(&self.runner, reply);
         if reply.ends_with('}') {
@@ -177,7 +185,13 @@ impl<D: DataSource> Host<D> {
                 ))
             })
             .collect();
-        json!({"anchors": anchors, "spacers": spacers, "stickies": stickies}).to_string()
+        let timelines: Map<_, _> = (self.timeline_offsets().into_iter())
+            .map(|(id, offset)| (id.to_string(), json!(offset)))
+            .collect();
+        json!({
+            "anchors": anchors, "spacers": spacers, "stickies": stickies, "timelines": timelines,
+        })
+        .to_string()
     }
 
     /// The agent's `sensorEvents` (LLP 1133.013 D6): what the substitute's
@@ -217,7 +231,10 @@ mod tests {
 
     #[test]
     fn box_layout_reply_uses_the_runner_and_kernel_geometry() {
-        let source = r#"component App
+        let source = r#"keyframes drift
+  to translate="0px 40px"
+
+component App
   view
     column width=320 height=740
       box testId="list" position="relative" width=320 height=740 display="flex" flex-direction="column"
@@ -235,10 +252,12 @@ mod tests {
       list testId="cards" virtualized=true display="flex" width=300 height=100 gap=8 overflow-x="scroll" overflow-y="hidden" estimated-item-width=56
         for n in range(1000) key=n
           view width=56 height=100
+      scroll testId="page" height=100 scroll-timeline="--page y"
+        view testId="follower" height=300 animation="drift 1s linear both" animation-timeline="--page"
 "#;
         let plan = contract::compile(source).unwrap().encode();
         let measurer = Box::new(MonospaceMeasurer::default());
-        let (host, _) = Host::boot(&plan, NoData, measurer, 320.0, 740.0).unwrap();
+        let (mut host, _) = Host::boot(&plan, NoData, measurer, 320.0, 740.0).unwrap();
         let id = |name: &str| {
             let k = host.runner.kernel();
             k.node_by_key(k.find_by_test_id(name)[0]).unwrap().id
@@ -285,5 +304,36 @@ mod tests {
         assert_eq!(spacer["axis"], "x");
         assert_eq!(spacer["gap"], 8.0);
         assert_eq!(spacer["extent"], (64 * omitted - 8) as f64);
+        // A timeline's consumer is listed with its scroller's offset on the
+        // timeline's axis.
+        let follower = id("follower").to_string();
+        assert_eq!(reply["timelines"], serde_json::json!({ &follower: 0.0 }));
+        host.timeline_scrolled(Some(id("page")), 0.0, 120.0);
+        let reply: serde_json::Value =
+            serde_json::from_str(&host.agent(r#"{"op":"boxLayout"}"#)).unwrap();
+        assert_eq!(reply["timelines"], serde_json::json!({ &follower: 120.0 }));
+    }
+
+    #[test]
+    fn state_reply_masks_host_sections_payload() {
+        let plan = contract::compile(
+            r#"component App
+  view
+    column
+      input type="password" value="pa\nss"
+      input type="password" value="bound-secret"
+"#,
+        )
+        .unwrap()
+        .encode();
+        let measurer = Box::new(MonospaceMeasurer::default());
+        let (host, _) = Host::boot(&plan, NoData, measurer, 320.0, 240.0).unwrap();
+        let reply = host.state_reply(
+            r#"{"passwords":["hunter2"],"mask":{"window":{"title":"hunter2"},"bound":"bound-secret","displayed":"pass","other":"visible"}}"#,
+        );
+        assert_eq!(
+            reply,
+            r#"{"window":{"title":"•••"},"bound":"•••","displayed":"•••","other":"visible"}"#
+        );
     }
 }

@@ -36,17 +36,45 @@ extension NodeView {
     // committed tree: `childNodes`, `committed`, `committedSubviews`. A
     // walk that builds the tree (placement, the pixel grid, paint,
     // appearance) walks every box: `structuralChildren`, `structural`.
-    // A subtree a staged batch prepares, or has taken down and not yet
-    // removed, is held: in the window, outside the committed tree.
+    // A subtree a batch has taken down and not yet removed (`Teardown`) is
+    // held: in the window, outside the committed tree.
 
+    /// Visits each node box among `views` that a reader of the committed tree
+    /// finds without allocating an intermediate array.
+    package static func forEachCommitted(_ views: [PlatformView], reader: NodeView? = nil, _ body: (NodeView) -> Void) {
+        guard !views.isEmpty else { return }
+        let insideHeld = reader?.held == true
+        for view in views {
+            if let node = view as? NodeView, insideHeld || !node.held { body(node) }
+        }
+    }
     /// The node boxes among `views` that a reader of the committed tree
     /// finds. `reader`, a box in a held subtree, finds its own subtree.
     package static func committed(_ views: [PlatformView], reader: NodeView? = nil) -> [NodeView] {
-        let insideHeld = reader?.held == true
-        return views.compactMap { ($0 as? NodeView).flatMap { $0.held && !insideHeld ? nil : $0 } }
+        guard !views.isEmpty else { return [] }
+        var out: [NodeView] = []
+        forEachCommitted(views, reader: reader) { out.append($0) }
+        return out
     }
     /// Every node box among `views`, held or not.
     static func structural(_ views: [PlatformView]) -> [NodeView] { views.compactMap { $0 as? NodeView } }
+    /// Whether `childNodes` can be non-empty without allocating a child array.
+    package var mayHaveChildNodes: Bool {
+        #if os(macOS)
+        if props["semanticTag"] == "tr", presenter?.dataTables.children(of: self) != nil { return true }
+        #endif
+        return !container.subviews.isEmpty
+    }
+    /// Visits each child box a reader of this box finds without allocating an array.
+    package func forEachChildNode(_ body: (NodeView) -> Void) {
+        #if os(macOS)
+        if props["semanticTag"] == "tr", let cells = presenter?.dataTables.children(of: self) {
+            for cell in cells { body(cell) }
+            return
+        }
+        #endif
+        Self.forEachCommitted(container.subviews, reader: self, body)
+    }
     /// The children a reader of this box finds (`committed`).
     package var childNodes: [NodeView] {
         #if os(macOS)
@@ -61,7 +89,7 @@ extension NodeView {
 
     /// The node box this view stands in: the nearest node view above it,
     /// past the containers and scroll views a box holds its children in.
-    var nodeSuperview: NodeView? {
+    package var nodeSuperview: NodeView? {
         var at = superview
         while let v = at, !(v is NodeView) {
             #if os(macOS)
@@ -104,6 +132,7 @@ extension NodeView {
 
     /// Whether an in-flow ancestor above `self` propagates a text decoration line.
     var hasDecoratedInFlowAncestor: Bool {
+        guard presenter?.decoratedNodeCount ?? 1 > 0 else { return false }
         var box: NodeView = self
         while let parent = box.nodeSuperview {
             if let lines = parent.style["text_decoration_line"]?.string, !lines.isEmpty, lines != "none" { return true }
@@ -261,6 +290,7 @@ extension NodeView {
         textRasterNamespace = nil
         #if os(macOS)
         textRasterPending = false
+        presenter?.textWorkOwed.insert(id)
         if hasInlineLinkCursorRects { presenter?.noteCursorRects(self) }
         #else
         presenter?.requestTextPublication()
@@ -303,12 +333,14 @@ extension NodeView {
                            theme: ThemeRoles.generation, system: SystemColor.generation, tint: resolvedTint)
     }
 
-    #if os(iOS) || os(tvOS)
-    /// A paragraph whose spec was cached off-window may have joined a window
-    /// with a different appearance (`traitCollectionDidChange` receives
-    /// `previous == nil` on first mount).
+    /// A paragraph whose spec was cached under another appearance, tint, theme
+    /// or system-colour generation is invalidated and repainted — including a
+    /// fixed-colour paragraph inheriting an ancestor's scheme-dependent
+    /// decoration, and an off-window paragraph joining a window with a
+    /// different appearance.
     func refreshTextForAppearance() {
         guard isParagraph, let cachedKey = cachedTextSpecKey else { return }
+        #if os(iOS) || os(tvOS)
         let traits = traitCollection
         let night = traits.userInterfaceStyle == .dark
         let contrast: Bool? = switch traits.accessibilityContrast {
@@ -321,14 +353,20 @@ extension NodeView {
         #else
         let elevated = false
         #endif
+        #else
+        let night = drawsDark, contrast = drawsHighContrast, elevated = drawsElevated
+        #endif
         let tint = textNeedsTint() ? viewTint : nil
         let key = currentTextSpecKey(night: night, contrast: contrast, elevated: elevated, tint: tint)
         guard cachedKey != key else { return }
         invalidateText()
+        #if os(iOS) || os(tvOS)
         setNeedsDisplay()
         presenter?.requestTextPublication()
+        #else
+        needsDisplay = true
+        #endif
     }
-    #endif
 
     package func paragraphSpec() -> Spec {
         // An inline run is not in the view hierarchy — its paragraph owns it
@@ -361,7 +399,7 @@ extension NodeView {
         #endif
         let specKey = currentTextSpecKey(night: night, contrast: contrast, elevated: elevated, tint: tint)
         if let spec = cachedTextSpec, cachedTextSpecKey == specKey { return spec }
-        let plainText: String? = (props["markup"] == nil && props["href"] == nil && props["fitScale"] == nil && flowShapes.isEmpty) ? props["text"] : nil
+        let plainText: String? = (!usesAtomMarkup && props["href"] == nil && props["fitScale"] == nil && flowShapes.isEmpty) ? props["text"] : nil
         if let value = plainText, let t = cachedSpecTemplate,
            t.epoch == textStyleEpoch, t.global == Self.textTemplateEpoch, t.key == specKey {
             var spec = t.spec
@@ -387,15 +425,15 @@ extension NodeView {
         #endif
         var runs: [Run] = []
         let ink = textChannels("text_color", dark: night) ?? SystemColor.canvasTextChannels(dark: night, contrast: contrast)
-        if props["markup"] == "markdown", let source = props["text"] {
-            // Markdown source: the archive expands it into runs, the same
-            // expansion the measurer used (LLP 1045 D3).
+        if usesAtomMarkup, let source = props["text"] {
+            // Markdown or plain-atom source: the archive expands it into runs,
+            // the same expansion the measurer used (LLP 1045 D3, LLP 1045.000).
             // Every piece is in the node's ink, or a share of it: one kind.
             var base = textRun("")
             base.fixedInk = style["text_color"]?.fixesInk == true
             let atoms = MarkdownAtoms(kinds: props["atoms"] ?? "", faces: props["atomFaces"] ?? "", styles: props["atomStyles"] ?? "", dark: night, contrast: contrast ?? SystemColor.highContrast,
-                                      rtl: style["direction"]?.string == "rtl")
-            runs = MarkdownLink.installed?.expand(source, base: base, lineHeightRatio: style["line_height"]?.number, color: textChannels("text_color", dark: night),
+                                      rtl: style["direction"]?.string == "rtl", plain: !isMarkdown)
+            runs = MarkdownLink.installed?.expand(source, base: base, lineHeightRatio: isMarkdown ? style["line_height"]?.number : nil, color: textChannels("text_color", dark: night),
                                                   boldText: text?.boldTextSteps(base.family) == true, atoms: atoms) ?? [textRun(source)]
             if cssVisibilityHidden { for i in runs.indices { runs[i].hidden = true } }
             // `currentcolor` in a shadow or stroke is each piece's own colour.
@@ -479,7 +517,7 @@ extension NodeView {
         }
         // The paragraph's own lines reach every run its children paint
         // (CSS Text Decoration 3 §2.1); its own text's run already has them.
-        if props["text"] == nil || props["markup"] == "markdown", let lines = style["text_decoration_line"]?.string, !lines.isEmpty, lines != "none" {
+        if props["text"] == nil || usesAtomMarkup, let lines = style["text_decoration_line"]?.string, !lines.isEmpty, lines != "none" {
             let paint = RunPaintRows(style)
             var stroke = paint.resolveDecoration(dark: night, contrast: contrast, elevated: elevated, tint: tint,
                                                  fontSize: CGFloat(style["font_size"]?.number ?? 16), boxId: id).own
@@ -487,7 +525,7 @@ extension NodeView {
             for i in runs.indices { runs[i].propagate(lines, stroke: stroke) }
         }
         var strut: Run
-        if props["text"] != nil && props["markup"] != "markdown", var base = runs.first {
+        if props["text"] != nil && !usesAtomMarkup, var base = runs.first {
             base.text = ""
             strut = base
         } else {
@@ -505,7 +543,7 @@ extension NodeView {
         var spec = TextStyle.spec(runs: runs, style: style, props: props, strut: strut,
                                   color: ink,
                                   language: paragraphLanguage, flow: !flowShapes.isEmpty) { runs in
-            guard props["markup"] == "markdown", let text else { return runs }
+            guard usesAtomMarkup, let text else { return runs }
             return MarkdownLink.installed?.atomIcons(text, runs, node: self) ?? runs
         }
         spec.gatherShadows()
@@ -521,9 +559,66 @@ extension NodeView {
         return spec
     }
 
-    /// A shaped-text offset in the node's source text, and back (LLP 1053 G5).
-    package func sourceOffset(_ shaped: Int) -> Int { paragraphSpec().source.source(shaped) }
-    package func shapedOffset(_ source: Int) -> Int { paragraphSpec().source.collapsed(source) }
+    /// Grouped shaped-to-source atom spans for a plain `text` node with `atoms`
+    /// (adjacent icon and label runs share one raw source range).
+    private func plainAtomSpans(_ spec: Spec) -> [(shapedStart: Int, shapedEnd: Int, rawStart: Int, rawEnd: Int)] {
+        var out: [(Int, Int, Int, Int)] = []
+        var shaped = 0
+        for run in spec.runs {
+            let len = (run.text as NSString).length
+            defer { shaped += len }
+            guard let range = Self.readerAtom(run.href)?.range else { continue }
+            let (r0, r1) = (range.location, NSMaxRange(range))
+            if let last = out.last, last.2 == r0, last.3 == r1, last.1 == shaped {
+                out[out.count - 1].1 = shaped + len
+            } else {
+                out.append((shaped, shaped + len, r0, r1))
+            }
+        }
+        return out
+    }
+
+    /// A shaped-text offset in the node's source text, and back (LLP 1053 G5,
+    /// LLP 1045.000). On a plain `text` node with `atoms`, pills count in UTF-16
+    /// source units; an offset inside a pill snaps to its start (`end == false`)
+    /// or end (`end == true`).
+    package func sourceOffset(_ shaped: Int, end: Bool = false) -> Int {
+        let spec = paragraphSpec()
+        guard hasPlainAtoms, let raw = props["text"] else { return spec.source.source(shaped) }
+        let spans = plainAtomSpans(spec)
+        guard !spans.isEmpty else { return spec.source.source(shaped) }
+        let rawLen = (raw as NSString).length
+        var preDelta = 0
+        for span in spans {
+            if shaped <= span.shapedStart {
+                return min(spec.source.source(shaped) + preDelta, span.rawStart)
+            }
+            if shaped < span.shapedEnd { return end ? span.rawEnd : span.rawStart }
+            let hyphens = spec.source.inserted.filter { $0 >= span.shapedStart && $0 < span.shapedEnd }.count
+            preDelta += (span.rawEnd - span.rawStart) - ((span.shapedEnd - span.shapedStart) - hyphens)
+            if shaped == span.shapedEnd { return span.rawEnd }
+        }
+        return min(spec.source.source(shaped) + preDelta, rawLen)
+    }
+
+    package func shapedOffset(_ source: Int, end: Bool = false) -> Int {
+        let spec = paragraphSpec()
+        guard hasPlainAtoms else { return spec.source.collapsed(source) }
+        let spans = plainAtomSpans(spec)
+        guard !spans.isEmpty else { return spec.source.collapsed(source) }
+        let totalShaped = spec.runs.reduce(0) { $0 + ($1.text as NSString).length }
+        var preDelta = 0
+        for span in spans {
+            if source <= span.rawStart {
+                return min(spec.source.collapsed(source - preDelta), span.shapedStart)
+            }
+            if source < span.rawEnd { return end ? span.shapedEnd : span.shapedStart }
+            let hyphens = spec.source.inserted.filter { $0 >= span.shapedStart && $0 < span.shapedEnd }.count
+            preDelta += (span.rawEnd - span.rawStart) - ((span.shapedEnd - span.shapedStart) - hyphens)
+            if source == span.rawEnd { return span.shapedEnd }
+        }
+        return min(spec.source.collapsed(source - preDelta), totalShaped)
+    }
 }
 
 extension Presenter {
@@ -540,6 +635,11 @@ extension Presenter {
         let namespace = session?.text.namespace
         guard namespace != textNamespace else { return }
         textNamespace = namespace
+        #if os(macOS)
+        textWorkNeedsScan = true
+        #else
+        textRasters.invalidatePreraster()
+        #endif
         func drawAgain(_ node: NodeView) {
             guard node.isParagraph else { return }
             node.invalidateText()
@@ -555,11 +655,6 @@ extension Presenter {
             node.repaintThrough()
         }
         for node in views.values { drawAgain(node) }
-        // A staged batch's paragraphs are drawn offstage before its reveal,
-        // outside `views` (`StagePlan`).
-        for case let plan? in [session?.stage, revealing] {
-            for node in plan.made.values { drawAgain(node) }
-        }
         #if !os(macOS)
         if !applying { paintChangedText() }
         #endif

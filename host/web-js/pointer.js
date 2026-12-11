@@ -34,7 +34,7 @@ export function pointer(e, kind, f) {
   if (typeof window === "undefined") return;
   if (!walking) {
     walking = true;
-    // Every holder is fixed before any down runs, as the native hosts fix the path: a node a handler further in disables or removes still hears the up.
+    // Every holder is fixed before any down runs, as the native hosts fix the path: a node a handler further in disables still hears the up.
     // A scripted `Event` with no `pointerId` is no pointer's, so it ends no stale contact.
     document.addEventListener("pointerdown", ev => { if (ev.pointerId !== undefined) cancelStale(ev.pointerId); const path = Portals?.path(ev) ?? ev.composedPath(); for (const n of path) n.$pointer?.hold(ev); for (const n of path) n.$pointer?.down(ev); }, true);
   }
@@ -42,7 +42,7 @@ export function pointer(e, kind, f) {
   if (!s) {
     s = e.$pointer = { contacts: new Map(), hover: { move: null, spent: false }, frame: 0 };
     const live = () => e.isConnected && !e.closest("[data-exiting]");
-    const flushOne = c => { const m = c.move; c.move = null; if (m && live()) s.pointermove?.(record(e, m)); };
+    const flushOne = c => { const m = c.move; c.move = null; if (m && live()) s.pointermove?.(() => record(e, m)); };
     // A move goes out in its own event unless one went out for that contact since the last animation frame; then
     // the latest goes at the next frame. Chromium and Firefox deliver moves aligned to frames, so each goes out as it comes.
     const tick = () => {
@@ -76,11 +76,11 @@ export function pointer(e, kind, f) {
     const up = (ev, stale = false) => {
       if (ev.type === "blur") {
         if (ev.target !== window || s.contacts.size === 0) return;
-        const all = [...s.contacts.entries()]; s.contacts.clear(); detach();
+        const all = [...s.contacts.entries()], stop = (ev.$stopped ??= {}); s.contacts.clear(); detach();
         for (const [id, c] of all) {
           releaseCapturedPointer(c.start, id);
           suppressPointerClick(id); flushOne(c);
-          if (live() && !ev.$stopped) s.pointercancel?.(record(e, c.last, true, -1), ev);
+          if (live() && !(stop[id] ??= {}).$stopped) { const last = c.last; s.pointercancel?.(() => record(e, last, true, -1), stop[id]); }
         }
         return;
       }
@@ -104,7 +104,7 @@ export function pointer(e, kind, f) {
       if (s.contacts.size === 0) detach();
       // Never for a removed element, or one kept only for its exit animation,
       // nor past a handler further in that stopped this up (`$stopped`, rt.js).
-      if (live() && !ev.$stopped) s[lifted ? "pointerup" : "pointercancel"]?.(record(e, stale ? c.last : ev, true, lifted ? ev.button : -1), ev);
+      if (live() && !ev.$stopped) { const src = stale ? c.last : ev, btn = lifted ? ev.button : -1; s[lifted ? "pointerup" : "pointercancel"]?.(() => record(e, src, true, btn), ev); }
     };
     const enabled = () => live() && !e.matches(":disabled") && !e.hasAttribute("disabled") && !inertAncestor(e);
     s.hold = ev => {
@@ -125,7 +125,7 @@ export function pointer(e, kind, f) {
     };
     s.down = ev => {
       const c = s.contacts.get(ev.pointerId);
-      if (c?.downOf === ev && enabled() && !ev.$stopped) { c.downOf = null; s.pointerdown?.(record(e, ev), ev); }
+      if (c?.downOf === ev && enabled() && !ev.$stopped) { c.downOf = null; s.pointerdown?.(() => record(e, ev), ev); }
     };
     // A free pointer over it (no button down, as AppKit sends `mouseMoved` only then).
     e.addEventListener("pointermove", ev => {

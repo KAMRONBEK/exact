@@ -14,12 +14,20 @@ use std::ffi::c_void;
 impl<D: DataSource> Bridge<D> {
     /// The modes of subsequent boots (`exact_launch_modes`): bit 0 omits layout-only boxes inside quiet collection
     /// rows (LLP 1171 D4), bit 1 is retired (owner layout is always on), bit 2 says the host marks the person's acts,
-    /// so the session keeps the budget of geometry corrections (LLP 1123 D6), and bit 3 enables binary batch wire
-    /// encoding (`0xEB 0x01`) for subsequent replies.
+    /// so the session keeps the budget of geometry corrections (LLP 1123 D6), bit 3 enables binary batch wire
+    /// encoding (`0xEB 0x01`) for subsequent replies, and bits 4–5 identify a cold background entry (bit 4 tool call,
+    /// bit 5 background control press; LLP 1133.023 D7a).
     pub fn set_launch_modes(&mut self, bits: u32) {
         self.launch_layout.flat_nodes = bits & 1 != 0;
         self.launch_layout.mark_inputs = bits & 4 != 0;
         self.binary_wire = bits & 8 != 0;
+        self.launch_facts.cold_entry = if bits & 32 != 0 {
+            Some(exact_runner::time::ColdEntry::BackgroundAction)
+        } else if bits & 16 != 0 {
+            Some(exact_runner::time::ColdEntry::ToolCall)
+        } else {
+            None
+        };
     }
 
     pub(crate) fn binary_wire(&self) -> bool {
@@ -55,10 +63,13 @@ impl<D: DataSource> Bridge<D> {
     /// Rebind a retiring list row to the item its list needs next (LLP
     /// 1078), in the running host and every one booted later. Only a
     /// presenter that resets what it keeps by view on `renew` turns it on.
+    /// The Mac's resets it for a row on screen too, so a row whose item a
+    /// data update took out is rebound as well.
     pub fn set_row_reuse(&mut self, on: bool) {
         self.row_reuse = on;
         if let Some(h) = self.host.as_mut() {
             h.runner_mut().set_row_reuse(on);
+            h.runner_mut().set_row_reuse_on_update(on);
         }
     }
 
@@ -337,6 +348,7 @@ impl<D: DataSource> Bridge<D> {
     pub(super) fn launch(&self) -> exact_runner::time::Launch {
         exact_runner::time::Launch {
             clock: self.live_clock.map(|wall| wall()),
+            start: self.launch.is_none(),
             ..self.launch_facts.clone()
         }
     }

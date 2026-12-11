@@ -401,11 +401,17 @@ export function mouseContact() {
   };
 }
 
+const TAP_FORMS = new Set([
+  'modifiers', 'at', 'down', 'hover', 'hold-state', 'history', 'mediasession', 'pictureinpicture',
+  'pinch', 'swipe', 'fingers', 'drop', 'dragenter', 'dragleave', 'into', 'wheel',
+  'mouse', 'contextmenu', 'auxclick', 'dblclick', 'clicks', 'stick',
+]);
+
 /** The CLI `tap` line's words after `tap` (LLP 1012 §1): `[target, opts]` for `s.tap`, or `[null, opts]` for a
  * held contact's phase when `held` says one is down (`move [by] <x> <y> [over <ms>]`, `hold [<ms>]`, `up`, `cancel`).
  * Strict: a word no form uses, a word twice, or a number that is none is refused by name, never dropped (so
  * `tap probe auxclick` is not sent as a left click). `drag` and a held request's `tap @N` are the caller's. */
-export function tapWords(args, held = false) {
+export function tapWords(args, held = false, { quoted = false } = {}) {
   const [first, form, ...rest] = args;
   const refuse = (why) => { throw new MalformedOperation(`tap${args.length ? ' ' + args.join(' ') : ''}: ${why}`); };
   if (first == null) refuse('needs a target');
@@ -438,10 +444,14 @@ export function tapWords(args, held = false) {
     return opts;
   };
   // A MIDI input's message (LLP 1125 §4): `tap midi "<input>" 90 3c 64`, each byte two hex digits; or its clock (D9):
-  // `tap midi "<input>" clock <bpm> <ms>`. The input may be quoted, as a test step quotes it.
-  const input = /^".*"$/.test(form ?? '') ? inputJSON(form) : form;
-  if (first === 'midi' && form !== undefined && rest.length && rest.every((w) => /^[0-9a-f]{2}$/i.test(w))) return [null, { midi: { input, data: rest.map((w) => parseInt(w, 16)) } }];
-  if (first === 'midi' && form !== undefined && rest[0] === 'clock') {
+  // `tap midi "<input>" clock <bpm> <ms>`. The input may be quoted, as a test step quotes it. A quoted `"midi"` target
+  // or an unquoted tap form keyword (`tap midi at 40 30`) taps the view named `midi`; quote a MIDI input whose name
+  // collides with a form (`tap midi "at" 90 3c 64`).
+  const quotedForm = /^".*"$/.test(form ?? '');
+  const input = quotedForm ? inputJSON(form) : form;
+  const midiForm = !quoted && first === 'midi' && form !== undefined && (quotedForm || !TAP_FORMS.has(form));
+  if (midiForm && rest.length && rest.every((w) => /^[0-9a-f]{2}$/i.test(w))) return [null, { midi: { input, data: rest.map((w) => parseInt(w, 16)) } }];
+  if (midiForm && rest[0] === 'clock') {
     const [bpm, ms] = [number(rest[1], 'clock'), number(rest[2], 'clock')];
     if (rest.length !== 3 || !(bpm > 0 && ms >= 0)) refuse('tap midi "<input>" clock <bpm> <ms> takes a tempo above 0 and a length');
     return [null, { midi: { input, clock: { bpm, ms } } }];

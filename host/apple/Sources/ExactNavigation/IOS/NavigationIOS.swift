@@ -32,7 +32,9 @@ final class NavigationHost: NSObject, UINavigationControllerDelegate, UIGestureR
     var primaryRoutes: [RouteController] { primaryStacks.flatMap(\.stackRoutes).compactMap { $0 as? RouteController } }
     /// A list beside its detail: the primary stack as UIKit's split
     /// (SplitIOS.swift), its list's column `primaryNavigation`.
-    var split: SplitIOS?
+    var split: SplitIOS? {
+        didSet { if let oldValue, oldValue !== split { didLeaveSplit(oldValue) } }
+    }
     weak var focusAcrossColumns: NodeView?
     var tabSplits: [UInt32: SplitIOS] = [:]
     var hiddenDisclosures: Set<UInt32> = []
@@ -274,22 +276,22 @@ final class NavigationHost: NSObject, UINavigationControllerDelegate, UIGestureR
     var syncScheduled: Bool { resyncOwed || syncContinuation != nil || stackWriteRetry }
     /// The press whose commit a deferred sync still owes (PressHandoffIOS).
     private weak var pendingPress: PressHandoff?
-    /// A deferred projection, a removed owner or UIKit's disagreement with the router still owes a sync, even for a
-    /// batch that only fills list rows. The coordinator terms cover `changing`'s push or pop, which is on a presented
-    /// stack, a split column or `primaryNavigation`: reading `changing` too would ask UIKit for them again.
+    private var transitionUnsettled: Bool {
+        syncing || resyncOwed || tapping != nil || presenter.modalHost.inTransition
+            || routerStacks.contains(where: routesInFlight) || restDifference != nil
+    }
+    /// A deferred projection, removed owner, active transition, or post-transition stack mismatch still owes a sync.
     var syncOwed: Bool {
-        if heldSync != nil || pendingSync || modalWaiting || tabsHeld || stackWritesOwed || hasSelectedRouteInFlight
+        heldSync != nil || pendingSync || modalWaiting || tabsHeld || stackWritesOwed || hasSelectedRouteInFlight
             || holdsAgentTargets || windowless || nativeMove == .ownerRemoved || !settled || splitAskOwed
             || primaryNavigation?.transitionCoordinator != nil || split?.inTransition == true
-            || presentedNavigations.contains(where: { $0.transitionCoordinator != nil }) { return true }
-        if nativeMove == .transition {
-            guard !syncing, !resyncOwed, tapping == nil, !presenter.modalHost.inTransition,
-                  !routerStacks.contains(where: routesInFlight), restDifference == nil else { return true }
-            // UIKit finished the projected push or restored a cancelled pop.
-            // Check once per transition, not once per row fill.
-            nativeMove = .none
-        }
-        return false
+            || presentedNavigations.contains(where: { $0.transitionCoordinator != nil })
+            || (nativeMove == .transition && transitionUnsettled)
+    }
+    /// Clears `.transition` once UIKit rests with the stacks matching the projection, so later row fills skip `restDifference`.
+    func settleNativeMove() {
+        guard nativeMove == .transition, !syncOwed else { return }
+        nativeMove = .none
     }
     /// A removed owner needs restoration even when the remaining stacks
     /// agree. A transition can finish exactly what was already projected.
@@ -505,7 +507,7 @@ final class NavigationHost: NSObject, UINavigationControllerDelegate, UIGestureR
         parent.addChild(nav)
         let mount = ownerMount(p.root)
         nav.view.frame = ownerFrame(nav, in: mount)
-        nav.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        nav.view.autoresizingMask = []
         mount.addSubview(nav.view)
         nav.view.setPaintForeground(aboveAuthored: false)
         fitOwner()
@@ -805,7 +807,7 @@ final class NavigationHost: NSObject, UINavigationControllerDelegate, UIGestureR
                     if syncSplit(split, wantedStack, animated: animated, reveal: reveals) { held = true }
                     else { state.reveal = nil }
                     if reveals && !split.controller.isCollapsed && split.showsList && search.editor.isFirstResponder { search.resign() }
-                    if reveals || splitSearchTransition
+                    if reveals || splitSearchTransition || state.paused
                         || (!state.draining && search.hasDeferredPostureRestore && exposesSearchOwner(search)) {
                         scheduleSplitProjection()
                     }
@@ -1140,7 +1142,7 @@ final class NavigationHost: NSObject, UINavigationControllerDelegate, UIGestureR
     /// A push or pop, or any stack's controller transition, including a sheet presentation.
     var transitioning: Bool {
         // A rotation's or resize's coordinator moves no controller: not one.
-        changing || ([primaryNavigation, split?.detail].compactMap { $0 } + presentedNavigations).contains { $0.transitionCoordinator?.viewController(forKey: .from) != nil }
+        changing || ((split?.columnNavigations ?? [primaryNavigation].compactMap { $0 }) + presentedNavigations).contains { $0.transitionCoordinator?.viewController(forKey: .from) != nil }
     }
     /// For `state.navigation` (LLP 1035.002 D2): the route the root names,
     /// UIKit's stack by key, and the transition's phase — observations.
@@ -1282,6 +1284,7 @@ final class NavigationHost: NSObject, UINavigationControllerDelegate, UIGestureR
     func navigationController(_ navigationController: UINavigationController, didShow viewController: UIViewController, animated: Bool) {
         guard livePresenter != nil else { return }
         #if os(iOS)
+        if !animated { presenter.flightHost.dropHolds(leaving: nil) }
         if let split, split.paired, split.holds(navigationController) {
             observeSplitPop(in: split, from: navigationController, to: viewController)
             if !split.writing { scheduleSplitProjection() }
@@ -1422,11 +1425,7 @@ final class NavigationHost: NSObject, UINavigationControllerDelegate, UIGestureR
         }
         for route in poppedByUIKit() where pops(route, on: navigationController) { route.held = false }
         lastTransition = "completed"
-        if let to = NavigationRules.beneathPoppedTop(selected: selected, inspecting: poppingInspectorKey, shownKeys: shownKeys) {
-            goBack(from: selected, to: to)
-        } else {
-            goBack()
-        }
+        goBackFromTop(inspecting: poppingInspectorKey, holdOnRefusal: true)
     }
 
     func reset(clearFocus: Bool = true) {

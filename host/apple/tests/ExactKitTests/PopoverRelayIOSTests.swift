@@ -93,7 +93,7 @@ final class PopoverRelayIOSTests: XCTestCase {
         let root = try XCTUnwrap(p.views[1]), popover = try XCTUnwrap(p.views[2])
         var doubled: [UInt32] = [], contexts: [UInt32] = [], pointers: [String] = []
         p.onDblclick = { doubled.append($0) }
-        p.onContextmenu = { contexts.append($0) }
+        p.onClipboard = { id, kind, _ in if kind == 10 { contexts.append(id) } }
         p.onPointer = { id, kind, _ in pointers.append("\(id) \(kind)") }
         p.onPanSample = nil
         root.handlers.insert("pointercancel")

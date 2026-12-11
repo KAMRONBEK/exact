@@ -14,12 +14,15 @@ use exact_runner::{
 
 pub mod draw;
 mod export;
+mod forgotten;
 #[cfg(all(target_arch = "wasm32", getrandom_backend = "custom"))]
 mod random;
 pub mod sources;
 
+pub use forgotten::forgotten_request;
+
 /// Seam version, independent of the plan format version.
-pub const ABI: u32 = 19;
+pub const ABI: u32 = 20;
 /// Maximum request or response bytes, enforced on both sides.
 pub const MAX_MESSAGE: usize = exact_runner::MAX_HOST_WORK_BYTES;
 
@@ -1283,7 +1286,7 @@ impl<D: DataSource> Session<D> {
         let op = r.u8().map_err(error)?;
         let mut w = header(match op {
             0 => 0,
-            1 | 2 => 1,
+            1 | 2 | 6 => 1,
             3 | 4 => 2,
             5 => 3,
             _ => return Err("unknown logic operation".into()),
@@ -1458,6 +1461,10 @@ impl<D: DataSource> Session<D> {
                     }
                 }
             }
+            6 => {
+                forgotten::dispatch(&mut self.data, &mut r)?;
+                encode_result(&mut w, Ok(Answer::Now(Value::Unit)));
+            }
             _ => unreachable!(),
         }
         self.output = finish(w)?;
@@ -1465,6 +1472,8 @@ impl<D: DataSource> Session<D> {
     }
 }
 
+#[cfg(test)]
+mod forgotten_tests;
 #[cfg(test)]
 mod observation_tests;
 #[cfg(test)]

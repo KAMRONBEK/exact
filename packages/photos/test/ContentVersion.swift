@@ -521,6 +521,26 @@ private struct ContentVersionTests {
             check("generate EXIF GPS JPEGs for AgentLibrary test", false)
         }
 
+        // AgentLibrary.add uses a monotonic id past the highest loaded fixture number even when earlier fixtures are missing.
+        if let fixtureBytes {
+            let partialFixtures = workDir.appendingPathComponent("partial-fixtures", isDirectory: true)
+            let partialAdds = workDir.appendingPathComponent("partial-adds", isDirectory: true)
+            do {
+                try FileManager.default.createDirectory(at: partialFixtures, withIntermediateDirectories: true)
+                try fixtureBytes.write(to: partialFixtures.appendingPathComponent("agent-6.jpg"))
+                let partial = AgentLibrary(fixtures: partialFixtures)
+                partial.access = "full"
+                let added1 = partial.add(fixtureBytes, directory: partialAdds, now: 100)
+                let added2 = partial.add(fixtureBytes, directory: partialAdds, now: 200)
+                check("partial fixtures starting at agent-6 allocate agent-7 and agent-8 without collision",
+                      partial.assets.map(\.id) == ["agent-6", "agent-7", "agent-8"]
+                      && added1?.id == "agent-7" && added2?.id == "agent-8",
+                      "ids=\(partial.assets.map(\.id))")
+            } catch {
+                check("partial fixtures monotonic id setup", false, "\(error)")
+            }
+        }
+
         return failures
     }
 }

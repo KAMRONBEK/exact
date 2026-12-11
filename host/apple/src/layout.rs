@@ -89,6 +89,11 @@ impl<D: DataSource> Host<D> {
         }
         if batch.layout_provisional {
             self.withhold_layout();
+            for entry in batch.take_geometry_presents() {
+                if !self.presence.withheld_presents.contains(&entry) {
+                    self.presence.withheld_presents.push(entry);
+                }
+            }
         }
         if self.layout_withheld {
             batch.withhold(!batch.layout_provisional);
@@ -113,12 +118,21 @@ impl<D: DataSource> Host<D> {
         self.runner.report_views();
         // Every batch's exit, so an owed check is woken by whatever call comes at its deadline.
         self.request_route_overflow();
-        let repeatable = finished && error.is_none() && batch.repeatable();
-        let deadline = self.route_overflow_due(if repeatable {
+        if self.runner.is_poisoned() {
+            self.presence.pending_view = None;
+        }
+        let repeatable = finished
+            && error.is_none()
+            && self.presence.pending_view.is_none()
+            && batch.repeatable();
+        let mut deadline = self.route_overflow_due(if repeatable {
             self.runner.collection_timer_due_ms()
         } else {
             self.runner.timer_due_ms()
         });
+        if let Some(pending) = &self.presence.pending_view {
+            deadline = Some(deadline.map_or(pending.at_ms, |d| d.min(pending.at_ms)));
+        }
         self.finished_deadline =
             (finished && error.is_none() && !self.resize_pending).then_some(deadline);
         let key = repeatable.then(|| self.quiet_collection_key()).flatten();
@@ -242,19 +256,48 @@ impl<D: DataSource> Host<D> {
     }
 
     /// The readouts that came to take a bar's type, or stopped, outside the
-    /// commit that styled them (LLP 1141.004 D3): their subtrees' rows and
-    /// paragraphs sent again.
+    /// commit that styled them (LLP 1141.004 D3): their paint baselines snapped
+    /// to the new scheme, and their subtrees' rows and paragraphs sent again.
     fn send_bar_text(&mut self, batch: &mut Batch) {
         let roots = self.runner.kernel_mut().take_bar_text_flips();
         if roots.is_empty() {
             return;
         }
+        let mut nodes = Vec::new();
         let mut stack = roots;
         while let Some(id) = stack.pop() {
-            let Some(children) = self.runner.kernel().node(id).map(|n| n.children()) else {
+            let Some(node) = self.runner.kernel().node(id) else {
                 continue;
             };
-            stack.extend(children);
+            nodes.push((id, node.key));
+            stack.extend(node.children());
+        }
+        let retired = self.paint.motion.snap_nodes(
+            self.runner.kernel(),
+            nodes.iter().map(|&(_, key)| key),
+            &mut self.engine,
+        );
+        self.retire_paint(retired, batch);
+        for (id, _) in nodes {
+            if self.inline_runs.contains_key(&id) {
+                let shown = self.runner.kernel().node(id).and_then(|n| {
+                    let source = n.source_of(exact_kernel::StyleId::TextColor)?;
+                    let key = self.runner.kernel().node(source)?.key;
+                    self.paint.motion.shown(
+                        &self.engine,
+                        exact_kernel::motion::motion_node(key),
+                        exact_motion::Property::Color,
+                    )
+                });
+                match shown {
+                    Some(c) => {
+                        self.paint.runs.insert(id, c);
+                    }
+                    None => {
+                        self.paint.runs.remove(&id);
+                    }
+                }
+            }
             self.update(id, batch);
         }
         self.emit_paragraphs(batch);
@@ -407,6 +450,20 @@ impl<D: DataSource> Host<D> {
         self.judge_list_moves();
         // Preserve publication order without a tree insertion for each touch.
         self.queue_flat_descendants();
+        // A same-size `HostBlock` grant or containing-block change leaves a nested
+        // `position: fixed` box's own geometry unchanged, so `LayoutReceipt` skips it.
+        if !self.fixed_nodes.is_empty() {
+            let kernel = self.runner.kernel();
+            self.fixed_nodes.retain(|&key, prev| {
+                let Some(node) = kernel.node_by_key(key) else {
+                    return false;
+                };
+                if closed::fixed_state(&node, kernel) != *prev {
+                    self.pending_layout.insert(key);
+                }
+                true
+            });
+        }
         let mut pending: Vec<_> = std::mem::take(&mut self.pending_layout)
             .into_iter()
             .collect();
@@ -501,9 +558,15 @@ impl<D: DataSource> Host<D> {
                 && !node.style.mask.has(exact_kernel::StyleId::MaxHeight))
             .then_some("true");
             m.derived_prop_str(id, "flexGrows", grows, batch);
-            let (fixed_host, fixed_hidden) = closed::fixed_props(&node, kernel);
+            let fixed = closed::fixed_state(&node, kernel);
+            let (fixed_host, fixed_hidden) = closed::fixed_props_from(fixed);
             m.derived_prop(id, "fixedHost", fixed_host, batch);
             m.derived_prop(id, "fixedHidden", fixed_hidden, batch);
+            if fixed.0.is_some() {
+                self.fixed_nodes.insert(key, fixed);
+            } else {
+                self.fixed_nodes.remove(&key);
+            }
             // The anonymous text item's placement within its content box.
             let offset = kernel.text_line_offset(&node);
             let item = kernel.text_item_box(&node);
@@ -574,10 +637,11 @@ impl<D: DataSource> Host<D> {
         self.place_timelines(batch);
         self.emit_fragments(batch);
         self.emit_tables(batch);
-        // A withheld batch held the scenes it placed: sent again
+        // A withheld batch held the scenes and geometry presents it placed: sent again
         if self.layout_withheld {
             self.svg.resend();
             self.emit_svg(batch);
+            self.emit_withheld_presents(batch);
         }
         self.layout_withheld = false;
         self.emit_ranks(batch);

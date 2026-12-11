@@ -41,15 +41,21 @@ pub(crate) fn without_query(link: &str) -> &str {
     &link[..link.find(['?', '#']).unwrap_or(link.len())]
 }
 
-/// `text` about source `source` with no link's query: the source, quoted
-/// whole (a space in it too), is first cut at its query and marked as one
-/// (`?…`), so what follows it in its word goes with it ([`without_queries`]).
+/// `text` about source `source` with no link's query, credentials, or `data:`
+/// payload: the source, quoted whole (a space in it too), is first replaced by
+/// its redacted form (`?…` kept when `source` carried a query so any trailing
+/// suffix in `text` is stripped by [`without_queries`]).
 pub(crate) fn redacted(text: &str, source: &str) -> String {
-    let cut = without_query(source);
-    if cut.len() == source.len() {
+    let cut = super::journal::journal_source(source);
+    if cut.as_ref() == source {
         return without_queries(text);
     }
-    without_queries(&text.replace(source, &format!("{cut}?\u{2026}")))
+    let replacement = if without_query(source).len() < source.len() {
+        std::borrow::Cow::Owned(format!("{cut}?\u{2026}"))
+    } else {
+        cut
+    };
+    without_queries(&text.replace(source, &replacement))
 }
 
 /// `text` with no query or fragment of any link in it: a CDN's links carry
@@ -524,8 +530,8 @@ impl Downloads {
     pub fn cached_bytes(&self) -> u64 {
         self.cache.lock().unwrap().bytes
     }
-    /// Whether `url`'s downloaded body is held in the cache.
-    pub(crate) fn holds(&self, url: &str) -> bool {
+    #[cfg(test)]
+    pub fn holds(&self, url: &str) -> bool {
         self.cache.lock().unwrap().entries.contains_key(url)
     }
     /// Forget `url`'s cached body if it is `body`, which no decode can use,
@@ -877,7 +883,7 @@ impl Downloads {
                     return Err(refused(if redirects > MAX_REDIRECTS {
                         "too many redirects".to_owned()
                     } else {
-                        format!("a redirect to {}", without_query(location))
+                        format!("a redirect to {}", super::journal::journal_source(location))
                     }));
                 };
                 url = next;

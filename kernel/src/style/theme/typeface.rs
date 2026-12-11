@@ -41,7 +41,7 @@ fn is_math_call(s: &str) -> bool {
         match b {
             b'(' => depth += 1,
             b')' => {
-                depth = depth.checked_sub(1).unwrap_or(0);
+                depth = depth.saturating_sub(1);
                 if depth == 0 && i + 1 != s.len() {
                     return false;
                 }
@@ -198,9 +198,10 @@ pub fn part(id: StyleId, value: &str) -> Option<super::super::StyleValue<'static
 }
 
 /// A bound family's stack id, `#12`, as `font-family` holds it.
+/// `u16::MAX` (`exact_plan::HOST_FONT_STACK`) is reserved for the platform control font.
 pub fn family(value: &str) -> Option<super::super::StyleValue<'static>> {
     let id: u16 = value.trim().strip_prefix('#')?.parse().ok()?;
-    Some(super::super::StyleValue::Number(f64::from(id)))
+    (id != u16::MAX).then(|| super::super::StyleValue::Number(f64::from(id)))
 }
 
 /// A type or family token's value as a bound table holds it: its family's
@@ -396,5 +397,7 @@ mod tests {
             parts("min(-exact-subheadline, 31px)/1.2").unwrap().size,
             "min(-exact-subheadline, 31px)"
         );
+        assert_eq!(family("#12"), Some(StyleValue::Number(12.0)));
+        assert_eq!(family("#65535"), None);
     }
 }

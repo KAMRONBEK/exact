@@ -6,6 +6,7 @@ import { webCompiler } from './module.mjs';
 import { buildTreeFile } from '../web/serve.mjs';
 import { generationOf } from '../web/generations.mjs';
 import { builtFile } from './content-names.mjs';
+mkdirSync(resolve(import.meta.dir, '../../target'), { recursive: true });
 
 const root = resolve(import.meta.dir, '../..');
 const contract = (call, extra = '') => `routes nav
@@ -712,7 +713,8 @@ component App
   state badOffset = "none 2px"
   state bad3dOffset = "1rem 0px 8px"
   state badEmOffset = "2em 0px"
-  state badVwOffset = "10vw 0px"
+  state vwOffset = "10vw 0px"
+  state badCqwOffset = "10cqw 0px"
   state badInheritOffset = "inherit"
   state badCommentNoneOffset = "/* a */ none"
   state badMixedMinOffset = "min(1rem, 20px) 0px"
@@ -813,9 +815,12 @@ component App
       view press=noop testId="invalid-em-press" translate="0px 0px"
         :active
           translate = badEmOffset
-      view press=noop testId="invalid-vw-press" translate="0px 0px"
+      view press=noop testId="vw-press" translate="0px 0px"
         :active
-          translate = badVwOffset
+          translate = vwOffset
+      view press=noop testId="invalid-cqw-press" translate="0px 0px"
+        :active
+          translate = badCqwOffset
       view press=noop testId="invalid-inherit-press" translate=badInheritPos scale=badInheritZoom
         :active
           translate = badInheritOffset
@@ -892,10 +897,11 @@ component App
     expect(styleOf('unclosed-tail-press')).toContain('--exact-press-translate:calc(1rem + -4px)');
     expect(styleOf('unclosed-tail-press')).toContain('--exact-press-x:calc(1rem + -4px)');
     expect(styleOf('unclosed-tail-press')).not.toContain('/*');
+    expect(styleOf('vw-press')).toContain('--exact-press-translate:10vw 0px');
     for (const id of [
       'invalid-3d-press',
       'invalid-em-press',
-      'invalid-vw-press',
+      'invalid-cqw-press',
       'invalid-inherit-press',
       'invalid-comment-none-press',
       'invalid-mixed-min-press',
@@ -1000,5 +1006,30 @@ component App
     expect(html).toMatch(/min-height:\s*var\(--exact-said-height,\s*var\(--exact-button-floor\)\)/);
     expect(html).toMatch(/\[data-exact-height\]\)\s*\{\s*--exact-said-height:\s*;?\s*\}/);
     expect(html).toMatch(/@media \(min-width:900px\)\{[^{}]*\{height:20px;--exact-said-height:\s*;?\}/);
+  });
+}, 120000);
+
+test('the JS renderer parses scheme-less // and backslash locations as paths without dropping the first segment', async () => {
+  await builtPages(`routes nav
+  home "/" render=request
+  guide "/guide" render=request
+  docs "/docs/guide" render=request
+  notfound render=request
+
+component App
+  view
+    main
+      text \`\${top(nav).name}:\${top(nav).url}\` testId="route"
+`, null, async ({ status, output, dist }) => {
+    expect(status, output).toBe(0);
+    const { renderer } = await import('./render.mjs');
+    const render = renderer(dist);
+    for (const input of ['//docs/guide?q=x', '\\\\docs\\guide?q=x', '/\\docs/guide?q=x']) {
+      const page = await render(input);
+      expect(page.html, input).not.toContain('>guide:/guide');
+      expect(/data-path="([^"]*)"/.exec(page.html)?.[1], input).toBe('/docs/guide');
+      const checkpoint = JSON.parse(/<script type="application\/vnd.exact.checkpoint"[^>]*>([^<]*)<\/script>/.exec(page.html)[1]);
+      expect(checkpoint.location, input).toBe('//docs/guide?q=x');
+    }
   });
 }, 120000);

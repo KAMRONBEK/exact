@@ -506,8 +506,16 @@ if (maven.isNotEmpty()) {
         // selected versions constrained before recording the lock, as the next strict build will resolve it.
         configurations.configureEach {
             incoming.beforeResolve {
+                // A recursive copy inherits the resolution listeners of its source.
+                if (this !== this@configureEach.incoming) return@beforeResolve
                 val unlocked = copyRecursive()
                 unlocked.resolutionStrategy.deactivateDependencyLocking()
+                // AGP aligns <variant>AndroidTestRuntimeClasspath with <variant>RuntimeClasspath via
+                // shouldResolveConsistentlyWith; copyRecursive() drops that link, so carry it into the probe
+                // instead of replacing AGP's consistency source with an isolated graph.
+                val consistentSource = name.takeIf { it.endsWith("AndroidTestRuntimeClasspath") }
+                    ?.let { configurations.findByName("${it.removeSuffix("AndroidTestRuntimeClasspath")}RuntimeClasspath") }
+                if (consistentSource != null) unlocked.shouldResolveConsistentlyWith(consistentSource)
                 shouldResolveConsistentlyWith(unlocked)
             }
         }

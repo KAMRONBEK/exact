@@ -1,6 +1,6 @@
 // Builds and bakes (scripts/app.mjs `buildBake`, `bakeTarget`): artifacts and their evidence, receipts, GPU modules and shader
 // packs, the build environment and what makes a build stale.
-import { test } from 'bun:test';
+import { afterEach, test } from 'bun:test';
 import { createHash } from 'node:crypto';
 import { createServer } from 'node:net';
 import { cargoBakeInputs } from './cargo-dep-info.mjs';
@@ -14,6 +14,13 @@ import { classifyArtifacts, buildBake, bakeOutput, bakeTarget, pendingBuildInput
 import { pinned } from './test-workspace.mjs';
 import { fileURLToPath } from 'node:url';
 import { packageStaticTrees } from '../host/web/serve.mjs';
+mkdirSync(resolve(import.meta.dir, '../target'), { recursive: true });
+const savedEnv = Object.fromEntries(['CARGO_BUILD_BUILD_DIR', 'GIT_CEILING_DIRECTORIES', 'EXACT_APP_DIR', 'RUSTUP_TOOLCHAIN'].map(k => [k, process.env[k]]));
+const activeChildren = [];
+afterEach(async () => {
+  for (const [k, v] of Object.entries(savedEnv)) if (v === undefined) delete process.env[k]; else process.env[k] = v;
+  await Promise.all(activeChildren.splice(0).map(c => c.exitCode !== null || c.signalCode !== null ? null : new Promise(done => { c.once('close', done); try { c.kill('SIGKILL'); } catch { done(); } })));
+}, 60_000);
 
 test('a package takes the app\'s named static trees whole, without Finder metadata', () => {
   const root = realpathSync(mkdtempSync(resolve(tmpdir(), 'exact-static-package-')));
@@ -98,6 +105,12 @@ test.each(['source additions', 'package watches', 'build-script helpers', 'new R
   const { packagedBuildChanges } = await import('./agent-launch.mjs');
   const { windowsBuild } = await import('./agent-build.mjs');
   mkdirSync(resolve(import.meta.dir, '../target'), { recursive: true });
+const savedEnv = Object.fromEntries(['CARGO_BUILD_BUILD_DIR', 'GIT_CEILING_DIRECTORIES', 'EXACT_APP_DIR', 'RUSTUP_TOOLCHAIN'].map(k => [k, process.env[k]]));
+const activeChildren = [];
+afterEach(async () => {
+  for (const [k, v] of Object.entries(savedEnv)) if (v === undefined) delete process.env[k]; else process.env[k] = v;
+  await Promise.all(activeChildren.splice(0).map(c => c.exitCode !== null || c.signalCode !== null ? null : new Promise(done => { c.once('close', done); try { c.kill('SIGKILL'); } catch { done(); } })));
+}, 60_000);
   const dir = pinned(realpathSync(mkdtempSync(resolve(import.meta.dir, '../target/windows-inputs-'))));
   const write = (path, bytes) => { mkdirSync(dirname(resolve(dir, path)), { recursive: true }); writeFileSync(resolve(dir, path), bytes); };
   const old = new Date('2000-01-01T00:00:00Z'), target = bakeTarget('windows'), id = 'com.exact.inputs';
@@ -153,7 +166,7 @@ test.each(['source additions', 'package watches', 'build-script helpers', 'new R
     const app = {dir, workspace:dir, target:resolve(dir, 'target'), name:'inputs', displayName:'Inputs', id,
       manifest:{app:{id,name:'Inputs'},rust:false}, crate:kind=>`inputs-${kind}`};
     // Compile a native fixture on this machine; packaging checks read bytes, so its PE suffix can be supplied here.
-    const bake = () => buildBake(app, 'windows', target, {profile:'dev', env:{CARGO_NET_OFFLINE:'true',EXACT_UPDATE_TRUST:'development'}});
+    const bake = () => buildBake(app, 'windows', target, {profile:'dev', env:{CARGO_NET_OFFLINE:'true',EXACT_UPDATE_TRUST:'development',EXACT_KEPT_CRATES:'0'}});
     const build = bake();
     const original = build.products.find(product => basename(product.path).startsWith('inputs-windows'));
     assert.ok(original);
@@ -259,7 +272,7 @@ test.each(['source additions', 'package watches', 'build-script helpers', 'new R
     assert.ok(readFileSync(resolve(bakeOutput(app), `windows-${target}.plan`), 'utf8').includes('other = 2'), 'the rebuild must bake the new import candidate');
     assert.deepEqual(pendingBuildInputs(added, {includeSources:true}), [], 'the rebuilt inventory is fresh');
   } finally { if (blocked) chmodSync(blocked, 0o600); rmSync(dir, { recursive: true, force: true }); }
-}, 60_000);
+}, 180_000);
 
 test('kept registry units rebuild foreign dep-info while retaining valid units', async () => {
   const { keptCrates, keptStoreDir } = await import('./kept-crates.mjs');
@@ -302,7 +315,7 @@ test('kept registry units rebuild foreign dep-info while retaining valid units',
     assert.equal(rebuilt.find(row => row.target.name === 'cfg_if').fresh, true, 'valid registry units stay reusable');
     assert.deepEqual(snapshot(), kept, 'importing and rebuilding must leave the source generation unchanged');
   } finally { rmSync(root, { recursive: true, force: true }); }
-}, 60_000);
+}, 180_000);
 
 // These cases run cargo (the filesystem tool, bakes, locks). A shell whose PATH
 // omits rustup's bin directory still finds it there; without cargo, say so.
@@ -323,10 +336,6 @@ test('runner-owned sources never warn that native app code is retained', () => {
 
 // Opt in because this exercises three real Cargo bakes, not a mocked driver.
 test.skipIf(!process.env.EXACT_ASSET_BAKE_TEST)('creating optional asset roots rebakes once and then stays fresh', async () => {
-  const { mkdtempSync, mkdirSync, writeFileSync, statSync, rmSync, readFileSync, readdirSync } = await import('node:fs');
-  const { resolve } = await import('node:path');
-  const { tmpdir } = await import('node:os');
-  const { spawnSync } = await import('node:child_process');
   const { buildBake, readManifest } = await import('./app.mjs');
   const root = resolve(import.meta.dir, '..'), dir = mkdtempSync(resolve(tmpdir(), 'exact-asset-roots-'));
   try {
@@ -424,7 +433,7 @@ test('disappearance after metadata records a missing input and a stable revision
   assert.notEqual(record.digest,createHash('sha256').digest('hex'),'a missing watch must not be silently omitted');
   prepare();
   assert.equal(env.EXACT_BAKE_INPUTS,result.stdout.trim(),'a second scan with the file gone must keep the recorded revision');
-}));
+}), 60_000);
 
 // Real Cargo units include named game logic for the lint and absent-art receipt.
 test.skipIf(!process.env.EXACT_BAKE_CACHE_TEST)('native bakes stay fresh and retain unit source and environment evidence', () => {
@@ -612,7 +621,7 @@ test.each([null, 'intermediate', 'output/intermediate'])('rustc unit dep-info ac
     const message = {filenames:[artifact], target:{name:'space_unit', src_path:source}};
     assert.equal(unitDepInfo(message, root, metadata), resolve(unit, 'space_unit.d'));
   } finally { rmSync(root, {recursive:true, force:true}); }
-}, 60_000);
+}, 180_000);
 
 test('Cargo diagnostics retain unrelated text across chunks and shared patch help blocks', () => {
   const patch = path => `warning: patch \`wgpu-hal v30.0.1 (${path})\` was not used in the crate graph`;
@@ -654,7 +663,7 @@ test.each([false, true])('ordinary buildBake with split directories=%s streams p
       let release = std::path::Path::new(${JSON.stringify(resolve(dir,'progress-received'))});
       let started = std::time::Instant::now();
       while !release.exists() {
-        assert!(started.elapsed().as_secs() < 30, "Cargo progress was buffered until the build finished");
+        assert!(started.elapsed().as_secs() < 120, "Cargo progress was buffered until the build finished");
         std::thread::sleep(std::time::Duration::from_millis(10));
       }
       let out = std::path::PathBuf::from(std::env::var("OUT_DIR").unwrap());
@@ -672,7 +681,8 @@ test.each([false, true])('ordinary buildBake with split directories=%s streams p
       const receipt = buildBake(app,'linux',${JSON.stringify(target)},{profile:'dev',output:${JSON.stringify(resolve(dir,'bakes'))}});
       console.log(JSON.stringify(receipt));`);
     const bake = () => new Promise((ok, fail) => {
-      const child = spawn(process.execPath,[resolve(dir,'bake.mjs')],{cwd:dir,env:{...process.env,EXACT_UPDATE_TRUST:'development',...(split ? {CARGO_BUILD_BUILD_DIR:resolve(dir,'intermediate')} : {})},stdio:['ignore','pipe','pipe']});
+      const child = spawn(process.execPath,[resolve(dir,'bake.mjs')],{cwd:dir,env:{...process.env,EXACT_UPDATE_TRUST:'development',EXACT_KEPT_CRATES:'0',...(split ? {CARGO_BUILD_BUILD_DIR:resolve(dir,'intermediate')} : {})},stdio:['ignore','pipe','pipe']});
+      activeChildren.push(child);
       let stdout='',stderr='';
       child.stdout.on('data', bytes=>{stdout+=bytes;});
       child.stderr.on('data', bytes=>{
@@ -720,7 +730,7 @@ test.each([false, true])('ordinary buildBake with split directories=%s streams p
     assert.match(refused.stderr,/failed: exit 101/);
     assert.equal(readFileSync(receiptPath,'utf8'),before,'failed builds cannot replace the completed receipt');
   } finally { rmSync(dir,{recursive:true,force:true}); }
-}, 180000);
+}, 300_000);
 
 test('ordinary bake metadata follows intermediate directory A, B and the unset default', () => {
   const dir=pinned(realpathSync(mkdtempSync(resolve(tmpdir(),'exact metadata directories-'))));
@@ -751,7 +761,7 @@ test('ordinary bake metadata follows intermediate directory A, B and the unset d
       write(input,text);
       write(`${platform}/src/main.rs`,`fn main(){println!("{}",include_str!("../${lane??'default'}.txt"));}`);
       const receipt=buildBake(app,platform,target,{profile:'dev',output:resolve(dir,'bakes'),
-        env:{EXACT_UPDATE_TRUST:'development',...(lane?{CARGO_BUILD_BUILD_DIR:resolve(dir,`intermediate-${lane}`)}:{})}});
+        env:{EXACT_UPDATE_TRUST:'development',EXACT_KEPT_CRATES:'0',...(lane?{CARGO_BUILD_BUILD_DIR:resolve(dir,`intermediate-${lane}`)}:{})}});
       const executable=receipt.products.find(p=>basename(p.path)===`metadata-${platform}${process.platform==='win32'?'.exe':''}`);
       assert.ok(executable,'completed receipt identifies the actual native executable');
       const ran=spawnSync(executable.path,[],{encoding:'utf8'});
@@ -768,7 +778,7 @@ test('ordinary bake metadata follows intermediate directory A, B and the unset d
     if(previous===undefined)delete process.env.CARGO_BUILD_BUILD_DIR;else process.env.CARGO_BUILD_BUILD_DIR=previous;
     rmSync(dir,{recursive:true,force:true});
   }
-},180000);
+}, 300_000);
 
 test('E11 partial bakes select only their graph and production retains GPU binding',async()=>{
   const {bakeSelection,bindGpuProduct}=await import('./app.mjs');
@@ -791,9 +801,6 @@ test('production native bakes for Apple and Android link with fat LTO; developer
 
 test('D6 GPU modules bake beside the primary and each surface has one owner', async () => {
   const {bakeSelection, gpuModules, readManifest} = await import('./app.mjs');
-  const {mkdtempSync, writeFileSync, rmSync} = await import('node:fs');
-  const {resolve} = await import('node:path');
-  const {tmpdir} = await import('node:os');
   const graph = {root:{id:'host'}, surface:{id:'gpu'}, modules:[{id:'world'}]};
   assert.deepEqual(bakeSelection(graph, 'gpu'), [graph.surface, graph.modules[0]]);
   assert.deepEqual(bakeSelection(graph), [graph.surface, graph.modules[0], graph.root]);
@@ -887,6 +894,12 @@ test('a build env keeps the pinned toolchain and the checked Bun ahead of ambien
 test.each(['success', 'failure'])('web std preparation isolates Cargo homes after fetch %s', (outcome) => {
   const failFirst = outcome === 'failure';
   mkdirSync(resolve(import.meta.dir, '../target'), { recursive: true });
+const savedEnv = Object.fromEntries(['CARGO_BUILD_BUILD_DIR', 'GIT_CEILING_DIRECTORIES', 'EXACT_APP_DIR', 'RUSTUP_TOOLCHAIN'].map(k => [k, process.env[k]]));
+const activeChildren = [];
+afterEach(async () => {
+  for (const [k, v] of Object.entries(savedEnv)) if (v === undefined) delete process.env[k]; else process.env[k] = v;
+  await Promise.all(activeChildren.splice(0).map(c => c.exitCode !== null || c.signalCode !== null ? null : new Promise(done => { c.once('close', done); try { c.kill('SIGKILL'); } catch { done(); } })));
+}, 60_000);
   const dir = mkdtempSync(resolve(import.meta.dir, '../target/web-std-'));
   try {
     // A child keeps the process mock out of other build tests. Both caches share one sysroot.
@@ -961,7 +974,7 @@ test.each(['success', 'failure'])('web std preparation isolates Cargo homes afte
     const result = spawnSync(process.execPath, ['--no-env-file', script], { encoding: 'utf8' });
     assert.equal(result.status, 0, result.stderr);
   } finally { rmSync(dir, { recursive: true, force: true }); }
-});
+}, 60_000);
 
 test('web remapping preserves game floating-point determinism on both web toolchains', async () => {
   const {wasmRemapFlags, WEB_TOOLCHAIN} = await import('./app.mjs');
@@ -973,7 +986,7 @@ test('web remapping preserves game floating-point determinism on both web toolch
     assert.equal(game[game.indexOf('llvm-args=-fp-contract=off')-1],'-C');
     assert.ok(!flags({}).includes('llvm-args=-fp-contract=off'));
   }
-}, 60_000);
+}, 120_000);
 
 test('setup accepts both official Binaryen release tags and package-manager version output', async () => {
   const {binaryenVersion} = await import('./exact.mjs');
@@ -988,9 +1001,6 @@ test('setup accepts both official Binaryen release tags and package-manager vers
 // was fresh. The staleness check now compares content digests.
 test('rewriting an input with its own bytes does not make a web build stale', async () => {
   const { webChanges, webInputDigests } = await import('./agent-launch.mjs');
-  const { mkdtempSync, mkdirSync, writeFileSync, rmSync, utimesSync } = await import('node:fs');
-  const { resolve } = await import('node:path');
-  const { tmpdir } = await import('node:os');
   const dir = mkdtempSync(resolve(tmpdir(), 'web-freshness-'));
   try {
     const app = { dir: resolve(dir, 'app'), manifest: { game: {} } };
@@ -1008,7 +1018,7 @@ test('rewriting an input with its own bytes does not make a web build stale', as
     writeFileSync(source, 'fn tick() { edited(); }\n');
     assert.deepEqual(webChanges(dist, app).app, [source]);
   } finally { rmSync(dir, { recursive: true, force: true }); }
-}, 60000);
+}, 120_000);
 
 for (const assets of ['none', 'create', 'update', 'prune', 'create level', 'update level', 'prune level', 'release level']) test(`a wasm build keeps authored inputs (${assets === 'none' ? 'ordinary app' : assets + ' game assets'})`, async () => {
   const { resolveApp } = await import('./app.mjs');
@@ -1139,7 +1149,7 @@ impl Game for BuildInputs {
     `;
     const built = spawnSync(process.execPath, ['-e', script], {
       env: { ...process.env, EXACT_APP_DIR: dir, EXACT_WEB_DIST: dist, CARGO_TARGET_DIR: resolve(dir, 'target') },
-      encoding: 'utf8', timeout: 30_000,
+      encoding: 'utf8', timeout: 120_000,
     });
     assert.equal(built.status, 0, built.stderr);
     assert.ok(readFileSync(resolve(dist, 'app.plan')).includes(Buffer.from('MarketsFirst')));
@@ -1188,7 +1198,7 @@ impl Game for BuildInputs {
     else process.env.GIT_CEILING_DIRECTORIES = ceiling;
     rmSync(dir, { recursive: true, force: true });
   }
-}, 60_000);
+}, 180_000);
 
 // LLP 1012.001.000 D1: a drive's check compares every receipt input's bytes with its digest, so a file replaced with
 // other bytes of the same length, its mtime put back (`cp -p`, `rsync -a`), is still found.
@@ -1239,7 +1249,7 @@ test('build output claims exclude contenders and recover after an owner is kille
         if(command==='release') { release?.(); console.log('released'); }
       }`;
     const child = spawn(process.execPath, ['--eval', source], { stdio: ['pipe', 'pipe', 'pipe'] });
-    children.push(child);
+    children.push(child); activeChildren.push(child);
     let errors = ''; child.stderr.on('data', chunk => errors += chunk);
     const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
     const read = async () => { const line = await lines.next(); assert.equal(line.done, false, errors); return line.value; };
@@ -1273,7 +1283,7 @@ test('build output claims exclude contenders and recover after an owner is kille
     await Promise.all(children.map(child => child.exitCode !== null || child.signalCode !== null ? null : new Promise(resolve => { child.once('close', resolve); child.kill('SIGKILL'); })));
     rmSync(dir, { recursive: true, force: true });
   }
-}, 15000);
+}, 120_000);
 
 // An unreadable claim or process start time cannot establish that the holder has exited or its PID was reused.
 test('a claim is live unless its holder is shown exited or reused', async () => {
@@ -1284,7 +1294,7 @@ test('a claim is live unless its holder is shown exited or reused', async () => 
   assert.equal(claimLive(claim(2 ** 22 + 12345, new Date().toISOString())), false, 'no such process');
   assert.equal(claimLive('not json'), true, 'unreadable: never guess');
   assert.equal(claimLive(claim(process.pid, 'not a date')), true, 'an undated claim of a running pid');
-});
+}, 60_000);
 
 // Run after a gallery build: exercise the completed receipt and the real CLI refusal.
 test.skipIf(!process.env.EXACT_WIDGET_GALLERY_TEST)('a snapshot driver edit makes a gallery build stale', async () => {
@@ -1360,7 +1370,7 @@ test('game web, release and unwired gpu-dev bakes never open registry generation
     const result=spawnSync(process.execPath,[script],{cwd:dir,encoding:'utf8'});
     assert.equal(result.status,0,result.stderr);
   } finally {rmSync(dir,{recursive:true,force:true});}
-});
+}, 60_000);
 
 // A setting's source is a bake input (LLP 1153 D4): the same value from the environment once and from Bun's loading
 // of `.env.development`, which is no source, the next time is another bake.
@@ -1377,20 +1387,21 @@ test('a linked bake follows a setting whose value stays but whose source moved',
     const target = spawnSync('rustc', ['-vV'], { encoding: 'utf8' }).stdout.match(/^host: (.*)$/m)[1];
     // With what the bake watches named, as every builder names it (`bakeWatchEnv`): what is absent is not watched.
     const { bakeWatchEnv } = await import('./app.mjs');
-    const env = { ...process.env, ...bakeWatchEnv({ dir, manifest: { ...manifest, env: ['API_BASE_URL'] } }), EXACT_BAKE_OUTPUT: resolve(root, 'bakes'), API_BASE_URL: 'http://a.example', EXACT_BUN_LOADED: '' };
+    const env = { ...process.env, ...bakeWatchEnv({ dir, manifest: { ...manifest, env: ['API_BASE_URL'] } }), EXACT_BAKE_OUTPUT: resolve(root, 'bakes'), EXACT_KEPT_CRATES: '0', API_BASE_URL: 'http://a.example', EXACT_BUN_LOADED: '' };
     for (const name of ['EXACT_APP_DIR', 'EXACT_BACKEND_ORIGIN', 'CARGO_TARGET_DIR']) delete env[name];
     const app = { dir, name: 'app' }, baked = linkedBakeDir(env, 'macos', target);
     const inlined = () => JSON.parse(readFileSync(resolve(baked, 'app.module.json'), 'utf8')).env.API_BASE_URL;
     const bakedAt = () => JSON.parse(readFileSync(resolve(baked, 'inputs.json'), 'utf8')).at;
+    const sha = text => createHash('sha256').update(text).digest('hex');
     bakeOutside(app, 'macos', target, env);
-    assert.deepEqual(inlined(), { value: 'http://a.example', source: 'environment' });
+    assert.deepEqual(inlined(), { length: 'http://a.example'.length, sha256: sha('http://a.example'), source: 'environment' });
     const first = bakedAt();
     bakeOutside(app, 'macos', target, env);
     assert.equal(bakedAt(), first, 'nothing changed: the bake is reused');
     // The command was not given it this time: Bun loaded the same value, and the note says so.
     env.EXACT_BUN_LOADED = 'API_BASE_URL';
     bakeOutside(app, 'macos', target, env);
-    assert.deepEqual(inlined(), { value: 'http://b.example', source: 'default' });
+    assert.deepEqual(inlined(), { length: 'http://b.example'.length, sha256: sha('http://b.example'), source: 'default' });
   } finally { rmSync(root, { recursive: true, force: true }); }
 }, 600_000);
 

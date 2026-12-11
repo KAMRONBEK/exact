@@ -380,10 +380,16 @@ public final class ExactView: NSView {
             // A refused boot is terminal (LLP 1031 D8): the session says why
             // in `bootError`, and a layout does not ask again.
             if case .failed = session.state { return }
+            // Prime the resolved window span before boot so viewport units and
+            // `exactViewport()` see `windowSpan` on the first batch.
+            let bootScreen = resolvedScreen(for: size)
+            let primed = session.primeView(Runtime.ViewChange(screen: .some(bootScreen)),
+                                           fold: session.presenter.fold, displayScale: Double(scale))
             // An embedder's view boots the session at its first real size;
             // the standalone adapter booted it before the window showed.
             session.boot(size: size)
             guard session.booted else { return }
+            if primed { lastScreen = bootScreen }
         }
         var change = Runtime.ViewChange()
         let screen = resolvedScreen(for: size)
@@ -542,12 +548,24 @@ public final class ExactView: NSView {
         if window != nil {
             // Text editors can consume control chords before the responder chain.
             // Route declared commands first, scoped to this session's focused view.
-            shortcutMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp, .flagsChanged, .leftMouseDown, .leftMouseUp, .leftMouseDragged, .rightMouseDown, .rightMouseUp, .rightMouseDragged, .otherMouseUp, .otherMouseDragged]) { [weak self] event in
+            shortcutMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp, .flagsChanged, .leftMouseDown, .leftMouseUp, .leftMouseDragged, .rightMouseDown, .rightMouseUp, .rightMouseDragged, .otherMouseDown, .otherMouseUp, .otherMouseDragged, .mouseMoved, .scrollWheel, .magnify]) { [weak self] event in
                 guard let self else { return event }
                 #if EXACT_INSPECT
                 // Inspect mode's monitor has every event (InspectMac.swift): none is the app's.
                 if Inspect.on || InspectHost.draining { return event }
                 #endif
+                // A `focusout` a blur still owes, in any session (another's monitor may take the event
+                // first), goes before anything hears this event (`FocusEvents.deliverOwed`), and so does
+                // one a `focusout` handler's own blur owes; a few rounds, should a handler always blur.
+                var rounds = 0
+                while FocusEvents.owing > 0, rounds < 3 {
+                    rounds += 1
+                    for session in ExactApp.shared.sessions { session.presenter.focusEvents.deliverOwed() }
+                }
+                switch event.type {
+                case .otherMouseDown, .mouseMoved, .scrollWheel, .magnify: return event
+                default: break
+                }
                 // An early press in an editor no tracking took is released at its up, wherever it goes;
                 // its up while its down still bubbles waits for the down (LLP 1005).
                 if event.type == .leftMouseUp, self.session.presenter.releaseEarlyPress(event) { return nil }

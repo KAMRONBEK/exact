@@ -9,6 +9,7 @@ import { resolveApp } from '../../scripts/app.mjs';
 import { EXE } from '../../scripts/paths.mjs';
 import { leaveDialog } from '../web/navigation/dismissal.js';
 import { inertAncestor } from '../web/navigation/layers.js';
+mkdirSync(resolve(import.meta.dir, '../../target'), { recursive: true });
 
 // LLP 1063 D11: a popover closed by Escape, a click outside, `hidePopover` or `togglePopover` plays its
 // `-exact-exit-animation` on itself, shown in the top layer, while its `toggle` and focus return come at once.

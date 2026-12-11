@@ -167,6 +167,12 @@ function noteShared(method, id, say) {
   if (carriers > 1) say(`${method} "${id}": ${carriers} elements have that id; it names the first in tree order`);
 }
 
+let popoverOf;
+const popoverMode = (el) => {
+  if (popoverOf === undefined) popoverOf = Object.getOwnPropertyDescriptor(globalThis.HTMLElement?.prototype ?? {}, "popover")?.get ?? null;
+  return popoverOf && el instanceof HTMLElement ? popoverOf.call(el) : el?.popover;
+};
+
 // A dialog stays in the top layer during its authored exit. Its native close then returns focus and fires the event.
 export function modalCommand(element, id, method, say) {
   noteShared(method, id, say);
@@ -182,7 +188,7 @@ export function modalCommand(element, id, method, say) {
       element.showModal();
       syncDocumentScrollLock();
     } else say(`showModal "${id}" ignored: dialog is already open`);
-  } else if (element?.popover != null && element.getAttribute("role") === "alertdialog") {
+  } else if (popoverMode(element) != null && Element.prototype.getAttribute.call(element, "role") === "alertdialog") {
     if (method === "close") {
       element.hidePopover();
       syncDocumentScrollLock();

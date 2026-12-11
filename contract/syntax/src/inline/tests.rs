@@ -225,7 +225,9 @@ component Cell
     };
     assert!(matches!(&args[0], Expr::Binary(BinOp::Add, a, b, _)
         if matches!(**a, Expr::Binary(BinOp::Mul, ..)) && matches!(**b, Expr::Binary(BinOp::Mul, ..))));
-    assert!(expressions.iter().any(|e| matches!(e, Expr::Let { .. })));
+    assert!(expressions
+        .iter()
+        .any(|e| e.walk().any(|e| matches!(e, Expr::Let { .. }))));
     let clock = expressions
         .iter()
         .find(|e| call_count(e, "performanceNow") > 0)
@@ -245,6 +247,7 @@ fn expansion_refuses_a_file_without_a_component() {
             id: "analyze-no-component",
             message: "a file needs a component".into(),
             span: Span::point(1, 1),
+            related: Vec::new(),
         };
         assert_eq!(super::expand(&file).unwrap_err(), expected);
         assert_eq!(super::expand_mapped(&file).unwrap_err(), expected);
@@ -721,13 +724,23 @@ component Editor
     text draft
 ";
     let unnamed = src.replace(" navigationBack=\"back\"", "");
+    let templated = src.replace("column role=kind", "column role=`tab${\"panel\"}`");
+    let prop_template = src
+        .replace("Panel(kind=\"tabpanel\"", "Panel(kind=\"panel\"")
+        .replace("column role=kind", "column role=`tab${kind}`");
     let later = unnamed.replacen(
         "    main navigationKey=`${top(nav).id}`\n      for t in nav.tabs key=t.name\n        Panel",
         "    column\n      main navigationKey=`${top(nav).id}`\n        for t in nav.tabs key=t.name\n          Panel",
         1,
     );
     assert_ne!(later, unnamed);
-    for (source, panel_arms) in [(src, 1), (&unnamed, 1), (&later, 0)] {
+    for (source, panel_arms) in [
+        (src, 1),
+        (&unnamed, 1),
+        (&templated, 1),
+        (&prop_template, 1),
+        (&later, 0),
+    ] {
         let file = crate::parse(source).unwrap();
         let plain = super::expand(&file).unwrap();
         let (typed, errors) = super::expand_typed(&file);
@@ -850,30 +863,142 @@ fn child_task_computed_delay_resolves_derives_and_substitutes_props() {
     );
 }
 
+/// Every lifted action takes only the captures it reads, so a component's
+/// handlers do not carry its whole prop list at each use (expo/exact#3935).
 #[test]
-fn empty_body_same_component_callee_receives_captures_when_not_pruned() {
+fn lifted_actions_take_only_the_captures_they_read() {
     let parsed = crate::parse(
-        "component App\n  view\n    Child(x=1)\ncomponent Child\n  props\n    x: number\n  action noop\n  action go\n    noop()\n  view\n    button \"go\" press=go\n",
+        "component App\n  state n = 0\n  view\n    Child(x=n, y=n + 1)\n    Child(x=n * 2, y=n)\ncomponent Child\n  props\n    x: number\n    y: number\n  state seen = 0\n  action noop\n  action go\n    noop()\n    seen = y\n  view\n    button \"go\" press=go\n",
     )
     .unwrap();
     let expanded = super::expand(&parsed).unwrap();
-    let noop = expanded
-        .root
-        .actions
-        .iter()
-        .find(|a| a.name.starts_with("noop#"))
-        .unwrap();
-    let go = expanded
-        .root
-        .actions
-        .iter()
-        .find(|a| a.name.starts_with("go#"))
-        .unwrap();
-    assert_eq!(noop.params.len(), 1);
-    let crate::Stmt::Call { action, args, .. } = &go.body[0] else {
-        panic!("expected call to noop, got {:?}", go.body);
+    let actions = |prefix: &str| -> Vec<_> {
+        (expanded.root.actions.iter())
+            .filter(|a| a.name.starts_with(prefix))
+            .collect()
     };
-    assert_eq!(action, &noop.name);
-    assert_eq!(args.len(), 1, "empty-body callee must receive its capture");
-    assert!(matches!(&args[0], crate::Expr::Ident(n, _) if n == &noop.params[0].name));
+    let (noops, gos) = (actions("noop#"), actions("go#"));
+    assert_eq!((noops.len(), gos.len()), (2, 2));
+    for (noop, go) in noops.iter().zip(&gos) {
+        assert!(noop.params.is_empty(), "{:?}", noop.params);
+        assert_eq!(go.params.len(), 1, "only `y` is read: {:?}", go.params);
+        let crate::Stmt::Call { action, args, .. } = &go.body[0] else {
+            panic!("expected call to noop, got {:?}", go.body);
+        };
+        assert_eq!(action, &noop.name);
+        assert!(args.is_empty());
+    }
+}
+
+#[test]
+fn slot_name_taken_attaches_both_lines_and_merges_without_duplicates() {
+    // Two colliding names against `provide`, plus a fill rendered at two
+    // `children` nodes (must not duplicate related entries).
+    let src = "\
+component App
+  provide
+    a = \"app\"
+    b = \"app\"
+  view
+    Twice()
+      Group()
+
+component Twice
+  slot
+  view
+    column
+      children
+      children
+
+component Group
+  slot
+    a = \"own\"
+    b = \"own\"
+    c = \"own\"
+  view
+    children
+";
+    let file = crate::parse(src).unwrap();
+    let (_, errors) = super::expand_all(&file, false);
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    let err = &errors[0];
+    assert_eq!(err.id, "syntax-slot-name-taken");
+    assert_eq!(err.span.line, 7);
+    let pairs: Vec<(u32, &str)> = err
+        .related
+        .iter()
+        .map(|r| (r.span.line, r.note.as_str()))
+        .collect();
+    assert_eq!(
+        pairs,
+        vec![
+            (18, "`Group`'s `slot` lists `a` here"),
+            (3, "`App`'s `provide` supplies `a` here"),
+            (19, "`Group`'s `slot` lists `b` here"),
+            (4, "`App`'s `provide` supplies `b` here"),
+        ]
+    );
+    let rendered = err.to_string();
+    assert!(
+        rendered.contains("18:5: `Group`'s `slot` lists `a` here"),
+        "{rendered}"
+    );
+    assert!(
+        rendered.contains("3:5: `App`'s `provide` supplies `a` here"),
+        "{rendered}"
+    );
+
+    // A wrapper reached under two different suppliers merges both names and
+    // keeps every colliding `slot` line and supplier.
+    let merged_src = "\
+component App
+  view
+    column
+      SupplyA()
+      SupplyB()
+
+component SupplyA
+  provide
+    a = \"from-a\"
+  view
+    Wrap()
+
+component SupplyB
+  slot
+    b = \"from-b\"
+  view
+    children
+
+component Wrap
+  view
+    Group()
+
+component Group
+  slot
+    a = \"own\"
+    b = \"own\"
+  view
+    children
+";
+    let merged_src = merged_src.replace("SupplyB()", "SupplyB()\n        Wrap()");
+    let file = crate::parse(&merged_src).unwrap();
+    let (_, errors) = super::expand_all(&file, false);
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    let err = &errors[0];
+    assert_eq!(err.id, "syntax-slot-name-taken");
+    assert!(err.message.contains("lists `a`, `b`"), "{err}");
+    let pairs: Vec<(u32, &str)> = err
+        .related
+        .iter()
+        .map(|r| (r.span.line, r.note.as_str()))
+        .collect();
+    assert_eq!(
+        pairs,
+        vec![
+            (26, "`Group`'s `slot` lists `a` here"),
+            (10, "`SupplyA`'s `provide` supplies `a` here"),
+            (27, "`Group`'s `slot` lists `b` here"),
+            (16, "`SupplyB`'s `slot` supplies `b` here"),
+        ]
+    );
 }

@@ -122,6 +122,30 @@ pub struct HotkeyEvent {
     pub registration: Option<u64>,
 }
 
+/// An outside pointer button edge observed for `globalPointer` (LLP 1133.025 D3a),
+/// in LLP 1178 D2 screen coordinates.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PointerEdge {
+    /// `true` for press (`globalpointerdown`), `false` for release (`globalpointerup`).
+    pub down: bool,
+    /// Horizontal position in LLP 1178 D2 CSS screen coordinates.
+    pub screen_x: f64,
+    /// Vertical position in LLP 1178 D2 CSS screen coordinates.
+    pub screen_y: f64,
+    /// UI Events `MouseEvent.button` (`0` primary, `1` auxiliary/middle, `2` secondary, `3`/`4` X1/X2).
+    pub button: i32,
+    /// Whether Alt / Option was held during the edge.
+    pub alt_key: bool,
+    /// Whether Control was held during the edge.
+    pub ctrl_key: bool,
+    /// Whether Meta / Command / Windows key was held during the edge.
+    pub meta_key: bool,
+    /// Whether Shift was held during the edge.
+    pub shift_key: bool,
+    /// Monotonic timestamp in milliseconds.
+    pub time_stamp: f64,
+}
+
 /// What a desktop host keeps for every session of the process. Called on
 /// the loop's thread.
 pub trait Services {
@@ -140,6 +164,22 @@ pub trait Services {
     fn unregister_hotkey(&self, session: &str, id: &str, keys: &str);
     /// Whether `keys` could be registered now, keeping nothing.
     fn check_hotkey(&self, keys: &str) -> Result<(), Refusal>;
+    /// Start listen-only observation of outside pointer button presses and
+    /// releases for `session` (`globalPointer`, LLP 1133.025 D3a). Returns
+    /// `true` if the OS observer is active; `on_edge` may be called from a
+    /// background thread. Replacing `session`'s observer keeps one active hook.
+    fn start_global_pointer(
+        &self,
+        session: &str,
+        on_edge: Box<dyn Fn(PointerEdge) + Send + Sync>,
+    ) -> bool {
+        let _ = (session, on_edge);
+        false
+    }
+    /// Stop outside pointer button observation for `session`.
+    fn stop_global_pointer(&self, session: &str) {
+        let _ = session;
+    }
     /// Ask for the person's attention on the app's taskbar button or tile:
     /// `count` flashes when the author names a number, which takes the
     /// place of a critical request's flashing; `Err` says why nothing was

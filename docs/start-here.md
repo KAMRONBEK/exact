@@ -95,7 +95,9 @@ judge the look from that one. Windows uses ink by default, or CPU when the manif
 want checked or captured is a test's end; a drive takes any others (`resize`, `prefer …`, `screenshot`).
 To accept a lowering warning at one site, put `// exact-accept lower-symbol-alias` on the line
 immediately above the reported line, using the warning’s ID. Separate multiple IDs with spaces.
-Other sites still report that warning. Text builds show the first 20 ranked warnings after acceptance.
+Other sites still report that warning. A comment that accepts nothing (a misspelt ID, an ID with a
+`:` after it, a blank line between it and the warning) is itself a warning, `lower-accept-unused`.
+Text builds show the first 20 ranked warnings after acceptance.
 
 Create seam types once with `bun exact.mjs contract types app.contract -o app.contract.d.ts`.
 `contract build`, development web builds, and native development builds (`ios`,

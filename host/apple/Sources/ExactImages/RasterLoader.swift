@@ -295,7 +295,7 @@ final class RasterLoader: ImageLoader {
         switch want.poll() {
         case .pending:
             return
-        case .deferred, .ineligible:
+        case .deferred:
             item.want = nil
             liveWants.remove(viewID)
             interests[viewID] = item
@@ -994,8 +994,6 @@ final class RasterLoader: ImageLoader {
                 let state = exact_raster_status(id, item.request)
                 if state == 4 || reveal.hasStaged(item.request), take(viewID, &item, view) {
                     progress = true
-                } else if state == 108 {
-                    cancelRequest(item.request); item.request = 0; item.demand = nil; item.admissionDeferred = true; interests[viewID] = item
                 } else if state == 115, item.declines < Self.declineDelays.count,
                           let decode = item.decode, backend.declined(item.source, decode) {
                     // Cancelled now, so the core forgets the failed decode once
@@ -1448,7 +1446,7 @@ final class RasterLoader: ImageLoader {
     func setPaused(_ paused: Bool) {
         guard self.paused != paused, !destroyed else { return }
         // Paused, every request goes, and with them the pictures staged for them.
-        if paused { cancelReveal(reason: "paused"); reveal.stagedReady.removeAll() }; self.paused = paused
+        if paused { reveal.stagedReady.removeAll() }; self.paused = paused
         for key in interests.keys {
             if var item = interests[key] {
                 killWant(key, &item)

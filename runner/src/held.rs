@@ -337,6 +337,12 @@ impl Held {
         self.0.list.as_ref()
     }
 
+    /// Pointer identity of the backing cell (for fast unchanged-value checks).
+    #[inline]
+    pub(crate) fn ptr_eq(&self, other: &Held) -> bool {
+        Rc::ptr_eq(&self.0, &other.0)
+    }
+
     fn with(value: Value, compiled: Option<Bytes>) -> Held {
         Held(Rc::new(Inner {
             value: OnceCell::from(value),

@@ -711,6 +711,27 @@ impl Painter {
         if scene.view.is_none() {
             return;
         }
+        // An unclipped SVG's shapes can paint past its box into the port.
+        let mut unclipped_bounds = None;
+        if !clips && self.rows.recording() {
+            let origin = ts.pre_translate(content.rect.0, content.rect.1);
+            let space = origin.pre_concat(affine(scene.view.unwrap()));
+            let computed = island::blend_bounds(self, &scene.items, space, origin);
+            match computed {
+                Some(area)
+                    if area.2 > 0.0
+                        && area.3 > 0.0
+                        && [area.0, area.1, area.2, area.3]
+                            .iter()
+                            .all(|v| v.is_finite()) =>
+                {
+                    self.row_reach(area);
+                }
+                Some(_) => {}
+                None => self.row_refuse(),
+            }
+            unclipped_bounds = Some(computed);
+        }
         // Android's stream places pictures without a blend operator. Keep
         // the backdrop and every blended element in one CPU-rendered SVG.
         fn blends(item: &Item) -> bool {
@@ -727,7 +748,8 @@ impl Painter {
             let area = if clips {
                 Some(island::bounds(ts, content.rect))
             } else {
-                island::blend_bounds(self, &scene.items, space, origin)
+                unclipped_bounds
+                    .unwrap_or_else(|| island::blend_bounds(self, &scene.items, space, origin))
             };
             // Snap outward without clipping to the window: retained row pictures
             // also hold content that a later scroll can reveal.

@@ -602,8 +602,7 @@ impl Rewriter<'_> {
                             message: format!(
                                 "`{name}` is a shape declared in `{file}`, and this file's `{name}` is a `fn`; rename one, then name the shape in a `use` (LLP 1091 D1)"
                             ),
-                            span: *span,
-                        });
+                            span: *span, related: Vec::new() });
                     }
                     Ok(())
                 }
@@ -661,9 +660,26 @@ impl Rewriter<'_> {
                     otherwise,
                     ..
                 } => {
-                    self.expr(cond)?;
-                    self.stmts(then)?;
-                    self.stmts(otherwise)?;
+                    let (mut cond, mut then, mut otherwise) =
+                        (cond, then.as_mut_slice(), otherwise.as_mut_slice());
+                    loop {
+                        self.expr(cond)?;
+                        self.stmts(then)?;
+                        if let [Stmt::If {
+                            cond: next_cond,
+                            then: next_then,
+                            otherwise: next_otherwise,
+                            ..
+                        }] = otherwise
+                        {
+                            cond = next_cond;
+                            then = next_then.as_mut_slice();
+                            otherwise = next_otherwise.as_mut_slice();
+                        } else {
+                            self.stmts(otherwise)?;
+                            break;
+                        }
+                    }
                 }
                 Stmt::Match {
                     subject,
@@ -903,8 +919,7 @@ impl Rewriter<'_> {
                                 message: format!(
                                     "`{t}` beside a computed value is the animation's name or a keyword depending on the value when it runs, and `{t}` here is keyframes another file's `{t}` renamed; quote the name (`'{bare}'`) or name the keyframes otherwise (LLP 1091 D5)"
                                 ),
-                                span,
-                            });
+                                span, related: Vec::new() });
                         }
                     }
                 }

@@ -191,8 +191,8 @@ static BOOL blends(id filter) { return filter && !([filter isKindOfClass:NSStrin
 /// holds a paragraph's lines and draws nothing there
 static BOOL drawsText(CALayer *layer, UIView *view, BOOL inTextView) {
   if ([layer isKindOfClass:CATextLayer.class] || [view isKindOfClass:UILabel.class]) return YES;
+  if (gExactCoverage && [layer isKindOfClass:gExactCoverage]) return layer.contents != nil || layer.mask.contents != nil;
   if (gExactInk && [layer isKindOfClass:gExactInk]) return layer.contents != nil;
-  if (gExactCoverage && [view isKindOfClass:gExactCoverage]) return YES;
   return inTextView && layer.contents != nil;
 }
 
@@ -720,7 +720,7 @@ BOOL FeelRenderStart(NSString *mode) {
   gBackdropClass = NSClassFromString(@"CABackdropLayer");
   gPortalClass = NSClassFromString(@"CAPortalLayer");
   gExactInk = NSClassFromString(@"ExactKit.InkLayer");
-  gExactCoverage = NSClassFromString(@"ExactKit.CoverageImageView");
+  gExactCoverage = NSClassFromString(@"ExactKit.CoverageLayer");
   Class pending = NSClassFromString(@"FeelPendingWork");
   gPendingClass = [pending respondsToSelector:@selector(pending)] ? pending : nil;
   if ([mode isEqualToString:@"churn"]) {

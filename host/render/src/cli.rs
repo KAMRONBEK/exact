@@ -24,8 +24,9 @@ use super::*;
 /// `.gen/nodes.json` beside it (LLP 1048.007 D4): without either the run
 /// fails, naming the file. The plan rendered must be the one that build
 /// compiled (its `app.plan`, or the plan `build.mjs --plan` was given),
-/// with or without a bake's answers: for any other the run fails, naming
-/// both plans ([`files::same_plan`]).
+/// differing at most in a bake's answers or, when either plan was built
+/// without an `app.json`, in the app it names: for any other the run fails,
+/// naming both plans ([`files::same_plan`]).
 /// `--build` renders every location the plan declares `render=build`
 /// (`exact_web::document::build_locations`) and every page a build route's
 /// `pages=` source lists, and refuses a page whose render drew randomness:

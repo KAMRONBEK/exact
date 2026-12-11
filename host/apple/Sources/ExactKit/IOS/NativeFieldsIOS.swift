@@ -2,6 +2,11 @@
 #if os(iOS) || os(tvOS)
 import UIKit
 
+extension UIView {
+    @objc var hasKeyboardFocusRing: Bool { false }
+    @objc func restoreKeyboardFocusRing() {}
+}
+
 extension NodeView {
     /// CSS `outline-style: none` (LLP 1104 D6): Exact's ring stays off a
     /// focused button, pressable or `tabindex` box, whose author draws the
@@ -122,7 +127,13 @@ extension NodeView {
         #endif
         f.tintColor = fieldTint
         if emojiPickerChanged, f.isFirstResponder { f.reloadInputViews() }
-        if let value { writeValue(value, into: f) }
+        if let value {
+            #if os(iOS)
+            if headerSearch != nil { f.text = value } else { writeValue(value, into: f) }
+            #else
+            writeValue(value, into: f)
+            #endif
+        }
         applyPlaceholder(f); applyFieldName(f)
         // The web's `type` and `inputmode`, as UIKit spells them.
         let type = props["type"] ?? "text"

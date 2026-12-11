@@ -8,13 +8,57 @@ export function scrollFollowers(positionContexts, schedule = (fn, ms) => setTime
   // An explicit chat/log policy, not CSS overflow anchoring: keep the end
   // visible across resizing only while the reader is already there.
   const followedScrolls = new Map();
+  const docTarget = () =>
+    typeof globalThis.addEventListener === "function" ? globalThis : globalThis.document ?? null;
+  function documentTargets(el) {
+    const doc = el.ownerDocument ?? globalThis.document;
+    const out = [];
+    for (const node of [doc?.documentElement, doc?.scrollingElement, doc?.body, doc?.getElementById?.("exact-root")]) {
+      if (node && node !== el && !out.includes(node)) {
+        out.push(node);
+      }
+    }
+    return out;
+  }
+  function isDocPort(el, scroller) {
+    const doc = scroller.ownerDocument ?? globalThis.document;
+    return el === doc || el === globalThis || el === doc?.scrollingElement || el === doc?.documentElement || el === doc?.body;
+  }
+  function unbind(s) {
+    const t = s.target;
+    if (!t) return;
+    t.removeEventListener("scroll", s.scrolled);
+    t.removeEventListener("scrollend", s.ended);
+    t.removeEventListener("touchstart", s.touchStart);
+    t.removeEventListener("touchend", s.touchEnd);
+    t.removeEventListener("touchcancel", s.touchEnd);
+    t.removeEventListener("wheel", s.wheeled);
+    s.target = null;
+  }
+  function bind(s, target) {
+    if (s.target === target) return;
+    unbind(s);
+    s.touching = false;
+    s.userScrolling = false;
+    cancel(s.userQuiet);
+    s.userQuiet = null;
+    if (!target?.addEventListener) return;
+    target.addEventListener("scroll", s.scrolled, { passive: true });
+    target.addEventListener("scrollend", s.ended, { passive: true });
+    target.addEventListener("touchstart", s.touchStart, { passive: true });
+    target.addEventListener("touchend", s.touchEnd, { passive: true });
+    target.addEventListener("touchcancel", s.touchEnd, { passive: true });
+    target.addEventListener("wheel", s.wheeled, { passive: true });
+    s.target = target;
+  }
   function rememberScroll(s) {
-    s.top = s.el.scrollTop;
-    s.height = s.el.scrollHeight;
-    s.port = s.el.clientHeight;
+    const port = scrollPort(s.el);
+    s.top = port.scrollTop;
+    s.height = port.scrollHeight;
+    s.port = port.clientHeight;
     s.end = s.top >= s.height - s.port - 1;
   }
-  // A scroll the app makes (`scrollIntoView`, a `scrollTop` write) owns the
+  // A scroll the app makes (`scrollIntoView`, `scrollBy`, a `scrollTop` write) owns the
   // offset until it settles, as UIKit's `setContentOffset(_:animated:)` runs
   // on to its target: the follow moves nothing meanwhile, `scrollFollowEnd`
   // turning true included, and where the scroll rests decides whether the
@@ -35,14 +79,19 @@ export function scrollFollowers(positionContexts, schedule = (fn, ms) => setTime
     rememberScroll(s);
   }
   /** The followed scrollers an authored scroll of `el` (a scroller, or an element in them) moves, now owned by it. */
-  function own(el) {
+  function own(el, direct = false) {
     const owned = [];
     for (const s of [...followedScrolls.values()]) {
       if (!s.el.isConnected) {
         followScroll(s.el, false);
         continue;
       }
-      if (s.el === el || s.el.contains(el)) {
+      const page = pageScroller(s.el);
+      const port = page ? scrollPort(s.el) : s.el;
+      const hit = s.el === el
+        || (page && isDocPort(el, s.el))
+        || (!direct && (s.el.contains(el) || (page && port?.contains?.(el))));
+      if (hit) {
         s.owned ??= { quiet: null };
         quiet(s);
         owned.push(s);
@@ -50,37 +99,59 @@ export function scrollFollowers(positionContexts, schedule = (fn, ms) => setTime
     }
     return owned;
   }
-  function settleFollow(s) {
-    if (!s.el.isConnected) {
-      followScroll(s.el, false);
-      return;
-    }
-    // A reader above the end uses the browser's CSS scroll anchoring. Writing the remembered numeric offset here would
-    // undo its adjustment when content above the visible message changes, and writing during an active user scroll or
-    // rubber-band overscroll cancels native momentum
-    const max = Math.max(0, s.el.scrollHeight - s.el.clientHeight);
-    if (s.end && !s.owned && !s.touching && !s.userScrolling && s.el.scrollTop >= -0.5 && s.el.scrollTop <= max + 0.5) {
-      if (Math.abs(s.el.scrollTop - max) > 0.5) {
-        s.el.scrollTop = max;
-      }
-    }
-    rememberScroll(s);
+  function syncObservers(s, page) {
+    const docs = page ? documentTargets(s.el) : [];
+    const docsChanged = docs.length !== s.docs.length || docs.some((node, i) => node !== s.docs[i]);
     // Listing the rows costs as many as the scroller holds, so they are listed again only once its child list has
     // changed, where an observer reports that (each commit settles, a keystroke's included).
     s.listChanged ||= !s.list || s.list.takeRecords().length > 0;
-    if (!s.listChanged) {
+    if (!s.listChanged && !docsChanged) {
       return;
     }
-    s.listChanged = false;
-    const children = [...s.el.children];
-    if (children.length !== s.children.length || children.some((el, i) => el !== s.children[i])) {
+    let children = s.children;
+    let childrenChanged = false;
+    if (s.listChanged) {
+      s.listChanged = false;
+      children = [...s.el.children];
+      childrenChanged = children.length !== s.children.length || children.some((el, i) => el !== s.children[i]);
+    }
+    if (childrenChanged || docsChanged) {
       s.observer.disconnect();
       s.observer.observe(s.el);
       for (const child of children) {
         s.observer.observe(child);
       }
+      for (const node of docs) {
+        if (!children.includes(node)) {
+          s.observer.observe(node);
+        }
+      }
       s.children = children;
+      s.docs = docs;
     }
+  }
+  function settleFollow(s) {
+    if (!s.el.isConnected) {
+      followScroll(s.el, false);
+      return;
+    }
+    const page = pageScroller(s.el);
+    if (page !== s.page) {
+      s.page = page;
+      bind(s, page ? docTarget() : s.el);
+    }
+    const port = scrollPort(s.el);
+    // A reader above the end uses the browser's CSS scroll anchoring. Writing the remembered numeric offset here would
+    // undo its adjustment when content above the visible message changes, and writing during an active user scroll or
+    // rubber-band overscroll cancels native momentum
+    const max = Math.max(0, port.scrollHeight - port.clientHeight);
+    if (s.end && !s.owned && !s.touching && !s.userScrolling && port.scrollTop >= -0.5 && port.scrollTop <= max + 0.5) {
+      if (Math.abs(port.scrollTop - max) > 0.5) {
+        port.scrollTop = max;
+      }
+    }
+    rememberScroll(s);
+    syncObservers(s, page);
   }
   function followScroll(el, enabled) {
     const old = followedScrolls.get(el);
@@ -88,12 +159,7 @@ export function scrollFollowers(positionContexts, schedule = (fn, ms) => setTime
       if (old && !enabled) {
         old.observer.disconnect();
         old.list?.disconnect();
-        el.removeEventListener("scroll", old.scrolled);
-        el.removeEventListener("scrollend", old.ended);
-        el.removeEventListener("touchstart", old.touchStart);
-        el.removeEventListener("touchend", old.touchEnd);
-        el.removeEventListener("touchcancel", old.touchEnd);
-        el.removeEventListener("wheel", old.wheeled);
+        unbind(old);
         if (old.owned) {
           cancel(old.owned.quiet);
         }
@@ -102,8 +168,11 @@ export function scrollFollowers(positionContexts, schedule = (fn, ms) => setTime
       }
       return;
     }
+    const page = pageScroller(el);
     const s = {
       el,
+      page,
+      target: null,
       top: 0,
       height: 0,
       port: 0,
@@ -113,6 +182,7 @@ export function scrollFollowers(positionContexts, schedule = (fn, ms) => setTime
       userScrolling: false,
       userQuiet: null,
       children: [],
+      docs: [],
       list: null,
       listChanged: true
     };
@@ -136,43 +206,50 @@ export function scrollFollowers(positionContexts, schedule = (fn, ms) => setTime
     // notification is allowed to change whether the reader follows the end, except
     // when the reader clearly scrolled upward away from the end
     s.observed = () => {
-      if (el.scrollTop < s.top - 1) {
+      const port = scrollPort(s.el);
+      if (port.scrollTop < s.top - 1 && port.scrollTop < port.scrollHeight - port.clientHeight - 1) {
         s.end = false;
-        s.top = el.scrollTop;
+        s.top = port.scrollTop;
         return;
       }
-      if (el.scrollHeight === s.height && el.clientHeight === s.port) {
+      if (port.scrollHeight === s.height && port.clientHeight === s.port) {
         rememberScroll(s);
       }
     };
+    const ignoreDocEvent = (event) => s.page && (!pageScroller(s.el) || event && !isDocumentScroll(event));
     // Only a move renews an authored scroll's quiet interval: a commit that
     // moves nothing does not hold the follow off.
-    s.scrolled = () => {
+    s.scrolled = (event) => {
+      if (ignoreDocEvent(event)) {
+        return;
+      }
       if (s.owned) {
         quiet(s);
       }
       s.observed();
     };
-    s.ended = () => {
+    s.ended = (event) => {
+      if (ignoreDocEvent(event)) {
+        return;
+      }
       s.userScrolling = false;
       cancel(s.userQuiet);
       s.userQuiet = null;
       release(s);
     };
-    s.touchStart = () => { s.touching = true; };
+    s.touchStart = () => { if (!s.page || pageScroller(s.el)) s.touching = true; };
     s.touchEnd = () => { s.touching = false; };
-    s.wheeled = () => markUserScroll();
+    s.wheeled = () => { if (!s.page || pageScroller(s.el)) markUserScroll(); };
     s.observer = new ResizeObserver(() => {
       settleFollow(s);
       positionContexts();
     });
+    s.docs = page ? documentTargets(el) : [];
     s.observer.observe(el);
-    el.addEventListener("scroll", s.scrolled, { passive: true });
-    el.addEventListener("scrollend", s.ended, { passive: true });
-    el.addEventListener("touchstart", s.touchStart, { passive: true });
-    el.addEventListener("touchend", s.touchEnd, { passive: true });
-    el.addEventListener("touchcancel", s.touchEnd, { passive: true });
-    el.addEventListener("wheel", s.wheeled, { passive: true });
+    for (const node of s.docs) {
+      s.observer.observe(node);
+    }
+    bind(s, page ? docTarget() : el);
     followedScrolls.set(el, s);
   }
   return {
@@ -206,6 +283,7 @@ export const isDocumentScroll = (event) => {
   return t === doc || t === globalThis || t === doc?.scrollingElement || t === doc?.documentElement;
 };
 
+const SCROLL_LOCK = true;
 let scrollLocked = false;
 let lockedScroll = null;
 let lockWatchInstalled = false;
@@ -215,7 +293,7 @@ let lockedActive = [];
 let clippedEls = new Set();
 
 /** Whether `scroll document` is currently locked behind a modal or inert layer. */
-export const isDocumentScrollLocked = () => scrollLocked;
+export const isDocumentScrollLocked = () => SCROLL_LOCK && scrollLocked;
 
 // The open modals: of the document's dialogs and alertdialogs, those open now. Each lock asks each of them, so one that
 // opens or arrives with no attribute written (a popover shown, an open dialog moved in) is found as a query finds it.
@@ -265,22 +343,20 @@ const openModals = () => {
   return open.sort(inTreeOrder);
 };
 
-function canScrollInDirection(node, oy, ox, rtl, dx, dy) {
+function canScrollAxis(offset, max, rev, delta) {
+  const pos = rev ? -offset : offset;
+  return (rev ? delta < 0 : delta > 0) ? pos > 0 : pos < max - 1;
+}
+
+function canScrollInDirection(node, oy, ox, revX, revY, dx, dy) {
   const canY = (oy === "auto" || oy === "scroll") && node.scrollHeight > node.clientHeight + 1;
   const canX = (ox === "auto" || ox === "scroll") && node.scrollWidth > node.clientWidth + 1;
   if (!canY && !canX) return false;
   if (dx === null || dy === null || (dx === 0 && dy === 0)) return true;
   if (Math.abs(dy) >= Math.abs(dx)) {
-    if (!canY) return false;
-    return dy > 0 ? node.scrollTop > 0 : node.scrollTop + node.clientHeight < node.scrollHeight - 1;
+    return canY && canScrollAxis(node.scrollTop, node.scrollHeight - node.clientHeight, revY, dy);
   }
-  if (!canX) return false;
-  const maxLeft = node.scrollWidth - node.clientWidth;
-  if (rtl) {
-    const left = Math.abs(node.scrollLeft);
-    return dx < 0 ? left > 0 : left < maxLeft - 1;
-  }
-  return dx > 0 ? node.scrollLeft > 0 : node.scrollLeft < maxLeft - 1;
+  return canX && canScrollAxis(node.scrollLeft, node.scrollWidth - node.clientWidth, revX, dx);
 }
 
 function resolveLockedScrollChain(target, modals) {
@@ -298,7 +374,11 @@ function resolveLockedScrollChain(target, modals) {
       const style = getComputedStyle(node);
       const oy = style.overflowY, ox = style.overflowX;
       if (oy === "auto" || oy === "scroll" || ox === "auto" || ox === "scroll") {
-        chain.push({ node, oy, ox, rtl: style.direction === "rtl" });
+        // Reversed flex axes and RTL start at 0 and scroll into negative offsets; RTL + row-reverse cancel out.
+        const flex = !!style.display?.endsWith("flex");
+        const revX = (style.direction === "rtl") !== (flex && style.flexDirection === "row-reverse");
+        const revY = flex && style.flexDirection === "column-reverse";
+        chain.push({ node, oy, ox, revX, revY });
       }
     }
     node = node.parentElement;
@@ -309,7 +389,7 @@ function resolveLockedScrollChain(target, modals) {
 function hasLiveInnerScroller(chain, dx, dy) {
   if (chain === "range") return true;
   for (const entry of chain) {
-    if (canScrollInDirection(entry.node, entry.oy, entry.ox, entry.rtl, dx, dy)) return true;
+    if (canScrollInDirection(entry.node, entry.oy, entry.ox, entry.revX, entry.revY, dx, dy)) return true;
   }
   return false;
 }
@@ -400,6 +480,7 @@ function onLayerChange(event) {
  * modal sheet, or `inert` subtree covers the live document scroller, preserving
  * scroll position and desktop scrollbar gutter without an extra prop. */
 export function syncDocumentScrollLock(live, { restore = true } = {}) {
+  if (!SCROLL_LOCK) return;
   const doc = globalThis.document, docEl = doc?.documentElement;
   if (!docEl || globalThis.__exactRender) return;
   const active = live ?? (docEl.hasAttribute("data-scrolldocument") && typeof doc.querySelectorAll === "function"

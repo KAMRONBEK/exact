@@ -28,6 +28,7 @@ fn empty_env<'a>(plan: &'a Plan, strings: &'a crate::vm::Strings) -> Env<'a> {
         failed_mutations: &[],
         store_dependent_derives: &[],
         store_dependent_resources: (&[]).into(),
+        child_derives: None,
     }
 }
 

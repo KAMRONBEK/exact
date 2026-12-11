@@ -52,6 +52,7 @@ mod delivery;
 pub mod desktop_access;
 mod device;
 mod display_frame;
+mod display_frames;
 pub mod drag_out;
 #[cfg(test)]
 mod drag_out_mouse_tests;
@@ -114,6 +115,7 @@ mod windows_field;
 pub use display_frame::PanelImage;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub use display_frame::SubmittedFrame;
+pub use display_frames::{next_vblank, DisplayKind};
 #[path = "content_region/presenter.rs"]
 mod content_region;
 #[cfg(test)]
@@ -250,6 +252,8 @@ pub struct Presenter<D: DataSource> {
     timer_observations: Option<(bool, bool, bool)>,
     idle_timer_retry: bool,
     pub(crate) surfaces: crate::surfaces::Surfaces,
+    /// The display loop's frames, where a host records them (`display_frames.rs`).
+    display_frames: Option<crate::frame_health::display::Display>,
     module: Option<crate::delivery::Module>,
     painted: bool,
     /// Nothing shows the session, so its data module activates with no
@@ -301,6 +305,8 @@ pub struct Presenter<D: DataSource> {
     pub(crate) focus: Option<ViewId>,
     /// A focus command selected a node before its first presented layout.
     pub(crate) focus_reveal: Option<exact_kernel::NodeKey>,
+    /// `scrollIntoView` requests waiting for their target's first acknowledged frame.
+    pub(crate) pending_scroll_reveals: Vec<reveal::PendingScrollReveal>,
     pub(crate) focus_prevented_scroll: Option<ViewId>,
     /// What was typed into a menu in its last half second (`tabs.rs`).
     type_ahead: exact_kernel::TypeAhead,
@@ -396,6 +402,8 @@ pub struct Presenter<D: DataSource> {
     access_boxes_serial: u64,
     /// The fields `rangeFrame` reads, as painted beside `boxes`.
     ranges: std::rc::Rc<range_frame::Painted>,
+    /// Per-presentation-epoch cache of resolved `svg` hit scenes (`svg_hit.rs`).
+    svg_hit_cache: std::cell::RefCell<svg_hit::HitSceneCache>,
     pub(crate) dirty: bool,
     /// Unpresented picture damage left behind by a geometry-only or non-window
     /// paint; keeps `dirty()` true without forcing repeated `boxes()` walks.
@@ -406,6 +414,8 @@ pub struct Presenter<D: DataSource> {
     pub(crate) scheme: (Option<bool>, bool),
     /// The device's settings as its shell last told them (LLP 1115.001 D3.1).
     device: Option<Device>,
+    /// A refused device report waiting to be retried when sent again or when the window moves.
+    pending_device: Option<Device>,
     #[cfg(any(target_os = "android", test))]
     fine_pointer: device::FinePointer,
     text_scale: f32,
@@ -468,6 +478,9 @@ pub struct Presenter<D: DataSource> {
     fragment_seen: u64,
     fragment_anchor: Option<(ViewId, u64)>,
     person_scrolls: u64,
+    /// The commits finished, for a test that counts the work an input costs.
+    #[cfg(test)]
+    finished_commits: usize,
     /// Smooth element reveals under way (`glide.rs`).
     glides: glide::Glides,
     /// Zoomable scroll containers' zooms and the double tap (`zoom.rs`).
@@ -714,6 +727,7 @@ impl<D: DataSource> Presenter<D> {
             hosts: 0,
             focus: None,
             focus_reveal: None,
+            pending_scroll_reveals: Vec::new(),
             focus_prevented_scroll: None,
             type_ahead: Default::default(),
             focus_state: Default::default(),
@@ -773,6 +787,7 @@ impl<D: DataSource> Presenter<D> {
             boxes_serial: 0,
             access_boxes_serial: 0,
             ranges: Default::default(),
+            svg_hit_cache: Default::default(),
             dirty: true,
             picture_dirty: false,
             image_paint_pending: false,
@@ -787,6 +802,7 @@ impl<D: DataSource> Presenter<D> {
             timer_observations: cfg!(target_os = "android").then_some((false, false, true)),
             scheme: (None, false),
             device: None,
+            pending_device: None,
             #[cfg(any(target_os = "android", test))]
             fine_pointer: Default::default(),
             text_scale: 1.0,
@@ -803,6 +819,7 @@ impl<D: DataSource> Presenter<D> {
             bars: Default::default(),
             access: Default::default(),
             surfaces: Default::default(),
+            display_frames: None,
             module: None,
             painted: false,
             unshown: false,
@@ -831,6 +848,8 @@ impl<D: DataSource> Presenter<D> {
             fragment_seen: 0,
             fragment_anchor: None,
             person_scrolls: 0,
+            #[cfg(test)]
+            finished_commits: 0,
             glides: Default::default(),
             zooms: Default::default(),
             focus_start: None,
@@ -960,17 +979,7 @@ impl<D: DataSource> Presenter<D> {
 
     /// The viewport changed.
     pub fn resize_scaled(&mut self, width: f32, height: f32, scale: f32) -> Option<String> {
-        if !scale.is_finite() || scale <= 0.0 {
-            return Some("display scale must be finite and positive".into());
-        }
-        #[cfg(target_os = "android")]
-        if self.text.borrow_mut().set_advance_density(scale) {
-            self.host.runner_mut().kernel_mut().remeasure_text();
-        }
-        self.brush.scale = scale;
-        self.dirty = true;
-        let told = self.host.set_display_scale(f64::from(scale));
-        told.or(self.resize(width, height))
+        self.resize_scaled_at(width, height, Some(scale), None).1
     }
 
     /// A display needs another animation or GPU canvas frame.
@@ -980,11 +989,7 @@ impl<D: DataSource> Presenter<D> {
 
     /// The viewport changed.
     pub fn resize(&mut self, width: f32, height: f32) -> Option<String> {
-        let error = self.host.resize(width, height);
-        if error.is_some() {
-            return error;
-        }
-        self.finish_resize(width, height)
+        self.resize_scaled_at(width, height, None, None).1
     }
 
     /// After anything that may have committed: images follow the tree,
@@ -998,6 +1003,10 @@ impl<D: DataSource> Presenter<D> {
     }
 
     fn finish_commit(&mut self) -> Option<String> {
+        #[cfg(test)]
+        {
+            self.finished_commits += 1;
+        }
         self.host.acts.sync_dispatch += 1;
         let error = self.service_commit();
         self.drag_committed();

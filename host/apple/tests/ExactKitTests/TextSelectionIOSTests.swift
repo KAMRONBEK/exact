@@ -1273,6 +1273,44 @@ final class TextSelectionIOSTests: XCTestCase {
         _ = second
     }
 
+    /// A box that clips with its layer's radius over its top corners alone cuts the shared selection surface at
+    /// those corners, not at the square ones below, and along Apple's curve where the layer draws it.
+    func testARadiusOverSomeCornersCutsTheSelectionOnlyThere() throws {
+        let rect = CGRect(x: 0, y: 0, width: 100, height: 100), top = [CGSize(width: 18, height: 18), CGSize(width: 18, height: 18), .zero, .zero]
+        // Along the top edge, inside a circle of the radius but not yet inside Apple's curve, which leaves the side
+        // further from the corner: about a seventh of a point from each
+        let curve = CornerShape.continuous.outline(rect, top), circle = BorderPaint.roundedRect(rect, top)
+        let probe = CGPoint(x: 15.8, y: 0.28)
+        XCTAssertTrue(circle.contains(probe))
+        XCTAssertFalse(curve.contains(probe))
+        for continuous in [false, true] {
+            var clipping: [String: Any] = ["overflow_x": "hidden", "overflow_y": "hidden", "border_radius_top_left": 18.0, "border_radius_top_right": 18.0]
+            if continuous { clipping["corner_shape"] = ["apple", "apple", "apple", "apple"] }
+            let p = mounted([
+                box(1, style: ["user_select": "text"]),
+                text(2, "First line"),
+                box(3, style: clipping),
+                text(4, "Clipped"),
+                ["op": "children", "id": 3, "ids": [4]],
+                ["op": "children", "id": 1, "ids": [2, 3]], ["op": "roots", "ids": [1]],
+                frame(1, 0, h: 220, w: 300), frame(2, 10, x: 10, w: 280),
+                frame(3, 60, h: 100, x: 10, w: 100), frame(4, 0, h: 100, x: 0, w: 100),
+            ])
+            let clip = try node(p, 3)
+            clip.layer.displayIfNeeded()
+            XCTAssertNil(clip.layer.mask)
+            XCTAssertEqual(clip.layer.maskedCorners, [.layerMinXMinYCorner, .layerMaxXMinYCorner])
+            XCTAssertEqual(clip.layer.cornerCurve, continuous ? .continuous : .circular)
+            let input = p.selectionHost.install(try node(p, 2))
+            let doc = try XCTUnwrap(input.document)
+            XCTAssertTrue(input.selectAllDocument())
+            let visible = try XCTUnwrap((doc.surface.layer.mask as? CAShapeLayer)?.path)
+            let shown = [CGPoint(x: 1, y: 1), CGPoint(x: 99, y: 1), CGPoint(x: 99, y: 99), CGPoint(x: 1, y: 99), probe]
+                .map { visible.contains(clip.convert($0, to: doc.surface)) }
+            XCTAssertEqual(shown, [false, false, true, true, !continuous], "continuous: \(continuous)")
+        }
+    }
+
     /// expo/exact#2001: a paragraph inside a nested horizontal scroll stays on its
     /// own view for hit testing even while an enclosing shared document has an
     /// active selection, so swiping the code block reaches the nested UIScrollView
@@ -1409,16 +1447,12 @@ final class TextSelectionIOSTests: XCTestCase {
 
         // Case C: enclosing `user-select="all"` preserves atomic range across nested scroller in BOTH directions while keeping scroller hit-testing local.
         let pAll = mounted([
-            box(1, style: ["user_select": "all"]),
-            text(2, "Intro sentence."),
+            box(1, style: ["user_select": "all"]), text(2, "Intro sentence."),
             box(4, style: ["overflow_x": "auto", "overflow_y": "hidden"]),
             text(5, "const payload = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];", style: ["white_space": "pre"]),
-            ["op": "children", "id": 4, "ids": [5]],
-            ["op": "children", "id": 1, "ids": [2, 4]], ["op": "roots", "ids": [1]],
-            frame(1, 0, h: 200, w: 360),
-            frame(2, 10, h: 24, x: 16, w: 328),
-            frame(4, 50, h: 40, x: 16, w: 200),
-            frame(5, 0, h: 30, x: 0, w: 500),
+            ["op": "children", "id": 4, "ids": [5]], ["op": "children", "id": 1, "ids": [2, 4]], ["op": "roots", "ids": [1]],
+            frame(1, 0, h: 200, w: 360), frame(2, 10, h: 24, x: 16, w: 328),
+            frame(4, 50, h: 40, x: 16, w: 200), frame(5, 0, h: 30, x: 0, w: 500),
             ["op": "content", "id": 4, "w": 500.0, "h": 40.0],
         ])
         let ownerAll = try node(pAll, 1), p1All = try node(pAll, 2), scrollerAll = try node(pAll, 4), codeAll = try node(pAll, 5)
@@ -1427,25 +1461,34 @@ final class TextSelectionIOSTests: XCTestCase {
         XCTAssertTrue(pAll.selectionHost.text(for: p1All)?.selectedText.contains("const payload") == true, "user-select=all still selects atomically across nested scroller")
         XCTAssertTrue(pAll.textSelection.hasSelection(in: codeAll))
         let hitAll = try XCTUnwrap(ownerAll.hitTest(CGPoint(x: 40, y: 65), with: event))
-        XCTAssertTrue(hitAll === codeAll, "user-select=all must not route nested scroller touches out to outer surface")
-        XCTAssertTrue(hitAll.isDescendant(of: scrollViewAll))
-        XCTAssertFalse(pAll.textSelection.routesToSurface(codeAll))
-        XCTAssertFalse(pAll.textSelection.owns(codeAll))
+        XCTAssertTrue(hitAll === codeAll && hitAll.isDescendant(of: scrollViewAll), "user-select=all must not route nested scroller touches out to outer surface")
+        XCTAssertFalse(pAll.textSelection.routesToSurface(codeAll) || pAll.textSelection.owns(codeAll))
         // Reverse direction: starting selection inside the nested scroller still promotes to the full user-select="all" element.
         pAll.textSelection.clear()
         _ = try XCTUnwrap(pAll.selectionHost.selectWord(in: codeAll, at: try point(in: codeAll, of: "payload")))
         XCTAssertTrue(pAll.selectionHost.text(for: codeAll)?.selectedText.contains("Intro sentence.") == true, "selecting inside nested scroller under user-select=all selects enclosing element")
-        XCTAssertTrue(pAll.textSelection.hasSelection(in: p1All))
-        XCTAssertTrue(pAll.textSelection.hasSelection(in: codeAll))
+        XCTAssertTrue(pAll.textSelection.hasSelection(in: p1All) && pAll.textSelection.hasSelection(in: codeAll))
         XCTAssertTrue(ownerAll.hitTest(CGPoint(x: 40, y: 65), with: event) === codeAll, "nested scroller stays local after reverse-direction user-select=all")
     }
 
+    func testSelectionSurfaceCoversNegativeCoordinatesOfReversedScroller() throws {
+        let p = mounted([
+            box(1, style: ["user_select": "text", "overflow_x": "auto", "overflow_y": "auto"]),
+            text(2, "Reversed text"), text(3, "Second line"),
+            ["op": "children", "id": 1, "ids": [2, 3]], ["op": "roots", "ids": [1]],
+            frame(1, 0, h: 100, w: 200), ["op": "content", "id": 1, "x": -200.0, "y": -140.0, "w": 400.0, "h": 240.0],
+            frame(2, -120, h: 30, x: -180, w: 160), frame(3, -80, h: 30, x: -180, w: 160),
+        ])
+        let owner = try node(p, 1), para = try node(p, 2)
+        _ = try XCTUnwrap(p.selectionHost.selectWord(in: para, at: try point(in: para, of: "Reversed")))
+        let surface = try XCTUnwrap(owner.container.subviews.first { $0 is SelectionSurface })
+        XCTAssertEqual(surface.frame, CGRect(x: -200, y: -140, width: 400, height: 240))
+        XCTAssertTrue(surface.frame.contains(para.frame), "reversed-overflow paragraph lies inside the selection surface")
+    }
 }
 /// A touch on `hit` whose phase a test ends: UIKit's end of it never reached the observers.
 private final class EndingTouch: UITouch {
-    let hit: UIView
-    var point: CGPoint?
-    var lifted = false
+    let hit: UIView; var point: CGPoint?; var lifted = false
     init(_ hit: UIView) { self.hit = hit; super.init() }
     override var view: UIView? { hit }
     override var window: UIWindow? { hit.window }

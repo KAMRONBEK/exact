@@ -78,6 +78,20 @@ fn compile_with_forma(name: &str, forma: &str, source: &str) -> Vec<u8> {
     contract::bake(plan, ()).unwrap().encode()
 }
 
+/// Compile without baking, for tests that exercise runtime rollback against a
+/// narrow fact enum that `contract::bake` refuses.
+fn compile_unbaked_with_forma(name: &str, forma: &str, source: &str) -> Vec<u8> {
+    let dir = crate::TestDir::new(name);
+    std::fs::write(dir.join("app.forma"), forma).unwrap();
+    std::fs::write(dir.join("app.contract"), source).unwrap();
+    let plan = contract::compile_path(&dir.join("app.contract")).unwrap();
+    assert!(
+        contract::bake(plan.clone(), ()).is_err(),
+        "narrow fact enum fixture must be refused by bake"
+    );
+    plan.encode()
+}
+
 fn boot(bytes: &[u8]) -> Presenter<()> {
     let (mut p, error) = Presenter::boot_with(
         bytes,
@@ -386,7 +400,7 @@ fn a_refused_prefer_leaves_every_fact_and_substitute_as_it_was() {
 #[test]
 fn a_refused_pointer_enum_commit_rolls_back_every_earlier_group() {
     use serde_json::json;
-    let bytes = compile_with_forma(
+    let bytes = compile_unbaked_with_forma(
         "exact-painted-prefer-pointer-enum",
         FORMA_BASE,
         &fixture_source(r#"enum<"fine">"#),
@@ -1264,7 +1278,7 @@ component App
   view
     text `${v.pointer}|${v.hover}|${v.anyPointer.join(",")}|${v.anyHover}` testId="vp"
 "#;
-    let bytes = compile_with_forma("exact-painted-prefer-any-input", FORMA_BASE, source);
+    let bytes = compile_unbaked_with_forma("exact-painted-prefer-any-input", FORMA_BASE, source);
     let mut p = boot(&bytes);
     handle(&mut p, r#"{"op":"tree"}"#);
     assert_eq!(tree_text(&p, "vp"), "fine|hover|fine|hover");

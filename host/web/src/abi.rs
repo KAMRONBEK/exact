@@ -54,6 +54,8 @@ pub struct Bridge<D: DataSource> {
     live_clock: Option<fn() -> f64>,
     /// The page's scheme (`"http:"` or `"https:"`), set before boot for slashless links.
     page_protocol: Option<&'static str>,
+    /// Whether `data_ready` failed module activation on the live host.
+    activation_failed: bool,
     input: Vec<u8>,
     output: Vec<u8>,
 }
@@ -89,6 +91,7 @@ impl<D: DataSource> Bridge<D> {
             pan: crate::pan_velocity::PanVelocity::new(),
             live_clock: None,
             page_protocol: None,
+            activation_failed: false,
             input: Vec::new(),
             output: Vec::new(),
         }
@@ -239,15 +242,22 @@ impl<D: DataSource> Bridge<D> {
             .host
             .as_mut()
             .map_or_else(|| exact_runner::json::error("not booted"), Host::data_ready);
+        if serde_json::from_str::<serde_json::Value>(&batch)
+            .ok()
+            .and_then(|v| v["error"].as_str().map(|s| s.starts_with("module: ")))
+            .unwrap_or(false)
+        {
+            self.activation_failed = true;
+        }
         self.emit(batch)
     }
 
     /// The input concatenates plan, pairing receipt, and browser environment id.
     /// The JS loader prepares that private environment before this synchronous swap.
-    /// Requests in flight refuse it unless `let_go` (the dev loop's, LLP 1007 §6):
+    /// Requests in flight or waiting sends refuse it unless `let_go` (the dev loop's, LLP 1007 §6):
     /// then it boots carrying state as [`Self::boot_plan`] does.
     pub fn boot_module(&mut self, lengths: [usize; 3], admitted: D, let_go: bool) -> u32 {
-        if !let_go && self.requests_pending() != 0 {
+        if !let_go && self.holds_replacement() != 0 {
             return self.refuse(
                 "module replacement waits for in-flight requests to settle; retry the update",
             );
@@ -338,6 +348,7 @@ impl<D: DataSource> Bridge<D> {
         });
         match booted {
             Ok((host, batch)) => {
+                self.activation_failed = false;
                 let batch = Host::ending(self.host.replace(host), batch);
                 self.give_clock();
                 self.emit(batch)
@@ -385,6 +396,7 @@ impl<D: DataSource> Bridge<D> {
         });
         match booted {
             Ok((host, batch)) => {
+                self.activation_failed = false;
                 let batch = Host::ending(self.host.replace(host), batch);
                 self.give_clock();
                 self.emit(batch)
@@ -1218,6 +1230,18 @@ macro_rules! host {
         #[no_mangle]
         pub extern "C" fn exact_route_match(len: u32) -> u32 {
             EXACT_BRIDGE.with(|b| b.borrow().route_matches(len as usize))
+        }
+
+        /// Whether `view` is the root route of a three-column split (LLP 1127 D1).
+        #[no_mangle]
+        pub extern "C" fn exact_stack_split_triple(view: u32) -> u32 {
+            EXACT_BRIDGE.with(|b| b.borrow().stack_split_triple(view))
+        }
+
+        /// Whether `view` is the middle column of a three-column split (LLP 1127 D1).
+        #[no_mangle]
+        pub extern "C" fn exact_stack_split_middle(view: u32) -> u32 {
+            EXACT_BRIDGE.with(|b| b.borrow().stack_split_middle(view))
         }
 
         /// A request's outcome (LLP 1016 D2): `kind` 0 response / 1 network /

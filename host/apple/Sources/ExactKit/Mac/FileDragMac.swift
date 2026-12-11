@@ -29,8 +29,14 @@
 import AppKit
 import UniformTypeIdentifiers
 
-enum FileDrag {
-    static let events: Set<String> = ["drop", "dragenter", "dragover", "dragleave"]
+/// A projected native container (such as the macOS sidebar's source list) whose
+/// rows stand for authored `NodeView`s hidden from view hit-testing (LLP 1094.002 D5).
+package protocol SidebarDragTarget: NSView {
+    func dragNode(atWindowPoint point: NSPoint) -> NodeView?
+}
+
+package enum FileDrag {
+    package static let events: Set<String> = ["drop", "dragenter", "dragover", "dragleave"]
 
     /// What every Exact drag destination registers for: file URLs, promised
     /// files (Photos', Exact's own), plain text and links.
@@ -122,7 +128,7 @@ enum FileDrag {
     /// The presenter the drag was last reported over, whose view leaving its window ends it (`left`), over a gap in it too
     nonisolated(unsafe) private static weak var owner: Presenter?
     /// The presenters with a node that hears `dragover` or declares `dropAccept`, `dropReject` or `springload`, for which a frame looks again at a drag held still
-    nonisolated(unsafe) static let hovering = NSHashTable<Presenter>.weakObjects()
+    nonisolated(unsafe) static let hovering = NSHashTable<Presenter>(options: [.weakMemory, .objectPointerPersonality])
     /// The paths, text, link and custom items of the agent's drag held over the window, which a `dragenter` of the same
     /// moves (LLP 1094.000 D18)
     nonisolated(unsafe) static var agentPayload: [[UInt8]]?
@@ -425,9 +431,9 @@ enum FileDrag {
 
     private static func resolve(_ view: NSView, at point: NSPoint, in window: NSWindow?, offer: Offer) -> Resolved {
         let targetView = over(view, at: point)
-        let target = NodeView.dropTarget(targetView)
+        let target = targetView.flatMap(NodeView.dropTarget)
         let (allListeners, underPresenter) = under(point, in: window)
-        let field = fieldView(for: targetView)
+        let field = targetView.flatMap(fieldView)
         let fieldOwnsDrop = field != nil && target.map { $0.textArea === field || $0.field === field } == true
 
         let parsed: (rule: DragAccept.DropAcceptRule, reject: [String], refusals: [String]) =
@@ -498,15 +504,30 @@ enum FileDrag {
     }
 
     /// The view a drag reported to `view` is over.
-    static func over(_ view: NSView, at point: NSPoint) -> NSView {
+    static func over(_ view: NSView, at point: NSPoint) -> NSView? {
+        if view is SidebarDragTarget { return hit(at: point, in: view.window) }
         guard view is DropClipView else { return view }
         return hit(at: point, in: view.window) ?? view
     }
 
-    /// The view under `point` in `window`, a list's row cell for the row.
+    private static func projectedDragView(for view: NSView) -> SidebarDragTarget? {
+        var cur: NSView? = view
+        while let v = cur {
+            if let target = v as? SidebarDragTarget { return target }
+            cur = v.superview
+        }
+        return nil
+    }
+
+    /// The view under `point` in `window`, a list's row cell for the row or a
+    /// sidebar row's authored tab (LLP 1094.002 D5).
     static func hit(at point: NSPoint, in window: NSWindow?) -> NSView? {
         guard let content = window?.contentView, content.bounds.contains(content.convert(point, from: nil)) else { return nil }
-        return TableRowCell.whatIsThere { content.hitTest(content.superview?.convert(point, from: nil) ?? point) }
+        guard let raw = TableRowCell.whatIsThere({ content.hitTest(content.superview?.convert(point, from: nil) ?? point) }) else { return nil }
+        if let projected = projectedDragView(for: raw) {
+            return projected.dragNode(atWindowPoint: point)
+        }
+        return raw
     }
 
     /// The presenter that owns `view`, found with no `NodeView` cast (`scripts/seam-ratchets.mjs` caps them)
@@ -732,7 +753,7 @@ enum FileDrag {
     /// drag; `[]` when Exact refuses it over a field it owns, such as one whose own node declares `drop`,
     /// and the field then calls no `super`; `nil` when Exact leaves the drag alone, and a field that keeps
     /// its native editing calls `super`.
-    static func moved(_ view: NSView, _ info: NSDraggingInfo) -> NSDragOperation? {
+    package static func moved(_ view: NSView, _ info: NSDraggingInfo) -> NSDragOperation? {
         let liveOffer = inspectOffer(info)
         let point = info.draggingLocation
         let resolved = resolve(view, at: point, in: view.window, offer: liveOffer)
@@ -895,7 +916,7 @@ enum FileDrag {
         edgeScrollClock = nil
     }
 
-    static func exited(_ view: NSView, _ info: NSDraggingInfo?) {
+    package static func exited(_ view: NSView, _ info: NSDraggingInfo?) {
         subsetApplied[ObjectIdentifier(view)] = nil
         guard let info, carries(info), sequence == info.draggingSequenceNumber, reporter.map({ $0 === view }) != false else { return }
         turn &+= 1
@@ -913,7 +934,7 @@ enum FileDrag {
     /// promised files still coming; false when Exact owned the target or the field, and refused the drop
     /// or failed it; `nil` when no node claimed it, and a native field may run `super.performDragOperation`
     /// and settle `OwnDrag`.
-    static func perform(_ view: NSView, _ info: NSDraggingInfo) -> Bool? {
+    package static func perform(_ view: NSView, _ info: NSDraggingInfo) -> Bool? {
         turn &+= 1
         lookEnded()
         subsetApplied[ObjectIdentifier(view)] = nil
@@ -998,7 +1019,7 @@ enum FileDrag {
     }
 
     /// Settles a drop no node claimed on a destination other than a field (`DropClipView`, `NodeView`)
-    static func unclaimedDrop(_ info: NSDraggingInfo) {
+    package static func unclaimedDrop(_ info: NSDraggingInfo) {
         ownDrag(for: info)?.dropped(delivered: false)
     }
 
@@ -1038,7 +1059,7 @@ enum FileDrag {
 
     /// A field's `prepareForDragOperation`: true when Exact takes the drag, false when Exact refuses
     /// it and the field calls no `super`, and `nil` when the field handles it natively
-    static func prepare(_ view: NSView, _ info: NSDraggingInfo) -> Bool? {
+    package static func prepare(_ view: NSView, _ info: NSDraggingInfo) -> Bool? {
         let liveOffer = inspectOffer(info)
         let resolved = resolve(view, at: info.draggingLocation, in: view.window, offer: liveOffer)
         if resolved.verdict == .copy { return true }
@@ -1300,7 +1321,7 @@ enum FileDrag {
         waiting = waiting.filter { $0.key.view != key }
     }
 
-    static func ended(_ info: NSDraggingInfo) {
+    package static func ended(_ info: NSDraggingInfo) {
         SpringLoadMac.ended(sequence: info.draggingSequenceNumber)
         savedDragImages[info.draggingSequenceNumber] = nil
         subsetApplied.removeAll()

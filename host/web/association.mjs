@@ -36,7 +36,8 @@ export function appleAssociation(app, { webcredentials = false, callbacks = [] }
   webcredentials ||= authOrigins(callbacks, manifest).includes(ownOrigin(app));
   const claim = host && linkClaims(manifest, callbacks).find((c) => c.host === host);
   const raw = !!host && rawAppleDomains(manifest).some((d) => appleCovers(d, host));
-  const components = claim ? appleComponents(claim) : raw ? appleComponents({ scope: '/', exclude: ownPaths(manifest) }) : null;
+  const ownDir = ownPaths(manifest, manifest.host?.web?.base ?? '/')[0];
+  const components = claim ? appleComponents(claim, ownDir) : raw ? appleComponents({ scope: '/', exclude: ownPaths(manifest) }, ownPaths(manifest)[0]) : null;
   if (!team || !(components || webcredentials)) return null;
   return appleFile(manifest, team, { components, clip: true, webcredentials });
 }
@@ -70,7 +71,7 @@ export const webCredentialAssociation = (origin) => ({
 export function androidStatements(app, { passkeys = false, callbacks = [] } = {}) {
   const manifest = view(app), host = app.origin ? hostOf(app.origin) : null, own = ownOrigin(app);
   const links = !!host && (linkClaims(manifest).some((c) => c.host === host)
-    || rawAndroidAppLinks(manifest).some((c) => c.host === host)
+    || (!!own && rawAndroidAppLinks(manifest).some((c) => c.origin === own))
     || authOrigins(callbacks, manifest).includes(own));
   const webCredHere = !!own && rawAndroidWebCredentials(manifest).some((c) => c.origin === own);
   return [
@@ -105,7 +106,7 @@ export function elsewhereFiles(app, { callbacks = [], passkeys = [], webManifest
   };
   const claims = linkClaims(manifest, callbacks);
   for (const claim of claims.filter((c) => c.host !== own)) {
-    add(claim.origin, 'apple-app-site-association', appleFile(manifest, team, { components: appleComponents(claim), clip: true }));
+    add(claim.origin, 'apple-app-site-association', appleFile(manifest, team, { components: appleComponents(claim, null), clip: true }));
     addAndroid(claim.origin, HANDLE_ALL_URLS);
   }
   const id = processedId(webManifest ? { ...webManifest, app: manifest.app } : manifest);
@@ -117,10 +118,10 @@ export function elsewhereFiles(app, { callbacks = [], passkeys = [], webManifest
   for (const domain of rawAppleDomains(manifest).filter((d) => d.startsWith('applinks:'))) {
     const name = domain.split('?')[0].slice('applinks:'.length), wildcard = name.startsWith('*.'), host = wildcard ? name.slice(2) : name;
     if (derived.has(host) || host === own) continue;
-    add(`https://${host}`, 'apple-app-site-association', appleFile(manifest, team, { components: appleComponents({ scope: '/', exclude: [] }), clip: !wildcard }));
+    add(`https://${host}`, 'apple-app-site-association', appleFile(manifest, team, { components: appleComponents({ scope: '/', exclude: [] }, null), clip: !wildcard }));
   }
   for (const claim of rawAndroidAppLinks(manifest, callbacks)) {
-    if (derived.has(claim.host) || claim.host === own) continue;
+    if (derived.has(claim.host) || claim.origin === ownOrig) continue;
     addAndroid(claim.origin, HANDLE_ALL_URLS);
   }
   for (const cred of rawAndroidWebCredentials(manifest)) {

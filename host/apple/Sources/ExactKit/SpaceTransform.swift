@@ -320,6 +320,31 @@ extension NodeView {
         }
         return false
     }
+
+    /// Whether `view` lives inside this node while this node or an ancestor is
+    /// drawn off its AppKit frame (so window pointer coordinates need `local(_:)`).
+    /// Excludes fields lent into a toolbar or alert outside this subtree.
+    func usesSpacePointerMap(for view: NSView) -> Bool {
+        (drawnOffFrame || placedAncestor != nil) && view.isDescendant(of: self)
+    }
+
+    /// Maps a drawn window point into AppKit's untransformed window geometry
+    /// for `view` when `view` sits inside a transformed box.
+    func flatWindowPoint(for windowPoint: NSPoint, in view: NSView) -> NSPoint {
+        guard usesSpacePointerMap(for: view) else { return windowPoint }
+        return convert(local(windowPoint), to: nil)
+    }
+}
+
+extension NSView {
+    /// Converts a window point through `owner`'s plane transform while `mapping`
+    /// is active during AppKit mouse tracking.
+    func spaceConverted(_ point: NSPoint, from view: NSView?, owner: NodeView?, mapping: Bool, fallback: (NSPoint, NSView?) -> NSPoint) -> NSPoint {
+        if mapping, view == nil, let owner, owner.usesSpacePointerMap(for: self) {
+            return fallback(owner.local(point), owner)
+        }
+        return fallback(point, view)
+    }
 }
 #endif
 
@@ -516,6 +541,9 @@ extension NodeView {
             let scrolls = child.scroll != nil
             #endif
             guard !scrolls else { continue }
+            #if os(macOS)
+            guard child.mayHaveChildNodes else { continue }
+            #endif
             let childClips: [LocalClip]
             if !child.overflowClips {
                 childClips = clips
@@ -533,9 +561,8 @@ extension NodeView {
             if let flat = presenter?.flats.documentOverflow(of: child, project: { projectClipped($0, from: child, through: childClips) }) {
                 reach = reach.union(flat)
             }
-            #endif
             let fastOrigin: CGPoint? = (!carried && child.container === child && child.semanticTag != "tr" && laid.origin == .zero) ? knownOrigin : nil
-            for next in child.childNodes {
+            child.forEachChildNode { next in
                 let nextCarried = carried || next.transformsLocally
                 let nextOrigin: CGPoint?
                 if !nextCarried, let base = fastOrigin, next.bounds.origin == .zero, Self.isTranslationStep(next, matchingFlip: matchFlip) {
@@ -545,6 +572,28 @@ extension NodeView {
                 }
                 below.append((next, nextCarried, childClips, nextOrigin))
             }
+            #else
+            let fastOrigin: CGPoint? = (!carried && child.container === child && child.semanticTag != "tr" && laid.origin == .zero) ? knownOrigin : nil
+            child.forEachChildNode { next in
+                let nextCarried = carried || next.transformsLocally
+                let nextOrigin: CGPoint?
+                if !nextCarried, let base = fastOrigin, matchFlip {
+                    let nb = next.bounds, nf = next.frame
+                    if nb.origin == .zero, nb.size == nf.size,
+                       next.frameRotation == 0, next.boundsRotation == 0,
+                       next.layer.map({ CATransform3DIsIdentity($0.sublayerTransform) }) ?? true {
+                        let origin = (!next.hasFrameOutset && next.presenter?.ownerTerms.isCoverDirty(next.id) != true)
+                            ? nf.origin : next.placedFrame.origin
+                        nextOrigin = CGPoint(x: base.x + origin.x, y: base.y + origin.y)
+                    } else {
+                        nextOrigin = nil
+                    }
+                } else {
+                    nextOrigin = nil
+                }
+                below.append((next, nextCarried, childClips, nextOrigin))
+            }
+            #endif
         }
         return reach
     }

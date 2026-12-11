@@ -413,7 +413,7 @@ extension NavigationHost {
         // Sized before it enters the window, where UIKit lays it out.
         let mount = ownerMount(root)
         view.frame = ownerFrame(holder, in: mount)
-        view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        view.autoresizingMask = []
         mount.addSubview(view)
         if abortIfStale() { return }
         view.setPaintForeground(aboveAuthored: false)
@@ -559,7 +559,7 @@ extension NavigationHost {
             guard let rule = splitRule(p.chosen.first) else { return askSplitNextTurn() }
             split?.listNode = rule?.list
             split?.rule = rule
-            startsOrStops = (rule != nil) != (split != nil)
+            startsOrStops = (rule != nil) != (split != nil) || (split != nil && rule?.triple != split?.triple)
         }
         guard tabsChanged || startsOrStops else { return }
         presenter.session?.log(tabsChanged ? "navigation: the tabs changed; the containers are built again"
@@ -697,7 +697,7 @@ extension NavigationHost {
         let traits = tabController.flatMap { $0.tabBar.window == nil ? nil : $0.tabBar.traitCollection }
             ?? presenter.session?.view?.traitCollection ?? UITraitCollection.current
         let points = FaceSymbol.tabBarPoints(traits)
-        let signature = zip(faces, ids).map { face, id in "\(points)|\(id)|\(face.base ?? "")|\(face.raster ?? "")|\(face.title)|\(face.disabled)|\(face.accessibilityDisabled)|\(face.springload)|\(face.badge ?? "")" }
+        let signature = zip(faces, ids).map { face, id in "\(points)|\(id)|\(face.base ?? "")|\(face.raster ?? "")|\(face.selectedRaster ?? "")|\(face.rasterOriginal)|\(face.title)|\(face.barTitle)|\(face.spokenTitle)|\(face.spokenBadge ?? "")|\(face.disabled)|\(face.accessibilityDisabled)|\(face.springload)|\(face.badge ?? "")" }
         var changedItems: [UITabBarItem] = []
         for (index, nav) in navs.enumerated() where index < faces.count && (!tabItems.indices.contains(index) || tabItems[index] != signature[index]) {
             changedItems.append(nav.tabBarItem)
@@ -728,18 +728,30 @@ extension NavigationHost {
         }
         for (index, (nav, face)) in zip(navs, faces).enumerated() where !tabItems.indices.contains(index) || tabItems[index] != signature[index] {
             let item: UITabBarItem = nav.tabBarItem
-            // An svg-only icon's path (stage 9 A2) at a tab bar's glyph size, one image for both states;
-            // a bundled raster the same way, as a hand-built bar takes a custom image.
+            // An svg-only icon's path (stage 9 A2) at a tab bar's glyph size; a bundled raster
+            // the same way, as a hand-built bar takes a custom image.
             let image = face.base.flatMap { FaceSymbol.image($0, points: FaceSymbol.tabBarPoints(traits)) }
-                ?? face.raster.flatMap { raster($0) }.flatMap { TabFace.rasterImage($0, points: FaceSymbol.tabBarPoints(traits)) }
-            // Title both the item (refreshed in place on standalone `UITabBar`s without offscreen anchor churn)
-            // and the controller (so More's bar shows a plain tab's title when More pushes it).
-            item.title = face.title
-            nav.title = face.title
+                ?? face.raster.flatMap { raster($0) }.flatMap { TabFace.rasterImage($0, points: FaceSymbol.tabBarPoints(traits), original: face.rasterOriginal) }
             // UIKit's own tab bar draws the `.fill` variant selected or not.
-            let filled = face.base.flatMap(TabFace.filled)
-            item.image = filled ?? image
-            item.selectedImage = filled ?? image
+            let glyph = face.base.flatMap(TabFace.filled) ?? image
+            // A raster may name the picture its tab draws while selected, which UIKit
+            // cross-fades to as the person selects, drags or hovers; without one, the glyph.
+            // A base picture that did not load leaves no selected one either: an item with
+            // nothing to cross-fade from draws its name instead.
+            let selected = glyph.flatMap { fallback in
+                face.selectedRaster.flatMap { raster($0) }
+                    .flatMap { TabFace.rasterImage($0, points: FaceSymbol.tabBarPoints(traits), original: face.rasterOriginal) } ?? fallback
+            }
+            // Title both the item (refreshed in place on standalone `UITabBar`s without offscreen anchor churn)
+            // and the controller (so More's bar shows a plain tab's title when More pushes it). An image-only
+            // tab named by `aria-label` draws no title, which centres its glyph, and the item speaks the name;
+            // one whose glyph did not load draws the name instead.
+            nav.title = face.title
+            let barTitle = face.drawnTitle(glyph: glyph != nil)
+            item.title = barTitle.isEmpty ? nil : barTitle
+            item.accessibilityLabel = face.accessibilityLabel
+            item.image = glyph
+            item.selectedImage = selected
             item.accessibilityIdentifier = ids[index]
             item.isEnabled = !face.disabled
             #if os(iOS)
@@ -753,7 +765,10 @@ extension NavigationHost {
             // a tab that never authored one is left alone.
             let had = tabItems.indices.contains(index) && !tabItems[index].hasSuffix("|")
             if face.badge != nil || had { item.badgeValue = face.badge }
-            writeBuiltTab(index, item: item, title: face.title, springload: face.springload)
+            writeBuiltTab(index, item: item, title: barTitle,
+                          accessibilityLabel: face.accessibilityLabel,
+                          sidebar: tabController.map(Self.drawsSidebar) ?? false,
+                          springload: face.springload)
         }
         tabItems = signature
         Self.refreshStandaloneBarsInPlace(hiddenStandaloneBars)
@@ -841,6 +856,8 @@ extension NavigationHost {
         if !builtTabs.isEmpty { return tabController != nil && builtTabInBar(index) ? item : nil }
         return tabController?.tabBar.items?.contains(where: { $0 === item }) == true ? item : nil
     }
+
+    func tabStackController(ofTab index: Int) -> UIViewController? { tabStack(index) }
 
     /// The tab a route belongs to, by the tabpanel that holds its node. A node
     /// that has left the tree while UIKit still holds its controller, such as
@@ -946,7 +963,10 @@ extension NavigationHost {
             if let columns = tabSplits[tabPanels[index]], let root = columns.shown.first, let top = columns.shown.last {
                 if top === root { reselected = root; return true }
                 guard backAllows("tab reselect") else { return false }
-                if columns.shown.count == 2 { goBack() } else { goBack(from: top.key, to: root.key) }
+                // From the selected visit, which is above the detail's top while the inspector's column shows it (the
+                // inspector, LLP 1127 §7): its own Back one step above the list, else a history selection to the list
+                let selected = selectedKey ?? top.key
+                if columns.shown.count == 2, selected == top.key { goBack() } else { goBack(from: selected, to: root.key) }
                 if let tab = authoredTab(index) { pressTab(tab) }
                 return true
             }

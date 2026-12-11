@@ -1455,3 +1455,12 @@ test('main: forgetting a parked answer waiting in resettle rejects it without ru
     expect((await race(w.ask('after'))).value).toBe('app:/data/after');
   } finally { w.done(); environment.restore(); }
 }, 20000);
+
+test('worker: door 13 forwards the module prelude journal lines to logs', async () => {
+  const w = await moduleRealm(`setTimeout(() => {}, 10);
+  return fetch('https://api.castle.test/x').then(() => 'ok');`, { placement: 'worker' });
+  try {
+    expect((await w.ask('work')).request.url).toBe('https://api.castle.test/x');
+    expect(w.journal().some(line => line.includes('awaits a fetch while a timer of its own is armed'))).toBe(true);
+  } finally { w.done(); }
+}, 20000);

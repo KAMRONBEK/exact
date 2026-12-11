@@ -72,6 +72,8 @@ impl<D: DataSource + Default> CanvasHost<D> {
         let now = self.now();
         let (x, y) = (x / self.scale, y / self.scale);
         self.p.bar_tool(which, what, (x, y), tool, now);
+        #[cfg(target_os = "android")]
+        self.hovering.bar_changed(which, what, tool);
     }
 
     /// What happened in the window the reader made for surface `serial`
@@ -85,6 +87,9 @@ impl<D: DataSource + Default> CanvasHost<D> {
         let now = self.now();
         let (x, y) = (x / self.scale, y / self.scale);
         self.p.surface_tool(serial, what, (x, y), tool, now);
+        #[cfg(target_os = "android")]
+        self.hovering
+            .surface_changed(&mut self.p, serial, what, tool);
         // A row's press may have committed: the page paints with it.
         self.force = true;
     }

@@ -678,10 +678,12 @@ fn android_bake_output_uses_android_stem_for_linux_and_android_platform_flags() 
                 "{platform}: unexpected linux-{target}{suffix}"
             );
         }
+        let stdout: Value = serde_json::from_slice(&result.stdout).expect("pure JSON stdout");
         let written: Value = serde_json::from_slice(
             &std::fs::read(bake_out.join(format!("android-{target}.json"))).unwrap(),
         )
         .unwrap();
+        assert_eq!(stdout, written);
         assert!(written["embedded"].get("displayName").is_none());
         outputs.push(written);
     }

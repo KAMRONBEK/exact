@@ -21,12 +21,13 @@ final class TitleBarNoDragMacTests: XCTestCase {
         return try Data(contentsOf: dir.appendingPathComponent("app.plan"))
     }
 
-    private func mount(plan: Data, overlay: Bool = false, embeddedFrame: NSRect? = nil) throws -> (NSWindow, ExactSession, ExactView) {
+    private func mount(plan: Data, overlay: Bool = false, embeddedFrame: NSRect? = nil,
+                       window made: ExactDrivenWindow? = nil) throws -> (NSWindow, ExactSession, ExactView) {
         _ = NSApplication.shared
         let session = ExactApp.shared.makeSession(label: "title-bar-no-drag")
-        let window = ExactDrivenWindow(contentRect: NSRect(x: 100, y: 100, width: 900, height: 600),
-                                       styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
-                                       backing: .buffered, defer: false)
+        let window = made ?? ExactDrivenWindow(contentRect: NSRect(x: 100, y: 100, width: 900, height: 600),
+                                               styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+                                               backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.titlebarAppearsTransparent = true
         window.titleVisibility = .hidden
@@ -478,6 +479,47 @@ final class TitleBarNoDragMacTests: XCTestCase {
             let disagreements = report["disagreements"] as? [[String: Any]] ?? []
             XCTAssertTrue(disagreements.isEmpty, "overlay \(overlay): \(disagreements)")
         }
+    }
+
+    /// A layout pass lays out every node it resizes, and each tells the regions that something may
+    /// have moved. The cutouts are reckoned once for the pass, not once for each node: counted by
+    /// the window's `contentLayoutRect`, which a reckoning reads once. Two hundred rows and a
+    /// header laid out again, and the cutout stays over the `no-drag` box.
+    func testALayoutPassReckonsTheCutoutsOnce() throws {
+        final class CountingWindow: ExactDrivenWindow {
+            var layoutRectReads = 0
+            override var contentLayoutRect: NSRect { layoutRectReads += 1; return super.contentLayoutRect }
+        }
+        let plan = try Self.compile("""
+        component App
+          view
+            main viewport-fit="cover" width="100%" height="100%" display="flex" flex-direction="column"
+              row height=52 align-items="center" padding-left=80 app-region="drag"
+                box app-region="no-drag" testId="no-drag" width=60 height=20 background-color="-exact-fill"
+              scroll flex=1 min-height=0
+                for i in range(200) key=i
+                  row height=20 gap=4
+                    box width=12 height=12
+                    text `Row ${i}`
+        """)
+        _ = NSApplication.shared
+        let counting = CountingWindow(contentRect: NSRect(x: 100, y: 100, width: 900, height: 600),
+                                      styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+                                      backing: .buffered, defer: false)
+        let (window, session, view) = try mount(plan: plan, window: counting)
+        defer { window.close(); session.destroy() }
+        try ensureMovingRegion(window)
+        let target = drawnCenter(try node("no-drag", in: session))
+        XCTAssertTrue(settleMovingRegion(window, at: target, moves: false), "no-drag box excluded")
+
+        let nodes = Array(session.presenter.views.values)
+        XCTAssertGreaterThan(nodes.count, 400)
+        for node in nodes { node.needsLayout = true }
+        counting.layoutRectReads = 0
+        view.layoutSubtreeIfNeeded()
+        waitForMainQueue()
+        XCTAssertLessThanOrEqual(counting.layoutRectReads, 1, "\(nodes.count) nodes laid out")
+        XCTAssertTrue(settleMovingRegion(window, at: target, moves: false), "no-drag box still excluded")
     }
 }
 #endif

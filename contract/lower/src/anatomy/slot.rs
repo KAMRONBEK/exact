@@ -145,9 +145,11 @@ fn math_font_px(text: &str) -> Option<f64> {
         return None;
     }
     let env0 = exact_kernel::Env::default();
-    let mut env1 = exact_kernel::Env::default();
-    env1.viewport_width = 1000.0;
-    env1.viewport_height = 1000.0;
+    let env1 = exact_kernel::Env {
+        viewport_width: 1000.0,
+        viewport_height: 1000.0,
+        ..Default::default()
+    };
     let a = spec.px(
         exact_kernel::StyleId::FontSize,
         relative::MEDIUM,

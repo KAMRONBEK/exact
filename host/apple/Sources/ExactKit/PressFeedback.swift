@@ -570,6 +570,24 @@ extension NodeView {
         // `draw(_:)` calls this in the display the read's write asks for.
         guard layer?.showsHeldMotion != true else { return }
         #endif
+        // Plain untransformed views need no layer transform, anchor, or glass work on every draw or layout.
+        if !hasAppliedTransform,
+           flightLook?.scale == nil, glassGeometry == nil, glassFollower == nil,
+           materialView == nil, backdropOperations.isEmpty, web == nil,
+           translatePx == .zero, translatePercent == .zero,
+           layoutOffset == .zero, layoutResize == .zero,
+           scale == CGPoint(x: 1, y: 1), rotate == 0,
+           pressFactor == 1, !isNativeButton,
+           pressPaint.shift.from == 0, pressPaint.shift.to == 0, !pressPaint.shift.moves,
+           stickyOffset == .zero, arrangeShift == .zero,
+           listMatrix == nil, frameGeometryTransform == nil, !layerOwnsTransform,
+           !standsInSpace,
+           presenter?.glassGroups.groups.count ?? 0 == 0,
+           presenter?.subsystemTracked.contains(id) != true,
+           presenter?.reorders.lifts(id) != true {
+            return
+        }
+        hasAppliedTransform = true
         let flying = flightLook?.scale != nil && presenter?.views[id] === self
         routeGlassTransform()
         let ownsTransform = presenter?.boxAnimations.playsTransform(id, flying: flying, clock: presenter?.session?.clock) == true

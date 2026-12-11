@@ -143,3 +143,24 @@ test('clock data appends pending answer timer details even when settled is false
   expect(reply.diagnostic).toContain('clock data gave up on requests still in flight');
   expect(reply.diagnostic).toContain('`greeting` waits on an answer timer due in 50 ms');
 });
+
+test('clock settle runs next-commit tasks before stopping at a held device ticket', async () => {
+  let offered = false;
+  const s = {
+    now: 0,
+    async state() { return { tasks: offered ? {} : { offerIdentity: 1 } }; },
+    async op(req) {
+      if (!req.settle) {
+        if (req.to >= 1) offered = true;
+        return { clock: req.to };
+      }
+      return { clock: this.now, settled: false, reason: 'device', tickets: [1] };
+    },
+  };
+  const session = new Function('s', 'carrier', 'env', 'CLOCK_STEP_MS', 'nextCommitTasks', 'settleBound', 'worldTells',
+    `return ({${source.slice(start, end)}});`)(s, { host: 'web' }, {}, 250, nextCommitTasks, settleBound, (_s, r) => r);
+  const reply = await session.clock('settle');
+  expect(offered).toBe(true);
+  expect(reply).toMatchObject({ clock: 1, settled: false, reason: 'device', tickets: [1] });
+  expect(reply.diagnostic).toContain('held device requests (@1)');
+});

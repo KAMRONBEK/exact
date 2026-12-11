@@ -158,6 +158,8 @@ internal class Access(private val host: View) {
     var others: () -> List<View> = { emptyList() }
     /** A media node's controller, by the node's view id, where the reader hosts one ([Natives.controller]). */
     var controller: (Int) -> View? = { null }
+    /** A hosted `iframe`'s `WebView`, by the node's view id ([Natives.webView]), so its `testId` is reported once. */
+    var webView: (Int) -> View? = { null }
     private var placed = ArrayList<FieldText>()
     /** Controllers told where they stand, and what each was told. */
     private val standing = HashMap<View, Stand>()
@@ -368,7 +370,7 @@ internal class Access(private val host: View) {
         val info = if (Build.VERSION.SDK_INT >= 30) AccessibilityNodeInfo(host, n.id) else Legacy.node(host, n.id)
         info.packageName = host.context.packageName
         info.className = kind(n)
-        applyId(info, host, n.testId)
+        if (n.view == 0 || webView(n.view)?.let(::webViewTestId) != n.testId) applyId(info, host, n.testId)
         if (n.parent == 0 || n.parent !in nodes) info.setParent(host) else info.setParent(host, n.parent)
         host.getLocationOnScreen(at)
         box.set(at[0] + n.x, at[1] + n.y, at[0] + n.x + n.w, at[1] + n.y + n.h)
@@ -493,7 +495,7 @@ internal class Access(private val host: View) {
      * class, its heading flag and its role description; its name, value and states as the node says them; its box
      * in points; and the view it is, which is exact2's to join.
      */
-    fun ax(out: org.json.JSONArray, limit: Int): Int {
+    fun ax(out: org.json.JSONArray, limit: Int, onFieldCut: () -> Unit = {}): Int {
         val density = Device.scale(host.context)
         var more = 0
         // What a controller holds, as Android reports it: each shown view a service would reach, under the nearest
@@ -506,7 +508,7 @@ internal class Access(private val host: View) {
                 if (!child.isImportantForAccessibility) { inside(child, parent, n); continue }
                 if (out.length() >= limit) { more++; continue }
                 val i = out.length()
-                out.put(element(i, parent, n, child.createAccessibilityNodeInfo(), density))
+                out.put(element(i, parent, n, child.createAccessibilityNodeInfo(), density, onFieldCut))
                 inside(child, i, n)
             }
         }
@@ -517,7 +519,7 @@ internal class Access(private val host: View) {
                 val info = (if (real != null) real.createAccessibilityNodeInfo() else if (n.role == FIELD) null else provider.createAccessibilityNodeInfo(id)) ?: continue
                 if (out.length() >= limit) { more++; continue }
                 val i = out.length()
-                out.put(element(i, parent, n, info, density))
+                out.put(element(i, parent, n, info, density, onFieldCut))
                 if (real != null && n.role == MEDIA) inside(real, i, n)
                 walk(n.children, i)
             }
@@ -527,7 +529,14 @@ internal class Access(private val host: View) {
     }
 
     @Suppress("DEPRECATION")
-    private fun element(i: Int, parent: Int?, n: Node, info: AccessibilityNodeInfo, density: Float): org.json.JSONObject {
+    private fun element(
+        i: Int,
+        parent: Int?,
+        n: Node,
+        info: AccessibilityNodeInfo,
+        density: Float,
+        onFieldCut: () -> Unit,
+    ): org.json.JSONObject {
         val kind = info.className?.toString().orEmpty()
         val said = info.extras.getCharSequence(ROLE)?.toString()
         val field = kind.endsWith("EditText")
@@ -573,11 +582,14 @@ internal class Access(private val host: View) {
                 else -> null
             }
         }))
+        var nameCut = false
+        val shownName = cutAxField(name) { nameCut = true; onFieldCut() }
         val e = org.json.JSONObject().put("i", i).put("parent", parent ?: org.json.JSONObject.NULL)
             .put("id", if (n.view != 0) n.view else org.json.JSONObject.NULL).put("via", if (n.view != 0) "self" else "none")
-            .put("role", role).put("name", name)
-        if (!value.isNullOrEmpty() && !info.isPassword) e.put("value", value)
-        info.tooltipText?.let { e.put("description", it.toString()) }
+            .put("role", role).put("name", shownName)
+        if (nameCut) e.put("nameTruncated", true)
+        if (!value.isNullOrEmpty() && !info.isPassword) e.put("value", cutAxField(value, onFieldCut))
+        info.tooltipText?.let { e.put("description", cutAxField(it.toString(), onFieldCut)) }
         // A range steps by Android's scroll actions, as a SeekBar does. A scroller has the same actions and is a
         // container, which needs no name, as on the web.
         val steps = info.rangeInfo != null && (AccessibilityNodeInfo.ACTION_SCROLL_FORWARD in actions
@@ -834,7 +846,7 @@ internal class Access(private val host: View) {
         private val probe = View.AccessibilityDelegate()
 
         // Native View emits package:id/name (AccessibilityNodeInfo.setViewIdResourceName), matched by UI Automator By.res(pkg, id) and Maestro id:; probe FLAG_REPORT_VIEW_IDS via Delegate.
-        private fun applyId(info: AccessibilityNodeInfo, host: View, testId: String) {
+        internal fun applyId(info: AccessibilityNodeInfo, host: View, testId: String) {
             if (testId.isEmpty() || !host.isAttachedToWindow) return
             val content = host.rootView.findViewById<View>(android.R.id.content)
             val view = content ?: host
@@ -851,6 +863,23 @@ internal class Access(private val host: View) {
             } finally {
                 if (content == null) view.id = saved
                 if (Build.VERSION.SDK_INT < 34) @Suppress("DEPRECATION") probed.recycle()
+            }
+        }
+
+        internal fun webViewTestId(view: View): String = (view as? FrameWebView)?.testId ?: ""
+
+        internal fun setWebViewTestId(view: View, testId: String) {
+            val web = view as? FrameWebView ?: return
+            if (web.testId == testId) return
+            web.testId = testId
+            val manager = view.context.getSystemService(AccessibilityManager::class.java)
+            val parent = view.parent
+            if (manager != null && manager.isEnabled && parent != null) {
+                val e = if (Build.VERSION.SDK_INT >= 30) AccessibilityEvent(AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED)
+                else Legacy.event(AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED)
+                view.onInitializeAccessibilityEvent(e)
+                e.contentChangeTypes = AccessibilityEvent.CONTENT_CHANGE_TYPE_UNDEFINED
+                parent.requestSendAccessibilityEvent(view, e)
             }
         }
 
@@ -1031,6 +1060,12 @@ internal fun axTargetScope(tree: org.json.JSONObject, targetId: Int): AxTargetSc
 private const val AX_FIELD = 200
 private const val AX_EXCLUDED = 8
 
+private fun cutAxField(value: String, onCut: () -> Unit): String {
+    if (value.length <= AX_FIELD) return value
+    onCut()
+    return if (value.isBlank()) "" else value.substring(0, AX_FIELD - 1) + "\u2026"
+}
+
 /** Build the reader's `tree --ax` reply, naming any visible hosted views omitted by [Access.ax] on the page window. */
 internal fun axReply(
     access: Access,
@@ -1042,13 +1077,10 @@ internal fun axReply(
     scope: AxTargetScope? = null,
 ): org.json.JSONObject {
     val elements = org.json.JSONArray()
-    val more = access.ax(elements, limit)
     var fields = 0
-    fun cut(value: String): String {
-        if (value.length <= AX_FIELD) return value
-        fields++
-        return if (value.isBlank()) "" else value.substring(0, AX_FIELD - 1) + "\u2026"
-    }
+    val onCut = { fields++; Unit }
+    val more = access.ax(elements, limit, onCut)
+    fun cut(value: String): String = cutAxField(value, onCut)
     val excluded = org.json.JSONArray()
     var excludedMore = 0
     if (!surface) {
@@ -1101,4 +1133,53 @@ internal fun axReply(
         ax.put("truncated", org.json.JSONObject().put("elements", more).put("fields", fields))
     }
     return ax
+}
+
+/**
+ * Hosted `WebView` that applies an `iframe`'s `testId` once to its root accessibility node while keeping Chromium's
+ * own DOM `AccessibilityNodeProvider` and child nodes intact. (`WebView.getAccessibilityNodeProvider` returns its
+ * provider before consulting `View.AccessibilityDelegate`, so wrapping must live on the `WebView` subclass.)
+ */
+internal open class FrameWebView(context: Context) : android.webkit.WebView(context) {
+    internal var testId: String = ""
+    private var inProvider = false
+    private var cachedInner: AccessibilityNodeProvider? = null
+    private var cachedWrapper: AccessibilityNodeProvider? = null
+
+    protected open fun innerAccessibilityNodeProvider(): AccessibilityNodeProvider? = super.getAccessibilityNodeProvider()
+
+    override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
+        super.onInitializeAccessibilityNodeInfo(info)
+        if (!inProvider) Access.applyId(info, this, testId)
+    }
+
+    override fun getAccessibilityNodeProvider(): AccessibilityNodeProvider? {
+        val inner = innerAccessibilityNodeProvider() ?: return null
+        if (inner === cachedInner) return cachedWrapper
+        val wrapper = object : AccessibilityNodeProvider() {
+            override fun createAccessibilityNodeInfo(virtualViewId: Int): AccessibilityNodeInfo? {
+                val was = inProvider
+                inProvider = true
+                val info = try { inner.createAccessibilityNodeInfo(virtualViewId) } finally { inProvider = was }
+                    ?: return null
+                if (virtualViewId == Access.HOST) Access.applyId(info, this@FrameWebView, testId)
+                return info
+            }
+
+            override fun addExtraDataToAccessibilityNodeInfo(
+                virtualViewId: Int, info: AccessibilityNodeInfo, extraDataKey: String, arguments: Bundle?,
+            ) = inner.addExtraDataToAccessibilityNodeInfo(virtualViewId, info, extraDataKey, arguments)
+
+            override fun performAction(virtualViewId: Int, action: Int, arguments: Bundle?): Boolean =
+                inner.performAction(virtualViewId, action, arguments)
+
+            override fun findAccessibilityNodeInfosByText(text: String, virtualViewId: Int): MutableList<AccessibilityNodeInfo>? =
+                inner.findAccessibilityNodeInfosByText(text, virtualViewId)
+
+            override fun findFocus(focus: Int): AccessibilityNodeInfo? = inner.findFocus(focus)
+        }
+        cachedInner = inner
+        cachedWrapper = wrapper
+        return wrapper
+    }
 }

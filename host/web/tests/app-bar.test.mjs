@@ -371,7 +371,9 @@ const bars = withLook(readFileSync(resolve(WEB, 'index.html'), 'utf8')).match(/<
   ].map(([id, how, mark, flow, before, after]) => `<div navigationKey="${id}" id="${id}"${how ? ` navigationPresentation="${how}"` : ''} style="display:flex;flex-direction:column">
     <header style="display:flex;align-items:center;padding:8px 16px;${flow}" ${mark}>${before.replace('<button', '<button style="flex:none;width:60px"')}<h2 id="${id}-title">Create an event</h2>${after.replace('<button', '<button style="flex:none;width:60px"')}</header><div style="height:100px"><input id="${id}-field" aria-label="Field"></div></div>`).join('\n  ')}
 </div>
-<script>
+<script type="module">
+  import { syncDialogFrame } from './navigation.js';
+  for (const el of document.querySelectorAll('[navigationKey]')) syncDialogFrame(el);
   // Where each part is in the route: a title by its words, which its padding moves, a button by its box.
   window.place = id => {
     const r = document.getElementById(id).getBoundingClientRect(), range = document.createRange();

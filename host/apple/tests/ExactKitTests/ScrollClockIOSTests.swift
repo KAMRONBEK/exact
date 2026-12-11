@@ -5,11 +5,12 @@ import XCTest
 @testable import ExactKit
 @testable import ExactHeavyLeaves
 
-/// While UIKit moves a scroller, by a finger's drag or its fling, Exact runs no display link of its own: UIKit's updates
-/// carry the work the scroll owes. On a ProMotion iPhone a link of the app's raises the display's rate above the one
-/// UIKit's deceleration keeps, and the screen shows frames in which the scroll has not moved. The simulator draws at one
-/// rate and shows no such frame, so this test checks the cause, a link Exact's code resumes or runs during the motion,
-/// wherever in Exact it is made, and that the work the scroll owed is done once it rests.
+/// While UIKit moves a scroller, by a finger's drag or its fling, Exact runs no display link of its own and requests
+/// no UI update: UIKit's updates carry the work the scroll owes. On a ProMotion iPhone a link of the app's raises the
+/// display's rate above the one UIKit's deceleration keeps, and the screen shows frames in which the scroll has not
+/// moved. The simulator draws at one rate and shows no such frame, so this test checks the cause, a link Exact's code
+/// resumes or runs during the motion, wherever in Exact it is made, or an update the scroll's owed work requests, and
+/// that the work the scroll owed is done once it rests.
 final class ScrollClockIOSTests: XCTestCase {
     func testFlingsOwingTextAndRowsRunNoExactDisplayLinkAndFinishTheWorkAtRest() throws {
         guard let scene = hostedWindowScene() else { throw missing("scene", "a fling reaches UIKit through the scene") }
@@ -103,7 +104,7 @@ private final class Fixture {
         XCTAssertNil(session.boot(plan: plan, size: window.bounds.size).error)
         view.layoutIfNeeded()
         test.waitForActivation(session)
-        test.waitFor("the window receives touches") { Agent.frontRefusal(self.window) == nil }
+        touch.waitForWindow(window)
         test.waitFor("the boot's work settles") { !self.session.presenter.scrollPump.asksForFrames }
     }
 
@@ -119,9 +120,7 @@ private final class Fixture {
         var seen: [String] = []
         let moving = { scroll.isTracking || scroll.isDecelerating }
         links.resumed = { callers in if moving() { seen.append("resumed by \(callers)") } }
-        let steps = scroll.observe(\.contentOffset) { [links] scroll, _ in
-            if moving(), let running = links.running.first { seen.append("\(running) running at y \(Int(scroll.contentOffset.y))") }
-        }
+        let steps = watchSteps(of: scroll, moving: moving) { seen.append($0) }
         defer { steps.invalidate(); links.resumed = nil }
         let start = scroll.convert(CGPoint(x: scroll.bounds.midX, y: scroll.bounds.maxY - 30), to: window)
         var request = try TouchRunner.aim(start, in: window)
@@ -132,14 +131,26 @@ private final class Fixture {
         return seen
     }
 
+    /// Notes each write of `scroll`'s offset made with an Exact display link running, and each step UIKit takes with
+    /// the scroll pump's update link requesting updates. The pump sets its link in each step's scroll callback, which
+    /// UIKit calls before this observer. A write that moves nothing has no callback, and the link is set by the next
+    /// update's end.
+    private func watchSteps(of scroll: UIScrollView, moving: @escaping () -> Bool, note: @escaping (String) -> Void) -> NSKeyValueObservation {
+        let pump = session.presenter.scrollPump
+        return scroll.observe(\.contentOffset, options: [.old, .new]) { [links] scroll, change in
+            let y = Int(scroll.contentOffset.y)
+            if moving(), let running = links.running.first { note("\(running) running at y \(y)") }
+            guard change.oldValue != change.newValue else { return }
+            if scroll.scrollsInUpdates, pump.requestsUpdates { note("updates requested at y \(y)") }
+        }
+    }
+
     /// Fling `scroll`, land a finger while it is still decelerating, and lift without moving.
     func flingAndCatch(_ scroll: UIScrollView) throws -> [String] {
         var seen: [String] = []
         let moving = { scroll.isTracking || scroll.isDecelerating }
         links.resumed = { callers in if moving() { seen.append("resumed by \(callers)") } }
-        let steps = scroll.observe(\.contentOffset) { [links] scroll, _ in
-            if moving(), let running = links.running.first { seen.append("\(running) running at y \(Int(scroll.contentOffset.y))") }
-        }
+        let steps = watchSteps(of: scroll, moving: moving) { seen.append($0) }
         defer { steps.invalidate(); links.resumed = nil }
         let start = scroll.convert(CGPoint(x: scroll.bounds.midX, y: scroll.bounds.maxY - 30), to: window)
         var request = try TouchRunner.aim(start, in: window)

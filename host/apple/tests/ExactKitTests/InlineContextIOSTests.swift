@@ -197,22 +197,40 @@ final class InlineContextIOSTests: XCTestCase {
         let node = try XCTUnwrap(p.views[2])
         var style = InlineStyle()
         try style.set("font_size", .number(18))
-        p.applyParagraph(2, [InlineText(id: 10, parent: 2, props: ["text": "#tag", "contextPopover": "gone"], style: style, handlers: [], paints: true)])
+        p.applyParagraph(2, [
+            InlineText(id: 11, parent: 2, props: ["text": "Read "], style: style, handlers: [], paints: true),
+            InlineText(id: 10, parent: 2, props: ["text": "#tag", "contextPopover": "gone"], style: style, handlers: [], paints: true),
+        ])
         XCTAssertTrue(node.isAccessibilityElement, "the paragraph remains the reading stop")
         node.handlers.insert("contextmenu")
         node.updateContextGestures()
         p.menus.context.sync()
-        var heard: [UInt32] = []
-        p.onContextmenu = { heard.append($0) }
+        var heard: [(UInt32, UInt32, String)] = []
+        p.onClipboard = { id, kind, line in heard.append((id, kind, line)) }
         let agent = Agent(session: try XCTUnwrap(session))
-        let request: [String: Any] = ["id": NSNumber(value: 10), "contextmenu": true]
+        let run = try XCTUnwrap(p.inlineText(10))
+        let fragment = try XCTUnwrap(node.inlineRects(run).first)
+        XCTAssertGreaterThan(fragment.minX, 0, "the run starts after the paragraph's leading text")
+        let dx = fragment.width / 3, dy = fragment.height / 3
+        let request: [String: Any] = ["id": NSNumber(value: 10), "contextmenu": true, "at": [Double(dx), Double(dy)]]
+        let area = agent.box(node, region: fragment)
         let reply = agent.tap(request)
         XCTAssertNil(reply["error"], "\(reply)")
         XCTAssertEqual(reply["tapped"] as? Int, 2)
-        XCTAssertEqual(heard, [2])
+        XCTAssertEqual(heard.count, 1)
+        let (target, kind, payload) = try XCTUnwrap(heard.first)
+        XCTAssertEqual(target, 2)
+        XCTAssertEqual(kind, 10)
+        let fields = payload.split(separator: ",", omittingEmptySubsequences: false)
+        XCTAssertGreaterThanOrEqual(fields.count, 9, payload)
+        guard fields.count >= 9 else { return }
+        XCTAssertEqual(try XCTUnwrap(Double(fields[0])), Double(fragment.minX + dx), accuracy: 0.5)
+        XCTAssertEqual(try XCTUnwrap(Double(fields[1])), Double(fragment.minY + dy), accuracy: 0.5)
+        XCTAssertEqual(try XCTUnwrap(Double(fields[7])), Double(area.minX + dx), accuracy: 0.5)
+        XCTAssertEqual(try XCTUnwrap(Double(fields[8])), Double(area.minY + dy), accuracy: 0.5)
         node.handlers.remove("contextmenu")
         XCTAssertNotNil(agent.tap(request)["error"], "a run with no handler and no live popover cannot claim delivery")
-        XCTAssertEqual(heard, [2])
+        XCTAssertEqual(heard.count, 1)
     }
 
     func testARunLiftsAPictureOfItsLinesFromItsPlace() throws {
@@ -267,7 +285,7 @@ final class InlineContextIOSTests: XCTestCase {
     }
 
     /// Another paragraph's words under the run, which their layer draws
-    /// (`CoverageImageView`), lift as copies that draw them again: no snapshot of the
+    /// (`CoverageLayer`), lift as copies that draw them again: no snapshot of the
     /// screen, and no store of Core Animation's shared
     func testARunOverAnotherParagraphsDrawnWordsLiftsCopiesOfThem() throws {
         guard hostedWindowScene() != nil else { throw missing("scene", "the preview's picture and the window are drawn only in a scene's window") }
@@ -279,8 +297,8 @@ final class InlineContextIOSTests: XCTestCase {
             ["op": "frame", "id": 5, "x": 20, "y": 100, "w": 300, "h": 30],
         ]))
         let node = try XCTUnwrap(p.views[2]), under = try XCTUnwrap(p.views[5])
-        waitFor("both paragraphs are drawn") { under.textRasterLayer?.contents != nil && node.snapshotView(afterScreenUpdates: false) != nil }
-        let coverage = try XCTUnwrap((under.textRasterLayer?.delegate as? CoverageImageView)?.coverage)
+        waitFor("both paragraphs are drawn") { ((under.textRasterLayer as? CoverageLayer)?.hasDisplayedCoverage == true || under.textRasterLayer?.contents != nil) && node.snapshotView(afterScreenUpdates: false) != nil }
+        let coverage = try XCTUnwrap((under.textRasterLayer as? CoverageLayer)?.coverage)
         let rects = node.inlineRects(try XCTUnwrap(p.inlineText(10)))
         let preview = try lift(p, node, at: try XCTUnwrap(rects.first))
         XCTAssertFalse(preview.view.subviews.contains { $0.isScreens }, "no snapshot of the screen")

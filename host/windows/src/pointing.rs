@@ -138,12 +138,14 @@ mod tests {
         any_hover: &str,
     ) {
         let (p, h, extra_input) = caps.pointing_input();
-        let mut vp = Viewport::default();
-        vp.preferences = Preferences {
-            pointer: p,
-            hover: h,
-            extra_input,
-            ..Preferences::default()
+        let vp = Viewport {
+            preferences: Preferences {
+                pointer: p,
+                hover: h,
+                extra_input,
+                ..Preferences::default()
+            },
+            ..Viewport::default()
         };
         assert_eq!(vp.field("pointer"), Some(Value::str(pointer)));
         assert_eq!(vp.field("hover"), Some(Value::str(hover)));

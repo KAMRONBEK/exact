@@ -12,10 +12,12 @@ import {admittingGrant, createGrantSet, fetchConnectSrc, grantError, keepaliveRe
 import {createRequestExecutor, keepaliveOf} from '../web-js/admission.js';
 import {suiteBrowser} from '../../scripts/agent-launch.mjs';
 import {engineTests} from '../../scripts/coverage.mjs';
+import {compilerCargo} from '../../scripts/tools.mjs';
 
 const ROOT=resolve(dirname(fileURLToPath(import.meta.url)),'../..'),sets=new Map();
-const target=resolve(process.env.CARGO_TARGET_DIR||resolve(ROOT,'target'),`debug/exact-web-js${process.platform==='win32'?'.exe':''}`);
-const built=spawnSync('cargo',['build','-q','-p','exact-web-js'],{cwd:ROOT,encoding:'utf8'});
+const target=resolve(ROOT,process.env.CARGO_TARGET_DIR||'target',`debug/exact-web-js${process.platform==='win32'?'.exe':''}`);
+const cargo=compilerCargo('build',process.env,process.env.CARGO_TARGET_DIR,{pkg:'exact-web-js'});
+const built=spawnSync(cargo.cmd,cargo.pre,{cwd:ROOT,env:cargo.env,encoding:'utf8'});
 if(built.status!==0)throw new Error(built.stderr||'grant normalizer build failed');
 const engineTest = await engineTests(['chromium']);
 const hostPaths = ['/grant-admission.js', '/navigation/network.js', '/http-body.js', '/faults.js', '/agent-parameters.js', '/address-space.js'];

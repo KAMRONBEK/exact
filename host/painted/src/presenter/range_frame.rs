@@ -20,6 +20,8 @@ struct ScrollState {
     safe_area_gen: u64,
     collections_epoch: Option<u64>,
     composition: Option<(NodeKey, String)>,
+    hosted_composing: BTreeSet<ViewId>,
+    hosted_generations: HashMap<ViewId, u32>,
     chosen: BTreeMap<ViewId, (String, String)>,
     zoom: BTreeMap<ViewId, f32>,
     collections: HashMap<ViewId, (NodeKey, exact_runner::ListAxis, f64, Option<ViewId>)>,
@@ -56,6 +58,8 @@ impl Default for ScrollState {
             safe_area_gen: u64::MAX,
             collections_epoch: None,
             composition: None,
+            hosted_composing: BTreeSet::new(),
+            hosted_generations: HashMap::new(),
             chosen: BTreeMap::new(),
             zoom: BTreeMap::new(),
             collections: HashMap::new(),
@@ -78,6 +82,7 @@ impl Default for ScrollState {
 pub(crate) struct Painted {
     text: RefCell<std::rc::Weak<RefCell<TextEngine>>>,
     fields: RefCell<HashMap<ViewId, PublishedField>>,
+    hosted: RefCell<HashMap<ViewId, (NodeKey, bool)>>,
     inline: RefCell<HashMap<ViewId, Rc<PaintedInline>>>,
     scroll: RefCell<ScrollState>,
     live_scroll_layout: Cell<bool>,
@@ -86,6 +91,13 @@ pub(crate) struct Painted {
 }
 
 impl Painted {
+    fn published_field_with_key(&self, view: ViewId) -> Option<(NodeKey, Rc<PaintedField>, bool)> {
+        self.fields
+            .borrow()
+            .get(&view)
+            .map(|published| (published.key, published.field.clone(), published.projected))
+    }
+
     pub(super) fn published_field(&self, view: ViewId) -> Option<(Rc<PaintedField>, bool)> {
         self.fields
             .borrow()
@@ -348,21 +360,55 @@ impl InlineGeometry for Painted {
     }
 
     fn range_frame(&self, view: ViewId, start: u32, end: u32) -> GeometryAnswer {
-        if cfg!(target_os = "android") {
+        let state = self.scroll.borrow();
+        if let Some((key, field, projected)) = self.published_field_with_key(view) {
+            if projected
+                || state
+                    .composition
+                    .as_ref()
+                    .is_some_and(|(composing_key, _)| *composing_key == key)
+            {
+                return GeometryAnswer::UNAVAILABLE;
+            }
+            let Some((x, y, width, height)) = field.range_frame(start, end) else {
+                return GeometryAnswer::UNAVAILABLE;
+            };
+            return GeometryAnswer {
+                x: f64::from(x),
+                y: f64::from(y),
+                width: f64::from(width),
+                height: f64::from(height),
+                provisional: false,
+                unavailable: false,
+            };
+        }
+        let Some(shell) = crate::fields::hosting() else {
+            return GeometryAnswer::UNAVAILABLE;
+        };
+        if shell.scale <= 0.0 || !shell.scale.is_finite() || state.hosted_composing.contains(&view)
+        {
             return GeometryAnswer::UNAVAILABLE;
         }
-        let Some((x, y, width, height)) = self
-            .published_field(view)
-            .filter(|(_, projected)| !projected)
-            .and_then(|(field, _)| field.range_frame(start, end))
+        let Some((_, untransformed)) = self.hosted.borrow().get(&view).copied() else {
+            return GeometryAnswer::UNAVAILABLE;
+        };
+        if !untransformed {
+            return GeometryAnswer::UNAVAILABLE;
+        }
+        let Some(&generation) = state.hosted_generations.get(&view) else {
+            return GeometryAnswer::UNAVAILABLE;
+        };
+        drop(state);
+        let Some([x, y, width, height]) = shell.metrics.range_frame(view, generation, start, end)
         else {
             return GeometryAnswer::UNAVAILABLE;
         };
+        let scale = f64::from(shell.scale);
         GeometryAnswer {
-            x: f64::from(x),
-            y: f64::from(y),
-            width: f64::from(width),
-            height: f64::from(height),
+            x: f64::from(x) / scale,
+            y: f64::from(y) / scale,
+            width: f64::from(width) / scale,
+            height: f64::from(height) / scale,
             provisional: false,
             unavailable: false,
         }
@@ -433,6 +479,7 @@ impl<D: DataSource> Presenter<D> {
         let ranges = &self.ranges;
         ranges.session.set(ranges.session.get() + 1);
         ranges.fields.borrow_mut().clear();
+        ranges.hosted.borrow_mut().clear();
         ranges.inline.borrow_mut().clear();
         *ranges.scroll.borrow_mut() = ScrollState::default();
         *ranges.text.borrow_mut() = Rc::downgrade(&self.text);
@@ -459,6 +506,12 @@ impl<D: DataSource> Presenter<D> {
         if state.chosen != self.chosen {
             state.chosen.clone_from(&self.chosen);
         }
+        state.hosted_composing.clear();
+        state.hosted_composing.extend(self.hosted.composing_ids());
+        state.hosted_generations.clear();
+        state
+            .hosted_generations
+            .extend(self.hosted.known_generations());
     }
 
     /// Synchronize mounted virtualized list extents after collection refinement.
@@ -562,33 +615,44 @@ impl<D: DataSource> Presenter<D> {
         self.sync_scroll_state();
         let mut fields = self.ranges.fields.borrow_mut();
         fields.clear();
+        let mut hosted = self.ranges.hosted.borrow_mut();
+        hosted.clear();
         let mut inline = self.ranges.inline.borrow_mut();
         inline.clear();
         if self.ranges.shown.get() != self.ranges.session.get() {
             return;
         }
         // Text with no box beside it is not read: a failed paint can drop
-        // the boxes, leaving its placement unknown.
-        if self.brush.inline_text.is_empty() && self.brush.field_text.is_empty() {
+        // the boxes, leaving its placement unknown. Retained content-region
+        // replay omits a text's hit box while replacement text is pending, so
+        // inline runs read directly from `inline_text` (cleared on scale mismatch).
+        if self.brush.inline_text.is_empty()
+            && self.brush.field_text.is_empty()
+            && self.brush.field_content.is_empty()
+        {
             return;
         }
-        for b in &self.boxes {
-            #[cfg(test)]
-            PUBLICATION_BOX_VISITS.set(PUBLICATION_BOX_VISITS.get() + 1);
-            if let Some(paragraph) = self.brush.inline_text.get(&b.id) {
-                inline.extend(paragraph.views().map(|view| (view, paragraph.clone())));
+        for paragraph in self.brush.inline_text.values() {
+            inline.extend(paragraph.views().map(|view| (view, paragraph.clone())));
+        }
+        if !self.brush.field_text.is_empty() || !self.brush.field_content.is_empty() {
+            for b in &self.boxes {
+                #[cfg(test)]
+                PUBLICATION_BOX_VISITS.set(PUBLICATION_BOX_VISITS.get() + 1);
+                if let Some(field) = self.brush.field_text.get(&b.id) {
+                    if let Some(key) = self.host.kernel().arena().key_of(b.id) {
+                        fields.entry(b.id).or_insert_with(|| PublishedField {
+                            key,
+                            field: field.clone(),
+                            projected: b.projected(),
+                        });
+                    }
+                } else if self.brush.field_content.contains_key(&b.id) {
+                    if let Some(key) = self.host.kernel().arena().key_of(b.id) {
+                        hosted.entry(b.id).or_insert((key, b.unscaled_flat()));
+                    }
+                }
             }
-            let Some(field) = self.brush.field_text.get(&b.id) else {
-                continue;
-            };
-            let Some(key) = self.host.kernel().arena().key_of(b.id) else {
-                continue;
-            };
-            fields.entry(b.id).or_insert_with(|| PublishedField {
-                key,
-                field: field.clone(),
-                projected: b.projected(),
-            });
         }
     }
 }

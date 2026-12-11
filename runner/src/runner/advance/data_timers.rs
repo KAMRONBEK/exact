@@ -281,6 +281,7 @@ impl<D: DataSource> Runner<D> {
             .expect("checked pending ticket");
         p.completion = None;
         p.continuation = request.continuation;
+        p.continuation_dispatched = false;
         p.fetch = None;
         p.keepable = None;
         p.replay_unsafe = p.is_replay_unsafe();
@@ -304,6 +305,11 @@ impl<D: DataSource> Runner<D> {
         });
         self.sync_pending_flags();
         true
+    }
+
+    /// Whether a wake came due since the last take.
+    pub(in crate::runner) fn has_woken(&self) -> bool {
+        !self.clock.data.woken.is_empty()
     }
 
     /// The wakes due since the last take, each asked again.

@@ -202,6 +202,37 @@ final class AgentHeldMotionTests: XCTestCase {
             }
         }
     }
+
+    /// `layout <id>` reports `window` and `screen` frames through CSS `translate`, matching `viewport`.
+    @MainActor
+    func testLayoutWindowAndScreenFramesIncludeTranslate() throws {
+        _ = NSApplication.shared
+        let source = """
+        component App
+          view
+            column position="relative" width=360 height=420
+              box position="absolute" left=200 top=320 width=40 height=30 testId="rest"
+              box position="absolute" left=200 top=320 width=40 height=30 translate="10px 10px" testId="moved"
+        """
+        let session = ExactApp.shared.makeSession(label: "agent-translate-spaces")
+        self.session = session
+        let size = CGSize(width: 360, height: 420)
+        let window = NSWindow(contentRect: NSRect(x: 120, y: 140, width: size.width, height: size.height),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = ExactView(session: session)
+        window.orderFront(nil)
+        self.window = window
+        XCTAssertNil(session.boot(plan: try TableFixture.plan(source), size: size).error)
+        agent = Agent(session: session)
+
+        for space in ["viewport", "window", "screen"] {
+            let rest = try box("rest", in: space)
+            let moved = try box("moved", in: space)
+            XCTAssertEqual(moved.minX - rest.minX, 10, accuracy: 0.5, "x shift in \(space)")
+            XCTAssertEqual(moved.minY - rest.minY, 10, accuracy: 0.5, "y shift in \(space)")
+        }
+    }
     #endif
 
     #if os(iOS)

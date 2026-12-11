@@ -272,6 +272,7 @@ extension NavigationHost {
         #endif
         columns.empty.releasePlaceholder()
         emptyNavigationController(columns.detail)
+        if let supplementary = columns.supplementary { emptyNavigationController(supplementary) }
         emptyNavigationController(columns.list)
         if let inspector = columns.inspector { emptyNavigationController(inspector) }
     }
@@ -283,7 +284,7 @@ extension NavigationHost {
         columns.searchOwner?.detachSearch()
         #endif
         columns.empty.releasePlaceholder()
-        for nav in [columns.list, columns.detail] + [columns.inspector].compactMap({ $0 }) {
+        for nav in columns.allNavigations {
             retireStack(nav)
         }
     }
@@ -295,7 +296,7 @@ extension NavigationHost {
         columns.searchOwner?.detachSearch()
         #endif
         columns.empty.releasePlaceholder()
-        for nav in [columns.list, columns.detail] + [columns.inspector].compactMap({ $0 }) {
+        for nav in columns.allNavigations {
             release(nav)
         }
     }
@@ -327,7 +328,7 @@ extension NavigationHost {
         let prevDefer = tabHandoff.deferRouteHatches
         tabHandoff.deferRouteHatches = true
         defer { tabHandoff.deferRouteHatches = prevDefer }
-        columns.startDetailUnchosen = source.startDetailUnchosen
+        columns.launchTop = source.launchTop
         columns.sidebarRow = source.sidebarRow
         columns.pressedRows = source.pressedRows
         columns.topLocation = source.topLocation

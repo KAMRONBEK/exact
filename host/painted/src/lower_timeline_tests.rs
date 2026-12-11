@@ -798,8 +798,7 @@ fn the_reader_plays_scroll_and_view_timeline_transforms() {
         ),
         (
             "flat view() entry opacity and translate",
-            format!(
-                r##"keyframes reveal
+            r##"keyframes reveal
   from opacity=0 translate="0px 40px"
   to opacity=1 translate="0px 0px"
 
@@ -817,14 +816,13 @@ component App
           box testId="bar" width=200 height=80 background-color="#2563eb" animation="reveal 1s linear both" animation-timeline="view()" animation-range="entry 0% entry 100%" flex-shrink=0
         box height=400 flex-shrink=0
 "##
-            ),
+            .to_owned(),
             LOWER_OPACITY | LOWER_TRANSFORM,
             vec![OPACITY, TX, TY],
         ),
         (
             "card with child text lowers view() translate",
-            format!(
-                r##"keyframes rise
+            r##"keyframes rise
   from translate="0px 40px"
   to translate="0px 0px"
 
@@ -843,7 +841,7 @@ component App
             text "Entry card"
         box height=400 flex-shrink=0
 "##
-            ),
+            .to_owned(),
             LOWER_TRANSFORM,
             vec![TX, TY],
         ),

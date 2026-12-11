@@ -216,6 +216,12 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
             planRefusal = ExactDevelopmentPlan(path).installInitial(on: exact)
         }
         session = exact.makeSession(delegate: adapter, label: "main")
+        // Supply a bare EXACT_PLAN before pre-scene wakes can boot the session.
+        if let path = environment["EXACT_PLAN"], !ExactDevelopmentPlan(path).hasModule,
+           let bytes = FileManager.default.contents(atPath: path) {
+            session.launchPlan = bytes
+            planRefusal = nil
+        }
         // Before any scene connects: the delegate methods of the host events this build takes (LLP 1133.001.000 D2).
         ExactComposition.installHostEvents(on: exact, applicationDelegate: nil, sceneDelegate: SceneDelegate.self)
         #if !os(tvOS)
@@ -379,7 +385,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         // view boots it at its first layout with the scene's geometry, as it
         // boots the baked one (one with its module was installed as the launch
         // generation instead).
-        if !ExactIOS.session.booted, let path = environment["EXACT_PLAN"] ?? devPlanPath, !ExactDevelopmentPlan(path).hasModule, let bytes = FileManager.default.contents(atPath: path) {
+        if !ExactIOS.session.booted, ExactIOS.session.launchPlan == nil, let path = environment["EXACT_PLAN"] ?? devPlanPath, !ExactDevelopmentPlan(path).hasModule, let bytes = FileManager.default.contents(atPath: path) {
             ExactIOS.session.launchPlan = bytes
             planRefusal = nil
         }

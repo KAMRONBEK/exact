@@ -17,10 +17,13 @@ export const run = (cmd, args, cwd, env = process.env) => {
 /** A fixture `EXACT_CLIPBOARD_FIXTURE` names is refreshed and kept, so its native build is paid once while iterating. */
 const kept = process.env.EXACT_CLIPBOARD_FIXTURE;
 
-// The device drive reads the platform's own clip with this module, to see the HTML the package's `read()` does not return.
+// The device drive reads the platform's own clip with this module, to see the HTML the package's `read()` does not
+// return and inspect the Files content URI and pixels written for `image/png`.
 const clipboardReceiver = `package exact.app
 
 import android.content.ClipboardManager
+import android.graphics.BitmapFactory
+import android.graphics.Color
 import dev.exact.canvas.ExactModule
 import dev.exact.canvas.ExactReply
 import org.json.JSONObject
@@ -29,9 +32,32 @@ class Module : ExactModule() {
     override fun later(request: JSONObject, reply: ExactReply) {
         val activity = checkNotNull(context.activity)
         check(activity.hasWindowFocus()) { "the clipboard receiver needs window focus" }
-        val item = checkNotNull(activity.getSystemService(ClipboardManager::class.java).primaryClip).getItemAt(0)
-        check(request.getString("representation") == "text/html") { "unknown clipboard representation" }
-        reply.send(JSONObject().put("text", checkNotNull(item.htmlText) { "the item has no HTML" }))
+        val clip = checkNotNull(activity.getSystemService(ClipboardManager::class.java).primaryClip)
+        val item = clip.getItemAt(0)
+        when (request.getString("representation")) {
+            "text/html" -> reply.send(JSONObject().put("text", checkNotNull(item.htmlText) { "the item has no HTML" }))
+            "image/png" -> {
+                val uri = checkNotNull(item.uri) { "the item has no URI" }
+                val mime = activity.contentResolver.getType(uri) ?: ""
+                val bytes = checkNotNull(activity.contentResolver.openInputStream(uri)) { "could not open $uri" }.use { it.readBytes() }
+                val bitmap = checkNotNull(BitmapFactory.decodeByteArray(bytes, 0, bytes.size)) { "could not decode $uri" }
+                val px = bitmap.getPixel(0, 0)
+                val hasTextChunk = bytes.toString(Charsets.ISO_8859_1).contains("tEXt")
+                val mimes = (0 until clip.description.mimeTypeCount).joinToString(",") { clip.description.getMimeType(it) }
+                val summary = listOf(
+                    uri.toString(),
+                    mime,
+                    mimes,
+                    "\${bitmap.width}x\${bitmap.height}",
+                    "\${Color.red(px)},\${Color.green(px)},\${Color.blue(px)}",
+                    if (hasTextChunk) "tEXt" else "clean",
+                    item.text?.toString() ?: "",
+                ).joinToString("|")
+                bitmap.recycle()
+                reply.send(JSONObject().put("text", summary))
+            }
+            else -> error("unknown clipboard representation")
+        }
     }
 }
 `;

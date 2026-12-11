@@ -26,6 +26,7 @@ impl<D: DataSource> Presenter<D> {
             zooms,
             page,
             focus_reveal,
+            pending_scroll_reveals,
             focus_prevented_scroll,
             focus_state,
             type_ahead,
@@ -75,6 +76,7 @@ impl<D: DataSource> Presenter<D> {
             surfaces: _,
             brush: _,
             ranges: _,
+            svg_hit_cache: _,
             menu: _,
             menu_row: _,
             menu_scroll: _,
@@ -105,6 +107,8 @@ impl<D: DataSource> Presenter<D> {
             clock_generation: _,
             ime_epoch: _,
             person_scrolls: _,
+            #[cfg(test)]
+                finished_commits: _,
             // Replaced by the next frame's paint.
             boxes: _,
             boxes_page: _,
@@ -123,6 +127,7 @@ impl<D: DataSource> Presenter<D> {
             colors: _,
             access: _,
             // The window's, the device's and the session's.
+            display_frames: _,
             pending_launch: _,
             make_text: _,
             start_executor: _,
@@ -165,6 +170,7 @@ impl<D: DataSource> Presenter<D> {
             pointer_buttons: _,
             scheme: _,
             device: _,
+            pending_device: _,
             #[cfg(any(target_os = "android", test))]
                 fine_pointer: _,
             text_scale: _,
@@ -203,6 +209,7 @@ impl<D: DataSource> Presenter<D> {
         *zooms = zoom::Zooms::kept(zooms);
         *page = (0.0, 0.0);
         *focus_reveal = None;
+        pending_scroll_reveals.clear();
         *focus_prevented_scroll = None;
         *focus_state = Default::default();
         *type_ahead = Default::default();
@@ -287,6 +294,7 @@ impl<D: DataSource> Presenter<D> {
         self.holds_changed();
         self.back_changed();
         self.hosts += 1;
+        self.svg_hit_cache.get_mut().clear();
         self.host.runner_mut().set_console(console_line);
         self.measure();
     }

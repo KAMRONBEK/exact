@@ -83,10 +83,16 @@ package protocol FlightHosting: AnyObject {
     func regridSlots()
     /// The slot a flying `view` lands in, while it flies.
     func slot(of view: NodeView) -> PlatformView?
+    /// Flying nodes whose slots currently sit directly in `container`.
+    func flyingChildren(in container: PlatformView) -> [NodeView]
     #if EXACT_AGENT
     /// Whether `view` is a flight's container or slot (the agent's
     /// inspection walk; a production build keeps no implementation of it).
     func owns(_ view: PlatformView) -> Bool
+    #endif
+    #if os(iOS) || os(tvOS)
+    /// Update a flying view's target alpha after `presentOpacity` runs on it mid-flight.
+    func presentOpacity(_ view: NodeView)
     #endif
     #if os(macOS)
     func frame(_ id: UInt32, _ frame: NSRect) -> Bool
@@ -109,6 +115,8 @@ package protocol FlightHosting: AnyObject {
     /// Settle flights for an unanimated or cut route arrival: clear cross-route holds when `clearHolds`
     /// is true and move any active in-commit flights whose slot lives under `view` into its presentation root.
     func rehome(inside view: UIView, clearHolds: Bool)
+    /// Drop held route-flight sources for `leaving` (when given) and any holds whose leaving route has left the window.
+    func dropHolds(leaving: UIView?)
     #endif
 }
 
@@ -127,7 +135,11 @@ package final class NoFlights: FlightHosting {
     package func hasFlyingAncestor(_ view: PlatformView) -> Bool { false }
     package func regridSlots() {}
     package func slot(of view: NodeView) -> PlatformView? { nil }
+    package func flyingChildren(in container: PlatformView) -> [NodeView] { [] }
     package func owns(_ view: PlatformView) -> Bool { false }
+    #if os(iOS) || os(tvOS)
+    package func presentOpacity(_ view: NodeView) {}
+    #endif
     #if os(macOS)
     package func frame(_ id: UInt32, _ frame: NSRect) -> Bool { false }
     #else
@@ -138,6 +150,7 @@ package final class NoFlights: FlightHosting {
     package func cross(_ coordinator: UIViewControllerTransitionCoordinator, leaving: UIView, arriving: UIView, zoom: String?, picture: UIView?) -> Bool { false }
     package func cross(in container: UIView, progress: @escaping () -> CGFloat, leaving: UIView, arriving: UIView, zoom: String?, picture: UIView?) -> RouteCrossing? { nil }
     package func rehome(inside view: UIView, clearHolds: Bool) {}
+    package func dropHolds(leaving: UIView?) {}
     #endif
 }
 

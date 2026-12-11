@@ -181,8 +181,14 @@ pub(super) fn fact_shape(
                 });
             }
         }
-        if source == exact_runner::viewport::SOURCE {
-            exact_runner::viewport::validate_resource(plan, row)?;
+        match source {
+            exact_runner::viewport::SOURCE => exact_runner::viewport::validate_resource(plan, row)?,
+            exact_runner::page::SOURCE => exact_runner::page::validate_resource(plan, row)?,
+            exact_runner::transport::SOURCE => {
+                exact_runner::transport::validate_resource(plan, row)?;
+            }
+            exact_runner::midi::SOURCE => exact_runner::midi::Midi::validate_resource(plan, row)?,
+            _ => {}
         }
     }
     Ok(())

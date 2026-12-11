@@ -354,6 +354,7 @@ export function createFileStore(appId, timers = ownTimers) {
       for (const request of [...requests, ...keys, ...staged]) request.onsuccess = ready;
     });
   }
+  const fileRec = (path, contents, type, blob) => ({ path, kind: 'file', contents, ...(type ? { type } : {}), ...(blob ? { blob: true } : {}), modifiedMs: now() });
   async function write(path, data, append, owned = false, database = false) {
     path = normalizePath(path);
     requireBelowRoot(path);
@@ -363,8 +364,7 @@ export function createFileStore(appId, timers = ownTimers) {
       directory(records, parentOf(path));
       const previous = records.get(path);
       if (previous) file(records, path);
-      let contents = copied;
-      let type;
+      let contents = copied, type, blob;
       if (append && previous?.pool) return previous;
       if (append && previous) {
         if (previous.contents instanceof Blob) {
@@ -375,9 +375,10 @@ export function createFileStore(appId, timers = ownTimers) {
           joined.set(new Uint8Array(copied), previous.contents.byteLength);
           contents = joined.buffer;
           type = previous.type;
+          blob = previous.blob;
         }
       }
-      changes.put({ path, kind: 'file', contents, ...(type ? { type } : {}), modifiedMs: now() });
+      changes.put(fileRec(path, contents, type, blob));
       if (!previous) changes.touch(parentOf(path));
     }, [path, parentOf(path)], undefined, undefined, database, database ? [] : [path]);
     if (base) {
@@ -402,11 +403,11 @@ export function createFileStore(appId, timers = ownTimers) {
       return run(true, (records, changes) => {
         const refused = refusal();
         if (refused) { refusedByCaller = true; throw refused; }
-        for (const { path, contents, type } of items) {
+        for (const { path, contents, type, blob } of items) {
           directory(records, parentOf(path));
           const previous = records.get(path);
           if (previous) file(records, path);
-          changes.put({ path, kind: 'file', contents, ...(type ? { type } : {}), modifiedMs: now() });
+          changes.put(fileRec(path, contents, type, blob));
           if (!previous) changes.touch(parentOf(path));
         }
       }, keys, undefined, undefined, false, discard).catch(error => {
@@ -418,6 +419,7 @@ export function createFileStore(appId, timers = ownTimers) {
       path,
       contents: blob instanceof Blob ? await blob.arrayBuffer() : blob,
       ...(blob instanceof Blob && blob.type ? { type: blob.type } : {}),
+      blob: blob instanceof Blob,
     })));
     if (noBlobs) {
       const items = await asBuffers();
@@ -429,7 +431,7 @@ export function createFileStore(appId, timers = ownTimers) {
       await writeItems(entries.map(({ path, blob }) => ({ path, contents: blob })));
     } catch (error) {
       if (closed || error?.__exactRefused || error?.code
-          || error?.domName === 'QuotaExceededError' || error?.name === 'QuotaExceededError'
+          || !/^(DataClone|NotSupported|Unknown)Error$/.test(error?.domName || error?.name)
           || !entries.some(({ blob }) => blob instanceof Blob)) {
         throw error;
       }
@@ -514,7 +516,7 @@ export function createFileStore(appId, timers = ownTimers) {
       const value = await run(false, records => file(records, path), path);
       const { kind, pool, modifiedMs, version, contents: data } = await imageEntry(value, false, maxBytes, true);
       const size = typeof data === 'number' ? data : data.byteLength ?? data.size;
-      if (size > maxBytes && !(bytesOnly && data instanceof Blob)) throw failure(`${label}: too-large: ${size} bytes is over ${maxBytes}`, 'too-large');
+      if (size > maxBytes && !(bytesOnly && (data instanceof Blob || value.blob))) throw failure(`${label}: too-large: ${size} bytes is over ${maxBytes}`, 'too-large');
       // A stored Blob with no type (an `exactBodyTo` reply's) takes the caller's, as bytes do.
       const blob = !(data instanceof Blob) ? new Blob([data], { type: value.type || type })
         : data.type || !type ? data : data.slice(0, data.size, type);
@@ -624,7 +626,7 @@ export function createFileStore(appId, timers = ownTimers) {
             if (source.pool && (locked !== source.pool || image?.pool !== source.pool || image.version !== source.version)) return source;
             const data = source.pool ? image.contents : source.contents;
             const contents = data instanceof Blob ? data.slice(0, data.size, data.type) : data;
-            changes.put({ path: to, kind: 'file', contents, ...(source.type ? { type: source.type } : {}), modifiedMs: now() });
+            changes.put(fileRec(to, contents, source.type, source.blob));
             changes.touch(parentOf(to));
           }, [from, to, parentOf(to)], undefined, undefined, false, [to]);
           if (!pending) return;

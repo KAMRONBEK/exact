@@ -44,6 +44,7 @@ pub(super) fn push(out: &mut String, style: &StyleProps, id: StyleId, press: boo
         }
         // And the platform's dim beneath a dialog.
         BackdropColor => out.push_str("--exact-backdrop-color:initial;"),
+        BackdropPartFilter => out.push_str("--exact-backdrop-filter:initial;"),
         // Cleared control size returns to unsaid inheritance/UA font and platform touch floor.
         ControlSize => {
             out.push_str("--exact-control-font-size:initial;--exact-touch-floor:initial;")

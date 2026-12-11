@@ -89,7 +89,7 @@ pub struct Under {
 /// revision it knows and where its own moves left the offset.
 #[derive(Default)]
 pub(super) struct Reader {
-    pub(super) lifting_touch: bool,
+    pub(super) lifting_slop: Option<super::contact::crossing::Slop>,
     pub(super) pending_height_end: Option<exact_kernel::NodeKey>,
     pub(super) height_scroll_release: Option<(exact_kernel::NodeKey, f32)>,
     /// What a pair became since the reader was last told, for the reader
@@ -184,6 +184,13 @@ const CLAIMED: i32 = 1024;
 /// since the reader was last told, followed by four pixel-rect words (x, y, w, h).
 #[cfg(any(target_os = "android", test))]
 const PORT: i32 = 2048;
+/// Bit 12, in a statement only: a scroller painted under a non-identity linear
+/// transform, followed by twelve words (`TRANSFORM_WORDS`) after any claim or
+/// port record: its local size (`w, h`), the 2D affine mapping its local box
+/// `[0, w] × [0, h]` into viewport pixels (`sx, kx, ox, ky, sy, oy`), and its
+/// viewport clip (`cx, cy, cw, ch`; `cw < 0` when unclipped).
+#[cfg(any(target_os = "android", test))]
+const TRANSFORM: i32 = 4096;
 #[cfg(any(target_os = "android", test))]
 const STATEMENT_WORDS: usize = 11;
 /// A claimed scroller's record: the displacement its content is painted at
@@ -193,16 +200,58 @@ const STATEMENT_WORDS: usize = 11;
 const CLAIM_WORDS: usize = 6;
 #[cfg(any(target_os = "android", test))]
 const PORT_WORDS: usize = 4;
+#[cfg(any(target_os = "android", test))]
+const TRANSFORM_WORDS: usize = 12;
 
 /// A scroller's port as its picture painted it: a claimed one's reached frame, which takes its hits (LLP 1123 D13),
 /// else its box, within its clip.
-fn painted_port(b: &crate::paint::PaintedBox) -> [f32; 4] {
+pub(super) fn painted_port(b: &crate::paint::PaintedBox) -> [f32; 4] {
     let rect = if b.claim.is_some() {
         b.for_hit().rect
     } else {
         b.rect
     };
     shown(rect, b.clip)
+}
+
+/// Local port size, local-to-viewport-pixel affine matrix, and viewport clip
+/// for a scroller painted under a non-identity linear transform (turned,
+/// scaled, reflected, or sheared), so the Android reader aligns and clips its
+/// `ScrollIndicator` along the transformed edge.
+#[cfg(any(target_os = "android", test))]
+fn painted_port_transform(
+    b: &crate::paint::PaintedBox,
+    scale: f32,
+) -> Option<[i32; TRANSFORM_WORDS]> {
+    let hit = b.claim.is_some().then(|| b.for_hit());
+    let src = hit.as_ref().unwrap_or(b);
+    let (ts, local) = src.affine?;
+    if ts.sx == 1.0 && ts.sy == 1.0 && ts.kx == 0.0 && ts.ky == 0.0 {
+        return None;
+    }
+    let ox = (ts.sx * local.0 + ts.kx * local.1 + ts.tx) * scale;
+    let oy = (ts.ky * local.0 + ts.sy * local.1 + ts.ty) * scale;
+    let (cx, cy, cw, ch) = match src.clip {
+        Some(c) => (c.0 * scale, c.1 * scale, c.2 * scale, c.3 * scale),
+        None => (0.0, 0.0, -1.0, -1.0),
+    };
+    Some(
+        [
+            local.2 * scale,
+            local.3 * scale,
+            ts.sx,
+            ts.kx,
+            ox,
+            ts.ky,
+            ts.sy,
+            oy,
+            cx,
+            cy,
+            cw,
+            ch,
+        ]
+        .map(bits),
+    )
 }
 
 fn scrolls(o: Overflow) -> bool {
@@ -506,6 +555,7 @@ impl<D: DataSource> Presenter<D> {
         self.restore_scroll_anchors();
         // An absolute destination supersedes the previous position's correction.
         self.cancel_anchor_correction(id);
+        self.retire_for_wheel(id);
         let result = self.scroll_to_completion(id, to, Completion::Instant, None);
         self.arm_scroll_anchors();
         result.map(|_| {
@@ -636,6 +686,7 @@ impl<D: DataSource> Presenter<D> {
         completion: Completion,
     ) {
         if id == PAGE {
+            self.retire_for_wheel(PAGE);
             self.page = next;
             self.publish_scroll_offset(PAGE);
         } else {
@@ -1062,7 +1113,16 @@ impl<D: DataSource> Presenter<D> {
             let port_changed = !record && self.reader.ports.get(&id) != Some(&port_px);
             any_port_changed |= port_changed;
             ports.insert(id, port_px);
-            let base_flags = self.reader_flags(&s) | if record { CLAIMED } else { 0 };
+            let port_transform = painted_box
+                .as_ref()
+                .and_then(|b| painted_port_transform(b, scale));
+            let base_flags = self.reader_flags(&s)
+                | if record { CLAIMED } else { 0 }
+                | if port_transform.is_some() {
+                    TRANSFORM
+                } else {
+                    0
+                };
             let out_flags = base_flags | if port_changed { PORT } else { 0 };
             let words = [
                 s.offset.0, s.offset.1, at.0, at.1, s.max.0, s.max.1, s.min.0, s.min.1,
@@ -1080,6 +1140,10 @@ impl<D: DataSource> Presenter<D> {
                 out.extend(port_px);
             } else if port_changed {
                 out.extend(port_px);
+            }
+            if let Some(tf) = port_transform {
+                base.extend(tf);
+                out.extend(tf);
             }
         }
         self.reader.claimed = claimed;
@@ -1176,6 +1240,11 @@ fn statements(words: &[i32]) -> impl Iterator<Item = &[i32]> {
                 CLAIM_WORDS
             } else if flags & PORT != 0 {
                 PORT_WORDS
+            } else {
+                0
+            }
+            + if flags & TRANSFORM != 0 {
+                TRANSFORM_WORDS
             } else {
                 0
             };

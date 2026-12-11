@@ -42,7 +42,7 @@ fn keep_mounted_is_a_list_option_read_again() {
     let js = crate::emit::emit(&contract::compile(source).unwrap(), false, false)
         .unwrap()
         .js;
-    assert!(js.contains("keep:()=>"), "{js}");
+    assert!(js.contains("const $o0=()=>") && js.contains("keep:$o0"));
 }
 
 /// LLP 1070 as amended for #226 — a row list's estimate and gap are list
@@ -53,8 +53,8 @@ fn a_row_lists_estimate_and_gap_are_list_options_read_again() {
     let js = crate::emit::emit(&contract::compile(source).unwrap(), false, false)
         .unwrap()
         .js;
-    assert!(js.contains("est:()=>s_0()"), "{js}");
-    assert!(js.contains("gap:()=>s_1()"), "{js}");
+    assert!(js.contains("const $o1=()=>s_0();$o1();") && js.contains("est:$o1"));
+    assert!(js.contains("const $o2=()=>s_1();$o2();") && js.contains("gap:$o2"));
 }
 
 /// An ordinary scroller's `scrollFollowEnd`, constant or bound, is follow.js's

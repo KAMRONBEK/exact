@@ -56,7 +56,15 @@ pub(crate) fn page_at(
     } else {
         ""
     };
-    let state_meta = persisted_state_meta("exact.state.", &rendered.persisted_state);
+    let state_prefix = shell
+        .lines()
+        .find_map(|line| {
+            line.strip_prefix("<meta name=\"exact-state\" content=\"")?
+                .split('"')
+                .next()
+        })
+        .unwrap_or("exact.state.");
+    let state_meta = persisted_state_meta(state_prefix, &rendered.persisted_state);
     let mut html = shell.replace(&scheme_head, "");
     for prefix in ["<meta name=\"exact-scheme\"", "<meta name=\"exact-state\""] {
         if let Some(meta) = shell.lines().find(|line| line.starts_with(prefix)) {
@@ -265,7 +273,13 @@ fn disable_manifest_theme_colors(html: &str) -> String {
 /// starts none, as the browser makes one itself for a served `autofocus`
 /// field. If the load fails, the capture script drops the queued presses
 /// and keys, keeps the edits and the focus's arrival, and retries at the
-/// reader's next press, edit or such key. Once the browser is idle after
+/// reader's next press, edit or such key. Where the head says the plan
+/// offers tools to a browser's agent (`<meta name="exact-webmcp">`, which a
+/// page that waits for interaction lacks) and the browser has
+/// `document.modelContext.waitForToolsUntil` (Chrome 160), the script asks
+/// the agent, while the head parses, to wait for them: the wait ends once
+/// the runtime's first registrations settle (`exact.webmcpReady`), when the
+/// load fails, or after 10 s. Once the browser is idle after
 /// first paint, the script loads the page module named in the head
 /// (`<meta name="exact-native">`, LLP 1067 D5) and calls its `connect` on
 /// every page not under the agent.
@@ -284,6 +298,8 @@ pub fn capture_js() -> &'static str {
     )
     .trim_end()
 }
+
+const WEBMCP_META: &str = "<meta name=\"exact-webmcp\">\n";
 
 const FULLSCREEN_WAKE: &str = "q==\"fullscreen\"?(d.fullscreenElement==d.documentElement)!=m||d.addEventListener(\"fullscreenchange\",function f(){(d.fullscreenElement==d.documentElement)!=m&&(d.removeEventListener(\"fullscreenchange\",f),g())}):(q=matchMedia(q))";
 
@@ -363,16 +379,19 @@ pub(crate) fn activate_js(activate: exact_plan::ActivatePolicy) -> &'static str 
     }
 }
 
-/// Whether a page at `location` names the entry's preloads in the head a
-/// server sends before its render: an `interaction` route fetches nothing
-/// before intent, and an undeclared one whose page may wait does not know
-/// yet, so it names them after its head once its render chose to run at
-/// once (`body_open_js`'s `late`, LLP 1048.007 D1).
+/// Whether a page at `location` names the entry's preloads (and
+/// `<meta name="exact-webmcp">`) in the head a server sends before its
+/// render: an `interaction` route fetches nothing before intent, and an
+/// undeclared one whose page may wait does not know yet, so it names them
+/// after its head once its render chose to run at once (`body_open_js`'s
+/// `late`, LLP 1048.007 D1). A plan that offers web tools never waits on an
+/// undeclared route (`activation` makes it `idle`), so both go early.
 pub(crate) fn preloads_early(plan: &exact_plan::Plan, location: &str) -> bool {
     match exact_web::document::route_at(plan, location).map(|route| route.activate) {
         Some(exact_plan::ActivatePolicy::Interaction) => false,
         None | Some(exact_plan::ActivatePolicy::Inferred) => {
-            crate::inference(plan, true).never_waits()
+            let inference = crate::inference(plan, true);
+            inference.never_waits() || inference.offers_tools()
         }
         Some(_) => true,
     }
@@ -595,10 +614,11 @@ fn push_low(out: &mut String, line: &str) {
 }
 
 /// What of a JavaScript page comes before anything its render decides: the
-/// doctype and `<html lang dir>`, the charset and base, the capture script,
-/// the entry's `modulepreload`s at low priority when `preload` (an
-/// `interaction` page has none: it fetches nothing before intent) and the
-/// stylesheet. A server sends it as a request arrives (LLP 1071 D6's early
+/// doctype and `<html lang dir>`, the charset and base, the shell's
+/// `<meta name="exact-webmcp">` when `preload`, the capture script, the entry's
+/// `modulepreload`s at low priority when `preload` (an `interaction` page
+/// has neither: it fetches nothing and registers no tool before intent) and
+/// the stylesheet. A server sends it as a request arrives (LLP 1071 D6's early
 /// flush), while the page's data is still being asked; the head stays open,
 /// so what the render decides — the title, the metas, a late preload — still
 /// lands in `<head>`.
@@ -622,13 +642,18 @@ pub(crate) fn head_js(
             scroll_attr(scroll)
         ),
     );
-    out.push_str(&shell[at.html.1..at.title.0].replace(
+    let fields = shell[at.html.1..at.title.0].replace(
         &format!(
             "<script data-exact-scheme>{}</script>\n",
             include_str!("../../web/scheme.js").trim_end()
         ),
         "",
-    ));
+    );
+    if preload {
+        out.push_str(&fields);
+    } else {
+        out.push_str(&fields.replace(WEBMCP_META, ""));
+    }
     out.push_str("<script>");
     out.push_str(capture_js_for(full));
     out.push_str("</script>\n");

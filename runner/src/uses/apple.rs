@@ -319,6 +319,9 @@ pub enum ImageSource<'a> {
     Computed,
     /// A literal source.
     Literal(&'a str),
+    /// A tab's selected picture (`selected-image`): a bundled raster the
+    /// platform decodes as an image, so it never names an SVG.
+    Selected,
 }
 
 impl ImageSource<'_> {
@@ -326,9 +329,10 @@ impl ImageSource<'_> {
     /// tells an SVG by its bytes, not its name, so a computed source can, and
     /// so can a download and an app file (a picked photo), whose bytes come
     /// at run time. A bundled asset's or a `data:` URL's bytes are the
-    /// bake's to read ([`ImageSource::bundled`]).
+    /// bake's to read ([`ImageSource::bundled`]); a selected picture is
+    /// always a raster.
     pub fn can_be_svg(&self) -> bool {
-        self.bundled().is_none()
+        !matches!(self, ImageSource::Selected) && self.bundled().is_none()
     }
 
     /// The literal source whose bytes ship with the app: a bundled asset or
@@ -348,25 +352,30 @@ impl ImageSource<'_> {
 }
 
 /// The image files `plan` can load (Apple's `RasterLoader`): each `image`'s
-/// source but a `symbol:` icon, which loads no file (the empty source is
-/// loaded, and fails with an `error`), and a computed one for each Markdown atom's icons (`atomFaces`), whose
-/// record the plan builds.
+/// source and its `selected-image` but a `symbol:` icon, which loads no file
+/// (the empty source is loaded, and fails with an `error`), and a computed one
+/// for each Markdown atom's icons (`atomFaces`), whose record the plan builds.
 pub fn image_sources(plan: &Plan) -> Vec<ImageSource<'_>> {
     let mut sources = Vec::new();
     for node in plan.nodes.iter() {
         if NodeType::from_wire(node.node_type) != Some(NodeType::Image) {
             continue;
         }
-        let source = node
-            .bindings
-            .iter()
-            .map(|b| plan.binding(b))
-            .find(|b| b.kind == BindingKind::Prop && b.id == PropId::ImageSource as u16);
-        let Some(source) = source else { continue };
-        match constant_str(plan, plan.code(source.expr)) {
-            Some(s) if s.starts_with("symbol:") => {}
-            Some(s) => sources.push(ImageSource::Literal(s)),
-            None => sources.push(ImageSource::Computed),
+        // A tab's selected picture (`selected-image`) is a file the host loads as its own is.
+        for (id, selected) in [(PropId::ImageSource, false), (PropId::SelectedImage, true)] {
+            let source = node
+                .bindings
+                .iter()
+                .map(|b| plan.binding(b))
+                .find(|b| b.kind == BindingKind::Prop && b.id == id as u16);
+            let Some(source) = source else { continue };
+            match constant_str(plan, plan.code(source.expr)) {
+                Some(s) if s.starts_with("symbol:") => {}
+                Some(_) if selected => sources.push(ImageSource::Selected),
+                Some(s) => sources.push(ImageSource::Literal(s)),
+                None if selected => sources.push(ImageSource::Selected),
+                None => sources.push(ImageSource::Computed),
+            }
         }
     }
     if binds(plan, BindingKind::Prop, PropId::AtomFaces as u16) {

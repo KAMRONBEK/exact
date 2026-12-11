@@ -1286,3 +1286,67 @@ fn unhandled_image_loads_do_not_schedule_immediate_turn_or_dirty_layout_boxes() 
     assert_eq!((auto_box.rect.2, auto_box.rect.3), (64., 32.));
     assert!(p.boxes_serial > serial_before);
 }
+
+/// A measurement: in how many of the display's frames after the press that
+/// shows it a cold picture's pixels land, with no frame waiting for its decode
+/// (LLP 1145 D6). The frames are paced at 60 Hz.
+#[test]
+fn a_cold_picture_a_press_shows_lands_in_a_later_frame() {
+    use base64::Engine;
+    let mut pixels = tiny_skia::Pixmap::new(64, 64).unwrap();
+    pixels.fill(tiny_skia::Color::from_rgba8(24, 152, 188, 255));
+    let png = base64::engine::general_purpose::STANDARD.encode(pixels.encode_png().unwrap());
+    let source = format!(
+        r#"component App
+  state shown = false
+  action reveal
+    shown = true
+  view
+    column width=300 height=300
+      button "Show" press=reveal testId="show" width=100 height=40
+      if shown
+        image "data:image/png;base64,{png}" width=48 height=48 testId="picture"
+"#
+    );
+    let (mut p, error) = Presenter::boot_with_fixture_fonts(
+        &crate::test_plan(&source),
+        (),
+        (300., 300.),
+        1.,
+        PathBuf::new(),
+        PainterChoice::Cpu,
+    )
+    .unwrap();
+    assert!(error.is_none(), "{error:?}");
+    p.frame();
+    let k = p.host().kernel();
+    let show = k.node_by_key(k.find_by_test_id("show")[0]).unwrap().id;
+    let pressed = std::time::Instant::now();
+    assert!(p
+        .host_mut()
+        .dispatch_at(show, exact_runner::Event::Press, 0.)
+        .is_none());
+    p.frame();
+    let k = p.host().kernel();
+    let picture = k.node_by_key(k.find_by_test_id("picture")[0]).unwrap().id;
+    assert!(
+        !p.images.bitmaps.contains_key(&picture),
+        "the press's frame does not wait for the decode"
+    );
+    let period = Duration::from_secs_f64(1. / 60.);
+    let mut frames = 1;
+    while !p.images.bitmaps.contains_key(&picture) {
+        assert!(frames < 300, "the picture landed within 5 s");
+        std::thread::sleep(
+            (pressed + period * frames).saturating_duration_since(std::time::Instant::now()),
+        );
+        p.poll_images();
+        p.frame();
+        frames += 1;
+    }
+    println!(
+        "picture lateness: pixels in frame {}, {:.1} ms after the press",
+        frames - 1,
+        pressed.elapsed().as_secs_f64() * 1000.
+    );
+}

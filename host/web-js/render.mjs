@@ -17,7 +17,7 @@ import vm from 'node:vm';
 import { brotliCompressSync, createBrotliCompress, constants } from 'node:zlib';
 import { createCSS, createDocument, esc } from './dom.js';
 import { cachingFetch, directives, FRESH } from './http-cache.mjs';
-import { canonical, documentPath, matchPattern, mountedHref, withBase } from './route-pattern.js';
+import { canonical, cleanURL, documentPath, matchPattern, mountedHref, withBase } from './route-pattern.js';
 import { select, tokens } from './page-style.mjs';
 import { headTags } from './head-tags.js';
 import { lightDarkHalves } from './theme-color.js';
@@ -35,6 +35,14 @@ import {
 export { BUILD_CONCURRENCY, errorDiagnostics, flushDiagnostics, mapOrdered, MAX_IPC_CHUNK_BYTES, MAX_PENDING_DIAGNOSTIC_BYTES };
 
 const DEADLINE = 3000;
+// Parse a scheme-less render location as a path against a synthetic origin, folding
+// path backslashes first so `//docs/guide` and `\\docs\\guide` never name an authority.
+const renderPathURL = (input) => {
+  const cleaned = cleanURL(String(input)), cut = cleaned.search(/[?#]/);
+  const head = (cut < 0 ? cleaned : cleaned.slice(0, cut)).replace(/\\/g, '/');
+  const rest = cut < 0 ? '' : cleaned.slice(cut);
+  return new URL((head.startsWith('//') ? '/.' : '') + head + rest, 'http://render.invalid');
+};
 const requestCredentials = (input, init) => {
   const given = init?.credentials;
   return String(given === undefined ? input instanceof Request ? input.credentials : 'same-origin' : given);
@@ -121,11 +129,17 @@ export function boundedMarkdown(compiled, bound) {
   }
   return { kept, bytes, left: compiled.length - kept.length };
 }
-// The shell's compiled Markdown (`markdownAt`): its own script element's text, not one a script's text spells.
+// The shell's compiled Markdown (`markdownAt`): inline `<script>` for `--inline` builds, or an external content-hashed
+// ES module named by `<meta name="exact-markdown" content="./markdown-data-<hash>.js">` (LLP 1213 D2).
 const MARKDOWN = '<script type="application/vnd.exact.markdown">';
-const builtMarkdown = (shell, seen) => {
+const MARKDOWN_META = /<meta name="exact-markdown" content="([^"]+)">/;
+const builtMarkdown = (shell, seen, read) => {
   const at = seen.indexOf(MARKDOWN);
-  return at < 0 ? '[]' : shell.slice(at + MARKDOWN.length, shell.indexOf('</script>', at + MARKDOWN.length));
+  if (at >= 0) return shell.slice(at + MARKDOWN.length, shell.indexOf('</script>', at + MARKDOWN.length));
+  const href = MARKDOWN_META.exec(seen)?.[1];
+  if (!href || !read) return '[]';
+  const raw = read(href.replace(/^\.\//, '')).toString('utf8');
+  return raw.replace(/^export default /, '').replace(/;?\s*$/, '');
 };
 // A page whose render failed, as the render host writes it (host/render/src/serve.rs).
 const UNAVAILABLE = "<title>Unavailable</title>\n<p>This page couldn't be rendered.</p>\n";
@@ -279,6 +293,7 @@ export function renderer(dist, { closed = false, buildOrigin, read = path => rea
   // The root carries what the build wrote on it: `data-audio-session` (LLP 1096 D7). The root, the entry and the
   // sheet are found in `seen`, outside every script element.
   const seen = blanked(shell), { ROOT, entry, entryEnd, entryURL } = shellPlaces(seen);
+  const markdownBuilt = builtMarkdown(shell, seen, read);
   const shellHasManifestTheme = /<meta\s+name="theme-color"/i.test(seen);
   const staticCanvas = /:root\{[^}]*--exact-root-background:([^;{}]+)/.exec(shell)?.[1]?.trim() ?? '';
   const title = shell.indexOf('<title>'), stop = shell.indexOf('>\n', shell.indexOf('<meta name="viewport"', title)) + 2;
@@ -286,10 +301,13 @@ export function renderer(dist, { closed = false, buildOrigin, read = path => rea
   // The build's preloads are before its sheet; after it, `host.web.head`'s entries are the app's, left as written.
   const sheetAt = seen.indexOf('<style>', stop), early = sheetAt < 0 || sheetAt > root ? root : sheetAt;
   const viewportMeta = esc(/<meta name="viewport" content="([^"]*)"/.exec(shell)?.[1] ?? 'width=device-width, initial-scale=1', true);
-  // A page's `lang` and `dir` are the strings table the render resolved (LLP 1060 D4: `__start`'s `language`); with no
-  // table, the shell's `lang`, which the build wrote from the manifest's (LLP 1115.000 D4.6), and `ltr` (page.rs `lang_attr`).
-  const shellLang = /<html[^>]* lang="([^"]*)"/.exec(shell)?.[1] || 'en-US';
-  const htmlTag = language => language ? `<html lang="${esc(language[0], true)}" dir="${language[1]}">` : `<html lang="${shellLang}" dir="ltr">`;
+  // A page's `lang` and `dir` are the strings table the render resolved (LLP 1060 D4: `__start`'s `language`), or for
+  // a plan with no table, the plan's manifest language (LLP 1115.000 D4.6); a hand-built server bundle without one
+  // falls back to the shell's `lang` and `ltr` (page.rs `lang_attr`).
+  let planLang = '';
+  try { planLang = read('.gen/lang.txt').toString('utf8').trim(); } catch (error) { if (error.code !== 'ENOENT') throw error; }
+  const fallbackLang = planLang || /<html[^>]* lang="([^"]*)"/.exec(shell)?.[1] || 'en-US';
+  const htmlTag = language => language ? `<html lang="${esc(language[0], true)}" dir="${language[1]}">` : `<html lang="${esc(fallbackLang, true)}" dir="ltr">`;
   // A fixed `userInterfaceStyle` (the shell's `<meta name="color-scheme">`, look.mjs) is the system scheme a page renders in.
   const fixedScheme = /<meta name="color-scheme" content="(light|dark)">/.exec(seen)?.[1];
   // The shell's sheet as rules, as the build analyzed it: a page carries only those its document can match, after its
@@ -302,7 +320,11 @@ export function renderer(dist, { closed = false, buildOrigin, read = path => rea
   const rebase = head => generation ? withGenerationBase(head, generation, base) : head;
   const shellBase = generation ? baseHref(rebase(shell)) : initialBase;
   // A rendered page paints without the runtime, which only adopts it, so its preloads are low priority (page.rs `push_low`).
-  const headOf = (preload, language, fullscreen = false) => rebase(shell.slice(0, title).replace(/<html[^>]*>/, () => htmlTag(language)) + `<script>${fullscreen ? captureFullscreen : capture}</script>\n`
+  const headFields = (preload, language) => {
+    const fields = shell.slice(0, title).replace(/<html[^>]*>/, () => htmlTag(language));
+    return preload ? fields : fields.replace('<meta name="exact-webmcp">\n', '');
+  };
+  const headOf = (preload, language, fullscreen = false) => rebase(headFields(preload, language) + `<script>${fullscreen ? captureFullscreen : capture}</script>\n`
     // The TypeScript seam's line is the shell's alone: a page loads the seam at its first ask (LLP 1047.003 D6). So is
     // symbols.js's: a page that shows a symbol asks for it as its entry starts (image-source.js).
     + shell.slice(stop, early).replace(/<link rel="modulepreload" href="[^"]*" data-exact-asks>\n/g, '').replace(/<link rel="preload" as="image" [^>]*data-exact-launch>\n/g, '').replace(/(<link rel="modulepreload" href="[^"]*")>\n/g, preload ? '$1 fetchpriority="low">\n' : '')
@@ -537,7 +559,7 @@ export function renderer(dist, { closed = false, buildOrigin, read = path => rea
       __exactAmbientEntropy: () => { if (loaded) read.random = true; else read.moduleRandom = true; },
       __exactViewport: () => { if (loaded) read.viewport = true; },
       ...(closed ? { __exactMarkdown: new Map() } : {}),
-      __exactMarkdownBuilt: JSON.parse(builtMarkdown(shell, seen)),
+      __exactMarkdownBuilt: JSON.parse(markdownBuilt),
     }, { codeGeneration: { strings: false } });
     Object.defineProperty(fetchOwned, 'admitsPageOrigin', { value: origin => pageOrigin !== undefined && (origin === undefined || origin === pageOrigin) });
     ctx.globalThis = ctx; ctx.self = ctx;
@@ -555,7 +577,7 @@ export function renderer(dist, { closed = false, buildOrigin, read = path => rea
       if (explicit && !['https:', 'http:'].includes(explicit.protocol)) throw new TypeError('render needs a page path or an absolute HTTP(S) URL');
       pageOrigin = explicit?.origin ?? published?.origin;
       const trusted = pageOrigin ?? ctx.__exactRenderOrigin;
-      const page = explicit ?? new URL(typeof path === 'string' && path.startsWith('//') ? '/.' + path : path, 'http://render.invalid');
+      const page = explicit ?? renderPathURL(path);
       // Only a complete URL from the embedder supplies an authority. A request target, even
       // one starting with two slashes, contributes only its path and query.
       document.URL = trusted ? trusted + page.pathname + page.search : undefined;
@@ -565,7 +587,7 @@ export function renderer(dist, { closed = false, buildOrigin, read = path => rea
       document.baseURI = /^https?:$/.test(resolved.protocol) ? resolved.href : url.href;
       return page;
     };
-    const mount = new URL(base, 'http://render.invalid');
+    const mount = renderPathURL(base);
     at(mount.pathname + mount.search);
     return { ctx, at, read, prefers, dispose, errors, missingOrigin, finishDiagnostics, diagError: () => diagError, diagFailed: diagFailure.promise };
   };
@@ -625,7 +647,7 @@ export function renderer(dist, { closed = false, buildOrigin, read = path => rea
         // The page's path as the runtime compares it with the browser's (page-checkpoint.js `read`), for the capture
         // script, which starts the runtime at once where the two differ.
         const path = esc(documentPath(canonical(checkpointLocation)), true);
-        const checkpoint = `{"location":${JSON.stringify(checkpointLocation)},"time":${JSON.stringify(out.time)},"logic":null,"answers":${out.answers}${out.urls ? `,"urls":${JSON.stringify(out.urls)}` : ''},"pending":${JSON.stringify(out.pending)}${out.open.length ? `,"open":${JSON.stringify(out.open)}` : ''}${out.effects?.length ? `,"effects":${JSON.stringify(out.effects)}` : ''}${out.readers.length ? `,"readers":${JSON.stringify(out.readers)}` : ''}${out.instances.length ? `,"instances":${JSON.stringify(out.instances)}` : ''}${revalidate ? ',"revalidate":true' : ''}}`;
+        const checkpoint = `{"location":${JSON.stringify(checkpointLocation)},"time":${JSON.stringify(out.time)},"logic":null,"answers":${out.answers}${out.urls ? `,"urls":${JSON.stringify(out.urls)}` : ''},"pending":${JSON.stringify(out.pending)}${out.open.length ? `,"open":${JSON.stringify(out.open)}` : ''}${out.effects?.length ? `,"effects":${JSON.stringify(out.effects)}` : ''}${out.readers.length ? `,"readers":${JSON.stringify(out.readers)}` : ''}${out.instances.length ? `,"instances":${JSON.stringify(out.instances)}` : ''}${out.memberKeys?.length ? `,"memberKeys":${JSON.stringify(out.memberKeys)}` : ''}${out.faults ? `,"faults":${JSON.stringify(out.faults)}` : ''}${out.faultRows ? `,"faultRows":${out.faultRows}` : ''}${revalidate ? ',"revalidate":true' : ''}}`;
         const digest = createHash('sha256').update(out.root).digest('hex').slice(0, 16);
         const held = out.held ?? '';
         const style = `<style data-exact-page>${select(rules, tokens(out.root + held + shell.slice(root)))}</style>\n`;
@@ -639,7 +661,8 @@ export function renderer(dist, { closed = false, buildOrigin, read = path => rea
         // A complete page marks html and names the preloads in its head; a streamed head has gone already, so the rest
         // marks it before the body and names them after the head's fields, as page.rs does.
         const pageFull = activate === 'interaction' && out.wake.some(([q]) => q === 'fullscreen');
-        const pageHead = late || pageFull !== wakeFull ? headOf(Boolean(late) || eager, info.language, pageFull) : head;
+        const pagePreload = activate !== 'interaction';
+        const pageHead = pagePreload !== eager || pageFull !== wakeFull ? headOf(pagePreload, info.language, pageFull) : head;
         const whole = headTheme.length && shellHasManifestTheme ? disableManifestThemeColors(pageHead) : pageHead;
         // The canvas a bound root background gave the html element (canvas.rs).
         const htmlAttrs = (out.scrollDocument ? 'data-scrolldocument ' : '') + (canvas ? `style="--exact-root-background:${esc(canvas, true)}" ` : '');
@@ -741,7 +764,7 @@ export function pageServer(dist, render = renderer(dist), log = console.log) {
   // And whether it reads the primary input (`pointer`, `hover`): only then is a phone's page kept apart for it.
   let reads = false, input = false;
   const brotli = header => /\bbr\b/.test(header('accept-encoding') ?? '');
-  const varies = extra => ({ vary: `Accept-Encoding${reads ? `, ${HINTS}, Sec-CH-UA-Mobile, User-Agent` : ''}`, ...(reads ? { 'accept-ch': HINTS } : {}), ...extra });
+  const varies = extra => ({ vary: `Accept-Encoding${reads ? `, ${HINTS}, Viewport-Width, Sec-CH-UA-Mobile, User-Agent` : ''}`, ...(reads ? { 'accept-ch': HINTS } : {}), ...extra });
   const send = (header, html, status, cacheControl, contentType = 'text/html; charset=utf-8') => {
     const headers = varies({ 'content-type': contentType, 'cache-control': cacheControl, ...(status === 503 ? { 'retry-after': '1' } : {}) });
     if (!brotli(header)) return { status, headers, body: html };
@@ -752,7 +775,7 @@ export function pageServer(dist, render = renderer(dist), log = console.log) {
   return async function page(location, header) {
     // Laid out for the reader's viewport (LLP 1048.006), and kept per viewport.
     const viewport = viewportOf(header), key = () => `${location} ${JSON.stringify({ ...viewport, touch: input && viewport.touch })}`;
-    const query = new URL(location, 'http://render.invalid').searchParams;
+    const query = (URL.canParse(location) ? new URL(location) : renderPathURL(location)).searchParams;
     const driven = render.production === false && ['', '1'].includes(query.get('agent')) && query.get('failFetch') === '1';
     let faults;
     if (driven) {
@@ -886,10 +909,11 @@ const SILENCE = DEADLINE + 7000;
 /** `sitePages` for `serve`, held in a worker thread (LLP 1153.001 D9). The thread has every generation's page server, so
  * the HTTP cache of its renders' fetches, the pages it keeps, the deferred answers and the realm made ahead are the
  * thread's. Two things end the thread, not the server: a rejection no render owns, and saying nothing for `SILENCE`
- * while it holds a request, as it does when a render never yields. Each page the thread held is then refused, which
+ * while it holds a request, as it does when a render never yields. Each page the thread had begun is then refused, which
  * `serve` answers with a 500, a navigation whose head had gone ends as a failed render's does, and another thread
- * starts. What the ended thread kept is gone: a checkpoint it deferred is a 404, and its page builds itself afresh. */
-export function workerPages(dist) {
+ * starts. Queued page requests the ended thread never began are retried once on the replacement thread. What the ended
+ * thread kept is gone: a checkpoint it deferred is a 404, and its page builds itself afresh. */
+export function workerPages(dist, { silence = SILENCE, workerUrl = new URL('./render-worker.mjs', import.meta.url) } = {}) {
   let thread = null, asked = 0;
   const lost = (request, error) => {
     if (!request.out) return request.reject(error);
@@ -898,10 +922,17 @@ export function workerPages(dist) {
     request.out.close();
     console.error(`render ${request.location}: ${error.message}`);
   };
+  const send = (request, message) => {
+    const { post, requests } = thread ?? start();
+    const id = asked++;
+    request.begun = false;
+    requests.set(id, request);
+    post({ ...message, id });
+  };
   const start = () => {
     // The global Worker: a `node:worker_threads` one sends its output through this thread's `process.stdout`, whose
     // write throws here, uncaught, once a reader of the log has closed its pipe (Bun 1.4.2).
-    const worker = new Worker(new URL('./render-worker.mjs', import.meta.url), { workerData: dist });
+    const worker = new Worker(workerUrl, { workerData: dist });
     const requests = new Map(), started = thread = { post, requests };
     let ready = false, held = 0, timer;
     const end = why => {
@@ -910,19 +941,32 @@ export function workerPages(dist) {
       clearTimeout(timer);
       worker.terminate();
       const error = new Error(`the render thread ended: ${why}`);
-      for (const request of requests.values()) lost(request, error);
+      const retry = [];
+      for (const request of requests.values()) {
+        if (ready && !request.begun && !request.retried && request.message.type === 'page') retry.push(request);
+        else lost(request, error);
+      }
       requests.clear();
-      // A thread that ended before it was ready would end so again: the next request starts one.
-      if (ready) warm();
+      if (retry.length) {
+        for (const request of retry) {
+          request.retried = true;
+          try { send(request, request.message); }
+          catch (startError) { lost(request, startError); }
+        }
+      } else if (ready) {
+        // A thread that ended before it was ready would end so again: the next request starts one.
+        warm();
+      }
     };
     // The thread is ended for its silence while it holds a request, not for a page's lateness: it takes up every
     // request waiting for it, saying `begun` at each, before it answers one, so a healthy thread answers a page later
     // the more are asked with it. The last second is a wait of its own: when this process has been stopped, the first
     // wait may be over as it resumes, and a healthy thread says something within the second.
-    const silent = () => end(`it held a request and said nothing for ${SILENCE / 1000} s`);
+    const silent = () => end(`it held a request and said nothing for ${silence / 1000} s`);
+    const tail = Math.min(1000, silence);
     const watch = () => {
       clearTimeout(timer);
-      if (held) timer = setTimeout(() => { timer = setTimeout(silent, 1000).unref(); }, SILENCE - 1000).unref();
+      if (held) timer = setTimeout(() => { timer = setTimeout(silent, tail).unref(); }, silence - tail).unref();
     };
     function post(message) {
       worker.postMessage(message);
@@ -937,8 +981,8 @@ export function workerPages(dist) {
       if (type === 'result' || type === 'end' || type === 'error') held--;
       watch();
       if (type === 'ready') { ready = true; return; }
-      if (type === 'begun') return;
       const request = requests.get(id);
+      if (type === 'begun') { if (request) request.begun = true; return; }
       if (!request) return;
       if (type === 'rest') { request.rest = true; request.out.enqueue(value); return; }
       // A navigation: its fields come with its head, so the page `serve` answers 200 for has one.
@@ -957,9 +1001,7 @@ export function workerPages(dist) {
   // A thread that cannot be started is logged here; a request that needs one is refused with the same error.
   const warm = () => { try { start(); } catch (error) { console.error(`render thread: ${error.message}`); } };
   const ask = message => new Promise((resolve, reject) => {
-    const { post, requests } = thread ?? start();
-    post({ ...message, id: asked });
-    requests.set(asked++, { resolve, reject, location: message.location });
+    send({ resolve, reject, location: message.location, message, begun: false, retried: false }, message);
   });
   if (existsSync(resolve(dist, '.gen/server.js'))) warm();
   const pages = (generation, location, header) => ask({ type: 'page', generation, location, headers: Object.fromEntries(PAGE_HEADERS.map(name => [name, header(name)])) });

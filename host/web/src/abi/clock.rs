@@ -131,6 +131,20 @@ impl<D: DataSource> Bridge<D> {
         })
     }
 
+    /// Whether the live runner holds a module replacement back
+    /// (`Runner::holds_replacement`). After a failed activation its waiting
+    /// sends would wait for the session, so only requests in flight hold then.
+    pub fn holds_replacement(&self) -> u32 {
+        u32::from(self.host.as_ref().is_some_and(|h| {
+            let runner = h.runner();
+            if self.activation_failed {
+                runner.has_replacement_pending()
+            } else {
+                runner.holds_replacement()
+            }
+        }))
+    }
+
     /// Whether clock data can release an answer timer before waiting for requests.
     pub fn answer_timer_due(&self) -> bool {
         self.host
@@ -230,6 +244,12 @@ macro_rules! live_clock_export {
         #[no_mangle]
         pub extern "C" fn exact_requests_pending() -> u32 {
             $bridge.with(|b| b.borrow().requests_pending())
+        }
+
+        /// Nonzero while requests in flight or waiting sends hold a module replacement back.
+        #[no_mangle]
+        pub extern "C" fn exact_holds_replacement() -> u32 {
+            $bridge.with(|b| b.borrow().holds_replacement())
         }
 
         /// Whether clock data can release an answer timer before waiting for requests.

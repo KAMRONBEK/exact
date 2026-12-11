@@ -106,6 +106,23 @@ impl BoxPaint {
         super::field::inset_sides(&geometry.outer, inset)
     }
 
+    /// The shape painted by an authored background or border on `surface`,
+    /// unioned with an inset control face for scrollbar coverage.
+    pub(super) fn authored_cover(&self, surface: &BoxGeometry) -> Option<Shape> {
+        let has_border = (0..4).any(|side| {
+            self.widths[side] > 0.0
+                && !matches!(self.styles[side], BorderStyle::None | BorderStyle::Hidden)
+                && self.colors[side][3] > 0
+        });
+        if has_border {
+            return Some(surface.outer);
+        }
+        if self.background[3] > 0 || !self.gradients.is_empty() {
+            return self.background_shape(surface);
+        }
+        None
+    }
+
     /// The outer `box-shadow`s, under everything else (LLP 1064 D2), the
     /// list's first on top (LLP 1077 D4).
     pub(super) fn shadow_fills(&self, geometry: &BoxGeometry) -> Vec<BorderFill> {

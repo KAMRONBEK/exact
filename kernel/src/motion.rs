@@ -152,6 +152,9 @@ pub struct MotionSync {
     /// `None` while the node is not rendered, which cancels an active
     /// transition (CSS Transitions 2 §3).
     pub transforms: Vec<(u64, Option<exact_motion::TransformValue>, bool)>,
+    /// Known laid-out box sizes (width, height) in points for nodes whose
+    /// `translate` may run a percentage spring, so rest is tested in points.
+    pub box_sizes: Vec<(u64, (f64, f64))>,
 }
 
 impl MotionSync {
@@ -188,6 +191,9 @@ impl MotionSync {
         engine: &mut Engine,
         first_frame: bool,
     ) -> Result<(), EngineError> {
+        for &(node, size) in &self.box_sizes {
+            engine.set_box_size(node, Some(size));
+        }
         for change in &self.changes {
             debug_assert_eq!(change.property, Property::Translate);
             let mut change = *change;
@@ -271,6 +277,9 @@ impl MotionSync {
                 .then_some(*node)
             })
             .collect();
+        for &(node, size) in &self.box_sizes {
+            engine.set_box_size(node, Some(size));
+        }
         for (node, transitions) in &self.transitions {
             engine.set_transitions(*node, transitions.clone())?;
         }
@@ -625,8 +634,9 @@ impl Kernel {
     /// moving is the row moving. A native button's is its centre with no size:
     /// the platform draws its chrome at its laid-out size, so only its place
     /// moves (LLP 1069.011 D6). `None` too while it or an ancestor is
-    /// `display: none`: it has no box, and one shown again is first seen, as
-    /// CSS starts no transition from `display: none`.
+    /// `display: none`, or while its last layout left it hidden or never laid
+    /// out: it has no box, and one shown again is first seen, as CSS starts no
+    /// transition from `display: none` (LLP 1063 D6).
     pub fn layout_box(&self, key: NodeKey) -> Option<Value> {
         let node = self.node_by_key(key)?;
         node.style
@@ -634,6 +644,10 @@ impl Kernel {
             .layout_transition
             .matching(Property::Layout)?;
         let arena = self.arena();
+        let flags = arena.flags(key.index);
+        if flags.has(crate::id::NodeFlags::HIDDEN) || flags.has(crate::id::NodeFlags::CREATED) {
+            return None;
+        }
         let mut slot = Some(key.index);
         while let Some(s) = slot {
             if arena.style(s).display == Display::None {
@@ -1239,6 +1253,13 @@ impl Kernel {
                 continue;
             };
             let id = motion_node(key);
+            let flags = self.arena().flags(key.index);
+            if !flags.has(crate::id::NodeFlags::HIDDEN) && !flags.has(crate::id::NodeFlags::CREATED)
+            {
+                let l = self.arena().frame(key.index);
+                sync.box_sizes
+                    .push((id, (f64::from(l.width), f64::from(l.height))));
+            }
             let value = Value::four(
                 node.style.translate.x as f64,
                 node.style.translate.y as f64,
@@ -1270,7 +1291,23 @@ impl Kernel {
             };
             let key = &key;
             let id = motion_node(*key);
-            sync.transitions.push((id, transitions(node.style)));
+            let trans = transitions(node.style);
+            if !new {
+                let flags = self.arena().flags(key.index);
+                let wants_size = !flags.has(crate::id::NodeFlags::HIDDEN)
+                    && !flags.has(crate::id::NodeFlags::CREATED)
+                    && (node.style.translate_percent.x != 0.0
+                        || node.style.translate_percent.y != 0.0
+                        || trans.matching(Property::Translate).is_some_and(|t| {
+                            matches!(t.timing, exact_motion::TimingFunction::Spring(_))
+                        }));
+                if wants_size {
+                    let l = self.arena().frame(key.index);
+                    sync.box_sizes
+                        .push((id, (f64::from(l.width), f64::from(l.height))));
+                }
+            }
+            sync.transitions.push((id, trans));
             for (property, value) in targets(node.style) {
                 let velocity = (property == Property::Translate
                     && node.style.mask.has(StyleId::TranslateVelocity))

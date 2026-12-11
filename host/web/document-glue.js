@@ -101,6 +101,68 @@ function documentBoot(options) {
     && (sameDispatch || at.text === null || el.textContent === at.text);
   const usable = target => target instanceof Element && root.contains(target)
     && !inertAncestor(target) && !target.closest(":disabled,[disabled='true']");
+  const menuOpen = el => { try { return el.matches(":popover-open"); } catch { return false; } };
+  const closedMenuButton = el => {
+    if (!el || el.localName !== "button" || el !== (el.getRootNode?.().activeElement ?? document.activeElement)
+      || !root.contains(el) || el.isContentEditable || el.closest('[role="tablist"], [role="menu"], [data-exact-chooser]')
+      || !el.isConnected || el.matches(":disabled")
+      || el.closest('[aria-disabled="true"], [aria-disabled="false"]')?.getAttribute("aria-disabled") === "true"
+      || inertAncestor(el) || el.checkVisibility?.({ visibilityProperty: true }) === false
+      || (el.form && el.getAttribute("type")?.toLowerCase() !== "button")) return null;
+    const byId = id => (id ? el.getRootNode().getElementById?.(id) ?? null : null);
+    const commanded = "commandForElement" in el ? el.commandForElement : byId(el.getAttribute("commandfor"));
+    const raw = commanded ? ("command" in el ? el.command : (el.getAttribute("command") ?? "").toLowerCase()) : "";
+    const command = raw.startsWith("--") || /^(show|hide|toggle)-popover$/.test(raw) && commanded instanceof HTMLElement
+      || /^(show-modal|close|request-close)$/.test(raw) && commanded instanceof HTMLDialogElement ? raw : "";
+    if (command && command !== "show-popover" && command !== "toggle-popover") return null;
+    const target = command ? commanded : ("popoverTargetElement" in el ? el.popoverTargetElement : byId(el.getAttribute("popovertarget")));
+    const action = "popoverTargetAction" in el ? el.popoverTargetAction : (el.getAttribute("popovertargetaction") ?? "").toLowerCase();
+    if (!command && action === "hide") return null;
+    let anyOpen = false;
+    try { anyOpen = !!root.querySelector?.(':is([role="menu"], [data-exact-chooser]):popover-open'); } catch {}
+    return target?.isConnected && root.contains(target) && target.matches('[popover][role="menu"]')
+      && !menuOpen(target) && !anyOpen && typeof target.showPopover === "function" ? target : null;
+  };
+  const pendingMenuKeys = [];
+  let menuReplay = null, pendingMenuBubble = null;
+  const deliverMenuKey = item => {
+    if (menuReplay) menuReplay([item]);
+    else pendingMenuKeys.push(item);
+  };
+  const armMenuArrow = (event, keyEvent) => {
+    if ((event.key !== "ArrowDown" && event.key !== "ArrowUp")
+      || event.shiftKey || event.ctrlKey || event.altKey || event.metaKey
+      || event.repeat || event.isComposing || event.keyCode === 229
+      || event.defaultPrevented || event.target?.localName !== "button"
+      || !root.contains(event.target)) return;
+    if (pendingMenuBubble?.event.eventPhase === 0) {
+      removeEventListener("keydown", pendingMenuBubble);
+      pendingMenuBubble = null;
+    }
+    const after = ev => {
+      if (ev !== event) {
+        if (event.eventPhase === 0) {
+          removeEventListener("keydown", after);
+          if (pendingMenuBubble === after) pendingMenuBubble = null;
+        }
+        return;
+      }
+      removeEventListener("keydown", after);
+      if (pendingMenuBubble === after) pendingMenuBubble = null;
+      if (ev.defaultPrevented || !closedMenuButton(ev.target)) return;
+      ev.preventDefault();
+      if (holding) {
+        events.push({ at: identity(ev.target), kind: "menuarrow", value: ev.key, scope: keyEvent, domEvent: ev, target: ev.target });
+        start();
+      } else {
+        deliverMenuKey([ev, ev.target, false]);
+      }
+    };
+    after.event = event;
+    pendingMenuBubble = after;
+    addEventListener("keydown", after);
+  };
+  const postMenuKey = event => { if (!holding) armMenuArrow(event, null); };
   const enqueue = (el, kind, value = "", scope = null) => {
     const event = { at: identity(el), kind, value, scope };
     const previous = events.at(-1);
@@ -159,6 +221,7 @@ function documentBoot(options) {
           event.preventDefault(); enqueue(el, "submit", "", keyEvent);
         }
       }
+      armMenuArrow(event, keyEvent);
     } else if (event.type === "keyup") {
       // A key's release, kind 43, as glue.js's `keyup` sends it.
       for (const el of els) if (hears(el, "keyup")) enqueue(el, "keyup", keyChord(event));
@@ -233,6 +296,15 @@ function documentBoot(options) {
   }
   const kinds = ["click", "input", "change", "focusin", "focusout", "keydown", "keyup", "compositionstart", "compositionend"];
   for (const kind of kinds) root.addEventListener(kind, record, true);
+  globalThis.exact ??= {};
+  globalThis.exact.menuKeys?.();
+  root.addEventListener("keydown", postMenuKey, true);
+  globalThis.exact.menuKeys = replay => {
+    root.removeEventListener("keydown", postMenuKey, true);
+    if (pendingMenuBubble) { removeEventListener("keydown", pendingMenuBubble); pendingMenuBubble = null; }
+    if (typeof replay === "function") menuReplay = replay;
+    return pendingMenuKeys.splice(0);
+  };
   for (const kind of ["pointerdown", "keydown", "focusin"]) root.addEventListener(kind, intent, true);
   // Opening a grouped alert or a menu is intent too, even by an invoker with no handler: the alert's message's Tab stop
   // and the menu's focus and arrows wait for the runtime (alert-message.js, menu-rows.js, input-glue.js)
@@ -260,12 +332,13 @@ function documentBoot(options) {
     // The server is anonymous. Kept device secrets and persisted state must still restore without a click.
     const stateMeta = document.head?.querySelector('meta[name="exact-state"]');
     const statePrefix = stateMeta?.content ?? "";
+    const secretPrefix = stateMeta?.dataset.secret ?? "exact.secret.";
     const appSlots = statePrefix && stateMeta.dataset.app ? stateMeta.dataset.app.split(" ") : [];
     const windowSlots = statePrefix && stateMeta.dataset.window ? stateMeta.dataset.window.split(" ") : [];
     let hasKept = false;
     try {
       const store = globalThis.localStorage;
-      for (let i = 0; i < store.length; i++) if (store.key(i)?.startsWith("exact.secret.")) { hasKept = true; break; }
+      for (let i = 0; i < store.length; i++) if (store.key(i)?.startsWith(secretPrefix)) { hasKept = true; break; }
       if (!hasKept) hasKept = appSlots.some(k => store.getItem(statePrefix + k) != null);
     } catch {}
     if (!hasKept && windowSlots.length) {
@@ -306,8 +379,19 @@ function documentBoot(options) {
   const focusPayload = (el, { target, related, view }) => `${new TextEncoder().encode(target).length}:${target}${
     related === undefined ? "0" : `${view !== undefined && within(el, views.get(Number(view))) ? 2 : 1}${related}`}`;
   const replay = event => {
-    if (event.scope?.exactStopped && event.kind !== "submit") return;
+    if (event.scope?.exactStopped && event.kind !== "submit" && event.kind !== "menuarrow") return;
     if (event.scope?.defaultPrevented && event.kind === "submit") return;
+    if (event.kind === "menuarrow") {
+      if (event.scope?.defaultPrevented) return;
+      const targets = event.scope?.identities && (event.scope.targets ??= new Map(event.scope.identities
+        .filter(at => matches(views.get(at.id), at)).map(at => [at.id, views.get(at.id)])));
+      const tracked = Number.isFinite(event.at?.id);
+      const el = tracked ? views.get(event.at.id) : (event.target?.isConnected && root.contains(event.target) ? event.target : null);
+      if (el && (!tracked || ((!targets || targets.get(event.at.id) === el) && matches(el, event.at, !!targets))) && usable(el)) {
+        deliverMenuKey([event.domEvent, el, false]);
+      }
+      return;
+    }
     const at = event.at;
     const el = at && views.get(at.id);
     const refusal = refused.get(at?.id);
@@ -557,9 +641,16 @@ function syncThemeColor(headColor) {
 // other tag is a server's or the app's (`host.web.head`), and stays. Each is found by its name, wherever a server that
 // rewrote the head left it, and a tag whose value alone differs is rewritten in place, so a head that still says what
 // the page was served with is not written at all.
-let headSaid = {};
+let headSaid = {}, headThemeSynced = false;
 function documentHead([title, name, address], op) {
-  if (op) { headSaid = op; syncThemeColor(op.themeColor ?? null); }
+  if (op) {
+    const prevTheme = headSaid.themeColor ?? null, nextTheme = op.themeColor ?? null;
+    headSaid = op;
+    if (!headThemeSynced || nextTheme !== prevTheme) {
+      headThemeSynced = true;
+      syncThemeColor(nextTheme);
+    }
+  }
   const tags = headTags(headSaid, title, name, address, ORIGIN), value = key => key === "rel" ? "href" : "content";
   const head = document.head, own = [...head.querySelectorAll("[data-exact-head]")];
   const at = tags.map(([key, name]) => own.find(e => e.getAttribute(key) === name));

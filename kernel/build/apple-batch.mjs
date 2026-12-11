@@ -144,6 +144,7 @@ function inlineStyleDispatch(rows) {
       borderColor: `borderColors[${index}] = value\n            if value.isSchemeColor { paired = true }`,
       borderStyle: `borderStyles[${index}] = try BatchFields.string(value)`,
       radius: `if run.backgroundRadii.isEmpty { run.backgroundRadii = Array(repeating: InlineRadius(), count: 4) }\n            run.backgroundRadii[${index}] = InlineRadius(value)`,
+      slop: `hitSlop[${index}] = max(0, value.length(basis: 0) ?? 0)`,
     };
     if (!expressions[read]) throw new Error(`unknown inline style reader: ${read}`);
     lines.push(`        case ${quoted(row.field)}: ${expressions[read]}`);

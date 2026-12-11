@@ -3,6 +3,7 @@ import QuartzCore
 import UIKit
 import XCTest
 @testable import ExactKit
+@testable import ExactFrameHealth
 
 private final class Drawing: NSObject {
     private let change: () -> Void
@@ -96,6 +97,110 @@ final class FrameHealthCardCostIOSTests: XCTestCase {
             "displayMaximumHz": scene.screen.maximumFramesPerSecond, "scale": scene.screen.scale]
         let data = try JSONSerialization.data(withJSONObject: report, options: [.sortedKeys])
         print("FRAME-HEALTH-CARD-COST " + String(decoding: data, as: UTF8.self))
+    }
+
+    /// The full card keeps its gliding charts outside `content`'s rounded-corner clip, skips redraws
+    /// on unchanged bands, releases chart layers and glide animations when minimized, and continues
+    /// capturing genuine app-caused late frames (#296).
+    func testFullCardIsolatesChartsSkipsUnchangedBandsAndRetainsGenuineLateFrames() throws {
+        guard #available(iOS 18.0, *) else { throw XCTSkip("UIUpdateLink is available from iOS 18") }
+        guard let scene = UIApplication.shared.connectedScenes.first as? UIWindowScene else {
+            throw missing("scene", "a real host window for the frame-health card")
+        }
+        let appWindow = UIWindow(windowScene: scene)
+        appWindow.rootViewController = UIViewController()
+        appWindow.makeKeyAndVisible()
+        addTeardownBlock { appWindow.isHidden = true }
+
+        let cardWindow = ApparatusWindow(windowScene: scene)
+        let cardRoot = ApparatusWindowController()
+        cardWindow.rootViewController = cardRoot
+        cardWindow.windowLevel = .alert + 1
+        cardWindow.backgroundColor = .clear
+        let health = FrameHealth(enabled: true)
+        defer { health.destroy() }
+        let overlay = FrameHealthOverlay(health: health)
+        overlay.frame = cardRoot.view.bounds
+        overlay.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        cardRoot.view.addSubview(overlay)
+        cardWindow.isHidden = false
+        addTeardownBlock { overlay.setVisible(false); cardWindow.isHidden = true }
+
+        overlay.setVisible(true)
+        overlay.layoutIfNeeded()
+        overlay.card.drawNow()
+        let card = overlay.card
+        let content = try XCTUnwrap(card.subviews.first)
+
+        // Chart windows sit on `card.layer` (above `content`) so gliding chart updates never invalidate
+        // `content`'s continuous rounded-corner clip pass.
+        let chartWindows = (card.layer.sublayers ?? []).filter { $0 !== content.layer && $0.masksToBounds }
+        XCTAssertEqual(chartWindows.count, 2, "both plot windows mount on the card layer outside content's rounded mask")
+        XCTAssertTrue(chartWindows.allSatisfy { $0.isOpaque && !$0.isHidden })
+        XCTAssertTrue((content.layer.sublayers ?? []).allSatisfy { $0.delegate is UIView },
+            "content holds only static bands and details, with no animating chart layers inside its rounded clip")
+
+        let lines = chartWindows.compactMap { $0.sublayers?.first }
+        let tileCount = lines.reduce(0) { $0 + ($1.sublayers?.count ?? 0) }
+        XCTAssertGreaterThanOrEqual(tileCount, 14)
+        XCTAssertLessThanOrEqual(tileCount, 24, "coarse tiling bounds chart sublayers: \(tileCount)")
+
+        // Feed frames so the glide animations start and verify their rate is throttled.
+        let now = CACurrentMediaTime()
+        for step in 0..<10 {
+            let t = now + Double(step) / 60.0
+            overlay.screen?.scheduled(presented: t + 1 / 60.0, deadline: t + 1 / 60.0, now: t)
+            overlay.screen?.completed(presented: t + 1 / 60.0, now: t + 0.002)
+        }
+        card.chart.present(flush: true)
+        card.drawNow()
+        for layer in lines {
+            let glide = try XCTUnwrap(layer.animation(forKey: "glide") as? CABasicAnimation)
+            XCTAssertLessThanOrEqual(glide.preferredFrameRateRange.maximum, 12)
+        }
+
+        // Unchanged reads ask zero band layers to display; changing only figures asks only the figures band.
+        let savedDrawing = card.drawing
+        var faceDraws = 0
+        card.drawing = { draw in faceDraws += 1; savedDrawing?(draw) ?? draw() }
+        defer { card.drawing = savedDrawing }
+        card.update(card.presentation)
+        card.drawNow()
+        XCTAssertEqual(faceDraws, 0, "an unchanged presentation skips BandView.display() completely")
+
+        var changed = card.presentation
+        changed.rows = [("Last 0.5s", "59", "0%"), ("Last 5s", "60", "0%")]
+        card.update(changed)
+        card.drawNow()
+        XCTAssertEqual(faceDraws, 1, "changing only figures redraws only the figures band")
+
+        // Minimizing frees chart tiles and removes glide animations; restoring repaints previously hidden bands.
+        card.activate?(.minimize)
+        overlay.layoutIfNeeded()
+        XCTAssertTrue(card.minimized)
+        XCTAssertTrue(chartWindows.allSatisfy(\.isHidden))
+        XCTAssertTrue(lines.allSatisfy { $0.animation(forKey: "glide") == nil && ($0.sublayers ?? []).isEmpty })
+
+        card.activate?(.minimize)
+        overlay.layoutIfNeeded()
+        card.drawNow()
+        XCTAssertFalse(card.minimized)
+        XCTAssertTrue(chartWindows.allSatisfy { !$0.isHidden })
+        XCTAssertTrue(lines.allSatisfy { ($0.sublayers ?? []).count >= 7 })
+
+        // Genuine app-caused late work (synchronous and deferred canvas pending work) is still counted and retained.
+        let base = CACurrentMediaTime() + 1.0
+        health.sending(FrameHealth.canvas, start: base, deadline: base + 1 / 60.0)
+        health.record(arrival: base + 0.0005, target: base + 1 / 60.0, period: 1 / 60.0, finished: base + 0.002, sent: FrameHealth.canvas)
+        health.landed(FrameHealth.canvas, at: base + 0.030)
+        health.record(arrival: base + 0.033, target: base + 0.050, period: 1 / 60.0, finished: base + 0.055)
+        XCTAssertGreaterThanOrEqual(health.snapshot().late, 2, "genuine pending-canvas and callback late frames remain recorded")
+        let report = FrameHealthReport.snapshot(health: health, session: nil, now: base + 0.06)
+        let columns = try XCTUnwrap(report["columns"] as? [String])
+        let flagsIdx = try XCTUnwrap(columns.firstIndex(of: "flags"))
+        let hitches = try XCTUnwrap(report["hitches"] as? [[Any]])
+        XCTAssertTrue(hitches.contains { (($0[flagsIdx] as? UInt64) ?? 0) & 128 != 0 }, "pending late canvas work reaches the report")
+        XCTAssertTrue(hitches.contains { (($0[flagsIdx] as? UInt64) ?? 0) & 2 != 0 }, "late synchronous callback work reaches the report")
     }
 }
 #endif

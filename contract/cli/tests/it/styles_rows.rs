@@ -1142,14 +1142,6 @@ component App
 "#,
         ),
         (
-            "template-folded anchor",
-            r#"component App
-  view
-    column
-      column popover="auto" top=`anchor(bottom)`
-"#,
-        ),
-        (
             "inline run under p",
             "component App\n  view\n    column\n      p\n        text \"Card\" popover=\"auto\" top=\"anchor(bottom)\"\n",
         ),

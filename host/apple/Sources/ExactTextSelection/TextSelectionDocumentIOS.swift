@@ -99,14 +99,19 @@ final class SelectionDocument {
     func syncFrame() {
         guard let owner else { return }
         let container = owner.container
+        let origin: CGPoint
         let size: CGSize
         if let scroll = container.scrollHolder {
+            // Match `ScrollView.fitContent`: reversed overflow (`row-reverse`, `column-reverse`, RTL)
+            // shifts `container.bounds.origin` to `-contentShift` so negative coordinates stay inside the surface.
+            origin = CGPoint(x: -scroll.contentShift.x, y: -scroll.contentShift.y)
             size = CGSize(width: max(scroll.bounds.width, scroll.contentSize.width),
                           height: max(scroll.bounds.height, scroll.contentSize.height))
         } else {
+            origin = .zero
             size = container.bounds.size
         }
-        let target = CGRect(origin: .zero, size: size)
+        let target = CGRect(origin: origin, size: size)
         if surface.frame != target { surface.frame = target }
     }
     private func fingerprint() -> [ClipFingerprint] {
@@ -176,7 +181,9 @@ final class SelectionDocument {
             offset = mask.frame.origin
         } else if view.clipsToBounds, view.layer.cornerRadius > 0, !view.bounds.isEmpty {
             let r = min(view.layer.cornerRadius, min(view.bounds.width, view.bounds.height) / 2)
-            raw = CGPath(roundedRect: view.bounds, cornerWidth: r, cornerHeight: r, transform: nil)
+            let corners: [CACornerMask] = [.layerMinXMinYCorner, .layerMaxXMinYCorner, .layerMaxXMaxYCorner, .layerMinXMaxYCorner]
+            let sizes = corners.map { view.layer.maskedCorners.contains($0) ? CGSize(width: r, height: r) : .zero }
+            raw = BorderPaint.roundedRect(view.bounds, sizes, shape: view.layer.cornerCurve == .continuous ? .continuous : nil)
         }
         guard let raw else { return nil }
         var tx = CGAffineTransform(translationX: offset.x, y: offset.y).concatenating(transformToSurface(from: view))

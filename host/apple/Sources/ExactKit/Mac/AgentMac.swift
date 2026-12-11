@@ -9,45 +9,6 @@
 #if os(macOS)
 import AppKit
 
-// A queued NSEvent can be returned through a different wrapper. The agent's
-// negative event number marks this click; window and preserved CG nanoseconds
-// bind the release without relying on object identity or Double round trips.
-struct AgentMouseRelease {
-    nonisolated(unsafe) private static var sequence: Int32 = 0
-    private let number: Int
-    private let window: Int
-    private let timestamp: CGEventTimestamp
-
-    static func nextEventNumber() -> Int {
-        precondition(Thread.isMainThread)
-        sequence = sequence == Int32.max ? 1 : sequence + 1
-        return -Int(sequence)
-    }
-    init?(_ event: NSEvent) {
-        guard event.type == .leftMouseUp, event.eventNumber < 0,
-              let cg = event.cgEvent else { return nil }
-        number = event.eventNumber
-        window = event.windowNumber
-        timestamp = cg.timestamp
-    }
-    func matches(_ event: NSEvent) -> Bool {
-        event.type == .leftMouseUp && event.eventNumber == number
-            && event.windowNumber == window && event.cgEvent?.timestamp == timestamp
-    }
-    func takeQueued(from app: NSApplication) -> NSEvent? {
-        precondition(Thread.isMainThread)
-        guard let pending = app.nextEvent(matching: .leftMouseUp, until: .distantPast,
-                                          inMode: .default, dequeue: false),
-              matches(pending) else { return nil }
-        guard let taken = app.nextEvent(matching: .leftMouseUp, until: .distantPast,
-                                        inMode: .default, dequeue: true) else { return nil }
-        // Revalidate the dequeued wrapper too. If the queue changed between
-        // reads, restore that event without sending a foreign release.
-        guard matches(taken) else { app.postEvent(taken, atStart: true); return nil }
-        return taken
-    }
-}
-
 extension Agent {
     /// call before booting app modules; stdout then belongs to host logs.
     public static func prepareStdio() {
@@ -79,7 +40,7 @@ extension Agent {
     /// including a reveal in the page viewport (LLP 1070.000 §11).
     func nativeInFlight() -> Bool {
         !presenter.collections.animating.isEmpty || presenter.pageElementAnimation != nil
-            || presenter.views.values.contains(where: { $0.scrollEnd?.elementAnimation != nil })
+            || scrollEndInFlight()
             || session.activationInFlight || presenter.launchAutofocusPending
     }
 
@@ -148,7 +109,7 @@ extension Agent {
     /// the focus (a field through its field editor), no software keyboard,
     /// and the routes as the props declare them — macOS projects nothing
     /// natively, so the stack is the rule's prefix and the phase is idle.
-    func stateSections() -> [String: Any] {
+    func stateSections(runnerState: String? = nil) -> [String: Any] {
         // `keyboardNavigation`: the mode Tab is in (LLP 1115.000 D7.2), the drive's (`prefer keyboard-navigation`), never the machine's.
         var focus: [String: Any] = ["logical": NSNull(), "editor": NSNull(), "responder": NSNull(), "pending": NSNull(), "keyboardNavigation": KeyboardNavigation.on]
         let responder = presenter.focusResponder // a sheet's window or a popover's, when the focus is there
@@ -185,8 +146,7 @@ extension Agent {
         // The window's title as AppKit shows it (LLP 1048.003 D1).
         let window: [String: Any] = ["title": presenter.root.window?.title ?? NSNull(), "toolbar": presenter.toolbar.summary,
                                      "sidebar": presenter.sidebar.summary, "split": presenter.navigation.stackSplit.summary]
-        let kernelState = (try? JSONSerialization.jsonObject(with: Data(session.agent("{\"op\":\"state\"}").utf8))) as? [String: Any]
-        let kernelLayout = kernelState?["kernelLayout"] as? [String: Any] ?? [:]
+        let kernelLayout = Agent.topLevelJSONObjectField("kernelLayout", in: runnerState ?? session.agent("{\"op\":\"state\"}")) ?? [:]
         let layout = kernelLayout.merging(["provisional": session.fieldChrome.presentedProvisional]) { _, host in host }
         return ["layout": layout, "focus": focus, "keyboard": keyboard, "navigation": navigation, "window": window, "tables": presenter.tables.summary,
                 "dialog": presenter.dialogs.observation ?? NSNull(), "hatches": presenter.elements.observation(presenter.session?.hatchDiagnostics)]
@@ -379,7 +339,7 @@ extension Agent {
         node["scroll"] = scroll
         node["clip"] = clip
         // CSS `visibility: hidden` with nothing of it showing, or a hidden run (e28279b3b keeps the view).
-        let cssHidden = !host.accessibilityExposed || presenter.inlineText(UInt32(id))?.hidden == true
+        let cssHidden = !host.accessibilityExposed || presenter.inlineText(UInt32(id))?.isVisibleForReading == false
         var visible: [String: Any] = ["hidden": host.isHiddenOrHasHiddenAncestor || cssHidden, "inert": host.inert, "inViewport": b.intersects(NSRect(origin: .zero, size: clipView.bounds.size)), "clipped": clipped]
         if host.isHiddenOrHasHiddenAncestor {
             // Name the ancestor that hides it, never leave a reader guessing.
@@ -568,7 +528,8 @@ extension Agent {
             if presenter.toolbar.suppresses(v) { return ["error": "native toolbar geometry is system-owned; use tap host activation"] }
             let b = box(v)
             let p = CGPoint(x: req["x"] as? Double ?? b.midX, y: req["y"] as? Double ?? b.midY)
-            let hit = win.contentView?.hitTest(toWindow(p))
+            let windowPoint = toWindow(p)
+            let hit = win.contentView?.superview?.hitTest(windowPoint) ?? win.contentView?.hitTest(windowPoint)
             let button = sequence(first: hit, next: { $0?.superview }).compactMap { $0 as? NativeButtonMac }.first
             // AppKit's own tracking of a native button reads queued events, which are made in the window (`windowEvent`).
             guard button == nil || Agent.privateEvents else { return Agent.developmentOnly("tap down on a native button") }
@@ -584,8 +545,11 @@ extension Agent {
             #if EXACT_INSPECT
             // A native button tracks its own contact, and AppKit leaves it out of the region.
             presenter.titleBarRegions.flushForInspection(in: win)
-            contactMovesWindow = button == nil && TitleBarAreaMac.windowServerMoves(win, at: toWindow(p))
+            contactMovesWindow = button == nil && TitleBarAreaMac.windowServerMoves(win, at: windowPoint)
             #endif
+            PartLanding.view = hit
+            PartLanding.point = windowPoint
+            PartLanding.delivered = true
             send(.leftMouseDown, p)
             return ["contact": Int(v.id), "phase": "down", "at": at(p), "delivery": "platform"]
         case "move":
@@ -1115,11 +1079,12 @@ extension Agent {
                 return ["malformed": true, "error": "key: unsupported key \(rawKey)"]
             }
             let t = ProcessInfo.processInfo.systemUptime
-            // Both character fields preserve Shift. AppKit interprets a
-            // Shift-Tab as BackTab (U+0019), not a forward Tab with flags.
-            let characters = code == 48 && modifiers.contains(.shift) ? "\u{19}" : chars
-            guard let down = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: t, windowNumber: win.windowNumber, context: nil, characters: characters, charactersIgnoringModifiers: characters, isARepeat: repeats, keyCode: code),
-                  let up = NSEvent.keyEvent(with: .keyUp, location: .zero, modifierFlags: upModifiers, timestamp: t, windowNumber: win.windowNumber, context: nil, characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code)
+            // The character fields carry Shift's effect, as a keyboard's do (`KeyCodes.shifted`).
+            // AppKit interprets a Shift-Tab as BackTab (U+0019), not a forward Tab with flags.
+            let (characters, ignoring) = !modifiers.contains(.shift) ? (chars, chars) : code == 48 ? ("\u{19}", "\u{19}")
+                : KeyCodes.shifted(chars, keyCode: code, command: modifiers.contains(.command))
+            guard let down = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: t, windowNumber: win.windowNumber, context: nil, characters: characters, charactersIgnoringModifiers: ignoring, isARepeat: repeats, keyCode: code),
+                  let up = NSEvent.keyEvent(with: .keyUp, location: .zero, modifierFlags: upModifiers, timestamp: t, windowNumber: win.windowNumber, context: nil, characters: characters, charactersIgnoringModifiers: ignoring, isARepeat: false, keyCode: code)
             else { return ["error": "no key event"] }
             // A lone modifier is AppKit's flagsChanged event, not a keyDown.
             // Agent delivery bypasses NSApplication's local monitor, so build
@@ -1144,6 +1109,8 @@ extension Agent {
             }
             let upEvent = (lone ? modifierUp : nil) ?? up
             let heardUp: () -> Void = { [weak presenter, weak win] in
+                // After a `focusout` the down owes (its handler blurred), as the local monitor orders a keyboard's.
+                presenter?.focusEvents.deliverOwed()
                 presenter?.keyUp(upEvent, in: win)
                 for m in modifierKeys.reversed() { presenter?.keyUp(m.up, in: win) }
             }
@@ -1450,50 +1417,5 @@ extension Agent {
         Agent.systemAppearance = NSAppearance(named: name)
         if following { NSApp.appearance = Agent.systemAppearance }
     }
-}
-
-open class ExactAgentWindow: ExactSessionWindow, DrivenOcclusion {
-    private(set) static var pointerEvent: NSEvent?
-
-    /// An inactive process cannot make its window key. AppKit checks the target
-    /// window's key state when a native table receives a primary button event.
-    static func sendPointerEvent(_ event: NSEvent) {
-        let previous = pointerEvent
-        pointerEvent = event
-        defer { pointerEvent = previous }
-        NSApp.sendEvent(event)
-    }
-
-    public override var isKeyWindow: Bool { (!NSApp.isActive && self === Self.pointerEvent?.window) || super.isKeyWindow }
-
-    /// WebKit reads this public AppKit property when deciding whether to run a
-    /// page's frames and timers. At the driver's reserved level, a covered window
-    /// and its sheets still have live pages; their window-server order never changes.
-    public override var occlusionState: NSWindow.OcclusionState {
-        drivenOcclusion(super.occlusionState)
-    }
-
-    package var physicalOcclusionState: NSWindow.OcclusionState { super.occlusionState }
-}
-
-/// A window whose covered WebKit guests can keep drawing at the driven level.
-package protocol DrivenOcclusion: AnyObject {
-    var physicalOcclusionState: NSWindow.OcclusionState { get }
-}
-
-extension NSWindow {
-    func drivenOcclusion(_ actual: NSWindow.OcclusionState) -> NSWindow.OcclusionState {
-        var parent: NSWindow = self
-        while let over = parent.sheetParent { parent = over }
-        guard parent.level == .agentBehind, isVisible, !isMiniaturized, !NSApp.isHidden else { return actual }
-        return actual.union(.visible)
-    }
-}
-extension Agent {
-    /// Whether this process's windows sit at `NSWindow.Level.agentBehind`: a drive
-    /// on the agent's clock, not activated. Under `--timing platform` the clock and
-    /// presentation are the platform's, which a covered window does not get, so its
-    /// window is ordered in front.
-    public static let windowsBehind = ExactEnv.agentFreezes && !activated
 }
 #endif

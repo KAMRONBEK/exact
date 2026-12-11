@@ -419,6 +419,13 @@ pub fn android_uses(plan: &exact_plan::Plan) -> Vec<&'static str> {
             uses.push("videoPictureInPicture");
         }
     }
+    if plan
+        .module_events
+        .iter()
+        .any(|e| plan.str(e.package) == "@exact/calls" && plan.str(e.declared) == "callincoming")
+    {
+        uses.push("callsPush");
+    }
     uses
 }
 
@@ -811,6 +818,25 @@ fn words(manifest: &Manifest, kind: &Words) -> Result<Vec<String>, String> {
             )),
         })
         .collect()
+}
+
+/// Check `data-*` words across parsed files before scoping or lowering runs,
+/// so loader-phase refusals do not hide `bake-undeclared-data` (#3272).
+pub(crate) fn check_undeclared_data<'a>(
+    files: impl IntoIterator<Item = &'a File>,
+    app_root: &Path,
+    sources: &crate::sources::Sources,
+    undeclared: &mut Vec<CompileError>,
+) {
+    let used: Vec<(String, Span)> = files
+        .into_iter()
+        .flat_map(contract_lower::data_words)
+        .collect();
+    for error in check_words(used, app_root, &Words::DATA) {
+        if error.id == Words::DATA.refusal {
+            undeclared.push(sources.resolve(error));
+        }
+    }
 }
 
 /// Every module tag, `data-` word and `hatch` word in `file` against what the

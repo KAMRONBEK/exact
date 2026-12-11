@@ -955,3 +955,13 @@ test('showFile opens passive inline MIME types in an opener-severed tab and forc
     URL.revokeObjectURL = prevRevoke;
   }
 });
+
+test('share and module path checks admit only app:/data, app:/cache and app:/tmp (#2292)', () => {
+  rt.journal.length = 0;
+  rt.Hosts.share(null, null, null, ['app:/elsewhere/note.txt']);
+  expect(rt.journal.at(-1)).toContain('is neither an app:/ file nor an element\'s #id');
+  const mod = readFileSync(new URL('./modules.js', import.meta.url), 'utf8');
+  const appPath = new Function(glueDeclarations(mod, ['appPath']) + '; return appPath;')();
+  for (const ok of ['app:/data/a.txt', 'app:/cache/sub/b.png', 'app:/tmp/c']) expect(appPath(ok), ok).toBe(true);
+  for (const bad of ['app:/elsewhere/a.txt', 'app:/data', 'app:/data/../x', 'app:/tmp//a', 'doc:/1/a']) expect(appPath(bad), bad).toBe(false);
+});

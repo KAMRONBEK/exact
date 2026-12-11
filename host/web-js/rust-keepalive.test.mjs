@@ -8,6 +8,7 @@ import { need } from '../../scripts/coverage.mjs';
 import { webCompiler } from './module.mjs';
 import { stageHostHelpers } from '../web/tests/stand-ins.mjs';
 import { hostFixtureFile } from '../web/tests/glue-fixture.mjs';
+mkdirSync(resolve(import.meta.dir, '../../target'), { recursive: true });
 
 const chromeTest = need('chrome', chromium().unavailable);
 const root = resolve(import.meta.dir, '../..');
@@ -249,7 +250,7 @@ afterAll(() => {
   if (fixture?.dir) rmSync(fixture.dir, { recursive: true, force: true });
 });
 
-test('a compiled ABI-19 Rust module executes keepalive across rust-data.js and admission.js', async () => {
+test('a compiled ABI-20 Rust module executes keepalive across rust-data.js and admission.js', async () => {
   const { dist, httpOrigin, received } = fixture;
   received.length = 0;
   const stage = mkdtempSync(resolve(root, 'target/rust-keepalive-stage-'));
@@ -292,7 +293,7 @@ test('a compiled ABI-19 Rust module executes keepalive across rust-data.js and a
     const sources = Object.fromEntries(['exact64k', 'beacon', 'over64k', 'overHeld', 'badStream', 'badStorage', 'badCapture', 'badBodyFrom',
       'timedStreamOpen', 'idleStreamOpen', 'idleUpload', 'timedWork', 'idleZero', 'timedZero', 'work', 'bodyTo'].map(s => [s, '|s']));
     await install(data, sources, loadAsset);
-    expect(data.logic.exports.exact_logic_abi()).toBe(19);
+    expect(data.logic.exports.exact_logic_abi()).toBe(20);
 
     const store = { map: new Map(), set() {} };
     const run = async (name) => {

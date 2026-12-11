@@ -93,8 +93,8 @@ extension NodeView {
         if svg.hasShapeCursor(id, rootCursor: svgRootCursor) { return true }
         return boxCursor != nil && svgOverflowTrackingRect() != nil
     }
-    var hasCursorRects: Bool { boxCursor != nil || hasSvgShapeCursor || inlineText.contains { $0.isLink && !$0.hidden } }
-    var hasInlineLinkCursorRects: Bool { boxCursor == nil && inlineText.contains { $0.isLink && !$0.hidden } }
+    var hasCursorRects: Bool { boxCursor != nil || hasSvgShapeCursor || inlineText.contains { $0.isLink && isInlinePointerTarget($0) } }
+    var hasInlineLinkCursorRects: Bool { boxCursor == nil && inlineText.contains { $0.isLink && isInlinePointerTarget($0) } }
 
     /// Whether a point over this node, in window points, shows the I-beam:
     /// it is text a drag from here selects (`selectsText`, `textSelectable`:

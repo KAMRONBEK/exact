@@ -12,7 +12,12 @@
 // adds its other flags and `bodyAll`'s lines (the ports, the rarer forms).
 //
 //   bun scripts/help.mjs [<verb>] [all]      a verb's help (all: every flag and the ports), or the index
-import { writeSync } from 'node:fs';
+import { writeFdSync } from './paths.mjs';
+
+const RAW_CONSOLE_LOG = console.log;
+const RAW_CONSOLE_ERROR = console.error;
+const writeOut = (text) => (console.log !== RAW_CONSOLE_LOG ? console.log(text) : writeFdSync(1, `${text}\n`));
+const writeErr = (text) => (console.error !== RAW_CONSOLE_ERROR ? console.error(text) : writeFdSync(2, `${text}\n`));
 
 /** A flag's spec is its name, then its argument if it takes one (`--port <n>`); one row may hold
  * several, joined by " · ". */
@@ -172,7 +177,7 @@ Ports    one HTTP port, on 127.0.0.1 (--lan: every interface). Runs in the foreg
     flags: DRIVE.filter(naming(['--size', '--sim'], true)),
     more: [
       ['--test <file> · --only <pattern> · --jobs <n> · --workers <n>', 'a test file, as a bare path or glob is · run only tests whose name contains this substring · parallel web workers (default min(CPUs, 4); or EXACT_TEST_JOBS)'],
-      ['--storage <name> · --no-cache', 'the base of each test\'s own store name (default test) · rebuild web app instead of reusing a fresh build (or EXACT_NO_CACHE=1)'],
+      ['--storage <name> · --no-cache', 'the base of each test\'s own store name (default test) · rebuild web app and re-run web tests instead of reusing cached results (or EXACT_NO_CACHE=1)'],
       ...DRIVE.filter(naming(['--storage', '--size', '--sim', ...TEST_IGNORES.map(name)], false)),
     ],
     internal: [...TEST_IGNORES, ...DRIVE_INTERNAL],
@@ -706,11 +711,11 @@ export function indexText({ verbs = Object.keys(HELP).filter((v) => !['new', 'ad
 /** What the generated exact.mjs prints for `help [verb]`, no verb, or a verb's `--help`; the exit code.
  * `all` among the command's arguments (`agent --help all`, `help agent all`) asks for the whole text. */
 export function printHelp(verb, { verbs, own = {}, all = process.argv.slice(2).includes('all') } = {}) {
-  if (!verb) return console.log(indexText({ verbs, own })), 0;
-  if (own[verb] && !HELP[verb]) return console.log(`${verb}: this app's own command (app.json commands): ${own[verb].join(' ')}\nIts arguments follow as given; run in the app's directory.`), 0;
+  if (!verb) return writeOut(indexText({ verbs, own })), 0;
+  if (own[verb] && !HELP[verb]) return writeOut(`${verb}: this app's own command (app.json commands): ${own[verb].join(' ')}\nIts arguments follow as given; run in the app's directory.`), 0;
   const text = (!verbs || verbs.includes(verb)) && helpText(verb, { all });
-  if (text) return console.log(text), 0;
-  console.error(`no verb ${verb}\n\n${indexText({ verbs, own })}`);
+  if (text) return writeOut(text), 0;
+  writeErr(`no verb ${verb}\n\n${indexText({ verbs, own })}`);
   return 2;
 }
 
@@ -781,7 +786,7 @@ export function appleBuildRefusal(args, env = process.env, platform = process.pl
  * would take the next flag, or nothing and so its default. A value in brackets (`--login [hidden]`)
  * is optional. With `parsed`, `argv` is what the script's own parser left, so every flag still in it
  * is unknown (agent.mjs). */
-export function guardFlags(verb, argv, { parsed = false, say = console.log, fail = console.error, exit = process.exit } = {}) {
+export function guardFlags(verb, argv, { parsed = false, say = writeOut, fail = writeErr, exit = process.exit } = {}) {
   if (argv.includes('--help') || argv.includes('-h')) { say(helpText(verb, { all: argv.includes('all') })); return exit(0); }
   // The selection, for this process and every one it starts, before anything resolves the app (LLP 1030.008 D3).
   if (VARIANT_VERBS.has(verb) && !knownFlags(verb).has('--variant') && (argv.includes('--variant') || process.argv.includes('--variant'))) {
@@ -811,8 +816,7 @@ export function guardFlags(verb, argv, { parsed = false, say = console.log, fail
  * the descriptor EXACT_JSON_FD names (app-cli.mjs `jsonBuild`); a build run alone writes it to stdout. */
 export function reportBuilt(result) {
   const line = `${JSON.stringify(result)}\n`, fd = Number(process.env.EXACT_JSON_FD);
-  if (fd > 2) writeSync(fd, line);
-  else process.stdout.write(line);
+  writeFdSync(fd > 2 ? fd : 1, line);
 }
 
 if (import.meta.main) { const args = process.argv.slice(2); process.exit(printHelp(args.find((a) => a !== 'all') ?? '', { all: args.includes('all') })); }

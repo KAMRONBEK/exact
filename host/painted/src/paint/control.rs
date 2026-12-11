@@ -451,6 +451,34 @@ impl super::Painter {
         self.paint_focus_ring(node, choice, outer, ts);
     }
 
+    /// Paint a `select` or date/time control and return its scrollbar coverage
+    /// pair (control face, optional authored background/border shape).
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn paint_field_cover(
+        &mut self,
+        walk: &super::Walk<'_, '_>,
+        node: &NodeRef<'_>,
+        content: Rect4,
+        paint: &super::BoxPaint,
+        surface: &super::BoxGeometry,
+        ts: Transform,
+        text: &str,
+        chevron: bool,
+    ) -> Option<(Shape, Option<Shape>)> {
+        let focused = walk.scene.focus == Some(node.id);
+        self.field_control(
+            walk,
+            node,
+            content,
+            &surface.outer,
+            focused,
+            ts,
+            text,
+            chevron,
+        )
+        .map(|face| (face, paint.authored_cover(surface)))
+    }
+
     /// A closed select, or a field that shows a value (LLP 1069.001 D7):
     /// the neutral look's field with the text, and a caret when it opens a
     /// menu; else Material's filled field with its trailing icon.

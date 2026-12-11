@@ -36,7 +36,7 @@ impl<D: DataSource> Presenter<D> {
         // when there is no request reply to deliver.
         self.agent_reader_turn();
         self.poll_surfaces();
-        self.executor.begin_pump();
+        let _pump = self.executor.pump_scope();
         self.host.runner_mut().take_fault_logs();
         if retry_activation {
             if self.unshown {
@@ -65,7 +65,7 @@ impl<D: DataSource> Presenter<D> {
             p.next_turn = false;
         }
         let mut pump = Pump::new(clock);
-        let mut first = if self.host.has_announced() {
+        let mut first = if self.host.has_announced() || self.host.runner().has_deferred_replies() {
             None
         } else {
             let (ex, turn) = (&self.executor, &mut self.refusal_turn);
@@ -76,7 +76,10 @@ impl<D: DataSource> Presenter<D> {
                 || ex.drain(),
             )
         };
-        if first.is_none() && !self.host.has_announced() {
+        if first.is_none()
+            && !self.host.has_announced()
+            && !self.host.runner().has_deferred_replies()
+        {
             // A cancel with no answer to give (its request was retired) still goes.
             let aborted = self.host.runner_mut().take_explicit_aborts();
             self.executor.cancel(&aborted);
@@ -127,7 +130,10 @@ impl<D: DataSource> Presenter<D> {
             let step = self.host.fulfill_ready(|r| next(r, ex, turn), now_ms, true);
             let focus_step = self.host.has_focus_yield();
             error = error.or(step);
-            if notify && self.host.has_request_refusals(self.executor.ordered_idle()) {
+            if notify
+                && (self.host.has_request_refusals(self.executor.ordered_idle())
+                    || self.host.runner().has_deferred_replies())
+            {
                 self.executor.notify();
             }
             error = error.or(self.after_commit());
@@ -146,7 +152,10 @@ impl<D: DataSource> Presenter<D> {
         outcomes: Vec<crate::executor::pump::Completion>,
         now_ms: f64,
     ) -> Option<String> {
-        if outcomes.is_empty() && !self.host.has_announced() {
+        if outcomes.is_empty()
+            && !self.host.has_announced()
+            && !self.host.runner().has_deferred_replies()
+        {
             return None;
         }
         let bound = outcomes

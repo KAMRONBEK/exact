@@ -257,6 +257,23 @@ fn each_native_entry_is_selected_by_the_rows_that_reach_its_family() {
         // The loader fails an empty source, which an `error` handler hears.
         ("image \"\"", Images, true),
         ("image \"symbol:star\"", Svg, false),
+        // A tab's selected picture is a raster the platform decodes, so even a
+        // computed one links neither SVG nor its box-effects engine.
+        (
+            "image \"assets/a.png\" selected-image=(wide ? \"assets/b.png\" : \"assets/c.png\")",
+            Svg,
+            false,
+        ),
+        (
+            "image \"assets/a.png\" selected-image=(wide ? \"assets/b.png\" : \"assets/c.png\")",
+            Effects,
+            false,
+        ),
+        (
+            "image \"assets/a.png\" selected-image=(wide ? \"assets/b.png\" : \"assets/c.png\")",
+            Images,
+            true,
+        ),
         ("view hatch=\"avatar\"", NativeViews, true),
         ("swatch-box", NativeViews, true),
         ("column\n      action-button press=go", NativeViews, true),

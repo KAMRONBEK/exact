@@ -333,3 +333,264 @@ engineTest.chromium('logo-and-title rows in a cardless list section fit at the l
     rmSync(dir, { recursive: true, force: true });
   }
 }, 60000);
+
+engineTest.chromium('installFits coalesces tree updates in rAF, batches reads/writes, and incurs zero idle layouts (#3906)', async () => {
+  const server = Bun.serve({
+    hostname: '127.0.0.1',
+    port: 0,
+    fetch(req) {
+      const p = new URL(req.url).pathname.slice(1);
+      if (!p) {
+        return new Response(
+          '<!doctype html><html lang="en"><head><meta charset="utf-8"><style>'
+          + 'html,body{margin:0;padding:0;font:16px system-ui,sans-serif;}'
+          + '#exact-root{font-synthesis:none;}'
+          + '</style><style id="dyn-css">.css-box{width:340px;}</style></head><body><div id="exact-root"></div></body></html>',
+          { headers: { 'content-type': 'text/html' } },
+        );
+      }
+      const file = resolve(root, 'host/web', p);
+      return existsSync(file) ? new Response(Bun.file(file)) : new Response(null, { status: 404 });
+    },
+  });
+  const browser = await suiteBrowser('chromium');
+  try {
+    const page = await browser.newPage({ viewport: { width: 420, height: 900 } });
+    const cdp = await page.context().newCDPSession(page);
+    await page.goto(server.url.href);
+
+    const mountStats = await page.evaluate(async () => {
+      const { installFits, flushFits } = await import('/navigation.js');
+      const after = [];
+      installFits(after);
+      const rootEl = document.getElementById('exact-root');
+      const col = document.createElement('div');
+      col.style.cssText = 'display:flex;flex-direction:column;width:360px;gap:4px';
+      const ticker = document.createElement('span');
+      ticker.textContent = 'Tick: 0';
+      col.append(ticker);
+
+      const list = document.createElement('div');
+      list.style.cssText = 'display:flex;flex-direction:column;width:240px;gap:4px';
+      const labels = [];
+      for (let i = 0; i < 50; i++) {
+        const s = document.createElement('span');
+        s.style.cssText = 'display:block;font-size:40px;white-space:nowrap;--exact-fit:shrink';
+        // Mix wide labels (that shrink) and short labels (that fit natively at zoom 1).
+        s.textContent = i < 40 ? `$12,345.${String(i).padStart(2, '0')} — Label ${i}` : `OK ${i}`;
+        list.append(s);
+        labels.push(s);
+      }
+      col.append(list);
+      rootEl.append(col);
+
+      const owDesc = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetWidth');
+      const origGCS = window.getComputedStyle;
+      const origGBCR = Element.prototype.getBoundingClientRect;
+      const stats = globalThis.__fitStats = { reads: 0, gcs: 0, probes: 0, writes: 0 };
+      const mo = new MutationObserver(rs => { stats.writes += rs.length; });
+      mo.observe(rootEl, { attributes: true, attributeFilter: ['style'], subtree: true });
+      Object.defineProperty(HTMLElement.prototype, 'offsetWidth', {
+        configurable: true,
+        get() { stats.reads++; return owDesc.get.call(this); },
+      });
+      window.getComputedStyle = function (...a) { stats.gcs++; return origGCS.apply(this, a); };
+      Element.prototype.getBoundingClientRect = function () {
+        if (this.getRootNode() instanceof ShadowRoot) stats.probes++;
+        return origGBCR.apply(this);
+      };
+      const nextFrames = (n = 2) => new Promise(r => {
+        const step = () => (--n <= 0 ? r() : requestAnimationFrame(step));
+        requestAnimationFrame(step);
+      });
+      const ink = el => { const r = document.createRange(); r.selectNodeContents(el); return r.getBoundingClientRect(); };
+      globalThis.__fitCtx = { after, flushFits, rootEl, ticker, list, labels, nextFrames, ink, stats };
+
+      // Five commits in one frame coalesce into a single rAF pass.
+      for (let k = 0; k < 5; k++) for (const f of after) f();
+      await nextFrames(3);
+      return {
+        ...stats,
+        wideShrunk: labels.slice(0, 40).every(l => parseFloat(l.style.zoom) < 1),
+        shortUnzoomed: labels.slice(40).every(l => l.style.zoom === ''),
+      };
+    });
+    expect(mountStats.wideShrunk).toBe(true);
+    expect(mountStats.shortUnzoomed).toBe(true);
+    expect(mountStats.reads).toBe(50);
+    expect(mountStats.writes).toBe(40);
+
+    // 10 unrelated ticker updates: 0 forced layouts in Chrome CDP and 0 reads/probes/writes.
+    const traceEvents = [];
+    cdp.on('Tracing.dataCollected', ({ value }) => traceEvents.push(...value));
+    const traceDone = new Promise(r => cdp.once('Tracing.tracingComplete', r));
+    await cdp.send('Tracing.start', { categories: 'devtools.timeline', transferMode: 'ReportEvents' });
+    const idleStats = await page.evaluate(async () => {
+      const { after, ticker, nextFrames, stats } = globalThis.__fitCtx;
+      stats.reads = stats.gcs = stats.probes = stats.writes = 0;
+      for (let t = 1; t <= 10; t++) {
+        ticker.textContent = `Tick: ${t}`;
+        for (const f of after) f();
+        await nextFrames(2);
+      }
+      return { ...stats };
+    });
+    await cdp.send('Tracing.end');
+    await traceDone;
+    const forcedLayouts = traceEvents.filter(e => e.name === 'Layout' && e.args?.beginData?.stackTrace?.length);
+    expect(idleStats).toEqual({ reads: 0, gcs: 0, probes: 0, writes: 0 });
+    expect(forcedLayouts).toHaveLength(0);
+
+    // Targeted dirtying, dynamic invalidations, ResizeObserver, flushFits, and teardown cleanup.
+    const checks = await page.evaluate(async () => {
+      const { after, flushFits, rootEl, ticker, labels, nextFrames, ink, stats } = globalThis.__fitCtx;
+      const out = {};
+
+      // 1. Editing one label refits only that label.
+      stats.reads = stats.gcs = stats.probes = stats.writes = 0;
+      const z0Before = parseFloat(labels[0].style.zoom);
+      labels[0].textContent = '$999,999,999.99 — Even Wider Label';
+      for (const f of after) f();
+      await nextFrames(2);
+      out.singleEdit = { reads: stats.reads, writes: stats.writes, shrank: parseFloat(labels[0].style.zoom) < z0Before };
+
+      // 2. Toggle --exact-fit off, verify idle tick does 0 work, then toggle back on.
+      labels[1].style.setProperty('--exact-fit', 'none');
+      for (const f of after) f();
+      await nextFrames(2);
+      const zoomOff = labels[1].style.zoom;
+      stats.reads = stats.gcs = stats.probes = stats.writes = 0;
+      ticker.textContent = 'Tick: off';
+      for (const f of after) f();
+      await nextFrames(2);
+      const offIdle = { ...stats };
+      labels[1].style.setProperty('--exact-fit', 'shrink');
+      for (const f of after) f();
+      await nextFrames(2);
+      out.modeToggle = { zoomOff, offIdle, restored: parseFloat(labels[1].style.zoom) < 1 };
+
+      // 3. Font style change invalidates probe cache and refits.
+      const z2Before = parseFloat(labels[2].style.zoom);
+      labels[2].style.letterSpacing = '6px';
+      for (const f of after) f();
+      await nextFrames(2);
+      out.fontChange = parseFloat(labels[2].style.zoom) < z2Before;
+
+      // 4. flushFits() synchronously settles a pending rAF commit without waiting for a frame.
+      const z3Before = parseFloat(labels[3].style.zoom);
+      labels[3].textContent = '$888,888,888.88 — Flushed Immediately';
+      for (const f of after) f();
+      const beforeFlush = parseFloat(labels[3].style.zoom);
+      flushFits();
+      const afterFlush = parseFloat(labels[3].style.zoom);
+      out.flushSync = { deferred: beforeFlush === z3Before, flushed: afterFlush < z3Before };
+
+      // 5. Pure stylesheet width change (no inline style or class mutation) refits via ResizeObserver.
+      const cssBox = document.createElement('div');
+      cssBox.className = 'css-box';
+      const cssLabel = document.createElement('span');
+      cssLabel.style.cssText = 'display:block;font-size:36px;white-space:nowrap;--exact-fit:shrink';
+      cssLabel.textContent = 'Caltrain Schedule';
+      cssBox.append(cssLabel);
+      rootEl.append(cssBox);
+      for (const f of after) f();
+      await nextFrames(3);
+      const wideZoom = cssLabel.style.zoom;
+      document.getElementById('dyn-css').textContent = '.css-box{width:180px;}';
+      await nextFrames(3);
+      const narrowZoom = cssLabel.style.zoom;
+      const narrowFits = ink(cssLabel).right <= cssBox.getBoundingClientRect().right + 0.5;
+      document.getElementById('dyn-css').textContent = '.css-box{width:500px;}';
+      await nextFrames(3);
+      out.cssResize = { wideZoom, narrowShrank: parseFloat(narrowZoom) < 1 && narrowFits, unzoomed: cssLabel.style.zoom === '' };
+
+      // 6. Flex-row sibling growth and display:none -> block refit via ResizeObserver.
+      const row = document.createElement('div');
+      row.style.cssText = 'display:flex;width:350px;gap:8px;align-items:center';
+      const sib = document.createElement('span');
+      sib.style.cssText = 'flex-shrink:0;font-size:16px;white-space:nowrap';
+      sib.textContent = 'OK';
+      const hiddenSib = document.createElement('div');
+      hiddenSib.style.cssText = 'display:none;width:48px;height:20px;flex-shrink:0';
+      const rowLabel = document.createElement('span');
+      rowLabel.style.cssText = 'display:block;font-size:32px;white-space:nowrap;--exact-fit:shrink';
+      rowLabel.textContent = 'Caltrain Express';
+      row.append(sib, hiddenSib, rowLabel);
+      rootEl.append(row);
+      for (const f of after) f();
+      await nextFrames(3);
+      const rowZoom1 = rowLabel.style.zoom ? parseFloat(rowLabel.style.zoom) : 1;
+      sib.textContent = 'Long Status Badge';
+      await nextFrames(3);
+      const rowZoom2 = parseFloat(rowLabel.style.zoom);
+      const rowFits2 = ink(rowLabel).right <= row.getBoundingClientRect().right + 0.5;
+      hiddenSib.style.display = 'block';
+      await nextFrames(3);
+      const rowZoom3 = parseFloat(rowLabel.style.zoom);
+      const rowFits3 = ink(rowLabel).right <= row.getBoundingClientRect().right + 0.5;
+      out.flexSibling = { shrankOnGrow: rowZoom2 < rowZoom1 && rowFits2, shrankOnReveal: rowZoom3 < rowZoom2 && rowFits3 };
+
+      // 7. Fitted element hidden (display:none) then shown refits via ResizeObserver.
+      const hid = document.createElement('span');
+      hid.style.cssText = 'display:none;width:160px;font-size:40px;white-space:nowrap;--exact-fit:shrink';
+      hid.textContent = '00:00:48.12';
+      rootEl.append(hid);
+      for (const f of after) f();
+      await nextFrames(3);
+      const hidWhileNone = hid.style.zoom;
+      hid.style.display = 'block';
+      await nextFrames(3);
+      out.hiddenReveal = { hidWhileNone, revealedShrank: parseFloat(hid.style.zoom) < 1 };
+
+      // 8. Window resize event after :root font-size change refits.
+      const remBox = document.createElement('div');
+      remBox.style.cssText = 'width:260px';
+      const remLabel = document.createElement('span');
+      remLabel.style.cssText = 'display:block;font-size:1.5rem;white-space:nowrap;--exact-fit:shrink';
+      remLabel.textContent = 'Caltrain Schedule';
+      remBox.append(remLabel);
+      rootEl.append(remBox);
+      for (const f of after) f();
+      await nextFrames(3);
+      const remZoom16 = remLabel.style.zoom;
+      document.documentElement.style.fontSize = '32px';
+      window.dispatchEvent(new Event('resize'));
+      await nextFrames(3);
+      const remZoom32 = remLabel.style.zoom;
+      document.documentElement.style.fontSize = '';
+      window.dispatchEvent(new Event('resize'));
+      await nextFrames(3);
+      out.rootResize = { remZoom16, shrunkAt32: parseFloat(remZoom32) < 1, restored: remLabel.style.zoom === '' };
+
+      // 8b. document.fonts loadingdone clears the probe cache and re-measures on the next frame.
+      stats.reads = stats.gcs = stats.probes = stats.writes = 0;
+      document.fonts?.dispatchEvent?.(new Event('loadingdone'));
+      await nextFrames(3);
+      out.fontsLoadingDone = stats.probes > 0;
+
+      // 9. Removing all fitted nodes cleans up state so subsequent ticks do 0 work.
+      rootEl.textContent = '';
+      for (const f of after) f();
+      await nextFrames(2);
+      stats.reads = stats.gcs = stats.probes = stats.writes = 0;
+      for (const f of after) f();
+      await nextFrames(2);
+      out.afterRemove = { ...stats };
+      return out;
+    });
+
+    expect(checks.singleEdit).toEqual({ reads: 1, writes: 1, shrank: true });
+    expect(checks.modeToggle).toEqual({ zoomOff: '', offIdle: { reads: 0, gcs: 0, probes: 0, writes: 0 }, restored: true });
+    expect(checks.fontChange).toBe(true);
+    expect(checks.flushSync).toEqual({ deferred: true, flushed: true });
+    expect(checks.cssResize).toEqual({ wideZoom: '', narrowShrank: true, unzoomed: true });
+    expect(checks.flexSibling).toEqual({ shrankOnGrow: true, shrankOnReveal: true });
+    expect(checks.hiddenReveal).toEqual({ hidWhileNone: '', revealedShrank: true });
+    expect(checks.rootResize).toEqual({ remZoom16: '', shrunkAt32: true, restored: true });
+    expect(checks.fontsLoadingDone).toBe(true);
+    expect(checks.afterRemove).toEqual({ reads: 0, gcs: 0, probes: 0, writes: 0 });
+  } finally {
+    await browser.close();
+    server.stop(true);
+  }
+}, 60000);

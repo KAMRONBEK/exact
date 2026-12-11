@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, test } from 'bun:test';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { createServer } from 'node:http';
 import { pathToFileURL } from 'node:url';
@@ -12,6 +12,7 @@ import { writeLinkHref } from '../web/navigation/urls.js';
 import { createDocument } from './dom.js';
 import { renderedPages, warmRustRenderer } from './rendered-pages.mjs';
 import { canonical, documentPath } from './route-pattern.js';
+mkdirSync(resolve(import.meta.dir, '../../target'), { recursive: true });
 
 let rustWarmed;
 const warmRust = () => (rustWarmed ??= warmRustRenderer());

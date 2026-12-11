@@ -10,7 +10,7 @@ pub(super) const IMAGE_LOAD_CALLS: &str = "`load=act` on an `image` calls `actio
 pub(super) const CONTROL_RECORDS: &[(&str, &str, &str)] = &[
     ("InputEvent", "select", "`select=act` on a text field calls `action act(event: InputEvent)`"),
     ("InputEvent", "selectionchange", "`selectionchange=act` on a text field or textarea hands its action the `InputEvent` as an optional last parameter"),
-    ("MarkdownSelection", "select", "`select=act` on the Markdown editor calls `action act(selection: MarkdownSelection)`; its `atom` is the selected atom's source"),
+    ("MarkdownSelection", "select", "`select=act` on a textarea with Markdown or atoms calls `action act(selection: MarkdownSelection)`; its `atom` is the selected atom's source"),
     ("FrameNavigation", "navigate", "`navigate=act` on an `iframe` calls `action act`, or `action act(event: FrameNavigation)` for its `FrameNavigation` (LLP 1020.002 D2)"),
     ("Picked", "change", "`change=act` on `input type=\"file\"` calls `action act(files: Picked[])` (LLP 1069.002)"),
     ("Picked", "drop", "`drop=act` hands `DragEvent.files` as `Picked[]`: `path` is a `doc:` handle, `name` is its last segment, `size` is the bytes (0 and `type` `\"\"` for a folder), and `width`, `height` and `duration` are `none` (LLP 1094.001 D1)"),
@@ -20,6 +20,7 @@ pub(super) const CONTROL_RECORDS: &[(&str, &str, &str)] = &[
 
 pub(super) fn note(name: &str) -> Option<&'static str> {
     Some(match name {
+        "key" => "on an element, a key's press, so it names an action. A list's key goes on its `for` (`for item in items key=item.id`, `vocab for`), and a `task`'s `key=` is the value whose change restarts it (`vocab task`)",
         "keyboardDoneButton" => "on an input, false hides the generated Done button above the iOS phone and number pads. A negative range keeps its ± key",
         "aria-keyshortcuts" => "a space-separated list of chords. Mod means Meta on Apple platforms and Control elsewhere. Write `Mod+Shift+O` for the primary shortcut on every host. Draw its cap with `text formatShortcut(\"Mod+Shift+O\")`",
         "heightDragFor" => "names a strict ancestor by `id`; the target needs `box-sizing=\"border-box\"` and a finite nonnegative numeric point `height`. The handle and its ancestors must be displayed, enabled and non-inert. The compiler warns with `lower-height-drag-ineligible` when it can prove a requirement fails; computed values remain runtime checks",
@@ -28,7 +29,9 @@ pub(super) fn note(name: &str) -> Option<&'static str> {
         "role" => "`status` and `alert` on a `text` make a live region, which a screen reader reads as its text changes (`vocab live`)",
         "markup" => "\"markdown\" or \"none\" (the default): a `text` reads its string as Markdown, a `textarea` edits it (LLP 1045)",
         "load" => "on an `image` the action may take one more parameter, an `ImageLoadEvent`: `naturalWidth` and `naturalHeight`, the size of the source that loaded in CSS pixels, as a native host laid the picture out by (an SVG with a `viewBox` and no size has the `viewBox`'s) and as the browser reports it, or, where it reports a side of 0, the size the image's box was laid out at (LLP 1011 §2). An `iframe`'s and a native module's `load` hand none",
+        "atompress" => "on a `text` or `textarea` with `atoms=`: fires when an interactive atom (`role=\"button\"` or `role=\"link\"`) is pressed; an atom declared `role=\"none\"` raises no `atompress` (in the editor a press still selects it) (LLP 1045.000)",
         "resize" => "given an action, the element resize event: ResizeObserver's, after layout, with the content box's width and height and its `DOMRectReadOnly`",
+        "visiblerangechange" => "on `list virtualized=true` with one direct keyed `for`: reports `(start: number, end: number)`, the half-open 0-based row range intersecting the list's visible viewport (`rows.slice(start, end)`, or `(0, 0)` when empty or no row intersects). Overscan, `keep-mounted` rows and fixed lead/trail content are excluded. Fires once when the list first has a port, then only when `(start, end)` changes (scroll, resize, row measurement, or data change); scrolling within one row fires nothing",
         "drop" => "receives `DragEvent`: `files` is `Picked[]`, each with `path` as a `doc:` handle, `name`, `type` (empty for a folder), `size` (0 for a folder), and `width`, `height`, `duration` as `none` (pass handle strings on with `e.files.map(f => f.path)`; docs/recipes/drag-in.md)",
         "paste" => "receives `ClipboardEvent`: `text` and `files` as `Picked[]`, each with `path` as a `doc:` handle and `width`, `height`, `duration` as `none` (pass handle strings on with `e.files.map(f => f.path)`)",
         "focusin" | "focusout" => "bubbles from the focused child without making this node a Tab stop; an action may take `FocusEvent(target: string, relatedTarget: option<string>, within: bool)` on every host, where `within` is true when `relatedTarget` (the node gaining focus for `focusout`, the one losing it for `focusin`) is this node or inside it, whether or not either has an `id` (`focusout` also fires on a move between descendants and on the focused node's removal)",

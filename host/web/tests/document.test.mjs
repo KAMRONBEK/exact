@@ -263,7 +263,7 @@ browserCheck('Markdown adoption keeps every document element and later source ch
       const host = { inputReady: true, page: { adopting: new Map([[1, el]]) } }, views = new Map();
       const syncMedia = () => {}, syncMarkup = () => {}, noteFit = () => {}, noteSymbolEffect = () => {}, attach = () => {}, listView = () => {}, rowChanged = () => {};
       const collectionOp = null;
-      ${glueDeclarations(wasmSource, ['applyProps', 'loadAfterPaint'])}
+      ${glueDeclarations(wasmSource, ['applyProps', 'loadAfterPaint', 'adoptedStyleMatches'])}
       const create = op => { switch (op.op) { ${glueCase(wasmSource, 'create')} } return views.get(op.id); };
       globalThis.createMarkdown = () => create({ op: 'create', id: 1, tag: 'div', css: '', props: { markupPieces: ${JSON.stringify(pieces)} }, handlers: [] });
       globalThis.checkMarkdown = () => {

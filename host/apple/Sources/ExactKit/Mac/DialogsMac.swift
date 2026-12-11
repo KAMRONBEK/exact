@@ -50,6 +50,11 @@ package final class DialogHost {
         }
     }
     private(set) package var entries: [Entry] = []
+    /// A view a list renewed for another item (LLP 1078, RenewMac.swift) is
+    /// no place to give the focus back to, as a destroyed one is not.
+    func renewed(_ view: NodeView) {
+        for entry in entries where entry.previous?.belongs(to: view) == true { entry.previous = nil }
+    }
     /// The last rank issued in this session's top layer.
     private var topLayerOrder = 0
     /// Every host takes its rank here when a presentation opens.
@@ -469,8 +474,12 @@ package final class DialogHost {
         // A `::backdrop` colour that changed while it is open, and the header its sheet's rows show.
         for entry in entries where !entry.route && !entry.leaving {
             if let sheet = entry.sheet, sheet.chrome != nil { presenter.navigation.syncDialogSheet(entry) }
-            if let sheet = entry.sheet, sheet.begun { sheet.paintDim(entry.dialog.backdropColor, shown: true) }
-            else { entry.backdrop.needsDisplay = true }
+            if let sheet = entry.sheet, sheet.begun {
+                sheet.paintDim(entry.dialog.backdropColor, filter: entry.dialog.backdropPartOperations, shown: true)
+            } else {
+                entry.backdrop.needsDisplay = true
+                entry.backdrop.filterBackdrop(entry.dialog.backdropPartOperations)
+            }
         }
         var changed = false
         for dialog in presenter.carrying("tag:dialog") where dialog.props["popover"] == nil {
@@ -495,6 +504,7 @@ package final class DialogHost {
         for entry in entries where entry.sheet == nil {
             entry.backdrop.frame = presenter.viewport.bounds
             presenter.zoomOverPage(entry.backdrop)
+            entry.backdrop.filterBackdrop(entry.dialog.backdropPartOperations)
             var frame = entry.frame
             // Without authored insets the HTML modal is centred in its viewport.
             let style = entry.dialog.style
@@ -593,7 +603,10 @@ package final class DialogHost {
         // Composition owns Escape and Tab until the input method commits it.
         if (dialog.window?.firstResponder as? NSTextInputClient)?.hasMarkedText() == true { return false }
         if Self.isCloseRequest(event) {
-            if event.type == .keyDown, !event.isARepeat, dismissalOwner(of: dialog).props["closedby"] != "none" { dismiss(dialog) }
+            if event.type == .keyDown, !event.isARepeat,
+               entry(ofRoute: dialog) != nil || dismissalOwner(of: dialog).props["closedby"] != "none" {
+                dismiss(dialog)
+            }
             return true
         }
         // Return is the default button's, when the dialog has one (LLP 1115.000 D7.3).
@@ -631,7 +644,9 @@ package final class DialogHost {
         return false
     }
     func outside() {
-        if let dialog = active, dismissalOwner(of: dialog).props["closedby"] == "any" { dismiss(dialog) }
+        guard let entry = entries.last,
+              presenter?.alerts.presented.map({ $0.order > entry.order }) != true else { return }
+        if dismissalOwner(of: entry.dialog).props["closedby"] == "any" { dismiss(entry.dialog) }
     }
     /// The platform's dismissal (Escape, Command-period, a click behind a
     /// `closedby="any"` sheet): a dialog closes unless its `cancel` action
@@ -646,10 +661,7 @@ package final class DialogHost {
             close(dialog)
             return true
         }
-        if let refused = presenter?.navigation.dismiss(dialog) {
-            presenter?.session?.log("modal dismissal refused: \(refused)")
-            return false
-        }
+        guard let navigation = presenter?.navigation, navigation.dismiss(dialog) == nil else { return false }
         return true
     }
     var observation: [String: Any]? {
@@ -660,9 +672,10 @@ package final class DialogHost {
     }
 }
 
-final class DialogBackdrop: NSView {
+final class DialogBackdrop: DialogDim {
     weak var host: DialogHost?
-    /// The dialog over it, whose `::backdrop` colour it draws (LLP 1035.001 D11).
+    /// The dialog over it, whose `::backdrop` colour it draws and filter it
+    /// lays (LLP 1035.001 D11).
     package weak var dialog: NodeView?
     private var downOutside = false
     override var isFlipped: Bool { true }

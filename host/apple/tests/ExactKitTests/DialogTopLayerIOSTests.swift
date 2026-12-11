@@ -116,8 +116,7 @@ final class DialogTopLayerIOSTests: XCTestCase {
         XCTAssertEqual(top.backdrop.backgroundColor, DialogSheetController.dimming, "over UIKit's dimming")
         XCTAssertTrue(ask.accessibilityViewIsModal)
         XCTAssertEqual(p.dialogHost.observation?["presentation"] as? String, "top-layer")
-        let block = try XCTUnwrap(p.dialogHost.containingBlocks.first { $0.0 == 30 }?.1)
-        XCTAssertEqual(block, HostBlock(width: .size(top.scroller.bounds.width), height: .fit(top.view.bounds.height)), "its block is the window")
+        XCTAssertFalse(p.dialogHost.containingBlocks.contains { $0.0 == 30 }, "its block is the kernel's viewport, which the keys shrink (#3865)")
 
         p.dialogCommand("close", "ask")
         spin { form.presentedViewController == nil }
@@ -327,6 +326,70 @@ final class DialogTopLayerIOSTests: XCTestCase {
         XCTAssertNotNil(top.backdrop.backgroundColor)
     }
 
+    /// A `::backdrop` filter blurs the whole window beneath the dim, beneath
+    /// a sheet and in the top layer; it comes back after a cover, goes when
+    /// cleared, and a top layer closed mid-fade fades out from where it was
+    /// (LLP 1035.001 D11).
+    func testABackdropFilterBlursBeneathTheDim() throws {
+        guard let scene else { throw missing("scene", "a presentation completes only in a scene's window") }
+        let (p, controller) = page(scene)
+        let frost: [String: Any] = ["backdrop_part_filter": [["blur": 10]], "written": ["backdrop_part_filter"]]
+        p.apply(wireBatch([["op": "style", "id": 2, "style": frost]]))
+        p.dialogCommand("showModal", "form")
+        spin { !p.menus.inTransition }
+        let form = try XCTUnwrap(controller.presentedViewController as? DialogSheetController)
+        let container = try XCTUnwrap(form.presentationController?.containerView)
+        XCTAssertTrue(form.blur.effect is UIBlurEffect, "the sheet's window is blurred")
+        XCTAssertEqual(form.blur.frame, container.bounds)
+        XCTAssertTrue(container.subviews.first === form.blur, "beneath everything in the sheet's container, UIKit's dimming included")
+        XCTAssertNil(form.sheetPresentationController?.largestUndimmedDetentIdentifier, "UIKit's dimming stays without a colour")
+        // A cover over the sheet takes the backdrop away; it comes back after
+        let cover = UIViewController()
+        cover.modalPresentationStyle = .fullScreen
+        form.present(cover, animated: false)
+        spin { cover.viewIfLoaded?.window != nil }
+        form.dismiss(animated: false)
+        spin { cover.viewIfLoaded?.window == nil && form.backdrop.alpha == 1 }
+        XCTAssertEqual(form.backdrop.alpha, 1, "back after a cover")
+        XCTAssertTrue(form.blur.effect is UIBlurEffect)
+        p.apply(wireBatch([["op": "style", "id": 2, "style": [:]]]))
+        XCTAssertNil(form.blur.effect, "cleared, the blur goes")
+
+        let top: [String: Any] = Self.painted.merging(["backdrop_part_filter": [["blur": 10]], "written": ["background_color", "border_radius", "backdrop_part_filter"]]) { $1 }
+        p.apply(wireBatch([["op": "style", "id": 30, "style": top]]))
+        p.dialogCommand("showModal", "ask")
+        spin { !p.menus.inTransition }
+        let layer = try XCTUnwrap(form.presentedViewController as? DialogSheetController)
+        let window = try XCTUnwrap(layer.view.window)
+        XCTAssertTrue(layer.blur.effect is UIBlurEffect, "the top layer's window is blurred")
+        XCTAssertEqual(layer.blur.convert(layer.blur.bounds, to: window), window.bounds, "the whole window, the keys' region too")
+        let views = layer.view.subviews
+        XCTAssertLessThan(try XCTUnwrap(views.firstIndex(of: layer.blur)), try XCTUnwrap(views.firstIndex(of: layer.backdrop)), "beneath the dim")
+        XCTAssertLessThan(try XCTUnwrap(views.firstIndex(of: layer.backdrop)), try XCTUnwrap(views.firstIndex(of: layer.scroller)), "and the dialog")
+        // Closed with its dim 40% of the way in, the leaving fade starts
+        // there, not from all the way in: read as soon as it is in the window
+        layer.backdrop.layer.removeAllAnimations()
+        layer.backdrop.alpha = 0.4
+        CATransaction.flush()
+        let leavingDim = { window.subviews.last { !($0 is UIVisualEffectView) && $0.backgroundColor == DialogSheetController.dimming } }
+        var start: Float?, blurred = false
+        p.dialogCommand("close", "ask")
+        spin {
+            if start == nil, let dim = leavingDim() {
+                CATransaction.flush()
+                start = dim.layer.presentation()?.opacity
+                blurred = window.subviews.contains { $0 is UIVisualEffectView && $0 !== layer.blur }
+            }
+            return start != nil || layer.viewIfLoaded?.window == nil
+        }
+        let opacity = try XCTUnwrap(start, "the dim leaves in the window")
+        XCTAssertLessThanOrEqual(opacity, 0.45, "from where its fade had reached")
+        XCTAssertGreaterThan(opacity, 0.2)
+        XCTAssertTrue(blurred, "and the blur with it")
+        spin { leavingDim() == nil }
+        XCTAssertNil(leavingDim(), "then both go")
+    }
+
     /// Removed with an exit, it stays in the top layer until the exit ends,
     /// so its `-exact-exit-animation` is seen; then the presentation goes.
     func testAnExitPlaysInTheTopLayer() throws {
@@ -347,7 +410,7 @@ final class DialogTopLayerIOSTests: XCTestCase {
     }
 
     /// D14's writer claims `DialogSheetController.scroller` in both the
-    /// sheet branch (including `additionalSafeAreaInsets` and barred large-title `inlineTitleDepth`)
+    /// sheet branch (including native `additionalSafeAreaInsets` and a large title)
     /// and the top-layer branch (including keyboard `covered > 0` -> `0` transitions), with zero
     /// foreign inset writes.
     func testBothDialogBranchesUseD14Writer() throws {
@@ -367,11 +430,11 @@ final class DialogTopLayerIOSTests: XCTestCase {
         sheet.view.layoutIfNeeded()
         XCTAssertTrue(sheet.scroller.writtenWhole, "sheet scroller claimed by D14 writer")
         XCTAssertEqual(sheet.scroller.contentInsetAdjustmentBehavior, .always)
-        XCTAssertFalse(sheet.scroller.automaticallyAdjustsScrollIndicatorInsets)
+        XCTAssertTrue(sheet.scroller.automaticallyAdjustsScrollIndicatorInsets)
         XCTAssertEqual(sheet.scroller.adjustedContentInset.top, sheet.view.safeAreaInsets.top, accuracy: 0.5)
         XCTAssertEqual(sheet.scroller.adjustedContentInset.bottom, sheet.view.safeAreaInsets.bottom, accuracy: 0.5)
-        XCTAssertEqual(sheet.scroller.verticalScrollIndicatorInsets.top, sheet.view.safeAreaInsets.top, accuracy: 0.5)
-        XCTAssertEqual(sheet.scroller.horizontalScrollIndicatorInsets.top, sheet.view.safeAreaInsets.top, accuracy: 0.5)
+        XCTAssertEqual(sheet.scroller.verticalScrollIndicatorInsets, .zero)
+        XCTAssertEqual(sheet.scroller.horizontalScrollIndicatorInsets, .zero)
 
         // 2. Top-layer branch: keyboard `covered > 0` -> `0` transitions driven through D14's writer.
         p.dialogCommand("showModal", "painted-point")
@@ -381,7 +444,7 @@ final class DialogTopLayerIOSTests: XCTestCase {
         top.view.layoutIfNeeded()
         XCTAssertTrue(top.scroller.writtenWhole, "top-layer scroller claimed by D14 writer")
         XCTAssertEqual(top.scroller.contentInsetAdjustmentBehavior, .never)
-        XCTAssertFalse(top.scroller.automaticallyAdjustsScrollIndicatorInsets)
+        XCTAssertTrue(top.scroller.automaticallyAdjustsScrollIndicatorInsets)
         XCTAssertEqual(top.scroller.contentInset, .zero)
         XCTAssertEqual(top.scroller.verticalScrollIndicatorInsets, .zero)
         XCTAssertEqual(top.scroller.horizontalScrollIndicatorInsets, .zero)
@@ -393,15 +456,17 @@ final class DialogTopLayerIOSTests: XCTestCase {
         spin { top.scroller.contentInset.bottom > 100 }
         let covered = top.scroller.contentInset.bottom
         XCTAssertGreaterThan(covered, 100, "top-layer keyboard overlap written via D14 writer")
+        XCTAssertFalse(top.scroller.automaticallyAdjustsScrollIndicatorInsets)
         XCTAssertEqual(top.scroller.verticalScrollIndicatorInsets.bottom, covered, accuracy: 0.5)
         XCTAssertEqual(top.scroller.horizontalScrollIndicatorInsets.bottom, covered, accuracy: 0.5)
         field.resignFirstResponder()
         spin { top.scroller.contentInset.bottom < 0.5 }
         XCTAssertEqual(top.scroller.contentInset.bottom, 0, accuracy: 0.5)
+        XCTAssertTrue(top.scroller.automaticallyAdjustsScrollIndicatorInsets)
         XCTAssertEqual(top.scroller.verticalScrollIndicatorInsets.bottom, 0, accuracy: 0.5)
         XCTAssertEqual(top.scroller.horizontalScrollIndicatorInsets.bottom, 0, accuracy: 0.5)
 
-        // 3. Barred `DialogSheetController` with always-large title passes `inlineTitleDepth` to D14's writer.
+        // 3. UIKit owns a barred sheet's indicators even with a large title and extra safe area
         p.dialogCommand("close", "painted-point")
         spin { sheet.presentedViewController == nil && !p.menus.inTransition }
         p.dialogCommand("close", "responsive")
@@ -424,23 +489,14 @@ final class DialogTopLayerIOSTests: XCTestCase {
         let nav = try XCTUnwrap(window?.rootViewController?.presentedViewController as? UINavigationController)
         let barred = try XCTUnwrap(nav.topViewController as? DialogSheetController)
         barred.navigationItem.largeTitleDisplayMode = .always
-        // Add extra top safe area so `safeAreaInsets.top` strictly exceeds `inlineTitleDepth` even on
-        // compact devices where UIKit keeps the bar inline, proving `place()` wires `title:` into D14's writer.
         barred.additionalSafeAreaInsets = UIEdgeInsets(top: 30, left: 0, bottom: 0, right: 0)
         nav.view.setNeedsLayout()
         nav.view.layoutIfNeeded()
         barred.view.setNeedsLayout()
         barred.view.layoutIfNeeded()
-        let inlineDepth = try XCTUnwrap(ScrollInsetsIOS.inlineTitleDepth(for: barred.scroller, in: nav, item: barred.navigationItem))
-        XCTAssertGreaterThan(inlineDepth, 0)
-        XCTAssertLessThan(inlineDepth, barred.view.safeAreaInsets.top - 10, "inline bar depth is strictly shorter than full top safe area")
         XCTAssertTrue(barred.scroller.writtenWhole)
-        XCTAssertEqual(barred.scroller.verticalScrollIndicatorInsets.top, inlineDepth, accuracy: 0.5,
-                       "barred large-title dialog sheet writes inline bar depth on its top indicator")
-        // Unattached navigation bar returns nil instead of 0.
-        let detachedNav = UINavigationController(rootViewController: UIViewController())
-        detachedNav.navigationBar.prefersLargeTitles = true
-        XCTAssertNil(ScrollInsetsIOS.inlineTitleDepth(for: barred.scroller, in: detachedNav, item: barred.navigationItem))
+        XCTAssertTrue(barred.scroller.automaticallyAdjustsScrollIndicatorInsets)
+        XCTAssertEqual(barred.scroller.verticalScrollIndicatorInsets, .zero)
         #if EXACT_INSPECT
         XCTAssertEqual(ScrollInsetsIOS.foreignWrites, [], "no writer outside D14 touched the dialog scrollers")
         #endif

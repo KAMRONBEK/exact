@@ -104,6 +104,27 @@ final class TabContainerHandoffIOSTests: XCTestCase {
         }
     }
 
+    func testDeclinedHandoffKeepsAFacesDrawnTitleAndSpokenName() throws {
+        guard #available(iOS 18.0, *) else { throw XCTSkip("UITab requires iOS 18") }
+        let stub = TabContainerStub()
+        let (session, _) = try bootColdLaunch("EXACT_TAB_FACES_PLAN", label: "declined-faces", natives: stub)
+        let nav = session.presenter.navigationHost
+        let tabs = try XCTUnwrap(nav.tabController)
+        stub.makeContainer = { _ in
+            // A face that changed while Exact's tabs were detached: the restore writes each
+            // face again, not the stack's title.
+            nav.tabItems = nav.tabItems.map { $0 + "|changed" }
+            return nil
+        }
+        stub.connect()
+        XCTAssertEqual(tabs.tabs.count, 5)
+        XCTAssertEqual(tabs.tabs[1].title, "", "an image-only tab keeps drawing no title after the handoff")
+        XCTAssertEqual(tabs.tabs[1].accessibilityLabel, "Agent", "and keeps the name it speaks")
+        XCTAssertEqual(tabs.tabs[3].title, "Notes", "a text-only tab keeps the name it draws")
+        XCTAssertEqual(tabs.tabs[4].title, "", "an image-only search tab keeps no title")
+        XCTAssertEqual(tabs.tabs[4].accessibilityLabel, "Search")
+    }
+
     func testRetainedUITabAtOfferAndSynchronousNewUITabAdoption() throws {
         guard #available(iOS 18.0, *) else { throw XCTSkip("UITab requires iOS 18") }
         do {

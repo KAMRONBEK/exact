@@ -9,6 +9,8 @@
 //! trusted. There is no closure, no heap of the VM's own, no ambient read that
 //! is not an operand: `performanceNow()` reads the clock the runner passes in.
 
+mod child_cache;
+pub use child_cache::{CachedDerive, ChildDeriveCache, ChildDerives};
 mod constant;
 pub use constant::{eval_constant, ConstantFailure};
 mod column;
@@ -17,6 +19,7 @@ mod constants;
 mod decoded;
 mod extent;
 mod fast;
+mod fast_compile;
 pub(crate) use constants::Constants;
 #[cfg(test)]
 use extent::MEASURED;
@@ -24,6 +27,8 @@ use extent::{Extent, Extents};
 pub(crate) use fast::{FastProg, MAX_FAST_OPS};
 mod lazy;
 mod list_call;
+pub(crate) mod path_param;
+pub use path_param::{path_parameter, path_parameter_detail, path_parameter_ins};
 mod prepared;
 use decoded::Decoded;
 use list_call::list_call;
@@ -77,7 +82,7 @@ pub const MAX_CALL_DEPTH: u16 = 64;
 pub type RowSlots = Rc<RefCell<Owned>>;
 
 /// What one instance owns.
-#[derive(Debug, Default, Clone, PartialEq)]
+#[derive(Debug, Default, Clone)]
 pub struct Owned {
     /// Its state, by slot index.
     pub slots: BTreeMap<u32, Value>,
@@ -90,6 +95,18 @@ pub struct Owned {
     pub sends: Vec<(u32, usize)>,
     /// The task sites this instance owns.
     pub tasks: Vec<u32>,
+    /// Cached values for child `derive` rows owned by this arm instance.
+    pub(crate) derives: BTreeMap<u32, CachedDerive>,
+}
+
+impl PartialEq for Owned {
+    fn eq(&self, other: &Self) -> bool {
+        self.slots == other.slots
+            && self.initializer_facts == other.initializer_facts
+            && self.requests == other.requests
+            && self.sends == other.sends
+            && self.tasks == other.tasks
+    }
 }
 
 impl Owned {
@@ -220,6 +237,8 @@ pub struct Env<'a> {
     pub store_dependent_derives: &'a [bool],
     /// Store dependence of settled resources, for bake provenance propagation.
     pub store_dependent_resources: Column<'a, bool>,
+    /// Per-instance cache and dependency table for cached child derives (`derives.cached`).
+    pub child_derives: Option<ChildDerives<'a>>,
 }
 
 /// What the instance in `env`'s frames that owns resource `i` shows of it
@@ -395,64 +414,7 @@ pub fn decode(r: &mut Reader<'_>) -> Result<Instruction, Trap> {
 
 /// Every instruction of `code` in order, without following jumps; stops
 /// after the first malformed one.
-pub fn instructions(code: &[u8]) -> impl Iterator<Item = Result<Instruction, Trap>> + '_ {
-    let mut r = Reader::new(code);
-    let mut failed = false;
-    std::iter::from_fn(move || {
-        if failed || r.is_empty() {
-            return None;
-        }
-        let next = decode(&mut r);
-        failed = next.is_err();
-        Some(next)
-    })
-}
-/// Instructions reachable through at-read rows, each row scanned once.
-/// This is a dependency walk; nested offsets remain local to their bodies.
-pub fn transitive_instructions<'a>(
-    plan: &'a Plan,
-    code: &'a [u8],
-) -> impl Iterator<Item = Result<Instruction, Trap>> + 'a {
-    let mut bodies = vec![code];
-    let mut seen = std::collections::BTreeSet::new();
-    let mut out = Vec::new();
-    while let Some(body) = bodies.pop() {
-        for i in instructions(body) {
-            if let Ok(i) = &i {
-                if i.op == Opcode::LoadDerive {
-                    if let Some(row) = plan.unsettled_body(i.args[0] as u32) {
-                        if seen.insert(i.args[0]) {
-                            bodies.push(plan.code(row.body));
-                        }
-                    }
-                }
-            }
-            out.push(i);
-        }
-    }
-    out.into_iter()
-}
-
-/// Whether `code` is a literal — pushes of values and `Return`, nothing
-/// read — so a binding can be told from an expression without running it
-/// (LLP 1035.002 D5: a row bound by an expression is `dynamic`). Malformed
-/// code is not a literal.
-pub fn is_literal(plan: &Plan, code: &[u8]) -> bool {
-    transitive_instructions(plan, code).all(|i| {
-        i.is_ok_and(|i| {
-            matches!(
-                i.op,
-                Opcode::Number
-                    | Opcode::Bool
-                    | Opcode::Str
-                    | Opcode::None
-                    | Opcode::Unit
-                    | Opcode::Some
-                    | Opcode::Return
-            ) || i.op == Opcode::LoadDerive && plan.unsettled_body(i.args[0] as u32).is_some()
-        })
-    })
-}
+pub use decoded::{instructions, is_literal, transitive_instructions};
 
 /// Evaluate `code` in `env`. `allowed_writes` bounds `StoreSlot`; an action
 /// passes its `writes` range, an expression passes nothing.
@@ -493,6 +455,7 @@ pub(crate) struct Scratch {
     machine: Machine<Value, Extent>,
     extents: Extents,
     decoded: Decoded,
+    fn_machines: Vec<Machine<Value, Extent>>,
     fast: fast::FastScratch,
 }
 
@@ -504,6 +467,7 @@ impl Default for Scratch {
             machine,
             extents: Extents::default(),
             decoded: Decoded::default(),
+            fn_machines: Vec::new(),
             fast: fast::FastScratch::default(),
         }
     }
@@ -685,12 +649,19 @@ fn eval_machine_main<R>(
         out: Outcome::default(),
         extents: std::mem::take(&mut scratch.extents),
         decoded: std::mem::take(&mut scratch.decoded),
+        fn_machines: std::mem::take(&mut scratch.fn_machines),
         steps: 0,
         calls: 0,
         depth: 0,
+        fn_depth: 0,
+        fn_limit: None,
         refused_read: None,
+        path_param: None,
     };
     let value = lazy::run(&mut run, &mut scratch.machine);
+    if let Err(Trap::PathParameter { pc }) = &value {
+        path_param::record(*pc, run.path_param);
+    }
     let captured = capture(&run);
     scratch.machine.pos = 0;
     scratch.machine.stack.clear();
@@ -700,6 +671,7 @@ fn eval_machine_main<R>(
     scratch.extents = run.extents;
     run.decoded.clear();
     scratch.decoded = run.decoded;
+    scratch.fn_machines = run.fn_machines;
     let outcome = value.map(|value| {
         run.out.value = value;
         run.out
@@ -873,10 +845,14 @@ struct Run<'e, 'a> {
     out: Outcome,
     extents: Extents,
     decoded: Decoded,
+    fn_machines: Vec<Machine<Value, Extent>>,
     steps: u32,
     calls: u32,
     depth: u16,
+    fn_depth: u16,
+    fn_limit: Option<u32>,
     refused_read: Option<String>,
+    path_param: Option<(&'a str, &'a str)>,
 }
 
 impl Run<'_, '_> {
@@ -940,6 +916,90 @@ impl Run<'_, '_> {
     }
 }
 
+impl Run<'_, '_> {
+    pub(super) fn call_fn_lazy(
+        &mut self,
+        f: u64,
+        base: u64,
+        locals: &[Value],
+        lazy_args: Vec<(usize, crate::held::Held)>,
+        pc: usize,
+    ) -> Result<lazy::LazyValue, Trap> {
+        let Ok(fn_idx) = u32::try_from(f) else {
+            return Err(Trap::Malformed { pc });
+        };
+        let env = self.env;
+        if fn_idx as usize >= env.plan.fn_count()
+            || self.fn_limit.is_some_and(|limit| fn_idx >= limit)
+            || u64::from(self.fn_depth) >= exact_plan::MAX_FN_DEPTH
+        {
+            return Err(Trap::Malformed { pc });
+        }
+        let row = env.plan.fn_row(exact_plan::FnsId(fn_idx));
+        if !row.value {
+            return Err(Trap::Malformed { pc });
+        }
+        let arity = row.arity as usize;
+        let base = base as usize;
+        let Some(window) = base
+            .checked_add(arity)
+            .and_then(|end| locals.get(base..end))
+        else {
+            return Err(Trap::Malformed { pc });
+        };
+        let code = env.plan.shared(row.body);
+        let mut machine = self.fn_machines.pop().unwrap_or_default();
+        machine.pos = 0;
+        machine.stack.clear();
+        machine.locals.clear();
+        machine.callbacks.clear();
+        machine.locals.extend_from_slice(window);
+        let mut nested = Run {
+            env,
+            observer: self.observer,
+            constant: self.constant,
+            code,
+            allowed_writes: self.allowed_writes,
+            constants: Constants::for_code(env, code),
+            cursor: Reader::new(code),
+            out: std::mem::take(&mut self.out),
+            extents: std::mem::take(&mut self.extents),
+            decoded: Decoded::default(),
+            fn_machines: std::mem::take(&mut self.fn_machines),
+            steps: self.steps,
+            calls: self.calls,
+            depth: self.depth,
+            fn_depth: self.fn_depth + 1,
+            fn_limit: Some(fn_idx),
+            refused_read: None,
+            path_param: None,
+        };
+        let res = lazy::run_fn(&mut nested, &mut machine, lazy_args);
+        let clean_exit = machine.locals.len() == arity && machine.stack.is_empty();
+        machine.pos = 0;
+        machine.stack.clear();
+        machine.locals.clear();
+        machine.callbacks.clear();
+        if nested.refused_read.is_some() {
+            self.refused_read = nested.refused_read;
+        }
+        if nested.path_param.is_some() {
+            self.path_param = nested.path_param;
+        }
+        self.steps = nested.steps;
+        self.calls = nested.calls;
+        self.extents = nested.extents;
+        self.out = nested.out;
+        self.fn_machines = nested.fn_machines;
+        self.fn_machines.push(machine);
+        let value = res?;
+        if !clean_exit {
+            return Err(Trap::Malformed { pc });
+        }
+        Ok(value)
+    }
+}
+
 impl Host<Value> for Run<'_, '_> {
     type Extent = Extent;
 
@@ -979,17 +1039,28 @@ impl Host<Value> for Run<'_, '_> {
         let derive = i as usize;
         let env = self.env;
         if let Some(row) = env.plan.unsettled_body(derive as u32) {
-            self.calls += 1;
-            if self.calls > 65_536 {
-                return Err(Trap::CallLimit { pc });
-            }
-            if self.depth >= MAX_CALL_DEPTH {
-                return Err(Trap::CallDepth { pc });
-            }
             let frames = env
                 .plan
                 .owner_frames(env.frames, row.owner, |f| f.region)
                 .ok_or(Trap::BadScope { pc, depth: 0 })?;
+            if row.cached {
+                if self.observer.is_none() {
+                    if let Some((value, store_dependent)) =
+                        child_cache::lookup(env, derive, row, frames)
+                    {
+                        self.out.store_dependent |= store_dependent;
+                        return Ok(value);
+                    }
+                }
+            } else {
+                self.calls += 1;
+                if self.calls > 65_536 {
+                    return Err(Trap::CallLimit { pc });
+                }
+            }
+            if self.depth >= MAX_CALL_DEPTH {
+                return Err(Trap::CallDepth { pc });
+            }
             let nested_env = Env {
                 frames,
                 params: &[],
@@ -1007,18 +1078,41 @@ impl Host<Value> for Run<'_, '_> {
                 out: Outcome::default(),
                 extents: std::mem::take(&mut self.extents),
                 decoded: Decoded::default(),
-                steps: self.steps,
-                calls: self.calls,
+                fn_machines: std::mem::take(&mut self.fn_machines),
+                steps: if row.cached { 0 } else { self.steps },
+                calls: if row.cached { 0 } else { self.calls },
                 depth: self.depth + 1,
+                fn_depth: 0,
+                fn_limit: None,
                 refused_read: None,
+                path_param: None,
             };
-            let value = lazy::run(&mut nested, &mut Machine::default());
-            self.refused_read = nested.refused_read;
-            self.steps = nested.steps;
-            self.calls = nested.calls;
+            let result = lazy::run(&mut nested, &mut Machine::default());
+            if nested.refused_read.is_some() {
+                self.refused_read = nested.refused_read;
+            }
+            if nested.path_param.is_some() {
+                self.path_param = nested.path_param;
+            }
+            if !row.cached {
+                self.steps = nested.steps;
+                self.calls = nested.calls;
+            }
             self.extents = nested.extents;
+            self.fn_machines = nested.fn_machines;
             self.out.store_dependent |= nested.out.store_dependent;
-            return value;
+            let value = result?;
+            if row.cached && self.observer.is_none() {
+                return Ok(child_cache::store(
+                    env,
+                    derive,
+                    row,
+                    frames,
+                    value,
+                    nested.out.store_dependent,
+                ));
+            }
+            return Ok(value);
         }
         let value = env
             .derives
@@ -1280,11 +1374,19 @@ impl Host<Value> for Run<'_, '_> {
                 if f == Stdlib::EncodeRouteSegment
                     && call_args.first().is_some_and(Value::is_str) =>
             {
+                self.path_param = path_param::path_parameter(self.env.plan, self.code, pc);
                 Trap::PathParameter { pc }
             }
             stdlib::CallError::TypeMismatch => Trap::TypeMismatch { pc, op },
             stdlib::CallError::StringTooLong => Trap::StringTooLong { pc },
         })
+    }
+
+    fn call_fn(&mut self, f: u64, base: u64, locals: &[Value], pc: usize) -> Result<Value, Trap> {
+        match self.call_fn_lazy(f, base, locals, Vec::new(), pc)? {
+            lazy::LazyValue::Value(v) => Ok(v),
+            lazy::LazyValue::Lazy(held) => Ok(held.read(self.env.plan)),
+        }
     }
 
     fn may_write(&self, slot: u64) -> bool {

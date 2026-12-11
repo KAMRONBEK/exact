@@ -48,6 +48,7 @@ impl BoundsMotion {
     }
 
     /// Cancel any in-flight bounds animation.
+    #[cfg(windows)]
     pub(crate) fn cancel(&mut self) {
         self.active = None;
     }

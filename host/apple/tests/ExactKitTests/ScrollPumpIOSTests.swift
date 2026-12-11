@@ -1,6 +1,7 @@
 #if os(iOS)
 import UIKit
 import XCTest
+import ExactCore
 import ExactSurfaces
 @testable import ExactKit
 @testable import ExactImages
@@ -9,7 +10,7 @@ import ExactSurfaces
 
 /// A scroll asks the pump for work only when work is owed: a paragraph
 /// without all its pixels, or a list's rows. A screen whose text is all
-/// painted scrolls with no pass queued and no display link.
+/// painted scrolls without asking for the end of a UI update.
 final class ScrollPumpIOSTests: XCTestCase {
     private var window: UIWindow!
 
@@ -95,7 +96,6 @@ final class ScrollPumpIOSTests: XCTestCase {
         XCTAssertEqual(p.textSurfaceBuilds - surfaces, 0)
         XCTAssertEqual(p.textIndex.visits - visits, 0)
         XCTAssertFalse(p.scrollPump.asksForFrames)
-        XCTAssertTrue(p.scrollPump.observingTurns)
         print("J quiet frames=120 text_surfaces=\(p.textSurfaceBuilds - surfaces) text_index_walks=\(p.textIndex.visits - visits)")
     }
 
@@ -122,7 +122,6 @@ final class ScrollPumpIOSTests: XCTestCase {
         p.scrollPump.scrolled(nil)
         XCTAssertTrue(node.textRasterReady)
         p.scrollPump.settle()
-        XCTAssertTrue(p.scrollPump.observingTurns)
     }
 
     func testTextInARowBeyondItsOuterScrollportsLeadDoesNotAskForFrames() throws {
@@ -209,27 +208,17 @@ final class ScrollPumpIOSTests: XCTestCase {
         XCTAssertTrue(node.textRasterReady, "the first eligible scroll frame paints the paragraph")
     }
 
-    func testFillTurnsReuseOneBlockAndAResetWithdrawsTheOldTurn() {
-        let session = fixture("pump-stored-block")
+    func testARequestAsksUntilASliceFindsNothingOwedAndAResetWithdrawsIt() {
+        let session = fixture("pump-request")
         defer { session.destroy(); window.isHidden = true }
-        let p = session.presenter, pump = p.scrollPump
-        let made = pump.afterScrollBlocks
-        for _ in 0..<10 {
-            pump.requestFill()
-            waitForMainQueue("the scheduled pump")
-            pump.settle()
-            XCTAssertFalse(pump.asksForFrames, "the stored block executes on every turn")
-        }
-        XCTAssertEqual(pump.afterScrollBlocks - made, 1)
-        pump.requestFill()
+        let pump = session.presenter.scrollPump
+        pump.requestText()
+        XCTAssertTrue(pump.asksForFrames)
+        pump.slice(until: .infinity)
+        XCTAssertFalse(pump.asksForFrames, "the slice found no rows and no text owed")
+        pump.requestText()
         pump.reset()
-        pump.requestFill()
-        waitForMainQueue("the replacement pump")
-        pump.settle()
-        XCTAssertEqual(pump.afterScrollBlocks - made, 2)
         XCTAssertFalse(pump.asksForFrames)
-        XCTAssertTrue(pump.observingTurns)
-        print("J fill_turns=10 scheduled_blocks=1")
     }
 
     func testRasterMembershipFollowsFlowColumnsFailureCaptureAndCanvasAncestry() throws {
@@ -322,7 +311,7 @@ final class ScrollPumpIOSTests: XCTestCase {
         XCTAssertFalse(p.gradientsMove(in: inner))
     }
 
-    func testFreedSlotsRefillBetweenFrameSlicesAndKeepScrollingFrames() throws {
+    func testFreedSlotsRefillBetweenSlices() throws {
         let session = fixture("pump-completions")
         defer { session.destroy() }
         let p = session.presenter, ids = Array(10..<30)
@@ -336,30 +325,25 @@ final class ScrollPumpIOSTests: XCTestCase {
         RegionTextExecutor.queue.waitUntilAllOperationsAreFinished()
         RegionTextExecutor.queue.isSuspended = true
 
-        // Finished mailboxes still occupy the slots. Run a frame slice, then
+        // Finished mailboxes still occupy the slots. Run a slice, then
         // consume two mailboxes in this turn, before their queued notifications.
         p.scrollPump.reset()
         p.scrollPump.requestText()
-        FrameClock.shared.fire(try XCTUnwrap(FrameClock.shared.link))
-        XCTAssertFalse(FrameClock.shared.wants(p.scrollPump))
+        p.scrollPump.slice(until: .infinity)
+        XCTAssertFalse(p.scrollPump.asksForFrames)
         for offset in 0..<2 {
             let node = try XCTUnwrap(p.views[UInt32(ids[offset])])
             XCTAssertTrue(p.textRasters.ensure(node, urgent: true))
             XCTAssertTrue(node.textRasterSettled)
             XCTAssertEqual(p.textRasters.inFlight, slots, "the freed slot starts another job in the completion's turn")
             XCTAssertNotNil(p.views[UInt32(ids[slots + offset])]?.textRasterKey)
-            XCTAssertFalse(FrameClock.shared.wants(p.scrollPump))
+            XCTAssertFalse(p.scrollPump.asksForFrames)
         }
 
-        p.scrollPump.scrolled(nil)
-        XCTAssertTrue(FrameClock.shared.wants(p.scrollPump))
-        XCTAssertTrue(p.textRasters.ensure(try XCTUnwrap(p.views[UInt32(ids[2])]), urgent: true))
-        XCTAssertEqual(p.textRasters.inFlight, slots)
-        XCTAssertTrue(FrameClock.shared.wants(p.scrollPump), "a completion leaves the scrolling request active")
         RegionTextExecutor.queue.isSuspended = false
-        waitFor("the scroll and its text settle") {
-            ids.allSatisfy { p.views[UInt32($0)]?.textRasterSettled == true } && !p.scrollPump.asksForFrames
-        }
+        waitFor("the text settles") { ids.allSatisfy { p.views[UInt32($0)]?.textRasterSettled == true } }
+        p.scrollPump.slice(until: .infinity)
+        XCTAssertFalse(p.scrollPump.asksForFrames, "a slice that finds nothing owed asks for no more")
     }
 
     func testACompletionDuringATextWalkWaitsForItsClipGeometry() throws {
@@ -378,9 +362,9 @@ final class ScrollPumpIOSTests: XCTestCase {
         p.textRasters.slotFreed?()
         XCTAssertTrue(p.textClips === clips)
         XCTAssertNil(node.textRasterKey, "a completion cannot nest another text walk")
-        XCTAssertFalse(FrameClock.shared.wants(p.scrollPump))
+        XCTAssertTrue(p.scrollPump.asksForFrames, "the next update's end hands out the slot")
         p.textClips = nil
-        waitForMainQueue("the deferred text pass")
+        p.scrollPump.slice(until: .infinity)
         XCTAssertTrue(node.textRasterSettled)
     }
 
@@ -399,11 +383,13 @@ final class ScrollPumpIOSTests: XCTestCase {
             XCTAssertTrue(p.applying)
             p.textRasters.slotFreed?()
             XCTAssertNil(node.textRasterKey)
-            XCTAssertFalse(FrameClock.shared.wants(p.scrollPump))
+            XCTAssertFalse(p.scrollPump.asksForFrames)
             completed = true
         }
         p.apply(wireBatch([["op": "props", "id": 1, "set": ["viewportFit": "cover"]]]))
         XCTAssertTrue(completed)
+        XCTAssertTrue(p.scrollPump.asksForFrames, "the batch asks for its text pass")
+        p.scrollPump.slice(until: .infinity)
         waitFor("the batch's text pass") { node.textRasterSettled }
     }
 
@@ -413,7 +399,7 @@ final class ScrollPumpIOSTests: XCTestCase {
         let p = session.presenter
         XCTAssertTrue(try XCTUnwrap(p.views[2]).textRasterSettled)
         for _ in 0..<10 { p.scrollPump.scrolled(nil) }
-        XCTAssertFalse(p.scrollPump.asksForFrames, "no pass queued and no display link")
+        XCTAssertFalse(p.scrollPump.asksForFrames, "no update's end is asked for")
     }
 
     func testQuietFastTravelLimitsDecodesUntilItSlowsOrEnds() throws {
@@ -447,9 +433,9 @@ final class ScrollPumpIOSTests: XCTestCase {
         XCTAssertFalse(p.scrollPump.asksForFrames)
         XCTAssertTrue(RasterWorkers.shared.isTravelling, "quiet frames still hold the fast-travel cap")
         XCTAssertEqual(RasterWorkers.shared.activeDecodeLimit, expectedTravelLimit)
-        p.scrollPump.pump()
+        p.scrollPump.slice(until: .infinity)
         XCTAssertFalse(p.scrollPump.asksForFrames)
-        XCTAssertTrue(RasterWorkers.shared.isTravelling, "giving up the display link does not end travel")
+        XCTAssertTrue(RasterWorkers.shared.isTravelling, "asking for no more updates does not end travel")
         let fills = p.scrollPump.fillPasses, flushes = p.listHost.flushes
         time += 0.16
         XCTAssertEqual(p.scrollPump.velocity(1), 0)
@@ -551,12 +537,57 @@ final class ScrollPumpIOSTests: XCTestCase {
         XCTAssertTrue(p.scrollPump.asksForFrames, "the pass that gives it its pixels")
     }
 
-    /// Owed work takes frames from the app's one link, asked once for the
-    /// scroll: not a link made and torn down per frame.
-    func testOwedWorkTakesTheAppsLinkOnce() throws {
+    /// While UIKit scrolls a scroller in its updates, which it does through
+    /// a finger's drag and a deceleration, the update link only observes
+    /// those updates (expo/exact#2180). Otherwise it requests them: at rest,
+    /// and under a press, whose lift no callback reports.
+    /// A scroller outside a window moves no more, whatever its flags say.
+    func testTheUpdateLinkOnlyObservesWhileUIKitScrolls() throws {
+        guard #available(iOS 18, *) else { throw XCTSkip("UIUpdateLink needs iOS 18") }
+        let session = fixture("pump-link")
+        defer { session.destroy() }
+        let p = session.presenter
+        final class Scroller: UIScrollView {
+            var flung = false, dragged = false, touched = false
+            override var isDecelerating: Bool { flung }
+            override var isDragging: Bool { dragged }
+            override var isTracking: Bool { touched }
+        }
+        let scroller = Scroller(frame: p.viewport.bounds)
+        p.viewport.addSubview(scroller)
+        defer { scroller.removeFromSuperview() }
+        p.scrollPump.dragBegan(scroller)
+        scroller.flung = true
+        p.scrollPump.requestText()
+        XCTAssertTrue(p.scrollPump.asksForFrames, "the text is owed a slice")
+        XCTAssertFalse(p.scrollPump.requestsUpdates, "UIKit's deceleration runs the updates")
+        // A finger catches the fling and holds
+        scroller.touched = true
+        scroller.dragged = true
+        scroller.flung = false
+        p.scrollPump.requestText()
+        XCTAssertFalse(p.scrollPump.requestsUpdates, "UIKit runs its updates under a finger that holds a drag still too")
+        p.viewport.removeFromSuperview()
+        p.scrollPump.windowChanged()
+        XCTAssertTrue(p.scrollPump.requestsUpdates, "outside a window UIKit moves it no more")
+        window.addSubview(p.viewport)
+        scroller.touched = false
+        scroller.dragged = false
+        p.scrollPump.scrollEnded()
+        XCTAssertTrue(p.scrollPump.requestsUpdates, "at rest nothing else runs them")
+        scroller.touched = true
+        p.scrollPump.requestText()
+        XCTAssertTrue(p.scrollPump.requestsUpdates, "a press that never drags lifts with no callback to request them again")
+    }
+
+    /// iOS and tvOS 17 have no `UIUpdateLink`: owed work takes frames from
+    /// the app's one link there, asked once for the scroll and at no rate of
+    /// its own, and gives them up at the frame that finds nothing owed.
+    func testWithoutAnUpdateLinkOwedWorkTakesTheAppsClockOnceAndLetsItGo() throws {
         let session = fixture("pump-clock")
         defer { session.destroy() }
         let p = session.presenter
+        p.scrollPump.usesAppClock = true
         RegionTextExecutor.queue.isSuspended = true
         defer { RegionTextExecutor.queue.isSuspended = false }
         // Owed at every scroll while its worker cannot run, where a
@@ -572,11 +603,17 @@ final class ScrollPumpIOSTests: XCTestCase {
             made.insert(FrameClock.shared.linksMade)
         }
         XCTAssertEqual(made.count, 1, "the app's one link")
+        if FrameClock.shared.asking == 1 << UInt64(FrameClock.Order.scroll.rawValue) {
+            XCTAssertEqual(FrameClock.shared.rate, .default, "the scroll keeps the rate UIKit gives it")
+        }
+        RegionTextExecutor.queue.isSuspended = false
+        waitFor("the paragraph's pixels") { p.views[3]?.textRasterSettled == true }
+        FrameClock.shared.fire(try XCTUnwrap(FrameClock.shared.link))
+        XCTAssertFalse(FrameClock.shared.wants(p.scrollPump), "a frame that finds nothing owed lets the clock go")
     }
 
-    /// At rest, text that waits only for a worker's slot asks for no
-    /// frames: each slot that frees asks for the next pass, a dropped
-    /// job's too.
+    /// Text that waits only for a worker's slot asks for no updates: each
+    /// slot that frees hands out the next paragraph, a dropped job's too.
     func testTextWaitingForAWorkersSlotAsksForNoFrames() throws {
         let session = ExactApp.shared.makeSession(label: "pump-slots")
         defer { session.destroy() }
@@ -593,13 +630,15 @@ final class ScrollPumpIOSTests: XCTestCase {
         p.scrollPump.reset()
         p.scrollPump.requestText()
         XCTAssertTrue(p.scrollPump.asksForFrames)
-        waitFor("the pump gives up its frames") { !p.scrollPump.asksForFrames }
+        p.scrollPump.slice(until: .infinity)
+        XCTAssertFalse(p.scrollPump.asksForFrames)
         XCTAssertFalse(p.textRasters.hasRoom, "every worker's slot is taken")
         // New words for every paragraph: the next pass drops the jobs in the
         // slots unstarted, and only their freed slots can ask for the passes
         // that give the paragraphs workers again
         p.apply(wireBatch(ids.map { ["op": "props", "id": $0, "set": ["text": "New words for paragraph \($0)"]] }))
-        waitFor("the pump gives up its frames again") { !p.scrollPump.asksForFrames }
+        p.scrollPump.slice(until: .infinity)
+        XCTAssertFalse(p.scrollPump.asksForFrames)
         XCTAssertFalse(p.textRasters.hasRoom, "every slot is still taken")
         let settled = { ids.allSatisfy { p.views[UInt32($0)]?.textRasterSettled == true } }
         XCTAssertFalse(settled())
@@ -609,20 +648,22 @@ final class ScrollPumpIOSTests: XCTestCase {
         p.textRasters.slotFreed = {
             slotFreed?()
             completions += 1
-            completionRequestedFrames = completionRequestedFrames || FrameClock.shared.wants(p.scrollPump)
+            completionRequestedFrames = completionRequestedFrames || p.scrollPump.asksForFrames
         }
         RegionTextExecutor.queue.isSuspended = false
         // Stuck: no worker in flight and no pass to come, with paragraphs still owed
         let stuck = { p.textRasters.inFlight == 0 && !p.scrollPump.asksForFrames && !settled() }
         waitFor("each freed slot asks for the pass that gives the next paragraph a worker", giveUp: stuck) {
-            settled() && !p.scrollPump.asksForFrames
+            // This window is in no scene, where UIKit runs no update: run the slice a freed slot asked for
+            if p.scrollPump.asksForFrames { p.scrollPump.slice(until: .infinity) }
+            return settled() && !p.scrollPump.asksForFrames
         }
         XCTAssertGreaterThan(completions, 0)
-        XCTAssertFalse(completionRequestedFrames, "a worker completion starts the next text job without waking the display link")
+        XCTAssertFalse(completionRequestedFrames, "a worker completion starts the next text job without asking for an update")
     }
 
-    /// `ScrollPump` adopts the mounted screen's maximum refresh interval on `dragBegan` / `pump`
-    /// while `FrameClock` is off during scrolling, and `recordFillCost` scales async fill cost estimates.
+    /// `ScrollPump` adopts the mounted screen's maximum refresh interval on `dragBegan`, and `recordFillCost` scales
+    /// async fill cost estimates.
     func testPumpAdoptsScreenRefreshIntervalAndRecordsAsyncFillCost() throws {
         let session = ExactApp.shared.makeSession(label: "pump-refresh-and-cost")
         defer { session.destroy() }
@@ -851,6 +892,153 @@ final class ScrollPumpIOSTests: XCTestCase {
         }
         fake.fakeDragging = false
         p.scrollPump.scrollEnded()
+    }
+
+    /// At rest, when the only owed rows wait for `exact.owner` (`waitingForOwner`) or for an off-main
+    /// fill slice in flight (`filling?() == true`), the pump neither requests continuous `UIUpdateLink`
+    /// updates nor burns empty `fillCollections` passes; ending either wait resumes scheduling at once.
+    func testPumpDoesNotRequestIdleUpdatesWhileWaitingForOwnerOrOffMainFillAndResumesOnCompletion() throws {
+        // Use a bare `Presenter` (not an unstarted `ExactSession`) so Core Animation's first draw
+        // during `waitFor` does not trigger session activation and owner jobs behind the test's back.
+        let p = Presenter()
+        defer { p.reset(); window.isHidden = true }
+        mount(p)
+        p.apply(wireBatch([
+            ["op": "create", "id": 100, "kind": "view"],
+            ["op": "create", "id": 1, "kind": "list", "style": ["overflow_y": "scroll"]],
+            ["op": "create", "id": 2, "kind": "list", "style": ["overflow_y": "scroll"]],
+            ["op": "create", "id": 10, "kind": "view"],
+            ["op": "create", "id": 20, "kind": "view"],
+            ["op": "children", "id": 1, "ids": [10]],
+            ["op": "children", "id": 2, "ids": [20]],
+            ["op": "children", "id": 100, "ids": [1, 2]],
+            ["op": "roots", "ids": [100]],
+            ["op": "frame", "id": 100, "x": 0.0, "y": 0.0, "w": 400.0, "h": 400.0],
+            ["op": "frame", "id": 1, "x": 0.0, "y": 0.0, "w": 400.0, "h": 200.0],
+            ["op": "frame", "id": 2, "x": 0.0, "y": 200.0, "w": 400.0, "h": 200.0],
+            ["op": "frame", "id": 10, "x": 0.0, "y": 0.0, "w": 400.0, "h": 200.0],
+            ["op": "frame", "id": 20, "x": 0.0, "y": 0.0, "w": 400.0, "h": 200.0],
+            ["op": "content", "id": 1, "w": 400.0, "h": 2000.0],
+            ["op": "content", "id": 2, "w": 400.0, "h": 2000.0],
+            ["op": "collections", "items": [
+                ["view": 1, "revision": 1, "scrollSequence": 0, "count": 40, "totalExtent": 2000.0, "pending": true,
+                 "rows": [["view": 10, "root": 10, "epoch": 1, "index": 0, "measured": true, "size": 200.0]]],
+                ["view": 2, "revision": 1, "scrollSequence": 0, "count": 40, "totalExtent": 2000.0, "pending": true,
+                 "rows": [["view": 20, "root": 20, "epoch": 1, "index": 0, "measured": true, "size": 200.0]]],
+            ]],
+        ]))
+        window.layoutIfNeeded()
+        // Complete the initial facts reports so later slices take the off-main `onFill` path,
+        // and drain any boot text work so only collection rows are owed.
+        let host = p.listHost, pump = p.scrollPump
+        var inFlight = false
+        var offMainViews: [UInt32] = []
+        host.onFeedback = { _ in }
+        host.settle()
+        host.onFill = { view, _ in inFlight = true; offMainViews.append(view) }
+        host.filling = { inFlight }
+        host.drain = {}
+        host.fillPending = []
+        pump.slice(until: .infinity)
+        XCTAssertFalse(pump.asksForFrames)
+        XCTAssertFalse(pump.requestsUpdates)
+
+        // 1. Off-main fill in flight while another list still sits in `fillPending`:
+        // starting the first slice drops `asksForFrames`/`requestsUpdates` until `landed` finishes.
+        host.fillPending = [1, 2]
+        pump.requestFill()
+        XCTAssertTrue(pump.asksForFrames)
+        XCTAssertTrue(pump.requestsUpdates)
+        pump.slice(until: .infinity)
+        XCTAssertTrue(inFlight)
+        XCTAssertEqual(offMainViews, [1])
+        XCTAssertTrue(host.fillPending.contains(2), "list 2 still waits while list 1 builds off main")
+        XCTAssertFalse(pump.asksForFrames, "must not ask for frames while an off-main slice is in flight")
+        XCTAssertFalse(pump.requestsUpdates, "must not request UIUpdateLink continuous updates while waiting on an off-main slice")
+        let passesWhileFilling = pump.fillPasses
+        pump.slice(until: .infinity)
+        XCTAssertEqual(pump.fillPasses, passesWhileFilling, "slice skips fillCollections while filling is true")
+        XCTAssertFalse(pump.asksForFrames)
+        XCTAssertFalse(pump.requestsUpdates)
+
+        // Even a stale/early-return `landed` (e.g., list 1 removed or missing fillLimits) wakes list 2 immediately.
+        inFlight = false
+        host.landed(999, at: ProcessInfo.processInfo.systemUptime)
+        XCTAssertTrue(pump.asksForFrames, "landed must wake the pump when another list remains in fillPending")
+        XCTAssertTrue(pump.requestsUpdates)
+
+        // Finish list 1 via real `landed(1, ...)` while list 1 becomes quiet and list 2 still waits.
+        inFlight = true
+        pump.requestFill()
+        XCTAssertFalse(pump.asksForFrames)
+        inFlight = false
+        host.landed(1, at: ProcessInfo.processInfo.systemUptime)
+        XCTAssertTrue(pump.asksForFrames, "landed wakes the pump for remaining owed lists")
+        XCTAssertTrue(pump.requestsUpdates)
+
+        // 2. Waiting on `exact.owner` (`waitingForOwner`):
+        // deferring drops `asksForFrames`/`requestsUpdates`; releasing the owner resumes immediately.
+        waitFor("owner idle before deferral") { !Owner.shared.isBusy }
+        let entered = DispatchSemaphore(value: 0), release = DispatchSemaphore(value: 0)
+        Owner.shared.post {
+            entered.signal()
+            _ = release.wait(timeout: .now() + 5)
+        }
+        XCTAssertEqual(entered.wait(timeout: .now() + 5), .success)
+        XCTAssertTrue(host.deferIfOwnerBusy())
+        XCTAssertTrue(host.waitingForOwner)
+        XCTAssertFalse(pump.asksForFrames, "must not ask for frames while waiting for exact.owner")
+        XCTAssertFalse(pump.requestsUpdates, "must not request continuous updates while waiting for exact.owner")
+        let passesWhileOwnerBusy = pump.fillPasses
+        pump.slice(until: .infinity)
+        XCTAssertEqual(pump.fillPasses, passesWhileOwnerBusy, "slice skips fillCollections while waitingForOwner")
+        XCTAssertFalse(pump.asksForFrames)
+        XCTAssertFalse(pump.requestsUpdates)
+
+        release.signal()
+        waitFor("owner idle resumes deferred collection fill and re-enables pump") {
+            !Owner.shared.isBusy && !host.waitingForOwner
+        }
+        XCTAssertTrue(pump.asksForFrames, "resumeAfterOwnerIdle wakes the pump for remaining fillPending")
+        XCTAssertTrue(pump.requestsUpdates)
+
+        // 3. If `resumeAfterOwnerIdle` runs while a batch is open (`batchDepth > 0`), `endBatch` wakes the pump.
+        let enteredBatch = DispatchSemaphore(value: 0), releaseBatch = DispatchSemaphore(value: 0)
+        Owner.shared.post {
+            enteredBatch.signal()
+            _ = releaseBatch.wait(timeout: .now() + 5)
+        }
+        XCTAssertEqual(enteredBatch.wait(timeout: .now() + 5), .success)
+        XCTAssertTrue(host.deferIfOwnerBusy())
+        XCTAssertFalse(pump.asksForFrames)
+        host.beginBatch(wireBatch([]))
+        releaseBatch.signal()
+        waitFor("owner idle clears waitingForOwner while batch is open") {
+            !Owner.shared.isBusy && !host.waitingForOwner
+        }
+        XCTAssertFalse(pump.asksForFrames, "pump stays off until the open batch ends")
+        XCTAssertFalse(pump.requestsUpdates)
+        let passesDuringBatch = pump.fillPasses
+        pump.requestFill()
+        pump.slice(until: .infinity)
+        XCTAssertEqual(pump.fillPasses, passesDuringBatch, "slice skips fillCollections while a collection batch is open")
+        XCTAssertFalse(pump.asksForFrames, "schedule does not re-enable the pump while a collection batch is open")
+        XCTAssertFalse(pump.requestsUpdates)
+        host.endBatch()
+        XCTAssertTrue(pump.asksForFrames, "endBatch wakes the pump when fillPending remains after batch close")
+        XCTAssertTrue(pump.requestsUpdates)
+    }
+
+    func testUpdateEndPhaseFallsBackBeforeIOS26() {
+        if #available(iOS 18, tvOS 18, *) {
+            XCTAssertTrue(UIUpdateActionPhase.exactUpdateEnd(atLeast26: false) === UIUpdateActionPhase.afterCATransactionCommit)
+            XCTAssertTrue(UIUpdateActionPhase.exactUpdateEnd(atLeast26: true) === UIUpdateActionPhase.afterUpdateComplete)
+            if #available(iOS 26, tvOS 26, *) {
+                XCTAssertTrue(UIUpdateActionPhase.exactUpdateEnd === UIUpdateActionPhase.afterUpdateComplete)
+            } else {
+                XCTAssertTrue(UIUpdateActionPhase.exactUpdateEnd === UIUpdateActionPhase.afterCATransactionCommit)
+            }
+        }
     }
 }
 #endif

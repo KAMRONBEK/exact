@@ -439,11 +439,15 @@ fn new_row_slots(
     needed.then(crate::vm::Owned::shared)
 }
 
-/// Whether arm `arm`'s instance owns any slot or request.
+/// Whether arm `arm`'s instance owns any slot, request, task, or cached derive.
 pub(super) fn owns_slots(plan: &exact_plan::Plan, arm: ArmsId) -> bool {
     plan.slots.iter().any(|s| s.owner == Some(arm))
         || plan.resources.iter().any(|r| r.owner == Some(arm))
         || plan.timers.iter().any(|t| t.owner == Some(arm))
+        || plan
+            .derives
+            .iter()
+            .any(|d| d.cached && d.owner == Some(arm))
 }
 
 /// Give arm `arm`'s new instance a request for each resource the arm owns,

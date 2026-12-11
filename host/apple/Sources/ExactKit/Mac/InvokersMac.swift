@@ -147,8 +147,10 @@ extension MenuHost {
 
     private func forwardDeclinedClick(for source: NodeView?) {
         guard let presenter, let source else { return }
+        // A list may renew the source for another item before this turn: its item was not clicked.
+        let incarnation = source.incarnation
         DispatchQueue.main.async { [weak self, weak presenter, weak source] in
-            guard let self, let presenter, let source else { return }
+            guard let self, let presenter, let source, source.incarnation == incarnation else { return }
             presenter.dialogs.command(source, fromNativeMenu: true)?()
             self.command(source, fromNativeMenu: true)?()
         }

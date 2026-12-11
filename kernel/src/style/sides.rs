@@ -340,10 +340,17 @@ impl StyleProps {
                     }
                 }
             }
-            match pair {
-                Pair::Padding => self.rare.padding_inline_sides = InlineSides::Physical,
-                Pair::Margin => self.rare.margin_inline_sides = InlineSides::Physical,
-                Pair::Inset => self.rare.inset_inline_sides = InlineSides::Physical,
+            let current = match pair {
+                Pair::Padding => self.rare.padding_inline_sides,
+                Pair::Margin => self.rare.margin_inline_sides,
+                Pair::Inset => self.rare.inset_inline_sides,
+            };
+            if current != InlineSides::Physical {
+                match pair {
+                    Pair::Padding => self.rare.padding_inline_sides = InlineSides::Physical,
+                    Pair::Margin => self.rare.margin_inline_sides = InlineSides::Physical,
+                    Pair::Inset => self.rare.inset_inline_sides = InlineSides::Physical,
+                }
             }
             self.mask.clear(mark);
             self.written.clear(mark);
@@ -555,6 +562,25 @@ mod tests {
             assert!(!mask.has(StyleId::InsetInlineSides));
         }
         assert!(!placed.inline_relative(Pair::Inset));
+    }
+
+    #[test]
+    fn place_sides_on_ltr_style_keeps_rare_initial() {
+        let mut plain = StyleProps::default();
+        plain
+            .set_dynamic(StyleId::PaddingLeft, &crate::StyleValue::Text("8px".into()))
+            .unwrap();
+        assert!(plain.rare.is_initial());
+        plain.place_sides(Direction::Ltr);
+        assert!(
+            plain.rare.is_initial(),
+            "placing an LTR physical style must not allocate rare rows"
+        );
+        plain.place_sides(Direction::Rtl);
+        assert!(
+            plain.rare.is_initial(),
+            "placing an RTL physical style without logical marks must not allocate rare rows"
+        );
     }
 
     #[test]

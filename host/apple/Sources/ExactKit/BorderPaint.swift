@@ -29,6 +29,12 @@ package enum BorderPaint {
         style["border_radius"] != nil || cornerKeys.contains { style[$0] != nil }
     }
 
+    /// Whether corner radii or corner shape changed between two style rows.
+    package static func cornersChanged(from old: NodeStyle, to new: NodeStyle) -> Bool {
+        old["border_radius"] != new["border_radius"] || old["corner_shape"] != new["corner_shape"]
+            || cornerKeys.contains { old[$0] != new[$0] }
+    }
+
     /// Percentages use the border box's width and height independently.
     package static func radii(_ style: NodeStyle, in rect: CGRect, inset: CGFloat = 0) -> [CGSize] {
         let fallback = style["border_radius"]

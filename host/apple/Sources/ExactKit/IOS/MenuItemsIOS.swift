@@ -29,9 +29,9 @@ extension MenuHost {
     /// doesn't take it along). `path` holds the popovers above `pop`, whose rows opened it.
     /// `keeping`: whether a row may keep the menu open at a pick (`keepsOpen`); the keyboard's
     /// edit menu, which UIKit cannot update while it shows, keeps none.
-    func items(of pop: NodeView, path: [NodeView] = [], opener: NodeView? = nil, keeping: Bool = true) -> [UIMenuElement] {
+    func items(of pop: NodeView, path: [NodeView] = [], opener: NodeView? = nil, keeping: Bool = true, presentation: KeptMenu.Presentation? = nil) -> [UIMenuElement] {
         var sections: [(title: String?, items: [UIMenuElement])] = [(nil, [])]
-        if path.isEmpty { kept.start(pop, opener: opener) }
+        if path.isEmpty { kept.start(pop, opener: opener, presentation: presentation) }
         // Under the agent, what UIKit was given, in order (`given`).
         var rows: [GivenRow] = [], headers: Set<String> = []
         defer { if recordsGiven { given[pop.id] = rows; givenHeaders[pop.id] = headers } }

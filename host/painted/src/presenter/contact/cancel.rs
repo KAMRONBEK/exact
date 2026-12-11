@@ -78,7 +78,8 @@ impl<D: DataSource> Presenter<D> {
     }
 
     /// Cancel prior contacts and chrome except the `keep` bitmask (`1` stage, `2` overlay,
-    /// `4` scrollbars), preserving the new press's uncancelled state.
+    /// `4` scrollbars, `8` pending popover light-dismiss), preserving the new press's
+    /// uncancelled state.
     pub(in crate::presenter) fn cancel_before_chrome(
         &mut self,
         now_ms: f64,
@@ -93,6 +94,9 @@ impl<D: DataSource> Presenter<D> {
 
     fn cancel_pointer_parts(&mut self, now_ms: f64, keep: u8) -> Result<(), String> {
         self.advance_overdue(now_ms);
+        if keep & 8 == 0 {
+            self.top.popover_down = None;
+        }
         self.brush.ripples.input(now_ms);
         let stage = (keep & 1 == 0).then(|| self.stage_contact()).flatten();
         let mut chrome = 0u32;
@@ -136,6 +140,9 @@ impl<D: DataSource> Presenter<D> {
         let result = self.pointer_abandon(now_ms);
         self.cancel_ripple();
         self.refresh_feedback();
+        if keep == 0 {
+            self.settle_wheel_snaps();
+        }
         self.hatch_pointer(mark, crate::hatches::Phase::Cancel, at.0, at.1);
         result
     }

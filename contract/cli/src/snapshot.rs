@@ -37,6 +37,7 @@ pub use entry::{
     check_entry_trees, compile, compile_entries, entry_files, is_entry_file, write_entries,
     Declaration, Entry,
 };
+pub(crate) use entry::{compile_entries_loaded, has_entries};
 
 use crate::CompileError;
 use contract_lower::tags::{attr_valued, AttrTarget};

@@ -15,7 +15,7 @@ impl Store {
         self.savepoint()
     }
 
-    fn savepoint(&self) -> StoreCheckpoint {
+    pub(crate) fn savepoint(&self) -> StoreCheckpoint {
         StoreCheckpoint {
             revision: self.revision,
             writes: self.writes.len(),

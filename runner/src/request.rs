@@ -163,9 +163,13 @@ pub struct Request {
     pub long_poll: Option<Box<LongPoll>>,
     /// A deadline for the whole exchange, in milliseconds: headers and body.
     /// The host cancels the request when it passes and replies
-    /// [`FailureKind::Timeout`]. `None` keeps the host's own limits (on Apple,
-    /// URLSession's 60-second idle timeout). A stream takes none, except an upload.
-    /// Set by TypeScript's `fetch(url, {exactTimeout})` and [`Request::timeout`].
+    /// [`FailureKind::Timeout`]. A request the runner lets go before its
+    /// deadline gets no outcome, so no `Timeout` reaches
+    /// [`super::DataSource::parse`]; [`super::DataSource::forgotten`] tells
+    /// the source it ended. `None` keeps the host's own limits (on Apple,
+    /// URLSession's 60-second idle timeout). A stream takes none, except an
+    /// upload. Set by TypeScript's `fetch(url, {exactTimeout})` and
+    /// [`Request::timeout`].
     pub timeout_ms: Option<u32>,
     /// A WebSocket stream ends, as [`FailureKind::Timeout`], when nothing
     /// has arrived on it for this long, in milliseconds (LLP 1016.000 D11):
@@ -715,6 +719,9 @@ impl Request {
     }
 
     /// With a deadline for the whole exchange (see [`Request::timeout_ms`]).
+    /// A request the runner lets go before its deadline gets no outcome, so no
+    /// `Timeout` reaches [`super::DataSource::parse`];
+    /// [`super::DataSource::forgotten`] tells the source it ended.
     pub fn timeout(mut self, ms: u32) -> Self {
         self.timeout_ms = Some(ms);
         self

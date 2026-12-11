@@ -10,6 +10,7 @@ import { pathToFileURL } from 'node:url';
 import { webCompiler } from './module.mjs';
 import { createGrantSet, createRequestExecutor } from './admission.js';
 import { developmentStoreName, suiteBrowser } from '../../scripts/agent-launch.mjs';
+mkdirSync(resolve(import.meta.dir, '../../target'), { recursive: true });
 
 const ROOT = resolve(import.meta.dir, '../..');
 // A fixture's setup can throw before the `try` that removes its directory.
@@ -257,13 +258,13 @@ test("a Rust source's store read reaches rt.js whether its call answers or fails
   writeFileSync(resolve(dir, 'storage-request.js'), "export const createStorageRequests = () => ({ run: async () => { throw new Error('storage failed'); } });\n");
   const memory = new WebAssembly.Memory({ initial: 1 }), out = 32768;
   let capture = false, surfaceTag = null, surfaceScopeTag = 0;
-  let output = new Uint8Array(), read = false, draws = 0, facts = 0, fails = false, coded = null, unknown = false, socket = false, writes = false, cache, preload, prefetch = false, method = 'GET', abi = 19;
+  let output = new Uint8Array(), read = false, draws = 0, facts = 0, fails = false, coded = null, unknown = false, socket = false, writes = false, cache, preload, prefetch = false, method = 'GET', abi = 20;
   let held = false, heldTag, deadline, idleDeadline, keepalive = false, rawTag;
-  const scopes = [], targets = [];
+  const scopes = [], targets = [], forgottenCalls = [];
   const response = fill => {
     const bytes = [], u8 = value => bytes.push(value), u32 = value => bytes.push(value & 255, value >>> 8 & 255, value >>> 16 & 255, value >>> 24 & 255);
     const string = value => { const encoded = new TextEncoder().encode(value); u32(encoded.length); bytes.push(...encoded); };
-    u32(19); fill({ u8, u32, string }); output = Uint8Array.from(bytes); new Uint8Array(memory.buffer, out, output.length).set(output);
+    u32(20); fill({ u8, u32, string }); output = Uint8Array.from(bytes); new Uint8Array(memory.buffer, out, output.length).set(output);
   };
   const exports = {
     memory, exact_logic_abi: () => abi, exact_logic_create: () => 1, exact_logic_alloc: () => 16, exact_logic_dealloc() {},
@@ -306,6 +307,22 @@ test("a Rust source's store read reaches rt.js whether its call answers or fails
           else if (socket) { if (cache !== undefined) { w.u8(12); w.string(cache); } w.u8(11); w.u32(1 << 20); w.u8(0); w.string(''); w.string('GET'); w.string('wss://api.example/book'); w.u32(0); w.u32(0); w.u32(0); } else if (unknown) { w.u8(2); w.string('reader'); } else if (coded) { w.u8(18); for (const part of coded) w.string(part); } else if (fails) { w.u8(3); w.string('nothing kept'); } else { if (cache !== undefined) { w.u8(12); w.string(cache); } w.u8(1); w.u8(0); w.string(''); w.string(method); w.string('https://api.example/me'); w.u32(0); w.u32(0); }
         });
       }
+      else if (code === 6) {
+        const view = new DataView(memory.buffer); let at = pointer + 5;
+        const u32 = () => { const n = view.getUint32(at, true); at += 4; return n; };
+        const optU64 = () => { const tag = view.getUint8(at++); if (tag === 0) return null; const n = view.getBigUint64(at, true); at += 8; return n; };
+        const string = () => { const n = u32(), s = new TextDecoder().decode(new Uint8Array(memory.buffer, at, n)); at += n; return s; };
+        const names = Array.from({ length: u32() }, string), pairs = Array.from({ length: u32() }, () => [string(), string()]);
+        const entries = Array.from({ length: u32() }, () => {
+          const kind = view.getUint8(at++), row = u32(), sent = kind === 3 ? view.getBigUint64(at, true) : null;
+          if (kind === 3) at += 8;
+          const source = string();
+          at += 5; // empty list args
+          return { kind, row, sent, source, fetch: optU64(), continuation: optU64(), callId: optU64() };
+        });
+        forgottenCalls.push({ names, pairs, entries });
+        response(w => { w.u8(1); w.u8(0); w.u8(3); });
+      }
       else throw new Error(`unexpected logic call ${code}`);
       return 0;
     },
@@ -316,10 +333,22 @@ test("a Rust source's store read reaches rt.js whether its call answers or fails
   try {
     const module = await import(`${pathToFileURL(resolve(dir, 'rust-data.js')).href}?readers=${Date.now()}`);
     const kept = [], data = { q: [] }, store = { map: new Map(), set(...write) { kept.push(write); } }, failed = { failed: 3, message: 'refused' };
-    abi = 18;
-    await expect(module.install(data, { reader: '' }, loadEmpty)).rejects.toThrow('Rust module ABI 18 is not 19');
     abi = 19;
+    await expect(module.install(data, { reader: '' }, loadEmpty)).rejects.toThrow('Rust module ABI 19 is not 20');
+    abi = 20;
     await module.install(data, { reader: '' }, loadEmpty);
+    store.map.set('k', 'secret-val');
+    store.map.set('other', 'hidden');
+    data.forgotten(store, [{ target: [1, 2, 0], source: 'reader', args: [], callId: 9n }, { target: [3, 4, 5n], source: 'reader', args: [], fetch: 7n, continuation: 8n, callId: 10n }]);
+    expect(forgottenCalls).toEqual([{
+      names: ['k'],
+      pairs: [['k', 'secret-val']],
+      entries: [
+        { kind: 1, row: 2, sent: null, source: 'reader', fetch: null, continuation: null, callId: 9n },
+        { kind: 3, row: 4, sent: 5n, source: 'reader', fetch: 7n, continuation: 8n, callId: 10n },
+      ],
+    }]);
+    store.map.clear();
     facts = 2;
     const factOnly = data.answer('reader', [], store);
     expect([factOnly.fact, factOnly.store]).toEqual([true, undefined]);
@@ -617,12 +646,12 @@ export function streamed(req, _grants, message) {
   const memory = new WebAssembly.Memory({ initial: 1 }), out = 32768;
   let output = new Uint8Array();
   const exports = {
-    memory, exact_logic_abi: () => 19, exact_logic_create: () => 1, exact_logic_alloc: () => 16, exact_logic_dealloc() {},
+    memory, exact_logic_abi: () => 20, exact_logic_create: () => 1, exact_logic_alloc: () => 16, exact_logic_dealloc() {},
     exact_logic_output: () => out, exact_logic_output_len: () => output.length,
     exact_logic_call(_session, pointer) {
       const code = new Uint8Array(memory.buffer)[pointer + 4], bytes = [];
       const u32 = v => bytes.push(v & 255, v >>> 8 & 255, v >>> 16 & 255, v >>> 24 & 255), string = v => { const e = new TextEncoder().encode(v); u32(e.length); bytes.push(...e); };
-      u32(19);
+      u32(20);
       if (code === 0) { bytes.push(0); string('test.rust'); string(''); } else bytes.push(0, 0, 3);
       output = Uint8Array.from(bytes); new Uint8Array(memory.buffer, out, output.length).set(output);
       return 0;
@@ -764,10 +793,10 @@ test('a Rust call after a refused or trapped one runs in a fresh instance', asyn
     const response = fill => {
       const bytes = [], u8 = value => bytes.push(value), u32 = value => bytes.push(value & 255, value >>> 8 & 255, value >>> 16 & 255, value >>> 24 & 255);
       const string = value => { const encoded = new TextEncoder().encode(value); u32(encoded.length); bytes.push(...encoded); };
-      u32(19); fill({ u8, u32, string }); output = Uint8Array.from(bytes); new Uint8Array(memory.buffer, out, output.length).set(output);
+      u32(20); fill({ u8, u32, string }); output = Uint8Array.from(bytes); new Uint8Array(memory.buffer, out, output.length).set(output);
     };
     return { exports: {
-      memory, exact_logic_abi: () => 19, exact_logic_create: () => 1, exact_logic_alloc: () => 16, exact_logic_dealloc() {},
+      memory, exact_logic_abi: () => 20, exact_logic_create: () => 1, exact_logic_alloc: () => 16, exact_logic_dealloc() {},
       exact_logic_output: () => out, exact_logic_output_len: () => output.length,
       exact_logic_call(_session, pointer) {
         const code = new Uint8Array(memory.buffer)[pointer + 4];
@@ -802,7 +831,7 @@ test('a Rust call after a refused or trapped one runs in a fresh instance', asyn
     expect(instances).toBe(3);
     expect(compiled).toBeInstanceOf(WebAssembly.Module);
     expect(later.map(module => module === compiled)).toEqual([true, true]);
-    expect(data.logic.exports.exact_logic_abi()).toBe(19);
+    expect(data.logic.exports.exact_logic_abi()).toBe(20);
   } finally {
     [WebAssembly.instantiate, WebAssembly.Instance] = [instantiate, Instance];
     rmSync(dir, { recursive: true, force: true });
@@ -822,14 +851,14 @@ test('a refused wasm allocation reports the byte count and operation before crea
   const memory = new WebAssembly.Memory({ initial: 1 }), out = 32768;
   let output = new Uint8Array();
   const exports = {
-    memory, exact_logic_abi: () => 19, exact_logic_create: () => 1,
+    memory, exact_logic_abi: () => 20, exact_logic_create: () => 1,
     exact_logic_alloc: len => len > 32 ? 0 : 16,
     exact_logic_dealloc() {},
     exact_logic_output: () => out, exact_logic_output_len: () => output.length,
     exact_logic_call(_session, pointer) {
       const code = new Uint8Array(memory.buffer)[pointer + 4], bytes = [];
       const u32 = v => bytes.push(v & 255, v >>> 8 & 255, v >>> 16 & 255, v >>> 24 & 255), string = v => { const e = new TextEncoder().encode(v); u32(e.length); bytes.push(...e); };
-      u32(19);
+      u32(20);
       if (code === 0) { bytes.push(0); string('test.rust'); string(''); } else bytes.push(0, 0, 3);
       output = Uint8Array.from(bytes); new Uint8Array(memory.buffer, out, output.length).set(output);
       return 0;
@@ -848,7 +877,7 @@ test('a refused wasm allocation reports the byte count and operation before crea
   }
 });
 
-test('ABI 19 call replies with more than 4096 read or written keys are rejected before decoding', async () => {
+test('ABI 20 call replies with more than 4096 read or written keys are rejected before decoding', async () => {
   const dir = scratch('exact-rust-key-bound-');
   for (const name of ['rust-data.js', 'admission.js', 'held.js']) {
     const source = readFileSync(resolve(ROOT, 'host/web-js', name), 'utf8').replace(/'\.\.\/web\/([a-z-]+\.js)'/g, "'./$1'");
@@ -864,7 +893,7 @@ test('ABI 19 call replies with more than 4096 read or written keys are rejected 
     const bytes = [];
     const u32 = v => bytes.push(v & 255, v >>> 8 & 255, v >>> 16 & 255, v >>> 24 & 255);
     const string = v => { const e = new TextEncoder().encode(v); u32(e.length); bytes.push(...e); };
-    u32(19); bytes.push(2, 1); u32(0); u32(0); u32(0); u32(0);
+    u32(20); bytes.push(2, 1); u32(0); u32(0); u32(0); u32(0);
     bytes.push(0); u32(readCount);
     for (let i = 0; i < readCount; i++) string('shared');
     bytes.push(0); u32(writeCount);
@@ -874,7 +903,7 @@ test('ABI 19 call replies with more than 4096 read or written keys are rejected 
     return Uint8Array.from(bytes);
   };
   const exports = {
-    memory, exact_logic_abi: () => 19, exact_logic_create: () => 1,
+    memory, exact_logic_abi: () => 20, exact_logic_create: () => 1,
     exact_logic_alloc: () => 16, exact_logic_dealloc() {},
     exact_logic_output: () => out, exact_logic_output_len: () => output.length,
     exact_logic_call(_session, pointer) {
@@ -882,10 +911,10 @@ test('ABI 19 call replies with more than 4096 read or written keys are rejected 
       if (code === 0) {
         const bytes = [], u32 = v => bytes.push(v & 255, v >>> 8 & 255, v >>> 16 & 255, v >>> 24 & 255);
         const string = v => { const e = new TextEncoder().encode(v); u32(e.length); bytes.push(...e); };
-        u32(19); bytes.push(0); string('test.rust'); string('secret.keep shared');
+        u32(20); bytes.push(0); string('test.rust'); string('secret.keep shared');
         output = Uint8Array.from(bytes);
       } else if (code === 1 || code === 2) {
-        output = Uint8Array.from([19, 0, 0, 0, 1, 0, 3]);
+        output = Uint8Array.from([20, 0, 0, 0, 1, 0, 3]);
       } else {
         const view = new DataView(memory.buffer, pointer + 5);
         const nameLen = view.getUint32(0, true);

@@ -264,7 +264,8 @@ extension Presenter {
     static func caret(in editor: NSTextView, at point: NSPoint) -> Int {
         let end = (editor.string as NSString).length
         guard let manager = editor.layoutManager, let container = editor.textContainer else { return end }
-        let local = editor.convert(point, from: nil)
+        let owner = (editor as? TextArea)?.owner ?? (editor as? FieldEditor)?.owner ?? (editor.delegate as? NSTextField)?.fieldOwner
+        let local = owner.map { $0.usesSpacePointerMap(for: editor) ? editor.convert($0.local(point), from: $0) : editor.convert(point, from: nil) } ?? editor.convert(point, from: nil)
         guard editor.visibleRect.contains(local) else { return end }
         manager.ensureLayout(for: container)
         let used = manager.usedRect(for: container).offsetBy(dx: editor.textContainerOrigin.x, dy: editor.textContainerOrigin.y)

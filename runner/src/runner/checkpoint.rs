@@ -184,13 +184,21 @@ impl<D: DataSource> Runner<D> {
         let Target::Resource(i) = p.target else {
             return;
         };
-        if !self.delivery.production
-            && (request.request.url.starts_with("http://")
-                || request.request.url.starts_with("https://"))
-        {
-            let urls = &mut self.resources[i].render_urls;
-            if !urls.contains(&request.request.url) {
-                urls.push(request.request.url.clone());
+        if !self.delivery.production {
+            let recorded = super::faults::canonical_http_url(&request.request.url).or_else(|| {
+                let raw = request.request.url.trim_matches(|c: char| c <= ' ');
+                (raw.get(..7)
+                    .is_some_and(|s| s.eq_ignore_ascii_case("http://"))
+                    || raw
+                        .get(..8)
+                        .is_some_and(|s| s.eq_ignore_ascii_case("https://")))
+                .then(|| request.request.url.clone())
+            });
+            if let Some(url) = recorded {
+                let urls = &mut self.resources[i].render_urls;
+                if !urls.contains(&url) {
+                    urls.push(url);
+                }
             }
         }
     }
@@ -637,5 +645,99 @@ impl<D: DataSource> Runner<D> {
     /// runner's own facts and a module's names.
     fn device_answers(&self, source: &str) -> bool {
         exact_plan::runner_owned_source(source) || self.plan.module_named(source).is_some()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::faults::{canonical_http_url, Faults};
+    use crate::{Outcome, Response, Runner};
+    use exact_kernel::Kernel;
+
+    #[test]
+    fn canonical_http_url_matches_whatwg_url_serialization() {
+        for (raw, want) in [
+            ("http://LOCALHOST:80", Some("http://localhost/")),
+            (
+                "http://LOCALHOST:80/a/../greeting/hello%20world",
+                Some("http://localhost/greeting/hello%20world"),
+            ),
+            (
+                "HTTP://LOCALHOST:8080/greeting/hello%20world",
+                Some("http://localhost:8080/greeting/hello%20world"),
+            ),
+            (
+                "http://LOCALHOST:8080/greeting/hello world",
+                Some("http://localhost:8080/greeting/hello%20world"),
+            ),
+            (
+                "https://Example.COM:443/café/a|b?q='",
+                Some("https://example.com/caf%C3%A9/a|b?q=%27"),
+            ),
+            (
+                "http://LOCALHOST:8080#frag",
+                Some("http://localhost:8080/#frag"),
+            ),
+            ("ws://LOCALHOST:8080/feed", None),
+        ] {
+            assert_eq!(
+                canonical_http_url(raw).as_deref(),
+                want,
+                "canonical_http_url({raw:?})"
+            );
+        }
+    }
+
+    #[test]
+    fn record_render_request_and_fault_prefixes_normalize_declared_http_urls() {
+        let plan = contract::compile(
+            r#"routes nav
+  home "/" render=build
+shape Greeting
+  text: string
+source greeting(name: string) as shape Greeting
+  url "HTTP://LOCALHOST:8080/v1/../greeting/{name}"
+component App
+  resource greeting = greeting("hello world") as shape Greeting
+  view
+    text greeting.text
+"#,
+        )
+        .unwrap();
+        let mut runner =
+            Runner::boot(plan, (), Kernel::with_monospace(), Default::default(), "/").unwrap();
+        let requests = runner.take_requests();
+        assert_eq!(requests.len(), 1);
+        runner.record_render_request(&requests[0]);
+        runner
+            .fulfill(
+                requests[0].ticket,
+                Outcome::Response(Response {
+                    status: 200,
+                    headers: Vec::new(),
+                    body: br#"{"text":"Live"}"#.to_vec(),
+                }),
+            )
+            .unwrap();
+        let cp = runner.document_checkpoint("/");
+        assert_eq!(
+            cp.urls,
+            vec![vec![
+                "http://localhost:8080/greeting/hello%20world".to_string()
+            ]]
+        );
+
+        let faults = Faults::default();
+        faults
+            .arm("http://localhost:8080/greeting/hello%20world", None)
+            .unwrap();
+        // Both raw declared request URLs (uppercase host, dot segments, empty path) and canonical URLs match.
+        assert!(faults.take(&requests[0].request.url));
+        assert!(faults.take(&cp.urls[0][0]));
+
+        let slash_faults = Faults::default();
+        slash_faults.arm("http://localhost:8080/", None).unwrap();
+        assert!(slash_faults.take("http://LOCALHOST:8080"));
+        assert!(slash_faults.take("http://LOCALHOST:8080/v1/../"));
     }
 }

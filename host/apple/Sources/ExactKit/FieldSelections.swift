@@ -169,8 +169,8 @@ package final class FieldSelections {
     static func tracks(_ node: NodeView) -> Bool {
         (node.field != nil || node.textArea != nil) && node.props["emojiPicker"] != "true"
     }
-    /// The Markdown editor, whose `select` carries its formats, not HTML's.
-    static func markdown(_ node: NodeView) -> Bool { node.props["markup"] == "markdown" }
+    /// A Markdown or plain-atom textarea, whose `select` carries `MarkdownSelection`.
+    static func markdown(_ node: NodeView) -> Bool { node.usesAtomMarkup }
     /// The Markdown editor applying an edit of its own (a format, a range
     /// edit, its undo): asked about already, or a script's.
     static func applying(_ node: NodeView) -> Bool { (node.textArea as? TextArea)?.markup?.applying == true }
@@ -295,7 +295,7 @@ package final class FieldSelections {
         let refuse = { (why: String) in self.presenter.session?.log("setRangeText \"\(name)\" refused: \(why)") }
         let named = presenter.views.values.sorted(by: { $0.id < $1.id }).first(where: { $0.props["id"] == name })
         if let named { Self.makeField(named) }
-        guard let node = named, Self.tracks(node), node.textArea != nil || ["text", "search", "url", "tel", "password"].contains(node.props["type"] ?? "text") else {
+        guard let node = named, Self.tracks(node), node.textArea != nil || TextInputLimit.hasSelectionAPI(node.props) else {
             refuse("not a plain text field"); return
         }
         if Self.markdown(node), node.composingText { refuse("text is being composed"); return }
@@ -527,7 +527,7 @@ extension NodeView {
     func replaceFieldValue(_ value: String) {
         pendingValue = nil
         #if os(iOS)
-        headerSearch?.dropHeldValue()
+        headerSearch?.scriptReplacedValue(value)
         #endif
         guard !fieldText.utf16.elementsEqual(value.utf16) else { return }
         toldText = nil
@@ -626,7 +626,7 @@ extension NodeView {
                                       editor: editor, manager: manager, fields: fields)
         }
         pendingValue = nil
-        headerSearch?.dropHeldValue()
+        headerSearch?.scriptReplacedValue(value)
         toldText = value
         fields.replacing.insert(id)
         manager.disableUndoRegistration()

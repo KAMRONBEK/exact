@@ -47,14 +47,25 @@ pub const HAIRLINE: &str = "var(--exact-hairline, 1px)";
 /// Keep `em` and viewport units for the browser: its control fonts and viewport
 /// variants can differ from the kernel's.
 pub fn css_text(style: &StyleProps, font_names: &[String]) -> (String, Vec<Skipped>) {
-    css_text_in(style, font_names, false, Default::default())
+    css_text_in(style, font_names, false, Default::default(), false)
 }
 
 /// [`css_text`] preserving authored `rem`/`em` for [`crate::host::template`].
 /// The JS target keeps no kernel; the browser follows root and parent font changes.
 /// @ref LLP 1069.000 D3
 pub fn css_text_relative(style: &StyleProps, font_names: &[String]) -> (String, Vec<Skipped>) {
-    css_text_in(style, font_names, true, Default::default())
+    css_text_in(style, font_names, true, Default::default(), false)
+}
+
+/// [`css_text_relative`] for a `@media` patch on a node carrying `node_press`
+/// press rows: rewrites `transition`, `scale`, `translate` and `--exact-press-timing`
+/// against the node's press rows without clobbering unmentioned base translate axes.
+pub fn css_text_relative_media(
+    style: &StyleProps,
+    font_names: &[String],
+    node_press: exact_kernel::StyleMask,
+) -> (String, Vec<Skipped>) {
+    css_text_in(style, font_names, true, node_press, true)
 }
 
 pub(crate) fn css_text_in(
@@ -62,6 +73,7 @@ pub(crate) fn css_text_in(
     font_names: &[String],
     relative: bool,
     bound_press: exact_kernel::StyleMask,
+    is_patch: bool,
 ) -> (String, Vec<Skipped>) {
     let authored = |out: &mut String, id| {
         use exact_kernel::style::relative::{LengthSpec, Unit};
@@ -122,12 +134,25 @@ pub(crate) fn css_text_in(
         .union(style.written)
         .union(bound_press)
         .has(StyleId::PressTranslate);
-    if shift {
-        out.push_str("--exact-translate-composes:1;");
+    if shift
+        && (!is_patch
+            || style.mask.has(StyleId::PressTranslate)
+            || style.mask.has(StyleId::Translate)
+            || style.mask.has(StyleId::TranslateZ))
+    {
+        if !is_patch || style.mask.has(StyleId::PressTranslate) {
+            out.push_str("--exact-translate-composes:1;");
+        }
         if style.mask.has(StyleId::Translate) {
             out.push_str("--exact-base-translated:1;");
         }
         write_translate_axes(&mut out, style);
+    } else if is_patch
+        && (style.mask.has(StyleId::Translate) || style.written.has(StyleId::Translate))
+        && style.translate_z == 0.0
+        && translate_z_length(style).is_none()
+    {
+        out.push_str("--exact-translate-z:0px;");
     }
     for id in style.mask.union(style.written).iter() {
         if !style.mask.has(id) && clears::push(&mut out, style, id, press) {
@@ -439,13 +464,18 @@ pub(crate) fn css_text_in(
                 authored_translate_axis(&mut out, x, style.translate_percent.x);
                 out.push(' ');
                 authored_translate_axis(&mut out, y, style.translate_percent.y);
-                if let Some(z) = translate_z_length(style) {
-                    out.push(' ');
-                    authored_translate_axis(&mut out, z, 0.0);
+                let mut z = String::new();
+                if let Some(len) = translate_z_length(style) {
+                    authored_translate_axis(&mut z, len, 0.0);
                 } else if style.translate_z != 0.0 {
-                    out.push(' ');
-                    num_into(&mut out, style.translate_z);
-                    out.push_str("px");
+                    num_into(&mut z, style.translate_z);
+                    z.push_str("px");
+                }
+                if !z.is_empty() {
+                    push_text!(&mut out, " {}", z);
+                    if !shift {
+                        push_text!(&mut out, ";--exact-translate-z:{}", z);
+                    }
                 }
                 out.push(';');
             }
@@ -713,7 +743,7 @@ pub(crate) fn press_animations(style: &StyleProps) -> bool {
 }
 
 /// Whether scale is the product of its authored base and the press factor.
-pub(crate) fn press_composes(style: &StyleProps) -> bool {
+pub fn press_composes(style: &StyleProps) -> bool {
     style.mask.has(StyleId::PressScale) && style.press_scale != 1.0
 }
 
@@ -998,6 +1028,7 @@ fn spell_property(out: &mut String, id: StyleId) {
         StyleId::PlaceholderColor => return out.push_str("--exact-placeholder-color"),
         // @ref LLP 1035.001 D11 — `::backdrop`'s colour, read by neutral.css.
         StyleId::BackdropColor => return out.push_str("--exact-backdrop-color"),
+        StyleId::BackdropPartFilter => return out.push_str("--exact-backdrop-filter"),
         // The tint of a glass material, read by index.html's glass rule.
         StyleId::GlassTint => return out.push_str("--exact-glass-tint"),
         // @ref LLP 1061 D7 — the pressed paint: custom properties input-glue.js

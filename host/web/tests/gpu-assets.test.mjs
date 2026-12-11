@@ -3,6 +3,7 @@ import {test, expect} from 'bun:test';
 import {existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync} from 'node:fs';
 import {spawnSync} from 'node:child_process';
 import {resolve} from 'node:path';
+mkdirSync(resolve(import.meta.dir, '../../../target'), { recursive: true });
 const source = readFileSync(new URL('../gpu-glue.js', import.meta.url), 'utf8');
 test('asset fetches have at most eight simultaneous requests', async () => {
   let active = 0, peak = 0;

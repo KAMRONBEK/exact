@@ -1,4 +1,4 @@
-import { hostFixtureFile as readFileSync } from './glue-fixture.mjs';
+import { glueDeclarations, hostFixtureFile as readFileSync } from './glue-fixture.mjs';
 // exact2's menu rule in a real browser (LLP 1021; theme2 2026-10-21 19:47,
 // 22:05): a popover a row of a menu (`role="menu"`) opens is opened as if by
 // the menu's own invoker, so the menu closing as its row is chosen doesn't
@@ -13,6 +13,10 @@ import { readyPage } from './page.mjs';
 import { fileURLToPath } from 'node:url';
 
 const WEB = resolve(fileURLToPath(new URL('..', import.meta.url)));
+const applyPropsSource = `import { authorRole, projectedRole, navigates, htmlAnchor } from '/navigation.js';
+const syncMedia = () => {}, syncMarkup = () => {}, host = { inputReady: true };
+${glueDeclarations(readFileSync(resolve(WEB, 'wasm/views.js'), 'utf8'), ['applyProps'])}
+export { applyProps };`;
 const { unavailable } = chromium();
 const check = need('chrome', unavailable);
 
@@ -62,7 +66,8 @@ const page = `<!doctype html>
 async function inChrome(test) {
   const server = createServer((req, res) => {
     if (req.url === '/') { res.writeHead(200, { 'content-type': 'text/html' }); res.end(page); return; }
-    const file = ['menu-rows.js', 'navigation.js', 'grant-admission.js'].find(name => req.url === '/' + name);
+    if (req.url === '/props.js') { res.writeHead(200, { 'content-type': 'text/javascript' }); res.end(applyPropsSource); return; }
+    const file = ['menu-rows.js', 'navigation.js', 'grant-admission.js', 'input-glue.js', 'shortcut-keys.js', 'dom-intrinsics.js', 'drag-in.js', 'drag-accept.js', 'page-drag.js', 'prompt-glue.js', 'alert-message.js'].find(name => req.url === '/' + name);
     if (!file) { res.writeHead(404); res.end(); return; }
     res.writeHead(200, { 'content-type': 'text/javascript' }); res.end(readFileSync(resolve(WEB, file)));
   });
@@ -256,6 +261,28 @@ check('with no navigation root a move to another page closes the popovers a ligh
   expect(await evaluate('open()')).toEqual(['menu', 'manual']);
   await evaluate(`move(2, '/other')`);
   await until('open()', ['manual']);
+  // A <form popover="auto|hint"> with a control named "popover" shadows form.popover,
+  // yet still closes on path change while manual and invalid ("bogus") modes stay open.
+  await evaluate(`(() => {
+    for (const mode of ['auto', 'hint', 'manual', 'bogus']) {
+      const f = document.createElement('form');
+      f.id = 'form-' + mode; f.setAttribute('popover', mode);
+      const inp = document.createElement('input'); inp.name = 'popover';
+      f.append(inp); document.body.append(f);
+    }
+  })()`);
+  for (const [mode, closes] of [['auto', true], ['hint', true], ['manual', false], ['bogus', false]]) {
+    const info = await evaluate(`(() => {
+      const f = document.getElementById('form-${mode}');
+      f.showPopover({ source: document.getElementById('opener') });
+      return [f.popover === f.firstChild, f.matches(':popover-open')];
+    })()`);
+    expect(info, mode).toEqual([true, true]);
+    await evaluate(`move(10 + ${['auto', 'hint', 'manual', 'bogus'].indexOf(mode)}, '/path-${mode}')`);
+    if (closes) await until(`document.getElementById('form-${mode}').matches(':popover-open')`, false);
+    else { await frames(); expect(await evaluate(`document.getElementById('form-${mode}').matches(':popover-open')`), mode).toBe(true); }
+    await evaluate(`document.getElementById('form-${mode}').remove()`);
+  }
   // Under a navigation root the route is the screen, and the menu's opener is still shown.
   await evaluate(`document.body.appendChild(document.createElement('main')).setAttribute('navigationBack', 'back')`);
   await press('opener');
@@ -523,4 +550,211 @@ check('a popover whose own show hides its source stays open until that source is
   await evaluate(`document.getElementById('tip').showPopover({ source: document.getElementById('opener') }); document.getElementById('opener').style.display = 'none';`);
   await until(shown, []);
   await evaluate(`document.getElementById('opener').removeAttribute('style')`);
+}), 60000);
+
+check('menu arrows and menuFocus skip non-focusable menuitem rows and ignore layout-induced pointerover beneath a stationary cursor', () => inChrome(async (evaluate, press, until, enter, call) => {
+  await evaluate(`(async () => {
+    const { createInputHandlers } = await import('/input-glue.js');
+    const root = document.createElement('div');
+    root.id = 'exact-root';
+    root.innerHTML = \`
+      <button id="nf-btn" popovertarget="nf-menu" style="position:fixed;top:16px;left:16px">Menu</button>
+      <div id="nf-menu" popover="auto" role="menu" style="position:fixed;inset:auto;top:60px;left:16px;margin:0;padding:4px;display:flex;flex-direction:column;gap:4px">
+        <span id="nf-head" role="menuitem">Header</span>
+        <button id="nf-a" data-button-style="plain">Alpha</button>
+        <button id="nf-b" data-button-style="plain">Beta</button>
+        <button id="nf-c" data-button-style="plain">Gamma</button>
+        <span id="nf-tail" role="menuitem">Footer</span>
+      </div>
+      <button id="static-btn" popovertarget="static-menu" style="position:fixed;top:16px;left:120px">Static</button>
+      <div id="static-menu" popover="auto" role="menu" style="position:fixed;inset:auto;top:60px;left:120px;margin:0;padding:4px">
+        <span id="static-only" role="menuitem">Read-only</span>
+      </div>\`;
+    document.body.append(root);
+    createInputHandlers({ root, views: new Map(), retiredViews: new WeakSet(), ready: () => true, inertAncestor: () => false, editMenu: () => false, dispatch() {} });
+  })()`);
+  const frames = () => evaluate('new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))');
+  const sendKey = async (key, code, vk, extra = {}) => {
+    for (const type of ['keyDown', 'keyUp']) {
+      await call('Input.dispatchKeyEvent', { type, key, code, windowsVirtualKeyCode: vk, ...(type === 'keyDown' ? extra : {}) });
+    }
+    await frames();
+  };
+
+  // 1) Non-focusable menuitem rows at start/end are skipped on ArrowUp/ArrowDown opening, roveArrow entry/wrapping, and type-ahead.
+  await call('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 599, y: 599 });
+  await evaluate(`document.getElementById('nf-btn').focus()`);
+  await sendKey('ArrowUp', 'ArrowUp', 38);
+  expect(await evaluate(`[document.getElementById('nf-menu').matches(':popover-open'), document.activeElement.id]`)).toEqual([true, 'nf-c']);
+  await sendKey('ArrowDown', 'ArrowDown', 40);
+  expect(await evaluate(`document.activeElement.id`)).toBe('nf-a');
+  await sendKey('ArrowUp', 'ArrowUp', 38);
+  expect(await evaluate(`document.activeElement.id`)).toBe('nf-c');
+  await sendKey('f', 'KeyF', 70, { text: 'f' });
+  expect(await evaluate(`document.activeElement.id`)).toBe('nf-c');
+  await sendKey('Escape', 'Escape', 27);
+
+  // Quiet pointer-opened menu: ArrowUp enters at last focusable row (skipping nf-tail) and clears data-exact-quiet.
+  await press('nf-btn');
+  await frames();
+  expect(await evaluate(`document.getElementById('nf-menu').hasAttribute('data-exact-quiet')`)).toBe(true);
+  await sendKey('ArrowUp', 'ArrowUp', 38);
+  expect(await evaluate(`[document.activeElement.id, document.getElementById('nf-menu').hasAttribute('data-exact-quiet')]`)).toEqual(['nf-c', false]);
+  await sendKey('Escape', 'Escape', 27);
+
+  // A menu whose only rows are non-focusable focuses the menu container itself instead of leaving focus on the invoker.
+  await evaluate(`document.getElementById('static-btn').focus()`);
+  await sendKey('ArrowDown', 'ArrowDown', 40);
+  expect(await evaluate(`[document.getElementById('static-menu').matches(':popover-open'), document.activeElement.id]`)).toEqual([true, 'static-menu']);
+  await sendKey('Escape', 'Escape', 27);
+
+  // 2) Opening a menu by Enter, Space, ArrowDown or ArrowUp beneath a parked stationary cursor does not steal focus to the row under the cursor.
+  await evaluate(`document.getElementById('nf-menu').showPopover({ source: document.getElementById('nf-btn') })`);
+  const middleBox = await evaluate(`(() => { const r = document.getElementById('nf-b').getBoundingClientRect(); return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) }; })()`);
+  await evaluate(`document.getElementById('nf-menu').hidePopover()`);
+  await frames();
+  // Park the pointer directly over where #nf-b will open.
+  await call('Input.dispatchMouseEvent', { type: 'mouseMoved', x: middleBox.x, y: middleBox.y });
+  await frames();
+  for (const [key, code, vk, extra, expected] of [
+    ['Enter', 'Enter', 13, { text: '\r' }, 'nf-a'],
+    [' ', 'Space', 32, { text: ' ' }, 'nf-a'],
+    ['ArrowDown', 'ArrowDown', 40, {}, 'nf-a'],
+    ['ArrowUp', 'ArrowUp', 38, {}, 'nf-c'],
+  ]) {
+    await evaluate(`document.getElementById('nf-btn').focus()`);
+    await sendKey(key, code, vk, extra);
+    expect(await evaluate(`[document.getElementById('nf-menu').matches(':popover-open'), document.activeElement.id]`)).toEqual([true, expected]);
+    await sendKey('Escape', 'Escape', 27);
+  }
+  // Real pointer movement over #nf-b after opening moves focus to #nf-b, and moving off returns focus to #nf-btn.
+  await evaluate(`document.getElementById('nf-btn').focus()`);
+  await sendKey('ArrowDown', 'ArrowDown', 40);
+  expect(await evaluate(`document.activeElement.id`)).toBe('nf-a');
+  await call('Input.dispatchMouseEvent', { type: 'mouseMoved', x: middleBox.x + 2, y: middleBox.y });
+  await frames();
+  expect(await evaluate(`document.activeElement.id`)).toBe('nf-b');
+  await call('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 599, y: 599 });
+  await frames();
+  expect(await evaluate(`document.activeElement.id`)).toBe('nf-btn');
+}), 60000);
+
+check('duplicate swipeContent buttons in a virtualized menu row all get menuitem while one bears positions', () => inChrome(async (evaluate, press, until, enter, call) => {
+  await evaluate(`(async () => {
+    const { syncVirtualRow } = await import('/navigation.js');
+    const menu = document.createElement('div');
+    menu.id = 'vmenu';
+    menu.setAttribute('role', 'menu');
+    menu.setAttribute('data-exact-list', '');
+    const wrapper = document.createElement('div');
+    wrapper.setAttribute('data-listitemkey', 'a');
+    wrapper.$listPosition = [1, 2];
+    const row = document.createElement('div');
+    row.setAttribute('swipeContent', 'body');
+    const first = document.createElement('button');
+    first.id = 'body';
+    first.dataset.testid = 'first';
+    first.textContent = 'First';
+    row.append(first);
+    wrapper.append(row);
+    menu.append(wrapper);
+    document.body.append(menu);
+    syncVirtualRow(wrapper, menu);
+    window.__vmenu = { menu, wrapper, row, first, syncVirtualRow };
+  })()`);
+  const read = () => evaluate(`['first', 'second'].map(t => {
+    const el = document.querySelector(\`[data-testid="\${t}"]\`);
+    return el ? [el.getAttribute('role'), el.hasAttribute('data-exact-menuitem'), el.getAttribute('aria-posinset'), el.getAttribute('aria-setsize')] : null;
+  })`);
+  expect(await read()).toEqual([['menuitem', true, '1', '2'], null]);
+
+  // Appending a second plain button sharing `swipeContent` id (as a portal does) triggers menu-rows.js -> syncMenuItem -> syncVirtualRow.
+  await evaluate(`(() => {
+    const second = document.createElement('button');
+    second.id = 'body';
+    second.dataset.testid = 'second';
+    second.textContent = 'Second';
+    window.__vmenu.second = second;
+    window.__vmenu.row.append(second);
+  })()`);
+  await evaluate('new Promise(r => queueMicrotask(() => setTimeout(r)))');
+  expect(await read()).toEqual([
+    ['menuitem', true, '1', '2'],
+    ['menuitem', true, null, null],
+  ]);
+
+  // Verify Chromium's AXTree exposes both as menuitem.
+  const { root } = await call('DOM.getDocument', { depth: 0 });
+  const axRoles = [];
+  for (const t of ['first', 'second']) {
+    const { nodeId } = await call('DOM.querySelector', { nodeId: root.nodeId, selector: `[data-testid="${t}"]` });
+    axRoles.push((await call('Accessibility.getPartialAXTree', { nodeId, fetchRelatives: false })).nodes[0]?.role?.value);
+  }
+  expect(axRoles).toEqual(['menuitem', 'menuitem']);
+
+  // Moving the second button out of the menu clears its projected menuitem role while the first keeps both role and position.
+  await evaluate(`document.body.append(window.__vmenu.second)`);
+  await evaluate('new Promise(r => queueMicrotask(() => setTimeout(r)))');
+  expect(await read()).toEqual([
+    ['menuitem', true, '1', '2'],
+    [null, false, null, null],
+  ]);
+
+  // Moving it back in and changing the list's role from menu to menubar clears projected menuitem on both buttons.
+  await evaluate(`window.__vmenu.row.append(window.__vmenu.second)`);
+  await evaluate('new Promise(r => queueMicrotask(() => setTimeout(r)))');
+  expect(await read()).toEqual([
+    ['menuitem', true, '1', '2'],
+    ['menuitem', true, null, null],
+  ]);
+  await evaluate(`window.__vmenu.menu.setAttribute('role', 'menubar'); window.__vmenu.syncVirtualRow(window.__vmenu.wrapper, window.__vmenu.menu);`);
+  await evaluate('new Promise(r => queueMicrotask(() => setTimeout(r)))');
+  expect(await read()).toEqual([
+    [null, false, null, null],
+    [null, false, null, null],
+  ]);
+}), 60000);
+
+check('wasm applyProps marks authored menuitem roles and preserves projected menuitem on clear', () => inChrome(async evaluate => {
+  const result = await evaluate(`(async () => {
+    const { applyProps } = await import('/props.js');
+    const menu = document.createElement('div');
+    menu.setAttribute('role', 'menu');
+    const btn = document.createElement('button');
+    btn.textContent = 'Copy';
+    menu.append(btn);
+    document.body.append(menu);
+    const wait = () => new Promise(r => queueMicrotask(() => setTimeout(r)));
+    const state = () => [btn.getAttribute('role'), btn.hasAttribute('data-exact-menuitem')];
+    await wait();
+    const projected = state();
+    // Clearing role on a projected menuitem keeps the menu projection in place.
+    applyProps(btn, {}, ['role']);
+    await wait();
+    const afterProjectedClear = state();
+    // Authoring role="menuitem" over a projected menuitem drops the projection mark so it survives leaving the menu.
+    applyProps(btn, { role: 'menuitem' }, []);
+    await wait();
+    const authored = state();
+    menu.setAttribute('role', 'menubar');
+    await wait();
+    const authoredInMenubar = state();
+    // Returning to menu and clearing the authored role lets menu-rows.js restore the projected menuitem.
+    menu.setAttribute('role', 'menu');
+    applyProps(btn, {}, ['role']);
+    await wait();
+    const restoredProjected = state();
+    menu.setAttribute('role', 'menubar');
+    await wait();
+    const clearedInMenubar = state();
+    return { projected, afterProjectedClear, authored, authoredInMenubar, restoredProjected, clearedInMenubar };
+  })()`);
+  expect(result).toEqual({
+    projected: ['menuitem', true],
+    afterProjectedClear: ['menuitem', true],
+    authored: ['menuitem', false],
+    authoredInMenubar: ['menuitem', false],
+    restoredProjected: ['menuitem', true],
+    clearedInMenubar: [null, false],
+  });
 }), 60000);

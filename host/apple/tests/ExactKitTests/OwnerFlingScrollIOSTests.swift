@@ -105,7 +105,7 @@ final class OwnerFlingScrollIOSTests: XCTestCase {
             time += 1.0 / 120
             let t0 = CACurrentMediaTime()
             scroll.contentOffset.y = offset
-            p.scrollPump.pump()
+            p.scrollPump.slice(until: .infinity)
             p.listHost.flushIfNeeded()
             let dtMs = (CACurrentMediaTime() - t0) * 1000
             maxTickMs = max(maxTickMs, dtMs)
@@ -211,13 +211,13 @@ final class OwnerFlingScrollIOSTests: XCTestCase {
         }
         XCTAssertTrue(p.listHost.covers(node.id))
         XCTAssertTrue(p.listHost.hasRetireOwed, "covered crossing queued retireOwed")
-        // Drive both `ScrollPump.pump()` (two ticks in case turn-budget defers the first)
+        // Drive both `ScrollPump.slice` (two updates in case a spent one defers the first)
         // and a direct `fillSlice` while `exact.owner` is held for 60 ms.
         let t0 = CACurrentMediaTime()
         time += 1.0 / 60
-        p.scrollPump.pump()
+        p.scrollPump.slice(until: .infinity)
         time += 1.0 / 60
-        p.scrollPump.pump()
+        p.scrollPump.slice(until: .infinity)
         _ = p.listHost.fillSlice(node.id, limit: 8)
         let pumpMs = (CACurrentMediaTime() - t0) * 1000
         let syncCalls = HostPhases.shared.counted(.ownerSync) - syncBefore

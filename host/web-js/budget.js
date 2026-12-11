@@ -1,24 +1,33 @@
 // The runner's evaluation bounds on the JS target (LLP 1090; runner/src/vm.rs): an app module imports what it calls from
 // here, beside rt.js, which never does. A metered body counts its own list steps in a local `$s` (code.rs); what is here
 // measures values as the runner's `Extent` does, and checks the strings the roster builds.
-import { Refusal, EvaluationTrap, DEVELOPMENT_STORE, text, segmentOf, say, consoleAlert } from "./rt.js";
-import { Probing } from './rt-link.js';
+import { Refusal, EvaluationTrap, DEVELOPMENT_STORE, Owner, text, segmentOf, say, consoleAlert } from "./rt.js";
+import { rt as Link, Probing } from './rt-link.js';
 
 /** `MAX_STRING` and `MAX_VALUE_BYTES`, in UTF-8 bytes; `MAX_VALUE_NODES`. */
 const MAX = 67108864, NODES = 16777216;
 /** A trap: the runner's `Trap` at `pc`, journaled as its `Debug` text (D6). */
-export class Trap extends (globalThis.__exactCommitTraps !== false ? EvaluationTrap : Refusal) { constructor(kind, pc) { super(`Trap(${kind} { pc: ${pc} })`); this.kind = kind; this.pc = pc; } }
-const bound = x => ({ IterationLimit: ": past the 65,536 list steps one evaluation may take", CallLimit: ": past the 65,536 derive calls one evaluation may take", CallDepth: ": past 64 derive call levels", StringTooLong: ": past the 64 MiB a string may hold", ValueTooLarge: ": past the 16,777,216 nodes or 64 MiB a value may hold", ValueTooDeep: ": past 64 levels" }[x.kind] ?? "");
+export class Trap extends (globalThis.__exactCommitTraps !== false ? EvaluationTrap : Refusal) { constructor(kind, pc, route, param) { super(`Trap(${kind} { pc: ${pc} })`); this.kind = kind; this.pc = pc; this.route = route; this.param = param; } }
+const bound = x => x.kind === "PathParameter" && x.route != null ? `: route ${JSON.stringify(x.route)} parameter ${JSON.stringify(x.param)} cannot be empty, \`.\` or \`..\`` : ({ IterationLimit: ": past the 65,536 list steps one evaluation may take", CallLimit: ": past the 65,536 derive calls one evaluation may take", CallDepth: ": past 64 derive call levels", StringTooLong: ": past the 64 MiB a string may hold", ValueTooLarge: ": past the 16,777,216 nodes or 64 MiB a value may hold", ValueTooDeep: ": past 64 levels" }[x.kind] ?? "");
 /** A named evaluation refused. Labels are evaluated in the emitted catch only. */
 export function $E(x, label, instance) {
   if (!(x instanceof Trap) || x.evaluation) throw x;
   x.evaluation = label;
-  if (instance) throw new EvaluationTrap(`Instance(${x.message}) in ${label}${bound(x)}`);
+  if (instance) throw new (globalThis.__exactCommitTraps !== false ? EvaluationTrap : Refusal)(`Instance(${x.message}) in ${label}${bound(x)}`);
   x.message += ` in ${label}${bound(x)}`;
   throw x;
 }
 /** Throw a trap, where an expression stands. */
 export function $T(kind, pc) { throw new Trap(kind, pc); }
+const pendingScope = () => { for (let s = Owner; s; s = s.up) if (s.$u) return s; };
+function inserted(s) {
+  const t = s.$tr;
+  s.$tr = null;
+  let up = s.up;
+  while (up && !up.$u) up = up.up;
+  if (up) { const d = (up.$tr ??= new Map()); for (const [e, o] of t) Object.assign(d.get(e) ?? d.set(e, {}).get(e), o); }
+  else for (const o of t.values()) for (const k in o) o[k]();
+}
 /** Prop or style binding `f` of plan node `site` on element `e`, whose trap unsets its row `row` and the commit goes on
  * (LLP 1017.003 D3; the runner's `instance/trapped.rs`). One journal line when it starts trapping, however many writes
  * read it: the element keeps which of its rows' bindings trapped last, until one evaluates to a value. */
@@ -26,22 +35,28 @@ export const tg = (e, site, row, f) => () => {
   try {
     const v = f();
     e.$tg?.delete(row);
-    if (!globalThis.__exactProduction && DEVELOPMENT_STORE) e.$tgc?.delete(row);
+    if (!globalThis.__exactProduction && DEVELOPMENT_STORE && !Probing) e.$tgc?.delete(row);
+    const o = pendingScope()?.$tr?.get(e);
+    if (o) delete o[row];
     return v;
   } catch (x) {
     if (!(x instanceof Trap)) throw x;
-    const t = (e.$tg ??= new Set());
-    if (globalThis.__exactProduction) {
-      if (!t.has(row)) { t.add(row); say(`site ${site}: ${row} trapped Trap(${x.kind} { pc: ${x.pc} })${bound(x)}; unset`); }
-    } else {
-      const unseen = !t.has(row);
-      const report = DEVELOPMENT_STORE && !Probing && !e.$tgc?.has(row);
-      if (unseen || report) {
-        const line = `site ${site}: ${row} trapped Trap(${x.kind} { pc: ${x.pc} })${bound(x)}; unset`;
-        if (unseen) { t.add(row); say(line); }
-        if (report) { (e.$tgc ??= new Set()).add(row); consoleAlert(line); }
+    const report = () => {
+      const t = (e.$tg ??= new Set());
+      if (globalThis.__exactProduction) {
+        if (!t.has(row)) { t.add(row); say(`site ${site}: ${row} trapped ${x.message}${bound(x)}; unset`); }
+      } else {
+        const unseen = !t.has(row), c = DEVELOPMENT_STORE && !Probing && !e.$tgc?.has(row);
+        if (unseen || c) {
+          const line = `site ${site}: ${row} trapped ${x.message}${bound(x)}; unset`;
+          if (unseen) { t.add(row); say(line); }
+          if (c) { (e.$tgc ??= new Set()).add(row); consoleAlert(line); }
+        }
       }
-    }
+    };
+    const s = (globalThis.__exactProduction || !Probing) && pendingScope();
+    if (s) { Link.ins = inserted; const m = (s.$tr ??= new Map()); (m.get(e) ?? m.set(e, {}).get(e))[row] = report; }
+    else report();
     return null;
   }
 };
@@ -201,10 +216,15 @@ export function x_sum(l, s, pc) {
   for (const x of l) total += x;
   return total;
 }
-/** `range(n)`: 0 to n - 1, a step an item, taken before it builds; an `n` that is not a whole number at least 0 does not
- * fit, the runner's `TypeMismatch` (format.json `range`). */
+/** `range(n)`: 0 to n - 1, a step an item, taken before it builds; a non-number traps `TypeMismatch`, and a non-integer
+ * or negative number traps `RangeCount` (vm/list_call.rs). */
 export function x_range(n, s, pc) {
-  if (!Number.isInteger(n) || n < 0) throw new Trap("TypeMismatch", pc);
+  if (typeof n !== "number") throw new Trap("TypeMismatch", pc);
+  if (!Number.isInteger(n) || n < 0) {
+    const t = new Trap("RangeCount", pc);
+    t.message = `Trap(RangeCount { pc: ${pc}, non_finite: ${!Number.isFinite(n)} })`;
+    throw t;
+  }
   step(s, n, pc);
   return K(Array.from({ length: n }, (_, i) => i), pc);
 }
@@ -329,8 +349,8 @@ export function x_escapeHtml(v, pc) {
   return v.replace(/[&<>"']/g, (c) => HTML[c]);
 }
 /** The route parameter's trap precedes its encoded-size check (D6). */
-export function x_encodeRouteSegment(v, pc) {
-  if (v === "" || v === "." || v === "..") throw new Trap("PathParameter", pc);
+export function x_encodeRouteSegment(v, pc, route, param) {
+  if (v === "" || v === "." || v === "..") throw new Trap("PathParameter", pc, route, param);
   if (9 * v.length > MAX) encodedBytes(v, pc, true);
   return segmentOf(v);
 }

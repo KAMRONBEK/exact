@@ -50,7 +50,7 @@ impl<D: DataSource> Host<D> {
         self.paint.motion.adopt(kernel, keys, &mut self.engine);
     }
 
-    fn retire_paint(&mut self, retired: Vec<(u64, Property)>, batch: &mut Batch) {
+    pub(super) fn retire_paint(&mut self, retired: Vec<(u64, Property)>, batch: &mut Batch) {
         let mut views: BTreeMap<ViewId, bool> = BTreeMap::new();
         for (node, property) in retired {
             if let Some(view) = self.keys.get(&node_key(node)).copied() {
@@ -98,6 +98,67 @@ impl<D: DataSource> Host<D> {
             .map(|x| exact_kernel::motion::visibility_from_value(exact_motion::Value::scalar(x)));
         shown.transform = self.engine.presented_transform(node);
         shown
+    }
+
+    /// Whether `node` has its own moving or filling `color` motion (including a
+    /// `forwards`-filled animation whose endpoint equals the base colour).
+    pub(super) fn has_own_color_motion(&self, node: u64, shown: &Shown) -> bool {
+        shown.get(Property::Color).is_some()
+            || self
+                .engine
+                .animated(node, Property::Color, exact_motion::Value::ZERO)
+                .is_some()
+    }
+
+    /// The presented `color` an ancestor currently moves or fills for a node
+    /// that inherits `color`, stopping at any ancestor that owns `color` or
+    /// applies its own `color` animation.
+    pub(super) fn inherited_shown_color(
+        &self,
+        node: &exact_kernel::NodeRef<'_>,
+    ) -> Option<exact_motion::Value> {
+        if node.style.mask.has(exact_kernel::StyleId::TextColor)
+            || node.starts(exact_kernel::StyleId::TextColor)
+        {
+            return None;
+        }
+        let kernel = self.runner.kernel();
+        let mut at = node.parent;
+        while let Some(id) = at {
+            let anc = kernel.node(id)?;
+            let key = exact_kernel::motion::motion_node(anc.key);
+            if let Some(color) = self.paint.motion.shown(&self.engine, key, Property::Color) {
+                return Some(color);
+            }
+            if self
+                .engine
+                .animated(key, Property::Color, exact_motion::Value::ZERO)
+                .is_some()
+                || anc.style.mask.has(exact_kernel::StyleId::TextColor)
+                || anc.starts(exact_kernel::StyleId::TextColor)
+            {
+                return None;
+            }
+            at = anc.parent;
+        }
+        None
+    }
+
+    /// `node`'s own presented paint together with any inherited moving or
+    /// filling `color`, and whether `shown`'s `color` belongs to `node`.
+    pub(super) fn effective_shown_paint(&self, node: &exact_kernel::NodeRef<'_>) -> (Shown, bool) {
+        let key = exact_kernel::motion::motion_node(node.key);
+        let mut shown = self.shown_paint(key);
+        let own_color = self.has_own_color_motion(key, &shown);
+        if own_color && shown.get(Property::Color).is_none() {
+            shown.set(
+                Property::Color,
+                self.engine.sampled_value(key, Property::Color),
+            );
+        } else if !own_color {
+            shown.set(Property::Color, self.inherited_shown_color(node));
+        }
+        (shown, own_color)
     }
 
     /// Effective presented `visibility` override for `node` (its own active
@@ -488,6 +549,42 @@ mod tests {
         let run = |name| runs.iter().find(|r| r["id"] == test_view(&host, name));
         assert_eq!(run("hidden"), None);
         assert_eq!(run("after").unwrap()["props"]["inlineEdges"], "4 0");
+    }
+
+    /// Inline `-exact-hit-slop` and `pointer-events` reach the paragraph op,
+    /// and a state update to an inline run's hit slop re-emits the paragraph.
+    #[test]
+    fn an_inline_runs_hit_slop_and_pointer_events_reach_its_paragraph() {
+        let (mut host, boot) = opacity_host(
+            "component App\n  state wide = false\n  action toggle\n    wide = !wide\n  view\n    column\n      button \"Toggle\" testId=\"toggle\" press=toggle\n      text pointer-events=\"none\"\n        text \"Plain \" testId=\"plain\"\n        text \"Tap\" testId=\"slopped\" pointer-events=\"auto\" -exact-hit-slop=(wide ? \"14px 8px\" : \"6px 4px\")\n",
+        );
+        let plain_id = test_view(&host, "plain");
+        let slopped_id = test_view(&host, "slopped");
+        let toggle_id = test_view(&host, "toggle");
+        let run_style = |batch: &str, id: ViewId| -> Option<serde_json::Value> {
+            let ops: serde_json::Value = serde_json::from_str(batch).unwrap();
+            let ops = ops.get("ops").unwrap_or(&ops).as_array().unwrap();
+            ops.iter()
+                .filter(|op| op["op"] == "paragraph")
+                .flat_map(|op| op["runs"].as_array().unwrap())
+                .find(|r| r["id"] == id)
+                .map(|r| r["style"].clone())
+        };
+        let plain = run_style(&boot, plain_id).expect("plain run emitted");
+        assert_eq!(plain["pointer_events"], "none");
+        let initial = run_style(&boot, slopped_id).expect("slopped run emitted");
+        assert_eq!(initial["pointer_events"], "auto");
+        assert_eq!(initial["hit_slop_top"], 6);
+        assert_eq!(initial["hit_slop_right"], 4);
+        assert_eq!(initial["hit_slop_bottom"], 6);
+        assert_eq!(initial["hit_slop_left"], 4);
+
+        let after = host.dispatch_at(toggle_id, Event::Press, 16.0);
+        let updated = run_style(&after, slopped_id).expect("paragraph re-emits on hit slop change");
+        assert_eq!(updated["hit_slop_top"], 14);
+        assert_eq!(updated["hit_slop_right"], 8);
+        assert_eq!(updated["hit_slop_bottom"], 14);
+        assert_eq!(updated["hit_slop_left"], 8);
     }
 }
 

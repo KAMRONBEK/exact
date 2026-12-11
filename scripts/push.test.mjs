@@ -506,7 +506,7 @@ test.each([
   { name: 'an asset tree', count: 4, mib: 100 },
   { name: 'one asset', count: 1, mib: 400 },
 ])('push reads $name larger than one filesystem reply', async ({ count, mib }) => {
-  const root = fs.mkdtempSync(resolve(import.meta.dir, '../target/push-large-assets-'));
+  fs.mkdirSync(resolve(import.meta.dir, '../target'), { recursive: true }); const root = fs.mkdtempSync(resolve(import.meta.dir, '../target/push-large-assets-'));
   try {
     fs.mkdirSync(resolve(root, 'assets'));
     // The base64 payload exceeds the synchronous helper's 512 MiB reply limit.

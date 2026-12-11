@@ -12,6 +12,7 @@ import { need } from '../../scripts/coverage.mjs';
 import { serveBuildTree } from '../web/serve.mjs';
 import { pageCut, uncut } from './conform-cut.mjs';
 import { webCompiler } from './module.mjs';
+mkdirSync(resolve(import.meta.dir, '../../target'), { recursive: true });
 
 const chromeTest = need('chrome', chromium().unavailable);
 const ROOT = resolve(import.meta.dir, '../..');

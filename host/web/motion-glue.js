@@ -133,7 +133,7 @@ export function motionController({views,now,generation,request,applyBatch,inert,
   // What motion writes over the author's style, which `restore` puts back: the lift's `z-index` and `position`, the
   // `transition` that keeps a held property from animating, and each held property (`scale` as `--exact-scale` on a
   // pressable, `cssProperty`)
-  const overwritten=['z-index','position','transition','translate','scale','--exact-scale','--exact-scale-y','--exact-translate-x','--exact-translate-y','--exact-translate-z','rotate','opacity','height'];
+  const overwritten=['z-index','position','transition','translate','scale','--exact-scale','--exact-scale-y','--exact-translate-x','--exact-translate-y','rotate','opacity','height'];
   const animations=new Map(), held=new Map(), authored=new Map(), drags=new Map(), waitingShape=new WeakMap();
   const raised=new Set();
   const active=new Map(), heightBindings=new Map(); let reconciling=false;
@@ -146,14 +146,15 @@ export function motionController({views,now,generation,request,applyBatch,inert,
   // A translate frame is `[x,y]` lengths, or `[x,y,px,py]` with percentages
   // of the box, which the browser resolves (chess diary #4).
   const axis=(l,p)=>p?(l?`calc(${l}px + ${p}%)`:`${p}%`):`${l}px`;
-  const css=(property,value)=>property==='translate'?`${axis(value[0],value[2])} ${axis(value[1],value[3])}`:property==='rotate'?`${value[1]||0} ${value[2]||0} ${value[3]||(!(value[1]||value[2])?1:0)} ${value[0]}deg`:property==='scale'?`${value[0]} ${value[1]??value[0]}`:property==='height'?`${Math.max(0,value[0])}px`:String(value[0]);
+  const css=(property,value)=>property==='translate'?`${axis(value[0],value[2])} ${axis(value[1],value[3])} var(--exact-translate-z,0px)`:property==='rotate'?`${value[1]||0} ${value[2]||0} ${value[3]||(!(value[1]||value[2])?1:0)} ${value[0]}deg`:property==='scale'?`${value[0]} ${value[1]??value[0]}`:property==='height'?`${Math.max(0,value[0])}px`:String(value[0]);
   const composedTranslate=el=>getComputedStyle(el).getPropertyValue('--exact-translate-composes').trim()==='1';
   const cssValues=(el,property,value)=>property==='translate'&&composedTranslate(el)
-    ? {translate:css(property,value),'--exact-translate-x':axis(value[0],value[2]),'--exact-translate-y':axis(value[1],value[3]),'--exact-translate-z':'0px'}
+    ? {translate:css(property,value),'--exact-translate-x':axis(value[0],value[2]),'--exact-translate-y':axis(value[1],value[3])}
     : property==='scale'&&cssProperty(el,property)==='--exact-scale'
       ? {'--exact-scale':String(value[0]),'--exact-scale-y':String(value[1]??value[0])}
       : {[cssProperty(el,property)]:css(property,value)};
   const writeValue=h=>{for(const [p,v] of Object.entries(cssValues(h.el,h.property,h.value)))h.el.style.setProperty(p,v);};
+  const timelineNow=a=>a?.timeline?.currentTime??document.timeline?.currentTime??performance.now();
   const call=(op,h,value=[0,0],t=now())=>request({op,view:h.view,property:h.property,token:h.token??0,x:value[0],y:value[1],now:t});
   const local=h=>h && h.generation===generation() && views.get(h.view)===h.el && h.el.isConnected && held.get(key(h.view,h.property))===h;
   const eligible=el=>el?.isConnected&&!el.closest('[disabled]')&&!el.matches(':disabled')&&!inert(el)&&el.getClientRects().length>0&&getComputedStyle(el).visibility==='visible';
@@ -804,7 +805,7 @@ export function motionController({views,now,generation,request,applyBatch,inert,
         const record=followers.get(id);
         for(const a of [prior,...(record?.driver===prior?record.animations.map(f=>f.animation):[])]) {
           a.effect.updateTiming({delay:op.delay});
-          a.startTime=performance.now()-now()+op.at;
+          a.startTime=timelineNow(a)-now()+op.at;
         }
         return;
       }
@@ -818,7 +819,7 @@ export function motionController({views,now,generation,request,applyBatch,inert,
       // after a release: then the page shows the engine's value, and a catch
       // mid-spring adopts what is on screen. The agent's clock seeks it
       // instead.
-      if(Number.isFinite(op.at))animation.startTime=performance.now()-now()+op.at;
+      if(Number.isFinite(op.at))animation.startTime=timelineNow(animation)-now()+op.at;
       animations.set(k,animation);
       // A spring a commit began waits for the frame that shows it (LLP 1003.001 D9): the browser starts it at its
       // ready time, which the engine takes as the curve's start, and the started op that follows pins it there. If
@@ -826,7 +827,7 @@ export function motionController({views,now,generation,request,applyBatch,inert,
       if(op.held) {
         waitingShape.set(animation,{duration:op.duration,values:op.values});
         const told=t=>{if(animations.get(k)!==animation)return;const r=request({op:'present',view:id,property,x:t,now:now()});if(r.batch)applyBatch(r.batch);};
-        animation.ready.then(a=>{if(a.startTime!==null)told(a.startTime-(performance.now()-now()));},()=>{});
+        animation.ready.then(a=>{if(a.startTime!==null)told(a.startTime-(timelineNow(a)-now()));},()=>{});
         if(Number.isFinite(op.due))setTimeout(()=>{if(animations.get(k)!==animation)return;const r=request({op:'release-overdue',view:id,property,now:now()});if(r.batch)applyBatch(r.batch);},Math.max(0,op.due-now())+1);
       }
       animation.finished.then(()=>{if(animations.get(k)===animation) animations.delete(k);},()=>{});

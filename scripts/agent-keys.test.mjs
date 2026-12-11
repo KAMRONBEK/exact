@@ -25,6 +25,12 @@ test('hover accepts a point (`at`) on both plain hover and hover wheel, and refu
 test('tap midi is a MIDI input\'s message, its bytes two hex digits each; a testId `midi` keeps the other forms (LLP 1125 §4)', () => {
   expect(tapWords(['midi', 'keys', '90', '3c', '64'])).toEqual([null, { midi: { input: 'keys', data: [0x90, 0x3c, 0x64] } }]);
   expect(tapWords(['midi', 'at', '1', '2'])).toEqual(['midi', { at: [1, 2] }]);
+  expect(tapWords(['midi', 'at', '40', '30'])).toEqual(['midi', { at: [40, 30] }]);
+  expect(tapWords(['midi', 'at', '80', '90'])).toEqual(['midi', { at: [80, 90] }]);
+  expect(tapWords(['midi', 'wheel', '10', '20'])).toEqual(['midi', { wheel: [10, 20] }]);
+  expect(tapWords(['midi', '"at"', '90', '3c', '64'])).toEqual([null, { midi: { input: 'at', data: [0x90, 0x3c, 0x64] } }]);
+  expect(tapWords(['midi', 'at', '40', '30'], false, { quoted: true })).toEqual(['midi', { at: [40, 30] }]);
+  expect(() => tapWords(['midi', 'keys', '90', '3c', '64'], false, { quoted: true })).toThrow(MalformedOperation);
   expect(tapWords(['midi'])).toEqual(['midi', {}]);
   // Its clock (D9): ticks in 50 ms slices, the last one short.
   expect(tapWords(['midi', 'clk', 'clock', '125', '110'])).toEqual([null, { midi: { input: 'clk', clock: { bpm: 125, ms: 110 } } }]);

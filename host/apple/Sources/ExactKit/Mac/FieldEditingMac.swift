@@ -45,7 +45,7 @@ extension NodeView {
     /// The end of a field's editing: its `change` commits and it blurs.
     private func editingEnded() {
         if let editor = field?.currentEditor() as? NSTextView {
-            if !(editor is FieldEditor) { editor.showEditorLines(of: nil) }
+            editor.showEditorLines(of: nil)
             if editor.hasMarkedText(), presenter?.fieldSelections.isComposing(self) == true {
                 presenter?.fieldSelections.setCompositionSuppressingAutoEnd(self)
                 let writing = writingValue
@@ -93,7 +93,7 @@ extension NodeView {
         Self.restartingEditing = self
         change()
         Self.restartingEditing = nil
-        if let previousEditor, !(previousEditor is FieldEditor), field?.currentEditor() !== previousEditor {
+        if let previousEditor, field?.currentEditor() !== previousEditor {
             previousEditor.showEditorLines(of: nil)
         }
         if field?.currentEditor() == nil { editingEnded() }

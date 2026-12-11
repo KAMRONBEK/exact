@@ -102,7 +102,7 @@ component App
 - `scrollBy(x, y)` scrolls the document viewport by CSS pixels (`Window.scrollBy`) and
   `scrollBy(id, x, y)` scrolls a named container (`Element.scrollBy`), both clamped to
   the scroller's travel (zero travel moves zero). Both web targets (JS and wasm) and
-  painted hosts run both; macOS, iOS and tvOS run `scrollBy(x, y)`. Terminal and
+  painted hosts, and macOS, iOS and tvOS run both. Terminal and
   watchOS refuse `scrollBy(x, y)` at compile time; watchOS also refuses it in
   `exact-bake`, and the terminal refuses it at boot. On the web `scrollBy(x, y)`
   neither follows nor releases a `scroll document` with `scrollFollowEnd`.
@@ -949,10 +949,10 @@ component App
 ## props: a component's inputs, and its children
 names: prop, children, slot, inject, provide, component
 
-A child `component` declares `props` as indented `name: type` lines (a type `action` takes a
-handler) and is used with named arguments, `Tag(label="Tea", pick=choose("Tea"))`. The root is
-the file's first component. A `slot` line in a child (after its `props`) and `children` in its view place the nodes
-the caller indents under the use, as `Card` does. Props are read-only.
+A child `component` declares `props` as `name: type` lines (`action` takes a handler) and is called
+by name. The root is the first component. `slot` and `children` place indented fill nodes; `slot`
+may also list `name = expr` or bare `name` lines for its fill's `inject` fields (not the child's
+own view; exposed actions type uninferred parameters). Props are read-only.
 
 ```contract
 component App
@@ -1132,8 +1132,10 @@ component App
 - Several picks in one open menu (a filter's tags): `keepsMenuPresented=true` on the menu
   or submenu column, or on one row (`false` on a row closes it again), and no
   `popovertargetaction="hide"` on those rows. A row that hides its menu, follows a link or
-  opens something still closes it. iOS keeps the menu open and redraws its checks after
-  each pick, as the web does; the other hosts close it, and its next open shows the checks.
+  opens something still closes it. iOS, Android and Linux keep the menu open and redraw its
+  checks after each pick, as the web does; on Android and Linux a row whose `commandfor` or
+  `popovertarget` invokes a popover or dialog closes it, and so does a Linux status item's menu.
+  macOS, tvOS and Windows close it, and its next open shows the checks.
   On iOS a row that hides only its submenu closes the whole menu, and so does a change to
   the image of the bar button that opened it; a long-press menu that a keyboard's menu
   key opened closes at every pick.
@@ -1393,16 +1395,15 @@ component App
   a child (a `text`, an `image`).
 
 ## ::backdrop: what lies beneath a modal dialog
-names: backdrop, scrim, dim, dimming, modal overlay, overlay colour, backdropColor, UIDimmingView
+names: backdrop, scrim, dim, dimming, modal overlay, overlay colour, backdropColor, UIDimmingView, blurred backdrop, frosted backdrop
 
-CSS's `::backdrop { background-color }` is a block: `::backdrop` on its own line under a `dialog`
-(before its children; there a value may compute) or in a `style`, then `background-color=…`
-indented beneath it. It admits `background-color` alone, with its own alpha (`transparent` lays
-nothing over the page), and fades in and out with the dialog. Without one each platform keeps its
-own dim (UIKit's beneath a sheet, the web's and the painted hosts' scrim).
-
-For a blurred backdrop, cover the window with the `dialog`, set `::backdrop`'s `background-color`
-to `transparent`, and place a `view` carrying `backdrop-filter` behind the dialog's content:
+CSS's `::backdrop { background-color; backdrop-filter }` is a block: `::backdrop` on its own line
+under a `dialog` (before its children; there a value may compute) or in a `style`, then its
+declarations indented beneath it. `background-color` has its own alpha (`transparent` lays nothing
+over the page); `backdrop-filter` (`blur()` and `saturate()`, as on a box) filters the whole window
+beneath that colour. Both come and go with the dialog, fading where the platform fades its dim.
+Without them each platform keeps its own dim (UIKit's beneath a sheet, the web's and the painted
+hosts' scrim) and nothing is filtered.
 
 ```contract
 component App
@@ -1414,24 +1415,20 @@ component App
     main
       button press=open
         text "Open"
-      dialog id="d" width="100%" height="100%" max-width="100%" max-height="100%" background-color="transparent" border-radius=0
+      dialog id="d"
         ::backdrop
-          background-color="transparent"
-        view position="relative" z-index=1 width="15rem" height="100%" background-color="Canvas" padding=16
-          text "Panel"
-          button press=shut
-            text "Done"
-        view position="absolute" inset=0 background-color="light-dark(rgba(0,0,0,0.3), rgba(0,0,0,0.5))" backdrop-filter="blur(8px)" press=shut aria-hidden=true tabindex=-1
+          background-color="light-dark(rgba(255,255,255,0.6), rgba(0,0,0,0.4))"
+          backdrop-filter="blur(10px)"
+        text "Panel"
+        button press=shut
+          text "Done"
 ```
 
-- The panel comes before the scrim with `z-index=1` so initial focus lands on the panel's first
-  control while the scrim fills the window behind it, closes the dialog when pressed, and stays out
-  of the Tab order (`tabindex=-1`).
-- On macOS, `backdrop-filter` samples only its parent's subtree (here the transparent `dialog`), so
-  the page outside the dialog stays sharp; use `::backdrop`'s `background-color` to dim there.
-- Another property in `::backdrop` (`backdrop-filter`, `opacity`) is refused; set opacity in
-  `background-color`'s alpha, and put `backdrop-filter` on a box inside the dialog as above. The
-  block is also refused on any element other than a `dialog`.
+- iOS draws the filter as it draws a box's `backdrop-filter`, the system's blur whatever radius or
+  saturation is asked (LLP 1053.000 §3), dark in the dark appearance. A confirmation a platform
+  presents as its own alert keeps that platform's dim, without the colour or the filter.
+- `opacity` in `::backdrop` is refused; set it in `background-color`'s alpha. The block is also
+  refused on any element other than a `dialog`.
 
 ## view-transition: a route's own entrance and exit
 names: ::view-transition-new, ::view-transition-old, view transition, route transition, screen transition, page transition, navigation animation, view-transition-name, stackAnimation, enterTransition, popExitTransition, transitionSpec, fade route, slide route

@@ -236,15 +236,18 @@ for (const target of ['js', 'wasm']) {
       expect(badPostureErr?.malformed).toBe(true);
       expect(await session.carrier.evaluate(() => globalThis.__coarseEvents)).toEqual([]);
 
-      // 4. Posture across reload: keep retains folded; session tests rollback against whichever posture reset leaves.
-      await session.prefer({ posture: 'folded' });
+      // 4. Fold emulations across reload: keep retains posture + segments; session clears Emulation.setDevicePostureOverride and displayFeature.
+      await session.prefer({ posture: 'folded', segments: '2x1', gap: '40' });
       for (const resetOpts of [{ keep: true }, { session: true }]) {
         await session.carrier.reset(resetOpts);
         const beforeReloadRefusal = await observe(session);
-        if (resetOpts.keep) expect(beforeReloadRefusal.env.posture).toBe('folded');
-        const postReset = beforeReloadRefusal.env.posture;
-        const opposite = postReset === 'folded' ? 'continuous' : 'folded';
+        const postReset = resetOpts.keep ? 'folded' : 'continuous';
+        expect(beforeReloadRefusal.env.posture).toBe(postReset);
+        expect(beforeReloadRefusal.env.hSeg).toBe(resetOpts.keep ? 2 : 1);
+        expect(beforeReloadRefusal.env.segments.length).toBe(resetOpts.keep ? 2 : 0);
         expect(await session.carrier.evaluate(`matchMedia('(device-posture: ${postReset})').matches`)).toBe(true);
+        expect(await session.carrier.evaluate(`matchMedia('(horizontal-viewport-segments: 2)').matches`)).toBe(Boolean(resetOpts.keep));
+        const opposite = postReset === 'folded' ? 'continuous' : 'folded';
         await session.carrier.evaluate(() => {
           const orig = exact.agentSettled;
           exact.agentSettled = async req => { exact.agentSettled = orig; return { error: 'late posture refusal' }; };
@@ -798,6 +801,20 @@ for (const target of ['js', 'wasm']) {
       // Session reset clears anyInput and touch emulation back to desktop defaults.
       await session.carrier.reset({ session: true });
       expect(await readAny()).toBe('fine|hover');
+
+      // Post-apply tag read failure rolls back both page state (via rollback: true) and browser emulations.
+      const beforeTagFail = await observe(session);
+      await session.carrier.evaluate(() => {
+        const orig = exact.agentSettled;
+        exact.agentSettled = async req => {
+          if (req.op === 'tags') { exact.agentSettled = orig; return { error: 'injected post-prefer tags failure' }; }
+          return orig(req);
+        };
+      });
+      const tagErr = await session.prefer({ 'prefers-color-scheme': 'dark', pointer: 'coarse', hover: 'none', online: 'false', 'root-font-size': '22', mode: 'density=compact' }).then(() => null, e => e);
+      expect(tagErr?.message).toContain('injected post-prefer tags failure');
+      expect(tagErr?.message).not.toContain('prefer applied');
+      expect(await observe(session)).toEqual(beforeTagFail);
     } finally { await session.close(); }
   }, 240_000);
 }

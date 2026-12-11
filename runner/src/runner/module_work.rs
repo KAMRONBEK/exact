@@ -334,6 +334,15 @@ impl<D: DataSource> Runner<D> {
     /// first `await` in the commit being made, for a refusal to make again.
     pub(super) fn hold_continued(&mut self, writer: Target, at: usize) {
         let read_uncommitted = self.store.take_read_uncommitted();
+        self.hold_continued_with(writer, at, read_uncommitted);
+    }
+
+    pub(super) fn hold_continued_with(
+        &mut self,
+        writer: Target,
+        at: usize,
+        read_uncommitted: bool,
+    ) {
         let held = self.store.writes()[at..].iter().map(|write| Continued {
             writer,
             write: write.clone(),
@@ -433,6 +442,7 @@ impl<D: DataSource> Runner<D> {
         };
         self.module_work.fetches.retain(|_, t| *t != ticket);
         self.as_cause(authority.cause, |r| {
+            r.sync_store_clock();
             let (revision, writes) = (r.store.revision(), r.store.writes().len());
             r.log(format!("{NAME} {ticket}: {}", outcome.summary()));
             match r.data.module_delivery(&mut r.store, token, outcome) {

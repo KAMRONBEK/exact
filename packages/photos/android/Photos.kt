@@ -435,7 +435,11 @@ class PhotosModule(context: ExtensionContext) : ExactExtension(context) {
     } catch (e: SecurityException) { false }
 
     override fun picture(source: String, width: Int, height: Int, fit: String, owned: Boolean,
-                         cancel: dev.exact.canvas.PictureCancellation, reply: (Bitmap?, String?) -> Unit) {
+                         cancel: dev.exact.canvas.PictureCancellation, reply: (Bitmap?, String?) -> Unit) =
+        pictureSized(source, width, height, fit, owned, cancel) { bitmap, _, _, error -> reply(bitmap, error) }
+
+    override fun pictureSized(source: String, width: Int, height: Int, fit: String, owned: Boolean,
+                              cancel: dev.exact.canvas.PictureCancellation, reply: (Bitmap?, Int, Int, String?) -> Unit) {
         if (cancel.isCanceled) return
         val id = source.removePrefix("photos:")
         if (context.agent) return agentPicture(id, width, height, fit, owned, cancel, reply)
@@ -447,18 +451,18 @@ class PhotosModule(context: ExtensionContext) : ExactExtension(context) {
                 app.contentResolver.query(uri, columns, null, null, null, querySignal)
                     ?.use { if (it.moveToFirst()) upright(it.getInt(0), it.getInt(1), it.getInt(2)) else null }
             } catch (_: android.os.OperationCanceledException) {
-                if (!cancel.isCanceled) reply(null, null)
+                if (!cancel.isCanceled) reply(null, 0, 0, null)
                 return@whenSignal
             } catch (_: SecurityException) {
                 // Another app's photo under the add line alone (D6): an unresolved image.
-                if (!cancel.isCanceled) reply(null, if (owned) "NotFoundError" else "NotAllowedError")
+                if (!cancel.isCanceled) reply(null, 0, 0, if (owned) "NotFoundError" else "NotAllowedError")
                 return@whenSignal
             } catch (_: java.io.IOException) {
-                if (!cancel.isCanceled) reply(null, "NotFoundError")
+                if (!cancel.isCanceled) reply(null, 0, 0, "NotFoundError")
                 return@whenSignal
             }
             if (size == null) {
-                if (!cancel.isCanceled) reply(null, "NotFoundError")
+                if (!cancel.isCanceled) reply(null, 0, 0, "NotFoundError")
                 return@whenSignal
             }
             if (cancel.isCanceled) return@whenSignal
@@ -469,14 +473,14 @@ class PhotosModule(context: ExtensionContext) : ExactExtension(context) {
                     val bitmap = app.contentResolver.loadThumbnail(uri, Size(longest, longest), thumbSignal)
                     if (cancel.isCanceled) return@whenSignal
                     main.post { drawn += id }
-                    reply(bitmap, null)
+                    reply(bitmap, size.first, size.second, null)
                 } catch (_: android.os.OperationCanceledException) {
-                    if (!cancel.isCanceled) reply(null, null)
+                    if (!cancel.isCanceled) reply(null, 0, 0, null)
                 } catch (_: SecurityException) {
                     // Another app's photo under the add line alone (D6): an unresolved image.
-                    if (!cancel.isCanceled) reply(null, if (owned) "NotFoundError" else "NotAllowedError")
+                    if (!cancel.isCanceled) reply(null, 0, 0, if (owned) "NotFoundError" else "NotAllowedError")
                 } catch (_: java.io.IOException) {
-                    if (!cancel.isCanceled) reply(null, "NotFoundError")
+                    if (!cancel.isCanceled) reply(null, 0, 0, "NotFoundError")
                 }
             }
         }
@@ -675,17 +679,19 @@ class PhotosModule(context: ExtensionContext) : ExactExtension(context) {
     }
 
     private fun agentPicture(id: String, width: Int, height: Int, fit: String, owned: Boolean,
-                             cancel: dev.exact.canvas.PictureCancellation, reply: (Bitmap?, String?) -> Unit) {
+                             cancel: dev.exact.canvas.PictureCancellation, reply: (Bitmap?, Int, Int, String?) -> Unit) {
         if (cancel.isCanceled) return
         val asset = library.asset(id) ?: run {
             say("picture $id at ${width}x$height: NotFoundError")
-            return reply(null, "NotFoundError")
+            return reply(null, 0, 0, "NotFoundError")
         }
         say("picture $id at ${width}x$height $fit${if (owned) " owned" else ""}")
         work.execute {
             if (cancel.isCanceled) return@execute
             val bitmap = library.picture(asset, width, height, fit)
-            if (!cancel.isCanceled) reply(bitmap, if (bitmap == null) "UnknownError" else null)
+            if (!cancel.isCanceled) {
+                reply(bitmap, asset.width, asset.height, if (bitmap == null) "UnknownError" else null)
+            }
         }
     }
 

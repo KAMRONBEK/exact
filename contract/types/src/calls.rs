@@ -98,13 +98,9 @@ pub(super) fn called_for_value(stmt: &Stmt, scope: &Scope, shapes: &Shapes) -> O
     };
     exprs.into_iter().find_map(|e| {
         let (name, span) = inside(e, scope, shapes)?;
-        Some(TypeError {
-            id: "type-call-value",
-            message: format!(
+        Some(TypeError::rejected("type-call-value", format!(
                 "`{name}(…)` is a call of an action: a call is a statement and returns nothing; compute values with `fn`"
-            ),
-            span,
-        })
+            ), span))
     })
 }
 
@@ -306,11 +302,12 @@ pub(super) fn check(
         if lifted_own {
             return Ok(());
         }
-        return err(
+        return Err(TypeError::rejected(
             "syntax-call-target",
             format!("`{}` is not an action", shown(action)),
             *span,
-        );
+        )
+        .provisional_if_absent(action));
     };
     let types = &ct.actions[ci];
     let captures = scope.action_captures(Ref::Action(ci as u32));
@@ -362,19 +359,39 @@ pub(super) fn check(
 /// Whether this action can refine a callee, following the same statement
 /// positions as `each_call`, never a call's body (the callee's own).
 fn has_call(body: &[Stmt]) -> bool {
-    body.iter().any(|stmt| match stmt {
-        Stmt::Call { .. } => true,
-        Stmt::If {
-            then, otherwise, ..
-        } => has_call(then) || has_call(otherwise),
-        Stmt::Match { some, none, .. } => has_call(&some.1) || has_call(none),
-        Stmt::Let { .. }
-        | Stmt::Assign { .. }
-        | Stmt::Forget { .. }
-        | Stmt::Command { .. }
-        | Stmt::Send { .. }
-        | Stmt::Refresh { .. } => false,
-    })
+    let mut stack = vec![body];
+    while let Some(stmts) = stack.pop() {
+        for stmt in stmts {
+            match stmt {
+                Stmt::Call { .. } => return true,
+                Stmt::If {
+                    then, otherwise, ..
+                } => {
+                    if !otherwise.is_empty() {
+                        stack.push(otherwise);
+                    }
+                    if !then.is_empty() {
+                        stack.push(then);
+                    }
+                }
+                Stmt::Match { some, none, .. } => {
+                    if !none.is_empty() {
+                        stack.push(none);
+                    }
+                    if !some.1.is_empty() {
+                        stack.push(&some.1);
+                    }
+                }
+                Stmt::Let { .. }
+                | Stmt::Assign { .. }
+                | Stmt::Forget { .. }
+                | Stmt::Command { .. }
+                | Stmt::Send { .. }
+                | Stmt::Refresh { .. } => {}
+            }
+        }
+    }
+    false
 }
 
 /// Each call in `body` (not in a call's body: that is its callee's own),
@@ -395,8 +412,22 @@ fn each_call<'b>(
             Stmt::If {
                 then, otherwise, ..
             } => {
-                each_call(then, &scope, shapes, out);
-                each_call(otherwise, &scope, shapes, out);
+                let (mut then, mut otherwise) = (then.as_slice(), otherwise.as_slice());
+                loop {
+                    each_call(then, &scope, shapes, out);
+                    if let [Stmt::If {
+                        then: next_then,
+                        otherwise: next_otherwise,
+                        ..
+                    }] = otherwise
+                    {
+                        then = next_then.as_slice();
+                        otherwise = next_otherwise.as_slice();
+                    } else {
+                        each_call(otherwise, &scope, shapes, out);
+                        break;
+                    }
+                }
             }
             Stmt::Match {
                 subject,
@@ -512,7 +543,7 @@ pub(super) fn refine(c: &Component, ct: &mut ComponentTypes, types: &Types) {
     }
 }
 
-/// Refine untyped curried action-prop captures on actions of pruned instances
+/// Refine untyped curried action-prop captures on every instance's actions
 /// whenever at least one action of the instance is bound or called (LLP 1089 D7).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn refine_pruned_captures(
@@ -549,23 +580,9 @@ pub(crate) fn refine_pruned_captures(
         }
     }
     fn collect_calls<'a>(body: &'a [Stmt], out: &mut Vec<&'a str>) {
-        for s in body {
-            match s {
-                Stmt::Call { action, body, .. } => {
-                    out.push(action.as_str());
-                    collect_calls(body, out);
-                }
-                Stmt::If {
-                    then, otherwise, ..
-                } => {
-                    collect_calls(then, out);
-                    collect_calls(otherwise, out);
-                }
-                Stmt::Match { some, none, .. } => {
-                    collect_calls(&some.1, out);
-                    collect_calls(none, out);
-                }
-                _ => {}
+        for s in Stmt::walk(body) {
+            if let Stmt::Call { action, .. } = s {
+                out.push(action.as_str());
             }
         }
     }
@@ -659,11 +676,7 @@ pub(super) fn unquoted_token(
         },
         false => *at,
     };
-    Some(TypeError {
-        id: "type-unknown-name",
-        message: format!("unknown name `{name}`: `-{name}` reads as a minus and a name; if it is a platform token, it is a string: write `\"-{name}\"`"),
-        span,
-    })
+    Some(TypeError::rejected("type-unknown-name", format!("unknown name `{name}`: `-{name}` reads as a minus and a name; if it is a platform token, it is a string: write `\"-{name}\"`"), span))
 }
 
 // Suggestions change only a refusal's text. Global functions have authored
@@ -675,31 +688,31 @@ pub(super) fn unknown_function(
     span: Span,
 ) -> TypeError {
     if name == "color" {
-        return TypeError { id: "type-surface-color", message: "color() belongs in a surface argument and takes one literal design colour token name".into(), span };
+        return TypeError::rejected(
+            "type-surface-color",
+            "color() belongs in a surface argument and takes one literal design colour token name",
+            span,
+        );
     }
     if name == "now" {
-        return TypeError {
-            id: "type-now-renamed",
-            message: contract_syntax::idioms::NOW_REFUSED.into(),
+        return TypeError::rejected(
+            "type-now-renamed",
+            contract_syntax::idioms::NOW_REFUSED,
             span,
-        };
+        );
     }
     // The web's list operations and number formatters Contract refuses
     // (LLP 1017.003 §Diagnostics) say what to do instead.
     if let Some(why) = contract_syntax::idioms::refusal(name) {
-        return TypeError {
-            id: "type-refused-idiom",
-            message: why,
-            span,
-        };
+        return TypeError::rejected("type-refused-idiom", why, span);
     }
     // @ref LLP 1116.014 D1 — an `empty()` outside a resource's `else` is a list's `[]`.
     if name == crate::placeholder::EMPTY {
-        return TypeError {
-            id: "type-unknown-function",
-            message: "write `[]` for an empty list; `empty()` is only a resource's `else`".into(),
+        return TypeError::rejected(
+            "type-unknown-function",
+            "write `[]` for an empty list; `empty()` is only a resource's `else`",
             span,
-        };
+        );
     }
     let mut message = format!(
         "`{name}` is not in the stdlib roster and is not an action; data comes from a `resource`"
@@ -744,11 +757,7 @@ pub(super) fn unknown_function(
         };
         message.push_str(&format!("; did you mean `{candidate}`?"));
     }
-    TypeError {
-        id: "type-unknown-function",
-        message,
-        span,
-    }
+    TypeError::rejected("type-unknown-function", message, span).provisional_if_absent(name)
 }
 
 fn similar_function<'a>(name: &str, scope: &'a Scope, shapes: &'a Shapes) -> Option<&'a str> {

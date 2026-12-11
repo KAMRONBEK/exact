@@ -419,7 +419,14 @@ extension NodeView {
         return semanticTag == "th" ? [.staticText, .header] : .staticText
     }
     var derivedAccessibilityTraits: UIAccessibilityTraits {
-        tableCellTraits.union(isReorderAccessibilityButton ? .button : [])
+        var traits = tableCellTraits
+        if isReorderAccessibilityButton {
+            traits.insert(.button)
+            if pressedState != nil { traits.insert(.toggleButton) }
+            let current = props["accessibilityCurrent"].map { !["", "false"].contains($0) } ?? false
+            if props["accessibilitySelected"] == "true" || current { traits.insert(.selected) }
+        }
+        return traits
     }
     package override var accessibilityTraits: UIAccessibilityTraits {
         get { super.accessibilityTraits.union(derivedAccessibilityTraits) }

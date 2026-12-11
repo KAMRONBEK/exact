@@ -39,6 +39,7 @@ final class AgentLibrary {
     static let defaultSelection = ["agent-1", "agent-2", "agent-3"]
 
     private(set) var assets: [Asset] = []
+    private var nextNumber = 1
     var access = "none"
     /// A new selection names a new store, so a token from before it expires.
     var selection = AgentLibrary.defaultSelection {
@@ -60,10 +61,10 @@ final class AgentLibrary {
     /// another launch expires.
     private(set) var epoch = UUID().uuidString
 
-    init() {
+    init(fixtures: URL = AgentLibrary.fixtures) {
         // 2026-0(7-n)-1n 10:(7n):00 UTC, as the fixtures' EXIF dates say.
         for n in 1...6 {
-            let file = Self.fixtures.appendingPathComponent("agent-\(n).jpg")
+            let file = fixtures.appendingPathComponent("agent-\(n).jpg")
             var parts = DateComponents()
             parts.year = 2026; parts.month = 7 - n; parts.day = 10 + n; parts.hour = 10; parts.minute = 7 * n
             parts.timeZone = TimeZone(identifier: "UTC")
@@ -71,6 +72,7 @@ final class AgentLibrary {
             if let meta = Self.metadata(file), let data = try? Data(contentsOf: file) {
                 assets.append(Asset(id: "agent-\(n)", file: file, width: meta.width, height: meta.height, created: created, own: false,
                                     type: meta.type, version: String(Self.sha256(data).prefix(16)), location: meta.location, screenshot: n == 2))
+                nextNumber = max(nextNumber, n + 1)
             }
         }
     }
@@ -101,7 +103,9 @@ final class AgentLibrary {
     func add(_ data: Data, directory: URL, now: Double) -> Asset? {
         guard let source = CGImageSourceCreateWithData(data as CFData, nil), let uti = CGImageSourceGetType(source),
               let type = UTType(uti as String), type.conforms(to: .image), CGImageSourceGetCount(source) > 0 else { return nil }
-        let id = "agent-\(assets.count + 1)"
+        let highest = assets.compactMap { $0.id.hasPrefix("agent-") ? Int($0.id.dropFirst("agent-".count)) : nil }.max() ?? 0
+        nextNumber = max(nextNumber, highest + 1)
+        let id = "agent-\(nextNumber)"
         let file = directory.appendingPathComponent("\(id).\(type.preferredFilenameExtension ?? "img")")
         do {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -116,6 +120,7 @@ final class AgentLibrary {
         // so the substitute cannot guarantee the backing bytes stay unchanged.
         let asset = Asset(id: id, file: file, width: meta.width, height: meta.height, created: newest + 86_400_000 + now, own: true,
                           type: meta.type, version: nil, location: meta.location)
+        nextNumber += 1
         assets.append(asset)
         journal.append((id, true))
         return asset

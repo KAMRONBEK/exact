@@ -189,16 +189,27 @@ extension Presenter {
         return nil
     }
 
-    func dispatchPressHandler(_ id: UInt32, from original: NodeView?) {
+    func dispatchPressHandler(_ id: UInt32, from original: NodeView?, at point: CGPoint? = nil, bubbled: Bool = false) {
         if let original, original.isButton, !original.handlers.contains("press") {
-            if let listener = buttonPressListener(above: original) { onPress?(listener.id) }
+            let check = point ?? (bubbled ? nil : buttonAncestorCentre(of: original))
+            if let listener = buttonPressListener(above: original, at: check, pointer: point != nil) { onPress?(listener.id) }
         } else { onPress?(id) }
+    }
+
+    private func buttonAncestorCentre(of source: NodeView) -> CGPoint? {
+        #if os(macOS)
+        return nil
+        #else
+        guard source.isNativeButton, source.window != nil, !source.bounds.isEmpty, !source.isHiddenOrHiddenAncestor,
+              segments.control(of: source.id) == nil else { return nil }
+        return source.drawnPoint(CGPoint(x: source.bounds.midX, y: source.bounds.midY))
+        #endif
     }
 
     /// A button's click reaches a handler above it even when the button owns
     /// its invocation, through a `portal` mover's declaration (LLP 1013.002
     /// D1). Invocation ownership stays with the originating button.
-    func buttonPressListener(above source: NodeView, at point: CGPoint? = nil) -> NodeView? {
+    func buttonPressListener(above source: NodeView, at point: CGPoint? = nil, pointer: Bool = false) -> NodeView? {
         var child: KeyPlatformView = source, crossed = false, declared = false
         func parent(of view: KeyPlatformView) -> KeyPlatformView? {
             if let parent = declaredParent(of: view) { declared = true; return parent }
@@ -215,7 +226,14 @@ extension Presenter {
             // Past a declaration, inertness is the shown tree's, which the hit read (LLP 1013.002 D1).
             guard !node.disabled, declared || !node.authoredInert else { return nil }
             if node.handlers.contains("press") {
-                if let point, !crossed, !node.bounds.contains(node.local(point)) { return nil }
+                if let point, !crossed {
+                    #if os(macOS)
+                    let inside = pointer ? node.pressInside(point) : node.bounds.contains(node.local(point))
+                    #else
+                    let inside = pointer ? node.pressInside(at: point) : node.bounds.contains(node.local(point))
+                    #endif
+                    if !inside { return nil }
+                }
                 return node
             }
         }
@@ -225,50 +243,38 @@ extension Presenter {
 
 extension ExactSession {
     func wireFieldAndKeyEvents() {
-        presenter.fieldSelections.onChange = { [unowned self] id, value, selection in admit(id) {
-            withRevealSource(.textInput) {
-                let batch = runtime.fieldEvent(id, 52, selection.payload(value), now: now())
-                #if os(macOS)
-                if presenter.views[id]?.fieldComposing != true {
-                    applyAppKitEvent(batch)
-                    return
-                }
-                #endif
-                apply(batch)
+        presenter.fieldSelections.onChange = { [unowned self] id, value, selection in
+            let batch = runtime.fieldEvent(id, 52, selection.payload(value), now: now())
+            #if os(macOS)
+            if presenter.views[id]?.fieldComposing != true {
+                applyAppKitEvent(batch)
+                return
             }
-        } }
-        presenter.onInput = { [unowned self] id, value in admit(id) { resumeAct(presenter.fieldSelections.takeEditAct(id)) {
-            withRevealSource(.textInput) {
-                if let edit = presenter.fieldSelections.input(id), let selection = presenter.fieldSelections.reported(id, value) {
-                    #if os(macOS)
-                    let unlessEmpty = clock == nil && !ExactEnv.agentFreezes && stage == nil
-                        && !edit.isComposing && presenter.views[id]?.fieldComposing == false
-                    #else
-                    let unlessEmpty = false
-                    #endif
-                    applyInput(runtime.fieldEvent(id, 54, edit.payload(value, selection), now: now()), unlessEmpty: unlessEmpty)
-                } else { applyInput(runtime.input(id, value, selection: presenter.fieldSelections.reported(id, value), now: now())) }
-            }
-        } } }
-        presenter.fieldSelections.onBeforeInput = { [unowned self] id, value, selection, edit in
-            withRevealSource(.textInput) {
-                applyInput(runtime.fieldEvent(id, 53, edit.payload(value, selection), now: now()), at: id, unlessEmpty: true)
-            }
+            #endif
+            apply(batch)
         }
-        presenter.fieldSelections.onCompositionStart = { [unowned self] id, value in admit(id) {
-            withRevealSource(.textInput) {
-                applyInput(runtime.fieldEvent(id, 74, value, now: now()), at: id)
-            }
+        presenter.onInput = { [unowned self] id, value in resumeAct(presenter.fieldSelections.takeEditAct(id)) {
+            if let edit = presenter.fieldSelections.input(id), let selection = presenter.fieldSelections.reported(id, value) {
+                #if os(macOS)
+                let unlessEmpty = clock == nil && !ExactEnv.agentFreezes
+                    && !edit.isComposing && presenter.views[id]?.fieldComposing == false
+                #else
+                let unlessEmpty = false
+                #endif
+                applyInput(runtime.fieldEvent(id, 54, edit.payload(value, selection), now: now()), unlessEmpty: unlessEmpty)
+            } else { applyInput(runtime.input(id, value, selection: presenter.fieldSelections.reported(id, value), now: now())) }
         } }
-        presenter.fieldSelections.onCompositionEnd = { [unowned self] id, value in admit(id) {
-            withRevealSource(.textInput) {
-                applyInput(runtime.fieldEvent(id, 75, value, now: now()), at: id)
-            }
-        } }
+        presenter.fieldSelections.onBeforeInput = { [unowned self] id, value, selection, edit in
+            applyInput(runtime.fieldEvent(id, 53, edit.payload(value, selection), now: now()), at: id, unlessEmpty: true)
+        }
+        presenter.fieldSelections.onCompositionStart = { [unowned self] id, value in
+            applyInput(runtime.fieldEvent(id, 74, value, now: now()), at: id)
+        }
+        presenter.fieldSelections.onCompositionEnd = { [unowned self] id, value in
+            applyInput(runtime.fieldEvent(id, 75, value, now: now()), at: id)
+        }
         presenter.onKey = { [unowned self] id, press in
-            withRevealSource(.key) {
-                applyInput(runtime.key(id, press.payload, up: press.up, capture: press.capture, now: now()), at: id, unlessEmpty: !press.up)
-            }
+            applyInput(runtime.key(id, press.payload, up: press.up, capture: press.capture, now: now()), at: id, unlessEmpty: !press.up)
         }
     }
 
@@ -281,10 +287,9 @@ extension ExactSession {
     /// before it (a published reply or tick) and a timer due after it carry
     /// none: their glass is drawn at once. So do events the app's own script
     /// can cause as well as a person: focus, a selection, a scroll, a
-    /// dialog's close and a popover's `toggle`. Beside a staged batch the
-    /// input on `id` is admitted as `admit` says (LLP 1072 T13).
-    /// A text event can skip presentation when AppKit already reflects the edit
-    /// and the app produced no view changes or commands.
+    /// dialog's close and a popover's `toggle`.
+    /// A native edit or wheel event can skip presentation if the app leaves
+    /// the view and its schedule unchanged.
     // Input without a touch hit test still installs ownership before its runner call.
     package func applyInput(_ input: @autoclosure () -> Batch, at id: UInt32? = nil, unlessEmpty: Bool = false) {
         applyInput(at: id, unlessEmpty: unlessEmpty) { input() }
@@ -302,7 +307,6 @@ extension ExactSession {
             return applied
         }
         #endif
-        guard admits(id) else { refuseAct(); return nil }
         showBudgetWarning(nil)
         #if os(iOS)
         presenter.navigation.finishBootOwner()
@@ -324,13 +328,13 @@ extension ExactSession {
     /// beside it, from work due before it or from its own action, leaves it taken, as a DOM `drop` whose listener
     /// throws is followed by no `dragleave`.
     func deliverDrop(_ id: UInt32, _ line: String) -> Bool {
-        guard let batch = withRevealSource(.drop, { applyInput(at: id) { runtime.clipboard(id, 38, line, now: now()) } }) else { return false }
+        guard let batch = applyInput(at: id, { runtime.clipboard(id, 38, line, now: now()) }) else { return false }
         return !batch.refused && !batch.busy && !batch.held
     }
 
     /// The row of a split's list the press being sent is, which its batch carries (`Batch.splitPress`,
     /// SplitMac.swift); iOS's split leaves its selection to UIKit.
-    var pressSplitRow: (row: UInt32, list: UInt32)? {
+    var pressSplitRow: (row: UInt32, list: UInt32, item: SplitItem?)? {
         #if os(macOS)
         presenter.pressSplitRow
         #else

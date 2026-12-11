@@ -38,6 +38,7 @@ public final class MapsModule: NSObject, ExactPackage {
 
     let context: ExactPackageContext
     private var maps: [String: MapView] = [:]
+    var liveMapCount: Int { maps.count }
 
     public init(context: ExactPackageContext) {
         self.context = context
@@ -51,11 +52,30 @@ public final class MapsModule: NSObject, ExactPackage {
     public func view(_ tag: String, id: String, props: [String: String], events: ExactPackageEvents) throws -> ExactPackageView {
         guard tag == "exact-map" else { throw ExactPackageRefusal("no view \(tag)") }
         let style = try MapStyle.parse(props)
-        let map = MapView(id: id, plain: context.agent, style: style, events: events, asset: context.asset, log: context.log)
+        let map = MapView(
+            id: id,
+            plain: context.agent,
+            style: style,
+            events: events,
+            asset: context.asset,
+            log: context.log,
+            onDestroy: { [weak self] view in self?.removeView(id: id, view) }
+        )
+        do {
+            try map.setProps(props)
+        } catch {
+            map.destroy()
+            throw error
+        }
         maps[id] = map
-        try map.setProps(props)
         events.load()
         return map
+    }
+
+    private func removeView(id: String, _ view: MapView) {
+        if maps[id] === view {
+            maps.removeValue(forKey: id)
+        }
     }
 
     public func destroy(_ done: @escaping () -> Void) {
@@ -897,7 +917,9 @@ final class MapView: NSObject, ExactPackageView, MKMapViewDelegate {
     private let events: ExactPackageEvents
     private let asset: (String) -> URL?
     private let log: (String) -> Void
+    private var onDestroy: ((MapView) -> Void)?
     private var props: [String: String] = [:]
+    private var currentSelected = ""
     private var warned: Set<String> = []
     let imageCache = MarkerImageCache()
     /// The camera props asked for and not yet laid out: a map with no size
@@ -908,8 +930,16 @@ final class MapView: NSObject, ExactPackageView, MKMapViewDelegate {
     private var applying = false
     private var first = true
 
-    init(id: String, plain: Bool, style: MapStyle, events: ExactPackageEvents, asset: @escaping (String) -> URL?, log: @escaping (String) -> Void) {
-        self.id = id; self.events = events; self.asset = asset; self.log = log
+    init(
+        id: String,
+        plain: Bool,
+        style: MapStyle,
+        events: ExactPackageEvents,
+        asset: @escaping (String) -> URL?,
+        log: @escaping (String) -> Void,
+        onDestroy: ((MapView) -> Void)? = nil
+    ) {
+        self.id = id; self.events = events; self.asset = asset; self.log = log; self.onDestroy = onDestroy
         super.init()
         map.delegate = self
         map.markers = { [weak self] in self?.markers ?? [] }
@@ -970,7 +1000,8 @@ final class MapView: NSObject, ExactPackageView, MKMapViewDelegate {
         var zoom: Double?
         if changed("zoomLevel") { zoom = Double(next["zoomLevel"] ?? "") ?? (first ? 12 : nil) }
         if centre != nil || zoom != nil { move(centre, zoom, animated: !first) }
-        if changed("markers") {
+        let markersChanged = changed("markers")
+        if markersChanged {
             let existingMarkers = markers
             let existingById = Dictionary(existingMarkers.map { ($0.id, $0) }, uniquingKeysWith: { _, latest in latest })
             var retainedImages: [MarkerImageCache.Key: CGImage] = [:]
@@ -984,14 +1015,20 @@ final class MapView: NSObject, ExactPackageView, MKMapViewDelegate {
             }
             reconcileMarkers(parseMarkers(next["markers"] ?? "", retainedImages: retainedImages), existingById: existingById)
         }
-        let selected = next["selected"] ?? ""
-        if changed("selected") || changed("markers") {
-            if let m = markers.first(where: { $0.id == selected }) {
-                if !map.selectedAnnotations.contains(where: { ($0 as? Marker)?.id == selected }) {
+        let selectedChanged = changed("selected")
+        if selectedChanged {
+            currentSelected = next["selected"] ?? ""
+        }
+        if selectedChanged || markersChanged {
+            if let m = markers.first(where: { $0.id == currentSelected }) {
+                if !map.selectedAnnotations.contains(where: { ($0 as? Marker)?.id == currentSelected }) {
                     map.selectAnnotation(m, animated: !first)
                 }
             } else {
                 for a in map.selectedAnnotations { map.deselectAnnotation(a, animated: false) }
+                if !selectedChanged && (next["selected"] ?? "").isEmpty {
+                    currentSelected = ""
+                }
             }
         }
         if let label = next["aria-label"] {
@@ -1262,19 +1299,19 @@ final class MapView: NSObject, ExactPackageView, MKMapViewDelegate {
     }
 
     func mapView(_ mapView: MKMapView, didSelect view: MKAnnotationView) {
-        guard !applying, let marker = view.annotation as? Marker, marker.id != props["selected"] else { return }
+        guard !applying, let marker = view.annotation as? Marker, marker.id != currentSelected else { return }
         log("map \(id): selected \(marker.id)")
-        props["selected"] = marker.id
+        currentSelected = marker.id
         events.change(marker.id)
     }
 
     func mapView(_ mapView: MKMapView, didDeselect view: MKAnnotationView) {
-        guard !applying, view.annotation is Marker, !(props["selected"] ?? "").isEmpty else { return }
+        guard !applying, view.annotation is Marker, !currentSelected.isEmpty else { return }
         DispatchQueue.main.async { [self] in
             // A deselection followed by another marker's selection is that selection.
-            guard map.selectedAnnotations.isEmpty, !(props["selected"] ?? "").isEmpty else { return }
+            guard map.selectedAnnotations.isEmpty, !currentSelected.isEmpty else { return }
             log("map \(id): selected none")
-            props["selected"] = ""
+            currentSelected = ""
             events.change("")
         }
     }
@@ -1306,10 +1343,15 @@ final class MapView: NSObject, ExactPackageView, MKMapViewDelegate {
     }
 
     func destroy() {
+        let finish = onDestroy
+        onDestroy = nil
         map.delegate = nil
+        map.markers = { [] }
+        map.laidOut = {}
         map.removeAnnotations(map.annotations)
         map.removeOverlays(map.overlays)
         imageCache.clear()
+        finish?(self)
     }
 }
 

@@ -177,6 +177,9 @@ impl<T: DataSource + ?Sized> DataSourceWrapper for Box<T> {
     fn release(&mut self, store: &Store) -> Vec<(u64, crate::Dispatch)> {
         (**self).release(store)
     }
+    fn sequence_advanced(&mut self, key: &str, order: &str) -> bool {
+        (**self).sequence_advanced(key, order)
+    }
     fn discard(&mut self, token: u64) {
         (**self).discard(token)
     }

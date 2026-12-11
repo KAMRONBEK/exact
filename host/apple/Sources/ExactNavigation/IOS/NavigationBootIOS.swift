@@ -83,7 +83,7 @@ extension NavigationHost {
         holder.show(p.chosen.last)
         parent.addChild(holder)
         holder.view.frame = ownerFrame(holder, in: p.root)
-        holder.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        holder.view.autoresizingMask = []
         p.root.addSubview(holder.view)
         holder.view.setPaintForeground(aboveAuthored: false)
         holder.didMove(toParent: parent)

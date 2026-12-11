@@ -8,6 +8,7 @@ import { main, open } from './agent.mjs';
 import { sessionInput } from './agent-input.mjs';
 import { tapWords } from './agent-keys.mjs';
 import { launchFacts } from './agent-launch.mjs';
+mkdirSync(join(import.meta.dir, '../target'), { recursive: true });
 
 test('authored tap points reach the session and report the line that failed', () => {
   const target = 'reader pad';
@@ -599,4 +600,95 @@ for await (const line of createInterface({ input: process.stdin })) {
     if (prevBin === undefined) delete process.env.EXACT_LINUX_BIN; else process.env.EXACT_LINUX_BIN = prevBin;
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('tap "midi" at 40 30 taps the view named midi instead of sending MIDI bytes', async () => {
+  const calls = [];
+  const s = { close() {}, async tap(...args) { calls.push(args); return {}; } };
+  await main(['web', 'tap "midi" at 40 30'], { open: async () => s });
+  await main(['web', 'tap midi at 40 30'], { open: async () => s });
+  await main(['web', 'tap midi "at" 90 3c 64'], { open: async () => s });
+  assert.deepEqual(calls, [
+    ['midi', { at: [40, 30] }],
+    ['midi', { at: [40, 30] }],
+    [null, { midi: { input: 'at', data: [0x90, 0x3c, 0x64] } }],
+  ]);
+  await assert.rejects(() => main(['web', 'tap "midi" keys 90 3c 64'], { open: async () => s }), (e) => e.malformed === true);
+});
+
+test('out-of-bounds positioned drop and dragenter name their own form instead of a press', async () => {
+  for (const host of ['web', 'macos', 'ios']) {
+    const inputs = [];
+    const carrier = {
+      async input(...args) { inputs.push(args); return { delivery: 'platform' }; },
+      async reveal() { return { scrolled: false }; },
+    };
+    const s = {
+      host, now: 0,
+      async target() { return { id: 4, type: 'View' }; },
+      async layout() { return { viewport: { w: 400, h: 400 }, nodes: [{ id: 4, x: 20, y: 20, w: 80, h: 40 }] }; },
+      async op() { return {}; },
+      async tagged(r) { return r; },
+      async landed(r) { return r; },
+    };
+    Object.assign(s, sessionInput(s, { carrier, host, timing: 'agent', touch: 'agent', app: {} }));
+    await assert.rejects(() => s.tap('zone', { drop: ['a.txt'], at: [-1, 0] }), /drop at must be inside the target box/);
+    await assert.rejects(() => s.tap('zone', { dragenter: [], text: 'hi', at: [80, 10] }), /dragenter at must be inside the target box/);
+    assert.deepEqual(inputs, []);
+    await s.tap('zone', { drop: ['a.txt'], at: [10, 10] });
+    assert.equal(inputs.length, 1);
+  }
+});
+
+test('an entity tap checks an explicit point against its screen box and hits there', async () => {
+  const ops = [], inputs = [];
+  const carrier = {
+    async input(...args) { inputs.push(args); return { delivery: 'platform' }; },
+    async reveal() { return { scrolled: false }; },
+  };
+  const s = {
+    host: 'web', now: 0,
+    async target() { return { id: 9, entity: 'cube' }; },
+    async op(req) {
+      ops.push(req);
+      if (req.op === 'layout' && req.world) return { hit: { id: 'cube-1', name: 'cube' } };
+      if (req.op === 'layout') return { entity: { id: 'cube-1', visible: { inFrustum: true, behindCamera: false }, screen: { x: 100, y: 50, w: 40, h: 20 } } };
+      return {};
+    },
+    async tagged(r) { return r; },
+    async landed(r) { return r; },
+  };
+  Object.assign(s, sessionInput(s, { carrier, host: 'web', timing: 'agent', touch: 'agent', app: {} }));
+  await assert.rejects(() => s.tap('scene:cube', { at: [-1, 0] }), /a press at must be inside the target box/);
+  await assert.rejects(() => s.tap('scene:cube', { at: [40, 10] }), /a press at must be inside the target box/);
+  assert.deepEqual(inputs, []);
+  const reply = await s.tap('scene:cube', { at: [10, 8] });
+  assert.deepEqual(reply.at, [110, 58]);
+  assert.deepEqual(ops.filter((r) => r.world), [{ op: 'layout', id: 9, world: true, x: 110, y: 58 }]);
+  assert.deepEqual(inputs[0], [9, 'down', { x: 110, y: 58 }]);
+});
+
+test('a hatch part tap refuses an explicit point before aiming or clicking', async () => {
+  const calls = [];
+  const nodes = [{ id: 1, depth: 0, type: 'View', props: { testId: 'panel' } }];
+  const carrier = {
+    host: 'web', browser: 'chrome', launchFacts: launchFacts({}), reset() {}, close() {},
+    async ask(req) {
+      if (req.op === 'tree') return { nodes };
+      if (req.op === 'clock') return { clock: 0 };
+      calls.push(['op', req]);
+      return {};
+    },
+    async input(...args) { calls.push(['input', ...args]); return {}; },
+    async reveal() { calls.push(['reveal']); return { scrolled: false }; },
+  };
+  const s = await open({ reuse: carrier });
+  Object.assign(s, sessionInput(s, { carrier, host: 'web', timing: 'agent', touch: 'agent', app: {} }));
+  for (const at of [[-1, 0], [5, 5]]) {
+    await assert.rejects(
+      () => s.tap('panel/button', { at }),
+      (e) => e.malformed === true && /panel\/button is a part, which the host aims at its middle/.test(e.message),
+    );
+  }
+  assert.deepEqual(calls, []);
 });

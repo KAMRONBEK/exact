@@ -128,6 +128,7 @@ impl<D: DataSource> Host<D> {
             if let Some(entry) = self.presented.get_mut(&view) {
                 if entry.svg[i].take().is_some() {
                     self.row_dirty.node(key);
+                    self.invalidate_svg_hit();
                 }
             }
         }
@@ -166,6 +167,7 @@ impl<D: DataSource> Host<D> {
             .resync_scheme(self.runner.kernel(), &mut self.engine, now, first);
         self.flow_damage.repaint();
         self.retire_paint(retired);
+        self.invalidate_svg_hit();
         self.present();
     }
 
@@ -214,6 +216,7 @@ impl<D: DataSource> Host<D> {
             first,
         ) {
             self.retire_paint(retired);
+            self.invalidate_svg_hit();
             self.present();
         }
         self.flow_damage.repaint();
@@ -235,6 +238,7 @@ impl<D: DataSource> Host<D> {
         ) {
             self.flow_damage.repaint();
             self.retire_paint(retired);
+            self.invalidate_svg_hit();
             self.present();
         }
     }
@@ -314,6 +318,7 @@ impl<D: DataSource> Host<D> {
         let base = self.unpresented(view);
         let entry = self.presented.entry(view).or_insert(base);
         entry.colors.set(property, value);
+        self.invalidate_svg_hit();
         true
     }
 
@@ -406,12 +411,15 @@ impl<D: DataSource> Host<D> {
         self.restated_motion = false;
         // Holds and commits both reconcile reader tracks before publishing.
         let epoch = self.lowered_epoch;
-        // A transition that kept held nodes from a reader layer has ended:
-        // before the frame, so that it presents the nodes that move.
-        if (self.awaited.iter()).any(|&(node, p)| !self.engine.is_active(node, p)) {
+        // A transition or engine-sampled ancestor animation that kept held
+        // nodes from a reader layer has ended: before the frame, so that it
+        // presents the nodes that move.
+        if (self.awaited.iter()).any(|&(node, p)| !self.awaited_active(node, p)) {
             self.relower(std::iter::empty());
         }
-        self.play_transitions();
+        if self.play_transitions() {
+            self.relower(std::iter::empty());
+        }
         let mut presented_changed = false;
         for p in self.engine.frame() {
             if self.present_flight(&p) {
@@ -434,7 +442,7 @@ impl<D: DataSource> Host<D> {
                     } else if let Some(entry) = self.presented.get_mut(&view) {
                         entry.visibility = None;
                     }
-                    self.row_dirty.node(key);
+                    self.row_dirty.inherited(key);
                     self.flow_damage.repaint();
                     self.visibility_generation = self.visibility_generation.wrapping_add(1);
                     presented_changed = true;
@@ -476,8 +484,12 @@ impl<D: DataSource> Host<D> {
                 // A shape's first sample is its committed geometry, which the
                 // paint without one already shows; a repeat changes nothing.
                 let value = p.value.x as f32;
+                let changed = entry.svg[i] != Some(value);
                 presented_changed |= entry.svg[i].is_some_and(|was| was != value);
                 entry.svg[i] = Some(value);
+                if changed {
+                    self.invalidate_svg_hit();
+                }
                 continue;
             }
             presented_changed = true;

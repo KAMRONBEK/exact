@@ -529,6 +529,8 @@ pub(crate) fn stamp_from(path: &str, roots: [PathBuf; 3]) -> Option<crate::picke
         info.st_size as u64,
         info.st_mtime as i64,
         info.st_mtime_nsec as i64,
+        info.st_ctime as i64,
+        info.st_ctime_nsec as i64,
     ))
 }
 

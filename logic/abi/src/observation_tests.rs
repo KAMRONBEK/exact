@@ -1,11 +1,11 @@
-//! Per-key secret read/write observations and bounds across ABI 19.
+//! Per-key secret read/write observations and bounds across the Rust logic ABI.
 
 use super::*;
 
 #[test]
-fn per_key_read_and_write_observations_cross_abi_19_and_ungranted_writes_are_refused() {
-    assert_eq!(ABI, 19);
-    for old in [17u32, 18u32] {
+fn per_key_read_and_write_observations_cross_abi_and_ungranted_writes_are_refused() {
+    assert_eq!(ABI, 20);
+    for old in [17u32, 18u32, 19u32] {
         let mut frame = header(0).into_vec();
         frame[..4].copy_from_slice(&old.to_le_bytes());
         assert!(matches!(reader(&frame), Err(e) if e == "logic ABI version differs"));

@@ -1,5 +1,7 @@
 //! Resource and derive settlement, split from the runner's commit shell.
 
+#[path = "settlement_effects.rs"]
+mod effects;
 #[path = "settlement_work.rs"]
 mod work;
 pub(super) use work::{
@@ -105,6 +107,7 @@ impl<D: DataSource> Runner<D> {
         // A later store pass must keep the first ask's refresh policy and overrun streak.
         let mut refreshing = force.clone();
         let mut retired = super::writes::Retired::new();
+        let mut pass_effects = effects::PassEffects::default();
         let mut passes = 0;
         let mut keep_order = 0usize;
         let mut limit = None;
@@ -234,11 +237,7 @@ impl<D: DataSource> Runner<D> {
                         self.reconciling.retain(|r| *r != i);
                         if self.owned_row(i).is_some() || self.plan.resources[i].owner.is_some() {
                             work.states[slot] = None;
-                            self.resources[i].store_reader = false;
-                            self.resources[i].fact_reader = false;
-                            self.resources[i].ask_fact_reader = false;
-                            self.resources[i].secret_reads = crate::StoreReadSet::None;
-                            self.resources[i].reads_known = false;
+                            self.clear_resource_readers(i);
                         }
                         work.settled_res[slot] = true;
                         work.current_res[slot] = false;
@@ -424,6 +423,8 @@ impl<D: DataSource> Runner<D> {
                         // this pass already, while it was a left element's.
                         for m in added {
                             let m_slot = self.ensure_work(work, m);
+                            force.retain(|r| *r != m);
+                            refreshing.retain(|r| *r != m);
                             work.states[m_slot] = None;
                             work.invalidated[m_slot] = false;
                             work.resources[m_slot] = None;
@@ -435,16 +436,13 @@ impl<D: DataSource> Runner<D> {
                         work.sort_runtime_order();
                         // Refresh each element once; marked in-flight members keep an equal
                         // request's ticket and bypass cache only when the request changes.
-                        if force.contains(&i) {
-                            for &m in &order {
-                                if !refreshing.contains(&m) {
-                                    refreshing.push(m);
-                                    if waiting.binary_search(&m).is_err() {
-                                        force.push(m);
-                                    }
-                                }
-                            }
-                        }
+                        self.propagate_family_refresh(
+                            i,
+                            &order,
+                            waiting,
+                            &mut force,
+                            &mut refreshing,
+                        );
                         leaving.extend(gone);
                         lists.insert(
                             i,
@@ -477,7 +475,7 @@ impl<D: DataSource> Runner<D> {
                         .placeholder
                         .filter(|p| work.resource_changed[p.0 as usize])
                         .and_then(|_| self.placeholder(i, &row, &work.resources[..declared]));
-                    let ready = self.source_ready(self.plan.str(row.source));
+                    let mut ready = self.source_ready(self.plan.str(row.source));
                     // @ref LLP 1161.002 D2 — a closed gate asks nothing.
                     // An instance's request has the gate its frames read.
                     let want = self.owned_row(i).map(|o| o.want.clone());
@@ -543,24 +541,12 @@ impl<D: DataSource> Runner<D> {
                         self.replace_effect(&mut work.effects[slot], idle);
                         work.pending_res[slot] = upload;
                         work.awaiting[slot] = false;
-                        if let Some(waiting) = &mut self.resources[i].waiting {
-                            waiting.slept = true;
-                        }
-                        // A new instance sleeps on the page's answer at the
-                        // arguments it wants, while the boot holds the page's
-                        // answers, as a declared resource does (LLP
-                        // 1035.005.004 D8). Its ask is dropped: a closed gate
-                        // asks nothing. One a host's held geometry brings back
-                        // sleeps on its held state.
-                        let paged = (want.as_ref())
-                            .filter(|_| work.states[slot].is_none())
-                            .and_then(|w| self.seed_member(i, &w.args, None));
-                        self.clear_failed(i);
-                        self.forget_deferred(i);
-                        let kept = work.states[slot]
-                            .take()
-                            .or(paged)
-                            .or_else(|| self.held_state(i));
+                        let kept = pass_effects.closed_state(
+                            self,
+                            i,
+                            &mut work.states[slot],
+                            want.as_ref().map(|w| w.args.as_slice()),
+                        );
                         let state = match kept {
                             Some(mut s) => {
                                 if let Some(v) = updated_placeholder.filter(|_| s.placeholder) {
@@ -645,13 +631,15 @@ impl<D: DataSource> Runner<D> {
                         // its slots existed, kept no arguments to reuse.
                         .filter(|a| a.len() == row.args.len as usize);
                     let evaluated = kept_args.is_none() && want.is_none();
-                    let mut arg_obs =
-                        full_member_family.map(|_| Vec::with_capacity(row.args.len as usize));
+                    let hold_stand_in = ready && !self.data_source_ready();
+                    let mut arg_obs = (full_member_family.is_some() || hold_stand_in)
+                        .then(|| Vec::with_capacity(row.args.len as usize));
                     for (k, a) in row.args.iter().filter(|_| evaluated).enumerate() {
                         let code = self.plan.arg(a).expr;
-                        let observe = full_member_family.is_some_and(|f| {
-                            !self.sites.deps().resource_family_args[f][k].is_constant()
-                        });
+                        let observe = hold_stand_in
+                            || full_member_family.is_some_and(|f| {
+                                !self.sites.deps().resource_family_args[f][k].is_constant()
+                            });
                         let (result, obs) = {
                             let env = self.settle_env(
                                 declared,
@@ -704,23 +692,19 @@ impl<D: DataSource> Runner<D> {
                         args = want.args;
                     }
                     work.resource_args[slot] = args.clone();
-                    // @ref LLP 1048.000 D6 — give an element that a boot from
-                    // a page makes the page's answer at its arguments, and
-                    // what it read, to which its arguments' provenance below
-                    // adds, as to a declared resource's; and one a host's held
-                    // geometry brings back its held state (`measured.rs`).
-                    if work.states[slot].is_none() {
-                        let seeded = self.seed_member(i, &args, Some(&mut force));
-                        work.states[slot] = seeded.or_else(|| self.held_state(i));
-                        if self.resources[i].awaiting {
-                            work.awaiting[slot] = true;
-                            work.pending_res[slot] = true;
-                        }
-                    }
+                    // @ref LLP 1048.000 D6 — give a member or launch owned row
+                    // its page's answer at its arguments, or a held geometry state.
+                    self.seed_work_state(i, slot, launch, &args, &mut force, work);
                     // Store provenance follows the values used to form a
                     // resource query, including through derives. Such a
                     // resource is device data just like a direct reader.
-                    self.resources[i].store_reader |= store_dependent;
+                    if store_dependent && !self.resources[i].store_reader {
+                        self.resources[i].store_reader = true;
+                    }
+                    let obs = evaluated.then_some(arg_obs.as_deref()).flatten();
+                    if hold_stand_in && self.args_read_stand_in(i, obs, work) {
+                        ready = false;
+                    }
                     let forced = force.contains(&i);
                     let refreshed = ordinary != Some(i) && (forced || refreshing.contains(&i));
                     self.forget_refused(i, &args);
@@ -767,6 +751,7 @@ impl<D: DataSource> Runner<D> {
                     // @ref LLP 1027.005 D3/D4 — only a persisted boot seed, or an entry waiting
                     // for its identity, ignores context, and only for known, equal identifying
                     // arguments (`kept_wait`). A refused commit restores `states` and the row.
+                    pass_effects.note_open(self, i);
                     let (kept_seed, hold, kept_slept) = if i < declared {
                         let kept = self.admit_kept(
                             i,
@@ -829,7 +814,7 @@ impl<D: DataSource> Runner<D> {
                         // arguments.
                         .filter(|s| {
                             !(s.value.is_compiled()
-                                && self.secrets_unseen(i, &row, &work.resources[..declared]))
+                                && self.secrets_unseen(i, &row, &work.resources[..declared], ready))
                         })
                         .or_else(|| {
                             work.states[slot]
@@ -881,6 +866,9 @@ impl<D: DataSource> Runner<D> {
                     let mut fault_page = !hold
                         && self.resources[i].fault_row
                         && work.states[slot].as_ref().is_some_and(|s| s.from_page);
+                    let keep_page =
+                        self.keep_page_answer(i, work.states[slot].as_ref(), hold, launch, ready);
+                    let mut from_ledger = false;
                     let value = match reuse {
                         Some(v) => {
                             self.reconciling.retain(|r| *r != i);
@@ -891,11 +879,16 @@ impl<D: DataSource> Runner<D> {
                         None if valid_args
                             && (launch || !ready && self.owned_row(i).is_none())
                             && !(hold && ready && work.states[slot].is_some())
-                            && !fault_page
+                            && !(fault_page || keep_page)
                             && !self.answers_unready(self.plan.str(row.source))
                             && !self.declines_compiled(self.plan.str(row.source))
                             && row.initial.len > 0
-                            && !self.secrets_unseen(i, &row, &work.resources[..declared])
+                            && !self.secrets_unseen(
+                                i,
+                                &row,
+                                &work.resources[..declared],
+                                ready,
+                            )
                             && (!ready
                                 || (!forced
                                     && Value::from_bytes(self.plan.bytes(row.initial_args))
@@ -954,6 +947,7 @@ impl<D: DataSource> Runner<D> {
                                     && !self.answers_unready(self.plan.str(row.source)))
                                     || (self.projecting && work.awaiting[slot]))
                                     && (fault_page
+                                        || keep_page
                                         || self
                                             .placeholder(i, &row, &work.resources[..declared])
                                             .is_some())) =>
@@ -965,7 +959,7 @@ impl<D: DataSource> Runner<D> {
                                     &args,
                                     work.states[slot].as_ref(),
                                     &work.resources[..declared],
-                                    fault_page,
+                                    fault_page || keep_page,
                                     false,
                                 )
                                 .or_else(|| {
@@ -986,8 +980,9 @@ impl<D: DataSource> Runner<D> {
                             work.pending_res[slot] = true;
                             work.awaiting[slot] = true;
                             (placeholder, value_args, answered_for) = (ph, va, af);
-                            origin = 0;
-                            generation = 0;
+                            if !keep_page {
+                                (origin, generation) = (0, 0);
+                            }
                             kept
                         }
                         None => {
@@ -1003,15 +998,18 @@ impl<D: DataSource> Runner<D> {
                             // Asked again in a later pass: an earlier
                             // `Later` answer was never handed out.
                             self.replace_effect(&mut work.effects[slot], RequestEffect::None);
+                            pass_effects.clear_row(i);
                             work.pending_res[slot] = self.resources[i].pending;
                             self.store.take_topics();
                             self.store.take_secret_reads();
                             self.resources[i].ask_fact_reader = false;
                             let reconciling = self.reconciling.contains(&i);
                             self.reconciling.retain(|r| *r != i);
+                            pass_effects.note_inspection(self, i);
                             self.inspect_request(i);
                             // An upload's arguments answer as it ended (D10).
                             let ledger = self.ledger_answer(i, mark.as_ref());
+                            from_ledger = ledger.is_some();
                             let held = ledger.is_none()
                                 && self.faults.source_held(self.plan.str(row.source));
                             let held_at = held
@@ -1057,6 +1055,7 @@ impl<D: DataSource> Runner<D> {
                                         crate::failure::Failure::of(&e),
                                         held_at.filter(|_| valid_args),
                                         &mut keep_order,
+                                        &mut pass_effects,
                                     )?;
                                     force.retain(|forced| *forced != i);
                                     work.effects[slot] = eff;
@@ -1189,6 +1188,7 @@ impl<D: DataSource> Runner<D> {
                                             failure,
                                             held_at,
                                             &mut keep_order,
+                                            &mut pass_effects,
                                         )?;
                                     kept
                                 }
@@ -1239,6 +1239,7 @@ impl<D: DataSource> Runner<D> {
                                                 why,
                                                 held_at,
                                                 &mut keep_order,
+                                                &mut pass_effects,
                                             )?;
                                     }
                                     kept
@@ -1283,8 +1284,10 @@ impl<D: DataSource> Runner<D> {
                                         self.resources[i].ask_fact_reader;
                                     self.resources[i].replay_unsafe = false;
                                     self.note_answered(i);
-                                    self.keep_answer(i, &args, &v);
-                                    origin = self.writes.tick();
+                                    pass_effects.keep_answer(i, args.clone(), v.clone());
+                                    if !from_ledger {
+                                        origin = self.writes.tick();
+                                    }
                                     Held::new(v)
                                 }
                                 Ok(Answer::Later(request)) => {
@@ -1329,6 +1332,7 @@ impl<D: DataSource> Runner<D> {
                                             i,
                                             &row,
                                             &work.resources[..declared],
+                                            ready,
                                         );
                                         if self.waiting_invalidated(i, &row, secrets) {
                                             work.invalidated[slot] = true;
@@ -1392,14 +1396,16 @@ impl<D: DataSource> Runner<D> {
                     let was = work.states[slot]
                         .as_ref()
                         .map_or((kept_slept, 0), |s| (s.slept, s.origin));
-                    let slept = was.0 && was.1 == origin && !placeholder;
+                    let slept = !from_ledger && was.0 && was.1 == origin && !placeholder;
                     // The page's answer (or a fault row's placeholder) stands while
                     // its origin does, as no fresh stand-in.
-                    let from_page = work.states[slot].as_ref().is_some_and(|s| {
-                        s.from_page
-                            && s.origin == origin
-                            && (!placeholder || (s.placeholder && fault_page))
-                    }) && !value.is_compiled();
+                    let from_page = !from_ledger
+                        && !value.is_compiled()
+                        && work.states[slot].as_ref().is_some_and(|s| {
+                            s.from_page
+                                && s.origin == origin
+                                && (!placeholder || (s.placeholder && fault_page))
+                        });
                     let fallback = !reused
                         && (work.adopted[slot]
                             || work.states[slot].is_none() && value.is_compiled());
@@ -1417,6 +1423,7 @@ impl<D: DataSource> Runner<D> {
                         asleep: false,
                         slept,
                     });
+                    pass_effects.note_inspection(self, i);
                     self.inspected_success(i, generation);
                     work.settled_res[slot] = true;
                     work.current_res[slot] =
@@ -1461,6 +1468,8 @@ impl<D: DataSource> Runner<D> {
             // A list's refresh went to its members, and a member that leaves is owed
             // none; what a pass asked of it is never handed out.
             force.retain(|i| !lists.contains_key(i) && !leaving.contains(i));
+            self.reconciling
+                .retain(|i| !lists.contains_key(i) && !leaving.contains(i));
             for &m in &leaving {
                 if let Some(slot) = work.slot(m) {
                     self.replace_effect(&mut work.effects[slot], RequestEffect::None);
@@ -1478,6 +1487,7 @@ impl<D: DataSource> Runner<D> {
                 &retired,
                 force,
                 mutations_unsynced,
+                pass_effects,
             );
             return Ok(());
         }

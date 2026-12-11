@@ -16,7 +16,7 @@ impl<D: DataSource> Runner<D> {
         self.sync_pending_flags();
     }
 
-    fn count_held_reply(&mut self, target: Target) {
+    pub(super) fn count_held_reply(&mut self, target: Target) {
         let name = self.target_name(target);
         match self.held_replies.iter_mut().find(|(n, _)| *n == name) {
             Some((_, count)) => *count += 1,
@@ -161,6 +161,15 @@ impl<D: DataSource> Runner<D> {
             return Ok(None);
         }
         if let Some(message) = self.failed_tickets.remove(&ticket) {
+            // An upload's start (or message) arriving before the retired
+            // executor's failure confirms the upload reached the network (LLP 1016.000 D10).
+            if let Some(p) = self.pending.get_mut(ticket).filter(|p| p.upload) {
+                if matches!(&outcome, Outcome::Message(m) if m.upload_started())
+                    || (p.stream.is_some() && !outcome.messages().is_empty())
+                {
+                    p.sent = true;
+                }
+            }
             let result = self.executor_failed(ticket, message);
             self.data.dropped_reply(&mut self.store, &outcome);
             return result;
@@ -285,6 +294,12 @@ impl<D: DataSource> Runner<D> {
         self.log_outcome(&what, &result, was_poisoned);
         match (self.kept_landing.take(), handles, &result) {
             (Some(kept), handles, Ok(_)) => self.kept_stands(kept, target, handles),
+            (_, Some(handles), Err(e))
+                if e.is_held_at_once()
+                    && self.pending.get(ticket).is_some_and(|p| p.kept.is_some()) =>
+            {
+                self.kept_handles.push((ticket, handles));
+            }
             (_, Some(handles), Err(_)) => self.dispose(handles, "its commit was refused"),
             _ => {}
         }
@@ -297,8 +312,9 @@ impl<D: DataSource> Runner<D> {
             // took trapped in a derive. The failure is in the journal (above);
             // what the host needs now is the commit that takes the target out
             // of `pending`. Admission refusal alone cannot restart a source
-            // whose earlier turns may have written.
-            if self.holds(ticket) {
+            // whose earlier turns may have written. A held at-once refusal
+            // belongs to the hold, not this reader, so propagate it directly.
+            if self.holds(ticket) && !e.is_held_at_once() {
                 // Its own turn over its budget: asked again (`overrun.rs`).
                 if self.hold_overrun_reply(ticket, target, e) {
                     return Ok(None);
@@ -381,7 +397,13 @@ impl<D: DataSource> Runner<D> {
             self.log(sockets::refused(&crate::SocketOrigin::Mapper(name), &why));
         }
         if let (Err(e), true) = (&result, self.holds(ticket)) {
-            return self.release_failed_as_asked(ticket, target, crate::failure::Failure::of(e));
+            if !e.is_held_at_once() {
+                return self.release_failed_as_asked(
+                    ticket,
+                    target,
+                    crate::failure::Failure::of(e),
+                );
+            }
         }
         result.map(Some)
     }
@@ -391,7 +413,9 @@ impl<D: DataSource> Runner<D> {
             let ticket = self
                 .pending
                 .iter()
-                .find(|p| p.source_turn && p.continuation == Some(token))
+                .find(|p| {
+                    p.source_turn && p.continuation == Some(token) && !p.continuation_dispatched
+                })
                 .map(|p| p.ticket);
             if let Some(p) = ticket.and_then(|t| self.pending.get_mut(t)) {
                 debug_assert!(p.worker_revision.is_none());
@@ -402,7 +426,7 @@ impl<D: DataSource> Runner<D> {
 
     pub(super) fn fulfill_inner(
         &mut self,
-        mut p: PendingReq,
+        p: PendingReq,
         outcome: Outcome,
     ) -> Result<CommitReceipt, RunnerError> {
         if self.poisoned {
@@ -417,6 +441,17 @@ impl<D: DataSource> Runner<D> {
             Target::Resource(i) => self.resource_row(i).ty,
             Target::Mutation(m) | Target::Sent(m, _) => self.mutation_row(m).ty,
         };
+        let parsed = self.parse_reply_turn(&p, outcome, message, ty);
+        self.finish_parsed_turn(p, parsed, name, ty, message, turn, messages)
+    }
+
+    pub(super) fn parse_reply_turn(
+        &mut self,
+        p: &PendingReq,
+        outcome: Outcome,
+        message: bool,
+        ty: exact_plan::TypesId,
+    ) -> ParsedTurn {
         self.store.take_topics();
         self.store.take_secret_reads();
         self.store.take_stand_writes();
@@ -460,8 +495,8 @@ impl<D: DataSource> Runner<D> {
             self.fetch_parse(ty, &p.source, outcome).map(Some)
         } else {
             let parsed = match outcome {
-                Outcome::Messages(batch) => self.parse_batch(&p, batch),
-                outcome => self.parse_frame(&p, message, outcome),
+                Outcome::Messages(batch) => self.parse_batch(p, batch),
+                outcome => self.parse_frame(p, message, outcome),
             };
             let parsed = parsed.and_then(|answer| match answer {
                 Some(answer) if p.target.mutation().is_some() => {
@@ -473,21 +508,158 @@ impl<D: DataSource> Runner<D> {
         };
         let worker = self.store.finish_worker_reply(worker);
         self.take_data_logs();
+        let reads = self.take_read_record(obs_before, facts_before);
+        let topics = self.store.take_topics();
+        let stand_writes = self.store.take_stand_writes();
+        let continued = self.store.take_continued();
+        let read_uncommitted = self.store.take_read_uncommitted();
+        let synced = self.store.take_synced();
+        if !message {
+            self.store.take_sockets();
+        }
+        let answer_sockets = self.store.take_answer_sockets();
+        ParsedTurn {
+            parsed,
+            worker,
+            reads,
+            topics,
+            stale_before_parse,
+            module_wait_active,
+            revision_before,
+            writes_before,
+            stand_writes,
+            continued,
+            read_uncommitted,
+            synced,
+            answer_sockets,
+            deferred_writes: None,
+            detached_clean: false,
+        }
+    }
+
+    pub(super) fn take_read_record(
+        &self,
+        obs_before: (usize, usize, usize, usize),
+        facts_before: usize,
+    ) -> Option<ReadRecord> {
+        let (reads, draws, clocks, natives) = self.store.observations();
+        let facts = self.store.fact_reads() - facts_before;
+        let reads = reads - obs_before.0;
+        let clocks = clocks - obs_before.2;
+        if reads == 0 && clocks == 0 {
+            return None;
+        }
+        let secrets = self.store.take_secret_reads();
+        Some(ReadRecord {
+            reads,
+            draws: draws - obs_before.1,
+            clocks,
+            natives: natives - obs_before.3,
+            facts,
+            secrets,
+        })
+    }
+
+    pub(super) fn apply_read_record(&mut self, i: usize, rec: &ReadRecord, set_reply_reader: bool) {
+        debug_assert!(rec.reads >= rec.draws.saturating_add(rec.facts));
+        let first_clock = rec.clocks > 0 && !self.resources[i].clock_reader;
+        let row = &mut self.resources[i];
+        row.store_reader |= rec.reads > 0;
+        row.entropy_reader |= rec.draws > 0;
+        row.ask_fact_reader |= rec.facts > 0;
+        row.clock_reader |= rec.clocks > 0;
+        row.native_caller |= rec.natives > 0;
+        row.secret_reads.merge(&rec.secrets);
+        row.reads_known = true;
+        if let crate::StoreReadSet::Names(names) = &row.secret_reads {
+            debug_assert!(names.len() <= self.store.granted().len());
+        }
+        if first_clock {
+            let source = self.plan.str(self.resource_row(i).source);
+            if !exact_plan::runner_owned_source(source) {
+                let name = self.plan.str(self.resource_row(i).name).to_string();
+                let warning = format!(
+                    "warning [ambient-clock] resource `{name}` read the ambient clock; its answer is excluded from bake and will not auto-refresh on elapsed time (use exactTime or every(...) for reactive time)"
+                );
+                self.log(warning.clone());
+                if !self.bake_warnings.contains(&warning) {
+                    self.bake_warnings.push(warning);
+                }
+            }
+        }
+        if set_reply_reader && rec.reads > 0 {
+            self.module_work.reply_reader = Some((i, rec.secrets.clone()));
+        }
+        self.mark_member_dirty(i);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn finish_parsed_turn(
+        &mut self,
+        mut p: PendingReq,
+        parsed_turn: ParsedTurn,
+        name: String,
+        ty: exact_plan::TypesId,
+        message: bool,
+        turn: bool,
+        messages: u64,
+    ) -> Result<CommitReceipt, RunnerError> {
+        let ParsedTurn {
+            parsed,
+            worker,
+            reads,
+            topics,
+            stale_before_parse,
+            module_wait_active,
+            revision_before,
+            writes_before,
+            stand_writes,
+            continued,
+            read_uncommitted,
+            synced,
+            answer_sockets,
+            deferred_writes,
+            detached_clean,
+        } = parsed_turn;
+        let (revision_before, writes_before, continued) = if let Some(dw) = deferred_writes {
+            let rev_before = self.store.revision();
+            let w_before = self.store.writes().len();
+            if stand_writes {
+                self.store.stand_writes();
+            }
+            let mut cont = None;
+            for (idx, write) in dw.writes.iter().enumerate() {
+                if dw.continued_rel_at == Some(idx) {
+                    cont = Some((self.store.revision(), self.store.writes().len()));
+                    self.store.continue_answer();
+                }
+                let _ = self.store.rewrite(write);
+            }
+            if dw.continued_rel_at == Some(dw.writes.len()) {
+                cont = Some((self.store.revision(), self.store.writes().len()));
+                self.store.continue_answer();
+            }
+            let _ = self.store.take_stand_writes();
+            let _ = self.store.take_continued();
+            let _ = self.store.take_read_uncommitted();
+            (rev_before, w_before, cont)
+        } else if detached_clean {
+            let rev = self.store.revision();
+            let w = self.store.writes().len();
+            (rev, w, continued.map(|_| (rev, w)))
+        } else {
+            (revision_before, writes_before, continued)
+        };
         // What this reply's turn watched joins the resource's topics whatever
         // the reply says: a turn that yields another request (a long native
         // call) watched them as much as the one that answers.
         if let Target::Resource(i) = p.target {
             // A read in a later turn (after an `await`) makes a store reader
             // as one in the first does (LLP 1146 §2.3).
-            if self.store.reads() > obs_before.0 || self.store.clock_reads() > obs_before.2 {
-                let store_read = self.store.reads() > obs_before.0;
-                let secrets = self.note_reads(i, obs_before, facts_before);
-                if store_read {
-                    self.module_work.reply_reader = Some((i, secrets));
-                }
-                self.mark_member_dirty(i);
+            if let Some(rec) = &reads {
+                self.apply_read_record(i, rec, true);
             }
-            for topic in self.store.take_topics() {
+            for topic in topics {
                 if !self.resources[i].watching.contains(&topic) {
                     self.resources[i].watching.push(topic);
                 }
@@ -528,11 +700,10 @@ impl<D: DataSource> Runner<D> {
         // after a refusal (`rewrite_continued`). A name the turn wrote asks
         // its failed readers again, but for what it wrote before that
         // `await`, the asking commit's.
-        let continued = self.store.take_continued();
         let asks_from = continued.map_or(revision_before, |(rev, _)| rev);
         debug_assert!((revision_before..=self.store.revision()).contains(&asks_from));
         let writes_after = self.store.writes().len();
-        let stands_from = match (self.store.take_stand_writes() || p.effects, continued) {
+        let stands_from = match (stand_writes || p.effects, continued) {
             (true, _) => {
                 debug_assert!(self.module_work.standing.is_none());
                 debug_assert!(self.module_work.continued.is_empty());
@@ -541,7 +712,7 @@ impl<D: DataSource> Runner<D> {
             }
             (false, Some((_, at))) => {
                 debug_assert!((writes_before..=writes_after).contains(&at));
-                self.hold_continued(p.target, at);
+                self.hold_continued_with(p.target, at, read_uncommitted);
                 at
             }
             (false, None) => writes_after,
@@ -553,7 +724,6 @@ impl<D: DataSource> Runner<D> {
         // absent name is a write too, though it changes no revision. A lease's
         // sync is not the answer's write: the re-ask syncs again
         // (`Store::sync_leased`).
-        let synced = self.store.take_synced();
         debug_assert!(synced <= writes_after - writes_before);
         let own = writes_after - writes_before - synced;
         let replayable = own == 0 || stands_from == writes_after;
@@ -563,10 +733,7 @@ impl<D: DataSource> Runner<D> {
         }
         // A socket mapper stages for this commit (LLP 1016.000 D7).
         // An answer sends whatever its turn staged (2026-10-18 amendment).
-        if !message {
-            self.store.take_sockets();
-        }
-        self.stage_answer(p.target);
+        self.stage_answer_ops(p.target, answer_sockets);
         self.overrun.replied = matches!(parsed, Err(DataError::Overrun(_))) && replayable;
         if let (Target::Resource(i), Err(DataError::DeferredAtBake { fact, .. }), false) =
             (p.target, &parsed, p.is_replay_unsafe())
@@ -832,7 +999,7 @@ impl<D: DataSource> Runner<D> {
     }
 
     /// The rest of a landing's commit: what it changed settles, then the frame.
-    fn settle_landed(&mut self) -> Result<CommitReceipt, RunnerError> {
+    pub(super) fn settle_landed(&mut self) -> Result<CommitReceipt, RunnerError> {
         self.router_change()
             .and_then(|_| self.settle(false))
             .and_then(|_| self.gate_step())?;
@@ -884,7 +1051,40 @@ impl<D: DataSource> Runner<D> {
     }
 }
 
-fn reply_summary(outcome: &Outcome, timing: Option<crate::CompletionTiming>) -> String {
+#[derive(Clone)]
+pub(super) struct ReadRecord {
+    pub(super) reads: usize,
+    pub(super) draws: usize,
+    pub(super) clocks: usize,
+    pub(super) natives: usize,
+    pub(super) facts: usize,
+    pub(super) secrets: crate::StoreReadSet,
+}
+
+pub(super) struct DeferredStoreWrites {
+    pub(super) writes: Vec<crate::StoreWrite>,
+    pub(super) continued_rel_at: Option<usize>,
+}
+
+pub(super) struct ParsedTurn {
+    pub(super) parsed: Result<Option<Answer>, DataError>,
+    pub(super) worker: Result<(), DataError>,
+    pub(super) reads: Option<ReadRecord>,
+    pub(super) topics: Vec<String>,
+    pub(super) stale_before_parse: bool,
+    pub(super) module_wait_active: bool,
+    pub(super) revision_before: u64,
+    pub(super) writes_before: usize,
+    pub(super) stand_writes: bool,
+    pub(super) continued: Option<(u64, usize)>,
+    pub(super) read_uncommitted: bool,
+    pub(super) synced: usize,
+    pub(super) answer_sockets: Vec<(usize, crate::SocketOp)>,
+    pub(super) deferred_writes: Option<DeferredStoreWrites>,
+    pub(super) detached_clean: bool,
+}
+
+pub(super) fn reply_summary(outcome: &Outcome, timing: Option<crate::CompletionTiming>) -> String {
     let mut summary = outcome.summary();
     if let Some(timing) = timing {
         if timing.cached {

@@ -147,6 +147,19 @@ impl Template {
     }
 
     fn observe(&mut self, args: &[Value]) {
+        if args.len() <= 1 {
+            if let Some((column, arg)) = self.columns.first_mut().zip(args.first()) {
+                if *arg != Value::NoPc {
+                    if column.fixed == Some(Value::NoPc) {
+                        column.fixed = Some(arg.clone());
+                    } else if column.fixed.as_ref() != Some(arg) {
+                        column.fixed = None;
+                    }
+                }
+                column.first = 0;
+            }
+            return;
+        }
         let mut firsts = HashMap::new();
         for (i, (column, arg)) in self.columns.iter_mut().zip(args).enumerate() {
             if *arg != Value::NoPc {
@@ -174,6 +187,7 @@ pub(super) struct Templates {
     bodies: Vec<Template>,
     index: HashMap<Option<Rc<[Part]>>, BodyIds>,
     calls: Vec<Call>,
+    plain_params: HashMap<Box<str>, Rc<[Part]>>,
 }
 
 #[derive(Clone, Copy)]
@@ -394,6 +408,18 @@ impl Templates {
         }
 
         let params: Option<Rc<[Part]>> = params.map(|p| {
+            if !p.contains('\0') {
+                if let Some(cached) = self.plain_params.get(p) {
+                    return Rc::clone(cached);
+                }
+                let built: Rc<[Part]> = if p.is_empty() {
+                    Rc::from([])
+                } else {
+                    Rc::from([Part::Js(p.into())])
+                };
+                self.plain_params.insert(p.into(), Rc::clone(&built));
+                return built;
+            }
             let mut parts = self.parts(p);
             for part in &mut parts {
                 if let Part::Binder(depth, _) = part {

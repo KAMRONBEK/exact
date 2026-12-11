@@ -104,12 +104,13 @@ extension NodeView {
         while let current = view {
             if let node = current as? NodeView {
                 let action = node.style["touch_action"]?.string ?? "auto"
-                if !(action == "auto" || action == "manipulation" || action.hasSuffix("pinch-zoom")) { return false }
+                if !(action == "auto" || action == "manipulation" || action.split(separator: " ").contains("pinch-zoom")) { return false }
             }
             view = current.superview
         }
         return true
     }
+    @objc(gestureRecognizer:shouldRecognizeSimultaneouslyWithGestureRecognizer:)
     package func gestureRecognizer(_ gesture: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
         guard presenter?.transformBindings[id]?.axis == .both else { return false }
         let pair: [UIGestureRecognizer?] = [transformRecognizer, contact?.pinch]

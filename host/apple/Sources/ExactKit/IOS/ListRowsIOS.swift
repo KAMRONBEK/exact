@@ -850,7 +850,7 @@ extension Presenter {
                             || $0.props["id"].map(invoked.contains) == true
                     }
                 }
-            case .destroy, .flow, .animations, .layoutHits, .layoutHitsWithdrawn, .svg:
+            case .destroy, .flow, .animations, .layoutHits, .layoutHitsWithdrawn, .svg, .canvas2d, .surface, .surfaceWork, .table, .fragments:
                 let rejectPrefix = op.op == .destroy
                 if nav { nav = plain(id, rejectPrefix: rejectPrefix, reshapes: op.op == .destroy) }
                 if menu { menu = plain(id, menu: true, rejectPrefix: rejectPrefix) }
@@ -867,9 +867,9 @@ extension Presenter {
                     nav = false; menu = false
                 }
             // Each op kind is named so a new one does not compile until placed.
-            case .roots, .renew, .roles, .surface, .surfaceWork, .command, .hold, .region, .router, .title, .language,
-                 .activity, .auth, .presence, .shareAck, .canvas2d, .heightDrag, .transformDrag, .retireMotion,
-                 .reorder, .exit, .flight, .land, .sticky, .fragments, .table, .sound, .midi:
+            case .roots, .renew, .roles, .command, .hold, .region, .router, .title, .language,
+                 .activity, .auth, .presence, .shareAck, .heightDrag, .transformDrag, .retireMotion,
+                 .reorder, .exit, .flight, .land, .sticky, .sound, .midi:
                 nav = false; menu = false
             }
             return (nav, menu)

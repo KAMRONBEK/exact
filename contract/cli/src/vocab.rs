@@ -45,10 +45,11 @@ pub fn run(args: &[String]) -> ExitCode {
             }
             "--json" => json = true,
             "--all" => all = true,
-            // Vendor-prefixed names and host custom properties also begin with hyphens.
+            // Vendor-prefixed names, host custom properties, and `--`-prefixed concepts also begin with hyphens.
             _ if !arg.starts_with('-')
                 || (arg.len() > 2 && !arg.starts_with("--"))
-                || arg.starts_with(HOST_PREFIX) =>
+                || arg.starts_with(HOST_PREFIX)
+                || concepts::concept(arg).is_some() =>
             {
                 names.push(arg.as_str())
             }
@@ -499,7 +500,7 @@ fn one_text(name: &str, shown: &mut Shown) -> bool {
             println!("  on a sheet route (`navigationPresentation=\"modal\"`), the word of its `navigationDetent` the sheet opens at: `navigationDetent=\"medium large\" navigationInitialDetent=\"large\"` opens tall with a half-height stop below, React Navigation's `sheetInitialDetentIndex`. Unsaid or empty (as `navigationDetent=\"\"` is), the sheet opens at its first, the shortest, as UIKit does. It is read when the sheet's detents are set (when it opens, and when `navigationDetent` changes), so a change to it alone leaves the sheet where it is. Off a route, or as a literal that is not one of the route's words, it is refused; a bound one that names none of the detents iOS kept is journaled (`logs`), and the sheet opens at its first. UIKit's `selectedDetentIdentifier`; hosts whose sheets have one height ignore it");
         }
         if name == "navigationHistory" {
-            println!("  on the navigation root (LLP 1115.000 D5.5), the ways through history it offers now: \"back forward\", the default, offers each wherever the router has somewhere to go; \"back\", \"forward\" or \"none\" withholds the rest. Bind it when the app's own Back and Forward go less far than its router's visits (a palette open over the page, a history it caps, a visit it will not return to). On macOS a way withheld is no two-finger swipe AppKit tracks (so no `historyswipe`), no three-finger swipe, no Go ▸ Back or Forward and no mouse side button; with Back withheld the toolbar's Back is disabled. The web's Back and Forward are the browser's, and other hosts ignore it");
+            println!("  on the navigation root (LLP 1115.000 D5.5), the ways through history it offers now: \"back forward\", the default, offers each wherever the router has somewhere to go; \"back\", \"forward\" or \"none\" withholds the rest. Bind it when the app's own Back and Forward go less far than its router's visits (a palette open over the page, a history it caps, a visit it will not return to). On macOS a way withheld is no two-finger swipe AppKit tracks (so no `historyswipe`), no three-finger swipe, no Go ▸ Back or Forward and no mouse side button; with Back withheld and no Forward ahead, the stack installs no toolbar and adds no Back chevron, while \"forward\" with a visit ahead shows the back/forward group with Back disabled. The web's Back and Forward are the browser's, and other hosts ignore it");
         }
         if name == "-exact-return-presses" {
             println!("  on a container (LLP 1115.000 D7.3). On the Mac, Return presses no focused button: it is a dialog's default button's, as in AppKit, and Space presses the focused one. \"descendants\" asks for Chromium's keys under this node: Return presses the focused button or pressable as Space does, before a dialog's default button, as a focused `<button>` takes Enter on the web. For an app that copies a web app's keys (a port of an Electron app); \"none\", the default, keeps AppKit's rule. The web already presses a focused button on Enter, and other hosts ignore it");
@@ -854,7 +855,7 @@ fn command_text(name: &str) -> String {
         "exitFullscreen" => "; `exitFullscreen()` leaves the session's full-screen window on Windows, macOS and desktop Linux, or the document's full screen on the web. Windows restores the window's previous frame and state. Read the confirmed state from `exactViewport().fullscreen` (LLP 1069.010, LLP 1039 D7)",
         "setLocale" => "; `setLocale(\"de\")` makes the app's `t(…)` texts read the strings table that tag resolves to (the same lookup as the host's locale: `de-AT`, then `de`, then the base), with `lang`, `exactPage().lang` and `exactTime().resolvedLocale`; `dir` and `exactPage().dir` follow that table's script direction except where the host fixes its process direction at launch (such as macOS); `exactTime().locale` and `formatLocale` stay the device's. The choice is kept across launches and read before the first frame; `setLocale(\"\")` forgets it and follows the host's locale again. An app with strings tables only",
         "setRootFontSize" => "; `setRootFontSize(px)` sets CSS's `:root { font-size }`, the size every `rem` follows (px above 0), over the host's own; `setRootFontSize(\"125%\")` sets a percentage of the host's size that keeps following it (Dynamic Type, the browser's setting); `setRootFontSize(\"medium\")` hands it back (LLP 1069.000 D3, LLP 1121 D6)",
-        "scrollBy" => "; `scrollBy(x, y)` scrolls the document viewport (`Window.scrollBy`) and `scrollBy(id, x, y)` scrolls a named container (`Element.scrollBy`), in CSS pixels, clamped to its travel (zero travel moves zero). Both web targets (JS and wasm) and painted hosts (Linux, Android, Windows) run both; macOS, iOS and tvOS run `scrollBy(x, y)`. Terminal (no page scroller) and watchOS refuse `scrollBy(x, y)` at compile time (`lower-scroll-by-host`); watchOS also refuses it in `exact-bake`, and the terminal refuses it at boot. On the web `scrollBy(x, y)` neither follows nor releases a `scroll document` with `scrollFollowEnd` (LLP 1010 §6.5, LLP 1101.004 R3). Terminal runs `scrollBy(id, x, y)`",
+        "scrollBy" => "; `scrollBy(x, y)` scrolls the document viewport (`Window.scrollBy`) and `scrollBy(id, x, y)` scrolls a named container (`Element.scrollBy`), in CSS pixels, clamped to its travel (zero travel moves zero). Both web targets (JS and wasm), painted hosts (Linux, Android, Windows), and macOS, iOS and tvOS run both. Terminal (no page scroller) and watchOS refuse `scrollBy(x, y)` at compile time (`lower-scroll-by-host`); watchOS also refuses it in `exact-bake`, and the terminal refuses it at boot. On the web `scrollBy(x, y)` neither follows nor releases a `scroll document` with `scrollFollowEnd` (LLP 1010 §6.5, LLP 1101.004 R3). Terminal runs `scrollBy(id, x, y)`",
         _ => frames::command(name).or_else(|| window::command(name)).unwrap_or(""),
     };
     format!("host command, an action statement (docs/contract-grammar.md#host-commands){what}")
@@ -937,8 +938,8 @@ const APPEARANCE: &str = "Explicit none on a header or root tablist keeps the au
 
 /// Where an attribute is admitted, if not on every tag.
 fn only_on(name: &str) -> Option<&'static str> {
-    if name == "atoms" || name == "atomFaces" {
-        return Some("a `text` or `textarea` with `markup=\"markdown\"`: `atoms` lists the `atom` kinds it recognizes, `atomFaces` the app's `AtomFace(source, label, icon, title, color, backgroundColor, direction, ariaLabel)` records by each atom's source, a face's colours over its kind's, its direction over its line's and its `ariaLabel` over its label as the accessible name; web, macOS and iOS draw pills, Linux, Windows and Android the source (LLP 1045.000)");
+    if matches!(name, "atoms" | "atomFaces" | "atompress") {
+        return Some("a `text` or `textarea`: `atoms` lists the `atom` kinds it recognizes (default `role=\"button\"`, or `role=\"link\"`, or `role=\"none\"` for a display-only token read once inline with no button stop and no `atompress`), `atomFaces` supplies `AtomFace(source, label, icon, title, color, backgroundColor, direction, ariaLabel)` records by source, and `atompress` handles a press. On the web, macOS, iOS, and tvOS, omit `markup=\"markdown\"` for pills in literal text. With Markdown, web, macOS, iOS, and tvOS draw pills, and Linux, Windows, and Android show the source in the editor (LLP 1045.000)");
     }
     if name == "paragraphDirs" {
         return Some("a `textarea` with `markup=\"markdown\"`: one HTML `dir` word per source line (a Markdown paragraph broken over three source lines takes three), in order, which the web, macOS and iOS draw as that line's base direction; a line past the last word takes the last, so one word sets every line. A list is bound to what the app derives from the value: a literal says one word (`lower-paragraph-dirs-literal`). Words stay with their lines through edits until the app's next words, and a line an edit adds takes the word above it. A line without a word takes the field's `direction`; `auto` is the line's first strong letter outside its syntax and atoms. Linux, Windows and Android show the source as a plain field and ignore it (LLP 1045 D11)");
@@ -1136,6 +1137,9 @@ fn attr_json(name: &str, a: &AttrTarget) -> Value {
     }
     if matches!(name, "reachstart" | "reachend") {
         doc["note"] = vocab::collection_edge_refusal(name).into();
+    }
+    if name == "visiblerangechange" {
+        doc["note"] = notes::note(name).unwrap().into();
     }
     doc
 }

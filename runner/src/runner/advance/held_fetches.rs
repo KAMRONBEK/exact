@@ -35,7 +35,10 @@ impl<D: DataSource> Runner<D> {
         let deadline = original_timeout_ms.map(|ms| self.now_ms + f64::from(ms));
         self.faults
             .count_hold_hit(&rule_prefix, rule_method.as_deref());
-        self.log(format!("fetch held (driver fault): {}", req.request.url));
+        self.log(format!(
+            "fetch held (driver fault): {}",
+            super::super::faults::Faults::log_url(&req.request.url)
+        ));
         self.clock.held_fetches.push(HeldFetch {
             req,
             rule_prefix,
@@ -122,7 +125,7 @@ impl<D: DataSource> Runner<D> {
             self.fault_failed(h.req.ticket);
             self.log(format!(
                 "fetch timed out while held (driver fault): {}",
-                h.req.request.url
+                super::super::faults::Faults::log_url(&h.req.request.url)
             ));
             let outcome = Outcome::Failed {
                 kind: FailureKind::Timeout,
@@ -201,7 +204,7 @@ impl<D: DataSource> Runner<D> {
                     self.fault_failed(h.req.ticket);
                     self.log(format!(
                         "fetch timed out while held (driver fault): {}",
-                        h.req.request.url
+                        super::super::faults::Faults::log_url(&h.req.request.url)
                     ));
                     let outcome = Outcome::Failed {
                         kind: FailureKind::Timeout,

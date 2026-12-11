@@ -619,8 +619,18 @@ On the JS target, a commit's trap refusal or trap poisoning lists up to four
 distinct declared action names in entry order, followed by `…` if more entered.
 A development build also prints the journal line to the browser console for a
 trap refusal, the first poisoning, or a binding that starts trapping; release
-builds keep these lines in the journal only. Copying an unmounted virtual row unsets a trapped binding's projected value
-(journaling it without a console alert) and skips a row whose structure traps.
+builds keep these lines in the journal only. Copying an unmounted virtual row
+unsets a trapped binding's projected value (journaling it without a console
+alert) and skips a row whose structure traps.
+
+The wasm target and the macOS, iOS, tvOS, Linux, Windows and Android hosts also
+write a refused commit, the first poisoning and a binding that starts trapping
+to the browser console, the unified log, stderr or logcat, in every build whose
+bake is not production trust; an Apple release build outside the agent's clock
+starts at its first `perf` ask. watchOS and the terminal host do not. A refusal
+for an event with no handler, an unknown view or an already-poisoned runner
+stays in the journal, and a data or shape reply's refusal is not alerted again
+after its admission alert.
 
 ## Run a terminal app
 
@@ -634,7 +644,9 @@ host. All three take the same command line (LLP 1101.003; `--help` lists it):
 
 - The words are the launch location: a `/…` word is the location itself,
   any other word one path segment, and `--name value` the query parameter
-  `name=value` (`todo /active`, `harness --prompt "why?"`).
+  `name=value` (`todo /active`, `harness --prompt "why?"`). A `--name`
+  written last, or before a host flag (`--json`, `--print`, `-h` …) or `--`,
+  is `name=`; `--name=--json` passes `--json` as the value.
 - With `--print`, `--json`, or a pipe on stdin or stdout, the entry runs
   once: it lays out at `--columns` (else the terminal's width, `$COLUMNS`,
   80), runs until no request is pending, no `after` timer is armed and no
@@ -1044,7 +1056,10 @@ while leaving `/` in the browser), use either:
   and `web` `delegate_permission/common.get_login_creds` statements required by
   `include`-based `asset_statements` in generated and printed `assetlinks.json`
   files. Declare `host.android.certificates` so `sha256_cert_fingerprints` is
-  populated and `.well-known/assetlinks.json` is written on `app.origin`.
+  populated: `.well-known/assetlinks.json` is written to the web build when a
+  credential host matches `app.origin`'s full default-HTTPS origin
+  (`https://<host>`), while external hosts print the
+  `/.well-known/assetlinks.json` file to host there.
 
 Every `pathPrefixes` entry ends with `/` (`/` stands alone for the whole host)
 so Android's `android:pathPrefix` never matches sibling paths such as `/abc`
@@ -1103,11 +1118,13 @@ counterpart. What the launcher's views cannot draw yet (a gradient, a rounded or
 styled border, `clip-path`, an `image`, letter spacing) fails
 the widget's render, which then shows its last good entry. A tap follows the
 entry's `link` (one at the root takes the whole widget), else opens the app, and
-the app asks its widgets to refresh whenever it leaves the foreground. That
-request drops the kept timeline first, so if its refresh fails (offline, say)
-the widget shows the `preview` until a refresh succeeds, never what an account
-signed out of left behind. From Android 16 the widget is not offered on the lock
-screen.
+the app asks its widgets to refresh whenever it leaves the foreground. If the
+app's store or secrets were written since the widget kept its timeline, or the
+count of those writes cannot be read, that request drops the timeline first, so
+if its refresh fails (offline, say) the widget shows the `preview` until a
+refresh succeeds, never what an account signed out of left behind. Otherwise a
+failed refresh keeps the timeline. From Android 16 the widget is not offered on
+the lock screen.
 
 On iOS and macOS, an optional `configuration` lets the person choose in Edit Widget
 (LLP 1126; LLP 1133.023). The
@@ -1642,9 +1659,10 @@ App Group `group.<id>.watchkitapp`; the build names any that is missing.
 An app whose `app.json` declares a `watch` entry (`{"source", "component"}`:
 its own Contract file and root component, LLP 1126.002 D4) runs that entry live
 on the watch. Changing the watch source or one of its Contract imports rebuilds
-the watch plan. The bake refuses what the watch does not draw. An app with none
-opens its complications' placeholders. Add a complication through the watch
-face's editor.
+the watch plan. The bake refuses what the watch does not draw; `contract build`
+of the watch source refuses the same and limits its platform warnings to
+watchOS. An app without a watch entry opens its complications' placeholders.
+Add a complication through the watch face's editor.
 The watch extension keeps the accessory families (`accessoryCircular`,
 `accessoryRectangular`, `accessoryInline`, `accessoryCorner`); iOS drops
 `accessoryCorner`. An optional `watchFamilies` on an entry overrides its watchOS
@@ -2217,6 +2235,7 @@ app's appearance choice to the embedding window or scene).
 | `ExactDialogs` | iOS and tvOS: a `dialog` shown by `showModal()` as UIKit's sheet, or as the author's box when it paints its surface; any `dialog` in the plan links it. On the Mac the core presents a `dialog` | `ExactDialogs.install()` |
 | `ExactSharing` | `share(…)`'s sheet, a link's context-menu Share item, and a received share's claim | `ExactSharing.install()` |
 | `ExactShowFile` | `showFile(path, title=)`'s Quick Look preview (`QuickLook` / `QuickLookUI`) | `ExactShowFile.install()` |
+| `ExactFrameHealth` | Frame health: its collectors, the developer menu's card, its reports and the agent's `perf frames` reads; every composition names it unless app.json turns frame health off | `ExactFrameHealth.install()` |
 
 Development builds log a missing Markdown or drag installation once per session,
 with the product and installation call. Without it, Markdown remains literal
@@ -3050,6 +3069,27 @@ these variables is set.
 absent `android` is `"0"`, so set `"A"` for each platform that takes updates
 before its release build.
 
+For an app with `app.ts`, a signed update at `"A"` carries the compiled Contract
+plan, assets, and the Hermes bytecode module pair (`typescript/app.hbc` and
+`typescript/app.module.json`) on `ios`, `macos` (Developer ID), `android`, and
+`linux`, including mixed apps whose embedded Rust crate (`rustMode` `"off"`) owns
+no Contract sources (LLP 1030.007). Pure-JS/TS edits to `app.ts` and pure-JS npm
+packages imported by it are bundled into that bytecode and ship over the air, as
+do pure-Contract `@exact/*` component libraries whose host capabilities the
+installed binary already links. A new binary is required for any change to
+declared `grants` (the binary checks an exact match), native Swift/Kotlin/Rust
+code, an `@exact/*` package that links native modules, views, permissions,
+entitlements, or unlinked host capabilities, or a change to `deploy.signing.keys`,
+`typescriptRuntime`, or the Hermes bytecode version.
+
+Mac App Store builds (`exact appstore`) unconditionally bake
+`deploy.store.macos = "0"` even when `app.json` sets `"A"` for Developer ID
+builds: [App Review Guideline 2.4.5(iv) and (vii)](https://developer.apple.com/app-store/review/guidelines/#mac-apps)
+forbid Mac App Store apps from downloading additional code or resources or using
+any update mechanism other than the Mac App Store (LLP 1030.005 D3). Developer
+ID macOS builds (`exact release`) keep `deploy.store.macos = "A"` and take
+signed updates.
+
 On a channel shared by several binaries, `push --stream <compat id>` (or
 `EXACT_PUSH_STREAM`) keeps one stream, named by its compatibility id or a
 prefix of it. A prefix that matches no stream or several streams is refused.
@@ -3431,8 +3471,14 @@ and recorded as binary inputs.
 `maximumCallsPerCallGroup`, `supportedHandleTypes` (`generic`, `phoneNumber`,
 `emailAddress`), `ringtoneSound` and `iconTemplateImage`. The build writes them to the
 main iOS/iPadOS bundle only. The grant `device.calls-push` needs `device.calls`
-beside it, names no purpose, signs `aps-environment`, and wakes the app on a VoIP
-push. The bake refuses the grant without a root `callincoming` handler from `@exact/calls`.
+beside it, names no purpose, signs `aps-environment` on iOS, and wakes the app on an
+incoming `exact-call` push (PushKit VoIP push on iOS, high-priority FCM data message on
+Android, sharing the same `exact-call` envelope and `callsPushSubscription()`). On
+Android, when `@exact/push` is also bound its single `PushService` routes `exact-call`
+messages to `@exact/calls`; otherwise `@exact/calls` registers its own messaging service
+and reads `google-services.json` beside `app.json` or at
+`packages["@exact/calls"].android.googleServices`. The bake refuses the grant without a
+root `callincoming` handler from `@exact/calls`.
 
 ### Language and direction on macOS
 
@@ -3523,6 +3569,9 @@ signal ended it. It reports a launch failure and a signal, and for a fatal signa
 names the crash reports it finds.
 A development iOS `--run` reuses the existing simulator build when nothing changed since
 that build, or only the Contract or TypeScript did; `--rebuild` forces a full native build.
+With a Rust data crate (`rust.data`) it also checks that the Contract still generates the
+Rust the build compiled (`shapes.rs`, `modules.rs`): a shape or data-source signature edit
+rebuilds.
 `--pick` chooses a simulator on a TTY, and `--logs` streams the simulator app's logs until
 Ctrl-C. `--logs` needs a simulator `--run`, and `--pick` takes neither `--device` nor `--json`.
 
@@ -3731,7 +3780,7 @@ production bake out of agent mode; a development build, a release build under an
 Seeds are whole numbers from 0 through 2^32 − 1, the range every host draws (LLP 1116.005 D5); an epoch is an ISO date, Unix milliseconds, or `now`: the machine's clock,
 read once by the driver at launch, for a drive against a live backend on real time (`snapback4 dev`). Native carriers pass
 `EXACT_AGENT_SEED`, `EXACT_AGENT_LOCALE`, `EXACT_AGENT_TIME_ZONE` and `EXACT_AGENT_EPOCH`
-(milliseconds), and `EXACT_AGENT_FORMAT_LOCALE` when given; direct agent launches can set these too. Web agent pages accept
+(whole, non-negative Unix milliseconds), and `EXACT_AGENT_FORMAT_LOCALE` when given; direct agent launches can set these too. Web agent pages accept
 `?agent=1&seed=42&locale=fr-CA&timeZone=America/Toronto&epoch=1790000000000` (and `&formatLocale=`).
 `agent` alone, or `agent=` with its empty value, asks for agent mode as `agent=1` does; any other value, `agent=0`
 among them, asks for none, and a production build ignores the parameter (LLP 1069.007 D2).
@@ -3863,12 +3912,26 @@ A `target` finding gives both the tap area and the drawn box. A game's web
 build, or any `--wasm` build, is the wasm target and carries no `check`: `agent web
 check` fails and names `agent ios check`.
 
+`logs` prints the runner's journal lines since the drive's last `logs` (`logs --all`: every
+line it still keeps), then the host's own output; each journal line is stamped with the
+app's clock in milliseconds (`t=0 …`). A commit that stood is one line, such as
+`press view 17 (openStations) → epoch 2 (+115 −0 ~1)`: what committed, the kernel's epoch
+after it, and three counts. `+` is the nodes it created that are live at its end, `−` the
+nodes it destroyed, each node of a removed subtree counted, and `~` the live nodes it
+changed or invalidated (their props, style, children or measured text), created ones not
+counted. A commit the runner refused is `<what> refused: …`. The web's JS target writes no
+line for a commit that stood, and one for a refused commit as `refused <what>: …`.
+
 `perf <target> during "<operation>"`
 reports the work that operation caused in the named subtree. Development measurements
 include virtual-row construction, rebinding and retirement; Apple also counts kernel
 layout API calls and native host work. Read the reported scope and measurement start:
 process-wide native counts can include other sessions, and a reset makes a delta unavailable.
-Missing coverage is not a zero.
+Missing coverage is not a zero. A read lists at most 500 plan sites, the lowest-numbered, and
+walks at most 20,000 views. Past the site bound, `perf during` with no target reports every
+site up to the lowest cut-off of the reads that reached that bound and says which later sites it
+leaves out (`partial:` in its first line); past the walk alone, only `instances` is low. With a
+target, a first read past either bound is refused, naming the bound: name a narrower target.
 
 On Apple, `"perf frames live 500"` observes display-link callbacks for 500 ms without
 advancing or changing the current clock. Its reply identifies scheduling, substitutions
@@ -4361,8 +4424,10 @@ interface. Native `storage.fs` provides byte-oriented files under `app:/data`,
 `app:/cache`, and `app:/tmp`; `storage.sqlite` provides databases, prepared
 statements, and batch transactions. Declare grants such as `fs.read app:/data`,
 `fs.write app:/data`, and `sqlite.open app:/data/notes.db` in `app.ts`’s exported
-`grants` string. The TypeScript module always receives `storage`, including
-if no storage grants are declared. Once storage is available, ungranted
+`grants` string. An `app:/` line names `app:/` itself, or `app:/data`, `app:/cache`,
+`app:/tmp` or a path under one; any other root, such as `app:/notes`, is refused.
+The TypeScript module always receives `storage`, including if no storage grants
+are declared. Once storage is available, ungranted
 operations reject with `Unavailable` and code `denied`, without loading the
 browser storage adapters. A drive without a scratch store still gets `agent`
 for app-storage writes and SQLite, and `ENOENT` for a file read, as an empty store
@@ -4686,7 +4751,11 @@ whose `kind` is `Timeout` (`the request timed out after 10000 ms`). The same
 holds on Apple, Linux, the web's wasm host and the web build. An ordinary
 native GET resolves when its headers arrive, so a deadline that passes
 afterwards rejects the body's read in progress or its next read, not the
-fetch, with kind `Timeout`. A stream (`exactStream`) takes no `exactTimeout`,
+fetch, with kind `Timeout`. A Rust source's request takes
+`Request::timeout(ms)`: when its deadline passes the host cancels it and
+replies `FailureKind::Timeout`, while a request the runner lets go before its
+deadline gets no outcome, so no `Timeout` reaches `parse` and `forgotten` tells
+the source it ended. A stream (`exactStream`) takes no `exactTimeout`,
 except an upload (below). Any other stream stays open as long as the server
 holds it, however quiet it is, as in a browser: no limit of the platform's
 ends it once it is open. Natively a WebSocket has about 10 s to connect and
@@ -5442,8 +5511,9 @@ grant beside this one: see [Push](#push).
   the launcher's count. The status bar's icon is the app's `"monochrome"` icon
   (without one, the platform's generic glyph, and the build says so).
   Android 13 and later ask `POST_NOTIFICATIONS`, which the grant adds to the
-  manifest. There is no badge call (`setAppBadge` refuses
-  `NotSupportedError`; launchers draw their own dot). The app's Kotlin may set
+  manifest. There is no badge call: launchers draw their own dot, so
+  `setAppBadge` and `clearAppBadge` do nothing (the journal says so once, and
+  in data code the call rejects `NotSupportedError`). The app's Kotlin may set
   more on each post through `NotificationsModule.builderHatch`.
 
 On Android, `android.group` is a non-empty string that bundles individual
@@ -5481,8 +5551,8 @@ The agent models the submitted group. A written `android.groupSummary` requires 
 | --- | --- | --- | --- | --- |
 | web | `new Notification` in the page | while the page is open: the web has no trigger that outlives the page | while the page is open | `navigator.setAppBadge` where the browser has it, else `NotSupportedError` |
 | macOS, iOS | `UNUserNotificationCenter`, shown with the app in front too | the system's, delivered with the app closed | warm, or the launch | the Dock tile's label; `setBadgeCount` |
-| Android | `NotificationManager`, shown with the app in front too | an inexact alarm (`setAndAllowWhileIdle`), delivered with the app closed and after a restart, possibly minutes late under Doze; a force stop cancels it until the app's next launch | warm, or the launch | none: `NotSupportedError` |
-| Linux, terminal, tvOS, Windows | no implementation yet: each call is refused `NotSupportedError`, under the agent too, and the status reads `available: false` | | | |
+| Android | `NotificationManager`, shown with the app in front too | an inexact alarm (`setAndAllowWhileIdle`), delivered with the app closed and after a restart, possibly minutes late under Doze; a force stop cancels it until the app's next launch | warm, or the launch | none: the call does nothing |
+| Linux, terminal, tvOS, Windows | no implementation yet: the status reads `available: false`, `requestNotificationPermission` fails `NotSupportedError`, and every other call does nothing (the journal says so once, and in data code the call rejects `NotSupportedError`), under the agent too | | | |
 
 On macOS, system notifications need an app bundle (`bun host/apple/build.mjs
 --bundle`); the bare development executable has no notification centre, so
@@ -5979,8 +6049,8 @@ use startStoreUpdate, completeStoreUpdate, StoreUpdateResult from "@exact/store-
 | Host | Answer |
 | --- | --- |
 | Android | Play Core `app-update:2.1.0`. An install Play did not make (`adb`) answers `available: false` and Play is not asked. An error from Play answers `unknown` with `installErrorCode`. |
-| iOS, macOS | The iTunes Search API lookup for the bundle id in the storefront's country (StoreKit's `Storefront`). Only this platform's record compares: a universal purchase's one record is the iOS binary's, so the Mac answers `unknown` there. A listing above this OS's `minimumOsVersion` is `current`. Play's sends fail `NotSupportedError`. |
-| web, Linux, Windows, tvOS | Declared default: `available: false`, `updateAvailability: "unknown"`; every send fails `NotSupportedError`. |
+| iOS, macOS | The iTunes Search API lookup for the bundle id in the storefront's country (StoreKit's `Storefront`). Only this platform's record compares: a universal purchase's one record is the iOS binary's, so the Mac answers `unknown` there. A listing above this OS's `minimumOsVersion` is `current`. `startStoreUpdate` fails `NotSupportedError`, and `completeStoreUpdate` does nothing (in data code it rejects `NotSupportedError`). |
+| web, Linux, Windows, tvOS | Declared default: `available: false`, `updateAvailability: "unknown"`; `startStoreUpdate` fails `NotSupportedError`, and `openStorePage` and `completeStoreUpdate` do nothing (in data code they reject `NotSupportedError`). |
 
 Under the agent no store is asked: the status is a store install with nothing
 newer, and `prefer extension store-update.storeUpdateStatus={…}` lays the
@@ -6604,9 +6674,23 @@ support it. [Recipe](recipes/displays.md);
 | --- | --- |
 | macOS | `NSScreen.screens` flipped at the primary's top, `visibleFrame` for the work area, `CGDisplayIsBuiltin`, `localizedName`; the pointer from `NSEvent.mouseLocation` |
 | web | the browser's `window.getScreenDetails()` (Chromium on the desktop), `screenschange`, `currentscreenchange`; no pointer (`NotSupportedError`); elsewhere `available: false` |
-| Linux | the one display the host fills: the KMS connector (`label` its name, `isInternal` for eDP, LVDS and DSI) or the headless buffer, at the host's scale; the pointer the host draws |
+| Linux | in a desktop window (Wayland or X11), each monitor winit lists, its work area the whole monitor, with no pointer (`NotSupportedError`); otherwise the one display the host fills (the KMS connector or the headless buffer, at the host's scale) and the pointer the host draws. For monitors and KMS connectors, `label` is the name and `isInternal` is true for eDP, LVDS and DSI |
 | Windows | `EnumDisplayMonitors` and `GetMonitorInfoW` (`rcMonitor`, `rcWork` for the work area), each scale `GetDpiForMonitor`'s times the Text size setting, laid out into CSS pixels as Chromium lays monitors out, so the numbers are a page's in Chrome on the same machine; `label` (the EDID name, else empty) and `isInternal` from `QueryDisplayConfig` (an LVDS or DSI panel is internal here and not in Chrome); the pointer from `GetCursorPos`; `clientRect`, `clientX` and `clientY` from physical pixels over the window's own scale, which the Text size setting does not change. A run with no window (an agent's session) reports the buffer it paints as its one display, as the Linux host does |
 | iPadOS, Android | not built: `NotSupportedError` |
+
+### Name the control at a screen point (`@exact/desktop-accessibility`)
+
+With `device.accessibility`, `elementAtPoint({x, y})` returns the control's
+ARIA role, accessible name, desktop CSS-pixel frame, and owning app on macOS
+and Windows (LLP 1133.025 D1a). Pass `screenX` and `screenY` from the pointer
+as `x` and `y`. Check `accessibilityStatus()` on macOS and call
+`requestAccessibility()` from a foreground button when it reports `prompt`;
+cross-app accessibility requires an unsandboxed macOS build. Windows reports
+`granted` without prompting. Start the lookup from a press in a showing window,
+a registered global shortcut's press, or a global pointer button edge
+(`origin: { input: ["window", "shortcut", "pointer"] }`). See the
+[package](../packages/desktop-accessibility/README.md) for trust, coordinates,
+and agent drive options.
 
 ### Still desktop capture (`@exact/screen-capture`)
 
@@ -7922,37 +8006,41 @@ tag, text directly in a table, a table inside a paragraph, a second `body`,
 text after the body), CDATA, `svg`, `math`, `noscript` and a named character
 reference outside HTML 4's common set. It drops comments, as the other hosts do.
 Windows and a development bake with no target report
-`ClipboardItem.supports("text/html")` as false, and that bake reports
-`supports("image/png")` as false on every host.
+`ClipboardItem.supports("text/html")` as false; `supports("image/png")` is true
+on every target that writes (`macos`, `ios`, `web`, `android`, `windows`) and in
+a targetless development bake.
 
-Android does not write `image/png` or data given as a promise yet
-(expo/exact#1588). A `write` that names `image/png` rejects with
-`NotAllowedError` ("Type image/png not supported on write."), also when its
-data is a promise, and one that gives a promise for text rejects with
-`NotSupportedError`. Both reject when `write` is called, before it takes its
-place, so an earlier write still waiting is not superseded, and nothing is
-awaited. Types are checked across the whole call first, then promises, then
-sizes. `@exact/clipboard` exports `writeSupport()` and its synchronous form
-`writeSupportSync()`, which answer what a write may hold: `{ types, promised }`.
-The synchronous form answers only inside a data answer, on a native host that
-installs a synchronous call (Android, and Apple with an app module); elsewhere
-it throws. A build for one target answers the question when it is built.
-A development build that serves several hosts asks `writeSupportSync()` when
-`write` is called. In a browser, or where the host installs no synchronous
-call (Windows, Linux: the call fails with "NotSupportedError: no app native
-module is installed for native.call"), it refuses nothing. Where it cannot
-ask for any other reason (outside an answer, in background work) or the
-answer is an error, it refuses what Android refuses: promised data and
-`image/png`. On Windows a build for Windows refuses `text/html` by type,
-before its size is checked; a development build serving several hosts lets
-the binding check the size first, and the Windows host then refuses the type. In
-a build for tvOS or Linux, where the package writes nothing, the binding
-checks no types or promises: a `write` within the size bounds rejects
-`NotSupportedError`, as before, and one over them still rejects `DataError`
-before it is sent. A web page whose Trusted
-Types policy blocks HTML parsing needs a browser with `Document.parseHTML`
-to write HTML. Rust struct literals can omit unused clipboard item fields
-with `..Default::default()`.
+Android writes `text/plain`, sanitized `text/html`, sanitized `image/png`
+(served read-only through the host's unexported `Files` provider from a bounded
+8-file / 128 MiB cache in `cacheDir/exact.clipboard`, evicted oldest-first after
+a new image write succeeds; agent sessions keep private images in
+`cacheDir/exact.clipboard.session`), and promised `ClipboardItem` data
+(expo/exact#1588). Admitted package writes, Contract `copyText`, hosted
+`EditText` Copy/Cut, and canvas text-selection Copy share one monotonic write
+sequence: a later admitted write supersedes any earlier pending write with
+`AbortError` (even if its data promise never settles), while a refused call
+(such as a tool/wake origin, an ungranted `app:/` path, an unsupported type, an
+oversized payload, or a read-only/password/empty-selection field copy/cut) takes
+no place and supersedes nothing. `@exact/clipboard` exports `writeSupport()` and
+its synchronous form `writeSupportSync()`, which answer what a write may hold:
+`{ types, promised }`. The synchronous form answers only inside a data answer,
+on a native host that installs a synchronous call (Android, and Apple with an
+app module); elsewhere it throws. A build for one target answers the question
+when it is built. A development build that serves several hosts asks
+`writeSupportSync()` when `write` is called. In a browser, or where the host
+installs no synchronous call (Windows, Linux: the call fails with
+"NotSupportedError: no app native module is installed for native.call"), it
+refuses nothing. Where it cannot ask for any other reason (outside an answer, in
+background work) or the answer is an error, it falls back to the intersection
+admitted by the source's implementation targets. On Windows a build for Windows
+refuses `text/html` by type, before its size is checked; a development build
+serving several hosts lets the binding check the size first, and the Windows
+host then refuses the type. In a build for tvOS or Linux, where the package
+writes nothing, the binding checks no types or promises: a `write` within the
+size bounds rejects `NotSupportedError`, as before, and one over them still
+rejects `DataError` before it is sent. A web page whose Trusted Types policy
+blocks HTML parsing needs a browser with `Document.parseHTML` to write HTML.
+Rust struct literals can omit unused clipboard item fields with `..Default::default()`.
 
 On iOS, pass UIKit's write options in an optional second argument. Each
 applies to the entire item, including its plain-text fallback.
@@ -8498,9 +8586,9 @@ No hatch runs before first pixel. A node's end runs while its view is still
 there, so take back there whatever the hatch added. On iOS a hatched node is a
 view of its own and its list row is not reused unless the hatch sets
 `element.reusable`; `logs` says what each word gives up. On the Mac a row that
-leaves a virtualized list's window can be rebound to the item the list needs
-next (LLP 1078): its hatched node hears `ended`, then `built` for the new item,
-as a new node would.
+leaves a virtualized list's window, or whose item the data took out, can be
+rebound to the item the list needs next (LLP 1078): its hatched node hears
+`ended`, then `built` for the new item, as a new node would.
 
 **Into Contract only as a person could.** A handle acts on an authored node:
 `click()`, `focus()`, `blur()`, and `input(text)`, which replaces a text
@@ -8573,8 +8661,8 @@ A data crate answers the view's sources in Rust instead of `app.ts`: an app's
 | `query(source, args)` | Synchronous default for `answer`: no I/O, no `Store`. `answer` delegates here unless overridden; a source that overrides `answer` bypasses `query` at bake, `render=build` and run time. `Err(DataError::Unavailable(…))` leaves the resource unbaked; every host asks again at launch. |
 | `answer(store, source, args)` | Asked at bake, `render=build` and run time: `Answer::Now(value)` to answer immediately (baked into the plan at build), or `Answer::Later(request)` for the host to run (storage, `fetch`). The default calls `query`. At bake, `Answer::Later` leaves the resource unbaked; during `render=build`, the build runs `Answer::Later` requests (resolving relative URLs against the document's effective HTML base and `app.origin`; without an origin, a relative request fails and reaches `parse`). To bake compiled data and refresh it from the network once open, answer with the compiled value initially (or fall back to it in `parse` when a request fails) and refresh the resource from a task. A resource left unbaked is asked at boot, before the host has started storage. There `Err(DataError::Unavailable(…))`, `UnknownSource`, `BadArguments` or `Interface` refuses the boot: the app does not start (the agent says `the app booted with an error`; a release build shows no view). On a resource with something to show (its type's zero, or a declared placeholder), `Failed(code, …)` boots with the resource failed (`failure(x)`); `DeferredAtBake` and `Answer::Later` boot with it pending; `Overrun` boots with it pending and asks again twice, at 250 ms and 1 s, and a third fails the resource while the app runs on; an `answer` that wrote the store fails it at once, since asking again would write again. An `else source()` must answer synchronously. The view shows the type's zero while an unbaked placeholder loads its source, waits for its worker turn, or waits for a device fact; `Failed`, `Overrun`, `Answer::Later`, and other `DeferredAtBake` errors refuse the placeholder. On the web's JS target the page loads a Rust module after its first frame, so the build asks a fresh module session for `/`, each static client route, any client-rendered `notfound` route, and each supported locale table in release, the dev loop and tests (passing the build's `production`, `version`, and `buildNumber` delivery facts): what it answers now is in each baked route's first frame (matched on baked routes by evaluated arguments, while `out/app.plan` and the JS server bundle stay unbaked so `render=build` and `render=request` evaluate live). Unmatched routes, answers that vary for the same arguments across launches, store-writing `else` rows, and `else` rows beside a Rust resource receiving a device-specific launch input or another Rust store reader wait for the module and run all fallbacks live in dependency order; on an unawaited launch, a browser-evaluated argument that misses the baked table on a required fallback or a preceding Rust call defers mounting and re-runs live once the module loads. Optional bakes with no Rust `else source()` row fall back to the unbaked plan if the pass bound or web-bake deadline is exceeded. A Rust-owned `else source()` row the build cannot answer deterministically on any route or locale (`Answer::Later`, an error, or an answer tainted by the ambient clock or randomness) fails the build. Beside `app.ts`, the page already loads the Rust module before mounting, so Rust-owned `else source()` rows are validated through both providers at build and executed live against the provider at launch while `app.ts` answers remain live in the page. A source that needs storage answers `Answer::Later` and finishes in `parse`. |
 | `parse(store, source, args, outcome)` | What the host brought back for that request: answer, or hand back one more request. |
-| `answer_for(target, store, source, args)` / `parse_for(target, store, source, args, outcome)` | Target-aware forms of `answer` and `parse`; their defaults delegate to `answer` and `parse`. Every resource, mutation and parallel send carries its `Target` (`Resource(i)`, `Mutation(i)` or `Sent(i, n)`) on native hosts (linked and replaced modules), the web `--wasm` host, the Rust renderer and the web JS target (development and production builds). Native-module `tool:` callbacks, widget snapshot refreshes and Rust-renderer `pages=` route enumeration call untargeted `answer`/`parse`. Each target names one row (or one parallel send), not an individual call: key a parked call by `store.call()`, the host's per-call id (monotonic across the runner or page, preserved through every `parse_for` and `parse_fetch_for` of the call, updated to the newer call's id when a request is kept, restored on a refused commit, and `None` in an untargeted `answer` and in `dispatch` — save `store.call()` beside the token in `answer_for` or `parse_for`, where the token is handed out). |
-| `forgotten(store, in_flight)` | Called after a commit that drops an in-flight request (newer arguments, an immediate answer, a mutation assignment, a retired component or list member, or a refused commit), listing the `InFlight` requests still held so a source can drop parked state for anything else. Called on hosts that run the source in process (linked native hosts, the web `--wasm` host and the Rust renderer); not called across the replaced-module byte seam (`exact-logic` live updates or the web JS target). |
+| `answer_for(target, store, source, args)` / `parse_for(target, store, source, args, outcome)` | Target-aware forms of `answer` and `parse`; their defaults delegate to `answer` and `parse`. Every resource, mutation and parallel send carries its `Target` (`Resource(i)`, `Mutation(i)` or `Sent(i, n)`) on native hosts (linked and replaced modules), the web `--wasm` host, the Rust renderer and the web JS target (development and production builds). Native-module `tool:` callbacks, widget snapshot refreshes and Rust-renderer `pages=` route enumeration call untargeted `answer`/`parse`. Each target names one row (or one parallel send), not an individual call: key a parked call by `store.call()`, the host's per-call id (monotonic across the runner or page, preserved through `dispatch`, `parse_for`, and `parse_fetch_for` of the call, updated to the newer call's id when a request is kept, restored on a refused commit, and `None` in an untargeted `answer`, background work, or kept-reply delivery). |
+| `forgotten(store, in_flight)` | Called after a commit that drops an in-flight request (newer arguments, equal-argument `refresh`, a newer send of a plain mutation that is neither `queue` nor `parallel`, a kept request that moved to a newer call id, an immediate answer, a mutation assignment, a retired component or list member, poison, or a refused commit), listing each surviving `InFlight` request (including its host per-call id, `InFlight::call`) so a source can drop parked state for every ended call. Delivered across all executors: in-process hosts (linked native hosts, the web `--wasm` host and the Rust renderer), replaced Rust modules (`exact-logic` native and Wasm via Logic ABI op 6), worker-placed and mixed wrappers (`Placed`/`Mixed`), and the web JS target. |
 | `changes(changed)` | Receives an `exact_runner::Changed` handle once the host installs a wake on the runner (LLP 1016.002). Keep the handle and call `changed.topic("...")` from any thread when background data changes; every resource whose last `answer` or `parse` called `store.observe_topic("...")` with that topic is asked again on the host's next pump, coalescing bursts and deferring an in-flight request's re-ask until its reply lands. Announcements after the runner closes or replaces its listener are silent no-ops. Leave `native()` as `None`; `native()` is reserved for TypeScript/host native modules. |
 | `app_id()` | The app's identity, which names its storage: `com.example.my-app-3f9a2c` (`exact new` writes the name and six random hex digits), or for a game `com.exact.<Game::ID>` unless its app.json names one. A source that names none takes app.json's `app.id` in the app's build, so its storage (`app:/data`, kept answers, `persist` states, an agent drive's `--storage`) is the app's; one that names its own keeps it, so write the same id as app.json or leave it out. |
 | `grants()` | One grant per line, the lines `app.ts`'s `grants` takes (`net.fetch …`, `sqlite.open …`, `fs.read …`). |
@@ -8631,6 +8719,23 @@ the starter's source (the view's shapes are generated into it by `contract rust`
 `rust.data.packages`, optional, is an array of native module packages (`["@exact/clipboard"]`) that the data crate
 calls directly when neither Contract nor `app.ts` imports them. Host builds link the listed packages, and a name that
 does not resolve to a module package is refused with `app-rust-data-package`.
+
+On Apple, an app build, its shared `ExactCore` framework and its XCTest runs
+also link each system framework and library that the data crate or a
+dependency links, with
+`#[link(name = "SystemConfiguration", kind = "framework")]` or a build script's
+`cargo:rustc-link-lib=framework=SystemConfiguration`, so the app declares none
+of them. A static-archive `--embed` output ships `lib<crate>.a` without these
+link flags, and `capabilities.json` does not list them: the target that embeds
+it links them itself (`receipt.json` lists them under `build.nativeLibs`). A
+framework reserved for an Exact module still fails an app build unless the app
+links that module: PhotosUI, AuthenticationServices, SwiftUI (`ExactNumerals`
+or `ExactTips`, on the Mac only `ExactTips`), TipKit, QuickLook, QuickLookUI,
+CallKit and PushKit. WidgetKit and ActivityKit fail outside a widget gallery
+build (`--widget-gallery` or `EXACT_WIDGET_GALLERY=1`, never in a production or
+tvOS build), which also allows SwiftUI, and SafariServices outside an iOS
+device app executable. In the shared `ExactCore` framework (apps with widgets,
+Live Activities, or a watch app), all eleven fail.
 
 `cargo test`, `cargo clippy` and rust-analyzer work in `data/` once a verb has written `.exact/shells/`
 (`bun exact.mjs lock` writes it): exact2 also writes `rust-toolchain.toml` and `.cargo/config.toml`
@@ -8692,6 +8797,101 @@ For custom generation,
 pass to `contract::rust`; the names are compiler metadata, outside the binary
 plan. Scoped names such as `Point__exact` become `PointExact`.
 `Value::Number`, `Value::str`, `Value::Bool` and `Value::list` are the rest.
+
+### Slow answers
+
+A Rust source's `answer` and `parse` (and their `_for` forms; a mutation's `send` is an
+`answer`) run on the runner's thread, which the app's frames and input wait on, and
+nothing else runs there until each returns. Unlike a TypeScript turn, a linked Rust call
+has no time budget and is never refused for its length. A development build on a native
+host times each resource or mutation `answer` and `parse` call after boot, and journals
+one that held the thread past 100 ms, a TypeScript turn's default budget, in exact-js's
+words for such a turn (`agent … logs` reads it):
+
+```
+a data turn held the UI thread 152 ms: `rows`
+```
+
+A production build times nothing, and neither build times a tool's handler or a
+snapshot refresh. Work that can take that long belongs on the host's I/O worker:
+`answer` returns a continuation, `continuation` hands the host the work, and what the
+work returns reaches `parse` as the outcome:
+
+```rust
+use exact_runner::{Answer, DataError, DataSource, HostWork, Outcome, Request, Store, Value};
+use std::collections::HashMap;
+
+#[derive(Default)]
+pub struct Rows {
+    next: u64,
+    // What each handed-out continuation will work on. A `Value` is not `Send`.
+    asked: HashMap<u64, String>,
+}
+
+impl HostWork for Rows {}
+
+impl DataSource for Rows {
+    fn query(&mut self, source: &str, _: &[Value]) -> Result<Value, DataError> {
+        Err(DataError::Unavailable(format!("`{source}` answers on the host's worker")))
+    }
+
+    fn answer(&mut self, _: &mut Store, _: &str, args: &[Value]) -> Result<Answer, DataError> {
+        let filter = args.first().and_then(Value::as_str).unwrap_or_default();
+        self.next += 1;
+        self.asked.insert(self.next, filter.to_owned());
+        Ok(Answer::Later(Request::continuation::<Self>(self.next)))
+    }
+
+    // Called on the runner's thread; the closure runs on the host's I/O worker, owns what
+    // it needs, and holds no `Store`.
+    fn continuation(&mut self, token: u64) -> Option<Box<dyn FnOnce() -> Outcome + Send>> {
+        let filter = self.asked.remove(&token)?;
+        Some(Box::new(move || Outcome::Storage(build_rows(&filter))))
+    }
+
+    // A refused commit never dispatches the continuation it handed out.
+    fn discard(&mut self, token: u64) {
+        self.asked.remove(&token);
+    }
+
+    fn parse(&mut self, _: &mut Store, _: &str, _: &[Value], outcome: Outcome) -> Result<Answer, DataError> {
+        match outcome {
+            Outcome::Storage(bytes) => Ok(Answer::Now(decode_rows(&bytes)?)),
+            other => Err(DataError::Unavailable(format!("{other:?}"))),
+        }
+    }
+}
+```
+
+`parse` runs on the runner's thread again, so keep it to decoding. Continuations stay in
+order on one lane unless one opts out with `.independent(…)`
+([What a data module can use](#what-a-data-module-can-use)). Only a native host's linked
+source hands them out: a replaced module (after a Rust edit in development, or a Rust
+update) and the web refuse them, and there a source chains host requests instead
+([recipe](recipes/web-rust-data.md)).
+
+In an app whose data is all Rust (`exact new --rust`), the source can instead run on a thread
+of its own: `"rust": { "placement": "worker" }` in app.json
+([placement](#bake-and-deliver-a-typescript-module)). Its `answer`, `parse` and a continuation
+like the one above then all run on that thread, and the journal names none of them as holding
+the UI thread. The input that asked commits without waiting for them; each answer lands later,
+in a commit of its own, and until then the view shows the previous answer. Store writes and
+reads work as they do on the runner's thread. The source must be `Send`: one that holds an `Rc`
+fails to compile, with `` `Rc<()>` cannot be sent between threads safely ``, required by a bound
+in `Placed::<D>::new`. It cannot open a [two-way socket](#a-two-way-socket): the request fails
+with `Request::socket is unavailable in a worker-placed source; place it on main`. An app that
+names a Rust update module (`rust.module`) must also turn Rust updates off (`"mode": "off"`): a
+build that would carry them refuses the placement in the host's build script, here a Linux
+development build:
+
+```
+rust.placement worker with Rust updates (rust mode native): an update module runs inline, so its placement would be lost. Set rust.placement to main, or turn Rust updates off
+```
+
+Use a continuation for a few slow calls in a source whose other calls are quick: the quick
+calls still answer in the commit of the input that asked, and the source need not be `Send`.
+Use worker placement when most of a source's calls are slow, or its slow work cannot be split
+off into a closure.
 
 ### GPU device requirements
 
@@ -9353,6 +9553,15 @@ its geometric window reaches the first or last supplied row. With fixed content,
 the edge is the lead's start or the trail's end. An empty data collection fires
 neither event. A plain list lays out all its children and has no collection window;
 the Contract compiler refuses either handler there, on every target.
+
+`visiblerangechange` also belongs only to `list virtualized=true` with one direct
+keyed `for`. Its action receives `(start: number, end: number)`, the half-open
+0-based range of rows in the `for` that intersect the list's visible viewport
+(`rows.slice(start, end)`), excluding overscan, `keep-mounted` rows and fixed
+lead/trail content. It fires once when the list first has a port (`(0, 0)` when
+empty or when no data row intersects the viewport), then only when `(start, end)`
+changes on scroll, resize, row measurement or data change; scrolling within one
+row calls nothing.
 
 In a list with no fixed content, a loading or start-of-thread notice can be
 one more item of the `for`'s list, put first by a `derive`. The `for`'s root

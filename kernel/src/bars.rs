@@ -160,6 +160,10 @@ pub mod fact {
     /// The host mirror's bit for a button `visibility` hides whole
     /// (CSS 2.2 §11.2). The bar shows no item for it.
     pub const UNSEEN: u32 = 1 << 21;
+    /// Document metadata (`head`, LLP 1048.003 D1): skipped when reading a
+    /// route's children or walking its header, as on the web where it is no
+    /// element.
+    pub const HEAD: u32 = 1 << 22;
     /// A site's `nav`, including one inside a menu.
     pub const NAV: u32 = 1 << 13;
     /// An `href` or `role="link"`.
@@ -220,6 +224,7 @@ pub mod fact {
                     && props.bool(PropId::Disabled) == Some(true),
                 DISABLED,
             ),
+            (node.node_type.is_metadata(), HEAD),
             (
                 node.node_type == NodeType::Pressable
                     || (node.node_type == NodeType::Control
@@ -341,18 +346,20 @@ impl Bar {
 }
 
 /// What the walk leaves out with all it holds: a `popover` or `dialog`
-/// written in the header, whose content is the top layer's, and a node
-/// that is `display: none`, which the web does not show. `UNSEEN` only
-/// removes a button's own item, not any other bar part.
-const UNSHOWN: u32 = fact::LAYER | fact::HIDDEN;
+/// written in the header, whose content is the top layer's, a node that is
+/// `display: none`, which the web does not show, and `head` metadata.
+/// `UNSEEN` only removes a button's own item, not any other bar part.
+const UNSHOWN: u32 = fact::LAYER | fact::HIDDEN | fact::HEAD;
 
 /// Whether any node under `node` has one of `facts`, leaving out what
-/// `walk` leaves out: a button wrapping a popover's heading is an item, not
-/// the title's tap.
+/// `walk` leaves out and stopping at a `tablist` or `search`, which `walk`
+/// never enters: a heading inside a popover or a tablist is not the bar's.
 fn holds<T: Tree>(tree: &T, node: T::Node, facts: u32) -> bool {
     tree.children(node).into_iter().any(|child| {
         let own = tree.facts(child);
-        own & UNSHOWN == 0 && (own & facts != 0 || holds(tree, child, facts))
+        own & UNSHOWN == 0
+            && (own & facts != 0
+                || (own & (fact::SEARCH | fact::TABLIST) == 0 && holds(tree, child, facts)))
     })
 }
 
@@ -492,7 +499,10 @@ pub fn header_shape<T: Tree>(
     route: T::Node,
     back_is_platforms: bool,
 ) -> Option<HeaderShape<T::Node>> {
-    let header = tree.children(route).into_iter().next()?;
+    let header = tree
+        .children(route)
+        .into_iter()
+        .find(|&child| tree.facts(child) & fact::HEAD == 0)?;
     if tree.facts(header) & fact::HEADER == 0 {
         return None;
     }
@@ -567,10 +577,10 @@ pub fn header_bar<T: Tree>(
         .filter(|shape| tree.facts(shape.header) & (fact::HIDDEN | fact::AUTHORED) == 0)
 }
 
-/// A host's own mirror of a route, as words: the route, then the subtree of
-/// its first child, in preorder, two words a node (its facts, the count of
-/// its children). The route's other children are left out: the rule reads
-/// none of them.
+/// A host's own mirror of a route, as words: the route, then its leading
+/// metadata (`head`) and first shown child's subtree, in preorder, two words
+/// a node (its facts, the count of its children). The route's other children
+/// are left out: the rule reads none of them.
 struct Words {
     facts: Vec<u32>,
     children: Vec<Vec<u32>>,

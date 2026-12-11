@@ -809,3 +809,99 @@ component Child
         r.refresh_next
     );
 }
+
+#[test]
+fn owned_task_gate_and_key_may_read_cached_child_derive() {
+    let src = r#"component App
+  state open = false
+  action show
+    open = true
+  view
+    column
+      button press=show testId="show"
+        text "Show"
+      if open
+        Detail(active=true)
+
+component Detail
+  props
+    active: bool
+  state ticks = 0
+  derive shouldPoll = active and ticks == 0
+  derive pollKey = `${ticks}:${shouldPoll}`
+  task poll when shouldPoll key=pollKey
+    after(50, bump)
+  action bump
+    ticks = ticks + 1
+  view
+    text `${ticks}` testId="ticks"
+"#;
+    let plan = contract::compile(src).unwrap();
+    let mut r = Runner::boot(
+        plan,
+        Data::default(),
+        Kernel::with_monospace(),
+        Default::default(),
+        "/",
+    )
+    .unwrap();
+    r.act("show", vec![]).unwrap();
+    let armed = r.timers.iter().any(|t| t.owner.is_some() && t.armed);
+    assert!(
+        armed,
+        "child task gated on cached derive should arm without borrowing panic"
+    );
+    r.advance(60.0).unwrap();
+    let kernel = r.kernel();
+    let key = kernel.find_first_by_test_id("ticks").unwrap();
+    let node = kernel.node_by_key(key).unwrap();
+    assert_eq!(node.props.str(exact_kernel::PropId::Text), Some("1"));
+}
+
+#[test]
+fn unchanged_owned_rows_skip_resource_checkpoint_copies() {
+    let mut rows = String::new();
+    for i in 0..32 {
+        rows.push_str(&format!("      Row(id={i})\n"));
+    }
+    let src = format!(
+        r#"component App
+  state count = 0
+  action bump
+    count = count + 1
+  view
+    column
+      text `${{count}}` testId="count"
+{rows}
+component Row
+  props
+    id: number
+  resource value = mirror(id) as shape number
+  task tick mount
+    every(1000, noop)
+  action noop
+    let _ = id
+  view
+    text `${{value}}`
+"#
+    );
+    let plan = contract::compile(&src).unwrap();
+    let mut r = Runner::boot(
+        plan,
+        Data::default(),
+        Kernel::with_monospace(),
+        Default::default(),
+        "/",
+    )
+    .unwrap();
+    // Commit an unrelated root state write: all 32 owned resource rows are unchanged,
+    // so `reconcile_owned` must not trigger any `ResourceTable` undo-log copies.
+    r.act("bump", vec![]).unwrap();
+    super::each::scale_tests::reset_work();
+    r.act("bump", vec![]).unwrap();
+    let copies = super::each::scale_tests::take_checkpoint_copies();
+    assert_eq!(
+        copies, 0,
+        "unchanged owned resource rows should trigger 0 checkpoint copies, got {copies}"
+    );
+}

@@ -71,23 +71,36 @@ impl Painter {
                 exact_kernel::text::Markup::from_prop(node.props.str(PropId::Markup)),
             )
         };
+        let has_inline_text = node.props.str(PropId::Text).is_none()
+            && node.children().iter().any(|&c| {
+                kernel
+                    .node(c)
+                    .is_some_and(|n| n.node_type == NodeType::Text && n.is_shown_run())
+            });
         let paragraph = if let Some(stamp) = node.paragraph_stamp() {
             // @ref LLP 1043.000 §3 D7 — ordinary text takes the same
             // retained identity path; flow only adds exclusion geometry.
-            self.text.borrow_mut().flow_identified(
+            let shapes: Vec<_> = node
+                .flow_shapes()
+                .iter()
+                .map(|s| s.translate(-geometry.inset.0, -geometry.inset.1))
+                .collect();
+            let mut text = self.text.borrow_mut();
+            text.flow_identified(
                 &stamp,
                 width,
-                &node
-                    .flow_shapes()
-                    .iter()
-                    .map(|s| s.translate(-geometry.inset.0, -geometry.inset.1))
-                    .collect::<Vec<_>>(),
+                &shapes,
                 self.accepted_text.get(&node.key),
-                build,
+                &build,
             )
+            .or_else(|| {
+                has_inline_text
+                    .then(|| text.empty_paragraph_identified(&stamp, Some(width), &build))
+            })
         } else {
             let spec = build();
-            (!spec.is_empty()).then(|| self.text.borrow_mut().paragraph(&spec, Some(width)))
+            (!spec.is_empty() || has_inline_text)
+                .then(|| self.text.borrow_mut().paragraph(&spec, Some(width)))
         };
         let paragraph = paragraph?;
         let mut palette = Vec::new();
@@ -401,12 +414,30 @@ fn fragment_point(b: &PaintedBox, x: f32, y: f32) -> Option<(f32, f32)> {
     Some((x - tx, y - ty))
 }
 
+/// Resolve `node`'s painted hit slop once at paint time, `None` when zero.
+pub(super) fn node_hit_slop(kernel: &Kernel, node: &NodeRef<'_>) -> Option<Box<[f32; 4]>> {
+    if !node.style.may_have_hit_slop() {
+        return None;
+    }
+    let slop = node.style.hit_slop(&kernel.env_of(node.id));
+    (slop[0] + slop[1] + slop[2] + slop[3] > 0.0).then(|| Box::new(slop))
+}
+
 /// Whether a point outside a painted box is in its hit slop
 /// (`StyleProps::hit_slop`, Charlie, 2026-11-10): the box's own rectangle
 /// grown in its own space, under the clips it was painted with. A box placed
 /// by a perspective takes none.
 pub(crate) fn slop_hits(kernel: &Kernel, b: &PaintedBox, x: f32, y: f32) -> bool {
     slopped(kernel, b).is_some_and(|b| b.contains(x, y))
+}
+
+/// Whether a point is in `b`'s acknowledged-frame painted hit slop without
+/// reading the live kernel.
+pub(crate) fn painted_slop_hits(b: &PaintedBox, x: f32, y: f32) -> bool {
+    let Some(&slop) = b.hit_slop.as_deref() else {
+        return false;
+    };
+    slopped_by(b, slop).is_some_and(|b| b.contains(x, y))
 }
 
 /// Where `b`'s hit slop takes hits, before its clips; none without slop.
@@ -440,7 +471,11 @@ fn slopped(kernel: &Kernel, b: &PaintedBox) -> Option<PaintedBox> {
     if !node.style.may_have_hit_slop() {
         return None;
     }
-    let [t, r, bottom, l] = node.style.hit_slop(&kernel.env_of(node.id));
+    let slop = node.style.hit_slop(&kernel.env_of(node.id));
+    slopped_by(b, slop)
+}
+
+fn slopped_by(b: &PaintedBox, [t, r, bottom, l]: [f32; 4]) -> Option<PaintedBox> {
     if t + r + bottom + l <= 0.0 {
         return None;
     }

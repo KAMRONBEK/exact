@@ -200,7 +200,7 @@ final class WindowMoveCascadeIOSTests: XCTestCase {
         let invalidatedTinted = tintedTexts.filter { $0.cachedTextSpecKey == nil }.count
 
         let tReveal0 = CACurrentMediaTime()
-        realLoader.finishBatchReveal(in: session, cause: .press)
+        realLoader.finishBatchReveal()
         let revealMs = (CACurrentMediaTime() - tReveal0) * 1000
 
         XCTAssertEqual(subtreesAfterPush, 0, "window move must not add every NodeView to affectedSubtrees")
@@ -217,7 +217,7 @@ final class WindowMoveCascadeIOSTests: XCTestCase {
             rootVC.view.addSubview(treeRoot)
             totalCycleMs += (CACurrentMediaTime() - c0) * 1000
             let r0 = CACurrentMediaTime()
-            realLoader.finishBatchReveal(in: session, cause: .press)
+            realLoader.finishBatchReveal()
             totalRevealCycleMs += (CACurrentMediaTime() - r0) * 1000
         }
 

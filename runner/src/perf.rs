@@ -93,6 +93,9 @@ pub struct Work {
     /// The `for` regions already said to build a long list whole (LLP 1144
     /// D4): each once a session.
     pub long_lists: std::collections::BTreeSet<u32>,
+    /// Calls into the data source that held the UI thread, by source and
+    /// milliseconds, until the module's journal lines are taken.
+    pub(crate) held: Vec<(String, f64)>,
 }
 
 /// Rows a `for` repeats outside a virtualized list from which a development

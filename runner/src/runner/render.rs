@@ -134,7 +134,8 @@ impl<D: DataSource> Runner<D> {
             u.rows = rows;
             u.owned = owned;
             u.owned_sends = owned_sends;
-            u.reuse = self.reuse;
+            u.reuse = self.reuse.scroll;
+            u.reuse_on_update = self.reuse.on_update;
             let r = update(&mut tree, &mut u)
                 .map(|_| (u.ops, u.surfaces, u.notes, u.renewed, u.shown, u.work));
             (r, u.patch_pool)

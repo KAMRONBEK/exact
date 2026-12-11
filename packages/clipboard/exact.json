@@ -18,7 +18,6 @@
         },
         "image/png": {
           "type": "path",
-          "targets": ["macos", "ios", "web", "windows"],
           "access": "read",
           "or": "bytes",
           "maxBytes": 2097152
@@ -95,7 +94,7 @@
         "implementationTargets": ["android"],
         "default": { "types": ["text/plain", "text/html", "image/png"], "promised": true },
         "targets": {
-          "android": { "types": ["text/plain", "text/html"], "promised": false },
+          "android": { "types": ["text/plain", "text/html", "image/png"], "promised": true },
           "windows": { "types": ["text/plain", "image/png"], "promised": true }
         }
       }

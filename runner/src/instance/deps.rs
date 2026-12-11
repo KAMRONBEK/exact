@@ -151,6 +151,8 @@ pub struct Reads {
     pub(crate) positions: u64,
     /// Whether any row slot is among `bits`.
     pub(crate) row_slots: bool,
+    /// Whether any arm-owned resource or mutation is read.
+    pub(crate) owned_reads: bool,
     /// Reads a parameter or has an effect: never skipped.
     pub(crate) opaque: bool,
 }
@@ -158,7 +160,11 @@ pub struct Reads {
 impl Reads {
     /// Reads no input, frame, row slot or parameter: the same value always.
     pub(crate) fn is_constant(&self) -> bool {
-        !self.opaque && !self.row_slots && self.frames == 0 && self.bits.is_empty()
+        !self.opaque
+            && !self.row_slots
+            && !self.owned_reads
+            && self.frames == 0
+            && self.bits.is_empty()
     }
 
     /// Fold another read set at the same frame depth into `self`.
@@ -179,6 +185,7 @@ impl Reads {
         self.frames |= frames;
         self.positions |= out_of(other.positions, shift);
         self.row_slots |= other.row_slots;
+        self.owned_reads |= other.owned_reads;
         self.opaque |= other.opaque;
     }
     /// Reads nothing that can change: the value it had at creation stands.
@@ -769,97 +776,129 @@ fn scan(
     allow_param0: bool,
 ) -> Reads {
     let mut reads = Reads::default();
-    let mut code = vm::instructions(plan.code(code)).peekable();
-    while let Some(instruction) = code.next() {
-        let Ok(i) = instruction else {
-            reads.opaque = true;
-            return reads;
-        };
-        let index = i.args[0] as usize;
-        match i.op {
-            Opcode::LoadSlot => {
-                reads.bits.set(index);
-                reads.row_slots |= plan.slots.get(index).is_none_or(|s| s.owner.is_some());
-            }
-            Opcode::LoadDerive => match plan.unsettled_body(index as u32) {
-                None => reads.bits.set(layout.derive(index)),
-                Some(row) => {
-                    let Some(body) = rows.get(index) else {
-                        reads.opaque = true;
-                        continue;
-                    };
-                    let mut body = body.clone();
-                    match plan.frame_cut(arm, row.owner) {
-                        Some(cut) => {
-                            let shift = |mask: u64| {
-                                if cut < 64 {
-                                    (mask << cut)
-                                        | if cut > 0 && mask >> (64 - cut) != 0 {
-                                            1 << 63
-                                        } else {
-                                            0
-                                        }
-                                } else if mask == 0 {
-                                    0
-                                } else {
-                                    1 << 63
+    let mut bodies = vec![plan.code(code)];
+    let mut seen_fns = std::collections::BTreeSet::new();
+    while let Some(bytes) = bodies.pop() {
+        let mut code = vm::instructions(bytes).peekable();
+        while let Some(instruction) = code.next() {
+            let Ok(i) = instruction else {
+                reads.opaque = true;
+                return reads;
+            };
+            let index = i.args[0] as usize;
+            match i.op {
+                Opcode::LoadSlot => {
+                    reads.bits.set(index);
+                    reads.row_slots |= plan.slots.get(index).is_none_or(|s| s.owner.is_some());
+                }
+                Opcode::LoadDerive => match plan.unsettled_body(index as u32) {
+                    None => reads.bits.set(layout.derive(index)),
+                    Some(row) => {
+                        let Some(body) = rows.get(index) else {
+                            reads.opaque = true;
+                            continue;
+                        };
+                        let mut body = body.clone();
+                        match plan.frame_cut(arm, row.owner) {
+                            Some(cut) => {
+                                let shift = |mask: u64| {
+                                    if cut < 64 {
+                                        (mask << cut)
+                                            | if cut > 0 && mask >> (64 - cut) != 0 {
+                                                1 << 63
+                                            } else {
+                                                0
+                                            }
+                                    } else if mask == 0 {
+                                        0
+                                    } else {
+                                        1 << 63
+                                    }
+                                };
+                                body.frames = shift(body.frames);
+                                body.positions = shift(body.positions);
+                                if cut != 0 {
+                                    body.fields = 0;
                                 }
-                            };
-                            body.frames = shift(body.frames);
-                            body.positions = shift(body.positions);
-                            if cut != 0 {
-                                body.fields = 0;
+                            }
+                            None => {
+                                body.opaque = true;
+                                body.frames = !0;
                             }
                         }
-                        None => {
-                            body.opaque = true;
-                            body.frames = !0;
-                        }
+                        reads.union(&body, 0);
                     }
-                    reads.union(&body, 0);
-                }
-            },
-            Opcode::LoadResource => reads.bits.set(layout.resource(index)),
-            Opcode::PendingResource => reads.bits.set(layout.pending_resource(index)),
-            Opcode::CurrentResource => reads.bits.set(layout.current_resource(index)),
-            Opcode::PendingMutation | Opcode::FailedMutation | Opcode::FailureMutation => {
-                reads.bits.set(layout.pending_mutation(index))
-            }
-            Opcode::FailedResource | Opcode::FailureResource => {
-                reads.bits.set(layout.failed_resource(index));
-            }
-            Opcode::Call if Stdlib::from_wire(index as u8) == Some(Stdlib::PerformanceNow) => {
-                reads.bits.set(layout.clock())
-            }
-            // A share's files and acknowledged share id arrive after the location
-            // (LLP 1133.024 D3): no input the scan sees changes with them.
-            // Router transition verbs can record a journal refusal during
-            // evaluation (`RouterContext::refuse_once`), so skipping them would
-            // drop journal entries that full evaluation records.
-            Opcode::Call if is_opaque_stdlib(index as u8) => reads.opaque = true,
-            Opcode::LoadItem | Opcode::LoadBound | Opcode::LoadIndex => {
-                reads.frames |= 1 << index.min(63);
-                if i.op == Opcode::LoadIndex {
-                    reads.positions |= 1 << index.min(63);
-                }
-                if index == 0 {
-                    // One field of the innermost frame's value, or all of it
-                    // (its position, LLP 1062 D8, counts as all of it).
-                    reads.fields |= match code.peek() {
-                        Some(Ok(next)) if i.op != Opcode::LoadIndex && next.op == Opcode::Field => {
-                            1 << next.args[0].min(63)
+                },
+                Opcode::CallFn => {
+                    if index < plan.fn_count() {
+                        if seen_fns.insert(index) {
+                            let row = plan.fn_row(exact_plan::FnsId(index as u32));
+                            bodies.push(plan.shared(row.body));
                         }
-                        _ => !0,
-                    };
+                    } else {
+                        reads.opaque = true;
+                    }
                 }
+                Opcode::LoadResource => {
+                    reads.bits.set(layout.resource(index));
+                    reads.owned_reads |=
+                        plan.resources.get(index).is_some_and(|r| r.owner.is_some());
+                }
+                Opcode::PendingResource => {
+                    reads.bits.set(layout.pending_resource(index));
+                    reads.owned_reads |=
+                        plan.resources.get(index).is_some_and(|r| r.owner.is_some());
+                }
+                Opcode::CurrentResource => {
+                    reads.bits.set(layout.current_resource(index));
+                    reads.owned_reads |=
+                        plan.resources.get(index).is_some_and(|r| r.owner.is_some());
+                }
+                Opcode::PendingMutation | Opcode::FailedMutation | Opcode::FailureMutation => {
+                    reads.bits.set(layout.pending_mutation(index));
+                    reads.owned_reads |=
+                        plan.mutations.get(index).is_some_and(|m| m.owner.is_some());
+                }
+                Opcode::FailedResource | Opcode::FailureResource => {
+                    reads.bits.set(layout.failed_resource(index));
+                    reads.owned_reads |=
+                        plan.resources.get(index).is_some_and(|r| r.owner.is_some());
+                }
+                Opcode::Call if Stdlib::from_wire(index as u8) == Some(Stdlib::PerformanceNow) => {
+                    reads.bits.set(layout.clock())
+                }
+                // A share's files and acknowledged share id arrive after the location
+                // (LLP 1133.024 D3): no input the scan sees changes with them.
+                // Router transition verbs can record a journal refusal during
+                // evaluation (`RouterContext::refuse_once`), so skipping them would
+                // drop journal entries that full evaluation records.
+                Opcode::Call if is_opaque_stdlib(index as u8) => reads.opaque = true,
+                Opcode::LoadItem | Opcode::LoadBound | Opcode::LoadIndex => {
+                    reads.frames |= 1 << index.min(63);
+                    if i.op == Opcode::LoadIndex {
+                        reads.positions |= 1 << index.min(63);
+                    }
+                    if index == 0 {
+                        // One field of the innermost frame's value, or all of it
+                        // (its position, LLP 1062 D8, counts as all of it).
+                        reads.fields |= match code.peek() {
+                            Some(Ok(next))
+                                if i.op != Opcode::LoadIndex && next.op == Opcode::Field =>
+                            {
+                                1 << next.args[0].min(63)
+                            }
+                            _ => !0,
+                        };
+                    }
+                }
+                Opcode::LoadParam if allow_param0 && index == 0 => {}
+                Opcode::LoadParam
+                | Opcode::StoreSlot
+                | Opcode::Command
+                | Opcode::Send
+                | Opcode::Refresh => reads.opaque = true,
+                _ => {}
             }
-            Opcode::LoadParam if allow_param0 && index == 0 => {}
-            Opcode::LoadParam
-            | Opcode::StoreSlot
-            | Opcode::Command
-            | Opcode::Send
-            | Opcode::Refresh => reads.opaque = true,
-            _ => {}
         }
     }
     reads
@@ -1197,6 +1236,7 @@ component App
                 failed_mutations: &[],
                 store_dependent_derives: &[],
                 store_dependent_resources: (&[false][..]).into(),
+                child_derives: None,
             }
         }
         let v1 = [Some(Held::new(Value::str("a")))];

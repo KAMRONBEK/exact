@@ -782,4 +782,19 @@ class LibraryTest {
         assertEquals(id, chRow.getString("id"))
         assertEquals(37.7749, chRow.getJSONObject("location").getDouble("latitude"), 1e-4)
     }
+
+    /** #3030: AgentLibrary.add allocates monotonic ids past the highest loaded fixture even when earlier fixtures are missing. */
+    @Test fun agentLibraryAddStartsPastHighestLoadedFixtureNumber() {
+        val app = RuntimeEnvironment.getApplication()
+        val lib = AgentLibrary(app.assets) { n ->
+            if (n == 6) tinyPngBytes() else throw java.io.IOException("missing fixture $n")
+        }
+        lib.access = "full"
+        assertEquals(listOf("agent-6"), lib.assets.map { it.id })
+        val added1 = lib.add(tinyPngBytes(), 100.0) { _, _ -> true }
+        val added2 = lib.add(tinyPngBytes2(), 200.0) { _, _ -> true }
+        assertEquals("agent-7", added1?.id)
+        assertEquals("agent-8", added2?.id)
+        assertEquals(listOf("agent-6", "agent-7", "agent-8"), lib.assets.map { it.id })
+    }
 }

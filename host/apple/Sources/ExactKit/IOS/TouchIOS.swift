@@ -36,6 +36,7 @@ public final class ExactWindow: UIWindow {
         // press's focus handoff of the session it lands in before anything
         // hears it (PressHandoffIOS); one landing in none, every session's.
         for touch in event.allTouches ?? [] where event.type == .touches && touch.phase == .began {
+            Presenter.noteTouchDown(touch)
             let sessions = ExactApp.shared.sessions
             let owners = touch.view.map { view in sessions.filter { $0.presenter.mounts(view) } } ?? []
             for session in owners.isEmpty ? sessions : owners { session.presenter.supersedePress() }

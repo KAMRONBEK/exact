@@ -108,6 +108,10 @@ struct HeaderShape: Equatable {
         /// the item's title in it, so its glass fits those words. Nil is
         /// UIKit's bar title font.
         let font: UIFont?
+        /// `font` written into `UIBarButtonItem.titleTextAttributes`: pre-stepped
+        /// under Bold Text on iOS so UIKit's own bar-label step does not step the
+        /// kernel-stepped system weight a second time.
+        let barFont: UIFont?
         let active: NativeButtonState
         let activeTitleColor: BatchValue?
         var supportsActiveColor: Bool { symbol == nil && !hasPaintedFace && !hosted }
@@ -142,6 +146,30 @@ struct HeaderShape: Equatable {
             // in no window to be given them
             let traits = button.presenter?.session?.view?.traitCollection ?? button.traitCollection
             return ButtonConfigurationIOS.font(titleFont(traits), rows: rows)
+        }
+
+        /// UIKit steps a system font written to a bar item's `titleTextAttributes` under Bold Text
+        /// (`100→200, 200→300, 300→400, 400→600, 500→700, 600→800, 700+→900`), after the kernel
+        /// (and `titleFont`) already stepped it once. Pre-step down so the bar draws the target
+        /// weight instead of double-stepping it. Non-system fonts and intermediate variation weights
+        /// are not stepped by UIKit and pass through unchanged.
+        static func barAttributeFont(_ font: UIFont, traits: UITraitCollection) -> UIFont {
+            guard traits.legibilityWeight == .bold,
+                  font.familyName == UIFont.systemFont(ofSize: font.pointSize).familyName else { return font }
+            let weight = TextEngine.controlWeight(font), size = font.pointSize
+            let adjusted: Int? = switch weight {
+            case 200: 100
+            case 300: 200
+            case 400: 300
+            case 500: 501 // 1 unit off named medium so UIKit draws ~500 instead of stepping 500→700
+            case 600: 400
+            case 700: 500
+            case 800: 600
+            case 900: 700
+            default: nil
+            }
+            guard let adjusted else { return font }
+            return TextEngine.cssWeight(adjusted, size: size) { UIFont.systemFont(ofSize: size, weight: TextEngine.namedWeight($0)) }
         }
         #endif
 
@@ -238,15 +266,25 @@ struct HeaderShape: Equatable {
             hasPaintedFace = badge != nil
             #endif
             let invocation = button.presenter?.invocation(of: button)
+            #if os(iOS)
+            if hosted {
+                menu = button.presenter?.menus.hostedBarPresentation(of: button) == .menu
+            } else {
+                menu = invocation.map { $0.opensPopover && button.presenter?.menus.pullsDown($0.target) == true } == true
+            }
+            #else
             menu = invocation.map { $0.opensPopover && button.presenter?.menus.pullsDown($0.target) == true } == true
+            #endif
             menuTitle = menu ? invocation?.target.menuTitle ?? "" : ""
             menuOrder = menu ? button.props["menuOrder"] ?? "" : ""
             self.symbol = symbol
             title = text
             let readoutOnly = hosted && !actionable
-            let contentName = readoutOnly || face != nil ? "" : button.exposedContent(naming: true)
+            let contentName = readoutOnly ? "" : (face.map { $0.accessibleTitle ?? "" } ?? button.exposedContent(naming: true))
             nameIncludesBadge = !hosted && face == nil && button.authoredLabel == nil && customBadge != nil
-            label = readoutOnly ? nil : button.authoredLabel ?? face?.label ?? (contentName.isEmpty ? nil : contentName)
+            let authored = button.authoredLabel ?? face?.label
+            let allHiddenText = !text.isEmpty && contentName.isEmpty && symbol == nil
+            label = readoutOnly ? nil : authored ?? (contentName.isEmpty ? (allHiddenText ? "" : nil) : contentName)
             // An inert button is no enabled item, as in the page.
             disabled = button.disabled || button.inert
             accessibilityDisabled = button.ariaUnavailable
@@ -257,8 +295,12 @@ struct HeaderShape: Equatable {
             #if os(tvOS)
             // tvOS's bar title font is not measured: its own stays.
             font = nil
+            barFont = nil
             #else
-            font = Self.authoredTitleFont(face, of: button)
+            let authoredFont = Self.authoredTitleFont(face, of: button)
+            font = authoredFont
+            let fontTraits = button.presenter?.session?.view?.traitCollection ?? button.traitCollection
+            barFont = authoredFont.map { Self.barAttributeFont($0, traits: fontTraits) }
             #endif
             // The platform's tint unless the author said otherwise (LLP
             // 1115.000 D2): a `color` written on the symbol, else on the title's
@@ -324,7 +366,7 @@ struct HeaderShape: Equatable {
             #else
             let paintedFace = badge?.source ?? ""
             #endif
-            return "\(toolbarGroup.map(String.init) ?? ""):\(id):\(title):\(symbol ?? ""):\(label ?? ""):\(nameIncludesBadge):\(prominent):\(ownGlass):\(paintedFace):\(faceBox?.key ?? ""):\(itemBadge?.source ?? ""):\(usesCompositedBadge ? darkScheme : false):\(pressed ?? ""):\(menu):\(menuTitle):\(menuOrder):\(tint ?? []):\(followsTint):\(accent.map { "\(ObjectIdentifier($0))" } ?? ""):\(font.map { "\($0.fontName) \($0.pointSize) \(TextEngine.controlWeight($0))" } ?? ""):\(testId ?? ""):\(activeSignature)"
+            return "\(toolbarGroup.map(String.init) ?? ""):\(id):\(title):\(symbol ?? ""):\(label ?? ""):\(nameIncludesBadge):\(prominent):\(ownGlass):\(paintedFace):\(faceBox?.key ?? ""):\(itemBadge?.source ?? ""):\(usesCompositedBadge ? darkScheme : false):\(pressed ?? ""):\(menu):\(menuTitle):\(menuOrder):\(tint ?? []):\(followsTint):\(accent.map { "\(ObjectIdentifier($0))" } ?? ""):\(barFont.map { "\($0.fontName) \($0.pointSize) \(TextEngine.controlWeight($0))" } ?? ""):\(testId ?? ""):\(activeSignature)"
         }
         func hasSameImage(as other: Item) -> Bool {
             #if os(tvOS)
@@ -364,7 +406,8 @@ struct HeaderShape: Equatable {
         #if os(iOS)
         func paintBadge(for frame: CGRect, visibleBounds: CGRect, traits: UITraitCollection,
                         dimmed: Bool, rtl: Bool, barTint: UIColor?, buttonAccent: UIColor?,
-                        restingBarTint: UIColor? = nil) -> (image: UIImage, frame: CGRect)? {
+                        restingBarTint: UIColor? = nil, sharedBackground: Bool = false,
+                        wrapsLongCount: Bool = BarItemBadge.wrapsNativeBarBadge) -> (image: UIImage, frame: CGRect)? {
             guard paintsAuthoredBadge, let itemBadge else { return nil }
             let dark = traits.userInterfaceStyle == .dark
             let tintSource = accent ?? buttonAccent ?? (usesNativeBadge || !dimmed ? barTint : restingBarTint)
@@ -377,9 +420,13 @@ struct HeaderShape: Equatable {
                 UITraitCollection(userInterfaceLevel: traits.userInterfaceLevel),
             ])
             let badgeTint = tintSource?.resolvedColor(with: resolveTraits)
+            let glyphSize = !usesNativeBadge
+                ? symbol.flatMap { FaceSymbol.image($0, points: FaceSymbol.barItemPoints)?.size }
+                : nil
             return itemBadge.paint(for: frame, visibleBounds: visibleBounds, tint: badgeTint,
                                    dimmed: dimmed, dark: dark, rtl: rtl, scale: traits.displayScale,
-                                   usesSystemBadge: usesNativeBadge)
+                                   usesSystemBadge: usesNativeBadge, sharedBackground: sharedBackground,
+                                   glyphSize: glyphSize, wrapsLongCount: wrapsLongCount)
         }
         #endif
         private var activeSignature: String {

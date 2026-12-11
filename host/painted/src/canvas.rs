@@ -411,6 +411,7 @@ type FontKey = (Arc<str>, u32, u16, [(u32, u32); 12]);
 struct RowRecording {
     clips: Vec<clip::Clip>,
     matrix: Option<[f32; 6]>,
+    layers: usize,
     at: usize,
     id: u32,
     previous: Option<u32>,
@@ -858,6 +859,10 @@ impl Backend for Recorder {
     fn rows(&self) -> bool {
         self.planes.is_empty()
     }
+    fn sideways_rows(&self) -> bool {
+        // The reader places a group's node on both axes (`Scrolling.place`).
+        true
+    }
     fn pixel_grid(&self) -> bool {
         true
     }
@@ -870,6 +875,7 @@ impl Backend for Recorder {
         self.row = Some(RowRecording {
             clips: std::mem::take(&mut self.clips),
             matrix: self.matrix.take(),
+            layers: self.layers.open_len(),
             at: self.ops.len(),
             id,
             previous,
@@ -887,6 +893,7 @@ impl Backend for Recorder {
         let Some(RowRecording {
             clips,
             matrix,
+            layers: _,
             at,
             id,
             previous,
@@ -1014,9 +1021,15 @@ impl Backend for Recorder {
     }
 
     fn row_names_native(&self, row: u32, id: ViewId) -> bool {
+        self.row_has_native(row, &|nid, _, _, _| nid == id)
+    }
+    fn row_has_native(&self, row: u32, pred: &dyn Fn(ViewId, u32, &[u32], usize) -> bool) -> bool {
         self.kept
             .get(&row)
-            .is_some_and(|(ops, _)| self.layers.names_native(&ops[3..], id))
+            .is_some_and(|(ops, _)| self.layers.any_native(&ops[3..], pred))
+    }
+    fn clipped_out(&self) -> bool {
+        Recorder::clipped_out(self)
     }
 
     fn row_culled(&self, bounds: Rect4) -> bool {

@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 
 export function registerFragmentLinkTests({ visit, withPage }) {
   test('a deep page resolves and follows its table-of-contents and permalink links with a query', () => withPage({}, async page => {
-    const start = '/reference/developer/generate-typescript-data-source-types?utm=x';
+    const start = '/docs/reference/developer/generate-typescript-data-source-types?utm=x';
     await visit(page, start);
     const toc = page.getByTestId('toc').getByRole('link', { name: 'Notifications', exact: true });
     const permalink = page.getByTestId('h-push').locator('..').getByRole('link', { name: 'Link to this section' });

@@ -312,6 +312,10 @@ structure Program where
   parameter types and its answer's, unified across every use. A source
   the runner answers itself has none (each reader has its own shape). -/
   sources : List (String × List Ty × Ty) := []
+  /-- Sends declared by imported native modules that answer nothing
+  (LLP 1133.004 D5): taken off host `commands` and run as module effects
+  once a commit stands. -/
+  moduleEffects : List String := []
   deriving Repr, Inhabited
 
 namespace Expr

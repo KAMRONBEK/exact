@@ -26,9 +26,10 @@ export function faultSpec(spec, host = 'web') {
       if (encodedPrefix !== null) { prefix = encodedPrefix; fields[4] = ''; }
     }
     if (!prefix) throw new Error('fail fetch: each fault names a non-empty URL prefix');
+    let kind = 'fetch';
     if (fields[4]) {
       const o = JSON.parse(fields[4]);
-      const kind = faultPayloadKind(o, options);
+      kind = faultPayloadKind(o, options);
       if (kind === 'hold') {
         if (fields[6] !== undefined && !/^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/.test(fields[6])) throw new Error('hold fetch: method must be an HTTP token');
       } else if (kind === 'holdSource') {
@@ -41,7 +42,7 @@ export function faultSpec(spec, host = 'web') {
       }
     }
     if (fields.length > 7 || (fields[5] !== undefined && !/^\d+$/.test(fields[5])) || counts.some((c, i) => !(c === '-' || /^\d+$/.test(c)) && !(i === 3 && /^[01]$/.test(c)))) throw new Error(`fail fetch: an unreadable fault line: ${JSON.stringify(line)}`);
-    if (counts[0] === '0') throw new Error('fail fetch: `times` is a positive integer');
+    if (kind !== 'holdSource' && counts[0] === '0') throw new Error('fail fetch: `times` is a positive integer');
   }
   const out = lines.join('\n'); if (lines.some(l => l.split('\t')[5]) && new TextEncoder().encode(out).length > 65536) throw new Error('answer fetch: launch fixtures exceed 64 KiB'); parseFaults(out, options); return out;
 }
@@ -54,6 +55,7 @@ export function agentPage(address, { facts, storage, env }) {
   if (env?.EXACT_AUTH_FIXTURE) set.push(['authFixture', env.EXACT_AUTH_FIXTURE]);
   if (storage !== undefined) set.push(['storage', storage]);
   if ((env?.EXACT_HATCHES ?? process.env.EXACT_HATCHES) === 'off') set.push(['hatches', 'off']);
+  if (env?.EXACT_AGENT_COLD_CALL === '1') set.push(['coldCall', '1']);
   address.search = editQuery(address.search, set.map(([key]) => key), set);
   address.href = withFaults(address.href, facts.failFetch); return address;
 }
@@ -486,4 +488,33 @@ export function listedEntry(state, st) {
   }
   const ref = matched[0]?.ref;
   return Number.isInteger(ref) && ref > 0 ? { ref } : { message: `tap listed ${st.state} ${JSON.stringify(st.key)}: matched entry carries no numeric ref` };
+}
+
+const WEB_ACTION_REFUSAL = /^(?:refused (?:action|commit|host (?:go|back|forward|root)|[^\n]+?\bthen)(?:\s*\([^)]*\))?:|poisoned(?:\s*\([^)]*\))?:)\s*\S/;
+const RUNNER_ACTION_REFUSAL = /^(?:.+ poisoned the runner:|(?:act \S+|[\w-]+ view \d+(?: \([^)]*\))?|(?:native )?timer \d+ \([^)]*\)|frame \d+ \([^)]*\)|ended \([^)]*\)|host \S+|[^\n]+?\bthen \S+) refused: (?!NoHandler\b|UnknownView\b))\s*\S/;
+
+/** Commit refusals and runner poisonings from journal lines (Web JS and Rust runner), stripped of their clock stamps. */
+export function actionRefusals(lines) {
+  const out = [];
+  for (const raw of lines ?? []) {
+    const line = String(raw).replace(/^t=\S+\s+/, '');
+    if (WEB_ACTION_REFUSAL.test(line) || RUNNER_ACTION_REFUSAL.test(line)) out.push(line);
+  }
+  return out;
+}
+
+/** Step operations that can run an action, timer, `then`, or route navigation. */
+export const ACTION_REFUSAL_STEPS = new Set([
+  'tap', 'tap-listed', 'tap-midi', 'drag', 'type', 'key', 'pick', 'authorize', 'presence',
+  'ticket', 'clipboard', 'resize', 'fold', 'rotate', 'keyboard-height', 'await-keyboard',
+  'back', 'clock', 'background', 'scroll', 'reload', 'prefer', 'prefer-extension',
+  'prefer-midi', 'release-fetch', 'release-source', 'session',
+]);
+
+/** Read new journal lines since `cursors`'s position for `s.session`, advance the cursor, and return any action refusals or poisonings. */
+export async function checkStepRefusals(s, cursors, peek) {
+  const since = cursors.get(s.session) ?? 0;
+  const reply = await peek(s, since).catch(() => null);
+  if (reply?.next != null) cursors.set(s.session, reply.next);
+  return actionRefusals(reply?.lines);
 }

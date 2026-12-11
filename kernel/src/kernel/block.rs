@@ -576,9 +576,7 @@ fn hidden_by(arena: &NodeArena, slot: u32, itself: bool, authored: bool) -> bool
 }
 
 pub(crate) fn closed_dialog(arena: &NodeArena, slot: u32) -> bool {
-    // A root takes no block: measuring it lays it out in its offer
-    let measured_root = arena.is_root(slot) && arena.alert_state.measured_dialogs.contains(slot);
-    !measured_root
+    !arena.alert_state.measured_dialogs.contains(slot)
         && !arena.blocks.holds(slot)
         && arena.props(slot).str(crate::PropId::SemanticTag) == Some("dialog")
 }

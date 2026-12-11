@@ -700,8 +700,11 @@ export function watchRootFontSize(changed, platform = globalThis) {
 // LLP 1069.000 D2/D6: pack page facts; agent preferences replace browser readings except display scale.
 // Picture sharing is agent-only; persisted pageshow events count back/forward cache restores.
 export function pageReporter(agent, platform = globalThis) {
+  const coldCall = AGENT_ADMITTED && agent && (() => {
+    try { return launchURL(platform).searchParams.get("coldCall") === "1"; } catch { return false; }
+  })();
   const facts = {
-    "visibility-state": "visible",
+    "visibility-state": coldCall ? "hidden" : "visible",
     frozen: false,
     online: true,
     "can-share": true,

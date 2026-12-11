@@ -525,7 +525,7 @@ fn option_bool_aria_props_bridge_unset_bool_and_words() {
             );
         }
     }
-    assert_eq!(count, 13);
+    assert_eq!(count, 15);
     for p in [
         PropId::Disabled,
         PropId::Checked,
@@ -679,4 +679,72 @@ fn a_computed_none_material_clears_the_row() {
         ),
         Err(BridgeError::Unset(PropId::BackgroundMaterial))
     );
+}
+
+#[test]
+fn live_theme_edits_to_hash_ids_never_resolve_as_font_stacks() {
+    use exact_kernel::style::theme::{self, Kind};
+    use exact_kernel::StyleValue;
+    use exact_plan::StackMemberKind;
+
+    let mut b = exact_plan::builder::PlanBuilder::new(exact_kernel::SCHEMA_DIGEST, 1);
+    let inter = b.font_family("Inter", &[]);
+    let stack = b.font_stack(&[(StackMemberKind::Family, Some(inter))]);
+    b.theme_token("font.body", "", "Inter", Kind::Family as u8, &[]);
+    b.theme_token(
+        "type.body",
+        "",
+        "600 16px/24px Inter",
+        Kind::Type as u8,
+        &[],
+    );
+    let plan = b.finish().unwrap();
+
+    // Baseline: mapped family resolves to its declared stack id.
+    let _guard = theme::bind(&theme_table(&plan));
+    assert_eq!(
+        theme::measured(StyleId::FontFamily, &StyleValue::Text("font.body".into())),
+        Some(StyleValue::Number(f64::from(stack.0)))
+    );
+    drop(_guard);
+
+    // Editing a family or type token to `#0`, `#<stack>`, `#12`, or `#65535` (HOST_FONT_STACK)
+    // must never resolve as a font stack id.
+    for spoof in [
+        "#0".to_string(),
+        format!("#{}", stack.0),
+        "#12".to_string(),
+        format!("#{HOST_FONT_STACK}"),
+    ] {
+        edit_token(&plan, "font.body", &spoof, &[]);
+        edit_token(
+            &plan,
+            "type.body",
+            &format!("italic 600 16px/24px {spoof}"),
+            &[],
+        );
+        let _guard = theme::bind(&theme_table(&plan));
+        assert_eq!(
+            theme::measured(StyleId::FontFamily, &StyleValue::Text("font.body".into())),
+            None,
+            "family token spoof {spoof}"
+        );
+        assert_eq!(
+            theme::measured(StyleId::FontFamily, &StyleValue::Text("type.body".into())),
+            None,
+            "type token family spoof {spoof}"
+        );
+        // Other type token parts still resolve when only the family is unmapped.
+        assert_eq!(
+            theme::measured(StyleId::FontSize, &StyleValue::Text("type.body".into())),
+            Some(StyleValue::Text("16px".into())),
+            "type token size kept for {spoof}"
+        );
+        assert_eq!(
+            theme::measured(StyleId::FontWeight, &StyleValue::Text("type.body".into())),
+            Some(StyleValue::Number(600.0)),
+            "type token weight kept for {spoof}"
+        );
+    }
+    let _ = role_overrides(&plan);
 }

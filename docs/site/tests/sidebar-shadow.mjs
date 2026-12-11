@@ -18,10 +18,10 @@ export function registerSidebarShadowTests({ visit, withPage }) {
     await scrollList(0);
     await until(false, false);
 
-    await visit(page, '/recipes/website');
+    await visit(page, '/docs/recipes/website');
     await until(true, true);
     await page.getByTestId('tab-learn').click();
-    await page.waitForURL(url => url.pathname.startsWith('/learn/'));
+    await page.waitForURL(url => url.pathname.startsWith('/docs/learn/'));
     await until(false, false);
   }));
 }

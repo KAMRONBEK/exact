@@ -317,7 +317,10 @@ Ordinary app launches keep their saved website data.
   runner's extent. It adjusts both edges of following boxes on UIKit's pixel
   grid, relative to their enclosing scroller, even if a spacer exists in only
   one capture. It also accounts for the kernel's sticky rule at each capture's
-  scroll offset when the rule's scroller and insets agree.
+  scroll offset when the rule's scroller and insets agree. A node whose
+  animations follow a scroll or view timeline is placed by its scroller's
+  offset, and a fresh build starts every scroller at its start: where the
+  two offsets differ, that node and what is under it are not compared.
   The restart keeps the focus but not a component's own `state`, so a test whose
   tree is not the same after it (each node's type, props and focus) is not
   compared, with a note, nor is one whose screen does not settle or whose plan

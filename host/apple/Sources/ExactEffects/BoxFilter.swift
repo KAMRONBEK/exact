@@ -73,6 +73,9 @@ final class BoxFilter: BoxFilterEffect {
     /// The box casts its filter as a layer shadow: nothing to draw.
     var casts: Bool { caster != nil }
     var snapshots: Bool { opacity == nil && !casts }
+    private static let allCorners: CACornerMask = [
+        .layerMinXMinYCorner, .layerMaxXMinYCorner, .layerMaxXMaxYCorner, .layerMinXMaxYCorner,
+    ]
     private static let queue = DispatchQueue(label: "exact.box-filter", qos: .userInteractive)
 
     init() {
@@ -224,12 +227,29 @@ final class BoxFilter: BoxFilterEffect {
         ctx.translateBy(x: -rect.minX, y: -rect.minY)
         // The box as it shows unfiltered: without the mask that hides it
         // (or its clip, which the picture takes), at its own opacity (the
-        // picture's).
-        let (mask, opacity) = (box.mask, box.opacity)
+        // picture's). `CALayer.render(in:)` rounds every corner of a layer's
+        // `cornerRadius` and ignores `maskedCorners`, so where the picture
+        // carries the outline mask, clear a partial radius for the draw.
+        box.displayIfNeeded()
+        let (mask, opacity, cornerRadius) = (box.mask, box.opacity, box.cornerRadius)
+        let clearPartialRadius = clip != nil && box.masksToBounds && cornerRadius > 0 && box.maskedCorners != Self.allCorners
+        var clearedSublayers: [(CALayer, CGFloat)] = []
+        if clearPartialRadius {
+            box.cornerRadius = 0
+            for sub in box.sublayers ?? [] where sub.delegate == nil && sub.cornerRadius > 0
+                && sub.maskedCorners == box.maskedCorners && sub.bounds == box.bounds {
+                clearedSublayers.append((sub, sub.cornerRadius))
+                sub.cornerRadius = 0
+            }
+        }
         box.mask = nil
         box.opacity = 1
         outerShadow?.drawShadows(in: ctx, scale: CGFloat(w) / rect.width)
         box.render(in: ctx)
+        if clearPartialRadius {
+            box.cornerRadius = cornerRadius
+            for (sub, radius) in clearedSublayers { sub.cornerRadius = radius }
+        }
         box.mask = mask
         box.opacity = opacity
         guard let source = ctx.makeImage() else { clear(); return }

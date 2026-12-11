@@ -120,7 +120,7 @@ final class DocumentScrollByTests: XCTestCase {
         XCTAssertEqual(documentOffset(of: p), CGPoint(x: 80, y: 120))
     }
 
-    func testTwoArgScrollByRunsInSessionWhileThreeArgForwardsToDelegate() throws {
+    func testTwoArgAndThreeArgScrollByRunInSession() throws {
         let session = ExactApp.shared.makeSession(label: "scroll-by-session")
         let recorder = CommandRecorder()
         session.delegate = recorder
@@ -134,12 +134,14 @@ final class DocumentScrollByTests: XCTestCase {
             ["op": "create", "id": 1, "kind": "view"],
             ["op": "create", "id": 2, "kind": "view", "props": ["id": "port"], "style": ["overflow_y": "scroll"]],
             ["op": "create", "id": 3, "kind": "view"],
+            ["op": "create", "id": 4, "kind": "view", "props": ["id": "plain"]],
             ["op": "children", "id": 2, "ids": [3]],
-            ["op": "children", "id": 1, "ids": [2]],
+            ["op": "children", "id": 1, "ids": [2, 4]],
             ["op": "roots", "ids": [1]],
             ["op": "frame", "id": 1, "x": 0.0, "y": 0.0, "w": 800.0, "h": 2000.0],
             ["op": "frame", "id": 2, "x": 0.0, "y": 0.0, "w": 200.0, "h": 100.0],
             ["op": "frame", "id": 3, "x": 0.0, "y": 0.0, "w": 200.0, "h": 500.0],
+            ["op": "frame", "id": 4, "x": 0.0, "y": 110.0, "w": 200.0, "h": 40.0],
             ["op": "content", "id": 2, "w": 200.0, "h": 500.0],
             ["op": "command", "name": "scrollBy", "args": [50, 200]],
         ]))
@@ -147,21 +149,46 @@ final class DocumentScrollByTests: XCTestCase {
         XCTAssertEqual(documentOffset(of: p), CGPoint(x: 50, y: 200))
         XCTAssertTrue(recorder.commands.isEmpty, "2-arg scrollBy must be handled by ExactKit")
         let port = try XCTUnwrap(p.views[2])
-        #if os(macOS)
-        XCTAssertEqual(port.scroll?.contentView.bounds.origin, .zero)
-        #else
-        XCTAssertEqual(port.scrollView?.contentOffset, .zero)
-        #endif
+        func portOffset() -> CGPoint {
+            #if os(macOS)
+            return port.scroll?.contentView.bounds.origin ?? .zero
+            #else
+            return port.scrollView?.contentOffset ?? .zero
+            #endif
+        }
+        XCTAssertEqual(portOffset(), .zero)
 
-        // 3-arg scrollBy(id, x, y) keeps its existing delegation path and leaves the document viewport untouched.
+        // 3-arg scrollBy(id, x, y) scrolls the named container, clamps, ignores non-finite values, and leaves document untouched.
         session.apply(wireBatch([
-            ["op": "command", "name": "scrollBy", "args": ["port", 0, 150]],
+            ["op": "command", "name": "scrollBy", "args": ["port", 40, 150]],
         ]))
         XCTAssertEqual(documentOffset(of: p), CGPoint(x: 50, y: 200))
-        XCTAssertEqual(recorder.commands.count, 1)
-        XCTAssertEqual(recorder.commands.first?.name, "scrollBy")
-        XCTAssertEqual(recorder.commands.first?.args.count, 3)
-        XCTAssertEqual(recorder.commands.first?.args.first as? String, "port")
+        XCTAssertEqual(portOffset().x, 0, accuracy: 0.5, "horizontal overflow is not scrollable")
+        XCTAssertEqual(portOffset().y, 150, accuracy: 0.5)
+        XCTAssertTrue(recorder.commands.isEmpty, "3-arg scrollBy must be handled by ExactKit, not forwarded")
+
+        // Non-finite delta moves 0 while finite y still moves; clamp at both ends.
+        session.apply(wireBatch([
+            ["op": "command", "name": "scrollBy", "args": ["port", NSNull(), 50]],
+        ]))
+        XCTAssertEqual(portOffset().y, 200, accuracy: 0.5)
+        session.apply(wireBatch([
+            ["op": "command", "name": "scrollBy", "args": ["port", 0, 99999]],
+        ]))
+        XCTAssertEqual(portOffset().y, 400, accuracy: 0.5)
+        session.apply(wireBatch([
+            ["op": "command", "name": "scrollBy", "args": ["port", 0, -99999]],
+        ]))
+        XCTAssertEqual(portOffset().y, 0, accuracy: 0.5)
+
+        // Non-scroller and missing id leave viewport and port untouched without delegating.
+        session.apply(wireBatch([
+            ["op": "command", "name": "scrollBy", "args": ["plain", 0, 50]],
+            ["op": "command", "name": "scrollBy", "args": ["missing", 0, 50]],
+        ]))
+        XCTAssertEqual(documentOffset(of: p), CGPoint(x: 50, y: 200))
+        XCTAssertEqual(portOffset(), .zero)
+        XCTAssertTrue(recorder.commands.isEmpty)
     }
 
     func testDocumentScrollByCancelsHeldFragmentWithoutDisarmingPendingFragment() throws {
@@ -272,6 +299,8 @@ final class DocumentScrollByTests: XCTestCase {
             scrollBy(-99999, -99999)
           action child
             scrollBy("child", 0, 80)
+          action missing
+            scrollBy("missing", 0, 50)
           view
             column
               button "Down" testId="down" press=down
@@ -280,6 +309,7 @@ final class DocumentScrollByTests: XCTestCase {
               button "Bottom" testId="bottom" press=bottom
               button "Top" testId="top" press=top
               button "Child" testId="child-down" press=child
+              button "Missing" testId="missing-down" press=missing
               scroll id="child" height=80
                 box height=400
               if tall
@@ -336,14 +366,17 @@ final class DocumentScrollByTests: XCTestCase {
         try press("top")
         XCTAssertEqual(origin(), .zero)
 
-        // 3-arg scrollBy still forwards to delegate and leaves document at origin.
+        // 3-arg scrollBy scrolls the named child container and leaves the document at origin.
+        let child = try XCTUnwrap(session.presenter.views.values.first { $0.props["id"] == "child" })
         try press("child-down")
         XCTAssertEqual(origin(), .zero)
-        XCTAssertEqual(recorder.commands.count, 1)
-        XCTAssertEqual(recorder.commands.first?.name, "scrollBy")
-        XCTAssertEqual(recorder.commands.first?.args.first as? String, "child")
+        XCTAssertEqual(child.scroll?.contentView.bounds.origin.y ?? -1, 80, accuracy: 0.5)
+        XCTAssertTrue(recorder.commands.isEmpty)
         let journal = session.agent(#"{"op":"logs","since":0}"#)
         XCTAssertFalse(journal.contains("refused") || journal.contains("unknown"), journal)
+        try press("missing-down")
+        let afterMissing = session.agent(#"{"op":"logs","since":0}"#)
+        XCTAssertTrue(afterMissing.contains(#"scrollBy \"missing\" refused"#), afterMissing)
     }
     #endif
 }

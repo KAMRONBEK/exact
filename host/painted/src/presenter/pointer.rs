@@ -531,6 +531,18 @@ impl<D: DataSource> Presenter<D> {
         buttons: u8,
     ) -> Option<PointerEvent> {
         let contact = self.primary_contact();
+        self.pointer_record_with_contact_or_client(view, x, y, button, buttons, contact)
+    }
+
+    pub(super) fn pointer_record_with_contact_or_client(
+        &mut self,
+        view: ViewId,
+        x: f32,
+        y: f32,
+        button: i8,
+        buttons: u8,
+        contact: (PointerKind, u32, bool),
+    ) -> Option<PointerEvent> {
         record_for(self, view, (x, y), button, buttons, contact).or_else(|| {
             record_at(
                 (0.0, 0.0),
@@ -797,9 +809,9 @@ impl<D: DataSource> Presenter<D> {
         let buttons = primary | after as u8;
         let mut prevented = false;
         let error = if self.pointer_held.is_none() && before == 0 && after != 0 {
-            // Any button's press outside a popover light-dismisses it (HTML).
+            // Any button's press outside a popover light-dismisses it on release (HTML).
             if self.dismissible_alert().is_some_and(|a| !a.modal) {
-                self.alert_pointer(x, y, now_ms);
+                self.alert_pointer_down(x, y, now_ms);
             }
             self.pointer_pressed_with(x, y, after as u8, now_ms)
         } else if self.pointer_held.is_some() && buttons == 0 {
@@ -809,10 +821,14 @@ impl<D: DataSource> Presenter<D> {
                 Some(dom_button((before & !after) as u8)),
                 now_ms,
             );
+            self.alert_pointer_up(x, y, now_ms, true, false);
             error
         } else {
             if self.pointer_held.is_some() {
                 self.pointer_buttons = buttons;
+            }
+            if before != 0 && buttons == 0 {
+                self.alert_pointer_up(x, y, now_ms, true, false);
             }
             None
         };
@@ -862,19 +878,33 @@ impl<D: DataSource> Presenter<D> {
     /// DOM's `wheel` at a viewport point (studio diary R3): every enabled
     /// node from the hit up that hears it, innermost first, as it bubbles,
     /// each with its `WheelEvent` (pixels, the web's sign), until one calls
-    /// `stopPropagation()`. True when one called `preventDefault()`: the
-    /// caller does not scroll.
-    pub(crate) fn wheel_event(&mut self, x: f32, y: f32, dx: f32, dy: f32) -> bool {
-        self.defer_role_recovery(|p| p.wheel_event_inner(x, y, dx, dy))
+    /// `stopPropagation()`. Returns `(prevented, dispatched)`: when `prevented`
+    /// is true the caller does not scroll; when `dispatched` is false no
+    /// handler ran and the precomputed hit remains valid.
+    pub(crate) fn wheel_event(
+        &mut self,
+        hit: Option<ViewId>,
+        x: f32,
+        y: f32,
+        dx: f32,
+        dy: f32,
+    ) -> (bool, bool) {
+        let mut path = Vec::new();
+        let mut at = hit;
+        while let Some(id) = at.and_then(|id| self.pointer_node(id, &[EventKind::Wheel])) {
+            path.push(id);
+            at = self.listener_parent(self.host.kernel(), id);
+        }
+        if path.is_empty() {
+            return (false, false);
+        }
+        (
+            self.defer_role_recovery(|p| p.wheel_event_inner(path, x, y, dx, dy)),
+            true,
+        )
     }
 
-    fn wheel_event_inner(&mut self, x: f32, y: f32, dx: f32, dy: f32) -> bool {
-        let mut path = Vec::new();
-        let mut at = self.hit(x, y);
-        while let Some(hit) = at.and_then(|hit| self.pointer_node(hit, &[EventKind::Wheel])) {
-            path.push(hit);
-            at = self.listener_parent(self.host.kernel(), hit);
-        }
+    fn wheel_event_inner(&mut self, path: Vec<ViewId>, x: f32, y: f32, dx: f32, dy: f32) -> bool {
         let mut prevented = false;
         let outer = std::mem::replace(&mut self.pointer_walking, true);
         self.stopped();

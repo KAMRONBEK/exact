@@ -1269,19 +1269,20 @@ component App
 
     p.tap(id(&p, "show-card")).unwrap();
     p.run_commands(|| ());
+    let card = {
+        let k = p.host().kernel();
+        k.node_by_key(k.find_by_id("card")[0]).unwrap().id
+    };
     assert_eq!(p.alert_root(), Some(dialog), "the dialog stays open");
-    assert_eq!(
-        p.host().runner().slot("cardOpen"),
-        Some(&Value::Bool(false))
-    );
+    assert_eq!(p.alert_roots(), vec![dialog, card]);
+    assert_eq!(p.host().runner().slot("cardOpen"), Some(&Value::Bool(true)));
     assert_eq!(
         p.host().runner().slot("cardToggles"),
-        Some(&Value::Number(2.))
+        Some(&Value::Number(1.))
     );
     assert!(
-        (p.host().runner().journal())
-            .any(|l| l.contains("popover \"card\" refused: an alert or a modal dialog is open")),
-        "the card is refused by name"
+        !(p.host().runner().journal()).any(|l| l.contains("popover \"card\" refused")),
+        "the painted card opens above the modal without refusal"
     );
 
     p.tap(id(&p, "choose")).unwrap();
@@ -1290,13 +1291,18 @@ component App
     assert_eq!(shown.kind, SurfaceKind::Menu);
     let titles: Vec<&str> = shown.plan.rows().map(|r| r.title.as_str()).collect();
     assert_eq!(titles, vec!["Apple"]);
+    assert_eq!(
+        p.alert_roots(),
+        vec![dialog],
+        "the dialog stays open under the menu"
+    );
     assert!(!(p.host().runner().journal()).any(|l| l.contains("popover \"list\" refused")));
 }
 
 /// On Android a painted popover's `toggle` handler runs before its shape is
 /// read even when it already holds a row: a handler that replaces the row
-/// with text leaves a card, which opens from the page and is refused by name
-/// under a modal dialog, which stays open (LLP 1035.001 D11).
+/// with text leaves a card, which opens from the page and also opens above a
+/// modal dialog while keeping the dialog open (LLP 1035.001 D11, #3179).
 #[test]
 fn a_painted_popovers_toggle_handler_runs_before_its_rows_make_it_a_menu() {
     let source = r##"component App
@@ -1354,12 +1360,12 @@ fn a_painted_popovers_toggle_handler_runs_before_its_rows_make_it_a_menu() {
     p.tap(id(&p, "define-in-dialog")).unwrap();
     p.run_commands(|| ());
     assert_eq!(p.alert_root(), Some(dialog), "the dialog stays open");
+    assert_eq!(p.alert_roots(), vec![dialog, card]);
     assert!(p.surface().is_none(), "no menu replaces the dialog");
-    assert_eq!(p.host().runner().slot("defined"), Some(&Value::Bool(false)));
+    assert_eq!(p.host().runner().slot("defined"), Some(&Value::Bool(true)));
     assert!(
-        (p.host().runner().journal())
-            .any(|l| l.contains("popover \"card\" refused: an alert or a modal dialog is open")),
-        "the card is refused by name"
+        !(p.host().runner().journal()).any(|l| l.contains("popover \"card\" refused")),
+        "no refusal logged"
     );
 }
 

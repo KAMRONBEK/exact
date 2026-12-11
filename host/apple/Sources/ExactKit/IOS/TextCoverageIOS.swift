@@ -6,15 +6,7 @@ final class TextCoverage {
     let mask: CGImage
     let color: CGColor
     let drawing: TextDrawing?
-    private var cachedTemplate: (scale: CGFloat, image: UIImage)?
     var bytes: Int { mask.bytesPerRow * mask.height }
-
-    func templateImage(scale: CGFloat) -> UIImage {
-        if let cached = cachedTemplate, cached.scale == scale { return cached.image }
-        let made = UIImage(cgImage: mask, scale: scale, orientation: .up).withRenderingMode(.alwaysTemplate)
-        cachedTemplate = (scale, made)
-        return made
-    }
 
     convenience init(_ mask: CGImage, color: CGColor) {
         self.init(mask, color: color, drawing: nil)
@@ -37,7 +29,9 @@ final class TextCoverage {
         return previous === drawing ? self : TextCoverage(mask, drawing: drawing)
     }
 
-    /// Capture copies need public pixels because CALayer values do not describe UIKit's template tint.
+    /// Materializes profiled colored pixels for paths where Core Animation cannot combine
+    /// `backgroundColor` + `mask` (CSS `text-shadow`, numeral roll `CATransition`, or an inline
+    /// context-menu cutout mask).
     func painted() -> CGImage? {
         let space = CGColorSpace(name: CGColorSpace.extendedLinearSRGB)!
         guard let context = CGContext(data: nil, width: mask.width, height: mask.height, bitsPerComponent: 16,
@@ -95,59 +89,139 @@ extension TextRasterJob {
     }
 }
 
-/// UIKit owns the template image's layer and its colorization state.
-final class CoverageImageView: UIImageView {
+/// Mask child of `CoverageLayer` with implicit Core Animation actions disabled.
+private final class CoverageMaskLayer: CALayer {
+    override func action(forKey event: String) -> (any CAAction)? { nil }
+}
+
+/// Bare Core Animation layer displaying single-color text coverage with no child `UIView`.
+/// Uses `backgroundColor` + an 8-bit alpha `mask` layer so one 1-byte/pixel mask serves any
+/// profiled `CGColor` (sRGB, Display P3, Adobe RGB, extended). Falls back to maskless `contents`
+/// pixels only when Core Animation needs the layer's own alpha without a mask (a CSS `text-shadow`,
+/// a numeral roll `CATransition`, or an inline context-menu `hideRun` cutout).
+final class CoverageLayer: InkLayer {
     private(set) var coverage: TextCoverage?
-    private var appliedTint: CGColor?
+    private var appliedColor: CGColor?
     private var shownMask: CGImage?
     private var shownScale: CGFloat = 0
+    private var maskLayer: CoverageMaskLayer?
+    /// True while showing painted pixels in `contents` instead of `backgroundColor` + `mask`.
+    private(set) var usesPaintedContents = false
+    private var wantsPainted = false
+    /// Set while `ContextMenuHost.hideRun` owns `mask` with an even-odd cutout.
+    private(set) var hasExternalMask = false
     var drawing: TextDrawing? { coverage?.drawing }
-    /// Set while a row parks inside a batch: cleared if the view is not repainted by batch end.
+    /// Set while a row parks inside a batch: cleared if the layer is not repainted by batch end.
     var needsDeferredClear = false
-    /// Set while `CALayer.applyTextCast` owns an HDR cast sublayer for this view's layer.
-    var hasTextCast = false
-
-    init() {
-        super.init(frame: .zero)
-        isUserInteractionEnabled = false
-        isAccessibilityElement = false
-        tintAdjustmentMode = .normal
-        contentMode = .scaleToFill
+    var hasDisplayedCoverage: Bool {
+        coverage != nil && (usesPaintedContents ? contents != nil : shownMask != nil)
     }
 
-    required init?(coder: NSCoder) { nil }
-
-    func show(_ coverage: TextCoverage, scale: CGFloat) {
-        needsDeferredClear = false
-        if appliedTint.map({ !CFEqual($0, coverage.color) }) ?? true {
-            appliedTint = coverage.color
-            tintColor = UIColor(cgColor: coverage.color)
+    override var bounds: CGRect {
+        didSet {
+            if !hasExternalMask, let m = maskLayer, m.frame != bounds {
+                m.frame = bounds
+            }
         }
+    }
+
+    func show(_ coverage: TextCoverage, scale: CGFloat, painted: Bool = false) {
+        needsDeferredClear = false
+        wantsPainted = painted
+        let usePainted = painted || hasExternalMask
+        let colorChanged = appliedColor.map { !CFEqual($0, coverage.color) } ?? true
+        let maskChanged = shownMask !== coverage.mask || shownScale != scale
         self.coverage = coverage
-        if shownMask !== coverage.mask || shownScale != scale {
+        if usePainted {
+            if !usesPaintedContents || colorChanged || maskChanged || contents == nil {
+                if !hasExternalMask && mask != nil { mask = nil }
+                if backgroundColor != nil { backgroundColor = nil }
+                appliedColor = coverage.color
+                shownMask = coverage.mask
+                shownScale = scale
+                usesPaintedContents = true
+                if contentsScale != scale { contentsScale = scale }
+                contents = coverage.painted()
+            }
+            return
+        }
+        if usesPaintedContents {
+            if contents != nil { contents = nil }
+            usesPaintedContents = false
+        }
+        if colorChanged || backgroundColor == nil {
+            appliedColor = coverage.color
+            backgroundColor = coverage.color
+        }
+        let m = maskLayer ?? {
+            let made = CoverageMaskLayer()
+            made.contentsGravity = .resize
+            maskLayer = made
+            return made
+        }()
+        if m.frame != bounds { m.frame = bounds }
+        if maskChanged || (m.contents as AnyObject?) !== coverage.mask {
             shownMask = coverage.mask
             shownScale = scale
-            image = coverage.templateImage(scale: scale)
+            if m.contentsScale != scale { m.contentsScale = scale }
+            m.contents = coverage.mask
+        }
+        if mask !== m { mask = m }
+    }
+
+    /// Installs an external cutout mask (used by `ContextMenuHost.hideRun`), materializing
+    /// colored pixels into `contents` so the external mask does not replace the glyph mask.
+    func installExternalMask(_ externalMask: CALayer) {
+        if !usesPaintedContents, let coverage {
+            backgroundColor = nil
+            contentsScale = shownScale > 0 ? shownScale : contentsScale
+            contents = coverage.painted()
+            usesPaintedContents = true
+        }
+        hasExternalMask = true
+        mask = externalMask
+    }
+
+    /// Removes the external cutout mask installed by `installExternalMask` and restores
+    /// 8-bit `backgroundColor` + `mask` rendering unless painted pixels are still required.
+    func clearExternalMask() {
+        guard hasExternalMask else { return }
+        hasExternalMask = false
+        mask = nil
+        if !wantsPainted, let coverage {
+            let scale = shownScale > 0 ? shownScale : contentsScale
+            show(coverage, scale: scale, painted: false)
         }
     }
 
     func clear() {
         needsDeferredClear = false
-        if shownMask != nil || image != nil { image = nil }
+        hasExternalMask = false
+        wantsPainted = false
+        usesPaintedContents = false
+        if contents != nil { contents = nil }
+        if backgroundColor != nil { backgroundColor = nil }
+        if mask != nil { mask = nil }
+        if maskLayer?.contents != nil { maskLayer?.contents = nil }
+        appliedColor = nil
         shownMask = nil
         shownScale = 0
         coverage = nil
     }
 }
 
-/// A UIKit hierarchy for the text's box and the layer that clips its ink and
-/// cast while UIKit resizes the box.
+/// A UIKit hierarchy for the text's box, the layer that clips its ink and
+/// cast while UIKit resizes the box, and the layer inside it that holds them.
 final class TextBoxView: UIView {
     private final class LinesView: UIView {
         override class var layerClass: AnyClass { InkLayer.self }
     }
     override class var layerClass: AnyClass { TextBoxLayer.self }
     let lines: UIView = LinesView(frame: .zero)
+    /// The ink and cast's layer, where a fade between two of their pictures
+    /// runs inside the clip (`TextBoxLayer.showNewPixels`). It has no size: its
+    /// sublayers keep the lines' coordinates, and a transition draws them all.
+    let inks = InkLayer()
     var box: TextBoxLayer { layer as! TextBoxLayer }
 
     init() {
@@ -155,9 +229,12 @@ final class TextBoxView: UIView {
         isUserInteractionEnabled = false
         lines.isUserInteractionEnabled = false
         addSubview(lines)
+        lines.layer.addSublayer(inks)
         box.lines = lines.layer
+        box.inks = inks
         box.anchorPoint = .zero
         lines.layer.anchorPoint = .zero
+        inks.anchorPoint = .zero
     }
 
     required init?(coder: NSCoder) { nil }

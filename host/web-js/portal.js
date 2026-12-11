@@ -64,8 +64,11 @@ let parentNode;
 /** The declaration parent: a mover's is its anchor's. */
 const up = n => {
   const m = n.$portal;
-  parentNode ??= Object.getOwnPropertyDescriptor(Node.prototype, 'parentNode').get;
-  return parentNode.call(m && Movers.has(m) ? m.anchor : n);
+  const target = m && Movers.has(m) ? m.anchor : n;
+  if (parentNode === undefined) {
+    parentNode = typeof Node === 'function' ? (Object.getOwnPropertyDescriptor(Node.prototype, 'parentNode')?.get ?? null) : null;
+  }
+  return parentNode ? parentNode.call(target) : target.parentNode;
 };
 const root = () => document.getElementById('exact-root');
 function chain(n, top) {

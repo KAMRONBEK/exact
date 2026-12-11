@@ -245,6 +245,10 @@ impl<D: DataSource> exact_runner::DataSourceWrapper for Anonymous<D> {
         self.inner.note_storage_changed();
     }
 
+    fn sequence_advanced(&mut self, key: &str, order: &str) -> bool {
+        self.inner.sequence_advanced(key, order)
+    }
+
     // A render acquires no host storage, secrets or document handles.
     fn set_document_owner(&mut self, _: u64) {}
 

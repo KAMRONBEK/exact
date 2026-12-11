@@ -34,7 +34,7 @@ fn id_by_test_id(p: &mut Presenter<()>, name: &str) -> u32 {
         .unwrap() as u32
 }
 
-fn item_for<'a>(obs: &'a Value, id: u32) -> &'a Value {
+fn item_for(obs: &Value, id: u32) -> &Value {
     obs["items"]
         .as_array()
         .unwrap()

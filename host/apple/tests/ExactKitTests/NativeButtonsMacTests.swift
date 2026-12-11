@@ -1006,5 +1006,40 @@ final class NativeButtonsMacTests: XCTestCase {
         )
     }
 
+    func testAnOverflowingHandlerlessInvokerChecksTheClickPointBeforePressingItsAncestor() throws {
+        let p = presenter(box(1, handlers: ["press"]) + native(2, ["popovertarget": "choices"], handlers: [], x: 80)
+            + box(4, ["id": "choices", "popover": "manual"]) + [
+                ["op": "frame", "id": 1, "x": 0.0, "y": 0.0, "w": 100.0, "h": 40.0],
+                ["op": "children", "id": 1, "ids": [2, 4]], ["op": "roots", "ids": [1]],
+            ], faces: [2: face("Open")])
+        p.menus.painted = true
+        defer { p.menus.reset() }
+        let invoker = try XCTUnwrap(p.views[2]), pop = try XCTUnwrap(p.views[4])
+        var pressed: [UInt32] = []
+        p.onPress = { pressed.append($0) }
+        func click(at localX: CGFloat) throws -> NSEvent {
+            let point = invoker.convert(NSPoint(x: localX, y: 12), to: nil)
+            return try XCTUnwrap(NSEvent.mouseEvent(with: .leftMouseUp, location: point, modifierFlags: [],
+                timestamp: 0, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 0))
+        }
+
+        // Click where the invoker overflows outside the pressable ancestor (x = 190 > 100): opens the popover without pressing the ancestor.
+        invoker.activateNative(mouse: try click(at: 110))
+        XCTAssertTrue(p.menus.isOpen(pop))
+        XCTAssertEqual(pressed, [])
+        p.menus.reset()
+
+        // Keyboard/pointless activation tests the button's centre (x = 140 > 100): still opens the popover without pressing the ancestor.
+        invoker.activateNative(mouse: nil)
+        XCTAssertTrue(p.menus.isOpen(pop))
+        XCTAssertEqual(pressed, [])
+        p.menus.reset()
+
+        // Click inside the ancestor's box (x = 90 <= 100): opens the popover and presses the ancestor.
+        invoker.activateNative(mouse: try click(at: 10))
+        XCTAssertTrue(p.menus.isOpen(pop))
+        XCTAssertEqual(pressed, [1])
+    }
+
 }
 #endif

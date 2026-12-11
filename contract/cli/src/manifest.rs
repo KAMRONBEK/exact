@@ -27,6 +27,10 @@ pub fn selected_base(id: &str) -> Option<String> {
     variant::base_of(id)
 }
 
+pub(crate) fn cargo_directives_enabled() -> bool {
+    variant::cargo_directives_enabled()
+}
+
 /// The app manifest (`app.json`, LLP 1030 D2; 1030.000 D7) as the bake
 /// reads it — the JSON, and the identity every platform derives from it.
 /// An app without one gets the defaults `scripts/app.mjs` gives it.
@@ -43,6 +47,12 @@ pub struct Manifest {
 }
 
 impl Manifest {
+    /// Suppress `cargo:` stdout directives emitted by manifest/watch helpers in
+    /// standalone CLI subcommands (`exact-bake compat`) when `OUT_DIR` is set.
+    pub fn suppress_cargo_directives() {
+        variant::suppress_cargo_directives();
+    }
+
     /// Parse JSON bytes literally, refusing repeated member names at any depth
     /// and never interpreting `$serde_json::private::RawValue` as a wrapper
     /// (LLP 1026 D11).

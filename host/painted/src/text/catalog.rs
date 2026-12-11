@@ -361,7 +361,11 @@ impl Catalog {
             fonts::set_generic(c, GenericFamily::UiSansSerif, name);
             fonts::set_generic(c, GenericFamily::UiRounded, name);
         }
-        if let Some(name) = monospace_family(c, &generics.mono) {
+        if let Some(name) = monospace_family(
+            c,
+            &generics.mono,
+            monospace_preference(std::env::consts::OS),
+        ) {
             fonts::set_generic(c, GenericFamily::Monospace, &name);
             fonts::set_generic(c, GenericFamily::UiMonospace, &name);
         }
@@ -1037,30 +1041,51 @@ fn sans_preference(os: &str) -> &'static [&'static str] {
 /// Otherwise choose a real monospace family before fallback: an absent
 /// `Courier New` on a minimal Linux image could select an oblique face even
 /// for normal code. Font matching within the family then owns style/weight.
-fn monospace_family(c: &mut fontique::Collection, configured: &str) -> Option<String> {
+fn monospace_family(
+    c: &mut fontique::Collection,
+    configured: &str,
+    preferred: &[&str],
+) -> Option<String> {
     if fonts::monospaced(c, configured) {
         return Some(configured.to_owned());
     }
-    [
-        #[cfg(windows)]
-        "Cascadia Mono",
-        #[cfg(windows)]
-        "Consolas",
-        "Noto Sans Mono",
-        "DejaVu Sans Mono",
-        "Liberation Mono",
-        "Menlo",
-        "Monaco",
-        "Courier New",
-    ]
-    .into_iter()
-    .find(|name| fonts::monospaced(c, name))
-    .map(str::to_owned)
-    .or_else(|| {
-        fonts::family_names(c)
-            .into_iter()
-            .find(|name| fonts::monospaced(c, name))
-    })
+    preferred
+        .iter()
+        .find(|name| fonts::monospaced(c, name))
+        .map(|name| name.to_string())
+        .or_else(|| {
+            fonts::family_names(c)
+                .into_iter()
+                .find(|name| fonts::monospaced(c, name))
+        })
+}
+
+/// The families `monospace` prefers on `os` (`std::env::consts::OS`), first
+/// fixed-pitch one present wins. Android's is Droid Sans Mono, the face its
+/// `fonts.xml` names `monospace` (`Typeface.MONOSPACE`); without it the scan
+/// of every family finds Cutive Mono, its `serif-monospace`, first.
+fn monospace_preference(os: &str) -> &'static [&'static str] {
+    match os {
+        "windows" => &[
+            "Cascadia Mono",
+            "Consolas",
+            "Noto Sans Mono",
+            "DejaVu Sans Mono",
+            "Liberation Mono",
+            "Menlo",
+            "Monaco",
+            "Courier New",
+        ],
+        "android" => &["Droid Sans Mono", "Noto Sans Mono"],
+        _ => &[
+            "Noto Sans Mono",
+            "DejaVu Sans Mono",
+            "Liberation Mono",
+            "Menlo",
+            "Monaco",
+            "Courier New",
+        ],
+    }
 }
 
 impl FamilyChoice {
@@ -1128,6 +1153,7 @@ mod tests {
     use super::*;
 
     const INTER: &[u8] = include_bytes!("../../tests/fonts/Inter-Regular.ttf");
+    const MONO: &[u8] = include_bytes!("../../tests/fonts/JetBrainsMono-Regular.ttf");
 
     #[test]
     fn windows_sans_is_its_ui_font_before_arial() {
@@ -1144,5 +1170,21 @@ mod tests {
         c.register_fonts(Blob::new(Arc::new(INTER.to_vec())), None);
         let sans = sans_family(&mut c, "", &["Segoe UI Variable", "Inter", "Arial"]);
         assert_eq!(sans.as_deref(), Some("Inter"));
+    }
+
+    #[test]
+    fn android_monospace_is_its_system_monospace() {
+        assert_eq!(monospace_preference("android")[0], "Droid Sans Mono");
+        assert_eq!(monospace_preference("windows")[0], "Cascadia Mono");
+        assert_eq!(monospace_preference("linux")[0], "Noto Sans Mono");
+    }
+
+    #[test]
+    fn monospace_is_the_first_fixed_pitch_preference() {
+        let mut c = fonts::empty_collection();
+        c.register_fonts(Blob::new(Arc::new(INTER.to_vec())), None);
+        c.register_fonts(Blob::new(Arc::new(MONO.to_vec())), None);
+        let mono = monospace_family(&mut c, "", &["Inter", "JetBrains Mono"]);
+        assert_eq!(mono.as_deref(), Some("JetBrains Mono"));
     }
 }

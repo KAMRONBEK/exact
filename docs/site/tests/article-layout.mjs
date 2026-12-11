@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 
 export function registerArticleLayoutTests({ visit, withPage }) {
   test('on a narrow screen the page actions sit as far below the title as above the summary', () => withPage({ viewport: { width: 390, height: 844 } }, async page => {
-    for (const path of ['/recipes/persisted-setting', '/reference/contract-grammar', '/learn/contract-for-humans']) {
+    for (const path of ['/docs/recipes/persisted-setting', '/docs/reference/contract-grammar', '/docs/learn/contract-for-humans']) {
       await visit(page, path);
       const gaps = await page.evaluate(() => {
         const box = element => element.getBoundingClientRect();
@@ -20,7 +20,7 @@ export function registerArticleLayoutTests({ visit, withPage }) {
   }));
 
   test('the labels in the right rail start at the same x', () => withPage({}, async page => {
-    await visit(page, '/modules');
+    await visit(page, '/docs/modules');
     const rail = await page.evaluate(() => {
       const textBox = element => { const range = document.createRange(); range.selectNodeContents(element); return range.getBoundingClientRect(); };
       const labels = [...document.querySelectorAll('nav[aria-label="Page"] *')].filter(element => !element.childElementCount && ['Is this helpful?', 'On this page'].includes(element.textContent));
@@ -29,7 +29,7 @@ export function registerArticleLayoutTests({ visit, withPage }) {
     expect(rail).toEqual([['Is this helpful?', true, 0], ['On this page', true, 0]]);
   }));
 
-  for (const [path, width] of [['/reference/pitfalls/layout', 390], ['/learn/contract-for-agents/completion-criteria', 320]]) test(`at ${width}px each breadcrumb separator stays on the line of the crumb before it on ${path}`, () => withPage({ viewport: { width, height: 844 } }, async page => {
+  for (const [path, width] of [['/docs/reference/pitfalls/layout', 390], ['/docs/learn/contract-for-agents/completion-criteria', 320]]) test(`at ${width}px each breadcrumb separator stays on the line of the crumb before it on ${path}`, () => withPage({ viewport: { width, height: 844 } }, async page => {
     await visit(page, path);
     const trail = await page.evaluate(() => {
       const nav = document.querySelector('[data-testid="breadcrumbs"]');
@@ -63,14 +63,14 @@ export function registerArticleLayoutTests({ visit, withPage }) {
         }));
       });
     };
-    const pair = await cards('/reference/contract-grammar');
+    const pair = await cards('/docs/reference/contract-grammar');
     expect(pair['page-next'].left > 0).toBe(pairSideBySide);
-    expect([await cards('/learn/contract-for-humans'), await cards('/agents')]).toEqual([{ 'page-next': pair['page-next'] }, { 'page-previous': pair['page-previous'] }]);
+    expect([await cards('/docs/learn/contract-for-humans'), await cards('/docs/agents')]).toEqual([{ 'page-next': pair['page-next'] }, { 'page-previous': pair['page-previous'] }]);
   }));
 
   test('every highlighted code token reaches 4.5:1 against its code block', async () => {
     for (const colorScheme of ['light', 'dark']) await withPage({ colorScheme }, async page => {
-      for (const path of ['/start', '/reference/developer/generate-typescript-data-source-types']) {
+      for (const path of ['/docs/start', '/docs/reference/developer/generate-typescript-data-source-types']) {
         await visit(page, path, false);
         const lowest = await page.evaluate(() => {
           const rgb = value => value.match(/[\d.]+/g).slice(0, 3).map(Number);
@@ -155,9 +155,9 @@ export function registerArticleLayoutTests({ visit, withPage }) {
     expect(platformsCopied).toContain('bun exact.mjs ios --run');
     expect(platformsCopied).toContain('bun exact.mjs mac --run');
 
-    await visit(page, '/_components');
-    const iosTab = page.getByTestId('tab-tabs-0-1');
-    await iosTab.focus();
+    await visit(page, '/docs/modules');
+    const secondTab = page.getByTestId('tab-tabs-0-1');
+    await secondTab.focus();
     await page.keyboard.press('Enter');
     const articleTab = await page.evaluate(() => {
       const tab = document.querySelector('[data-testid="tab-tabs-0-1"]');
@@ -165,7 +165,7 @@ export function registerArticleLayoutTests({ visit, withPage }) {
     });
     expect(articleTab).toEqual({ focused: true, selected: 'true' });
 
-    await visit(page, '/start');
+    await visit(page, '/docs/start');
     const promptCopy = page.getByTestId('agent-prompt-copy');
     await promptCopy.focus();
     await page.evaluate(() => { window.promptCopyEl = document.querySelector('[data-testid="agent-prompt-copy"]'); });
@@ -196,7 +196,7 @@ export function registerArticleLayoutTests({ visit, withPage }) {
 
   test('ordered-list markers meet WCAG AA 4.5:1 contrast in light and dark', async () => {
     for (const colorScheme of ['light', 'dark']) await withPage({ colorScheme }, async page => {
-      await visit(page, '/start');
+      await visit(page, '/docs/start');
       const ratio = await page.evaluate(() => {
         const channel = v => (v /= 255) <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
         const lum = css => { const [r, g, b] = css.match(/[\d.]+/g).map(Number); return 0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b); };

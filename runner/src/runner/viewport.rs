@@ -174,6 +174,9 @@ impl<D: DataSource> Runner<D> {
             if media_changed {
                 r.ids.media_changed = true;
             }
+            if pixel_lengths_changed {
+                r.ids.scale_changed = true;
+            }
             if changed && readers.is_empty() {
                 readers = r
                     .resource_rows()
@@ -190,6 +193,7 @@ impl<D: DataSource> Runner<D> {
         });
         if result.is_err() {
             self.ids.media_changed = false;
+            self.ids.scale_changed = false;
             previous.restore(&mut self.kernel);
             self.viewport_geometry = previous;
         } else if viewport_changed {

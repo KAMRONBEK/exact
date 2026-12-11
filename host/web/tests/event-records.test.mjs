@@ -5,6 +5,7 @@ import { suiteBrowser } from '../../../scripts/agent-launch.mjs';
 import { engineTests, need } from '../../../scripts/coverage.mjs';
 import { webCompiler } from '../../web-js/module.mjs';
 import { renderedPages } from '../../web-js/rendered-pages.mjs';
+mkdirSync(resolve(import.meta.dir, '../../../target'), { recursive: true });
 
 const root = resolve(import.meta.dir, '../../..');
 const wasmDist = process.env.EXACT_WEB_DIST;

@@ -345,11 +345,20 @@ impl<D: DataSource + Default + 'static> App<D> {
             self.flush_wheel_and_sync();
             self.drain_cancels();
         }
-        let Some(p) = &self.presenter else { return };
+        if self.presenter.is_none() {
+            return;
+        }
         let delta = match delta {
-            MouseScrollDelta::LineDelta(x, y) => Delta::lines(x, y, crate::wheel::preferences()),
-            MouseScrollDelta::PixelDelta(at) => Delta::Pixels(at.x, at.y),
+            MouseScrollDelta::LineDelta(x, y) => {
+                self.wheel
+                    .classify_lines(x, y, crate::wheel::preferences(), at_ms)
+            }
+            MouseScrollDelta::PixelDelta(at) => {
+                self.wheel.record_touchpad_at(at_ms);
+                Delta::Pixels(at.x, at.y)
+            }
         };
+        let Some(p) = &self.presenter else { return };
         let report = Report {
             at_ms,
             position: self.pointer,

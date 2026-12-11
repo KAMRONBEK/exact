@@ -165,11 +165,13 @@ extension NodeView {
                 if extras?.storedAccessibilityLabel != a11yLabel { accessibilityLabel = a11yLabel }
             }
         }
+        let buttonRoleTraits: UIAccessibilityTraits = [.button, .link, .selected, .toggleButton]
         if isParagraph { updateTextAccessibility() }
         if actsAsButton {
             if !heldAccessibilityElement { isAccessibilityElement = true }
             let link = storedProps["accessibilityRole"] == "link" && !listRow
             var t = heldAccessibilityTraits
+            t.remove(.image)
             t.insert(link ? .link : .button); t.remove(link ? .button : .link)
             let current = storedProps["accessibilityCurrent"].map { !["", "false"].contains($0) } ?? false
             if storedProps["accessibilitySelected"] == "true" || current { t.insert(.selected) } else { t.remove(.selected) }
@@ -178,12 +180,26 @@ extension NodeView {
             if let checked = checkedRole { setAccessibilityChecked(checked.role, checked.state) }
         } else if rangeRole != nil {
             if !heldAccessibilityElement { isAccessibilityElement = true }
-            if heldAccessibilityTraits.contains(.image) {
-                var t = heldAccessibilityTraits; t.remove(.image); accessibilityTraits = t
+            let stale = buttonRoleTraits.union(.image)
+            if !heldAccessibilityTraits.isDisjoint(with: stale) {
+                accessibilityTraits = heldAccessibilityTraits.subtracting(stale)
             }
             accessibilityValue = rangeValueText
         } else if kind == "image" || storedProps["accessibilityRole"] == "img" {
+            if !heldAccessibilityTraits.isDisjoint(with: buttonRoleTraits) {
+                accessibilityTraits = heldAccessibilityTraits.subtracting(buttonRoleTraits)
+            }
             updateImageAccessibility()
+        } else {
+            if !isParagraph, heldAccessibilityElement { isAccessibilityElement = false }
+            let stale = buttonRoleTraits.union(.image)
+            if (a11yDirty & A11yDirty.traits) != 0, !heldAccessibilityTraits.isDisjoint(with: stale) {
+                accessibilityTraits = heldAccessibilityTraits.subtracting(stale)
+            }
+            let gripPressedValue = isPlainReorderGrip ? pressedState.map { $0 == "mixed" ? "2" : $0 == "true" ? "1" : "0" } : nil
+            if !isParagraph, gripPressedValue != nil || (a11yDirty & A11yDirty.value) != 0 {
+                if accessibilityValue != gripPressedValue { accessibilityValue = gripPressedValue }
+            }
         }
         if #available(iOS 18, tvOS 18, *) {
             let expanded = storedProps["accessibilityExpanded"]

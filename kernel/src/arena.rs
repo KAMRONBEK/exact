@@ -357,6 +357,14 @@ impl NodeArena {
         self.refresh_control_styles();
         self.refresh_bar_start();
     }
+
+    /// Update only `env.keyboard_inset`: observation readouts belong to
+    /// per-owner and session keyboard reports, not document `env(keyboard-inset-*)`,
+    /// so clearing them here would mask subsequent owner-keyboard invalidations.
+    pub(crate) fn set_keyboard_inset_env(&mut self, env: Env) {
+        self.env = env;
+        self.readers.invalidate();
+    }
     /// Forget every allocation while retaining each slot's generation.
     ///
     /// Resetting the kernel must not make a pre-reset [`NodeKey`] valid for a
@@ -761,11 +769,18 @@ impl NodeArena {
                 .is_some_and(|p| self.node_types[p as usize] == NodeType::Text)
     }
 
-    /// A Markdown leaf's atom kinds and faces (LLP 1045.000 D2); empty for
-    /// any other node.
+    /// Whether this slot declares inline atom kinds (LLP 1045.000).
+    pub fn has_atoms(&self, slot: u32) -> bool {
+        self.props[slot as usize]
+            .str(PropId::Atoms)
+            .is_some_and(|kinds| !kinds.is_empty() && kinds != "[]")
+    }
+
+    /// A Markdown or plain-atom leaf's atom kinds and faces (LLP 1045.000 D2);
+    /// empty for any other node.
     pub fn markup_atoms(&self, slot: u32) -> crate::text::MarkupAtoms<'_> {
         let props = &self.props[slot as usize];
-        if self.markup(slot) != crate::text::Markup::Markdown {
+        if self.markup(slot) != crate::text::Markup::Markdown && !self.has_atoms(slot) {
             return crate::text::MarkupAtoms::default();
         }
         crate::text::MarkupAtoms {
@@ -806,8 +821,9 @@ impl NodeArena {
             });
         paragraph.markup = self.markup(slot);
         paragraph.natural = crate::text::natural::is_natural(self, slot)
-            && paragraph.markup != crate::text::Markup::Markdown; // its source is not what it shows
-                                                                  // Bold Text, as its runs are (LLP 1115.000 D12.3).
+            && paragraph.markup != crate::text::Markup::Markdown
+            && !self.has_atoms(slot); // its source is not what it shows
+                                      // Bold Text, as its runs are (LLP 1115.000 D12.3).
         self.embolden(slot, &mut paragraph.strut);
         if scale != 1.0 {
             paragraph.strut = paragraph.strut.scaled(scale);

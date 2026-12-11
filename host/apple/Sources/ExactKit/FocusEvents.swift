@@ -70,9 +70,14 @@ final class FocusEvents {
     private weak var presenter: Presenter?
     var onEvent: ((UInt32, String, String, String?, Bool) -> Void)?
     private var current: FocusSnapshot?
-    private var pending: FocusSnapshot?
+    private var pending: FocusSnapshot? {
+        didSet { if (oldValue == nil) != (pending == nil) { Self.owing += pending == nil ? -1 : 1 } }
+    }
+    /// How many presenters owe a `focusout` (`deliverOwed`): an event monitor asks them only then.
+    nonisolated(unsafe) private(set) static var owing = 0
 
     init(_ presenter: Presenter) { self.presenter = presenter }
+    deinit { if pending != nil { Self.owing -= 1 } }
     func reset() { current = nil; pending = nil }
     /// The node that has the focus, as the page was told.
     var focused: UInt32? { current?.node }
@@ -119,6 +124,8 @@ final class FocusEvents {
         guard let presenter else { return }
         let kind = entering ? "focusin" : "focusout"
         let path = entering ? state.inbound : state.outbound
+        // A handler, or the batch this waits for, may renew a list row on the path for another item (`still`).
+        let incarnations = path.map { presenter.textHost($0)?.incarnation }
         presenter.afterBatch { [weak self, weak presenter] in
             // (A focus a reset moves, a sheet it dismisses giving it back, is the old tree's: never the runtime replacing it.)
             guard let presenter, !presenter.resetting else { return }
@@ -129,7 +136,8 @@ final class FocusEvents {
             // connected ancestors are no longer on that event's path.
             let detached = afterBlur && presenter.textHost(state.node) == nil
             let detachedPath = detached ? Set(state.path.prefix { presenter.textHost($0) == nil }) : []
-            for id in path where detached ? detachedPath.contains(id) : presenter.textHost(id) != nil {
+            let reaches = { (id: UInt32, incarnation: UInt64?) in incarnation.map { presenter.textHost(id)?.still($0) == true } ?? false }
+            for (id, incarnation) in zip(path, incarnations) where detached ? detachedPath.contains(id) : reaches(id, incarnation) {
                 let within = related.flatMap { self?.snapshot($0.node) }?.path.contains(id) ?? false
                 Self.allowingFocusScroll { presenter.onFocusEvent?(id, kind, state.name, related?.name, within) }
                 if presenter.propagationStopped { break }
@@ -178,7 +186,9 @@ final class FocusEvents {
         current = nil
         pending = named(old)
         direct(id, entering: false)
-        DispatchQueue.main.async { [weak self] in self?.flush() }
+        // Its `focusout` waits for the focus that comes next in the same responder change, whose
+        // node it names as its related target (`focus`), and goes alone once nothing does.
+        DispatchQueue.main.async { [weak self] in self?.deliverOwed() }
     }
 
     func removed(_ id: UInt32) {
@@ -200,7 +210,10 @@ final class FocusEvents {
         emit(named(old), entering: false, related: nil)
     }
 
-    private func flush() {
+    /// The `focusout` a blur owes when no focus followed it. It follows the `blur` (UI Events
+    /// §3.3.2, "Focus Event Order"), so it goes at the main queue's next turn or before the next
+    /// input event, whichever comes first: AppKit can dispatch a queued event before that turn.
+    func deliverOwed() {
         guard let old = pending else { return }
         pending = nil
         emit(named(old), entering: false, related: nil, afterBlur: true)

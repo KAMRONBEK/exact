@@ -233,16 +233,46 @@ impl<D: DataSource> Presenter<D> {
         release_overdue: bool,
     ) -> (Option<String>, bool, bool) {
         let (needs_apply, focus_yield) = (advanced.needs_apply, self.host.has_focus_yield());
+        let committed = !advanced.receipts.is_empty() || advanced.error.is_some();
         let (e, paint) = self.host.advanced(advanced);
         self.dirty |= paint || extra_dirty;
-        if release_overdue {
-            self.release_overdue();
-        }
-        let after = self.finish_commit();
+        let released = release_overdue && self.release_overdue();
+        let idle = self.host.acts.settling
+            && !committed
+            && !paint
+            && !extra_dirty
+            && !released
+            && !focus_yield
+            && self.focus_state.pending.is_none()
+            && !self.owes_before_input();
+        let after = if idle {
+            // A sequence's own wake queues sounds with no commit.
+            self.host.drain_outputs();
+            None
+        } else {
+            self.finish_commit()
+        };
         if focus_yield || self.focus_state.pending.is_some() {
             self.finish_removed_commit();
         }
         (e.or(after), needs_apply, focus_yield)
+    }
+
+    /// Whether a commit's finish has something to do that the next input can observe, though no
+    /// commit landed: hand out the runner's work, ask again what waits parked, report a list's
+    /// rest, deliver what came into view, move the focus, or step a drag.
+    fn owes_before_input(&mut self) -> bool {
+        self.host.runner().has_host_work()
+            || !self.parked.is_empty()
+            || self.collection.pending() && !self.collection.hold
+            || !self.host.runner_mut().intersect_due().is_empty()
+            || self.host.flights.landed
+            || self.autofocus_waits()
+            || self
+                .focus
+                .is_some_and(|id| self.focus_fixup(id) || self.in_hidden_mover(id))
+            || (self.group.is_some() || self.arrange.is_some())
+            || self.drag_over_window()
     }
 
     fn finish_advance_tail(&mut self) -> Option<String> {
@@ -651,12 +681,17 @@ impl<D: DataSource> Presenter<D> {
             return (None, false);
         }
         let pending = self.host.runner().waits();
-        if pending.frame.held || pending.update.held || pending.scrollend.held {
-            self.admit_timer_waits(now, false);
+        let wait_error = if pending.frame.held || pending.update.held || pending.scrollend.held {
+            self.admit_timer_waits(now, false)
+        } else {
+            None
+        };
+        if wait_error.is_some() || self.host.runner().now_ms() > now {
+            return (wait_error, false);
         }
         let waits = self.host.runner().waits();
         if !waits.idle.held {
-            return (None, false);
+            return (wait_error, false);
         }
         let idle = exact_runner::IdleObservation {
             scrolling: !self.timers_hidden && self.scroll_activity(),
@@ -691,15 +726,16 @@ impl<D: DataSource> Presenter<D> {
                 .reduce(f64::min),
         };
         if !idle.allows(now) {
-            return (None, false);
+            return (wait_error, false);
         }
         let batch = self
             .host
             .runner_mut()
             .release_waits(exact_runner::WaitKinds::IDLE, now);
         let (result, needs_apply, _) = self.finish_advanced(batch.advanced, false, false);
-        self.idle_timer_retry = result.is_none() && self.host.runner().waits().idle.held;
-        (result, needs_apply)
+        let error = wait_error.or(result);
+        self.idle_timer_retry = error.is_none() && self.host.runner().waits().idle.held;
+        (error, needs_apply)
     }
 
     /// Schedule another turn without waiting for a deadline or reply.

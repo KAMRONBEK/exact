@@ -620,11 +620,22 @@ impl<D: DataSource> Runner<D> {
         source: &str,
         args: &[Value],
     ) -> Result<super::Answer, DataError> {
+        let send_ty = target
+            .mutation()
+            .map(|m| self.mutation_row(m).ty)
+            .or_else(|| {
+                self.plan
+                    .sources
+                    .iter()
+                    .find(|s| self.plan.str(s.name) == source)
+                    .map(|s| s.ty)
+            });
         if let Some(answer) = (!self.is_listed_source(source))
             .then(|| {
+                let ty = send_ty?;
                 self.seams
                     .source_answer
-                    .and_then(|f| f(&mut self.data, source, args))
+                    .and_then(|f| f(&mut self.data, source, args, ty))
             })
             .flatten()
         {
@@ -826,11 +837,46 @@ impl<D: DataSource> Runner<D> {
         // A request the app aborted before it was handed out is never sent:
         // the next pump answers it aborted.
         requests.retain(|r| !self.module_aborts.contains(&r.ticket));
+        // A stream whose ticket was already let go before handoff has no live
+        // owner left (checked across `pending`, background, tool, module work,
+        // and mapper turns); drop it so the host never opens an unused socket.
+        requests.retain(|r| {
+            if !r.request.stream || self.owns_ticket(r.ticket) {
+                return true;
+            }
+            if r.request.upload_progress {
+                self.uploads.unmark(r.ticket);
+            }
+            false
+        });
         // Only a live mutation's own native call may carry `mutation_ticket` (`append_request`).
         self.clear_unowned_mutation_tickets(&mut requests);
         let mut requests = self.hold_data_timers(requests);
         self.issue_completions(&mut requests);
         requests
+    }
+
+    /// The undispatched pending request or mapper turn owning continuation
+    /// `token` (`(is_mapper, key, call)`), so reused tokens after dispatch
+    /// match the new request instead of an already-dispatched earlier one.
+    fn pending_continuation(&self, token: u64) -> Option<(bool, u64, Option<u64>)> {
+        self.pending
+            .iter()
+            .find(|p| p.continuation == Some(token) && !p.continuation_dispatched)
+            .map(|p| (false, p.ticket, p.call))
+            .or_else(|| {
+                self.mapper_turns
+                    .pending_continuation(token)
+                    .map(|(stream, call)| (true, stream, call))
+            })
+    }
+
+    fn mark_continuation_dispatched(&mut self, (mapper, key, _): (bool, u64, Option<u64>)) {
+        if mapper {
+            self.mapper_turns.mark_dispatched(key);
+        } else if let Some(p) = self.pending.get_mut(key) {
+            p.continuation_dispatched = true;
+        }
     }
 
     /// The work behind continuation `token` (LLP 1027.002 D3): a host asks
@@ -842,8 +888,15 @@ impl<D: DataSource> Runner<D> {
         if let Some(dispatch) = self.module_dispatch(token).or(Self::held_dispatch(token)) {
             return dispatch;
         }
-        let dispatch = self.with_source_store(None, |r| r.data.dispatch(token, &r.store));
+        let owner = self.pending_continuation(token);
+        let call = owner.and_then(|(_, _, call)| call);
+        let dispatch = self.with_source_store(call, |r| r.data.dispatch(token, &r.store));
         self.worker_dispatched(token, &dispatch);
+        if matches!(dispatch, Dispatch::Run(_)) {
+            if let Some(owner) = owner {
+                self.mark_continuation_dispatched(owner);
+            }
+        }
         dispatch
     }
 
@@ -892,6 +945,11 @@ impl<D: DataSource> Runner<D> {
         let mut out = self.data.release(&self.store);
         for (token, dispatch) in &out {
             self.worker_dispatched(*token, dispatch);
+            if matches!(dispatch, Dispatch::Run(_)) {
+                if let Some(owner) = self.pending_continuation(*token) {
+                    self.mark_continuation_dispatched(owner);
+                }
+            }
         }
         out.extend(self.module_release());
         // A wait whose answer's timer came due (`data_timers.rs`).

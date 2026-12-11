@@ -14,7 +14,7 @@ mod sized;
 mod svg;
 #[path = "element_symbol.rs"]
 pub(super) mod symbol;
-pub use button_css::{button_size_words, is_native_button, mark_padding};
+pub use button_css::{button_size_words, is_native_button, mark_padding, media_face_rows};
 use exact_kernel::svg::Paint;
 use exact_kernel::SortedMap;
 use exact_kernel::{Kernel, NodeFacts, NodeRef, NodeType, PropId, PropValue, StyleId};
@@ -23,7 +23,7 @@ pub use semantic::{
     tags_by_data,
 };
 pub use svg::{attribute_rows, svg_props_of};
-pub(super) use svg::{svg_authored_id, svg_props};
+pub(super) use svg::{rewrite_svg_urls, svg_authored_id, svg_props, svg_refs};
 
 /// How a projection finds the element an SVG reference names: the kernel's
 /// `resolve_id`, or a tree's own (LLP 1055.000 D3). The answer is the view
@@ -635,6 +635,15 @@ pub fn css_style_of<'a>(
     resolve: Resolve<'_>,
     node: &NodeFacts<'a>,
 ) -> std::borrow::Cow<'a, exact_kernel::StyleProps> {
+    css_style_with_rows(&|from, _, id| resolve(from, id), node)
+}
+
+/// [`css_style_of`], passing each reference's [`StyleId`] so a document can fall back to the
+/// template's static target only for a literal row.
+pub(crate) fn css_style_with_rows<'a>(
+    resolve: &dyn Fn(exact_kernel::ViewId, StyleId, &str) -> Option<exact_kernel::ViewId>,
+    node: &NodeFacts<'a>,
+) -> std::borrow::Cow<'a, exact_kernel::StyleProps> {
     let as_attributes = attribute_rows(node.node_type);
     let url = |p: &Paint| matches!(p, Paint::Url(..));
     let browser_row = semantic::browser_row(node);
@@ -672,53 +681,7 @@ pub fn css_style_of<'a>(
         mask.set(row);
     }
     style.clear(mask);
-    // @ref LLP 1055.000 D10 — a clipPath by the id the page gives it.
-    if let Some(target) = style
-        .rare
-        .clip_path
-        .url()
-        .and_then(|id| resolve(node.id, id))
-    {
-        if let Some(c) = exact_kernel::clip::ClipPath::parse(&format!("url(#{})", dom_id(target))) {
-            style.rare.clip_path = c;
-        }
-    }
-    // @ref LLP 1055.000 D14 — a filter by the id the page gives it.
-    for f in style.filter.0.iter_mut() {
-        if let exact_kernel::svg::filter::FilterFn::Url(id) = f {
-            if let Some(target) = resolve(node.id, id) {
-                *id = dom_id(target).into();
-            }
-        }
-    }
-    // @ref LLP 1055.000 D10 — a mask by the id the page gives it.
-    if let Some(target) = style
-        .rare
-        .svg_mask
-        .url()
-        .and_then(|id| resolve(node.id, id))
-    {
-        style.rare.svg_mask = exact_kernel::svg::MarkerRef(Some(dom_id(target).into()));
-    }
-    // @ref LLP 1055.000 D9 — a marker by the id the page gives it.
-    let rows = &mut *style.ordinary;
-    for marker in [
-        &mut rows.marker_start,
-        &mut rows.marker_mid,
-        &mut rows.marker_end,
-    ] {
-        if let Some(target) = marker.url().and_then(|id| resolve(node.id, id)) {
-            *marker = exact_kernel::svg::MarkerRef(Some(dom_id(target).into()));
-        }
-    }
-    // @ref LLP 1055.000 D3 — a paint server by the id the page gives it.
-    for paint in [&mut rows.fill, &mut rows.stroke] {
-        if let Paint::Url(id, fallback) = paint {
-            if let Some(target) = resolve(node.id, id) {
-                *paint = Paint::Url(dom_id(target).into(), *fallback);
-            }
-        }
-    }
+    rewrite_svg_urls(resolve, node.id, &mut style);
     std::borrow::Cow::Owned(style)
 }
 
@@ -791,21 +754,25 @@ pub(crate) fn props_of_with_protocol(
     {
         out.insert("data-exact-text".into(), String::new());
     }
-    // A `markup="markdown"` text node paints its source as pieces the page
-    // builds into spans (LLP 1045 D3, D4): the same expansion the native
-    // hosts measure and paint, as one JSON value, never as HTML. Markdown is
-    // a linked capability (LLP 1047 D3): boot admitted this plan only if the
-    // artifact links it.
+    // The browser builds a text node's Markdown or atom pieces into DOM
+    // from JSON (LLP 1045 D4). Boot requires the linked renderer (LLP 1047 D3).
+    let plain = node.props.str(PropId::Markup) != Some("markdown");
+    let atoms = node.props.str(PropId::Atoms);
     let markup = (node.node_type == NodeType::Text
-        && node.props.str(PropId::Markup) == Some("markdown")
-        && !node.is_inline_run())
+        && if plain {
+            atoms.is_some()
+        } else {
+            !node.is_inline_run()
+        })
     .then_some(crate::link::linked().markup)
     .flatten();
     // LLP 1045.000 D2: the faces with their paint as the CSS a pill takes.
     let faces = crate::css::atom_faces(node.props.str(PropId::AtomFaces).unwrap_or(""));
     if let (Some(pieces), Some(source)) = (markup, node.props.str(PropId::Text)) {
-        let atoms = node.props.str(PropId::Atoms).unwrap_or("");
-        out.insert("markupPieces".into(), pieces(source, atoms, &faces));
+        out.insert(
+            "markupPieces".into(),
+            pieces(source, atoms.unwrap_or(""), &faces, plain),
+        );
     }
     for (id, value) in node.props.iter() {
         if markup.is_some() && id == PropId::Text {
@@ -850,7 +817,7 @@ pub(crate) fn props_of_with_protocol(
             PropId::Markup => "markup",
             PropId::Decorations => "data-decorations",
             PropId::DecorationStyles => "data-decoration-styles",
-            // LLP 1045.000: a Markdown node's atom kinds, paint and faces.
+            // LLP 1045.000: an atom reader or editor's kinds, paint and faces.
             PropId::Atoms => "data-atoms",
             PropId::AtomStyles => "data-atom-styles",
             PropId::AtomFaces => "data-atom-faces",
@@ -1357,9 +1324,10 @@ pub(crate) fn props_of_with_protocol(
         let need: &[&str] = match out.get("target").map(String::as_str) {
             Some(t) if t.eq_ignore_ascii_case("_blank") => &["noopener"],
             Some(_) => &[],
-            None if out
-                .get("href")
-                .is_some_and(|h| super::document::leaves_app_for(h, protocol)) =>
+            None if out.get("href").is_some_and(|h| {
+                super::document::navigable_for(h, protocol)
+                    && super::document::leaves_app_for(&super::document::mounted_href(h), protocol)
+            }) =>
             {
                 out.insert("target".into(), "_blank".into());
                 &["external", "noopener"]
@@ -1373,9 +1341,24 @@ pub(crate) fn props_of_with_protocol(
     }
     // A role the element already has natively is left off (ARIA in HTML:
     // authors should not restate it). Its accessibility is the element's own.
-    let implicit =
-        super::roles::implicit_role(element(node), |name| out.get(name).map(String::as_str));
-    if implicit.is_some() && out.get("role").map(String::as_str) == implicit {
+    // A `link` without `href` renders as `<button>`, so an authored `role="button"`
+    // overrides its tag's role and stays written; an authored `role="link"` on a
+    // modal route root or reorder grip stays written so host role projection does
+    // not overwrite it (#2782).
+    let implicit = super::roles::implicit_role_from_props(element(node), &out, protocol);
+    let authored_link = node.props.str(PropId::SemanticTag) == Some("link");
+    let keeps_link = implicit == Some("link")
+        && authored_link
+        && (node.props.str(PropId::ReorderFor).is_some()
+            || matches!(
+                node.props.str(PropId::NavigationPresentation),
+                Some("modal" | "fullscreen" | "popover")
+            ));
+    if implicit.is_some()
+        && out.get("role").map(String::as_str) == implicit
+        && !(implicit == Some("button") && authored_link)
+        && !keeps_link
+    {
         out.remove("role");
     }
     out

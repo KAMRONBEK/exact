@@ -119,6 +119,13 @@ pub(super) fn share_props(e: &Expr, names: &BTreeSet<String>) -> Expr {
         .collect();
     let n = names.len();
     let summaries = vec![Summary::new(n); n];
+    if !summarize(e, &indices, &summaries)
+        .reads
+        .iter()
+        .any(|&r| r > 1)
+    {
+        return e.clone();
+    }
     let e = freshen(e, &mut 0);
     let bodies: Vec<_> = names
         .iter()
@@ -282,25 +289,25 @@ struct Cx<'a> {
 
 impl<'a> Cx<'a> {
     fn too_deep(&self, span: crate::Span) -> SyntaxError {
-        SyntaxError {
-            id: "syntax-derive-depth",
-            message: format!(
+        SyntaxError::new(
+            "syntax-derive-depth",
+            format!(
                 "derives in `{}` expand more than {MAX_DERIVE_DEPTH} levels deep: shorten the chain or lift shared derives to the parent",
                 self.component
             ),
             span,
-        }
+        )
     }
 
     fn too_large(&self, span: crate::Span) -> SyntaxError {
-        SyntaxError {
-            id: "syntax-derive-size",
-            message: format!(
+        SyntaxError::new(
+            "syntax-derive-size",
+            format!(
                 "derives in `{}` expand past {MAX_DERIVE_NODES} expressions: reduce repeated conditional reads or lift shared derives to the parent",
                 self.component
             ),
             span,
-        }
+        )
     }
 
     /// `e` with every derive it reads resolved; `bound` are the derives an
@@ -485,37 +492,15 @@ pub(super) fn read_outside_derives(c: &Component) -> BTreeSet<&str> {
         e.operands().for_each(|child| expr(child, out));
     }
     fn stmts<'a>(body: &'a [Stmt], out: &mut BTreeSet<&'a str>) {
-        for st in body {
+        for st in Stmt::walk(body) {
             match st {
                 Stmt::Assign { expr: e, .. } | Stmt::Let { expr: e, .. } => expr(e, out),
-                Stmt::Command { args, .. } | Stmt::Send { args, .. } => {
+                Stmt::Command { args, .. } | Stmt::Send { args, .. } | Stmt::Call { args, .. } => {
                     args.iter().for_each(|a| expr(a, out))
                 }
-                Stmt::Call { args, body, .. } => {
-                    args.iter().for_each(|a| expr(a, out));
-                    stmts(body, out);
-                }
+                Stmt::If { cond, .. } => expr(cond, out),
+                Stmt::Match { subject, .. } => expr(subject, out),
                 Stmt::Forget { .. } | Stmt::Refresh { .. } => {}
-                Stmt::If {
-                    cond,
-                    then,
-                    otherwise,
-                    ..
-                } => {
-                    expr(cond, out);
-                    stmts(then, out);
-                    stmts(otherwise, out);
-                }
-                Stmt::Match {
-                    subject,
-                    some,
-                    none,
-                    ..
-                } => {
-                    expr(subject, out);
-                    stmts(&some.1, out);
-                    stmts(none, out);
-                }
             }
         }
     }

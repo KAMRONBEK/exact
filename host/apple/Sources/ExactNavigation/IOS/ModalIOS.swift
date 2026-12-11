@@ -271,6 +271,9 @@ final class ModalController: UIViewController, UIGestureRecognizerDelegate {
     }
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
+        #if os(iOS)
+        if viewIfLoaded?.window == nil { host?.presenter.flightHost.dropHolds(leaving: view) }
+        #endif
         // Some dismissals finish without the adaptive presentation delegate callback.
         DispatchQueue.main.async { [weak self] in
             guard let self, presentingViewController == nil else { return }
@@ -291,7 +294,8 @@ final class ModalController: UIViewController, UIGestureRecognizerDelegate {
         view.addSubview(mount)
         #if os(tvOS)
         // tvOS has neither grouped backgrounds nor a keyboard layout guide.
-        view.backgroundColor = .white
+        ThemeRoles.adopt(view, from: host?.presenter.root)
+        view.backgroundColor = .platformBackground(in: view)
         #else
         ThemeRoles.adopt(view, from: host?.presenter.root)
         // Its presenter's tint, as the root's (LLP 1095 D4): a sheet sits outside it.
@@ -607,11 +611,17 @@ final class ModalHost: NSObject, UIAdaptivePresentationControllerDelegate {
     func canDismissByBackdrop(_ id: UInt32) -> Bool {
         guard let layer = layers.last, layer.route.id == id, layer.route.props["closedby"] == "any",
               !inTransition else { return false }
-        return !refusesDismissal(of: layer.route)
+        return !refusesDismissal(of: layer.route) || layer.route.handlers.contains("cancel")
     }
     func dismissByBackdrop(_ id: UInt32) {
-        guard canDismissByBackdrop(id), let route = layers.last?.route else { return }
-        presenter.navigationHost.sheetBack(from: route)?()
+        // The touch began only while nothing moved (`canDismissByBackdrop`). Drop the tap of a sheet that left or that
+        // another covered during the press: it has no backdrop left to tap, and `sheetBack` refuses a route the router left
+        guard let layer = layers.last, layer.route.id == id, layer.route.props["closedby"] == "any" else { return }
+        if let refused = dismissalRefusal(of: layer.route) {
+            notifyDismissalRefused(for: layer.route, reason: refused)
+            return
+        }
+        presenter.navigationHost.sheetBack(from: layer.route)?()
     }
     /// The agent's `back` on the top sheet (LLP 1116.006 D4): its swipe
     /// down, refused as UIKit's is (`presentationControllerShouldDismiss`)
@@ -620,8 +630,10 @@ final class ModalHost: NSObject, UIAdaptivePresentationControllerDelegate {
     func agentDismiss() -> String? {
         guard let route = layers.last?.route else { return nil }
         if inTransition { return "the sheet is still moving: `clock settle` first" }
-        if NavigationRules.modalRefusesDismissal(closedby: route.props["closedby"]) { return "its closedby is \"none\"" }
-        if refusesDismissal(of: route) { return presenter.navigationHost.backRefusal }
+        if let refused = dismissalRefusal(of: route) {
+            notifyDismissalRefused(for: route, reason: refused)
+            return refused
+        }
         presenter.navigationHost.sheetBack(from: route)?()
         return ""
     }
@@ -820,7 +832,11 @@ final class ModalHost: NSObject, UIAdaptivePresentationControllerDelegate {
             let landing = ZoomLanding()
             options.interactiveDismissShouldBegin = { [weak self, weak presenter = presenterRef, weak route] context in
                 guard let self, presenter != nil, let route, context.willBegin else { return false }
-                return landing.dismissal(begins: !self.refusesDismissal(of: route))
+                if let refused = self.dismissalRefusal(of: route) {
+                    self.notifyDismissalRefused(for: route, reason: refused)
+                    return landing.dismissal(begins: false)
+                }
+                return landing.dismissal(begins: true)
             }
             controller.appeared = landing.appeared
             // Where the source lands: the presented route's own element with
@@ -833,9 +849,7 @@ final class ModalHost: NSObject, UIAdaptivePresentationControllerDelegate {
             // UIKit still shows them. `prepare` samples it just before.
             let resolve: (UIView, NodeView?) -> CGRect? = { [weak presenter = presenterRef, weak route] zoomed, sourceView in
                 guard let presenter, let route, let name = route.props["navigationSource"],
-                      let target = presenter.views.values.filter({
-                          $0.props["id"] == name && $0.window != nil && $0.isDescendant(of: route)
-                      }).min(by: { $0.id < $1.id }) else { return nil }
+                      let target = presenter.zoomNode(named: name, in: route, includeRoot: false) else { return nil }
                 // Before the viewer's own pixels land, the source's image (the
                 // view UIKit zooms from) is the same photo.
                 let source = sourceView.flatMap(Self.zoomImage)
@@ -851,10 +865,7 @@ final class ModalHost: NSObject, UIAdaptivePresentationControllerDelegate {
                 guard let presenter, let route, let preceding,
                       presenter.views[preceding.id] === preceding,
                       let name = route.props["navigationSource"] else { return nil }
-                return presenter.views.values.filter {
-                    $0.props["id"] == name && $0.window != nil &&
-                        ($0 === preceding || $0.isDescendant(of: preceding))
-                }.min(by: { $0.id < $1.id })
+                return presenter.zoomNode(named: name, in: preceding, includeRoot: true)
             })
             // Hidden until UIKit's zoom has it: on a device a frame could be
             // drawn with the presented view in place at full size before the
@@ -1041,6 +1052,9 @@ final class ModalHost: NSObject, UIAdaptivePresentationControllerDelegate {
             #endif
             DispatchQueue.main.async { [weak self, weak presenter] in
                 guard let self, let presenter else { return }
+                #if os(iOS)
+                if let view = layer.controller.viewIfLoaded { presenter.flightHost.dropHolds(leaving: view) }
+                #endif
                 drainRetired()
                 defer { presenter.menus.resumeAfterRouteDismissal() }
                 guard let session = presenter.session, session.state != .destroyed else { return }
@@ -1059,9 +1073,21 @@ final class ModalHost: NSObject, UIAdaptivePresentationControllerDelegate {
         } else { completion() }
     }
 
+    private func dismissalRefusal(of route: NodeView) -> String? {
+        guard presenter.views[route.id] === route else { return "its route is no longer mounted" }
+        if NavigationRules.modalRefusesDismissal(closedby: route.props["closedby"]) { return "its closedby is \"none\"" }
+        if presenter.navigationHost.sheetBack(from: route) == nil { return presenter.navigationHost.backRefusal }
+        return nil
+    }
+
     private func refusesDismissal(of route: NodeView) -> Bool {
-        presenter.views[route.id] !== route || NavigationRules.modalRefusesDismissal(closedby: route.props["closedby"]) ||
-            presenter.navigationHost.sheetBack(from: route) == nil
+        dismissalRefusal(of: route) != nil
+    }
+
+    private func notifyDismissalRefused(for route: NodeView, reason: String) {
+        presenter.session?.log("modal dismissal refused: \(reason)")
+        guard presenter.views[route.id] === route, route.handlers.contains("cancel") else { return }
+        personAct(in: presenter) { presenter.onCancel?(route.id) }
     }
 
     func presentationControllerShouldDismiss(_ presentationController: UIPresentationController) -> Bool {
@@ -1070,9 +1096,10 @@ final class ModalHost: NSObject, UIAdaptivePresentationControllerDelegate {
     }
 
     func presentationControllerDidAttemptToDismiss(_ presentationController: UIPresentationController) {
-        guard livePresenter != nil, layers.last?.controller === presentationController.presentedViewController,
-              !presenter.navigationHost.canInvokeBack else { return }
-        presenter.session?.log("modal dismissal refused: \(presenter.navigationHost.backRefusal)")
+        guard livePresenter != nil, let layer = layers.last,
+              layer.controller === presentationController.presentedViewController,
+              let refused = dismissalRefusal(of: layer.route) else { return }
+        notifyDismissalRefused(for: layer.route, reason: refused)
     }
 
     /// A sheet the person swipes down: what is beneath shows from the
@@ -1106,7 +1133,7 @@ final class ModalHost: NSObject, UIAdaptivePresentationControllerDelegate {
         // owner before dispatch, so an action may safely keep the same route.
         DispatchQueue.main.async { [weak self, weak presenter = presenterRef, layer] in
             guard let self, let presenter, layers.last === layer else { return }
-            let back = presenter.navigationHost.sheetBack(from: layer.route)
+            let back = presenter.navigationHost.sheetBack(from: layer.route, dismissed: true)
             closeTop(animated: false, refit: false)
             back?()
             presenter.navigationHost.modalDidDismiss()

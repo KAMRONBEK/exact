@@ -9,6 +9,7 @@ import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { bakeTarget } from './app.mjs';
 import { pinned } from './test-workspace.mjs';
+mkdirSync(resolve(import.meta.dir, '../target'), { recursive: true });
 
 const inheritedTarget = process.env.CARGO_TARGET_DIR;
 beforeEach(() => { delete process.env.CARGO_TARGET_DIR; });
@@ -1162,6 +1163,37 @@ test('a Linux drive accepts the GPU module its build linked and refuses an edit 
     expect(changed()).toEqual([module]);
     rmSync(module);
     expect(changed()).toEqual([module]);
+  } finally {
+    if (previous === undefined) delete process.env.EXACT_BAKE_OUTPUT; else process.env.EXACT_BAKE_OUTPUT = previous;
+    rmSync(dir, {recursive:true, force:true});
+  }
+});
+
+test('an external Linux drive accepts its macOS GPU dylib after builds and refuses edits to gpu/src', async () => {
+  const {packageDirectories} = await import('./cargo-dep-info.mjs');
+  const {depInfoChanges} = await import('./agent-launch.mjs');
+  const previous = process.env.EXACT_BAKE_OUTPUT;
+  const dir = realpathSync(mkdtempSync(resolve(tmpdir(), 'linux-ext-dylib-')));
+  try {
+    const id = 'com.exact.extgpu', now = Date.now();
+    const target = resolve(dir, 'target/aarch64-apple-darwin/host-dev');
+    const shells = resolve(dir, '.exact/shells');
+    const source = resolve(dir, 'gpu/src/lib.rs');
+    mkdirSync(target, {recursive:true}); mkdirSync(shells, {recursive:true}); mkdirSync(dirname(source), {recursive:true});
+    const [bin, dylib, archive] = ['probe-linux', 'libprobe_gpu.dylib', 'libprobe_gpu.rlib'].map(name => resolve(target, name));
+    const write = (path, text, seconds) => { const time = new Date(now + seconds * 1000); writeFileSync(path, text); utimesSync(path, time, time); };
+    write(source, 'pub fn s() {}\n', -30); write(archive, 'archive', -25); write(dylib, 'dylib', -20); write(bin, 'binary', -10);
+    writeFileSync(`${bin}.d`, `${bin}: ${dylib}\n`);
+    writeFileSync(resolve(target, 'libprobe_gpu.d'), `${archive}: ${source}\n`);
+    const product = path => ({path, sha256:createHash('sha256').update(readFileSync(path)).digest('hex')});
+    const watchedDirectories = packageDirectories([dylib], [], now - 60_000);
+    expect(watchedDirectories[0].unconfirmed).toBe(true);
+    writeFileSync(resolve(dir, 'linux.build.json'), JSON.stringify({version:1, compat:{inputs:{app:id}}, watchedDirectories, binary:{watchOutputs:[]}, products:[dylib, archive, bin].map(product)}));
+    process.env.EXACT_BAKE_OUTPUT = dir;
+    const app = {id, dir, workspace:shells, target:resolve(dir, 'target')};
+    expect(depInfoChanges(bin, app)).toEqual([]);
+    write(source, 'pub fn s() { /* edited */ }\n', -22);
+    expect(depInfoChanges(bin, app)).toEqual([source]);
   } finally {
     if (previous === undefined) delete process.env.EXACT_BAKE_OUTPUT; else process.env.EXACT_BAKE_OUTPUT = previous;
     rmSync(dir, {recursive:true, force:true});

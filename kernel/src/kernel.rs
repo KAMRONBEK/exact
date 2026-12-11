@@ -226,6 +226,18 @@ impl<'a> NodeRef<'a> {
                 .any(|start| start.mask.has(id))
     }
 
+    /// The row `id` supplied by the highest-priority platform start at this
+    /// node, or `None` when no start applies or `id` was explicitly written.
+    pub fn start_row<T>(&self, id: StyleId, read: impl FnOnce(&StyleProps) -> T) -> Option<T> {
+        if self.style.written.has(id) {
+            return None;
+        }
+        self.arena
+            .style_starts(self.slot)
+            .find(|start| start.mask.has(id))
+            .map(read)
+    }
+
     /// Whether an author declaration chooses this row, including an explicit
     /// CSS clear that inherits or uses the initial value (LLP 1115.000 D2).
     /// `style.written` is this node's declarations alone; an inherited row
@@ -396,6 +408,7 @@ pub struct Kernel {
     measurer: Box<dyn TextMeasurer>,
     pub(crate) selectors: SelectorIndex,
     epoch: u64,
+    shared_element_epoch: u64,
     incarnation: u64,
     provisional_layouts: u64,
     /// The layouts made whose frames and observations stand.
@@ -407,6 +420,9 @@ pub struct Kernel {
     restyled: crate::id::IdSet<NodeKey>,
     receipts: VecDeque<RetainedReceipt>,
     document_commit: Option<Box<txn::DocumentCommit>>,
+    document_commit_shared_elements: bool,
+    document_commit_values: Vec<(NodeKey, String)>,
+    value_revisions: crate::id::IdMap<NodeKey, u64>,
     region: Option<crate::region::RegionState>,
     region_leases: crate::region::RegionLeases,
     /// A kernel with layout on demand builds the engine only when a layout
@@ -523,6 +539,7 @@ impl Kernel {
             measurer,
             selectors: SelectorIndex::new(),
             epoch: 0,
+            shared_element_epoch: 0,
             incarnation: 1,
             provisional_layouts: 0,
             layouts: 0,
@@ -530,6 +547,9 @@ impl Kernel {
             restyled: Default::default(),
             receipts: VecDeque::new(),
             document_commit: None,
+            document_commit_shared_elements: false,
+            document_commit_values: Vec::new(),
+            value_revisions: Default::default(),
             region: None,
             region_leases: Default::default(),
             on_demand: true,
@@ -1239,6 +1259,9 @@ impl Kernel {
     /// Destroy every node and bump the incarnation. Keys minted before never resolve again.
     pub fn reset(&mut self) {
         self.document_commit = None;
+        self.document_commit_shared_elements = false;
+        self.document_commit_values.clear();
+        self.value_revisions.clear();
         self.region = None;
         self.arena.reset();
         self.layout =
@@ -1251,6 +1274,7 @@ impl Kernel {
         self.focus_watch = Default::default();
         self.incarnation += 1;
         self.epoch += 1;
+        self.shared_element_epoch += 1;
         self.wide_changed();
     }
 
@@ -1274,6 +1298,7 @@ impl Kernel {
             measurer,
             selectors,
             epoch: self.epoch,
+            shared_element_epoch: self.shared_element_epoch,
             incarnation: self.incarnation,
             provisional_layouts: self.provisional_layouts,
             layouts: self.layouts,
@@ -1281,6 +1306,9 @@ impl Kernel {
             restyled: self.restyled.clone(),
             receipts: VecDeque::new(),
             document_commit: None,
+            document_commit_shared_elements: false,
+            document_commit_values: Vec::new(),
+            value_revisions: self.value_revisions.clone(),
             region: None,
             region_leases: Default::default(),
             on_demand: self.on_demand,

@@ -102,6 +102,22 @@ impl<D: DataSource> Presenter<D> {
         self.offer_autofocus(true)
     }
 
+    /// Whether an `autofocus` node not yet offered can take the focus.
+    pub(super) fn autofocus_waits(&self) -> bool {
+        let kernel = self.host.kernel();
+        kernel.has_prop(PropId::Autofocus)
+            && kernel
+                .preorder_where(&kernel.roots(), |_, props| {
+                    props.bool(PropId::Autofocus) == Some(true)
+                })
+                .into_iter()
+                .any(|id| {
+                    !self.autofocus_processed.contains(&id)
+                        && self.focusable(id)
+                        && self.focus_refusal(id).is_none()
+                })
+    }
+
     fn offer_autofocus(&mut self, focus: bool) -> Option<String> {
         // Only autofocus nodes matter: a walk that keeps those, in
         // preorder, not an export row per node of every mounted row.

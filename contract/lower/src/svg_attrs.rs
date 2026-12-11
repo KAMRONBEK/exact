@@ -81,7 +81,10 @@ fn handler_refusal(event: &str) -> Cow<'static, str> {
             format!("{LATER}. Today, put `swipe` with `swipe-flick` or `swipe-follow` on the `svg`")
                 .into()
         }
-        "transformgeometry" | "transformrelease" => LATER.into(),
+        "transformgeometry" | "transformrelease" => {
+            format!("{LATER}. Today, put `transformgeometry` and `transformrelease` on the `svg`")
+                .into()
+        }
         "beforeinput" | "compositionstart" | "compositionend" => {
             "it requires a plain text `input` or `textarea`".into()
         }

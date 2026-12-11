@@ -45,7 +45,7 @@ fn data_names_added_by_attribute_and_canvas_writers_are_reserved() {
     props.insert("poster".into(), "app:/poster.png".into());
     props.insert("autofocus".into(), "false".into());
     for tag in ["img", "video", "audio", "iframe", "input"] {
-        attrs.extend(super::attributes(tag, &props).0);
+        attrs.extend(super::attributes(tag, &props, None).0);
     }
     let names: std::collections::BTreeSet<_> = attrs
         .iter()
@@ -54,7 +54,7 @@ fn data_names_added_by_attribute_and_canvas_writers_are_reserved() {
         .collect();
     let mut picture = exact_kernel::SortedMap::default();
     picture.insert("src".into(), "swatch:red".into());
-    let picture_attrs = super::attributes("img", &picture).0;
+    let picture_attrs = super::attributes("img", &picture, None).0;
     assert!(picture_attrs.contains(&("decoding".into(), "async".into())));
     assert!(
         !picture_attrs.iter().any(|(name, _)| name == "src"),
@@ -131,7 +131,7 @@ fn a_literal_data_frame_is_shown_by_its_sandbox() {
         if let Some(s) = sandbox {
             props.insert("sandbox".to_string(), s.to_string());
         }
-        let (attrs, _, _) = super::attributes("iframe", &props);
+        let (attrs, _, _) = super::attributes("iframe", &props, None);
         attrs.into_iter().find(|(k, _)| k == "src").map(|a| a.1)
     };
     assert_eq!(attrs(Some("allow-scripts")).unwrap(), "data:text/html,hi");
@@ -720,7 +720,7 @@ fn retained_viewport_translate_emits_web_wasm_and_js_targets() {
         )
         .unwrap()
         .css;
-        let inline_style = super::presence_decls(&mut class_css);
+        let inline_style = super::presence_decls(&mut class_css, &[]);
         serde_json::json!({ "classCss": class_css, "inlineStyle": inline_style })
     };
     let units: Vec<_> = ViewportUnit::ALL
@@ -909,5 +909,28 @@ fn viewport_translate_and_active_translate_emit_in_web_js() {
         combined.contains("--exact-press-x:5vw")
             && combined.contains("--exact-press-y:calc(10dvh + 25%)"),
         "{combined}"
+    );
+}
+
+#[test]
+fn computed_active_transition_alone_validates_on_web_js() {
+    let plan = contract::compile(
+        r#"component App
+  state timing = "translate 60ms ease-out"
+  action invalidate
+    timing = "translate bogus"
+  view
+    column press=invalidate testId="timing-only"
+      :active
+        transition = timing
+      text "Timing only"
+"#,
+    )
+    .unwrap();
+    let out = crate::emit::emit(&plan, false, false).unwrap();
+    assert!(
+        out.js.contains("invalid press-transition value") && out.js.contains("$parseTransition"),
+        "{}",
+        out.js
     );
 }

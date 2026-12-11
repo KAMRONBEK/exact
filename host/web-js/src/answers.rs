@@ -22,9 +22,19 @@ struct StatusSites {
     regions: Vec<Vec<u32>>,
 }
 
+/// The text styles a bound size's maps read (`text_style::style_map`): fixed
+/// styles mapped to a single text style name, and per-row CSS `var(...)` fills
+/// for type tokens whose text style varies across app modes.
+pub(super) struct SizeStyles {
+    pub fixed: Vec<(String, String)>,
+    pub by_row: [Vec<(String, String)>; 2],
+}
+
 pub(super) struct Answers<'a> {
     plan: &'a Plan,
     dependencies: Option<SiteIndex>,
+    /// Three-column split root and middle sites (`exact_runner::instance::tabs::split_middle_sites`).
+    split_middles: Option<exact_runner::instance::tabs::SplitMiddleSites>,
     /// Whether a type or family token varies by an app axis (`rows.rs`).
     pub varying: bool,
     /// Whether the plan has modes on the web ([`crate::modes::active`]).
@@ -35,7 +45,7 @@ pub(super) struct Answers<'a> {
     status: StatusSites,
     status_owners: HashSet<u32>,
     /// [`Answers::styles`].
-    styles: Option<Vec<(String, String)>>,
+    styles: Option<SizeStyles>,
     /// [`Answers::accent`].
     accent: Option<String>,
     /// The tokens' properties ([`crate::modes::properties`]) and the type
@@ -60,6 +70,7 @@ impl<'a> Answers<'a> {
         Answers {
             plan,
             dependencies: None,
+            split_middles: None,
             varying: plan.theme.iter().any(|r| {
                 r.slices.len > 0
                     && matches!(crate::measures::kind(r), Some(Kind::Type | Kind::Family))
@@ -85,6 +96,22 @@ impl<'a> Answers<'a> {
         self.dependencies
             .get_or_insert_with(|| SiteIndex::new(self.plan))
             .row_dependencies(RegionsId(region))
+    }
+
+    /// Paired three-column split sites, computed once per emission (LLP 1127 D1).
+    pub fn split_middles(&mut self) -> &exact_runner::instance::tabs::SplitMiddleSites {
+        let plan = self.plan;
+        if self.split_middles.is_none() {
+            let sites = if exact_runner::instance::tabs::may_have_split_middle(plan) {
+                self.dependencies
+                    .get_or_insert_with(|| SiteIndex::new(plan))
+                    .split_middle_sites(plan)
+            } else {
+                Default::default()
+            };
+            self.split_middles = Some(sites);
+        }
+        self.split_middles.as_ref().unwrap()
     }
 
     pub fn status_owner(&self, node: u32) -> bool {
@@ -132,23 +159,35 @@ impl<'a> Answers<'a> {
     }
 
     /// The text styles a bound size's maps read (`text_style::style_map`):
-    /// the style a type token's size names, by the token's size property and
-    /// by its name.
-    pub fn styles(&mut self) -> &[(String, String)] {
+    /// fixed text-style names for invariant tokens, and per-row mode custom
+    /// properties for tokens whose text style varies across app modes.
+    pub fn styles(&mut self) -> &SizeStyles {
         let plan = self.plan;
         self.styles.get_or_insert_with(|| {
             let every = crate::modes::every_token();
-            let mut styles = crate::measures::size_styles(plan, every);
-            for (name, id, prop) in crate::measures::type_properties(plan, every) {
-                if id != StyleId::FontSize {
+            let type_props = crate::measures::type_properties(plan, every);
+            let mut fixed = crate::measures::size_styles(plan, every);
+            for (name, id, prop) in &type_props {
+                if *id != StyleId::FontSize {
                     continue;
                 }
-                if let Some((_, style)) = styles.iter().find(|(v, _)| *v == format!("var({prop})"))
-                {
-                    styles.push((name, style.clone()));
+                if let Some((_, style)) = fixed.iter().find(|(v, _)| *v == format!("var({prop})")) {
+                    fixed.push((name.clone(), style.clone()));
                 }
             }
-            styles
+            let mut by_row: [Vec<(String, String)>; 2] = [Vec::new(), Vec::new()];
+            for (name, id, style_prop) in crate::measures::type_style_properties(plan, every) {
+                let idx = usize::from(id == StyleId::LineHeight);
+                let fill = format!("var({style_prop})");
+                if let Some((.., size_prop)) = type_props
+                    .iter()
+                    .find(|(n, row, _)| *n == name && *row == StyleId::FontSize)
+                {
+                    by_row[idx].push((format!("var({size_prop})"), fill.clone()));
+                }
+                by_row[idx].push((name, fill));
+            }
+            SizeStyles { fixed, by_row }
         })
     }
 

@@ -539,3 +539,214 @@ fn an_arriving_cancel_tells_whether_its_own_dispatch_prevented() {
         Some("cancel;cancel;sneak;cancel;changed;cancel;")
     );
 }
+
+#[test]
+fn unapplied_receipts_yield_before_change_action_in_run_held_land_then_and_frame() {
+    // 1. `run_held`: a held input's receipt must yield before a change action due in the next held input's prelude.
+    {
+        const APP: &str = r#"component App
+  state armed = 0
+  state log = ""
+  action arm
+    armed = armed + 1
+  action first
+    log = `${log}first;`
+    armed = armed + 1
+  action second
+    log = `${log}second;`
+  action changed
+    log = `${log}changed;`
+  task watch when armed > 0 key=armed
+    change(changed)
+  view
+    column
+      button "First" testId="b1" press=first
+      button "Second" testId="b2" press=second
+"#;
+        let mut r = Runner::boot(
+            contract::compile(APP).unwrap(),
+            Undrained,
+            Kernel::with_monospace(),
+            Default::default(),
+            "/",
+        )
+        .unwrap();
+        let view_of = |r: &Runner<Undrained>, id: &str| {
+            let k = r.kernel();
+            k.node_by_key(k.find_by_test_id(id)[0]).unwrap().id
+        };
+        let b1 = view_of(&r, "b1");
+        let b2 = view_of(&r, "b2");
+        r.act("arm", vec![]).unwrap();
+        // `b1` runs the initial `changed` and yields, holding `b1`.
+        let held1 = r.dispatch_at(b1, Event::Press, 10.);
+        assert!(held1.needs_apply);
+        assert_eq!(r.slot("log").and_then(Value::as_str), Some("changed;"));
+        // `b2` arrives: `run_held` runs `b1` (`first`, which arms `changed` again), then must yield
+        // with `b1`'s receipt before `b2`'s prelude runs the new `changed`.
+        let held2 = r.dispatch_at(b2, Event::Press, 10.);
+        assert!(
+            held2.needs_apply,
+            "run_held must yield with b1's receipt before b2's prelude runs change action"
+        );
+        assert!(held2.error.is_none(), "{:?}", held2.error);
+        assert_eq!(
+            r.slot("log").and_then(Value::as_str),
+            Some("changed;first;")
+        );
+        let next1 = r.advance_timed(10.);
+        assert!(next1.needs_apply);
+        assert_eq!(
+            r.slot("log").and_then(Value::as_str),
+            Some("changed;first;changed;")
+        );
+        let next2 = r.advance_timed(10.);
+        assert!(!next2.needs_apply);
+        assert!(next2.error.is_none(), "{:?}", next2.error);
+        assert_eq!(
+            r.slot("log").and_then(Value::as_str),
+            Some("changed;first;changed;second;")
+        );
+    }
+
+    // 2. `land_then`: an announced source's receipt must yield before a change action it made due.
+    {
+        struct Bump(f64);
+        impl DataSource for Bump {
+            fn query(&mut self, _: &str, _: &[Value]) -> Result<Value, DataError> {
+                Ok(Value::Number(self.0))
+            }
+        }
+        const APP: &str = r#"component App
+  state log = ""
+  resource n = src() as shape number
+  action changed
+    log = `${log}changed;`
+  task watch when n > 0 key=n
+    change(changed)
+  view
+    text `${n}`
+"#;
+        let mut r = Runner::boot(
+            contract::compile(APP).unwrap(),
+            Bump(0.0),
+            Kernel::with_monospace(),
+            Default::default(),
+            "/",
+        )
+        .unwrap();
+        r.data().0 = 1.0;
+        r.announce_source("src");
+        let landed = r.land_then();
+        assert!(
+            landed.needs_apply,
+            "land_then must yield with announced source receipts before running change action"
+        );
+        assert_eq!(landed.receipts.len(), 1);
+        assert_eq!(r.slot("log").and_then(Value::as_str), Some(""));
+        let next = r.land_then();
+        assert!(next.needs_apply, "change action itself yields its receipt");
+        assert_eq!(r.slot("log").and_then(Value::as_str), Some("changed;"));
+        let done = r.land_then();
+        assert!(!done.needs_apply);
+        assert!(done.receipts.is_empty());
+    }
+
+    // 3. `Runner::frame`: after a refused `next` whose receipt made a change action due, yield without firing frame tasks.
+    {
+        struct Queued {
+            calls: usize,
+        }
+        impl DataSource for Queued {
+            fn query(&mut self, _: &str, _: &[Value]) -> Result<Value, DataError> {
+                unreachable!()
+            }
+            fn answer(&mut self, _: &mut Store, _: &str, _: &[Value]) -> Result<Answer, DataError> {
+                self.calls += 1;
+                if self.calls == 1 {
+                    Ok(Answer::Later(Request::post_json(
+                        "https://example.test/q",
+                        "1",
+                    )))
+                } else {
+                    Ok(Answer::Now(Value::str("wrong-shape")))
+                }
+            }
+            fn parse(
+                &mut self,
+                _: &mut Store,
+                _: &str,
+                _: &[Value],
+                _: crate::Outcome,
+            ) -> Result<Answer, DataError> {
+                Ok(Answer::Now(Value::Number(1.0)))
+            }
+        }
+        const APP: &str = r#"component App
+  state kicked = false
+  state log = ""
+  mutation q as shape number queue
+  action kick
+    kicked = true
+    send q = push()
+    send q = push()
+  action on_change
+    log = `${log}changed;`
+  action on_frame
+    log = `${log}frame;`
+  task watch when kicked && !pending(q) key=pending(q)
+    change(on_change)
+  task frames mount
+    every(frame, on_frame)
+  view
+    text "ok"
+"#;
+        let mut r = Runner::boot(
+            contract::compile(APP).unwrap(),
+            Queued { calls: 0 },
+            Kernel::with_monospace(),
+            Default::default(),
+            "/",
+        )
+        .unwrap();
+        r.present_frames(true);
+        r.act("kick", vec![]).unwrap();
+        let req = r.take_requests().pop().unwrap();
+        r.advance(10.0).unwrap();
+        r.fulfill(
+            req.ticket,
+            crate::Outcome::Response(crate::Response {
+                status: 200,
+                headers: vec![],
+                body: vec![],
+            }),
+        )
+        .unwrap()
+        .unwrap();
+        let framed = r.frame(20.0);
+        assert!(framed.error.is_some());
+        assert!(
+            framed.needs_apply,
+            "frame must yield for due change action after refused next's receipt"
+        );
+        assert_eq!(
+            r.slot("log").and_then(Value::as_str),
+            Some(""),
+            "frame tasks must not fire before the due change action runs"
+        );
+        let after = r.frame(20.0);
+        assert!(
+            after.needs_apply,
+            "change action yields before frame task runs"
+        );
+        assert!(after.error.is_none(), "{:?}", after.error);
+        assert_eq!(r.slot("log").and_then(Value::as_str), Some("changed;"));
+        let final_frame = r.frame(20.0);
+        assert!(!final_frame.needs_apply);
+        assert!(final_frame.error.is_none(), "{:?}", final_frame.error);
+        assert_eq!(
+            r.slot("log").and_then(Value::as_str),
+            Some("changed;frame;")
+        );
+    }
+}

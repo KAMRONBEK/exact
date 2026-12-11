@@ -93,7 +93,10 @@ async function answer(name, [method, url, origin, params, headers, body, documen
     if (!has("content-type")) init.headers.push(["Content-Type", "application/json"]);
   }
   const target = expand(url, e => { const t = arg(e); return t == null ? null : encode(t); });
-  if (globalThis.__exactRender && !globalThis.__exactProduction) (call.urls ??= new Set()).add(target);
+  if (globalThis.__exactRender && !globalThis.__exactProduction) {
+    try { (call.urls ??= new Set()).add(new URL(target).href); }
+    catch { /* Invalid URLs still reach fetchWith's ordinary refusal. */ }
+  }
   const response = await fetchWith(own, target, init, null, undefined, undefined, asker, false, forced, { call, kind: 'plain' });
   if (response.status < 200 || response.status > 299) throw new Error(`${name}: HTTP ${response.status} from ${origin}`);
   let reply;

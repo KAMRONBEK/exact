@@ -118,7 +118,10 @@ async function iosBuild(app) {
   let code;
   try {
     code = await buildFirst('ios', app, { say: (line) => { said.push(line); if (buildProgress(line)) console.error(line); } });
-    if (!code && existsSync(checkOut)) process.env.EXACT_BUILD_CHECKED = readFileSync(checkOut, 'utf8');
+    if (!code && existsSync(checkOut)) {
+      process.env.EXACT_BUILD_CHECKED = readFileSync(checkOut, 'utf8');
+      process.once('exit', () => rmSync(`${checkOut}.plan`, { recursive: true, force: true }));
+    } else rmSync(`${checkOut}.plan`, { recursive: true, force: true });
   } finally {
     if (prevOut === undefined) delete process.env.EXACT_BUILD_CHECK_OUT; else process.env.EXACT_BUILD_CHECK_OUT = prevOut;
     rmSync(checkOut, { force: true });
@@ -149,11 +152,10 @@ async function desktopShot(app, shots) {
  * prints it as; whatever this run built (a fresh build said them when it was made): this checkout's compiler as
  * built, or through Cargo when its sources are newer. */
 async function compilerWarningsOf(app) {
-  const [{ fresh }, { cargoEnvironment }] = await Promise.all([import('../host/web-js/module.mjs'), import('./app.mjs')]);
-  const env = cargoEnvironment(process.env), binary = resolve(ROOT, 'target/debug', process.platform === 'win32' ? 'contract.exe' : 'contract');
-  delete env.RUSTUP_TOOLCHAIN; delete env.CARGO_TARGET_DIR; // as `exact contract` runs it: exact2's toolchain and target
-  const [command, ...pre] = fresh(binary, resolve(ROOT, 'target/debug/contract.d')) ? [binary] : ['cargo', 'run', '-q', '--manifest-path', resolve(ROOT, 'Cargo.toml'), '-p', 'contract', '--'];
-  const child = spawn(command, [...pre, 'build', '--json', resolve(app.dir, 'app.contract')], { cwd: ROOT, env: toolEnv(env), stdio: ['ignore', 'pipe', 'pipe'] });
+  const { contractTool } = await import('./tools.mjs');
+  const tool = contractTool({ targetDir: process.env.CARGO_TARGET_DIR, onMissing: () => {} });
+  if (!tool) return [];
+  const child = spawn(tool.cmd, [...tool.pre, 'build', '--json', resolve(app.dir, 'app.contract')], { cwd: ROOT, env: toolEnv(tool.env), stdio: ['ignore', 'pipe', 'pipe'] });
   let said = '';
   for (const stream of [child.stdout, child.stderr]) stream.on('data', (d) => { said += d; });
   await new Promise((done) => { child.on('close', done); child.on('error', done); });
@@ -723,7 +725,7 @@ async function onDuo(app, { pick, remember = false, chosen = null, phoneUdid = n
  * asked, shot, findings, lines, hidden }` (`lines`: check's own text for it, with a line for a resource that
  * failed), and at the phone's width what it shows (`seen`), for the relaunch, and its accessibility tree (`ax`). */
 async function checkAt(host, app, size, store, shots, { baseline = null, appServerUrl } = {}) {
-  const [{ open }, { driveStore, removeBrowserProfile }] = await Promise.all([import('./agent.mjs'), import('./agent-launch.mjs')]);
+  const [{ open }, { driveStore, removeDriveStore }] = await Promise.all([import('./agent.mjs'), import('./agent-launch.mjs')]);
   const fresh = { EXACT_AGENT_STORAGE_FRESH: '1', EXACT_AGENT_EPHEMERAL_PORT: '1' };
   const s = await open({ host, app: app.selector, storage: store, appServerUrl, env: fresh, ax: readsAx(host), ...(size ? { size } : hostOpen(host, app)) });
   try {
@@ -742,7 +744,7 @@ async function checkAt(host, app, size, store, shots, { baseline = null, appServ
     return runs;
   } finally {
     await s.close();
-    if (host === 'web') await removeBrowserProfile(driveStore(app, store).profile).catch(() => {});
+    if (host === 'web') await removeDriveStore(driveStore(app, store), store).catch(() => {});
   }
 }
 
@@ -820,7 +822,7 @@ export function pinnedLaunch(test, defaults) {
 
 /** What a fresh launch shows under `launch`'s facts on an empty scratch store, for `seen`'s comparison. */
 async function freshUnder(host, app, launch, store, appServerUrl) {
-  const [{ open }, { driveStore, removeBrowserProfile }] = await Promise.all([import('./agent.mjs'), import('./agent-launch.mjs')]);
+  const [{ open }, { driveStore, removeDriveStore }] = await Promise.all([import('./agent.mjs'), import('./agent-launch.mjs')]);
   const s = await open({ host, app: app.selector, storage: store, appServerUrl, env: { EXACT_AGENT_STORAGE_FRESH: '1', EXACT_AGENT_EPHEMERAL_PORT: '1', EXACT_STORE: 'memory' }, ax: readsAx(host), ...launchOf(launch), substitutes: launch?.substitutes, restoreSubstitutes: true, ...(host === 'web' ? { size: WEB_SIZES[0] } : hostOpen(host, app)) });
   try {
     for (const [name, value] of Object.entries(preferencesOf(launch))) await s.prefer({ [name]: value });
@@ -829,7 +831,7 @@ async function freshUnder(host, app, launch, store, appServerUrl) {
     return await seen(s, await s.state().catch(() => ({})));
   } finally {
     await s.close();
-    if (host === 'web') await removeBrowserProfile(driveStore(app, store).profile).catch(() => {});
+    if (host === 'web') await removeDriveStore(driveStore(app, store), store).catch(() => {});
   }
 }
 
@@ -838,7 +840,7 @@ async function freshUnder(host, app, launch, store, appServerUrl) {
  * its first loads on real time, in REAL_STEP steps until nothing is in flight or REAL_MS pass, then its transitions
  * end; then `check both` (the web: at both widths, one capture kept). */
 async function relaunch(host, app, test, fresh, shots, { baseline = null, appServerUrl } = {}) {
-  const [{ open }, { driveStore, removeBrowserProfile }] = await Promise.all([import('./agent.mjs'), import('./agent-launch.mjs')]);
+  const [{ open }, { driveStore, removeDriveStore }] = await Promise.all([import('./agent.mjs'), import('./agent-launch.mjs')]);
   const s = await open({ host, app: app.selector, storage: test.store, appServerUrl, env: { EXACT_STORE: 'memory' }, ax: readsAx(host), ...launchOf(relaunchFacts(test)), substitutes: test.end.launch?.substitutes, restoreSubstitutes: true, ...(host === 'web' ? { size: WEB_SIZES[0], ...(test.end.port ? { port: test.end.port } : {}) } : hostOpen(host, app)) });
   try {
     for (const [name, value] of Object.entries(preferencesOf(test.end?.launch))) await s.prefer({ [name]: value });
@@ -856,7 +858,7 @@ async function relaunch(host, app, test, fresh, shots, { baseline = null, appSer
   } finally {
     if (host === 'android' && s.carrier?.apk) await s.op({ op: 'clean_store', appId: app.id, store: test.store }).catch(() => {});
     await s.close();
-    if (host === 'web') await removeBrowserProfile(driveStore(app, test.store).profile).catch(() => {});
+    if (host === 'web') await removeDriveStore(driveStore(app, test.store), test.store).catch(() => {});
     else (await import('./agent-secrets.mjs')).cleanRemoteStore({ host, appId: app.id, store: test.store, udid: s.carrier?.udid, serial: s.carrier?.serial, apk: !!s.carrier?.apk });
   }
 }
@@ -1321,8 +1323,8 @@ async function deviceMain(argv, emitJSON, declined, ended) {
     parallelDuo?.stop();
     await releasePhoneLeg();
     if (host === 'web') {
-      const { driveStore, removeBrowserProfile } = await import('./agent-launch.mjs');
-      for (const store of [...results.map(r => r.store), replayStore].filter(Boolean)) await removeBrowserProfile(driveStore(app, store).profile).catch(() => {});
+      const { driveStore, removeDriveStore } = await import('./agent-launch.mjs');
+      for (const store of [...results.map(r => r.store), replayStore].filter(Boolean)) await removeDriveStore(driveStore(app, store), store).catch(() => {});
     }
     if (running) {
       serverHealth();

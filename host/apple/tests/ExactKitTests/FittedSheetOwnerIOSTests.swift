@@ -3,6 +3,7 @@ import UIKit
 import XCTest
 @testable import ExactKit
 @testable import ExactNavigation
+@testable import ExactDialogs
 
 /// LLP 1123 D7: iOS fitted-sheet transactions on a real
 /// `UISheetPresentationController` in a hosted window scene.
@@ -128,6 +129,75 @@ final class FittedSheetOwnerIOSTests: XCTestCase {
         until("block restored to exact size") {
             if case .size? = session.presenter.owners.told[route.id]?.block.height { return true }
             return false
+        }
+    }
+
+    /// Offer UIKit a trial at half the settled height, as `stepOrRefreshFit` offers a candidate.
+    @MainActor
+    private func offerTrial(_ fitted: FittedSheetTransaction, on controller: UISheetPresentationController, below: CGFloat) throws -> CGFloat {
+        let trial = try XCTUnwrap(fitted.acceptedValue) / 2
+        XCTAssertTrue(fitted.begin(inputs: try XCTUnwrap(fitted.acceptedInputs), maximum: trial, below: below))
+        fitted.awaitingSample = true
+        controller.invalidateDetents()
+        return trial
+    }
+
+    /// A refresh while UIKit owes a layout sample for an offered candidate leaves the candidate in
+    /// place. The layout picks up the changed inputs and the sheet fits the new content.
+    @MainActor
+    func testFittedModalWaitsForLayoutBeforeRestartingAfterAnInputChange() throws {
+        guard let scene = hostedWindowScene() else { throw missing("scene", "UIKit lays out sheets in a scene window") }
+        let session = try fixture("owner-fit-awaiting-layout", in: scene)
+        try tap(session, "open-fit")
+        until("fitted sheet is presented") { self.sheet()?.sheetPresentationController != nil && !session.presenter.modalHost.inTransition }
+        let presented = try XCTUnwrap(sheet() as? ModalController)
+        let controller = try XCTUnwrap(presented.sheetPresentationController)
+        let fitted = try XCTUnwrap(presented.fitted)
+        until("the initial fit settles") { fitted.hasAccepted && !fitted.running && !presented.isMidDragOrTransition }
+        let below = presented.presentationBottomSafeArea
+        let epoch = try XCTUnwrap(fitted.acceptedInputs).contentEpoch
+        let trial = try offerTrial(fitted, on: controller, below: below)
+
+        session.presenter.owners.noteExternalInput()
+        XCTAssertEqual(fitted.currentCandidate, trial, "a refresh must leave the trial with UIKit until layout")
+        XCTAssertEqual(fitted.acceptedInputs?.contentEpoch, epoch)
+
+        try tap(session, "grow-320")
+        until("the sheet fits the grown content", facts: { "bounds=\(presented.view.bounds) accepted=\(String(describing: fitted.acceptedValue))" }) {
+            !fitted.running && controller.detents.first?.resolvedValue(in: Context(800)) == 320
+                && abs(presented.view.bounds.height - (320 + below)) < 1.5
+        }
+    }
+
+    /// A layout that arrives mid-drag is the sample UIKit owed even though the drag defers the step,
+    /// so the refresh after the drag steps the fit instead of waiting for another layout.
+    @MainActor
+    func testFittedModalStepsOnTheRefreshAfterALayoutDuringADrag() throws {
+        guard let scene = hostedWindowScene() else { throw missing("scene", "UIKit lays out sheets in a scene window") }
+        let session = try fixture("owner-fit-layout-during-drag", in: scene)
+        try tap(session, "open-fit")
+        until("fitted sheet is presented") { self.sheet()?.sheetPresentationController != nil && !session.presenter.modalHost.inTransition }
+        let presented = try XCTUnwrap(sheet() as? ModalController)
+        let controller = try XCTUnwrap(presented.sheetPresentationController)
+        let fitted = try XCTUnwrap(presented.fitted)
+        until("the initial fit settles") { fitted.hasAccepted && !fitted.running && !presented.isMidDragOrTransition }
+        let settled = try XCTUnwrap(fitted.acceptedValue)
+        let below = presented.presentationBottomSafeArea
+        let trial = try offerTrial(fitted, on: controller, below: below)
+
+        let container = try XCTUnwrap(controller.containerView)
+        let pan = ActivePan()
+        container.addGestureRecognizer(pan)
+        presented.view.setNeedsLayout()
+        presented.view.layoutIfNeeded()
+        XCTAssertFalse(fitted.awaitingSample, "the layout during the drag is the sample UIKit owed")
+        XCTAssertEqual(fitted.currentCandidate, trial, "the drag defers the step")
+        container.removeGestureRecognizer(pan)
+
+        presented.refreshFittedSheet()
+        XCTAssertTrue(fitted.currentCandidate != trial || !fitted.running, "the refresh after the drag steps the fit")
+        until("the sheet fits its content again", facts: { "bounds=\(presented.view.bounds) accepted=\(String(describing: fitted.acceptedValue))" }) {
+            !fitted.running && fitted.acceptedValue == settled && abs(presented.view.bounds.height - (settled + below)) < 1.5
         }
     }
 
@@ -407,6 +477,33 @@ final class FittedSheetOwnerIOSTests: XCTestCase {
         until("dialog content detent grows to 300", facts: {
             "detent=\(String(describing: fitted.resolvedValue(in: Context(800)))) dialog=\(dialog.bounds)"
         }) { fitted.resolvedValue(in: Context(800)) == 300 }
+        p.dialogCommand("close", "fitted-rests")
+        until("fitted dialog closed") { self.sheet() == nil && !p.menus.inTransition }
+    }
+
+    /// The dialog form of `testFittedModalWaitsForLayoutBeforeRestartingAfterAnInputChange`.
+    @MainActor
+    func testFittedDialogWaitsForLayoutBeforeRestartingAfterAnInputChange() throws {
+        guard let scene = hostedWindowScene() else { throw missing("scene", "UIKit resolves dialog sheets in a scene window") }
+        let session = try fixture("owner-dialog-fit-awaiting-layout", in: scene, planKey: "EXACT_DIALOG_SHEET_READS_PLAN")
+        let p = session.presenter
+        p.dialogCommand("showModal", "fitted-rests")
+        until("fitted dialog presented") { self.sheet() != nil && !p.menus.inTransition }
+        let presented = try XCTUnwrap(sheet() as? DialogSheetController)
+        let controller = try XCTUnwrap(presented.sheetPresentationController)
+        let fitted = try XCTUnwrap(presented.fitted)
+        until("the initial fit settles") { fitted.acceptedValue == 100 && !fitted.running && !presented.isMidDragOrTransition }
+        let epoch = try XCTUnwrap(fitted.acceptedInputs).contentEpoch
+        let trial = try offerTrial(fitted, on: controller, below: 0)
+
+        p.owners.noteExternalInput()
+        XCTAssertEqual(fitted.currentCandidate, trial, "a refresh must leave the trial with UIKit until layout")
+        XCTAssertEqual(fitted.acceptedInputs?.contentEpoch, epoch)
+
+        try tap(session, "grow-fitted")
+        until("the dialog sheet fits the grown content", facts: { "bounds=\(presented.view.bounds) accepted=\(String(describing: fitted.acceptedValue))" }) {
+            !fitted.running && fitted.acceptedValue == 300 && controller.detents.first?.resolvedValue(in: Context(800)) == 300
+        }
         p.dialogCommand("close", "fitted-rests")
         until("fitted dialog closed") { self.sheet() == nil && !p.menus.inTransition }
     }

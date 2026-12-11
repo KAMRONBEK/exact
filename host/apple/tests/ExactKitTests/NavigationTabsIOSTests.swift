@@ -1205,10 +1205,12 @@ final class NavigationTabsIOSTests: XCTestCase {
     /// the press. By the bar's tap (`mayShow`, `followUIKit`) and by the agent's
     /// (`activateChrome`), over the real runner.
     func testTheSelectedTabsScrollToTheTopGivesWayToARequestItsPressMade() throws {
+        guard hostedWindowScene() != nil else { throw missing("scene", "UIKit runs UI updates, which build a list's owed rows, only for a window its scene shows") }
         try reselectGivesWay("tabs-request-bar") { session, tabs in self.tapTab(tabs, 0) }
     }
 
     func testTheAgentsTapOnTheSelectedTabGivesWayToARequestItsPressMade() throws {
+        guard hostedWindowScene() != nil else { throw missing("scene", "UIKit runs UI updates, which build a list's owed rows, only for a window its scene shows") }
         try reselectGivesWay("tabs-request-agent") { session, _ in
             XCTAssertNotNil(session.presenter.navigationHost.activateChrome(try self.node(session, "tab-home")))
         }

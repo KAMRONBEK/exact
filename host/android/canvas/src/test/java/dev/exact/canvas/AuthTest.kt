@@ -70,6 +70,8 @@ class AuthTest {
     class Reader : ExactActivity() {
         val attempts = ArrayList<String?>()
         val missing = HashSet<String>()
+        var multiWindow = false
+        override fun isInMultiWindowMode() = multiWindow
         override fun startActivity(intent: Intent, options: Bundle?) {
             attempts += intent.`package`
             if (intent.`package` in missing) throw ActivityNotFoundException()
@@ -1347,5 +1349,40 @@ class AuthTest {
         assertNull(shadowOf(activity).nextStartedActivityForResult)
         controller.pause().stop().start().resume()
         assertEquals(listOf(1 to "cancelled"), Host.answers)
+    }
+
+    @Test fun stoppingAndResumingInSplitScreenKeepsAPlainBrowserWaitAliveForItsCallback() {
+        browser(false, "test.plain")
+        activity.multiWindow = true
+        Auth.open(activity, 1, "https://login.test/authorize", "app.test:/cb", "s1")
+        assertEquals("test.plain", shadowOf(activity).nextStartedActivity.`package`)
+        controller.pause().stop().start().resume()
+        assertTrue("split-screen stop/resume must not cancel a side-by-side browser wait", Host.answers.isEmpty())
+        val returned = "app.test:/cb?code=secret&state=s1"
+        controller.newIntent(intent(returned))
+        assertEquals(listOf(returned), Host.urls)
+        assertTrue(Host.answers.isEmpty())
+        Auth.end(1)
+
+        // Entering split-screen after a single-window stop also preserves the live browser wait.
+        Host.urls.clear()
+        activity.multiWindow = false
+        Auth.open(activity, 2, "https://login.test/authorize", "app.test:/cb", "s2")
+        assertNotNull(shadowOf(activity).nextStartedActivity)
+        controller.pause().stop()
+        activity.multiWindow = true
+        controller.start().resume()
+        assertTrue(Host.answers.isEmpty())
+        val second = "app.test:/cb?code=second&state=s2"
+        controller.newIntent(intent(second))
+        assertEquals(listOf(second), Host.urls)
+        Auth.end(2)
+
+        // Single-window stop/resume still cancels an unanswered plain-browser wait.
+        activity.multiWindow = false
+        Auth.open(activity, 3, "https://login.test/authorize", "app.test:/cb", "s3")
+        assertNotNull(shadowOf(activity).nextStartedActivity)
+        controller.pause().stop().start().resume()
+        assertEquals(listOf(3 to "cancelled"), Host.answers)
     }
 }

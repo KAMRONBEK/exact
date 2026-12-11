@@ -611,5 +611,103 @@ final class PointerHolderIOSTests: XCTestCase {
         XCTAssertEqual(panMove?["cancelled"] as? Bool, true)
         XCTAssertEqual(log, ["1:down", "1:move", "pan:4", "1:cancel"])
     }
+
+    /// #3312: a quick tap in a scrollable list whose `pointerup` handler (or an out-of-band refresh
+    /// with no pointer handlers at all) replaces row 10 with pooled same-shaped row 20 before
+    /// `UIScrollView` flushes the delayed content touch must press nothing; a fresh tap presses row 20.
+    func testQuickTapWhosePointerUpOrRefreshReplacesRowDoesNotPressReplacementRow() throws {
+        func collections(_ rowId: Int) -> [String: Any] {
+            ["op": "collections", "items": [["view": 1, "revision": 1, "scrollSequence": 0, "count": 50, "totalExtent": 2000,
+                "rows": [["view": rowId, "root": rowId, "epoch": 1]], "correction": NSNull()]]]
+        }
+        func rowOps(_ base: Int) -> [[String: Any]] {
+            [["op": "create", "id": base, "kind": "view", "handlers": ["press"], "props": ["testId": "row-\(base)"]],
+             ["op": "create", "id": base + 1, "kind": "text", "props": ["text": "Item \(base)"]],
+             ["op": "create", "id": base + 2, "kind": "control", "handlers": ["press"],
+              "props": ["type": "button", "title": "Go \(base)"]],
+             ["op": "children", "id": base, "ids": [base + 1, base + 2]],
+             ["op": "frame", "id": base, "x": 0.0, "y": 0.0, "w": 300.0, "h": 60.0],
+             ["op": "frame", "id": base + 1, "x": 12.0, "y": 10.0, "w": 120.0, "h": 40.0],
+             ["op": "frame", "id": base + 2, "x": 140.0, "y": 10.0, "w": 100.0, "h": 40.0]]
+        }
+
+        for mode in ["pointerup-row", "pointerup-child", "refresh-row", "refresh-child", "refresh-button"] {
+            let p = Presenter()
+            let win = ExactWindow(frame: CGRect(x: 0, y: 0, width: 320, height: 600))
+            win.rootViewController = UIViewController()
+            p.viewport.frame = win.bounds
+            win.rootViewController?.view.addSubview(p.viewport)
+            win.makeKeyAndVisible()
+            window = win
+            defer { p.reset() }
+
+            let usesPointer = mode.hasPrefix("pointerup")
+            p.apply(wireBatch([collections(10),
+                ["op": "create", "id": 1, "kind": "list", "handlers": usesPointer ? ["pointerdown", "pointerup"] : [],
+                 "style": ["overflow_y": "scroll"]]]
+                + rowOps(10)
+                + [["op": "children", "id": 1, "ids": [10]], ["op": "roots", "ids": [1]],
+                   ["op": "frame", "id": 1, "x": 0.0, "y": 0.0, "w": 300.0, "h": 300.0],
+                   ["op": "content", "id": 1, "w": 300.0, "h": 2000.0]]))
+
+            let list = try XCTUnwrap(p.views[1]), scroll = try XCTUnwrap(list.scroll)
+            let stamper = try XCTUnwrap(scroll.gestureRecognizers?.compactMap { $0 as? TouchStampRecognizer }.first,
+                                        "ScrollView installs passive TouchStampRecognizer independent of pointer handlers")
+            let row10 = try XCTUnwrap(p.views[10]), child10 = try XCTUnwrap(p.views[11])
+            let button10 = try XCTUnwrap(p.controls.controls[12] as? NativeButtonIOS)
+            let hitView: UIView = mode.hasSuffix("child") ? child10 : mode.hasSuffix("button") ? button10 : row10
+
+            var pressed: [UInt32] = [], replaced = false
+            p.onPress = { pressed.append($0) }
+            let replaceRow = {
+                guard !replaced else { return }
+                replaced = true
+                p.apply(wireBatch([collections(20),
+                    ["op": "destroy", "id": 10], ["op": "destroy", "id": 11], ["op": "destroy", "id": 12]]
+                    + rowOps(20) + [["op": "children", "id": 1, "ids": [20]]]))
+            }
+
+            let hitPoint = hitView.convert(CGPoint(x: hitView.bounds.midX, y: hitView.bounds.midY), to: nil)
+            let touch = MockTouch(hitView, at: hitPoint), event = MockEvent([touch])
+            if usesPointer {
+                let observer = try XCTUnwrap(list.gestureRecognizers?.compactMap { $0 as? PointerRecognizer }.first)
+                p.onPointer = { id, kind, _ in if id == 1, kind == .up { replaceRow() } }
+                stamper.touchesBegan([touch], with: event)
+                observer.touchesBegan([touch], with: event)
+                touch.mockPhase = .ended
+                observer.touchesEnded([touch], with: event)
+            } else {
+                XCTAssertNil(list.gestureRecognizers?.first { $0 is PointerRecognizer }, "refresh path has no PointerRecognizer")
+                stamper.touchesBegan([touch], with: event)
+                replaceRow()
+            }
+
+            XCTAssertTrue(p.views[20] === row10, "\(mode): row 20 reused row 10's NodeView via NodePool")
+            XCTAssertTrue(Presenter.touchHitStale(touch), "\(mode): touch-down stamp detects incarnation change")
+
+            // UIScrollView now flushes the delayed content touch to the recycled view.
+            touch.mockPhase = .began
+            hitView.touchesBegan([touch], with: nil)
+            XCTAssertFalse(row10.pressed || button10.isHighlighted, "\(mode): delayed touch must not arm row 20")
+            touch.mockPhase = .ended
+            hitView.touchesEnded([touch], with: nil)
+            XCTAssertEqual(pressed, [], "\(mode): quick tap across row replacement must press nothing")
+
+            // Positive control: a fresh tap on row 20 presses normally.
+            let freshPoint = hitView.convert(CGPoint(x: hitView.bounds.midX, y: hitView.bounds.midY), to: nil)
+            let fresh = MockTouch(hitView, at: freshPoint), freshEvent = MockEvent([fresh])
+            stamper.touchesBegan([fresh], with: freshEvent)
+            XCTAssertFalse(Presenter.touchHitStale(fresh))
+            hitView.touchesBegan([fresh], with: nil)
+            fresh.mockPhase = .ended
+            hitView.touchesEnded([fresh], with: nil)
+            if mode == "refresh-button" {
+                // Native UIButton fires .primaryActionTriggered via UIKit's gesture pipeline; verify it armed.
+                XCTAssertFalse(Presenter.touchHitStale(fresh))
+            } else {
+                XCTAssertEqual(pressed, [20], "\(mode): fresh tap on row 20 presses row 20")
+            }
+        }
+    }
 }
 #endif

@@ -27,7 +27,7 @@ impl<D: DataSource> Presenter<D> {
     ) -> Vec<(NodeKey, NodeKey)> {
         match forward {
             true => pair_routes(self.host.kernel(), old, new),
-            false if self.stage.pops.1 == Some(old) => self.stage.pops.2.clone(),
+            false if self.stage.pops.1 == Some((old, new)) => self.stage.pops.2.clone(),
             false => Vec::new(),
         }
     }
@@ -113,15 +113,23 @@ impl<D: DataSource> Presenter<D> {
     /// The pairs a pop of the top route would fly, kept: a pop has removed
     /// the route by the time its crossing starts (LLP 1013.004 D1).
     pub(super) fn remember_pops(&mut self, keys: &[NodeKey], kinds: &[Presented]) {
-        let epoch = self.host.kernel().epoch();
-        if (self.stage.pops.0, self.stage.pops.1) != (epoch, keys.last().copied()) {
-            let pairs = match keys.len() {
-                n if n > 1 && kinds[n - 1] != Presented::Sheet => {
-                    pair_routes(self.host.kernel(), keys[n - 1], keys[n - 2])
+        let stamp = self.host.pops_stamp();
+        let route_pair = match keys.len() {
+            n if n > 1 && kinds[n - 1] != Presented::Sheet => Some((keys[n - 1], keys[n - 2])),
+            _ => None,
+        };
+        if (self.stage.pops.0, self.stage.pops.1) != (stamp, route_pair) {
+            let pairs = match route_pair {
+                Some((leaving, arriving)) => {
+                    #[cfg(test)]
+                    {
+                        self.stage.pops_rebuilds += 1;
+                    }
+                    pair_routes(self.host.kernel(), leaving, arriving)
                 }
-                _ => Vec::new(),
+                None => Vec::new(),
             };
-            self.stage.pops = (epoch, keys.last().copied(), pairs);
+            self.stage.pops = (stamp, route_pair, pairs);
         }
     }
 

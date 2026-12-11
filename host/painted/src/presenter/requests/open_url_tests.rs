@@ -150,3 +150,11 @@ fn a_replaced_opener_still_answers_the_opens_it_owes() {
         "an owed answer the replacement lost"
     );
 }
+
+#[test]
+fn declares_reads_open_url_schemes_past_raw_value_sentinel_key() {
+    let compat = r#"{"inputs":{"keys":{"$serde_json::private::RawValue":{"public":"abc"}},"capabilities":{"openUrlSchemes":["myapp"]}}}"#;
+    assert!(serde_json::from_str::<serde_json::Value>(compat).is_err());
+    assert!(declares(compat, "myapp"));
+    assert!(!declares(compat, "other"));
+}

@@ -262,7 +262,6 @@ mod tests {
     fn the_columns_hold_each_platforms_grouped_form() {
         use MetricValue::{Number, Text};
         for (name, ios, mac) in [
-            ("grouped-row-min-height", Number(52.0), Number(36.0)),
             ("grouped-separator-end", Number(0.0), Number(10.0)),
             ("grouped-row-padding-block", Number(15.0), Number(10.0)),
             ("grouped-card-radius", Number(26.0), Number(10.0)),
@@ -291,6 +290,37 @@ mod tests {
             assert_eq!(value(m, Column::Ios), ios, "{name} on iOS");
             assert_eq!(value(m, Column::Web), ios, "{name} on the web");
             assert_eq!(value(m, Column::Mac), mac, "{name} on the Mac");
+        }
+        // iOS's grouped row minimum heights follow UIKit's Dynamic Type ramp (LLP 1084 §2).
+        for name in ["grouped-row-min-height", "grouped-stack-min-height"] {
+            let m = metric(name);
+            assert_eq!(
+                value(m, Column::Ios),
+                Text("-exact-list-row-min-height"),
+                "{name} on iOS"
+            );
+            assert_eq!(value(m, Column::Web), Number(52.0), "{name} on the web");
+            assert_eq!(value(m, Column::Mac), Number(36.0), "{name} on the Mac");
+        }
+        let ramp =
+            crate::style::relative::named_length("-exact-list-row-min-height").expect("ramp");
+        for (body, height) in [
+            (14.0, 49.0),
+            (15.0, 50.0),
+            (16.0, 51.0),
+            (17.0, 52.0),
+            (19.0, 54.0),
+            (21.0, 56.0),
+            (23.0, 59.0),
+            (28.0, 59.0),
+            (33.0, 59.0),
+            (53.0, 59.0),
+        ] {
+            assert_eq!(
+                ramp.basis(body, 0.0, 1.0, &crate::Env::default()),
+                height,
+                "list-row-min-height at body {body}"
+            );
         }
         let MetricValue::Text(card) = value(metric("grouped-card-fill"), Column::Mac) else {
             panic!("the Mac card is a surface colour")

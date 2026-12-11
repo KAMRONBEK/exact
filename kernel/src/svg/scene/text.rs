@@ -185,6 +185,9 @@ impl Resolver<'_, '_> {
         // A leading space never shows: the chunk starts trimmed.
         let mut space = true;
         self.runs(node, style, vp, &mut chunks, &mut space, true);
+        if self.budget.over().is_some() {
+            return None;
+        }
         for chunk in &mut chunks {
             if let Some(last) = chunk.runs.iter_mut().rev().find(|r| !r.text.is_empty()) {
                 if last.text.ends_with(' ') {
@@ -315,6 +318,9 @@ impl Resolver<'_, '_> {
                 .push(run(String::new()));
         }
         for child in node.children() {
+            if !self.budget.cost(super::budget::ITEM) {
+                return;
+            }
             let Some(c) = self.kernel.node(child) else {
                 continue;
             };

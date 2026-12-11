@@ -39,7 +39,8 @@ impl<D: DataSource> Bridge<D> {
             _ => false,
         } && self.host.as_ref().is_none_or(|live| {
             let faults = candidate.host.runner().faults();
-            faults.same_holds(live.runner().faults())
+            (candidate.tree_base == TreeBase::Empty || live.viewport() == candidate.host.viewport())
+                && faults.same_holds(live.runner().faults())
         });
         let (width, height) = candidate.host.viewport();
         let geometry = self.replacement_layout(width, height).geometry;

@@ -789,7 +789,11 @@ extension NodePoolIOSTests {
         let sheets = try XCTUnwrap(p.dialogHost as? DialogSheets)
         XCTAssertTrue(sheets.show(dialog10, from: nil, over: host))
         let sheet10 = try XCTUnwrap(host.presentedViewController as? DialogSheetController)
-        XCTAssertTrue(sheets.closeRequest(sheet10))
+        let presentation10 = try XCTUnwrap(sheet10.presentationController)
+        // Interactive swipe dismissal runs `ended(cancelled: true)` after returning `dialog10` to row 10.
+        host.dismiss(animated: false)
+        sheets.presentationControllerDidDismiss(presentation10)
+        waitForMainQueue()
         XCTAssertEqual(cancelEvents, [16], "row 10's dialog receives its cancel event")
         XCTAssertEqual(p.pool.parks, 1, "row 10 parks during its cancel handler")
         XCTAssertEqual(p.pool.takes, 1)

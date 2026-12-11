@@ -376,6 +376,7 @@ package final class TextArea: UITextView {
     package override func unmarkText() {
         super.unmarkText()
         if markedTextRange == nil { owner?.finishCompositionIfEnded(text: text ?? "") }
+        owner?.restyleMarkup()
         owner?.restyleDecorations()
         owner?.applyBaseDirection(to: self)
         owner?.applyTextAreaDecoration()
@@ -388,7 +389,7 @@ package final class TextArea: UITextView {
         // text-view delegate before insertion. Handle a plain Return here,
         // the app's `beforeinput` first; the command's own native insertion
         // bypasses through `applying`.
-        if text == "\n", takesEdits, let editor = markup, !editor.applying, markedTextRange == nil, let owner {
+        if text == "\n", takesEdits, let editor = markup, !editor.applying, markedTextRange == nil, let owner, owner.isMarkdown {
             let line = {
                 if !owner.formatMarkup("newline", selection: self.selectedRange),
                    self.markup == nil, owner.textArea === self, self.takesEdits {
@@ -987,11 +988,13 @@ package final class TextArea: UITextView {
         return super.keyCommands
         #else
         guard markup != nil, isEditable else { return super.keyCommands }
+        let copy = UIKeyCommand(title: "Copy Plain Text", action: #selector(copyPlainText), input: "c", modifierFlags: [.command, .shift])
+        guard owner?.isMarkdown == true else { return (super.keyCommands ?? []) + [copy] }
         return (super.keyCommands ?? []) + [
             UIKeyCommand(title: "Bold", action: #selector(markupBold), input: "b", modifierFlags: .command),
             UIKeyCommand(title: "Italic", action: #selector(markupItalic), input: "i", modifierFlags: .command),
             UIKeyCommand(title: "Link", action: #selector(markupLink), input: "k", modifierFlags: .command),
-            UIKeyCommand(title: "Copy Plain Text", action: #selector(copyPlainText), input: "c", modifierFlags: [.command, .shift]),
+            copy,
         ]
         #endif
     }
@@ -1000,18 +1003,18 @@ package final class TextArea: UITextView {
     @objc private func markupLink() { owner?.editMarkupLink() }
     @objc package func copyPlainText() {
         // tvOS has no pasteboard.
-        #if !os(tvOS)
-        guard markup != nil, selectedRange.length > 0, let plain = MarkdownLink.installed?.plain(text, range: selectedRange, atoms: owner?.props["atoms"] ?? "", faces: owner?.props["atomFaces"] ?? "", spoken: false) else { return }
-        UIPasteboard.general.string = plain
+        #if os(iOS)
+        guard markup != nil, selectedRange.length > 0, let plain = MarkdownLink.installed?.plain(text, range: selectedRange, atoms: owner?.props["atoms"] ?? "", faces: owner?.props["atomFaces"] ?? "", plain: owner?.isMarkdown != true, spoken: false) else { return }
+        (pasteboard ?? .general).string = plain
         #endif
     }
     // DOM's clipboard events, before the editor's own (Clipboard.swift).
     package override func copy(_ sender: Any?) {
         NodeView.fieldEdit(owner, #selector(NodeView.copy(_:))) {
             guard let markup else { super.copy(sender); return }
-            #if !os(tvOS)
+            #if os(iOS)
             let range = markup.copyRange(selectedRange, in: textStorage)
-            if range.length > 0 { UIPasteboard.general.string = (text as NSString).substring(with: range) }
+            if range.length > 0 { (pasteboard ?? .general).string = (text as NSString).substring(with: range) }
             #endif
         }
     }
@@ -1212,9 +1215,9 @@ extension NodeView {
     func configureMarkup() {
         guard let f = textArea as? TextArea else { return }
         #if os(iOS)
-        f.pasteDelegate = props["markup"] == "markdown" ? nil : self
+        f.pasteDelegate = usesAtomMarkup ? nil : self
         #endif
-        if props["markup"] == "markdown" {
+        if usesAtomMarkup {
             if f.markup == nil {
                 f.markup = MarkdownLink.installed?.editor()
                 applyTextAreaDecoration()

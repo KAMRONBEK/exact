@@ -13,7 +13,9 @@ impl DataSource for Empty {
     }
 }
 fn boot(measurer: Box<dyn TextMeasurer>) -> Host<Empty> {
-    Host::boot(&contract::compile("component App\n  view\n    box width=400 height=300\n      box testId=\"panel\" width=300 height=180 box-sizing=\"border-box\" transition=\"height -exact-spring(300,30,1), translate -exact-spring(300,30,1)\"\n        text \"words wrapping in the panel\"\n").unwrap().encode(), Empty, measurer, 400., 300.).unwrap().0
+    let mut h = Host::boot(&contract::compile("component App\n  view\n    box width=400 height=300\n      box testId=\"panel\" width=300 height=180 box-sizing=\"border-box\" transition=\"height -exact-spring(300,30,1), translate -exact-spring(300,30,1)\"\n        text \"words wrapping in the panel\"\n").unwrap().encode(), Empty, measurer, 400., 300.).unwrap().0;
+    h.pin_lowering(false);
+    h
 }
 fn panel(h: &Host<Empty>) -> ViewId {
     h.kernel()
@@ -276,6 +278,7 @@ fn viewport_translate_receipt_free_resize_set_window_display_and_press_present()
     )
     .unwrap();
     assert!(err.is_none(), "{err:?}");
+    p.host.pin_lowering(false);
     let id_of = |p: &Presenter<()>, name| {
         let k = p.host.kernel();
         k.node_by_key(k.find_by_test_id(name)[0]).unwrap().id
@@ -358,6 +361,7 @@ fn viewport_translate_basis_before_commit_mounts_at_new_size_coalesces_equal_tar
     )
     .unwrap()
     .0;
+    h.pin_lowering(false);
     let (root, existing, mounted_id) = (h.roots()[0], panel(&h), 999);
     // 1. Mount a `50vh` node during a resize to 1000 px: starts at 500 px with no transition.
     let err = resize_with(&mut h, 400., 1000., |r| {
@@ -467,9 +471,7 @@ fn viewport_translate_restates_lowered_android_animation_base() {
     )
     .unwrap()
     .0;
-    h.lowering = true;
-    h.engine
-        .set_lowered_properties(&crate::host::lower::LOWERED);
+    h.pin_lowering(true);
     let id = panel(&h);
     let key = h.kernel().node(id).unwrap().key;
     commit_style(&mut h, id, vp_patch(StyleId::Translate, Vh, 50.));
@@ -546,6 +548,7 @@ fn viewport_translate_press_only_resize_presents_completed_fade() {
     )
     .unwrap();
     assert!(err.is_none(), "{err:?}");
+    p.host.pin_lowering(false);
     let id_of = |p: &Presenter<()>, name| {
         let k = p.host.kernel();
         k.node_by_key(k.find_by_test_id(name)[0]).unwrap().id

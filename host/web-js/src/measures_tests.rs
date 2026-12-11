@@ -815,3 +815,155 @@ fn a_type_token_with_math_size_emits_css_math_on_web_js_and_wasm() {
         "{wasm_css}"
     );
 }
+
+#[test]
+fn a_bare_button_class_mark_padding_copies_math_var_in_dev_and_release() {
+    let dir = crate::TestDir::new("exact-web-js-button-mark-math");
+    std::fs::write(
+        dir.join("app.forma"),
+        "forma t\n\naxes\n  density = cozy | compact\n\ntheme\n  gutter: length = 12px\n  space.edge: length = 8px\n    when density=compact: 4px\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("app.contract"),
+        r#"component App
+  view
+    column
+      button appearance="none" padding-left="calc(gutter * 2)"
+        text "Static"
+      button appearance="none" padding-inline-start="calc(space.edge * 2)"
+        text "Varying"
+"#,
+    )
+    .unwrap();
+    let plan = contract::compile_path(&dir.join("app.contract")).unwrap();
+    let dev = crate::emit::emit(&plan, false, true).unwrap();
+    assert!(
+        dev.css
+            .contains("padding-left:calc((var(--x-gutter)) * 2);")
+            && dev
+                .css
+                .contains("--exact-padding-left:calc((var(--x-gutter)) * 2);"),
+        "{}",
+        dev.css
+    );
+    assert!(
+        dev.css
+            .contains("padding-inline-start:calc((var(--x-space-edge)) * 2);")
+            && dev
+                .css
+                .contains("--exact-padding-inline-start:calc((var(--x-space-edge)) * 2);"),
+        "{}",
+        dev.css
+    );
+    assert!(
+        !dev.css.contains("700000") && !dev.css.contains("1400000"),
+        "sentinel leaked into dev CSS: {}",
+        dev.css
+    );
+
+    let release = crate::emit::emit(&plan, false, false).unwrap();
+    assert!(
+        release.css.contains("padding-left:24px;")
+            && release.css.contains("--exact-padding-left:24px;"),
+        "{}",
+        release.css
+    );
+    assert!(
+        release
+            .css
+            .contains("padding-inline-start:calc((var(--x-space-edge)) * 2);")
+            && release
+                .css
+                .contains("--exact-padding-inline-start:calc((var(--x-space-edge)) * 2);"),
+        "{}",
+        release.css
+    );
+    assert!(
+        !release.css.contains("700000") && !release.css.contains("1400000"),
+        "sentinel leaked into release CSS: {}",
+        release.css
+    );
+}
+
+/// A bound `font` naming a type token whose size is another text style in a
+/// mode resolves its unwritten weight and leading from the mode the node is
+/// in via per-tuple custom properties, rather than locking to tuple 0.
+#[test]
+fn a_bound_font_with_mode_varying_text_style_resolves_weight_and_leading_per_mode() {
+    use exact_kernel::style::metrics::Column;
+    use exact_kernel::style::relative::{
+        text_style, text_style_leading, text_style_weight, MEDIUM,
+    };
+    let design = "forma t\n\naxes\n  density = regular | compact\n\ntheme\n  type.vary = -exact-body Georgia, serif\n    when density=compact: -exact-headline Georgia, serif\n  type.mixed = -exact-headline Georgia, serif\n    when density=compact: 16px Georgia, serif\n";
+    let p = plan(
+        "type-mode-style",
+        design,
+        "component App\n  state alt = false\n  view\n    column\n      text \"bound\" font=(alt ? \"type.mixed\" : \"type.vary\")\n      text \"static\" font=\"type.vary\"\n",
+    );
+    let body = text_style("-exact-body").unwrap();
+    let headline = text_style("-exact-headline").unwrap();
+    let (body_w, body_l) = (
+        text_style_weight(body, Column::Web),
+        text_style_leading(body, Column::Web, MEDIUM).css(),
+    );
+    let (head_w, head_l) = (
+        text_style_weight(headline, Column::Web),
+        text_style_leading(headline, Column::Web, MEDIUM).css(),
+    );
+    assert_ne!(
+        body_w, head_w,
+        "fixture needs distinct weights across modes"
+    );
+    for dev in [false, true] {
+        let out = crate::emit::emit(&p, false, dev).unwrap();
+        let regular_rule = out
+            .css
+            .split("[data-x-modes=\"density=compact\"]")
+            .next()
+            .unwrap();
+        let compact_rule = out
+            .css
+            .split("[data-x-modes=\"density=compact\"]")
+            .nth(1)
+            .unwrap();
+        assert!(
+            regular_rule.contains(&format!("--x-type-vary-style-weight:{body_w};"))
+                && regular_rule.contains(&format!("--x-type-vary-style-leading:{body_l};"))
+                && regular_rule.contains(&format!("--x-type-mixed-style-weight:{head_w};"))
+                && regular_rule.contains(&format!("--x-type-mixed-style-leading:{head_l};")),
+            "dev={dev}: missing regular style fill properties: {regular_rule}"
+        );
+        assert!(
+            compact_rule.contains(&format!("--x-type-vary-style-weight:{head_w};"))
+                && compact_rule.contains(&format!("--x-type-vary-style-leading:{head_l};"))
+                && compact_rule.contains("--x-type-mixed-style-weight:initial;")
+                && compact_rule.contains("--x-type-mixed-style-leading:initial;"),
+            "dev={dev}: missing compact style fill properties: {compact_rule}"
+        );
+        // Runtime style maps route both `var(--x-type-vary-size)` and `"type.vary"`
+        // to the mode-resolved custom properties instead of hardcoding tuple 0's style.
+        assert!(
+            out.js
+                .contains("\"var(--x-type-vary-size)\":\"var(--x-type-vary-style-weight)\"")
+                && out
+                    .js
+                    .contains("\"var(--x-type-vary-size)\":\"var(--x-type-vary-style-leading)\"")
+                && out
+                    .js
+                    .contains("\"var(--x-type-mixed-size)\":\"var(--x-type-mixed-style-weight)\""),
+            "dev={dev}: runtime bound font map must use mode-resolved style fill vars: {}",
+            out.js
+        );
+        // Static `font="type.vary"` also substitutes the mode-resolved fill vars.
+        assert!(
+            out.css
+                .contains("font-weight:var(--x-type-vary-style-weight)")
+                && out
+                    .css
+                    .contains("line-height:var(--x-type-vary-style-leading)"),
+            "dev={dev}: static font should use mode-resolved style fill vars: {}",
+            out.css
+        );
+    }
+}

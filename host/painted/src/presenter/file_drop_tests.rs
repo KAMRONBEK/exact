@@ -1374,3 +1374,13 @@ fn drop_landing_journals_omitted_vanished_and_relative_paths_alongside_survivors
         "{logs:?}"
     );
 }
+
+#[test]
+fn an_acts_input_finds_the_drag_over_the_window_owed_its_search() {
+    let mut p = booted("component App\n  view\n    column width=300 height=200\n");
+    p.host.mark_inputs();
+    p.drag_in.over = true;
+    p.drag_in.native = true;
+    let at = p.host.now() + 16.;
+    assert!(p.person(at, |p| p.drag_in.committed.is_some()));
+}

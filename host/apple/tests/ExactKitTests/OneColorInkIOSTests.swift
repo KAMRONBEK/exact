@@ -139,13 +139,13 @@ final class OneColorInkIOSTests: XCTestCase {
         let node = try XCTUnwrap(p.views[2])
         p.paintVisibleText()
         p.textRasters.settleVisible([node])
-        let ink = try XCTUnwrap(node.textRasterLayer, "single-color ink uses coverage")
-        XCTAssertNil(ink.mask, "no mask")
+        let ink = try XCTUnwrap(node.textRasterLayer as? CoverageLayer, "single-color ink uses bare CoverageLayer")
+        XCTAssertNil(ink.delegate, "no child UIView")
+        XCTAssertTrue(node.subviews.isEmpty, "zero child UIViews on a plain text node")
         XCTAssertEqual(ink.contentsScale, window.screen.scale, "at the screen's pixels")
         ink.displayIfNeeded()
-        let view = try XCTUnwrap(ink.delegate as? CoverageImageView)
-        XCTAssertEqual(view.image?.cgImage?.bitsPerPixel, 8, "displayed coverage is one byte per pixel")
-        XCTAssertFalse(view.isUserInteractionEnabled)
+        XCTAssertEqual(ink.coverage?.mask.bitsPerPixel, 8, "displayed coverage is one byte per pixel")
+        XCTAssertTrue((ink.mask?.contents as AnyObject?) === ink.coverage?.mask)
 
     }
 
@@ -157,14 +157,13 @@ final class OneColorInkIOSTests: XCTestCase {
         }
         let (_, window) = hosted("drawn-ink-axes", in: scene)
         defer { window.isHidden = true }
-        let view = CoverageImageView()
-        view.frame = CGRect(x: 0, y: 0, width: 40, height: 40)
-        let drawing = TextDrawing("HH", size: 12, color: UIColor.black.cgColor, baseline: 11, frame: view.bounds, scale: window.screen.scale)
-        view.show(try XCTUnwrap(drawing.coverage()), scale: window.screen.scale)
-        window.rootViewController!.view.addSubview(view)
-        defer { view.removeFromSuperview() }
-        view.layoutIfNeeded()
-        view.layer.displayIfNeeded()
+        let layer = CoverageLayer()
+        layer.frame = CGRect(x: 0, y: 0, width: 40, height: 40)
+        let drawing = TextDrawing("HH", size: 12, color: UIColor.black.cgColor, baseline: 11, frame: layer.bounds, scale: window.screen.scale)
+        layer.show(try XCTUnwrap(drawing.coverage()), scale: window.screen.scale)
+        window.rootViewController!.view.layer.addSublayer(layer)
+        defer { layer.removeFromSuperlayer() }
+        layer.displayIfNeeded()
         let shot = try luminance(window)
         let width = Int(window.bounds.width)
         func inked(_ rows: Range<Int>) -> Int { rows.reduce(0) { total, y in total + (0..<40).filter { shot[y * width + $0] < 128 }.count } }
@@ -299,9 +298,9 @@ final class OneColorInkIOSTests: XCTestCase {
         p.textRasters.settleVisible([2, 3].compactMap { p.views[$0] })
         let faint = try XCTUnwrap(p.views[2]?.textRasterLayer, "one sRGB colour: its coverage is shown")
         let wide = try XCTUnwrap(p.views[3]?.textRasterLayer)
-        let wideView = try XCTUnwrap(wide.delegate as? CoverageImageView)
-        XCTAssertEqual(wideView.coverage?.mask.bitsPerPixel, 8, "P3 uses the same coverage renderer")
-        XCTAssertEqual(wideView.coverage?.color, TextEngine.color(p.views[3]!.paragraphSpec().color).cgColor.copy(alpha: 1))
+        let wideLayer = try XCTUnwrap(wide as? CoverageLayer)
+        XCTAssertEqual(wideLayer.coverage?.mask.bitsPerPixel, 8, "P3 uses the same coverage renderer")
+        XCTAssertEqual(wideLayer.coverage?.color, TextEngine.color(p.views[3]!.paragraphSpec().color).cgColor.copy(alpha: 1))
         faint.displayIfNeeded()
         let shot = try rgba(window), width = Int(window.bounds.width)
         func count(_ rows: Range<Int>, _ match: (UInt8, UInt8, UInt8) -> Bool) -> Int {

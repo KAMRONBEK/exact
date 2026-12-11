@@ -27,6 +27,8 @@ pub(super) struct Checkpoint {
     failed_mut: Vec<Option<crate::failure::Failure>>,
     pending_mut: Vec<bool>,
     refresh_next: Vec<usize>,
+    launch: Vec<usize>,
+    overrun_launch: bool,
     dirty_members: Vec<usize>,
     /// A settlement owed at once ([`Runner::keep_refused_writes`]).
     readers_owed: bool,
@@ -116,6 +118,8 @@ impl<D: DataSource> Runner<D> {
             failed_mut: self.failed_mut.clone(),
             pending_mut: self.pending_mut.clone(),
             refresh_next: self.refresh_next.clone(),
+            launch: self.launch.clone(),
+            overrun_launch: self.overrun.launch,
             dirty_members: self.dirty_members.clone(),
             readers_owed: self.module_work.readers_owed,
             writes: self.writes.clone(),
@@ -157,8 +161,9 @@ impl<D: DataSource> Runner<D> {
         was_poisoned: bool,
     ) {
         let refused = result.is_err();
+        let path_refusal = result.as_ref().is_err_and(RunnerError::is_path_parameter);
         self.source_fault_ask = None;
-        self.conclude_router(refused);
+        self.conclude_router(refused, path_refusal);
         self.conclude_geometry(!refused);
         self.conclude_asks(!refused);
         let forgotten = std::mem::take(&mut self.pending_forgets);
@@ -234,6 +239,8 @@ impl<D: DataSource> Runner<D> {
                     self.restore_render(render);
                 }
                 self.refresh_next = c.refresh_next;
+                self.launch = c.launch;
+                self.overrun.launch = c.overrun_launch;
                 self.deferred_reply = None;
                 self.module_work.readers_owed = c.readers_owed;
                 self.keep_refused_writes(kept, refused_from);
@@ -314,12 +321,13 @@ impl<D: DataSource> Runner<D> {
     /// hears which sent requests are still in flight.
     pub(super) fn hear_forgotten(&mut self) {
         if std::mem::take(&mut self.forgot) {
-            let in_flight: Vec<InFlight<'_>> = self
+            let mut in_flight: Vec<InFlight<'_>> = self
                 .pending
                 .iter()
                 .filter(|p| !p.unsent())
                 .map(PendingReq::source_flight)
                 .collect();
+            in_flight.extend(self.mapper_turns.flights(&self.pending, &self.announced));
             self.data.forgotten(&self.store, &in_flight);
         }
     }
@@ -400,8 +408,8 @@ impl<D: DataSource> Runner<D> {
             let idle = matches!(&outcome, Ok(o) if self.changes_nothing(o)
                 && self.router.as_ref().is_none_or(|r| !o.writes.iter().any(|(s, _)| *s == r.slot().0)));
             if idle {
-                self.conclude_router(true);
                 self.log_router_refusals();
+                self.conclude_router(true, false);
                 self.sample();
                 return Ok(CommitReceipt {
                     epoch: self.kernel.epoch(),
@@ -429,8 +437,8 @@ impl<D: DataSource> Runner<D> {
         self.start_commit();
         let outcome = self.action_outcome(action, args, frames);
         if matches!(&outcome, Ok(o) if self.changes_nothing(o)) {
-            self.conclude_router(true);
             self.log_router_refusals();
+            self.conclude_router(true, false);
             self.sample();
             return Ok(None);
         }
@@ -505,14 +513,11 @@ impl<D: DataSource> Runner<D> {
         args: &[Value],
         frames: &[Frame],
     ) -> Result<vm::Outcome, RunnerError> {
-        if let Some(router) = self.router.as_deref() {
-            router.clear_tab_back_returns();
-        }
         let mut outcome = match self.action_outcome(action, args, frames) {
             Ok(outcome) => outcome,
             Err(error) => {
                 if let Some(router) = self.router.as_deref_mut() {
-                    router.take_tab_back(None);
+                    router.take_back_override(None);
                 }
                 return Err(error);
             }
@@ -520,11 +525,11 @@ impl<D: DataSource> Runner<D> {
         if let Some(router) = self.router.as_deref_mut() {
             let slot = router.slot().0;
             if let Some((_, value)) = outcome.writes.iter_mut().rev().find(|(s, _)| *s == slot) {
-                if let Some(selection) = router.take_tab_back(Some(value)) {
+                if let Some(selection) = router.take_back_override(Some(value)) {
                     *value = selection;
                 }
             } else {
-                router.take_tab_back(None);
+                router.take_back_override(None);
             }
         }
         Ok(outcome)
@@ -1019,10 +1024,9 @@ impl<D: DataSource> Runner<D> {
         let mut result = self.update();
         if let (Ok(receipt), Some((key, old))) = (&mut result, rewrite) {
             if !receipt.renewed.contains(&key)
-                && self
-                    .kernel
-                    .node_by_key(key)
-                    .is_some_and(|n| exact_kernel::control::bound_field_value(n.props) == old)
+                && self.kernel.node_by_key(key).is_some_and(|n| {
+                    exact_kernel::control::bound_value(n.node_type, n.props) == old
+                })
             {
                 receipt.reconcile_field = Some(key);
             }
@@ -1230,6 +1234,7 @@ impl<D: DataSource> Runner<D> {
                 self.forgot = true;
                 self.mark_member_dirty(i);
                 self.log(super::lines::kept(ticket, &self.target_name(target)));
+                self.discard_listed_forward(&request.body);
                 return;
             }
         }

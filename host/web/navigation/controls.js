@@ -25,8 +25,9 @@ export function settleValue(el, acted = false) {
 // What `type <id> <value>` sets rather than types into (D9): the valued controls, a checkbox (or `switch`), which a
 // value turns on or off, and a radio, which `true` checks (x2apps survey #2).
 export const typedControl = (el) => valuedControl(el) || isInput(el) && (el.type === "checkbox" || el.type === "radio");
-// A text field (x2apps codeedit #2): an input that is no control, or a textarea that is not the Markdown editor; its `input` and `change` carry its selection, and its `select` is HTML's. A `sourceField` adds the Markdown editor, whose `input`, `selectionchange` and `beforeinput` carry its source selection (LLP 1045 D6) and whose `select` is its own.
-export const textField = (el) => isTextArea(el) ? el.getAttribute("markup") !== "markdown" : isInput(el) && !typedControl(el) && el.type !== "file", sourceField = (el) => !!el?.exactMarkup || isTextArea(el) || textField(el);
+// A browser text field's `select` is HTML's. The editor supplies its own `select`
+// for a textarea with Markdown or atoms. Both are source fields (LLP 1045 D6).
+export const textField = (el) => isTextArea(el) ? el.getAttribute("markup") !== "markdown" && el.getAttribute("data-atoms") === null : isInput(el) && !typedControl(el) && el.type !== "file", sourceField = (el) => !!el?.exactMarkup || isTextArea(el) || textField(el);
 export const editMenu = (target) => {
   const f = target.closest("input,textarea,[contenteditable]");
   return !!f && (!isInput(f) || textField(f));
@@ -88,7 +89,7 @@ export function setFieldSelection(el, args, log) {
   }
   if (el.matches("[data-exact-text], [data-exact-text] *")) {
     const size = textSource(el).length, clamp = (n) => Math.min(size, Number(n) >>> 0), b = clamp(end), a = Math.min(clamp(start), b);
-    const [an, ao] = textPosition(el, a), [bn, bo] = textPosition(el, b);
+    const [an, ao] = textPosition(el, a), [bn, bo] = a === b ? [an, ao] : textPosition(el, b, true);
     getSelection().setBaseAndExtent(...direction === "backward" ? [
       bn,
       bo,
@@ -161,7 +162,9 @@ export function controlEvent(el, kind, on, dispatch) {
   }
   if (kind === "change") {
     return on("change", () => {
-      dispatch(textField(el) ? 41 : 1, (textField(el) ? fieldSelection(el) : "") + el.value);
+      const field = textField(el) || el.exactMarkup?.plainAtoms ||
+        isTextArea(el) && el.hasAttribute("data-atoms") && el.getAttribute("markup") !== "markdown";
+      dispatch(field ? 41 : 1, (field ? fieldSelection(el) : "") + el.value);
       settleValue(el, true);
     });
   }
@@ -187,7 +190,10 @@ export function controlEvent(el, kind, on, dispatch) {
 // the field's hold on the app's values where the app ended a composition the browser may compose on.
 export function compositionSession(e, { has, live, deliver, release }) {
   const compInput = ev => /composition/i.test(ev.inputType ?? "");
-  const active = () => e.ownerDocument?.activeElement === e;
+  const target = () => e._exactEditor ?? e;
+  const active = () => e.ownerDocument?.activeElement === target();
+  const isLocked = x => !!(x.disabled || x.readOnly || x.hasAttribute?.("disabled") || x.hasAttribute?.("readonly"));
+  const locked = () => isLocked(e) || (target() !== e && isLocked(target()));
   const afterInput = ev => { if (s.pending && compInput(ev)) { s.text = e.value; if (!/^delete/i.test(ev.inputType)) flush(); } };
   const clear = () => { s.pending = false; clearTimeout(s.timer); e.removeEventListener("input", afterInput); };
   const flush = () => { if (s.pending) { clear(); deliver("compositionend", s.text); } };
@@ -205,12 +211,12 @@ export function compositionSession(e, { has, live, deliver, release }) {
     const b = s.blurs, focused = active();
     close();
     s.pre = s.shut = false;
-    if (!live() || s.blurs !== b || (focused && !active()) || e.disabled || e.readOnly || (!has("compositionstart") && !has("compositionend"))) return;
+    if (!live() || s.blurs !== b || (focused && !active()) || locked() || (!has("compositionstart") && !has("compositionend"))) return;
     s.open = true;
     deliver("compositionstart", e.value);
     // A start whose handler took the field's editing ends as it begins. One whose handler took the focus ended as it
     // left, and the browser composes on, here if the handler gave the focus back.
-    if (e.readOnly || e.disabled) close();
+    if (locked()) close();
     if (!s.open) {
       s.shut = true;
       release();

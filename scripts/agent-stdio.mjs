@@ -9,7 +9,7 @@ import { appleRunBinary, appleArtifacts, assertAppleIdentity } from '../host/app
 import { noWindowsHost } from '../host/windows/build.mjs';
 import { phone, phoneBridge, phoneStartupFailure, phoneLaunch, crashReports, displayPictureReply } from '../host/apple/devices.mjs';
 import { resolveApp, executableName, linuxBinary, bakeOutput, bakeTarget, scopeAppTarget } from './app.mjs';
-import { linuxRebuild, macSandboxed, nativeBuild, ownVerb, planOverride, rebuildCommand, refuseBuild } from './agent-build.mjs';
+import { checkedApp, linuxRebuild, macSandboxed, nativeBuild, ownVerb, planOverride, rebuildCommand, refuseBuild } from './agent-build.mjs';
 import { refuseStale, refuseBackendOrigin, refuseBinaryBackend, proofProductChanges, unchecked, packagedBuildChanges, depInfoChanges, depInfoNewer, newerThan, shown, bakedSettingChanges, watchedNewer, linuxPlanBinary } from './agent-launch.mjs';
 import { androidBinary, androidDeploy, apkRecord } from './agent-android.mjs';
 import { iosTouchInput, openTouches, realTap } from '../host/apple/touches.mjs';
@@ -105,10 +105,13 @@ export async function phoneScreenshot({ ask, udid, appId, container, path, windo
 export async function openStdio({ host, plan, world, size, app, appServerUrl, env: extra = {}, session, documents = [], device = false, phone: pick, touch = 'agent', reader, bin: selectedBin, onProcess }) {
   const childEnv = { ...process.env, ...extra };
   reader ??= Boolean(childEnv.EXACT_ANDROID_BIN ? childEnv.EXACT_ANDROID_BIN.endsWith('.apk') : childEnv.EXACT_ANDROID_READER);
-  const a = scopeAppTarget(resolveApp(app), childEnv);
   const linux = host === 'linux', android = host === 'android'; // @ref LLP 1107 — Android: the Linux host on a phone, under adb
   const windows = host === 'windows', portable = linux || windows || android;
   const sample = host === 'host';
+  const a = scopeAppTarget(
+    (!portable && !device && !childEnv.EXACT_MAC_BIN ? checkedApp('macos', app, childEnv.EXACT_BUILD_CHECKED, childEnv, { sample, bin: selectedBin }) : null) ?? resolveApp(app),
+    childEnv,
+  );
   const artifacts = portable ? null : appleArtifacts(a, { destination: device ? 'ios' : 'macos', host: sample, env: childEnv });
   const deviceBundle = device && selectedBin ? resolve(selectedBin) : artifacts?.bundle;
   const bin = selectedBin ?? (windows ? (childEnv.EXACT_WINDOWS_BIN ?? resolve(childEnv.EXACT_WINDOWS_OUTPUT ?? resolve(a.dir, 'dist-windows'), `${executableName(a)}.exe`))
@@ -116,8 +119,8 @@ export async function openStdio({ host, plan, world, size, app, appServerUrl, en
   // The macOS build by its own record (agent-build.mjs, which an app's exact.mjs runs first to build it, or bakes its plan-only edit).
   // What a desktop app is started with, where a launch gives a marked setting (LLP 1153.002 D2): what its freshness reads.
   const macBuild = !portable && !device && !childEnv.EXACT_MAC_BIN ? nativeBuild('macos', a, { sample, checked: childEnv.EXACT_BUILD_CHECKED, launch: childEnv, env: childEnv, built: selectedBin }) : null;
-  if (macBuild && !macBuild.missing) refuseBackendOrigin(macBuild, a);
-  const macPlan = macBuild && !plan && !Object.hasOwn(extra, 'EXACT_PLAN') && !sample ? planOverride('macos', a, macBuild, undefined, childEnv) : null;
+  if (macBuild && !macBuild.missing && !macBuild.checked) refuseBackendOrigin(macBuild, a);
+  const macPlan = macBuild && !plan && !Object.hasOwn(extra, 'EXACT_PLAN') && !sample ? planOverride('macos', a, macBuild, undefined, childEnv, childEnv) : null;
   if (macPlan) plan = macPlan.plan; else if (macBuild) refuseBuild('macos', macBuild, a, { sample });
   const windowsRebuild = () => ownVerb(a, 'windows') ?? `bun host/windows/build.mjs ${a.crate('windows')}`;
   if (windows && !childEnv.EXACT_WINDOWS_BIN && !ownVerb(a, 'windows') && noWindowsHost(a)) throw new Error(noWindowsHost(a));

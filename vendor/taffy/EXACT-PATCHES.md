@@ -3130,3 +3130,36 @@ unchanged.
 scroller keeps a collapsed end margin), and `host/apple/src/scroll_overflow.rs`:
 `a_sheared_sibling_leaves_the_scrollable_overflow_layout_takes` (a scroller's
 overflow under a transform equals its overflow without one).
+
+## Patch 102: a width-measured leaf normalizes its `ComputeSize` cache key — Exact only
+
+`TaffyView::compute_child_layout` already strips `available_space.height` to
+`MaxContent` when `heights_free` is enabled and `style.item_measured_by_width`
+is set (patch 87). In nested flex rows and columns, the same leaf was still
+probed repeatedly for `ComputeSize` with identical width constraints because
+different ancestors passed different `parent_size`, `known_dimensions_are_definite`,
+`sizing_mode`, `axis`, or horizontal-probe `known_dimensions.height` values,
+none of which change `compute_leaf_layout`'s result for a leaf without an
+`aspect_ratio` or percentage/`calc()` padding or border.
+
+`NodeData::leaf_norm_flags` caches four eligibility bits when a node's style is
+installed (`NodeData::new`, `set_style`, `set_style_unmarked`):
+- `item_measured_by_width`,
+- no `aspect_ratio` and no percentage/`calc()` padding or border,
+- `display != Display::Block` (safe to normalize `axis` to `RequestedAxis::Both`),
+- all `size`/`min_size`/`max_size` `auto` and `content_min_size` `None` (safe to
+  normalize `SizingMode::InherentSize` to `SizingMode::ContentSize`).
+
+When `heights_free` is enabled and a qualifying childless leaf is asked for
+`RunMode::ComputeSize`, `compute_child_layout` normalizes `parent_size` to
+`Size::NONE`, `known_dimensions_are_definite` to `(true, true)`, `sizing_mode`
+to `ContentSize` (when all sizes/bounds are `auto`), `known_dimensions.height`
+to `None` on `RequestedAxis::Horizontal` probes, and `axis` to `Both` on
+non-block leaves before cache lookup and memo recording. Computed layouts are
+unchanged.
+
+**Held by** `tree::taffy_tree::tests::nested_flex_leaf_measured_by_width_reuses_compute_size_entries`,
+`tree::taffy_tree::tests::leaf_with_percent_padding_preserves_parent_size_in_cache_key`,
+`bench/layout` (bitwise-identical digests across all scenes; `feed` mount
+measures drop 40%, `grid` mount/text drop 25%, `block` mount drops 25%), and
+the `exact-kernel` unit and integration suites.

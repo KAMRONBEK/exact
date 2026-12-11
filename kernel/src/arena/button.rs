@@ -225,7 +225,15 @@ impl NodeArena {
     /// A face's text as read ([`Self::read_runs`]), its white space collapsed
     /// as its `white-space` has the web collapse it.
     fn read_words(&self, text: u32) -> String {
-        let words = self.read_runs(text).concat();
+        self.collapse_runs(text, self.read_runs(text).concat())
+    }
+
+    /// A face's spoken text ([`Self::spoken_runs`]), collapsed like [`Self::read_words`].
+    fn read_spoken_words(&self, text: u32) -> String {
+        self.collapse_runs(text, self.spoken_runs(text).concat())
+    }
+
+    fn collapse_runs(&self, text: u32, words: String) -> String {
         let white_space = self
             .computed_source(text, StyleId::WhiteSpace)
             .white_space
@@ -256,6 +264,10 @@ impl NodeArena {
                         let text = self.read_words(child);
                         let text = (!text.is_empty()).then_some(text);
                         if texts == 1 {
+                            face.spoken_title = text.as_ref().and_then(|drawn| {
+                                let spoken = self.read_spoken_words(child);
+                                (spoken != *drawn).then_some(spoken)
+                            });
                             face.title = text;
                         } else {
                             face.subtitle = text;
@@ -413,8 +425,12 @@ impl NodeArena {
                 } else if self.props(*text).bool(PropId::AccessibilityElementsHidden) == Some(true)
                 {
                     None
+                } else if let Some(label) = non_empty_label(*text) {
+                    Some(label)
                 } else {
-                    Some(non_empty_label(*text).unwrap_or_else(|| words.to_owned()))
+                    let spoken = self.read_spoken_words(*text);
+                    let spoken = spoken.trim();
+                    (!spoken.is_empty()).then(|| spoken.to_owned())
                 };
                 Some(crate::ButtonBadge {
                     view: self.local_id(badge),

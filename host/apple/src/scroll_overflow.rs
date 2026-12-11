@@ -163,8 +163,15 @@ pub(crate) fn content_extent(node: &NodeRef<'_>, kernel: &Kernel) -> (f32, f32, 
         oy + content.1 + bb
     };
     for child in node.children() {
+        // Skip what the host places elsewhere and what the last layout hid, as `scroll_max` does: a hidden child's empty
+        // frame at the origin would reach back across the start padding of content that flows from its end
         let own = |c: &NodeRef<'_>| {
-            kernel.host_block(c.id).is_some() || super::layout::closed::fixed_elsewhere(c, node.id)
+            kernel.host_block(c.id).is_some()
+                || super::layout::closed::fixed_elsewhere(c, node.id)
+                || kernel
+                    .arena()
+                    .flags(c.key.index)
+                    .has(exact_kernel::NodeFlags::HIDDEN)
         };
         if let Some(c) = kernel.node(child).filter(|c| !own(c)) {
             let (left, top, right, bottom) = if c.layout_position().is_out_of_flow() {
@@ -777,6 +784,66 @@ mod tests {
                 assert_eq!(content(sibling), laid_out, "{sibling}: {child}");
             }
         }
+    }
+
+    /// A child the last layout hid adds nothing to a scroller's overflow, as
+    /// `scroll_max` takes nothing from it: on an axis whose content flows from
+    /// its end, its empty frame does not reach back across the start padding.
+    #[test]
+    fn a_hidden_child_gives_a_reversed_scroller_no_range() {
+        let source = "component App\n  view\n    box testId=\"port\" overflow=\"auto\" width=400 height=100 padding-left=20 direction=\"rtl\"\n      box width=100 height=20 display=\"none\"\n      box width=100 height=20\n";
+        let ([x, _, w, _], (pw, _)) = port_content(source, None);
+        assert_eq!(
+            (x, w),
+            (0.0, pw),
+            "a fitting scroller's content ends at its scrollport"
+        );
+    }
+
+    /// A child hidden after boot leaves its scroller as a child hidden from the start does: the content op sent again
+    /// has no range from the start padding before the hidden child's empty frame.
+    #[test]
+    fn a_child_hidden_after_boot_gives_a_reversed_scroller_no_range() {
+        let plan = contract::compile(
+            r#"component App
+  state shown = true
+  action toggle
+    shown = !shown
+  view
+    box
+      button "Toggle" testId="toggle" press=toggle
+      box testId="port" overflow="auto" width=400 height=100 padding-left=20 direction="rtl"
+        box width=440 height=20 display=(shown ? "block" : "none")
+        box width=100 height=20
+"#,
+        )
+        .unwrap()
+        .encode();
+        let (mut host, boot) = Host::boot(
+            &plan,
+            NoData,
+            Box::new(exact_kernel::MonospaceMeasurer::default()),
+            300.,
+            400.,
+        )
+        .unwrap();
+        let k = host.runner.kernel();
+        let toggle = k.node_by_key(k.find_by_test_id("toggle")[0]).unwrap().id;
+        let port = k.node_by_key(k.find_by_test_id("port")[0]).unwrap();
+        let (id, width) = (port.id, f64::from(port.frame.width));
+        let extent = |batch: &str| {
+            let ops: serde_json::Value = serde_json::from_str(batch).unwrap();
+            ops["ops"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .rev()
+                .find(|op| op["op"] == "content" && op["id"] == id)
+                .map(|op| (op["x"].as_f64().unwrap_or(0.0), op["w"].as_f64().unwrap()))
+        };
+        let hidden = host.dispatch(toggle, exact_runner::Event::Press);
+        assert_eq!(extent(&boot), Some((-40.0, width + 40.0)));
+        assert_eq!(extent(&hidden), Some((0.0, width)), "{hidden}");
     }
 
     /// A list that carries a child past `f32`'s range leaves the scroller's

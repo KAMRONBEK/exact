@@ -299,8 +299,10 @@ fn a_token_in_a_mix_built_at_run_time_follows_its_mode_and_edits() {
     let dim = background(&r, "bound").unwrap();
     assert_eq!(dim, folded("#ffffff", "#2c2c2e"));
     assert_eq!(dim, build[1]);
+    assert_eq!(background(&r, "source"), Some(dim));
     r.set_mode("dark-style", "black").unwrap();
     assert_eq!(background(&r, "bound"), Some(bound));
+    assert_eq!(background(&r, "source"), Some(bound));
 
     r.set_token("surface", "light-dark(#eeeeee, #000000)", &[])
         .unwrap();
@@ -312,6 +314,173 @@ fn a_token_in_a_mix_built_at_run_time_follows_its_mode_and_edits() {
     assert!(!style.mask.has(StyleId::BackgroundColor));
     let line = format!("{PLATFORM_OPERAND}: view {id}: invalid background-color value");
     assert!(r.journal().any(|l| l.contains(&line)), "{line}");
+}
+
+/// A literal row naming a synthetic `color-mix()` over a mode-varying token
+/// follows `setMode` across plain rows, `style` classes, `@media`, `:hover`,
+/// gradients, shadows, borders, inherited boundaries, pins, and regions.
+#[test]
+fn a_literal_synthetic_color_mix_follows_set_mode_everywhere() {
+    exact_kernel::style::link_all();
+    let app = r##"style Card
+  background-color = "color-mix(in srgb, #5a6a6f 9%, surface)"
+  :hover
+    background-color = "color-mix(in srgb, #5a6a6f 20%, surface)"
+
+component App
+  state tint = "#5A6A6F"
+  state show = true
+  state items = ["a"]
+  state pin = false
+  action toDim
+    setMode("dark-style", "dim")
+  action toBlack
+    setMode("dark-style", "black")
+  action pinDim
+    pin = true
+  view
+    column
+      box testId="plain" background-color="surface"
+      box testId="source" background-color="color-mix(in srgb, #5a6a6f 9%, surface)"
+      box testId="bound" background-color=`color-mix(in srgb, ${tint} 9%, surface)`
+      box testId="card" class=Card
+      box testId="card-over" class=Card background-color=(show ? "color-mix(in srgb, #5a6a6f 9%, surface)" : "surface")
+      box testId="media" background-color="surface"
+        @media (min-width: 0px)
+          background-color = "color-mix(in srgb, #5a6a6f 9%, surface)"
+      box testId="grad" background-image="linear-gradient(color-mix(in srgb, #5a6a6f 9%, surface), #000)"
+      box testId="shadow" box-shadow="0 2px 4px color-mix(in srgb, #5a6a6f 9%, surface)"
+      box testId="border" border-color="color-mix(in srgb, #5a6a6f 9%, surface)"
+      column color="color-mix(in srgb, #5a6a6f 9%, surface)" testId="inh-parent"
+        column color-scheme="dark" testId="inh-child"
+          text "hi"
+        column -exact-mode=(pin ? "dark-style=dim" : "dark-style=black") testId="inh-pin"
+          box testId="under-pin" background-color="color-mix(in srgb, #5a6a6f 9%, surface)"
+      if show
+        box testId="in-if" background-color="color-mix(in srgb, #5a6a6f 9%, surface)"
+      for x in items key=x
+        box testId="in-for" background-color="color-mix(in srgb, #5a6a6f 9%, surface)"
+"##;
+    let dir = crate::TempDir(
+        std::env::temp_dir().join(format!("exact2-cm-probe-{}", std::process::id())),
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("app.forma"), DESIGN).unwrap();
+    std::fs::write(dir.join("app.contract"), app).unwrap();
+    let plan = contract::compile_path(&dir.join("app.contract")).unwrap();
+    let decoded = exact_plan::Plan::decode(&plan.encode()).unwrap();
+    let mut r = crate::Runner::boot(
+        decoded,
+        (),
+        exact_kernel::Kernel::with_monospace(),
+        Default::default(),
+        "/",
+    )
+    .unwrap();
+    let black = folded("#ffffff", "#1c1c1e");
+    let dim = folded("#ffffff", "#2c2c2e");
+    let hover_black = ColorValue::parse_light_dark(&made(
+        "color-mix(in srgb, #5a6a6f 20%, light-dark(#ffffff, #1c1c1e))",
+    ))
+    .unwrap();
+    let hover_dim = ColorValue::parse_light_dark(&made(
+        "color-mix(in srgb, #5a6a6f 20%, light-dark(#ffffff, #2c2c2e))",
+    ))
+    .unwrap();
+    for id in [
+        "source",
+        "bound",
+        "card",
+        "card-over",
+        "media",
+        "in-if",
+        "in-for",
+    ] {
+        assert_eq!(background(&r, id), Some(black), "boot {id}");
+    }
+    assert_eq!(own_colour(&r, "inh-parent"), Some(black));
+    assert_eq!(own_colour(&r, "inh-child"), Some(black));
+    assert_eq!(background(&r, "under-pin"), Some(black));
+    // Switch via action `setMode`
+    r.act("toDim", vec![]).unwrap();
+    for id in [
+        "source",
+        "bound",
+        "card",
+        "card-over",
+        "media",
+        "in-if",
+        "in-for",
+    ] {
+        assert_eq!(background(&r, id), Some(dim), "after action toDim {id}");
+    }
+    assert_eq!(own_colour(&r, "inh-parent"), Some(dim), "inh-parent dim");
+    assert_eq!(own_colour(&r, "inh-child"), Some(dim), "inh-child dim");
+    assert_eq!(
+        r.kernel()
+            .node(view(&r, "grad"))
+            .unwrap()
+            .style
+            .background_image
+            .layers()[0]
+            .stops[0]
+            .color,
+        dim,
+        "grad dim"
+    );
+    assert_eq!(
+        r.kernel()
+            .node(view(&r, "shadow"))
+            .unwrap()
+            .style
+            .box_shadow
+            .0
+            .as_slice()[0]
+            .color,
+        Some(dim),
+        "shadow dim"
+    );
+    assert_eq!(
+        r.kernel()
+            .node(view(&r, "border"))
+            .unwrap()
+            .style
+            .border_color_top,
+        Some(dim),
+        "border dim"
+    );
+    assert_eq!(
+        r.kernel().node(view(&r, "card")).unwrap().looks()[0]
+            .1
+            .background_color,
+        Some(hover_dim),
+        "hover dim"
+    );
+    // Switch back via action
+    r.act("toBlack", vec![]).unwrap();
+    for id in [
+        "source",
+        "bound",
+        "card",
+        "card-over",
+        "media",
+        "in-if",
+        "in-for",
+    ] {
+        assert_eq!(background(&r, id), Some(black), "after action toBlack {id}");
+    }
+    assert_eq!(
+        r.kernel().node(view(&r, "card")).unwrap().looks()[0]
+            .1
+            .background_color,
+        Some(hover_black),
+        "hover black"
+    );
+    // Dynamic pin
+    r.act("pinDim", vec![]).unwrap();
+    assert_eq!(background(&r, "under-pin"), Some(dim), "under-pin dim");
+    assert_eq!(own_colour(&r, "inh-pin"), Some(dim), "inh-pin dim");
 }
 
 /// A mix over a token that is a platform colour in one mode is refused

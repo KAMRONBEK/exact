@@ -327,7 +327,7 @@ impl<D: DataSource> Host<D> {
     }
 
     pub(crate) fn flying(&self, id: ViewId) -> bool {
-        if self.flights.running.is_empty() || self.runner.viewport().preferences.reduced_motion {
+        if !self.has_flights() {
             return false;
         }
         let mut next = Some(id);

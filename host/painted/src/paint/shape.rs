@@ -55,6 +55,32 @@ impl Shape {
         self.rounded().then(|| Rc::new(hit_outline(self)))
     }
 
+    /// Union outline for scrollbar coverage: `None` when any shape fills
+    /// `outer_rect` with square corners, otherwise the concatenated clockwise
+    /// outlines tested under the nonzero winding rule.
+    pub(super) fn cover_outline(
+        primary: Shape,
+        extra: Option<Shape>,
+        outer_rect: Rect4,
+    ) -> Option<Rc<exact_kernel::svg::Path>> {
+        let extra = extra.filter(|b| *b != primary);
+        let shapes = [Some(primary), extra];
+        if shapes
+            .into_iter()
+            .flatten()
+            .any(|s| s.rect == outer_rect && !s.rounded())
+        {
+            return None;
+        }
+        let mut segs = Vec::new();
+        for shape in shapes.into_iter().flatten() {
+            if shape.rect.2 > 0.0 && shape.rect.3 > 0.0 {
+                segs.extend(hit_outline(&shape).0);
+            }
+        }
+        (!segs.is_empty()).then(|| Rc::new(exact_kernel::svg::Path(segs)))
+    }
+
     /// The same box inset on every side (radii shrink with it).
     pub fn inset(&self, by: f32) -> Shape {
         Shape::elliptical(
@@ -303,10 +329,16 @@ impl super::PaintedBox {
 
     /// Whether a point (viewport points) is inside the box and its clip.
     pub fn contains(&self, x: f32, y: f32) -> bool {
-        if self.hit.is_some() {
+        let inside = |r: Rect4| x >= r.0 && x < r.0 + r.2 && y >= r.1 && y < r.1 + r.3;
+        if let Some(hit) = self.hit.as_deref() {
+            if !inside(hit.rect) {
+                return false;
+            }
             return self.for_hit().contains(x, y);
         }
-        let inside = |r: Rect4| x >= r.0 && x < r.0 + r.2 && y >= r.1 && y < r.1 + r.3;
+        if !inside(self.rect) {
+            return false;
+        }
         let (local_x, local_y) = self
             .projective
             .as_deref()
@@ -322,7 +354,6 @@ impl super::PaintedBox {
             })
         });
         affine_hit
-            && inside(self.rect)
             && self.clips_allow(x, y)
             && self
                 .projective

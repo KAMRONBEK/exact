@@ -32,6 +32,7 @@ extension UITouch {
 extension Presenter {
     /// `at`: touch point in window; `input`: touch or agent press input, nil for eventless presses.
     package func press(_ id: UInt32, held: String = "", at: CGPoint? = nil, input: PressInput? = nil, bubbled: Bool = false) {
+        if at != nil { focusByKeyboard = false }
         fieldSelections.flush(); navigation.finishBootOwner()
         let finishActivation = views[id].flatMap(navigation.beginSearchActivation)
         defer { finishActivation?() }
@@ -42,7 +43,7 @@ extension Presenter {
         // A link takes its press, followed or not: no `press` above it hears
         if let original, let url = original.defaultLink {
             if original.activateLink(url, bubbled: bubbled) { return }
-        } else { dispatchPressHandler(id, from: original) }
+        } else { dispatchPressHandler(id, from: original, at: at, bubbled: bubbled) }
         if let original, views[id] === original { menus.invoke(original, bubbled: bubbled) }
     }
     /// Touches whose `pointerdown` retired or rebound the hit node or closed an
@@ -50,6 +51,23 @@ extension Presenter {
     /// shared between sessions.
     package var cancelledPressTouches: NSHashTable<UITouch> { Self.cancelledPressTouches }
     private static let cancelledPressTouches = NSHashTable<UITouch>.weakObjects()
+    /// Touch-down node identity (`id`, `incarnation`), recorded independent of
+    /// pointer handlers so a scroll view's delayed content touch cannot arm or
+    /// press a pooled replacement row when the hit row changes before delivery.
+    private static let touchDownHits = NSMapTable<UITouch, TouchDownHit>.weakToStrongObjects()
+    package static func noteTouchDown(_ touch: UITouch) {
+        guard touchDownHits.object(forKey: touch) == nil, let raw = touch.view else { return }
+        #if os(iOS)
+        let source = (raw as? any SharedSelectionSurface).flatMap { $0.paragraph(under: touch) } ?? raw
+        #else
+        let source = raw
+        #endif
+        guard let hit = NodeView.innermost(source), hit.incarnation != 0 else { return }
+        touchDownHits.setObject(TouchDownHit(hit), forKey: touch)
+    }
+    package static func touchHitStale(_ touch: UITouch) -> Bool {
+        touchDownHits.object(forKey: touch)?.isStale == true
+    }
     /// A window point from the viewport's top-left, the page scroll applied:
     /// DOM's `clientX`/`clientY`, `frame()`'s space (LLP 1094 D11). tvOS's
     /// samples (the agent's pan, a long press) read it too.
@@ -196,6 +214,8 @@ final class PointerRecognizer: UIGestureRecognizer {
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
         super.touchesBegan(touches, with: event)
+        node?.presenter?.focusByKeyboard = false
+        relay?.presenter?.focusByKeyboard = false
         // Held touches that ended unseen go first.
         releaseEnded()
         let initialHits: [ObjectIdentifier: HeldNode] = touches.count > 1 ? Dictionary(uniqueKeysWithValues: touches.compactMap { t in
@@ -204,6 +224,7 @@ final class PointerRecognizer: UIGestureRecognizer {
             return (ObjectIdentifier(t), HeldNode(hitNode))
         }) : [:]
         for t in touches {
+            Presenter.noteTouchDown(t)
             let key = ObjectIdentifier(t)
             if contacts[key] != nil { continue }
             let source = Self.source(t)
@@ -365,6 +386,7 @@ final class PointerRecognizer: UIGestureRecognizer {
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
         super.touchesMoved(touches, with: event)
         for t in touches {
+            Presenter.noteTouchDown(t)
             let key = ObjectIdentifier(t)
             if let contact = contacts[key] {
                 guard let node = contact.node, Self.live(node), !node.isHiddenOrHiddenAncestor,
@@ -421,6 +443,7 @@ final class PointerRecognizer: UIGestureRecognizer {
     private func lift(_ touches: Set<UITouch>, with event: UIEvent, kind: PointerKind) {
         let hub = hubPresenter.flatMap(PointerHub.existing)
         for t in touches {
+            Presenter.noteTouchDown(t)
             let key = ObjectIdentifier(t)
             if let contact = contacts.removeValue(forKey: key) {
                 let contactHub = contact.presenter.flatMap(PointerHub.existing) ?? hub
@@ -527,6 +550,10 @@ final class PointerRecognizer: UIGestureRecognizer {
         Self.dispatch(nodes, in: presenter) { n in
             guard !n.isHiddenOrHiddenAncestor else { return }
             n.presenter?.pointer(n.id, kind, Self.sample(held, contact: contact, lifted: true, button: kind == .cancel ? -1 : Self.domButton(contact.buttons), modifiers: modifiers, at: n))
+        }
+        if Presenter.touchHitStale(held), let presenter, !presenter.cancelledPressTouches.contains(held) {
+            presenter.cancelledPressTouches.add(held)
+            DispatchQueue.main.async { [weak presenter] in presenter?.cancelledPressTouches.remove(held) }
         }
     }
     func releaseEarlyPresses(cancellingHolds: Bool = false) {
@@ -704,6 +731,33 @@ extension Presenter {
 #if os(iOS) || os(tvOS)
 import UIKit
 
+private final class TouchDownHit {
+    weak var node: NodeView?
+    let id: UInt32
+    let incarnation: UInt64
+    init(_ node: NodeView) { self.node = node; id = node.id; incarnation = node.incarnation }
+    var isStale: Bool {
+        guard let node, let presenter = node.presenter else { return true }
+        return node.id != id || node.incarnation != incarnation || presenter.views[id] !== node
+    }
+}
+
+/// Passive scroll-view touch observer that stamps each touch's hit incarnation at
+/// touch-down before `UIScrollView` delays delivery to content views.
+final class TouchStampRecognizer: UIGestureRecognizer, UIGestureRecognizerDelegate {
+    init() {
+        super.init(target: nil, action: nil)
+        cancelsTouchesInView = false; delaysTouchesBegan = false; delaysTouchesEnded = false
+        delegate = self
+    }
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+        for t in touches { Presenter.noteTouchDown(t) }
+    }
+    override func canPrevent(_ preventedGestureRecognizer: UIGestureRecognizer) -> Bool { false }
+    override func canBePrevented(by preventingGestureRecognizer: UIGestureRecognizer) -> Bool { false }
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
+}
+
 /// The responder hop taken on down, not a gesture recognizer. Weak view and
 /// touch references leave UIKit's original hit and contact lifetime intact.
 package final class PressContact {
@@ -851,6 +905,7 @@ extension NodeView {
     // bubbles. A pan cancels it (the scroll view's `canCancelContentTouches`):
     // scroll always wins.
     package override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+        presenter?.focusByKeyboard = false
         #if EXACT_AGENT
         if TouchLog.recording { TouchLog.reach(touches) }
         #endif
@@ -867,7 +922,7 @@ extension NodeView {
         HeldState.input(at: self) // (ExactWindow's too: a contact on a held node lets its hold go, HeldState.swift)
         presenter?.supersedePress()
         guard let livePresenter = presenter, livePresenter.views[id] === self,
-              !touches.contains(where: { livePresenter.cancelledPressTouches.contains($0) }) else { cancelPressContact(); return }
+              !touches.contains(where: { livePresenter.cancelledPressTouches.contains($0) || Presenter.touchHitStale($0) }) else { cancelPressContact(); return }
         guard let touch = touches.first else { return }
         cancelPressContact()
         let contact = PressContact(touch, incarnation: incarnation)
@@ -930,6 +985,7 @@ extension NodeView {
                let view = t.view, !presenter.textSelection.owns(view),
                !presenter.contextRetainsFocus(self),
                !presenter.cancelledPressTouches.contains(t),
+               !Presenter.touchHitStale(t),
                !isCancelledPressTouch(t) {
                 let selectedTarget = presenter.textSelection.hasSelection(in: self)
                     || presenter.textSelection.hasSelection(in: view)
@@ -981,11 +1037,15 @@ extension NodeView {
         let inside = ownsPress && (heldTouch.map(pressLands) ?? false)
         // The press's target settles the focus, its hit resolved, from the
         // node the touch landed in; a touch that presses nothing settles it
-        // where it landed (`focusForPress`).
-        let touched = Self.innermost(heldTouch?.view ?? self) ?? self, touchedRef = NodeRef(wrappedValue: touched), touchedID = touched.id
+        // where it landed (`focusForPress`), unless it landed in UIKit's views
+        // of a controller the node hosts (the floating search bar, a bar, a
+        // column's container), whose touches UIKit forwards up the responder
+        // chain and which leave the focus where it is.
+        let landing = Self.landing(heldTouch?.view ?? self)
+        let touched = landing.node ?? self, touchedRef = NodeRef(wrappedValue: touched), touchedID = touched.id
         var handoff: PressHandoff?
         defer { handoff?.dispatched() }
-        if ownsPress || (touched === self && !pressesAnAncestor && !contact.routesToCanvas) {
+        if ownsPress || (touched === self && !pressesAnAncestor && !contact.routesToCanvas && !landing.inHostedController) {
             handoff = touched.focusForPress(target: ownsPress ? self : nil)
             handoff?.point = heldTouch?.location(in: nil)
         }
@@ -1186,8 +1246,10 @@ extension NodeView {
     /// `retainFocus`, or past a disabled node, the press changes nothing.
     /// The press's handoff begins first, so an autofocus its `focus` handler
     /// mounts may take the focus; the caller tells it when the press's
-    /// dispatch has returned (PressHandoffIOS).
-    package func focusForPress(target: NodeView?) -> PressHandoff? {
+    /// dispatch has returned (PressHandoffIOS). `presents`: the press opens
+    /// UIKit's own surface over the screen (a date picker's popover), which
+    /// ends the editing in UIKit's search results too.
+    package func focusForPress(target: NodeView?, presents: Bool = false) -> PressHandoff? {
         guard let presenter else { return nil }
         let handoff = presenter.beginPress(control: target.map { $0.textArea ?? $0.field ?? $0 })
         guard !presenter.contextRetainsFocus(self) else { return handoff }
@@ -1228,7 +1290,8 @@ extension NodeView {
         // the first responder alone: what was typed is committed (`change`),
         // as the web's blur commits it, and the field is not blurred. Ground
         // that presses nothing ends the editing, as a hand-built screen's
-        // tap on its background does.
+        // tap on its background does, except in UIKit's search results,
+        // which leave their search field editing (`endEditing(pressed:)`).
         if let target, target.actsAsButton || target.isNativeButton {
             // The focus the press leaves is the editor's, which an autofocus
             // the press mounts may take, as it took the button's (`pressHandsOff`).
@@ -1240,7 +1303,7 @@ extension NodeView {
             }
             return handoff
         }
-        presenter.endEditing()
+        presenter.endEditing(pressed: presents ? nil : self)
         return handoff
     }
     /// A finger's touch bubbling from this node reaches a node it pressed
@@ -1250,10 +1313,24 @@ extension NodeView {
         return false
     }
     /// The node a touch landed in: its view, or that view's nearest node
-    package static func innermost(_ view: UIView) -> NodeView? {
-        var at: UIView? = view
-        while let candidate = at { if let node = candidate as? NodeView { return node }; at = candidate.superview }
-        return nil
+    package static func innermost(_ view: UIView) -> NodeView? { landing(view).node }
+    /// The node a touch on `view` landed in, and whether it landed in UIKit's views of a controller that node hosts
+    /// rather than in Exact's: a controller's root view comes before the node. Any hosted controller counts, an app's or
+    /// a package's screen and a native view's safe-area controller (LLP 1123 D15) included, but a route's own view, the
+    /// mount its controller shows (`RouteController`), is Exact's ground beside a route that does not fill its block.
+    package static func landing(_ view: UIView) -> (node: NodeView?, inHostedController: Bool) {
+        var at: UIView? = view, prior: UIView?, hosted = false, routeGround = false
+        while let candidate = at {
+            if let node = candidate as? NodeView { return (node, hosted && !routeGround) }
+            if candidate is PresentationMount, candidate.next is UIViewController,
+               candidate === view || (prior === view && view is Viewport) {
+                routeGround = true
+            }
+            hosted = hosted || candidate.next is UIViewController
+            prior = candidate
+            at = candidate.superview
+        }
+        return (nil, hosted && !routeGround)
     }
 }
 #endif

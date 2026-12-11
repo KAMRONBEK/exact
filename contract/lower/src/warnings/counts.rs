@@ -258,10 +258,28 @@ impl Counts<'_> {
                     otherwise,
                     ..
                 } => {
-                    self.expr(cond, &scope, chosen);
-                    let chosen = chosen || on_one(cond);
-                    self.stmts(then, &scope, chosen);
-                    self.stmts(otherwise, &scope, chosen);
+                    let (mut cond, mut then, mut otherwise) =
+                        (cond, then.as_slice(), otherwise.as_slice());
+                    let mut chosen = chosen;
+                    loop {
+                        self.expr(cond, &scope, chosen);
+                        chosen = chosen || on_one(cond);
+                        self.stmts(then, &scope, chosen);
+                        if let [Stmt::If {
+                            cond: nc,
+                            then: nt,
+                            otherwise: no,
+                            ..
+                        }] = otherwise
+                        {
+                            cond = nc;
+                            then = nt.as_slice();
+                            otherwise = no.as_slice();
+                        } else {
+                            self.stmts(otherwise, &scope, chosen);
+                            break;
+                        }
+                    }
                 }
                 Stmt::Match {
                     subject,

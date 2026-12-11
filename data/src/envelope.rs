@@ -13,6 +13,11 @@ use serde_json::{json, Value as Json};
 /// The header that marks a response as a turn's reply, not a host's.
 pub const HEADER: (&str, &str) = ("exact-turn", "1");
 
+/// Binary-framed turn reply magic: `EXBT` + 4-byte little-endian JSON header
+/// length + JSON header + raw `Value::to_bytes()` payload, avoiding base64 and
+/// JSON string-escaping overhead on `Answer::Now` values.
+const FRAMED_MAGIC: [u8; 4] = *b"EXBT";
+
 fn unavailable(message: impl Into<String>) -> DataError {
     DataError::Unavailable(message.into())
 }
@@ -22,6 +27,14 @@ fn unavailable(message: impl Into<String>) -> DataError {
 /// persisted states (LLP 1027.002 D3, change 1; LLP 1116 D5; LLP 1133.010 D5).
 pub fn snapshot(store: &Store, grants: &str) -> Vec<(String, Vec<u8>)> {
     store.call_snapshot(Store::new(grants, []).granted())
+}
+
+/// [`snapshot`] reusing grants already parsed by [`exact_runner::ParsedGrants`].
+pub fn snapshot_parsed(
+    store: &Store,
+    grants: &exact_runner::ParsedGrants,
+) -> Vec<(String, Vec<u8>)> {
+    store.call_snapshot(grants.granted())
 }
 
 /// One turn's reply: the writes it made to `local`, in order, whether they
@@ -75,8 +88,9 @@ pub fn encode_optional(
         "writes": writes,
         "logs": logs
     });
+    let mut raw_value: Option<Vec<u8>> = None;
     match result {
-        Ok(Some(Answer::Now(value))) => body["value"] = Json::String(base64(&value.to_bytes())),
+        Ok(Some(Answer::Now(value))) => raw_value = Some(value.to_bytes()),
         // A long poll no host may run (LLP 1016.000 D8) is refused before it crosses: the envelope carries
         // no surface, so its far side couldn't tell.
         Ok(Some(Answer::Later(request))) if request.long_poll_refusal().is_some() => {
@@ -106,10 +120,21 @@ pub fn encode_optional(
         Ok(None) => body["waiting"] = Json::Bool(true),
         Err(error) => body["error"] = error_json(&error),
     }
+    let header_bytes = body.to_string().into_bytes();
+    let payload = if let Some(val_bytes) = raw_value {
+        let mut framed = Vec::with_capacity(8 + header_bytes.len() + val_bytes.len());
+        framed.extend_from_slice(&FRAMED_MAGIC);
+        framed.extend_from_slice(&(header_bytes.len() as u32).to_le_bytes());
+        framed.extend_from_slice(&header_bytes);
+        framed.extend_from_slice(&val_bytes);
+        framed
+    } else {
+        header_bytes
+    };
     Outcome::Response(Response {
         status: 200,
         headers: vec![(HEADER.0.into(), HEADER.1.into())],
-        body: body.to_string().into_bytes(),
+        body: payload,
     })
 }
 
@@ -167,8 +192,21 @@ pub fn apply_optional(
         Outcome::Failed { message, .. } => return Err(unavailable(message)),
         _ => return Err(unavailable("a turn's reply was expected")),
     };
+    let (json_slice, framed_value): (&[u8], Option<&[u8]>) = if body.starts_with(&FRAMED_MAGIC) {
+        if body.len() < 8 {
+            return Err(unavailable("turn reply: truncated binary frame"));
+        }
+        let header_len = u32::from_le_bytes([body[4], body[5], body[6], body[7]]) as usize;
+        let header_end = 8usize
+            .checked_add(header_len)
+            .filter(|&end| end <= body.len())
+            .ok_or_else(|| unavailable("turn reply: truncated binary header"))?;
+        (&body[8..header_end], Some(&body[header_end..]))
+    } else {
+        (&body, None)
+    };
     let json: Json =
-        serde_json::from_slice(&body).map_err(|e| unavailable(format!("turn reply: {e}")))?;
+        serde_json::from_slice(json_slice).map_err(|e| unavailable(format!("turn reply: {e}")))?;
     for line in json["logs"].as_array().into_iter().flatten() {
         if let Some(line) = line.as_str() {
             logs.push(line.to_string());
@@ -272,6 +310,11 @@ pub fn apply_optional(
     }
     if json["waiting"] == Json::Bool(true) {
         return Ok(None);
+    }
+    if let Some(raw) = framed_value {
+        return Value::from_bytes(raw)
+            .map(|v| Some(Answer::Now(v)))
+            .map_err(|e| unavailable(format!("turn reply: {e:?}")));
     }
     let bytes = json["value"]
         .as_str()
@@ -1086,5 +1129,63 @@ mod tests {
         );
         assert_eq!(unbase64(&base64(b"hello, turn")).unwrap(), b"hello, turn");
         assert_eq!(unbase64("!!"), None);
+    }
+
+    #[test]
+    fn binary_framed_value_and_legacy_base64_value_round_trip_identically() {
+        let payload = Value::list(
+            (0..256)
+                .map(|i| Value::str(&format!("note-{i}: payload text for envelope parity")))
+                .collect(),
+        );
+        let mut local = Store::new("secret.keep a", []);
+        local.set("a", "v").unwrap();
+        let outcome = encode(
+            Ok(Answer::Now(payload.clone())),
+            &mut local,
+            vec!["hi".into()],
+        );
+        let Outcome::Response(ref r) = outcome else {
+            panic!("expected response outcome");
+        };
+        assert!(
+            r.body.starts_with(&FRAMED_MAGIC),
+            "Answer::Now should use binary-framed EXBT envelope"
+        );
+        let mut live = Store::new("secret.keep a", []);
+        let mut logs = Vec::new();
+        let decoded = apply(outcome, &mut live, &mut logs).unwrap();
+        assert_eq!(decoded, Answer::Now(payload.clone()));
+        assert_eq!(live.get("a"), Some("v"));
+        assert_eq!(logs, vec!["hi"]);
+
+        let legacy = Outcome::Response(Response {
+            status: 200,
+            headers: vec![(HEADER.0.into(), HEADER.1.into())],
+            body: json!({
+                "turn": 1,
+                "reads": 0,
+                "secret_reads": [],
+                "draws": 0,
+                "facts": 0,
+                "clocks": 0,
+                "native_calls": 0,
+                "topics": [],
+                "announced": [],
+                "stand": false,
+                "continued": null,
+                "synced": 0,
+                "writes": [],
+                "logs": [],
+                "value": base64(&payload.to_bytes()),
+            })
+            .to_string()
+            .into_bytes(),
+        });
+        let mut live2 = Store::new("secret.keep a", []);
+        assert_eq!(
+            apply(legacy, &mut live2, &mut Vec::new()).unwrap(),
+            Answer::Now(payload)
+        );
     }
 }

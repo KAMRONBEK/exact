@@ -3,7 +3,7 @@
 // session the operations use (`agent.mjs`'s `open`). `agent.mjs` re-exports it.
 import { spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, resolve } from 'node:path';
 import { ROOT, contractTool } from './tools.mjs';
@@ -15,23 +15,24 @@ import { nameExpectation } from './agent-ax.mjs';
 import { equalJson } from '../host/web-js/declared-values.js';
 import { compareBox, compareLayoutMeasures, measureLayoutBox, samplePoints, unopenedHint } from './agent-compare.mjs';
 export { unopenedHint } from './agent-compare.mjs';
-import { answerTimerNote, perfDelta, readBox } from './agent-inspect.mjs';
+import { answerTimerNote, perfBounds, perfBoundsText, perfDelta, readBox } from './agent-inspect.mjs';
 import { compareWithFreshBuild } from './agent-rebuild.mjs';
 import { backendClock, backendClockNote, backendHead } from './agent-backend-clock.mjs';
-import { DRIVEN_NATIVE_HOSTS, driveStore, faultSpecOf, launchFacts, unsupportedPlatformView, webPort } from './agent-launch.mjs';
+import { DRIVEN_NATIVE_HOSTS, driveStore, faultSpecOf, launchFacts, refuseBrowserOwner, removeDriveStore, unsupportedPlatformView, webPort } from './agent-launch.mjs';
 import { canUseWebPool, resolveTestWorkers, runOrderedPool } from './agent-test-pool.mjs';
 import { createWebTestPool } from './agent-web-pool.mjs';
 import { createPlanBuildCache } from './agent-web-plan.mjs';
+import { canCacheWebTestRun, createWebTestCache } from './agent-web-test-cache.mjs';
 import { faultPrefixKey } from '../host/web/faults.js';
-import { NO_FAILURES, failureMark, unarranged, churnLines, createEarlyFetchNote, leadingFaultStep, runFaultStep, evaluateFetchExpectation, listedEntry } from './agent-launch-facts.mjs';
-export { NO_FAILURES, failureMark, unarranged, churnLines, fetchExpectation, listedEntry } from './agent-launch-facts.mjs';
+import { NO_FAILURES, failureMark, unarranged, churnLines, createEarlyFetchNote, leadingFaultStep, runFaultStep, evaluateFetchExpectation, listedEntry, ACTION_REFUSAL_STEPS, checkStepRefusals } from './agent-launch-facts.mjs';
+export { NO_FAILURES, failureMark, unarranged, churnLines, fetchExpectation, listedEntry, actionRefusals } from './agent-launch-facts.mjs';
 import { macAppGroup, macSandboxed } from './agent-build.mjs';
 import { resolveApp, scopeAppTarget, webDist as defaultWebDist } from './app.mjs';
 import { moduleDirectory, moduleRoster } from './launch-modules.mjs';
 import { requestServer } from './app-server.mjs';
 import { cleanRemoteStore, collectAppSecretGrants, validateSecretSteps } from './agent-secrets.mjs';
 import { createCookieJar, fetchWithJar, personaJar } from './agent-test-cookies.mjs';
-import { formatStatePathError, formatStateValue, needsReveal, readStatePath, resolveStatePath } from './agent-test-state.mjs';
+import { formatStatePathError, formatStateValue, needsReveal, resolveStatePath } from './agent-test-state.mjs';
 export { formatStatePathError, resolveStatePath } from './agent-test-state.mjs';
 import {
   backendFetchPrefixes, backendOriginSource, backendPreflight, faultGrants, faultRequest, fetchOrigins,
@@ -262,13 +263,24 @@ export function sharedBackendNote(origin, before, earlier) {
 }
 const alive = pid => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } };
 /** The stores of authored-test runs that are gone (`<storage>.r<pid>-<tag>.t<n>`, the pid no longer running):
- * a run killed before it removed its own. A live run's are left alone, so concurrent runs never share or
- * empty one another's. */
+ * a run killed before it removed its own. A live run's are left alone, and a store whose browser owner or
+ * `SingletonLock` still names a live (or unverifiable) Chrome is kept too. */
 export function sweepTestStores(base, storage) {
   if (!base) return;
   let names = []; try { names = readdirSync(base); } catch { return; }
+  const locksDir = `${base}-locks`, locks = existsSync(locksDir) ? realpathSync(locksDir) : null;
   const ours = new RegExp(`^${storage.replace(/[.]/g, '\\.')}\\.r(\\d+)-[0-9a-z]+\\.t\\d+$`);
-  for (const name of names) { const m = name.match(ours); if (m && !alive(Number(m[1]))) rmSync(resolve(base, name), { recursive: true, force: true }); }
+  for (const name of names) {
+    const m = name.match(ours);
+    if (!m || alive(Number(m[1]))) continue;
+    const profile = resolve(base, name);
+    try {
+      if (locks) refuseBrowserOwner(profile, resolve(locks, name, 'browser-owner'), path => readFileSync(path, 'utf8'));
+      refuseBrowserOwner(profile, resolve(profile, 'SingletonLock'), readlinkSync);
+    } catch { continue; }
+    rmSync(profile, { recursive: true, force: true });
+    if (locks) rmSync(resolve(locks, name), { recursive: true, force: true });
+  }
 }
 
 /** Each mutation whose reply was refused, and why, from the journal line both runners write when they let its request
@@ -307,7 +319,7 @@ export function refusalExpectation(logs, target) {
 /** An `expect perf` line against the last `perf` block's counts (LLP 1146 D3); null when it holds, else what was
  * counted. `query` reads a resource's asks; `built` the views created and virtual rows constructed, and `evaluated`
  * the bindings evaluated, at a component's plan sites (the development source map's names), else under the view
- * with that `testId`. A component the map declares that did no work counts 0. A read past `perf`'s bounds lists
+ * with that `testId`. A component the map declares that did no work counts 0. A read past `perf`'s site bound lists
  * some sites only, so a count of sites over it is refused; a resource's asks are whole whatever the page's size. */
 export function perfExpectation(measured, st, resources = []) {
   if (!measured) return 'no `perf` block has run before this line';
@@ -322,7 +334,10 @@ export function perfExpectation(measured, st, resources = []) {
     let read = measured.whole, sites = read.sites.filter((x) => x.source?.component === st.target);
     if (!sites.length && !measured.components?.has(st.target)) { read = measured.under.get(st.target); sites = read?.sites; }
     if (!sites) return `"${st.target}" names no component in the development source map and no view on screen when the \`perf\` block at line ${measured.line} began`;
-    if (read.truncated) return `\`expect perf ${said}\` cannot be counted: the \`perf\` block at line ${measured.line} read ${read === measured.whole ? 'the whole page' : 'that view'} past a \`perf\` read's bounds (500 sites, 20000 views; ${read.walked} walked), which leaves sites out; name the \`testId\` of a view that holds fewer`;
+    // A whole page's read that only stopped its walk lists every site with work (`perfBounds`): its counts are whole.
+    const bounds = read.bounds ?? perfBounds(read);
+    if (bounds.sites != null || bounds.gaps) return `\`expect perf ${said}\` cannot be counted: the \`perf\` block at line ${measured.line} read ${read === measured.whole ? 'the whole page' : 'that view'}, which ${perfBoundsText(bounds, read.walked)}, so sites ${bounds.views ? 'may be' : 'are'} left out; name the \`testId\` of a view that holds fewer`;
+    if (read.removed) return `\`expect perf ${said}\` cannot be counted: "${st.target}" left the screen during the \`perf\` block at line ${measured.line}`;
     got = sites.reduce((n, x) => n + count(x), 0);
     by = sites.filter((x) => count(x) > 0).sort((a, b) => count(b) - count(a)).slice(0, 3)
       .map((x) => `${x.source?.status === 'compatible' ? `${x.source.file.split('/').pop()}:${x.source.line}` : `site ${x.site}`} ${count(x)}`);
@@ -506,15 +521,16 @@ export function stateExpectation(state, step, { revealed = false } = {}) {
   }
 }
 
-/** Compare the last arguments or call count recorded for a mutation source (#2458). */
-export function sentExpectation(state, step) {
+/** Compare the last arguments or call count recorded for a mutation source (#2458). Set `revealed` when `state` came from `{ reveal: true }` (LLP 1156.001 D6). */
+export function sentExpectation(state, step, { revealed = false } = {}) {
   const entry = state.sent?.[step.source];
-  const expected = step.state === undefined ? { value: step.value } : readStatePath(state, step.state);
-  if (expected.message) return expected;
+  const expected = step.state === undefined ? { ok: true, value: step.value } : resolveStatePath(state, step.state);
+  if (!expected.ok) return { message: formatStatePathError(expected, revealed) };
   const operator = { equal: step.state === undefined ? '' : '== ', 'not-equal': '!= ', 'at-least': '>= ', 'at-most': '<= ', in: 'in ' }[step.comparison];
-  const operand = step.state === undefined ? JSON.stringify(expected.value) : `state ${step.state} (${JSON.stringify(expected.value)})`;
+  const operand = step.state === undefined ? JSON.stringify(expected.value) : `state ${step.state} (${formatStateValue(expected.value, revealed)})`;
   if (step.times) {
     const got = entry?.times ?? 0;
+    if (!revealed && needsReveal(got, expected.value, step)) return { needsReveal: true };
     if (!stateHolds(got, { ...step, value: expected.value })) {
       return { message: `sent ${step.source} times is ${got}, expected ${operator}${operand}` };
     }
@@ -526,17 +542,18 @@ export function sentExpectation(state, step) {
     for (const field of step.path.split('.')) {
       if (value === null || typeof value !== 'object' || !Object.hasOwn(value, field)) {
         const description = value !== null && typeof value === 'object' && !Array.isArray(value)
-          ? `its fields: ${Object.keys(value).join(', ')}` : `it is ${JSON.stringify(value).slice(0, 200)}`;
+          ? `its fields: ${Object.keys(value).join(', ')}` : `it is ${String(formatStateValue(value, revealed)).slice(0, 200)}`;
         return { message: `${path} has no field "${field}" (${description})` };
       }
       value = value[field]; path += `.${field}`;
     }
   }
+  if (!revealed && needsReveal(value, expected.value, step)) return { needsReveal: true };
   if (!stateHolds(value, { ...step, value: expected.value })) {
     const listHint = !step.path && Array.isArray(value) && !Array.isArray(expected.value) && (step.comparison === 'equal' || step.comparison === 'not-equal')
       ? ` (sent arguments are a list; use \`expect sent ${step.source}.0 ...\` or \`expect sent ${step.source} == [...]\`)`
       : '';
-    return { message: `${path} is ${JSON.stringify(value)}, expected ${operator}${operand}${listHint}` };
+    return { message: `${path} is ${formatStateValue(value, revealed)}, expected ${operator}${operand}${listHint}` };
   }
 }
 
@@ -625,19 +642,57 @@ async function propertyFailure(p, line, state, previous, s, file, test, step, in
  * `atLine({ name, index, line, last, op })` runs before each step of a test, `atResult(result)` as each test's result
  * lands: a run's caller says where a long test is and what each test did as it goes, not only at the run's end.
  */
-export async function runTests({ host, browser, file, plan, app, size, env, webDist, webPool, planCache, noCache = false, gate, jobs, workers, device = false, phone, reader, url, seed, locale, formatLocale, timeZone, epoch, platform, failFetch, storage = 'test', touch = 'agent', chrome: bars = 'agent', scale, atEnd, atStep, atLine, atResult, port, running, appServerUrl = running?.url, only, testIndex, replayLaunch, replayShots, ax: launchAx, onMissingCompiler } = {}) {
+/** Compile an authored `.test.contract` file against `appDir` with the Contract test compiler. */
+export function compileTestFile({ file, appDir, onMissingCompiler }) {
+  const compiler = contractTool({ targetDir: process.env.CARGO_TARGET_DIR, onMissing: onMissingCompiler });
+  if (!compiler) throw new Error('cannot compile the authored tests without the Contract compiler');
+  const c = spawnSync(compiler.cmd, [...compiler.pre, 'test', resolve(file), '--app', appDir],
+    { cwd: ROOT, env: compiler.env, encoding: 'utf8', maxBuffer: 64 << 20 });
+  if (c.error || c.status !== 0) throw new Error(c.stderr?.trim() || c.error?.message || 'contract test compiler failed');
+  return JSON.parse(c.stdout);
+}
+
+/** Why `t` will not launch on `host` (skipped out of `on` scope, or refused by `sourceHoldRefusal`), else null. */
+export function testUnlaunched(t, host) {
+  const scope = testScope(host);
+  if (t.hosts && !t.hosts.includes(scope)) return { name: t.name, index: t.index, failures: [], notes: [], skipped: `on ${t.hosts.join(', ')}` };
+  const refusal = sourceHoldRefusal(t, host);
+  return refusal ? { name: t.name, index: t.index, failures: [`${t.name}: ${refusal}`], notes: [] } : null;
+}
+
+export async function runTests({ host, browser, file, authored: precompiled, plan, app, size, env, webDist, webPool, planCache, testCache, noCache = false, gate, jobs, workers, device = false, phone, reader, url, seed, locale, formatLocale, timeZone, epoch, platform, failFetch, storage = 'test', touch = 'agent', chrome: bars = 'agent', scale, atEnd, atStep, atLine, atResult, port, running, appServerUrl = running?.url, only, testIndex, replayLaunch, replayShots, ax: launchAx, onMissingCompiler } = {}) {
   const selected = resolveApp(app);
   // Where the host keeps its stores and reads its build receipts (a drive's env overrides the driver's).
   const launched = { ...process.env, ...(env ?? {}) };
   const isDevice = Boolean(device);
   const scopedSelected = scopeAppTarget(selected, launched);
-  // Resolve the Android carrier and native binary once for size checks, grant lookup, and every session launch/reload.
+  // Resolve the Android carrier once for size checks, grant lookup, and every session launch/reload.
   const androidReader = host === 'android'
     ? Boolean(launched.EXACT_ANDROID_BIN ? launched.EXACT_ANDROID_BIN.endsWith('.apk') : (reader ?? launched.EXACT_ANDROID_READER))
     : reader;
-  const nativeBin = host !== 'web' ? resolveNativeBinary(scopedSelected, host, launched, { reader: androidReader, device: isDevice }) : null;
   const apk = host === 'android' && androidReader;
   if (apk && size) throw new Error('test android: --size does not reach the APK, which runs at the phone\'s size; --headless takes it');
+  const authored = precompiled ?? compileTestFile({ file, appDir: selected.dir, onMissingCompiler });
+  const properties = authored.properties.filter(p => p.kind === 'always');
+  const unchecked = authored.properties.filter(p => p.kind !== 'always').reduce((n, p) => n + Math.max(1, p.lines.length), 0);
+  if (unchecked) console.error(`properties on ${host}: ${unchecked} lines not checked (after, its frames and commands, and never refuses); the driver exposes no commit trace`);
+  let propertyChecks = 0, propertyFalse = 0;
+  const tests = authored.tests.map((t, index) => ({ ...t, index }))
+    .filter(t => (only == null || t.name.includes(only)) && (testIndex == null || t.index === testIndex));
+  // A test scoped to other hosts is skipped, and one this host refuses (`sourceHoldRefusal`) fails at its line. Neither
+  // launches, so none of its fixtures resolve, and a run that launches no test asks for no backend or server.
+  const scope = testScope(host);
+  const unlaunched = (t) => testUnlaunched(t, host);
+  const results = [], landed = (result) => { results.push(result); atResult?.(result); };
+  const outcome = () => {
+    const failed = results.filter((r) => r.failures.length).length, skipped = results.filter((r) => r.skipped).length;
+    const cached = results.filter((r) => r.cached).length;
+    if (properties.length) console.error(`properties on ${host}: ${propertyChecks} always line checks at boot, after authored inputs, reloads and clocks; ${propertyFalse} false${propertyChecks ? '' : '; not exercised'}`);
+    return { passed: results.length - failed - skipped, failed, skipped, ...(cached ? { cached } : {}), results };
+  };
+  const activeTests = tests.filter((t) => !unlaunched(t));
+  if (!activeTests.length) { for (const t of tests) landed(unlaunched(t)); return outcome(); }
+  const nativeBin = host !== 'web' ? resolveNativeBinary(scopedSelected, host, launched, { reader: androidReader, device: isDevice }) : null;
   const explicitWebDist = webDist;
   webDist ??= defaultWebDist(selected);
   const elsewhere = host === 'web' && /^https?:\/\//i.test(url ?? '');
@@ -647,33 +702,6 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
   try { schema = readFileSync(resolve(selected.dir, '../snapback/schema.q'), 'utf8'); } catch { /* No schema beside this app. */ }
   // What `fresh` resets: every loopback origin the app's web build fetches (its net.fetch grants).
   const backends = url ? [] : loopbackOrigins(resolve(webDist));
-  const compiler = contractTool({ targetDir: process.env.CARGO_TARGET_DIR, onMissing: onMissingCompiler });
-  if (!compiler) throw new Error('cannot compile the authored tests without the Contract compiler');
-  const c = spawnSync(compiler.cmd, [...compiler.pre, 'test', resolve(file), '--app', selected.dir],
-    { cwd: ROOT, env: compiler.env, encoding: 'utf8', maxBuffer: 64 << 20 });
-  if (c.error || c.status !== 0) throw new Error(c.stderr?.trim() || c.error?.message || 'contract test compiler failed');
-  const authored = JSON.parse(c.stdout), properties = authored.properties.filter(p => p.kind === 'always');
-  const unchecked = authored.properties.filter(p => p.kind !== 'always').reduce((n, p) => n + Math.max(1, p.lines.length), 0);
-  if (unchecked) console.error(`properties on ${host}: ${unchecked} lines not checked (after, its frames and commands, and never refuses); the driver exposes no commit trace`);
-  let propertyChecks = 0, propertyFalse = 0;
-  const scope = testScope(host), inScope = (t) => !t.hosts || t.hosts.includes(scope);
-  const tests = authored.tests.map((t, index) => ({ ...t, index }))
-    .filter(t => (only == null || t.name.includes(only)) && (testIndex == null || t.index === testIndex));
-  // A test scoped to other hosts is skipped, and one this host refuses (`sourceHoldRefusal`) fails at its line. Neither
-  // launches, so none of its fixtures resolve, and a run that launches no test asks for no backend or server.
-  const unlaunched = (t) => {
-    if (!inScope(t)) return { name: t.name, index: t.index, failures: [], notes: [], skipped: `on ${t.hosts.join(', ')}` };
-    const refusal = sourceHoldRefusal(t, host);
-    return refusal && { name: t.name, index: t.index, failures: [`${t.name}: ${refusal}`], notes: [] };
-  };
-  const results = [], landed = (result) => { results.push(result); atResult?.(result); };
-  const outcome = () => {
-    const failed = results.filter((r) => r.failures.length).length, skipped = results.filter((r) => r.skipped).length;
-    if (properties.length) console.error(`properties on ${host}: ${propertyChecks} always line checks at boot, after authored inputs, reloads and clocks; ${propertyFalse} false${propertyChecks ? '' : '; not exercised'}`);
-    return { passed: results.length - failed - skipped, failed, skipped, results };
-  };
-  const activeTests = tests.filter((t) => !unlaunched(t));
-  if (!activeTests.length) { for (const t of tests) landed(unlaunched(t)); return outcome(); }
   if (host === 'web' && !url) await backendPreflight(selected, resolve(webDist));
   // The Snapback dev servers the tests share, and each one's head before the first test (`backendHead`).
   const snapback = Object.values(selected.manifest?.typescript?.sources ?? {}).some(p => /(?:^|\/)snapback4\/(?:ts|online)\/?$/.test(p));
@@ -703,6 +731,10 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
   const activePool = usePool ? (webPool ?? ownedPool) : null;
   const ownedPlanCache = host === 'web' && !elsewhere && plan && !activePool && !planCache ? createPlanBuildCache() : null;
   const activePlanCache = !activePool ? (planCache ?? ownedPlanCache) : null;
+  const cacheEligible = canCacheWebTestRun({ host, noCache, elsewhere, env: launched, atStep, atEnd, replayShots, replayLaunch, running, hasSharedServer, server, sharedCount: shared.length, reseeded, epoch, selected });
+  const resultCache = cacheEligible
+    ? await (testCache ?? createWebTestCache()).prepareRun({ selected, dist: webDist, explicitWebDist, plan, browserName, env, launched, url, size, scale, seed, locale, formatLocale, timeZone, epoch, platform, failFetch, storage, fixedPort, chrome: bars, touch, ax: launchAx, granted, properties })
+    : null;
   let done = false;
   const timing = launched.EXACT_AGENT_TIMING;
   const runOne = async (t) => {
@@ -710,7 +742,7 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
     const unrun = unlaunched(t);
     if (unrun) return unrun;
     const failures = [], expectedRefusals = [], index = n;
-    const refusalCursors = new Map(), personaJars = new Map();
+    const refusalCursors = new Map(), stepLogCursors = new Map(), personaJars = new Map();
     let end = null;
     // The app's server is the auth fixture: a sign-in held for its origin shows its whole URL, for `authorize` (LLP 1146 D4).
     const fixture = server ? { EXACT_AUTH_FIXTURE: new URL(server).origin } : {};
@@ -763,6 +795,11 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
     try { facts.epoch = launchFacts({ ...facts, env: env ?? {} }, host).epoch; } catch (e) {
       return { name: t.name, index: n, failures: [`${t.name}: ${lines.length ? `line ${lines.join(', ')}` : "the drive's launch flags"}: ${e.message}`] };
     }
+    const cacheSlot = resultCache ? resultCache.lookup(t, file, { leadingNotes: notes }) : null;
+    if (cacheSlot?.hit) {
+      propertyChecks += cacheSlot.propertyChecks;
+      return cacheSlot.result;
+    }
     for (const [i, origin] of shared.entries()) {
       const warning = backendClockNote(facts.epoch, clocks[i], origin);
       if (warning) notes.push(warning);
@@ -807,7 +844,7 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
     const launch = (environment) => open({ host, browser, plan, ...facts, env: { ...environment, EXACT_AGENT_EPHEMERAL_PORT: '1' }, app, appServerUrl, webDist, webPool: activePool, ...(activePlanCache ? { planCache: activePlanCache } : {}), ...(noCache ? { noCache: true } : {}), device: isDevice, phone, reader: androidReader, bin: nativeBin, url: opensAt ?? url, storage: store, touch: fingers, chrome: bars, scale, port, ax });
     let s;
     try { s = await launch(fresh); } catch (e) {
-      if ((!running && !e.retrySimulator) || e.missingBuild) throw e; // no build: the next test would say the same
+      if ((!running && !e.retrySimulator && !e.testFailure) || e.missingBuild) throw e; // no build: the next test would say the same
       let why = e.message;
       try { running?.check(); } catch (dead) { why = dead.message; }
       return { name: t.name, index: n, failures: [`${t.name}: ${why}`], notes };
@@ -910,10 +947,12 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
       failures.push(`${message}${failed}${pending.length ? ` (${pending.length} request${pending.length === 1 ? '' : 's'} still in flight: ${pending.join(', ')}; a reply lands at a \`clock\` step, as \`clock settle\`)` : ''}${held}`);
     };
     const held = new Map();
+    let testPropertyChecks = 0, touchedExternal = false;
     const checkProperties = async (state, step, index) => {
       const previous = held.get(s.session);
       for (const p of properties) for (const line of p.lines) {
         propertyChecks++;
+        testPropertyChecks++;
         if (!propertyHolds(line, state, previous)) {
           propertyFalse++;
           failures.push(await propertyFailure(p, line, state, previous, s, file, t.name, step, index, host));
@@ -931,7 +970,7 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
         const why = unsupportedPlatformView((await s.tree().catch(() => null))?.nodes, selected.manifest, scope, facts.platform, platformLine ?? 1, t.name);
         if (why) failures.push(`${t.name}: ${why}`);
       };
-      try { if (!failures.length) { await data(); await checkPlatformViews(); } } catch (e) { failures.push(`${t.name}: waiting for the app's data before the first step: ${e.message}`); }
+      try { if (!failures.length) { await data(); await checkPlatformViews(); const refused = await checkStepRefusals(s, stepLogCursors, peekLogs); if (refused.length) failures.push(`${t.name}: before the first step: ${refused.join('; ')}`); } } catch (e) { failures.push(`${t.name}: waiting for the app's data before the first step: ${e.message}`); }
       if (properties.length && !beforeData && !failures.length) await checkProperties(await s.state(), { op: 'clock', arg: 'data', line: t.line }, -1);
       // A counted fault that matched no fetch fails the test at the line that armed it (LLP 1103 D3).
       // A table the host never made (no fetch consulted it) matched nothing either; an unreadable state is said so.
@@ -1061,7 +1100,7 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
             }
             delivered(await s.type(st.target, text)); input = st.line; break;
           }
-          case 'reload': await reload(); refusalCursors.clear(); expectedRefusals.length = 0; marks.clear(); visited.clear(); visited.add(s.session); await data(); await checkPlatformViews(); input = null; loaded = true; break; // a reload restarts the app in its first window alone
+          case 'reload': await reload(); refusalCursors.clear(); stepLogCursors.clear(); expectedRefusals.length = 0; marks.clear(); visited.clear(); visited.add(s.session); await data(); await checkPlatformViews(); input = null; loaded = true; break; // a reload restarts the app in its first window alone
           case 'key': delivered(await s.type(st.target, { key: st.key, ...(st.phase ? { phase: st.phase } : {}), ...(st.for != null ? { for: st.for } : {}) })); input = st.line; break;
           // A held picker, by the node its answer arrives at or its capability (files F11); paths are the test file's.
           case 'pick': {
@@ -1205,9 +1244,11 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
             break;
           }
           case 'expect-sent': {
-            const state = await s.state(undefined, undefined, false, false, { reveal: true });
-            const f = sentExpectation(state, st);
-            if (f) await fail(`${at}: ${f.message}`);
+            const state = await s.state();
+            let f = sentExpectation(state, st);
+            const revealed = Boolean(f?.needsReveal);
+            if (revealed) f = sentExpectation(await s.state(undefined, undefined, false, false, { reveal: true }), st, { revealed: true });
+            if (f) await fail(`${at}: ${f.message}`, revealed ? undefined : state);
             break;
           }
           case 'expect-fetch': {
@@ -1287,7 +1328,11 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
             for (const inner of st.steps) await runStep(inner, Infinity, `${t.name}: line ${inner.line}`);
             current = st.line;
             measured = { line: st.line, components, whole: perfDelta(whole, await s.perf(), { partial: true }), under: new Map() };
-            for (const [name, before] of under) measured.under.set(name, perfDelta(before, await s.perf(name), { partial: true }));
+            for (const [name, before] of under) {
+              let after;
+              try { after = await s.perf(name); } catch (e) { if (e?.transport || e?.malformed) throw e; }
+              measured.under.set(name, after ? perfDelta(before, after, { partial: true }) : { sites: [], removed: true, truncated: !!before.truncated, walked: before.walked });
+            }
             break;
           }
           case 'expect-perf': {
@@ -1316,6 +1361,7 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
             await checkProperties(state, delta ? { ...st, op: 'clock', arg: '+' + delta } : st, n);
           } else held.set(s.session, state);
         } : undefined);
+        if (closedAt == null && ACTION_REFUSAL_STEPS.has(st.op)) { const refused = await checkStepRefusals(s, stepLogCursors, peekLogs); if (refused.length) throw new Error(refused.join('; ')); }
       };
       for (const [n, st] of (failures.length ? [] : t.steps).entries()) {
         const at = `${t.name}: line ${st.line}`;
@@ -1328,7 +1374,8 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
             if (next === 'stop' || next === 'done') break;
           }
         } catch (e) {
-          failures.push(`${t.name}: line ${current}: ${e.message}`);
+          const refused = closedAt == null && /Poisoned|is poisoned/.test(e.message) ? await checkStepRefusals(s, stepLogCursors, peekLogs) : [];
+          failures.push(`${t.name}: line ${current}: ${refused.length ? refused.join('; ') : e.message}`);
           break;
         }
       }
@@ -1364,6 +1411,7 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
         if (said.length) notes.push(`the data module logged${said.length > 8 ? ` (the last 8 of ${said.length})` : ''}: ${said.slice(-8).join(' | ')}`);
       } catch { /* advice only */ }
     } finally {
+      touchedExternal = Boolean(s?.carrier?.externalNetwork);
       if (!sessionClosed) {
         if (apk && !end?.keep && closedAt == null) await s.op({ op: 'clean_store', appId: id, store }).catch(() => {});
         // A window the test closed took its session (on macOS, the app) with it: nothing is left to close but the carrier.
@@ -1372,9 +1420,12 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
     }
     try { running?.check(); } catch (e) { failures.push(`${t.name}: ${e.message}`); }
     if (failures.length && !reset) shared.forEach((o, i) => { if (heads[i] > 0 && atStart[i] != null) notes.push(sharedBackendNote(o, atStart[i], heads[i] - atStart[i])); });
-    if (base && !end?.keep) rmSync(resolve(base, store), { recursive: true, force: true });
+    if (chrome && !end?.keep) await removeDriveStore(driveStore(selected, store, env), store).catch(() => {});
+    else if (base && !end?.keep) rmSync(resolve(base, store), { recursive: true, force: true });
     else if (!base && !end?.keep) cleanRemoteStore({ host, appId: id, store, env: launched, udid: s.carrier?.udid, serial: s.carrier?.serial, apk });
-    return { name: t.name, index: n, ...(facts.platform ? { platform: facts.platform } : {}), failures, notes, ...(shots.length ? { shots } : {}), ...(end ? { end } : {}), ...(end?.keep ? { store } : {}) };
+    const result = { name: t.name, index: n, ...(facts.platform ? { platform: facts.platform } : {}), failures, notes, ...(shots.length ? { shots } : {}), ...(end ? { end } : {}), ...(end?.keep ? { store } : {}) };
+    if (cacheSlot?.cacheable) resultCache.record(cacheSlot, result, { propertyChecks: testPropertyChecks, externalNetwork: touchedExternal });
+    return result;
   };
   try {
     await runOrderedPool(tests, effectiveWorkers, runOne, { onResult: landed, shouldStop: () => done, gate: effectiveWorkers > 1 ? gate : null });

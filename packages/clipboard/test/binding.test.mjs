@@ -32,9 +32,10 @@ test('supports answers the declared types where an implementation is, and none e
     expect((await load(target)).ClipboardItem.supports('text/html')).toBe(['macos', 'ios', 'web', 'android'].includes(target));
   }
   expect((await load('tvos')).ClipboardItem.supports('text/plain')).toBe(false);
-  // Android writes text/plain and text/html; image/png follows (expo/exact#1588).
+  // Android writes text/plain, text/html, and image/png (expo/exact#1588 parts 1 and 3).
   expect((await load('android')).ClipboardItem.supports('text/plain')).toBe(true);
-  expect((await load('android')).ClipboardItem.supports('image/png')).toBe(false);
+  expect((await load('android')).ClipboardItem.supports('image/png')).toBe(true);
+  expect((await load(null)).ClipboardItem.supports('image/png')).toBe(true);
 });
 
 test('text over 1 MiB refuses before it is sent, as a key and as writeText', async () => {
@@ -157,10 +158,12 @@ test('native read responses carry a full MiB of escaped plain text', async () =>
   } finally { globalThis.fetch = fetch; globalThis.__exact_module = via; }
 });
 
-// expo/exact#1588 part 1: the `writeSupport` precondition. Android writes text and HTML whose data is given at the
-// call; a write naming `image/png`, or giving a promise, is refused when it is called, before it takes its place.
-const ANDROID = { types: ['text/plain', 'text/html'], promised: false };
+// expo/exact#1588: the `writeSupport` precondition and Android write-order reservation. Android writes text, HTML,
+// PNG, and promised data; unsupported types (such as `image/jpeg`) still refuse when called, before taking their place.
+const ANDROID = { types: ['text/plain', 'text/html', 'image/png'], promised: true };
+const ANDROID_NO_PROMISED = { types: ['text/plain', 'text/html', 'image/png'], promised: false };
 const said = (p) => p.then(() => 'ok', (e) => `${e.name}: ${e.message}`);
+const JPEG = 'NotAllowedError: clipboard.write: NotAllowedError: Type image/jpeg not supported on write.';
 const PNG = 'NotAllowedError: clipboard.write: NotAllowedError: Type image/png not supported on write.';
 const PROMISED = 'NotSupportedError: clipboard.write: NotSupportedError: data given as a promise is not written on this host yet';
 /** `globalThis.__exact_module_sync` as [answer] says for the test's length, and the bodies it was asked. */
@@ -169,28 +172,52 @@ async function withSync(answer, body) {
   globalThis.__exact_module_sync = answer === undefined ? undefined : (b) => { asked.push(b); return answer(b); };
   try { return await body(asked); } finally { globalThis.__exact_module_sync = before; }
 }
-const android = () => ANDROID;
+const android = (b) => b.sync === 'writeOrder' ? { error: 'NotSupportedError' } : ANDROID;
 
 for (const target of ['android', null]) {
-  test(`${target ?? 'a bake serving several hosts'}: each refused call leaves an earlier write of the same turn to land`, async () => {
+  test(`${target ?? 'a bake serving several hosts'}: a refused write leaves an earlier write to land, and promised data writes on Android`, async () => {
     await withSync(android, async () => {
       const { write, ClipboardItem } = await load(target);
-      const never = new Promise(() => {});
-      // The binding never awaits a refused call's data; the test's own handler keeps this rejection from going unheard.
-      const rejected = Promise.reject(new Error('no'));
-      rejected.catch(() => {});
       const cases = [
-        ['a promised text', { 'text/plain': Promise.resolve('later') }, PROMISED],
-        ['a promise that never settles', { 'text/plain': never }, PROMISED],
-        ['a promise that rejects', { 'text/plain': rejected }, PROMISED],
-        ['an image path', { 'image/png': 'app:/tmp/copy/red.png' }, PNG],
-        ['3 MiB of image bytes', { 'image/png': new Uint8Array(3 * 1024 * 1024) }, PNG],
-        ['a promised image after a promised text', { 'text/plain': Promise.resolve('t'), 'image/png': Promise.resolve('app:/x.png') }, PNG],
+        ['an unsupported image type', { 'image/jpeg': 'app:/tmp/copy/red.jpg' }, JPEG],
+        ['a promised unsupported type after a promised text', { 'text/plain': Promise.resolve('t'), 'image/jpeg': Promise.resolve('app:/x.jpg') }, JPEG],
       ];
       for (const [why, item, refusal] of cases) {
         sent.length = 0;
         const a = said(write([new ClipboardItem({ 'text/plain': `A before ${why}` })]));
-        // B is refused at once: before the next macrotask, and so before A has even been sent.
+        const b = said(write([new ClipboardItem(item)]));
+        const early = await Promise.race([b, new Promise((r) => setTimeout(() => r('pending'), 0))]);
+        expect([why, early]).toEqual([why, refusal]);
+        expect([why, await a]).toEqual([why, 'ok']);
+        expect(sent.map((s) => s.args.data)).toEqual([[{ 'text/plain': `A before ${why}` }]]);
+      }
+      // Resolved and promised text, HTML, and PNG writes are admitted on Android.
+      sent.length = 0;
+      expect(await said(write([new ClipboardItem({ 'image/png': 'app:/tmp/copy/red.png' })]))).toBe('ok');
+      expect(await said(write([new ClipboardItem({ 'text/plain': Promise.resolve('later'), 'image/png': Promise.resolve('app:/tmp/copy/red.png') })]))).toBe('ok');
+      expect(sent.map((s) => s.args.data)).toEqual([
+        [{ 'image/png': 'app:/tmp/copy/red.png' }],
+        [{ 'text/plain': 'later', 'image/png': 'app:/tmp/copy/red.png' }],
+      ]);
+    });
+  });
+
+  test(`${target ?? 'a bake serving several hosts'}: when writeSupport reports promised=false, promised calls refuse at once without superseding`, async () => {
+    const noPromised = await loadWith(withSubstitute({ targets: { android: ANDROID_NO_PROMISED } }), target);
+    await withSync((b) => b.sync === 'writeOrder' ? { error: 'NotSupportedError' } : ANDROID_NO_PROMISED, async () => {
+      const { write, ClipboardItem } = noPromised;
+      const never = new Promise(() => {});
+      const rejected = Promise.reject(new Error('no'));
+      rejected.catch(() => {});
+      const cases = [
+        ['a promised text', { 'text/plain': Promise.resolve('later') }, PROMISED],
+        ['a promised image', { 'image/png': Promise.resolve('app:/tmp/copy/red.png') }, PROMISED],
+        ['a promise that never settles', { 'text/plain': never }, PROMISED],
+        ['a promise that rejects', { 'text/plain': rejected }, PROMISED],
+      ];
+      for (const [why, item, refusal] of cases) {
+        sent.length = 0;
+        const a = said(write([new ClipboardItem({ 'text/plain': `A before ${why}` })]));
         const b = said(write([new ClipboardItem(item)]));
         const early = await Promise.race([b, new Promise((r) => setTimeout(() => r('pending'), 0))]);
         expect([why, early]).toEqual([why, refusal]);
@@ -214,11 +241,14 @@ test('a bake that knows its target answers the precondition itself and never ask
   });
 });
 
-test('a bake serving several hosts asks writeSupportSync when write is called, and writes what the answer admits', async () => {
-  await withSync(() => ({ types: ['text/plain', 'text/html', 'image/png'], promised: true }), async (asked) => {
+test('a bake serving several hosts asks writeSupportSync and writeOrder when write is called, and writes what the answer admits', async () => {
+  await withSync((b) => b.sync === 'writeOrder' ? { error: 'NotSupportedError' } : ANDROID, async (asked) => {
     const { write, ClipboardItem } = await load(null);
     expect(await said(write([new ClipboardItem({ 'text/plain': Promise.resolve('later') })]))).toBe('ok');
-    expect(asked).toEqual([{ extension: 'clipboard', sync: 'writeSupportSync', args: {} }]);
+    expect(asked).toEqual([
+      { extension: 'clipboard', sync: 'writeSupportSync', args: {} },
+      { extension: 'clipboard', sync: 'writeOrder', args: { waiting: true, paths: [] } },
+    ]);
     expect(sent.map((s) => s.args.data)).toEqual([[{ 'text/plain': 'later' }]]);
   });
 });
@@ -243,6 +273,7 @@ test('a bake serving several hosts refuses nothing where the host has no synchro
 });
 
 test('a bake serving several hosts fails closed where it cannot ask the host, or the answer is no answer', async () => {
+  const noPromised = await loadWith(withSubstitute({ targets: { android: ANDROID_NO_PROMISED } }), null);
   const failures = [
     ['outside an answer', () => { throw new Error('native call outside an answer'); }],
     ['an error answer', () => ({ error: 'NotSupportedError' })],
@@ -250,13 +281,13 @@ test('a bake serving several hosts fails closed where it cannot ask the host, or
   ];
   for (const [why, answer] of failures) {
     await withSync(answer, async () => {
-      const { write, ClipboardItem } = await load(null);
+      const { write, ClipboardItem } = noPromised;
       const promised = await said(write([new ClipboardItem({ 'text/plain': Promise.resolve('later') })]));
       expect([why, promised.startsWith(`${PROMISED} (a development build serving several hosts could not ask this one: `)]).toEqual([why, true]);
-      const png = await said(write([new ClipboardItem({ 'image/png': 'app:/x.png' })]));
-      expect([why, png.startsWith(`${PNG} (a development build`)]).toEqual([why, true]);
-      // Resolved text is admitted by every answer of the source's implementation targets (Android's).
-      expect([why, await said(write([new ClipboardItem({ 'text/plain': 'now' })]))]).toEqual([why, 'ok']);
+      const jpeg = await said(write([new ClipboardItem({ 'image/jpeg': 'app:/x.jpg' })]));
+      expect([why, jpeg.startsWith(`${JPEG} (a development build`)]).toEqual([why, true]);
+      // Resolved text and PNG are admitted by every answer of the source's implementation targets (Android's).
+      expect([why, await said(write([new ClipboardItem({ 'text/plain': 'now', 'image/png': 'app:/x.png' })]))]).toEqual([why, 'ok']);
     });
   }
 });
@@ -279,8 +310,9 @@ test('the generator accepts a precondition only where the Contract check does: a
 });
 
 test("only the door's own refusal means a host without a synchronous call; another error that holds its words fails closed", async () => {
+  const noPromised = await loadWith(withSubstitute({ targets: { android: ANDROID_NO_PROMISED } }), null);
   const promised = async () => {
-    const { write, ClipboardItem } = await load(null);
+    const { write, ClipboardItem } = noPromised;
     return said(write([new ClipboardItem({ 'text/plain': Promise.resolve('later') })]));
   };
   await withSync(() => { throw new Error('a wrapped failure: NotSupportedError: no app native module is installed for native.call (retry)'); }, async () => {
@@ -293,16 +325,16 @@ test('every type of the call is checked before any value is asked for its then',
     for (const target of ['android', null]) {
       const { write, ClipboardItem } = await load(target);
       const thenable = { get then() { throw new Error('then was read'); } };
-      expect(await said(write([new ClipboardItem({ 'text/plain': thenable, 'image/png': 'app:/x.png' })]))).toBe(PNG);
+      expect(await said(write([new ClipboardItem({ 'text/plain': thenable, 'image/jpeg': 'app:/x.jpg' })]))).toBe(JPEG);
     }
   });
 });
 
-test('a failed ask in a bake serving several hosts still admits resolved HTML: the closed answer is the Android answer', async () => {
+test('a failed ask in a bake serving several hosts still admits resolved HTML and PNG: the closed answer is the Android answer', async () => {
   await withSync(() => { throw new Error('native call outside an answer'); }, async () => {
     const { write, ClipboardItem } = await load(null);
-    expect(await said(write([new ClipboardItem({ 'text/html': '<b>now</b>', 'text/plain': 'now' })]))).toBe('ok');
-    expect(sent.map((s) => s.args.data)).toEqual([[{ 'text/html': '<b>now</b>', 'text/plain': 'now' }]]);
+    expect(await said(write([new ClipboardItem({ 'text/html': '<b>now</b>', 'text/plain': 'now', 'image/png': 'app:/x.png' })]))).toBe('ok');
+    expect(sent.map((s) => s.args.data)).toEqual([[{ 'text/html': '<b>now</b>', 'text/plain': 'now', 'image/png': 'app:/x.png' }]]);
   });
 });
 
@@ -387,3 +419,75 @@ test('a precondition source with no implementation targets, or an empty synchron
     for (const [why, broken] of [['empty implementationTargets', noTargets], ['an empty sync name', emptySync]])
       expect(() => moduleBinding('@exact/clipboard', broken, implementations, () => [], {}, target), `${target}: ${why}`).toThrow(/precondition/);
 });
+
+for (const target of ['android', null]) {
+  test(`${target ?? 'targetless bake'}: Android writeOrder reserves tickets, skips refused/unadmitted calls without superseding, and aborts promise-never on sequence advance`, async () => {
+    let seq = 0;
+    let skipNext = false;
+    const watchers = new Map();
+    const prevWatch = globalThis.__exact_sequence_watch;
+    globalThis.__exact_sequence_watch = (key, fn) => {
+      if (!watchers.has(key)) watchers.set(key, new Set());
+      watchers.get(key).add(fn);
+      return () => { watchers.get(key)?.delete(fn); };
+    };
+    const advanceExternal = () => {
+      seq++;
+      const latest = String(seq);
+      for (const fn of [...(watchers.get('clipboard:write') ?? [])]) fn(latest);
+      return latest;
+    };
+    try {
+      await withSync((b) => {
+        if (b.sync === 'writeSupportSync') return ANDROID;
+        if (b.sync === 'writeOrder') {
+          if (b.args?.order) return { current: b.args.order === String(seq) };
+          if (skipNext) { skipNext = false; return { skip: true }; }
+          seq++;
+          return { order: String(seq) };
+        }
+        return { error: 'NotSupportedError' };
+      }, async () => {
+        const { write, writeText, ClipboardItem } = await load(target);
+
+        // 1. A skipped reservation (non-app origin or ungranted path) never supersedes an awaiting promised write.
+        sent.length = 0;
+        let resolveFirst;
+        const first = said(write([new ClipboardItem({ 'text/plain': new Promise((r) => { resolveFirst = r; }) })]));
+        const firstSeq = seq;
+        skipNext = true;
+        const skipped = said(writeText('from-tool'));
+        expect(await skipped).toBe('ok');
+        expect(seq).toBe(firstSeq);
+        // Empty write and multi-item write also skip reservation and never supersede.
+        expect(await said(write([]))).toBe('ok');
+        expect(await said(write([new ClipboardItem({ 'text/plain': 'a' }), new ClipboardItem({ 'text/plain': 'b' })]))).toBe('ok');
+        expect(seq).toBe(firstSeq);
+        resolveFirst('first-landed');
+        expect(await first).toBe('ok');
+        expect(sent.at(-1).args['exact:clipboardOrder']).toBe(String(firstSeq));
+        expect(sent.at(-1).args.data).toEqual([{ 'text/plain': 'first-landed' }]);
+
+        // 2. External sequence advance (native Copy/Cut or copyText) immediately rejects a never-settling promised write.
+        sent.length = 0;
+        const stuck = said(write([new ClipboardItem({ 'text/plain': new Promise(() => {}) })]));
+        advanceExternal();
+        const aborted = await Promise.race([stuck, new Promise((r) => setTimeout(() => r('hung'), 20))]);
+        expect(aborted).toBe('AbortError: clipboard.write: a later call superseded it');
+        expect(sent).toEqual([]);
+
+        // 3. Even if no watcher fired, writeOrder({ order }) returning current=false rejects before sending.
+        sent.length = 0;
+        let resolveLate;
+        const late = said(write([new ClipboardItem({ 'text/plain': new Promise((r) => { resolveLate = r; }) })]));
+        seq++; // advance without firing watcher
+        resolveLate('too-late');
+        expect(await late).toBe('AbortError: clipboard.write: a later call superseded it');
+        expect(sent).toEqual([]);
+      });
+    } finally {
+      if (prevWatch === undefined) delete globalThis.__exact_sequence_watch;
+      else globalThis.__exact_sequence_watch = prevWatch;
+    }
+  });
+}

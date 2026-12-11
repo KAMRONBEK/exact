@@ -268,7 +268,10 @@ fn part<'i>(p: &mut Parser<'i>, depth: u8, names: bool) -> (Result<Part<'i>, Fai
             Ok(Token::Function(name)) => {
                 let name = name.to_ascii_lowercase();
                 if depth >= MAX_DEPTH {
-                    let _ = p.parse_nested_block(|p| Ok::<_, ParseError<()>>(drained(p, ())));
+                    let _ = p.parse_nested_block(|p| {
+                        drained(p, ());
+                        Ok::<_, ParseError<()>>(())
+                    });
                     Err(Fail::Unmade)
                 } else {
                     let inner = p.parse_nested_block(|p| {

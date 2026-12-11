@@ -3,6 +3,7 @@ import UIKit
 import XCTest
 @testable import ExactKit
 @testable import ExactFlights
+@testable import ExactGroupedLists
 @testable import ExactNavigation
 
 /// LLP 1013.004 D1, D3: across UIKit's push, the name both routes hold once
@@ -744,6 +745,210 @@ final class RouteFlightsIOSTests: XCTestCase {
         p.press(try requireNode("flight-cut-close").id)
         waitUntil { host.presentedViewController == nil && p.modalHost.controllers.isEmpty && !p.modalHost.inTransition && p.flights.isEmpty }
         XCTAssertNil(host.presentedViewController)
+    }
+
+    /// LLP 1013.004 review fixes:
+    /// 1. `draws` finds a shared element already lifted into an in-page flight (whose slot is hidden).
+    /// 2. A hold taken for a pop whose stack write is deferred past the next main-queue turn, then performed
+    ///    unanimated, releases its held views and picture immediately instead of keeping them until the next transition.
+    /// 3. The first animated transition consumes only its own leaving route's holds, preserving a second
+    ///    dismissal's holds recorded in the same batch.
+    /// 4. When every held destination is gone, `crossFlights` does not re-pair against live routes and fly to a new duplicate.
+    func testRouteFlightReviewFixesInPageFlightDeferredPopConcurrentHoldsAndGoneDestinations() throws {
+        let p = Presenter()
+        let scene = UIApplication.shared.connectedScenes.first as? UIWindowScene
+        window = scene.map { UIWindow(windowScene: $0) } ?? UIWindow(frame: CGRect(x: 0, y: 0, width: 400, height: 800))
+        window.frame = CGRect(x: 0, y: 0, width: 400, height: 800)
+        window.addSubview(p.viewport)
+
+        func node(_ id: Int, _ name: String?) -> [String: Any] {
+            var props: [String: Any] = ["testId": "rf\(id)"]
+            if let name { props["sharedElement"] = name }
+            return ["op": "create", "id": id, "kind": "view", "props": props]
+        }
+        func frame(_ id: Int, _ y: Double, _ h: Double) -> [String: Any] {
+            ["op": "frame", "id": id, "x": 0.0, "y": y, "w": 200.0, "h": h]
+        }
+        p.apply(wireBatch([
+            node(1, nil), node(2, "hero"), node(10, "hero-source"),
+            node(5, nil), node(6, "hero"),
+            node(20, nil), node(21, "sheet-card"),
+            node(30, nil), node(31, "sheet-card"),
+            ["op": "children", "id": 1, "ids": [2, 10]],
+            ["op": "children", "id": 5, "ids": [6]],
+            ["op": "children", "id": 20, "ids": [21]],
+            ["op": "children", "id": 30, "ids": [31]],
+            ["op": "roots", "ids": [1, 5, 20, 30]],
+            frame(1, 0, 800), frame(2, 100, 80), frame(10, 10, 60),
+            frame(5, 0, 800), frame(6, 0, 240),
+            frame(20, 0, 800), frame(21, 50, 100),
+            frame(30, 0, 800), frame(31, 300, 100),
+        ]))
+
+        let list = RouteController(try XCTUnwrap(p.views[1]))
+        let detail = RouteController(try XCTUnwrap(p.views[5]))
+        let nav = UINavigationController(rootViewController: list)
+        let delegate = Delegate()
+        nav.delegate = delegate
+        window.rootViewController = nav
+        window.makeKeyAndVisible()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.08))
+
+        // 1. A name already lifted into an in-page flight (slot.isHidden == true) is still found by `draws`.
+        p.apply(wireBatch([
+            ["op": "flight", "id": 2, "from": 10],
+            ["op": "present", "id": 2, "property": "flight", "x": 0.5, "y": 0.0, "w": 0.0, "h": 0.0],
+        ]))
+        let hero = try XCTUnwrap(p.views[2])
+        let slot = try XCTUnwrap(p.flights[2]?.slot)
+        XCTAssertTrue(slot.isHidden, "in-page liftFlight hides slot")
+        XCTAssertTrue(hero.superview is FlightClip, "hero is lifted into an in-page flight")
+        p.holdFlights(leaving: list.view, arriving: detail.view, zoom: nil)
+        let heldInPage = try XCTUnwrap((p.flightHost as? BuiltInFlights)?.holds[ObjectIdentifier(hero)],
+                                       "draws must find a node lifted into an in-page flight")
+        XCTAssertTrue(heldInPage.to === p.views[6])
+        p.flightHost.land(2)
+        p.dropHeldFlights(leaving: list.view)
+
+        // 2. Hold for a pop whose stack write is deferred past the next main-queue turn, then runs unanimated,
+        // releases its held views and picture immediately.
+        nav.pushViewController(detail, animated: false)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.08))
+        p.holdFlights(leaving: detail.view, arriving: list.view, zoom: nil)
+        XCTAssertEqual((p.flightHost as? BuiltInFlights)?.holds.count, 1)
+        // Defer past two main-queue turns while `detail` is still in window: hold stays alive until pop.
+        waitForMainQueue()
+        waitForMainQueue()
+        XCTAssertEqual((p.flightHost as? BuiltInFlights)?.holds.count, 1, "hold survives deferred turns while detail stays on screen")
+        XCTAssertTrue(p.navigationHost.writeStack([list], in: nav, animated: false))
+        XCTAssertEqual((p.flightHost as? BuiltInFlights)?.holds.count, 0,
+                       "unanimated deferred pop must drop its held views and picture immediately")
+
+        // 3. First animated transition clears only its own holds, keeping a second dismissal's holds from the same batch.
+        nav.pushViewController(detail, animated: false)
+        let modalBase = UIViewController(), modalTop = UIViewController()
+        modalBase.view.addSubview(try XCTUnwrap(p.views[30]))
+        modalTop.view.addSubview(try XCTUnwrap(p.views[20]))
+        let modalWindow = scene.map { UIWindow(windowScene: $0) } ?? UIWindow(frame: CGRect(x: 0, y: 0, width: 400, height: 800))
+        modalWindow.frame = CGRect(x: 0, y: 0, width: 400, height: 800)
+        let modalNav = UINavigationController(rootViewController: modalBase)
+        modalWindow.rootViewController = modalNav
+        modalWindow.makeKeyAndVisible()
+        defer { modalWindow.isHidden = true }
+        modalNav.pushViewController(modalTop, animated: false)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.08))
+
+        // Same-batch holds for two distinct dismissals: modalTop -> modalBase AND detail -> list.
+        p.holdFlights(leaving: modalTop.view, arriving: modalBase.view, zoom: nil)
+        p.holdFlights(leaving: detail.view, arriving: list.view, zoom: nil)
+        let detailHero = try XCTUnwrap(p.views[6]), modalCard = try XCTUnwrap(p.views[21])
+        XCTAssertNotNil((p.flightHost as? BuiltInFlights)?.holds[ObjectIdentifier(modalCard)])
+        XCTAssertNotNil((p.flightHost as? BuiltInFlights)?.holds[ObjectIdentifier(detailHero)])
+
+        // Start first animated transition (modalTop -> modalBase): consumes modalTop's hold only.
+        let modalDelegate = Delegate()
+        var modalCrossed = false
+        modalDelegate.willShow = { mnav in
+            guard let coord = mnav.transitionCoordinator else { return }
+            modalCrossed = p.crossFlights(coord, leaving: modalTop.view, arriving: modalBase.view, zoom: nil)
+        }
+        modalNav.delegate = modalDelegate
+        modalNav.popViewController(animated: true)
+        waitFor("first animated transition starts") { modalCrossed }
+        XCTAssertNil((p.flightHost as? BuiltInFlights)?.holds[ObjectIdentifier(modalCard)], "first transition consumed its own hold")
+        XCTAssertNotNil((p.flightHost as? BuiltInFlights)?.holds[ObjectIdentifier(detailHero)],
+                        "first animated transition must preserve a second dismissal's hold from the same batch")
+        waitFor("first transition settles") { modalNav.transitionCoordinator == nil }
+        modalDelegate.willShow = nil
+
+        // Second animated transition (detail -> list) still finds and flies its held pair.
+        var detailCrossed = false
+        delegate.willShow = { dnav in
+            guard let coord = dnav.transitionCoordinator else { return }
+            detailCrossed = p.crossFlights(coord, leaving: detail.view, arriving: list.view, zoom: nil)
+        }
+        nav.popViewController(animated: true)
+        waitFor("second animated transition uses its preserved hold") { detailCrossed }
+        XCTAssertEqual(p.flights.keys.sorted(), [2])
+        waitFor("second transition settles") { nav.transitionCoordinator == nil && p.flights.isEmpty }
+        delegate.willShow = nil
+
+        // 4. When every held destination is gone, `crossFlights` must not re-pair and fly to a new duplicate.
+        nav.pushViewController(detail, animated: false)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.08))
+        p.holdFlights(leaving: detail.view, arriving: list.view, zoom: nil)
+        XCTAssertEqual((p.flightHost as? BuiltInFlights)?.holds.count, 1)
+        // Destroy held destination (id 2) and mount a brand-new duplicate with the same `sharedElement = "hero"` (id 99).
+        p.views[2]?.removeFromSuperview()
+        p.views.removeValue(forKey: 2)
+        p.apply(wireBatch([
+            node(99, "hero"),
+            ["op": "children", "id": 1, "ids": [10, 99]],
+            frame(99, 260, 80),
+        ]))
+        var duplicateCrossed = true
+        var sawWillShow = false
+        delegate.willShow = { dnav in
+            guard let coord = dnav.transitionCoordinator else { return }
+            duplicateCrossed = p.crossFlights(coord, leaving: detail.view, arriving: list.view, zoom: nil)
+            sawWillShow = true
+        }
+        nav.popViewController(animated: true)
+        waitFor("pop with gone destination invokes willShow") { sawWillShow }
+        XCTAssertFalse(duplicateCrossed, "when every held destination is gone, crossFlights must not re-pair to a new duplicate")
+        XCTAssertTrue(p.flights.isEmpty, "nothing should fly to the new duplicate node 99")
+        XCTAssertEqual((p.flightHost as? BuiltInFlights)?.holds.count, 0, "consumed hold cleared")
+        waitFor("pop finishes") { nav.transitionCoordinator == nil }
+    }
+
+    /// A zoom source or landing lookup (`zoomNode`) lays out a grouped list inside the route that
+    /// still needs layout so a custom row changed while its route was covered sits in its cell
+    /// instead of under its hidden section.
+    func testZoomNodeMaterializesGroupedListNeedingLayout() throws {
+        ExactGroupedLists.install()
+        let p = Presenter()
+        let model = GroupedListModel(style: "inset-grouped", sections: [
+            .init(view: 2, header: nil, footer: nil, rows: [.init(view: 10, custom: true)]),
+        ])
+        let groupedHost = try XCTUnwrap(p.groupedLists as? GroupedListHost)
+        groupedHost.model = { id in id == 1 ? model : nil }
+        let offscreen = UIView(frame: CGRect(x: 0, y: 0, width: 390, height: 600))
+        p.apply(wireBatch([
+            ["op": "create", "id": 100, "kind": "view", "props": ["navigationKey": "list"]],
+            ["op": "create", "id": 1, "kind": "list", "props": ["listStyle": "inset-grouped"], "style": ["overflow_y": "scroll"]],
+            ["op": "create", "id": 2, "kind": "view", "props": ["semanticTag": "section"]],
+            ["op": "create", "id": 10, "kind": "view", "props": ["id": "photo-row"]],
+            ["op": "children", "id": 100, "ids": [1]],
+            ["op": "children", "id": 1, "ids": [2]],
+            ["op": "children", "id": 2, "ids": [10]],
+            ["op": "roots", "ids": [100]],
+            ["op": "frame", "id": 100, "x": 0.0, "y": 0.0, "w": 390.0, "h": 600.0],
+            ["op": "frame", "id": 1, "x": 0.0, "y": 0.0, "w": 390.0, "h": 600.0],
+            ["op": "frame", "id": 2, "x": 0.0, "y": 0.0, "w": 390.0, "h": 80.0],
+            ["op": "frame", "id": 10, "x": 0.0, "y": 0.0, "w": 390.0, "h": 80.0],
+        ]))
+        let route = try XCTUnwrap(p.views[100]), section = try XCTUnwrap(p.views[2]), row = try XCTUnwrap(p.views[10])
+        offscreen.addSubview(route)
+        let scroller = try XCTUnwrap(p.groupedLists?.scroller(for: 10), "grouped list owns the custom row")
+        XCTAssertTrue(section.isHidden, "authored section is hidden while the grouped list draws")
+        XCTAssertTrue(row.isDescendant(of: section), "out of a window, the custom row stays at home under its hidden section")
+
+        // Return the route to a window without running a layout pass first, as UIKit may do when
+        // asking the zoom transition's sourceViewProvider on pop/dismiss.
+        let scene = UIApplication.shared.connectedScenes.first as? UIWindowScene
+        window = scene.map { UIWindow(windowScene: $0) } ?? UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 600))
+        window.frame = CGRect(x: 0, y: 0, width: 390, height: 600)
+        window.rootViewController = UIViewController()
+        window.makeKeyAndVisible()
+        window.rootViewController?.view.addSubview(route)
+        scroller.setNeedsLayout()
+        XCTAssertTrue(scroller.layer.needsLayout())
+
+        let found = p.zoomNode(named: "photo-row", in: route, includeRoot: true)
+        XCTAssertTrue(found === row)
+        XCTAssertFalse(scroller.layer.needsLayout(), "zoomNode laid out the grouped list needing layout")
+        XCTAssertFalse(row.isDescendant(of: section), "the custom row moved out of its hidden section into its cell")
+        XCTAssertTrue(row.isDescendant(of: scroller), "the custom row sits inside the grouped list's collection view")
     }
 }
 #endif

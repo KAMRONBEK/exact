@@ -37,6 +37,23 @@ pub(crate) enum Announced {
 // A declaration's hold applies only after the runner takes the announcements.
 const EMITTED_MAX: usize = 256;
 
+/// Control prefixes a native module sends through [`super::Native::changed`].
+const CONTROL_WORDS: [&str; 8] = [
+    super::modules::EMITTED,
+    super::wakes::EXPIRED,
+    super::wakes::TOLD,
+    super::modules::CHOSEN,
+    super::modules::HYDRATED,
+    super::modules::STATED,
+    super::modules::CLAIMED,
+    super::modules::SEQUENCE,
+];
+
+/// Whether `topic` is one of a module's control words rather than a resource topic.
+fn is_control_word(topic: &str) -> bool {
+    CONTROL_WORDS.iter().any(|prefix| topic.starts_with(prefix))
+}
+
 #[derive(Default)]
 struct AnnouncementBatch {
     items: Vec<Announced>,
@@ -51,9 +68,23 @@ fn emitted(item: &Announced) -> bool {
 
 impl AnnouncementBatch {
     fn push_native(&mut self, topic: &str, received_ms: Option<f64>) {
-        if (self.items.iter()).any(
-            |item| matches!(item, Announced::Native(t, _) | Announced::Word(t, _) if t == topic),
-        ) {
+        // Control words such as `exact-state:` carry no sequence number and apply
+        // in order, so coalesce a word only with the entry immediately before it
+        // (skipping a trailing `Owed` marker); plain topics deduplicate across the batch.
+        let duplicate = if is_control_word(topic) {
+            self.items
+                .iter()
+                .rev()
+                .find(|item| !matches!(item, Announced::Owed))
+                .is_some_and(|item| {
+                    matches!(item, Announced::Native(t, _) | Announced::Word(t, _) if t == topic)
+                })
+        } else {
+            self.items.iter().any(|item| {
+                matches!(item, Announced::Native(t, _) | Announced::Word(t, _) if t == topic)
+            })
+        };
+        if duplicate {
             return;
         }
         if topic.starts_with(super::modules::EMITTED) {
@@ -857,6 +888,9 @@ impl<D: DataSource> Runner<D> {
         }
         let (events, error) = self.deliver_module_events();
         receipts.extend(events);
+        if error.is_some() && !self.poisoned {
+            self.announced.put_back(Vec::new());
+        }
         (receipts, error)
     }
 
@@ -866,15 +900,6 @@ impl<D: DataSource> Runner<D> {
         receipts: &mut Vec<CommitReceipt>,
         mark: Option<FocusMark>,
     ) -> Result<(), RunnerError> {
-        let said = [
-            super::modules::EMITTED,
-            super::wakes::EXPIRED,
-            super::wakes::TOLD,
-            super::modules::CHOSEN,
-            super::modules::HYDRATED,
-            super::modules::STATED,
-            super::modules::CLAIMED,
-        ];
         let mut changed = Vec::new();
         while let Some(item) = items.pop_front() {
             if matches!(item, Announced::Source(_) | Announced::Word(..)) {
@@ -894,7 +919,7 @@ impl<D: DataSource> Runner<D> {
                 Announced::Topic(_) | Announced::Owed => {}
                 Announced::Native(raw, at) => {
                     for topic in self.declaration_topics(vec![raw]).into_iter().rev() {
-                        items.push_front(if said.iter().any(|p| topic.starts_with(p)) {
+                        items.push_front(if is_control_word(&topic) {
                             Announced::Word(topic, at)
                         } else {
                             Announced::Topic(topic)
@@ -955,8 +980,20 @@ impl<D: DataSource> Runner<D> {
         } else if let Some(claim) = topic.strip_prefix(super::modules::CLAIMED) {
             // A foreground-service claim under the agent (LLP 1133.033 D21).
             self.foreground_service_told(claim);
+        } else if let Some(seq) = topic.strip_prefix(super::modules::SEQUENCE) {
+            // A host-ordered sequence advanced outside data code (LLP 1133.006 D2):
+            // wake any awaiting promised call so it rejects AbortError without hanging.
+            if let Some((key, order)) = seq.rsplit_once(':') {
+                self.data.sequence_advanced(key, order);
+            }
         }
         Ok(())
+    }
+
+    /// Notify the data source that host-ordered sequence `key` advanced to `order`
+    /// (LLP 1133.006 D2), returning whether an awaiting call was superseded.
+    pub fn sequence_advanced(&mut self, key: &str, order: &str) -> bool {
+        self.data.sequence_advanced(key, order)
     }
 
     /// Refresh the watchers of `topics`, announced together, in one commit,
@@ -996,6 +1033,9 @@ impl<D: DataSource> Runner<D> {
         let mut which = Vec::new();
         let mut waiting = Vec::new();
         for i in 0..self.resources.len() {
+            if self.member(i).is_some_and(|m| m.gone) {
+                continue;
+            }
             let watching = &self.resources[i].watching;
             let (name, reads) = match change {
                 ResourceChange::Topic(topic) => (topic, watching.iter().any(|t| t == topic)),
@@ -1062,9 +1102,9 @@ impl<D: DataSource> Runner<D> {
         // A refusal of a scripted answer's commit fails its readers and lets
         // go the asks it superseded (`Runner::commit_asks`): no reply can end
         // them, so they would otherwise stay pending.
-        if answered {
+        let owed: Vec<usize> = if answered {
             let settled = self.settled.as_ref();
-            let owed: Vec<usize> = which
+            which
                 .iter()
                 .copied()
                 .filter(|&i| {
@@ -1077,11 +1117,15 @@ impl<D: DataSource> Runner<D> {
                             settled.and_then(|s| s.resource_args(i)).unwrap_or(&[]),
                         )
                 })
-                .collect();
-            self.owe(&owed);
-        }
+                .collect()
+        } else {
+            Vec::new()
+        };
         // Each reader asks again under its own last ask's origin (LLP 1133.002 D12).
-        self.reasking(|r| r.commit_asks(which, "changed", None, &waiting).map(Some))
+        self.reasking(|r| {
+            r.commit_asks(which, "changed", None, &waiting, &owed)
+                .map(Some)
+        })
     }
 
     pub(super) fn time_answer(&self, i: usize) -> Result<Value, DataError> {
@@ -1173,5 +1217,72 @@ mod tests {
             .map(|(_, dropped)| dropped)
             .collect();
         assert_eq!(drops, ["2 emitted events"]);
+    }
+
+    #[test]
+    fn control_words_coalesce_only_with_immediately_preceding_entry() {
+        let state_on = format!(
+            r#"{}{{"extension":"cam","state":{{"active":true}}}}"#,
+            super::super::modules::STATED
+        );
+        let state_off = format!(
+            r#"{}{{"extension":"cam","state":{{"active":false}}}}"#,
+            super::super::modules::STATED
+        );
+
+        // Back-to-back duplicates coalesce, while `on -> off -> on` preserves all three.
+        let mut batch = AnnouncementBatch::default();
+        batch.push_native(&state_on, None);
+        batch.push_native(&state_on, None);
+        batch.push_native(&state_off, None);
+        batch.push_native(&state_off, None);
+        batch.push_native(&state_on, None);
+        assert_eq!(batch.items.len(), 3);
+
+        // A trailing `Owed` marker does not prevent coalescing an adjacent repeat,
+        // nor hide an intervening change before a repeated word.
+        let queue = AnnouncedQueue::default();
+        queue.put_back(vec![Announced::Word(state_on.clone(), None)]);
+        queue.push_native(&state_on);
+        assert_eq!(queue.queue.lock().unwrap().items.len(), 2); // [Word(on), Owed]
+        queue.push_native(&state_off);
+        queue.push_native(&state_on);
+        assert_eq!(queue.queue.lock().unwrap().items.len(), 4); // [Word(on), Owed, Native(off), Native(on)]
+
+        // End-to-end through Runner::apply_announced with linked modules:
+        // `on -> on -> off -> on` leaves `active: true`.
+        let mut b = exact_plan::builder::PlanBuilder::new(exact_kernel::SCHEMA_DIGEST, 1);
+        let mut noop = exact_plan::asm::Asm::new();
+        noop.simple(exact_plan::Opcode::Unit)
+            .simple(exact_plan::Opcode::Return);
+        let noop_code = b.code(noop);
+        let tick = b.action("tick", &[], &[], noop_code);
+        b.module_event(("cam", "@fixture/cam"), "tick", tick, "emitted", 8, 0);
+        b.node(
+            exact_kernel::NodeType::View as u8,
+            None,
+            None,
+            0,
+            &[],
+            &[],
+            None,
+        );
+        let mut runner = Runner::boot(
+            b.finish().unwrap(),
+            (),
+            Kernel::with_monospace(),
+            Default::default(),
+            "/",
+        )
+        .unwrap();
+        runner.listen(Arc::new(|| {}));
+        let native = runner.native_slot();
+        native.changed(&state_on);
+        native.changed(&state_on);
+        native.changed(&state_off);
+        native.changed(&state_on);
+        assert!(runner.apply_announced().1.is_none());
+        let disclosed = runner.disclosed_json("cam").expect("disclosed state");
+        assert_eq!(disclosed["active"], serde_json::json!(true));
     }
 }

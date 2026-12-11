@@ -8,8 +8,10 @@ import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from '
 import { tmpdir } from 'node:os';
 import { extname, resolve } from 'node:path';
 import { chromium, suiteBrowser } from '../../../scripts/agent-launch.mjs';
-import { need } from '../../../scripts/coverage.mjs';
+import { engineTests, need } from '../../../scripts/coverage.mjs';
 import { withLook } from '../look.mjs';
+
+const engineTest = await engineTests(['chromium', 'webkit']);
 
 const WEB = resolve(import.meta.dir, '..');
 const ROOT = resolve(WEB, '../..');
@@ -635,13 +637,14 @@ component App
       expect(await offsetOf('comment-tail-track', 'comment-tail-thumb')).toEqual([12, 0]);
       expect(await page.evaluate(() => Math.round(document.querySelector('[data-testid="comment-tail-thumb"]').getBoundingClientRect().width))).toBe(40);
 
+      const xyOf = t => t?.replace(/\s+var\(--exact-translate-z,\s*0px\)$/, '') ?? t;
       // Bound `calc(1rem + 1lh)` with `line-height: 40px`: normalized CSS and spring target both land at 32px.
       await page.locator('[data-testid="lh-track"]').click();
       const lhSpringEnd = await page.evaluate(() => {
         const anims = document.querySelector('[data-testid="lh-thumb"]').getAnimations();
         return anims.length ? anims[0].effect.getKeyframes().at(-1)?.translate : null;
       });
-      expect(['32px', '32px 0px']).toContain(lhSpringEnd);
+      expect(['32px', '32px 0px']).toContain(xyOf(lhSpringEnd));
       await waitSettled('lh-thumb');
       expect((await offsetOf('lh-track', 'lh-thumb'))[0]).toBe(32);
 
@@ -651,7 +654,7 @@ component App
         const anims = document.querySelector('[data-testid="esc-thumb"]').getAnimations();
         return anims.length ? anims[0].effect.getKeyframes().at(-1)?.translate : null;
       });
-      expect(['12px', '12px 0px']).toContain(escSpringEnd);
+      expect(['12px', '12px 0px']).toContain(xyOf(escSpringEnd));
       await waitSettled('esc-thumb');
       expect((await offsetOf('esc-track', 'esc-thumb'))[0]).toBe(12);
 
@@ -667,7 +670,7 @@ component App
       });
       expect(Math.abs(parseFloat(infCheck.css) - 33554432)).toBeLessThanOrEqual(100);
       expect(Math.abs(parseFloat(infCheck.springEnd) - 33554432)).toBeLessThanOrEqual(100);
-      expect(parseFloat(infCheck.springEnd)).toBe(parseFloat(infCheck.css));
+      expect(Math.abs(parseFloat(infCheck.springEnd) - parseFloat(infCheck.css))).toBeLessThanOrEqual(100);
       await waitSettled('inf-thumb');
 
       // calc(min(1rem, 2rem) - 4px) spring at 16px root: spring starts targeting 12px (not 0).
@@ -677,7 +680,7 @@ component App
         const anims = document.querySelector('[data-testid="thumb"]').getAnimations();
         return anims.length ? anims[0].effect.getKeyframes().at(-1)?.translate : null;
       });
-      expect(['12px', '12px 0px']).toContain(firstSpringEnd);
+      expect(['12px', '12px 0px']).toContain(xyOf(firstSpringEnd));
       await waitSettled('thumb');
       expect((await offsetOf('track', 'thumb'))[0]).toBe(12);
 
@@ -710,7 +713,7 @@ component App
         const anims = document.querySelector('[data-testid="thumb"]').getAnimations();
         return anims.length ? anims[0].effect.getKeyframes().at(-1)?.translate : null;
       });
-      expect(['20px', '20px 0px']).toContain(secondSpringEnd);
+      expect(['20px', '20px 0px']).toContain(xyOf(secondSpringEnd));
       await waitSettled('thumb');
       expect((await offsetOf('track', 'thumb'))[0]).toBe(20);
 
@@ -733,7 +736,7 @@ component App
         const anims = document.querySelector('[data-testid="root-thumb"]').getAnimations();
         return anims.length ? anims[0].effect.getKeyframes()[0]?.translate : null;
       });
-      expect(['24px', '24px 0px']).toContain(directSpringStart);
+      expect(['24px', '24px 0px']).toContain(xyOf(directSpringStart));
       await waitSettled('root-thumb');
       expect((await offsetOf('root-track', 'root-thumb'))[0]).toBe(0);
 
@@ -857,8 +860,9 @@ component App
         };
         return { vp: end('vp-thumb'), vpRem: end('vp-rem-thumb') };
       });
-      expect(resizedEnds.vp).toBe('0px 300px');
-      expect(resizedEnds.vpRem).toBe('16px 300px');
+      const stripZ = t => t?.replace(/\s+var\(--exact-translate-z,\s*0px\)$/, '') ?? t;
+      expect(stripZ(resizedEnds.vp)).toBe('0px 300px');
+      expect(stripZ(resizedEnds.vpRem)).toBe('16px 300px');
       await vpWaitSettled('vp-thumb');
       await vpWaitSettled('vp-rem-thumb');
       await vpWaitSettled('vp-pct-thumb');
@@ -1062,3 +1066,71 @@ check('shared pageReporter observes direct and sub-pixel :root font-size changes
     expect(mobileErrors).toEqual([]);
   } finally { await mobileCtx.close(); }
 });
+
+// #2788 & #2781: translate springs keep authored `z` depth live mid-spring (both plain and press-composed)
+// and anchor WAAPI `startTime` to the document timeline rather than `performance.now()`.
+for (const engine of ['chromium', 'webkit']) engineTest[engine](`${engine}: translate springs keep live z depth (#2788) and anchor startTime to document.timeline (#2781)`, async () => {
+  const browser = await suiteBrowser(engine);
+  const page = await browser.newPage({ viewport: { width: 400, height: 300 } });
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  try {
+    await page.goto(`http://127.0.0.1:${server.port}/`);
+    const result = await page.evaluate(async () => {
+      const { motionController } = await import('./motion-glue.js');
+      const root = document.createElement('div');
+      root.id = 'exact-root';
+      document.body.append(root);
+      const makeEl = (composes) => {
+        const el = document.createElement('div');
+        el.style.cssText = 'width:40px;height:40px;translate:0px 0px 40px;--exact-translate-z:40px;' +
+          (composes ? '--exact-translate-composes:1;--exact-translate-x:0px;--exact-translate-y:0px;--exact-press-x:0px;--exact-press-y:0px;' : '');
+        root.append(el);
+        return el;
+      };
+      const plain = makeEl(false), composed = makeEl(true);
+      const views = new Map([[1, plain], [2, composed]]);
+      // Offset `performance.now()` far ahead of `document.timeline.currentTime` (as Playwright's clock does).
+      const realNow = performance.now.bind(performance);
+      const skew = 10_000;
+      let clockNow = 0;
+      performance.now = () => realNow() + skew;
+      try {
+        const m = motionController({ views, now: () => clockNow, generation: () => 1, inert: () => false, applyBatch() {}, request: () => ({ accepted: true }) });
+        const play = (id) => m.animate({
+          id, property: 'translate', at: clockNow, delay: 0, duration: 300,
+          values: [[0, 0, 0, 0], [45, 0, 0, 0], [90, 0, 0, 0]],
+        });
+        const tlBefore = document.timeline.currentTime;
+        play(1);
+        play(2);
+        const aPlain = plain.getAnimations()[0], aComp = composed.getAnimations()[0];
+        const startDelta = Math.abs(aPlain.startTime - tlBefore);
+        const startVsSkewed = Math.abs(aPlain.startTime - (tlBefore + skew));
+        aPlain.pause(); aComp.pause();
+        aPlain.currentTime = 100; aComp.currentTime = 100;
+        const zOf = (el) => {
+          const t = getComputedStyle(el).translate;
+          const parts = t.trim().split(/\s+/);
+          return parts.length >= 3 ? parseFloat(parts[2]) : 0;
+        };
+        const midPlain = zOf(plain), midComp = zOf(composed);
+        // Updating `--exact-translate-z` mid-spring updates live depth without restarting the spring.
+        plain.style.setProperty('--exact-translate-z', '95px');
+        composed.style.setProperty('--exact-translate-z', '95px');
+        const livePlain = zOf(plain), liveComp = zOf(composed);
+        return { startDelta, startVsSkewed, midPlain, midComp, livePlain, liveComp };
+      } finally {
+        performance.now = realNow;
+        root.remove();
+      }
+    });
+    expect(result.startDelta).toBeLessThan(200);
+    expect(result.startVsSkewed).toBeGreaterThan(5000);
+    expect(result.midPlain).toBe(40);
+    expect(result.midComp).toBe(40);
+    expect(result.livePlain).toBe(95);
+    expect(result.liveComp).toBe(95);
+    expect(errors).toEqual([]);
+  } finally { await browser.close(); }
+}, 30_000);

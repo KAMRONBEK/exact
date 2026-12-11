@@ -466,7 +466,7 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         // seek moves when the platform gives none.
         "metadata" => AttrTarget::MediaMetadata,
         "decorations" => AttrTarget::Prop(PropId::Decorations),
-        // LLP 1045.000 D3: a Markdown node's atom kinds and faces (the
+        // LLP 1045.000 D3: a text node or textarea's atom kinds and faces (the
         // lowerer's `bind_atoms` and `bind_atom_faces` read them first).
         "atoms" => AttrTarget::Prop(PropId::Atoms),
         "atomFaces" => AttrTarget::Prop(PropId::AtomFaces),
@@ -544,6 +544,7 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         "intersect" => AttrTarget::Handler("intersect"),
         "intersect-margin" => AttrTarget::Prop(p("intersectMargin")),
         "reachend" => AttrTarget::Handler("reachend"),
+        "visiblerangechange" => AttrTarget::Handler("visiblerangechange"),
         "swiperight" | "swipeleft" | "swipe" | "swipe-direction" => swipe::attr(name)?,
         "refresh" => AttrTarget::Handler("refresh"),
         "scroll" => AttrTarget::Handler("scroll"),
@@ -713,6 +714,8 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         "autocomplete" => AttrTarget::Prop(p("autocomplete")),
         // An image's accessible name by HTML's spelling (feed F1).
         "alt" => AttrTarget::Prop(p("accessibilityLabel")),
+        // The picture a tab bar draws for an `image` in a tab's face while its tab is selected.
+        "selected-image" => AttrTarget::Prop(p("selectedImage")),
         "autocapitalize" => AttrTarget::Prop(p("autocapitalize")),
         "autocorrect" => AttrTarget::Prop(p("autocorrect")),
         "spellcheck" => AttrTarget::Prop(p("spellcheck")),

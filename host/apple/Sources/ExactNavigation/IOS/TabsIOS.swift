@@ -47,6 +47,9 @@ final class TabController: UITabBarController {
     /// Transient hook used while a declining legacy `tabContainer` offer runs to detect UIKit's
     /// first-responder rebase walk during involuntary view removal (`removeFromSuperview`).
     var onFirstResponderRebaseQuery: (() -> Void)?
+    /// The search tab whose `automaticallyActivatesSearch` was turned off in place; re-enabling
+    /// it on iOS 27's vertical rail replaces the `UISearchTab` rather than toggling back (#3326).
+    var searchTabDeactivatedID: ObjectIdentifier?
     let mark = TabMark()
     #endif
 
@@ -122,6 +125,15 @@ extension NavigationHost {
         #endif
     }
 
+    /// Whether a tab container presents as a sidebar (`mode == .tabSidebar`),
+    /// whose rows draw each tab's name; never on tvOS, which has no mode.
+    static func drawsSidebar(_ container: UITabBarController) -> Bool {
+        #if os(iOS)
+        if #available(iOS 18.0, *) { return container.mode == .tabSidebar }
+        #endif
+        return false
+    }
+
     /// The app's search tab: the first whose `rel` holds the token `search`,
     /// ASCII case-insensitively (LLP 1141.002 D1, `Kernel::root_tabs`).
     static func searchTab(_ tabs: NavigationTabs) -> Int? {
@@ -172,17 +184,23 @@ extension NavigationHost {
         autoreleasepool {
             let made = makeTabs(navs, tabs)
             builtTabs = made
+            #if os(iOS)
+            // Before the faces, which draw a sidebar's rows by their titles
+            container.mode = sidebarAdapts(tabs, unsaid: unsaid) ? .tabSidebar : .tabBar
+            #endif
+            // Read from the new container, not `tabController`, which is assigned after this build
+            let sidebar = Self.drawsSidebar(container)
             // The faces `syncItems` already wrote on each stack's item
             for (index, nav) in navs.enumerated() {
-                let spring = tabs.tabs.indices.contains(index) && TabFace(tabs.tabs[index]).springload
+                let face = tabs.tabs.indices.contains(index) ? TabFace(tabs.tabs[index]) : nil
                 #if os(iOS)
                 nav.tabBarItem.isSpringLoaded = false
                 #endif
-                writeBuiltTab(index, item: nav.tabBarItem, title: nav.title ?? "", springload: spring)
+                let title = face.map { $0.drawnTitle(glyph: nav.tabBarItem.image != nil) } ?? nav.title ?? ""
+                writeBuiltTab(index, item: nav.tabBarItem, title: title,
+                              accessibilityLabel: face?.accessibilityLabel,
+                              sidebar: sidebar, springload: face?.springload ?? false)
             }
-            #if os(iOS)
-            container.mode = sidebarAdapts(tabs, unsaid: unsaid) ? .tabSidebar : .tabBar
-            #endif
             container.setTabs(made, animated: false)
             if made.indices.contains(selected) { container.selectedTab = made[selected] }
         }
@@ -221,6 +239,15 @@ extension NavigationHost {
         let mode: UITabBarController.Mode = sidebarAdapts(tabs, unsaid: kernel.unsaid) ? .tabSidebar : .tabBar
         guard container.mode != mode else { return }
         container.mode = mode
+        // The titles the new presentation shows: a sidebar draws each tab's name as its row.
+        // The stacks are looked up in authored order, not UIKit's `tabControllers` order.
+        for index in tabs.panels.indices where tabs.tabs.indices.contains(index) {
+            guard let item = tabStacks[tabs.panels[index].id]?.tabBarItem else { continue }
+            let face = TabFace(tabs.tabs[index])
+            writeBuiltTab(index, item: item, title: face.drawnTitle(glyph: item.image != nil),
+                          accessibilityLabel: face.accessibilityLabel,
+                          sidebar: mode == .tabSidebar, springload: face.springload)
+        }
         presenter.session?.log("navigation: the tabs are \(mode == .tabSidebar ? "a sidebar on a regular width" : "a tab bar") now")
         #endif
     }
@@ -696,11 +723,15 @@ extension NavigationHost {
         let routerMoved = routerTab != snapshot.preAskRouterTab
         for index in refreshIndices.sorted() where tabs.panels.indices.contains(index) {
             guard let nav = tabStacks[tabs.panels[index].id] else { continue }
-            let spring = tabs.tabs.indices.contains(index) && TabFace(tabs.tabs[index]).springload
+            let face = tabs.tabs.indices.contains(index) ? TabFace(tabs.tabs[index]) : nil
             #if os(iOS)
             nav.tabBarItem.isSpringLoaded = false
             #endif
-            writeBuiltTab(index, item: nav.tabBarItem, title: nav.title ?? "", springload: spring)
+            let title = face.map { $0.drawnTitle(glyph: nav.tabBarItem.image != nil) } ?? nav.title ?? ""
+            writeBuiltTab(index, item: nav.tabBarItem, title: title,
+                          accessibilityLabel: face?.accessibilityLabel,
+                          sidebar: tabController.map(Self.drawsSidebar) ?? false,
+                          springload: face?.springload ?? false)
         }
         UIView.performWithoutAnimation {
             withMutedTabProxy {
@@ -747,19 +778,34 @@ extension NavigationHost {
     /// and its test id. A search tab with no symbol or label has UIKit's
     /// magnifying glass and "Search" (LLP 1141.002 D1), again once the
     /// author's are gone: those of a search tab nobody has customized.
-    func writeBuiltTab(_ index: Int, item: UITabBarItem, title: String, springload: Bool = false) {
+    func writeBuiltTab(_ index: Int, item: UITabBarItem, title: String, accessibilityLabel: String? = nil,
+                       sidebar: Bool, springload: Bool = false) {
         guard #available(iOS 18.0, tvOS 18.0, *), builtTabs.indices.contains(index), let tab = builtTabs[index] as? UITab else { return }
         let platform = tab is UISearchTab && (title.isEmpty || item.image == nil) ? UISearchTab(viewControllerProvider: nil) : nil
-        let wanted = title.isEmpty ? platform?.title ?? title : title
+        let wanted = Self.builtTabTitle(title, accessibilityLabel: accessibilityLabel,
+                                        sidebar: sidebar, platform: platform?.title)
         if tab.title != wanted { tab.title = wanted }
+        // An image-only tab speaks the name `aria-label` gives it; its bar item draws no title.
+        if tab.accessibilityLabel != accessibilityLabel { tab.accessibilityLabel = accessibilityLabel }
         tab.image = item.image ?? platform?.image
-        if #available(iOS 26.1, tvOS 26.1, *) { tab.selectedImage = item.image == nil ? platform?.selectedImage : item.selectedImage }
+        // A face's own selected picture wins; a search tab nobody customized keeps UIKit's.
+        if #available(iOS 26.1, tvOS 26.1, *) { tab.selectedImage = item.selectedImage ?? (item.image == nil ? platform?.selectedImage : nil) }
         if tab.badgeValue != item.badgeValue { tab.badgeValue = item.badgeValue }
         if #available(iOS 18.4, tvOS 18.4, *), tab.isEnabled != item.isEnabled { tab.isEnabled = item.isEnabled }
         #if os(iOS)
         if tab.isSpringLoaded != springload { tab.isSpringLoaded = springload }
         #endif
         tab.accessibilityIdentifier = item.accessibilityIdentifier
+    }
+
+    /// The title a built `UITab` carries. A tab bar centres an image-only tab's glyph and
+    /// draws no title; a sidebar draws the tab's title as its row's text, so there an
+    /// image-only tab keeps the name `aria-label` gives it. A search tab nobody named
+    /// takes UIKit's own title, and its magnifying glass.
+    static func builtTabTitle(_ title: String, accessibilityLabel: String?, sidebar: Bool, platform: String?) -> String {
+        guard title.isEmpty else { return title }
+        guard let accessibilityLabel else { return platform ?? title }
+        return sidebar ? accessibilityLabel : title
     }
 
     /// Whether the app's tab bar delegate declines a tap on `controller`'s
@@ -787,15 +833,126 @@ extension NavigationHost {
     /// among the others, as UIKit's default is.
     func followSearchTab() {
         #if os(iOS)
-        guard #available(iOS 26.0, *), let index = builtSearch, let tab = builtTabs[index] as? UISearchTab,
+        guard #available(iOS 26.0, *), let index = builtSearch,
               let root = (tabSplits[tabPanels[index]]?.list ?? routesStack(index))?.stackRoutes.first as? RouteController else { return }
         // A built root with no field, or one that lost it, is a landing page
         let activates = root.search?.field?.props["autofocus"].map { $0 != "false" } ?? false
-        guard tab.automaticallyActivatesSearch != activates else { return }
+        let state: (tabID: ObjectIdentifier, needsUpdate: Bool)? = {
+            guard let tab = builtTabs[index] as? UISearchTab else { return nil }
+            return (ObjectIdentifier(tab), tab.automaticallyActivatesSearch != activates)
+        }()
+        guard let state, state.needsUpdate else { return }
+        // Measured on iOS 27.2 (iPhone Duo vertical rail, #3326): toggling
+        // `automaticallyActivatesSearch` true -> false -> true on the same
+        // `UISearchTab` raises UIKit's `NSInternalInconsistencyException`
+        // ("View has already been loaned out"). Only replace the `UISearchTab`
+        // when re-enabling after it was turned off in place; initial enable and
+        // turning off stay in place and keep the `UISearchTab` identity.
+        if #available(iOS 27.0, *), activates, let container = tabController as? TabController,
+           tabOwner === container, container.searchTabDeactivatedID == state.tabID {
+            if replaceSearchTab(in: container, at: index, activates: activates) {
+                presenter.session?.log("navigation: the search tab activates its field when selected")
+                return
+            }
+        }
+        guard let tab = builtTabs[index] as? UISearchTab else { return }
         tab.automaticallyActivatesSearch = activates
+        if let container = tabController as? TabController, tabOwner === container {
+            container.searchTabDeactivatedID = activates ? nil : state.tabID
+        }
         presenter.session?.log("navigation: the search tab \(activates ? "activates its field when selected" : "is a landing page")")
         #endif
     }
+
+    #if os(iOS)
+    /// Rebuild the search `UISearchTab` with `automaticallyActivatesSearch = activates`
+    /// so iOS 27's rail never re-loans a previously returned search tab view (#3326).
+    @available(iOS 27.0, *)
+    private func replaceSearchTab(in container: TabController, at index: Int, activates: Bool) -> Bool {
+        guard tabPanels.indices.contains(index), builtTabs.indices.contains(index) else { return false }
+        let panel = tabPanels[index]
+        guard tabStacks[panel] != nil else { return false }
+        let expectedGen = tabHandoff.generation
+        let firstResponder = Self.findFirstResponder(in: container.view)
+        let detached: (
+            snapshot: BuiltTabSnapshot,
+            otherTabs: [UITab],
+            displayPosition: Int,
+            wasSelected: Bool,
+            selectedOther: UITab?,
+            compact: [String]?,
+            prominent: String?
+        )? = autoreleasepool {
+            guard let old = builtTabs[index] as? UISearchTab else { return nil }
+            let currentOrder = container.tabs
+            guard let position = currentOrder.firstIndex(where: { $0 === old }) else { return nil }
+            let snapshot = BuiltTabSnapshot(old)
+            let wasSelected = container.selectedTab === old
+            let selectedOther = wasSelected ? nil : container.selectedTab
+            let compact = container.compactTabIdentifiers
+            let prominent = container.prominentTabIdentifier
+            let others = currentOrder.filter { $0 !== old }
+            UIView.performWithoutAnimation {
+                withMutedTabProxy {
+                    if others.isEmpty {
+                        Self.clearTabsWithPlaceholder(container)
+                    } else {
+                        if wasSelected { container.selectedTab = others[0] }
+                        container.setTabs(others, animated: false)
+                    }
+                }
+            }
+            // Drop Exact's reference to `old` inside this pool so UIKit releases
+            // `old`'s `UIViewController.tab` association before creating the replacement.
+            builtTabs[index] = NSNull()
+            return (snapshot, others, position, wasSelected, selectedOther, compact, prominent)
+        }
+        guard let detached else { return false }
+        guard tabHandoff.generation == expectedGen, tabController === container,
+              var searchNav = tabStacks[panel] else { return false }
+        var unpinnedNavs: [UINavigationController] = []
+        if searchNav.tab != nil {
+            guard let entry = unpinSingleStack(panel: panel, old: searchNav, expectedGen: expectedGen) else { return false }
+            retireUnpinnedOriginal(entry)
+            guard tabHandoff.generation == expectedGen, tabController === container else { return false }
+            searchNav = entry.replacement
+            unpinnedNavs = entry.replacementNavs
+        }
+        let replacement = UISearchTab { _ in searchNav }
+        detached.snapshot.apply(to: replacement)
+        replacement.automaticallyActivatesSearch = activates
+        builtTabs[index] = replacement
+        container.searchTabDeactivatedID = nil
+        var rebuiltOrder = detached.otherTabs
+        let insertAt = min(detached.displayPosition, rebuiltOrder.count)
+        rebuiltOrder.insert(replacement, at: insertAt)
+        UIView.performWithoutAnimation {
+            withMutedTabProxy {
+                container.setTabs(rebuiltOrder, animated: false)
+                container.compactTabIdentifiers = detached.compact
+                if detached.wasSelected {
+                    container.selectedTab = replacement
+                } else if let selectedOther = detached.selectedOther,
+                          rebuiltOrder.contains(where: { $0 === selectedOther }) {
+                    container.selectedTab = selectedOther
+                }
+                container.prominentTabIdentifier = detached.prominent
+            }
+        }
+        if let firstResponder, !firstResponder.isFirstResponder,
+           Self.responderWindow(firstResponder) != nil, firstResponder.canBecomeFirstResponder,
+           Self.responderIsDescendant(firstResponder, of: container.view) {
+            firstResponder.becomeFirstResponder()
+        }
+        if !replayingHatches {
+            for newNav in unpinnedNavs {
+                guard tabHandoff.generation == expectedGen, tabController === container else { break }
+                prepareUnpinnedNav(newNav)
+            }
+        }
+        return true
+    }
+    #endif
 
     /// Whether tab `index` has a place in the bar UIKit shows, rather than
     /// a row of More's list: UIKit fills a phone's bar with the first tabs

@@ -481,8 +481,22 @@ try {
   const { sessionId } = await cdp.send('Target.attachToTarget', { targetId: page.targetId, flatten: true });
   const call = (method, params) => cdp.send(method, params, sessionId);
   await call('Page.enable');
-  await call('Page.navigate', { url: origin + '/' });
-  await new Promise(r => setTimeout(r, 300));
+  let listener, onClose;
+  const loaded = new Promise((ok, fail) => {
+    listener = (msg) => { if (msg.sessionId === sessionId && msg.method === 'Page.loadEventFired') ok(); };
+    onClose = (why) => fail(new Error(why));
+    cdp.listeners.push(listener);
+    cdp.closeListeners.add(onClose);
+  });
+  try {
+    const nav = await call('Page.navigate', { url: origin + '/' });
+    if (nav?.errorText) throw new Error(`Page.navigate failed: ${nav.errorText}`);
+    await loaded;
+  } finally {
+    const i = cdp.listeners.indexOf(listener);
+    if (i >= 0) cdp.listeners.splice(i, 1);
+    cdp.closeListeners.delete(onClose);
+  }
   const result = await call('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });
   if (result.exceptionDetails) throw new Error(JSON.stringify(result.exceptionDetails));
   reports.chrome = JSON.parse(result.result.value);

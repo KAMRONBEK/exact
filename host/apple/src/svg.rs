@@ -1233,11 +1233,12 @@ fn shape_json(
     };
     if drawn(&shape.fill) || drawn(&shape.stroke) {
         // Gradients are drawn at the scale the shape shows at.
-        let m = item.ctm;
+        let m = item.ctm.map(f64::from);
+        let scale = (m[0] * m[3] - m[1] * m[2]).abs().sqrt() as f32;
         let _ = write!(
             s,
             ",\"cs\":{}",
-            num((m[0] * m[3] - m[1] * m[2]).abs().sqrt())
+            num(if scale.is_finite() { scale } else { 0.0 })
         );
     }
     let dash: Vec<String> = shape.dash.iter().map(|v| num(*v)).collect();

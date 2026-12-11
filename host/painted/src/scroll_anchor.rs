@@ -91,6 +91,18 @@ impl State {
         });
     }
 
+    pub(crate) fn is_empty(&self) -> bool {
+        self.anchors.is_empty()
+    }
+
+    pub(crate) fn has_corrections(&self) -> bool {
+        !self.corrections.is_empty()
+    }
+
+    pub(crate) fn clear_anchors(&mut self) {
+        self.anchors.clear();
+    }
+
     pub(crate) fn take(&mut self) -> BTreeMap<ViewId, f32> {
         std::mem::take(&mut self.corrections)
     }

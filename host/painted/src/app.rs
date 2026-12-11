@@ -81,7 +81,7 @@ pub(crate) struct IncomingLinks {
 }
 
 fn compat_inputs(compat: &str) -> serde_json::Value {
-    serde_json::from_str::<serde_json::Value>(compat)
+    crate::compat_json(compat)
         .ok()
         .and_then(|value| value.get("inputs").cloned())
         .unwrap_or_default()
@@ -855,6 +855,10 @@ pub(crate) fn boot_presenter_with_roster<D: DataSource + Default>(
         }),
         place: Some(place.clone()),
         external_launch: config.launch_external && cold_share.is_none(),
+        // No argument, intent or document named a location (LLP 1038 D5).
+        start: !config.launch_external
+            && config.launch_documents.is_empty()
+            && cold_share.is_none(),
         module_target: Some(module_target),
         boot_roster: true,
         bound_extensions,
@@ -1162,9 +1166,12 @@ pub fn run_headless<D: DataSource + Default>(
     if config.agent {
         return crate::agent::serve(&mut p, boot_ms, error.as_deref());
     }
-    // A one-shot picture waits for its frames' pages, as for its pictures.
+    // A one-shot picture waits for its frames' pages, as for its pictures;
+    // where no engine shows them, their handlers hear why first.
     #[cfg(target_os = "linux")]
     p.wait_web_frames(Duration::from_secs(5));
+    #[cfg(not(target_os = "linux"))]
+    p.refuse_web_frames();
     let t_paint = Instant::now();
     let frame = p.frame();
     let paint_ms = t_paint.elapsed().as_secs_f64() * 1000.0;

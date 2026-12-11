@@ -893,7 +893,7 @@ fn check_svg_attrs_with(
         }
         if a.name == "clip-path"
             && !element
-            && matches!(&a.value, Expr::Str(v, _) if v.trim_start().starts_with("url("))
+            && matches!(&a.value, Expr::Str(v, _) if v.trim_start().get(..4).is_some_and(|head| head.eq_ignore_ascii_case("url(")))
         {
             return err(
                 "lower-attr-value",
@@ -1389,5 +1389,23 @@ pub(crate) fn animation_reason(e: &exact_kernel::StyleValueError, value: &Expr) 
             Animations::parse(t).err().map(|e| e.to_string())
         }
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod clip_case_tests {
+    #[test]
+    fn uppercase_url_clip_path_on_box_is_refused_with_svg_message() {
+        let src = "component App\n  view\n    box clip-path=\"URL(#mask)\"\n";
+        let file = contract_syntax::parse(src).unwrap();
+        let checked = contract_types::check(&file, crate::tags::style).unwrap();
+        let analysis = contract_analyze::check(&checked).unwrap();
+        let err = crate::lower(&checked, &analysis, None).unwrap_err();
+        assert_eq!(err.id, "lower-attr-value");
+        assert!(
+            err.message.contains("clips SVG elements"),
+            "{}",
+            err.message
+        );
     }
 }

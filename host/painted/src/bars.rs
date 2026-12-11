@@ -340,6 +340,10 @@ impl<D: DataSource> Host<D> {
             .visibility_of(self.runner.kernel(), id, false)
     }
 
+    pub(crate) fn navigation_root_active(&self, id: ViewId) -> bool {
+        self.navigation.root_active(self.runner.kernel(), id)
+    }
+
     /// The room a shell's bars take of a route (the top bar from its top
     /// edge, the navigation bar from its bottom, and the system's bar under
     /// a sheet's foot; points), or `None` for a shell with no bars. The tree
@@ -753,9 +757,7 @@ impl<D: DataSource> Host<D> {
                         return None;
                     }
                     let kernel = self.runner.kernel();
-                    if kernel.host_block(id).is_none() {
-                        return None;
-                    }
+                    kernel.host_block(id)?;
                     let key = kernel.node(id)?.key;
                     let settled = snap.routes.get(&key)?;
                     if settled.band == band

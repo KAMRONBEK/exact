@@ -160,7 +160,7 @@ final class PadBarIOSTests: XCTestCase {
     /// number pad and the bar, 350 points over the screen's bottom.
     private let keys: CGFloat = 524
 
-    func testTheBarPaintsNoBandAndTheFieldsSectionStaysAboveIt() throws {
+    func testTheBarPaintsNoBandAndTheFieldsRowStaysAboveIt() throws {
         guard hostedWindowScene() != nil else {
             throw missing("scene", "keyboard ownership requires the hosted app responder chain")
         }
@@ -214,7 +214,7 @@ final class PadBarIOSTests: XCTestCase {
             abs(route.node.convert(route.node.laidOutBox, to: nil).maxY - self.keys) < 0.5
                 && abs(box(list).maxY - window.bounds.maxY) < 0.5
                 && abs(list.adjustedContentInset.bottom - (window.bounds.maxY - self.keys)) < 0.5
-                && [from, swap].allSatisfy { box($0).maxY <= self.keys + 0.5 && box($0).minY >= box(nav.navigationBar).maxY - 0.5 }
+                && box(from).maxY <= self.keys + 0.5 && box(from).minY >= box(nav.navigationBar).maxY - 0.5
         }
         XCTAssertEqual(box(p.documentHost), window.bounds, "the native container remains full-size under the keys")
         XCTAssertEqual(route.node.convert(route.node.laidOutBox, to: nil).maxY, keys, accuracy: 0.5, "the route's content root ends at the keys' top (LLP 1123 D3, D7)")
@@ -228,10 +228,11 @@ final class PadBarIOSTests: XCTestCase {
             }
             ancestor = view.superview
         }
-        for v in [from, swap] {
-            XCTAssertLessThanOrEqual(box(v).maxY, keys + 0.5, "\(v.props["testId"] ?? "") above the bar: \(box(v))")
-            XCTAssertGreaterThanOrEqual(box(v).minY, box(nav.navigationBar).maxY - 0.5, "\(v.props["testId"] ?? "") below the navigation bar: \(box(v))")
-        }
+        let row = try XCTUnwrap(sequence(first: from as UIView, next: \.superview).first { $0 is UICollectionViewCell }, "the field's row is in a cell")
+        XCTAssertLessThanOrEqual(box(row).maxY, keys + 0.5, "the field's row above the bar: \(box(row))")
+        XCTAssertGreaterThanOrEqual(box(from).minY, box(nav.navigationBar).maxY - 0.5, "the field below the navigation bar: \(box(from))")
+        // The rest of the section is not brought above the keys, as in UIKit's list and SwiftUI's `Form` (LLP 1116.003 D2.1)
+        XCTAssertGreaterThan(box(swap).maxY, keys + 0.5, "Swap's foot stays under the keys: \(box(swap))")
         // The background continues below the scroller, where the keys begin.
         let behind = try XCTUnwrap(view.backgroundColor).resolvedColor(with: view.traitCollection)
         XCTAssertEqual(behind, try XCTUnwrap(list.backgroundColor).resolvedColor(with: view.traitCollection), "the list's background behind the bar")

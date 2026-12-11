@@ -1258,3 +1258,216 @@ component App
         assert_eq!((sample(x, 0.5), sample(y, 0.5)), (2., 0.25));
     }
 }
+
+#[test]
+fn resize_restates_viewport_translate_before_retiring_transform_drag() {
+    let source = r#"shape Viewport
+  width: number
+  height: number
+component App
+  resource v = exactViewport() as shape Viewport
+  action geometry(w: number, h: number, pw: number, ph: number)
+    let _ = w
+  action release(x: number, y: number, s: number, vx: number, vy: number, vs: number)
+    let _ = x
+  view
+    box width="100%" height="100%"
+      box width=200 height=150 overflow="hidden"
+        box id="target" testId="target" width="100%" height="100%" box-sizing="border-box" translate="0 50vh" scale=1 transition="translate 1s linear"
+          if v.height < 600
+            box testId="handle" height=30 transformDragFor="target" transformgeometry=geometry transformrelease=release
+"#;
+    let boot = || {
+        let (h, error) = Host::boot(
+            &contract::compile(source).unwrap().encode(),
+            (),
+            Box::new(MonospaceMeasurer::default()),
+            400.,
+            200.,
+        )
+        .unwrap();
+        assert!(error.is_none(), "{error:?}");
+        let handle = h.kernel().find_by_test_id("handle")[0];
+        let binding = h.transform_drag_binding(handle).unwrap();
+        let target = h.kernel().node_by_key(binding.target).unwrap().id;
+        assert_eq!(h.presented(target).translate, (0., 100.));
+        (h, binding, target)
+    };
+
+    // Held at (0, 300) — the exact new 50vh after resizing to 600 — cancelling
+    // must observe the restated target and leave no active transition.
+    let (mut h, binding, target) = boot();
+    let held = h.transform_drag_begin(binding, 0.).unwrap().unwrap();
+    assert!(h
+        .transform_drag_update(
+            held,
+            binding,
+            [Value::new(0., 300.), Value::new(1., 1.)],
+            0.
+        )
+        .unwrap());
+    assert_eq!(h.resize(400., 600.), None);
+    assert!(h.kernel().restated_is_empty());
+    assert!(!h.transform_hold_live(held, binding));
+    assert_eq!(h.presented(target).translate, (0., 300.));
+    assert!(
+        !h.engine
+            .is_active(motion_node(binding.target), Property::Translate),
+        "hold cancelled at restated target must not start a stale transition"
+    );
+
+    // Held at (0, 200), cancelling after resize must transition directly toward 300.
+    let (mut h, binding, target) = boot();
+    let held = h.transform_drag_begin(binding, 0.).unwrap().unwrap();
+    assert!(h
+        .transform_drag_update(
+            held,
+            binding,
+            [Value::new(0., 200.), Value::new(1., 1.)],
+            0.
+        )
+        .unwrap());
+    assert_eq!(h.resize(400., 600.), None);
+    assert!(!h.transform_hold_live(held, binding));
+    let _ = h.advance(500.);
+    assert!((h.presented(target).translate.1 - 250.).abs() < 1e-2);
+    let _ = h.advance(1000.);
+    assert_eq!(h.presented(target).translate, (0., 300.));
+}
+
+#[test]
+fn ancestor_engine_scale_or_rotate_holds_child_transform_and_relowers_when_ended() {
+    let boot_lowered = |source: &str| {
+        let (mut h, error) = Host::boot(
+            &crate::test_plan(source),
+            (),
+            Box::new(MonospaceMeasurer::default()),
+            300.,
+            300.,
+        )
+        .unwrap();
+        assert!(error.is_none(), "{error:?}");
+        h.pin_lowering(true);
+        let mut sync = MotionSync::default();
+        for id in ["p", "c", "r"] {
+            if let Some(&key) = h.kernel().find_by_test_id(id).first() {
+                h.kernel().motion_sync_node(key, &mut sync);
+            }
+        }
+        h.lower_eligibility(&sync);
+        h
+    };
+
+    // 1. Parent runs `scale` (1 1 -> 2 1) on the engine (`background-color` keeps it off the reader);
+    //    child's `rotate` stays sampled while parent runs and lowers once parent's 1s animation ends.
+    let stretch_none = r##"keyframes stretchBg
+  from scale="1 1" background-color="#ff0000"
+  to scale="2 1" background-color="#0000ff"
+keyframes spin
+  from rotate="0deg"
+  to rotate="90deg"
+component App
+  view
+    box testId="p" width=100 height=100 animation="stretchBg 1s linear"
+      box testId="c" width=40 height=40 animation="spin 2s linear infinite"
+"##;
+    let mut h = boot_lowered(stretch_none);
+    let child = h.kernel().find_by_test_id("c")[0];
+    let _ = h.tick_effects(0.);
+    assert_eq!(
+        h.lowered_mask(child),
+        0,
+        "held while engine animates parent scale"
+    );
+    let _ = h.tick_effects(500.);
+    assert_eq!(h.lowered_mask(child), 0, "still held mid-animation");
+    let _ = h.tick_effects(1000.);
+    assert_eq!(
+        h.lowered_mask(child),
+        LOWER_TRANSFORM,
+        "child re-lowers once parent engine scale animation ends"
+    );
+
+    // 2. Same parent scale with `forwards` holding uneven `2 1`: child stays off the reader after 1s.
+    let stretch_forwards =
+        stretch_none.replace("stretchBg 1s linear", "stretchBg 1s linear forwards");
+    let mut hf = boot_lowered(&stretch_forwards);
+    let cf = hf.kernel().find_by_test_id("c")[0];
+    let _ = hf.tick_effects(0.);
+    let _ = hf.tick_effects(1000.);
+    assert_eq!(
+        hf.lowered_mask(cf),
+        0,
+        "forwards-filled uneven parent scale keeps child off reader"
+    );
+
+    // 3. Parent scale with `forwards` settling at uniform `2 2`: child lowers once finished.
+    let even_forwards = stretch_forwards.replace("2 1", "2 2");
+    let mut he = boot_lowered(&even_forwards);
+    let ce = he.kernel().find_by_test_id("c")[0];
+    let _ = he.tick_effects(0.);
+    assert_eq!(he.lowered_mask(ce), 0, "held while engine scale is running");
+    let _ = he.tick_effects(1000.);
+    assert_eq!(
+        he.lowered_mask(ce),
+        LOWER_TRANSFORM,
+        "child lowers when engine scale settles to uniform 2 2"
+    );
+
+    // 4. Parent runs engine-sampled planar `rotate` (0 -> 45deg, 1s linear):
+    //    child `scale` stays held until parent ends, while sibling child `rotate` lowers immediately.
+    let parent_rotate = r##"keyframes turnBg
+  from rotate="0deg" background-color="#ff0000"
+  to rotate="45deg" background-color="#0000ff"
+keyframes grow
+  from scale="1 1"
+  to scale="2 1"
+keyframes spin
+  from rotate="0deg"
+  to rotate="90deg"
+component App
+  view
+    box testId="p" width=100 height=100 animation="turnBg 1s linear"
+      box testId="c" width=40 height=40 animation="grow 2s linear infinite"
+      box testId="r" width=40 height=40 animation="spin 2s linear infinite"
+"##;
+    let mut hr = boot_lowered(parent_rotate);
+    let cs = hr.kernel().find_by_test_id("c")[0];
+    let cr = hr.kernel().find_by_test_id("r")[0];
+    let _ = hr.tick_effects(0.);
+    assert_eq!(
+        hr.lowered_mask(cs),
+        0,
+        "child scale held under engine-rotated parent"
+    );
+    assert_eq!(
+        hr.lowered_mask(cr),
+        LOWER_TRANSFORM,
+        "2D child rotate lowers under planar parent rotate"
+    );
+    let _ = hr.tick_effects(1000.);
+    assert_eq!(
+        hr.lowered_mask(cs),
+        LOWER_TRANSFORM,
+        "child scale lowers once parent rotate ends"
+    );
+
+    // 5. Parent runs reader-played `scale` (no non-lowered property on parent):
+    //    both parent and child lower because RenderNode composes parent * child in CSS order.
+    let reader_played = r##"keyframes stretch
+  from scale="1 1"
+  to scale="2 1"
+keyframes spin
+  from rotate="0deg"
+  to rotate="90deg"
+component App
+  view
+    box testId="p" width=100 height=100 animation="stretch 1s linear"
+      box testId="c" width=40 height=40 animation="spin 2s linear infinite"
+"##;
+    let hp = boot_lowered(reader_played);
+    let pp = hp.kernel().find_by_test_id("p")[0];
+    let cp = hp.kernel().find_by_test_id("c")[0];
+    assert_eq!(hp.lowered_mask(pp), LOWER_TRANSFORM);
+    assert_eq!(hp.lowered_mask(cp), LOWER_TRANSFORM);
+}

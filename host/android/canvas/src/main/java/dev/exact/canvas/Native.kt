@@ -39,17 +39,17 @@ object Native {
     @JvmStatic external fun startAsync(width: Int, height: Int, scale: Float, dir: String, store: String, live: Boolean)
     /** Wait for [startAsync]'s host and run it on this thread from now on; whether it booted. */
     @JvmStatic external fun adopt(): Boolean
-    /** The device's settings and secondary pointer reading, whole ([Device], LLP 1115.001 D3.1, LLP 1069.000 D1):
+    /** The device's settings and secondary pointer capability bits, whole ([Device], LLP 1115.001 D3.1, LLP 1069.000 D1):
      * before [start], from any thread, so the host boots with them, and again on the host's thread whenever one
-     * changes. */
+     * changes. Returns whether the report committed without refusal (or was queued before boot). */
     @JvmStatic external fun configure(
         night: Boolean, fontScale: Float, locale: String, rtl: Boolean, hour24: Boolean, noAnimations: Boolean,
         boldText: Boolean, highContrast: Boolean, touch: Boolean, tv: Boolean, touchSlop: Float, dates: String,
-        formatLocale: String, screenReader: Int, orientation: Int, finePointer: Boolean,
-    )
-    /** Whether an enabled touchpad or external mouse is connected ([Device.reportsFinePointer], LLP 1069.000 D1): on
-     * the host's thread whenever input devices change; whether a reader of `exactViewport()` committed. */
-    @JvmStatic external fun finePointer(present: Boolean): Boolean
+        formatLocale: String, screenReader: Int, orientation: Int, finePointer: Int,
+    ): Boolean
+    /** Secondary pointer capability bits (`EXTRA_FINE`, `EXTRA_HOVER`; [Device.reportsFinePointer], LLP 1069.000 D1):
+     * on the host's thread whenever input devices change; whether a reader of `exactViewport()` committed. */
+    @JvmStatic external fun finePointer(bits: Int): Boolean
     /** The device's colours ([Palette], LLP 1115.001 D4): Material 3's colour roles as the reader resolved them for
      * this device, light then dark in ARGB, followed by the float bits of the system contrast level. Before [start],
      * from any thread, so the host boots resolving every colour role by them, and again on the host's thread whenever
@@ -279,6 +279,10 @@ object Native {
      * nanoseconds, or -1, so a stylus keeps one proximity identity across hover exit and touchdown. While a touch is
      * down ([touching]) a move hovers nothing; once the touch lets go, what rests there is hovered. */
     @JvmStatic external fun hover(x: Float, y: Float, pen: Boolean, left: Boolean, at: Long)
+    /** A mouse or pen hovering surface [serial]'s window at ([x], [y]) pixels from its top left, or leaving it. */
+    @JvmStatic external fun surfaceHover(serial: Int, x: Float, y: Float, pen: Boolean, left: Boolean, at: Long)
+    /** A mouse or pen hovering bar [which] at ([x], [y]) pixels from its top left, or leaving it. */
+    @JvmStatic external fun barHover(which: Int, x: Float, y: Float, pen: Boolean, left: Boolean, at: Long)
     /** The [android.view.PointerIcon] type for the view to show under the mouse or pen, asked after each turn: the CSS
      * `cursor` there; [Hover.HIDE] for `cursor: none` (`TYPE_NULL`); -1 for the platform's own (`auto`, over a view
      * the page hosts, and once the pointer left); or [Hover.UNCHANGED] (0) while the view shows what it was last
@@ -405,7 +409,7 @@ object Native {
     @JvmStatic external fun activities(report: String)
     /** A package's picture for request [id] (LLP 1133.019 D11 item 1): [bitmap], software `ARGB_8888`, or why there is
      * none ([error]) when it is null. On the host's thread. */
-    @JvmStatic external fun picture(id: Int, bitmap: android.graphics.Bitmap?, error: String?)
+    @JvmStatic external fun picture(id: Int, bitmap: android.graphics.Bitmap?, naturalWidth: Int, naturalHeight: Int, error: String?)
     /** Picture [source] changed, so it is asked for again, or was [revoked]: every box showing it is emptied. On the
      * host's thread. */
     @JvmStatic external fun pictureChanged(source: String, revoked: Boolean)

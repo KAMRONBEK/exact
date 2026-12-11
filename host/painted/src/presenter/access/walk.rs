@@ -205,7 +205,10 @@ impl<D: DataSource> Presenter<D> {
         if !self.host.paints(id) {
             if node.node_type == NodeType::Text {
                 if node.props.str(PropId::Text).is_none() {
-                    for child in node.child_nodes().filter(|c| c.node_type == NodeType::Text) {
+                    for child in node
+                        .child_nodes()
+                        .filter(|c| matches!(c.node_type, NodeType::Text | NodeType::Image))
+                    {
                         self.access_walk(b, child.id, scope);
                     }
                 }
@@ -404,10 +407,9 @@ impl<D: DataSource> Presenter<D> {
                         Some((String::new(), String::new()))
                     }) {
                         scope.parent = own;
-                        for child in node
-                            .child_nodes()
-                            .filter(|child| child.node_type == NodeType::Text)
-                        {
+                        for child in node.child_nodes().filter(|child| {
+                            matches!(child.node_type, NodeType::Text | NodeType::Image)
+                        }) {
                             self.access_walk(b, child.id, scope);
                         }
                     }

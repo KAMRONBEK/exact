@@ -504,6 +504,37 @@ impl Navigation {
         self.visibility_with(kernel, id, true, &[], shown).0
     }
 
+    /// Whether navigation root `id` is active in the tree: not hidden or
+    /// inactivated by an enclosing route, closed popover, lifted bar,
+    /// arriving route, or `display: none`. Authored `inert` on the root or an
+    /// ancestor does not drop Back/navigation delivery (only pressing controls).
+    pub(crate) fn root_active(&self, kernel: &Kernel, id: ViewId) -> bool {
+        let mut at = Some(id);
+        let mut in_shown = false;
+        while let Some(id) = at {
+            let Some(node) = kernel.node(id) else {
+                return false;
+            };
+            if node.style.display == exact_kernel::Display::None {
+                return false;
+            }
+            let (hidden, route_inert) = self
+                .split
+                .visibility(id)
+                .unwrap_or_else(|| self.routes.get(&id).copied().unwrap_or_default());
+            let popover = self.popovers && node.props.str(PropId::Popover).is_some();
+            let open = self.shown_popovers.contains(&id);
+            let closed = popover && !open && !in_shown;
+            in_shown |= popover && open;
+            let gone = closed || self.lifted.contains(&id);
+            if hidden || route_inert || gone || Some(id) == self.arriving {
+                return false;
+            }
+            at = node.parent;
+        }
+        true
+    }
+
     /// [`Navigation::hidden_but`] for many nodes of one unchanging tree: each
     /// node's answer is its own or its parent's, so the climb stops at the
     /// first ancestor `memo` already answers and fills in the nodes it passed.

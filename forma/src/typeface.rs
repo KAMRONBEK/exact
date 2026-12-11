@@ -481,7 +481,7 @@ fn is_math_call(s: &str) -> bool {
         match b {
             b'(' => depth += 1,
             b')' => {
-                depth = depth.checked_sub(1).unwrap_or(0);
+                depth = depth.saturating_sub(1);
                 if depth == 0 && i + 1 != s.len() {
                     return false;
                 }

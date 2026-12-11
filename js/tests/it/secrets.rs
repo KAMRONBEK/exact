@@ -368,6 +368,7 @@ fn kept_refresh<D: DataSource>(mut m: D, disk: Backend) {
             args: &b_args,
             fetch: None,
             continuation: Some(bt),
+            call: None,
         }],
     );
     let kept = m.keep_sent(
@@ -378,6 +379,7 @@ fn kept_refresh<D: DataSource>(mut m: D, disk: Backend) {
             args: &a_args,
             fetch: request(&sent).fetch,
             continuation: None,
+            call: None,
         }],
         false,
     );
@@ -459,6 +461,7 @@ fn concurrent_protected_posts_keep_their_own_replies_after_let_go() {
                 args: &args,
                 fetch: posts[i].fetch,
                 continuation: None,
+                call: None,
             })
             .collect();
         let kept = m.keep_sent(&s, &view, false);
@@ -613,6 +616,7 @@ fn retiring_a_queued_acquire_leaves_the_holder_and_next_caller_live() {
                 args: &a_args,
                 fetch: None,
                 continuation: None,
+                call: None,
             }],
         );
         m.keep_sent(&s, &[], false);

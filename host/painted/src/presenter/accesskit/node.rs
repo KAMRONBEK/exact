@@ -94,6 +94,9 @@ pub fn map_node(
     if !source.role_description.is_empty() {
         node.set_role_description(source.role_description.clone());
     }
+    if !source.test_id.is_empty() {
+        node.set_author_id(source.test_id.clone());
+    }
     let flags = source.flags;
     if flags & flag::DISABLED != 0 {
         node.set_disabled();
@@ -487,5 +490,17 @@ mod tests {
         assert_eq!(mapped_cell.row_span(), Some(2));
         assert_eq!(mapped_cell.column_index(), Some(0));
         assert_eq!(mapped_cell.column_span(), Some(1));
+    }
+
+    #[test]
+    fn accessibility_test_id_maps_to_author_id() {
+        let mut with_id = source(role::BUTTON);
+        with_id.test_id = "save-button".into();
+        let mapped = map_node(&with_id, (0., 0.), false, false, false);
+        assert_eq!(mapped.author_id(), Some("save-button"));
+
+        let without_id = source(role::BUTTON);
+        let mapped_empty = map_node(&without_id, (0., 0.), false, false, false);
+        assert_eq!(mapped_empty.author_id(), None);
     }
 }

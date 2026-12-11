@@ -1,7 +1,7 @@
 // The iOS simulator carrier (scripts/agent.mjs `open`): the bundle `build.mjs --ios` assembled, installed and launched
 // with the agent socket's path in its environment.
 import { exclusiveIOS, simulatorDisplay, refuseBackendOrigin } from './agent-launch.mjs';
-import { nativeBuild, planOverride, refuseBuild } from './agent-build.mjs';
+import { checkedApp, nativeBuild, planOverride, refuseBuild } from './agent-build.mjs';
 import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { connect } from 'node:net';
@@ -55,7 +55,7 @@ export async function openIOS({
   onProcess,
 }) {
   const childEnv = { ...process.env, ...extra };
-  const a = scopeAppTarget(resolveApp(app), childEnv);
+  const a = scopeAppTarget(checkedApp('ios', app, childEnv.EXACT_BUILD_CHECKED, childEnv, { sample: hostFixture, bin }) ?? resolveApp(app), childEnv);
   // What the simulator gives the app (openIOSOwned); a marked setting there is the launch's (LLP 1153.002 D2).
   const launched = simulatorLaunch(extra);
   const built = nativeBuild('ios', a, {
@@ -66,11 +66,11 @@ export async function openIOS({
       built: bin,
     }),
     bundle = built.built;
-  if (!built.missing) refuseBackendOrigin(built, a);
+  if (!built.missing && !built.checked) refuseBackendOrigin(built, a);
   const id = hostFixture ? `${a.id}.host` : a.id;
   // An app's exact.mjs builds first instead, or bakes a plan-only edit to run on this build (agent-build.mjs,
   // LLP 1116.003).
-  const override = plan || Object.hasOwn(extra, 'EXACT_PLAN') || hostFixture ? null : planOverride('ios', a, built, undefined, childEnv);
+  const override = plan || Object.hasOwn(extra, 'EXACT_PLAN') || hostFixture ? null : planOverride('ios', a, built, undefined, childEnv, launched);
   if (override) plan = override.plan;
   else refuseBuild('ios', built, a, { sample: hostFixture });
   const dev = simulator(undefined, { app: id, dir: a.dir, cached: true, hint: '--sim <udid|name> (or EXACT_SIM)' });
@@ -238,6 +238,10 @@ async function openIOSOwned({ a, bundle, id, dev, plan, size, extra, session, ho
   const lines = jsonLines(socket, socket, hostLines);
   const exited = new Promise(r =>
     socket.on('close', async () => {
+      if (!closing) {
+        forgetSimulator(dev.udid, { retryBoot: true });
+        for (const containerKey of appContainers.keys()) if (JSON.parse(containerKey)[0] === dev.udid) appContainers.delete(containerKey);
+      }
       const exit = closing ? null : await waitAtMost(launch.exited, 1000);
       lines.fail(
         closing

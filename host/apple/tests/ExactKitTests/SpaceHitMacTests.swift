@@ -641,5 +641,153 @@ final class SpaceHitMacTests: XCTestCase {
         XCTAssertTrue(hit(parent, 145, 25) === svg, "translated outer svg takes hit at (145, 25)")
         XCTAssertFalse(hit(parent, 25, 25) === svg, "translated outer svg misses old rect (25, 25)")
     }
+
+    /// A press or drag inside a `textarea` or `input` under a `translateX(…)` or
+    /// `rotate(…)` box places the caret and selection at the drawn character, not
+    /// where the box would lie untransformed (#3322).
+    func testTransformedTextAreaAndFieldPlaceCaretAtClickedCharacter() throws {
+        _ = NSApplication.shared
+        let sample = "0123456789abcdefghij"
+
+        func glyphMidpoint(in editor: NSTextView, at index: Int) -> NSPoint {
+            let range = NSRange(location: index, length: 1)
+            if let lm = editor.layoutManager, let tc = editor.textContainer {
+                lm.ensureLayout(for: tc)
+                let rect = lm.boundingRect(forGlyphRange: lm.glyphRange(forCharacterRange: range, actualCharacterRange: nil), in: tc)
+                return NSPoint(x: editor.textContainerOrigin.x + rect.minX + 1, y: editor.textContainerOrigin.y + rect.midY)
+            }
+            let screen = editor.firstRect(forCharacterRange: range, actualRange: nil)
+            let local = editor.convert(editor.window!.convertFromScreen(screen), from: nil)
+            return NSPoint(x: local.minX + 1, y: local.midY)
+        }
+
+        func clickAndRelease(in window: NSWindow, at windowPoint: NSPoint, dragTo: NSPoint? = nil) -> NSView? {
+            let hitView = window.contentView?.hitTest(windowPoint)
+            let t0 = ProcessInfo.processInfo.systemUptime
+            let endPt = dragTo ?? windowPoint
+            let up = NSEvent.mouseEvent(with: .leftMouseUp, location: endPt, modifierFlags: [], timestamp: t0 + 0.02, windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 0)!
+            NSApp.postEvent(up, atStart: true)
+            if let dragTo {
+                let drag = NSEvent.mouseEvent(with: .leftMouseDragged, location: dragTo, modifierFlags: [], timestamp: t0 + 0.01, windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+                NSApp.postEvent(drag, atStart: true)
+            }
+            let down = NSEvent.mouseEvent(with: .leftMouseDown, location: windowPoint, modifierFlags: [], timestamp: t0, windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+            hitView?.mouseDown(with: down)
+            return hitView
+        }
+
+        let cases: [(name: String, present: [[String: Any]])] = [
+            ("translateX", [["op": "present", "id": 1, "property": "translate", "x": 140.0, "y": 0.0]]),
+            ("rotate", [["op": "present", "id": 1, "property": "rotate", "x": 35.0]]),
+        ]
+
+        for tc in cases {
+            // 1. Textarea under a transformed ancestor box: click + drag selection.
+            let p1 = Presenter()
+            p1.viewport.frame = NSRect(x: 0, y: 0, width: 500, height: 300)
+            let w1 = NSWindow(contentRect: p1.viewport.frame, styleMask: [.titled], backing: .buffered, defer: false)
+            w1.isReleasedWhenClosed = false
+            w1.contentView = p1.viewport
+            defer { p1.reset(); w1.close() }
+            p1.apply(wireBatch([
+                ["op": "create", "id": 1, "kind": "view", "style": [:]],
+                ["op": "create", "id": 2, "kind": "textarea", "handlers": ["input"], "props": ["value": sample],
+                 "style": ["font_family": "Menlo", "font_size": 14.0]],
+                ["op": "children", "id": 1, "ids": [2]],
+                ["op": "roots", "ids": [1]],
+                ["op": "frame", "id": 1, "x": 40.0, "y": 60.0, "w": 240.0, "h": 80.0],
+                ["op": "frame", "id": 2, "x": 0.0, "y": 0.0, "w": 240.0, "h": 80.0],
+            ] + tc.present))
+            p1.viewport.layoutSubtreeIfNeeded()
+            let areaNode = try XCTUnwrap(p1.views[2])
+            let tv = try XCTUnwrap(areaNode.textArea)
+            let pChar3 = areaNode.drawnPoint(areaNode.convert(glyphMidpoint(in: tv, at: 3), from: tv))
+            let pChar10 = areaNode.drawnPoint(areaNode.convert(glyphMidpoint(in: tv, at: 10), from: tv))
+
+            let hitArea = clickAndRelease(in: w1, at: pChar3)
+            XCTAssertTrue(hitArea === tv, "\(tc.name) textarea hit")
+            XCTAssertEqual(tv.selectedRange(), NSRange(location: 3, length: 0), "\(tc.name) textarea click places caret at 3")
+
+            _ = clickAndRelease(in: w1, at: pChar3, dragTo: pChar10)
+            XCTAssertEqual(tv.selectedRange(), NSRange(location: 3, length: 7), "\(tc.name) textarea drag selects 3..<10")
+            XCTAssertEqual(Presenter.caret(in: tv, at: pChar3), 3, "\(tc.name) Presenter.caret maps through plane")
+
+            // 2. Plain input field under a transformed ancestor box: unfocused click, focused click, and drag selection.
+            let p2 = Presenter()
+            p2.viewport.frame = NSRect(x: 0, y: 0, width: 500, height: 300)
+            let w2 = NSWindow(contentRect: p2.viewport.frame, styleMask: [.titled], backing: .buffered, defer: false)
+            w2.isReleasedWhenClosed = false
+            w2.contentView = p2.viewport
+            defer { p2.reset(); w2.close() }
+            p2.apply(wireBatch([
+                ["op": "create", "id": 1, "kind": "view", "style": [:]],
+                ["op": "create", "id": 2, "kind": "input", "handlers": ["input"], "props": ["type": "text", "value": sample],
+                 "style": ["appearance": "none", "font_family": "Menlo", "font_size": 14.0]],
+                ["op": "children", "id": 1, "ids": [2]],
+                ["op": "roots", "ids": [1]],
+                ["op": "frame", "id": 1, "x": 40.0, "y": 60.0, "w": 240.0, "h": 34.0],
+                ["op": "frame", "id": 2, "x": 0.0, "y": 0.0, "w": 240.0, "h": 34.0],
+            ] + tc.present))
+            p2.viewport.layoutSubtreeIfNeeded()
+            let fieldNode = try XCTUnwrap(p2.views[2])
+            let field = try XCTUnwrap(fieldNode.field)
+            // Measure exact glyph positions using the field's editor once, then blur so the first test exercises unfocused click-to-focus.
+            XCTAssertTrue(w2.makeFirstResponder(field))
+            let measuredEditor = try XCTUnwrap(field.currentEditor() as? NSTextView)
+            let fChar3 = fieldNode.drawnPoint(fieldNode.convert(glyphMidpoint(in: measuredEditor, at: 3), from: measuredEditor))
+            let fChar10 = fieldNode.drawnPoint(fieldNode.convert(glyphMidpoint(in: measuredEditor, at: 10), from: measuredEditor))
+            w2.makeFirstResponder(nil)
+            XCTAssertNil(field.currentEditor())
+
+            let hitField = clickAndRelease(in: w2, at: fChar3)
+            XCTAssertTrue(hitField === field, "\(tc.name) unfocused field hit")
+            let editor = try XCTUnwrap(field.currentEditor() as? NSTextView)
+            XCTAssertEqual(editor.selectedRange(), NSRange(location: 3, length: 0), "\(tc.name) unfocused input click places caret at 3")
+
+            let hitFocused = clickAndRelease(in: w2, at: fChar10)
+            XCTAssertTrue(hitFocused === editor, "\(tc.name) focused field editor hit")
+            XCTAssertEqual(editor.selectedRange(), NSRange(location: 10, length: 0), "\(tc.name) focused input click places caret at 10")
+
+            _ = clickAndRelease(in: w2, at: fChar3, dragTo: fChar10)
+            XCTAssertEqual(editor.selectedRange(), NSRange(location: 3, length: 7), "\(tc.name) focused input drag selects 3..<10")
+            XCTAssertEqual(Presenter.caret(in: editor, at: fChar3), 3, "\(tc.name) Presenter.caret maps field editor through plane")
+
+            // 3. Password (SecureField) under a transformed ancestor box: unfocused click + focused click.
+            let p3 = Presenter()
+            p3.viewport.frame = NSRect(x: 0, y: 0, width: 500, height: 300)
+            let w3 = NSWindow(contentRect: p3.viewport.frame, styleMask: [.titled], backing: .buffered, defer: false)
+            w3.isReleasedWhenClosed = false
+            w3.contentView = p3.viewport
+            defer { p3.reset(); w3.close() }
+            p3.apply(wireBatch([
+                ["op": "create", "id": 1, "kind": "view", "style": [:]],
+                ["op": "create", "id": 2, "kind": "input", "handlers": ["input"], "props": ["type": "password", "value": sample],
+                 "style": ["appearance": "none", "font_family": "Menlo", "font_size": 14.0]],
+                ["op": "children", "id": 1, "ids": [2]],
+                ["op": "roots", "ids": [1]],
+                ["op": "frame", "id": 1, "x": 40.0, "y": 60.0, "w": 240.0, "h": 34.0],
+                ["op": "frame", "id": 2, "x": 0.0, "y": 0.0, "w": 240.0, "h": 34.0],
+            ] + tc.present))
+            p3.viewport.layoutSubtreeIfNeeded()
+            let secNode = try XCTUnwrap(p3.views[2])
+            let secField = try XCTUnwrap(secNode.field as? NSSecureTextField)
+            XCTAssertTrue(w3.makeFirstResponder(secField))
+            let secMeasured = try XCTUnwrap(secField.currentEditor() as? NSTextView)
+            let sChar3 = secNode.drawnPoint(secNode.convert(glyphMidpoint(in: secMeasured, at: 3), from: secMeasured))
+            let sChar10 = secNode.drawnPoint(secNode.convert(glyphMidpoint(in: secMeasured, at: 10), from: secMeasured))
+            w3.makeFirstResponder(nil)
+            XCTAssertNil(secField.currentEditor())
+
+            _ = clickAndRelease(in: w3, at: sChar3)
+            let secEditor = try XCTUnwrap(secField.currentEditor() as? NSTextView)
+            XCTAssertEqual(secEditor.selectedRange(), NSRange(location: 3, length: 0), "\(tc.name) unfocused password click places caret at 3")
+
+            _ = clickAndRelease(in: w3, at: sChar10)
+            XCTAssertEqual(secEditor.selectedRange(), NSRange(location: 10, length: 0), "\(tc.name) focused password click places caret at 10")
+
+            _ = clickAndRelease(in: w3, at: sChar3, dragTo: sChar10)
+            XCTAssertEqual(secEditor.selectedRange(), NSRange(location: 3, length: 7), "\(tc.name) focused password drag selects 3..<10")
+        }
+    }
 }
 #endif

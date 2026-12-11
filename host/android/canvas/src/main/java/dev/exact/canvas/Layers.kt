@@ -206,6 +206,8 @@ internal class Layers(
     }
 
     private val layers = HashMap<Int, Layer>()
+    /** Each row's drawn layers (op 29), so an already-recorded row refills any layer whose display list HWUI discarded. */
+    private val byRow = HashMap<Int, HashSet<Int>>()
     /** The scrollers layers follow, by view id: a SparseArray, as a HashMap boxed every id over 127 at each lookup.
      * One no layer follows any more goes, so it costs a scroll nothing. */
     private val scrollers = android.util.SparseArray<ScrollerState>()
@@ -286,8 +288,28 @@ internal class Layers(
      * on gave every fading layer an offscreen surface its own size (xheavy: 10 GB of graphics memory in bursts). */
     fun flat(id: Int, flat: Boolean) { layers[id]?.flat = flat }
 
+    /** As [row] is drawn: each layer it draws (and any nested layer) whose drawing HWUI let go is recorded again from
+     * its kept ops, and [eachLayer] runs for every layer reached so its slots refill too. */
+    fun refill(row: Int, eachLayer: (Int) -> Unit = {}) {
+        for (id in byRow[row] ?: return) refillLayer(id, eachLayer)
+    }
+
+    private fun refillLayer(id: Int, eachLayer: (Int) -> Unit) {
+        val l = layers[id] ?: return
+        eachLayer(id)
+        val ops = l.ops
+        if (ops != null && !l.node.hasDisplayList()) { if (recording) lost.add(l) else again(l, ops) }
+        for (child in l.children) refillLayer(child, eachLayer)
+    }
+
     /** Layer [id] is drawn by [row]'s recording. */
-    fun inRow(id: Int, row: Int) { layers[id]?.row = row }
+    fun inRow(id: Int, row: Int) {
+        layers[id]?.row = row
+        if (row != 0) byRow.getOrPut(row) { HashSet(4) }.add(id)
+    }
+
+    /** [row] is gone: drop its layer references. */
+    fun rowGone(row: Int) { byRow.remove(row) }
 
     fun row(id: Int): Int = layers[id]?.row ?: 0
 

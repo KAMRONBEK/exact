@@ -1388,3 +1388,30 @@ fn empty_literal_is_accepted_on_omitted_aria_token_attributes() {
         }
     }
 }
+
+#[test]
+fn many_inlined_aria_actions_missing_ids_cap_at_twenty_in_source_order() {
+    let app = crate::diagnostics::App::new("many-inlined-aria-actions");
+    let mut names = String::from("ok");
+    for i in 0..2_000 {
+        names.push_str(&format!(" m{i}"));
+    }
+    let uses = "      Part()\n".repeat(130);
+    let root = app.write(
+        "app.contract",
+        &format!(
+            "component App\n  state n = 0\n  action bump\n    n = n + 1\n  view\n    column\n      button \"ok\" id=\"ok\" press=bump\n{uses}component Part\n  view\n    box aria-actions=\"{names}\"\n"
+        ),
+    );
+    let Err(errors) = contract::compile_path_all(&root, false) else {
+        panic!("expected aria-actions refusals");
+    };
+    assert_eq!(errors.len(), contract::MAX_DIAGNOSTICS, "{errors:?}");
+    for (i, error) in errors.iter().enumerate() {
+        assert_eq!(error.id, "lower-aria-action-target", "{error:?}");
+        assert_eq!(
+            error.message,
+            format!("`aria-actions` id `m{i}` names no element in this view with that literal id")
+        );
+    }
+}

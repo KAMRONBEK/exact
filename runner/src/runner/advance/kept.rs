@@ -171,13 +171,9 @@ impl<D: DataSource> Runner<D> {
         if !self.faults.source_held(source) {
             return Ok(());
         }
-        let resource = self.target_name(Target::Resource(i));
-        let why = format!(
-            "hold source {source}: {resource} must answer at once, since nothing can stand in for it while it is pending"
-        );
-        Err(RunnerError::Data {
-            resource,
-            error: DataError::Unavailable(why),
+        Err(RunnerError::HeldAtOnce {
+            source: source.to_string(),
+            resource: self.target_name(Target::Resource(i)),
         })
     }
 
@@ -277,6 +273,7 @@ impl<D: DataSource> Drop for Runner<D> {
         if !std::thread::panicking() {
             self.pending.clear();
             self.dispose_let_go_handles();
+            self.release_dropped_registrations();
         }
     }
 }

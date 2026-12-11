@@ -9,8 +9,8 @@ use crate::grid::{CellRect, Grid, Rgb, Style};
 use crate::measure::{columns, wrap, Glyph, Line};
 use exact_kernel::style::cells::{COLUMN, ROW};
 use exact_kernel::{
-    BorderStyle, Color, ColorValue, Dimension, Display, Kernel, NodeRef, NodeType, Overflow,
-    PropId, TextDecorationLine, TextOverflow, ViewId, Visibility,
+    BorderStyle, Color, ColorValue, Dimension, Display, Kernel, NodeKey, NodeRef, NodeType,
+    Overflow, PropId, TextDecorationLine, TextOverflow, ViewId, Visibility,
 };
 use std::collections::HashMap;
 use unicode_segmentation::UnicodeSegmentation;
@@ -63,6 +63,8 @@ pub struct Scene<'a> {
     pub scroll: &'a HashMap<ViewId, f32>,
     /// The caret in the focused field, in clusters from its start.
     pub caret: usize,
+    /// Uncommitted field drafts keyed by view id (`(node_key, typed, bound)`).
+    pub drafts: &'a HashMap<ViewId, (NodeKey, String, String)>,
     /// The appearance `light-dark()` resolves by.
     pub dark: bool,
     /// Output palette; monochrome images use their alternate text.
@@ -984,7 +986,12 @@ fn field(
     clip: CellRect,
     current: ColorValue,
 ) {
-    let value = exact_kernel::control::bound_field_value(n.props);
+    let value = scene
+        .drafts
+        .get(&n.id)
+        .filter(|(key, _, bound)| *key == n.key && crate::keys::bound_at(n, bound))
+        .map(|(_, typed, _)| std::borrow::Cow::Borrowed(typed.as_str()))
+        .unwrap_or_else(|| exact_kernel::control::bound_field_value(n.props));
     let focused = scene.focus == Some(n.id);
     let multiline = n.props.str(PropId::SemanticTag) == Some("textarea");
     let mut style = base_style(scene, n, current);
