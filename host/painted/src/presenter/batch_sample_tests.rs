@@ -252,3 +252,94 @@ fn a_transform_flick_and_reversal_release_at_every_samples_velocity() {
         ],
     );
 }
+
+/// A relative `max-height` bounds a held height only when it lays out, so a
+/// panel bound by one takes each batched point as a move: its release
+/// velocity reads the clamped heights, not the finger's.
+#[test]
+fn a_held_height_under_a_relative_max_height_takes_each_point_as_a_move() {
+    const HEIGHT: &str = r#"component App
+  state target = 180
+  action release(h: number, v: number)
+    target = h
+  view
+    box width=400 height=500
+      column id="panel" testId="panel" position="absolute" bottom=0 width=400 height=target max-height="96vh" box-sizing="border-box"
+        box testId="handle" heightDragFor="panel" heightrelease=release height=40 touch-action="none"
+          text "drag"
+"#;
+    let down = [(200., 340., 0.), (200., 330., 10.)];
+    // Up past max-height (480, 96vh of 500, at y 30) and held there.
+    let batches: &[&[(f32, f32, f64)]] = &[
+        &[(200., 320., 18.), (200., 260., 26.), (200., 160., 34.)],
+        &[(200., 40., 42.), (200., -80., 50.), (200., -90., 58.)],
+    ];
+    let moves = released(HEIGHT, down, batches, Sent::Moves);
+    let batched = released(HEIGHT, down, batches, Sent::Batched);
+    assert_eq!(batched, moves);
+}
+
+/// A sample between a batch's points records the travel a move to the same
+/// point records, to the bit, as an `f64` difference of the points: a lift
+/// there is then no new sample on either path.
+#[test]
+fn a_hold_sample_records_a_moves_travel_to_the_bit() {
+    const SWIPE: &str = r#"component App
+  state count = 0
+  action reply
+    count = count + 1
+  view
+    column width=400 height=500
+      box testId="row" width=400 height=100 swipe=reply swipe-follow="right" touch-action="pan-y" transition="translate -exact-spring(300, 30, 1)"
+        text "swipe me"
+"#;
+    const HEIGHT: &str = r#"component App
+  state target = 180
+  action release(h: number, v: number)
+    target = h
+  view
+    box width=400 height=500
+      column id="panel" testId="panel" position="absolute" bottom=0 width=400 height=target max-height=480 box-sizing="border-box"
+        box testId="handle" heightDragFor="panel" heightrelease=release height=40 touch-action="none"
+          text "drag"
+"#;
+    const TRANSFORM: &str = r#"component App
+  state releases = 0
+  action geometry(w: number, h: number, pw: number, ph: number)
+    releases = releases
+  action release(x: number, y: number, s: number, vx: number, vy: number, vs: number)
+    releases = releases + 1
+  view
+    box width=300 height=300 overflow="hidden" box-sizing="border-box"
+      box id="image" width="100%" height="100%" box-sizing="border-box" translate="0px 0px" scale=1
+        box transformDragFor="image" transformgeometry=geometry transformrelease=release touch-action="none" width=300 height=300 testId="photo"
+"#;
+    // Points whose `f32` difference rounds away from their `f64` one.
+    for (source, down, at) in [
+        (SWIPE, [(20.3, 40.1), (30.7, 40.1)], (101.9, 40.1)),
+        (HEIGHT, [(200.3, 340.3), (200.3, 328.7)], (200.3, 60.1)),
+        (TRANSFORM, [(280.3, 280.3), (270.7, 270.7)], (120.1, 120.1)),
+    ] {
+        assert_ne!(
+            ((at.1 - down[0].1) as f64, (at.0 - down[0].0) as f64),
+            (
+                at.1 as f64 - down[0].1 as f64,
+                at.0 as f64 - down[0].0 as f64
+            ),
+        );
+        let sampled = |batched: bool| {
+            let mut p = boot(source);
+            p.set_pointer_kind(PointerKind::Touch);
+            p.pointer_down(down[0].0, down[0].1, 0.).unwrap();
+            p.pointer_move(down[1].0, down[1].1, 10.).unwrap();
+            if batched {
+                assert!(p.record_pan_sample(at.0, at.1, 18.), "{at:?}");
+            } else {
+                p.pointer_move_at(at.0, at.1, 18., 18.).unwrap();
+            }
+            let held = p.contact.as_ref().unwrap().hold.as_ref().unwrap();
+            held.sampled.map(|(t, v)| (t, v.x.to_bits(), v.y.to_bits()))
+        };
+        assert_eq!(sampled(true), sampled(false), "{at:?}");
+    }
+}
