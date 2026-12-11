@@ -289,6 +289,7 @@ pub(super) fn alert(
         symbols: exact_kernel::SymbolSet::Fluent,
         symbol_weight: 400,
         non_uniform_radius: false,
+        backdrop: None,
     }
 }
 

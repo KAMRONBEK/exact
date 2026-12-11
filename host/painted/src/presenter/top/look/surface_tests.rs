@@ -268,6 +268,118 @@ fn translucent_background_composites_opaquely_over_surface_container() {
     assert_eq!(open.layout.container[3], 255);
 }
 
+/// The opened menu's request (kind 7) after its count.
+fn menu_request(p: &mut Presenter<()>, trigger: &str) -> Vec<i32> {
+    p.tell_shell();
+    p.take_requests();
+    p.tap(id(p, trigger)).unwrap();
+    p.run_commands(|| ());
+    p.frame();
+    p.tell_shell();
+    let words = p.take_requests().unwrap_or_default();
+    let mut at = 0;
+    while at < words.len() {
+        let (kind, n) = (words[at], words[at + 2] as usize);
+        if kind == 7 && words[at + 4] != 0 {
+            return words[at + 3..at + 3 + n].to_vec();
+        }
+        at += 3 + n;
+    }
+    panic!("no opened menu surface request")
+}
+
+fn text_inks(layout: &Layout) -> Vec<[u8; 4]> {
+    (layout.items.iter())
+        .filter_map(|item| match item {
+            Item::Text(_, _, ink, ..) => Some(*ink),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn backdrop_blur_keeps_a_translucent_container_over_the_windows_blur() {
+    let source = |style: &str| {
+        format!(
+            r##"component App
+  action noop
+    let _ = 0
+  view
+    column
+      button "Open" popovertarget="m" testId="open"
+      column id="m" popover="auto" role="menu" {style}
+        button "One" press=noop
+"##
+        )
+    };
+    for dark in [false, true] {
+        let translucent = r#"background-color="rgba(0, 128, 255, 0.5)""#;
+        let (mut plain, _) = boot(&source(translucent), "android", (400., 800.), dark);
+        let plain_words = menu_request(&mut plain, "open");
+        let plain_layout = &plain.top.open.as_ref().unwrap().layout;
+        assert_eq!(plain_layout.backdrop, None);
+        let plain_inks = text_inks(plain_layout);
+        // One presenter at a time: its kernel binds the colour-role session.
+        drop(plain);
+        let (mut p, pixels) = boot(
+            &source(&format!(
+                r#"{translucent} backdrop-filter="blur(20px) saturate(1.8)""#
+            )),
+            "android",
+            (400., 800.),
+            dark,
+        );
+        let words = menu_request(&mut p, "open");
+        let open = p.top.open.as_ref().unwrap();
+        let ground = Role::SurfaceContainer.color(dark);
+        // Painted translucent, for the window's blur to show through.
+        assert_eq!(open.layout.container, [0, 128, 255, 128]);
+        assert_eq!(open.layout.backdrop, Some(Backdrop { blur: 20., ground }));
+        let picture = pixels.borrow().last().unwrap().clone();
+        let fill = picture.pixel(picture.width() / 2, 2).unwrap();
+        assert_eq!(fill.alpha(), 128, "the container's fill stays translucent");
+        // Its inks are those of the opaque composite it stands on without the blur.
+        assert_eq!(text_inks(&open.layout), plain_inks);
+        // The shell is told the blur in pixels and the ground after the picture.
+        let tail = 10 + words[9] as usize;
+        assert_eq!(words.len(), tail + 2);
+        assert_eq!(f32::from_bits(words[tail] as u32), 20.);
+        let [r, g, b, a] = ground;
+        assert_eq!(words[tail + 1] as u32, u32::from_be_bytes([a, r, g, b]));
+        assert_eq!(
+            plain_words.len(),
+            10 + plain_words[9] as usize,
+            "no backdrop words"
+        );
+    }
+    // A blur under an opaque fill, or with no fill written, shows nothing: no backdrop.
+    for style in [
+        r##"background-color="#123456" backdrop-filter="blur(20px)""##,
+        r#"backdrop-filter="blur(20px)""#,
+        r#"background-color="rgba(0, 0, 0, 0.3)" backdrop-filter="saturate(2)""#,
+    ] {
+        let (mut p, _) = boot(&source(style), "android", (400., 800.), false);
+        let words = menu_request(&mut p, "open");
+        assert_eq!(
+            p.top.open.as_ref().unwrap().layout.backdrop,
+            None,
+            "{style}"
+        );
+        assert_eq!(words.len(), 10 + words[9] as usize, "{style}");
+    }
+    // A fully transparent fill is all blur, its inks those of the menu surface.
+    let (mut p, _) = boot(
+        &source(r#"background-color="transparent" backdrop-filter="blur(8px)""#),
+        "android",
+        (400., 800.),
+        false,
+    );
+    menu_request(&mut p, "open");
+    let open = p.top.open.as_ref().unwrap();
+    assert_eq!(open.layout.container[3], 0);
+    let ground = Role::SurfaceContainer.color(false);
+    assert_eq!(open.layout.backdrop, Some(Backdrop { blur: 8., ground }));
+}
 #[test]
 fn non_uniform_and_elliptical_radii_fall_back_to_4dp_and_log_once() {
     for style in [

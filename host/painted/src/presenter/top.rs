@@ -73,12 +73,17 @@ pub struct Surface {
     pub shape: (f32, f32),
     /// Its picture, as the shell's painter recorded it.
     pub stream: Vec<u32>,
+    /// A translucent menu's backdrop: its `backdrop-filter` blur, a
+    /// standard deviation in pixels, and the ground (0xAARRGGBB) the shell
+    /// puts under its picture where its window cannot blur what is behind.
+    pub backdrop: Option<(f32, u32)>,
 }
 
 impl Surface {
     /// The words after a request's count: the serial, what it is (0 closed,
     /// 1 an alert, 2 a menu), the flags, the frame, the radius and the
-    /// elevation as float bits, then the stream's count and its words.
+    /// elevation as float bits, then the stream's count and its words; and
+    /// for a menu with a backdrop, its blur as float bits and its ground.
     pub(super) fn encode(&self, out: &mut Vec<i32>) {
         let what = self.kind.map_or(0, |kind| kind as i32);
         out.extend([self.serial as i32, what, self.flags as i32]);
@@ -86,6 +91,9 @@ impl Surface {
         out.extend([self.shape.0.to_bits() as i32, self.shape.1.to_bits() as i32]);
         out.push(self.stream.len() as i32);
         out.extend(self.stream.iter().map(|word| *word as i32));
+        if let Some((blur, ground)) = self.backdrop {
+            out.extend([blur.to_bits() as i32, ground as i32]);
+        }
     }
 }
 
@@ -1394,6 +1402,10 @@ impl<D: DataSource> Presenter<D> {
             frame: open.frame,
             shape: (layout.radius * scale, layout.elevation * scale),
             stream,
+            backdrop: layout.backdrop.map(|backdrop| {
+                let [r, g, b, a] = backdrop.ground;
+                (backdrop.blur * scale, u32::from_be_bytes([a, r, g, b]))
+            }),
         })
     }
 
@@ -1426,6 +1438,7 @@ impl<D: DataSource> Presenter<D> {
                 flags: 0,
                 frame: [0; 4],
                 shape: (0.0, 0.0),
+                backdrop: None,
                 stream: Vec::new(),
             }));
         }
