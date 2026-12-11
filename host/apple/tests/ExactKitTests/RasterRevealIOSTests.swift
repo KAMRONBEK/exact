@@ -1,5 +1,4 @@
 #if os(iOS)
-import ImageIO
 import UIKit
 import XCTest
 @testable import ExactKit
@@ -8,10 +7,10 @@ import XCTest
 /// LLP 1145 D6 on iOS: the pictures a batch affects take the results ready
 /// for them, and a picture still decoding lands in a later frame.
 final class RasterRevealIOSTests: XCTestCase {
-    /// Counts the screen's frames, and keeps the first in which `shows` holds and when it was displayed.
+    /// Counts the screen's frames and records the first in which the picture shows.
     private final class Frames: NSObject {
         private(set) var count = 0
-        private(set) var shown: (frame: Int, at: CFTimeInterval)?
+        private(set) var shown: Int?
         private let shows: () -> Bool
         private var link: CADisplayLink?
         init(_ screen: UIScreen, until shows: @escaping () -> Bool) {
@@ -20,9 +19,9 @@ final class RasterRevealIOSTests: XCTestCase {
             link = screen.displayLink(withTarget: self, selector: #selector(tick))
             link?.add(to: .main, forMode: .common)
         }
-        @objc private func tick(_ link: CADisplayLink) {
+        @objc private func tick(_: CADisplayLink) {
             count += 1
-            if shown == nil, shows() { shown = (count, link.timestamp) }
+            if shown == nil, shows() { shown = count }
         }
         func stop() { link?.invalidate() }
     }
@@ -84,8 +83,7 @@ final class RasterRevealIOSTests: XCTestCase {
                        "takeReadyPixels(under:) must return immediately without scanning interests when no delivery waits")
     }
 
-    /// A measurement: how many of the screen's frames after its batch applied
-    /// a cold picture's pixels land, with no frame waiting for its decode.
+    /// The batch shows while the picture is still decoding. A later frame shows its pixels.
     func testAColdPictureABatchShowsLandsInALaterFrame() throws {
         guard let scene = hostedWindowScene() else { throw missing("scene", "hosted test app required") }
         ExactImages.install()
@@ -100,16 +98,33 @@ final class RasterRevealIOSTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: dir) }
         let appPath = try makeAppPNG(in: dir, name: "cold-\(UUID().uuidString).png", width: 64, height: 64)
 
-        // Load ImageIO first, so the measure is the picture's decode and not a fresh process's first use of the framework
-        let warm = UIGraphicsImageRenderer(size: CGSize(width: 2, height: 2)).pngData { _ in }
-        if let source = CGImageSourceCreateWithData(warm as CFData, nil) { _ = CGImageSourceCreateImageAtIndex(source, 0, nil) }
-        let applied = (frames: frames.count, at: CACurrentMediaTime())
-        session.applyNow(mountBatch(id: 40, source: appPath, size: 48))
-        let view = try XCTUnwrap(presenter.views[40])
-        XCTAssertNil(view.imageContentLayer?.contents, "the batch's own frame does not wait for the decode")
+        let loader = try XCTUnwrap(session.rasters as? RasterLoader)
+        let lastFrameWhilePending: Int
+        do {
+            let decodeStarted = XCTestExpectation(description: "the worker reaches ImageIO")
+            let releaseDecode = DispatchGroup()
+            releaseDecode.enter()
+            defer { releaseDecode.leave() }
+            loader.testBackend.testBeforeDecode = {
+                decodeStarted.fulfill()
+                if releaseDecode.wait(timeout: .now() + 30) == .timedOut {
+                    XCTFail("The cold picture's decode was still held after 30 seconds")
+                }
+            }
+
+            let frameBeforeApply = frames.count
+            session.applyNow(mountBatch(id: 40, source: appPath, size: 48))
+            let view = try XCTUnwrap(presenter.views[40])
+            XCTAssertNil(view.imageContentLayer?.contents, "the batch applies while the worker is held")
+            wait(for: [decodeStarted], timeout: 30)
+            waitFor("a frame while the decode is held") { frames.count > frameBeforeApply }
+            XCTAssertNil(frames.shown, "the first frame advances without the picture")
+            lastFrameWhilePending = frames.count
+        }
+
         waitFor("the pixels land") { frames.shown != nil }
         let shown = try XCTUnwrap(frames.shown)
-        print("picture lateness: pixels in frame \(shown.frame - applied.frames), \(String(format: "%.1f", (shown.at - applied.at) * 1000)) ms after the batch applied")
+        XCTAssertGreaterThan(shown, lastFrameWhilePending)
     }
 }
 #endif
