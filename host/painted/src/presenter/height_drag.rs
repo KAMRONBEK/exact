@@ -249,23 +249,36 @@ impl<D: DataSource> Presenter<D> {
     /// A standalone height's sample between a batch's points
     /// (`Presenter::hold_sample`): its release velocity only, at the height
     /// the hold would present `travel` up, without laying the panel out.
-    /// Its fixed `min-height` and `max-height` bound it; a relative one
-    /// bounds the batch's last point, which lays the panel out.
+    /// Whether it was taken: only a `min-height` and `max-height` that are
+    /// none or in points can bound it without a layout, so under a relative
+    /// one (`%`, `vh`, `calc()`) the point is a full move, which lays out and
+    /// records the clamped height.
     #[cfg(any(target_os = "android", test))]
-    pub(super) fn sample_height_drag(&self, held: &mut Hold, travel: f64, at_ms: f64) {
+    pub(super) fn sample_height_drag(&self, held: &mut Hold, travel: f64, at_ms: f64) -> bool {
         let HeldKind::Height { target, .. } = held.kind else {
             unreachable!()
         };
         let mut px = (held.motion().value.x + travel).clamp(0., f32::MAX as f64);
         if let Some(node) = self.host.kernel().node_by_key(target) {
-            if let Some(max) = fixed_limit(&node.style.max_height) {
+            let (min, max) = (&node.style.min_height, &node.style.max_height);
+            let fixed = |d: &exact_kernel::Dimension| {
+                matches!(
+                    d,
+                    exact_kernel::Dimension::Auto | exact_kernel::Dimension::Points(_)
+                )
+            };
+            if !fixed(min) || !fixed(max) {
+                return false;
+            }
+            if let Some(max) = fixed_limit(max) {
                 px = px.min(max as f64);
             }
-            if let Some(min) = fixed_limit(&node.style.min_height) {
+            if let Some(min) = fixed_limit(min) {
                 px = px.max(min as f64);
             }
         }
         held.sample(at_ms, Value::scalar(travel), Value::scalar(px));
+        true
     }
     pub(super) fn finish_height_drag(&mut self, held: &Hold, now_ms: f64) -> Result<bool, String> {
         let HeldKind::Height {
