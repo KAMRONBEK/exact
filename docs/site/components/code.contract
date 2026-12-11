@@ -21,7 +21,7 @@ style CopyAction
     -exact-press-scale=0.94
 
 style PromptCopyBtn
-  display="flex" align-items="center" gap=6 padding="6px 14px" border="0.5px solid var(--color-border-default)" border-radius="var(--radius-full)" background-color="var(--color-background-default)" color="var(--color-text-default)" transition="background-color 120ms ease, border-color 120ms ease"
+  display="flex" align-items="center" gap=6 padding="6px 14px 6px 12px" border="0.5px solid var(--color-border-default)" border-radius="var(--radius-full)" background-color="var(--color-background-default)" color="var(--color-text-default)" transition="background-color 120ms ease, border-color 120ms ease"
   :hover
     background-color="var(--color-background-element)"
     border-color="var(--color-border-hover)"
@@ -30,7 +30,7 @@ style PromptCopyBtn
     -exact-press-scale=0.97
 
 style PromptToggleBtn
-  display="flex" align-items="center" gap=6 align-self="flex-start" padding="4px 8px" margin="-4px -8px" border-radius="var(--radius-md)" color="var(--color-text-secondary)" transition="background-color 120ms ease, color 120ms ease"
+  display="flex" align-items="center" gap=6 align-self="flex-start" min-height=28 padding="0 8px 0 4px" margin="-4px 0" border-radius="var(--radius-md)" color="var(--color-text-secondary)" transition="background-color 120ms ease, color 120ms ease"
   :hover
     background-color="var(--color-background-element)"
     color="var(--color-text-default)"
@@ -83,7 +83,7 @@ component Terminal
     copyBlock: action
   view
     column color-scheme="dark" class=Frame testId="terminal"
-      row class=Bar padding="6px 6px 6px 14px"
+      row class=Bar padding="6px 6px 6px 15px"
         row align-items="center" gap=8
           image "symbol:icon.terminal" aria-hidden=true width=14 height=14 color="var(--color-icon-default)"
           text (title != "" ? title : "Terminal") class=Label
@@ -114,9 +114,9 @@ component AgentPrompt
         button press=copyBlock(id, source) appearance="none" class=PromptCopyBtn background-color=(copiedId == id ? "var(--color-background-success)" : "var(--color-background-default)") border-color=(copiedId == id ? "var(--color-border-success)" : "var(--color-border-default)") color=(copiedId == id ? "var(--color-text-success)" : "var(--color-text-default)") testId="agent-prompt-copy"
           image (copiedId == id ? "symbol:icon.check" : "symbol:icon.copy") aria-hidden=true width="0.95rem" height="0.95rem" color=(copiedId == id ? "var(--color-text-success)" : "var(--color-icon-default)")
           text (copiedId == id ? "Copied" : "Copy prompt") font-size="var(--text-sm)" font-weight=500 color=(copiedId == id ? "var(--color-text-success)" : "var(--color-text-default)")
-      column padding=10 gap=10 border-top="0.5px solid var(--color-border-secondary)" background-color="var(--color-background-default)"
-        button press=toggle appearance="none" aria-expanded=shown class=PromptToggleBtn margin="-4px 0" testId="agent-prompt-toggle"
+      column padding=8 gap=12 border-top="0.5px solid var(--color-border-secondary)" background-color="var(--color-background-default)"
+        button press=toggle appearance="none" aria-expanded=shown class=PromptToggleBtn testId="agent-prompt-toggle"
           image "symbol:icon.chevronleft" aria-hidden=true width="0.9rem" height="0.9rem" color="var(--color-icon-tertiary)" transition="rotate 200ms ease" rotate=(shown ? "90deg" : "270deg")
           text (shown ? "Hide prompt" : "Show prompt") font-size="var(--text-xs)" font-weight=500
         if shown
-          text source font-family="var(--font-mono)" font-size="var(--text-sm)" line-height=1.65 white-space="pre-wrap" color="var(--color-text-default)" padding="14px 16px" border="0.5px solid var(--color-border-secondary)" border-radius="var(--radius-md)" background-color="var(--color-background-code)" testId="agent-prompt-text"
+          text source font-family="var(--font-mono)" font-size="var(--text-sm)" line-height=1.65 white-space="pre-wrap" color="var(--color-text-default)" padding="14px 16px" border="0.5px solid var(--color-border-secondary)" border-radius="var(--radius-lg)" background-color="var(--color-background-code)" testId="agent-prompt-text"

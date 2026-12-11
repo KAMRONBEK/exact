@@ -15,14 +15,16 @@ style DataCell
 
 style DisclosureBtn
   display="flex" align-items="center" gap=10 text-align="start" width="100%" box-sizing="border-box"
-  padding="12px 16px" border="0.5px solid var(--color-border-default)" border-radius="var(--radius-lg)"
+  padding="12px 16px" border="0.5px solid var(--color-border-default)" border-radius=12
   background-color="var(--color-background-subtle)" transition="background-color 120ms ease, border-color 120ms ease"
   :hover
     background-color="var(--color-background-element)"
     border-color="var(--color-border-hover)"
+  :active
+    background-color="var(--color-background-selected)"
 
 style AnchorLink
-  padding=4 margin=-4 border-radius="var(--radius-md)" opacity=0.72 transition="opacity 120ms ease, background-color 120ms ease"
+  padding=6 margin=-6 border-radius="var(--radius-md)" opacity=0.72 transition="opacity 120ms ease, background-color 120ms ease"
   :hover
     opacity=1
     background-color="var(--color-background-element)"
@@ -42,12 +44,16 @@ style LinkCard
   :hover
     background-color="var(--color-background-subtle)"
     border-color="var(--color-border-hover)"
+  :active
+    background-color="var(--color-background-element)"
 
 style CloseBtn
   padding="6px 14px" border="0.5px solid var(--color-border-default)" border-radius="var(--radius-full)" background-color="var(--color-background-subtle)" transition="background-color 120ms ease, border-color 120ms ease"
   :hover
     background-color="var(--color-background-element)"
     border-color="var(--color-border-hover)"
+  :active
+    background-color="var(--color-background-selected)"
 
 component Runs
   props
@@ -57,9 +63,9 @@ component Runs
     for r in runs key=r.id
       if r.code
         if r.href != ""
-          text r.text font-family="var(--font-mono)" font-size="0.86em" color="var(--color-text-default)" background-color="var(--color-background-subtle)" border="0.5px solid var(--color-border-secondary)" border-radius=5 padding="1px 5px" text-decoration="underline" text-underline-offset="3px" text-decoration-color="var(--color-text-secondary)" href=r.href
+          text r.text font-family="var(--font-mono)" font-size="0.86em" color="var(--color-text-default)" background-color="var(--color-background-subtle)" border="0.5px solid var(--color-border-secondary)" border-radius=5 padding="1px 5px" box-decoration-break="clone" text-decoration="underline" text-underline-offset="3px" text-decoration-color="var(--color-text-secondary)" href=r.href
         else
-          text r.text font-family="var(--font-mono)" font-size="0.86em" color="var(--color-text-default)" background-color="var(--color-background-subtle)" border="0.5px solid var(--color-border-secondary)" border-radius=5 padding="1px 5px"
+          text r.text font-family="var(--font-mono)" font-size="0.86em" color="var(--color-text-default)" background-color="var(--color-background-subtle)" border="0.5px solid var(--color-border-secondary)" border-radius=5 padding="1px 5px" box-decoration-break="clone"
       else
         if r.href != ""
           text r.text font-weight=(r.strong ? 600 : weight) font-style=(r.em ? "italic" : "normal") text-decoration="underline" text-underline-offset="3px" text-decoration-color="var(--color-text-secondary)" color="var(--color-text-default)" href=r.href
@@ -87,13 +93,13 @@ component Blocks
     if block.kind == "heading"
       if block.depth == 2
         row align-items="baseline" gap=8 margin="40px 0 8px" intersect=seen(block.href)
-          h2 id=block.href testId=`h-${block.href}` font-size="var(--text-xl)" font-weight=600 letter-spacing="-0.02em" color="var(--color-text-default)"
+          h2 id=block.href testId=`h-${block.href}` font-size="var(--text-xl)" font-weight=600 letter-spacing="-0.02em" text-wrap="balance" color="var(--color-text-default)"
             Runs(runs=block.runs, weight=600)
           Permalink(slug=block.href)
       else
         if block.depth == 3
           row align-items="baseline" gap=8 margin="28px 0 4px" intersect=seen(block.href)
-            h3 id=block.href testId=`h-${block.href}` font-size="var(--text-base)" font-weight=600 color="var(--color-text-default)"
+            h3 id=block.href testId=`h-${block.href}` font-size="var(--text-base)" font-weight=600 text-wrap="balance" color="var(--color-text-default)"
               Runs(runs=block.runs, weight=600)
             Permalink(slug=block.href)
         else
@@ -108,7 +114,7 @@ component Blocks
       else
         if block.kind == "item"
           row margin-top=6 margin-left=(block.depth * 24) gap=8
-            text block.text class=Prose flex-shrink=0
+            text block.text class=Prose flex-shrink=0 font-variant-numeric="tabular-nums"
             text class=Prose flex=1 min-width=0
               Runs(runs=block.runs, weight=400)
         else
@@ -146,7 +152,7 @@ component Blocks
                         Runs(runs=block.runs, weight=400)
                   else
                     if block.kind == "filetree"
-                      column margin-top=16 padding="14px 16px" gap=5 border="0.5px solid var(--color-border-default)" border-radius="var(--radius-lg)" background-color="var(--color-background-code)" testId="filetree"
+                      column margin-top=16 padding="14px 16px" gap=5 border="0.5px solid var(--color-border-default)" border-radius=12 background-color="var(--color-background-code)" testId="filetree"
                         for r in block.tree key=r.id
                           row gap=8 align-items="center" padding-left=(r.depth * 18)
                             image (r.folder ? "symbol:icon.folder" : "symbol:icon.file") aria-hidden=true width="1rem" height="1rem" color=(r.folder ? "var(--color-icon-default)" : "var(--color-icon-tertiary)")
@@ -159,21 +165,21 @@ component Blocks
                             Runs(runs=block.runs, weight=400)
                       else
                         if block.kind == "quote"
-                          text class=Prose margin-top=16 padding="12px 16px" border="0.5px solid var(--color-border-secondary)" border-left="3px solid var(--color-border-hover)" border-radius="var(--radius-lg)" background-color="var(--color-background-subtle)"
+                          text class=Prose margin-top=16 padding="2px 0 2px 16px" border-left="2px solid var(--color-border-hover)"
                             Runs(runs=block.runs, weight=400)
                         else
                           if block.kind == "table"
-                            view margin-top=20 border="0.5px solid var(--color-border-default)" border-radius="var(--radius-lg)" overflow-x="auto" background-color="var(--color-background-default)"
+                            view margin-top=20 border="0.5px solid var(--color-border-default)" border-radius=12 overflow-x="auto" background-color="var(--color-background-default)"
                               table border-spacing=0 width="100%"
-                                for r in block.rows key=r.id
+                                for r, i in block.rows key=r.id
                                   tr
-                                    for c in r.cells key=c.id
+                                    for c, j in r.cells key=c.id
                                       if r.header
-                                        th scope="col" class=HeaderCell
+                                        th scope="col" class=HeaderCell min-width=(j == 0 ? "8.5rem" : "0px")
                                           text
                                             Runs(runs=c.runs, weight=600)
                                       else
-                                        td class=DataCell
+                                        td class=DataCell border-bottom=(i == block.rows.length - 1 ? "none" : "0.5px solid var(--color-border-secondary)")
                                           text
                                             Runs(runs=c.runs, weight=400)
                           else
@@ -185,7 +191,7 @@ component Blocks
                             else
                               if block.kind == "image"
                                 column margin-top=20 margin-left=(block.depth * 24) gap=10 align-items="center" testId="image"
-                                  button commandfor=`zoom-${block.id}` command="show-modal" appearance="none" aria-label=`Zoom in: ${block.text}` padding=0 max-width="100%" border="0.5px solid var(--color-border-default)" border-radius=10 overflow="hidden" cursor="zoom-in" testId="image-zoom"
+                                  button commandfor=`zoom-${block.id}` command="show-modal" appearance="none" aria-label=`Zoom in: ${block.text}` padding=0 max-width="100%" border="0.5px solid var(--color-border-default)" border-radius=12 overflow="hidden" cursor="zoom-in" testId="image-zoom"
                                     image block.href alt=block.text display="block" width=(block.width > 0 ? `${block.width}px` : "100%") max-width="100%" aspect-ratio=(block.width > 0 ? `${block.width} / ${block.height}` : "auto")
                                   if block.title != ""
                                     text block.title font-size="var(--text-sm)" line-height=1.5 color="var(--color-text-secondary)" text-align="center" testId="image-caption"
