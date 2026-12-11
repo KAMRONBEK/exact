@@ -1403,3 +1403,23 @@ fn scroll_end_at_the_group_boundary_completes_once() {
     assert_eq!(p.group_edge(), None);
     assert_eq!(p.host.runner().slot("ends"), Some(&AppValue::Number(1.)));
 }
+
+/// Android sends a batch's points before its last to `record_pan_sample`. A
+/// reorder's drop spring reads the velocity of every point it moved
+/// through, so it refuses them and takes each as a move.
+#[test]
+fn a_reorder_takes_each_batched_point_as_a_move() {
+    let velocity = |batched: bool| {
+        let mut p = boot();
+        start(&mut p);
+        for (y, at) in [(40., 18.), (90., 26.), (60., 34.)] {
+            if batched {
+                assert!(!p.record_pan_sample(10., y, at), "took {y}");
+            }
+            p.pointer_move_at(10., y, at, at).unwrap();
+        }
+        let held = p.contact.as_ref().unwrap().hold.as_ref().unwrap();
+        held.velocity.estimate(34. / 1000.)
+    };
+    assert_eq!(velocity(true), velocity(false));
+}

@@ -49,7 +49,8 @@ impl<D: super::DataSource> super::Presenter<D> {
     /// layer) and a height records the height it would present. A list
     /// sharing a height's drag takes every point as a move: its clamps, its
     /// split between sheet and list and its `scrolldragstart` follow the
-    /// path, not its ends. A reorder reads no velocity.
+    /// path, not its ends. So does a reorder: its drop spring reads the
+    /// velocity of every visual position it moved through (`sample_arrange`).
     #[cfg(any(target_os = "android", test))]
     pub(in crate::presenter) fn hold_sample(&mut self, x: f32, y: f32, at_ms: f64) -> Option<bool> {
         let c = self.contact.as_ref()?;
@@ -61,8 +62,7 @@ impl<D: super::DataSource> super::Presenter<D> {
         let (ox, oy) = contact.origin;
         let held = contact.hold.as_mut().expect("a hold");
         let taken = match held.kind {
-            HeldKind::Height { list: Some(_), .. } => false,
-            HeldKind::Arrange(_) => true,
+            HeldKind::Height { list: Some(_), .. } | HeldKind::Arrange(_) => false,
             HeldKind::Height { .. } => {
                 self.sample_height_drag(held, (oy - y) as f64, at_ms);
                 true
