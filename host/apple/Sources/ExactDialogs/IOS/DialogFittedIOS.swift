@@ -57,7 +57,7 @@ extension DialogSheetController {
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
             self.waitingForMaximumRefresh = false
-            guard self.ownerLayout, !self.topLayer, self.fitted != nil else { return }
+            guard !self.topLayer, self.fitted != nil else { return }
             if self.maximumDetentHeight == nil, !self.isMidDragOrTransition,
                let container = self.presentedSheet?.containerView, container.window != nil {
                 container.layoutIfNeeded()
@@ -73,23 +73,6 @@ extension DialogSheetController {
 
     private func dialogCovers(for dialog: NodeView) -> [(UInt32, UInt32)] {
         host?.presenter?.navigation.dialogBarCovers(for: dialog) ?? []
-    }
-
-    /// Sample UIKit's `OwnerUpdateIOS` for this dialog sheet under `ownerLayout`, translating the
-    /// controller-root sample into `scroller`'s already-inset content rect (zeroing `band`, stripping
-    /// the cleared safe area from `margins.root`, and shifting `bounds`, `keyboard`, `regions`,
-    /// `segments`, `barRegions`, and `windowMap` to the dialog block's coordinate space).
-    func sampleDialogOwnerUpdate() -> OwnerUpdateIOS? {
-        guard !topLayer, let presenter = host?.presenter, let view = viewIfLoaded, view.window != nil else { return nil }
-        var update = OwnerUpdateIOS.sample(controller: self, view: view, session: presenter.session?.view)
-        let inset = scroller.adjustedContentInset
-        let contentSize = CGSize(
-            width: max(0, scroller.bounds.width - inset.left - inset.right),
-            height: max(0, scroller.bounds.height - inset.top - inset.bottom)
-        )
-        update.insetContentSpace(by: inset, size: contentSize, insetsMarginsFromSafeArea: view.insetsLayoutMarginsFromSafeArea)
-        update.holdsEditor = presenter.ownsKeyboard(in: scroller)
-        return update
     }
 
     private func makeFitInputs(
@@ -157,7 +140,7 @@ extension DialogSheetController {
     }
 
     func settleInitialFit() {
-        guard ownerLayout, !topLayer, let fitted, !fitted.hasAccepted, !settlingInitialFit,
+        guard !topLayer, let fitted, !fitted.hasAccepted, !settlingInitialFit,
               let sheet = presentedSheet, let dialog,
               let host, let presenter = host.presenter, let session = presenter.session,
               session.state != .destroyed, !presenter.applying else { return }
@@ -286,7 +269,7 @@ extension DialogSheetController {
     }
 
     func fittedDidLayoutSubviews() {
-        guard ownerLayout, !topLayer, let fitted else { return }
+        guard !topLayer, let fitted else { return }
         // Re-entry from `settleInitialFit`'s synchronous `layoutIfNeeded` loses nothing: the loop samples every pass and rechecks final inputs.
         if settlingInitialFit { return }
         if steppingFit {
@@ -294,7 +277,7 @@ extension DialogSheetController {
             return
         }
         SafeAreaSteps.react(self) { [weak self] in
-            guard let self, self.ownerLayout, !self.topLayer, let fitted = self.fitted else { return }
+            guard let self, !self.topLayer, let fitted = self.fitted else { return }
             // Re-entry while `settleInitialFit` owns the unanimated layout loop loses nothing: it re-reads geometry before finishing.
             if self.settlingInitialFit { return }
             if self.steppingFit {
@@ -316,9 +299,9 @@ extension DialogSheetController {
     }
 
     func refreshFittedSheet() {
-        guard ownerLayout, !topLayer, fitted != nil else { return }
+        guard !topLayer, fitted != nil else { return }
         SafeAreaSteps.react(self) { [weak self] in
-            guard let self, self.ownerLayout, !self.topLayer, let fitted = self.fitted else { return }
+            guard let self, !self.topLayer, let fitted = self.fitted else { return }
             if !fitted.hasAccepted {
                 self.settleInitialFit()
                 return
@@ -328,9 +311,9 @@ extension DialogSheetController {
     }
 
     func selectedDetentChangedForFit() {
-        guard ownerLayout, !topLayer, let fitted, fitted.hasAccepted else { return }
+        guard !topLayer, let fitted, fitted.hasAccepted else { return }
         SafeAreaSteps.react(self) { [weak self] in
-            guard let self, self.ownerLayout, !self.topLayer, let fitted = self.fitted, fitted.hasAccepted else { return }
+            guard let self, !self.topLayer, let fitted = self.fitted, fitted.hasAccepted else { return }
             self.stepOrRefreshFit(fromLayout: false, selectionChanged: true)
         }
     }
@@ -357,10 +340,18 @@ extension DialogSheetController {
     }
 
     private func stepOrRefreshFit(fromLayout: Bool, selectionChanged: Bool) {
-        guard ownerLayout, !topLayer, let fitted, fitted.hasAccepted, !settlingInitialFit, !steppingFit,
+        guard !topLayer, let fitted, fitted.hasAccepted, !settlingInitialFit, !steppingFit,
               let sheet = presentedSheet, let dialog,
               let host, let presenter = host.presenter, let session = presenter.session,
-              session.state != .destroyed, !presenter.applying else { return }
+              session.state != .destroyed else { return }
+        // Track UIKit's owed layout sample as `ModalController.stepOrRefreshFit` does.
+        if fromLayout {
+            fitted.awaitingSample = false
+        } else if fitted.awaitingSample {
+            viewIfLoaded?.setNeedsLayout()
+            return
+        }
+        guard !presenter.applying else { return }
         if FittedSheetTransaction.isServingMain {
             DispatchQueue.main.async { [weak self] in self?.refreshFittedSheet() }
             return
@@ -393,8 +384,6 @@ extension DialogSheetController {
                     scheduleNextSampleIfLaidOut()
                     return
                 }
-            } else if fitted.awaitingSample && !fromLayout {
-                return
             }
         } else {
             guard movedToFitted || inputs != fitted.acceptedInputs else {
@@ -523,19 +512,17 @@ extension DialogSheetController {
 extension DialogSheets {
     func refreshFittedSheets() {
         for entry in entries where !entry.closing {
-            entry.controller.refreshFittedSheet()
+            if entry.controller.topLayer {
+                entry.controller.place()
+            } else {
+                entry.controller.refreshFittedSheet()
+            }
         }
     }
 
     func fittedPublication(for dialogID: UInt32, block: HostBlock) -> FittedPublication? {
         guard let entry = entries.first(where: { $0.dialog.id == dialogID && !$0.closing }) else { return nil }
         return entry.controller.fittedPublication(block: block)
-    }
-
-    func ownerUpdate(for dialogID: UInt32) -> OwnerUpdateIOS? {
-        guard let entry = entries.first(where: { $0.dialog.id == dialogID && !$0.closing }),
-              !entry.controller.topLayer else { return nil }
-        return entry.controller.sampleDialogOwnerUpdate()
     }
 
     func rollbackFittedPublications() {

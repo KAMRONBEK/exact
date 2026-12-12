@@ -2,10 +2,10 @@
 #if os(iOS) || os(tvOS)
 import UIKit
 
-/// A scroller's offset as its scene entered the background, the size of its content then, and the app's count of
-/// scroll asks then (`scrollAskCount`)
+/// A scroller's offset as its scene entered the background, the size of its content then, whether it rested at its
+/// vertical end, and the app's count of scroll asks then (`scrollAskCount`)
 struct SnapshotPlace {
-    let offset: CGPoint, content: CGSize, asks: UInt64
+    let offset: CGPoint, content: CGSize, atEnd: Bool, asks: UInt64
 }
 
 extension Presenter {
@@ -17,14 +17,17 @@ extension Presenter {
         snapshotPlaces.removeAll()
         for id in scrollers {
             guard let sv = views[id]?.scrollView, sv.window != nil else { continue }
-            snapshotPlaces[id] = SnapshotPlace(offset: sv.contentOffset, content: sv.contentSize, asks: scrollAskCount)
+            let end = sv.contentSize.height + sv.adjustedContentInset.bottom - sv.bounds.height
+            let atEnd = end > -sv.adjustedContentInset.top && sv.contentOffset.y >= end - 0.5
+            snapshotPlaces[id] = SnapshotPlace(offset: sv.contentOffset, content: sv.contentSize, atEnd: atEnd, asks: scrollAskCount)
         }
     }
 
     /// The scene is entering the foreground, laid out at its own size again: each scroller takes its offset back,
     /// within its range, unanimated inside any animation UIKit has open, as nothing showed it lost. Not where the app
-    /// asked it to move while away (a `scrollTop` write, a reveal), nor where its content changed size meanwhile: a
-    /// batch's anchoring already placed the reader in that content.
+    /// asked it to move while away (a `scrollTop` write, a reveal), nor where its content changed size meanwhile, as a
+    /// batch's anchoring already placed the reader in that content, unless it rested at its end: the snapshots' widths
+    /// measure rows the reader never reached (a self-sizing list's), and its end is still where the reader was.
     func putScrollPlacesBack() {
         guard !snapshotPlaces.isEmpty else { return }
         let places = snapshotPlaces
@@ -33,10 +36,14 @@ extension Presenter {
             for (id, place) in places {
                 guard let node = views[id], node.lastScrollAsk <= place.asks, let sv = node.scrollView, sv.window != nil else { continue }
                 sv.layoutIfNeeded()
-                guard abs(sv.contentSize.width - place.content.width) < 0.5, abs(sv.contentSize.height - place.content.height) < 0.5 else { continue }
-                let i = sv.adjustedContentInset
+                // Its insets again, from the band of the layout it comes back to: the last write measured a size of the
+                // snapshots', and the terms that bring a write did not change (LLP 1123 D14)
+                if sv.writerHolds { _ = node.writeTerms() }
+                let same = abs(sv.contentSize.width - place.content.width) < 0.5 && abs(sv.contentSize.height - place.content.height) < 0.5
+                guard same || place.atEnd else { continue }
+                let i = sv.adjustedContentInset, end = max(-i.top, sv.contentSize.height + i.bottom - sv.bounds.height)
                 let x = min(max(place.offset.x, -i.left), max(-i.left, sv.contentSize.width + i.right - sv.bounds.width))
-                let y = min(max(place.offset.y, -i.top), max(-i.top, sv.contentSize.height + i.bottom - sv.bounds.height))
+                let y = place.atEnd ? end : min(max(place.offset.y, -i.top), end)
                 let target = PixelGrid.offset(CGPoint(x: x, y: y), in: sv)
                 if !PixelGrid.same(target, sv.contentOffset, in: sv) { sv.setContentOffset(target, animated: false) }
             }

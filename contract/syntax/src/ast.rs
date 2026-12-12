@@ -252,7 +252,7 @@ pub struct FontFaceDecl {
     pub weight: Option<[u16; 2]>,
     /// Italic, rather than normal.
     pub italic: bool,
-    /// App-relative TTF/OTF source.
+    /// App-relative TTF, OTF or WOFF2 source.
     pub source: String,
     /// Where.
     pub span: Span,
@@ -758,41 +758,59 @@ impl Action {
     /// 1089 D5): the union is the plan's write allowlist, which the VM holds
     /// every store and send to.
     pub fn effects(&self) -> Vec<Effect<'_>> {
-        fn walk<'a>(stmts: &'a [Stmt], call: Option<(&'a str, Span)>, out: &mut Vec<Effect<'a>>) {
-            for stmt in stmts {
-                match stmt {
-                    Stmt::Assign { target, span, .. }
-                    | Stmt::Forget { target, span }
-                    | Stmt::Send { target, span, .. } => out.push(Effect {
-                        target,
-                        span: *span,
-                        send: matches!(stmt, Stmt::Send { .. }),
-                        call,
-                    }),
-                    Stmt::If {
-                        then, otherwise, ..
-                    } => {
-                        walk(then, call, out);
-                        walk(otherwise, call, out);
+        let mut out = Vec::new();
+        let mut stack = vec![(self.body.iter(), None)];
+        while let Some((stmts, call)) = stack.last_mut() {
+            let Some(stmt) = stmts.next() else {
+                stack.pop();
+                continue;
+            };
+            let call = *call;
+            if stmts.as_slice().is_empty() {
+                stack.pop();
+            }
+            match stmt {
+                Stmt::Assign { target, span, .. }
+                | Stmt::Forget { target, span }
+                | Stmt::Send { target, span, .. } => out.push(Effect {
+                    target,
+                    span: *span,
+                    send: matches!(stmt, Stmt::Send { .. }),
+                    call,
+                }),
+                Stmt::If {
+                    then, otherwise, ..
+                } => {
+                    if !otherwise.is_empty() {
+                        stack.push((otherwise.iter(), call));
                     }
-                    Stmt::Match { some, none, .. } => {
-                        walk(&some.1, call, out);
-                        walk(none, call, out);
+                    if !then.is_empty() {
+                        stack.push((then.iter(), call));
                     }
-                    Stmt::Call {
-                        action, body, span, ..
-                    } => walk(body, call.or(Some((action, *span))), out),
-                    Stmt::Command { .. } | Stmt::Refresh { .. } | Stmt::Let { .. } => {}
                 }
+                Stmt::Match { some, none, .. } => {
+                    if !none.is_empty() {
+                        stack.push((none.iter(), call));
+                    }
+                    if !some.1.is_empty() {
+                        stack.push((some.1.iter(), call));
+                    }
+                }
+                Stmt::Call {
+                    action, body, span, ..
+                } => {
+                    if !body.is_empty() {
+                        stack.push((body.iter(), call.or(Some((action, *span)))));
+                    }
+                }
+                Stmt::Command { .. } | Stmt::Refresh { .. } | Stmt::Let { .. } => {}
             }
         }
-        let mut out = Vec::new();
-        walk(&self.body, None, &mut out);
         out
     }
 }
 /// A statement in an action body.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug)]
 pub enum Stmt {
     /// `let name = expr` (LLP 1035.005.000 D2): an immutable local, read by
     /// the statements after it in its block and the blocks nested there.
@@ -934,10 +952,29 @@ pub struct Task {
     pub key: Option<Expr>,
     /// `(ms, action)` and the entry's span.
     pub timer: (Expr, String, Span),
+    /// Whether the author wrote the delay as a literal (`after(250, …)`,
+    /// `after("250", …)`), preserved across child-component substitution so a
+    /// substituted numeric literal still lowers as a computed delay and an
+    /// authored non-number literal keeps `type-timer`.
+    pub literal_delay: bool,
     /// Named scheduling options, validated by lowering.
     pub options: Vec<(String, Expr, Span)>,
     /// Where.
     pub span: Span,
+}
+
+impl Task {
+    /// Whether this task is an `after` under `when` or `key=`, whose delay
+    /// expression may be computed at arming time (LLP 1092 D8).
+    pub fn allows_computed_delay(&self) -> bool {
+        self.kind == TaskKind::After && (self.gate.is_some() || self.key.is_some())
+    }
+
+    /// Whether this task lowers as a computed `after` delay rather than an
+    /// authored literal (LLP 1092 D8).
+    pub fn is_computed_delay(&self) -> bool {
+        self.allows_computed_delay() && !self.literal_delay
+    }
 }
 
 /// A task's schedule.
@@ -975,8 +1012,9 @@ pub enum Node {
         /// root's own elements are 0, a used component's are its use's;
         /// 0 as parsed. The development map and refusal diagnostics read it.
         instance: u32,
-        /// The local source step in the expansion, absent on a generated element.
-        place: Option<u32>,
+        /// The local source step, absent on a generated element, and the innermost
+        /// `children` mount it was expanded under ([`Expanded::slots`](crate::Expanded::slots)).
+        place: Option<(u32, Option<u32>)>,
         /// Lowering's (LLP 1075.003 §9.14): the tag of the arm a tab panel's
         /// children are lowered in, taken from the `if true` the inliner
         /// wrapped them in; `None` as parsed and as expanded.
@@ -1109,19 +1147,20 @@ pub fn input_control(tag: &str, attrs: &[Attr]) -> Option<&'static str> {
         })
 }
 
-/// [`input_control`], or `Some("field")` for a text field whose `select`
-/// is HTML's (x2apps codeedit #2): an `input` that is no control, or a
-/// `textarea` that is not the Markdown editor (no `markup`, or literally
-/// `none`), whose `select` carries the field's `InputEvent`; or
-/// `Some("markdown")` for a textarea that may be the editor, whose `select`
-/// carries its `MarkdownSelection` and whose other field events are a text
-/// field's, over its source (LLP 1045 D6). What a handler's payload is typed by.
+/// [`input_control`], or `Some("field")` for a native text field, whose
+/// `select` carries `InputEvent`. A textarea that can show Markdown is
+/// `Some("markdown")`, and a plain textarea with `atoms` is `Some("atoms")`;
+/// both carry `MarkdownSelection` on `select`, while plain textareas with
+/// `atoms` keep plain-field `compositionstart` and `compositionend` admission
+/// (LLP 1045 D6, LLP 1045.000 D3).
 pub fn payload_control(tag: &str, attrs: &[Attr]) -> Option<&'static str> {
     match tag {
         "iframe" => Some("iframe"), // its `navigate=` is the guest's (LLP 1020.002 D2)
+        "image" => Some("image"),   // its `load=` hands its natural size (LLP 1011 §2)
         "input" if input_control(tag, attrs).is_none() => Some("field"),
         "textarea" => Some(match attrs.iter().find(|a| a.name == "markup") {
             Some(a) if !matches!(&a.value, Expr::Str(m, _) if m == "none") => "markdown",
+            _ if attrs.iter().any(|a| a.name == "atoms") => "atoms",
             _ => "field",
         }),
         _ => input_control(tag, attrs),
@@ -1129,10 +1168,10 @@ pub fn payload_control(tag: &str, attrs: &[Attr]) -> Option<&'static str> {
 }
 
 /// Whether a [`payload_control`] edits text: a text field's or the
-/// Markdown editor's `input`, `selectionchange` and `beforeinput` carry the
-/// field's `InputEvent`.
+/// Markdown/atom editor's `input`, `selectionchange` and `beforeinput` carry
+/// the field's `InputEvent`.
 pub fn edits_text(control: Option<&str>) -> bool {
-    matches!(control, Some("field" | "markdown"))
+    matches!(control, Some("field" | "markdown" | "atoms"))
 }
 
 /// The control an `input`'s literal `type` names; `None` for a text field's

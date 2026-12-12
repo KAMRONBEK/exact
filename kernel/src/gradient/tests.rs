@@ -736,3 +736,147 @@ fn a_repeating_gradients_cycle_is_one_period_of_what_placed_expands() {
         .is_none());
     assert!(hatch.cycle(0.0, 0.0, false).is_none());
 }
+
+#[test]
+fn theme_token_fractional_alpha_and_explicit_interpolation_round_trip() {
+    // 1. A theme entry reads as the colour it is written as.
+    {
+        let _theme = crate::style::theme::declarations([
+            ("brand", "light-dark(color(srgb 1 0 0), red)", false),
+            ("surface", "light-dark(color(srgb 1 1 1), #161e27)", false),
+        ]);
+        let themed = BackgroundImage::parse("linear-gradient(brand, blue)").unwrap();
+        let literal =
+            BackgroundImage::parse("linear-gradient(light-dark(color(srgb 1 0 0), red), blue)")
+                .unwrap();
+        assert_eq!(themed, literal);
+        assert_eq!(BackgroundImage::parse(&themed.wire()), Some(themed));
+
+        let themed_oklab =
+            BackgroundImage::parse("linear-gradient(in oklab, surface, blue)").unwrap();
+        let literal_oklab = BackgroundImage::parse(
+            "linear-gradient(in oklab, light-dark(color(srgb 1 1 1), #161e27), blue)",
+        )
+        .unwrap();
+        assert_eq!(themed_oklab, literal_oklab);
+        assert_eq!(
+            BackgroundImage::parse(&themed_oklab.wire()),
+            Some(themed_oklab)
+        );
+    }
+    // A token whose `hsl()` gives a gray a hue keeps it, as that text
+    // written out does: `in hsl` interpolates from it.
+    {
+        let _theme = crate::style::theme::declarations([("pale", "hsl(120 0% 100%)", false)]);
+        let themed = BackgroundImage::parse("linear-gradient(in hsl, pale, red)").unwrap();
+        let literal =
+            BackgroundImage::parse("linear-gradient(in hsl, hsl(120 0% 100%), red)").unwrap();
+        assert_eq!(themed, literal);
+        assert!(matches!(
+            themed.gradient().unwrap().stops[0].color,
+            ColorValue::Wide(_)
+        ));
+    }
+
+    // 2. Wide `light-dark()` stops preserve fractional alpha in their wide-table
+    // key before interning, so an earlier `#00000080` wide entry cannot alias
+    // `rgb(0 0 0 / 0.5)` or cause identical wire keys for distinct stops.
+    let pre = BackgroundImage::parse(
+        "linear-gradient(in srgb, light-dark(color(srgb 1 0 0), #00000080), blue)",
+    )
+    .unwrap();
+    assert!(pre.wire().contains("#00000080"), "{}", pre.wire());
+    let frac = BackgroundImage::parse(
+        "linear-gradient(light-dark(color(srgb 1 0 0), rgb(0 0 0 / 0.5)), blue)",
+    )
+    .unwrap();
+    let hex =
+        BackgroundImage::parse("linear-gradient(light-dark(color(srgb 1 0 0), #00000080), blue)")
+            .unwrap();
+    assert_ne!(frac.wire(), hex.wire());
+    assert!(frac.wire().contains("rgb(0 0 0 / 0.5)"), "{}", frac.wire());
+    assert_eq!(BackgroundImage::parse(&frac.wire()), Some(frac.clone()));
+    assert_eq!(BackgroundImage::parse(&hex.wire()), Some(hex));
+    let frac_rgba = BackgroundImage::parse(
+        "linear-gradient(light-dark(color(srgb 1 0 0), rgba(0, 0, 0, 0.5)), blue)",
+    )
+    .unwrap();
+    assert_eq!(frac_rgba, frac);
+    assert_eq!(frac_rgba.wire(), frac.wire());
+
+    let light_frac = BackgroundImage::parse(
+        "linear-gradient(light-dark(rgb(0 0 0 / 0.5), color(srgb 1 0 0)), blue)",
+    )
+    .unwrap();
+    assert!(
+        light_frac.wire().contains("rgb(0 0 0 / 0.5)"),
+        "{}",
+        light_frac.wire()
+    );
+    assert_eq!(BackgroundImage::parse(&light_frac.wire()), Some(light_frac));
+
+    // 3. Explicit interpolation preserves an authored modern arm on wire.
+    let explicit_srgb = BackgroundImage::parse(
+        "linear-gradient(in srgb, light-dark(color(srgb 1 0 0), red), blue)",
+    )
+    .unwrap();
+    assert_eq!(
+        explicit_srgb.wire(),
+        "linear-gradient(180deg in srgb, light-dark(color(srgb 1 0 0), #ff0000ff) 0%, #0000ffff 100%)"
+    );
+    assert_eq!(
+        BackgroundImage::parse(&explicit_srgb.wire()),
+        Some(explicit_srgb)
+    );
+}
+
+/// CSS Syntax 3 §4.3.12 (consume a number) and CSS Values 4 §5: a number's
+/// `.` needs a digit after it, and `inf`/`nan` are no number. Chrome 159 drops
+/// each of these, so a gradient that the browser refuses must not paint on a
+/// native host.
+#[test]
+fn a_gradient_number_is_a_css_number() {
+    for bad in [
+        "linear-gradient(5.deg, red, blue)",
+        "linear-gradient(0., red, blue)",
+        "linear-gradient(infdeg, red, blue)",
+        "linear-gradient(red 5.%, blue)",
+        "linear-gradient(red 5.px, blue)",
+        "linear-gradient(red 0., blue)",
+        "linear-gradient(red 5.e1%, blue)",
+        "linear-gradient(red inf%, blue)",
+        "linear-gradient(red infinitypx, blue)",
+        "linear-gradient(red nan%, blue)",
+        "conic-gradient(red 5.deg, blue)",
+        "conic-gradient(red 5.%, blue)",
+        "radial-gradient(circle 5.px, red, blue)",
+        "radial-gradient(at 5.px 0px, red, blue)",
+        "radial-gradient(at 5.% 0%, red, blue)",
+        "radial-gradient(at 0. 0, red, blue)",
+        "linear-gradient(1e-50, red, blue)",
+        "linear-gradient(1e-350, red, blue)",
+        "linear-gradient(red 1e-46, blue)",
+        "linear-gradient(red 1e-350, blue)",
+        "radial-gradient(at 1e-46 0, red, blue)",
+        "radial-gradient(at 1e-350 0, red, blue)",
+    ] {
+        assert!(BackgroundImage::check(bad).is_err(), "{bad}");
+        assert!(BackgroundImage::parse(bad).is_none(), "{bad}");
+    }
+    for good in [
+        "linear-gradient(5.5deg, red, blue)",
+        "linear-gradient(red .5%, blue)",
+        "linear-gradient(red +5e0px, blue)",
+        "linear-gradient(red 0, blue)",
+        "conic-gradient(red 5.5deg, blue)",
+        "radial-gradient(circle 5.5px at .5px 0, red, blue)",
+        "radial-gradient(at 50.5% 0%, red, blue)",
+        "linear-gradient(1e-50deg, red, blue)",
+        "linear-gradient(0, red, blue)",
+        "linear-gradient(-0, red, blue)",
+        "linear-gradient(0.0, red, blue)",
+        "linear-gradient(0e+99, red, blue)",
+    ] {
+        assert!(BackgroundImage::check(good).is_ok(), "{good}");
+    }
+}

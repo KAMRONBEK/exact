@@ -26,12 +26,13 @@ impl Build {
             flags: flags | if info.disabled { flag::DISABLED } else { 0 },
             rect,
             range: [0.0; 3].into(),
-            set: (0, 0),
+            set: info.set,
             grid: [0; 4],
             name,
             value: String::new(),
             hint: info.hint,
             test_id: info.test_id,
+            role_description: info.role_description,
             action_owner: view,
             actions: info.actions,
         });
@@ -151,6 +152,16 @@ impl<D: DataSource> Presenter<D> {
             {
                 remember(view);
             }
+            if let Plan::Alert {
+                title_node,
+                message_nodes,
+                ..
+            } = shown.plan
+            {
+                for view in title_node.iter().chain(message_nodes.iter()).copied() {
+                    remember(view);
+                }
+            }
             visit_visible_rows(&shown, |item, _| match item {
                 VisibleRow::Heading(view, _) => remember(view),
                 VisibleRow::Item(_, row) => {
@@ -205,6 +216,52 @@ impl<D: DataSource> Presenter<D> {
         )
     }
 
+    /// Whether the tree is the open surface's rather than the page's. A
+    /// select list can be in front of a painted modal box; a manual select
+    /// stays behind one, and on a desktop is in the page's tree, since the
+    /// page beside it stays live.
+    pub(super) fn surface_tree(&self) -> bool {
+        self.surface().is_some()
+            && !(self.manual_surface() && (self.manual_surface_inert() || self.desktop_overlays()))
+    }
+
+    /// Whether the boxes a desktop paints above the open surface join its
+    /// tree: not above a modal surface or a status item's own window.
+    pub(super) fn boxes_join_surface_tree(&self) -> bool {
+        self.desktop_overlays() && !self.modal_surface_open() && !self.detached_surface_open()
+    }
+
+    /// Whether `view` is in the tree while it is the open surface's: the
+    /// surface's node, one of its rows, or a node of a box above it.
+    pub(super) fn surface_tree_holds(&self, view: ViewId) -> bool {
+        let Some(surface) = self.surface() else {
+            return false;
+        };
+        surface.node == view
+            || surface.targets.iter().any(|row| row.node == view)
+            || self.boxes_join_surface_tree()
+                && (self.surface_order()).is_some_and(|order| {
+                    (self.alerts.iter()).any(|a| {
+                        self.alert_over_surface(a, order) && self.open_holds_key(a.key, view)
+                    })
+                })
+    }
+
+    /// A desktop's open manual select, at its place in the window, after
+    /// the tree it joins: the page's, or a modal box's that holds it.
+    pub(super) fn access_manual_select(&self, b: &mut Build) {
+        let Some((_, (x, y))) = (self.desktop_surface_access())
+            .filter(|_| self.manual_surface() && !self.manual_surface_inert())
+        else {
+            return;
+        };
+        let from = b.out.len();
+        self.access_surface(b);
+        for node in &mut b.out[from..] {
+            (node.rect[0], node.rect[1]) = (node.rect[0] + x, node.rect[1] + y);
+        }
+    }
+
     fn surface_scroll_label(&self, view: ViewId) -> String {
         self.host
             .kernel()
@@ -215,14 +272,17 @@ impl<D: DataSource> Presenter<D> {
 
     fn surface_menu_flags(&self, row: &Row) -> i32 {
         let mut flags = 0;
-        if self.host.kernel().node(row.node).is_some_and(|n| {
+        if let Some(n) = self.host.kernel().node(row.node) {
             let role = n.props.str(PropId::AccessibilityRole);
-            role == Some("menuitemcheckbox")
-                || !self.desktop_overlays()
-                    && (role == Some("menuitemradio")
-                        || n.props.bool(PropId::AccessibilityChecked).is_some())
-        }) {
-            flags |= flag::CHECKABLE;
+            let checked = n.props.str(PropId::AccessibilityChecked);
+            if role == Some("menuitemcheckbox")
+                || !self.desktop_overlays() && (role == Some("menuitemradio") || checked.is_some())
+            {
+                flags |= flag::CHECKABLE;
+            }
+            if checked == Some("mixed") && !matches!(role, Some("menuitemradio" | "radio")) {
+                flags |= flag::CHECKABLE | flag::MIXED;
+            }
         }
         if row.opens.is_some_and(|opens| opens.menu) {
             flags |= flag::EXPANDABLE;
@@ -309,6 +369,11 @@ fn build_surface(
             } else {
                 metadata.test_id
             },
+            role_description: if alert || select {
+                String::new()
+            } else {
+                metadata.role_description
+            },
             action_owner: shown.node,
             actions: if alert { Vec::new() } else { metadata.actions },
         });
@@ -316,13 +381,20 @@ fn build_surface(
     } else {
         ancestor
     };
-    if let Plan::Alert { title, message, .. } = shown.plan {
+    if let Plan::Alert {
+        title,
+        title_node,
+        message,
+        message_nodes,
+        ..
+    } = shown.plan
+    {
         let words = [
-            (HEADLINE, role::HEADING, title),
-            (SUPPORTING, role::TEXT, message),
+            (HEADLINE, role::HEADING, title, title_node.as_slice()),
+            (SUPPORTING, role::TEXT, message, message_nodes.as_slice()),
         ];
         let mut texts = shown.texts.iter().filter(|(node, _)| *node == shown.node);
-        for (id, role, text) in words {
+        for (id, role, text, nodes) in words {
             let Some(text) = text else {
                 continue;
             };
@@ -347,6 +419,11 @@ fn build_surface(
             if rect.3 <= 0. {
                 continue;
             }
+            let test_id = nodes
+                .iter()
+                .map(|&node| info(node).test_id)
+                .find(|t| !t.is_empty())
+                .unwrap_or_default();
             let id = b.unique(id);
             b.out.push(Node {
                 id,
@@ -361,7 +438,8 @@ fn build_surface(
                 name: text.clone(),
                 value: String::new(),
                 hint: String::new(),
-                test_id: String::new(),
+                test_id,
+                role_description: String::new(),
                 action_owner: 0,
                 actions: Vec::new(),
             });
@@ -412,10 +490,26 @@ fn build_surface(
             info(row.node),
         );
         if select {
-            let count = shown.targets.len() as i32;
-            b.out.last_mut().unwrap().set = (index as i32 + 1, count);
+            let emitted = b.out.last_mut().unwrap();
+            if emitted.set == (0, 0) {
+                let count = shown.targets.len() as i32;
+                emitted.set = (index as i32 + 1, count);
+            }
         }
     });
+    if select {
+        let shared = walk::uniform_set_size(
+            b.out
+                .iter()
+                .filter(|n| n.parent == parent && n.role == role::OPTION)
+                .map(|n| n.set.1),
+        );
+        if shared != 0 {
+            if let Some(list) = b.out.iter_mut().find(|n| n.id == parent) {
+                list.set = (0, shared);
+            }
+        }
+    }
     shown.serial
 }
 
@@ -571,5 +665,84 @@ mod tests {
         let sub_scrolled = p.popup_access(Some(&sub_initial)).unwrap();
         assert_eq!(sub_scrolled.content.ancestors.len(), 1);
         assert_eq!(sub_scrolled.content.ancestors[0].node, trigger);
+    }
+
+    #[test]
+    fn projected_alert_headline_and_message_retain_authored_test_ids() {
+        let source = r#"component App
+  state foundUrl = "https://example.com/book"
+  action showLabeled
+    showModal("not-on-shelf")
+  action showTextTitled
+    showModal("remove-book")
+  action noop
+    foundUrl = foundUrl
+  view
+    column
+      button "Show labeled" press=showLabeled testId="open-labeled"
+      button "Show titled" press=showTextTitled testId="open-titled"
+      dialog id="not-on-shelf" role="alertdialog" aria-label="Not on Your Shelf"
+        text foundUrl testId="found-url"
+        button press=noop commandfor="not-on-shelf" command="close" testId="open-link"
+          text "Open Link"
+        button commandfor="not-on-shelf" command="close" testId="found-cancel"
+          text "Cancel"
+      dialog id="remove-book" role="alertdialog"
+        text "Remove Book?" testId="remove-title"
+        text "Intro line."
+        text "This cannot be undone." testId="remove-body"
+        button commandfor="remove-book" command="close" testId="remove-cancel"
+          text "Cancel"
+"#;
+        let (mut p, error) = Presenter::boot_with(
+            &crate::test_plan(source),
+            (),
+            (360., 640.),
+            1.,
+            PathBuf::new(),
+            PainterChoice::Cpu,
+        )
+        .unwrap();
+        assert!(error.is_none(), "{error:?}");
+        p.serve_overlays();
+        p.frame();
+
+        let id = |p: &Presenter<()>, name: &str| {
+            let k = p.host.kernel();
+            k.node_by_key(k.find_by_test_id(name)[0]).unwrap().id
+        };
+        p.tap(id(&p, "open-labeled")).unwrap();
+        p.run_commands(|| ());
+        p.frame();
+        let nodes = p.access_tree().0;
+        let headline = nodes
+            .iter()
+            .find(|n| n.role == role::HEADING && n.name == "Not on Your Shelf")
+            .expect("alert headline");
+        assert!(headline.test_id.is_empty());
+        let message = nodes
+            .iter()
+            .find(|n| n.role == role::TEXT && n.name == "https://example.com/book")
+            .expect("alert message");
+        assert_eq!(message.test_id, "found-url");
+
+        p.tap(id(&p, "found-cancel")).unwrap();
+        p.run_commands(|| ());
+        p.frame();
+
+        p.tap(id(&p, "open-titled")).unwrap();
+        p.run_commands(|| ());
+        p.frame();
+        let nodes = p.access_tree().0;
+        let headline = nodes
+            .iter()
+            .find(|n| n.role == role::HEADING && n.name == "Remove Book?")
+            .expect("text-backed headline");
+        assert_eq!(headline.test_id, "remove-title");
+        let message = nodes
+            .iter()
+            .find(|n| n.role == role::TEXT && n.name == "Intro line.\nThis cannot be undone.")
+            .expect("multi-line alert message");
+        assert_eq!(message.test_id, "remove-body");
     }
 }

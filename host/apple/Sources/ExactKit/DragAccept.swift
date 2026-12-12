@@ -20,6 +20,8 @@ package enum DragAccept {
     package static let maxDropCustomBytes = 1_048_576
     /// The most items of one drop read for custom data
     package static let maxDropCustomItems = 256
+    /// The most bytes of a file ending token (`.csv`, `.tar.gz`)
+    package static let maxFileEndingBytes = 16
 
     /// The registered IANA top-level media types that a file MIME type in
     /// `dropAccept` may name (LLP 1094.002 D2)
@@ -151,6 +153,29 @@ package enum DragAccept {
         data.utf8.count <= maxCustomDataBytes
     }
 
+    /// Whether `ending` is a canonical lowercase file ending (`.csv`, `.tar.gz`): `.` first, 2 to 16
+    /// bytes of lowercase ASCII letters, digits, `+` or `.`, and not `.` last (LLP 1094.002 D2)
+    package static func isValidFileEnding(_ ending: String) -> Bool {
+        let bytes = Array(ending.utf8)
+        guard bytes.count >= 2, bytes.count <= maxFileEndingBytes, bytes[0] == 0x2E, bytes[bytes.count - 1] != 0x2E else { return false }
+        return bytes.dropFirst().allSatisfy { isAsciiLower($0) || isAsciiDigit($0) || $0 == 0x2B || $0 == 0x2E }
+    }
+
+    /// The regular file on disk that `url` is, or resolves to when it is a symbolic link; none for a
+    /// folder (a package among them), a special file, a dangling link or a file that is gone
+    /// (LLP 1094.002 D2, D4). A non-link keeps `url` itself so staging paths and scopes stay intact.
+    package static func regularFile(of url: URL) -> URL? {
+        guard url.isFileURL else { return nil }
+        var probe = url
+        probe.removeAllCachedResourceValues()
+        var target = (try? probe.resourceValues(forKeys: [.isSymbolicLinkKey]))?.isSymbolicLink == true
+            ? probe.resolvingSymlinksInPath()
+            : probe
+        target.removeAllCachedResourceValues()
+        let values = try? target.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
+        return values?.isRegularFile == true && values?.isSymbolicLink != true ? target : nil
+    }
+
     private static func isValidMimeSubtype(_ sub: String) -> Bool {
         let bytes = Array(sub.utf8)
         guard !bytes.isEmpty else { return false }
@@ -170,6 +195,7 @@ package enum DragAccept {
         case files
         case fileMimeWildcard(String)
         case fileMimeExact(String)
+        case ending(String)
         case custom(String)
 
         package var string: String {
@@ -179,19 +205,25 @@ package enum DragAccept {
             case .files: return "files"
             case .fileMimeWildcard(let family): return "\(family)/*"
             case .fileMimeExact(let mime): return mime
+            case .ending(let ending): return ending
             case .custom(let ty): return ty
             }
         }
 
         package var isFilePredicate: Bool {
             switch self {
-            case .files, .fileMimeWildcard, .fileMimeExact: return true
+            case .files, .fileMimeWildcard, .fileMimeExact, .ending: return true
             case .textPlain, .textUriList, .custom: return false
             }
         }
 
         package var isCustom: Bool {
             if case .custom = self { return true }
+            return false
+        }
+
+        package var isEnding: Bool {
+            if case .ending = self { return true }
             return false
         }
 
@@ -204,9 +236,18 @@ package enum DragAccept {
                 return DragAccept.utf8Equal(fam, family) && !sub.utf8.isEmpty
             case .fileMimeExact(let want):
                 return DragAccept.utf8Equal(lower, want)
-            case .textPlain, .textUriList, .custom:
+            case .textPlain, .textUriList, .ending, .custom:
                 return false
             }
+        }
+
+        /// Whether `name`, ASCII-lowercased, ends with this file ending, compared as UTF-8 bytes
+        package func matchesFileName(_ name: String) -> Bool {
+            guard case .ending(let ending) = self else { return false }
+            assert(DragAccept.isValidFileEnding(ending), "an ending token is canonical: \(ending)")
+            let tail = name.utf8.suffix(ending.utf8.count)
+            return tail.count == ending.utf8.count
+                && zip(tail, ending.utf8).allSatisfy { ($0 >= 0x41 && $0 <= 0x5A ? $0 &+ 32 : $0) == $1 }
         }
     }
 
@@ -214,6 +255,7 @@ package enum DragAccept {
         if utf8Equal(lower, "files") { return .files }
         if utf8Equal(lower, "text/plain") { return .textPlain }
         if utf8Equal(lower, "text/uri-list") { return .textUriList }
+        if lower.utf8.first == 0x2E { return isValidFileEnding(lower) ? .ending(lower) : nil }
         if lower.utf8.starts(with: customTypePrefix.utf8) {
             return isValidCustomType(lower) ? .custom(lower) : nil
         }
@@ -261,11 +303,34 @@ package enum DragAccept {
             }
         }
 
+        package var hasEndings: Bool {
+            if case .tokens(let tokens) = self { return tokens.contains(where: \.isEnding) }
+            return false
+        }
+
         package func allowsFileMime(_ mime: String) -> Bool {
             switch self {
             case .omitted: return true
             case .none: return false
             case .tokens(let tokens): return tokens.contains { $0.matchesFileMime(mime) }
+            }
+        }
+
+        /// Whether a regular file is taken at the drop, by its MIME types or its resolved name;
+        /// a folder, which has no name here, matches no ending (LLP 1094.002 D4)
+        package func allowsFile(mimes: [String], name: String?) -> Bool {
+            switch self {
+            case .omitted: return true
+            case .none: return false
+            case .tokens(let tokens):
+                return tokens.contains { tok in
+                    switch tok {
+                    case .files: return true
+                    case .fileMimeWildcard, .fileMimeExact: return mimes.contains { tok.matchesFileMime($0) }
+                    case .ending: return name.map(tok.matchesFileName) == true
+                    case .textPlain, .textUriList, .custom: return false
+                    }
+                }
             }
         }
 
@@ -440,6 +505,10 @@ package enum DragAccept {
         package var unknownFileType: Bool
         package var provisionalUriList: Bool
         package var provisionalTextLink: Bool
+        /// The resolved regular file's name, where the host reads it while the drag moves; none for a folder
+        package var fileName: String?
+        /// A file whose name the host cannot read until the drop: it matches an ending token provisionally
+        package var unknownFileName: Bool
         package var customTypes: [String]
         package var localCustomData: (type: String, data: String)?
 
@@ -451,9 +520,14 @@ package enum DragAccept {
             unknownFileType: Bool = false,
             provisionalUriList: Bool = false,
             provisionalTextLink: Bool = false,
+            fileName: String? = nil,
+            unknownFileName: Bool = false,
             customTypes: [String] = [],
             localCustomData: (type: String, data: String)? = nil
         ) {
+            assert(fileName == nil || !unknownFileName, "a file's name is read or unseen, not both")
+            assert(!unknownFileName || hasFile, "only a file item can have an unseen file name")
+            assert(fileName == nil || hasFile, "only a file item can have a file name")
             self.hasText = hasText
             self.hasUrl = hasUrl
             self.hasFile = hasFile
@@ -461,6 +535,8 @@ package enum DragAccept {
             self.unknownFileType = unknownFileType
             self.provisionalUriList = provisionalUriList
             self.provisionalTextLink = provisionalTextLink
+            self.fileName = fileName
+            self.unknownFileName = unknownFileName
             self.customTypes = customTypes
             self.localCustomData = localCustomData
         }
@@ -473,6 +549,9 @@ package enum DragAccept {
                 && lhs.unknownFileType == rhs.unknownFileType
                 && lhs.provisionalUriList == rhs.provisionalUriList
                 && lhs.provisionalTextLink == rhs.provisionalTextLink
+                && (lhs.fileName == nil) == (rhs.fileName == nil)
+                && DragAccept.utf8Equal(lhs.fileName ?? "", rhs.fileName ?? "")
+                && lhs.unknownFileName == rhs.unknownFileName
                 && lhs.customTypes == rhs.customTypes
                 && lhs.localCustomData?.type == rhs.localCustomData?.type
                 && ((lhs.localCustomData == nil && rhs.localCustomData == nil)
@@ -497,6 +576,8 @@ package enum DragAccept {
                         return hasFile || unknownFileType || provisionalUriList
                     case .fileMimeWildcard, .fileMimeExact:
                         return unknownFileType || provisionalUriList || (hasFile && fileMimes.contains { tok.matchesFileMime($0) })
+                    case .ending:
+                        return unknownFileName || provisionalUriList || (hasFile && fileName.map(tok.matchesFileName) == true)
                     case .custom:
                         return false
                     }

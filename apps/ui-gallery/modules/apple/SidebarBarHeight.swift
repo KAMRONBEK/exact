@@ -99,13 +99,13 @@ final class SidebarBarHeight {
                 // Measure afresh once it expands, which can change the bar without changing its width
                 inline = 0
             } else {
-                if case let (navigation, item)? = listBar(split), navigation.navigationBar.window != nil {
+                if case let (navigation, _)? = listBar(split), navigation.navigationBar.window != nil {
                     // Measure only in a window, where the bar has the height it shows (laid out apart, it reports
                     // UIKit's bare 44 points), once the column has laid it out at its current width
-                    navigation.view.layoutIfNeeded()
                     let bar = navigation.navigationBar
+                    if bar.bounds.width <= 0 { navigation.view.layoutIfNeeded() }
                     if bar.window != nil, bar.bounds.width > 0 {
-                        let measured = inlineHeight(of: bar, item: item)
+                        let measured = inlineHeight(of: bar)
                         if measured.isFinite, measured > 0 { inline = measured }
                     }
                 }
@@ -141,17 +141,28 @@ final class SidebarBarHeight {
         return (navigation, list.navigationItem)
     }
 
-    /// What the bar says it fits while the list's item asks for no large title, the item's mode set back at once
-    /// without animation; with the large title showing, the bar reports the large title's height instead.
-    private func inlineHeight(of bar: UINavigationBar, item: UINavigationItem) -> CGFloat {
-        let mode = item.largeTitleDisplayMode
-        var height: CGFloat = 0
-        UIView.performWithoutAnimation {
-            item.largeTitleDisplayMode = .never
-            height = bar.sizeThatFits(CGSize(width: bar.bounds.width, height: 0)).height
-            item.largeTitleDisplayMode = mode
-        }
-        return height
+    /// A hidden inline navigation bar probe used to measure inline bar height in the live bar's
+    /// window and size classes without mutating the live sidebar's `navigationItem.largeTitleDisplayMode`.
+    private static let probe: UINavigationBar = {
+        let bar = UINavigationBar()
+        bar.prefersLargeTitles = false
+        bar.items = [UINavigationItem(title: "")]
+        bar.isHidden = true
+        return bar
+    }()
+
+    /// The height `bar` would take with its title inline in its window and size classes, measured
+    /// on a hidden probe bar so the live sidebar's large-title state is never disrupted mid-scroll.
+    private func inlineHeight(of bar: UINavigationBar) -> CGFloat {
+        guard let window = bar.window else { return bar.bounds.height }
+        let traits = bar.traitCollection
+        let probe = Self.probe
+        probe.traitOverrides.horizontalSizeClass = traits.horizontalSizeClass
+        probe.traitOverrides.verticalSizeClass = traits.verticalSizeClass
+        probe.traitOverrides.preferredContentSizeCategory = traits.preferredContentSizeCategory
+        window.addSubview(probe)
+        defer { probe.removeFromSuperview() }
+        return probe.sizeThatFits(CGSize(width: bar.bounds.width, height: .greatestFiniteMagnitude)).height
     }
 
     /// The controller whose view holds `view`, found up the responder chain.
@@ -165,18 +176,18 @@ final class SidebarBarHeight {
     }
 }
 
-/// An empty view across a hatched view that says when its size or size classes change or it enters or leaves a
-/// window, and not when it is laid out at the same size or its safe area changes, as a column's scrolling does. Across the list, it hears
-/// the list show, beside the page or over it, and the list's column change width; across the page's range bar, it
-/// hears the split beside the page collapse or expand.
+/// An empty view across a hatched view that says when its width or size classes change or it enters or leaves a
+/// window, and not when it is laid out at the same width or its safe area or height changes, as a column's scrolling
+/// does. Across the list, it hears the list show, beside the page or over it, and the list's column change width;
+/// across the page's range bar, it hears the split beside the page collapse or expand.
 final class SidebarBarWatch: UIView {
     var onChange: () -> Void = {}
-    private var size: CGSize?
+    private var width: CGFloat?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
         isUserInteractionEnabled = false
-        registerForTraitChanges([UITraitVerticalSizeClass.self, UITraitHorizontalSizeClass.self]) { (watch: SidebarBarWatch, _) in
+        registerForTraitChanges([UITraitVerticalSizeClass.self, UITraitHorizontalSizeClass.self, UITraitPreferredContentSizeCategory.self]) { (watch: SidebarBarWatch, _) in
             watch.onChange()
         }
     }
@@ -185,8 +196,8 @@ final class SidebarBarWatch: UIView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        guard bounds.size != size else { return }
-        size = bounds.size
+        guard bounds.width != width else { return }
+        width = bounds.width
         onChange()
     }
 

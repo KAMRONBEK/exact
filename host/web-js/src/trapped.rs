@@ -57,6 +57,7 @@ impl Em<'_> {
             self.f(b.expr, scope)?
         };
         let metered = self.uses.metered != before;
+        let f = self.set_number_guard(b, f);
         if !metered {
             return Ok(f);
         }

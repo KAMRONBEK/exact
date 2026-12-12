@@ -299,6 +299,7 @@ fn a_replaced_still_refreshes_image_and_canvas_handles() {
     let displays = |red| {
         vec![Display {
             frame: None,
+            point: None,
             screen: Json::Null,
             width: 32,
             height: 32,
@@ -406,6 +407,7 @@ fn a_canvas_whose_still_was_missing_draws_it_once_captured() {
     assert_eq!(pixel(&mut presenter), [0; 4]);
     let red = vec![Display {
         frame: None,
+        point: None,
         screen: Json::Null,
         width: 32,
         height: 32,
@@ -455,6 +457,7 @@ fn a_still_reloads_only_for_mounted_canvases_and_a_remount_draws_it() {
     let capture = |p: &mut Presenter<StillCanvas>, red: u8| {
         let display = Display {
             frame: None,
+            point: None,
             screen: Json::Null,
             width: 32,
             height: 32,
@@ -505,6 +508,7 @@ fn a_retained_pattern_keeps_its_image_across_draws() {
     let files = Files::new();
     let display = Display {
         frame: None,
+        point: None,
         screen: Json::Null,
         width: 32,
         height: 32,
@@ -564,6 +568,7 @@ impl Package for SyntheticScreen {
             .collect();
         let display = Display {
             frame: None,
+            point: None,
             screen: json!({"allocation": pixels.as_ptr() as usize}),
             width: STILL,
             height: STILL,
@@ -915,18 +920,50 @@ fn targeted_fixture_selects_before_quota_and_keeps_local_units() {
         {"left":-240,"top":0,"width":240,"height":100,"devicePixelRatio":1.25},
         {"left":0,"top":0,"width":100000,"height":100000,"devicePixelRatio":2},
     ]));
-    let args = json!({"screen":screens[0],"rect":{"x":100,"y":20,"width":80,"height":48}});
+    let args = json!({
+        "screen": screens[0],
+        "rect": {"x": 100, "y": 20, "width": 80, "height": 48},
+        "point": {"x": -120, "y": 36}
+    });
     let image = fixture_targets(&screens, &args, None)
         .unwrap()
         .pop()
         .unwrap();
     assert_eq!((image.width, image.height), (100, 60));
     assert!(image.frame.is_none());
-    let shot = fixture_targets(&screens, &json!({"window":"held"}), Some("held"))
-        .unwrap()
-        .pop()
-        .unwrap();
+    assert_eq!(image.point, Some([25.0, 20.0]));
+    let shot = fixture_targets(
+        &screens,
+        &json!({"window":"held", "point":{"x": -200, "y": 40}}),
+        Some("held"),
+    )
+    .unwrap()
+    .pop()
+    .unwrap();
     assert_eq!(shot.frame.unwrap()["x"], -240);
+    assert_eq!(shot.point, Some([50.0, 50.0]));
+    // Large valid coordinates multiply by scale directly without overflowing;
+    // truly overflowing mapped points fail with TypeError before capture.
+    let large = fixture_targets(
+        &screens,
+        &json!({"window":"held", "point":{"x": 1e306, "y": 0}}),
+        Some("held"),
+    )
+    .unwrap()
+    .pop()
+    .unwrap();
+    assert_eq!(large.point, Some([1.25e306, 0.0]));
+    assert_eq!(
+        fixture_targets(
+            &screens,
+            &json!({"window":"held", "point":{"x": 1.5e308, "y": 0}}),
+            Some("held"),
+        )
+        .err()
+        .unwrap()
+        .0,
+        "TypeError"
+    );
     assert_eq!(
         fixture_targets(&screens, &json!({"window":"held"}), None)
             .err()
@@ -972,17 +1009,176 @@ fn the_painted_substitute_captures_the_looked_up_window_for_one_session() {
     };
     let window = call(&mut package, "getWindowAtPoint", json!({"x":-12,"y":8}));
     assert_eq!(window, call(&mut package, "getFrontmostWindow", json!({})));
-    let args = json!({"directory":format!("app:/tmp/{folder}"), "window":window["handle"], "cursor":"always"});
+    let args = json!({"directory":format!("app:/tmp/{folder}"), "window":window["handle"], "point":{"x":-12,"y":8}, "cursor":"always"});
     let answer = call(&mut package, "captureScreens", args.clone());
     let still = &answer["captures"][0];
     assert_eq!(still["frame"], window["frame"]);
+    assert_eq!(still["point"], json!({"x": 36.0, "y": 16.0}));
     assert_eq!(
         (still["width"].as_u64(), still["height"].as_u64()),
         (Some(60), Some(40))
     );
+    let large = call(
+        &mut package,
+        "captureScreens",
+        json!({"directory":format!("app:/tmp/{folder}"), "window":window["handle"], "point":{"x":1e306,"y":0}}),
+    );
+    assert_eq!(large["captures"][0]["point"], json!({"x": 2e306, "y": 0.0}));
+    let overflow_dir = format!("{folder}-overflow");
+    let _overflow_files = Files(crate::picker::roots()[2].join(&overflow_dir));
+    let overflow = call(
+        &mut package,
+        "captureScreens",
+        json!({"directory":format!("app:/tmp/{overflow_dir}"), "window":window["handle"], "point":{"x":1e308,"y":0}}),
+    );
+    assert_eq!(overflow["error"], "TypeError", "{overflow}");
+    assert!(!crate::picker::roots()[2].join(&overflow_dir).exists());
     package.destroy();
     assert_eq!(
         call(&mut package, "captureScreens", args)["error"],
         "NotFoundError"
     );
+}
+
+struct DefaultEcho;
+impl Package for DefaultEcho {
+    fn new(_: Context) -> Self {
+        Self
+    }
+    fn later(&mut self, _: &str, args: &Json, _: Option<&Json>, reply: Reply) {
+        reply.send(args.clone());
+    }
+}
+
+/// Both `FixtureCapture` and native `ScreenCapture` opt into `exact_numbers()`
+/// so fractional crop edges (`rect.x = 90.33333333333333`, `width = 1` at 1.5x)
+/// decode identically to Windows (1 pixel starting at 136), while packages that
+/// do not opt in keep `serde_json`'s default reader.
+#[test]
+fn package_dispatch_aligns_fixture_and_native_capture_float_decoding() {
+    use crate::presenter::{PainterChoice, Presenter};
+    if !crate::own_process() {
+        return;
+    }
+    let plan = crate::test_plan("component App\n  view\n    text \"Hi\"\n");
+    let directory = format!("app:/tmp/exact-float-dispatch-{}", std::process::id());
+    let roots = crate::picker::roots();
+    let _files = Files(roots[2].join(directory.strip_prefix("app:/tmp/").unwrap()));
+
+    let (mut fixture_presenter, error) = Presenter::boot_with(
+        &plan,
+        (),
+        (100., 100.),
+        1.,
+        roots[2].clone(),
+        PainterChoice::Cpu,
+    )
+    .unwrap();
+    assert!(error.is_none(), "{error:?}");
+    fixture_presenter.agent = true;
+    fixture_presenter.serve_packages(vec![crate::package::Entry::of::<FixtureCapture>(
+        "screen-capture",
+    )]);
+    let handler = fixture_presenter
+        .host()
+        .runner()
+        .native_slot()
+        .handler()
+        .unwrap();
+    let screen = json!({
+        "left": 0, "top": 0, "width": 200, "height": 100,
+        "availLeft": 0, "availTop": 0, "availWidth": 200, "availHeight": 100,
+        "devicePixelRatio": 1.5, "isPrimary": true, "isInternal": true, "label": "Display"
+    });
+    let x = 90.33333333333333_f64;
+    let call_body = json!({
+        "extension": "screen-capture",
+        "send": "captureScreens",
+        "preferred": {"screens": [screen]},
+        "args": {
+            "directory": directory,
+            "screen": screen,
+            "rect": {"x": x, "y": 0, "width": 1, "height": 1},
+            "point": {"x": x, "y": 0}
+        }
+    })
+    .to_string()
+    .into_bytes();
+    let (tx, rx) = std::sync::mpsc::channel();
+    handler(
+        call_body,
+        exact_runner::Reply::new(move |o| tx.send(o).unwrap()),
+    );
+    fixture_presenter.run_commands(|| ());
+    let exact_runner::Outcome::Response(resp) =
+        rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap()
+    else {
+        panic!("no fixture capture reply")
+    };
+    let answer = exact_runner::json::parse_exact(&resp.body).unwrap();
+    // Exact 90.33333333333333 * 1.5 == 135.5 rounds to left=136 and width=1,
+    // matching Windows; mapping `point.x = x` against left=136 yields -0.5.
+    assert_eq!(answer["captures"][0]["width"], 1, "{answer}");
+    assert_eq!(answer["captures"][0]["point"]["x"], -0.5, "{answer}");
+
+    let (mut default_presenter, error) = Presenter::boot_with(
+        &plan,
+        (),
+        (100., 100.),
+        1.,
+        roots[2].clone(),
+        PainterChoice::Cpu,
+    )
+    .unwrap();
+    assert!(error.is_none(), "{error:?}");
+    default_presenter.serve_packages(vec![crate::package::Entry::of::<DefaultEcho>(
+        "default-echo",
+    )]);
+    let handler = default_presenter
+        .host()
+        .runner()
+        .native_slot()
+        .handler()
+        .unwrap();
+    let body = json!({
+        "extension": "default-echo",
+        "send": "echo",
+        "args": {"rect": {"x": x}}
+    })
+    .to_string()
+    .into_bytes();
+    let (tx, rx) = std::sync::mpsc::channel();
+    handler(body, exact_runner::Reply::new(move |o| tx.send(o).unwrap()));
+    default_presenter.run_commands(|| ());
+    let exact_runner::Outcome::Response(resp) =
+        rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap()
+    else {
+        panic!("no default echo reply")
+    };
+    let echoed = exact_runner::json::parse_exact(&resp.body).unwrap();
+    assert_ne!(
+        echoed["rect"]["x"].as_f64().map(f64::to_bits),
+        Some(x.to_bits())
+    );
+}
+
+#[test]
+fn capture_queue_budget_bounds_pending_jobs_and_bytes() {
+    let budget = QueueBudget::default();
+    // Byte limit: one 512 MiB capture fits; a second queued byte fails QuotaExceededError.
+    let big = budget.reserve(MAX_QUEUED_BYTES).unwrap();
+    assert_eq!(budget.reserve(4).err().unwrap().0, "QuotaExceededError");
+    drop(big);
+    assert!(budget.reserve(4).is_ok());
+
+    // Job count limit: MAX_QUEUED_CAPTURES fit; one more fails QuotaExceededError until dropped.
+    let mut guards = Vec::with_capacity(MAX_QUEUED_CAPTURES);
+    for _ in 0..MAX_QUEUED_CAPTURES {
+        guards.push(budget.reserve(64).unwrap());
+    }
+    assert_eq!(budget.reserve(64).err().unwrap().0, "QuotaExceededError");
+    guards.pop();
+    assert!(budget.reserve(64).is_ok());
+    drop(guards);
+    assert_eq!(*budget.state.lock().unwrap(), (0, 0));
 }

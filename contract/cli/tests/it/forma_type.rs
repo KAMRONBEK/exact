@@ -35,7 +35,7 @@ fn node<'a>(r: &'a Runner<Source>, id: &str) -> exact_kernel::NodeRef<'a> {
     r.kernel().node_by_key(key).unwrap()
 }
 
-const DESIGN: &str = "forma t\n\naxes\n  density = regular | roomy\n\ntheme\n  family.mono = ui-monospace, monospace\n  type.body = -exact-body/1.35 \"InterVariable\"\n  type.title = 700 -exact-title1 Georgia, serif\n  type.system = 1.25rem/1.4 system-ui, sans-serif\n  type.dense = -exact-footnote/1.2\n    when density=roomy: -exact-body/1.5\n  type.mixed: type = -exact-footnote\n    when density=roomy: -exact-body/1.5\n  face = \"InterVariable\", system-ui\n  family.quoted: family = \"monospace\"\n  family.apple: family = -apple-system\n  family.vary: family = Georgia\n    when density=roomy: serif\n  type.upper = -EXACT-BODY/1.4\n  ink2 = #111111\n  type.emphasis = italic 700 1rem\n  heading = 700 1rem Georgia\n  type.plain: type = 1rem\n";
+const DESIGN: &str = "forma t\n\naxes\n  density = regular | roomy\n\ntheme\n  family.mono = ui-monospace, monospace\n  type.body = -exact-body/1.35 \"InterVariable\"\n  type.code = 14px ui-monospace\n  type.title = 700 -exact-title1 Georgia, serif\n  type.system = 1.25rem/1.4 system-ui, sans-serif\n  type.dense = -exact-footnote/1.2\n    when density=roomy: -exact-body/1.5\n  type.mixed: type = -exact-footnote\n    when density=roomy: -exact-body/1.5\n  face = \"InterVariable\", system-ui\n  family.quoted: family = \"monospace\"\n  family.apple: family = -apple-system\n  family.vary: family = Georgia\n    when density=roomy: serif\n  type.upper = -EXACT-BODY/1.4\n  ink2 = #111111\n  type.emphasis = italic 700 1rem\n  heading = 700 1rem Georgia\n  type.plain: type = 1rem\n";
 
 const VIEW: &str = "component App\n  view\n    column\n      text \"Body\" testId=\"body\" font=\"type.body\"\n      text \"Title\" testId=\"title\" font=\"type.title\"\n      text \"System\" testId=\"system\" font=\"type.system\"\n      text \"Mono\" testId=\"mono\" font-family=\"family.mono\"\n      text \"Dense\" testId=\"dense\" font=\"type.dense\"\n      column -exact-mode=\"density=roomy\"\n        text \"Roomy\" testId=\"roomy\" font=\"type.dense\"\n";
 
@@ -309,4 +309,73 @@ fn a_type_token_is_refused_where_its_rows_would_not_hold() {
         e.id == "forma-kind" || e.id == "lower-css-shorthand",
         "{e:?}"
     );
+    let e = refused(
+        "option-type",
+        "component App\n  view\n    text \"Test\" font=some(\"type.code\")\n",
+    );
+    assert_eq!(e.id, "lower-css-shorthand", "{e:?}");
+}
+
+/// #3883: type tokens accept `max()`, `min()`, `clamp()`, and `calc()` over
+/// `px` and `rem` (and `min(<text style>, <px>)`), holding a pixel floor at
+/// 16 px and iOS 17 pt while still scaling with Dynamic Type, and passing
+/// component slot anatomy checks.
+#[test]
+fn type_token_math_sizes_lower_scale_and_pass_slot_anatomy() {
+    let dir = Scratch::new(format!("exact2-type-math-{}", std::process::id()));
+    let design = "forma t\n\ntheme\n  type.section: type = max(23px, 1.3529rem)/1.2174 \"Some Family\"\n  type.inferred = 600 clamp(14px, 1rem, 24px)/max(20px, 1.25rem) system-ui\n  type.capped: type = min(-exact-subheadline, 24px)/1.2 system-ui\n";
+    let view = "component App\n  view\n    column\n      text \"Section\" testId=\"section\" font=\"type.section\"\n      text \"Inferred\" testId=\"inferred\" font=\"type.inferred\"\n      text \"Capped\" testId=\"capped\" font=\"type.capped\"\n";
+    std::fs::write(dir.join("app.forma"), design).unwrap();
+    let entry = dir.join("app.contract");
+    std::fs::write(&entry, view).unwrap();
+
+    // `contract forma check` reports zero errors and zero `forma-type-fixed` warnings.
+    let vocab = contract_lower::forma_vocab();
+    let folding = exact_forma::check(design, &vocab).unwrap();
+    assert!(
+        folding.warnings.is_empty(),
+        "scaling math type tokens must not emit warnings: {:?}",
+        folding.warnings
+    );
+    let cli = std::process::Command::new(env!("CARGO_BIN_EXE_contract"))
+        .args(["forma", "check", dir.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(
+        cli.status.success(),
+        "contract forma check failed: stdout={} stderr={}",
+        String::from_utf8_lossy(&cli.stdout),
+        String::from_utf8_lossy(&cli.stderr)
+    );
+    assert!(
+        String::from_utf8_lossy(&cli.stderr).is_empty(),
+        "unexpected warnings: {}",
+        String::from_utf8_lossy(&cli.stderr)
+    );
+
+    let plan = contract::compile_path(&entry).unwrap_or_else(|e| panic!("{e:?}"));
+    let mut r = booted(plan);
+    assert_eq!(node(&r, "section").style.font_size, 23.0);
+    assert_eq!(
+        node(&r, "section").style.line_height,
+        exact_kernel::LineHeight::Number(f64::from(1.2174_f32))
+    );
+    assert_eq!(node(&r, "inferred").style.font_size, 16.0);
+    assert_eq!(node(&r, "inferred").style.font_weight, 600);
+
+    // iOS 17pt default keeps 23pt floor on section while inferred scales to 17pt.
+    r.set_root_font_size(17.0).unwrap();
+    assert_eq!(node(&r, "section").style.font_size, 23.0);
+    assert_eq!(node(&r, "inferred").style.font_size, 17.0);
+
+    // Dynamic Type 20pt grows section past its 23pt floor.
+    r.set_root_font_size(20.0).unwrap();
+    assert!((node(&r, "section").style.font_size - (1.3529_f64 * 20.0) as f32).abs() < 1e-4);
+    assert_eq!(node(&r, "inferred").style.font_size, 20.0);
+
+    // Accessibility 28pt caps both inferred and capped at 24pt.
+    r.set_root_font_size(28.0).unwrap();
+    assert_eq!(node(&r, "inferred").style.font_size, 24.0);
+    assert_eq!(node(&r, "capped").style.font_size, 24.0);
+    let _ = std::fs::remove_dir_all(&dir);
 }

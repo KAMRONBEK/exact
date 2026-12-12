@@ -645,6 +645,11 @@ fn explicit_clears_preserve_special_host_row_contracts() {
         ),
         (BackdropColor, "--exact-backdrop-color:initial;", false),
         (
+            BackdropPartFilter,
+            "--exact-backdrop-filter:initial;",
+            false,
+        ),
+        (
             TintColor,
             "--exact-tint:var(--exact-symbol, var(--exact-accent, AccentColor));",
             false,
@@ -654,7 +659,11 @@ fn explicit_clears_preserve_special_host_row_contracts() {
             "accent-color:unset;--exact-accent:unset;",
             false,
         ),
-        (ControlSize, "--exact-control-font-size:1rem;", false),
+        (
+            ControlSize,
+            "--exact-control-font-size:initial;--exact-touch-floor:initial;",
+            false,
+        ),
         (ExitAnimation, "", false),
         (RotateAxis, "", false),
         (SymbolRendering, "", true),

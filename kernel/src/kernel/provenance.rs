@@ -125,4 +125,24 @@ impl crate::Kernel {
                 .collect(),
         )
     }
+
+    /// Every live owner whose root writes non-zero additional insets or safe-area padding (D11),
+    /// returning `(owner_view, additional, padding)` sorted by view id.
+    pub fn all_owner_writes(&self) -> Vec<(ViewId, [f32; 4], [f32; 4])> {
+        let arena = &self.arena;
+        let mut out = Vec::new();
+        for root in arena.blocks.roots() {
+            if !super::block::owns(arena, root) {
+                continue;
+            }
+            let Some(r) = super::block::reservation::reserved(arena, root) else {
+                continue;
+            };
+            if r.added.iter().any(|&v| v != 0.0) || r.padding.iter().any(|&v| v != 0.0) {
+                out.push((arena.local_id(root), r.added, r.padding));
+            }
+        }
+        out.sort_unstable_by_key(|(id, _, _)| *id);
+        out
+    }
 }

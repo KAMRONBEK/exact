@@ -71,7 +71,7 @@ pub(crate) fn encode(
         .map_err(|e| e.to_string())
 }
 
-fn canvas_png(pixels: &tiny_skia::Pixmap) -> Result<Vec<u8>, png::EncodingError> {
+pub(crate) fn canvas_png(pixels: &tiny_skia::Pixmap) -> Result<Vec<u8>, png::EncodingError> {
     let straight;
     let rgba = if pixels.pixels().iter().all(|p| p.is_opaque()) {
         pixels.data()

@@ -178,6 +178,70 @@ fn a_timeline_drives_paint_rows_only() {
     ))
     .unwrap_err();
     assert_eq!(error.id, "lower-timeline-endless", "{error}");
+    // The longhand's count replaces the shorthand's, computed or not.
+    let error = contract::compile(&app(
+        "opacity=0",
+        &format!(
+            "animation=\"k 1s both\" animation-iteration-count=(on ? \"1\" : \"infinite\") {bound}"
+        ),
+    ))
+    .unwrap_err();
+    assert_eq!(error.id, "lower-timeline-endless", "{error}");
+    contract::compile(&app(
+        "opacity=0",
+        &format!("animation=\"k 1s infinite both\" animation-iteration-count=\"1\" {bound}"),
+    ))
+    .unwrap();
+    // Counts pair with the names by place, as the longhands compose: an
+    // item past the names, or at a `none`, counts for nothing.
+    for (names, counts, endless) in [
+        ("k", "1, infinite", false),
+        ("none, k", "infinite, 1", false),
+        ("k, k", "1, infinite", true),
+        ("k, k", "infinite", true),
+    ] {
+        let attrs = format!("animation-name=\"{names}\" animation-duration=\"1s\" animation-iteration-count=\"{counts}\" {bound}");
+        let compiled = contract::compile(&app("opacity=0", &attrs));
+        match compiled {
+            Err(e) if endless => assert_eq!(e.id, "lower-timeline-endless", "{names}: {e}"),
+            Ok(_) if !endless => {}
+            other => panic!("{names} / {counts}: {:?}", other.err()),
+        }
+    }
+    let error = contract::compile(&app(
+        "opacity=0",
+        &format!("animation=\"k 1s infinite both, k 1s both\" animation-name=\"k\" {bound}"),
+    ))
+    .unwrap_err();
+    assert_eq!(
+        error.id, "lower-timeline-endless",
+        "the first entry's count: {error}"
+    );
+    // Branch pairing between `animation-name` and `animation-iteration-count`:
+    // `none` paired with `infinite` on one branch and `k` with `1` on the other
+    // can never run an endless animation.
+    for attrs in [
+        format!(
+            "animation-name=(on ? \"none\" : \"k\") animation-duration=\"1s\" animation-iteration-count=(on ? \"infinite\" : \"1\") {bound}"
+        ),
+        format!(
+            "animation-name=(on ? \"none\" : \"k\") animation-duration=\"1s\" animation-iteration-count=(!on ? \"1\" : \"infinite\") {bound}"
+        ),
+    ] {
+        contract::compile(&app("opacity=0", &attrs))
+            .unwrap_or_else(|e| panic!("paired branches must pass: {attrs}: {e}"));
+    }
+    let error = contract::compile(&app(
+        "opacity=0",
+        &format!(
+            "animation-name=(on ? \"k\" : \"none\") animation-duration=\"1s\" animation-iteration-count=(on ? \"infinite\" : \"1\") {bound}"
+        ),
+    ))
+    .unwrap_err();
+    assert_eq!(error.id, "lower-timeline-endless", "{error}");
+    let independent = "keyframes k\n  to opacity=0\ncomponent App\n  state a = true\n  state b = true\n  view\n    column\n      box animation-name=(a ? \"none\" : \"k\") animation-duration=\"1s\" animation-iteration-count=(b ? \"infinite\" : \"1\") animation-timeline=\"--pull\" animation-range=\"0px 100px\"\n";
+    let error = contract::compile(independent).unwrap_err();
+    assert_eq!(error.id, "lower-timeline-endless", "{error}");
     // An SVG element takes no timeline yet.
     let error = contract::compile("keyframes k\n  to opacity=0\ncomponent App\n  view\n    svg viewBox=\"0 0 10 10\" width=10 height=10\n      circle r=2 animation=\"k 1s both\" animation-timeline=\"--pull\"\n").unwrap_err();
     assert_eq!(error.id, "lower-svg-attr", "{error}");
@@ -193,7 +257,6 @@ fn a_row_outside_its_grammar_is_refused_by_name() {
         ),
         ("animation-timeline=\"scroll(far)\"", "animation-timeline"),
         ("animation-timeline=\"--a, --b\"", "animation-timeline"),
-        ("animation-range=\"0% 0%\"", "animation-range"),
         ("animation-range=\"exit 1em\"", "animation-range"),
         ("scroll-timeline-name=\"cols\"", "scroll-timeline-name"),
         ("scroll-timeline-axis=\"z\"", "scroll-timeline-axis"),

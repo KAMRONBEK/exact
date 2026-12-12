@@ -12,6 +12,33 @@ use ibex2::{
 };
 use serde_json::{json, Value};
 use std::sync::atomic::{AtomicBool, Ordering};
+const RESULT_LIMIT: &str = "storage result exceeds its byte limit";
+enum NativeError {
+    ResultLimit,
+    Message(String),
+}
+impl From<String> for NativeError {
+    fn from(message: String) -> Self {
+        Self::Message(message)
+    }
+}
+impl From<&str> for NativeError {
+    fn from(message: &str) -> Self {
+        Self::Message(message.into())
+    }
+}
+/// Only Ibex's exact quota failure becomes `NativeError::ResultLimit`; other
+/// diagnostics (such as a `doc:/` error naming a file) keep their message.
+fn fs_error(e: ibex2::boundary::HostError) -> NativeError {
+    match &e {
+        ibex2::boundary::HostError::Failed(text)
+            if text.strip_prefix("filesystem: ").unwrap_or(text) == RESULT_LIMIT =>
+        {
+            NativeError::ResultLimit
+        }
+        _ => NativeError::Message(e.to_string()),
+    }
+}
 fn error(e: impl std::fmt::Display) -> String {
     e.to_string()
 }
@@ -25,6 +52,66 @@ fn number(v: &Value, k: &str) -> Result<Vec<u8>, String> {
         .as_u64()
         .ok_or_else(|| format!("storage: {k} must be a whole number"))?;
     Ok(n.to_string().into_bytes())
+}
+fn safe_unsigned(v: &Value, k: &str) -> Result<u64, String> {
+    let bad = || {
+        format!(
+            "storage: {k} must be a whole number from 0 to {}",
+            fs::MAX_READ_POSITION
+        )
+    };
+    let Value::Number(n) = v.get(k).ok_or_else(bad)? else {
+        return Err(bad());
+    };
+    if let Some(u) = n.as_u64() {
+        return (u <= fs::MAX_READ_POSITION).then_some(u).ok_or_else(bad);
+    }
+    if n.is_i64() {
+        return Err(bad());
+    }
+    n.as_f64()
+        .filter(|&f| {
+            f.is_finite() && f.fract() == 0.0 && (0.0..=fs::MAX_READ_POSITION as f64).contains(&f)
+        })
+        .map(|f| f as u64)
+        .ok_or_else(bad)
+}
+fn safe_signed(v: &Value, k: &str) -> Result<i64, String> {
+    let max = fs::MAX_READ_POSITION as i64;
+    let bad = || format!("storage: {k} must be a safe whole number");
+    let Value::Number(n) = v.get(k).ok_or_else(bad)? else {
+        return Err(bad());
+    };
+    if let Some(i) = n.as_i64() {
+        return (-max..=max).contains(&i).then_some(i).ok_or_else(bad);
+    }
+    if let Some(u) = n.as_u64() {
+        return (u <= fs::MAX_READ_POSITION)
+            .then_some(u as i64)
+            .ok_or_else(bad);
+    }
+    n.as_f64()
+        .filter(|&f| {
+            f.is_finite() && f.fract() == 0.0 && (-(max as f64)..=(max as f64)).contains(&f)
+        })
+        .map(|f| f as i64)
+        .ok_or_else(bad)
+}
+fn read_range_args(args: &Value) -> Result<Vec<u8>, String> {
+    let position = safe_unsigned(args, "position")?;
+    let length = safe_unsigned(args, "length")?;
+    let mut encoded = format!("{position} {length}");
+    if let Some(expect) = args.get("expect").filter(|v| !v.is_null()) {
+        if !expect.is_object() {
+            return Err("storage: expect must be a stat (modifiedMs and size)".into());
+        }
+        let modified = safe_signed(expect, "modifiedMs")
+            .map_err(|_| "storage: expect must be a stat (modifiedMs and size)")?;
+        let size = safe_unsigned(expect, "size")
+            .map_err(|_| "storage: expect must be a stat (modifiedMs and size)")?;
+        encoded.push_str(&format!(" {modified} {size}"));
+    }
+    Ok(encoded.into_bytes())
 }
 fn bytes(v: &Value) -> Result<Vec<u8>, String> {
     if let Some(t) = v.get("text").and_then(Value::as_str) {
@@ -119,7 +206,7 @@ fn execute(
     directories: Option<&AppDirectories>,
     op: &str,
     args: &Value,
-) -> Result<Value, String> {
+) -> Result<Value, NativeError> {
     let path = text(args, "path")?;
     if !path.starts_with("app:/") && !native_filesystem(op, args) {
         return Err("portable storage needs an app:/ path".into());
@@ -149,13 +236,13 @@ fn execute(
             }).collect::<Result<Vec<_>,String>>().map(Value::Array)
         })();
         let close = db.close().map_err(error);
-        return match result {
-            Ok(v) => close.map(|_| v),
-            Err(e) => Err(e),
-        };
+        return result
+            .and_then(|v| close.map(|_| v))
+            .map_err(NativeError::from);
     }
     if op == "fs.compressImage" || op == "fs.transformImage" {
-        return image_request(op == "fs.transformImage", grants, directories, None, args);
+        return image_request(op == "fs.transformImage", grants, directories, None, args)
+            .map_err(NativeError::from);
     }
     let (operation, destination, data) = operation(op, args)?;
     if path.starts_with("app:/")
@@ -175,7 +262,7 @@ fn execute(
         destination,
         data.as_deref(),
     )
-    .map_err(error)?;
+    .map_err(fs_error)?;
     Ok(fs_value(result))
 }
 /// A filesystem request's operation, its destination, and its bytes.
@@ -183,6 +270,7 @@ type Operation<'a> = (FsOp, Option<&'a str>, Option<Vec<u8>>);
 fn operation<'a>(op: &str, args: &'a Value) -> Result<Operation<'a>, String> {
     Ok(match op {
         "fs.readFile" => (FsOp::ReadFile, None, None),
+        "fs.readRange" => (FsOp::ReadRange, None, Some(read_range_args(args)?)),
         "fs.writeFile" => (FsOp::WriteFile, None, Some(bytes(args)?)),
         "fs.atomicWriteFile" => (FsOp::AtomicWriteFile, None, Some(bytes(args)?)),
         "fs.appendFile" => (FsOp::AppendFile, None, Some(bytes(args)?)),
@@ -432,7 +520,7 @@ fn document_request(
     op: &str,
     args: &Value,
     owner: u64,
-) -> Result<Value, String> {
+) -> Result<Value, NativeError> {
     let path = text(args, "path")?;
     let (operation, destination, data) = operation(op, args)?;
     let destination = destination.filter(|_| copies_into_app(op, args));
@@ -449,7 +537,7 @@ fn document_request(
             destination,
             data,
         )
-        .map_err(error)
+        .map_err(fs_error)
     };
     // A write that expects what it read (@ref LLP 1069.010.000 D2a): the
     // stat just before the write, as a TypeScript source's prelude does.
@@ -468,9 +556,9 @@ fn document_request(
             return Err("storage: expect: the document has no stat".into());
         };
         if now.modified_ms as f64 != modified || now.size != size {
-            return Err(format!(
-                "document ECHANGED: {path} changed on disk since it was read"
-            ));
+            return Err(
+                format!("document ECHANGED: {path} changed on disk since it was read").into(),
+            );
         }
     }
     // A kept file the app replaces with its own atomic write stays kept (D4).
@@ -552,10 +640,56 @@ fn copies_into_app(op: &str, args: &Value) -> bool {
             .as_str()
             .is_some_and(|d| d.starts_with("app:/"))
 }
+fn admit_app_read_range(grants: &GrantSet, path: &str, args: &Value) -> Result<(), NativeError> {
+    let data = read_range_args(args)?;
+    fs::admit_app_read_range(grants, path, &data).map_err(fs_error)
+}
+fn error_outcome(err: NativeError) -> Outcome {
+    match err {
+        NativeError::ResultLimit => Outcome::Failed {
+            kind: FailureKind::Unsupported,
+            message: RESULT_LIMIT.into(),
+        },
+        NativeError::Message(message) => {
+            Outcome::Storage(serde_json::to_vec(&json!({"error": message})).unwrap())
+        }
+    }
+}
+fn parse_request(payload: &[u8]) -> Result<Value, String> {
+    // Use Exact's correctly rounded JSON parser (`exact_num`) so 16-digit
+    // fractional values like `0.9999999999999999` do not round to integers.
+    exact_js_value::json::parse(payload)
+        .map(Value::from)
+        .map_err(error)
+}
+/// Validate an `app:/` `fs.readRange` request (path, `fs.read` grant, and
+/// byte-length cap) before falling back to the generic agent refusal when no
+/// scratch store is configured.
+pub(super) fn read_range_preflight(grants: &str, payload: &[u8]) -> Option<Outcome> {
+    if payload.len() > exact_data::storage::MAX_BYTES {
+        return Some(error_outcome(
+            "storage request exceeds its byte limit".into(),
+        ));
+    }
+    let request = parse_request(payload).ok()?;
+    if request["version"] != 1 || request["op"].as_str() != Some("fs.readRange") {
+        return None;
+    }
+    let args = &request["args"];
+    let result: Result<(), NativeError> = (|| {
+        let grants = GrantSet::parse(&exact_runner::io_grants(grants)).map_err(error)?;
+        let path = text(args, "path")?;
+        if !path.starts_with("app:/") {
+            return Err("portable storage needs an app:/ path".into());
+        }
+        admit_app_read_range(&grants, path, args)
+    })();
+    result.err().map(error_outcome)
+}
 /// Chosen documents, the kept list and Windows disk requests require no
 /// app directories.
 pub(super) fn independent_storage(payload: &[u8]) -> bool {
-    serde_json::from_slice::<Value>(payload).is_ok_and(|r| {
+    parse_request(payload).is_ok_and(|r| {
         matches!(
             r["op"].as_str(),
             Some("fs.recentDocuments" | "fs.forgetDocument")
@@ -576,18 +710,18 @@ pub(super) fn run(
     owner: u64,
     changed: &AtomicBool,
 ) -> Outcome {
-    let result = (|| {
+    let result: Result<Value, NativeError> = (|| {
         if payload.len() > exact_data::storage::MAX_BYTES {
             return Err("storage request exceeds its byte limit".into());
         }
-        let request: Value = serde_json::from_slice(payload).map_err(error)?;
+        let request = parse_request(payload)?;
         if request["version"] != 1 {
             return Err("unsupported storage protocol".into());
         }
         let op = text(&request, "op")?;
         let args = &request["args"];
         if let Some(kept) = kept_request(grants, op, args, owner) {
-            return kept;
+            return kept.map_err(NativeError::from);
         }
         let grants = GrantSet::parse(&exact_runner::io_grants(grants)).map_err(error)?;
         // A sibling source's refresh can read files this writer cannot read.
@@ -606,7 +740,8 @@ pub(super) fn run(
             return Err(format!(
                 "{}: needs an app:/ destination and an app:/ or doc: source",
                 &op[3..]
-            ));
+            )
+            .into());
         }
         let app_directories = || {
             let paths = paths.ok_or("storage is unavailable in an unconfigured host")?;
@@ -626,6 +761,7 @@ pub(super) fn run(
                 Some(provider),
                 args,
             )
+            .map_err(NativeError::from)
         } else if args["path"]
             .as_str()
             .is_some_and(exact_data::documents::is_document)
@@ -637,8 +773,12 @@ pub(super) fn run(
         } else if native_filesystem(op, args) {
             execute(&grants, None, op, args)
         } else {
-            if !text(args, "path")?.starts_with("app:/") {
+            let path = text(args, "path")?;
+            if !path.starts_with("app:/") {
                 return Err("portable storage needs an app:/ path".into());
+            }
+            if op == "fs.readRange" {
+                admit_app_read_range(&grants, path, args)?;
             }
             execute(&grants, Some(&app_directories()?), op, args)
         }?;
@@ -651,21 +791,12 @@ pub(super) fn run(
         Ok(v) => {
             let bytes = serde_json::to_vec(&v).unwrap();
             if bytes.len() > exact_data::storage::MAX_BYTES {
-                Outcome::Failed {
-                    kind: FailureKind::Unsupported,
-                    message: "storage result exceeds its byte limit".into(),
-                }
+                error_outcome(NativeError::ResultLimit)
             } else {
                 Outcome::Storage(bytes)
             }
         }
-        Err(message) if message.contains("storage result exceeds its byte limit") => {
-            Outcome::Failed {
-                kind: FailureKind::Unsupported,
-                message: "storage result exceeds its byte limit".into(),
-            }
-        }
-        Err(message) => Outcome::Storage(serde_json::to_vec(&json!({"error":message})).unwrap()),
+        Err(err) => error_outcome(err),
     }
 }
 

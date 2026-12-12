@@ -17,7 +17,7 @@ fn a_document_the_person_chose_is_storage_without_app_directories() {
     std::fs::write(folder.join("sub/b.txt"), "B").unwrap();
     let doc = exact_data::documents::mint(&folder, 9101).unwrap();
     let mut s = Store::new(GRANTS, Vec::<(String, Vec<u8>)>::new());
-    let expected = "a.txt=A sub/0 new=hi Unavailable ENOENT Unavailable denied Unavailable EISDIR Unavailable ENOTDIR Unavailable ENOTEMPTY Unavailable failed Unavailable failed Unavailable ENOENT";
+    let expected = "a.txt=A sub/0 new=hi Unavailable ENOENT Unavailable denied Unavailable EISDIR Unavailable ENOTDIR Unavailable ENOTEMPTY Unavailable EACCES Unavailable failed Unavailable ENOENT";
     let mut agent = Module::new(HBC.to_vec(), APP, GRANTS).with_agent_seed(Some(1));
     agent.set_document_owner(9101);
     agent.set_budget_ms(f64::INFINITY);
@@ -58,7 +58,7 @@ fn selected_file_directory_errors_reach_typescript_without_widening_access() {
     let mut store = Store::new(GRANTS, Vec::<(String, Vec<u8>)>::new());
     assert_eq!(
         call(&mut module, &mut store, "doc-file-codes", &doc),
-        "Unavailable ENOTDIR Unavailable EEXIST Unavailable failed \
+        "Unavailable ENOTDIR Unavailable EEXIST Unavailable EACCES \
          Unavailable ENOTDIR Unavailable ENOTDIR Unavailable ENOTDIR"
     );
     assert_eq!(std::fs::read(&file).unwrap(), b"original");

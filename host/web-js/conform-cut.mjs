@@ -13,11 +13,13 @@ export function pageCut(dist) {
 // What each behaviour acts on, as a selector inside a root. Only what the plan makes matches one, and the compiler
 // leaves a behaviour out only where the plan can make none of it, so a match is a case its rule missed.
 export const LEFT_OUT = {
+  NAV_ROOTS: ['a navigation root', '[navigationBack]'],
   TABS: ['a tablist', '[navigationBack] [role="tablist"]'],
   SPLITS: ['a list or a split', '[navigationBack] :is([data-exact-list], [navigationSplit])'],
   SHEETS: ['a presented route', '[navigationPresentation="modal"], [navigationPresentation="popover"], [navigationPresentation="fullscreen"]'],
   BARS: ['a route\'s header', '[navigationKey] > header, [navigationKey] > [data-exact-list-item] > header'],
   CLEAR_BARS: ['a clear bar', '[data-navigationbar="transparent"] > header'],
+  SCROLL_LOCK: ['a document scroll lock', 'dialog, [popover], [role="alertdialog"], [data-exact-page-scroller][inert], [inert] [data-exact-page-scroller], [data-scrolldocument="true"][inert], [inert] [data-scrolldocument="true"]'],
   PRESS_PAINT: ['a pressed paint', '[style*="--exact-press-opacity"], [style*="--exact-press-background-color"], [style*="--exact-press-color"]'],
   STATE_LOOKS: ['a state look', '[data-exact-looks]'],
   PANS: ['a pan', '[data-exact-on~="pan"]'],

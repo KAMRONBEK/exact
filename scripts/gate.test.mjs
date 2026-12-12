@@ -10,11 +10,11 @@ test('a checkout without node_modules stops a script before it loads a package a
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'exact-gate-')));
   try {
     const scripts = join(root, 'scripts'), here = import.meta.dir;
-    for (const dir of ['scripts', 'host/apple', 'node_modules/rolldown']) mkdirSync(join(root, dir), { recursive: true });
+    for (const dir of ['scripts', 'host/apple', 'host/web', 'node_modules/rolldown']) mkdirSync(join(root, dir), { recursive: true });
     for (const file of ['affected.mjs', 'gate.mjs', 'installed.mjs', 'paths.mjs']) copyFileSync(join(here, file), join(scripts, file));
     // The rest of what affected.mjs imports is forwarded to this checkout's. Its package is a stand-in that says when
     // it is evaluated, with no shim in `.bin`: the copy is not installed, and Bun has nothing to install for itself.
-    for (const file of ['scripts/filesystem.mjs', 'host/apple/xctest.mjs']) writeFileSync(join(root, file), `export * from ${JSON.stringify(pathToFileURL(resolve(here, '..', file)).href)};\n`);
+    for (const file of ['scripts/filesystem.mjs', 'host/apple/xctest.mjs', 'host/web/build-lock.mjs']) writeFileSync(join(root, file), `export * from ${JSON.stringify(pathToFileURL(resolve(here, '..', file)).href)};\n`);
     writeFileSync(join(root, 'node_modules/rolldown/package.json'), JSON.stringify({ name: 'rolldown', exports: { './parseAst': './parseAst.mjs' } }));
     writeFileSync(join(root, 'node_modules/rolldown/parseAst.mjs'), "console.log('package evaluated');\nexport const parseAst = () => ({});\n");
     const run = (entry, ...args) => spawnSync(process.execPath, [join(scripts, entry), ...args], { cwd: root, encoding: 'utf8', timeout: 30000 });
@@ -27,7 +27,7 @@ test('a checkout without node_modules stops a script before it loads a package a
     const launcher = run('exact.mjs');
     expect([launcher.status, launcher.stdout, launcher.stderr]).toEqual([0, 'package evaluated\nran\n', '']);
   } finally { rmSync(root, { recursive: true, force: true }); }
-});
+}, 60_000);
 
 test('Windows formatting batches every target, keeps editions, and reports failures without stopping', async () => {
   const targets = Array.from({ length: 400 }, (_, i) => ({

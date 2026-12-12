@@ -137,7 +137,11 @@ impl<D: DataSource> Presenter<D> {
         let name = kernel.node(id)?.props.str(PropId::Popovertarget)?;
         let key = self.element(name).filter(|_| !name.is_empty())?;
         let pop = kernel.node_by_key(key)?.id;
-        matches!(self.surface_shape(pop), Some(Plan::Menu { .. })).then_some(key)
+        matches!(
+            self.surface_shape(pop, SurfaceOpen::Status),
+            Some(Plan::Menu { .. })
+        )
+        .then_some(key)
     }
 
     /// Whether the root's `-exact-menu-remove` names `status-quit`.
@@ -186,10 +190,10 @@ impl<D: DataSource> Presenter<D> {
         }
     }
 
-    /// Status button `id`'s own `press`, as a click on its item runs it.
-    pub fn status_press(&mut self, id: ViewId, now_ms: f64) {
-        self.press_point = None;
-        self.dispatch_press(id, now_ms, true);
+    /// Status button `id`'s own `press`, as a pointer (`pointer`) or keyboard selection runs it.
+    pub fn status_press(&mut self, id: ViewId, now_ms: f64, pointer: bool) {
+        let s = pointer.then_some(((0., 0.), (1, "")));
+        self.with_press(s, |p| p.dispatch_press(id, now_ms, pointer));
     }
 
     /// Open status button `id`'s menu in its host's window, whose screen
@@ -215,7 +219,7 @@ impl<D: DataSource> Presenter<D> {
             parents: Vec::new(),
         });
         let name = self.name_of(root);
-        self.present(Some(root), &name, None, None, false, now_ms);
+        self.present(Some(root), &name, None, None, SurfaceOpen::Status, now_ms);
         let opened = self.top.open.as_ref().is_some_and(|open| open.detached);
         if !opened {
             self.top.status = None;
@@ -252,7 +256,7 @@ impl<D: DataSource> Presenter<D> {
         raster.page([0; 4]);
         raster.begin(open.layout.size.0, open.layout.size.1, scale);
         let feedback = look::Feedback {
-            pressed: open.pressed,
+            pressed: open.pressed.map(|p| p.0),
             focused: open.focused,
             hovered: open.hovered,
             ripple: None,
@@ -265,8 +269,11 @@ impl<D: DataSource> Presenter<D> {
     /// A pointer in the status menu's window (0 down, 1 up, 2 move), at the
     /// menu's own points.
     pub fn status_menu_pointer(&mut self, phase: i32, x: f32, y: f32, now_ms: f64) {
+        self.advance_overdue(now_ms);
         if self.top.open.as_ref().is_some_and(|open| open.detached) {
-            self.menu_pointer(phase, x, y, now_ms);
+            self.with_pointer(PointerKind::Mouse, |p| {
+                p.menu_pointer(phase, (x, y), (phase == 0).then_some((1, "")), now_ms);
+            });
         }
     }
 
@@ -284,6 +291,7 @@ impl<D: DataSource> Presenter<D> {
 
     /// A key in the status menu's window, by `KeyboardEvent.key`'s name.
     pub fn status_menu_key(&mut self, name: &str, now_ms: f64) {
+        self.advance_overdue(now_ms);
         if !self.top.open.as_ref().is_some_and(|open| open.detached) {
             return;
         }
@@ -311,8 +319,8 @@ impl<D: DataSource> Presenter<D> {
         if self.host.kernel().node_by_key(parent).is_some() {
             self.top.status = Some(status);
             let name = self.name_of(parent);
-            self.present(Some(parent), &name, None, None, false, now_ms);
-            self.surface_focus(from);
+            self.present(Some(parent), &name, None, None, SurfaceOpen::Status, now_ms);
+            self.surface_focus(from, true);
         }
         true
     }
@@ -327,7 +335,7 @@ impl<D: DataSource> Presenter<D> {
             .iter()
             .filter_map(|(menu, view)| {
                 let menu = self.host.kernel().node_by_key(*menu)?;
-                let plan = self.surface_plan(menu.id, false)?;
+                let plan = self.surface_plan(menu.id, SurfaceOpen::Status)?;
                 let row = plan.rows().find(|row| row.node == *view).cloned();
                 row
             })
@@ -338,7 +346,7 @@ impl<D: DataSource> Presenter<D> {
     /// window activated): the menu closes, running nothing.
     pub fn dismiss_status_menu(&mut self, now_ms: f64) {
         if self.top.open.as_ref().is_some_and(|open| open.detached) {
-            self.dismiss_surface(now_ms);
+            self.dismiss_shape_surface(now_ms);
         }
     }
 
@@ -388,7 +396,7 @@ impl<D: DataSource> Presenter<D> {
         }
         let kernel = self.host.kernel();
         let pop = kernel.node_by_key(pop_key)?.id;
-        let Some(Plan::Menu { entries, .. }) = self.surface_shape(pop) else {
+        let Some(Plan::Menu { entries, .. }) = self.surface_shape(pop, SurfaceOpen::Status) else {
             return None;
         };
         visited.push(pop_key);

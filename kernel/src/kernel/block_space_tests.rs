@@ -56,7 +56,6 @@ fn page_with(more: &[(ViewId, &[(StyleId, &str)])], route: &[ViewId]) -> Kernel 
     ops.extend([children(1, &[3, 4]), children(4, &[2]), children(2, route)]);
     ops.push(Op::AttachRoot { id: 1 });
     k.apply(0, 1, &ops).unwrap();
-    k.set_owner_layout(true);
     let block = HostBlock {
         tactic: Default::default(),
         width: BlockAxis::Is(390.0),
@@ -215,12 +214,8 @@ fn a_block_back_in_its_own_space_or_given_anew_is_at_its_origin() {
 }
 
 #[test]
-fn owner_block_returns_a_content_owners_allocation_only_under_the_owner_layout() {
+fn owner_block_returns_a_content_owners_allocation() {
     let mut k = page();
-    k.set_owner_layout(false);
-    lay_out(&mut k);
-    assert_eq!(k.owner_block(2), None, "owner layout off");
-    k.set_owner_layout(true);
     lay_out(&mut k);
     assert_eq!(
         k.owner_block(2),

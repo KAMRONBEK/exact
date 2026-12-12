@@ -78,11 +78,7 @@ component App
     assert_eq!((px.red(), px.green(), px.blue()), (255, 0, 0));
 
     let bar_h = crate::presenter::bars::look::top_height();
-    let local = p
-        .host()
-        .kernel()
-        .local_insets(id(&p, "route-full"))
-        .unwrap();
+    let local = p.host().kernel().owner_band(id(&p, "route-full")).unwrap();
     assert!(near(local[0], STATUS + SHEET_HANDLE + bar_h), "{local:?}");
     let body = rect(&mut p, "full-body");
     assert!(near(body.1, STATUS + SHEET_HANDLE + bar_h), "{body:?}");
@@ -166,8 +162,8 @@ fn full_size_modal_preserves_once_safe_area_clearance_with_and_without_viewport_
     for cover in [true, false] {
         for pad in [
             "",
-            r#"padding-top="env(safe-area-inset-top)""#,
             r#"padding-top="var(--exact-safe-area-inset-top)""#,
+            r#"-exact-safe-area-ignore="container top" padding-top="var(--exact-safe-area-inset-top)""#,
         ] {
             let vf = if cover { r#"viewport-fit="cover""# } else { "" };
             let source = format!(
@@ -206,11 +202,7 @@ component App
                 near(page_top + body.1, STATUS),
                 "cover={cover} pad={pad}: page_top={page_top} body={body:?}"
             );
-            let local = p
-                .host()
-                .kernel()
-                .local_insets(id(&p, "route-sheet"))
-                .unwrap();
+            let local = p.host().kernel().owner_band(id(&p, "route-sheet")).unwrap();
             assert!(
                 near(local[0], STATUS),
                 "cover={cover} pad={pad}: local={local:?}"

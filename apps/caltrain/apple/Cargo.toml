@@ -28,3 +28,4 @@ exact-apple-update = { path = "../../../host/apple-update" }
 caltrain-data = { path = "../data" }
 contract = { path = "../../../contract/cli" }
 exact-bake = { path = "../../../bake" }
+exact-update-trust-gate = { path = "../../../tools/update-trust-gate" }

@@ -202,7 +202,7 @@ fn id(p: &Presenter<Nothing>, name: &str) -> ViewId {
     kernel.node_by_key(found[0]).unwrap().id
 }
 
-fn text(p: &Presenter<Nothing>, name: &str) -> String {
+pub(in crate::presenter) fn text(p: &Presenter<Nothing>, name: &str) -> String {
     let node = p.host().kernel().node(id(p, name)).unwrap();
     node.text_runs().iter().map(|r| &*r.text).collect()
 }
@@ -229,7 +229,7 @@ fn touch(p: &mut Presenter<Nothing>, which: i32, name: Option<&str>) {
         .expect("a target for the node");
     let (x, y, w, h) = target.rect;
     for action in [0, 1] {
-        p.bar_event(which, action, x + w / 2.0, y + h / 2.0, 0.0);
+        p.bar_tool(which, action, (x + w / 2.0, y + h / 2.0), 1, 0.0);
     }
     p.run_commands(|| Nothing);
 }
@@ -561,12 +561,12 @@ fn a_touch_lights_its_target_and_the_shell_is_told_each_change_once() {
     assert_eq!(target.what, What::Tab(other));
     let (x, y, w, h) = target.rect;
     let before = pictures.borrow().len();
-    p.bar_event(BOTTOM, 0, x + w / 2.0, y + h / 2.0, 0.0);
+    p.bar_tool(BOTTOM, 0, (x + w / 2.0, y + h / 2.0), 1, 0.0);
     assert!(p.reader_bars(2.0).is_some(), "lit");
     assert_eq!(pictures.borrow().len(), before + 2);
     // A finger that leaves its target lets go of it, and chooses nothing.
-    p.bar_event(BOTTOM, 2, 10.0, 10.0, 0.0);
-    p.bar_event(BOTTOM, 1, 10.0, 10.0, 0.0);
+    p.bar_tool(BOTTOM, 2, (10.0, 10.0), 1, 0.0);
+    p.bar_tool(BOTTOM, 1, (10.0, 10.0), 1, 0.0);
     p.run_commands(|| Nothing);
     assert_eq!(top(&mut p).title, "Home");
     assert!(p.reader_bars(2.0).is_some(), "unlit");
@@ -589,6 +589,8 @@ fn bar_colour(pictures: &Rc<RefCell<Vec<Pixmap>>>) -> [u8; 4] {
     [c.red(), c.green(), c.blue(), c.alpha()]
 }
 
+#[path = "bars_tests/direction.rs"]
+mod direction;
 #[path = "bars_tests/disabled.rs"]
 mod disabled;
 #[path = "bars_tests/insets.rs"]
@@ -601,6 +603,8 @@ mod scheme;
 mod scroll;
 #[path = "bars_tests/subtitle.rs"]
 mod subtitle;
+#[path = "bars_tests/tab_room.rs"]
+mod tab_room;
 #[path = "bars_tests/title_opacity.rs"]
 mod title_opacity;
 
@@ -1232,7 +1236,7 @@ fn a_bars_target_ripples_and_is_told_at_each_instant() {
         .unwrap();
     let (x, y, w, h) = target.rect;
     p.clock(1000.);
-    p.bar_event(BOTTOM, 0, x + w / 2.0, y + h / 2.0, 1000.);
+    p.bar_tool(BOTTOM, 0, (x + w / 2.0, y + h / 2.0), 1, 1000.);
     p.reader_bars(1.0).expect("pressed");
     assert_eq!(
         last(&pictures).data(),
@@ -1246,8 +1250,8 @@ fn a_bars_target_ripples_and_is_told_at_each_instant() {
     assert_ne!(last(&pictures).data(), rest.data(), "the wave at rest");
     assert!(!p.needs_animation_frame(), "held at rest, nothing moves");
     // Lifted outside the target: it chooses nothing, and the wave leaves.
-    p.bar_event(BOTTOM, 2, 1.0, 1.0, 1500.);
-    p.bar_event(BOTTOM, 1, 1.0, 1.0, 1500.);
+    p.bar_tool(BOTTOM, 2, (1.0, 1.0), 1, 1500.);
+    p.bar_tool(BOTTOM, 1, (1.0, 1.0), 1, 1500.);
     assert!(p.needs_animation_frame());
     p.clock(1700.);
     p.reader_bars(1.0).expect("leaving");
@@ -1272,7 +1276,7 @@ fn a_bar_measured_again_while_held_lets_its_ripple_go() {
         .unwrap();
     let (x, y, w, h) = target.rect;
     p.clock(1000.);
-    p.bar_event(BOTTOM, 0, x + w / 2.0, y + h / 2.0, 1000.);
+    p.bar_tool(BOTTOM, 0, (x + w / 2.0, y + h / 2.0), 1, 1000.);
     p.reader_bars(1.0).expect("pressed");
     assert!(p.bars.ripple.is_some());
     let turned = Window {
@@ -1282,25 +1286,44 @@ fn a_bar_measured_again_while_held_lets_its_ripple_go() {
     assert_eq!(p.set_window(turned), None);
     p.reader_bars(1.0).expect("measured again");
     assert!(p.bars.ripple.is_none(), "the held target's ripple is gone");
-    p.bar_event(BOTTOM, 1, x + w / 2.0, y + h / 2.0, 1100.);
+    p.bar_tool(BOTTOM, 1, (x + w / 2.0, y + h / 2.0), 1, 1100.);
     p.clock(3000.);
     p.reader_bars(1.0);
     assert!(p.bars.ripple.is_none() && p.bars.pressed.is_none());
     assert!(!p.needs_animation_frame());
 }
 
-/// @ref LLP 1123 D9 — a barred route is a content owner: its content reads
-/// the room the bars take of it as `var(--exact-safe-area-inset-*)`, and a
+/// @ref LLP 1123 D9 — a barred route is a content owner: when its edges reach
+/// into its band (`-exact-safe-area-ignore="container"`), boxes at those edges
+/// read the room the bars take as `var(--exact-safe-area-inset-*)`, while a
 /// host with no bars reads the page's insets, 0.
 #[test]
 fn a_barred_routes_content_reads_the_room_its_bars_take() {
-    let source = APP.replace(
-        "                  box testId=\"home-footer\"",
-        "                  box testId=\"home-inset\" position=\"absolute\" top=0 left=0 height=\"var(--exact-safe-area-inset-top)\" width=\"var(--exact-safe-area-inset-bottom)\"\n                  box testId=\"home-footer\"",
-    );
+    let source = APP
+        .replace(
+            r#"testId="route-home""#,
+            r#"testId="route-home" -exact-safe-area-ignore="container""#,
+        )
+        .replace(
+            "                  box testId=\"home-footer\"",
+            "                  box testId=\"home-inset-top\" position=\"absolute\" top=0 left=0 height=\"var(--exact-safe-area-inset-top)\" width=10\n                  box testId=\"home-inset-bottom\" position=\"absolute\" bottom=0 left=0 height=\"var(--exact-safe-area-inset-bottom)\" width=10\n                  box testId=\"home-footer\"",
+        );
     let inset = |p: &Presenter<Nothing>| {
-        let frame = p.host().kernel().node(id(p, "home-inset")).unwrap().frame;
-        (frame.height, frame.width)
+        let top = p
+            .host()
+            .kernel()
+            .node(id(p, "home-inset-top"))
+            .unwrap()
+            .frame
+            .height;
+        let bottom = p
+            .host()
+            .kernel()
+            .node(id(p, "home-inset-bottom"))
+            .unwrap()
+            .frame
+            .height;
+        (top, bottom)
     };
     let mut bare = boot(&source);
     assert_eq!(bare.after_commit(), None);
@@ -1308,27 +1331,24 @@ fn a_barred_routes_content_reads_the_room_its_bars_take() {
     let (p, _) = barred(&source);
     let route = id(&p, "route-home");
     let kernel = p.host().kernel();
-    let slot = kernel.arena().slot_of(route).unwrap();
-    let Some(HostCover::Edges([top, _, bottom, _])) = kernel.arena().cover(slot) else {
-        panic!("the bars inset the route");
+    let Some([top, _, bottom, _]) = kernel.owner_band(route) else {
+        panic!("the bars set the route's band");
     };
     assert!(top > 0.0 && bottom > 0.0, "{top} {bottom}");
     assert_eq!(inset(&p), (top, bottom), "the room the route is inset by");
-    assert_eq!(kernel.local_insets(route), Some([top, 0.0, bottom, 0.0]));
 }
 
 /// @ref LLP 1123 D3, D4 — the bars' room is a route's clearance: a route
-/// that opts its top out starts under the top bar, and one whose padding
-/// reads the inset is cleared once, not twice.
+/// that ignores its top band starts under the top bar, and padding by
+/// `var(--exact-safe-area-inset-top)` clears it once.
 #[test]
-fn a_route_opts_out_of_or_credits_its_bars_room() {
+fn a_route_ignores_or_clears_its_bars_room() {
     let list_top = |source: &str| {
         let (p, _) = barred(source);
         let route = id(&p, "route-home");
         let kernel = p.host().kernel();
-        let slot = kernel.arena().slot_of(route).unwrap();
-        let Some(HostCover::Edges([top, ..])) = kernel.arena().cover(slot) else {
-            panic!("the bars inset the route");
+        let Some([top, ..]) = kernel.owner_band(route) else {
+            panic!("the bars set the route's band");
         };
         (kernel.node(id(&p, "list")).unwrap().frame.y, top)
     };
@@ -1337,17 +1357,20 @@ fn a_route_opts_out_of_or_credits_its_bars_room() {
     let home = r#"testId="route-home" position="absolute""#;
     let off = APP.replace(
         home,
-        &home.replace("position", r#"-exact-safe-area="top" position"#),
+        &home.replace(
+            "position",
+            r#"-exact-safe-area-ignore="container top" position"#,
+        ),
     );
     assert_eq!(list_top(&off).0, 0.0, "under the top bar");
     let reads = APP.replace(
         home,
         &home.replace(
             "position",
-            r#"padding-top="var(--exact-safe-area-inset-top)" position"#,
+            r#"-exact-safe-area-ignore="container top" padding-top="var(--exact-safe-area-inset-top)" position"#,
         ),
     );
-    assert_eq!(list_top(&reads).0, top, "credited: once");
+    assert_eq!(list_top(&reads).0, top, "ignored and padded once");
     let plain = APP.replace(home, &home.replace("position", "padding-top=10 position"));
     assert_eq!(list_top(&plain).0, top + 10.0, "a plain padding adds");
 }
@@ -1372,80 +1395,19 @@ fn a_sheets_route_reads_the_sheets_own_inset() {
     let kernel = p.host().kernel();
     let form = kernel.find_by_id("add-form")[0];
     let form = kernel.node_by_key(form).unwrap().id;
-    let local = kernel.local_insets(form).unwrap();
-    assert_eq!(local[0], SHEET_HANDLE + top_height(), "{local:?}");
-}
-
-#[test]
-fn rtl_bars_follow_their_own_direction_and_hit_the_mirrored_targets() {
-    for override_ltr in [false, true] {
-        let mut source = APP.replace("main navigationKey", "main direction=\"rtl\" navigationKey");
-        if override_ltr {
-            source = source
-                .replace("header display", "header direction=\"ltr\" display")
-                .replace(
-                    "row role=\"tablist\"",
-                    "row direction=\"ltr\" role=\"tablist\"",
-                );
+    // The band of the owner the form lies in: the sheet's route
+    let mut node = form;
+    let local = loop {
+        if let Some(band) = kernel.owner_band(node) {
+            break band;
         }
-        let (mut p, _) = barred(&source);
-        let more = id(&p, "more");
-        let home = id(&p, "tab-home");
-        let other = id(&p, "tab-other");
-        let heading = id(&p, "home-title");
-        let (bar, bottom) = p.bars();
-        let shown = bar.unwrap();
-        let button = shown
-            .targets
-            .iter()
-            .find(|t| t.what == What::Item(more))
+        node = kernel
+            .node(node)
             .unwrap()
-            .rect;
-        let title = shown.texts.iter().find(|t| t.0 == heading).unwrap().1;
-        assert_eq!(title.0 > button.0, !override_ltr, "heading and action");
-        let bottom = bottom.unwrap();
-        let x = |id| {
-            bottom
-                .targets
-                .iter()
-                .find(|t| t.what == What::Tab(id))
-                .unwrap()
-                .rect
-                .0
-        };
-        assert_eq!(x(home) > x(other), !override_ltr, "tab order");
-        touch(&mut p, BOTTOM, Some("tab-other"));
-        assert_eq!(top(&mut p).title, "Other");
-    }
-}
-
-#[test]
-fn bars_remeasure_when_direction_changes_without_replacing_the_route() {
-    let source = APP
-        .replace("state said = \"nothing\"", "state said = \"rtl\"")
-        .replace("said = \"edited\"", "said = \"ltr\"")
-        .replace("main navigationKey", "main direction=said navigationKey");
-    let (mut p, _) = barred(&source);
-    tap(&mut p, "open").unwrap();
-    p.reader_bars(1.).unwrap();
-    let up = |p: &mut Presenter<Nothing>| {
-        p.bars()
-            .0
-            .unwrap()
-            .targets
-            .iter()
-            .find(|t| t.what == What::Up)
-            .unwrap()
-            .rect
-            .0
+            .parent
+            .expect("an owner holds the form");
     };
-    let right = up(&mut p);
-    assert!(right > 300.);
-    touch(&mut p, TOP, Some("edit"));
-    assert!(p.reader_bars(1.).is_some());
-    assert!(up(&mut p) < 10.);
-    touch(&mut p, TOP, None);
-    assert_eq!(top(&mut p).title, "Home");
+    assert_eq!(local[0], SHEET_HANDLE + top_height(), "{local:?}");
 }
 
 #[test]
@@ -1478,10 +1440,7 @@ fn modal_sheet_header_projects_inside_sheet_and_leaves_page_bar_untouched() {
     let ax = p.reader_access(1.0, true).unwrap();
     assert!(!ax.is_empty());
     // Pointer touch inside the sheet bar's Cancel button closes the sheet without hitting the page bar.
-    let (px, py) = (
-        cancel_box.0 + cancel_box.2 / 2.0 - page[0],
-        cancel_box.1 + cancel_box.3 / 2.0 - page[1],
-    );
+    let (px, py) = centre(cancel_box, page);
     let t = p.host().now();
     assert!(p.pointer_down(px, py, t).unwrap());
     assert!(p.pointer_up(px, py, t + 20.).unwrap());
@@ -1489,5 +1448,46 @@ fn modal_sheet_header_projects_inside_sheet_and_leaves_page_bar_untouched() {
     assert!(
         p.top_sheet().is_none(),
         "sheet header Cancel closed the sheet"
+    );
+}
+
+/// The centre of `rect`, a box in the window, in the page's points.
+fn centre(rect: (f32, f32, f32, f32), page: [f32; 4]) -> (f32, f32) {
+    (
+        rect.0 + rect.2 / 2.0 - page[0],
+        rect.1 + rect.3 / 2.0 - page[1],
+    )
+}
+
+/// A mouse hovering off the sheet header's Cancel while a finger holds it
+/// (Android hears both at once) leaves the finger's press, which the header
+/// took before routing: its lift still closes the sheet. The mouse leaving
+/// meanwhile is remembered, so nothing hovers where it was once the finger
+/// lifts.
+#[test]
+fn a_mouse_hovering_while_a_finger_holds_a_sheet_header_button_leaves_its_press() {
+    let (mut p, _) = barred(SHELF);
+    tap(&mut p, "add-book").unwrap();
+    let open = p.host().now() + 1000.;
+    p.tick(open);
+    let _ = p.frame();
+    let cancel = p
+        .bar_box(id(&p, "add-cancel"))
+        .expect("sheet bar button box");
+    let (x, y) = centre(cancel, p.chrome().frame);
+    let t = p.host().now();
+    p.pointer_hover(PointerKind::Mouse, Some((x, y + 100.)), t)
+        .unwrap();
+    p.set_pointer_kind(PointerKind::Touch);
+    assert!(p.pointer_down(x, y, t + 5.).unwrap());
+    p.pointer_hover(PointerKind::Mouse, Some((x, y + 200.)), t + 10.)
+        .unwrap();
+    p.pointer_hover(PointerKind::Mouse, None, t + 15.).unwrap();
+    assert_eq!(p.hover_point(), None, "the mouse left");
+    assert!(p.pointer_up(x, y, t + 20.).unwrap());
+    p.run_commands(|| Nothing);
+    assert!(
+        p.top_sheet().is_none(),
+        "the finger's Cancel closed the sheet"
     );
 }

@@ -10,8 +10,9 @@ import UIKit
 /// a line of text, then a grouped list. Round 8's switcher lay under the
 /// large title, drawn over by it, and took no tap. As on a hand-built screen
 /// (a control pinned to the safe area over a table), it lies below the bar,
-/// its large title included, and takes a tap; with content above the list
-/// the title keeps still (LLP 1115.000 D11.1).
+/// its large title included, and takes a tap; the bar follows the list the
+/// route names (`navigationScroll`, LLP 1123 D2's content scrollers), so the
+/// title collapses as it scrolls and the switcher follows the bar.
 final class BarBandIOSTests: XCTestCase {
     private var window: UIWindow?
     private var session: ExactSession?
@@ -109,9 +110,7 @@ final class BarBandIOSTests: XCTestCase {
         let control = try XCTUnwrap(p.segments.control(of: try node("persona").id), "the tablist is a segmented control")
         let list = try XCTUnwrap(p.navigationHost.shownScroll(try node("board")))
 
-        // With content above the list the title keeps still (LLP 1115.000
-        // D11.1): the large title shows, and the switcher is below it, not
-        // under it (the covers reach the kernel in order, LLP 1116.006 D1).
+        // The large title shows, and the switcher is below it, not under it
         let expanded = box(nav.navigationBar).maxY
         XCTAssertGreaterThan(expanded, route.view.window!.safeAreaInsets.top + 80, "the large title is shown: the bar ends at \(expanded)")
         try assertBelow(nav, control)
@@ -123,10 +122,10 @@ final class BarBandIOSTests: XCTestCase {
         let me = try node("me").drawnContent
         XCTAssertTrue(me.contains("Grace"), "the switcher acts: \(me)")
 
-        // The list scrolls under the switcher; the bar and the switcher stay.
+        // The list the route names scrolls: the title collapses with it, as a bar following a table does, and the
+        // switcher follows the bar
         list.contentOffset.y = -list.adjustedContentInset.top + 300
-        spin(0.6)
-        XCTAssertEqual(box(nav.navigationBar).maxY, expanded, accuracy: 1, "the title kept still")
+        waitFor("the title collapses with the list") { box(nav.navigationBar).maxY < expanded - 1 }
         try assertBelow(nav, control)
     }
 

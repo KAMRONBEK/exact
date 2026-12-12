@@ -758,8 +758,12 @@ fn an_uploads_arguments_answer_as_it_ended_when_they_come_back() {
     }
     // A store write it read, a topic, a refresh: nothing goes out.
     assert!(r.resources[0].store_reader);
-    r.store_changed(vec![("token".into(), b"new".to_vec())])
-        .unwrap();
+    r.store_changed(
+        vec![("token".into(), b"new".to_vec())],
+        exact_plan::PersistScope::App,
+        None,
+    )
+    .unwrap();
     r.changed("clock").unwrap();
     r.act("refresh", vec![]).unwrap();
     assert!(r.take_requests().is_empty());

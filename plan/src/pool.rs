@@ -23,7 +23,7 @@ enum Storage {
     /// Dynamically loaded plan: validated literal strings packed into one contiguous `String`, indexed by `(start, len)` or `(name, QUALIFIED | owner)`.
     Owned {
         text: String,
-        entries: Vec<(u32, u32)>,
+        entries: Vec<(usize, u32)>,
     },
 }
 
@@ -34,6 +34,12 @@ impl Default for Storage {
             entries: Vec::new(),
         }
     }
+}
+
+/// Whether `text` has the qualified member form `<name>#<64 lowercase hex>`
+/// (LLP 1029.000.002 D1).
+pub(crate) fn is_qualified(text: &str) -> bool {
+    members::split_qualified(text).is_some()
 }
 
 /// A plan's strings by id: the pool its bytes decoded to, then those interned since.
@@ -63,7 +69,7 @@ impl Strings {
         whole: &[u8],
         lent: Option<&'static [u8]>,
     ) -> Result<Self, PlanError> {
-        let n = r.count()?;
+        let n = r.count_for("strings")?;
         let start = whole.len() - r.remaining();
         let mut members = None;
         let storage = match lent {
@@ -83,7 +89,10 @@ impl Strings {
                     } else {
                         let len = tag as usize;
                         if len > MAX_COUNT || len > r.remaining() {
-                            return Err(PlanError::BadCount(tag));
+                            return Err(PlanError::BadCount {
+                                table: "string",
+                                count: len,
+                            });
                         }
                         let pos = whole.len() - r.remaining();
                         let _ = r.bytes(len)?;
@@ -110,16 +119,19 @@ impl Strings {
                             index as u32,
                             r,
                         )?;
-                        entries.push((name, tag));
+                        entries.push((name as usize, tag));
                     } else {
                         let len = tag as usize;
                         if len > MAX_COUNT || len > r.remaining() {
-                            return Err(PlanError::BadCount(tag));
+                            return Err(PlanError::BadCount {
+                                table: "string",
+                                count: len,
+                            });
                         }
+                        debug_assert_eq!(tag & QUALIFIED, 0);
                         let s =
                             std::str::from_utf8(r.bytes(len)?).map_err(|_| PlanError::BadUtf8)?;
-                        let offset =
-                            u32::try_from(text.len()).map_err(|_| PlanError::BadCount(u32::MAX))?;
+                        let offset = text.len();
                         text.push_str(s);
                         entries.push((offset, tag));
                     }
@@ -133,6 +145,25 @@ impl Strings {
             members,
             extra: Vec::new(),
         })
+    }
+
+    /// Check that the string count stays within [`MAX_COUNT`], and return the
+    /// first entry added since decode whose byte length exceeds [`MAX_COUNT`].
+    pub(crate) fn first_over_limit(&self) -> Result<Option<(usize, usize)>, PlanError> {
+        if self.len() > MAX_COUNT {
+            return Err(PlanError::BadCount {
+                table: "strings",
+                count: self.len(),
+            });
+        }
+        // Pooled entries were already checked during `Strings::decode`.
+        let base = self.pooled_len();
+        for (i, s) in self.extra.iter().enumerate() {
+            if s.len() > MAX_COUNT {
+                return Ok(Some((base + i, s.len())));
+            }
+        }
+        Ok(None)
     }
 
     fn pooled_len(&self) -> usize {
@@ -158,14 +189,9 @@ impl Strings {
             Storage::Owned { text, entries } => match entries.get(id) {
                 Some(&(a, b)) => {
                     if b & QUALIFIED != 0 {
-                        Some(
-                            self.members
-                                .as_ref()?
-                                .get(a as usize, (b - QUALIFIED) as usize),
-                        )
+                        Some(self.members.as_ref()?.get(a, (b - QUALIFIED) as usize))
                     } else {
-                        let start = a as usize;
-                        text.get(start..start + b as usize)
+                        text.get(a..a + b as usize)
                     }
                 }
                 None => self.extra.get(id - entries.len()).map(String::as_str),
@@ -382,5 +408,85 @@ mod tests {
         assert_eq!(decoded, built);
         built.push("r");
         assert_ne!(decoded, built);
+    }
+
+    #[test]
+    fn owned_pool_uses_usize_offsets_matching_static_decoding() {
+        let bytes = encoded(&["alpha", "beta"]);
+        let decoded = Strings::decode(&mut Reader::new(&bytes), &bytes, None).unwrap();
+        let Storage::Owned { entries, .. } = &decoded.storage else {
+            panic!("expected owned storage");
+        };
+        let pairs: &[(usize, u32)] = entries;
+        assert_eq!(pairs, &[(0usize, 5u32), (5usize, 4u32)]);
+    }
+
+    #[test]
+    fn qualified_split_checks_hash_and_hex_boundaries() {
+        let hex = "0123456789abcdef".repeat(4);
+        assert_eq!(members::split_qualified("short"), None);
+        assert_eq!(
+            members::split_qualified(&format!("#{hex}")),
+            Some(("", hex.as_str()))
+        );
+        assert_eq!(
+            members::split_qualified(&format!("é#part#{hex}")),
+            Some(("é#part", hex.as_str()))
+        );
+        assert_eq!(
+            members::split_qualified(&format!("x#{}", hex.to_uppercase())),
+            None
+        );
+        assert_eq!(members::split_qualified(&format!("x!{hex}")), None);
+    }
+
+    #[test]
+    fn expanded_member_names_past_max_count_name_member_names_and_limit() {
+        // Each qualified record with a 65,471-byte name expands to 65,471 + 65 = 65,536 bytes:
+        // 1,024 records land exactly on MAX_COUNT (67,108,864); 1,025 cross it in ~74 KiB of wire.
+        let build = |records: u32| -> Vec<u8> {
+            let mut w = Writer::default();
+            w.u32(records);
+            w.u32(QUALIFIED);
+            w.u32(0);
+            w.string(&"m".repeat(65_536 - 65));
+            w.bytes(&[0xab; 32]);
+            for _ in 1..records {
+                w.u32(QUALIFIED);
+                w.u32(0);
+            }
+            w.into_vec()
+        };
+        let at_limit = build(1_024);
+        assert!(Strings::decode(&mut Reader::new(&at_limit), &at_limit, None).is_ok());
+
+        let over = build(1_025);
+        let err = Strings::decode(&mut Reader::new(&over), &over, None).unwrap_err();
+        assert_eq!(
+            err,
+            PlanError::BadCount {
+                table: "member_names",
+                count: MAX_COUNT + 65_536,
+            }
+        );
+        assert_eq!(
+            err.to_string(),
+            "the plan's expanded member names come to 67,174,400 bytes, over the plan format's limit of 67,108,864 bytes (MAX_COUNT)"
+        );
+
+        // A qualified record whose name prefix itself announces past MAX_COUNT names `member_name`.
+        let mut bad_prefix = Writer::default();
+        bad_prefix.u32(1);
+        bad_prefix.u32(QUALIFIED);
+        bad_prefix.u32(0);
+        bad_prefix.u32((MAX_COUNT + 1) as u32);
+        let wire = bad_prefix.into_vec();
+        assert_eq!(
+            Strings::decode(&mut Reader::new(&wire), &wire, None),
+            Err(PlanError::BadCount {
+                table: "member_name",
+                count: MAX_COUNT + 1,
+            })
+        );
     }
 }

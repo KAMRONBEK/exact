@@ -1,8 +1,7 @@
 //! @ref LLP 1115.004 D16 — Windows list/details.
 //! @ref LLP 1115.002 D4 — the root list stays in the page, narrowed to its column; details have pane blocks.
-//! @ref LLP 1123 D2 — under the owner layout the list is a pane too, in a block of its column.
+//! @ref LLP 1123 D2 — the list is a pane too, in a block of its column.
 use super::*;
-use exact_kernel::style::sides::Pair;
 use exact_kernel::{BlockAxis, BlockShown, BlockSpace, HostBlock, HostCover, Kernel, NodeKey};
 use exact_runner::{instance::InstanceStep, InputCommit, Runner};
 use std::collections::{BTreeSet, VecDeque};
@@ -37,9 +36,6 @@ pub(crate) struct Split {
     pub row: Option<ViewId>,
     pub placeholder: Option<ViewId>,
     pub inert: bool,
-    /// Whether the list is laid out in its column's block, as the owner layout lays each split route out in its own
-    /// (LLP 1123 D2), rather than narrowed in the page by a cover.
-    pub list_block: bool,
     pub hidden: bool,
     pub chevrons: BTreeSet<ViewId>,
 }
@@ -60,12 +56,11 @@ impl Split {
     pub(crate) fn list(&self) -> Rect4 {
         (self.rect.0, self.rect.1, self.list_width, self.rect.3)
     }
-    /// The page-space rectangle of the split's block for `id`: a detail's pane, or the list's column where the list
-    /// has a block (`list_block`).
+    /// The page-space rectangle of the split's block for `id`: a detail's pane, or the list's column.
     pub(crate) fn column(&self, id: ViewId) -> Option<Rect4> {
         match self.block(id) {
             true => Some(self.pane()),
-            false => (self.list_block && id == self.root).then(|| self.list()),
+            false => (id == self.root).then(|| self.list()),
         }
     }
     pub(crate) fn blocks(&self) -> impl Iterator<Item = ViewId> + '_ {
@@ -98,7 +93,7 @@ struct Refusal {
     style: exact_kernel::StyleProps,
     allocation: Rect4,
     basis: Basis,
-    /// Each column, with what the list was weighed with there under the owner layout
+    /// Each column, with what the list was weighed with there
     columns: Vec<(f32, Option<Weighing>)>,
 }
 
@@ -115,7 +110,7 @@ struct Weighing {
 
 /// What a trial's fit depends on besides the root's style and its allocation, which the split's own layout cannot
 /// move: the viewport the root's viewport lengths resolve against, and the window's unsafe sides, left and right, which
-/// its column's band follows under the owner layout.
+/// its column's band follows.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Basis {
     viewport: (f32, f32),
@@ -146,7 +141,7 @@ pub(crate) struct State {
     actions: BTreeMap<ViewId, Association>,
     blocks: BTreeMap<NodeKey, ViewId>,
     pub(crate) covers: BTreeMap<NodeKey, (ViewId, HostCover)>,
-    /// Under the owner layout, the split last kept, with the update and covers its list was weighed with, while they
+    /// The split last kept, with the update and covers its list was weighed with, while they
     /// stand: the list's own layout is then the weighing
     weighed: Option<(Split, exact_kernel::OwnerUpdate, Covers)>,
     /// The box the split last offered lies in, kept or refused, while the navigation offers one: its scroll can change
@@ -498,17 +493,6 @@ impl<D: DataSource> Presenter<D> {
             viewport,
             sides: (env.left, env.right),
         };
-        // Under the owner layout a refusal is read where the list is weighed, against the update it would have
-        if !kernel.owner_layout()
-            && (self.host.navigation.split.refused.get(&key)).is_some_and(|r| {
-                kernel.node(root).is_some_and(|n| r.style == *n.style)
-                    && r.allocation == rect
-                    && r.basis == basis
-                    && r.columns.iter().any(|(width, _)| *width == list_width)
-            })
-        {
-            return None;
-        }
         if rect.2 < THRESHOLD || rect.2 < MIN_LIST + DIVIDER + MIN_DETAIL {
             return None;
         }
@@ -576,7 +560,6 @@ impl<D: DataSource> Presenter<D> {
                 row,
                 placeholder,
                 inert: stack.len() > routes.len() + 1,
-                list_block: kernel.owner_layout(),
                 // Hidden as the stacks' projection hides its last route, which the presentations over the split decide,
                 // whatever the split last said for its list
                 hidden: (self.host.navigation)
@@ -680,12 +663,12 @@ impl<D: DataSource> Presenter<D> {
             Some(s) => self.split_covers(s)?,
             None => BTreeMap::new(),
         };
-        // Under the owner layout the list is weighed in its column, with the update and covers it would have there,
-        // before any of the split is shown (LLP 1123 D9, "Moving edges")
-        if next.as_ref().is_none_or(|s| !s.list_block) {
+        // The list is weighed in its column, with the update and covers it would have there,
+        // before any of the split is shown (LLP 1123 D9, "Moving edges").
+        if next.is_none() {
             self.host.navigation.split.weighed = None;
         }
-        if let Some(s) = next.as_ref().filter(|s| s.list_block) {
+        if let Some(s) = next.as_ref() {
             let update = (self.route_update(s.root, Some(s), None)).ok_or("split list removed")?;
             if self.refused(s, basis, &update, &covers) {
                 return self.apply_split_to(None, None);
@@ -704,7 +687,7 @@ impl<D: DataSource> Presenter<D> {
             self.host.navigation.split.weighed = Some((s.clone(), update, covers.clone()));
         }
         let old = self.host.navigation.split.active.clone();
-        if old != next || next.as_ref().is_some_and(|s| s.list_block) {
+        if old != next || next.is_some() {
             super::owners::preplace_page_routes(self, next.as_ref());
         }
         let mut changed = old != next;
@@ -714,7 +697,7 @@ impl<D: DataSource> Presenter<D> {
         {
             self.host.runner_mut().place_blocks(&[(old.root, None)]);
             // Its column's block goes with the split; the routes' own come back with the owners (`sync_owners`)
-            if old.list_block && self.host.kernel().node(old.root).is_some() {
+            if self.host.kernel().node(old.root).is_some() {
                 let kernel = self.host.runner_mut().kernel_mut();
                 kernel.set_host_block_shown(old.root, BlockShown::InStack);
                 (kernel.set_host_block(old.root, None))
@@ -776,29 +759,27 @@ impl<D: DataSource> Presenter<D> {
             }
             // The list in its column, beside the detail as UIKit's primary column shows it: live, or not live under a
             // presentation, or not shown under one that hides the page
-            if s.list_block {
-                let shown = match (s.hidden, s.inert) {
-                    (true, _) => BlockShown::Hidden,
-                    (false, true) => BlockShown::Under,
-                    (false, false) => BlockShown::Alongside,
-                };
-                let list = s.list();
-                let block = HostBlock {
-                    tactic: Default::default(),
-                    width: BlockAxis::Is(list.2),
-                    height: BlockAxis::Is(list.3),
-                };
-                let kernel = self.host.runner_mut().kernel_mut();
-                if kernel.host_block(s.root) != Some(block) {
-                    (kernel.set_host_block(s.root, Some(block)))
-                        .map_err(|e| format!("split block: {e:?}"))?;
-                    changed = true;
-                }
-                changed |= kernel
-                    .set_block_space(s.root, BlockSpace::Own)
-                    .unwrap_or(false);
-                changed |= kernel.set_host_block_shown(s.root, shown);
+            let shown = match (s.hidden, s.inert) {
+                (true, _) => BlockShown::Hidden,
+                (false, true) => BlockShown::Under,
+                (false, false) => BlockShown::Alongside,
+            };
+            let list = s.list();
+            let block = HostBlock {
+                tactic: Default::default(),
+                width: BlockAxis::Is(list.2),
+                height: BlockAxis::Is(list.3),
+            };
+            let kernel = self.host.runner_mut().kernel_mut();
+            if kernel.host_block(s.root) != Some(block) {
+                (kernel.set_host_block(s.root, Some(block)))
+                    .map_err(|e| format!("split block: {e:?}"))?;
+                changed = true;
             }
+            changed |= kernel
+                .set_block_space(s.root, BlockSpace::Own)
+                .unwrap_or(false);
+            changed |= kernel.set_host_block_shown(s.root, shown);
         }
         self.host.navigation.split.active = next.clone();
         self.brush.split_changed(next.clone());
@@ -808,7 +789,7 @@ impl<D: DataSource> Presenter<D> {
         // Where the split changes or a split stands, the owners take their blocks and updates as it leaves them, before
         // a layout or the stage reads them (LLP 1123 D2): the list its column's, the update it was just weighed with,
         // or its page's again, each pane its own
-        if old != next || next.as_ref().is_some_and(|s| s.list_block) {
+        if old != next || next.is_some() {
             changed |= self.stage_owners();
         }
         if !receipts.is_empty() {
@@ -820,58 +801,16 @@ impl<D: DataSource> Presenter<D> {
             self.dirty = true;
             self.host.layout()?;
         }
-        // The legacy layout's trial: the list as its cover narrows it, laid out in the page
-        if let Some(s) = next.filter(|s| !s.list_block) {
-            let root = self
-                .host
-                .kernel()
-                .node(s.root)
-                .ok_or("split list removed")?;
-            // Validate the column boundary even when a wider cutout also covers its end.
-            let cover = match self.host.navigation.split.covers.get(&root.key) {
-                Some((_, HostCover::Edges([_, right, _, _]))) => *right,
-                _ => 0.,
-            };
-            let content = root.frame.x + root.frame.width - cover - s.rect.0;
-            if (content - s.list_width).abs() > 0.5 {
-                self.refuse_split(&s, basis, None, format!("its content ends at {content} px"));
-                return self.apply_split_to(None, None);
-            }
-        }
         self.place_split();
         Ok(())
     }
 
-    /// The covers `s` gives (by node): under the legacy layout the cover that narrows its list to its column; the
-    /// detail's Back control that the list's stack shows instead; and each list row's chevron, which takes no room.
+    /// The covers `s` gives (by node): the detail's Back control that the list's stack shows
+    /// instead; and each list row's chevron, which takes no room.
     fn split_covers(&self, s: &Split) -> Result<Covers, String> {
         let kernel = self.host.kernel();
         let mut covers = BTreeMap::new();
-        let root = kernel.node(s.root).ok_or("split list removed")?;
-        // A list in its column's block takes no cover to narrow it
-        if !s.list_block {
-            // The cover takes the route's content in from its right edge to the
-            // column's, so authored padding and border stay inside the column.
-            // The edge is where an auto width puts it in the containing block,
-            // not the route's frame: a cover wider than the box widens it. A
-            // width that does not end there is refused below.
-            let env = kernel.env_of(root.id);
-            let (env, style) = (&env, root.style);
-            let [_, margin_right] = root.physical_sides(Pair::Margin);
-            let edge = if root.layout_position().is_out_of_flow() {
-                s.rect.2
-                    - style.right.at_basis(env, s.rect.2)
-                    - margin_right.at_basis(env, s.rect.2)
-            } else {
-                let parent = kernel.node(s.within).map(|n| n.key);
-                let (pl, _, pr, _) =
-                    (parent.and_then(|key| kernel.layout_padding(key))).unwrap_or_default();
-                let basis = (s.rect.2 - pl - pr).max(0.);
-                pl + basis - margin_right.at_basis(env, basis)
-            };
-            let right = (edge - s.list_width).max(0.);
-            covers.insert(root.key, (s.root, HostCover::Edges([0., right, 0., 0.])));
-        }
+        let _root = kernel.node(s.root).ok_or("split list removed")?;
         if let Some(base) = s.base {
             let mut at = Some(s.root);
             let name = loop {
@@ -931,7 +870,7 @@ impl<D: DataSource> Presenter<D> {
         })
     }
 
-    /// Under the owner layout, where the list's margin box starts and ends in its column: the list weighed there with the block, the owner update `update` and the covers `covers` it would have, in a
+    /// Where the list's margin box starts and ends in its column: the list weighed there with the block, the owner update `update` and the covers `covers` it would have, in a
     /// copy of the layout (`Kernel::measure_owner`, LLP 1123 D9, "Moving edges"), which gives a list that holds no
     /// block its first, so nothing it holds changes before the split is kept. Where the split, the update and the
     /// covers are those it was last kept with, its own layout is read.
@@ -984,7 +923,7 @@ impl<D: DataSource> Presenter<D> {
     }
 
     /// Refuse `s`, whose list does not fit its column for the reason `why`: kept against the list root's style, the
-    /// viewport read before the trial and, under the owner layout, what it was weighed with, and said once.
+    /// viewport read before the trial and what it was weighed with, and said once.
     fn refuse_split(
         &mut self,
         s: &Split,
@@ -1099,8 +1038,7 @@ impl<D: DataSource> Presenter<D> {
         let pane = self.pane_root(id);
         let mut frame = kernel.owner_block(id).or_else(|| {
             let node = kernel.node(id)?;
-            if kernel.owner_layout()
-                && pane.is_none()
+            if pane.is_none()
                 && kernel.host_block(id).is_none()
                 && node.style.display != exact_kernel::Display::None
             {

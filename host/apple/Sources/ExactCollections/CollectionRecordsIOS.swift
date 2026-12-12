@@ -17,7 +17,6 @@ final class CollectionRecords {
     }
     struct Run {
         var start: CGFloat, end: CGFloat
-        var first: Int, last: Int
     }
     struct Coverage {
         var start: CGFloat, end: CGFloat
@@ -31,7 +30,7 @@ final class CollectionRecords {
         }
     }
     struct Port: Equatable {
-        var bounds: CGRect
+        var size: CGSize
         var insets: UIEdgeInsets
         var outset: UIEdgeInsets
         var through: UIEdgeInsets
@@ -43,7 +42,6 @@ final class CollectionRecords {
     var eligibleUnacknowledged: [CollectionMeasurement] = []
     var measurementCross: Double?
     var runs: [Run] = []
-    var spans: [(index: Int, span: ClosedRange<CGFloat>?)] = []
     var regular = true
     var mean: CGFloat = 0
     /// Geometric order determines coverage and padding, independently of row order.
@@ -117,7 +115,6 @@ final class CollectionRecords {
         measurements.removeAll(keepingCapacity: true)
         unacknowledged.removeAll(keepingCapacity: true)
         runs.removeAll(keepingCapacity: true)
-        spans.removeAll(keepingCapacity: true)
         regular = true
         var previous: CGFloat?
         var incomplete = false
@@ -148,7 +145,13 @@ final class CollectionRecords {
             if record.spanDirty {
                 record.span = nil
                 if let node = presenter.views[row.view] {
-                    let frame = node.superview === (scroll as? ScrollView)?.content ? node.frame : node.convert(node.bounds, to: scroll)
+                    let frame: CGRect
+                    if let contentView = (scroll as? ScrollView)?.content, node.superview === contentView {
+                        frame = node.placedFrame.offsetBy(dx: contentView.frame.minX - contentView.bounds.minX,
+                                                          dy: contentView.frame.minY - contentView.bounds.minY)
+                    } else {
+                        frame = node.convert(node.laidOutBox, to: scroll)
+                    }
                     record.span = snapshot.horizontal ? frame.minX...frame.maxX : frame.minY...frame.maxY
                     spanReads += 1
                 }
@@ -160,16 +163,14 @@ final class CollectionRecords {
                 measurements.append(m)
                 if !CollectionHost.acknowledges(row, m) { unacknowledged.append(m) }
             }
-            spans.append((row.index, record.span))
             guard let span = record.span else { regular = false; continue }
             if let previous, span.lowerBound < previous { regular = false }
             previous = span.upperBound
             total += span.upperBound - span.lowerBound; count += 1
             if let last = runs.last, span.lowerBound <= last.end + 0.5 {
                 runs[runs.count - 1].end = max(last.end, span.upperBound)
-                runs[runs.count - 1].last = row.index
             } else {
-                runs.append(Run(start: span.lowerBound, end: span.upperBound, first: row.index, last: row.index))
+                runs.append(Run(start: span.lowerBound, end: span.upperBound))
             }
         }
         mean = count > 0 ? total / CGFloat(count) : 0
@@ -191,7 +192,7 @@ final class CollectionRecords {
                 return (row.index == 0, row.index == snapshot.count - 1, span)
             }
             if !snapshot.fixed.isEmpty {
-                let origin = presenter.views[snapshot.view]?.contentBox().minY ?? 0
+                let origin = presenter.views[snapshot.view]?.laidOutContentBox().minY ?? 0
                 frames += presenter.collections.fixedSpans(snapshot.view).map {
                     (first: $0.first, last: $0.last, range: (origin + CGFloat($0.start))...(origin + CGFloat($0.end)))
                 }
@@ -212,25 +213,18 @@ final class CollectionRecords {
         changed = incomplete || fixedPending
         port = nil
     }
-    func reach(from edge: CGFloat, forward: Bool) -> (edge: CGFloat, index: Int?) {
-        if regular {
-            let run = forward ? runs.first { $0.start <= edge + 0.5 && $0.end >= edge }
-                : runs.last { $0.end >= edge - 0.5 && $0.start <= edge }
-            return (forward ? run?.end ?? edge : run?.start ?? edge, forward ? run?.last : run?.first)
-        }
-        var reached = edge, index: Int?
+    /// How far the covered run at `edge` reaches toward `forward`'s end, and whether it reaches the list's end there.
+    /// The run is the coverage's (`covers`), so the fixed lead and trail cover with the rows they adjoin.
+    func reach(from edge: CGFloat, forward: Bool) -> (edge: CGFloat, end: Bool) {
+        guard let coverage else { return (edge, false) }
         if forward {
-            for row in spans {
-                guard let span = row.span, span.lowerBound <= reached + 0.5, span.upperBound >= reached else { continue }
-                reached = span.upperBound; index = row.index
-            }
-        } else {
-            for row in spans.reversed() {
-                guard let span = row.span, span.upperBound >= reached - 0.5, span.lowerBound <= reached else { continue }
-                reached = span.lowerBound; index = row.index
-            }
+            let start = coverage.first ? max(edge, coverage.start) : edge
+            guard let run = coverage.runs.first(where: { $0.lowerBound <= start + 0.5 && $0.upperBound >= start }) else { return (edge, false) }
+            return (run.upperBound, coverage.last && run.upperBound >= coverage.end - 0.5)
         }
-        return (reached, index)
+        let start = coverage.last ? min(edge, coverage.end) : edge
+        guard let run = coverage.runs.last(where: { $0.upperBound >= start - 0.5 && $0.lowerBound <= start }) else { return (edge, false) }
+        return (run.lowerBound, coverage.first && run.lowerBound <= coverage.start + 0.5)
     }
 
 }
@@ -295,9 +289,10 @@ extension CollectionHost {
 
     func rowRecords(_ id: UInt32) -> CollectionRecords? {
         guard let entry = entries[id], let presenter, let node = presenter.views[id], let scroll = node.scroll else { return nil }
-        if entry.records.origin != node.grid?.origin {
+        let origin = node.grid == nil ? nil : node.contentGridOrigin
+        if entry.records.origin != origin {
             for row in entry.records.rows.keys { entry.records.invalidate(row, measurement: false, pending: false) }
-            entry.records.origin = node.grid?.origin
+            entry.records.origin = origin
         }
         entry.records.refresh(entry.snapshot, presenter: presenter, scroll: scroll)
         return entry.records

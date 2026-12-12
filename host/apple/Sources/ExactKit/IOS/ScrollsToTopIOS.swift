@@ -36,6 +36,9 @@ extension Presenter {
 
     /// The scroll view a status-bar tap scrolls, or nil for none.
     func scrollsToTopTarget() -> UIScrollView? {
+        if let results = navigation.splitSearchResultsScroll {
+            return results.allowsVerticalScroll ? results : nil
+        }
         if let route = navigation.activeRouteSurface {
             return navigation.contentScrollView(of: route).flatMap { $0.allowsVerticalScroll ? $0 : nil }
         }
@@ -82,15 +85,20 @@ extension NodeView {
 #endif
 
 extension Presenter {
+    package static let contentScrollerMaxDepth = 8
+
     /// The shallowest shown scroller under `node` (itself included) that
     /// scrolls vertically, in tree order at each depth; a screen's content
     /// scroller is near its top, so the search stops eight levels down.
-    package static func firstVerticalScroller(under node: NodeView) -> NodeView? {
+    /// `reading` is given each node whose children the search reads and its 1-based depth.
+    package static func firstVerticalScroller(under node: NodeView, reading: ((NodeView, Int) -> Void)? = nil) -> NodeView? {
         var level: [NodeView] = [node], depth = 0
-        while !level.isEmpty, depth < 8 {
+        while !level.isEmpty, depth < contentScrollerMaxDepth {
             depth += 1
             if let hit = level.first(where: { $0.scrollView != nil && $0.scrollsVertically }) { return hit }
+            guard depth < contentScrollerMaxDepth else { break }
             level = level.flatMap { node -> [NodeView] in
+                reading?(node, depth)
                 #if os(iOS)
                 if #available(iOS 27.1, *), let panes = node.presenter?.arrangements.panes(in: node) { return panes.filter { !$0.isHidden } }
                 #endif

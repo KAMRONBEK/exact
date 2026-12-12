@@ -37,3 +37,4 @@ exact-linux-update = { path = "../../../host/linux-update" }
 caltrain-data = { path = "../data" }
 contract = { path = "../../../contract/cli" }
 exact-bake = { path = "../../../bake" }
+exact-update-trust-gate = { path = "../../../tools/update-trust-gate" }

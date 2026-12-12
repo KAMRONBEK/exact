@@ -243,9 +243,7 @@ fn build_sources(
         replace_changed(&out.join(name), bytes)?;
     }
     let native = contract::native::native_slot(app)?;
-    for file in &native.watched {
-        println!("cargo:rerun-if-changed={}", file.display());
-    }
+    native.watch_for(outside);
     let manifest = contract::Manifest::read(app)?;
     let target = std::env::var("TARGET").map_err(|e| e.to_string())?;
     let compat = exact_bake::compatibility_id_pinned(
@@ -450,7 +448,9 @@ fn build_sources(
         println!("cargo:rerun-if-changed={}", file.display());
     }
     println!("cargo:rerun-if-env-changed=EXACT_BACKEND_ORIGIN");
-    println!("cargo:rerun-if-env-changed=PORT");
+    if launch::watches_port(&root) {
+        println!("cargo:rerun-if-env-changed=PORT");
+    }
     // An absent file Cargo watches is a missing input, which reran this bake
     // on every build. The builder says whether the selection exists
     // (EXACT_BACKEND_SELECTION, as EXACT_ASSET_ROOTS names the asset roots
@@ -607,9 +607,9 @@ pub struct Baked {
 }
 
 /// A temporary directory we created, cleaned on every success/refusal path.
-struct Scratch(PathBuf);
+pub(crate) struct Scratch(pub(crate) PathBuf);
 impl Scratch {
-    fn new(parent: &Path) -> Result<Self, String> {
+    pub(crate) fn new(parent: &Path) -> Result<Self, String> {
         static NEXT: AtomicU64 = AtomicU64::new(0);
         for _ in 0..100 {
             let path = parent.join(format!(
@@ -1003,13 +1003,17 @@ fn digest(bytes: &[u8]) -> String {
 /// Bake `app.contract` and `app.ts` with app-local imports through the host's lean Hermes.
 /// Development or unset trust refreshes the editor declarations beside app.ts.
 pub fn bake(app: &Path, tools: &Tools) -> Result<Baked, String> {
+    bake_for_target(app, tools, None)
+}
+
+fn bake_for_target(app: &Path, tools: &Tools, target: Option<&str>) -> Result<Baked, String> {
     let stage = Scratch::new(&std::env::temp_dir())?;
     bake_in(
         app,
         tools,
         &stage.0,
         &mut BTreeMap::new(),
-        BakeMode::Production(None),
+        BakeMode::Production(target),
         None,
         None,
     )
@@ -1283,14 +1287,8 @@ fn bake_in(
             contract::snapshot::bake_app_with_warnings(
                 &entries,
                 plan,
-                Seeded {
-                    module,
-                    seed: seed.clone(),
-                },
-                Seeded {
-                    module: refresh_module,
-                    seed,
-                },
+                Seeded::new(module, seed.clone()),
+                Seeded::new(refresh_module, seed),
             )
         }
         (None, None) => {
@@ -1372,7 +1370,7 @@ const RECORDER_TYPES: &str = "export declare function canvasSeam(draw: (...call:
 /// ES6 block scoping: without it Hermes scopes `let` and `const` like `var`,
 /// and every closure made in a loop sees the loop's last binding. `js/build.rs`
 /// compiles the prelude with the same flags.
-fn compile_bytecode(stage: &Path, hermesc: &Path) -> Result<(), String> {
+pub(crate) fn compile_bytecode(stage: &Path, hermesc: &Path) -> Result<(), String> {
     run(
         hermesc,
         &[

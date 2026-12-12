@@ -43,7 +43,15 @@ pub(crate) fn playable(engine: &Engine, key: u64, n: &NodeRef<'_>) -> bool {
     ) else {
         return false;
     };
-    paths_play(&from.path, &to.path, &t.curve)
+    // Only `path()` clips hand over to Core Animation; basic shapes resolve
+    // against box size and can change segment topology (`inset(0 100% 0 0)`).
+    match (&*from, &*to) {
+        (
+            exact_motion::ClipValue::Path { path: from, .. },
+            exact_motion::ClipValue::Path { path: to, .. },
+        ) => paths_play(from, to, &t.curve),
+        _ => false,
+    }
 }
 
 /// Whether Core Animation can play a path's run between `from` and `to` on

@@ -31,13 +31,17 @@ package final class KeyboardGeometryCoordinatorIOS: NSObject {
         let acceptedBeforePan: Double
         var phase: PanPhase
         var stableFrames: Int
+        var watchDeadline: CFTimeInterval = 0
     }
+
+    /// Hard upper bound on the post-pan cancelled-drag display link; UIKit's bounce-back completes
+    /// in ~100–350 ms, so resting off baseline past this bound stops polling cleanly.
+    private static let panWatchDuration: CFTimeInterval = 2.0
 
     private var observers: [NSObjectProtocol] = []
     private weak var ownerSession: ExactSession?
     private weak var ownerWindow: UIWindow?
     private var activeTransition: ActiveTransition?
-    private var awaitingPostPanCompletion = false
     private var panState: PanState?
     private var nextToken: UInt64 = 0
     private var displayLink: CADisplayLink?
@@ -48,6 +52,8 @@ package final class KeyboardGeometryCoordinatorIOS: NSObject {
     package var guideOverlapOverrideForTests: ((ExactSession) -> Double?)?
     package var probeAnimatingOverrideForTests: ((ExactSession) -> Bool?)?
     package var ownerSessionOverrideForTests: ExactSession?
+    package var panWatchDurationForTests: CFTimeInterval?
+    package var isDisplayLinkRunningForTests: Bool { displayLink != nil }
     #endif
 
     private override init() { super.init() }
@@ -88,7 +94,6 @@ package final class KeyboardGeometryCoordinatorIOS: NSObject {
             if ownerWindow !== nextWindow {
                 cancelPanFallback()
                 activeTransition = nil
-                awaitingPostPanCompletion = false
                 ownerWindow = nextWindow
                 _ = next.keyboardGeometry.transferTo(in: next)
                 scheduleTransferSample(for: next)
@@ -106,10 +111,8 @@ package final class KeyboardGeometryCoordinatorIOS: NSObject {
         if let cur = activeTransition, cur.window === nextWindow, cur.kind != .hide {
             let gen = next.keyboardGeometry.beginHostMotion(in: next)
             activeTransition = ActiveTransition(session: next, window: nextWindow, generation: gen, kind: cur.kind, endFrame: cur.endFrame)
-            awaitingPostPanCompletion = false
         } else if previous != nil {
             activeTransition = nil
-            awaitingPostPanCompletion = false
             _ = next.keyboardGeometry.transferTo(in: next)
             scheduleTransferSample(for: next)
         }
@@ -133,7 +136,6 @@ package final class KeyboardGeometryCoordinatorIOS: NSObject {
         guard let session = sessionOwningKeys(in: window) else { return }
         cancelPanFallback()
         activeTransition = nil
-        awaitingPostPanCompletion = false
         let acceptedBeforePan = session.keyboardGeometry.syntheticOverlap == nil
             ? session.keyboardGeometry.acceptedOverlap
             : session.keyboardGeometry.hostRestingOverlap
@@ -189,8 +191,13 @@ package final class KeyboardGeometryCoordinatorIOS: NSObject {
         }
         state.phase = .watching
         state.stableFrames = 0
+        #if DEBUG
+        let watchDuration = panWatchDurationForTests ?? Self.panWatchDuration
+        #else
+        let watchDuration = Self.panWatchDuration
+        #endif
+        state.watchDeadline = CACurrentMediaTime() + watchDuration
         panState = state
-        awaitingPostPanCompletion = true
         startDisplayLink()
     }
 
@@ -224,14 +231,16 @@ package final class KeyboardGeometryCoordinatorIOS: NSObject {
                 let gen = state.generation
                 let baseline = state.acceptedBeforePan
                 cancelPanFallback()
-                awaitingPostPanCompletion = false
                 // Commit baseline through D9 (last commit may be mid-drag) and restore rest silently.
                 session.keyboardGeometry.recordHostRestingSample(baseline, generation: gen, silent: true, in: session)
+                return
             }
         } else {
             state.stableFrames = 0
             panState = state
         }
+        // Stop watching once the bound passes, after a frame that settled back has had its say
+        if CACurrentMediaTime() >= state.watchDeadline { cancelPanFallback() }
     }
 
     package func handleWill(_ kind: TransitionKind, notification n: Notification) {
@@ -255,12 +264,10 @@ package final class KeyboardGeometryCoordinatorIOS: NSObject {
             if cur.kind == .changeFrame && kind != .changeFrame { cur.kind = kind }
             if cur.endFrame == nil { cur.endFrame = endFrame }
             activeTransition = cur
-            awaitingPostPanCompletion = false
             return
         }
         let gen = session.keyboardGeometry.beginHostMotion(in: session)
         activeTransition = ActiveTransition(session: session, window: window, generation: gen, kind: kind, endFrame: endFrame)
-        awaitingPostPanCompletion = false
     }
 
     package func handleDid(_ kind: TransitionKind, notification n: Notification) {
@@ -278,7 +285,6 @@ package final class KeyboardGeometryCoordinatorIOS: NSObject {
             guard Self.didMatches(active: cur, didKind: kind, didEnd: didEnd, screen: window.screen) else { return }
             if kind != .hide && !hasKeys(session) && session !== ownerSession { return }
             activeTransition = nil
-            awaitingPostPanCompletion = false
             cancelPanFallback()
             if kind == .hide { session.presenter.keyboardEndFrame = nil }
             let overlap = readGuideOverlap(for: session, refit: true)
@@ -299,7 +305,6 @@ package final class KeyboardGeometryCoordinatorIOS: NSObject {
               !isPanning(in: window) else { return }
         if kind != .hide && !hasKeys(session) { return }
         cancelPanFallback()
-        awaitingPostPanCompletion = false
         if kind == .hide { session.presenter.keyboardEndFrame = nil }
         let overlap = readGuideOverlap(for: session, refit: true)
         session.keyboardGeometry.recordHostRestingSample(overlap, generation: session.keyboardGeometry.generation, silent: false, in: session)
@@ -314,12 +319,23 @@ package final class KeyboardGeometryCoordinatorIOS: NSObject {
     package func readGuideOverlap(for session: ExactSession, refit: Bool) -> Double {
         #if DEBUG
         if let override = guideOverlapOverrideForTests?(session) {
+            if refit, let view = session.view, view.window != nil {
+                if !session.presenter.applying && !Owner.shared.isServingMain {
+                    view.fitKeyboardGuide()
+                } else {
+                    view.fit(layoutOwner: false)
+                }
+            }
             return KeyboardGeometryState.normalize(override)
         }
         #endif
         guard let view = session.view, view.window != nil else { return 0 }
-        if refit, !view.fitting, !session.presenter.applying, !Owner.shared.isServingMain {
-            view.fitKeyboardGuide()
+        if refit {
+            if !session.presenter.applying && !Owner.shared.isServingMain {
+                view.fitKeyboardGuide()
+            } else {
+                view.fit(layoutOwner: false)
+            }
         }
         guard hasKeys(session), view.hasKeyboardGuide else { return 0 }
         let guide = view.keyboardGuideFrame
@@ -380,6 +396,14 @@ package final class KeyboardGeometryCoordinatorIOS: NSObject {
         return session.presenter.hasKeyboardEditor
     }
 
+    /// The latest keyboard end frame for the window's active Exact editor, in window coordinates.
+    /// Notifications cover the whole screen, so require an editor in this window. Every writer of
+    /// `keyboardEndFrame` refits the session and samples the owners again, even if the guide stays put.
+    package func shownKeys(in window: UIWindow) -> CGRect? {
+        guard let end = sessionOwningKeys(in: window)?.presenter.keyboardEndFrame else { return nil }
+        return window.convert(end, from: window.screen.coordinateSpace)
+    }
+
     private func sessionOwningKeys(in window: UIWindow) -> ExactSession? {
         if let owner = ownerSession, owner.state != .destroyed, owner.booted,
            owner.view?.window === window, hasKeys(owner) {
@@ -421,7 +445,6 @@ package final class KeyboardGeometryCoordinatorIOS: NSObject {
     private func cancelIfMatching(_ session: ExactSession) {
         if activeTransition?.session === session {
             activeTransition = nil
-            awaitingPostPanCompletion = false
         }
         if panState?.session === session { cancelPanFallback() }
     }
@@ -478,10 +501,10 @@ package final class KeyboardGeometryCoordinatorIOS: NSObject {
     package func resetForTests() {
         cancelPanFallback()
         activeTransition = nil
-        awaitingPostPanCompletion = false
         ownerSession = nil
         ownerWindow = nil
         pendingTransferToken += 1
+        panWatchDurationForTests = nil
         guideOverlapOverrideForTests = nil
         probeAnimatingOverrideForTests = nil
         ownerSessionOverrideForTests = nil

@@ -66,6 +66,7 @@ impl App {
         let mut kernel = Kernel::with_monospace();
         // `viewport-fit=cover` on the Mac: the titlebar is the top inset.
         kernel.set_env(Env::new(28.0, 0.0, 0.0, 0.0)).unwrap();
+        kernel.set_session_band([28.0, 0.0, 0.0, 0.0]).unwrap();
         let mut runner = Runner::boot(
             Plan::decode(calendar_host::PLAN).unwrap(),
             data,

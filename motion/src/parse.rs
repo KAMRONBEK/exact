@@ -451,12 +451,12 @@ fn numbers(args: &[String]) -> Option<Vec<f64>> {
 /// feed separates words as a space does.
 pub(crate) fn split_top_level(s: &str, sep: char) -> Vec<&str> {
     let mut out = Vec::new();
-    let mut depth = 0;
+    let mut depth = 0usize;
     let mut start = 0;
     for (i, c) in s.char_indices() {
         match c {
             '(' => depth += 1,
-            ')' => depth -= 1,
+            ')' => depth = depth.saturating_sub(1),
             c if depth == 0
                 && (c == sep || (sep == ' ' && matches!(c, '\t' | '\n' | '\r' | '\u{c}'))) =>
             {

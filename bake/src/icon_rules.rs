@@ -50,9 +50,10 @@ pub(crate) fn shipped(
     match (shipped, compiled) {
         (Some(file), _) => {
             let bytes = std::fs::read(&file).map_err(|e| format!("{}: {e}", file.display()))?;
-            Ok(Some(exact_plan::Plan::decode(&bytes).map_err(|e| {
-                format!("the baked plan is invalid: {e:?}")
-            })?))
+            Ok(Some(
+                exact_plan::Plan::decode(&bytes)
+                    .map_err(|e| format!("the baked plan is invalid: {e}"))?,
+            ))
         }
         (None, Some(_)) => Ok(None),
         (None, None) => {

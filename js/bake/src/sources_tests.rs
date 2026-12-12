@@ -1112,15 +1112,27 @@ fn a_package_declaring_native_writes_the_factory_and_a_second_refuses() {
         refused.starts_with("bake-native-missing: the app depends on absent, which is not installed: run bun install"),
         "{refused}"
     );
-    // A dependency with no exact.json declares nothing, and its directory is
-    // watched, where the file would appear.
+    // A dependency with no exact.json declares nothing. The file is watched
+    // for its appearance, not the package's directory, which Cargo scans
+    // recursively, so a write anywhere in the package (its own build output)
+    // would rerun the bake.
     let bare = package("bare", "{}");
     std::fs::remove_file(bare.join("exact.json")).unwrap();
     manifest(r#""@fixture/vault": "1.0.0", "bare": "1.0.0""#);
     let selection = contract::native::native_slot(&app.0).unwrap();
     assert_eq!(selection.slot.unwrap().package, "@fixture/vault");
     let bare = std::fs::canonicalize(&bare).unwrap();
-    assert!(selection.watched.contains(&bare), "{:?}", selection.watched);
+    assert!(
+        !selection.watched.contains(&bare),
+        "{:?}",
+        selection.watched
+    );
+    assert!(
+        selection.watched.contains(&bare.join("package.json")),
+        "{:?}",
+        selection.watched
+    );
+    assert_eq!(selection.optional, vec![bare.join("exact.json")]);
     // One whose package.json exports an exact.json that is not there is refused.
     let exporting = package("exporting", "{}");
     std::fs::write(

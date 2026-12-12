@@ -47,6 +47,10 @@ internal class NativeBounds(private val layer: ViewGroup, private val hidden: (V
 
     fun bind(root: View) { roots[root]?.bind() }
 
+    /** Whether an accessibility service can see any of [root]'s subtree: not once [place] projected it hidden or
+     * wholly clipped, which makes each of its nodes not visible to the user ([Placement.project]). */
+    fun reaches(root: View): Boolean = roots[root]?.clipped != true
+
     fun clear() {
         observer?.takeIf { it.isAlive }?.removeOnGlobalLayoutListener(this)
         observer = null
@@ -61,6 +65,7 @@ private class Placement(
     private val delegates = HashMap<View, BoundsDelegate>()
     private val transform = Matrix()
     private val clip = RectF()
+    val clipped get() = clip.isEmpty
     private val next = Matrix()
     private val visible = RectF()
     private val at = IntArray(2)

@@ -7,7 +7,7 @@ import { hostFixtureFile as readFileSync, hostFixtureModule } from './glue-fixtu
 // real input on the node, its disabling and its going let it go, said why.
 import { expect, beforeAll, afterAll } from 'bun:test';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync, mkdirSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { resolve } from 'node:path';
 import { open } from '../../../scripts/agent.mjs';
@@ -18,6 +18,7 @@ import { jsTargetBuild } from '../serve.mjs';
 import { need } from '../../../scripts/coverage.mjs';
 import { readyPage } from './page.mjs';
 import { fileURLToPath } from 'node:url';
+mkdirSync(resolve(import.meta.dir, '../../../target'), { recursive: true });
 
 const WEB = resolve(fileURLToPath(new URL('..', import.meta.url)));
 const { unavailable } = chromium();
@@ -100,9 +101,9 @@ check('a held state is the real one, until real input, its disabling or its goin
     await evaluate(`document.getElementById("card").style.setProperty("--exact-press-timing-in", ${JSON.stringify(timing)})`);
     expect((await evaluate('exact.heldOf(document.getElementById("label"))')).held.rows).toContainEqual({ name: 'press_transition', value: timing });
     const lowered = await evaluate(`exact.heldOf(document.getElementById('label'), () => ({
-      style: { press_transition: { value: '(transition)' }, transition: { value: '(transition)' } }
+      style: { press_transition: { value: 'background-color 0.06s linear' }, transition: { value: '(transition)' } }
     }))`);
-    expect(lowered.held.rows).toEqual([{ name: 'press_transition', value: timing }]);
+    expect(lowered.held.rows).toEqual([{ name: 'press_transition', value: 'background-color 0.06s linear' }]);
     // A design hold survives environmental cancellation, including a repaint while its ancestor is inert.
     await evaluate("dispatchEvent(new Event('blur'))");
     expect(await face()).toBe('rgb(0, 0, 255)');
@@ -238,9 +239,9 @@ wasmCheck('the wasm runner reports a computed press transition as its timing cha
     expect((await session.op({ op: 'tap', id, holdState: 'active' })).holdState).toBe('active');
     const timing = async () => (await session.layout('press')).node.held.rows
       .find(row => row.name === 'press_transition')?.value;
-    expect(JSON.parse(await timing())).toEqual({ translate: [60, 0, 'ease'] });
+    expect(await timing()).toBe('translate 0.06s ease');
     await session.tap('toggle');
-    expect(JSON.parse(await timing())).toEqual({ translate: [90, 0, 'ease'] });
+    expect(await timing()).toBe('translate 0.09s ease');
   } finally {
     await session?.close();
     rmSync(dir, { recursive: true, force: true });

@@ -20,15 +20,15 @@ const jsHashedFiles = [
   'app.js', 'assets/InterVariable.ttf', 'assets/card.svg', 'markup-editor.wasm', 'strings-de.json',
 ];
 const jsChunkStems = [
-  'canvas-capture', 'fragment', 'input-glue', 'lazy', 'markup-editor', 'native', 'storage-environment', 'ts-body-from',
+  'canvas-capture', 'fragment', 'input-glue', 'lazy', 'markup-editor', 'native', 'runtime', 'storage-environment', 'ts-body-from',
 ];
 const jsDevelopmentChunkStems = [
-  'agent', 'agent-names', 'dev-data', 'frames', 'image-glue', 'navigation', 'rt', 'ts-sqlite',
+  'agent', 'agent-names', 'dev-data', 'frames', 'image-glue', 'ts-sqlite',
 ];
 const jsFixedFiles = ['data/message.txt', 'modules/index.js', 'modules/later.js'];
 const wasmRequests = [
   'address-space.js', 'alert-message.js', 'assets/InterVariable.ttf', 'assets/card.svg', 'atoms.js',
-  'collection-glue.js', 'data/message.txt', 'drag-accept.js', 'drag-in.js', 'faults.js', 'frames.js', 'geometry-glue.js',
+  'collection-glue.js', 'data/message.txt', 'dom-intrinsics.js', 'drag-accept.js', 'drag-in.js', 'faults.js', 'frames.js', 'geometry-glue.js',
   'glue.js', 'grant-admission.js', 'group-glue.js', 'http-body.js', 'input-glue.js',
   'markup-editor.js', 'markup-editor.wasm', 'menu-rows.js', 'module-binary.js', 'module-glue.js',
   'module-prelude.js', 'motion-glue.js', 'navigation.js', 'page-drag.js', 'presence-glue.js', 'prompt-glue.js',
@@ -354,14 +354,15 @@ if (process.env.EXACT_GLUE_FAST !== '1') describe('wasm target', () => {
               expect(loaded).toEqual({ answer: '200:wasm fixture data', width: 11, module: pageModule ? 11 : null });
               const hasLaunchQueue = await page.evaluate(() => Boolean(globalThis.launchQueue));
               if (hasLaunchQueue) await page.waitForFunction(() => globalThis.exact?.documents != null);
-              const modules = pageModule ? ['native-glue.js', 'load-once.js', 'modules/index.js', 'modules/later.js'] : [];
+              const modules = pageModule ? ['native-glue.js', 'modules/index.js', 'modules/later.js'] : [];
+              const shared = pageModule || hasLaunchQueue ? ['load-once.js'] : [];
               // WebKit requests the preload and the runtime fetch separately.
               const core = engine === 'webkit' ? [wasm, wasm] : [wasm];
               if (name === 'root') {
                 await waitAtMost(timerRequested.promise, fileTimeoutMs, () => { throw new Error('timer-glue.js was not requested'); });
                 expect(requests.map(request => request.url())).not.toContain(origin + '/timer-waits-glue.js');
               }
-              const expected = [...core, ...wasmRequests, ...modules, ...(hasLaunchQueue ? wasmLaunchFiles : [])];
+              const expected = [...core, ...wasmRequests, ...modules, ...shared, ...(hasLaunchQueue ? wasmLaunchFiles : [])];
               releaseTimer.resolve();
               await page.waitForFunction(() => typeof globalThis.exact?.createTimerScheduler === 'function');
               await expectRequests(load, origin + prefix, expected, name);

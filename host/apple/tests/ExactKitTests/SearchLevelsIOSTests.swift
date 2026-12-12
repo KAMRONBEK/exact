@@ -65,7 +65,9 @@ final class SearchLevelsIOSTests: XCTestCase {
             if mode == .secondaryOnly, let block = results.block {
                 // The hidden list's view keeps its frame, and covers none of the results
                 let safe = results.view.bounds.inset(by: results.view.safeAreaInsets)
-                XCTAssertEqual(block.block.width, safe.width, accuracy: 1, "the results take the detail's width: \(fixture.searchFacts)")
+                let root = block.root.convert(block.root.laidOutBox, to: results.view)
+                XCTAssertEqual(root.minX, safe.minX, accuracy: 1, "the results start at the detail's edge: \(fixture.searchFacts)")
+                XCTAssertEqual(root.width, safe.width, accuracy: 1, "the results take the detail's width: \(fixture.searchFacts)")
             }
         }
     }
@@ -454,8 +456,11 @@ final class SearchLevelsIOSTests: XCTestCase {
         }
         let before = try frame()
         let card = try XCTUnwrap((list as? UICollectionView)?.visibleCells.min { $0.frame.minY < $1.frame.minY })
-        XCTAssertEqual(card.convert(card.bounds, to: window).minX - before.minX, results.systemMinimumLayoutMargins.leading, accuracy: 0.5,
-                       "the first card sits the system minimum in from the results' edge, as a hand-built list's")
+        // The results' view runs under the sidebar, as UIKit lays a detail column's view out, so its safe area's edge
+        // is the column's visible one
+        let visible = results.view.convert(results.view.bounds.inset(by: results.view.safeAreaInsets), to: window)
+        XCTAssertEqual(card.convert(card.bounds, to: window).minX - visible.minX, results.systemMinimumLayoutMargins.leading, accuracy: 0.5,
+                       "the first card sits the system minimum in from the column's visible edge, as a hand-built list's")
         func rows() -> [CGRect] {
             list.subviews.filter { $0 is UICollectionViewCell && !$0.isHidden }.map(\.frame).sorted { $0.minY < $1.minY }
         }
@@ -867,6 +872,10 @@ final class SearchLevelsIOSTests: XCTestCase {
         XCTAssertEqual(fixture.agent.tap(["id": startsRoute, "phase": "down"])["delivery"] as? String, "recognized")
         XCTAssertNotEqual(fixture.host.selectedKey, before)
         XCTAssertTrue(fixture.host.holdsAgentTargets)
+        XCTAssertEqual(
+            fixture.agent.inspectLayout(["op": "layout", "targets": ["contact-starts-route"]])?["error"] as? String,
+            "The UIKit targets are moving. Run clock settle first."
+        )
         XCTAssertEqual(fixture.agent.tap(["phase": "cancel"])["delivery"] as? String, "recognized")
         XCTAssertNil(fixture.agent.panContact)
         XCTAssertEqual(fixture.count("contactPresses"), 0)
@@ -1155,7 +1164,11 @@ final class SearchLevelsIOSTests: XCTestCase {
         XCTAssertTrue(fixture.search.bindEditor().resignFirstResponder(), fixture.searchFacts)
         fixture.settle("the editor ends")
         let node = try fixture.node("search")
-        XCTAssertNotNil(fixture.session.presenter.navigation.drawnSearch(node), fixture.searchFacts)
+        // UIKit moves its field to the results' foot as the keys go down, on an animation of its own that no view of the
+        // session takes part in
+        waitFor("UIKit draws its field where a tap reaches it", facts: { fixture.searchFacts }) {
+            fixture.session.presenter.navigation.drawnSearch(node) != nil
+        }
         XCTAssertEqual(try fixture.tap("search")["native"] as? String, "search-field")
         waitFor("the tap resumes editing", facts: { fixture.searchFacts }) { fixture.search.bindEditor().isFirstResponder }
         XCTAssertTrue(fixture.search.controller.isActive, fixture.searchFacts)
@@ -1287,12 +1300,12 @@ final class SearchLevelsIOSTests: XCTestCase {
         return pop
     }
 
-    func boot(regular: Bool = false, fullScreen: Bool = false, detailSearch: Bool = false, ownerLayout: Bool = false) throws -> Fixture {
+    func boot(regular: Bool = false, fullScreen: Bool = false, detailSearch: Bool = false) throws -> Fixture {
         guard !ExactEnv.authoredChrome else { throw XCTSkip("the authored chrome draws results in flow") }
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.first as? UIWindowScene, "the test method says it needs a scene")
         ExactGroupedLists.install()
         let path = try XCTUnwrap(ProcessInfo.processInfo.environment["EXACT_SEARCH_LEVELS_PLAN"])
-        let session = ExactApp.shared.makeSession(label: "header-search-\(UUID().uuidString)", ownerLayout: ownerLayout)
+        let session = ExactApp.shared.makeSession(label: "header-search-\(UUID().uuidString)")
         self.session = session
         let window = UIWindow(windowScene: scene)
         self.window = window

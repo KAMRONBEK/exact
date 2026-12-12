@@ -10,8 +10,9 @@ use std::hash::{BuildHasherDefault, Hasher};
 use std::ops::Range;
 use std::panic::{RefUnwindSafe, UnwindSafe};
 
-/// Maximum `fns` rows entered by one execution of a row (matches `MAX_FN_EXPANSIONS`).
-pub const MAX_FN_ENTRIES: u64 = 4096;
+/// Maximum `fns` rows entered by one execution of a row (matches the runner's
+/// 65,536 single-evaluation call and list-step ceiling, LLP 1005 §4 / LLP 1090).
+pub const MAX_FN_ENTRIES: u64 = 65_536;
 
 /// Maximum `fns` call nesting depth (depths 0..=32 of `MAX_FN_DEPTH`, so 33 rows deep).
 pub const MAX_FN_DEPTH: u64 = 33;
@@ -260,9 +261,10 @@ impl Plan {
     /// - every `fns` row is reached from some root through callees.
     pub(crate) fn validate_fns(&self) -> Result<(), PlanError> {
         if self.code.len() > MAX_COUNT {
-            return Err(PlanError::BadCount(
-                u32::try_from(self.code.len()).unwrap_or(u32::MAX),
-            ));
+            return Err(PlanError::BadCount {
+                table: "code",
+                count: self.code.len(),
+            });
         }
         if self.fns.is_empty() {
             return Ok(());

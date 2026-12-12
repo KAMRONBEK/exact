@@ -58,6 +58,7 @@ impl<D: DataSource> Runner<D> {
             &allowed,
         )
         .ok()?;
+        let outcome = self.resolve_forgets(outcome);
         if outcome.writes.is_empty() {
             return None;
         }

@@ -21,7 +21,8 @@ import {buildTreeFile, serveBuildTree, listPublicFiles, publicFileCards, readSta
 import {gameShells} from '../game/app/shells.mjs';
 import {formatProofError, proofFailureRow} from '../game/proof.mjs';
 import {pendingBuildInputs, readManifest} from './app.mjs';
-import {noWindowsHost} from '../host/windows/build.mjs';
+import {carriesWebView, noWindowsHost, webViewArgs, webViewProduct} from '../host/windows/build.mjs';
+mkdirSync(resolve(import.meta.dir, '../target'), { recursive: true });
 
 test('TypeScript captures accept physical path aliases and reject declarations outside them', async () => {
   const {check, configure} = await import('../js/bake/src/typescript.mjs');
@@ -142,6 +143,26 @@ test('a Windows build refuses an app whose app.json names no windows host', () =
   expect(noWindowsHost(app('greybox',{game:{}}))).toBeNull();
 });
 
+test('a Windows package carries the iframe web view only where its fixed plan can make a frame', () => {
+  const build = (trust, level, loads) => ({trust, compat: {inputs: {store: {L: level}}}, graph: {loads}});
+  expect(carriesWebView(build('production', '0', ['canvas']))).toBe(false);
+  expect(carriesWebView(build('production', '0', ['web']))).toBe(true);
+  // A development build or an updating store can show a frame its plan does not have yet.
+  expect(carriesWebView(build('development', '0', []))).toBe(true);
+  expect(carriesWebView(build('production', 'A', []))).toBe(true);
+  expect(carriesWebView(build('production', '0', undefined))).toBe(true);
+});
+
+test('the web view is Cargo\'s exact_web DLL for the package\'s target and profile', () => {
+  expect(webViewArgs('x86_64-pc-windows-msvc', 'release')).toEqual(['build', '-p', 'exact-windows-web', '--lib',
+    '--target', 'x86_64-pc-windows-msvc', '--profile', 'release', '--message-format=json-render-diagnostics']);
+  const artifact = (name, filenames) => JSON.stringify({reason: 'compiler-artifact', target: {name}, filenames});
+  const stdout = [artifact('serde_json', ['C:\\t\\libserde_json.rlib']), 'not json',
+    artifact('exact_web', ['C:\\t\\exact_web.dll.lib', 'C:\\t\\exact_web.dll', 'C:\\t\\exact_web.pdb'])].join('\n');
+  expect(webViewProduct(stdout)).toBe('C:\\t\\exact_web.dll');
+  expect(webViewProduct(artifact('serde_json', []))).toBeNull();
+});
+
 test('storage error numbers retain platform meaning and require an exact typed suffix', () => {
   const source=readFileSync(new URL('../js/src/storage.js',import.meta.url),'utf8');
   const mapping=source.slice(source.indexOf('    var windowsStorage ='),source.indexOf('    function storageError('));
@@ -161,6 +182,7 @@ test('storage error numbers retain platform meaning and require an exact typed s
   expect(unix('unavailable (os error 39)')).toBe('ENOTEMPTY');
   expect(unix('unavailable (os error 267)')).toBe('failed');
   expect(windows('fs.readFile doc:/1/folder: cannot read a directory (filesystem code EISDIR)')).toBe('EISDIR');
+  expect(windows('filesystem: read needs a regular file (filesystem code EISDIR)')).toBe('EISDIR');
   expect(windows('(filesystem code EISDIR) then access refused (os error 5)')).toBe('EACCES');
   expect(windows('(filesystem code EISDIR) then unavailable (os error 17)')).toBe('failed');
   expect(windows('access refused (os error 5) (filesystem code EISDIR)')).toBe('EISDIR');
@@ -905,11 +927,12 @@ test('rebuilt receipt inputs refresh their digest after an equal-size equal-mtim
     return build;
   };
   try {
-    writeFileSync(source, 'fn main() { println!("one"); }\n'); utimesSync(source, old, old);
+    const prefix = ' '.repeat(1024 * 1024);
+    writeFileSync(source, prefix + 'fn main() { println!("one"); }\n'); utimesSync(source, old, old);
     const original = receipt();
     assert.deepEqual(pendingBuildInputs(original), []);
     assert.deepEqual(receipt(), original, 'an unchanged input retains its identity');
-    writeFileSync(source, 'fn main() { println!("two"); }\n'); utimesSync(source, old, old);
+    writeFileSync(source, prefix + 'fn main() { println!("two"); }\n'); utimesSync(source, old, old);
     assert.deepEqual(pendingBuildInputs(original), ['main.rs']);
     const rebuilt = receipt();
     assert.notEqual(rebuilt.binary.inputs[0].sha256, original.binary.inputs[0].sha256);

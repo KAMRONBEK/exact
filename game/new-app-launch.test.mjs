@@ -10,6 +10,8 @@ import { appVerbs } from '../scripts/app-cli.mjs';
 import { bringPlatform, ensureShells } from '../scripts/app-shells.mjs';
 import { createApp } from './new.mjs';
 import { checkoutOf, slashRelative, within } from '../scripts/paths.mjs';
+import { takeLock } from '../host/web/build-lock.mjs';
+mkdirSync(resolve(import.meta.dir, '../target'), { recursive: true });
 
 test('an app command receives the LLVM directory relative to the launcher caller', () => {
   const parent = realpathSync(mkdtempSync(resolve(tmpdir(), 'exact-llvm-launcher-')));
@@ -132,6 +134,8 @@ test('bootstrap retargets installed packages, preserves the seed and refuses amb
     for (const [sdk, value] of [[a, 'first'], [b, 'second']]) {
       mkdirSync(resolve(sdk, 'scripts'), { recursive: true });
       copyFileSync(resolve(root, 'scripts/paths.mjs'), resolve(sdk, 'scripts/paths.mjs'));
+      mkdirSync(resolve(sdk, 'host/web'), { recursive: true });
+      copyFileSync(resolve(root, 'host/web/build-lock.mjs'), resolve(sdk, 'host/web/build-lock.mjs'));
       symlinkSync(resolve(root, 'scripts/file-dependencies.mjs'), resolve(sdk, 'scripts/file-dependencies.mjs'));
       writeFileSync(resolve(sdk, 'scripts/bun.mjs'), 'export function ensureBun() {}');
       writeFileSync(resolve(sdk, 'scripts/app-cli.mjs'), 'export async function run() { console.log(process.env.EXACT_CHECKOUT_SPELLING); return 0; }');
@@ -169,6 +173,15 @@ test('bootstrap retargets installed packages, preserves the seed and refuses amb
     const lock = readFileSync(resolve(app, 'bun.lock'));
     assert.equal(readFileSync(resolve(app, 'node_modules/probe/value.txt'), 'utf8'), 'first');
     symlinkSync(b, resolve(parent, 'named-sdk'), 'dir');
+    const release = takeLock(resolve(app, '.exact/shells.use.lock'), { shared: true });
+    try {
+      const refused = run({ EXACT: '../named-sdk' });
+      assert.equal(refused.status, 1, refused.stdout + refused.stderr);
+      assert.match(refused.stderr, /Stop that build or dev loop before switching checkouts/);
+      assert.equal(realpathSync(resolve(app, '.exact/checkout')), a);
+      assert.equal(readFileSync(resolve(app, 'node_modules/probe/value.txt'), 'utf8'), 'first');
+      assert.equal(run({}).stdout.trim(), a);
+    } finally { release(); }
     const retargeted = run({ EXACT: '../named-sdk' });
     assert.equal(retargeted.status, 0, retargeted.stdout + retargeted.stderr);
     assert.equal(retargeted.stdout.trim(), resolve(parent, 'named-sdk'));

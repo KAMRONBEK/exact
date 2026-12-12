@@ -9,14 +9,8 @@ use super::*;
 use exact_kernel::StyleId;
 use exact_motion::{Easing, SpringConfig, TimingFunction, Transition, TransitionProgress, Value};
 
-/// What a press moves, each on its own timing (D7 "Timing").
-const PROPERTIES: [Property; 5] = [
-    Property::BackgroundColor,
-    Property::Color,
-    Property::Opacity,
-    Property::Translate,
-    Property::Scale,
-];
+// What a press moves, each on its own timing (D7 "Timing").
+use exact_kernel::motion::PRESS_PROPERTIES as PROPERTIES;
 
 /// How far each of [`PROPERTIES`] is toward its pressed value: 0 at rest, 1
 /// pressed, and past either while a spring overshoots.
@@ -94,18 +88,18 @@ impl Feedback {
     }
 
     fn progress(&self, now: f64) -> Progress {
-        Progress(self.tracks.each_ref().map(|track| {
-            track
-                .as_ref()
-                .map_or(self.phase.target(), |t| t.value(now / 1000.)) as f32
-        }))
+        Progress(
+            self.tracks
+                .each_ref()
+                .map(|track| track.as_ref().map_or(self.phase.target(), |t| t.value(now)) as f32),
+        )
     }
 
     fn end(&self) -> Option<f64> {
         self.tracks
             .iter()
             .flatten()
-            .map(|t| t.end_time() * 1000.)
+            .map(TransitionProgress::end_ms)
             .reduce(f64::max)
     }
 }
@@ -173,7 +167,7 @@ impl Platform {
 /// Who times a press property (D7 "Timing").
 #[derive(Debug, PartialEq)]
 enum Timing {
-    /// Item 1: the item of the node's `transition` that covers it.
+    /// Item 1: the item of the entering state's `transition` that covers it.
     Authored(Transition),
     /// Item 2: the platform's row. On Android it is Compose's spring.
     Platform(Transition),
@@ -187,44 +181,30 @@ fn timing(
     down: bool,
     platform: Platform,
 ) -> Option<Timing> {
+    use exact_kernel::motion::{press_timing, presses, writes_press_transition, PressTiming};
     let style = node.style;
-    let authored = match property {
-        Property::BackgroundColor => style.mask.has(StyleId::PressBackgroundColor),
-        Property::Color => style.mask.has(StyleId::PressColor),
-        Property::Opacity => {
-            style.mask.has(StyleId::PressOpacity) || style.mask.has(StyleId::PressOpacityTo)
-        }
-        Property::Translate => {
-            style.mask.has(StyleId::PressTranslate)
-                || style.mask.has(StyleId::PressTranslatePercent)
-        }
-        Property::Scale => style.press_scale != 1.,
-        _ => unreachable!(),
-    };
     let platform = || Timing::Platform(platform.timing(property, down));
-    let written = style.mask.union(style.written).has(StyleId::Transition);
-    let covered = || {
-        let item = style.transition.matching(property);
-        item.map(|t| Timing::Authored(t.governing(property)))
-    };
+    let timed = || press_timing(style, property, down);
     if !native_button(node) {
-        // Items 1 and 2: a written `transition` governs, a property it does
-        // not cover landing at once; else the platform's.
-        return match (authored, written) {
-            (false, _) => None,
-            (true, true) => covered(),
-            (true, false) => Some(platform()),
-        };
+        // Items 1 and 2: the entering state's written `transition` governs, a
+        // property it does not cover landing at once; else the platform's.
+        return timed().map(|t| match t {
+            PressTiming::Authored(t) => Timing::Authored(t.governing(property)),
+            PressTiming::Platform => platform(),
+        });
     }
     // Item 6: the button's own pressed look moves on the platform's row
-    // whatever the node writes; an authored override adds no curve but its
-    // `transition`'s, which names no colour (`lower-button-style-attr`).
+    // whatever the node writes; authored colours land at once, and authored
+    // opacity and transforms add no curve when neither list is written
+    // (`lower-button-style-attr`).
     match property {
         Property::BackgroundColor | Property::Color => {
-            (!authored && crate::paint::look::neutral()).then(platform)
+            (!presses(style, property) && crate::paint::look::neutral()).then(platform)
         }
-        _ if authored && written => covered(),
-        _ => None,
+        _ => timed().and_then(|t| match t {
+            PressTiming::Authored(t) => Some(Timing::Authored(t.governing(property))),
+            PressTiming::Platform => writes_press_transition(style).then(platform),
+        }),
     }
 }
 
@@ -414,7 +394,8 @@ pub(crate) fn paints(style: &exact_kernel::StyleProps) -> bool {
 
 /// Whether the host may paint `property` over `node`'s own: a press's
 /// paint, or a `:hover` or `:focus-visible` look naming it. A look's `color`
-/// is not one: this host's looks paint the box alone (`BoxPaint::looked`).
+/// is not one: this host's looks paint the box alone (`BoxPaint::looked`),
+/// but a look that paints in `currentcolor` reads the node's colour.
 pub(crate) fn paints_over(node: &exact_kernel::NodeRef<'_>, property: Property) -> bool {
     use exact_kernel::StyleId::*;
     let (rows, row): (&[exact_kernel::StyleId], _) = match property {
@@ -429,18 +410,32 @@ pub(crate) fn paints_over(node: &exact_kernel::NodeRef<'_>, property: Property) 
         _ => return false,
     };
     // A look's `currentcolor` (a colour row set with no value, or a side it
-    // clears) reads the node's colour as that moves too.
+    // clears; a solid outline or a decoration it draws in no colour of its
+    // own) reads the node's colour as that moves too.
     let current = |l: &exact_kernel::StyleProps| {
+        let names = |id| l.mask.union(l.written).has(id);
         let sides = [
             (BorderColorTop, l.border_color_top),
             (BorderColorRight, l.border_color_right),
             (BorderColorBottom, l.border_color_bottom),
             (BorderColorLeft, l.border_color_left),
         ];
+        let decoration = [
+            TextDecorationLine,
+            TextDecorationStyle,
+            TextDecorationColor,
+            TextDecorationThickness,
+        ];
+        let decoration_color = match names(TextDecorationColor) {
+            true => l.rare.text_decoration_color,
+            false => node.style.rare.text_decoration_color,
+        };
         (l.mask.has(BackgroundColor) && l.background_color.is_none())
-            || sides
-                .iter()
-                .any(|(id, c)| l.mask.union(l.written).has(*id) && c.is_none())
+            || sides.iter().any(|(id, c)| names(*id) && c.is_none())
+            || (l.mask.has(OutlineStyle)
+                && l.outline_style == exact_kernel::OutlineStyle::Solid
+                && l.rare.outline_color.is_none())
+            || (decoration.into_iter().any(names) && decoration_color.is_none())
     };
     rows.iter().any(|r| node.style.mask.has(*r))
         || row
@@ -471,7 +466,8 @@ pub(super) fn present(
 ) {
     use exact_kernel::{StyleId, LOOK_FOCUS_VISIBLE, LOOK_HOVER};
     let disabled = node.props.bool(exact_kernel::PropId::Disabled) == Some(true);
-    shown.looks = looks.map(|on| on && !disabled);
+    let drop_looks = disabled || crate::paint::material::drops_select_looks(node);
+    shown.looks = looks.map(|on| on && !drop_looks);
     for (state, on) in [
         (LOOK_HOVER, shown.looks[0]),
         (LOOK_FOCUS_VISIBLE, shown.looks[1]),
@@ -524,17 +520,39 @@ pub(crate) fn scale(to: f32, progress: f32) -> f32 {
 
 impl<D: DataSource> Host<D> {
     pub(crate) fn look_motion(&mut self, view: ViewId) {
+        self.observe_look(view);
+        self.present();
+    }
+
+    /// Observe the scale of the looks `view` shows: none on a Material
+    /// select, which keeps its platform look.
+    fn observe_look(&mut self, view: ViewId) {
         let Some(node) = self.runner.kernel().node(view) else {
             return;
         };
         let [hover, focus] = self.looks_shown.on(view);
-        let states = u8::from(hover) | (u8::from(focus) << 1);
+        let states = if crate::paint::material::drops_select_looks(&node) {
+            0
+        } else {
+            u8::from(hover) | (u8::from(focus) << 1)
+        };
         let result = self
             .looks_shown
             .motion
             .observe(&node, states, &mut self.engine);
         debug_assert!(result.is_ok());
-        self.present();
+    }
+
+    /// Observe again each node with a look on that `receipt` touched: a
+    /// commit can change what its look scales to, or whether the look shows
+    /// (`disabled`, a Material select's `appearance`), with no new base scale.
+    pub(crate) fn relook(&mut self, receipt: &exact_kernel::CommitReceipt) {
+        for (view, _) in self.looks_shown.marks() {
+            let key = self.runner.kernel().node(view).map(|n| n.key);
+            if key.is_some_and(|k| receipt.touched.contains(&k)) {
+                self.observe_look(view);
+            }
+        }
     }
 
     /// The value a sample replaces, before hover, focus and press feedback.
@@ -550,7 +568,7 @@ impl<D: DataSource> Host<D> {
     /// at every read, so neither is ever kept).
     pub(crate) fn unpresented(&self, view: ViewId) -> Presented {
         let node = self.runner.kernel().node(view);
-        node.map_or(Presented::IDENTITY, |n| Presented::from_style(n.style))
+        node.map_or(Presented::IDENTITY, |n| Presented::from_node(&n))
     }
 
     /// A press `edge` on `key` at `now`, timed (D7 "Timing") when `animate`,
@@ -579,7 +597,8 @@ impl<D: DataSource> Host<D> {
             if down {
                 self.presses
                     .insert(key, Feedback::landed(Phase::Down(None)));
-                self.row_dirty.node(key);
+                self.mark_press_dirty(key);
+                self.invalidate_svg_hit();
             } else {
                 self.cancel_press(key);
             }
@@ -657,7 +676,7 @@ impl<D: DataSource> Host<D> {
                 TransitionProgress::retarget(
                     &declaration,
                     (from, target),
-                    now / 1000.,
+                    now,
                     previous,
                     |config, distance, speed| {
                         let (base, dark) = unpressed();
@@ -687,13 +706,34 @@ impl<D: DataSource> Host<D> {
         } else {
             self.presses.insert(key, feedback);
         }
-        self.row_dirty.node(key);
+        self.mark_press_dirty(key);
+        self.invalidate_svg_hit();
+    }
+
+    fn mark_press_dirty(&mut self, key: NodeKey) {
+        if press_inherits_color(self.runner.kernel(), key) {
+            self.row_dirty.inherited(key);
+        } else {
+            self.row_dirty.node(key);
+        }
+    }
+
+    pub(crate) fn add_press_dirty(&self, dirty: &mut crate::paint::rows::Dirty) {
+        let kernel = self.runner.kernel();
+        for &key in self.presses.keys() {
+            if press_inherits_color(kernel, key) {
+                dirty.inherited(key);
+            } else {
+                dirty.node(key);
+            }
+        }
     }
 
     /// End `key`'s press at once (item 5).
     pub(crate) fn cancel_press(&mut self, key: NodeKey) {
         if self.presses.remove(&key).is_some() {
-            self.row_dirty.node(key);
+            self.mark_press_dirty(key);
+            self.invalidate_svg_hit();
         }
     }
 
@@ -705,6 +745,7 @@ impl<D: DataSource> Host<D> {
         let held = (self.looks_shown.held)
             .filter(|h| h.state == HoldState::Active)
             .map(|h| h.key);
+        let kernel = self.runner.kernel();
         let mut changed = false;
         self.presses.retain(|key, p| {
             let keep = Some(*key) == held;
@@ -714,18 +755,33 @@ impl<D: DataSource> Host<D> {
                 }
                 *p = Feedback::landed(Phase::Down(None));
             }
-            self.row_dirty.node(*key);
+            if press_inherits_color(kernel, *key) {
+                self.row_dirty.inherited(*key);
+            } else {
+                self.row_dirty.node(*key);
+            }
             changed = true;
             keep
         });
+        if changed {
+            self.invalidate_svg_hit();
+        }
         changed
     }
 
     /// Land every press under the agent's clock (item 4): a held press shows
     /// its pressed values, and a release, a quick tap's included, ends.
     pub(crate) fn land_presses(&mut self) {
+        if !self.presses.is_empty() {
+            self.invalidate_svg_hit();
+        }
+        let kernel = self.runner.kernel();
         self.presses.retain(|key, p| {
-            self.row_dirty.node(*key);
+            if press_inherits_color(kernel, *key) {
+                self.row_dirty.inherited(*key);
+            } else {
+                self.row_dirty.node(*key);
+            }
             if matches!(p.phase, Phase::Down(_)) {
                 *p = Feedback::landed(Phase::Down(None));
                 true
@@ -763,8 +819,8 @@ impl<D: DataSource> Host<D> {
         let now = self.now_ms;
         (self.presses.values())
             .flat_map(|p| p.tracks.iter().flatten())
-            .filter(|t| t.end_time() * 1000. > now)
-            .map(|t| (t.start_time() * 1000.).max(now))
+            .filter(|t| t.end_ms() > now)
+            .map(|t| t.start_ms().max(now))
             .reduce(f64::min)
     }
 
@@ -851,13 +907,26 @@ impl<D: DataSource> Host<D> {
                     _ => true,
                 };
             if !keep {
-                self.row_dirty.node(key);
+                if press_inherits_color(kernel, key) {
+                    self.row_dirty.inherited(key);
+                } else {
+                    self.row_dirty.node(key);
+                }
                 paint = true;
             }
             keep
         });
+        if paint {
+            self.invalidate_svg_hit();
+        }
         paint
     }
+}
+
+fn press_inherits_color(kernel: &Kernel, key: NodeKey) -> bool {
+    kernel
+        .node_by_key(key)
+        .is_some_and(|n| n.style.mask.has(exact_kernel::StyleId::PressColor))
 }
 
 fn press_enabled(kernel: &Kernel, key: NodeKey) -> bool {
@@ -903,8 +972,11 @@ mod tests {
         crate::app::show_neutral_look();
         let source = r##"component App
   state n = 0
+  state dyn_timing = "translate 60ms ease-out"
   action go
     n = n + 1
+  action clear_timing
+    dyn_timing = "translate bogus"
   view
     column
       box press=go -exact-press-scale=0.5 testId="unwritten"
@@ -925,8 +997,46 @@ mod tests {
         :active
           opacity = 0.5
         text "n"
+      box press=go transition="translate 280ms cubic-bezier(0.34, 1.56, 0.64, 1)" testId="active-both"
+        :active
+          translate = "0px 5px"
+          transition = "translate 60ms ease-out"
+      box press=go testId="active-only"
+        :active
+          translate = "0px 5px"
+          transition = "translate 60ms ease-out"
+      box press=go transition="translate 280ms linear, opacity 280ms linear" testId="active-partial"
+        :active
+          translate = "0px 5px"
+          opacity = 0.5
+          transition = "opacity 60ms linear"
+      box press=go transition="translate 280ms linear" testId="active-none"
+        :active
+          translate = "0px 5px"
+          transition = "none"
+      box press=clear_timing transition="translate 280ms linear" testId="active-dyn"
+        :active
+          translate = "0px 5px"
+          transition = (n == 0 ? dyn_timing : none)
+      button press=go transition="translate 280ms cubic-bezier(0.34, 1.56, 0.64, 1)" testId="native-active-both"
+        :active
+          translate = "0px 5px"
+          transition = "translate 60ms ease-out"
+        text "n"
+      button press=go testId="native-active-only"
+        :active
+          background-color = "#ff0000"
+          color = "#0000ff"
+          translate = "0px 5px"
+          transition = "translate 60ms ease-out"
+        text "n"
+      button press=go transition="none" testId="native-active-none-release"
+        :active
+          translate = "0px 5px"
+          transition = "translate 60ms ease-out"
+        text "n"
 "##;
-        let (h, error) = Host::boot(
+        let (mut h, error) = Host::boot(
             &contract::compile(source)
                 .unwrap_or_else(|e| panic!("{e}"))
                 .encode(),
@@ -937,15 +1047,17 @@ mod tests {
         )
         .unwrap();
         assert!(error.is_none(), "{error:?}");
-        let timed = |test_id: &str, property| {
+        let timed_on = |h: &Host<()>, test_id: &str, property, down, platform| {
             let k = h.kernel();
             let node = k.node_by_key(k.find_by_test_id(test_id)[0]).unwrap();
-            match timing(&node, property, true, Platform::Linux) {
+            match timing(&node, property, down, platform) {
                 Some(Timing::Authored(t)) => Some(("authored", t.duration)),
                 Some(Timing::Platform(t)) => Some(("platform", t.duration)),
                 None => None,
             }
         };
+        let timed =
+            |test_id: &str, property| timed_on(&h, test_id, property, true, Platform::Linux);
         use Property::{BackgroundColor, Color, Opacity, Scale, Translate};
         let platform = Some(("platform", 0.05));
         for (test_id, property, expected) in [
@@ -966,6 +1078,112 @@ mod tests {
         ] {
             assert_eq!(timed(test_id, property), expected, "{test_id} {property:?}");
         }
+
+        // `:active transition` governs press-in; the node's `transition` (or
+        // the platform's row when unwritten) governs release.
+        let platform_out = Some(("platform", 0.2));
+        for (test_id, property, down, expected) in [
+            ("active-both", Translate, true, Some(("authored", 0.06))),
+            ("active-both", Translate, false, Some(("authored", 0.28))),
+            ("active-only", Translate, true, Some(("authored", 0.06))),
+            ("active-only", Translate, false, platform_out),
+            ("active-partial", Opacity, true, Some(("authored", 0.06))),
+            ("active-partial", Translate, true, None),
+            ("active-partial", Opacity, false, Some(("authored", 0.28))),
+            ("active-partial", Translate, false, Some(("authored", 0.28))),
+            ("active-none", Translate, true, None),
+            ("active-none", Translate, false, Some(("authored", 0.28))),
+            ("native-active-both", BackgroundColor, true, platform),
+            ("native-active-both", BackgroundColor, false, platform_out),
+            ("native-active-both", Color, true, platform),
+            ("native-active-both", Color, false, platform_out),
+            (
+                "native-active-both",
+                Translate,
+                true,
+                Some(("authored", 0.06)),
+            ),
+            (
+                "native-active-both",
+                Translate,
+                false,
+                Some(("authored", 0.28)),
+            ),
+            ("native-active-only", BackgroundColor, true, None),
+            ("native-active-only", BackgroundColor, false, None),
+            ("native-active-only", Color, true, None),
+            ("native-active-only", Color, false, None),
+            (
+                "native-active-only",
+                Translate,
+                true,
+                Some(("authored", 0.06)),
+            ),
+            ("native-active-only", Translate, false, platform_out),
+            (
+                "native-active-none-release",
+                Translate,
+                true,
+                Some(("authored", 0.06)),
+            ),
+            ("native-active-none-release", Translate, false, None),
+            ("active-dyn", Translate, true, Some(("authored", 0.06))),
+            ("active-dyn", Translate, false, Some(("authored", 0.28))),
+        ] {
+            assert_eq!(
+                timed_on(&h, test_id, property, down, Platform::Linux),
+                expected,
+                "{test_id} {property:?} down={down}"
+            );
+        }
+
+        // Windows and Android share `timing()`: `:active` list alone enters on
+        // its curve and releases on each platform's own row.
+        for (p, release) in [
+            (Platform::Windows, Some(("platform", 0.2))),
+            (Platform::Android, Some(("platform", 0.0))),
+        ] {
+            for test_id in ["active-only", "native-active-only"] {
+                assert_eq!(
+                    timed_on(&h, test_id, Translate, true, p),
+                    Some(("authored", 0.06)),
+                    "{test_id} in"
+                );
+                assert_eq!(
+                    timed_on(&h, test_id, Translate, false, p),
+                    release,
+                    "{test_id} out"
+                );
+            }
+        }
+
+        // An invalid computed `:active transition` leaves the row written but
+        // unset, so press-in lands at once rather than falling back to the
+        // node's list; clearing it to `none` falls back to the node's list.
+        let dyn_id = h
+            .kernel()
+            .node_by_key(h.kernel().find_by_test_id("active-dyn")[0])
+            .unwrap()
+            .id;
+        assert_eq!(h.dispatch_at(dyn_id, exact_runner::Event::Press, 0.), None);
+        assert_eq!(
+            timed_on(&h, "active-dyn", Translate, true, Platform::Linux),
+            None
+        );
+        assert_eq!(
+            timed_on(&h, "active-dyn", Translate, false, Platform::Linux),
+            Some(("authored", 0.28))
+        );
+        let go_id = h
+            .kernel()
+            .node_by_key(h.kernel().find_by_test_id("unwritten")[0])
+            .unwrap()
+            .id;
+        assert_eq!(h.dispatch_at(go_id, exact_runner::Event::Press, 0.), None);
+        assert_eq!(
+            timed_on(&h, "active-dyn", Translate, true, Platform::Linux),
+            Some(("authored", 0.28))
+        );
     }
 
     #[test]
@@ -979,23 +1197,23 @@ mod tests {
         };
         let linux_in = run(Platform::Linux, Property::Scale, true).unwrap();
         let linux_out = run(Platform::Linux, Property::Scale, false).unwrap();
-        assert_eq!(linux_in.end_time(), 0.05);
-        assert_eq!(linux_out.end_time(), 0.2);
-        assert!((linux_in.value(0.025) - 0.7713).abs() < 0.001);
-        assert!((linux_out.value(0.1) - 0.2287).abs() < 0.001);
+        assert_eq!(linux_in.end_ms(), 50.);
+        assert_eq!(linux_out.end_ms(), 200.);
+        assert!((linux_in.value(25.) - 0.7713).abs() < 0.001);
+        assert!((linux_out.value(100.) - 0.2287).abs() < 0.001);
 
         let windows = Platform::Windows;
         let brush = run(windows, Property::BackgroundColor, true).unwrap();
-        assert_eq!(brush.end_time(), 0.083);
-        assert_eq!(brush.value(0.0415), 0.5);
+        assert_eq!(brush.end_ms(), 83.);
+        assert_eq!(brush.value(41.5), 0.5);
         assert!(run(windows, Property::Color, true).is_none());
         let tilt_in = run(windows, Property::Translate, true).unwrap();
-        assert_eq!(tilt_in.value(0.009), 0.);
-        assert_eq!(tilt_in.value(0.01), 1.);
+        assert_eq!(tilt_in.value(9.), 0.);
+        assert_eq!(tilt_in.value(10.), 1.);
         let tilt_out = run(windows, Property::Opacity, false).unwrap();
-        assert_eq!(tilt_out.value(0.149), 1.);
-        assert!((tilt_out.value(0.25) - 0.3884).abs() < 0.001);
-        assert_eq!(tilt_out.value(0.351), 0.);
+        assert_eq!(tilt_out.value(149.), 1.);
+        assert!((tilt_out.value(250.) - 0.3884).abs() < 0.001);
+        assert_eq!(tilt_out.value(351.), 0.);
     }
 
     #[test]

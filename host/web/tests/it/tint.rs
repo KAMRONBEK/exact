@@ -297,8 +297,8 @@ fn image_positions_use_the_nodes_own_value_and_the_browser_environment() {
 "##));
     }
     for attrs in [
-        r##"object-position="env(-exact-layout-margins-inset-left, 90px) top" -exact-tint-color="#ff0000""##,
-        r#"object-position="env(-exact-layout-margins-inset-left, 90px) top""#,
+        r##"object-position="env(safe-area-inset-left, 90px) top" -exact-tint-color="#ff0000""##,
+        r#"object-position="env(safe-area-inset-left, 90px) top""#,
         "",
     ] {
         source.push_str(&format!(

@@ -732,6 +732,7 @@ impl PlanBuilder {
             body,
             owner: None,
             unsettled: false,
+            cached: false,
         });
         DerivesId(self.plan.derives.len() as u32 - 1)
     }
@@ -740,6 +741,16 @@ impl PlanBuilder {
     pub fn set_derive_unsettled(&mut self, id: DerivesId, owner: Option<ArmsId>) {
         let row = &mut self.plan.derives[id.0 as usize];
         row.unsettled = true;
+        row.cached = false;
+        row.owner = owner;
+    }
+
+    /// Mark a child derive row that evaluates lazily once per instance in its owner's frame
+    /// and caches its result until an input it reads changes (LLP 1017.000, expo/exact#2783).
+    pub fn set_derive_cached(&mut self, id: DerivesId, owner: Option<ArmsId>) {
+        let row = &mut self.plan.derives[id.0 as usize];
+        row.unsettled = true;
+        row.cached = true;
         row.owner = owner;
     }
 
@@ -1055,6 +1066,15 @@ impl PlanBuilder {
         id
     }
 
+    /// A gated or keyed one-shot timer whose delay is evaluated at arming time (LLP 1092 D8).
+    pub fn computed_after(&mut self, action: ActionsId, delay: Code) -> TimersId {
+        let id = self.timer_row(0, action, true, false);
+        let row = &mut self.plan.timers[id.0 as usize];
+        row.computed_delay = true;
+        row.delay = delay;
+        id
+    }
+
     fn timer_row(
         &mut self,
         interval_ms: u32,
@@ -1080,6 +1100,8 @@ impl PlanBuilder {
             gate: always,
             keyed: false,
             key: always,
+            computed_delay: false,
+            delay: always,
         });
         TimersId(self.plan.timers.len() as u32 - 1)
     }

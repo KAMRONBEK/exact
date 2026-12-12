@@ -1,0 +1,49 @@
+// EventRecordsIOSTests (#2778): what UIKit's bars show in place of authored controls, which the
+// agent's chrome paints in the page: a header button's pull-down of plain buttons, a bottom
+// toolbar, the root tabs and a sheet's header.
+routes nav
+  tab home "/"
+  tab other "/other"
+
+component EventRecordsBars
+  state presses = 0
+  action bump
+    presses = presses + 1
+  action pick(name: string)
+    nav = select(nav, name)
+  action invite
+    showModal("invite")
+  view
+    main navigationKey=`${top(nav).id}` width="100%" height="100%" display="flex" flex-direction="column"
+      column flex=1 min-height=0 position="relative"
+        for tab in nav.tabs key=tab.name
+          column role="tabpanel" id=`panel-${tab.name}` position="absolute" inset=0
+            for e in tab.stack key=e.id
+              column navigationKey=`${e.id}` position="absolute" inset=0
+                header
+                  text (tab.name == "home" ? "Home" : "Other") role="heading" aria-level=2
+                  button testId=`sort-${tab.name}` popovertarget=`sort-${tab.name}-menu`
+                    text "Sort"
+                scroll flex=1 min-height=0
+                  button testId=`page-${tab.name}` press=invite
+                    text `Invite ${presses}`
+                  column id=`sort-${tab.name}-menu` testId=`sort-${tab.name}-menu` popover="auto" aria-label="Sort by"
+                    button testId=`by-name-${tab.name}` press=bump
+                      text "Name"
+                    button press=bump
+                      text "Date"
+                row role="toolbar" toolbarPlacement="bottom"
+                  button testId=`tool-${tab.name}` press=bump
+                    text "Tool"
+      row role="tablist"
+        for tab in nav.tabs key=tab.name
+          button role="tab" aria-controls=`panel-${tab.name}` aria-selected=(nav.tab == tab.name) press=pick(tab.name) testId=`tab-${tab.name}`
+            text (tab.name == "home" ? "Home" : "Other")
+      dialog id="invite" testId="invite"
+        header
+          button commandfor="invite" command="close" testId="cancel"
+            text "Cancel"
+          text "Invite people" role="heading"
+          button testId="send" press=bump
+            text "Send"
+        text "Who?"

@@ -166,4 +166,42 @@ fn an_owner_roots_negative_inset_is_cleared_as_uikit_applied_it() {
     );
     lay_out(&mut k);
     assert_eq!(clear(&k), 42.0, "the band the floor kept, then the padding");
+
+    // A filling scroller inside 2 also sees UIKit's floored root effect in `area::walk` and
+    // `scroll_terms` (not the unfloored -50 CSS write).
+    let mut ops = create(3..=3);
+    ops.push(style(
+        2,
+        vec![],
+        &[
+            (StyleId::SafeAreaIgnore, "none"),
+            (StyleId::Display, "flex"),
+            (StyleId::FlexDirection, "column"),
+            (StyleId::Height, "100%"),
+            (StyleId::AdditionalSafeAreaTop, "-50"),
+        ],
+    ));
+    ops.push(style(
+        3,
+        vec![],
+        &[(StyleId::OverflowY, "scroll"), (StyleId::FlexGrow, "1")],
+    ));
+    ops.push(children(1, &[2]));
+    ops.push(children(2, &[3]));
+    let mut k = owner(390.0, 844.0, ops);
+    k.set_owner_band(2, band, &[]).unwrap();
+    lay_out(&mut k);
+    let before = k.scroll_terms(k.arena.key(slot(&k, 3))).unwrap();
+    assert_eq!((before.reach[0], before.reserved[0]), (0.0, Some(0.0)));
+    assert!(
+        k.set_owner_band(2, band, &[floored]).unwrap(),
+        "floored root effect invalidates owner band when effective_reserved changes"
+    );
+    lay_out(&mut k);
+    let after = k.scroll_terms(k.arena.key(slot(&k, 3))).unwrap();
+    assert_eq!(
+        (after.reach[0], after.reserved[0]),
+        (34.0, None),
+        "floored root effect restores live band reach (34) and drops the stale 0 override"
+    );
 }

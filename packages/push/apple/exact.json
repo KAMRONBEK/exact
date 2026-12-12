@@ -1,6 +1,6 @@
 {
   "kind": "implementation",
-  "implements": "@exact/push@^1.0",
+  "implements": "@exact/push@^1.1",
   "platform": "apple",
   "targets": [
     "ios",

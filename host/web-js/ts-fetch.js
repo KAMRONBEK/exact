@@ -21,23 +21,10 @@ export function fetch(input, options) {
   return fetchReply(fetchInCall(input, options), call);
 }
 export function fetchReply(promise, call = currentContext()) {
-  return owned(promise).then(responseFor, error => {
+  return owned(promise).then(undefined, error => {
     if (globalThis.__exactRender && error?.renderDeferred) return answering.refuseFetch(error.message, call, error.unavailable);
     throw error;
   });
-}
-// A response's body reads and clones in the module's promise domain, without changing the page's Response prototype:
-// the four Hermes's Response has (js/src/binary.js).
-export function responseFor(response) {
-  if (response instanceof Response) for (const name of ['arrayBuffer', 'json', 'text', 'blob', 'bytes', 'clone']) {
-    const read = response[name];
-    if (typeof read !== 'function') continue;
-    response[name] = function (...args) {
-      const value = read.apply(this, args);
-      return name == 'clone' ? responseFor(value) : AnswerPromise.resolve(value);
-    };
-  }
-  return response;
 }
 function fetchInCall(input, options) {
   try { input = fetchTarget(input, options); } catch (error) { return Promise.reject(error); }
@@ -50,6 +37,9 @@ function fetchInCall(input, options) {
   }
   // Checked before any path, a mutation's captured fetch included (LLP 1016.000 D8).
   if (STREAM_REFUSAL && options?.exactStream !== undefined) return Promise.reject(new TypeError(STREAM_REFUSAL));
+  // Its `keepalive` and the body that goes with it, read once and checked now (admission.js `keepaliveOf`).
+  let kept;
+  try { kept = fetchTarget.keepaliveOf(input, options); } catch (error) { return Promise.reject(error); }
   if (options?.exactLongPoll !== undefined && options.exactStream === undefined)
     return Promise.reject(new TypeError('exactLongPoll asks again for an answer that keeps coming: give exactStream too'));
   const upload = options?.exactUploadProgress; // LLP 1016.000 D10
@@ -87,15 +77,15 @@ function fetchInCall(input, options) {
       protocols = socketProtocols(offered, options.exactStream !== undefined && /^wss?:/i.test(input instanceof Request ? input.url : String(input)));
   } catch (e) { return Promise.reject(e); }
   // A stream counts by its own rule (D5), never here.
-  if (options?.exactStream !== undefined) return fetchNow(input, options, protocols);
+  if (options?.exactStream !== undefined) return fetchNow(input, options, protocols, undefined, 0, kept);
   // In a render a body from a file or to one is storage, refused there (ts-body-from.js): it is no work to count.
-  if (globalThis.__exactRender && (options?.exactBodyFrom !== undefined || options?.exactBodyTo !== undefined)) return fetchNow(input, options);
+  if (globalThis.__exactRender && (options?.exactBodyFrom !== undefined || options?.exactBodyTo !== undefined)) return fetchNow(input, options, undefined, undefined, 0, kept);
   // An upload or a download to a file is never held (Request::is_held).
   const kind = held && options.exactBodyFrom === undefined && options.exactBodyTo === undefined ? 'held' : 'plain';
-  const owner = answering.call ?? currentContext();
-  const wait = answering.call ? { call: answering.call, kind } : { call: owner, loose: answering.loose };
+  const call = answerOwner(), owner = answering.call ?? currentContext();
+  const wait = call ? { call, kind } : { call: owner, loose: answering.loose };
   if (kind !== 'held' && owner && !letGo(owner)) wait.keep = owner;
-  return counting(kind, () => fetchNow(input, options, protocols, wait), false, wait);
+  return counting(kind, () => fetchNow(input, options, protocols, wait, 0, kept), false, wait);
 }
 /** Work an answer awaits that is no held fetch (a fetch, `crypto.subtle`, `native.later`, a kept key): counted on
  * its answer (`call.plain`), so the answer is never held while it is out (LLP 1016.000 D9). */
@@ -106,11 +96,11 @@ let RenderIO = 0;
 export const unfinishedIO = () => RenderIO > 0;
 function counting(kind, start, background, wait) {
   if (globalThis.__exactRender) RenderIO++;
-  const call = answering.call;
+  const call = answerOwner();
   // The hook that counted the start counts the end, so the two always pair.
   const loose = answering.loose;
   const end = () => {
-    if (globalThis.__exactRender) RenderIO--;
+    if (globalThis.__exactRender) { RenderIO--; answering.onSettle?.(); }
     // A let-go call whose admitted effectful fetch outlives it keeps running as module work (LLP 1146 D2).
     if (wait?.effects && letGo(wait.keep)) wait.keep.kept = true;
     if (call) { call[kind]--; if (kind === 'held') answering.heldReply(call); call.recount?.(); } else loose(-1);
@@ -120,10 +110,11 @@ function counting(kind, start, background, wait) {
   try { out = start(); } catch (e) { end(); throw e; }
   return owned(AnswerPromise.resolve(out).finally(end), background);
 }
-function fetchNow(input, options, protocols, wait, seq = 0) {
+function fetchNow(input, options, protocols, wait, seq = 0, kept = undefined) {
   if (overlaying.on) return Promise.reject(inOverlay('fetch()'));
   // A mapper makes no fetch (D7), in any turn of its call.
-  if (answering.mapper || answering.mapperCall) return Promise.reject(new Error(answering.mapper ? "fetch() is unavailable in a socket's mapper: it answers each frame now" : "fetch() is unavailable in a stream's mapper: fetch in the answer that opens the stream"));
+  const mapped = mapperRefusal();
+  if (mapped) return Promise.reject(mapped);
   const issueSeq = seq || (signalDeadline.seq?.() ?? 0);
   const call = answering.call, lease = (call ?? answering.promiseCall)?.lease;
   if (call?.mutation) {
@@ -139,7 +130,7 @@ function fetchNow(input, options, protocols, wait, seq = 0) {
       // The request is the one `fetch` was given: what it reads of its options is read now, as a mutation's always is.
       let target, init;
       try {
-        init = options?.exactBodyFrom === undefined && options?.exactBodyTo === undefined ? captured(options) : held(options);
+        init = options?.exactBodyFrom === undefined && options?.exactBodyTo === undefined ? captured(options, kept) : held(options, kept);
         // A `Request` is copied: its headers can change and its body be read meanwhile. The signal stays the one
         // given, since a copy's is another, whose `AbortSignal.timeout` deadline `signalDeadline` does not know.
         // One whose body was read or is held by a reader cannot be copied. It is a request only when the options
@@ -148,7 +139,8 @@ function fetchNow(input, options, protocols, wait, seq = 0) {
         // wait (LLP 1016.000, the amendment of 2026-11-12): with `exactBodyFrom` or `exactBodyTo`, that fetch
         // looks at a reader's hold only after its file work, and takes no `body` its options inherit.
         if (input instanceof Request) {
-          init = Object.assign(init ?? {}, init?.signal === undefined ? { signal: input.signal } : null);
+          init = Object.assign(init ?? {}, init?.signal === undefined ? { signal: input.signal } : null,
+            init?.keepalive === undefined && input.keepalive ? { keepalive: true } : null);
           if (!input.bodyUsed && !input.body?.locked) target = input.clone();
           else if (init.body == null) throw new FetchError('Network', 'fetch(): the Request\'s body was read or is locked');
           else { target = input; if (init.headers === undefined) init.headers = new Headers(input.headers); }
@@ -163,7 +155,7 @@ function fetchNow(input, options, protocols, wait, seq = 0) {
     // a body from a file is read after its source returns, and checks then.
     if (answering.sockets && options?.exactStream === undefined && options?.exactBodyFrom === undefined && options?.exactBodyTo === undefined) {
       let target, init;
-      try { target = input instanceof Request ? input : String(input); init = captured(options); } catch (e) { return Promise.reject(e); }
+      try { target = input instanceof Request ? input : String(input); init = captured(options, kept); } catch (e) { return Promise.reject(e); }
       return Promise.resolve().then(() => {
         if (call.socketConflict) throw new Error(SOCKET_AND_FETCH);
         arming(lease, target, init);
@@ -171,9 +163,9 @@ function fetchNow(input, options, protocols, wait, seq = 0) {
         return asCall(call, () => fetchWith(tsGrantSet, target, init, null, undefined, undefined, call.origin, false, call.forced, wait, issueSeq));
       });
     }
-    return armed(lease, input, options) ?? fetchOf(input, options, call, protocols, wait, issueSeq);
+    return armed(lease, input, options) ?? fetchOf(input, options, call, protocols, wait, issueSeq, kept);
   }
-  return armed(lease, input, options) ?? fetchOf(input, options, call, protocols, wait, issueSeq);
+  return armed(lease, input, options) ?? fetchOf(input, options, call, protocols, wait, issueSeq, kept);
 }
 // A request with effects arms its answer's lease's recovery as it goes, once its own options are checked, as the
 // native prelude's `fetch` arms it (LLP 1146 D5); `armed` answers the rejection of a request refused here or of a
@@ -188,13 +180,18 @@ function armed(lease, input, options) {
   try { arming(lease, input, options); } catch (e) { return Promise.reject(e); }
 }
 // What `fetch` reads of its options, read now (inherited ones too), with
-// the headers and a body that can change copied.
+// the headers and a body that can change copied. `kept`: `keepaliveOf`'s answer, whose reads are not made again.
 const OPTIONS = ['method', 'headers', 'body', 'redirect', 'signal', 'mode', 'credentials', 'cache', 'referrer',
   'referrerPolicy', 'integrity', 'keepalive', 'priority', 'exactTimeout', 'exactIndependentHttp'];
-function captured(options) {
+function captured(options, kept) {
   if (options == null) return options;
   const init = {};
-  for (const key of OPTIONS) { const value = options[key]; if (value !== undefined) init[key] = value; }
+  for (const key of OPTIONS) {
+    if (kept !== undefined && (key === 'keepalive' || key === 'body' && kept)) continue;
+    const value = options[key]; if (value !== undefined) init[key] = value;
+  }
+  if (kept != null) init.keepalive = !!kept;
+  if (kept?.body !== undefined) init.body = kept.body;
   if (init.headers !== undefined) init.headers = new Headers(init.headers);
   const body = init.body;
   if (body instanceof ArrayBuffer) init.body = body.slice(0);
@@ -205,10 +202,13 @@ function captured(options) {
 }
 // What a file's fetch reads of its options when it is called (`fetchOf`), read now: its own fields stay own and
 // the inherited ones inherited, as the check of a file's request tells them apart.
-const INHERITED = ['exactBodyFrom', 'exactBodyTo', 'exactIndependentHttp', 'method', 'body', 'exactStream', 'signal', 'exactTimeout', 'cache'];
-function held(options) {
-  const own = ownWithout(options, []), inherited = {};
-  for (const key of [...INHERITED, 'redirect']) if (!Object.hasOwn(own, key)) inherited[key] = options[key];
+const INHERITED = ['exactBodyFrom', 'exactBodyTo', 'exactIndependentHttp', 'method', 'body', 'exactStream', 'signal', 'exactTimeout', 'cache', 'keepalive'];
+function held(options, kept) {
+  const own = ownWithout(options, kept !== undefined ? ['keepalive'] : []), inherited = {};
+  for (const key of [...INHERITED, 'redirect']) {
+    if (key === 'keepalive' && kept !== undefined) { if (kept !== null) inherited.keepalive = !!kept; continue; }
+    if (!Object.hasOwn(own, key)) inherited[key] = options[key];
+  }
   return Object.assign(Object.create(inherited), own);
 }
 // The origin a fetch carries (LLP 1133.036 D6, LLP 1133.002 D12): on the full runtime, the least privileged cause
@@ -226,8 +226,8 @@ export const fetchOrigin = () => {
   if (dataCause) return dataCause().origin;
   return activeCall()?.origin ?? 'app';
 };
-function fetchOf(input, options, call, protocols, wait, seq = 0) {
-  if (options?.exactStream === undefined && options?.exactBodyFrom === undefined && options?.exactBodyTo === undefined) return fetchWith(tsGrantSet, input, options, null, undefined, undefined, fetchOrigin(), false, !!activeCall()?.forced, wait, seq);
+function fetchOf(input, options, call, protocols, wait, seq = 0, kept = undefined) {
+  if (options?.exactStream === undefined && options?.exactBodyFrom === undefined && options?.exactBodyTo === undefined) return fetchWith(tsGrantSet, input, options, null, undefined, undefined, fetchOrigin(), false, !!activeCall()?.forced, wait, seq, kept);
   if (options.exactStream !== undefined && options.exactBodyTo !== undefined) return Promise.reject(new TypeError("exactBodyTo: a stream's body is its messages, not a file"));
   let redirect;
   try { redirect = redirectOf(input, options); } catch (e) { return Promise.reject(e); }
@@ -235,9 +235,12 @@ function fetchOf(input, options, call, protocols, wait, seq = 0) {
     let init, ms, signal;
     try {
       // Keep inherited validation fields inherited, but take their values now.
-      const own = ownWithout(options, ['redirect', 'exactPreload', 'exactPrefetch']);
+      const own = ownWithout(options, ['redirect', 'exactPreload', 'exactPrefetch', ...(kept !== undefined ? ['keepalive'] : [])]);
       const inherited = {};
-      for (const key of INHERITED) if (!Object.hasOwn(own, key)) inherited[key] = options[key];
+      for (const key of INHERITED) {
+        if (key === 'keepalive' && kept !== undefined) { if (kept !== null) inherited.keepalive = !!kept; continue; }
+        if (!Object.hasOwn(own, key)) inherited[key] = options[key];
+      }
       init = Object.assign(Object.create(inherited), own);
       ms = init.exactTimeout;
       if (ms !== undefined && (!Number.isInteger(ms) || ms < 1 || ms > 3600000)) throw new TypeError('exactTimeout must be an integer number of milliseconds from 1 to 3600000');
@@ -281,13 +284,23 @@ export const files = { appId: null };
 // synchronous part, and the bundle's async helper puts it back at each step of an async function the call made
 // (ts-data.js `__exact_async_context`), as Hermes's prelude carries a mapper's `currentCall`.
 export const answering = { call: null, untraced: new Set(), sockets: false, mapper: null, mapperCall: null, loose: () => {}, heldReply: () => {}, ordinary, page: null, entropy: null, random: null, randomInit: null, epoch: null, onClockRead: null, moduleClock: false, moduleEntropy: false, later: null }; // the hooks: held.js's, set by the page's entry; `ordinary` for ts-data.js; `page`, the runtime's clock, journal, `drive` and `time`, set by ts-data.js
-// Entropy in a promise reaction belongs to its pending call. The page keeps its own Promise and prototype.
+// Entropy and answer ownership in a promise reaction belong to its pending call.
 // Storage delivered after an answer ends belongs to background work (LLP 1097 D2), and so does a promise that
 // follows it or that background work settles (a combinator over storage), as a Hermes drain runs both in the
 // background's turn. A let-go fetch's plain reactions have no answer (LLP 1146 D2); its async steps restore their
 // own. Neither grants sockets or watches.
 const backgroundCall = {};
 const currentContext = () => answering.promiseCall ?? answering.mapperCall ?? answering.call;
+const answerOwner = () => { const c = answering.call ?? answering.promiseCall; return c && c !== backgroundCall && !c.mapper ? c : null; };
+export const mapperRefusal = () => answering.mapper || answering.mapperCall || answering.promiseCall?.mapper
+  ? new Error(`fetch() is unavailable in a ${answering.mapper ? "socket's mapper: it answers each frame now" : "stream's mapper: fetch in the answer that opens the stream"}`) : null;
+const prevThen = Promise.prototype.then, rawThen = prevThen._r ?? prevThen;
+export const onRaw = (p, f) => rawThen.call(Promise.resolve(p), f, f);
+const wrap = (at, f) => typeof f == 'function' ? v => asCall(at === backgroundCall || !letGo(at) ? at : null, () => f(v), 'promiseCall') : f;
+Promise.prototype.then = Object.assign(function then(y, n) {
+  const at = (typeof y == 'function' || typeof n == 'function') && currentContext();
+  return at ? rawThen.call(this, wrap(at, y), wrap(at, n)) : prevThen.call(this, y, n);
+}, { _r: rawThen });
 class AnswerPromise extends Promise {
   constructor(run) {
     const own = {}, mark = settle => value => { own.bg ??= currentContext() === backgroundCall; settle(value); };
@@ -305,16 +318,41 @@ class AnswerPromise extends Promise {
     let out;
     const step = (run, pass) => value => asCall((out.own.bg ||= this.own.bg) && (!at || at.settled) ? backgroundCall : at && !letGo(at) ? at : null,
       () => typeof run == 'function' ? run(value) : pass(value), 'promiseCall');
-    return out = super.then(step(yes, value => value), step(no, error => { throw error; }));
+    return out = rawThen.call(this, step(yes, value => value), step(no, error => { throw error; }));
   }
 }
 export { AnswerPromise as Promise };
 // `promise` in the module's domain; `background`: storage, which background work owns once its answer has ended.
 export const owned = (promise, background) => { promise = AnswerPromise.resolve(promise); promise.own.bg ||= background; return promise; };
-// The page's Response, whose bodies the module reads in its own promise domain.
-const ModuleResponse = new Proxy(Response, {
-  construct: (T, args, to) => responseFor(Reflect.construct(T, args, to)),
-  get: (T, name) => typeof T[name] == 'function' ? (...args) => responseFor(T[name](...args)) : T[name],
+const ModuleResponse = Response;
+// The page's Request, recording how many bytes the body of each one it makes sends, a clone's too (admission.js
+// `requestBodies`), so that a keepalive fetch of one is checked before it goes. Its init's body is read once, and sent
+// as measured (admission.js `sentBody`).
+const PageRequest = globalThis.Request;
+function sized(request, bytes) {
+  const { requestBodies } = fetchTarget, clone = request.clone;
+  requestBodies.set(request, bytes);
+  // The clone is of `this`, which need not be `request`: it takes `this`'s size, and none if `this` has none.
+  Object.defineProperty(request, 'clone', { value: { clone() {
+    const copy = clone.call(this);
+    return requestBodies.has(this) ? sized(copy, requestBodies.get(this)) : copy;
+  } }.clone, writable: true, configurable: true });
+  return request;
+}
+const ModuleRequest = PageRequest && new Proxy(PageRequest, {
+  construct(T, args, to) {
+    const [input, init] = args, { requestBodies } = fetchTarget;
+    let made = input instanceof PageRequest && requestBodies.has(input), bytes = made ? requestBodies.get(input) : undefined;
+    if (init !== null && (typeof init === 'object' || typeof init === 'function')) {
+      const given = init.body, sent = given == null ? null : fetchTarget.sentBody(given), body = sent ? sent.body : given;
+      if (sent) { made = true; bytes = sent.bytes; }
+      // Its other members are read from the init itself, which may be a Request whose getters need it as `this`. The
+      // proxy's target is a fresh object, since a proxy may not answer a frozen target's own `body` with another value.
+      args = [input, new Proxy({}, { get: (_, key) => key === 'body' ? body : Reflect.get(init, key) }), ...args.slice(2)];
+    }
+    const request = Reflect.construct(T, args, to === ModuleRequest ? T : to);
+    return made && request.body != null ? sized(request, bytes) : request;
+  },
 });
 function stream(input, init, redirect, protocols) {
   const call = answering.call;
@@ -583,13 +621,12 @@ function nextRandom() {
   if (overlaying.on) throw inOverlay('Math.random()');
   answering.moduleEntropy = true;
   globalThis.__exactAmbientEntropy?.();
-  const stream = answering.page ? answering.random : answering.randomInit;
-  if (stream) {
-    if (!stream.said) {
-      stream.said = true;
-      answering.page?.journal.push(`crypto: the driver seeds this launch's randomness (seed ${stream.seed}), so each launch at that seed draws the same bytes; --seed <n> draws others (LLP 1069.005 D2b)`);
+  if (!globalThis.__exactProduction) {
+    const stream = answering.page ? answering.random : answering.randomInit;
+    if (stream) {
+      noteSeed(stream);
+      return randomFloat(stream(7));
     }
-    return randomFloat(stream(7));
   }
   const b = new Uint8Array(7);
   globalThis.crypto.getRandomValues(b);
@@ -658,7 +695,7 @@ const formatUuid = b => {
 };
 let pageProcessId;
 function currentProcessId() {
-  if (answering.processStream) return answering.processId ??= formatUuid(answering.processStream(16));
+  if (!globalThis.__exactProduction && answering.processStream) return answering.processId ??= formatUuid(answering.processStream(16));
   if (!pageProcessId) {
     pageProcessId = globalThis.__exactProcessId ??= (typeof globalThis.crypto?.randomUUID === 'function'
       ? globalThis.crypto.randomUUID()
@@ -669,8 +706,11 @@ function currentProcessId() {
 const guarded = {
   exactHost() { answerOnly('exactHost()'); return 'web'; },
   exactProcess() {
-    answerOnly('exactProcess()');
-    if (globalThis.__exactRender) throw Object.assign(new Error('exactProcess() is unavailable during render'), { code: 'bake', renderDeferred: true, unavailable: 'process identity' });
+    const call = answerOnly('exactProcess()');
+    if (globalThis.__exactRender) {
+      call.fact = true;
+      throw Object.assign(new Error('exactProcess() is unavailable during render'), { code: 'bake', renderDeferred: true, unavailable: 'process identity' });
+    }
     return Object.freeze({ id: currentProcessId() });
   },
   Date: GuardedDate, Math: GuardedMath, Function: NoFunction, eval: noEval, process: minimalProcess,
@@ -688,7 +728,7 @@ const guarded = {
     yield: () => owned(overlaying.on ? Promise.reject(inOverlay('scheduler.yield()')) : pageYield()),
     postTask() { throw new Error('scheduler.postTask() is unavailable in data sources; split long work with await scheduler.yield()'); },
   }),
-  Promise: AnswerPromise, Response: ModuleResponse,
+  Promise: AnswerPromise, Response: ModuleResponse, Request: ModuleRequest,
   queueMicrotask(callback) {
     const call = currentContext();
     // The page's own refuses what is no function.
@@ -708,13 +748,16 @@ const guarded = {
     getRandomValues: a => {
       answerOnly('crypto.getRandomValues()');
       // The browser's call checks the view and its quota, as it always does.
-      const filled = globalThis.crypto.getRandomValues(a), bytes = seeded(filled.byteLength);
-      if (bytes) new Uint8Array(filled.buffer, filled.byteOffset, filled.byteLength).set(bytes);
+      const filled = globalThis.crypto.getRandomValues(a);
+      if (!globalThis.__exactProduction) {
+        const bytes = seeded(filled.byteLength);
+        if (bytes) new Uint8Array(filled.buffer, filled.byteOffset, filled.byteLength).set(bytes);
+      }
       return filled;
     },
     randomUUID: () => {
       answerOnly('crypto.randomUUID()');
-      const b = seeded(16);
+      const b = !globalThis.__exactProduction ? seeded(16) : null;
       if (!b) return globalThis.crypto.randomUUID();
       // The v4 bits and text of js/src/crypto.js `formatUuid`: one seed draws one id on every host.
       return formatUuid(b);
@@ -726,6 +769,12 @@ function answerOnly(api) {
   if (!call || call.settled || (letGo(call) && !call.kept))
     // ts-data.js sets `page` once the app's module has run, as Hermes's prelude ends `initializing` at its first call.
     throw new Error(`${api} is unavailable ${answering.page ? 'outside an answer' : 'during module initialization'}; call it inside an answer`);
+  return call;
+}
+function noteSeed(stream) {
+  if (stream.said) return;
+  stream.said = true;
+  answering.page?.journal.push(`crypto: the driver seeds this launch's randomness (seed ${stream.seed}), so each launch at that seed draws the same bytes; --seed <n> draws others (LLP 1069.005 D2b)`);
 }
 // Under the driver, the launch seed's stream (LLP 1069.005 D2b), which the page's entry sets before the first
 // answer (`answering.entropy`); null outside it. The journal says so once, at the first draw of any bytes, as a
@@ -733,16 +782,13 @@ function answerOnly(api) {
 function seeded(n) {
   const stream = answering.entropy;
   if (!stream) return null;
-  if (n > 0 && !stream.said) {
-    stream.said = true;
-    answering.page?.journal.push(`crypto: the driver seeds this launch's randomness (seed ${stream.seed}), so each launch at that seed draws the same bytes; --seed <n> draws others (LLP 1069.005 D2b)`);
-  }
+  if (n > 0) noteSeed(stream);
   return stream(n);
 }
 export const { Date, Math, Intl, setTimeout, setInterval, requestAnimationFrame, requestIdleCallback, clearTimeout, clearInterval,
   cancelAnimationFrame, cancelIdleCallback, performance, scheduler, queueMicrotask, process, crypto, exactHost, exactProcess } = guarded;
 // Not a binding of this module's own: its `fetch` keeps the page's `AbortSignal.timeout` for `exactTimeout`.
-export { GuardedAbortSignal as AbortSignal, ModuleResponse as Response };
+export { GuardedAbortSignal as AbortSignal, ModuleResponse as Response, ModuleRequest as Request };
 // By name, since no binding of this module may be named `Function` or `eval` here; a module imports `eval` under
 // another name, since no import may bind that one (host/web-js/build.mjs `scopedModule`).
 export { NoFunction as Function, noEval as eval };

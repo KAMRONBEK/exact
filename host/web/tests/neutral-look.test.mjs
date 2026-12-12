@@ -34,7 +34,7 @@ test('route header geometry is the schema\'s neutral default, its top padded by 
   const px = (name) => value(name) === 0 ? '0' : `${value(name)}px`;
   const rule = shell.match(/:where\(#exact-root [^\n{]+ > header:where\(:not\(\[data-exact-site\], \[data-exact-said~="appearance"\]\)\)\) \{([^}]+)\}/)[1];
   const declarations = Object.fromEntries([...rule.matchAll(/([\w-]+):\s*([^;]+);/g)].map((m) => [m[1], m[2]]));
-  expect(declarations).toEqual({ position: value('position'), top: px('top'), 'min-height': px('min-height'), padding: `calc(${px('padding-block')} + var(--exact-safe-area-inset-top)) ${px('padding-inline')} ${px('padding-block')}` });
+  expect(declarations).toEqual({ position: value('position'), top: px('top'), 'min-height': px('min-height'), padding: `calc(${px('padding-block')} + var(--exact-safe-area-inset-top)) max(${px('padding-inline')}, var(--exact-safe-area-inset-right)) ${px('padding-block')} max(${px('padding-inline')}, var(--exact-safe-area-inset-left))` });
   expect([...shell.matchAll(/ > header:where\(:not\(\[data-exact-site\], \[data-exact-said~="appearance"\]\)\)\) \{ padding-top: ([^;]+); \}/g)].map((m) => m[1])).toEqual([px('padding-block'), px('padding-block')]); // the bars that pad by no band: a `navigationBar="none"` route's, a browser popover's
 });
 
@@ -70,14 +70,14 @@ test('the neutral sheet\'s lengths and ratios are the metric table\'s neutral co
   const length = (name) => { const v = value.get(name); return typeof v === 'number' ? `${v}px` : v.replace(/^0\./, '.'); };
   // The properties each length is written on.
   const WHERE = {
-    'control-height': ['min-height', 'height', 'padding-inline-end', '--exact-button-floor'], 'control-height-coarse': ['min-height', 'height', '--exact-button-floor'],
+    'control-height': ['min-height', 'height', 'padding-inline-end', '--exact-button-floor', '--exact-color-size'], 'control-height-coarse': ['min-height', 'height', '--exact-button-floor', '--exact-color-size', '--exact-field-padding-block', '--exact-select-height'],
     'control-radius': ['border-radius'], 'surface-radius': ['border-radius'], 'sheet-wide-radius': ['border-radius'], 'mark-radius': ['border-radius'], 'segment-radius': ['border-radius'],
-    'control-line': ['border', 'border-top', 'border-bottom', 'border-inline-start', 'border-inline-end', 'border-block-width', 'border-inline-width', '--exact-raised', '--exact-modal', 'box-shadow'], // a list row's separator is a line in its box
+    'control-line': ['border', 'border-top', 'border-bottom', 'border-inline-start', 'border-inline-end', 'border-block-width', 'border-inline-width', '--exact-field-padding-block', '--exact-select-height', '--exact-select-line-height', '--exact-raised', '--exact-modal', 'box-shadow'], // a list row's separator is a line in its box
     'focus-ring-offset': ['outline-offset'],
-    'mark-size': ['width', 'height', 'background'], 'mark-size-coarse': ['width', 'height'],
-    'switch-width': ['width'], 'switch-height': ['height'], 'range-height': ['height'], 'range-track': ['height'], 'range-thumb-line': ['border'],
+    'mark-size': ['width', 'height', 'background'], 'mark-size-coarse': ['width', 'height', '--exact-mark-size'],
+    'switch-width': ['width', '--exact-switch-width', '--exact-switch-inline'], 'switch-height': ['height', '--exact-switch-height', '--exact-switch-offset'], 'range-height': ['height', '--exact-range-height'], 'range-track': ['height'], 'range-thumb-line': ['border'],
     'button-padding-block': ['padding-block'], 'button-padding-inline': ['padding', 'padding-inline'], 'button-padding-inline-symbol': ['padding-inline'],
-    'field-padding-block': ['padding'], 'field-padding-block-coarse': ['padding-block'], 'field-padding-inline': ['padding'],
+    'field-padding-block': ['padding'], 'field-padding-block-coarse': ['padding-block', '--exact-field-padding-block'], 'field-padding-inline': ['padding'],
     'file-padding-block': ['padding'], 'file-gap': ['margin-inline-end'],
     'segmented-padding': ['padding'], 'segment-padding-block': ['padding-block'], 'segment-padding-inline': ['padding-inline'], 'segment-height-coarse': ['min-height'],
     'segment-shadow-y': ['box-shadow'], 'segment-shadow-blur': ['box-shadow'],
@@ -113,31 +113,29 @@ test('the neutral sheet\'s lengths and ratios are the metric table\'s neutral co
     'margin-block': [`${largeTitle / 16}rem`], // a bar's level-1 title takes the large title's line
     'margin': ['.5em', '1rem', '1em', half('menu-margin', 'px')], '--exact-symbol-away': ['.5em'], '--exact-symbol-toward': ['.5em'], // a button's symbol overhangs its 1em place by half its growth (a bar item's, its 1rem place); a menu keeps half its viewport margin on each side
     '--exact-button-block-inset': ['.125em'], // a written height keeps room for a titled button's symbol's ink past its place
-    'width': ['1em'], 'height': ['1em'], // a bar item's symbol is its em square times its scale, as a button face's is
+    'width': ['1em'], 'height': ['1em'], '--exact-select-height': ['1em'], '--exact-mark-size': [`${parseFloat(value.get('mark-size-coarse')) * 16}px`], '--exact-range-height': [`${parseFloat(value.get('range-height')) * 16}px`], '--exact-switch-height': [`${parseFloat(value.get('switch-height')) * 16}px`], '--exact-switch-width': [`${parseFloat(value.get('switch-height')) * 16}px`], // a bar item's symbol is its em square; sized coarse controls hold their 16 px body floor
     'overflow-clip-margin': ['.5em'], // a generated sheet title keeps the same ink margin as a text title
     'mask': ['1em'], // a checked menu row's checkmark is drawn in its font's em square
     'padding-inline-start': ['1em'], 'margin-inline-start': ['1em'], 'top': ['.5em', half('menu-margin', 'px')], 'right': [half('menu-margin', 'px')], 'bottom': [half('menu-margin', 'px')], // a raster row reserves the mark's square and centres it vertically; clamped menus keep half their viewport margin off each edge
   };
   const lengths = (text) => [...text.matchAll(/(?<![\w.#])(\d*\.?\d+)(px|rem|em)\b/g)].map((m) => m[0]).filter((token) => parseFloat(token) !== 0);
-  const declarations = (css) => [...css.replace(/\/\*[\s\S]*?\*\//g, '').replace(/url\("[^"]*"\)/g, '').matchAll(/\{([^{}]*)\}/g)]
-    .flatMap((body) => [...body[1].matchAll(/(?:^|;)\s*([-\w]+)\s*:\s*([^;]+)/g)].map((m) => [m[1], m[2]]))
-    .concat([...css.matchAll(/@media\s+([^{}]+)\{/g)].map((m) => ['@media', m[1]]));
+  const declarations = (css) => {
+    const clean = css.replace(/\/\*[\s\S]*?\*\//g, '').replace(/url\("[^"]*"\)|"[^"]*"|'[^']*'/g, ''), stack = [], bodies = [];
+    for (const ch of clean) {
+      if (ch === '{') { if (stack.length) { const t = stack.at(-1), i = t.lastIndexOf(';'); stack[stack.length - 1] = i < 0 ? '' : t.slice(0, i + 1); } stack.push(''); }
+      else if (ch === '}') { if (stack.length) bodies.push(stack.pop()); } else if (stack.length) stack[stack.length - 1] += ch;
+    }
+    return bodies.flatMap((b) => [...b.matchAll(/(?:^|;)\s*([-\w]+)\s*:\s*([^;]+)/g)].map((m) => [m[1], m[2]])).concat([...clean.matchAll(/@media\s+([^{}]+)\{/g)].map((m) => ['@media', m[1]]));
+  };
   const census = (css, where) => {
     const allowed = new Map(), written = new Set(), stray = [];
     for (const [name, properties] of Object.entries(where)) for (const p of properties) allowed.set(p, [...(allowed.get(p) ?? []), [name, length(name)]]);
-    for (const [property, text] of declarations(css)) for (const token of lengths(text)) {
-      const of = (allowed.get(property) ?? []).filter(([, v]) => v === token);
-      for (const [name] of of) written.add(name);
-      if (!of.length && !(where === WHERE && DERIVED[property]?.includes(token))) stray.push(`${property}: ${token}`);
-    }
+    for (const [property, text] of declarations(css)) for (const token of lengths(text)) { const of = (allowed.get(property) ?? []).filter(([, v]) => v === token); of.forEach(([n]) => written.add(n)); if (!of.length && !(where === WHERE && DERIVED[property]?.includes(token))) stray.push(`${property}: ${token}`); }
     return { written, stray: [...new Set(stray)] };
   };
+  expect(declarations('.a { padding: 13px; &:hover { margin: 17px; } color: red; }')).toEqual([['margin', '17px'], ['padding', '13px'], ['color', 'red']]);
   const sheetCensus = census(neutral, WHERE);
-  expect(sheetCensus.stray).toEqual([]);
-  expect(Object.keys(WHERE).filter((name) => !sheetCensus.written.has(name))).toEqual([]);
-  expect(Object.keys(SHELL).filter((name) => !census(shell, SHELL).written.has(name))).toEqual([]);
-  // Every length row is one a sheet writes.
-  expect(rows.filter(([name, kind]) => kind === 'length' && !WHERE[name] && !SHELL[name]).map(([name]) => name)).toEqual([]);
+  expect([sheetCensus.stray, Object.keys(WHERE).filter((n) => !sheetCensus.written.has(n)), Object.keys(SHELL).filter((n) => !census(shell, SHELL).written.has(n)), rows.filter(([n, k]) => k === 'length' && !WHERE[n] && !SHELL[n]).map(([n]) => n)]).toEqual([[], [], [], []]);
 
   // The ratios: how each is spelled where the sheet writes it (the shell's sheet for a select's own line).
   const percent = (name) => `${Math.round(value.get(name) * 100)}%`, alpha = (name) => String(value.get(name)).replace(/^0\./, '.');

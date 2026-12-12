@@ -41,6 +41,8 @@ pub(crate) struct PaintedField {
     pub(crate) scroll_max: (f32, f32),
     pub(super) transform: Transform,
     decorations: Option<Rc<FieldDecorations>>,
+    #[cfg(windows)]
+    pub(crate) windows_hosted: bool,
 }
 
 /// The kernel measures an editable value with its whitespace preserved.
@@ -77,54 +79,181 @@ impl PaintedField {
             })
     }
 
-    /// The field layout an action can read before the next paint, including from a resize handler.
-    pub(crate) fn textarea_scroll_size(
+    fn single_line_scroll_max(
+        spec: &Spec,
+        paragraph: &Paragraph,
+        geometry: &Geometry,
+        value: &str,
+        content: (f32, f32),
+    ) -> ((f32, f32), f32) {
+        if spec.direction == exact_kernel::Direction::Rtl {
+            let left_at = |width| line_left(spec.align, spec.direction, content.0, width);
+            let x = if value.is_empty() {
+                left_at(spec.text_indent)
+            } else {
+                left_at(paragraph.width)
+            };
+            // RTL trailing spaces can lie left of the paragraph's origin.
+            let (left, right) = geometry.horizontal_bounds();
+            let inset = (x + right + 1. - content.0).max(0.);
+            (
+                (
+                    (inset - x - left).max(0.),
+                    (paragraph.height - content.1).max(0.),
+                ),
+                inset,
+            )
+        } else {
+            (
+                (
+                    (paragraph.width + 1. - content.0).max(0.),
+                    (paragraph.height - content.1).max(0.),
+                ),
+                0.,
+            )
+        }
+    }
+
+    /// The field's scroll range and whether horizontal offsets measure from the
+    /// right edge (an RTL single-line input), usable before the next paint,
+    /// including from a resize handler or after an uncontrolled edit.
+    pub(crate) fn field_scroll_size(
         previous: Option<&Self>,
         text: &mut TextEngine,
         kernel: &exact_kernel::Kernel,
         node: &NodeRef<'_>,
-    ) -> (f32, f32) {
+        active_value: Option<&str>,
+    ) -> ((f32, f32), bool) {
+        let multiline = node.props.str(PropId::SemanticTag) == Some("textarea");
+        let masked = !multiline && node.props.str(PropId::Type) == Some("password");
         let content = Self::editor_size(kernel, node);
-        let stamp = node.paragraph_stamp();
-        let prior = previous.map(|field| field.paragraph.as_ref());
-        let prior_decorations = previous.and_then(|field| field.decorations.as_ref());
-        let previous = previous.filter(|f| {
-            f.stamp
-                .as_ref()
-                .zip(stamp.as_ref())
-                .is_some_and(|(a, b)| a.same_metrics(b))
-        });
-        if let Some(field) = previous.filter(|f| (f.content.2, f.content.3) == content) {
-            return field.scroll_max;
-        }
-        if let Some(field) =
-            previous.filter(|f| f.content.2 == content.0 || !f.spec.white_space.model().wraps())
-        {
-            return field.paragraph.textarea_scroll_max(&field.value, content);
-        }
-        let value = previous
-            .map(|field| Cow::Borrowed(field.value.as_str()))
+        let value = active_value
+            .map(Cow::Borrowed)
             .unwrap_or_else(|| exact_kernel::control::bound_field_value(node.props));
         let value = value.as_ref();
-        let shown = if value.is_empty() {
+        let stamp = node.paragraph_stamp();
+        let prior = previous
+            .filter(|f| f.multiline == multiline)
+            .map(|field| field.paragraph.as_ref());
+        let prior_decorations = previous.and_then(|field| field.decorations.as_ref());
+        let previous = previous.filter(|f| {
+            f.multiline == multiline
+                && f.masked == masked
+                && f.value == value
+                && f.stamp
+                    .as_ref()
+                    .zip(stamp.as_ref())
+                    .is_some_and(|(a, b)| a.same_metrics(b))
+        });
+        if let Some(field) = previous.filter(|f| (f.content.2, f.content.3) == content) {
+            return (field.scroll_max, field.scrolls_from_right());
+        }
+        if multiline {
+            if let Some(field) =
+                previous.filter(|f| f.content.2 == content.0 || !f.spec.white_space.model().wraps())
+            {
+                return (
+                    field.paragraph.textarea_scroll_max(&field.value, content),
+                    false,
+                );
+            }
+            let shown = if value.is_empty() {
+                node.props.str(PropId::Placeholder).unwrap_or("")
+            } else {
+                value
+            };
+            let spec;
+            let spec = match previous {
+                Some(field) => &field.spec,
+                None => {
+                    let base = text_spec(&field_style(node), shown);
+                    spec = match field_decorations(node, value, prior_decorations) {
+                        Some(decorations) => decorations.project(base, shown).spec,
+                        None => base,
+                    };
+                    &spec
+                }
+            };
+            return (
+                text.edited_field(spec, Some(content.0), prior)
+                    .textarea_scroll_max(value, content),
+                false,
+            );
+        }
+        if let Some(field) = previous {
+            let (scroll_max, _) = Self::single_line_scroll_max(
+                &field.spec,
+                &field.paragraph,
+                &field.geometry,
+                value,
+                content,
+            );
+            return (scroll_max, field.scrolls_from_right());
+        }
+        let native = node.style.appearance != exact_kernel::Appearance::None;
+        let labelled = native
+            && !look::neutral()
+            && value.is_empty()
+            && super::material::label(node).is_some();
+        let masked_text;
+        let shown = if labelled {
+            ""
+        } else if value.is_empty() {
             node.props.str(PropId::Placeholder).unwrap_or("")
+        } else if masked {
+            masked_text = "\u{2022}".repeat(value.chars().count());
+            &masked_text
         } else {
             value
         };
-        let spec;
-        let spec = match previous {
-            Some(field) => &field.spec,
-            None => {
-                let base = text_spec(&field_style(node), shown);
-                spec = match field_decorations(node, value, prior_decorations) {
-                    Some(decorations) => decorations.project(base, shown).spec,
-                    None => base,
-                };
-                &spec
-            }
-        };
-        text.edited_field(spec, Some(content.0), prior)
-            .textarea_scroll_max(value, content)
+        let computed = field_style(node);
+        let spec = text_spec(&computed, shown);
+        let from_right = spec.direction == exact_kernel::Direction::Rtl;
+        let paragraph = text.edited_field(&spec, None, None);
+        if !from_right {
+            return (
+                (
+                    (paragraph.width + 1. - content.0).max(0.),
+                    (paragraph.height - content.1).max(0.),
+                ),
+                false,
+            );
+        }
+        let geometry = Geometry::new(&paragraph, value, masked, 0., 0., None);
+        let (scroll_max, _) =
+            Self::single_line_scroll_max(&spec, &paragraph, &geometry, value, content);
+        (scroll_max, true)
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn windows_single_line_hosted(
+        previous: Option<&Self>,
+        text: &TextEngine,
+        node: &NodeRef<'_>,
+        windows_ink: bool,
+    ) -> bool {
+        if !exact_ink::device::d3d11::fields::enabled()
+            || node.props.str(PropId::SemanticTag) == Some("textarea")
+        {
+            return false;
+        }
+        if exact_ink::device::d3d11::fields::identity(node.id) == Some(node.key.generation) {
+            return true;
+        }
+        if let Some(field) = previous {
+            return field.windows_hosted;
+        }
+        if !windows_ink {
+            return false;
+        }
+        let computed = field_style(node);
+        node.props.str(PropId::Markup) != Some("markdown")
+            && node.props.get(PropId::Decorations).is_none()
+            && exact_kernel::control::is_plain_text_input_type(node.props)
+            && text.default_family(computed.font_family)
+            && computed.font_weight == 400
+            && computed.font_style == exact_kernel::FontStyle::Normal
+            && node.props.bool(PropId::Disabled) != Some(true)
     }
 
     pub(crate) fn decoration_state(&self) -> Option<serde_json::Value> {
@@ -209,25 +338,13 @@ impl PaintedField {
                 paragraph.textarea_scroll_max(value, (content.2, content.3)),
                 0.,
             )
-        } else if spec.direction == exact_kernel::Direction::Rtl {
-            // RTL trailing spaces can lie left of the paragraph's origin.
-            let (left, right) = geometry.horizontal_bounds();
-            let x = origin.0 - content.0;
-            let inset = (x + right + 1. - content.2).max(0.);
-            (
-                (
-                    (inset - x - left).max(0.),
-                    (paragraph.height - content.3).max(0.),
-                ),
-                inset,
-            )
         } else {
-            (
-                (
-                    (paragraph.width + 1. - content.2).max(0.),
-                    (paragraph.height - content.3).max(0.),
-                ),
-                0.,
+            Self::single_line_scroll_max(
+                &spec,
+                &paragraph,
+                &geometry,
+                value,
+                (content.2, content.3),
             )
         };
         Self {
@@ -247,6 +364,8 @@ impl PaintedField {
             scroll_max,
             transform,
             decorations,
+            #[cfg(windows)]
+            windows_hosted: false,
         }
     }
 
@@ -389,10 +508,14 @@ impl PaintedField {
     /// value last painted, each of its boxes through the transform it was
     /// painted with, then bounded as `Range.getBoundingClientRect()` bounds
     /// them: the empty ones skipped unless all are, then the first; never
-    /// clipped, as the field's scroll leaves it. A single-line field has
-    /// none (an `input` is unavailable).
+    /// clipped, as the field's scroll leaves it. Masked (`password`) and
+    /// Windows RichEdit-hosted single-line fields answer `None`.
     pub(crate) fn range_frame(&self, start: u32, end: u32) -> Option<Rect4> {
-        if !self.multiline {
+        if self.masked {
+            return None;
+        }
+        #[cfg(windows)]
+        if self.windows_hosted {
             return None;
         }
         let rects = self.geometry.range(start, end)?;
@@ -436,6 +559,17 @@ impl PaintedBox {
             && self
                 .affine
                 .is_none_or(|(ts, _)| ts.kx == 0.0 && ts.ky == 0.0)
+    }
+
+    /// Drawn without a perspective, rotation, skew, or scale (pure translation).
+    pub(crate) fn unscaled_flat(&self) -> bool {
+        self.projective.is_none()
+            && self.affine.is_none_or(|(ts, _)| {
+                ts.kx == 0.0
+                    && ts.ky == 0.0
+                    && (ts.sx - 1.0).abs() < 1e-4
+                    && (ts.sy - 1.0).abs() < 1e-4
+            })
     }
 
     /// A viewport point in the island where the field was painted. Its
@@ -569,12 +703,36 @@ impl Painter {
         let native = node.style.appearance != exact_kernel::Appearance::None;
         let disabled = node.props.bool(PropId::Disabled) == Some(true);
         let focused = walk.scene.focus == Some(node.id);
-        let field_shape = native.then(|| self.text_field_chrome(node, surface, focused, ts));
+        // The neutral look's field is its box, painted (`neutral::field_sheet`).
+        let field_shape = native.then(|| match look::neutral() {
+            true => Shape {
+                rect: surface,
+                ..*outer
+            },
+            false => self.filled_field(node, surface, focused, false, ts),
+        });
+        let edge = field_shape.as_ref().unwrap_or(outer);
         // Material's field shows its focus by its indicator, not a ring, and
         // an `appearance: none` one by its caret alone, as Compose's
-        // `BasicTextField`, however the focus came.
-        let ringed =
-            focused && !self.unringed(node) && !look::material() && (!native || look::neutral());
+        // `BasicTextField`, unless the author wrote `:focus-visible outline`.
+        let presented_node = (walk.scene.presented)(node.id);
+        let ring_choice = control::focus_ring_for(
+            walk.scene.kernel,
+            node,
+            &presented_node,
+            Some(walk.scene.presented),
+            self.dark,
+        );
+        let focus_visible = (focused && self.ringless != Some(node.id)) || presented_node.looks[1];
+        let ringed = focus_visible
+            && !disabled
+            && match ring_choice {
+                control::FocusRing::Authored(_) => true,
+                control::FocusRing::None => false,
+                control::FocusRing::Platform { .. } => {
+                    !look::material() && (!native || look::neutral())
+                }
+            };
         // Typed text its bound value has not replaced (LLP 1069.001 D4).
         let composition = self.composition.clone().filter(|c| c.key == node.key);
         let value = composition
@@ -587,7 +745,7 @@ impl Painter {
         // Material's field floats its placeholder as its label (`material.rs`).
         let labelled = native
             && !look::neutral()
-            && self.field_label(node, surface, focused, value.is_empty(), ts);
+            && self.field_label(walk, node, surface, focused, value.is_empty(), ts);
         if hosted {
             let within = [editing.0 - rect.0, editing.1 - rect.1, editing.2, editing.3];
             self.field_content.insert(node.id, within);
@@ -597,8 +755,7 @@ impl Painter {
                     .native(node.id, field, &Shape::rect(editing), ts, "", false);
             }
             if ringed {
-                let accent = control::ring(node, self.dark);
-                self.field_ring(field_shape.as_ref().unwrap_or(outer), accent, ts);
+                self.paint_focus_ring(node, ring_choice, edge, ts);
             }
             return;
         }
@@ -735,14 +892,22 @@ impl Painter {
         self.backend.push_clip(&padding, ts);
         let selection = walk.scene.selection.filter(|_| focused);
 
+        let own_shadow = node.computed_row(StyleId::TextShadow, |s| s.text_shadow);
+        let has_own_shadow = !shown.is_empty() && own_shadow.shadow().is_some();
+        let has_decoration = !shown.is_empty()
+            && super::text_decoration::has_propagated_decoration(
+                walk.scene.kernel,
+                node,
+                Some(walk.scene.presented),
+            );
+
         #[cfg(windows)]
         if exact_ink::device::d3d11::fields::enabled()
             && field.decorations.is_none()
+            && !has_decoration
+            && !has_own_shadow
             && node.props.str(PropId::Markup) != Some("markdown")
-            && matches!(
-                node.props.str(PropId::Type),
-                None | Some("text" | "search" | "email" | "url" | "tel")
-            )
+            && exact_kernel::control::is_plain_text_input_type(node.props)
             && self.text.borrow().default_family(computed.font_family)
             && computed.font_weight == 400
             && computed.font_style == exact_kernel::FontStyle::Normal
@@ -802,9 +967,9 @@ impl Painter {
             if drawn {
                 self.backend.pop_clip();
                 if ringed {
-                    let accent = control::ring(node, self.dark);
-                    self.field_ring(field_shape.as_ref().unwrap_or(outer), accent, ts);
+                    self.paint_focus_ring(node, ring_choice, edge, ts);
                 }
+                field.windows_hosted = true;
                 walk.fields.insert(node.id, Rc::new(field));
                 return;
             }
@@ -847,14 +1012,21 @@ impl Painter {
             let painted = material::FieldText::painted(&paragraph, (ox, oy), ts);
             self.row_field_text(node.id, material::Part::Value, painted);
         }
-        if let Some(shadows) = &shadows {
+        let default_shadows = (shadows.is_none() && (has_decoration || has_own_shadow))
+            .then(|| vec![own_shadow; palette.len()]);
+        let field_shadows = shadows.as_deref().or(default_shadows.as_deref());
+        if let Some(field_shadows) = field_shadows {
+            let _accent = super::accent_scope(node);
             let ink = self.capture_field_ink(
                 walk.scene.kernel,
                 &paragraph,
                 &palette,
-                shadows,
+                field_shadows,
                 field_decos.as_deref().unwrap_or(&[]),
+                placeholder,
                 walk.reveal,
+                Some(walk.scene.presented),
+                walk.frame_dark,
             );
             self.paint_text_ink(
                 &paragraph,
@@ -866,7 +1038,7 @@ impl Painter {
             );
         }
         self.backend.push_clip(&Shape::rect(text_clip), ts);
-        if shadows.is_none() {
+        if field_shadows.is_none() {
             let mut engine = self.text.borrow_mut();
             self.backend
                 .text(&mut engine, &paragraph, &palette, (ox, oy), ts);
@@ -946,8 +1118,7 @@ impl Painter {
         }
         self.backend.pop_clip();
         if ringed {
-            let accent = control::ring(node, self.dark);
-            self.field_ring(field_shape.as_ref().unwrap_or(outer), accent, ts);
+            self.paint_focus_ring(node, ring_choice, edge, ts);
         }
         walk.fields.insert(node.id, Rc::new(field));
     }
@@ -956,13 +1127,18 @@ impl Painter {
 /// A node's effective overflow per axis — the kernel's own rule: a
 /// `ScrollView`/`List` scrolls on y unless its row says otherwise, and an
 /// unset axis beside a non-visible one is scrollable (CSS Overflow §3). A
-/// neutral top-layer box and alert part read their structural defaults too.
+/// neutral top-layer box, an alert part, and a Material plain dialog read
+/// their structural defaults too.
 pub fn effective_overflow(node: &NodeRef<'_>) -> (Overflow, Overflow) {
     let resolved;
-    let s = if look::neutral()
+    let s = if (look::neutral()
         && (node.props.get(PropId::AlertPart).is_some()
             || node.props.str(PropId::SemanticTag) == Some("dialog")
-            || node.props.str(PropId::Popover).is_some())
+            || node.props.str(PropId::Popover).is_some()))
+        || (look::material()
+            && node.props.str(PropId::SemanticTag) == Some("dialog")
+            && node.props.str(PropId::AccessibilityRole) != Some("alertdialog")
+            && node.props.str(PropId::Popover).is_none())
     {
         resolved = node.computed_style(StyleMask::EMPTY);
         &resolved
@@ -1033,4 +1209,40 @@ pub(crate) fn inset_sides(outer: &Shape, [t, r, b, l]: [f32; 4]) -> Shape {
         ],
     )
     .with_corners(outer.corners)
+}
+
+#[cfg(test)]
+mod shadow_tests {
+    use crate::presenter::{PainterChoice, Presenter};
+
+    #[test]
+    fn undecorated_textarea_paints_its_own_text_shadow() {
+        let source = r##"component App
+  view
+    box width=200 height=160 background-color="#ffffff"
+      textarea value="H" appearance="none" width=180 height=140 font-size=32 color="#000000" background-color="#ffffff" text-shadow="0px 40px 0px #ff0000"
+"##;
+        let (mut p, error) = Presenter::boot_with_fixture_fonts(
+            &crate::test_plan(source),
+            (),
+            (200., 160.),
+            1.,
+            std::path::PathBuf::new(),
+            PainterChoice::Cpu,
+        )
+        .unwrap();
+        assert!(error.is_none(), "{error:?}");
+        let pixels = p.frame();
+        let red_pixels = (0..pixels.height())
+            .flat_map(|y| (0..pixels.width()).map(move |x| (x, y)))
+            .filter(|&(x, y)| {
+                let c = pixels.pixel(x, y).unwrap();
+                c.red() > 200 && c.green() < 50 && c.blue() < 50
+            })
+            .count();
+        assert!(
+            red_pixels > 20,
+            "undecorated textarea must paint its own text-shadow, found {red_pixels} red pixels"
+        );
+    }
 }

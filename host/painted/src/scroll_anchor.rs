@@ -91,6 +91,18 @@ impl State {
         });
     }
 
+    pub(crate) fn is_empty(&self) -> bool {
+        self.anchors.is_empty()
+    }
+
+    pub(crate) fn has_corrections(&self) -> bool {
+        !self.corrections.is_empty()
+    }
+
+    pub(crate) fn clear_anchors(&mut self) {
+        self.anchors.clear();
+    }
+
     pub(crate) fn take(&mut self) -> BTreeMap<ViewId, f32> {
         std::mem::take(&mut self.corrections)
     }
@@ -195,7 +207,7 @@ fn bounds(kernel: &Kernel, node: NodeRef<'_>, scroller: ViewId) -> Option<(f32, 
         .filter(|&id| id != scroller)
         .and_then(|id| kernel.node(id))
     {
-        let local = space::mapping(kernel, &n, &Presented::from_style(n.style));
+        let local = space::mapping(kernel, &n, &Presented::from_node(&n));
         transform = space::mul3(&local, &transform);
         at = n.parent;
     }
@@ -379,7 +391,7 @@ fn an_anchor_crossing_the_viewer_keeps_its_visible_half() {
         .unwrap()
         .id;
     let f = node.frame;
-    let h = space::mapping(kernel, &node, &Presented::from_style(node.style));
+    let h = space::mapping(kernel, &node, &Presented::from_node(&node));
     assert!(space::mapped_bounds(&h, (f.x, f.y, f.width, f.height)).is_none());
     let clipped =
         crate::placement::clipped_bounds(&h, [[0., 0., 1.]; 2], (f.x, f.y, f.width, f.height));

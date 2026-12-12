@@ -3,10 +3,9 @@
 //! measures and places it). Its slot lies past the parent's unsafe area, its observation and
 //! its own reservations, and past the earlier bars, and the bar reserves its slot's depth: the
 //! parent lays its in-flow children out clear of it, and its descendants observe it (D9,
-//! `area.rs`), the bar itself only the bars before it. A scroller's bar, where the kernel lays
-//! such bars out (`Kernel::set_owner_layout`), lies on its scrollport instead: its content
-//! keeps its padding and observes none of it, and the scroller's inset clears it
-//! (`scroll_terms.rs`).
+//! `area.rs`), the bar itself only the bars before it. A scroller's bar lies on its scrollport
+//! instead: its content keeps its padding and observes none of it, and the scroller's inset
+//! clears it (`scroll_terms.rs`).
 use super::block::reservation::Reserved;
 use super::owner_update::BarRegion;
 use crate::arena::NodeArena;
@@ -80,8 +79,7 @@ pub(crate) struct Slot {
 /// parent's `direction`, and it is an in-flow child. An owner's authored root, any box its host
 /// gives a block, an absolutely positioned box (a top-layer one included), a box with
 /// `display: none`, and a child of a replaced box are no bars. A scroller's bar lies on its
-/// scrollport and does not scroll (Taffy patch 81's scrollport mode), where the kernel lays such
-/// bars out (`Kernel::set_owner_layout`); else a scroller's child is no bar.
+/// scrollport and does not scroll (Taffy patch 81's scrollport mode).
 pub(crate) fn edge(arena: &NodeArena, slot: u32) -> Option<usize> {
     if !arena.observations.bars.styled.contains(slot) {
         return None;
@@ -91,8 +89,7 @@ pub(crate) fn edge(arena: &NodeArena, slot: u32) -> Option<usize> {
     let position = crate::style::top_layer::layout_position(arena, slot);
     let out_of_flow = position.is_out_of_flow() || style.display == Display::None;
     // A replaced box that holds children lays out none
-    let holder = arena.node_type(parent).is_replaced()
-        || !arena.observations.owner_layout && super::area::scroll_view(arena, parent);
+    let holder = arena.node_type(parent).is_replaced();
     if out_of_flow || holder || arena.blocks.holds(slot) {
         return None;
     }
@@ -152,33 +149,6 @@ impl crate::Kernel {
         Ok(was.unwrap_or_default() != regions && has_bars(&self.arena, slot))
     }
 
-    /// Restyles the boxes styled as bars whose parent scrolls, and those parents, after
-    /// `Kernel::set_owner_layout` turned a scroller's bars on or off: on, they lie on its
-    /// scrollport (D12); off, they stay in its flow, as no bars. The next layout applies it.
-    pub(super) fn restyle_scrollport_bars(&mut self) {
-        let (arena, Some(layout)) = (&mut self.arena, self.layout.as_deref_mut()) else {
-            return;
-        };
-        let styled: Vec<u32> = arena.observations.bars.styled.iter().collect();
-        let mut parents = SlotSet::default();
-        for bar in styled {
-            let scroller = arena
-                .parent(bar)
-                .filter(|&p| super::area::scroll_view(arena, p));
-            let Some(parent) = scroller else {
-                continue;
-            };
-            if let Some(node) = arena.taffy(bar) {
-                layout.restyle(arena, bar, node);
-                layout.mark_dirty(node);
-            }
-            parents.insert(parent);
-        }
-        for parent in parents.iter() {
-            restyle_bars_of(arena, layout, parent);
-        }
-    }
-
     /// Restyles the parent of `slot`, a box styled as a bar, after `slot` gained or gave back a
     /// block: a box that holds one is no bar (`edge`), which moves the parent's slots and
     /// reservations. `block_changed` syncs the parent's child list after it.
@@ -193,31 +163,9 @@ impl crate::Kernel {
     }
 }
 
-/// Restyles `parent`, whose children may have become bars or stopped being ones, which moves its
-/// slots and its reservations (D11, D12).
-fn restyle_bars_of(
-    arena: &mut NodeArena,
-    layout: &mut dyn crate::layout::LayoutMirror,
-    parent: u32,
-) {
-    if let Some(node) = arena.taffy(parent) {
-        layout.restyle(arena, parent, node);
-        layout.mark_dirty(node);
-    }
-    // A child that becomes a bar or stops being one moves in an ordered child list
-    if arena
-        .children(parent)
-        .iter()
-        .any(|&c| arena.style(c).order != 0)
-    {
-        crate::txn::sync_children(arena, layout, parent);
-    }
-}
-
 impl crate::Kernel {
     /// The bars on the scroller `view`'s scrollport (D12), in tree order: what a painted host draws
-    /// in place above its content. None while the kernel lays no bars on scrollports
-    /// ([`Kernel::set_owner_layout`]); a walk of the boxes styled as bars, few.
+    /// in place above its content; a walk of the boxes styled as bars, few.
     pub fn scrollport_bars(&self, view: ViewId) -> Vec<ViewId> {
         let arena = &self.arena;
         let Some(slot) = arena.slot_of(view) else {
@@ -229,6 +177,21 @@ impl crate::Kernel {
             .collect();
         bars.sort_by_key(|&b| arena.children(slot).iter().position(|&c| c == b));
         bars.into_iter().map(|b| arena.local_id(b)).collect()
+    }
+
+    /// Every live bar that lies on its parent's scrollport, sorted by view id (LLP 1123 D12).
+    pub fn all_scrollport_bars(&self) -> Vec<ViewId> {
+        let arena = &self.arena;
+        let mut bars: Vec<ViewId> = arena
+            .observations
+            .bars
+            .styled
+            .iter()
+            .filter(|&b| arena.on_scrollport(b))
+            .map(|b| arena.local_id(b))
+            .collect();
+        bars.sort_unstable();
+        bars
     }
 }
 
@@ -256,14 +219,24 @@ pub(crate) fn has_bars(arena: &NodeArena, slot: u32) -> bool {
 /// a parent with bars has its slots begin past its unsafe area inside its border, what it
 /// observes there with what it reserves, `reserved`, and on its scrollport where it is a scroller
 /// (Taffy patch 81).
-pub(crate) fn lay_out(arena: &NodeArena, slot: u32, reserved: Reserved, s: &mut taffy::Style) {
+pub(crate) fn lay_out(
+    arena: &NodeArena,
+    slot: u32,
+    style: &crate::StyleProps,
+    env: &crate::style::Env,
+    reserved: Reserved,
+    s: &mut taffy::Style,
+) {
     if arena.observations.bars.styled.is_empty() {
         return;
     }
     if let Some(e) = edge(arena, slot) {
+        let pos = crate::style::top_layer::layout_position(arena, slot);
         s.position = taffy::style::Position::Absolute;
         s.rare.bar = Some(e as u8);
         s.rare.bar_region = wants_region(arena, slot);
+        s.rare.bar_relative = pos == crate::PositionType::Relative;
+        zero_raw_bar_depth(e, style, env, s);
     }
     if has_bars(arena, slot) {
         // An owner's root begins its slots at its content root, past what its host clears,
@@ -291,6 +264,84 @@ pub(crate) fn lay_out(arena: &NodeArena, slot: u32, reserved: Reserved, s: &mut 
             bottom,
             left,
         };
+    }
+}
+
+/// Zeroes any depth-axis sizing or spacing property on a D12 bar whose value reads a raw
+/// observation directly, in a fallback, or through a custom property (LLP 1123 D5, "Provenance").
+fn zero_raw_bar_depth(
+    edge: usize,
+    style: &crate::StyleProps,
+    env: &crate::style::Env,
+    s: &mut taffy::Style,
+) {
+    use crate::style::{Dimension, RowValue};
+    use crate::StyleId;
+    let is_raw = |id: StyleId| {
+        matches!(
+            style.get(id),
+            RowValue::Dimension(Dimension::Compare(c)) if c.reads_raw(env)
+        )
+    };
+    let zero_lp = taffy::style::LengthPercentage::length(0.0);
+    let zero_lpa = taffy::style::LengthPercentageAuto::length(0.0);
+    let zero_dim = taffy::style::Dimension::length(0.0);
+    if edge.is_multiple_of(2) {
+        if is_raw(StyleId::Height) {
+            s.size.height = zero_dim;
+        }
+        if is_raw(StyleId::MinHeight) {
+            s.min_size.height = zero_dim;
+        }
+        if is_raw(StyleId::MaxHeight) {
+            s.max_size.height = taffy::style::Dimension::auto();
+        }
+        if is_raw(StyleId::PaddingTop) {
+            s.padding.top = zero_lp;
+        }
+        if is_raw(StyleId::PaddingBottom) {
+            s.padding.bottom = zero_lp;
+        }
+        if is_raw(StyleId::MarginTop) {
+            s.margin.top = zero_lpa;
+        }
+        if is_raw(StyleId::MarginBottom) {
+            s.margin.bottom = zero_lpa;
+        }
+        if is_raw(StyleId::BorderWidthTop) {
+            s.border.top = zero_lp;
+        }
+        if is_raw(StyleId::BorderWidthBottom) {
+            s.border.bottom = zero_lp;
+        }
+    } else {
+        if is_raw(StyleId::Width) {
+            s.size.width = zero_dim;
+        }
+        if is_raw(StyleId::MinWidth) {
+            s.min_size.width = zero_dim;
+        }
+        if is_raw(StyleId::MaxWidth) {
+            s.max_size.width = taffy::style::Dimension::auto();
+        }
+        if is_raw(StyleId::PaddingLeft) {
+            s.padding.left = zero_lp;
+        }
+        if is_raw(StyleId::PaddingRight) {
+            s.padding.right = zero_lp;
+        }
+        if is_raw(StyleId::MarginLeft) {
+            s.margin.left = zero_lpa;
+        }
+        if is_raw(StyleId::MarginRight) {
+            s.margin.right = zero_lpa;
+        }
+        if is_raw(StyleId::BorderWidthLeft) {
+            s.border.left = zero_lp;
+        }
+        if is_raw(StyleId::BorderWidthRight) {
+            s.border.right = zero_lp;
+        }
     }
 }
 
@@ -358,6 +409,29 @@ pub(crate) fn children_changed(
         }
     }
     layout.restyle(arena, parent, node);
+}
+
+/// Whether any bar on `parent`'s `edge_idx` before `via` (or any bar when `via` is `None`) asks
+/// for UIKit's bar layout region (`region`, D12), whose slot can lie inside the band rather than
+/// stacking strictly past it.
+pub(crate) fn has_region_bar(
+    arena: &NodeArena,
+    parent: u32,
+    edge_idx: usize,
+    via: Option<u32>,
+) -> bool {
+    if !has_bars(arena, parent) {
+        return false;
+    }
+    for &child in arena.children(parent) {
+        if Some(child) == via && edge(arena, child).is_some() {
+            break;
+        }
+        if edge(arena, child) == Some(edge_idx) && wants_region(arena, child) {
+            return true;
+        }
+    }
+    false
 }
 
 /// How deep `parent`'s bars reserve on each edge, top right bottom left, for a descendant

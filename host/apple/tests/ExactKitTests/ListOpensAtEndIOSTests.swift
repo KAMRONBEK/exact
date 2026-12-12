@@ -39,9 +39,10 @@ final class ListOpensAtEndIOSTests: XCTestCase {
         CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
         defer { CFRunLoopRemoveObserver(CFRunLoopGetMain(), observer, .commonModes) }
         session.presenter.press(try XCTUnwrap(view(session, "pick-thread")).id)
+        // The transcript reaches under the bar and ends at its composer, which is content (LLP 1123 D13)
         until("the push lands, the transcript under the bar and its composer") {
             guard let list = view(session, "transcript"), list.window != nil else { return false }
-            return list.pageBand.top == 0 && list.pageBand.bottom > 0
+            return list.reach.top > 0 && list.reach.bottom == 0
         }
         RunLoop.main.run(until: Date().addingTimeInterval(0.5))
         XCTAssertGreaterThan(frames, 0, "frames were committed with the transcript in the window")
@@ -71,7 +72,8 @@ final class ListOpensAtEndIOSTests: XCTestCase {
             func sample(_ listId: String, _ lastId: String, frames: inout Int, worst: inout (gap: CGFloat, at: String), trace: inout [String]) {
                 guard let list = view(session, listId), list.window != nil, let sv = list.scroll, !sv.bounds.isEmpty else { return }
                 frames += 1
-                let portBottom = list.convert(list.bounds, to: nil).maxY - sv.adjustedContentInset.bottom
+                // The port is the scroll view's frame, which reach draws past the list's box, less its insets (LLP 1123 D13)
+                let portBottom = list.convert(sv.frame, to: nil).maxY - sv.adjustedContentInset.bottom
                 guard let last = view(session, lastId) else {
                     if abs(worst.gap) < 9999 { worst = (9999, "frame \(frames): newest row \(lastId) not mounted") }
                     trace.append("\(frames): missing \(lastId)")

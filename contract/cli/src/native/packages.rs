@@ -289,11 +289,12 @@ pub(crate) struct AndroidManifestPermissions {
 
 fn read_app_manifest(app_root: &Path) -> Result<Value, String> {
     let resolved = app_root.join(".shells/app.json");
-    let path = if resolved.is_file() {
+    let path = if crate::observed_is_file(&resolved) {
         resolved
     } else {
         app_root.join("app.json")
     };
+    crate::observe_file(&path);
     if !path.exists() {
         return Ok(Value::Null);
     }
@@ -394,7 +395,7 @@ pub fn write_desktop_packages(
     if !matches!(platform, "linux" | "windows") {
         return Ok(());
     }
-    let plan = exact_plan::Plan::decode(plan).map_err(|e| format!("{e:?}"))?;
+    let plan = exact_plan::Plan::decode(plan).map_err(|e| format!("{e}"))?;
     // Absolute, so the search for installed packages walks past a relative
     // root (`..`, as an app's host crate names its app) to the repository's.
     let app_root =

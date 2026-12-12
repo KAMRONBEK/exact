@@ -283,7 +283,7 @@ component Expose
       for e in stack(nav) key=e.id
         // ---------------------------------------------------------------- lock
         if e.name == "lock"
-          column navigationKey=`${e.id}` navigationBar="none" position="absolute" inset=0 testId="lock-screen" color-scheme="dark" flex=1 min-height=0 box-sizing="border-box" color="paper" background-color="ink" background-image="linear-gradient(180deg, lockDusk 0%, ink 55%, night 100%)" padding-top="env(safe-area-inset-top)" padding-bottom="env(safe-area-inset-bottom)"
+          column navigationKey=`${e.id}` navigationBar="none" -exact-safe-area-reach="top right bottom left" position="absolute" inset=0 testId="lock-screen" color-scheme="dark" flex=1 min-height=0 box-sizing="border-box" color="paper" background-color="ink" background-image="linear-gradient(180deg, lockDusk 0%, ink 55%, night 100%)" padding-top="var(--exact-safe-area-inset-top)" padding-bottom="var(--exact-safe-area-inset-bottom)"
             button press=unlock testId="lock-clock" width="100%" display="flex" flex-direction="column" align-items="center" padding-top=26 padding-bottom=6
               text `${clock.weekday}, ${clock.date}` font-size=20 font-weight=500 color="onDark80"
               text clock.time font-family="glyphFace" font-weight=900 font-size=124 line-height="132px" letter-spacing=-2 color="paper"
@@ -322,7 +322,7 @@ component Expose
 
         // ---------------------------------------------------------------- home
         if e.name == "home"
-          column navigationKey=`${e.id}` navigationBar="none" position="absolute" inset=0 testId="home-screen" color-scheme="dark" flex=1 min-height=0 box-sizing="border-box" color="paper" background-color="ink" background-image="linear-gradient(180deg, homeDusk 0%, ink 40%, night 100%)" padding-top="env(safe-area-inset-top)"
+          column navigationKey=`${e.id}` navigationBar="none" -exact-safe-area-reach="top right bottom left" position="absolute" inset=0 testId="home-screen" color-scheme="dark" flex=1 min-height=0 box-sizing="border-box" color="paper" background-color="ink" background-image="linear-gradient(180deg, homeDusk 0%, ink 40%, night 100%)" padding-top="var(--exact-safe-area-inset-top)"
             StatusBar(time=clock.time, tone="paper", wifi=wifi, airplane=airplane, fill=fill, charging=charging, saving=saving, press=lock)
             scroll flex=1 min-height=0
               column padding-left=22 padding-right=22 padding-top=10 gap=22
@@ -378,7 +378,7 @@ component Expose
 
         // ------------------------------------------------------------ messages
         if e.name == "messages"
-          column navigationKey=`${e.id}` navigationBar="none" position="absolute" inset=0 testId="inbox-screen" class=Page flex=1 min-height=0 box-sizing="border-box" padding-top="env(safe-area-inset-top)"
+          column navigationKey=`${e.id}` navigationBar="none" position="absolute" inset=0 testId="inbox-screen" class=Page flex=1 min-height=0 box-sizing="border-box" padding-top="var(--exact-safe-area-inset-top)"
             StatusBar(time=clock.time, tone="statusInk", wifi=wifi, airplane=airplane, fill=fill, charging=charging, saving=saving, press=lock)
             row height=44 align-items="center" justify-content="space-between" padding-left=16 padding-right=16 flex-shrink=0
               button appearance="none" press=go(path("home")) testId="inbox-home" height=44 display="flex" flex-direction="row" align-items="center"
@@ -408,7 +408,7 @@ component Expose
         if e.name == "thread"
           for chat in chats key=chat.id
             if chat.id == e.params.thread
-              column navigationKey=`${e.id}` navigationBar="none" position="absolute" inset=0 testId="thread-screen" class=Page flex=1 min-height=0 box-sizing="border-box" padding-top="env(safe-area-inset-top)"
+              column navigationKey=`${e.id}` navigationBar="none" position="absolute" inset=0 testId="thread-screen" class=Page flex=1 min-height=0 box-sizing="border-box" padding-top="var(--exact-safe-area-inset-top)"
                 StatusBar(time=clock.time, tone="statusInk", wifi=wifi, airplane=airplane, fill=fill, charging=charging, saving=saving, press=lock)
                 row height=66 align-items="center" padding-left=8 padding-right=8 flex-shrink=0 class=Hairline
                   button id="back" press=closeThread testId="thread-back" width=76 height=44 display="flex" flex-direction="row" align-items="center" gap=4
@@ -461,7 +461,7 @@ component Expose
 
             // -------------------------------------------------------------- reader
         if e.name == "reader"
-          column navigationKey=`${e.id}` navigationBar="none" position="absolute" inset=0 testId="reader-screen" class=Page flex=1 min-height=0 box-sizing="border-box" padding-top="env(safe-area-inset-top)"
+          column navigationKey=`${e.id}` navigationBar="none" position="absolute" inset=0 testId="reader-screen" class=Page flex=1 min-height=0 box-sizing="border-box" padding-top="var(--exact-safe-area-inset-top)"
             StatusBar(time=clock.time, tone="statusInk", wifi=wifi, airplane=airplane, fill=fill, charging=charging, saving=saving, press=lock)
             scroll flex=1 min-height=0
               column padding-left=20 padding-right=20 padding-top=8 padding-bottom=24 gap=18
@@ -488,7 +488,7 @@ component Expose
                 text "Set in Exciting, Exciting Lilt and Exposure Sans Original 10." font-size=12 font-style="italic" class=Muted text-align="center" padding-top=6
             HomeBar(tone="statusInk", press=go(path("home")))
         if e.name == "article"
-          column navigationKey=`${e.id}` navigationBar="none" position="absolute" inset=0 testId="article-screen" class=Page flex=1 min-height=0 box-sizing="border-box" padding-top="env(safe-area-inset-top)"
+          column navigationKey=`${e.id}` navigationBar="none" position="absolute" inset=0 testId="article-screen" class=Page flex=1 min-height=0 box-sizing="border-box" padding-top="var(--exact-safe-area-inset-top)"
             StatusBar(time=clock.time, tone="statusInk", wifi=wifi, airplane=airplane, fill=fill, charging=charging, saving=saving, press=lock)
             row height=44 align-items="center" justify-content="space-between" padding-left=8 padding-right=16 flex-shrink=0
               BackButton(id="reader", label=backTitle(beneath(stack(nav), e.id)), press=closeArticle)
@@ -520,7 +520,7 @@ component Expose
 
         // ------------------------------------------------------------ settings
         if e.name == "settings"
-          column navigationKey=`${e.id}` navigationBar="none" position="absolute" inset=0 testId="settings-screen" class=Page flex=1 min-height=0 box-sizing="border-box" padding-top="env(safe-area-inset-top)"
+          column navigationKey=`${e.id}` navigationBar="none" position="absolute" inset=0 testId="settings-screen" class=Page flex=1 min-height=0 box-sizing="border-box" padding-top="var(--exact-safe-area-inset-top)"
             StatusBar(time=clock.time, tone="statusInk", wifi=wifi, airplane=airplane, fill=fill, charging=charging, saving=saving, press=lock)
             scroll flex=1 min-height=0
               column padding-left=16 padding-right=16 padding-bottom=24
@@ -556,7 +556,7 @@ component Expose
                   text "Set in Exciting v18, Exciting Lilt v10 and Exposure Sans Original 10" font-size=13 font-style="italic" class=Muted text-align="center"
             HomeBar(tone="statusInk", press=go(path("home")))
         if e.name == "intelligence" or e.name == "display" or e.name == "about"
-          column navigationKey=`${e.id}` navigationBar="none" position="absolute" inset=0 testId=`page-${e.name}` class=Page flex=1 min-height=0 box-sizing="border-box" padding-top="env(safe-area-inset-top)"
+          column navigationKey=`${e.id}` navigationBar="none" position="absolute" inset=0 testId=`page-${e.name}` class=Page flex=1 min-height=0 box-sizing="border-box" padding-top="var(--exact-safe-area-inset-top)"
             StatusBar(time=clock.time, tone="statusInk", wifi=wifi, airplane=airplane, fill=fill, charging=charging, saving=saving, press=lock)
             row height=44 align-items="center" padding-left=8 padding-right=8 flex-shrink=0
               BackButton(id="settings", label=backTitle(beneath(stack(nav), e.id)), press=closePage)

@@ -114,7 +114,11 @@ impl<D: DataSource> Runner<D> {
         let renewed = self.settle_shown(shown, &mut receipt);
         self.tally(&ops, &receipt.touched);
         for note in std::mem::take(&mut self.notes) {
-            self.log(note);
+            if note.contains(" trapped Trap(") {
+                self.alert(note);
+            } else {
+                self.log(note);
+            }
         }
         let arena = self.kernel.arena();
         receipt.renewed = renewed
@@ -136,11 +140,11 @@ impl<D: DataSource> Runner<D> {
             self.mark_presses(&tail.created);
             self.update_resize_observations(&tail);
             self.tally(&cleanup, &tail.touched);
-            take_tail(&mut receipt, tail);
+            take_tail(&mut self.kernel, &mut receipt, tail);
         }
         // The font rows' presented values (LLP 1019 §13 D10).
         if let Some(tail) = self.settle_text_axes(axes, &receipt)? {
-            take_tail(&mut receipt, tail);
+            take_tail(&mut self.kernel, &mut receipt, tail);
         }
         self.commit_router(change);
         self.retire_holds();
@@ -180,7 +184,12 @@ impl<D: DataSource> Runner<D> {
 }
 
 /// One receipt for a commit and the one that followed it in the same apply.
-pub(super) fn take_tail(receipt: &mut CommitReceipt, tail: CommitReceipt) {
+pub(super) fn take_tail(
+    kernel: &mut exact_kernel::Kernel,
+    receipt: &mut CommitReceipt,
+    tail: CommitReceipt,
+) {
+    kernel.align_removed_focus_batch(receipt.batch, tail.batch);
     receipt.batch = tail.batch;
     receipt.epoch = tail.epoch;
     for key in tail.touched {

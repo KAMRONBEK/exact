@@ -644,30 +644,29 @@ theorem mapM_mem {α β ε : Type} {f : α → Except ε β} :
     · obtain ⟨x, hx, hfx⟩ := mapM_mem hbs y hy
       exact ⟨x, List.mem_cons_of_mem _ hx, hfx⟩
 
-/-- Every timer is a task's: its action, its gate and its key. -/
+/-- Every timer is a task's: its action, gate, key, owner and computed delay. -/
 theorem startTimers_tasks {p slots timers} (h : startTimers p slots = .ok timers) :
-    ∀ tm ∈ timers, ∃ t ∈ p.tasks, tm.action = t.action ∧ tm.gate = t.gate ∧ tm.key = t.key ∧ tm.owner = t.owner := by
+    ∀ tm ∈ timers, ∃ t ∈ p.tasks, tm.action = t.action ∧ tm.gate = t.gate ∧ tm.key = t.key ∧
+      tm.owner = t.owner ∧ (∀ d, tm.delay = .some d → d = t.ms) := by
   intro tm htm
   obtain ⟨t, ht, hf⟩ := mapM_mem h tm htm
   dsimp only at hf
   split at hf
   · simp only [Except.pure_ok_iff] at hf
-    subst hf; exact ⟨t, ht, rfl, rfl, rfl, rfl⟩
-  · simp only [Except.bind_ok_iff, Except.pure_ok_iff] at hf
-    obtain ⟨_, _, _, _, rfl⟩ := hf
-    exact ⟨t, ht, rfl, rfl, rfl, rfl⟩
+    subst hf; exact ⟨t, ht, rfl, rfl, rfl, rfl, fun _ h => nomatch h⟩
+  · split at hf
+    · simp only [Except.pure_ok_iff] at hf
+      subst hf; exact ⟨t, ht, rfl, rfl, rfl, rfl, fun _ h => by cases h; rfl⟩
+    · simp only [Except.bind_ok_iff, Except.pure_ok_iff] at hf
+      obtain ⟨_, _, _, _, rfl⟩ := hf
+      exact ⟨t, ht, rfl, rfl, rfl, rfl, fun _ h => nomatch h⟩
 
 /-- Every timer runs a task's action. -/
 theorem startTimers_actions {p slots timers} (h : startTimers p slots = .ok timers) :
     ∀ tm ∈ timers, tm.action ∈ p.tasks.map (·.action) := by
   intro tm htm
-  obtain ⟨t, ht, hf⟩ := mapM_mem h tm htm
-  split at hf
-  · simp only [Except.pure_ok_iff] at hf
-    subst hf; exact List.mem_map_of_mem ht
-  · simp only [Except.bind_ok_iff, Except.pure_ok_iff] at hf
-    obtain ⟨_, _, _, _, rfl⟩ := hf
-    exact List.mem_map_of_mem ht
+  obtain ⟨t, ht, ha, -⟩ := startTimers_tasks h tm htm
+  rw [ha]; exact List.mem_map_of_mem ht
 
 /-- Where a slot's value at boot comes from: a root state's initializer
 (or `()`, for a late slot before boot settlement, or the device's stored

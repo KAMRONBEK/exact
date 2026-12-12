@@ -16,6 +16,7 @@ fn make_case(source: &str) -> Case {
         path: None,
         stored: false,
         prerendered: false,
+        web_host: false,
         launch: Default::default(),
         answers: Vec::new(),
     }
@@ -207,9 +208,10 @@ fn suggestions_parse_hold_and_deduplicate_predicates_not_titles() {
         Event::Clock(1.0),
     ];
     let observation = observe::run(plan.clone(), Oracle::for_case(&plan, &case), &case.events).0;
-    let mut suggestions = Suggestions::new(&plan, &path).unwrap();
+    let (program, expanded) = contract::property_program(&path).unwrap();
+    let mut suggestions = Suggestions::new(&plan, &program, &expanded);
     suggestions.observe(&observation);
-    let blocks = suggestions.blocks(&[], &path).unwrap().0;
+    let blocks = suggestions.blocks(&[], &program, &expanded).unwrap().0;
     let properties = contract::properties(&blocks.join("\n")).unwrap();
     assert!(property::evaluate(&properties, &observation).passed());
     assert!(blocks.iter().any(|b| b.contains("expect state n whole")));
@@ -220,7 +222,7 @@ fn suggestions_parse_hold_and_deduplicate_predicates_not_titles() {
     let existing =
         contract::properties("after \"add\" \"different title\"\n  only writes n\n").unwrap();
     assert!(!suggestions
-        .blocks(&existing, &path)
+        .blocks(&existing, &program, &expanded)
         .unwrap()
         .0
         .iter()
@@ -231,7 +233,8 @@ fn suggestions_parse_hold_and_deduplicate_predicates_not_titles() {
             .join(file);
         let source = std::fs::read_to_string(&path).unwrap();
         let plan = compile(&make_case(&source)).unwrap();
-        let mut suggestions = Suggestions::new(&plan, &path).unwrap();
+        let (program, expanded) = contract::property_program(&path).unwrap();
+        let mut suggestions = Suggestions::new(&plan, &program, &expanded);
         let observations = [
             "== boot",
             "outcome ok",
@@ -243,7 +246,7 @@ fn suggestions_parse_hold_and_deduplicate_predicates_not_titles() {
         .map(str::to_string);
         suggestions.observe(&observations);
         assert!(!suggestions
-            .blocks(&[], &path)
+            .blocks(&[], &program, &expanded)
             .unwrap()
             .0
             .iter()

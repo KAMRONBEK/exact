@@ -124,18 +124,19 @@ fn with_stale_names(
     lines
 }
 
-/// Read-only occupancy snapshot under the agent for uncommitted cold prepares.
+/// Read-only occupancy snapshot under the agent for uncommitted cold prepares,
+/// and whether every read succeeded.
 pub fn agent_snapshot(
     bindings: Option<&Bindings>,
     grants: &str,
     agent: bool,
-) -> Vec<(String, Vec<u8>)> {
+) -> (Vec<(String, Vec<u8>)>, bool) {
     let Some(bindings) = bindings.filter(|_| agent) else {
-        return Vec::new();
+        return (Vec::new(), true);
     };
     let lines = lines(grants);
     if !lines.iter().any(|(_, p)| p.is_some()) {
-        return Vec::new();
+        return (Vec::new(), true);
     }
     let vault = AgentVault {
         secrets: bindings.secrets.clone(),
@@ -356,24 +357,29 @@ impl Vault for KeychainVault {
 /// Whether this build keeps locked secrets: the hook is installed and says
 /// so (iOS; macOS only with a provisioned keychain group, D7).
 pub fn keychain_capable() -> bool {
-    call(5, serde_json::json!({}), &[]).is_ok_and(|(status, _)| status == 0)
+    keychain_capability().unwrap_or(false)
+}
+/// [`keychain_capable`], or an error when no hook answered.
+fn keychain_capability() -> Result<bool, String> {
+    call(5, serde_json::json!({}), &[]).map(|(status, _)| status == 0)
 }
 
-/// Read-only occupancy snapshot outside the agent for uncommitted cold prepares.
+/// Read-only occupancy snapshot outside the agent for uncommitted cold
+/// prepares, and whether every read succeeded, the hook's answer included.
 pub fn keychain_snapshot(
     bindings: Option<&Bindings>,
     grants: &str,
     app_id: &str,
-) -> Vec<(String, Vec<u8>)> {
+) -> (Vec<(String, Vec<u8>)>, bool) {
     let Some(bindings) = bindings else {
-        return Vec::new();
+        return (Vec::new(), true);
     };
     if app_id.is_empty() {
-        return Vec::new();
+        return (Vec::new(), true);
     }
     let lines = lines(grants);
     if !lines.iter().any(|(_, p)| p.is_some()) {
-        return Vec::new();
+        return (Vec::new(), true);
     }
     let id = crate::install_id(app_id);
     let vault = KeychainVault {
@@ -382,7 +388,10 @@ pub fn keychain_snapshot(
         service: locked_service(&id),
         prune_index: false,
     };
-    Backend::preview_snapshot_entries(&vault, &lines, keychain_capable())
+    let capable = keychain_capability();
+    let (entries, complete) =
+        Backend::preview_snapshot_entries(&vault, &lines, capable == Ok(true));
+    (entries, complete && capable.is_ok())
 }
 
 /// The backend outside the agent, for an app with a presence line, and the

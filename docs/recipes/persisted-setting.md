@@ -2,8 +2,8 @@
 
 A setting the app keeps across launches — a tip percentage, °C or °F — is a root
 `state` that ends in `persist` (LLP 1116 D5). The host reads the stored choice
-before the first frame. On the web JS target, an unsaved setting starts writing
-to storage when a commit first leaves it at a different value.
+before the first frame. An unsaved setting starts writing to storage when a
+standing commit first leaves it at another value (LLP 1018 D2).
 
 ```contract
 component App
@@ -55,11 +55,11 @@ What to know:
 
 - **The first frame.** A compatible saved value replaces the initial value.
   If the value has the wrong type or names a dropped enum member, `logs` says so.
-- **Where.** The page's `localStorage`, Apple's `UserDefaults`, or a Linux file.
-  Renaming the state forgets its value.
-- **Reset a choice.** On the web JS target, `forget units` in an action removes
-  the stored value and restores the initial value in the same commit. Other
-  tabs restore their own initial values when they see the removal.
+- **Where.** The page's `localStorage`, Apple's `UserDefaults`, or a file on
+  Linux, Windows and Android. Renaming the state forgets its value.
+- **Reset a choice.** `forget units` in an action removes the stored value and
+  restores the initial value in the same commit (not in a terminal). Other open
+  tabs or windows restore their own initial values when they see the removal.
 - **Only small settings.** A number, string, `enum<…>` or bool, or an
   option or list of one, at most 16 KB as JSON. `persist` on a record or a list
   of records is refused (`type-persist-type`): keep app data in a source. A child

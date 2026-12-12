@@ -243,9 +243,10 @@ fn undefined_primitive_lengths_keep_the_filter_region() {
     }
 }
 
-/// LLP 1123 D9: each element's lengths read the safe area where it is: a
-/// circle's radius under an `svg` whose own lengths read none, and a group's
-/// author override, which its child reads and the `svg` does not.
+/// LLP 1123 D5, D9: each element's lengths read the safe area and custom
+/// properties where it is: a circle's radius under an `svg` whose own lengths
+/// read none, and a group's custom property, which its child reads and the
+/// `svg` does not.
 #[test]
 fn each_elements_lengths_read_its_own_inset() {
     use NodeType::*;
@@ -261,16 +262,22 @@ fn each_elements_lengths_read_its_own_inset() {
         &[(StyleId::Cx, "50"), (StyleId::Cy, "50"), (StyleId::R, r)],
         &[],
     );
-    let group = d.node(SvgGroup, &[(StyleId::LocalInsetTop, "9")], &[]);
+    let group = d.node(SvgGroup, &[(StyleId::SafeAreaProperties, "--r: 9px")], &[]);
     let inner = d.node(
         SvgCircle,
-        &[(StyleId::Cx, "50"), (StyleId::Cy, "50"), (StyleId::R, r)],
+        &[
+            (StyleId::Cx, "50"),
+            (StyleId::Cy, "50"),
+            (StyleId::R, "var(--r)"),
+        ],
         &[],
     );
     d.children(group, &[inner]);
     d.children(svg, &[circle, group]);
     let mut k = d.kernel(&[svg], 400.0);
-    k.set_local_insets(1, Some([7.0, 0.0, 0.0, 0.0])).unwrap();
+    k.set_session_band([7.0, 0.0, 0.0, 0.0]).unwrap();
+    k.compute_layout(1, exact_kernel::Offer::definite(400.0, 400.0))
+        .unwrap();
     let s = resolve(&k, svg);
     let radius = |id: u32| match &find(&s.items, id).unwrap().kind {
         Kind::Shape(c) => c.circle.unwrap().2,

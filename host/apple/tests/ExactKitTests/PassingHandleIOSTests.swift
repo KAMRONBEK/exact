@@ -143,5 +143,62 @@ final class PassingHandleIOSTests: XCTestCase {
         // No plan runs here to give the handle its geometry: the binding's own refusal shows the pinch reached it.
         XCTAssertTrue((reply["error"] as? String ?? "").hasPrefix("the photo binding on view 3 refused to begin"), "\(reply)")
     }
+
+    private final class MockTouch: UITouch {
+        let target: UIView
+        let point: CGPoint
+        var mockPhase: UITouch.Phase
+        init(_ target: UIView, at point: CGPoint, phase: UITouch.Phase = .began) {
+            self.target = target; self.point = point; self.mockPhase = phase
+            super.init()
+        }
+        override var view: UIView? { target }
+        override var window: UIWindow? { target.window }
+        override var phase: UITouch.Phase { mockPhase }
+        override func location(in view: UIView?) -> CGPoint { target.convert(point, to: view) }
+    }
+
+    private final class MockEvent: UIEvent {
+        let active: Set<UITouch>
+        init(_ active: Set<UITouch>) { self.active = active; super.init() }
+        override var type: UIEvent.EventType { .touches }
+        override var allTouches: Set<UITouch>? { active }
+    }
+
+    func testSecondFingerOnPassingHandleMatchesListenerPrimaryStatus() throws {
+        let (p, _) = build()
+        let button = try XCTUnwrap(p.views[2]), handle = try XCTUnwrap(p.views[3]), plain = try XCTUnwrap(p.views[4])
+        let pan = try XCTUnwrap(handle.transformRecognizer)
+        let buttonRec = try XCTUnwrap(button.gestureRecognizers?.first { $0 is PointerRecognizer } as? PointerRecognizer)
+        var events: [String] = []
+        p.onPointer = { id, kind, sample in
+            if kind == .down { events.append("\(id):\(sample.isPrimary)") }
+        }
+
+        // Hold one finger on a plain view (no PointerRecognizer), then land a second finger on the passing handle.
+        let held = MockTouch(plain, at: CGPoint(x: 200, y: 200), phase: .stationary)
+        let second = MockTouch(button, at: CGPoint(x: 16, y: 22), phase: .began)
+        let twoFingers = MockEvent([held, second])
+        XCTAssertTrue(handle.responds(to: Selector(("gestureRecognizer:shouldReceiveEvent:"))), "UIKit dispatches shouldReceiveEvent before shouldReceiveTouch")
+        XCTAssertTrue(handle.gestureRecognizer(pan, shouldReceive: twoFingers))
+        XCTAssertTrue(handle.gestureRecognizer(pan, shouldReceive: second))
+        buttonRec.touchesBegan([second], with: twoFingers)
+        XCTAssertEqual(events, ["3:false", "2:false"], "both handle and button underneath see the second finger as non-primary")
+
+        held.mockPhase = .ended
+        second.mockPhase = .ended
+        buttonRec.touchesEnded([second], with: MockEvent([held, second]))
+
+        // With no other finger held, a solo touch on the handle is primary for both deliveries.
+        events.removeAll()
+        let solo = MockTouch(button, at: CGPoint(x: 16, y: 22), phase: .began)
+        let oneFinger = MockEvent([solo])
+        XCTAssertTrue(handle.gestureRecognizer(pan, shouldReceive: oneFinger))
+        XCTAssertTrue(handle.gestureRecognizer(pan, shouldReceive: solo))
+        buttonRec.touchesBegan([solo], with: oneFinger)
+        XCTAssertEqual(events, ["3:true", "2:true"])
+        solo.mockPhase = .ended
+        buttonRec.touchesEnded([solo], with: MockEvent([solo]))
+    }
 }
 #endif

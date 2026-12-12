@@ -516,3 +516,264 @@ fn an_app_keeps_a_secret_across_a_relaunch_outside_the_agent() {
         .iter()
         .any(|(name, _)| name == "supabase.session"));
 }
+
+/// Set positions and real-table row numbers boot on painted hosts; box-built
+/// grid row numbers are still refused by name, as the bake refuses them
+/// (LLP 1166.001 D3).
+#[test]
+fn a_written_aria_number_is_refused_at_boot() {
+    let native = contract::compile(
+        "component A\n  view\n    column\n      table aria-rowcount=100\n        tr aria-rowindex=40\n          td\n            text \"Row 40\"\n      column role=\"listbox\" aria-label=\"Fruits\"\n        text \"Apple\" role=\"option\" aria-posinset=4 aria-setsize=10\n",
+    )
+    .unwrap()
+    .encode();
+    assert!(Host::boot(
+        &native,
+        (),
+        Box::new(exact_kernel::MonospaceMeasurer::default()),
+        300.,
+        200.,
+    )
+    .is_ok());
+
+    let grid = contract::compile(
+        "component A\n  view\n    column role=\"grid\" aria-rowcount=100\n      row role=\"row\" aria-rowindex=4\n        text \"Cell\" role=\"gridcell\"\n",
+    )
+    .unwrap()
+    .encode();
+    let refused = Host::boot(
+        &grid,
+        (),
+        Box::new(exact_kernel::MonospaceMeasurer::default()),
+        300.,
+        200.,
+    )
+    .map(|_| ());
+    let host = std::env::consts::OS;
+    let says = format!("`aria-rowcount`, `aria-rowindex` are unavailable on the {host} host: a native host presents only a real `table`");
+    assert!(
+        matches!(&refused, Err(HostError::Unsupported(why)) if why.starts_with(&says)),
+        "{refused:?}"
+    );
+}
+
+#[test]
+fn select_and_input_control_size_boot_on_painted_hosts_alongside_buttons_and_segments() {
+    let src = r##"component A
+  state n = 1
+  view
+    column
+      select -exact-control-size="small"
+        option "One"
+      input -exact-control-size="mini" value=""
+      input type=(true ? "text" : "color") -exact-control-size="small" value=""
+      input type="color" value="#000000" -exact-control-size=(range(n).length > 0 ? "unset" : "unset")
+      input type="search" -exact-control-size="large" value=""
+      input type="checkbox" -exact-control-size="small" checked=false aria-label="Check"
+      input type="range" -exact-control-size="small" value=50 min=0 max=100 aria-label="Range"
+      button "Go" appearance="auto" -exact-control-size="small"
+      row role="tablist" -exact-control-size="large"
+        button role="tab" "A"
+      list appearance="auto"
+        section
+          row
+            text "Wi-Fi"
+            input type="checkbox" switch checked=false aria-label="Wi-Fi"
+"##;
+    let bytes = contract::compile(src).unwrap().encode();
+    assert!(crate::Host::boot(
+        &bytes,
+        (),
+        Box::new(exact_kernel::MonospaceMeasurer::default()),
+        300.,
+        200.,
+    )
+    .is_ok());
+
+    // Painted hosts present no native color well, so `-exact-control-size` on
+    // `input type="color"` is refused at boot.
+    let color_bytes = contract::compile(
+        "component A\n  view\n    input type=\"color\" value=\"#000000\" -exact-control-size=\"small\"\n",
+    )
+    .unwrap()
+    .encode();
+    let refused = crate::Host::boot(
+        &color_bytes,
+        (),
+        Box::new(exact_kernel::MonospaceMeasurer::default()),
+        300.,
+        200.,
+    )
+    .map(|_| ());
+    assert!(
+        matches!(&refused, Err(crate::HostError::Unsupported(why))
+            if why.contains("-exact-control-size") && why.contains("color") && why.contains("painted hosts")),
+        "{refused:?}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn persisted_state_is_absent_until_changed_and_forget_removes_it() {
+    const CHILD: &str = "EXACT_PAINTED_PERSIST_FORGET_TEST";
+    if std::env::var_os(CHILD).is_none() {
+        let home =
+            std::env::temp_dir().join(format!("exact-painted-persist-{}", std::process::id()));
+        std::fs::create_dir_all(&home).unwrap();
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "host::tests::persisted_state_is_absent_until_changed_and_forget_removes_it",
+            ])
+            .env(CHILD, "1")
+            .env("HOME", &home)
+            .env("XDG_DATA_HOME", home.join("data-home"))
+            .env("XDG_CACHE_HOME", home.join("cache-home"))
+            .env_remove("EXACT_AGENT")
+            .env_remove("EXACT_AGENT_STORAGE")
+            .env_remove("EXACT_AGENT_STORAGE_FRESH")
+            .env_remove("EXACT_STORE")
+            .output()
+            .unwrap();
+        let _ = std::fs::remove_dir_all(&home);
+        assert!(
+            output.status.success(),
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        return;
+    }
+    struct Data;
+    impl DataSource for Data {
+        fn app_id(&self) -> &str {
+            "test.exact.persist.forget"
+        }
+        fn query(
+            &mut self,
+            _: &str,
+            _: &[exact_plan::Value],
+        ) -> Result<exact_plan::Value, exact_runner::DataError> {
+            unreachable!()
+        }
+    }
+    let build = |initial: &str| {
+        contract::compile(&format!(
+            r#"component App
+  state theme = "{initial}" persist
+  state a = 1
+  state b = a persist
+  state n = 0
+  action bump
+    n = n + 1
+  action dark
+    theme = "dark"
+  action light
+    theme = "light"
+  action resetTheme
+    forget theme
+  action bumpA
+    a = a + 1
+  action setB
+    b = 9
+  action resetB
+    forget b
+  view
+    column
+      text `${{theme}}:${{a}}:${{b}}:${{n}}` testId="out"
+      button "Bump" testId="bump" press=bump
+      button "Dark" testId="dark" press=dark
+      button "Light" testId="light" press=light
+      button "ResetTheme" testId="reset-theme" press=resetTheme
+      button "BumpA" testId="bump-a" press=bumpA
+      button "SetB" testId="set-b" press=setB
+      button "ResetB" testId="reset-b" press=resetB
+"#
+        ))
+        .unwrap()
+        .encode()
+    };
+    let boot = |plan: &[u8]| {
+        let (host, error) = Host::boot(
+            plan,
+            Data,
+            Box::new(exact_kernel::MonospaceMeasurer::default()),
+            400.,
+            300.,
+        )
+        .unwrap();
+        assert!(error.is_none(), "{error:?}");
+        host
+    };
+    let press = |host: &mut Host<Data>, id: &str| {
+        let key = host.kernel().find_by_test_id(id)[0];
+        let node_id = host.kernel().node_by_key(key).unwrap().id;
+        assert!(host.dispatch_at(node_id, Event::Press, 0.).is_none());
+        assert!(drain_store_writes(std::time::Duration::from_secs(10)));
+    };
+    let has = |key: &str| {
+        store_snapshot(Data.app_id(), false)
+            .into_iter()
+            .find(|(k, _)| k == key)
+            .map(|(_, v)| String::from_utf8(v).unwrap())
+    };
+    let v1 = build("light");
+    let v2 = build("system");
+
+    // 1. Untouched persisted state stays absent on disk even after unrelated commits and `a` changing.
+    let mut host = boot(&v1);
+    press(&mut host, "bump");
+    press(&mut host, "bump-a");
+    assert_eq!(
+        host.runner().slot("theme"),
+        Some(&exact_plan::Value::str("light"))
+    );
+    assert_eq!(
+        host.runner().slot("a"),
+        Some(&exact_plan::Value::Number(2.0))
+    );
+    assert_eq!(
+        host.runner().slot("b"),
+        Some(&exact_plan::Value::Number(1.0))
+    );
+    assert_eq!(has("exact.state.theme"), None);
+    assert_eq!(has("exact.state.b"), None);
+
+    // 2. Change, quit, launch: restored. Return to initial, quit, launch v2: chosen value wins.
+    press(&mut host, "dark");
+    assert_eq!(has("exact.state.theme").as_deref(), Some("\"dark\""));
+    drop(host);
+    let mut host = boot(&v1);
+    assert_eq!(
+        host.runner().slot("theme"),
+        Some(&exact_plan::Value::str("dark"))
+    );
+    press(&mut host, "light");
+    assert_eq!(has("exact.state.theme").as_deref(), Some("\"light\""));
+    drop(host);
+    let mut host = boot(&v2);
+    assert_eq!(
+        host.runner().slot("theme"),
+        Some(&exact_plan::Value::str("light")),
+        "returning to the old initializer is a choice that beats a newer initializer"
+    );
+
+    // 3. `forget` removes the key from the kv store and restores the captured initial value.
+    press(&mut host, "reset-theme");
+    assert_eq!(
+        host.runner().slot("theme"),
+        Some(&exact_plan::Value::str("system"))
+    );
+    assert_eq!(has("exact.state.theme"), None);
+
+    // 4. `state b = a persist` captures `1` at boot; after `a` changes to `2`, `forget b` restores `1`.
+    press(&mut host, "bump-a");
+    press(&mut host, "set-b");
+    assert_eq!(has("exact.state.b").as_deref(), Some("9"));
+    press(&mut host, "reset-b");
+    assert_eq!(
+        host.runner().slot("b"),
+        Some(&exact_plan::Value::Number(1.0))
+    );
+    assert_eq!(has("exact.state.b"), None);
+}

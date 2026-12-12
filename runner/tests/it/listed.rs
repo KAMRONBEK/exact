@@ -112,6 +112,52 @@ fn reader_over_every_app_key_and_row_fact() {
     assert_eq!(read_listed(&plain, 0).unwrap().map(|k| k.bits()), Some(7));
     assert!(boot(plain).is_ok());
 
+    // Live sources admit valid `"raises"` registration metadata; non-live/send or malformed `"raises"` is refused.
+    let make_live = |send: bool, live: bool, sub: &str| {
+        let mut b = PlanBuilder::from_plan(base.clone());
+        let s = b.primitive(TypeKind::String);
+        let id = b.source("listed.watch", &[], s);
+        b.module(id, (e1, p1), "watch", send, live, "never", "", sub);
+        b.finish().unwrap()
+    };
+    let good_raises = r#"{"origin":{"input":["window","shortcut"]},"nameGrants":["device.global-pointer"],"raises":{"events":["globalpointerdown","globalpointerup"],"installed":"listening"}}"#;
+    let live_plan = make_live(false, true, good_raises);
+    assert_eq!(
+        read_listed(&live_plan, 0).unwrap().map(|k| k.bits()),
+        Some(3)
+    );
+    assert!(boot(live_plan).is_ok());
+    refuse(
+        "raises on non-live source",
+        make_live(false, false, good_raises),
+        "raises",
+    );
+    refuse(
+        "raises on send",
+        make_live(true, true, good_raises),
+        "raises",
+    );
+    for (label, bad) in [
+        (
+            "empty events",
+            r#"{"origin":{"input":["window"]},"raises":{"events":[],"installed":"listening"}}"#,
+        ),
+        (
+            "duplicate events",
+            r#"{"origin":{"input":["window"]},"raises":{"events":["a","a"],"installed":"listening"}}"#,
+        ),
+        (
+            "empty installed",
+            r#"{"origin":{"input":["window"]},"raises":{"events":["a"],"installed":""}}"#,
+        ),
+        (
+            "extra key",
+            r#"{"origin":{"input":["window"]},"raises":{"events":["a"],"installed":"listening","extra":true}}"#,
+        ),
+    ] {
+        refuse(label, make_live(false, true, bad), "raises");
+    }
+
     // A sibling sync alias or duplicate physical extension.declared name is refused.
     let mut b = PlanBuilder::from_plan(base.clone());
     let s = b.primitive(TypeKind::String);
@@ -321,4 +367,63 @@ fn compiler_refuses_listed_origin_smuggled_in_substitute() {
         let m = res.expect_err("member origin.input must be refused by compiler");
         assert!(m.message.contains("origin"), "unexpected member error: {m}");
     }
+}
+
+#[test]
+fn scan_listed_validates_every_row_without_short_circuiting() {
+    use exact_runner::runner::scan_listed;
+    let base = contract::compile("component App\n  view\n    text \"x\"\n").unwrap();
+    assert_eq!(scan_listed(&base), Ok(None));
+
+    // Valid listed row 0 followed by malformed listed row 1 must return row 1's error.
+    let mut b = PlanBuilder::from_plan(base.clone());
+    let s = b.primitive(TypeKind::String);
+    let id1 = b.source("listed.a", &[], s);
+    let id2 = b.source("other.b", &[], s);
+    b.module(
+        id1,
+        ("listed", "@fixture/listed"),
+        "a",
+        false,
+        false,
+        "never",
+        "",
+        r#"{"origin":{"input":["window"]}}"#,
+    );
+    b.module(
+        id2,
+        ("other", "@fixture/other"),
+        "b",
+        false,
+        false,
+        "never",
+        "",
+        r#"{"origin":{"input":["bogus"]}}"#,
+    );
+    let bad = b.finish().unwrap();
+    let err = scan_listed(&bad).expect_err("malformed second row must not be masked");
+    assert!(
+        err.contains("@fixture/other.b") && err.contains("bogus"),
+        "{err}"
+    );
+
+    // Valid listed row returns its `package.declared` name.
+    let mut b = PlanBuilder::from_plan(base);
+    let s = b.primitive(TypeKind::String);
+    let id = b.source("listed.a", &[], s);
+    b.module(
+        id,
+        ("listed", "@fixture/listed"),
+        "a",
+        false,
+        false,
+        "never",
+        "",
+        r#"{"origin":{"input":["window","shortcut"]}}"#,
+    );
+    let ok = b.finish().unwrap();
+    assert_eq!(scan_listed(&ok), Ok(Some("@fixture/listed.a".into())));
+    // The scan is target-neutral: a web boot on this thread does not change its answer.
+    let on_web = exact_runner::page::Platform::Web.boot(|| scan_listed(&ok));
+    assert_eq!(on_web, Ok(Some("@fixture/listed.a".into())));
 }

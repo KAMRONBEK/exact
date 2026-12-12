@@ -421,6 +421,17 @@ fn normalized(spec: &str) -> (Vec<NormalizedLine>, Option<String>) {
     (lines, error)
 }
 
+/// Validate and normalize one web module's grant lines, matching `exact-web-js normalize-grants`.
+pub fn normalize_web(spec: &str) -> Result<Vec<String>, String> {
+    if let Some(refusal) = crate::auth::session_grant_refusal(spec) {
+        return Err(refusal);
+    }
+    match normalized(spec) {
+        (_, Some(error)) => Err(error),
+        (lines, None) => Ok(lines.into_iter().map(|l| l.source).collect()),
+    }
+}
+
 fn quote(text: &str, out: &mut String) {
     out.push('"');
     for c in text.chars() {

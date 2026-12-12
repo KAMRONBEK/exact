@@ -4,9 +4,9 @@ import XCTest
 @testable import ExactKit
 @testable import ExactGroupedLists
 
-/// A grouped list under D13's reach (LLP 1123): its collection's frame grows over the side band once,
-/// whether the list's own side reach or the kernel's gives it, its cards stand where the list's own
-/// reach puts them, inset by UIKit from the depth its layout consumes, and D14's writer writes none of it.
+/// A grouped list under D13's reach (LLP 1123): its collection's frame grows over the side band once, by the
+/// kernel's reach, the list having none of its own since activation, its cards stand inset by UIKit from the depth
+/// its layout consumes, and D14's writer writes none of it.
 final class GroupedReachIOSTests: GroupedListFixture {
     func testAGroupedListUnderTheKernelsSideReachGrowsOnceAndConsumesTheBand() throws {
         guard let scene = hostedWindowScene() else { throw missing("scene", "a grouped list's side band is a scene window's safe area") }
@@ -24,32 +24,52 @@ final class GroupedReachIOSTests: GroupedListFixture {
             collection.layoutIfNeeded()
             return collection.convert(try XCTUnwrap(collection.layoutAttributesForItem(at: IndexPath(item: 0, section: 0))).frame, to: root.view)
         }
-        // Today: the list's own side reach lays the collection over the bands
+        // Before the kernel answers, the collection lies at its box: the list has no side reach of its own
         let reached = box.inset(by: UIEdgeInsets(top: 0, left: -band.left, bottom: 0, right: -band.right))
+        XCTAssertEqual(collection.convert(collection.bounds, to: root.view), box, "no reach of its own")
+        // The kernel's side reach lays it over the bands and D14's writer passes the resolved allowance through layout
+        // margins; its reach over a 12-point bar Exact reserves above it, with the sides, grows it by both, and the
+        // writer, taking the bar as `reserved`, keeps the cards in place
+        let write = { (terms: ScrollTerms) in
+            node.more.scrollTerms = terms
+            node.writeTerms()
+        }
+        write(.init(reach: [0, band.right, 0, band.left]))
         XCTAssertEqual(collection.convert(collection.bounds, to: root.view), reached)
         let card = try cell()
-        // A page band's write keeps the side reach: the collection grows by the band alone, and the cards keep their place
-        node.setPageBand(UIEdgeInsets(top: 12, left: 0, bottom: 0, right: 0))
-        XCTAssertEqual(collection.convert(collection.bounds, to: root.view), reached.inset(by: UIEdgeInsets(top: -12, left: 0, bottom: 0, right: 0)), "a page band's write keeps the side reach")
-        XCTAssertEqual(try cell(), card, "the cards where they were under a page band")
-        node.setPageBand(.zero)
-        XCTAssertEqual(collection.convert(collection.bounds, to: root.view), reached, "the band gone, the side reach stays")
-        // The kernel's side reach gives the same frame, through a batch's mount too
-        node.setReach(UIEdgeInsets(top: 0, left: band.left, bottom: 0, right: band.right))
+        write(.init(reach: [12, band.right, 0, band.left], reserved: [12, nil, nil, nil]))
+        XCTAssertEqual(collection.convert(collection.bounds, to: root.view), reached.inset(by: UIEdgeInsets(top: -12, left: 0, bottom: 0, right: 0)), "the bar and the sides")
+        XCTAssertEqual(try cell(), card, "the cards where they were under the bar")
+        write(.init(reach: [0, band.right, 0, band.left]))
+        XCTAssertEqual(collection.convert(collection.bounds, to: root.view), reached, "the bar gone, the sides stay")
+        // Through a batch's mount too
         place(box.height + 1)
         place(box.height)
         root.view.layoutIfNeeded()
         XCTAssertEqual(collection.convert(collection.bounds, to: root.view), reached, "the side reach counted once")
         XCTAssertEqual(try cell(), card, "the cards where the list's own reach put them")
         // The writer leaves the side band to the list's layout
-        ScrollInsetsIOS.write(collection, in: root.view, terms: .init(reach: [0, band.right, 0, band.left]), rows: .init())
         XCTAssertEqual([collection.contentInset.left, collection.contentInset.right], [0, 0])
         XCTAssertEqual([collection.adjustedContentInset.left, collection.adjustedContentInset.right], [0, 0])
         XCTAssertEqual(try cell(), card, "the cards inset from the band once")
-        // A left reach of 30 more than the list's own, a reservation clear of the band, given between batches: the
+        // Under ancestor covering, the collection receives UIKit's real side safe area; per LLP 1123 D14, UIKit's
+        // compositional list layout still clears at least its own `safeAreaInsets` without negative content insets
+        // when a reservation is shallower or the container edge is ignored
+        if band.right > 20 {
+            XCTAssertEqual(collection.safeAreaInsets.right, band.right, accuracy: 0.5, "ancestor cover propagates UIKit's side band")
+            write(.init(reach: [0, band.right, 0, band.left], reserved: [nil, 20, nil, nil]))
+            XCTAssertEqual(try cell().maxX, card.maxX, accuracy: 0.5, "UIKit's real safe area floor holds the card")
+            XCTAssertEqual(collection.adjustedContentInset.right, 0, accuracy: 0.5)
+            write(.init(reach: [0, band.right, 0, band.left], container: [true, false, true, true]))
+            XCTAssertEqual(try cell().maxX, card.maxX, accuracy: 0.5, "ignored container keeps UIKit's safe area floor with no negative inset")
+            XCTAssertEqual(collection.adjustedContentInset.right, 0, accuracy: 0.5)
+            write(.init(reach: [0, band.right, 0, band.left]))
+            XCTAssertEqual(try cell(), card, "restored to full band")
+        }
+        // A left reach of 30 more than the band, a reservation clear of the band, given between batches: the
         // frame, the cards and the margins the kernel is told follow at once
         let margins = try XCTUnwrap(l.margins())
-        node.setReach(UIEdgeInsets(top: 0, left: band.left + 30, bottom: 0, right: band.right))
+        write(.init(reach: [0, band.right, 0, band.left + 30], reserved: [nil, nil, nil, band.left + 30]))
         let wider = reached.inset(by: UIEdgeInsets(top: 0, left: -30, bottom: 0, right: 0))
         XCTAssertEqual(collection.convert(collection.bounds, to: root.view), wider, "the frame, with no batch")
         XCTAssertEqual(try cell(), card, "the cards where they were")
@@ -63,6 +83,33 @@ final class GroupedReachIOSTests: GroupedListFixture {
             XCTAssertEqual([collection.adjustedContentInset.left, collection.adjustedContentInset.right], [0, 0], "\(adjustment.rawValue)")
             XCTAssertEqual(try cell(), card, "\(adjustment.rawValue): the cards inset once")
         }
+    }
+
+    /// A grouped list over a side band keeps its layout while the top of its safe area moves, as a large title moves it
+    /// on each frame of its collapse. Where the side insets `safeAreaInsets` returns differ from those UIKit keeps for
+    /// the collection, UIKit resolves the list's layout again at every change of the safe area, its section provider
+    /// included (iPhone Duo simulator, iOS 27.1), so the collection returns UIKit's own and clears the band with its
+    /// layout margins (LLP 1123 D15).
+    func testAGroupedListOverASideBandKeepsItsLayoutWhileItsTopSafeAreaMoves() throws {
+        guard let scene = hostedWindowScene() else { throw missing("scene", "a grouped list's side band is a scene window's safe area") }
+        let p = presenter { self.model() }
+        let root = inScene(p, scene)
+        let band = root.view.safeAreaInsets
+        try XCTSkipIf(band.left + band.right < 1, "no side band on this device")
+        let node = try XCTUnwrap(p.views[1]), collection = try list(p).collection
+        let layout = try XCTUnwrap(collection.collectionViewLayout as? GroupedLayout)
+        p.apply(wireBatch([["op": "frame", "id": 1, "x": band.left, "y": band.top, "w": root.view.bounds.width - band.left - band.right,
+                            "h": root.view.bounds.height - band.top - band.bottom]]))
+        node.more.scrollTerms = .init(reach: [0, band.right, 0, band.left])
+        node.writeTerms()
+        root.view.layoutIfNeeded()
+        let settled = layout.testInvalidations
+        for top in [CGFloat(8), 16, 24] {
+            root.additionalSafeAreaInsets.top = top
+            root.view.layoutIfNeeded()
+            XCTAssertEqual(collection.safeAreaInsets.top, top, accuracy: 0.5, "the band moved over the list")
+        }
+        XCTAssertEqual(layout.testInvalidations, settled, "the layout stands through each move")
     }
 
     /// The kernel's terms in the batch at whose end the list's collection mounts reach the collection in that batch,
@@ -81,9 +128,42 @@ final class GroupedReachIOSTests: GroupedListFixture {
                            ["op": "frame", "id": 1, "x": 0.0, "y": 0.0, "w": Double(node.bounds.width), "h": Double(node.bounds.height + 1)]]))
         let collection = try list(p).collection
         XCTAssertTrue(node.reachGiven, "the kernel's reach is the collection's")
-        let box = node.convert(node.bounds, to: root.view)
+        let box = node.convert(node.laidOutBox, to: root.view)
         XCTAssertEqual(collection.convert(collection.bounds, to: root.view), box.inset(by: UIEdgeInsets(top: 0, left: -20, bottom: 0, right: -20)),
                        "reached in the batch that mounted it")
+    }
+
+    /// A batch that moves a list's box and its reach together places the collection once, with the reach laid out for
+    /// that box (LLP 1123, the insets model's "Frames"). Placed by the new box and the old reach, it would stand 40
+    /// points taller than either layout gives it.
+    func testABoxAndAReachThatMoveInOneBatchPlaceTheCollectionOnce() throws {
+        guard let scene = hostedWindowScene() else { throw missing("scene", "D14's writer writes in a scene window's controller") }
+        let p = presenter(height: 200) { self.model() }
+        let root = inScene(p, scene)
+        let terms = { (top: Double) -> [String: Any] in
+            ["reach": [top, 0, 0, 0], "reserved": [NSNull(), NSNull(), NSNull(), NSNull()], "keyboard": [0, 0, 0, 0],
+             "bandReaches": [true, true, true, true], "container": [true, true, true, true]]
+        }
+        p.apply(wireBatch([["op": "scrollTerms", "id": 1, "scrollTerms": terms(40)], ["op": "frame", "id": 1, "x": 0.0, "y": 100.0, "w": 402.0, "h": 200.0]]))
+        let collection = try list(p).collection
+        collection.layoutIfNeeded()
+        let end = { collection.contentSize.height + collection.adjustedContentInset.bottom - collection.bounds.height }
+        collection.contentOffset.y = end()
+        let frame = { () -> [CGFloat] in
+            let f = collection.convert(collection.bounds, to: root.view)
+            return [f.minX, f.minY, f.width, f.height].map { ($0 * 2).rounded() / 2 }
+        }
+        XCTAssertEqual(frame(), [0, 60, 402, 240], "the box and the 40 points above it")
+        // The box takes the 40 points as the reach above it goes: the collection is never as tall as the new box and the
+        // old reach
+        var heights: Set<CGFloat> = []
+        let watch = collection.layer.observe(\.bounds, options: [.new]) { layer, _ in heights.insert((layer.bounds.height * 2).rounded() / 2) }
+        p.apply(wireBatch([["op": "scrollTerms", "id": 1, "scrollTerms": terms(0)], ["op": "frame", "id": 1, "x": 0.0, "y": 60.0, "w": 402.0, "h": 240.0]]))
+        watch.invalidate()
+        XCTAssertEqual(heights.subtracting([240]), [], "placed only at the height both layouts give it")
+        collection.layoutIfNeeded()
+        XCTAssertEqual(frame(), [0, 60, 402, 240], "where it stood")
+        XCTAssertEqual(collection.contentOffset.y, end(), accuracy: 0.5, "at its end")
     }
 
     func testACustomHeaderAndTheMarginsFollowTheKernelsReachAndItsZero() throws {
@@ -98,16 +178,20 @@ final class GroupedReachIOSTests: GroupedListFixture {
         let box = CGRect(x: 0, y: band.top, width: root.view.bounds.width, height: root.view.bounds.height - band.top - band.bottom)
         p.apply(wireBatch([["op": "frame", "id": 1, "x": box.minX, "y": box.minY, "w": box.width, "h": box.height]]))
         root.view.layoutIfNeeded()
-        let header = { () -> CGFloat in collection.layoutIfNeeded(); return avatar.convert(avatar.bounds, to: node).minX }
+        let header = { () -> CGFloat in collection.layoutIfNeeded(); return avatar.convert(avatar.bounds, to: node).minX - node.laidOutBox.minX }
         let card = { () throws -> CGRect in
             collection.layoutIfNeeded()
             return collection.convert(try XCTUnwrap(collection.layoutAttributesForItem(at: IndexPath(item: 0, section: 0))).frame, to: root.view)
         }
         let (kernels, cards) = (header(), try card())
-        // A left reach of 30, between batches, then a page band under it: the header and the cards stay where the kernel
-        // and UIKit put them, and the sampled margins follow at once
+        // A left reach of 30 with matching reservation, between batches, then a top reach too: the header and the cards
+        // stay where the kernel and UIKit put them, and the sampled margins follow at once
         let margins = try XCTUnwrap(l.margins())
-        node.setReach(UIEdgeInsets(top: 0, left: 30, bottom: 0, right: 0))
+        let write = { (terms: ScrollTerms?) in
+            node.more.scrollTerms = terms
+            node.writeTerms()
+        }
+        write(.init(reach: [0, 0, 0, 30], reserved: [nil, nil, nil, 30]))
         XCTAssertEqual(collection.convert(collection.bounds, to: root.view).minX, -30)
         XCTAssertEqual(header(), kernels, accuracy: 0.5, "the header where the kernel put it")
         XCTAssertEqual(try XCTUnwrap(l.margins()), margins, "the margins mapped by the new reach")
@@ -118,16 +202,15 @@ final class GroupedReachIOSTests: GroupedListFixture {
         XCTAssertEqual(try XCTUnwrap(reported), 0, accuracy: 0.5, "scrollLeft at rest")
         XCTAssertEqual(header(), kernels, accuracy: 0.5)
         collection.contentOffset.y -= 40
-        node.setPageBand(UIEdgeInsets(top: 20, left: 0, bottom: 0, right: 0))
-        XCTAssertEqual(collection.convert(collection.bounds, to: root.view).minX, -30, "a page band keeps the side reach")
+        write(.init(reach: [20, 0, 0, 30], reserved: [20, nil, nil, 30]))
+        XCTAssertEqual(collection.convert(collection.bounds, to: root.view).minX, -30, "the kernel's one reach holds a top band and the side")
         XCTAssertEqual(collection.convert(collection.bounds, to: root.view).maxX, box.maxX)
         XCTAssertEqual(header(), kernels, accuracy: 0.5)
         XCTAssertEqual([try card().minX, try card().maxX], [cards.minX, cards.maxX])
-        node.setPageBand(.zero)
+        write(.init())
         // The kernel's answer of zero: the collection lies at the box, over the band, whose depth UIKit gives it and the
         // list consumes; the writer under `never` leaves it to the layout, its region observed or ignored, since an inset
         // does not move the cards UIKit lays out from the safe area
-        node.setReach(.zero)
         XCTAssertEqual(collection.convert(collection.bounds, to: root.view), box)
         XCTAssertEqual((collection as? BandConsumer)?.consumedBand[1] ?? 0, band.right, accuracy: 0.5, "the inherited side depth the layout clears")
         var never = ScrollInsetsIOS.Rows()
@@ -154,7 +237,9 @@ final class GroupedReachIOSTests: GroupedListFixture {
         let place = { (height: CGFloat) in p.apply(wireBatch([["op": "frame", "id": 1, "x": box.minX, "y": box.minY, "w": box.width, "h": height]])) }
         place(box.height)
         root.view.layoutIfNeeded()
-        XCTAssertNotEqual(collection.convert(collection.bounds, to: root.view), box, "the list's own side reach")
+        XCTAssertEqual(collection.convert(collection.bounds, to: root.view), box, "no reach of its own before the kernel answers")
+        node.setReach(UIEdgeInsets(top: 0, left: band.left, bottom: 0, right: band.right))
+        XCTAssertNotEqual(collection.convert(collection.bounds, to: root.view), box, "the kernel's side reach")
         node.setReach(.zero)
         XCTAssertEqual(collection.convert(collection.bounds, to: root.view), box, "the kernel's zero, at once")
         place(box.height + 1)
@@ -162,81 +247,42 @@ final class GroupedReachIOSTests: GroupedListFixture {
         XCTAssertEqual(collection.convert(collection.bounds, to: root.view), box, "and through a batch's mount")
     }
 
-    /// `p`'s viewport in a window of `scene`, under a root view controller whose view is the owner's view here.
-    /// A plain list beside a side band (the folded iPhone Duo's strip): its cells end at the band's inner side and
-    /// their ground runs once across the band to the screen's edge, never past it; mounted by its frame with no batch
-    /// (`GroupedListHost.geometryChanged`), a list moved off the band loses the strips and one moved back regains them,
-    /// and one mounted out of the window regains them once it is in one.
-    func testAPlainListsGroundReachesAcrossTheBandOnceAndFollowsItsFrame() throws {
+    /// A plain or grouped list beside a side band (the folded iPhone Duo's strip), which the kernel's reach lays it
+    /// over (LLP 1123 D13, D15): its cells span the collection across the band natively so their backgrounds run to
+    /// the screen's edge, while layout margins keep their content, accessories, and inter-row separators inside the
+    /// safe area, matching a hand-built UIKit list; zero reach brings the cells back to the box.
+    func testAPlainListsGroundReachesAcrossTheBandOnceAndFollowsTheKernelsReach() throws {
         guard let scene = hostedWindowScene() else { throw missing("scene", "a grouped list's side band is a scene window's safe area") }
-        let p = presenter(props: ["listStyle": "plain"]) { self.model("plain") }
-        let root = inScene(p, scene)
-        let band = root.view.safeAreaInsets
-        try XCTSkipIf(band.right < 1, "no right band on this device")
-        let box = CGRect(x: band.left, y: band.top, width: root.view.bounds.width - band.left - band.right, height: root.view.bounds.height - band.top - band.bottom)
-        p.apply(wireBatch([["op": "frame", "id": 1, "x": box.minX, "y": box.minY, "w": box.width, "h": box.height]]))
-        root.view.layoutIfNeeded()
-        let cell = try XCTUnwrap(try self.cell(p, 10) as? GroupedCell)
-        let ground = { cell.convert(cell.reachedBounds, to: root.view) }
-        XCTAssertEqual(cell.convert(cell.bounds, to: root.view).maxX, box.maxX, accuracy: 0.5, "the cell ends at the band's inner side")
-        XCTAssertEqual(ground().maxX, root.view.bounds.maxX, accuracy: 0.5, "its ground runs once across the band to the screen's edge")
-        // Its lines run on across the band, from UIKit's automatic trailing inset as the cell's edge
-        let line = try list(p).separator(UIListSeparatorConfiguration(listAppearance: .plain), at: IndexPath(item: 1, section: 0))
-        XCTAssertEqual(line.bottomSeparatorInsets.trailing, -band.right, accuracy: 0.5, "its line runs on across the band")
-        let node = try XCTUnwrap(p.views[1])
-        let move = { (width: CGFloat) in
-            node.frame = CGRect(x: box.minX, y: box.minY, width: width, height: box.height)
-            self.host(p).geometryChanged(1)
-            root.view.layoutIfNeeded()
+        for style in ["plain", "grouped"] {
+            let p = presenter(props: ["listStyle": style]) { self.model(style) }
+            let root = inScene(p, scene)
+            let band = root.view.safeAreaInsets
+            try XCTSkipIf(band.right < 1, "no right band on this device")
+            let box = CGRect(x: band.left, y: band.top, width: root.view.bounds.width - band.left - band.right, height: root.view.bounds.height - band.top - band.bottom)
+            p.apply(wireBatch([["op": "frame", "id": 1, "x": box.minX, "y": box.minY, "w": box.width, "h": box.height]]))
+            let node = try XCTUnwrap(p.views[1])
+            let collection = try list(p).collection
+            let write = { (terms: ScrollTerms) in
+                node.more.scrollTerms = terms
+                node.writeTerms()
+                root.view.layoutIfNeeded()
+                collection.layoutIfNeeded()
+            }
+            write(.init(reach: [0, band.right, 0, 0]))
+            let cell = try XCTUnwrap(try self.cell(p, 10) as? GroupedCell)
+            XCTAssertEqual(cell.convert(cell.bounds, to: root.view).maxX, root.view.bounds.maxX, accuracy: 0.5, "\(style): the cell spans the band natively")
+            XCTAssertLessThanOrEqual(cell.convert(cell.contentView.frame, to: root.view).maxX, box.maxX + 0.5, "\(style): row content stays inside the safe area")
+            let trailing = cell.effectiveUserInterfaceLayoutDirection == .rightToLeft ? cell.layoutMargins.left : cell.layoutMargins.right
+            XCTAssertGreaterThanOrEqual(trailing, band.right - 0.5, "\(style): cell layout margins clear the band")
+            // Separators stay UIKit's default (stopping at the safe area's inner edge, not extended across the band)
+            let line = try list(p).separator(UIListSeparatorConfiguration(listAppearance: style == "plain" ? .plain : .grouped), at: IndexPath(item: 1, section: 0))
+            XCTAssertEqual(line.bottomSeparatorInsets.trailing, UIListSeparatorConfiguration.automaticInsets.trailing, "\(style): separator stays UIKit's")
+            write(.init())
+            XCTAssertEqual(cell.convert(cell.bounds, to: root.view).maxX, box.maxX, accuracy: 0.5, "\(style): with no reach, the cell ends at the box")
+            write(.init(reach: [0, band.right, 0, 0]))
+            XCTAssertEqual(cell.convert(cell.bounds, to: root.view).maxX, root.view.bounds.maxX, accuracy: 0.5, "\(style): the kernel's reach again spans the band")
+            window.isHidden = true
         }
-        move(box.width - 40)
-        XCTAssertEqual(cell.reachedBounds.maxX, cell.bounds.maxX, accuracy: 0.5, "a list off the band paints no strip there")
-        move(box.width)
-        XCTAssertEqual(ground().maxX, root.view.bounds.maxX, accuracy: 0.5, "back on the band, its ground reaches the edge again")
-        // Mounted out of the window, the list finds no band; put back with no batch, it finds the band again
-        p.viewport.removeFromSuperview()
-        move(box.width)
-        root.view.addSubview(p.viewport)
-        root.view.layoutIfNeeded()
-        let again = try XCTUnwrap(try self.cell(p, 10) as? GroupedCell)
-        XCTAssertEqual(again.convert(again.reachedBounds, to: root.view).maxX, root.view.bounds.maxX, accuracy: 0.5, "in the window again, its ground reaches the edge")
-        // Under an ancestor's perspective (CSS `perspective`), which can scale what it draws, no strip; without it, again
-        var perspective = CATransform3DIdentity
-        perspective.m34 = -1 / 500
-        root.view.layer.sublayerTransform = perspective
-        move(box.width)
-        let deep = try XCTUnwrap(try self.cell(p, 10) as? GroupedCell)
-        XCTAssertEqual(deep.reachedBounds.maxX, deep.bounds.maxX, accuracy: 0.5, "under a perspective, no strip")
-        root.view.layer.sublayerTransform = CATransform3DIdentity
-        move(box.width)
-        let flat = try XCTUnwrap(try self.cell(p, 10) as? GroupedCell)
-        XCTAssertEqual(flat.convert(flat.reachedBounds, to: root.view).maxX, root.view.bounds.maxX, accuracy: 0.5, "without it, the strip again")
-    }
-
-    /// An ancestor's mask counts for a list's side reach only where its coverage is known from the layer: an opaque
-    /// plain layer covers its frame; a gradient, a shape, a transform or a fill that is not opaque may hide the band.
-    func testAMaskCountsForTheSideReachOnlyByACoverageItsLayerShows() {
-        let frame = CGRect(x: 0, y: 0, width: 100, height: 50)
-        let layer = { (make: () -> CALayer, fill: UIColor?) -> CALayer in
-            let mask = make()
-            mask.frame = frame
-            mask.backgroundColor = fill?.cgColor
-            return mask
-        }
-        XCTAssertEqual(GroupedListView.maskCoverage(layer({ CALayer() }, .black)), frame, "an opaque plain layer covers its frame")
-        XCTAssertNil(GroupedListView.maskCoverage(layer({ CAGradientLayer() }, .black)), "a gradient")
-        XCTAssertNil(GroupedListView.maskCoverage(layer({ CAShapeLayer() }, .black)), "a shape")
-        XCTAssertNil(GroupedListView.maskCoverage(layer({ CALayer() }, UIColor.black.withAlphaComponent(0.5))), "a fill not opaque")
-        XCTAssertNil(GroupedListView.maskCoverage(layer({ CALayer() }, nil)), "no fill")
-        let rounded = layer({ CALayer() }, .black)
-        rounded.cornerRadius = 8
-        XCTAssertNil(GroupedListView.maskCoverage(rounded), "rounded corners")
-        let faded = layer({ CALayer() }, .black)
-        faded.opacity = 0
-        XCTAssertNil(GroupedListView.maskCoverage(faded), "no opacity")
-        let turned = layer({ CALayer() }, .black)
-        turned.transform = CATransform3DMakeRotation(.pi / 4, 0, 0, 1)
-        XCTAssertNil(GroupedListView.maskCoverage(turned), "a transform, whose frame's corners it leaves clear")
     }
 
     /// A grouped list's padding is room around its sections, which D14's writer holds as a held term once it holds the
@@ -267,6 +313,7 @@ final class GroupedReachIOSTests: GroupedListFixture {
         ScrollInsetsIOS.foreignWrites = []
     }
 
+    /// `p`'s viewport in a window of `scene`, under a root view controller whose view is the owner's view here.
     private func inScene(_ p: Presenter, _ scene: UIWindowScene) -> UIViewController {
         window.isHidden = true
         window = UIWindow(windowScene: scene)

@@ -101,7 +101,7 @@ extension NodeView {
     var gradientBox: CGRect {
         if gradientFixed, let port = fixedGradientPort { return port }
         let uniform = number("border_width")
-        return bounds.insetBy(left: number("border_width_left", uniform), top: number("border_width_top", uniform),
+        return ownBox.insetBy(left: number("border_width_left", uniform), top: number("border_width_top", uniform),
                               right: number("border_width_right", uniform), bottom: number("border_width_bottom", uniform))
     }
 

@@ -4,7 +4,7 @@ import UIKit
 import XCTest
 
 /// A registered native target read back through boxes (LLP 1123 D9, "Registration"): each edge of
-/// a view's raw insets, a disposal, another view under the name, and a restart's new kernel.
+/// a view's raw insets, a later change of them, a disposal, another view under the name, and a restart's new kernel.
 @MainActor
 final class NativeTargetIOSTests: XCTestCase {
     private var window: UIWindow?
@@ -42,6 +42,26 @@ final class NativeTargetIOSTests: XCTestCase {
         XCTAssertTrue(session.apply(plan, label: "generation"))
         until("the new tree reads it too") { (try? read(session)) == other.view.safeAreaInsets }
         withExtendedLifetime(held) {}
+    }
+
+    /// LLP 1123 D9: a change to a target's insets publishes with the owners' sample. A band that comes to the
+    /// controller above the session's view and the target's, as a bar that comes later does, lays both out, and the
+    /// boxes read the target's new insets; they read the earlier ones again once it goes.
+    func testALaterChangeOfATargetsInsetsReachesItsReaders() throws {
+        let (session, _, host) = try boot()
+        let child = controller(in: host, adding: UIEdgeInsets(top: 11, left: 12, bottom: 13, right: 14))
+        let target = try ExactNativeTarget.register(name: "map", view: child.view, in: session)
+        until("each box reads its edge") { (try? read(session)) == child.view.safeAreaInsets }
+        let before = child.view.safeAreaInsets
+        host.additionalSafeAreaInsets = UIEdgeInsets(top: 30, left: 0, bottom: 20, right: 0)
+        host.view.layoutIfNeeded()
+        XCTAssertEqual(child.view.safeAreaInsets.top, before.top + 30, accuracy: 0.5)
+        XCTAssertEqual(child.view.safeAreaInsets.bottom, before.bottom + 20, accuracy: 0.5)
+        until("each box reads the view's later insets") { (try? read(session)) == child.view.safeAreaInsets }
+        host.additionalSafeAreaInsets = .zero
+        host.view.layoutIfNeeded()
+        until("and its earlier insets again") { (try? read(session)) == before }
+        withExtendedLifetime(target) {}
     }
 
     func testANameTheKernelRefusesIsRefusedByByte() throws {

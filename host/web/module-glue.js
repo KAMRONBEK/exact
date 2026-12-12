@@ -5,7 +5,7 @@ import { bindAnswerStorage, createStorage, finishLetGo } from './storage.js';
 import { agentSeed, keyStore, refuseCodeFromStrings, storageKey } from './storage-environment.js';
 import { agentStream } from './agent-stream.js';
 import { admittingGrant, grantError, sameGrantDeclaration, scopedGrantSet } from './grant-admission.js';
-import { faultMatches } from './faults.js';
+import { encodeBase64, faultMatches } from './faults.js';
 const decoder = new TextDecoder('utf-8', { fatal: true });
 const hex = bytes => Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('');
 const authWindowName = () => 'exact-auth-' + hex(crypto.getRandomValues(new Uint8Array(12)));
@@ -86,7 +86,7 @@ export function fetchEarly(request, grants) {
   // A GET that does not follow redirects is never sent early, nor one a tool, a wake or the device asked,
   // which `request` checks against the local network's rule first (LLP 1133.036 D6).
   const scope = scopedGrantSet(grants, request.scope);
-  if ((request.origin ?? 'app') !== 'app' || grantError(grants) || request.method !== 'GET' || (request.redirect ?? 'follow') !== 'follow' || (request.cache ?? 'default') !== 'default' || request.body || request.body_base64 != null || !admittingGrant(scope, request.url, 'fetch', undefined, false) || faultMatches(request.url)) return null;
+  if ((request.origin ?? 'app') !== 'app' || grantError(grants) || request.method !== 'GET' || (request.redirect ?? 'follow') !== 'follow' || (request.cache ?? 'default') !== 'default' || request.keepalive || request.body || request.body_base64 != null || !admittingGrant(scope, request.url, 'fetch', undefined, false) || faultMatches(request.url)) return null;
   const key = earlyKey(request.url, request.headers), controller = new AbortController();
   const entry = { controller, response: fetch(request.url, { method: 'GET', headers: request.headers, redirect: 'follow', cache: 'default', signal: controller.signal }) };
   entry.response.catch(() => {});
@@ -99,7 +99,7 @@ export function fetchEarly(request, grants) {
   };
 }
 export function claim(url, init) {
-  if (init.method !== 'GET' || init.body || init.redirect !== 'follow' || init.cache !== 'default') return null;
+  if (init.method !== 'GET' || init.body || init.redirect !== 'follow' || init.cache !== 'default' || init.keepalive) return null;
   const key = earlyKey(url, init.headers), list = early.get(key), entry = list?.shift();
   if (!entry) return null;
   if (!list.length) early.delete(key);
@@ -158,7 +158,8 @@ export async function prepare(payload, admitted, id = nextId++) {
   }
   win.__exact_fetch_base = () => document.baseURI;
   win.__exact_browser_secrets = true;
-  win.__exact_host = (op, name, value) => {
+  // `body`: a page Blob a fetch sends (op 1), whose bytes `run` reads before the runner takes the request.
+  win.__exact_host = (op, name, value, body) => {
     if (op === 13) { journal.push(String(name)); return '1'; }
     if (op === 23) { aborted.push(Number(name)); globalThis.exact?.abortWake?.(); return; } // wake the host: a let-go's turn (its storage delivery included) has no batch to follow
     if (op === 16) { const t = Number(name), m = requestMaps.get(t); requestMaps.delete(t); m?.delete(t); return; }
@@ -195,6 +196,7 @@ export async function prepare(payload, admitted, id = nextId++) {
     if (op === 1) {
       // A stream is the page's to open (LLP 1016.000), never fetched early.
       const request = JSON.parse(value), drop = request.stream ? null : fetchEarly(request, admitted.grantSet);
+      if (body !== undefined) request.blob = body;
       context.requests.set(Number(name), request); requestMaps.set(Number(name), context.requests); if (drop) context.early.set(Number(name), drop); return;
     }
     if (op === 2) { context.reads.push(name); return context.store.get(name); }
@@ -428,7 +430,12 @@ export async function prepare(payload, admitted, id = nextId++) {
     const begin = request => {
       if (disposed) throw new Error('module environment disposed');
       context = {owner:{},store:new Map(request.store),grants:new Set(request.grants),reads:[],writes:[],externalRead:false,entropy:false,clockRead:false,topics:[],requests:new Map(),early:new Map(),clock:request.clock,epoch:request.epoch};
-      if (request.op === 'answer') return JSON.parse(win.__exact_call(request.source,JSON.stringify(request.args)));
+      if (request.op === 'answer') {
+        const answer = JSON.parse(win.__exact_call(request.source,JSON.stringify(request.args)));
+        // Made before its first `await`, these are the asking commit's (js/web/src/writes.rs).
+        for (const write of context.writes) write[3] = true;
+        return answer;
+      }
       const parked = pending.get(key(request));
       if (!parked) throw new Error('reply for an answer not in flight');
       pending.delete(key(request));
@@ -683,7 +690,7 @@ function endSecretTurn(turn, completed = false) {
   for (const [name, release] of turn.locks) {
     try {
       if (turn.armed.has(name)) {
-        if (!completed) { globalThis.exact?.discardSecretWrite?.(name); localStorage.removeItem(`exact.secret.${name}`); }
+        if (!completed) { globalThis.exact?.discardSecretWrite?.(name, null); localStorage.removeItem(`exact.secret.${name}`); }
         localStorage.removeItem(`exact.exclusive.exact.secret.${name}`);
       }
     } catch {} // A surviving marker makes the next holder invalidate before reading.
@@ -706,15 +713,32 @@ function takeSecret(turn, name) {
       try {
         globalThis.exact?.discardSecretWrite?.(name);
         const marker = `exact.exclusive.exact.secret.${name}`;
-        if (localStorage.getItem(marker) != null) { localStorage.removeItem(`exact.secret.${name}`); localStorage.removeItem(marker); }
+        if (localStorage.getItem(marker) != null) {
+          (turn.recovered ??= new Set()).add(name);
+          globalThis.exact?.discardSecretWrite?.(name, null);
+          localStorage.removeItem(`exact.secret.${name}`); localStorage.removeItem(marker);
+        }
         turn.locks.set(name, release); resolve();
       } catch (error) { release(); reject(error); }
     })).catch(reject);
   });
 }
+// The runner takes a request's body as bytes: a page Blob's, which a realm reads only asynchronously, are read here,
+// for either placement, before the request goes (js/src/fetch.js `pageBlob`). They are read with the platform's own
+// method, taken as this module loads, since the module realm's Blob may say otherwise. What could not be read (a
+// chosen File since changed or removed) is returned as the reason its fetch fails.
+const blobBytes = Blob.prototype.arrayBuffer;
+async function readBody(request) {
+  const blob = request?.blob;
+  if (blob === undefined) return;
+  delete request.blob;
+  try { request.body_base64 = encodeBase64(new Uint8Array(await blobBytes.call(blob))); }
+  catch (error) { return error?.message || String(error); }
+}
 export async function run(token, deliver) {
   let turn = turns.get(token); turns.delete(token);
   if (!turn) throw new Error('browser continuation is no longer live');
+  // A background round, which sends no request of its own.
   if (turn.request.op !== 'answer' && turn.request.op !== 'resume') {
     const result = await turn.run();
     await deliver?.(result);
@@ -738,7 +762,7 @@ export async function run(token, deliver) {
       try {
         // A marker that cannot be kept fails the write, which forgets the credential: a token the lease spent is not kept.
         if (leased.has(write)) arm(name);
-        if (value == null) localStorage.removeItem(`exact.secret.${name}`); else localStorage.setItem(`exact.secret.${name}`, value);
+        if (value == null || value.startsWith('exact.key:mem:')) localStorage.removeItem(`exact.secret.${name}`); else localStorage.setItem(`exact.secret.${name}`, value);
       } catch (error) { localStorage.removeItem(`exact.secret.${name}`); throw error; }
       write[2] = true;
     }
@@ -757,19 +781,34 @@ export async function run(token, deliver) {
           const last = carried.writes.findLast(write => write[0] === name), pending = !!last && !last[2];
           const own = pending && !held.locks.has(name), superseded = pending && !own;
           if (superseded) carried.writes = carried.writes.filter(write => write[0] !== name || write[2]);
-          const fresh = own ? last[1] : localStorage.getItem(`exact.secret.${name}`);
+          const prev = snapshot.get(name) ?? null, disk = localStorage.getItem(`exact.secret.${name}`);
+          const fresh = own ? last[1] : disk == null && !held.recovered?.delete(name) && prev?.startsWith('exact.key:mem:') ? prev : disk;
           if (!own && (released.has(name) || superseded || (snapshot.get(name) ?? null) !== fresh)) carried.writes.push([name, fresh, true]);
           if (fresh == null) snapshot.delete(name); else snapshot.set(name, fresh);
         }
         turn.request.store = [...snapshot];
       }
-      const result = await turn.run();
+      const result = await turn.run(), unread = await readBody(result.request);
       if (held && (!held.live || secretTurns.get(key) !== held)) throw new Error('the secret’s answer was let go');
       const leased = new Set((result.leaseWrites ?? []).map(i => result.writes[i]));
       delete result.leaseWrites;
       for (const field of ['reads', 'writes', 'topics']) result[field] = [...carried[field], ...(result[field] ?? [])];
       result.externalRead ||= carried.externalRead; result.entropy ||= carried.entropy;
       if (result.clockRead || carried.clockRead) result.clockRead = true;
+      if (unread !== undefined) {
+        // Its fetch fails as Fetch fails a body it cannot read, with a network error, which the source may catch: the
+        // turn goes on from it here, on the store its writes left, and delivers what it then does.
+        if (held) publish(result, leased);
+        const realm = realms.get(id);
+        if (!realm) throw new Error('module environment disposed');
+        const store = new Map(turn.request.store);
+        for (const [name, value] of result.writes) if (value == null) store.delete(name); else store.set(name, value);
+        carried = result;
+        const outcome = { failed: { kind: 'Network', message: unread } };
+        const next = realm.invoke({ ...turn.request, op: 'resume', store: [...store], outcome }).continuation;
+        turn = turns.get(next); turns.delete(next);
+        continue;
+      }
       if (result.secret !== undefined) {
         // An answer holds one lease at a time: the completed one ends before the next is asked for.
         if (held && result.secretComplete) {
@@ -792,7 +831,10 @@ export async function run(token, deliver) {
       }
       // Persist while holding the lock, then let the runner apply the same writes before another owner starts.
       if (held) publish(result, leased);
-      for (const write of result.writes) if (write[2] && released.has(write[0]) && !held?.locks.has(write[0])) write[1] = localStorage.getItem(`exact.secret.${write[0]}`);
+      for (const write of result.writes) if (write[2] && released.has(write[0]) && !held?.locks.has(write[0])) {
+        const disk = localStorage.getItem(`exact.secret.${write[0]}`);
+        if (disk != null || !write[1]?.startsWith('exact.key:mem:')) write[1] = disk;
+      }
       // The writes are durable and the lock remains held through delivery, but
       // a continuation that delivery starts is no longer part of this turn.
       if (held && result.secretComplete) secretTurns.delete(key);

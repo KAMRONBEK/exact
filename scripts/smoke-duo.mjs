@@ -23,8 +23,8 @@
 // exits 0, the convention for a missing carrier. The device is turned by the
 // same helper (CoreDevice's orientation commands do not turn the Duo, LLP 1008
 // §9): the suite starts it upright, and the rotate, resize and web legs turn it.
-// `--only insets,keyboard-bar,lab,arrangement,reading,navigation,more-editor,navigation-gestures,host-navigation,host,rotate,resize,web` runs the named legs; the keyboard checks
-// run only when a probe shows a software keyboard on this simulator.
+// `--only insets,keyboard-bar,lab,arrangement,reading,navigation,more-editor,navigation-gestures,host-navigation,host,rotate,resize,web,safe-areas`
+// runs the named legs; the keyboard checks run only when a probe shows a software keyboard on this simulator.
 import { runTests } from './agent-test.mjs';
 import { hasSimulatorHinge, hingeHelper, simulatorTurns } from './duo/hinge.mjs';
 import { spawn, spawnSync } from 'node:child_process';
@@ -42,6 +42,8 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const said = (e) => { try { const m = e?.message; return typeof m === 'string' ? m : String(e); } catch { return 'a value that cannot be shown'; } };
 const byTestId = (t, id) => t.nodes.find((n) => n.props.testId === id);
 const box = (l, id) => l.nodes.find((n) => n.testId === id);
+// The frame of scroller `id`'s scroll view, which reaches past its box into the bands it touches (LLP 1123 D13)
+const scrollFrame = async (s, id) => (await s.layout(id, null, { native: { depth: 1, limit: 200 } })).node.native.subviews?.entries?.find((e) => e.role === 'scroll')?.frame;
 /** The native bar standing for the authored tablist, independent of accessibility grouping. */
 const nativeTabBar = async (s) => (await s.layout('tab-bar')).node.native.tabBar;
 const tabBarFrame = async (s) => {
@@ -266,15 +268,10 @@ async function suite({ open: openSession, check: record }, reset) {
     check(k.reached, `${tag}: the keyboard went down (keyboard-inset-height ${k.l.env['keyboard-inset-height']})`);
     return k.l;
   };
-  // A fold between the panels with an editor focused: UIKit's keyboard machinery resigns the editor as the scene moves
-  // to the other display and makes it first responder again. With an earlier iOS 27.1 runtime it now and then never did,
-  // in a plain UIKit app as in Exact; with Xcode 27.1's (24A94425) a plain app kept the focus in 36 of 36 unfolds and the
-  // smoke saw no drop in seven full runs. The agent's `focus.events` would show one
-  // resignation of that native editor by UIKit's keyboard machinery and nothing else. Only that is UIKit's drop; the
-  // smoke then taps the editor, the same native editor must take the focus, and the fold's checks run. After such a
-  // drop UIKit shows no software keyboard in that app again until it is launched anew, a plain UIKit app's neither, so
-  // when UIKit reports no keyboard the keyboard checks are unsupported (`keyboardGone`) until one shows or the next
-  // launch. Every other loss fails.
+  // When the scene switches displays, UIKit can resign the editor without giving focus back, even in a plain app.
+  // Allow a tap only after one resignation by UIKit's keyboard machinery and no other events. The same native
+  // editor must take focus again. If UIKit then shows no software keyboard, skip keyboard checks until it shows
+  // one or the app relaunches. Every other loss fails.
   let keyboardGone = false;
   /** Before a fold: the editor `target` (a test id) holding the app's focus slot `slot`, natively, its token and the
    * last focus event's number. */
@@ -397,23 +394,23 @@ async function suite({ open: openSession, check: record }, reset) {
     check(text('fact-h') === String(h) && text('fact-v') === String(v), `${tag}: the screen prints ${text('fact-h')}×${text('fact-v')}, layout.env ${h}×${v}`);
     check(text('fact-size') === `${l.viewport.w}×${l.viewport.h}`, `${tag}: fact-size ${text('fact-size')} vs layout ${l.viewport.w}×${l.viewport.h}`);
     check(l.env['device-posture'] === (two ? 'folded' : 'continuous'), `${tag}: layout.env reports posture ${l.env['device-posture']}`);
-    // The panes meet in the middle of the band between the two rects, cut where the routes end (`routesEnd`), whichever
-    // axis the device splits (across: each pane the routes' height; down: each the viewport's width, the lower one ending
-    // with the routes). The detail's scroller reaches the viewport's right edge, under the Duo's side bar.
-    const list = box(l, 'pane-list'), detail = box(l, 'pane-detail'), scroller = box(l, 'detail-scroll'), end = await routesEnd(s, l, tag);
+    // Folded, each pane takes its own segment around the band with the hairline at `mid`; flat, they meet at 50%.
+    // The detail scroller reaches the right edge and ignores container insets (no horizontal inset under the side bar).
+    const list = box(l, 'pane-list'), detail = box(l, 'pane-detail'), line = box(l, 'pane-line'), scroller = box(l, 'detail-scroll'), end = await routesEnd(s, l, tag);
     const panes = `list ${JSON.stringify(list)} detail ${JSON.stringify(detail)}`;
     if (segs?.length === 2 && (h === 2 || v === 2)) {
       const [a, b] = segs, down = v === 2, mid = down ? (a[1] + a[3] + b[1]) / 2 : (a[0] + a[2] + b[0]) / 2;
-      check(list && detail && (down
-        ? near(list.w, l.viewport.w) && near(detail.w, l.viewport.w) && onGrid(list.y, a[1]) && onGrid(list.y + list.h, mid) && onGrid(detail.y, mid) && onGrid(detail.y + detail.h, Math.min(b[1] + b[3], end))
-        : onGrid(list.x, a[0]) && onGrid(list.x + list.w, mid) && onGrid(detail.x, mid) && onGrid(detail.x + detail.w, b[0] + b[2]) && near(list.y, a[1]) && near(detail.y, b[1]) && near(list.h, end - a[1]) && near(detail.h, end - b[1])),
-      `${tag}: the panes meet at ${mid}, in the band between the segments ${JSON.stringify(segs)} (${h}×${v}), above ${end}: ${panes}`);
+      check(list && detail && line && (down
+        ? near(list.w, l.viewport.w) && near(detail.w, l.viewport.w) && onGrid(list.y, a[1]) && onGrid(list.y + list.h, a[1] + a[3]) && onGrid(detail.y, b[1]) && onGrid(detail.y + detail.h, Math.min(b[1] + b[3], end)) && onGrid(line.y + line.h, mid)
+        : onGrid(list.x, a[0]) && onGrid(list.x + list.w, a[0] + a[2]) && onGrid(detail.x, b[0]) && onGrid(detail.x + detail.w, b[0] + b[2]) && near(list.y, a[1]) && near(detail.y, b[1]) && near(list.h, end - a[1]) && near(detail.h, end - b[1]) && onGrid(line.x + line.w, mid)),
+      `${tag}: the panes take their segments ${JSON.stringify(segs)} (${h}×${v}) with the line at ${mid}, above ${end}: ${panes}`);
     }
     // One segment: side by side where the window is at least 700 points wide, meeting in its middle, else the list above
     // the detail, meeting halfway down
     else if (l.viewport.w >= 700) check(list && detail && near(list.x, 0) && onGrid(list.w, l.viewport.w / 2) && onGrid(detail.x, l.viewport.w / 2) && onGrid(detail.x + detail.w, l.viewport.w) && near(detail.y, list.y) && onGrid(detail.y + detail.h, end), `${tag}: the list beside the detail, meeting in the middle, ending with the routes at ${end}: ${panes}`);
     else check(list && detail && near(list.w, l.viewport.w) && near(detail.w, l.viewport.w) && onGrid(detail.y, list.y + list.h) && onGrid(detail.y + detail.h, end), `${tag}: the list above the detail, meeting, ending with the routes at ${end}: ${panes}`);
     check(scroller && onGrid(scroller.x + scroller.w, l.viewport.w), `${tag}: the detail's scroller reaches the viewport's right edge ${l.viewport.w}: ${JSON.stringify(scroller)}`);
+    check(scroller && (!scroller.port || near(scroller.port[2], scroller.w)), `${tag}: the detail's scroller keeps its full port width (no horizontal container inset): ${JSON.stringify(scroller)}`);
     // Stacked, the list's scroller reaches it too, under the Duo's side bar on the closed Duo
     const listScroller = box(l, 'item-list');
     if (v === 2 || (segs?.length !== 2 && l.viewport.w < 700)) check(listScroller && onGrid(listScroller.x + listScroller.w, l.viewport.w), `${tag}: the list's scroller reaches the viewport's right edge ${l.viewport.w}: ${JSON.stringify(listScroller)}`);
@@ -705,10 +702,10 @@ async function suite({ open: openSession, check: record }, reset) {
           await retained(tag);
           const a = box(l, 'panes-workspace-pane'), b = box(l, 'panes-activity-pane');
           check(a?.w > 0 && a?.h > 0, `${tag}: the primary pane has space`);
-          // UIKit's panes lie under the side bar, their scroll indicators at the display's edge, and their content ends at the bar
+          // UIKit's panes' scroll views reach the display's top and side bar past their boxes; their content ends at the bar
           if (mode !== 'css') {
-            const edge = Math.max(...[a, b].filter(pane => pane?.w > 0).map(pane => pane.x + pane.w));
-            check(Math.abs(edge - l.viewport.w) <= 1, `${tag}: the panes end at the display's edge: ${edge} of ${l.viewport.w}`);
+            const ports = await Promise.all([[a, 'panes-workspace-pane'], [b, 'panes-activity-pane']].filter(([pane]) => pane?.w > 0).map(([, id]) => scrollFrame(s, id)));
+            check(ports.every(port => port) && Math.abs(Math.max(...ports.map(port => port.x + port.w)) - l.viewport.w) <= 1 && Math.abs(Math.min(...ports.map(port => port.y))) <= 0.5, `${tag}: the panes' scroll views reach the display's top and its edge ${l.viewport.w}: ${JSON.stringify(ports)}`);
             const row = box(l, b?.w > 0 && b.x + b.w > l.viewport.w - 1 ? 'panes-activity-row-1' : 'panes-workspace-row-1');
             check(row?.x + row?.w <= l.viewport.w - l.env['safe-area-inset-right'] + 1, `${tag}: the content at that edge ends at the bar: ${JSON.stringify(row)}`);
           }
@@ -773,13 +770,12 @@ async function suite({ open: openSession, check: record }, reset) {
   }
 
   if (leg('reading')) {
-    const gutter = (l, contentId, scrollId, tag) => {
-      const content = box(l, contentId), scroll = box(l, scrollId);
-      const wantLeft = Math.max(l.env['-exact-safe-area-corners-inset-left'] + 16, l.env['-exact-layout-margins-corners-inset-left']);
-      const wantRight = l.viewport.w - Math.max(l.env['-exact-safe-area-corners-inset-right'] + 16, l.env['-exact-layout-margins-corners-inset-right']);
-      check(scroll && Math.abs(scroll.x) <= 0.5 && Math.abs(scroll.w - l.viewport.w) <= 0.5, `${tag}: ${scrollId} spans the viewport width ${l.viewport.w}: ${JSON.stringify(scroll)}`);
-      check(content && content.w > 0 && Math.abs(content.x - wantLeft) <= 1 && Math.abs(content.x + content.w - wantRight) <= 1, `${tag}: ${contentId} keeps the layout-margins gutter (${wantLeft}…${wantRight}): ${JSON.stringify(content)}`);
-      check(scroll?.rx === 0, `${tag}: ${scrollId} has no sideways range`);
+    // `reflow`'s tall body meets the bottom corner (LLP 1123 D8); the checked image rows and short keyboard bodies sit clear of corners at offset 0
+    const gutter = async (s, l, contentId, scrollId, tag, corners = false) => {
+      const content = box(l, contentId), scroll = box(l, scrollId), port = await scrollFrame(s, scrollId);
+      const want = (e) => Math.max(l.env[corners ? `-exact-safe-area-corners-inset-${e}` : `safe-area-inset-${e}`] + 16, l.env[corners ? `-exact-layout-margins-corners-inset-${e}` : `-exact-layout-margins-inset-${e}`]), wantLeft = want('left'), wantRight = l.viewport.w - want('right');
+      check(port && Math.abs(port.x) <= 0.5 && Math.abs(port.w - l.viewport.w) <= 0.5 && scroll?.rx === 0, `${tag}: ${scrollId}'s scroll view spans the viewport width ${l.viewport.w} with no sideways range: ${JSON.stringify(port)} rx ${scroll?.rx}`);
+      check(content && content.w > 0 && Math.abs(content.x - wantLeft) <= 1 && Math.abs(content.x + content.w - wantRight) <= 1, `${tag}: ${contentId} keeps the reading gutter (${wantLeft}…${wantRight}): ${JSON.stringify(content)}`);
     };
     for (const [tag, deg] of POSES) {
       const s = await open({ host: 'ios', app: 'duo-lab' });
@@ -794,22 +790,21 @@ async function suite({ open: openSession, check: record }, reset) {
           check(row != null, `${phase}: an image row is visible`);
           if (!row) { return; }
           const id = row.testId.slice('image-row-'.length);
-          gutter(l, `image-${id}`, 'image-list', phase);
-          gutter(l, `image-caption-${id}`, 'image-list', phase);
+          for (const part of ['image', 'image-caption']) await gutter(s, l, `${part}-${id}`, 'image-list', phase);
         };
         await imageGutters(`${where}-images`);
         await s.tap('image-list', { wheel: [0, 800] }); await settle(s);
         await imageGutters(`${where}-images-scrolled`);
         await s.type('root', '/reflow'); await settle(s);
-        gutter((await facts(s, where)).l, 'document', 'reflow-scroll', where);
+        await gutter(s, (await facts(s, where)).l, 'document', 'reflow-scroll', where, true);
         // Open the route after choosing its pose to measure gutters independently of panel-switch navigation
         await s.type('root', '/keyboard'); await settle(s);
         await s.tap('keyboard-open-editor'); await settle(s);
         await s.type('keyboard-editor', 'A sample draft'); await settle(s);
-        gutter(await s.layout(), 'keyboard-editor', 'keyboard-editor-scroll', where);
+        await gutter(s, await s.layout(), 'keyboard-editor', 'keyboard-editor-scroll', where);
         await s.back(); await settle(s);
         await s.tap('keyboard-open-search'); await settle(s);
-        gutter(await s.layout(), 'keyboard-search-description', 'keyboard-search-scroll', where);
+        await gutter(s, await s.layout(), 'keyboard-search-description', 'keyboard-search-scroll', where);
       } catch (e) { check(false, `${where}: ${e.message}`); } finally { await s.close(); }
     }
   }
@@ -926,7 +921,10 @@ async function suite({ open: openSession, check: record }, reset) {
           t = await s.tree();
           const st = await s.state(), kbF = l.env['keyboard-inset-height'];
           check(byTestId(t, 'screen-note') != null && byTestId(t, 'note-sheet') != null, `${fold}: the pushed screen and its sheet survived the fold`);
-          check(st.slots.title === title && st.slots.draft === draft && back && st.slots.noteFocused === true && st.focus.editor === before.node && st.focus.native === before.native && clean(st, before), `${fold}: the title, the draft and the focus survived ${JSON.stringify({ title: st.slots.title, draft: st.slots.draft, noteFocused: st.slots.noteFocused })}`);
+          // On unfold UIKit can move Keyboard, the fifth tab, out of More and detach the pushed editor.
+          // As in more-editor.mjs, held requires that same editor to regain focus without a tap after a detach.
+          const moved = from === 0 && st.focus.events.some(e => e.seq > before.seq && e.kind === 'detach' && e.node === before.node && e.token === before.native);
+          check(st.slots.title === title && st.slots.draft === draft && back && st.slots.noteFocused === true && st.focus.editor === before.node && st.focus.native === before.native && (moved || clean(st, before)), `${fold}: the title, the draft and the focus survived ${JSON.stringify({ title: st.slots.title, draft: st.slots.draft, noteFocused: st.slots.noteFocused })}`);
           if (await rose(s, kbF, fold)) check(kbF > 0, `${fold}: the keyboard is up under the sheet (${kbF})`);
           l = await onKeyboard(s, l, fold);
           if (folded(next)) await offBand(s, l, `${fold} editing`);
@@ -943,9 +941,9 @@ async function suite({ open: openSession, check: record }, reset) {
       });
     } catch (e) { check(false, `duo-lab: ${e.message}`); } finally { await s.close(); }
   }
-
   if (leg('search')) await (await import('./duo/search.mjs')).searchDuo({ root: ROOT, out, compile, plans, open, pose, settle, check });
   if (leg('search-background')) await (await import('./duo/search.mjs')).searchBackgroundDuo({ root: ROOT, compile, plans, open, pose, settle, check });
+  if (leg('safe-areas')) { where = 'safe-areas'; await (await import('./duo/safe-areas.mjs')).safeAreasDuo({ root: ROOT, open, pose, settle, check, record, hinge, scrollFrame }); }
   if (leg('more-editor')) { where = 'more-editor'; await (await import('./duo/more-editor.mjs')).moreEditorDuo({ root: ROOT, compile, plans, open, pose, settle, check, editing, held, keyboard, rose, nativeTabBar, upright: async (s) => s.rotate(TURNED[onCover(await s.layout()) ? 'cover' : 'inner'].portrait[0]) }); }
   // UIKit's Back, located by XCTest rather than the authored placeholder.
   if (leg('navigation') && plans['pushed-title']) {
@@ -977,9 +975,9 @@ async function suite({ open: openSession, check: record }, reset) {
     const authored = await open({ host: 'ios', app: 'duo-lab', plan: plans['pushed-title'], chrome: 'agent', touch: 'agent' });
     try {
       await authored.tap('home-open-edit-overflow'); await settle(authored);
-      const layout = await authored.layout('route-edit');
-      check(layout.node.space.local.h > layout.viewport.h,
-        'authored chrome keeps the overflowing document allocation');
+      const layout = await authored.layout('route-edit'), { keyboard: keys } = await authored.state(), route = layout.node.space.window; // with the keys up its content root ends at their top, as a view pinned to its keyboard layout guide does (LLP 1123 D7)
+      check(keys.visible ? Math.abs(route.y + route.h - keys.top) <= 0.34 : layout.node.space.local.h > layout.viewport.h,
+        `authored chrome keeps the overflowing document allocation (route ${JSON.stringify(route)}, keys ${keys.visible ? keys.top : 'down'}, viewport ${JSON.stringify(layout.viewport)})`);
     } catch (e) { check(false, `authored-navigation: ${e.message}`); } finally { await authored.close(); }
   }
 

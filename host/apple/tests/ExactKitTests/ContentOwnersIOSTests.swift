@@ -266,6 +266,7 @@ final class ContentOwnersIOSTests: XCTestCase {
         let session = try fixture("arranged-policies", scene.coordinateSpace.bounds.size, plan: "EXACT_EDGE_EFFECT_PLAN")
         let p = session.presenter
         XCTAssertNil(Agent(session: session).tap(["id": Int(try node(session, "tab-panes").id)])["error"])
+        until("the panes tab shows its route") { p.navigationHost.activeRoute?.node.props["testId"] == "route-panes" && !Agent(session: session).nativeInFlight() }
         let root = try node(session, "arrangement")
         let route = try XCTUnwrap(p.navigationHost.activeRoute)
         XCTAssertTrue(root.isDescendant(of: route.view))
@@ -296,330 +297,46 @@ final class ContentOwnersIOSTests: XCTestCase {
         let p = session.presenter, navigation = try XCTUnwrap(route.navigationController)
         let entry = try XCTUnwrap(p.arrangements.entries[root.id])
         controller.updateArrangement(.split.axes(.vertical))
-        until("the native allocations reach the authored panes") {
+        // A shown pane's box keeps to its content root and its scroller reaches the holder's edges (LLP 1123 D3, D13)
+        until("each shown pane's scroller reaches its native allocation") {
             self.window?.layoutIfNeeded()
             p.arrangements.sync()
             p.navigationHost.prepareRoutes([route], in: navigation)
             return entry.holders.allSatisfy { holder in
                 entry.isHidden(holder) ? p.arrangements.blocks[holder.node.id]?.block == .size(.zero) && p.navigationHost.delivered[holder.node.id] == .whole
-                    : abs(holder.node.bounds.height - holder.view.bounds.height) < 1
-                        && abs(holder.node.bounds.width - holder.view.bounds.width) < 1
+                    : holder.node.scrollView.map { Self.sameFrame($0.convert($0.bounds, to: holder.view), holder.view.bounds) } == true
             }
         }
         let visible = entry.holders.filter { !entry.isHidden($0) }
         XCTAssertFalse(visible.isEmpty)
-        for top in [true, false] {
-            let expected = visible.filter { holder in
-                let frame = holder.view.convert(holder.view.bounds, to: route.view)
-                return abs(top ? frame.minY : route.view.bounds.maxY - frame.maxY) < 1
-            }.map { $0.node.id }
-            XCTAssertEqual(p.arrangements.scrollers(in: route.node, top: top).map(\.id), expected)
-        }
+        // Each shown pane is an owner whose edges follow the scroller the kernel registers on them (LLP 1123, the insets
+        // model's rule 4), and D14's writer insets it by the pane's band
         for holder in visible {
             let scroll = try XCTUnwrap(holder.node.scrollView)
-            XCTAssertEqual(scroll.contentInsetAdjustmentBehavior, .automatic)
-            XCTAssertEqual(scroll.adjustedContentInset.top, scroll.safeAreaInsets.top, accuracy: 1)
-            XCTAssertEqual(scroll.adjustedContentInset.bottom, scroll.safeAreaInsets.bottom, accuracy: 1)
+            XCTAssertTrue(holder.contentScrollView(for: .top) === scroll && holder.contentScrollView(for: .bottom) === scroll)
+            XCTAssertEqual(scroll.adjustedContentInset.top, holder.view.safeAreaInsets.top, accuracy: 1)
+            XCTAssertEqual(scroll.adjustedContentInset.bottom, holder.view.safeAreaInsets.bottom, accuracy: 1)
         }
         controller.updateArrangement(.split.axes(.horizontal), animated: true)
-        until("an animated native update restores both shared edges") {
+        until("an animated native update registers both panes' edges again") {
             self.window?.layoutIfNeeded()
             p.arrangements.sync()
-            return p.arrangements.scrollers(in: route.node, top: true).count == 2
-                && p.arrangements.scrollers(in: route.node, top: false).count == 2
-        }
-    }
-
-    func testARoutePreservesNativeContentScrollSelections() throws {
-        guard #available(iOS 27.1, *) else { throw XCTSkip("arrangements require iOS 27.1") }
-        guard let scene = hostedWindowScene() else { throw missing("scene", "native scroll selection needs a route in a window") }
-        guard let (session, _, first, second, route, _) = try arrangedPeers(in: scene) else { throw missing("hinge", "the scene must show both panes side by side") }
-        let p = session.presenter, navigation = try XCTUnwrap(route.navigationController)
-        let primary = try XCTUnwrap(first.scrollView), secondary = try XCTUnwrap(second.scrollView)
-        route.setContentScrollView(primary, for: .bottom)
-        // The route's pass and an authored batch
-        let pass = {
-            p.navigationHost.prepareRoutes([route], in: navigation)
-            p.apply(wireBatch([]))
-        }
-        let panesUnderTheBar = {
-            self.until("the panes stay beneath the shared bar") {
-                self.window?.layoutIfNeeded()
-                return abs(first.convert(first.bounds, to: route.view).minY) < 1
-                    && abs(second.convert(second.bounds, to: route.view).minY) < 1
+            return entry.holders.allSatisfy { holder in
+                holder.node.scrollView.map { holder.contentScrollView(for: .top) === $0 && holder.contentScrollView(for: .bottom) === $0 } == true
             }
         }
-        // A native selection holds the top edge through a batch whose `navigationScroll` names the other pane
-        for (selected, other, named) in [(secondary, primary, "pane-first"), (primary, secondary, "pane-second")] {
-            route.setContentScrollView(selected, for: .top)
-            XCTAssertTrue(selected.scrollsToTop, "a native write updates scroll-to-top without an authored batch")
-            XCTAssertFalse(other.scrollsToTop)
-            XCTAssertTrue(route.contentScrollView(for: .top) === selected, "the bar follows the selection at once")
-            XCTAssertTrue(p.routeContentScrollView(of: route) === selected, "the host answers a route hatch with the selection at once")
-            route.node.props["navigationScroll"] = named
-            pass()
-            panesUnderTheBar()
-            XCTAssertTrue(route.contentScrollView(for: .top) === selected, "authored defaults do not overwrite a native selection")
-            XCTAssertTrue(route.contentScrollView(for: .bottom) === primary, "the other edge keeps its own native selection")
-            XCTAssertTrue(p.navigationHost.contentScrollView(of: route) === selected)
-            XCTAssertTrue(p.scrollsToTopTarget() === selected)
-            XCTAssertTrue([primary, secondary].allSatisfy { $0.contentInsetAdjustmentBehavior == .automatic })
-        }
-        // nil is UIKit's automatic selection, which Exact makes: the pane `navigationScroll` names
-        route.node.props["navigationScroll"] = "pane-second"
-        route.setContentScrollView(nil, for: .top)
-        XCTAssertTrue(p.routeContentScrollView(of: route) === secondary, "and with the automatic choice at once after a nil")
-        XCTAssertTrue(secondary.scrollsToTop)
-        XCTAssertFalse(primary.scrollsToTop)
-        route.view.layoutIfNeeded()
-        XCTAssertTrue(route.contentScrollView(for: .top) === secondary, "nil gives the edge back by the route's next layout")
-        pass()
-        panesUnderTheBar()
-        XCTAssertTrue(route.contentScrollView(for: .top) === secondary, "the pass keeps the top edge on the pane `navigationScroll` names")
-        XCTAssertTrue(route.contentScrollView(for: .bottom) === primary)
-        XCTAssertTrue(p.navigationHost.contentScrollView(of: route) === secondary)
-        XCTAssertTrue(p.scrollsToTopTarget() === secondary, "nil gives scroll-to-top back to the authored scroller")
-        XCTAssertTrue([primary, secondary].allSatisfy { $0.contentInsetAdjustmentBehavior == .automatic })
-        // `.all` with the pane that holds the bottom edge selects the top edge too, and nil gives both back
-        // (`NativeListNavigationIOSTests` checks that `.all` holds the bottom edge)
-        route.setContentScrollView(primary, for: .all)
-        XCTAssertTrue(primary.scrollsToTop)
-        XCTAssertFalse(secondary.scrollsToTop)
-        XCTAssertTrue(route.contentScrollView(for: .bottom) === primary)
-        pass()
-        self.window?.layoutIfNeeded()
-        XCTAssertTrue(route.contentScrollView(for: .top) === primary, "UIKit's all-edges selection survives projection")
-        XCTAssertTrue(route.contentScrollView(for: .bottom) === primary)
-        XCTAssertTrue(p.navigationHost.contentScrollView(of: route) === primary)
-        XCTAssertTrue(p.scrollsToTopTarget() === primary)
-        route.setContentScrollView(nil, for: .all)
-        XCTAssertTrue(secondary.scrollsToTop)
-        XCTAssertFalse(primary.scrollsToTop)
-        // Exact's bottom scroller here is the pane `navigationScroll` names
-        route.view.layoutIfNeeded()
-        XCTAssertTrue(route.contentScrollView(for: .bottom) === secondary, "nil gives the bottom edge back to Exact's bottom scroller by the route's next layout")
-        pass()
-        self.window?.layoutIfNeeded()
-        XCTAssertTrue(route.contentScrollView(for: .top) === secondary)
-        XCTAssertTrue(route.contentScrollView(for: .bottom) === secondary)
-        XCTAssertTrue(p.navigationHost.contentScrollView(of: route) === secondary)
-        XCTAssertTrue(p.scrollsToTopTarget() === secondary)
     }
 
-    func testArrangedPeersScrollUnderTheBarsWithTheirOwnInsets() throws {
-        guard #available(iOS 27.1, *) else { throw XCTSkip("arrangements require iOS 27.1") }
-        guard let scene = hostedWindowScene() else { throw missing("scene", "arranged peers use the fold-aware window scene") }
-        guard let (session, root, first, second, route, controller) = try arrangedPeers(in: scene) else { throw missing("hinge", "the scene must show both panes side by side") }
-        let p = session.presenter
-        let scrolls = try [first, second].map { try XCTUnwrap($0.scrollView) }
-        for (pane, scroll) in zip([first, second], scrolls) {
-            XCTAssertEqual(scroll.contentInsetAdjustmentBehavior, .automatic)
-            XCTAssertEqual(scroll.contentInset, .zero, "UIKit owns the inset; Exact adds no second copy")
-            XCTAssertFalse(scroll.topEdgeEffect.isHidden, "each pane keeps UIKit's scroll-edge effect")
-            XCTAssertGreaterThan(scroll.adjustedContentInset.top, 0)
-            XCTAssertEqual(scroll.adjustedContentInset.bottom, scroll.safeAreaInsets.bottom, accuracy: 1)
-            XCTAssertEqual(pane.convert(pane.bounds, to: route.view).maxY, route.view.bounds.maxY, accuracy: 1)
-            XCTAssertEqual(p.navigationHost.covers[pane.id], .inset(top: max(pane.scrollOrigin, scroll.safeAreaInsets.top), bottom: scroll.safeAreaInsets.bottom))
-        }
-        let holders = try XCTUnwrap(p.arrangements.entries[root.id]).holders
-        for holder in holders {
-            XCTAssertEqual(laidOut(session, holder.node.id)?.height, holder.view.bounds.height, "the kernel uses the full native pane height")
-            XCTAssertEqual(p.owners.told[holder.node.id]?.block, .size(holder.view.bounds.size))
-            let scroll = try XCTUnwrap(holder.node.scrollView)
-            XCTAssertEqual(holder.node.scrollFloor(scroll), scroll.bounds.height - max(holder.node.scrollOrigin, scroll.safeAreaInsets.top) - scroll.safeAreaInsets.bottom, accuracy: 1)
-        }
-        let initialRow = try node(session, "first-row-1")
-        for name in ["first-row-1", "second-row-1"] {
-            let row = try node(session, name)
-            XCTAssertGreaterThanOrEqual(row.convert(row.bounds, to: route.view).minY, route.view.safeAreaInsets.top - 1)
-        }
-        XCTAssertTrue(route.contentScrollView(for: .top) === scrolls[0], "the authored navigationScroll remains the title authority")
-        XCTAssertEqual(route.navigationItem.navigationBarMinimization.safeAreaAdjustment, .automatic)
-        p.apply(wireBatch([["op": "props", "id": Int(second.id), "set": ["scrollTop": "1000000"]]]))
-        XCTAssertEqual(scrolls[1].contentOffset.y, max(-scrolls[1].adjustedContentInset.top,
-                       scrolls[1].contentSize.height + scrolls[1].adjustedContentInset.bottom - scrolls[1].bounds.height), accuracy: 1,
-                       "an authored scroll reaches the end of a peer that does not own the title")
-        p.apply(wireBatch([["op": "props", "id": Int(second.id), "set": ["scrollTop": "0"]]]))
-        let rightRow = try node(session, "second-row-1")
-        let rightPosition = rightRow.convert(rightRow.bounds, to: route.view).minY - scrolls[1].adjustedContentInset.top
-        for top in [CGFloat(200), 0, 200, 0] {
-            scrolls[0].setContentOffset(CGPoint(x: 0, y: top - first.scrollTopInset(scrolls[0])), animated: false)
-            self.window?.layoutIfNeeded()
-            until("native scrolling settles") { !Agent(session: session).nativeInFlight() }
-            XCTAssertEqual(rightRow.convert(rightRow.bounds, to: route.view).minY - scrolls[1].adjustedContentInset.top,
-                           rightPosition, accuracy: 1, "the peer keeps its content position as UIKit changes the shared safe area")
-            XCTAssertEqual(scrolls[1].adjustedContentInset.top, scrolls[1].safeAreaInsets.top, accuracy: 1)
-        }
-        let top = scrolls[0].contentOffset.y + first.scrollTopInset(scrolls[0])
-        scrolls[1].setContentOffset(CGPoint(x: 0, y: 160 - second.scrollTopInset(scrolls[1])), animated: false)
-        XCTAssertEqual(scrolls[0].contentOffset.y + first.scrollTopInset(scrolls[0]), top, accuracy: 1)
-        let row = try node(session, "second-row-1")
-        XCTAssertLessThan(row.convert(row.bounds, to: route.view).maxY, route.view.safeAreaInsets.top, "the peer's rows pass beneath the heading")
-        let peerTop = scrolls[1].contentOffset.y + second.scrollTopInset(scrolls[1])
-        scrolls[0].setContentOffset(CGPoint(x: 0, y: 160 - first.scrollTopInset(scrolls[0])), animated: false)
-        self.window?.layoutIfNeeded()
-        until("the native title settles after the nominated pane scrolls") { !Agent(session: session).nativeInFlight() }
-        XCTAssertEqual(scrolls[1].contentOffset.y + second.scrollTopInset(scrolls[1]), peerTop, accuracy: 1)
-        scrolls[0].setContentOffset(CGPoint(x: 0, y: -first.scrollTopInset(scrolls[0])), animated: false)
-        self.window?.layoutIfNeeded()
-        until("the pane returns to its start") { !Agent(session: session).nativeInFlight() }
-        XCTAssertGreaterThanOrEqual(initialRow.convert(initialRow.bounds, to: route.view).minY, route.view.safeAreaInsets.top - 1)
-        for (name, scroll) in [("pane-second", scrolls[1]), ("pane-first", scrolls[0])] {
-            route.node.props["navigationScroll"] = name
-            p.navigationHost.prepareRoutes([route], in: try XCTUnwrap(route.navigationController))
-            XCTAssertTrue(route.contentScrollView(for: .top) === scroll, "the named pane actually becomes the title authority")
-            XCTAssertTrue(scrolls.allSatisfy { $0.contentInsetAdjustmentBehavior == .automatic }, "changing title authority keeps both peer insets")
-            XCTAssertEqual(route.navigationItem.navigationBarMinimization.safeAreaAdjustment, .automatic, "projection preserves UIKit's default policy")
-        }
-        let navigation = try XCTUnwrap(route.navigationController)
-        _ = Agent(session: session).tap(["id": Int(try node(session, "tab-inline").id)])
-        until("the arranged route is retained outside the window") { route.view.window == nil }
-        p.arrangements.sync()
-        p.navigationHost.prepareRoutes([route], in: navigation)
-        XCTAssertTrue(scrolls.allSatisfy { $0.contentInsetAdjustmentBehavior == .automatic }, "retained peers keep their native inset policy")
-        XCTAssertTrue(route.collapseScroll === first, "a retained route keeps its title authority")
-        _ = Agent(session: session).tap(["id": Int(try node(session, "tab-panes").id)])
-        until("the arranged route returns") { route.view.window != nil && !Agent(session: session).nativeInFlight() }
-        route.node.props.removeValue(forKey: "navigationScroll")
-        p.navigationHost.prepareRoutes([route], in: navigation)
-        XCTAssertTrue(p.navigationHost.contentScroller(of: route) === first, "an unnamed route discovers the first authored pane")
-        until("the unnamed route hands its top inset to the pane") { self.window?.layoutIfNeeded(); return route.collapseScroll === first }
-        let reveal = try node(session, "first-row-30")
-        p.reveal(reveal)
-        let revealedTop = scrolls[0].contentOffset.y
-        p.arrangements.sync()
-        XCTAssertEqual(scrolls[0].contentOffset.y, revealedTop, accuracy: 1, "a finished adoption does not undo an element reveal")
-        let savedTop = scrolls[1].contentOffset.y + second.scrollTopInset(scrolls[1])
-        var toldSecond: [HostCover?] = [], tell = p.onCovers
-        p.onCovers = { changes in toldSecond += changes.filter { $0.0 == second.id }.map(\.1); tell?(changes) }
-        // A pane UIKit takes out is told covered whole and laid out 0×0, and its sibling owns both edges alone, with no
-        // layout or pass run here to report it
-        func hidden() -> Bool {
-            p.arrangements.hiddenPanes.contains(second.id) && second.bounds.isEmpty && (toldSecond.last ?? nil) == .whole
-                && [true, false].allSatisfy { p.arrangements.scrollers(in: route.node, top: $0).map(\.id) == [first.id] }
-        }
-        controller.setViewController(nil, for: .secondary)
-        until("the hidden pane leaves both edges to its sibling") { hidden() }
-        XCTAssertEqual(toldSecond, [.whole], "a pane UIKit hides keeps its inset until it is covered whole")
-        // While its saved position waits, a pane carries no position over it from another scroll view
-        second.retainScrollPosition(from: scrolls[0])
-        XCTAssertNil(second.pendingScrollTop, "a hidden pane carries nothing over the position it saved")
-        controller.setViewController(holders[1], for: .secondary)
-        controller.view.layoutIfNeeded()
-        until("the shown peer restores its inset and position") {
-            self.window?.layoutIfNeeded()
-            // Shown again, it is told the inset its scroller wants
-            return !p.arrangements.hiddenPanes.contains(second.id) && scrolls[1].contentInsetAdjustmentBehavior == .automatic
-                && p.navigationHost.covers[second.id].map { if case .inset = $0 { true } else { false } } == true
-                && toldSecond.last == .some(p.navigationHost.covers[second.id])
-                && abs(scrolls[1].contentOffset.y + second.scrollTopInset(scrolls[1]) - savedTop) < 1
-        }
-        // A shown pane not yet laid out owns no edge, and its sibling keeps its own
-        let shownFrame = second.frame
-        second.frame.size = .zero
-        for top in [true, false] { XCTAssertEqual(p.arrangements.scrollers(in: route.node, top: top).map(\.id), [first.id]) }
-        second.frame = shownFrame
-        let rootBox = root.kernelContentBox, rootPadding = root.kernelPadding
-        root.applyKernelContentBox(root.bounds.inset(by: UIEdgeInsets(top: 16, left: 0, bottom: 0, right: 0)), padding: [16, nil, nil, nil])
-        XCTAssertTrue(p.arrangements.scrollers(in: route.node, top: true).isEmpty)
-        root.applyKernelContentBox(rootBox, padding: rootPadding)
-        let wrapper = try XCTUnwrap(sequence(first: root as UIView, next: { $0.superview }).dropFirst().compactMap { $0 as? NodeView }.first)
-        let wrapperBox = wrapper.kernelContentBox, wrapperPadding = wrapper.kernelPadding
-        wrapper.applyKernelContentBox(wrapper.bounds.inset(by: UIEdgeInsets(top: 16, left: 0, bottom: 0, right: 0)), padding: [16, nil, nil, nil])
-        XCTAssertTrue(p.arrangements.scrollers(in: route.node, top: true).isEmpty, "authored spacing above the arrangement keeps its clearance")
-        wrapper.applyKernelContentBox(wrapperBox, padding: wrapperPadding)
-        XCTAssertEqual(p.arrangements.scrollers(in: route.node, top: true).count, 2)
-        // A cover's answer grows UIKit's allocations a layout before the panes are laid out in them; grown upward, they
-        // still reach the arrangement's bottom
-        let frames = holders.map { $0.view.frame }
-        for holder in holders { holder.view.frame = holder.view.frame.inset(by: UIEdgeInsets(top: -25, left: 0, bottom: 0, right: 0)) }
-        XCTAssertEqual(p.arrangements.scrollers(in: route.node, top: false).count, 2, "panes yet to fill their grown allocations keep the route's bottom edge")
-        for (holder, frame) in zip(holders, frames) { holder.view.frame = frame }
-        let secondFrame = second.frame
-        second.frame.size.height -= 25
-        XCTAssertTrue(p.arrangements.scrollers(in: route.node, top: false).isEmpty, "a pane shorter than its block gives up the route's bottom edge")
-        second.frame = secondFrame
-        let frame = holders[1].view.frame, paneFrame = second.frame
-        holders[1].view.frame = frame.insetBy(dx: 0, dy: 16)
-        second.frame = holders[1].view.bounds
-        XCTAssertTrue(p.arrangements.scrollers(in: route.node, top: true).isEmpty, "an interior pane cannot claim the route's top edge")
-        XCTAssertFalse(p.arrangements.scrollers(in: route.node, top: false).contains { $0 === second }, "an interior pane cannot claim the route's bottom edge")
-        holders[1].view.frame = frame; second.frame = paneFrame
-        second.retainScrollPosition(from: scrolls[1])
-        second.applyStyle(["overflow_y": .string("hidden"), "overflow_x": .string("hidden")])
-        XCTAssertTrue(p.arrangements.scrollers(in: route.node, top: true).isEmpty, "a non-scrolling peer keeps the route's clearance")
-        second.applyStyle(["overflow_y": .string("auto"), "overflow_x": .string("hidden")])
-        let replacement = try XCTUnwrap(second.scrollView)
-        XCTAssertFalse(replacement === scrolls[1], "the new backend takes the queued logical position")
-        p.apply(wireBatch([]))
-        until("the replacement backend restores its queued position") {
-            self.window?.layoutIfNeeded()
-            return abs(replacement.contentOffset.y + second.scrollTopInset(replacement) - savedTop) < 1
-        }
-        controller.setViewController(nil, for: .secondary)
-        until("the secondary is hidden before retiring the arrangement") { hidden() }
-        XCTAssertTrue(p.arrangements.set(root.id, controller: nil))
-        until("retired panes return their insets") {
-            first.scrollView?.contentInsetAdjustmentBehavior == .never && replacement.contentInsetAdjustmentBehavior == .never
-                && toldSecond.last == .some(nil)
-                && abs(replacement.contentOffset.y + second.scrollTopInset(replacement) - savedTop) < 1
-        }
-        XCTAssertEqual(toldSecond.filter { $0 == .whole }.count, 2, "each removal is told covered whole once")
-    }
-
-    func testOwnershipChecksUseTheInsetsAppliedToArrangedPeers() throws {
-        guard #available(iOS 27.1, *) else { throw XCTSkip("arrangements require iOS 27.1") }
-        guard let scene = hostedWindowScene() else { throw missing("scene", "arranged inset ownership needs a route in a window") }
-        guard let (session, root, first, second, route, _) = try arrangedPeers(in: scene) else { throw missing("hinge", "the scene must show both panes side by side") }
-        let p = session.presenter, navigation = p.navigationHost
-        session.nativeViews!.hatchesConnected = true
-        route.hatched = true
-        route.ownedScroll = second
-        for pane in [first, second] {
-            pane.props["hatch"] = "arranged-pane"
-            p.elements.created(pane)
-        }
-        let scroll = try XCTUnwrap(second.scrollView)
-        let log = { session.agent(#"{"op":"logs","since":0}"#) }
-        let routeViolation = "route \(route.key): contentInsetAdjustmentBehavior changed outside Exact"
-        let elementViolation = "element arranged-pane #\(second.id): contentInsetAdjustmentBehavior changed outside Exact"
-        XCTAssertEqual(scroll.contentInsetAdjustmentBehavior, .automatic)
-        navigation.checkOwned()
-        p.elements.checkOwned()
-        XCTAssertFalse(log().contains(routeViolation), log())
-        XCTAssertFalse(log().contains(elementViolation), log())
-
-        // Authored geometry can change before the next arrangement sync applies its inset policy.
-        let box = root.kernelContentBox, padding = root.kernelPadding
-        root.applyKernelContentBox(root.bounds.insetBy(dx: 0, dy: 16), padding: [16, nil, 16, nil])
-        XCTAssertTrue(navigation.arrangementPeers(in: route).isEmpty)
-        navigation.checkOwned()
-        p.elements.checkOwned()
-        XCTAssertFalse(log().contains(routeViolation), "the last Exact write still owns this inset policy: \(log())")
-        XCTAssertFalse(log().contains(elementViolation), log())
-        root.applyKernelContentBox(box, padding: padding)
-        p.arrangements.sync()
-
-        scroll.contentInsetAdjustmentBehavior = .never
-        navigation.checkOwned()
-        p.elements.checkOwned()
-        XCTAssertTrue(log().contains(routeViolation), "a real external mutation is still reported")
-        XCTAssertTrue(log().contains(elementViolation), "element and route checks agree")
-        scroll.contentInsetAdjustmentBehavior = .automatic
-        XCTAssertTrue(p.arrangements.set(root.id, controller: nil))
-        until("the retired peer returns its inset policy") { scroll.contentInsetAdjustmentBehavior == .never }
-        XCTAssertTrue(RouteGeometry.ownedChanges(scroll, of: second, insetByUIKit: navigation.insetByUIKit(second)).isEmpty)
-        scroll.contentInsetAdjustmentBehavior = .automatic
-        XCTAssertEqual(RouteGeometry.ownedChanges(scroll, of: second, insetByUIKit: navigation.insetByUIKit(second)), ["contentInsetAdjustmentBehavior"])
-    }
-
-    /// The edge-effect fixture's Panes tab, if UIKit shows both panes side by side.
+    /// The edge-effect fixture's Panes tab, if UIKit shows both panes side by side: the arrangement fills the route's
+    /// view, and each pane is an owner whose scroller its holder registers on both edges and which reaches the holder's
+    /// edges, the band its inset (LLP 1123 D13, "A box that holds an owner"; D14).
     @available(iOS 27.1, *)
     func arrangedPeers(in scene: UIWindowScene) throws -> (ExactSession, NodeView, NodeView, NodeView, RouteController, UIArrangementViewController)? {
         let session = try fixture("arranged-edges", scene.coordinateSpace.bounds.size, plan: "EXACT_EDGE_EFFECT_PLAN")
         let p = session.presenter
         let reply = Agent(session: session).tap(["id": Int(try node(session, "tab-panes").id)])
         XCTAssertNil(reply["error"], "\(reply)")
+        until("the panes tab shows its route") { p.navigationHost.activeRoute?.node.props["testId"] == "route-panes" && !Agent(session: session).nativeInFlight() }
         let root = try node(session, "arrangement")
         let first = try node(session, "pane-first"), second = try node(session, "pane-second")
         let route = try XCTUnwrap(p.navigationHost.primaryNavigation?.topViewController as? RouteController)
@@ -633,16 +350,20 @@ final class ContentOwnersIOSTests: XCTestCase {
         if !peers.allSatisfy({ $0.map { visiblePane($0, in: controller) } == true }) {
             return nil
         }
-        until("the route adopts the named pane and lays both peers beneath its bars") {
+        until("the arrangement fills the route and each pane's scroller reaches its holder's edges") {
             self.window?.layoutIfNeeded()
-            return route.collapseScroll === first && route.edgeScroll === first
-                && abs(first.convert(first.bounds, to: route.view).minY) < 1
-                && abs(second.convert(second.bounds, to: route.view).minY) < 1
-                && p.arrangements.entries[root.id]?.holders.allSatisfy {
-                    abs($0.node.bounds.width - $0.view.bounds.width) < 1 && abs($0.node.bounds.height - $0.view.bounds.height) < 1
-                } == true
+            let filled = controller.view.convert(controller.view.bounds, to: route.view)
+            return Self.sameFrame(filled, route.view.bounds) && p.arrangements.entries[root.id]?.holders.allSatisfy { holder in
+                guard let scroll = holder.node.scrollView else { return false }
+                return holder.contentScrollView(for: .top) === scroll && holder.contentScrollView(for: .bottom) === scroll
+                    && scroll.writerHolds && Self.sameFrame(scroll.convert(scroll.bounds, to: holder.view), holder.view.bounds)
+            } == true
         }
         return (session, root, first, second, route, controller)
+    }
+
+    static func sameFrame(_ a: CGRect, _ b: CGRect) -> Bool {
+        abs(a.minX - b.minX) < 1 && abs(a.minY - b.minY) < 1 && abs(a.maxX - b.maxX) < 1 && abs(a.maxY - b.maxY) < 1
     }
 
     private func visiblePane(_ pane: UIViewController, in container: UIViewController) -> Bool {
@@ -706,10 +427,10 @@ final class ContentOwnersIOSTests: XCTestCase {
     /// A fixture booted in a window of the test host's scene, `size` large:
     /// UIKit presents a sheet only from a window a scene holds. The native
     /// fixture unless `plan` names another of the plans the test run builds.
-    func fixture(_ label: String, _ size: CGSize, plan key: String = "EXACT_FIXTURE_PLAN", ownerLayout: Bool = false) throws -> ExactSession {
+    func fixture(_ label: String, _ size: CGSize, plan key: String = "EXACT_FIXTURE_PLAN") throws -> ExactSession {
         let env = ProcessInfo.processInfo.environment
         let plan = try Data(contentsOf: URL(fileURLWithPath: try XCTUnwrap(env[key], "build.mjs --test --ios compiles \(key)")))
-        let session = ExactApp.shared.makeSession(label: label, ownerLayout: ownerLayout)
+        let session = ExactApp.shared.makeSession(label: label)
         sessions.append(session)
         let view = ExactView(session: session)
         let host = UIViewController()
@@ -777,8 +498,9 @@ final class ContentOwnersIOSTests: XCTestCase {
         return controller
     }
 
-    /// The route is laid out at its controller's size and reported where
-    /// its controller's view is: at the stack's root and pushed over it,
+    /// The route is laid out in its controller's content root, the view's
+    /// bounds less its safe area (LLP 1123 D3), and reported where its
+    /// controller's view is: at the stack's root and pushed over it,
     /// each by its placement in its parent and never in the top layer, back
     /// again, and in a sheet, which is a top-layer box where the runner's
     /// modal boundary begins, as the host's `inertBehind` draws it.
@@ -787,7 +509,7 @@ final class ContentOwnersIOSTests: XCTestCase {
         let p = session.presenter
         let home = try node(session, "route-home")
         let homeView = try XCTUnwrap(p.navigationHost.controllers[home.id]?.view)
-        XCTAssertEqual(laidOut(session, home.id), homeView.bounds.size)
+        XCTAssertEqual(laidOut(session, home.id), homeView.bounds.inset(by: homeView.safeAreaInsets).size)
         XCTAssertEqual(placed(session, home), local(session, homeView), "the stack's root is placed where it is shown")
         XCTAssertNil(shown(session, home), "and keeps its place among its siblings")
         // Its parent's own transform is the runner's to apply, not the placement's
@@ -805,7 +527,7 @@ final class ContentOwnersIOSTests: XCTestCase {
         let detailView = try XCTUnwrap(p.navigationHost.controllers[detail.id]?.view)
         XCTAssertEqual(placed(session, detail), local(session, detailView))
         XCTAssertNil(shown(session, detail))
-        XCTAssertEqual(laidOut(session, detail.id), detailView.bounds.size)
+        XCTAssertEqual(laidOut(session, detail.id), detailView.bounds.inset(by: detailView.safeAreaInsets).size)
         p.press(try node(session, "back").id)
         until("back on the stack's root") { p.navigationHost.activeRoute?.node === home && !p.navigationHost.transitioning }
         XCTAssertEqual(placed(session, home), local(session, homeView))
@@ -815,7 +537,9 @@ final class ContentOwnersIOSTests: XCTestCase {
         let sheet = try node(session, "route-sheet")
         let controller = try mountSheet()
         let sheetView = try XCTUnwrap(p.navigationHost.controllers[sheet.id]?.view)
-        until("the sheet's route takes its controller's size") { self.laidOut(session, sheet.id) == sheetView.bounds.size }
+        until("the sheet's route takes its controller's content root") {
+            self.laidOut(session, sheet.id) == sheetView.bounds.inset(by: sheetView.safeAreaInsets).size
+        }
         XCTAssertEqual(shown(session, sheet), seen(session, sheetView), "the sheet's route is a top-layer box where it is shown")
         XCTAssertNil(placed(session, sheet), "with no placement")
         XCTAssertNil(shown(session, home), "the screen under it is not one")
@@ -920,7 +644,9 @@ final class ContentOwnersIOSTests: XCTestCase {
         let controller = try mountSheet(at: CGRect(x: 149, y: 16, width: 653, height: 653))
         let sheetView = try XCTUnwrap(p.navigationHost.controllers[sheet.id]?.view)
         XCTAssertEqual(sheetView.bounds.width, 653, "the sheet's route controller fills the sheet")
-        until("the sheet's route takes the sheet's size") { self.laidOut(session, sheet.id) == sheetView.bounds.size }
+        until("the sheet's route takes the sheet's content root") {
+            self.laidOut(session, sheet.id) == sheetView.bounds.inset(by: sheetView.safeAreaInsets).size
+        }
         XCTAssertEqual(laidOut(session, try node(session, "sheet-body").id)?.width, 653, "its content takes the sheet's width")
         XCTAssertTrue(sheet.isDescendant(of: controller.view), "the sheet mounts its own route")
         XCTAssertTrue(p.viewport.isDescendant(of: try XCTUnwrap(session.view)), "the document stays in the session's view")
@@ -1003,7 +729,7 @@ final class ContentOwnersIOSTests: XCTestCase {
         let root = try XCTUnwrap(p.navigationHost.container)
         root.handlers.formUnion(["focusin", "focusout"])
         var heard: [String] = []
-        p.onFocusEvent = { at, kind, target, related in
+        p.onFocusEvent = { at, kind, target, related, _ in
             if at == root.id { heard.append("\(kind):\(target):\(related ?? "-")") }
         }
         let a = try XCTUnwrap(try node(session, "sheet-field-a").field)
@@ -1019,29 +745,6 @@ final class ContentOwnersIOSTests: XCTestCase {
         until("the root hears the field leave with its sheet") { heard.last?.hasPrefix("focusout:sheet-a") == true }
     }
 
-    /// A route is cleared for its own safe area (LLP 1123 D3), a sheet's
-    /// route for the sheet's (its inline bar, the home indicator of an
-    /// edge-attached sheet), and a route in a page under
-    /// `viewport-fit="cover"` for the whole of its own too: the kernel
-    /// credits padding that reads `env()` on the route, so the document's
-    /// insets are no longer taken off here.
-    func testASheetsRouteIsCoveredForItsOwnSafeArea() {
-        let edges = { (safe: UIEdgeInsets, presented: Bool, whole: Bool, reached: CGFloat) in
-            NavigationHost.routeEdges(safe: safe, whole: whole, covered: !presented && !whole, collapses: false, reached: reached)
-        }
-        XCTAssertEqual(edges(UIEdgeInsets(top: 44, left: 0, bottom: 0, right: 0), true, true, 0),
-                       .init(top: 44, right: 0, bottom: 0, left: 0), "a floating sheet's inline bar")
-        XCTAssertEqual(edges(UIEdgeInsets(top: 56, left: 0, bottom: 34, right: 0), true, true, 34),
-                       .init(top: 56, right: 0, bottom: 34, left: 0), "an edge-attached sheet's bar and home indicator")
-        XCTAssertEqual(edges(UIEdgeInsets(top: 106, left: 0, bottom: 34, right: 0), false, false, 34),
-                       .init(top: 106, right: 0, bottom: 34, left: 0), "a route in a covered page: its whole safe area, credited by the kernel")
-        XCTAssertEqual(edges(UIEdgeInsets(top: 106, left: 0, bottom: 83, right: 0), false, false, 83),
-                       .init(top: 106, right: 0, bottom: 83, left: 0), "a covered page's tab route clears the tab bar and the home indicator")
-        XCTAssertEqual(NavigationHost.routeEdges(safe: UIEdgeInsets(top: 106, left: 0, bottom: 83, right: 0), whole: true,
-                                                 collapses: false, reached: 83),
-                       .init(top: 106, right: 0, bottom: 83, left: 0), "the whole view's route: the bar and the status bar")
-    }
-
     /// A sheet's route ends only at a docked keyboard (LLP 1123 C26): the
     /// sheet's keyboard layout guide counts none without the keys, so a
     /// focused field with no keyboard up (a hardware keyboard, as in this
@@ -1055,7 +758,9 @@ final class ContentOwnersIOSTests: XCTestCase {
         let sheet = try node(session, "route-sheet")
         let controller = try mountSheet()
         let sheetView = try XCTUnwrap(p.navigationHost.controllers[sheet.id]?.view)
-        until("the sheet's route takes the sheet's size") { self.laidOut(session, sheet.id) == sheetView.bounds.size }
+        until("the sheet's route takes the sheet's content root") {
+            self.laidOut(session, sheet.id) == sheetView.bounds.inset(by: sheetView.safeAreaInsets).size
+        }
         XCTAssertTrue(try XCTUnwrap(try node(session, "sheet-field-a").field).becomeFirstResponder())
         controller.view.setNeedsLayout()
         controller.view.layoutIfNeeded()
@@ -1100,16 +805,19 @@ final class ContentOwnersIOSTests: XCTestCase {
         let route = try node(session, routeID)
         let controller = try XCTUnwrap(p.navigationHost.controllers[route.id], file: file, line: line)
         let sheetView = try XCTUnwrap(controller.view, file: file, line: line)
-        // Layout crosses the host ABI as f32; compare UIKit's bounds at that precision.
-        until("the sheet's route takes the sheet's size: kernel \(String(describing: self.laidOut(session, route.id))), UIKit \(sheetView.bounds.size)") {
-            let size = CGSize(width: CGFloat(Float(sheetView.bounds.width)), height: CGFloat(Float(sheetView.bounds.height)))
+        // The route is laid out in its content root, the sheet less its safe area (LLP 1123 D3). Layout crosses the host
+        // ABI as f32; compare UIKit's bounds at that precision.
+        let root = { sheetView.bounds.inset(by: sheetView.safeAreaInsets).size }
+        until("the sheet's route takes its content root: kernel \(String(describing: self.laidOut(session, route.id))), UIKit \(root())") {
+            let size = CGSize(width: CGFloat(Float(root().width)), height: CGFloat(Float(root().height)))
             return self.laidOut(session, route.id) == size
         }
         let form = try node(session, scroller), sv = try XCTUnwrap(form.scroll, file: file, line: line)
         XCTAssertTrue(controller.edgeScroll === form, "the scroller ends the route", file: file, line: line)
         // The sheet as UIKit sized it. UIKit gives it a bottom safe area where it reaches into its window's, as a sheet at the window's bottom does; an iPad's form sheet ends above it
         let presented = try XCTUnwrap(host?.presentedViewController?.view, file: file, line: line)
-        let bottom = { form.convert(form.bounds, to: presented).maxY }
+        // The scroll view reaches the band past the scroller's box (LLP 1123 D13)
+        let bottom = { sv.convert(sv.bounds, to: presented).maxY }
         let reaches = { presented.window.map { presented.convert(presented.bounds, to: $0).maxY > $0.safeAreaLayoutGuide.layoutFrame.maxY } == true }
         until("the scroller reaches the sheet's bottom edge, inset by the sheet's bottom safe area") {
             (sheetView.safeAreaInsets.bottom > 0) == reaches() && abs(bottom() - presented.bounds.maxY) < 0.5
@@ -1183,7 +891,7 @@ final class ContentOwnersIOSTests: XCTestCase {
         // timer's would be: the editor resigns and focus leaves it
         root.handlers.insert("focusout")
         var heard: [String] = []
-        p.onFocusEvent = { at, kind, target, _ in
+        p.onFocusEvent = { at, kind, target, _, _ in
             if at == root.id { heard.append("\(kind):\(target)") }
         }
         let editor = try XCTUnwrap(field.field)
@@ -1374,10 +1082,10 @@ final class ContentOwnersIOSTests: XCTestCase {
         until("the runner lays the route out at its new size") { self.laidOut(session, sheet.id) == sheetView.bounds.size }
     }
 
-    /// A route's safe area changed while main serves a callback the runtime
-    /// waits on: its cover is told once the callback returns, and only then
-    /// recorded as delivered.
-    func testACoverFromAServedCallbackReachesTheRunner() throws {
+    /// A route's safe area changed while main serves a callback the runtime waits on: its owner update is told once
+    /// the callback returns, and the runner then lays the route out in the content root the new band leaves
+    /// (LLP 1123 D2, D3).
+    func testAnOwnerUpdateFromAServedCallbackReachesTheRunner() throws {
         guard let scene = hostedWindowScene() else {
             throw missing("scene", "native safe-area changes reach the runner after a served callback")
         }
@@ -1386,33 +1094,27 @@ final class ContentOwnersIOSTests: XCTestCase {
         p.press(try node(session, "home-open-viewport").id)
         XCTAssertEqual(agent.clock(["settle": true])["settled"] as? Bool, true)
         let nav = try XCTUnwrap(p.navigationHost.primaryNavigation)
-        let route = try XCTUnwrap(nav.topViewController as? RouteController)
-        // The route's child that contains viewport-info-open: a left cover moves it right
-        var child = try node(session, "viewport-info-open").id
-        while let parent = (agent.runnerNode(child)["parent"] as? NSNumber)?.uint32Value, parent != route.node.id { child = parent }
+        let route = try XCTUnwrap(nav.topViewController as? RouteController), id = route.node.id
         func left() -> CGFloat? {
-            guard let frame = agent.runnerNode(child)["frame"] as? [String: Any], let x = frame["x"] as? NSNumber else { return nil }
+            guard let frame = agent.runnerNode(id)["frame"] as? [String: Any], let x = frame["x"] as? NSNumber else { return nil }
             return CGFloat(x.doubleValue)
         }
-        func wantedLeft() -> CGFloat {
-            if case .edges(let edges)? = p.navigationHost.covers[route.node.id] { return edges.left }
-            return 0
-        }
+        func told() -> CGFloat? { p.owners.toldUpdates[id]?.band?.left }
         let insets = route.additionalSafeAreaInsets, frame = route.view.frame
         for extra in [CGFloat(31), 0] {
-            let previous = wantedLeft()
+            let previous = told()
             Owner.shared.sync {
                 Owner.shared.callMain {
                     route.additionalSafeAreaInsets = UIEdgeInsets(top: insets.top, left: insets.left + extra, bottom: insets.bottom, right: insets.right)
                     route.view.layoutIfNeeded()
                     XCTAssertEqual(route.view.frame, frame, "only the safe area changes, without resizing the owner")
-                    XCTAssertNotEqual(wantedLeft(), previous, "the native change produces a different cover inside the served callback")
+                    XCTAssertEqual(told(), previous, "nothing is told inside the served callback")
                 }
             }
-            until("the runner applies the sampled left cover \(wantedLeft()); the route's child starts at \(String(describing: left()))") {
-                left().map { abs($0 - wantedLeft()) < 0.5 } == true
+            let band = route.view.safeAreaInsets.left
+            until("the runner lays the route out past the told left band \(String(describing: told())) of \(band); the route starts at \(String(describing: left()))") {
+                told().map { abs($0 - band) < 0.5 } == true && left().map { abs($0 - band) < 0.5 } == true
             }
-            XCTAssertEqual(p.navigationHost.delivered[route.node.id], p.navigationHost.covers[route.node.id])
         }
     }
 

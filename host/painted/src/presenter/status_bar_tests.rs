@@ -323,11 +323,11 @@ fn an_unselected_tab_does_not_compete() {
   action back
     selected = "a"
   view
-    main navigationKey=selected navigationBack="back"
-      box role="tabpanel" id="panel-a"
+    main navigationKey=selected navigationBack="back" display="flex" flex-direction="column" width="100%" height="100%"
+      box role="tabpanel" id="panel-a" flex=1 position="relative"
         box navigationKey="a" status-bar-style="light-content" testId="a"
           button "Pick" press=pick testId="pick"
-      box role="tabpanel" id="panel-b"
+      box role="tabpanel" id="panel-b" flex=1 position="relative"
         box navigationKey="b" status-bar-style="dark-content" testId="b"
       row role="tablist"
         button "A" role="tab" aria-controls="panel-a" aria-selected=(selected == "a")

@@ -9,16 +9,20 @@ use exact_runner::failure::FailureCode;
 use exact_runner::{
     Answer, CacheMode, DataError, DataSource, FailureKind, HttpScheduling, LongPoll, Outcome,
     Overlaid, Redirect, Request, Response, Socket, SocketCall, SocketOp, Store, SurfaceOutcome,
-    SurfaceRequest, Target, Write,
+    SurfaceRequest, Target, Write, MAX_KEEPALIVE_BYTES,
 };
 
 pub mod draw;
+mod export;
+mod forgotten;
 #[cfg(all(target_arch = "wasm32", getrandom_backend = "custom"))]
 mod random;
 pub mod sources;
 
+pub use forgotten::forgotten_request;
+
 /// Seam version, independent of the plan format version.
-pub const ABI: u32 = 15;
+pub const ABI: u32 = 20;
 /// Maximum request or response bytes, enforced on both sides.
 pub const MAX_MESSAGE: usize = exact_runner::MAX_HOST_WORK_BYTES;
 
@@ -146,17 +150,55 @@ pub fn call_request(
     if let Some(id) = store.call() {
         w.u64(id);
     }
+    w.u8(u8::from(store.web_callback().is_some()));
+    if let Some(page) = store.web_callback() {
+        w.string(page);
+    }
     w.u32(store.granted().len() as u32);
     for name in store.granted() {
         w.string(name);
     }
     let snapshot = store.call_snapshot(store.granted());
     store_pairs(&mut w, &snapshot);
+    let mut turn = Writer::default();
+    encode_socket_turn(&mut turn, store);
     if let Some(outcome) = outcome {
-        encode_outcome(&mut w, outcome);
+        encode_call_outcome(&mut w, outcome, turn.len());
     }
-    encode_socket_turn(&mut w, store);
+    w.bytes(&turn.into_vec());
     finish(w)
+}
+
+/// The JSON around a storage reply's bytes (`fs.readFile`, `fs.readRange`).
+const BASE64_OPEN: &[u8] = br#"{"base64":""#;
+const BASE64_CLOSE: &[u8] = br#""}"#;
+/// A storage reply `{"base64":"…"}` crosses as its bytes (tag 13) when tag 5
+/// would carry its call past [`MAX_MESSAGE`]: the reply to a 12,582,900-byte
+/// read is 16,777,213 bytes of JSON, which no call around it fits. A call that
+/// tag 5 carries keeps tag 5, so a module built before tag 13 is refused only
+/// calls it could never take. `after` counts the bytes the call writes after
+/// the outcome.
+fn encode_call_outcome(w: &mut Writer, outcome: &Outcome, after: usize) {
+    if let Outcome::Storage(reply) = outcome {
+        if w.len() + 1 + 4 + reply.len() + after > MAX_MESSAGE {
+            if let Some(bytes_read) = base64_reply(reply) {
+                w.u8(13);
+                bytes(w, &bytes_read);
+                return;
+            }
+        }
+    }
+    encode_outcome(w, outcome);
+}
+/// The bytes a `{"base64":"…"}` reply carries, when the module can rebuild
+/// the reply from them byte for byte; `None` for any other reply.
+fn base64_reply(reply: &[u8]) -> Option<Vec<u8>> {
+    let text = reply
+        .strip_prefix(BASE64_OPEN)?
+        .strip_suffix(BASE64_CLOSE)?;
+    let text = std::str::from_utf8(text).ok()?;
+    let bytes_read = exact_runner::agent::unbase64(text)?;
+    (exact_runner::agent::base64(&bytes_read) == text).then_some(bytes_read)
 }
 
 /// The call's socket turn (LLP 1016.003 D5): which sockets it may send on,
@@ -416,6 +458,21 @@ fn read_outcome(r: &mut Reader<'_>) -> Result<Outcome, String> {
     if tag == 5 {
         return Ok(Outcome::Storage(read_bytes(r)?.to_vec()));
     }
+    // The storage reply `encode_call_outcome` carried as its bytes, rebuilt. No
+    // host sends a reply past the host-work bound, as JSON or as its bytes.
+    if tag == 13 {
+        let carried = read_bytes(r)?;
+        let length = BASE64_OPEN.len() + carried.len().div_ceil(3) * 4 + BASE64_CLOSE.len();
+        if length > exact_runner::MAX_HOST_WORK_BYTES {
+            return Err("storage reply exceeds its byte limit".into());
+        }
+        let encoded = exact_runner::agent::base64(carried);
+        let mut reply = Vec::with_capacity(BASE64_OPEN.len() + encoded.len() + BASE64_CLOSE.len());
+        reply.extend_from_slice(BASE64_OPEN);
+        reply.extend_from_slice(encoded.as_bytes());
+        reply.extend_from_slice(BASE64_CLOSE);
+        return Ok(Outcome::Storage(reply));
+    }
     if tag == 6 {
         return Ok(Outcome::Surface(SurfaceOutcome::Captured(
             read_bytes(r)?.to_vec(),
@@ -518,6 +575,33 @@ fn encode_result(w: &mut Writer, result: Result<Answer, DataError>) {
                     "a held mark is HTTP-only at the Rust module seam".into(),
                 )),
             )
+        }
+        // A keepalive request the seam cannot carry, or would carry only by
+        // copying a payload the rule refuses at any size (storage, a surface),
+        // crosses as its stand-in (tag 21, tag 22, the stand-in's index,
+        // whether it is ordered), so `parse` sees the refusal a linked
+        // source's would, on its own lane.
+        Ok(Answer::Later(r))
+            if r.keepalive
+                && (r.storage.is_some()
+                    || r.surface.is_some()
+                    || r.upload_progress
+                    || r.body_from.is_some()
+                    || r.body_to.is_some()
+                    || r.listen.is_some()
+                    || r.stream_open
+                    || r.bytes
+                    || r.continuation.is_some()
+                    || (r.socket && (!r.stream || r.is_process()))
+                    || (r.stream && r.http == HttpScheduling::Ordered)) =>
+        {
+            let (index, _) = r
+                .refused_stand_in()
+                .expect("a keepalive request the seam cannot carry is refused before its body");
+            w.u8(21);
+            w.u8(22);
+            w.u8(index);
+            w.u8(u8::from(r.is_ordered()));
         }
         // Nor an upload's progress: refused, never sent as a plain stream.
         Ok(Answer::Later(r)) if r.upload_progress => encode_result(
@@ -687,7 +771,10 @@ fn encode_result(w: &mut Writer, result: Result<Answer, DataError>) {
             w.string(&r.method);
             w.string(&r.url);
             pairs(w, &r.headers);
-            bytes(w, &r.body);
+            // Every host refuses a keepalive body over 64 KiB (`Request::keepalive_refusal`), so the seam
+            // carries one byte past the limit, which keeps the refusal and no reply over `MAX_MESSAGE`.
+            let sent = if r.keepalive { r.body.len().min(MAX_KEEPALIVE_BYTES + 1) } else { r.body.len() };
+            bytes(w, &r.body[..sent]);
             if r.stream {
                 w.u32(r.protocols.len() as u32);
                 for name in &r.protocols {
@@ -748,13 +835,16 @@ fn write_deadlines(w: &mut Writer, r: &Request) {
         w.u8(20);
         w.u32(ms);
     }
+    if r.keepalive {
+        w.u8(21);
+    }
 }
 fn read_result(r: &mut Reader<'_>) -> Result<Result<Answer, DataError>, String> {
     let mut tag = r.u8().map_err(error)?;
     let timeout_ms = if tag == 19 {
         let ms = r.u32().map_err(error)?;
         tag = r.u8().map_err(error)?;
-        if !matches!(tag, 1 | 5..=17 | 20) {
+        if !matches!(tag, 1 | 5..=17 | 20 | 21) {
             return Err("invalid timed result tag".into());
         }
         Some(ms)
@@ -764,13 +854,21 @@ fn read_result(r: &mut Reader<'_>) -> Result<Result<Answer, DataError>, String> 
     let idle_timeout_ms = if tag == 20 {
         let ms = r.u32().map_err(error)?;
         tag = r.u8().map_err(error)?;
-        if !matches!(tag, 1 | 5..=17) {
+        if !matches!(tag, 1 | 5..=17 | 21) {
             return Err("invalid idle-timed result tag".into());
         }
         Some(ms)
     } else {
         None
     };
+    // Keepalive wraps HTTP and its markers alone: other work crosses as its stand-in (22).
+    let keepalive = tag == 21;
+    if keepalive {
+        tag = r.u8().map_err(error)?;
+        if !matches!(tag, 1 | 6 | 9..=15 | 22) {
+            return Err("invalid keepalive result tag".into());
+        }
+    }
     let held = tag == 15;
     if held {
         tag = r.u8().map_err(error)?;
@@ -867,6 +965,19 @@ fn read_result(r: &mut Reader<'_>) -> Result<Result<Answer, DataError>, String> 
             let message = r.string().map_err(error)?;
             Err(DataError::Failed(code, message, r.string().map_err(error)?))
         }
+        // A stand-in's deadlines are its own: wrapped in another's, it would be refused in other words.
+        22 if keepalive && timeout_ms.is_none() && idle_timeout_ms.is_none() => {
+            let index = r.u8().map_err(error)?;
+            let ordered = match r.u8().map_err(error)? {
+                0 => false,
+                1 => true,
+                _ => return Err("invalid keepalive refusal lane".into()),
+            };
+            Ok(Answer::Later(
+                Request::refused_stand_in_at(index, ordered)
+                    .ok_or("invalid keepalive refusal stand-in")?,
+            ))
+        }
         _ => return Err("invalid result tag".into()),
     };
     if let (Some(name), Ok(Answer::Later(request))) = (preload, &mut answer) {
@@ -894,6 +1005,12 @@ fn read_result(r: &mut Reader<'_>) -> Result<Result<Answer, DataError>, String> 
         request.timeout_ms = timeout_ms;
         request.idle_timeout_ms = idle_timeout_ms;
     }
+    if keepalive {
+        let Ok(Answer::Later(request)) = &mut answer else {
+            return Err("invalid keepalive result".into());
+        };
+        request.keepalive = true;
+    }
     Ok(answer)
 }
 
@@ -917,6 +1034,7 @@ fn read_http(r: &mut Reader<'_>, tag: u8) -> Result<Request, String> {
         cache: Default::default(),
         preload: None,
         prefetch: false,
+        keepalive: false,
         held: false,
         mutation_ticket: None,
         call: Default::default(),
@@ -938,6 +1056,7 @@ fn read_http(r: &mut Reader<'_>, tag: u8) -> Result<Request, String> {
             HttpScheduling::Ordered
         },
         continuation: None,
+        source_turn: false,
         independent_continuation: None,
         fetch_body_pull: None,
         local: false,
@@ -1020,6 +1139,7 @@ pub fn call_reply(data: &[u8], store: &mut Store) -> Result<Answer, DataError> {
             .map(|_| r.string().map_err(error))
             .collect::<Result<Vec<_>, _>>()?;
         let entropy = r.u32().map_err(error)?;
+        let facts = r.u32().map_err(error)?;
         let count = r.count().map_err(error)?;
         let mut writes = Vec::new();
         for _ in 0..count {
@@ -1039,15 +1159,74 @@ pub fn call_reply(data: &[u8], store: &mut Store) -> Result<Answer, DataError> {
             };
             writes.push((name, value, tag & 2 != 0));
         }
+        let unkeyed_read = match r.u8().map_err(error)? {
+            0 => false,
+            1 => true,
+            _ => return Err("invalid read-keys flag".into()),
+        };
+        let read_key_count = r.count().map_err(error)?;
+        if read_key_count > Store::MAX_OBSERVED_KEYS {
+            return Err(format!(
+                "read-keys count {read_key_count} exceeds {}",
+                Store::MAX_OBSERVED_KEYS
+            ));
+        }
+        let read_keys = (0..read_key_count)
+            .map(|_| r.string().map_err(error))
+            .collect::<Result<Vec<_>, _>>()?;
+        let unkeyed_write = match r.u8().map_err(error)? {
+            0 => false,
+            1 => true,
+            _ => return Err("invalid written-keys flag".into()),
+        };
+        let written_key_count = r.count().map_err(error)?;
+        if written_key_count > Store::MAX_OBSERVED_KEYS {
+            return Err(format!(
+                "written-keys count {written_key_count} exceeds {}",
+                Store::MAX_OBSERVED_KEYS
+            ));
+        }
+        let written_keys = (0..written_key_count)
+            .map(|_| {
+                let name = r.string().map_err(error)?;
+                if name.starts_with(Store::KEPT) || !store.granted().contains(&name) {
+                    return Err(format!("module wrote ungranted secret {name}"));
+                }
+                Ok(name)
+            })
+            .collect::<Result<Vec<_>, String>>()?;
         let sockets = read_socket_ops(&mut r)?;
         let result = read_result(&mut r)?;
         end(&r)?;
-        Ok((observed, topics, entropy, writes, sockets, result))
+        Ok((
+            observed,
+            topics,
+            entropy,
+            facts,
+            writes,
+            (read_keys, unkeyed_read),
+            (written_keys, unkeyed_write),
+            sockets,
+            result,
+        ))
     };
-    let (observed, topics, entropy, writes, (ops, overload), result) =
-        decode().map_err(DataError::Unavailable)?;
+    let (
+        observed,
+        topics,
+        entropy,
+        facts,
+        writes,
+        (read_keys, unkeyed_read),
+        (written_keys, unkeyed_write),
+        (ops, overload),
+        result,
+    ) = decode().map_err(DataError::Unavailable)?;
     if observed {
         store.observe_any_secret_read();
+    }
+    store.observe_read_keys(&read_keys);
+    if unkeyed_read {
+        store.observe_unkeyed_secret_read();
     }
     // What the answer watched and drew, as an embedded source's store
     // records it: the runner takes them after the reply (LLP 1016.002, LLP
@@ -1055,9 +1234,8 @@ pub fn call_reply(data: &[u8], store: &mut Store) -> Result<Answer, DataError> {
     for topic in &topics {
         store.observe_topic(topic);
     }
-    for _ in 0..entropy {
-        store.observe_entropy();
-    }
+    store.observe_entropy_draws(entropy as usize);
+    store.observe_fact_reads(facts as usize);
     for (name, value, durable) in writes {
         match (value, durable) {
             (Some(value), false) => store.set(&name, &value)?,
@@ -1065,6 +1243,10 @@ pub fn call_reply(data: &[u8], store: &mut Store) -> Result<Answer, DataError> {
             (None, false) => store.forget(&name)?,
             (None, true) => store.forget_durable(&name)?,
         };
+    }
+    store.observe_written_keys(&written_keys);
+    if unkeyed_write {
+        store.observe_unkeyed_secret_write();
     }
     // What the module staged, through the same checks on the turn the
     // runner set (LLP 1016.003 D5); a socket it named is open here too.
@@ -1104,7 +1286,7 @@ impl<D: DataSource> Session<D> {
         let op = r.u8().map_err(error)?;
         let mut w = header(match op {
             0 => 0,
-            1 | 2 => 1,
+            1 | 2 | 6 => 1,
             3 | 4 => 2,
             5 => 3,
             _ => return Err("unknown logic operation".into()),
@@ -1148,6 +1330,11 @@ impl<D: DataSource> Session<D> {
                     1 => Some(r.u64().map_err(error)?),
                     _ => return Err("invalid call id tag".into()),
                 };
+                let web_callback = match r.u8().map_err(error)? {
+                    0 => None,
+                    1 => Some(r.string().map_err(error)?),
+                    _ => return Err("invalid web callback tag".into()),
+                };
                 let count = r.count().map_err(error)?;
                 let scope = (0..count)
                     .map(|_| {
@@ -1159,6 +1346,7 @@ impl<D: DataSource> Session<D> {
                     .join("\n");
                 let mut store = Store::module_mirror(self.data.grants(), read_store_pairs(&mut r)?);
                 store.set_call(call);
+                store.set_web_callback(web_callback);
                 let outcome = if op == 4 {
                     Some(read_outcome(&mut r)?)
                 } else {
@@ -1180,15 +1368,20 @@ impl<D: DataSource> Session<D> {
                     Some(name) => Err(exact_runner::StoreError::Locked(name).into()),
                     None => result,
                 };
-                // A read beyond its draws: each draw counts a read, and the
-                // draws cross apart below (LLP 1069.005 D2)
-                w.u8(u8::from(store.reads() > store.entropy_draws()));
+                // Facts and draws cross separately from the nameless read flag.
+                let (draws, facts) = (store.entropy_draws(), store.fact_reads());
+                w.u8(u8::from(store.reads() > draws.saturating_add(facts)));
+                let (read_keys, unkeyed_read) = store.take_read_keys();
+                let (written_keys, unkeyed_write) = store.take_written_keys();
+                debug_assert!(read_keys.len() <= Store::MAX_OBSERVED_KEYS);
+                debug_assert!(written_keys.len() <= Store::MAX_OBSERVED_KEYS);
                 let topics = store.take_topics();
                 w.u32(topics.len() as u32);
                 for topic in &topics {
                     w.string(topic);
                 }
-                w.u32(store.entropy_draws() as u32);
+                w.u32(u32::try_from(draws).map_err(error)?);
+                w.u32(u32::try_from(facts).map_err(error)?);
                 let writes = store.take_writes();
                 w.u32(writes.len() as u32);
                 for write in writes {
@@ -1197,6 +1390,16 @@ impl<D: DataSource> Session<D> {
                     if let Some(value) = write.value {
                         store_value(&mut w, &value);
                     }
+                }
+                w.u8(u8::from(unkeyed_read));
+                w.u32(read_keys.len() as u32);
+                for key in &read_keys {
+                    w.string(key);
+                }
+                w.u8(u8::from(unkeyed_write));
+                w.u32(written_keys.len() as u32);
+                for key in &written_keys {
+                    w.string(key);
                 }
                 encode_socket_ops(&mut w, &mut store);
                 encode_result(&mut w, result);
@@ -1258,6 +1461,10 @@ impl<D: DataSource> Session<D> {
                     }
                 }
             }
+            6 => {
+                forgotten::dispatch(&mut self.data, &mut r)?;
+                encode_result(&mut w, Ok(Answer::Now(Value::Unit)));
+            }
             _ => unreachable!(),
         }
         self.output = finish(w)?;
@@ -1265,88 +1472,10 @@ impl<D: DataSource> Session<D> {
     }
 }
 
-/// Export this app's data-only module as a native cdylib or standalone wasm.
-/// `$new` constructs fresh state per session. Call only on the session's thread.
-/// Input allocations must be freed by this module's deallocator, output is borrowed.
-#[macro_export]
-macro_rules! export {
-    ($data:ty, $new:expr) => {
-        $crate::export!(@exports $data, $new, false);
-    };
-    // Declares that all observable state lives in host inputs/Store/requests.
-    // Construction, binding, activation and destruction must be effect-free;
-    // parse must depend only on its explicit arguments/outcome. Derived caches
-    // may be rebuilt. This is an author contract, not a proof by the runtime.
-    ($data:ty, $new:expr, stateless) => {
-        $crate::export!(@exports $data, $new, true);
-    };
-    (@exports $data:ty, $new:expr, $stateless:expr) => {
-        #[no_mangle]
-        pub extern "C" fn exact_logic_stateless() -> u32 {
-            u32::from($stateless)
-        }
-        #[no_mangle]
-        pub extern "C" fn exact_logic_abi() -> u32 {
-            $crate::ABI
-        }
-        #[no_mangle]
-        pub extern "C" fn exact_logic_create() -> usize {
-            Box::into_raw(Box::new($crate::Session::<$data>::new($new))) as usize
-        }
-        #[no_mangle]
-        #[allow(clippy::missing_safety_doc)]
-        pub unsafe extern "C" fn exact_logic_destroy(session: usize) {
-            if session != 0 {
-                drop(Box::from_raw(session as *mut $crate::Session<$data>));
-            }
-        }
-        #[no_mangle]
-        pub extern "C" fn exact_logic_alloc(len: u32) -> usize {
-            if len as usize > $crate::MAX_MESSAGE {
-                return 0;
-            }
-            Box::into_raw(vec![0u8; len as usize].into_boxed_slice()) as *mut u8 as usize
-        }
-        #[no_mangle]
-        #[allow(clippy::missing_safety_doc)]
-        pub unsafe extern "C" fn exact_logic_dealloc(ptr: usize, len: u32) {
-            if ptr != 0 {
-                drop(Box::from_raw(std::ptr::slice_from_raw_parts_mut(
-                    ptr as *mut u8,
-                    len as usize,
-                )));
-            }
-        }
-        #[no_mangle]
-        #[allow(clippy::missing_safety_doc)]
-        pub unsafe extern "C" fn exact_logic_call(session: usize, ptr: usize, len: u32) -> u32 {
-            if session == 0 || ptr == 0 || len as usize > $crate::MAX_MESSAGE {
-                return 1;
-            }
-            let input = std::slice::from_raw_parts(ptr as *const u8, len as usize);
-            u32::from(
-                (&mut *(session as *mut $crate::Session<$data>))
-                    .dispatch(input)
-                    .is_err(),
-            )
-        }
-        #[no_mangle]
-        #[allow(clippy::missing_safety_doc)]
-        pub unsafe extern "C" fn exact_logic_output(session: usize) -> usize {
-            (&*(session as *const $crate::Session<$data>))
-                .output()
-                .as_ptr() as usize
-        }
-        #[no_mangle]
-        #[allow(clippy::missing_safety_doc)]
-        pub unsafe extern "C" fn exact_logic_output_len(session: usize) -> u32 {
-            (&*(session as *const $crate::Session<$data>))
-                .output()
-                .len() as u32
-        }
-    };
-}
-
+#[cfg(test)]
+mod forgotten_tests;
+#[cfg(test)]
+mod observation_tests;
 #[cfg(test)]
 mod socket_tests;
 #[cfg(test)]

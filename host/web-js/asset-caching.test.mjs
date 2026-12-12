@@ -2,7 +2,7 @@
 import { afterEach, expect, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { createServer as createNetServer } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -10,12 +10,14 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { encodePng } from '../../scripts/png.mjs';
 import { resolveApp } from '../../scripts/app.mjs';
-import { canonicalBytes } from '../../scripts/deploy.mjs';
+import { canonicalBytes, webRelease } from '../../scripts/deploy.mjs';
 import { suiteBrowser } from '../../scripts/agent-launch.mjs';
 import { open } from '../../scripts/agent.mjs';
 import { spawnOwned, stopAll } from '../../scripts/test-children.mjs';
 import { compressionCache, isDevAsset, sendDevBody } from '../web/compression.mjs';
 import { sendStaticBody, serveBuildTree } from '../web/serve.mjs';
+import { servedAssetNames } from './dev-gallery.mjs';
+import { filesystemRead } from '../../scripts/filesystem.mjs';
 import {
   builtFile, collectMediaAssetHashes, contentName, createAssetHasher,
   rewriteCssAssets, rewriteHtmlHrefAssets, rewriteManifestAssets, rewriteSoundTable,
@@ -503,3 +505,408 @@ test('wasm dev server (host/web/dev.mjs) serves /assets/* and generation assets 
     rmSync(genCache, { recursive: true, force: true });
   }
 }, 300_000);
+
+test('package context.asset answers hashed literal assets, unhashed runtime-only assets and mounted bases, and nothing for a missing file or a directory', async () => {
+  if (webCompiler().cmd === 'cargo') throw new Error('build the compiler first: cargo build -p exact-web-js');
+  mkdirSync(resolve(ROOT, 'target'), { recursive: true });
+  const dir = mkdtempSync(resolve(ROOT, 'target/web-js-pkg-asset-'));
+  const outs = mkdtempSync(join(tmpdir(), 'exact-pkg-asset-out-'));
+  let browser, server;
+  try {
+    const litBytes = pngBytes(8, 8, 210);
+    const rtBytes = pngBytes(8, 8, 60);
+    mkdirSync(join(dir, 'assets/sub'), { recursive: true });
+    writeFileSync(join(dir, 'assets/literal.png'), litBytes);
+    writeFileSync(join(dir, 'assets/runtime-only.png'), rtBytes);
+    writeFileSync(join(dir, 'assets/sub/child.png'), pngBytes(4, 4, 90));
+    // A colon past the first segment is a file name, which the web serves (RFC 3986 §4.2).
+    const colonPinBytes = pngBytes(4, 4, 150);
+    mkdirSync(join(dir, 'assets/pins'), { recursive: true });
+    writeFileSync(join(dir, 'assets/pins/store:night.png'), colonPinBytes);
+
+    const pkg = join(dir, 'node_modules/@fixture/asset-probe');
+    mkdirSync(join(pkg, 'web'), { recursive: true });
+    writeFileSync(join(pkg, 'package.json'), JSON.stringify({
+      name: '@fixture/asset-probe', version: '1.0.0',
+      exports: { '.': './exact.json', './web': './web/exact.json' },
+    }));
+    writeFileSync(join(pkg, 'exact.json'), JSON.stringify({
+      kind: 'interface', name: '@fixture/asset-probe', version: '1.0.0',
+      substitute: 'implementation',
+      shapes: { ProbeAnswer: { url: 'string' } },
+      names: [{ source: 'probeAsset', options: { path: 'string' }, answers: 'ProbeAnswer' }],
+    }));
+    writeFileSync(join(pkg, 'web/exact.json'), JSON.stringify({
+      kind: 'implementation', implements: '@fixture/asset-probe@^1.0',
+      platform: 'web', targets: ['web'], sources: { javascript: ['index.js'] },
+    }));
+    writeFileSync(join(pkg, 'web/index.js'), `export function implementation(context) {
+      globalThis.__probeAsset = p => context.asset(p);
+      return { probeAsset: ({ path }) => ({ url: context.asset(path) ?? '' }) };
+    }\n`);
+    writeFileSync(join(dir, 'package.json'), JSON.stringify({ dependencies: { '@fixture/asset-probe': '1.0.0' } }));
+    writeFileSync(join(dir, 'app.ts'), `export const grants = '';\nexport const answer = async (source: string) => source === 'pin' ? { path: 'assets/runtime-only.png' } : (() => { throw new Error('unknown'); })();\n`);
+    writeFileSync(join(dir, 'app.contract'), [
+      'use probeAsset, ProbeAnswer from "@fixture/asset-probe"',
+      'shape Pin',
+      '  path: string',
+      'component App',
+      '  resource pin = pin() as shape Pin else empty()',
+      '  resource probed = probeAsset(path="assets/literal.png") as shape ProbeAnswer else empty()',
+      '  view',
+      '    column',
+      '      image "assets/literal.png" testId="lit"',
+      '      text probed.url testId="probed"',
+      '      text pin.path testId="rt"',
+      '',
+    ].join('\n'));
+
+    const buildWith = (name, base) => {
+      writeFileSync(join(dir, 'app.json'), JSON.stringify({
+        name: 'PkgAsset',
+        app: { id: 'test.pkgasset', name: 'PkgAsset' },
+        host: { web: base ? { base } : {} },
+      }));
+      const out = join(outs, name);
+      const r = spawnSync(process.execPath, ['host/web-js/build.mjs', 'pkg-asset', '--production', '--out', out, '--render', 'none'], {
+        cwd: ROOT, env: { ...process.env, EXACT_APP_DIR: dir }, encoding: 'utf8',
+      });
+      expect(r.status, r.stdout + r.stderr).toBe(0);
+      return out;
+    };
+
+    const prod = buildWith('prod', null);
+    const routes = JSON.parse(readFileSync(join(prod, 'routes.json'), 'utf8'));
+    const hashedLit = routes.files['assets/literal.png'];
+    expect(hashedLit).toMatch(/^assets\/literal-[A-Za-z0-9_-]{8}\.png$/);
+    expect(routes.files['assets/runtime-only.png']).toBeUndefined();
+    expect(routes.mediaAssets?.['assets/runtime-only.png']).toBeUndefined();
+    const release = webRelease(prod);
+    expect(release.files.map(f => f.name)).toContain('assets/runtime-only.png');
+    expect(release.files.map(f => f.name)).toContain(hashedLit);
+
+    const compression = compressionCache();
+    server = createServer((req, res) => serveBuildTree(prod, req, res, { compression }));
+    await new Promise(ok => server.listen(0, '127.0.0.1', ok));
+    const origin = `http://127.0.0.1:${server.address().port}`;
+
+    browser = await suiteBrowser();
+    const page = await browser.newPage();
+    await page.goto(origin + '/');
+    await page.waitForFunction(() => typeof globalThis.__probeAsset === 'function');
+    const seen = await page.evaluate(async () => {
+      const p = globalThis.__probeAsset;
+      const load = async url => {
+        const res = await fetch(url);
+        return { status: res.status, cache: res.headers.get('cache-control'), bytes: Array.from(new Uint8Array(await res.arrayBuffer())) };
+      };
+      const litUrl = p('assets/literal.png');
+      const rtUrl = p('assets/runtime-only.png');
+      return {
+        litBare: p('literal.png'),
+        litPrefixed: litUrl,
+        rtBare: p('runtime-only.png'),
+        rtPrefixed: rtUrl,
+        child: p('sub/child.png'),
+        colon: p('pins/store:night.png'),
+        nothing: ['assets/missing.png', 'assets/sub', '../secret', 'assets/../x', '/assets/literal.png', 'https://example.com/x.png',
+          'data:image/png;base64,AA==', 'assets/sub/'].map(x => [x, p(x)]),
+        litFetch: await load(litUrl),
+        rtFetch: await load(rtUrl),
+        colonFetch: await load(p('pins/store:night.png')),
+      };
+    });
+    await page.close();
+    expect(seen.litBare).toBe('/' + hashedLit);
+    expect(seen.litPrefixed).toBe('/' + hashedLit);
+    expect(seen.rtBare).toBe('/assets/runtime-only.png');
+    expect(seen.rtPrefixed).toBe('/assets/runtime-only.png');
+    expect(seen.child).toBe('/assets/sub/child.png');
+    expect(seen.colon).toBe('/assets/pins/store%3Anight.png');
+    expect(seen.colonFetch.status).toBe(200);
+    expect(Buffer.from(seen.colonFetch.bytes).equals(colonPinBytes)).toBe(true);
+    for (const [bad, val] of seen.nothing) expect(val, bad).toBeNull();
+    expect(seen.litFetch.status).toBe(200);
+    expect(seen.litFetch.cache).toBe('public, max-age=31536000, immutable');
+    expect(Buffer.from(seen.litFetch.bytes).equals(litBytes)).toBe(true);
+    expect(seen.rtFetch.status).toBe(200);
+    expect(seen.rtFetch.cache).toBe('no-cache');
+    expect(Buffer.from(seen.rtFetch.bytes).equals(rtBytes)).toBe(true);
+
+    // Mounted build (`host.web.base: "/sub/"`) re-exports `siteAsset as releaseAsset` from `elements.js`.
+    server.closeAllConnections();
+    await new Promise(ok => server.close(ok));
+    const mounted = buildWith('mounted', '/sub/');
+    const mountedRoutes = JSON.parse(readFileSync(join(mounted, 'routes.json'), 'utf8'));
+    server = createServer((req, res) => serveBuildTree(mounted, req, res, { base: '/sub/', compression }));
+    await new Promise(ok => server.listen(0, '127.0.0.1', ok));
+    const mountedOrigin = `http://127.0.0.1:${server.address().port}`;
+    const mountedPage = await browser.newPage();
+    await mountedPage.goto(mountedOrigin + '/sub/');
+    await mountedPage.waitForFunction(() => typeof globalThis.__probeAsset === 'function');
+    const mountedSeen = await mountedPage.evaluate(async () => {
+      const p = globalThis.__probeAsset;
+      const lit = p('assets/literal.png'), rt = p('runtime-only.png');
+      return { lit, rt, missing: p('missing.png'), litStatus: (await fetch(lit)).status, rtStatus: (await fetch(rt)).status };
+    });
+    await mountedPage.close();
+    expect(mountedSeen).toEqual({
+      lit: './' + mountedRoutes.files['assets/literal.png'],
+      rt: './assets/runtime-only.png',
+      missing: null,
+      litStatus: 200,
+      rtStatus: 200,
+    });
+
+    // Dot-prefixed files under `assets/` are never served on the web (`treeFile`/`staticFile`/`publishedFile`/`host/render`),
+    // so a development build omits them from `APP_ASSETS` and never returns a URL that 404s.
+    server.closeAllConnections();
+    await new Promise(ok => server.close(ok));
+    mkdirSync(join(dir, 'assets/.pins'), { recursive: true });
+    writeFileSync(join(dir, 'assets/.pins/shop.png'), pngBytes(4, 4, 30));
+    writeFileSync(join(dir, 'assets/.hidden.png'), pngBytes(4, 4, 40));
+    writeFileSync(join(dir, 'app.json'), JSON.stringify({
+      name: 'PkgAsset', app: { id: 'test.pkgasset', name: 'PkgAsset' }, host: { web: {} },
+    }));
+    const devOut = join(outs, 'dev');
+    const devBuild = spawnSync(process.execPath, ['host/web-js/build.mjs', 'pkg-asset', '--dev', '--out', devOut, '--render', 'none'], {
+      cwd: ROOT, env: { ...process.env, EXACT_APP_DIR: dir }, encoding: 'utf8',
+    });
+    expect(devBuild.status, devBuild.stdout + devBuild.stderr).toBe(0);
+    server = createServer((req, res) => serveBuildTree(devOut, req, res));
+    await new Promise(ok => server.listen(0, '127.0.0.1', ok));
+    const devOrigin = `http://127.0.0.1:${server.address().port}`;
+    const devPage = await browser.newPage();
+    await devPage.goto(devOrigin + '/');
+    await devPage.waitForFunction(() => typeof globalThis.__probeAsset === 'function');
+    const devSeen = await devPage.evaluate(async () => {
+      const p = globalThis.__probeAsset;
+      const rt = p('runtime-only.png');
+      return {
+        rt,
+        rtStatus: rt ? (await fetch(rt)).status : null,
+        dotDir: p('.pins/shop.png'),
+        dotDirPrefixed: p('assets/.pins/shop.png'),
+        dotFile: p('.hidden.png'),
+        dotHttpStatus: (await fetch('/assets/.pins/shop.png')).status,
+      };
+    });
+    await devPage.close();
+    expect(devSeen).toEqual({
+      rt: '/assets/runtime-only.png',
+      rtStatus: 200,
+      dotDir: null,
+      dotDirPrefixed: null,
+      dotFile: null,
+      dotHttpStatus: 404,
+    });
+
+    // `--serve-frame` serves app assets directly from `appDir` through `frameLoops` without copying `assets/` into `out`:
+    // the frame handler and inventory share one filename rule (`webPublicSegment`: no dot-prefixed segment and no `:`),
+    // content-only edits keep the reload path without rebuilding, and adding or deleting an asset refreshes `APP_ASSETS`.
+    server.closeAllConnections();
+    await new Promise(ok => server.close(ok));
+    const { frameLoops } = await import('./dev-gallery.mjs');
+    const { listAssets } = await import('../web/serve.mjs');
+    const colonBytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x05]);
+    writeFileSync(join(dir, 'assets/data:,pin'), colonBytes);
+    mkdirSync(join(dir, 'assets/app:/data'), { recursive: true });
+    writeFileSync(join(dir, 'assets/app:/data/pin.png'), colonBytes);
+    mkdirSync(join(dir, 'frames'), { recursive: true });
+    writeFileSync(join(dir, 'frames/card.contract'), [
+      'use probeAsset, ProbeAnswer from "@fixture/asset-probe"',
+      'shape Pin',
+      '  path: string',
+      'component Frame',
+      '  resource pin = pin() as shape Pin else empty()',
+      '  resource probed = probeAsset(path="assets/runtime-only.png") as shape ProbeAnswer else empty()',
+      '  view',
+      '    column',
+      '      image "assets/literal.png" testId="lit"',
+      '      text probed.url testId="probed"',
+      '      text pin.path testId="rt"',
+      '',
+    ].join('\n'));
+    const reloads = [];
+    let frameBuilds = 0, waitReload = null;
+    const nextReload = (want) => {
+      if (reloads.includes(want)) return Promise.resolve();
+      return new Promise((ok, fail) => {
+        const timer = setTimeout(() => fail(new Error(`timed out waiting for frame reload ${want} (got ${JSON.stringify(reloads)})`)), 30_000);
+        waitReload = { want, ok: () => { clearTimeout(timer); ok(); }, fail: e => { clearTimeout(timer); fail(e); } };
+      });
+    };
+    const loops = frameLoops({
+      app: { dir, id: 'com.fixture.asset-probe' },
+      root: ROOT,
+      appDist: devOut,
+      files: listAssets(dir),
+      client: () => '',
+      log: line => { if (line.includes(': built in ')) frameBuilds++; },
+      env: { ...process.env, EXACT_APP_DIR: dir },
+    });
+    const streamRes = {
+      writeHead() {},
+      write(chunk) {
+        for (const line of String(chunk).split('\n')) {
+          if (!line.startsWith('data: ')) continue;
+          const msg = JSON.parse(line.slice(6));
+          if (msg.error && waitReload) { const w = waitReload; waitReload = null; w.fail(new Error(msg.error)); }
+          if (typeof msg.reload === 'number' && msg.reload > 0) {
+            reloads.push(msg.reload);
+            if (waitReload && msg.reload >= waitReload.want) { const w = waitReload; waitReload = null; w.ok(); }
+          }
+        }
+      },
+      end() {},
+      on() {},
+    };
+    try {
+      const frameBase = '/__dev/frames/card/';
+      const builtOnce = nextReload(1);
+      await loops.handle({ method: 'GET', headers: {}, on() {} }, streamRes, new URL('http://127.0.0.1/__dev/frames/card/__dev/stream'));
+      await builtOnce;
+      server = createServer((req, res) => {
+        const url = new URL(req.url, 'http://127.0.0.1');
+        void loops.handle(req, res, url).then(handled => { if (!handled) { res.writeHead(404); res.end(); } });
+      });
+      await new Promise(ok => server.listen(0, '127.0.0.1', ok));
+      const frameOrigin = `http://127.0.0.1:${server.address().port}`;
+      const inspectFrame = async () => {
+        const page = await browser.newPage();
+        try {
+          await page.goto(frameOrigin + frameBase);
+          await page.waitForFunction(() => typeof globalThis.__probeAsset === 'function');
+          return await page.evaluate(async () => {
+            const p = globalThis.__probeAsset;
+            const fetchAsset = async (url) => {
+              if (!url) return null;
+              const r = await fetch(url);
+              return { status: r.status, bytes: Array.from(new Uint8Array(await r.arrayBuffer())) };
+            };
+            const rt = p('runtime-only.png'), added = p('added.png');
+            return {
+              rt,
+              lit: p('assets/literal.png'),
+              dataUrl: p('data:,pin'),
+              appUrl: p('app:/data/pin.png'),
+              added,
+              dotDir: p('.pins/shop.png'),
+              dotHttpStatus: (await fetch('./assets/.pins/shop.png')).status,
+              colonHttpStatus: (await fetch('./assets/data%3A%2Cpin')).status,
+              missing: p('missing.png'),
+              rtRes: await fetchAsset(rt),
+              addedRes: await fetchAsset(added),
+            };
+          });
+        } finally { await page.close(); }
+      };
+      const frameSeen = await inspectFrame();
+      expect(frameSeen.rt).toBe('./assets/runtime-only.png');
+      expect(frameSeen.lit).toBe('./assets/literal.png');
+      expect(frameSeen.dataUrl).toBeNull();
+      expect(frameSeen.appUrl).toBeNull();
+      expect(frameSeen.dotDir).toBeNull();
+      expect(frameSeen.dotHttpStatus).toBe(404);
+      expect(frameSeen.colonHttpStatus).toBe(404);
+      expect(frameSeen.missing).toBeNull();
+      expect(frameSeen.rtRes.status).toBe(200);
+      expect(Buffer.from(frameSeen.rtRes.bytes).equals(rtBytes)).toBe(true);
+
+      // Content-only edit reloads without rebuilding the frame.
+      expect(frameBuilds).toBe(1);
+      const rtUpdated = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x99]);
+      writeFileSync(join(dir, 'assets/runtime-only.png'), rtUpdated);
+      const onEdit = nextReload(2);
+      loops.changed([join(dir, 'assets/runtime-only.png')]);
+      await onEdit;
+      expect(frameBuilds).toBe(1);
+      const afterEdit = await inspectFrame();
+      expect(afterEdit.rt).toBe('./assets/runtime-only.png');
+      expect(afterEdit.rtRes.status).toBe(200);
+      expect(Buffer.from(afterEdit.rtRes.bytes).equals(rtUpdated)).toBe(true);
+
+      // Deleting a runtime-only asset rebuilds the frame so `APP_ASSETS` drops it instead of returning a 404 URL.
+      rmSync(join(dir, 'assets/runtime-only.png'));
+      const onDelete = nextReload(3);
+      loops.changed([join(dir, 'assets/runtime-only.png')]);
+      await onDelete;
+      expect(frameBuilds).toBe(2);
+      const afterDelete = await inspectFrame();
+      expect(afterDelete.rt).toBeNull();
+
+      // Adding a new runtime-only asset rebuilds the frame so `APP_ASSETS` includes it.
+      const addedBytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x77]);
+      writeFileSync(join(dir, 'assets/added.png'), addedBytes);
+      const onAdd = nextReload(4);
+      loops.changed([join(dir, 'assets/added.png')]);
+      await onAdd;
+      expect(frameBuilds).toBe(3);
+      const afterAdd = await inspectFrame();
+      expect(afterAdd.added).toBe('./assets/added.png');
+      expect(afterAdd.addedRes.status).toBe(200);
+      expect(Buffer.from(afterAdd.addedRes.bytes).equals(addedBytes)).toBe(true);
+
+      // Moving `assets/` away rebuilds the frame without its files. Making it again, then writing a file it held before,
+      // rebuilds the frame with that file.
+      renameSync(join(dir, 'assets'), join(dir, 'assets-away'));
+      const onAway = nextReload(5);
+      loops.changed([join(dir, 'assets')]);
+      await onAway;
+      expect((await inspectFrame()).added).toBeNull();
+      mkdirSync(join(dir, 'assets'));
+      cpSync(join(dir, 'assets-away/added.png'), join(dir, 'assets/added.png'));
+      const onReturn = nextReload(6);
+      loops.changed([join(dir, 'assets/added.png')]);
+      await onReturn;
+      expect(frameBuilds).toBe(5);
+      expect((await inspectFrame()).added).toBe('./assets/added.png');
+      rmSync(join(dir, 'assets'), { recursive: true });
+      renameSync(join(dir, 'assets-away'), join(dir, 'assets'));
+      const onRestore = nextReload(7);
+      loops.changed([join(dir, 'assets')]);
+      await onRestore;
+
+      // An asset replaced by a symbolic link, which the frame's server does not read, rebuilds the frame, whose build
+      // names the link, rather than keep answering a URL that 404s. A link to itself is no file either.
+      rmSync(join(dir, 'assets/added.png'));
+      symlinkSync(join(dir, 'assets/literal.png'), join(dir, 'assets/added.png'));
+      symlinkSync('loop.png', join(dir, 'assets/loop.png'));
+      const onLink = nextReload(8);
+      loops.changed([join(dir, 'assets/added.png'), join(dir, 'assets/loop.png')]);
+      await expect(onLink).rejects.toThrow(/source links are not captured: .*assets\/(added|loop)\.png/);
+    } finally {
+      await loops.stop();
+    }
+  } finally {
+    await browser?.close();
+    server?.closeAllConnections();
+    if (server) await new Promise(ok => server.close(ok));
+    rmSync(dir, { recursive: true, force: true });
+    rmSync(outs, { recursive: true, force: true });
+  }
+}, 120_000);
+
+test("a frame's asset inventory is what its server reads: through no symbolic link, the assets/ root included", async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'exact-asset-names-'));
+  try {
+    mkdirSync(join(dir, 'elsewhere/pins'), { recursive: true });
+    writeFileSync(join(dir, 'elsewhere/pins/a.png'), 'pin');
+    symlinkSync(join(dir, 'elsewhere'), join(dir, 'assets'), 'dir');
+    // The frame's file server (dev-gallery.mjs `sharedFile`) reads through the helper, which follows no link.
+    await expect(filesystemRead({ op: 'get', root: dir, path: 'assets/pins/a.png' })).rejects.toThrow();
+    expect(() => servedAssetNames(dir)).toThrow(/assets: static app files cannot be symlinks/);
+    rmSync(join(dir, 'assets'));
+    mkdirSync(join(dir, 'assets/.hidden'), { recursive: true });
+    writeFileSync(join(dir, 'assets/.hidden/b.png'), 'hidden');
+    writeFileSync(join(dir, 'assets/store:night.png'), 'scheme');
+    symlinkSync(join(dir, 'elsewhere/pins'), join(dir, 'assets/pins'), 'dir');
+    expect(() => servedAssetNames(dir)).toThrow(/assets: static app files cannot be symlinks/);
+    rmSync(join(dir, 'assets/pins'));
+    renameSync(join(dir, 'elsewhere/pins'), join(dir, 'assets/pins'));
+    expect(servedAssetNames(dir)).toEqual(['assets/pins/a.png']);
+    expect(Buffer.from(await filesystemRead({ op: 'get', root: dir, path: 'assets/pins/a.png' }), 'base64').toString()).toBe('pin');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

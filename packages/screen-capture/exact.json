@@ -39,13 +39,18 @@
       "label": "string",
       "clientRect": "option<DOMRect>"
     },
+    "Point": {
+      "x": "number",
+      "y": "number"
+    },
     "ScreenCapture": {
       "path": "string",
       "width": "number",
       "height": "number",
       "type": "string",
       "screen": "ScreenInViewport",
-      "frame": "option<DOMRect>"
+      "frame": "option<DOMRect>",
+      "point": "option<Point>"
     },
     "ScreenCaptures": {
       "captures": "ScreenCapture[]"
@@ -82,7 +87,8 @@
         "screen": "option<ScreenDetailed>",
         "rect": "option<DOMRect>",
         "window": "option<string>",
-        "cursor": "option<enum<always|never>>"
+        "cursor": "option<enum<always|never>>",
+        "point": "option<Point>"
       },
       "answers": "ScreenCaptures",
       "substitute": {

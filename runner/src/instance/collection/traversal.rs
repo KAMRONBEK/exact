@@ -161,6 +161,26 @@ impl Tree {
         }
         find_collection(&self.children, view).map(Collection::snapshot)
     }
+    pub(crate) fn collection_spacers(
+        &self,
+        limit: usize,
+    ) -> Result<Vec<(ViewId, super::ListAxis, f64, f64)>, &'static str> {
+        let mut out = Vec::new();
+        if self.has_collections {
+            self.visit_collections_bounded(&mut Vec::new(), limit, |c| {
+                if c.spacers.len() > limit - out.len() {
+                    return Err("collection spacer capacity");
+                }
+                out.extend(
+                    c.spacers
+                        .iter()
+                        .map(|&(id, extent)| (id, c.axis, extent, c.sizing.gap)),
+                );
+                Ok(())
+            })?;
+        }
+        Ok(out)
+    }
     /// Whether list `view` has shown its settled first rows ([`Collection::live`]).
     pub fn collection_live(&self, view: ViewId) -> bool {
         self.has_collections && find_collection(&self.children, view).is_some_and(|c| c.live())
@@ -503,10 +523,22 @@ impl Tree {
                 for row in &mut c.mounted {
                     row.epoch = advance(&mut c.next_epoch)?;
                 }
+                c.sync_visible_range_pending();
                 c.bump_revision()
             })?;
         }
         Ok(())
+    }
+    /// Restore a collection's last delivered visible range after a covered-route
+    /// hold or a refused action.
+    pub(crate) fn restore_visible_range(&mut self, view: ViewId, prev: Option<(usize, usize)>) {
+        if let Some(collection) = find_collection_mut(&mut self.children, view) {
+            collection.visible_range.last = prev;
+        }
+    }
+    /// Current data generation of list `view`, if still mounted.
+    pub(crate) fn collection_data_generation(&self, view: ViewId) -> Option<u64> {
+        find_collection(&self.children, view).map(|c| c.data_generation)
     }
     /// A refused action did not consume its edge. Retry only on later accepted
     /// host feedback, never by redispatching inside the current call.

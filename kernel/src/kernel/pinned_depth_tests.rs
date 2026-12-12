@@ -37,7 +37,6 @@ fn scene(
         ops.push(children(parent, kids));
     }
     let mut k = owner(390.0, 844.0, ops);
-    k.set_owner_layout(true);
     k.set_owner_band(2, Some(band), &[]).unwrap();
     if let Some((policy, top)) = keyboard {
         k.set_keyboard_policy(Some(policy));
@@ -766,7 +765,6 @@ fn background_clip_content_box_with_padding_does_not_cover_border_box_edges() {
 fn fixed_overlay_outside_owners_is_unavailable_when_document_scrolls_and_resolved_when_still() {
     let run = |doc_height: &'static str| {
         let mut k = Kernel::with_monospace();
-        k.set_owner_layout(true);
         let ops = vec![
             Op::CreateView {
                 id: 1,

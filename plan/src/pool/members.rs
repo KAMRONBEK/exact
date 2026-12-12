@@ -8,6 +8,25 @@ use std::sync::OnceLock;
 
 pub(super) const QUALIFIED: u32 = 1 << 31;
 
+/// Split `<name>#<64 lowercase hex>` into `(name, owner_hex)`, matching the
+/// string pool's qualified member record encoding (LLP 1029.000.002 D1).
+pub(super) fn split_qualified(text: &str) -> Option<(&str, &str)> {
+    let bytes = text.as_bytes();
+    let hash = bytes.len().checked_sub(65)?;
+    if bytes[hash] != b'#' {
+        return None;
+    }
+    let owner = &text[hash + 1..];
+    if owner
+        .bytes()
+        .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
+    {
+        Some((&text[..hash], owner))
+    } else {
+        None
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Encoder<'a> {
     names: HashMap<&'a str, u32>,
@@ -17,15 +36,10 @@ pub(super) struct Encoder<'a> {
 
 impl<'a> Encoder<'a> {
     pub fn write(&mut self, text: &'a str, w: &mut Writer) -> bool {
-        let Some((name, owner)) = text.rsplit_once('#') else {
+        let Some((name, owner)) = split_qualified(text) else {
             return false;
         };
-        if owner.len() != 64
-            || !owner
-                .bytes()
-                .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
-            || text.len() > MAX_COUNT - self.expanded
-        {
+        if text.len() > MAX_COUNT - self.expanded {
             return false;
         }
         let names = self.names.len() as u32;
@@ -68,15 +82,21 @@ impl Members {
             });
         }
         if name == self.names.len() {
-            self.names.push(r.string()?);
+            self.names.push(r.string_for("member_name")?);
         }
         if owner == self.owners.len() {
             self.owners
                 .push(r.bytes(32)?.try_into().expect("32 digest bytes"));
         }
+        debug_assert!(self.expanded <= MAX_COUNT);
         let size = self.names[name].len() + 65;
         if size > MAX_COUNT - self.expanded {
-            return Err(PlanError::BadCount((self.expanded + size) as u32));
+            let total = self.expanded.saturating_add(size);
+            debug_assert!(total > MAX_COUNT);
+            return Err(PlanError::BadCount {
+                table: "member_names",
+                count: total,
+            });
         }
         self.expanded += size;
         self.texts.entry((name, owner)).or_default();

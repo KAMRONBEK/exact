@@ -26,6 +26,7 @@ use's place; `difftest expansion` reads the one as the other
 -/
 import Contract.Components
 import Contract.Tabs
+import Contract.TypeCheck
 
 namespace Contract.Expand
 
@@ -285,11 +286,16 @@ inductive Owner where
   | arm (tag arm : Nat)
   deriving Inhabited, BEq
 
+/-- A provided or slot-exposed binding in force, with the span/site of the
+line that declared it (`use_node.rs` compares sites so a nested use of the
+same component's `slot` line shadows it while any other supplier collides). -/
+abbrev Provided := String × Expr × ProvideSite
+
 /-- A `slot` component's fill (inline.rs `Fill`): the nodes under its use,
 with the use site's substitution, providers and own fill. It is inlined at
 each `children` node it reaches, under that node's region arms. -/
 inductive Fill where
-  | mk (nodes : List CNode) (s : Subst) (provides : List (String × Expr)) (outer : Option Fill)
+  | mk (nodes : List CNode) (s : Subst) (provides : List Provided) (outer : Option Fill)
 
 instance : Inhabited Fill := ⟨.mk [] { map := [] } [] .none⟩
 
@@ -298,7 +304,7 @@ structure Ctx where
   nextTag : Nat := 1
   depth : Nat := 0
   /-- Provided bindings in force, outermost first. -/
-  provides : List (String × Expr) := []
+  provides : List Provided := []
   /-- The fill in force: inside a `slot` component's view. -/
   fill : Option Fill := .none
   /-- The region arms around the site, innermost first. -/
@@ -586,12 +592,18 @@ def handlerNames : List (String × String × List Expr) → List String
   | (_, a, args) :: hs => a :: exprNamesList args ++ handlerNames hs
 end
 
-/-- Every name the component's view, states, provides, actions and
-requests' arguments and gates write. -/
+/-- Every name the component's view, states, provides, slot exposures,
+actions, requests' arguments and gates, and tasks' delays, gates and keys
+write. -/
 def readOutsideDerives (c : CComponent) : List String :=
   nodesNames c.view ++ (c.states.flatMap fun s => exprNames s.init) ++
-    (c.provides.flatMap fun (_, e) => exprNames e) ++ (c.actions.flatMap fun a => stmtsNames a.body) ++
-    (c.resources.flatMap fun r => exprNamesList r.args ++ (r.gate.map exprNames).getD [])
+    (c.provides.flatMap fun b => exprNames b.expr) ++
+    (c.exposes.flatMap fun b => exprNames b.expr) ++
+    (c.actions.flatMap fun a => stmtsNames a.body) ++
+    (c.resources.flatMap fun r => exprNamesList r.args ++ (r.gate.map exprNames).getD []) ++
+    (c.tasks.flatMap fun t =>
+      (if t.allowsComputedDelay then exprNames t.ms else []) ++
+      (t.gate.map exprNames).getD [] ++ (t.key.map exprNames).getD [])
 
 /-- Dependency order, dependencies first; a cycle is refused. -/
 def visitOrder (reads : List (List Nat)) (names : List String) : Nat → Nat → List Nat × List Nat →
@@ -639,15 +651,22 @@ the arguments, and the names hygiene draws. -/
 /-- A prop or inject call between lifting and `resolveCalls`. -/
 def callMark : String := "@call:"
 
-/-- A lifted body whose same-component calls pass the instance's captures
-first (inline.rs `with_captures`). -/
-def withCaptures (captures : List String) : List Stmt → List Stmt
+/-- Every lifted action called in a block before `callMarked` runs. -/
+def stmtsCalls : List Stmt → List String
   | [] => []
-  | .call a args :: rest => .call a (captures.map .var ++ args) :: withCaptures captures rest
-  | .ifS c a b :: rest => .ifS c (withCaptures captures a) (withCaptures captures b) :: withCaptures captures rest
+  | .call a _ :: rest => a :: stmtsCalls rest
+  | .ifS _ a b :: rest | .matchS _ _ a b :: rest => stmtsCalls a ++ stmtsCalls b ++ stmtsCalls rest
+  | _ :: rest => stmtsCalls rest
+
+/-- A lifted body whose same-component calls pass each callee's captures
+first (inline.rs `with_captures`). -/
+def withCapturesFor (capsOf : String → List String) : List Stmt → List Stmt
+  | [] => []
+  | .call a args :: rest => .call a ((capsOf a).map .var ++ args) :: withCapturesFor capsOf rest
+  | .ifS c a b :: rest => .ifS c (withCapturesFor capsOf a) (withCapturesFor capsOf b) :: withCapturesFor capsOf rest
   | .matchS s x a b :: rest =>
-    .matchS s x (withCaptures captures a) (withCaptures captures b) :: withCaptures captures rest
-  | st :: rest => st :: withCaptures captures rest
+    .matchS s x (withCapturesFor capsOf a) (withCapturesFor capsOf b) :: withCapturesFor capsOf rest
+  | st :: rest => st :: withCapturesFor capsOf rest
 
 /-- A lifted body whose calls of an action prop or injected action, at
 every position, are marked with the action it named, its curried
@@ -901,6 +920,65 @@ def valueNames (c : CComponent) : List String :=
   c.states.map (·.name) ++ c.resources.map (·.name) ++ c.mutations.map (·.name) ++
     ((c.props ++ c.injects).filter (!·.action)).map (·.name)
 
+/-- Action props and injected actions of `c`. -/
+def actionPropNames (c : CComponent) : List String :=
+  ((c.props ++ c.injects).filter (·.action)).map (·.name)
+
+/-- The standard functions whose first parameter is the `Router`
+(`plan/tables/format.json` `stdlib`). -/
+def routerFirst : List String :=
+  ["open", "push", "replace", "back", "select", "go", "stack", "top", "depth", "params"]
+
+/-- The calls the compiler's `infer` resolves ahead of any name in scope
+(`lib.rs`, `Expr::Call`): `path` and the status functions. -/
+def aheadOfActions : List String := ["path", "pending", "current", "failed", "failure"]
+
+/-- The first free name `e` reads that `badRead` refuses or calls that
+`badCall` refuses given the call's arguments and the locals in scope (a
+record constructor never is), following `derives` in their own scope and
+caching the clean ones. A local has the type `infer` gives it in `p` and `G`
+(`.unknown` where it gives none). -/
+def firstRefused (p : Program) (G : Scope) (records : List String) (badRead : String → Bool)
+    (badCall : Scope → String → List Expr → Bool) (derives : List DeriveDecl) :
+    Nat → Scope → Expr → StateM (List String) (Option String)
+  | 0, _, _ => pure (.some "out of fuel")
+  | fuel + 1, Γ, e => do
+    let go := firstRefused p G records badRead badCall derives fuel
+    let typeOf (Γ : Scope) (e : Expr) : Ty := (infer p G Γ e).getD .unknown
+    match e with
+    | .var n =>
+      if (lookupTy n Γ).isSome then pure .none
+      else if badRead n then pure (.some n)
+      else if (← get).contains n then pure .none
+      else match derives.find? (·.name == n) with
+        | .none => pure .none
+        | .some d => match ← go [] d.body with
+          | .some hit => pure (.some hit)
+          | .none => modify (n :: ·); pure .none
+    | .call n args =>
+      if !records.contains n && (lookupTy n Γ).isNone && badCall Γ n args then pure (.some n)
+      else
+        -- A callback's parameters are the receiver's items, as `inferCall` binds them.
+        let item := match args with
+          | l :: .arrow .. :: _ => match typeOf Γ l with
+            | .list a => if p.fns.any (·.name == n) then .unknown else a
+            | _ => .unknown
+          | _ => .unknown
+        args.findSomeM? fun
+          | .arrow ps b => go ((ps.drop 2).map (·, Ty.unknown) ++ bindTy ps item Γ) b
+          | a => go Γ a
+    | .matchOpt s x a b =>
+      let inner := match typeOf Γ s with | .option t => t | _ => .unknown
+      [(Γ, s), ((x, inner) :: Γ, a), (Γ, b)].findSomeM? fun (Γ, x) => go Γ x
+    | .letE x v b => [(Γ, v), ((x, typeOf Γ v) :: Γ, b)].findSomeM? fun (Γ, x) => go Γ x
+    | .arrow ps b => go (ps.map (·, Ty.unknown) ++ Γ) b
+    | .record _ base fields => (base.toList ++ fields.map (·.2)).findSomeM? (go Γ)
+    | .some o | .unary _ o | .member o _ | .named _ o | .typed o _ => go Γ o
+    | .binary _ a b => [a, b].findSomeM? (go Γ)
+    | .ternary a b c => [a, b, c].findSomeM? (go Γ)
+    | .template parts | .list parts => parts.findSomeM? (go Γ)
+    | .num _ | .str _ | .bool _ | .none => pure .none
+
 /-- The derives, each resolved expression substituted against `m`, inserted
 as value-only bindings, alongside the component's other values. -/
 def withDerives (records values : List String) (m : SMap) (derives : List (String × Expr)) : Subst :=
@@ -1020,7 +1098,7 @@ def inlineNode (p : CProgram) : Nat → Subst → CNode → ExM (List Node)
       let props := props.map fun (a, e) => (a, mapAttrValue (substExpr s) a e)
       let tabs := (← get).tabs
       let panel := tabs && !kids.isEmpty &&
-        ((lookupField "role" props).map tabLiteral matches .some (.str "tabpanel")) &&
+        (lookupField "role" props).bind tabString == .some "tabpanel" &&
         props.all (fun (name, e) => name != "virtualized" || (tabLiteral e matches .bool false))
       modify fun ctx => { ctx with tabs := tabScope tabs first props }
       let kids ← if panel then do
@@ -1068,7 +1146,7 @@ def inlineNode (p : CProgram) : Nat → Subst → CNode → ExM (List Node)
         c.ownedResources.map (fun r => (r.name, lifted r.name n)) ++
         c.mutations.map (fun md => (md.name, lifted md.name n))
       let nameOf := fun (x : String) => ((names.find? (·.1 == x)).map (·.2)).getD x
-      let mut child : SMap ← match baseMap s c args ctx.provides n with
+      let mut child : SMap ← match baseMap s c args (ctx.provides.map fun (x, e, _) => (x, e)) n with
         | .ok m => pure m
         | .error e => refuse e
       -- Props and injects (not `action` props), closure-converted into
@@ -1079,7 +1157,7 @@ def inlineNode (p : CProgram) : Nat → Subst → CNode → ExM (List Node)
           ((s!"@capture:{n}:{i}", pd.ty), (child.get? pd.name).getD .none, pd.name)
       let mut called : List (String × String × List Expr) := []
       for (pd, pi) in (c.props ++ c.injects).zipIdx do
-        let used := pd.action && !hostCommands.contains pd.name &&
+        let used := pd.action && !Components.hostCommands.contains pd.name &&
           c.actions.any fun a => commandsIn pd.name a.body
         if !used then continue
         let .some v := child.get? pd.name | continue
@@ -1094,11 +1172,76 @@ def inlineNode (p : CProgram) : Nat → Subst → CNode → ExM (List Node)
           held := held ++ [Expr.var hidden]
           captures := captures ++ [((hidden, .unknown), arg, "")]
         called := called ++ [(pd.name, target, held)]
-      for a in c.actions do
-        child := child.insert a.name (.call (nameOf a.name) (captures.map (·.2.1)))
       let derives ← match resolvedDerives c with
         | .ok ds => pure ds
         | .error e => refuse e
+      let mut actBase : SMap := []
+      for ((param, _), _, src) in captures do
+        if src != "" then actBase := actBase.insert src (.var param)
+      for st in c.states do
+        actBase := actBase.insert st.name (.var (nameOf st.name))
+      for r in c.deviceResources do
+        actBase := actBase.insert r.name (.var (hoisted c.name r.name))
+      for r in c.ownedResources do
+        actBase := actBase.insert r.name (.var (nameOf r.name))
+      for md in c.mutations do
+        actBase := actBase.insert md.name (.var (nameOf md.name))
+      let asubBase := withDerives p.records (valueNames c) actBase derives
+      let preparedActions : List (ActionDecl × List Stmt × List Stmt) :=
+        c.actions.map fun a =>
+          let asub := a.params.foldl (fun s (q, _) => { s with map := s.map.erase q }) asubBase
+          let subBody := substStmts asub names a.body
+          (a, subBody, callMarked called subBody)
+      -- Each lifted action takes only the captures it reads (expo/exact#3935).
+      let capNames := captures.map (·.1.1)
+      let mut usedByAction : List (String × List String) :=
+        preparedActions.map fun (a, _, marked) =>
+          let reads := stmtsNames marked
+          (nameOf a.name, capNames.filter reads.contains)
+      if !capNames.isEmpty then
+        let ownLifted := usedByAction.map (·.1)
+        let callEdges : List (List String) :=
+          preparedActions.map fun (_, subBody, _) => (stmtsCalls subBody).filter ownLifted.contains
+        if callEdges.any (!·.isEmpty) then
+          for _ in [:c.actions.length] do
+            let mut changed := false
+            let mut nextUsed : List (String × List String) := []
+            for ((actName, cur), callees) in usedByAction.zip callEdges do
+              if callees.isEmpty || cur.length == capNames.length then
+                nextUsed := (actName, cur) :: nextUsed
+              else
+                let extra := callees.flatMap fun callee =>
+                  ((usedByAction.find? (·.1 == callee)).map (·.2)).getD []
+                let updated := capNames.filter fun cap => cur.contains cap || extra.contains cap
+                if updated.length != cur.length then
+                  changed := true
+                nextUsed := (actName, updated) :: nextUsed
+            usedByAction := nextUsed.reverse
+            if !changed then break
+      let capsForLifted (actName : String) : List ((String × Ty) × Expr × String) :=
+        match usedByAction.find? (·.1 == actName) with
+        | .some (_, used) => captures.filter fun cap => used.contains cap.1.1
+        | .none => []
+      let capsForTarget (actName : String) : List ((String × Ty) × Expr × String) :=
+        capsForLifted (nameOf actName)
+      for a in c.actions do
+        child := child.insert a.name (.call (nameOf a.name) ((capsForLifted (nameOf a.name)).map (·.2.1)))
+      let actionProps := actionPropNames c
+      -- The scope the compiler checks `c`'s expressions in: `c`'s own declarations and the
+      -- app's shapes, `fn`s, routes and locale slots.
+      let childProg : Program := {
+        shapes := p.shapes, fns := p.fns, states := p.localeStates ++ c.states,
+        derives := c.derives, resources := c.resources, mutations := c.mutations,
+        routes := p.routes, router := p.router, strings := p.strings, locale := p.locale }
+      let childScope : Scope :=
+        ((c.props ++ c.injects).filter (!·.action)).map (fun pd => (pd.name, pd.ty)) ++
+        compScope childProg
+      let firstIn := firstRefused childProg childScope p.records
+      let hiddenFns := actionProps.filter ((p.fns.map (·.name)).contains ·)
+      if !hiddenFns.isEmpty then
+        for e in c.derives.map (·.body) ++ c.tasks.map (·.ms) do
+          if let .some hit := (firstIn (fun _ => false) (fun _ f _ => hiddenFns.contains f) [] (1 <<< 20) [] e).run' [] then
+            refuse s!"rename the action prop or inject `{hit}` or `fn {hit}`: in `{c.name}` `{hit}(...)` cannot be both the action and the fn"
       let cs := withDerives p.records (valueNames c) child derives
       let owner' : Option (Nat × Nat) := match owner with
         | .arm t a => Option.some (t, a)
@@ -1107,43 +1250,96 @@ def inlineNode (p : CProgram) : Nat → Subst → CNode → ExM (List Node)
         modify fun ctx => { ctx with extraResources := ctx.extraResources ++
           [{ r with name := nameOf r.name, args := r.args.map (substExpr cs),
                     gate := r.gate.map (substExpr cs), owner := owner', late := owner == .instance }] }
+      for r in c.placeholderResources do
+        let base := (placeholderBase? r.name).getD r.name
+        modify fun ctx => { ctx with extraResources := ctx.extraResources ++
+          [{ r with name := s!"{nameOf base}#else", owner := .none, late := false }] }
       -- Each instance sends its mutations on its own (D6); a `then` runs
       -- its lifted action with the captured props a handler would pass.
       for md in c.mutations do
         modify fun ctx => { ctx with extraMutations := ctx.extraMutations ++
           [{ md with name := nameOf md.name, refreshes := md.refreshes.map nameOf,
                      andThen := md.andThen.map nameOf, owner := owner', late := owner == .instance,
-                     thenArgs := if md.andThen.isSome then captures.map (·.2.1) else [] }] }
-      for t in c.tasks do
-        modify fun ctx => { ctx with extraTasks := ctx.extraTasks ++
-          [{ t with name := lifted t.name n, action := nameOf t.action,
-                    gate := t.gate.map (substExpr cs), key := t.key.map (substExpr cs),
-                    owner := owner', args := captures.map (·.2.1) }] }
+                     thenArgs := match md.andThen with
+                       | .some act => (capsForTarget act).map (·.2.1)
+                       | .none => [] }] }
+      -- A delay reads only names `c` declares and the app's locale and format slots. It,
+      -- and each derive it reads, must type in `c`'s scope as written, as the compiler
+      -- checks them. None of its calls may resolve to an action, in `c`'s scope or,
+      -- substituted, in the root's: the compiler types both.
+      if !c.tasks.isEmpty then
+        let actions := actionProps ++ c.actions.map (·.name)
+        let declared := valueNames c ++ c.derives.map (·.name) ++ p.locale.toList ++ p.format.toList
+        -- What `infer` resolves ahead of an action of the same name (`lib.rs`,
+        -- `Expr::Call`): `path`, a status function, a record constructor, a `fn`, and a
+        -- router function whose first argument is a `Router` (`routes.rs` `value_call`).
+        let aheadOfAction (f : String) (first : Option Ty) : Bool :=
+          aheadOfActions.contains f || p.records.contains f || p.fns.any (·.name == f) ||
+            (p.router.isSome && routerFirst.contains f && first == .some (.record "Router"))
+        -- Substituted, a call of `c`'s action names its lifted action, and a call of an
+        -- action prop names the action bound to it. Only a root action bound uncurried can
+        -- then resolve ahead of the action: a curried binding that did would not be an
+        -- action. The arguments keep their types.
+        let actionCall (Γ : Scope) (f : String) (args : List Expr) : Bool :=
+          actions.contains f &&
+            let first := args.head?.bind (infer childProg childScope Γ)
+            !aheadOfAction f first ||
+              match cs.get f with
+              | .some (.name g) | .some (.expr (.call g [])) =>
+                !(p.root.actions.any (·.name == g) && aheadOfAction g first)
+              | _ => true
+        for t in c.tasks do
+          let computed := t.hasComputedDelay
+          let ms ← if t.allowsComputedDelay then
+              match (firstIn (!declared.contains ·) actionCall c.derives (1 <<< 20) [] t.ms).run [] with
+              | (.some hit, _) =>
+                if actions.contains hit then refuse s!"task `{t.name}`'s delay cannot use action `{hit}`"
+                else refuse s!"task `{t.name}`'s delay reads `{hit}`, which `{c.name}` does not declare"
+              | (.none, read) =>
+                if !inferLe childProg childScope [] t.ms .number then
+                  refuse s!"task `{t.name}`'s delay must be a number"
+                if let .some d := c.derives.find? fun d =>
+                    read.contains d.name && !inferLe childProg childScope [] d.body d.ty then
+                  refuse s!"task `{t.name}`'s delay reads derive `{d.name}`, which does not type in `{c.name}`"
+                pure (substExpr cs t.ms)
+            else pure t.ms
+          modify fun ctx => { ctx with extraTasks := ctx.extraTasks ++
+            [{ t with name := lifted t.name n, action := nameOf t.action,
+                      ms, computedDelay := computed,
+                      gate := t.gate.map (substExpr cs), key := t.key.map (substExpr cs),
+                      owner := owner', args := (capsForTarget t.action).map (·.2.1) }] }
       for st in c.states do
         modify fun ctx => { ctx with extraStates := ctx.extraStates ++
           [{ name := nameOf st.name, ty := st.ty, init := substExpr cs st.init, owner := owner',
              late := owner == .instance }] }
-      for a in c.actions do
-        let mut act : SMap := []
-        for ((param, _), _, src) in captures do
-          if src != "" then act := act.insert src (.var param)
-        for st in c.states do
-          act := act.insert st.name (.var (nameOf st.name))
-        for r in c.deviceResources do
-          act := act.insert r.name (.var (hoisted c.name r.name))
-        for r in c.ownedResources do
-          act := act.insert r.name (.var (nameOf r.name))
-        for md in c.mutations do
-          act := act.insert md.name (.var (nameOf md.name))
-        let mut asub := withDerives p.records (valueNames c) act derives
-        for (q, _) in a.params do
-          asub := { asub with map := asub.map.erase q }
+      for (a, subBody, _) in preparedActions do
+        let actName := nameOf a.name
+        let usedCaps := capsForLifted actName
         let body := callMarked called
-          (withCaptures (captures.map (·.1.1)) (substStmts asub names a.body))
+          (withCapturesFor (fun callee => (capsForLifted callee).map (·.1.1)) subBody)
         modify fun ctx => { ctx with extraActions := ctx.extraActions ++
-          [{ name := nameOf a.name, params := captures.map (·.1) ++ a.params, body }] }
+          [{ name := actName, params := usedCaps.map (·.1) ++ a.params, body }] }
       if !fill.isEmpty && !c.slot then
         refuse s!"`{name}` declares no `slot`, so nothing can be indented under it"
+      let outer ← get
+      -- An equal span (file included) is this same line from an enclosing use
+      -- of the same component, which the nearer use shadows (LLP 1006 §2).
+      let taken := (c.exposes.zipIdx.filter fun (b, i) =>
+        let site := b.site c.name true i
+        match outer.provides.reverse.find? (·.1 == b.name) with
+        | .some (_, _, supplierSite) => supplierSite != site
+        | .none => false).map (·.1.name)
+      if !taken.isEmpty then
+        let names := ", ".intercalate (taken.map fun t => s!"`{t}`")
+        let them := if taken.length == 1 then "it" else "them"
+        refuse s!"`{name}`'s `slot` lists {names}, and a `provide` section or another component's `slot` already supplies {them} at this use: a slot never overrides a name its caller supplies, so rename {them} in one of the two"
+      let fill' := if c.slot then
+          let fillNodes := if c.exposes.isEmpty then fill else renameNodes n [] fill
+          let fillProvides := if c.exposes.isEmpty then outer.provides else
+            outer.provides ++ c.exposes.zipIdx.map fun (b, i) =>
+              (b.name, substExpr cs b.expr, b.site c.name true i)
+          Option.some (Fill.mk fillNodes s fillProvides outer.fill)
+        else Option.none
       let renamed := renameNodes n [] c.view
       let shared := ((c.props ++ c.injects).filter fun pd => !pd.action &&
         (child.get? pd.name).any fun e => computedProp e && !readsClock p (1 <<< 20) [] e).map (·.name)
@@ -1151,9 +1347,8 @@ def inlineNode (p : CProgram) : Nat → Subst → CNode → ExM (List Node)
         let ds : Subst := { map := derives, records := p.records, valueOnly := cs.valueOnly }
         let actions := c.actions.map (·.name) ++ ((c.props ++ c.injects).filter (·.action)).map (·.name)
         shareViewProps p ds shared actions renamed
-      let outer ← get
-      let fill' := if c.slot then Option.some (Fill.mk fill s outer.provides outer.fill) else Option.none
-      let provided : List (String × Expr) := c.provides.map fun (x, e) => (x, substExpr cs e)
+      let provided : List Provided := c.provides.zipIdx.map fun (b, i) =>
+        (b.name, substExpr cs b.expr, b.site c.name false i)
       set { outer with fill := fill', depth := outer.depth + 1, provides := outer.provides ++ provided }
       let body ← inlineNodes p fuel cs renamed
       modify fun ctx => { ctx with fill := outer.fill, depth := outer.depth, provides := outer.provides }
@@ -1171,9 +1366,11 @@ def expand (p : CProgram) : Except String Program := do
     | .some x => [{ name := x, ty := .record "Router", init := .none }]
     | .none => []
   let s0 : Subst := { map := [], records := p.records }
-  let provides := root.provides.map fun (x, e) => (x, substExpr s0 e)
+  let provides : List Provided := root.provides.zipIdx.map fun (b, i) =>
+    (b.name, substExpr s0 b.expr, b.site root.name false i)
   let renamed := renameNodes 0 [] root.view
-  let (view, ctx) ← (inlineNodes p (1 <<< 20) s0 renamed).run { provides }
+  let (view, ctx) ← (inlineNodes p (1 <<< 20) s0 renamed).run
+    { provides }
   let actions := root.actions ++ ctx.extraActions
   let actions ← actions.mapM fun a => do pure { a with body := ← resolveCalls actions a.body }
   let (actions, _) ← (hygiene p.records actions).run 0
@@ -1182,6 +1379,6 @@ def expand (p : CProgram) : Except String Program := do
          derives := root.derives, resources := p.resources ctx.extraResources,
          mutations := root.mutations ++ ctx.extraMutations,
          actions, tasks := root.tasks ++ ctx.extraTasks, view, routes := p.routes, router := p.router,
-         strings := p.strings, locale := p.locale }
+         strings := p.strings, locale := p.locale, moduleEffects := p.moduleEffects }
 
 end Contract.Expand

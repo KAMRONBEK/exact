@@ -9,8 +9,11 @@ fn read(plan: &Plan, row: u32, frames: &[Frame]) -> Result<Value, Trap> {
         plan,
         strings: &strings,
         router: None,
+        traversal: None,
         lists: None,
         format: None,
+        #[cfg(not(target_arch = "wasm32"))]
+        fold_accents: None,
         geometry: None,
         slots: &[],
         derives: &[],
@@ -26,6 +29,7 @@ fn read(plan: &Plan, row: u32, frames: &[Frame]) -> Result<Value, Trap> {
         failed_mutations: &[],
         store_dependent_derives: &[],
         store_dependent_resources: (&[]).into(),
+        child_derives: None,
     };
     let code = code.finish();
     let result = eval(&code, &env, &[]).map(|out| out.value);
@@ -131,8 +135,11 @@ fn accounted_row_sum(len: usize, caller_step: bool) -> (Result<Outcome, Trap>, A
         plan: &plan,
         strings: &strings,
         router: None,
+        traversal: None,
         lists: None,
         format: None,
+        #[cfg(not(target_arch = "wasm32"))]
+        fold_accents: None,
         geometry: None,
         slots: &[],
         derives: &[],
@@ -148,6 +155,7 @@ fn accounted_row_sum(len: usize, caller_step: bool) -> (Result<Outcome, Trap>, A
         failed_mutations: &[],
         store_dependent_derives: &[],
         store_dependent_resources: (&[]).into(),
+        child_derives: None,
     };
     let mut caller = Asm::default();
     caller.load_derive(d);

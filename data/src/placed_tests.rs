@@ -392,6 +392,7 @@ fn a_coalesced_retirement_still_lets_go_what_an_earlier_one_did() {
         args: &args,
         fetch: None,
         continuation: Some(replacement),
+        call: None,
     }];
     placed.forgotten(&store, &in_flight);
     // B is dispatched; its turn is not queued yet when a second
@@ -455,6 +456,7 @@ fn a_key_both_coalesced_retirements_keep_stays_in_flight() {
             args: &args,
             fetch: None,
             continuation: Some(continuation),
+            call: None,
         }]
     };
     let mut turns = Vec::new();
@@ -602,6 +604,7 @@ fn a_turn_not_yet_handed_over_survives_a_retirement_that_keeps_its_call() {
         args: &args,
         fetch: None,
         continuation: None,
+        call: None,
     }];
     placed.forgotten(&empty, &in_flight);
     let mut replies = Vec::new();
@@ -655,7 +658,7 @@ fn coalesced_retirements_let_go_what_retiring_each_in_order_does() {
                     };
                     let live: Vec<Key> = view
                         .iter()
-                        .map(|((t, s, a), _)| (Some(*t), s.clone(), a.concat()))
+                        .map(|((t, s, a), _, _)| (Some(*t), s.clone(), a.concat()))
                         .collect();
                     parked.retain(|(id, k)| {
                         let keep = live.contains(k);
@@ -678,7 +681,8 @@ fn coalesced_retirements_let_go_what_retiring_each_in_order_does() {
                 Job::Keep { .. }
                 | Job::KeptReply { .. }
                 | Job::SendReplacers(..)
-                | Job::Changes(_) => {
+                | Job::Changes(_)
+                | Job::SequenceAdvanced(..) => {
                     unreachable!("this fixture queues only ordinary turns")
                 }
             }
@@ -706,7 +710,7 @@ fn coalesced_retirements_let_go_what_retiring_each_in_order_does() {
                         .iter()
                         .filter(|_| next(2) == 0)
                         .cloned()
-                        .map(|call| (call, None))
+                        .map(|call| (call, None, None))
                         .collect();
                     coalesced.forgotten((view.clone(), Vec::new()));
                     // In order: each its own marker, never merged.
@@ -721,9 +725,7 @@ fn coalesced_retirements_let_go_what_retiring_each_in_order_does() {
                         source: source.clone(),
                         args: args.clone(),
                         snapshot: Vec::new(),
-                        clock: 0.0,
-                        epoch: 0.0,
-                        call: None,
+                        facts: Default::default(),
                         guard: TurnGuard(Arc::new(TurnRecord::default())),
                         reply,
                     };
@@ -827,6 +829,59 @@ fn a_rust_socket_in_a_worker_is_refused_by_name() {
             )
         )
     );
+}
+
+/// Keepalive on a worker's own work or its socket: the rule refuses it before the worker would
+/// run or refuse it, as every host does.
+struct KeptAlive(Request);
+
+impl DataSource for KeptAlive {
+    fn query(&mut self, _: &str, _: &[Value]) -> Result<Value, DataError> {
+        Ok(Value::Number(0.0))
+    }
+
+    fn answer(&mut self, _: &mut Store, _: &str, _: &[Value]) -> Result<Answer, DataError> {
+        Ok(Answer::Later(self.0.clone()))
+    }
+}
+
+#[test]
+fn keepalive_on_a_worker_s_work_or_socket_reaches_parse_refused_on_its_own_lane() {
+    let work = || Request::continuation::<TestWork>(1);
+    for (asked, why) in [
+        (
+            work().independent(4096).keepalive(),
+            "keepalive: only HTTP takes keepalive",
+        ),
+        (
+            work().timeout(5_000).keepalive(),
+            "only HTTP takes a timeout",
+        ),
+        (
+            Request::socket("wss://stream.example/ws").keepalive(),
+            "keepalive: a stream cannot use keepalive",
+        ),
+    ] {
+        let ordered = asked.is_ordered();
+        let mut placed = Placed::new(KeptAlive(asked), Placement::Worker);
+        placed.activate().unwrap();
+        let mut store = Store::new("", []);
+        let token = match placed.answer(&mut store, "kept", &[]).unwrap() {
+            Answer::Later(request) => request.continuation.unwrap(),
+            _ => panic!("a worker answer"),
+        };
+        let outcome = send(placed.dispatch(token, &store))
+            .recv_timeout(Duration::from_secs(5))
+            .unwrap();
+        let Answer::Later(crossed) =
+            crate::envelope::apply(outcome, &mut store, &mut Vec::new()).unwrap()
+        else {
+            panic!("a request for the host to refuse");
+        };
+        let refusal = crossed.timeout_refusal().or(crossed.keepalive_refusal());
+        assert_eq!(refusal, Some(why));
+        assert_eq!(crossed.is_ordered(), ordered, "{why}");
+    }
 }
 
 #[test]
@@ -1284,6 +1339,7 @@ fn held_turns_go_in_order_and_after_a_discarded_or_let_go_turn() {
             args: &[],
             fetch: None,
             continuation: Some(b),
+            call: None,
         }],
     );
     let released = placed.release(&store);
@@ -1318,6 +1374,14 @@ fn a_lone_worker_s_order_survives_let_go_newcomers_and_kept_replies() {
     );
     let tokens =
         |released: Vec<(u64, Dispatch)>| released.iter().map(|(t, _)| *t).collect::<Vec<_>>();
+    let flight = |target, continuation| InFlight {
+        target,
+        source: "bump",
+        args: &[],
+        fetch: None,
+        continuation,
+        call: None,
+    };
 
     // An untargeted call is running; letting other calls go does not end it.
     let (mut placed, mut store) = fresh();
@@ -1325,16 +1389,7 @@ fn a_lone_worker_s_order_survives_let_go_newcomers_and_kept_replies() {
     let b = started(&mut placed, &mut store, Some(m1));
     let running = placed.dispatch(tool, &store);
     assert!(matches!(placed.dispatch(b, &store), Dispatch::Held));
-    placed.forgotten(
-        &store,
-        &[InFlight {
-            target: m1,
-            source: "bump",
-            args: &[],
-            fetch: None,
-            continuation: Some(b),
-        }],
-    );
+    placed.forgotten(&store, &[flight(m1, Some(b))]);
     assert!(
         tokens(placed.release(&store)).is_empty(),
         "the tool still holds the Store"
@@ -1368,25 +1423,7 @@ fn a_lone_worker_s_order_survives_let_go_newcomers_and_kept_replies() {
     let b = started(&mut placed, &mut store, Some(m1));
     let running = placed.dispatch(a, &store);
     assert!(matches!(placed.dispatch(b, &store), Dispatch::Held));
-    placed.forgotten(
-        &store,
-        &[
-            InFlight {
-                target: m0,
-                source: "bump",
-                args: &[],
-                fetch: None,
-                continuation: Some(a),
-            },
-            InFlight {
-                target: m1,
-                source: "bump",
-                args: &[],
-                fetch: None,
-                continuation: None,
-            },
-        ],
-    );
+    placed.forgotten(&store, &[flight(m0, Some(a)), flight(m1, None)]);
     let outcome = send(running).recv_timeout(Duration::from_secs(5)).unwrap();
     placed
         .parse_for(m0, &mut store, "bump", &[], outcome)

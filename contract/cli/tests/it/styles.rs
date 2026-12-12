@@ -891,7 +891,7 @@ fn css_grid_rows_compile_with_the_closed_kernel_grammar() {
         r#"component App
   state alternate = false
   view
-    box display="grid" grid-template-columns=(alternate ? "repeat(2, minmax(80px, 1fr))" : "100px 1fr 25%") grid-template-rows="40px auto" grid-auto-flow="column dense" justify-items="center"
+    box display="grid" grid-template-columns=(alternate ? "repeat(2, minmax(80px, 1fr))" : "1in 1fr 25%") grid-template-rows="40px auto" grid-auto-flow="column dense" justify-items="center"
       box grid-column="-3 / span 2" grid-row="2 / -1"
 "#,
     )
@@ -914,6 +914,10 @@ fn css_grid_rows_compile_with_the_closed_kernel_grammar() {
         ("grid-column", "\\\\31 foo / 2"),
         ("grid-row", "2 /* gap */ / span 2"),
         ("grid-template-columns", "1e2%"),
+        ("grid-template-columns", "1in 1fr"),
+        ("grid-template-rows", "repeat(2, minmax(12pt, 1fr))"),
+        ("grid-template-columns", "fit-content(1in) 1fr"),
+        ("grid-template-columns", "calc(-1in) 1fr"),
     ] {
         let source = format!("component App\n  view\n    box {name}=\"{value}\"\n");
         contract::compile(&source).unwrap_or_else(|e| panic!("{name}={value}: {e}"));

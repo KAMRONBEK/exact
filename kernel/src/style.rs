@@ -46,7 +46,9 @@ pub(crate) use handles::{calc_handle_in, calc_has_percent, resolve_calc, tree_ha
 pub mod env;
 pub mod targets;
 pub use env::link as link_segments;
-pub use env::{uses_env, Edge, Env, EnvRefusal, Rect, Region, SegmentVar, TitleBarVar};
+pub use env::{
+    uses_env, Edge, Env, EnvRefusal, KeyboardInsetVar, Rect, Region, SegmentVar, TitleBarVar,
+};
 /// Link the wide colour forms (`lab()`, `lch()`, `oklab()`, `oklch()`,
 /// `color()`) into every colour row's grammar: native hosts and the compiler
 /// at start, a web artifact by use (LLP 1047 D2, LLP 1056 §8.2).
@@ -59,6 +61,7 @@ mod viewport;
 pub use row_value::RowValue;
 pub use viewport::ViewportUnit;
 pub mod cells;
+pub mod color_mix;
 mod color_parse;
 mod features;
 pub mod metrics;
@@ -104,8 +107,6 @@ pub enum Dimension {
     Calc(f32, f32),
     /// The viewport's safe-area inset at an edge, plus points (zero for a bare `env()`).
     Env(Edge, f32),
-    /// A layout region's inset at an edge plus points (LLP 1123 D10; [`env`]).
-    Region(Region, Edge, f32),
     /// A viewport segment's length (LLP 1078 D3): `env(viewport-segment-<var>
     /// <x> <y>)`, plus points. Undefined on a viewport with one segment, or
     /// past its grid: the row's initial value then (CSS-ENV-1 §2.3).
@@ -130,7 +131,6 @@ impl Dimension {
             | Dimension::Percent(v)
             | Dimension::Viewport(_, v)
             | Dimension::Env(_, v)
-            | Dimension::Region(_, _, v)
             | Dimension::Segment(_, _, _, v) => v.is_finite(),
             Dimension::Calc(p, v) => p.is_finite() && v.is_finite(),
         }
@@ -170,7 +170,7 @@ impl Dimension {
     /// [`StyleProps::to_taffy`] substitutes exactly before lowering.
     pub fn resolve(&self, env: &Env) -> Dimension {
         match self.clone() {
-            Dimension::Env(..) | Dimension::Region(..) => env::resolve_inset(self.clone(), env),
+            Dimension::Env(..) => env::resolve_inset(self.clone(), env),
             Dimension::Viewport(unit, n) => Dimension::Points(calc::narrow(
                 f64::from(unit.basis(env)) * f64::from(n) / 100.0,
             )),
@@ -379,7 +379,12 @@ impl StyleValue<'_> {
     /// [`Self::unsets`] for borrowed text; dynamic bindings ask it of every changed row.
     pub fn text_unsets(t: &str, style: StyleId) -> bool {
         // A metric with no row on this platform (LLP 1115.002 D6).
-        let t = metrics::text(t).unwrap_or(t).trim();
+        let t = metrics::text(t).unwrap_or(t);
+        let t = if style == StyleId::ZIndex {
+            t.trim_ascii()
+        } else {
+            t.trim()
+        };
         t.is_empty()
             || t.eq_ignore_ascii_case("unset")
             || (t.eq_ignore_ascii_case("none")
@@ -429,7 +434,8 @@ impl StyleValue<'_> {
                 StyleValue::Text(s) => s
                     .trim()
                     .strip_suffix("px")
-                    .and_then(|s| exact_num::parse_f32(s).ok()),
+                    .and_then(parse_css_number)
+                    .map(|n| n as f32),
                 _ => None,
             };
             return value.filter(|n| n.is_finite() && *n >= 0.0).ok_or(StyleValueError::WrongKind {
@@ -484,11 +490,12 @@ impl StyleValue<'_> {
     }
 
     pub(crate) fn auto_i32(&self, style: StyleId) -> Result<Option<i32>, StyleValueError> {
+        // CSS Syntax Level 3 §4.2 whitespace (ASCII whitespace only, matching the web host's `Z_INDEX`).
         match self {
             StyleValue::Auto => Ok(None),
-            StyleValue::Text(t) if t.trim().eq_ignore_ascii_case("auto") => Ok(None),
+            StyleValue::Text(t) if t.trim_ascii().eq_ignore_ascii_case("auto") => Ok(None),
             StyleValue::Text(t) => {
-                t.trim()
+                t.trim_ascii()
                     .parse()
                     .map(Some)
                     .map_err(|_| StyleValueError::WrongKind {
@@ -610,14 +617,6 @@ impl StyleValue<'_> {
             return Err(StyleValueError::WrongKind {
                 style,
                 expected: calc::without_percent(style),
-            });
-        }
-        // An inset override resolves where the subtree's insets are made, which
-        // knows no box's query containers (LLP 1123 D16)
-        if value.reads_container() && crate::kernel::owner::OVERRIDES.contains(&style) {
-            return Err(StyleValueError::WrongKind {
-                style,
-                expected: "a length here: a container unit (cqw, cqh, cqi, cqb, cqmin, cqmax) is not built in an inset override; write a viewport unit, px, rem or env()",
             });
         }
         // CSS clamps a math function to the row's range (CSS Values 4 §9.1)
@@ -1441,7 +1440,7 @@ pub(crate) fn style_in_block(
     table::apply(arena, slot, &mut s);
     // After the mirror and a table's padding: a reservation is physical
     let reserved = crate::kernel::block::reservation::lay_out(arena, slot, &style, &env, &mut s);
-    crate::kernel::bar::lay_out(arena, slot, reserved, &mut s);
+    crate::kernel::bar::lay_out(arena, slot, &style, &env, reserved, &mut s);
     crate::kernel::ignore::lay_out(arena, slot, &mut s);
     crate::kernel::apply_block(arena, slot, block, &mut s);
     fixed::apply(arena, slot, block, &mut s);

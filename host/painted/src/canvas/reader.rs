@@ -19,18 +19,22 @@ impl<D: DataSource + Default> CanvasHost<D> {
             return;
         }
         let rescaled = scale != self.scale;
-        self.scale = scale;
-        self.viewport = viewport;
-        crate::fields::rescale(scale);
-        let error = if rescaled {
-            self.p.resize_scaled(viewport.0, viewport.1, scale)
-        } else {
-            self.p.resize(viewport.0, viewport.1)
-        };
+        let now = self.now();
+        let (committed, error) =
+            self.p
+                .resize_scaled_at(viewport.0, viewport.1, rescaled.then_some(scale), Some(now));
         if let Some(e) = error {
             eprintln!("exact: resize: {e}");
         }
-        self.force = true;
+        if committed {
+            let scale_changed = self.p.brush.scale != self.scale;
+            self.scale = self.p.brush.scale;
+            self.viewport = self.p.viewport();
+            if scale_changed {
+                crate::fields::rescale(self.scale);
+            }
+            self.force = true;
+        }
     }
 
     /// A new reader takes this host: Android made the activity again in the
@@ -41,24 +45,37 @@ impl<D: DataSource + Default> CanvasHost<D> {
     /// and layer again, in the window the new reader told; the app's
     /// state, its routes and its scroll offsets are as they were.
     pub fn adopt(&mut self, size: (u32, u32), scale: f32) {
+        self.primed.clear();
         self.p.reader_replaced(Box::new(Recorder::new()));
         stream::reader_replaced();
         layer::ALIVE.with(|a| a.borrow_mut().clear());
         self.tracks = Default::default();
         self.told = None;
+        self.told_visit = None;
         // The last paint is the last reader's: nothing moves it, and the
         // next frame is a paint.
         self.painted = None;
+        self.delivered = Default::default();
         self.moved = 0;
         self.end_scroll();
         self.quiet = None;
         self.paint_by = None;
         self.travel = crate::travel::Travel::default();
         self.forget_chrome();
+        self.hovering = Default::default();
         // A keyboard animation the last reader told of is not this one's
         self.p.set_keyboard_progress(None);
-        // The device's colours as the new reader read them: a wallpaper
-        // changed while the last one was stopped is a new palette (D4).
+        // The pointer, device settings and colours as the new reader read them:
+        // apply pointer and device together in one preferences update.
+        let (configured, fine_pointer) = device::configured();
+        match configured {
+            Some(d) => {
+                self.configure(&d, fine_pointer);
+            }
+            None => {
+                self.set_fine_pointer(fine_pointer);
+            }
+        }
         if let Some(palette) = colors::palette() {
             self.p.set_reader_palette(&palette);
         }
@@ -103,7 +120,10 @@ pub(super) fn monotonic_ns() -> i64 {
     unsafe {
         libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut t);
     }
-    t.tv_sec * 1_000_000_000 + t.tv_nsec
+    // `time_t` and `c_long` are 32-bit on 32-bit Android (`armv7-linux-androideabi`).
+    #[allow(clippy::useless_conversion)]
+    let ns = i64::from(t.tv_sec) * 1_000_000_000 + i64::from(t.tv_nsec);
+    ns
 }
 
 /// An atrace section for the rest of a scope.

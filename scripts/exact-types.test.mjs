@@ -5,15 +5,16 @@ import { spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { delimiter, dirname, resolve } from 'node:path';
+import { basename, delimiter, dirname, resolve } from 'node:path';
 import { appManifestDigest, publicFileCards } from '../host/web/serve.mjs';
-import { checkWarnings, compilerWarnings, typeDiagnostics, warningLines } from './app-cli.mjs';
+import { checkWarningLine, checkWarnings, compilerWarnings, contractSourceDir, typeDiagnostics, warningLines } from './app-cli.mjs';
 import { claimPort } from './port-lock.mjs';
 import { loopWebDist } from './web-build.mjs';
 import { modulesMissing, modulesRefusal } from './paths.mjs';
 import { createApp } from '../game/new.mjs';
 import { ROOT, hostTriple } from './tools.mjs';
 import { spawnOwned, stopAll } from './test-children.mjs';
+mkdirSync(resolve(import.meta.dir, '../target'), { recursive: true });
 
 afterEach(() => stopAll());
 
@@ -52,9 +53,10 @@ function inDir(body) {
 
 test('the ranked preview names the remainder and the JSON and web drive records keep every warning', async () => {
   const root = resolve(import.meta.dir, '..');
-  const { toolEnv } = await import('./tools.mjs');
+  const { compilerCargo, toolEnv } = await import('./tools.mjs');
   const { bakeWarnings } = await import('./linked-plan.mjs');
-  const build = spawnSync('cargo', ['build', '-q', '-p', 'contract', '-p', 'exact-web-js', '--message-format=json'], { cwd: root, encoding: 'utf8', timeout: 120_000, maxBuffer: 16 * 1024 * 1024 });
+  const cargo = compilerCargo('build', process.env, process.env.CARGO_TARGET_DIR, { pkg: 'exact-web-js', extra: ['-p', 'contract', '--message-format=json'] });
+  const build = spawnSync(cargo.cmd, cargo.pre, { cwd: root, env: cargo.env, encoding: 'utf8', timeout: 120_000, maxBuffer: 16 * 1024 * 1024 });
   assert.equal(build.status, 0, build.stderr || build.error?.message);
   const artifacts = build.stdout.trimEnd().split('\n').map(JSON.parse).filter(message => message.reason === 'compiler-artifact' && message.executable);
   const compiler = name => {
@@ -328,7 +330,8 @@ test.skipIf(process.platform === 'win32')('the JS target check reads the file th
   mkdirSync(resolve(dir, 'real/inner'), { recursive: true });
   symlinkSync(resolve(dir, 'real/inner'), resolve(dir, 'link'));
   writeFileSync(resolve(dir, 'real/notes.contract'), refusedContract);
-  assertWebRefusal(buildContract(dir, ['link/../notes.contract', '--json']), 'notes.contract');
+  // Named by where the system found it: `notes.contract`, `..` taken lexically, would name another file or none.
+  assertWebRefusal(buildContract(dir, ['link/../notes.contract', '--json']), 'real/notes.contract');
 }), 600_000);
 
 test('contract build does not compile unsaved text, a terminal plan, a widget or a game for the JS target', () => {
@@ -359,6 +362,9 @@ test('contract build does not compile unsaved text, a terminal plan, a widget or
     }));
     passes(dir, ['--entry', 'card', '-o', 'card.plan', 'app.contract']);
     assert.ok(existsSync(resolve(dir, 'card.plan')));
+    // With app.ts, the type check is the one a plan the web does not build gets.
+    writeFileSync(resolve(dir, 'app.ts'), "import type { Answer } from './app.contract.d.ts';\nexport const grants = '';\nexport const answer: Answer = () => { throw new Error('unused'); };\n");
+    passes(dir, ['--entry', 'card', '-o', 'card.plan', 'app.contract']);
   });
 }, 600_000);
 
@@ -422,7 +428,7 @@ test("without cargo, a built web compiler or a tool set, app.ts's check says it 
   });
 }, 60000);
 
-async function runMissingRustDev(args, cwd, env, native) {
+async function runMissingRustDev(args, cwd, env, native, beforeNative) {
   const ports = { base: 22000, span: 200, label: '#3265 dev loop' };
   const outer = await claimPort(22000, ports);
   let inner, child, closed;
@@ -448,9 +454,10 @@ async function runMissingRustDev(args, cwd, env, native) {
     assert.equal(page.status, 200);
     assert.match(await page.text(), /\/__dev\/page/);
     if (native) {
+      beforeNative?.();
       const response = await fetch(`${url}__dev/open`, { signal: AbortSignal.timeout(5_000) });
       assert.equal(response.status, 500);
-      assert.match((await response.json()).message, /error \[rust-missing\]:/);
+      assert.match((await response.json()).message, native instanceof RegExp ? native : /error \[rust-missing\]:/);
     }
     child.kill('SIGTERM');
     const [status] = await closed;
@@ -498,9 +505,10 @@ test('commands report a missing Rust toolchain once and exit non-zero (#3265)', 
         } }));
       }
     `);
+    const escape = path => path.replaceAll(' ', '\\ ');
     const compiler = resolve(dir, 'cached-compiler');
     writeFileSync(compiler, `#!${process.execPath}\nconsole.error('error: fixture Contract syntax error');\nprocess.exit(1);\n`, { mode: 0o755 });
-    writeFileSync(`${compiler}.d`, `${compiler}: ${compiler}\n`);
+    writeFileSync(`${compiler}.d`, `${escape(compiler)}: ${escape(compiler)}\n`);
     const env = {
       ...process.env, PATH: resolve(home, 'bin'), HOME: home, USERPROFILE: home,
       XDG_CACHE_HOME: resolve(home, '.cache'),
@@ -577,6 +585,62 @@ test('commands report a missing Rust toolchain once and exit non-zero (#3265)', 
       }
     }
     assert.deepEqual(failures, []);
+    if (process.platform !== 'win32') {
+      // A cached compiler under a path with a space stays fresh; a `rust-missing` error thrown after the
+      // child build finishes still sets non-zero exit status on shutdown; and an unrelated resident startup
+      // refusal (e.g. host.web.base != "/") exits 0 on shutdown even when Rust is absent.
+      const spaced = resolve(dir, 'with space');
+      mkdirSync(spaced, { recursive: true });
+      const okCompiler = resolve(spaced, 'ok-compiler');
+      writeFileSync(okCompiler, `#!${process.execPath}\nimport { mkdirSync, writeFileSync } from 'node:fs';\nimport { resolve } from 'node:path';\nconst out = process.argv[process.argv.indexOf('--out') + 1];\nmkdirSync(out, { recursive: true });\nwriteFileSync(resolve(out, '.exact-dev-logic.json'), '"ok"\\n');\nprocess.exit(0);\n`, { mode: 0o755 });
+      writeFileSync(`${okCompiler}.d`, `${escape(okCompiler)}: ${escape(okCompiler)}\n`);
+      // Patch preload to let the first web-js build succeed without Cargo so webSourceRoots throws RustMissing.
+      const rustMissingApp = resolve(dir, 'cached-rust-missing');
+      createApp(rustMissingApp, { id: 'dev.exact.cached-rust-missing' });
+      writeFileSync(resolve(rustMissingApp, 'bunfig.toml'), 'preload = ["./preload.mjs"]\n');
+      writeFileSync(resolve(rustMissingApp, 'preload.mjs'), `
+        import { mock } from 'bun:test';
+        import { mkdirSync, writeFileSync } from 'node:fs';
+        import { resolve } from 'node:path';
+        const depInfo = { ...await import(${script('scripts/cargo-dep-info.mjs')}) };
+        mock.module(${script('scripts/cargo-dep-info.mjs')}, () => ({ ...depInfo, freshCompiler: path =>
+          path === process.env.EXACT_WEB_COMPILER && depInfo.freshCompiler(path) }));
+        const inc = { ...await import(${script('host/web-js/dev-incremental.mjs')}) };
+        mock.module(${script('host/web-js/dev-incremental.mjs')}, () => ({ ...inc, runDevBuild({ args, onDone }) {
+          const out = args[args.indexOf('--out') + 1];
+          mkdirSync(out, { recursive: true });
+          writeFileSync(resolve(out, '.exact-dev-logic.json'), '"ok"\\n');
+          queueMicrotask(() => onDone(0, '', false));
+          return { exitCode: 0, signalCode: null, kill() {} };
+        } }));
+      `);
+      const webRes = await runMissingRustDev(['web'], rustMissingApp, { ...env, EXACT_WEB_COMPILER: okCompiler }, false);
+      assert.equal(webRes.status, 1, webRes.stdout + webRes.stderr);
+      assert.match(webRes.stdout, /^error \[rust-missing\]:/m);
+
+      // With Rust absent and a resident that fails for a non-rust-missing reason (`host.web.base` changed to
+      // "/nested/" after startup), the JS dev loop must NOT exit 2 at shutdown.
+      const nestedApp = resolve(dir, 'nested-base');
+      createApp(nestedApp, { id: 'dev.exact.nested-base' });
+      const nestedManifest = JSON.parse(readFileSync(resolve(nestedApp, 'app.json'), 'utf8'));
+      writeFileSync(resolve(nestedApp, 'bunfig.toml'), 'preload = ["./preload.mjs"]\n');
+      writeFileSync(resolve(nestedApp, 'preload.mjs'), `
+        import { mock } from 'bun:test';
+        const depInfo = { ...await import(${script('scripts/cargo-dep-info.mjs')}) };
+        mock.module(${script('scripts/cargo-dep-info.mjs')}, () => ({ ...depInfo, freshCompiler: path =>
+          path === process.env.EXACT_WEB_COMPILER && depInfo.freshCompiler(path) }));
+        const inc = { ...await import(${script('host/web-js/dev-incremental.mjs')}) };
+        mock.module(${script('host/web-js/dev-incremental.mjs')}, () => ({ ...inc, runDevBuild({ onDone }) {
+          queueMicrotask(() => onDone(1, 'error: fixture Contract syntax error\\n', false));
+          return { exitCode: 1, signalCode: null, kill() {} };
+        } }));
+      `);
+      const nestedRes = await runMissingRustDev(['dev'], nestedApp, { ...env, EXACT_WEB_COMPILER: okCompiler }, /host\.web\.base/, () => {
+        nestedManifest.host = { web: { base: '/nested/' } };
+        writeFileSync(resolve(nestedApp, 'app.json'), JSON.stringify(nestedManifest, null, 2));
+      });
+      assert.equal(nestedRes.status, 0, nestedRes.stdout + nestedRes.stderr);
+    }
   } finally { rmSync(dir, { recursive: true, force: true }); }
 }, 60_000);
 
@@ -760,3 +824,245 @@ test('what the JS target check says without a place is on the file it built, und
   assert.deepEqual(typeDiagnostics('thread main panicked', source, { target: true }).map(fields), [['web-target', 'notes.contract', 'thread main panicked']]);
   assert.deepEqual(typeDiagnostics(report, source).map(fields), [['rust-missing', 'app.ts', 'the compiler needs Rust\n  Install Rust with rustup']]);
 });
+
+test('TypeScript diagnostics in files starting with warning are not misclassified as warnings', () => {
+  const source = resolve('app.contract');
+  const warningsTs = "warnings.ts(1,2): error TS2322: Type 'string' is not assignable to type 'number'.";
+  const warningColonTs = "warning: a.ts(3,4): error TS2322: Type 'boolean' is not assignable to type 'number'.";
+  const realWarning = 'warning: backend origin is unset';
+  const report = [warningsTs, warningColonTs, realWarning].join('\n');
+  assert.equal(checkWarningLine(warningsTs), false);
+  assert.equal(checkWarningLine(`${warningsTs}\n`), false);
+  assert.equal(checkWarningLine(warningColonTs), false);
+  assert.equal(checkWarningLine(`${warningColonTs}\r\n`), false);
+  assert.equal(checkWarningLine(realWarning), true);
+  assert.deepEqual(typeDiagnostics(report, source), [
+    { id: 'typescript-TS2322', severity: 'error', message: "Type 'string' is not assignable to type 'number'.", file: 'warnings.ts', line: 1, col: 2, end_col: 2, related: [] },
+    { id: 'typescript-TS2322', severity: 'error', message: "Type 'boolean' is not assignable to type 'number'.", file: 'warning: a.ts', line: 3, col: 4, end_col: 4, related: [] },
+  ]);
+  assert.deepEqual(checkWarnings(report, source), [
+    { id: 'typescript-warning', severity: 'warning', message: 'backend origin is unset', file: 'app.ts', line: 0, col: 0, end_col: 0, related: [] },
+  ]);
+});
+
+test('contract build skips browser checks for native-only apps with listed input origins while retaining TypeScript checking', () => inDir(dir => {
+  const pkg = resolve(dir, 'node_modules/@scratch/listed');
+  mkdirSync(pkg, { recursive: true });
+  writeFileSync(resolve(pkg, 'package.json'), JSON.stringify({ name: '@scratch/listed', version: '1.0.0', exports: { '.': './exact.json' } }));
+  writeFileSync(resolve(pkg, 'exact.json'), JSON.stringify({ kind: 'interface', name: '@scratch/listed', names: [{ source: 'peek', answers: 'string', origin: { input: ['window'] } }] }));
+  writeFileSync(resolve(dir, 'app.contract'), 'use peek from "@scratch/listed"\ncomponent App\n  resource r = peek() as shape string\n  view\n    text r\n');
+
+  // macOS-only app without app.ts succeeds with zero diagnostics, while still running shared bake checks. An empty
+  // directory named web/Cargo.toml is no authored web crate.
+  writeFileSync(resolve(dir, 'app.json'), JSON.stringify({ name: 'MacOnly', app: { id: 'com.example.maconly', name: 'MacOnly' }, host: { macos: {} } }));
+  mkdirSync(resolve(dir, 'web/Cargo.toml'), { recursive: true });
+  let r = buildContract(dir, ['app.contract', '--json', '--errors-only']);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.equal(r.stdout, '[]\n');
+  rmSync(resolve(dir, 'web'), { recursive: true, force: true });
+
+  // Shared bake check (exactPage().direction -> bake-page-field) still runs on native-only apps without app.ts.
+  const badPage = 'shape P\n  direction: string\ncomponent App\n  resource p = exactPage() as shape P\n  view\n    text p.direction\n';
+  writeFileSync(resolve(dir, 'app.contract'), badPage);
+  r = buildContract(dir, ['app.contract', '--json', '--errors-only']);
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+  assert.ok(JSON.parse(r.stdout).some(d => d.id === 'bake-page-field'), r.stdout);
+
+  // Authored web/Cargo.toml counts as a shipped web target even when app.json names only host.macos.
+  mkdirSync(resolve(dir, 'web'), { recursive: true });
+  writeFileSync(resolve(dir, 'web/Cargo.toml'), '[package]\nname = "maconly-web"\nversion = "0.1.0"\nedition = "2021"\n');
+  writeFileSync(resolve(dir, 'app.contract'), refusedContract);
+  r = buildContract(dir, ['app.contract', '--json', '--errors-only']);
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+  assert.ok(JSON.parse(r.stdout).some(d => d.id === 'web-target'), r.stdout);
+  const listedContract = 'use peek from "@scratch/listed"\ncomponent App\n  resource r = peek() as shape string\n  view\n    text r\n';
+  writeFileSync(resolve(dir, 'app.contract'), listedContract);
+  r = buildContract(dir, ['app.contract', '--json', '--errors-only']);
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+  assert.ok(JSON.parse(r.stdout).some(d => d.id === 'web-listed-input'), r.stdout);
+  rmSync(resolve(dir, 'web'), { recursive: true, force: true });
+
+  // macOS-only app with valid app.ts succeeds; TypeScript error is still caught.
+  const validTs = "import type { Answer } from './app.contract.d.ts';\nexport const grants = '';\nexport const answer: Answer = () => { throw new Error('unused'); };\n";
+  writeFileSync(resolve(dir, 'app.ts'), validTs);
+  r = buildContract(dir, ['app.contract', '--json', '--errors-only']);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.equal(r.stdout, '[]\n');
+  writeFileSync(resolve(dir, 'app.ts'), `export const appId: number = 'com.example.maconly';\n${validTs}`);
+  r = buildContract(dir, ['app.contract', '--json', '--errors-only']);
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+  assert.ok(JSON.parse(r.stdout).some(d => d.id === 'typescript-TS2322' && d.file === 'app.ts'), r.stdout);
+
+  // Adding host.web (or omitting host) runs the browser check and refuses with web-listed-input.
+  writeFileSync(resolve(dir, 'app.ts'), validTs);
+  for (const manifest of [
+    { name: 'MacWeb', app: { id: 'com.example.macweb', name: 'MacWeb' }, host: { macos: {}, web: {} } },
+    { name: 'DefaultWeb', app: { id: 'com.example.defaultweb', name: 'DefaultWeb' } },
+  ]) {
+    writeFileSync(resolve(dir, 'app.json'), JSON.stringify(manifest));
+    r = buildContract(dir, ['app.contract', '--json', '--errors-only']);
+    assert.equal(r.status, 1, r.stdout + r.stderr);
+    assert.ok(JSON.parse(r.stdout).some(d => d.id === 'web-listed-input'), r.stdout);
+  }
+  // A native crate the manifest does not name leaves the default web in place: a Linux crate holding only the web
+  // build's page renderer, and one that builds a Linux host as well.
+  mkdirSync(resolve(dir, 'linux/src/bin'), { recursive: true });
+  writeFileSync(resolve(dir, 'linux/Cargo.toml'), '[package]\nname = "defaultweb-linux"\nversion = "0.1.0"\nedition = "2021"\n');
+  writeFileSync(resolve(dir, `linux/src/bin/${basename(dir)}-render.rs`), 'fn main() {}\n');
+  for (const host of [false, true]) {
+    if (host) writeFileSync(resolve(dir, 'linux/src/main.rs'), 'fn main() {}\n');
+    r = buildContract(dir, ['app.contract', '--json', '--errors-only']);
+    assert.equal(r.status, 1, r.stdout + r.stderr);
+    assert.ok(JSON.parse(r.stdout).some(d => d.id === 'web-listed-input'), r.stdout);
+  }
+  rmSync(resolve(dir, 'linux'), { recursive: true, force: true });
+
+  // Web app with no app.ts, plain app.contract, and listed manifest-declared my-watch.contract fails on the watch's
+  // source file, while a standalone file check stays scoped to its input and native-only app.contract passes.
+  rmSync(resolve(dir, 'app.ts'), { force: true });
+  writeFileSync(resolve(dir, 'app.contract'), 'component App\n  view\n    text "ok"\n');
+  writeFileSync(resolve(dir, 'my-watch.contract'), listedContract.replace('component App', 'component Watch'));
+  writeFileSync(resolve(dir, 'notes.contract'), 'component Notes\n  view\n    text "ok"\n');
+  writeFileSync(resolve(dir, 'app.json'), JSON.stringify({
+    name: 'WatchWeb', app: { id: 'com.example.watchweb', name: 'WatchWeb' },
+    watch: { source: 'my-watch.contract', component: 'Watch' },
+  }));
+  r = buildContract(dir, ['app.contract', '--json', '--errors-only']);
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+  assert.deepEqual(JSON.parse(r.stdout).map(d => [d.id, d.file]), [['web-listed-input', 'my-watch.contract']]);
+  r = buildContract(dir, ['notes.contract', '--json', '--errors-only']);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.equal(r.stdout, '[]\n');
+  writeFileSync(resolve(dir, 'app.json'), JSON.stringify({
+    name: 'WatchMac', app: { id: 'com.example.watchmac', name: 'WatchMac' }, host: { macos: {} },
+    watch: { source: 'my-watch.contract', component: 'Watch' },
+  }));
+  r = buildContract(dir, ['app.contract', '--json', '--errors-only']);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.equal(r.stdout, '[]\n');
+
+  // A widget's plan is not the web's: with app.ts, `--entry` gets the native type check, which the listed watch
+  // passes, while the app's own build of the same files gets the web's.
+  writeFileSync(resolve(dir, 'app.contract'), 'shape Props\n  title: string\ncomponent App\n  view\n    text "ok"\ncomponent Card\n  props\n    title: string\n  view\n    text title\n');
+  writeFileSync(resolve(dir, 'app.ts'), validTs);
+  writeFileSync(resolve(dir, 'app.json'), JSON.stringify({
+    name: 'WatchWeb', app: { id: 'com.example.watchweb', name: 'WatchWeb' },
+    watch: { source: 'my-watch.contract', component: 'Watch' },
+    widgets: [{ kind: 'card', families: ['systemSmall'], component: 'Card', props: 'Props', refresh: 'refreshCard', preview: { title: 'Hi' } }],
+  }));
+  r = buildContract(dir, ['--entry', 'card', '-o', 'card.plan', 'app.contract', '--json', '--errors-only']);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.equal(r.stdout, '[]\n');
+  r = buildContract(dir, ['app.contract', '--json', '--errors-only']);
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+  assert.ok(JSON.parse(r.stdout).some(d => d.id === 'web-listed-input'), r.stdout);
+}), 600_000);
+
+test('contract build refuses a listed input origin in a web-targeted game, whose web build is the wasm target', () => inDir(dir => {
+  const pkg = resolve(dir, 'node_modules/@scratch/listed');
+  mkdirSync(pkg, { recursive: true });
+  mkdirSync(resolve(dir, 'logic/src'), { recursive: true });
+  writeFileSync(resolve(dir, 'logic/src/lib.rs'), 'pub struct Pong;\nimpl exact_game::Game for Pong {\n    const ID: &\'static str = "pong";\n}\n');
+  writeFileSync(resolve(pkg, 'package.json'), JSON.stringify({ name: '@scratch/listed', version: '1.0.0', exports: { '.': './exact.json' } }));
+  writeFileSync(resolve(dir, 'app.contract'), 'use peek from "@scratch/listed"\ncomponent App\n  resource r = peek() as shape string\n  view\n    text r\n');
+  for (const [origin, refused] of [[{ input: ['window'] }, true], ['input', false]]) {
+    writeFileSync(resolve(pkg, 'exact.json'), JSON.stringify({ kind: 'interface', name: '@scratch/listed', names: [{ source: 'peek', answers: 'string', origin }] }));
+    const r = buildContract(dir, ['app.contract', '--json', '--errors-only']);
+    assert.equal(r.status, refused ? 1 : 0, r.stdout + r.stderr);
+    assert.deepEqual(JSON.parse(r.stdout).map(d => [d.id, d.file]), refused ? [['web-listed-input', 'app.contract']] : []);
+  }
+}), 600_000);
+
+test.skipIf(process.platform === 'win32')('contract build resolves symlinked directory before selecting app.json and target crates', () => inDir(dir => {
+  const real = resolve(dir, 'real'), pkg = resolve(real, 'node_modules/@scratch/listed');
+  mkdirSync(resolve(real, 'inner'), { recursive: true });
+  mkdirSync(pkg, { recursive: true });
+  writeFileSync(resolve(pkg, 'package.json'), JSON.stringify({ name: '@scratch/listed', version: '1.0.0', exports: { '.': './exact.json' } }));
+  writeFileSync(resolve(pkg, 'exact.json'), JSON.stringify({ kind: 'interface', name: '@scratch/listed', names: [{ source: 'peek', answers: 'string', origin: { input: ['window'] } }] }));
+  symlinkSync(resolve(real, 'inner'), resolve(dir, 'link'));
+  symlinkSync(resolve(real, 'inner'), resolve(dir, 'link\\dir'));
+  const listed = 'use peek from "@scratch/listed"\ncomponent Notes\n  resource r = peek() as shape string\n  view\n    text r\n';
+  writeFileSync(resolve(real, 'notes.contract'), listed);
+
+  // Caller dir has macOS-only manifest, real/ has web manifest: link/.. and link\dir/.. agree with real/notes.contract.
+  writeFileSync(resolve(dir, 'app.json'), JSON.stringify({ name: 'CallerMac', app: { id: 'com.example.callermac', name: 'CallerMac' }, host: { macos: {} } }));
+  writeFileSync(resolve(real, 'app.json'), JSON.stringify({ name: 'RealWeb', app: { id: 'com.example.realweb', name: 'RealWeb' } }));
+  for (const target of ['real/notes.contract', 'link/../notes.contract', 'link\\dir/../notes.contract']) {
+    const r = buildContract(dir, [target, '--json', '--errors-only']);
+    assert.equal(r.status, 1, `${target}: ${r.stdout + r.stderr}`);
+    assert.deepEqual(JSON.parse(r.stdout).map(d => [d.id, d.file]), [['web-listed-input', 'real/notes.contract']], target);
+  }
+
+  // Reverse: caller dir has web manifest + web/Cargo.toml, real/ is macOS-only -> both pass.
+  writeFileSync(resolve(dir, 'app.json'), JSON.stringify({ name: 'CallerWeb', app: { id: 'com.example.callerweb', name: 'CallerWeb' } }));
+  mkdirSync(resolve(dir, 'web'), { recursive: true });
+  writeFileSync(resolve(dir, 'web/Cargo.toml'), '[package]\nname = "caller-web"\nversion = "0.1.0"\nedition = "2021"\n');
+  writeFileSync(resolve(real, 'app.json'), JSON.stringify({ name: 'RealMac', app: { id: 'com.example.realmac', name: 'RealMac' }, host: { macos: {} } }));
+  for (const target of ['real/notes.contract', 'link/../notes.contract']) {
+    const r = buildContract(dir, [target, '--json', '--errors-only']);
+    assert.equal(r.status, 0, `${target}: ${r.stdout + r.stderr}`);
+    assert.equal(r.stdout, '[]\n');
+  }
+
+  // Adding real/web/Cargo.toml makes real/ target web through link/.. too.
+  mkdirSync(resolve(real, 'web'), { recursive: true });
+  writeFileSync(resolve(real, 'web/Cargo.toml'), '[package]\nname = "real-web"\nversion = "0.1.0"\nedition = "2021"\n');
+  for (const target of ['real/notes.contract', 'link/../notes.contract']) {
+    const r = buildContract(dir, [target, '--json', '--errors-only']);
+    assert.equal(r.status, 1, `${target}: ${r.stdout + r.stderr}`);
+    assert.ok(JSON.parse(r.stdout).some(d => d.id === 'web-listed-input'), `${target}: ${r.stdout}`);
+  }
+  rmSync(resolve(real, 'web'), { recursive: true, force: true });
+  rmSync(resolve(dir, 'web'), { recursive: true, force: true });
+
+  // Typed app.contract through link/.. resolves real/ before detecting app.ts, refreshing types, and selecting target.
+  const validTs = "import type { Answer } from './app.contract.d.ts';\nexport const grants = '';\nexport const answer: Answer = () => { throw new Error('unused'); };\n";
+  writeFileSync(resolve(dir, 'app.json'), JSON.stringify({ name: 'CallerMac', app: { id: 'com.example.callermac', name: 'CallerMac' }, host: { macos: {} } }));
+  writeFileSync(resolve(dir, 'app.contract'), 'component Caller\n  view\n    text "caller"\n');
+  writeFileSync(resolve(dir, 'app.ts'), validTs);
+  writeFileSync(resolve(real, 'app.json'), JSON.stringify({ name: 'RealWeb', app: { id: 'com.example.realweb', name: 'RealWeb' } }));
+  writeFileSync(resolve(real, 'app.contract'), listed.replace('component Notes', 'component App'));
+  writeFileSync(resolve(real, 'app.ts'), validTs);
+  for (const target of ['real/app.contract', 'link/../app.contract', 'link\\dir/../app.contract']) {
+    rmSync(resolve(dir, 'app.contract.d.ts'), { force: true });
+    rmSync(resolve(real, 'app.contract.d.ts'), { force: true });
+    const r = buildContract(dir, [target, '--json', '--errors-only']);
+    assert.equal(r.status, 1, `${target}: ${r.stdout + r.stderr}`);
+    assert.ok(JSON.parse(r.stdout).some(d => d.id === 'web-listed-input'), `${target}: ${r.stdout}`);
+    assert.equal(existsSync(resolve(real, 'app.contract.d.ts')), true, `${target} should refresh real/app.contract.d.ts`);
+    assert.equal(existsSync(resolve(dir, 'app.contract.d.ts')), false, `${target} must not refresh caller/app.contract.d.ts`);
+  }
+
+  // Reverse: caller is web, real/ is typed macOS-only -> link/../app.contract passes and catches TS errors in real/app.ts.
+  writeFileSync(resolve(dir, 'app.json'), JSON.stringify({ name: 'CallerWeb', app: { id: 'com.example.callerweb', name: 'CallerWeb' } }));
+  writeFileSync(resolve(real, 'app.json'), JSON.stringify({ name: 'RealMac', app: { id: 'com.example.realmac', name: 'RealMac' }, host: { macos: {} } }));
+  for (const target of ['real/app.contract', 'link/../app.contract']) {
+    const r = buildContract(dir, [target, '--json', '--errors-only']);
+    assert.equal(r.status, 0, `${target}: ${r.stdout + r.stderr}`);
+    assert.equal(r.stdout, '[]\n');
+  }
+  writeFileSync(resolve(real, 'app.ts'), `export const appId: number = 'bad';\n${validTs}`);
+  for (const target of ['real/app.contract', 'link/../app.contract', 'link\\dir/../app.contract']) {
+    const r = buildContract(dir, [target, '--json', '--errors-only']);
+    assert.equal(r.status, 1, `${target}: ${r.stdout + r.stderr}`);
+    assert.ok(JSON.parse(r.stdout).some(d => d.id === 'typescript-TS2322'), `${target}: ${r.stdout}`);
+  }
+
+  // If source directory resolution fails, stop with contract-source-dir instead of falling back to the caller's manifest.
+  symlinkSync(resolve(dir, 'loop-b'), resolve(dir, 'loop-a'));
+  symlinkSync(resolve(dir, 'loop-a'), resolve(dir, 'loop-b'));
+  assert.equal(contractSourceDir(resolve(dir, 'loop-a/notes.contract')), null);
+  rmSync(resolve(dir, 'app.contract.d.ts'), { force: true });
+  writeFileSync(resolve(dir, 'app.json'), JSON.stringify({ name: 'CallerMac', app: { id: 'com.example.callermac', name: 'CallerMac' }, host: { macos: {} } }));
+  const failClosed = spawnSync(process.execPath, ['-e', `
+    import { mock } from 'bun:test';
+    const cliPath = ${JSON.stringify(resolve(ROOT, 'scripts/app-cli.mjs'))};
+    const actual = await import(cliPath);
+    mock.module(cliPath, () => ({ ...actual, contractSourceDir: () => null }));
+    const { contract } = await import(${JSON.stringify(resolve(ROOT, 'scripts/exact.mjs'))});
+    process.exit(await contract(['build', 'real/app.contract', '--json', '--errors-only']));
+  `], { cwd: dir, encoding: 'utf8' });
+  assert.equal(failClosed.status, 1, failClosed.stdout + failClosed.stderr);
+  assert.ok(JSON.parse(failClosed.stdout).some(d => d.id === 'contract-source-dir'), failClosed.stdout);
+  assert.equal(existsSync(resolve(dir, 'app.contract.d.ts')), false, 'must not refresh caller/app.contract.d.ts');
+}), 600_000);

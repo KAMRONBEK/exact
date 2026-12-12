@@ -1,4 +1,4 @@
-use contract_syntax::{DuringOp, Expr, StateComparison, StateOperand, Step};
+use contract_syntax::{DuringOp, Expr, LayoutOperand, StateComparison, StateOperand, Step};
 
 #[test]
 fn a_test_drags_through_waypoints_as_the_driver_does() {
@@ -70,9 +70,10 @@ fn a_test_drags_through_waypoints_as_the_driver_does() {
 fn drag_during_admits_single_reply_expectations_and_refuses_others_by_name() {
     let src = concat!(
         "test \"drag checkpoints\"\n",
-        "  tap \"area\" drag 0 -40 mouse hold 300 during \"expect state moves >= 1\" \"expect tree has \\\"ghost\\\"\" \"expect text \\\"status\\\" == \\\"dragging\\\"\" then 0 -40 over 150 during \"state\" \"expect state y == state target\" \"expect tree missing \\\"hint\\\"\"\n",
+        "  tap \"area\" drag 0 -40 mouse hold 300 during \"expect state moves >= 1\" \"expect tree has \\\"ghost\\\"\" \"expect text \\\"status\\\" == \\\"dragging\\\"\" \"expect layout \\\"row\\\" top >= layout \\\"row-at\\\" top + 2\" then 0 -40 over 150 during \"state\" \"expect state y == state target\" \"expect tree missing \\\"hint\\\"\" then 0 0 hold 200 during \"expect layout \\\"row\\\" top == layout \\\"row-at\\\" top within 0.5\"\n",
         "  tap \"knob\" drag to \"slot\" mouse during \"expect state moves >= 1\"\n",
         "  tap \"hold\" drag 0 0 hold 300 during \"state\"\n",
+        "  tap \"row\" drag 0 0 press 300 hold 300 during \"expect layout \\\"row\\\" top >= layout \\\"row-at\\\" top + 2\"\n",
     );
     let tests = contract::tests(src).unwrap();
     let Step::Drag { during, path, .. } = &tests[0].steps[0] else {
@@ -94,15 +95,29 @@ fn drag_during_admits_single_reply_expectations_and_refuses_others_by_name() {
         &during[2],
         DuringOp::Expect(s) if matches!(s.as_ref(), Step::ExpectText { target, value, span } if target == "status" && value == "dragging" && span.line == 2)
     ));
+    assert!(matches!(
+        &during[3],
+        DuringOp::Expect(s) if matches!(
+            s.as_ref(),
+            Step::ExpectLayout { target, dimension, comparison: StateComparison::AtLeast, value: LayoutOperand::BoxMeasure { target: rhs_target, dimension: rhs_dim, offset: Some(2.0) }, tolerance: None, span }
+                if target == "row" && dimension == "top" && rhs_target == "row-at" && rhs_dim == "top" && span.line == 2
+        )
+    ));
     assert!(matches!(&path[0].during[0], DuringOp::Read(op) if op == "state"));
     assert!(matches!(
         &path[0].during[1],
         DuringOp::Expect(s) if matches!(s.as_ref(), Step::ExpectState { name, comparison: StateComparison::Equal, value: StateOperand::State(other), .. } if name == "y" && other == "target")
     ));
+    assert!(matches!(
+        &path[1].during[0],
+        DuringOp::Expect(s) if matches!(s.as_ref(), Step::ExpectLayout { target, tolerance: Some(0.5), .. } if target == "row")
+    ));
     let json: serde_json::Value = serde_json::from_str(&contract::tests_json(&tests)).unwrap();
     assert_eq!(json[0]["steps"][0]["during"][0]["op"], "expect-state");
     assert_eq!(json[0]["steps"][0]["during"][1]["op"], "expect-tree");
     assert_eq!(json[0]["steps"][0]["during"][2]["op"], "expect-text");
+    assert_eq!(json[0]["steps"][0]["during"][3]["op"], "expect-layout");
+    assert_eq!(json[0]["steps"][0]["during"][3]["value"]["offset"], 2);
     assert_eq!(json[0]["steps"][0]["path"][0]["during"][0], "state");
     assert_eq!(
         json[0]["steps"][0]["path"][0]["during"][1]["state"],
@@ -112,10 +127,27 @@ fn drag_during_admits_single_reply_expectations_and_refuses_others_by_name() {
         json[0]["steps"][0]["path"][0]["during"][2]["present"],
         false
     );
+    assert_eq!(
+        json[0]["steps"][0]["path"][1]["during"][0]["op"],
+        "expect-layout"
+    );
+    assert_eq!(
+        json[0]["steps"][0]["path"][1]["during"][0]["tolerance"],
+        0.5
+    );
+    assert_eq!(json[0]["steps"][3]["during"][0]["op"], "expect-layout");
 
     for (op, expected) in [
+        ("expect layout \\\"a\\\" baseline >= 10", "baseline"),
+        (
+            "expect layout \\\"a\\\" baseline == layout \\\"b\\\" baseline",
+            "baseline",
+        ),
+        (
+            "expect layout \\\"a\\\" top >= layout \\\"b\\\" baseline",
+            "baseline",
+        ),
         ("expect name \\\"a\\\" == \\\"Play\\\"", "expect name"),
-        ("expect layout \\\"a\\\" top >= 10", "expect layout"),
         (
             "expect sample \\\"a\\\" at 1 1 == \\\"#ff0000\\\"",
             "expect sample",
@@ -126,6 +158,8 @@ fn drag_during_admits_single_reply_expectations_and_refuses_others_by_name() {
         ),
         ("expect disabled \\\"a\\\"", "expect disabled"),
         ("expect enabled \\\"a\\\"", "expect enabled"),
+        ("expect open \\\"a\\\"", "expect open"),
+        ("expect closed \\\"a\\\"", "expect closed"),
         ("expect focused \\\"a\\\"", "expect focused"),
         ("expect refusal \\\"save\\\"", "expect refusal"),
         ("expect sent save times == 1", "expect sent"),
@@ -150,12 +184,17 @@ fn drag_during_admits_single_reply_expectations_and_refuses_others_by_name() {
     }
 
     for (drag, says) in [
+        ("drag 0 0 during \"expect state moves >= 1\"", "stationary"),
         (
-            "drag 0 0 hold 300 during \"expect state moves >= 1\"",
+            "drag 0 0 hold 0 during \"expect state moves >= 1\"",
             "stationary",
         ),
         (
-            "drag 0 -40 then 0 0 hold 300 during \"expect state moves >= 1\"",
+            "drag 0 -40 then 0 0 during \"expect state moves >= 1\"",
+            "leg 2",
+        ),
+        (
+            "drag 0 -40 then 0 0 hold 0 during \"expect layout \\\"a\\\" top >= 10\"",
             "leg 2",
         ),
         (

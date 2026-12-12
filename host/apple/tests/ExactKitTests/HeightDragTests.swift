@@ -96,14 +96,14 @@ final class HeightDragTests: XCTestCase {
             let reply = try JSONSerialization.jsonObject(with: Data(session.agent(#"{"op":"state"}"#).utf8)) as? [String: Any]
             return try XCTUnwrap(reply?["slots"] as? [String: Double])
         }
-        waitFor("the window receives touches") { Agent.frontRefusal(window) == nil }
-        let initialHeight = sheet.bounds.height
+        touch.waitForWindow(window)
+        let initialHeight = sheet.laidOutBox.height
         let travel = Travel()
         port.panGestureRecognizer.addTarget(travel, action: #selector(Travel.read(_:)))
         try drag(up: 250, velocity: 400, hold: 0.3)
-        XCTAssertEqual(sheet.bounds.height, 480, accuracy: 1)
+        XCTAssertEqual(sheet.laidOutBox.height, 480, accuracy: 1)
         // This box is unscaled, so the list gets the recognized window travel left after the sheet expands.
-        let firstOffset = travel.upward - (sheet.bounds.height - initialHeight)
+        let firstOffset = travel.upward - (sheet.laidOutBox.height - initialHeight)
         XCTAssertGreaterThan(firstOffset, 0)
         XCTAssertEqual(port.contentOffset.y, firstOffset, accuracy: 1)
         let release = try slots()
@@ -112,7 +112,7 @@ final class HeightDragTests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(release["speed"]), 0, accuracy: 0.01)
         try drag(up: 90, velocity: 800, hold: 0)
         waitFor("UIKit coasts beyond the second drag") { port.contentOffset.y > firstOffset + 90 }
-        XCTAssertEqual(sheet.bounds.height, 480, accuracy: 1)
+        XCTAssertEqual(sheet.laidOutBox.height, 480, accuracy: 1)
         XCTAssertEqual(try slots(), release)
     }
     #endif

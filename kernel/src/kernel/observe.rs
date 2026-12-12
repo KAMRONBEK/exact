@@ -81,7 +81,7 @@ pub(crate) struct Observations {
     /// (D13, "The session's margins"), in the document's space.
     pub(crate) session_margins: [f32; 4],
     /// Each reader's input, what its lengths resolve against.
-    inputs: IdMap<u32, Observed>,
+    pub(super) inputs: IdMap<u32, Observed>,
     /// Each reader's last measurement: its readout.
     readouts: IdMap<u32, Readout>,
     /// The readers, boxes that ignore and parents of bars the last solve left
@@ -125,6 +125,10 @@ pub(crate) struct Observations {
     /// (`NodeArena::last_pass`), so that a read after a later one measures anew.
     pub(super) ranges: IdMap<u32, [f32; 4]>,
     pub(super) ranges_pass: u64,
+    /// Per-layout cached `scroll_extent::scroll_max` per `(slot, x)` for settled layouts, keyed
+    /// by `NodeArena::last_pass` and cleared on document commits and observation invalidations.
+    #[allow(clippy::type_complexity)]
+    scroll_max_cache: std::cell::RefCell<(u64, IdMap<u32, [Option<f64>; 2]>)>,
     /// The scrollers that ignore and passed a docked keyboard to their
     /// content when its readers were last measured (D7).
     passing_keyboard: IdSet<u32>,
@@ -132,16 +136,26 @@ pub(crate) struct Observations {
     pub(crate) bars: super::bar::Bars,
     /// The navigation chrome beside each route, in points on the physical left and right.
     side_bars: IdMap<u32, [f32; 2]>,
-    /// What each owner's host reports of its margins (D8).
+    /// What each owner's host reports of its margins (D8), and the session's where reported.
     pub(crate) margins: IdMap<u32, super::margins::OwnerMargins>,
+    pub(crate) session_owner_margins: Option<super::margins::OwnerMargins>,
     /// The native targets owners and the session report.
     pub(crate) targets: super::targets::Targets,
     /// The segments each owner's host reports (D16).
     pub(crate) segments: IdMap<u32, std::sync::Arc<crate::style::env::SegmentGrid>>,
     /// The keyboard each owner's host reports, and the policy (D7).
     pub(crate) keyboards: super::keyboard::Keyboards,
-    /// The chrome each owner's host reports (D6).
+    /// Keyboard tracking state (`near`/`away` edges) per owner and for the session (D6, D7).
+    pub(crate) keyboard_tracking: IdMap<u32, super::owner_update::KeyboardTracking>,
+    pub(crate) session_keyboard_tracking: Option<super::owner_update::KeyboardTracking>,
+    /// Native insets and guides of scrollers reported per owner and for the session (D6, D14).
+    pub(crate) owner_scroll_facts: IdMap<u32, IdMap<ViewId, super::owner_update::ScrollGeometry>>,
+    pub(crate) session_scroll_facts: IdMap<ViewId, super::owner_update::ScrollGeometry>,
+    /// Safe-area depth consumed by native layouts per owner (D9, D14, D15).
+    pub(crate) owner_consumed_bands: IdMap<u32, IdMap<ViewId, [f32; 4]>>,
+    /// The chrome each owner's host reports, and the session's where reported (D6).
     pub(crate) chrome: IdMap<u32, super::owner_update::OwnerChrome>,
+    pub(crate) session_chrome: Option<super::owner_update::OwnerChrome>,
     /// The largest incoming band each owner's host reported for its configuration, with that
     /// configuration's identity, and the session's (D9, "Moving edges").
     pub(crate) max_bands: IdMap<u32, (u64, [f32; 4])>,
@@ -152,9 +166,6 @@ pub(crate) struct Observations {
     /// Each owner's map into its window, and the document's (D6's `"window"` space).
     pub(crate) window_maps: IdMap<u32, super::window_map::WindowMap>,
     pub(crate) session_window_map: Option<super::window_map::WindowMap>,
-    /// Whether the kernel lays out as LLP 1123's stage 5 does (`Kernel::set_owner_layout`),
-    /// which a reset keeps.
-    pub(crate) owner_layout: bool,
 }
 
 impl Observations {
@@ -176,6 +187,10 @@ impl Observations {
     }
 
     /// `inputs` taken as the readers' own, as a trial solved them.
+    pub(super) fn has_readout(&self, slot: u32) -> bool {
+        self.readouts.contains_key(&slot)
+    }
+
     pub(crate) fn carry(&mut self, inputs: Vec<(u32, Observed)>) {
         self.inputs.extend(inputs);
     }
@@ -183,6 +198,35 @@ impl Observations {
     /// Whether the last solve left a reader, taker or parent of bars under `root` unsettled.
     pub(crate) fn unsettled_under(&self, arena: &NodeArena, root: u32) -> bool {
         self.unsettled.iter().any(|s| within(arena, *s, root))
+    }
+
+    /// Clears cached per-scroller `scroll_max` measurements (called on document commits and
+    /// observation invalidations).
+    pub(crate) fn clear_scroll_max(&mut self) {
+        self.scroll_max_cache.get_mut().1.clear();
+    }
+
+    /// `Kernel::scroll_max(slot, x)`, floored at 0 as every host floors its content to the
+    /// scrollport, measured at most once per `(slot, x)` per settled layout and measured again
+    /// after any document commit (`clear_scroll_max`).
+    pub(super) fn scroll_max(&self, kernel: &super::Kernel, slot: u32, x: bool) -> f64 {
+        let pass = kernel.arena.last_pass();
+        let axis = usize::from(x);
+        {
+            let mut cache = self.scroll_max_cache.borrow_mut();
+            if cache.0 != pass {
+                cache.0 = pass;
+                cache.1.clear();
+            } else if let Some(v) = cache.1.get(&slot).and_then(|e| e[axis]) {
+                return v;
+            }
+        }
+        let v = kernel.scroll_max(slot, x).max(0.0);
+        let mut cache = self.scroll_max_cache.borrow_mut();
+        if cache.0 == pass {
+            cache.1.entry(slot).or_default()[axis] = Some(v);
+        }
+        v
     }
 
     pub(crate) fn band(&self, owner: u32) -> Option<[f32; 4]> {
@@ -196,14 +240,14 @@ impl Observations {
     pub(crate) fn invalidate(&mut self) {
         self.readouts.clear();
         self.takings.measured.clear();
+        self.clear_scroll_max();
     }
 
-    /// Measure again the readers of `owner`'s band, the session's for `None`,
-    /// and every box that ignores, since a change to a band or a keyboard can
-    /// move what any of them takes.
+    /// Measure again the readers and takers of `owner`'s band, the session's for `None`, since a
+    /// change to a band or a keyboard can move what any of them observes or takes in that space.
     pub(crate) fn invalidate_band(&mut self, owner: Option<u32>) {
         self.readouts.retain(|_, r| r.owner != owner);
-        self.takings.measured.clear();
+        self.takings.measured.retain(|_, &mut o| o != owner);
     }
 
     /// Forget cached readouts for `readers` so the next layout checks them against the current candidate.
@@ -266,7 +310,6 @@ impl Observations {
             session_window_map: self.session_window_map,
             session_max: self.session_max,
             session_regions: self.session_regions.clone(),
-            owner_layout: self.owner_layout,
             ..Default::default()
         }
     }
@@ -310,6 +353,9 @@ impl Observations {
         self.passing_keyboard.remove(&slot);
         self.bars.forget(slot);
         self.keyboards.forget(slot);
+        self.keyboard_tracking.remove(&slot);
+        self.owner_scroll_facts.remove(&slot);
+        self.owner_consumed_bands.remove(&slot);
         self.margins.remove(&slot);
         self.side_bars.remove(&slot);
         self.segments.remove(&slot);
@@ -402,6 +448,7 @@ impl Kernel {
             .ok_or(LayoutError::UnknownView(view))?;
         check_band(band.as_ref(), contributions)?;
         let cleared = super::block::clearance(&self.arena, slot);
+        let eff_before = reservation::effective_reserved(&self.arena, slot);
         let band = band.map(|raw| provenance::incoming(raw, contributions));
         // The root's own additional insets as UIKit applied them, which D3 clears
         let root = self.arena.local_id(slot);
@@ -414,16 +461,18 @@ impl Kernel {
             None => observations.root_effects.remove(&slot).is_some(),
         };
         if observations.bands.insert(slot, band) == Some(band) {
-            // The root's own effect alone moved: what it moves is the clearance and its slots
-            let moved = effect_moved && super::block::clearance(&self.arena, slot) != cleared;
-            return Ok(
-                moved || effect_moved && super::block::Blocks::slots_moved(&self.arena, slot)
-            );
+            if !effect_moved || reservation::effective_reserved(&self.arena, slot) == eff_before {
+                return Ok(false);
+            }
+            self.arena.observations.invalidate_band(Some(slot));
+            let moved = super::block::clearance(&self.arena, slot) != cleared;
+            let slots = super::block::Blocks::slots_moved(&self.arena, slot);
+            return Ok(moved || slots || self.band_read(Some(slot)));
         }
         observations.invalidate_band(Some(slot));
         let moved = super::block::clearance(&self.arena, slot) != cleared;
         let slots = super::block::Blocks::slots_moved(&self.arena, slot);
-        Ok(moved || slots || self.band_read())
+        Ok(moved || slots || self.band_read(Some(slot)))
     }
 
     /// Set the session view's band, top right bottom left in the document's
@@ -438,20 +487,36 @@ impl Kernel {
         }
         self.arena.observations.session = band;
         self.arena.observations.invalidate_band(None);
-        Ok(self.band_read())
+        Ok(self.band_read(None))
     }
 
-    /// Whether a band's change can move a layout though the content root
-    /// does not move: some box reads an observation, some box inside a
-    /// root ignores the band (an owner's root's taking is its clearance),
-    /// or some box other than an owner's root has bars, whose slots begin
-    /// past what it observes (D12); an owner's root's own bars move with its
-    /// band only where it takes an edge (`Blocks::slots_moved`).
-    pub(super) fn band_read(&self) -> bool {
+    /// The session view's band last set, top right bottom left in the document's space.
+    pub fn session_band(&self) -> [f32; 4] {
+        self.arena.observations.session()
+    }
+
+    /// The band last set for `view`'s owner, if any.
+    pub fn owner_band(&self, view: ViewId) -> Option<[f32; 4]> {
+        self.arena
+            .slot_of(view)
+            .and_then(|s| self.arena.observations.band(s))
+    }
+
+    /// Whether a band change in `owner` (`None` for the session) can move a layout though the
+    /// content root does not move: some box in that space reads an observation, some non-root box
+    /// in that space ignores the band, or some non-root box in that space has bars (D12).
+    pub(super) fn band_read(&self, owner: Option<u32>) -> bool {
         let arena = &self.arena;
-        !arena.readers.observers.is_empty()
-            || (arena.ignoring.iter()).any(|s| !super::block::owns(arena, s))
-            || super::bar::slotted(arena)
+        let in_space = |s: u32| match super::area::holder(arena, s) {
+            super::area::Holder::Owner(o) => owner == Some(o),
+            _ => owner.is_none(),
+        };
+        arena.readers.observers.iter().any(in_space)
+            || (arena.ignoring.iter()).any(|s| !super::block::owns(arena, s) && in_space(s))
+            || (!arena.observations.bars.styled.is_empty()
+                && super::bar::parents(arena)
+                    .into_iter()
+                    .any(|p| !super::block::owns(arena, p) && in_space(p)))
     }
 
     /// What `view` observes of its safe area, top right bottom left, as the
@@ -918,7 +983,7 @@ impl Kernel {
                 f.x + left,
             ];
             let now = (
-                reservation::reserved(arena, s),
+                reservation::effective_reserved(arena, s),
                 edges,
                 super::bar::reserved(arena, s, None),
             );
@@ -956,7 +1021,7 @@ impl Kernel {
         let readers: Vec<u32> = (observations.readouts.keys().copied())
             .filter(|&r| under(r))
             .collect();
-        let takers: Vec<u32> = (observations.takings.measured.iter().copied())
+        let takers: Vec<u32> = (observations.takings.measured.keys().copied())
             .filter(|&t| under(t))
             .collect();
         let observations = &mut self.arena.observations;
@@ -994,12 +1059,13 @@ impl Kernel {
             }
         }
         let container = |s: u32| scroller_container_ignored_candidates(arena, s);
-        let ranges = candidates
+        let ranges: Vec<_> = candidates
             .iter()
             .copied()
             .filter(|&s| container(s).contains(&true))
-            .map(|s| (s, crate::scroll_extent::scroll_ranges(arena, s)));
-        self.arena.observations.ranges = ranges.collect();
+            .map(|s| (s, self.scroll_ranges(s)))
+            .collect();
+        self.arena.observations.ranges = ranges.into_iter().collect();
         self.arena.observations.ranges_pass = self.arena.last_pass();
         let arena = &self.arena;
         let observations = &arena.observations;
@@ -1243,7 +1309,10 @@ fn measure_families(arena: &NodeArena, slot: u32, space: &Space, read: Component
     // The margins families follow D8's rule where the owner's host reports
     // its margins, and resolve to the safe area where it reports none (D10,
     // "Other hosts")
-    let reported = space.owner.and_then(|o| arena.observations.margins.get(&o));
+    let reported = space
+        .owner
+        .and_then(|o| arena.observations.margins.get(&o))
+        .or(arena.observations.session_owner_margins.as_ref());
     if let (Some(owner), Some(band)) = (reported, space.band.filter(|_| read & margins_bits() != 0))
     {
         let regions = super::margins::regions(arena, slot, space, band, owner);
@@ -1318,6 +1387,13 @@ pub(crate) fn margins_bits() -> Components {
         .fold(Family::SystemMinimum.bits(), |bits, f| bits | f.bits())
 }
 
+/// The components of D8's corner-variant families, which read the owner's window corners.
+pub(crate) fn corners_bits() -> Components {
+    Family::SafeAreaCorners.bits()
+        | Family::LayoutMarginsCorners.bits()
+        | Family::ReadableContentCorners.bits()
+}
+
 /// `into` with `round`'s frames, publication candidates and flow changes
 /// added, each node once, its refusals `round`'s, and its passes counted.
 fn merge(into: &mut LayoutReceipt, round: LayoutReceipt) {
@@ -1328,6 +1404,7 @@ fn merge(into: &mut LayoutReceipt, round: LayoutReceipt) {
     union(&mut into.changed, round.changed);
     union(&mut into.updated, round.updated);
     union(&mut into.flow_changed, round.flow_changed);
+    union(&mut into.restyled, round.restyled);
     // Each pass lists every refusal under its root, so the last round's stand
     into.flow_skipped = round.flow_skipped;
     into.fragment_skipped = round.fragment_skipped;

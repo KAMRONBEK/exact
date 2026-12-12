@@ -86,7 +86,7 @@ private func inkMiddle(_ draw: (CGContext, CGRect) -> Void) throws -> Double {
 /// The kernel's style bits for an atom's paint rows: `background-color`,
 /// `text-decoration-line` and the ring's `outline-width`, `outline-color`
 /// and `outline-offset`.
-private let fillRow = 47, underlineRow = 71, ringRow = 225, ringInkRow = 226, ringOffsetRow = 227
+private let fillRow = 47, underlineRow = 71, ringRow = 224, ringInkRow = 225, ringOffsetRow = 226
 
 /// The RGBA of the pixel at `x`, `y` (from the top) of a 40 by 20 picture `draw` paints.
 private func pixel(_ x: Int, _ y: Int, _ draw: (CGContext, CGRect) -> Void) throws -> [Int] {
@@ -844,7 +844,13 @@ final class InlineAtomEditorMacTests: XCTestCase {
         let (node, f, window) = editor()
         defer { window.close() }
         XCTAssertEqual(f.atomElements.count, 1)
+        // Turning off Markdown while `atoms` stays keeps plain-atom mode (LLP 1045.000).
         node.props["markup"] = nil
+        node.applyTextArea(value: nil)
+        XCTAssertNotNil(f.markup)
+        XCTAssertEqual(f.atomElements.count, 1)
+        // Clearing `atoms` as well leaves a plain field with no editor or atom elements.
+        node.props["atoms"] = nil
         node.applyTextArea(value: nil)
         XCTAssertNil(f.markup)
         XCTAssertTrue(f.atomElements.isEmpty, "no element for an atom that is not drawn")

@@ -304,6 +304,29 @@ fn a_reversal_of_a_reversal_compounds_the_factor() {
 }
 
 #[test]
+fn a_reversal_during_a_step_easings_delay_uses_the_before_flag() {
+    exact_motion::link_transitions();
+    let press = Transitions::parse("opacity 60ms linear").unwrap();
+    for timing in [
+        "opacity 280ms steps(2, jump-start) 100ms",
+        "opacity 280ms steps(2, jump-both) 100ms",
+    ] {
+        let mut engine = engine_with(press.0.clone());
+        engine.observe(opacity(0.0)).unwrap();
+        engine.advance(0.03).unwrap();
+        engine
+            .set_transitions(NODE, Transitions::parse(timing).unwrap())
+            .unwrap();
+        engine.observe(opacity(1.0)).unwrap();
+        engine.advance(0.06).unwrap();
+        close(engine.value(NODE, Property::Opacity).unwrap().x, 0.5);
+        engine.set_transitions(NODE, press.clone()).unwrap();
+        engine.observe(opacity(0.0)).unwrap();
+        close(engine.settle_time().unwrap() - 0.06, 0.03);
+    }
+}
+
+#[test]
 fn delay_holds_the_start_value_and_negative_delay_starts_partway() {
     exact_motion::link_transitions();
     let mut engine = engine_with(vec![Transition {
@@ -558,13 +581,10 @@ fn the_engine_refuses_bad_input_by_name() {
 fn a_removed_node_holds_no_property_and_one_removed_property_leaves_the_rest() {
     exact_motion::link_transitions();
     let mut engine = Engine::default();
-    let every = Property::ALL
-        .into_iter()
-        .chain([Property::Layout])
-        .chain(Property::TRANSITION_ONLY);
+    let every: Vec<Property> = Property::every().collect();
     let slots = Property::SLOTS;
     for (node, held) in [(1u64, 0..slots), (2, 0..4), (3, slots - 6..slots)] {
-        for property in every.clone().skip(held.start).take(held.len()) {
+        for &property in every.iter().skip(held.start).take(held.len()) {
             let change = Change {
                 node,
                 property,
@@ -579,7 +599,7 @@ fn a_removed_node_holds_no_property_and_one_removed_property_leaves_the_rest() {
     assert!(engine.target(2, Property::Opacity).is_some());
     for node in [1, 2] {
         engine.remove(node);
-        for property in every.clone() {
+        for &property in &every {
             assert!(
                 engine.target(node, property).is_none(),
                 "{node} {property:?}"

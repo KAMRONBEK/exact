@@ -9,7 +9,7 @@ use std::cell::{Cell, OnceCell, RefCell};
 use std::rc::Weak;
 use winit::event::{MouseScrollDelta, TouchPhase};
 
-pub(super) fn editor_input<D: DataSource + 'static>(
+pub(super) fn editor_input<D: DataSource + Default + 'static>(
     owner: Rc<OnceCell<Weak<RefCell<App<D>>>>>,
     handled: Rc<Cell<bool>>,
 ) -> crate::ime::EditorHook {
@@ -21,7 +21,7 @@ pub(super) fn editor_input<D: DataSource + 'static>(
     )
 }
 
-pub(super) fn editor_input_with<D: DataSource + 'static>(
+pub(super) fn editor_input_with<D: DataSource + Default + 'static>(
     owner: Rc<OnceCell<Weak<RefCell<App<D>>>>>,
     handled: Rc<Cell<bool>>,
     enabled: impl Fn() -> bool + 'static,
@@ -32,11 +32,29 @@ pub(super) fn editor_input_with<D: DataSource + 'static>(
             if let Some(app) = owner.get().and_then(Weak::upgrade) {
                 if let Ok(mut app) = app.try_borrow_mut() {
                     app.flush_wheel_from_callback();
+                    // A field keeps each composition's end until the
+                    // presenter reads it: one that holds many between two
+                    // services is read before this message can end another.
+                    if exact_ink::device::d3d11::fields::backlogged() {
+                        let now = app.now();
+                        app.field_edits(now);
+                    }
                 }
             }
         }
         let consumed = editor(message);
-        handled.set(handled.get() || consumed);
+        // A report the editor made, such as the end of a composition that a
+        // click outside it ended, is read before the window delivers the
+        // event that follows it.
+        let unread = exact_ink::device::d3d11::fields::unread();
+        handled.set(handled.get() || consumed || unread);
+        if consumed {
+            if let Some(app) = owner.get().and_then(Weak::upgrade) {
+                if let Ok(app) = app.try_borrow() {
+                    app.ask_for_overdue_results();
+                }
+            }
+        }
         consumed
     })
 }
@@ -69,6 +87,9 @@ impl<D: DataSource + Default + 'static> App<D> {
         if self.ended {
             return;
         }
+        if let crate::accessibility::Event::RevealSettled(generation) = event {
+            crate::clipboard::settle_reveal_generation(generation);
+        }
         if !matches!(event, crate::accessibility::Event::ModalWake) {
             self.flush_wheel_and_sync();
         }
@@ -84,6 +105,7 @@ impl<D: DataSource + Default + 'static> App<D> {
                 return self.tray_access::<DEVELOPMENT>(events, request)
             }
             crate::accessibility::Event::DisplayChanged(display_change) => {
+                self.bounds.cancel();
                 let source = if display_change {
                     fullscreen::UpdateSource::DisplayChange
                 } else {
@@ -108,7 +130,14 @@ impl<D: DataSource + Default + 'static> App<D> {
                 self.hide_by_app();
             }
             Event::Fullscreen(enter) => {
+                self.bounds.cancel();
                 self.sync_fullscreen(Some(enter), fullscreen::UpdateSource::Command)
+            }
+            Event::SetBounds(rect, animate) => {
+                self.apply_set_bounds(rect, animate);
+            }
+            Event::SetAspectRatio(ratio) => {
+                self.bounds.set_aspect_ratio(ratio);
             }
             Event::Agent(ref line, ref reply) if DEVELOPMENT => {
                 // The stdio thread closes the loop after it flushes the final reply.
@@ -129,9 +158,19 @@ impl<D: DataSource + Default + 'static> App<D> {
             self.serve_if_ready::<DEVELOPMENT>(events, self.modal.active());
             return;
         }
-        if matches!(event, crate::accessibility::Event::ModalWake) {
+        // A native modal loop's frame comes from its timer, whose `WM_TIMER`
+        // Windows retrieves after every posted message. A run of worker
+        // wakes forwarded to winit (`wake.rs`) would hold it off, so a wake
+        // past the timer's deadline does what the timer would.
+        let modal_due =
+            matches!(event, crate::accessibility::Event::Wake) && self.modal.due(Instant::now());
+        if modal_due || matches!(event, crate::accessibility::Event::ModalWake) {
             if counters::enabled() {
-                self.service_causes |= counters::TIMER;
+                self.service_causes |= if modal_due {
+                    counters::WORKER
+                } else {
+                    counters::TIMER
+                };
             }
             if self.wheel.waiting() && self.reconcile_wheel_wait(events, None) {
                 self.serve::<DEVELOPMENT>(events, false);
@@ -156,7 +195,8 @@ impl<D: DataSource + Default + 'static> App<D> {
             self.serve_if_ready::<DEVELOPMENT>(events, self.modal.active() && !modal_served);
             return;
         }
-        // Service executor, image, tray, appearance and hatch wakes before the next input.
+        // Service a wake before the next input. A worker's result comes here
+        // only from a native modal loop, which sends no `AboutToWait`.
         if matches!(event, crate::accessibility::Event::Wake) && counters::enabled() {
             self.service_causes |= counters::WORKER;
         }
@@ -215,6 +255,42 @@ impl<D: DataSource + Default + 'static> App<D> {
             presenter.repaint();
             window.request_redraw();
         }
+        self.bounds.set_fullscreen(
+            self.fullscreen.confirmed() || self.fullscreen.has_pending_transition(),
+        );
+    }
+
+    pub(super) fn apply_set_bounds(&mut self, rect: [f64; 4], animate: bool) {
+        let Some(window) = self.window.clone() else {
+            if let Some(p) = &mut self.presenter {
+                p.host_mut()
+                    .log("setBounds refused: the window is unavailable");
+            }
+            return;
+        };
+        let fullscreen = self.fullscreen.confirmed() || self.fullscreen.has_pending_transition();
+        let custom_titlebar = self.titlebar.as_ref().is_some_and(|bar| bar.enabled());
+        match self.bounds.apply(
+            &window,
+            rect,
+            animate,
+            self.min_size,
+            custom_titlebar,
+            self.hidden,
+            fullscreen,
+            self.config.agent,
+        ) {
+            Ok(true) => {
+                self.resized();
+                window.request_redraw();
+            }
+            Ok(false) => {}
+            Err(reason) => {
+                if let Some(p) = &mut self.presenter {
+                    p.host_mut().log(format!("setBounds refused: {reason}"));
+                }
+            }
+        }
     }
 
     pub(super) fn fit_viewport(
@@ -261,7 +337,7 @@ impl<D: DataSource + Default + 'static> App<D> {
         let at_ms = self.now();
         self.sync_wheel_input();
         // The windowless editor consumes input before winit can deliver it.
-        if self.field_input.get() {
+        if self.fields_unread() {
             self.flush_wheel_and_sync();
             self.field_edits(at_ms);
         }
@@ -269,11 +345,20 @@ impl<D: DataSource + Default + 'static> App<D> {
             self.flush_wheel_and_sync();
             self.drain_cancels();
         }
-        let Some(p) = &self.presenter else { return };
+        if self.presenter.is_none() {
+            return;
+        }
         let delta = match delta {
-            MouseScrollDelta::LineDelta(x, y) => Delta::lines(x, y, crate::wheel::preferences()),
-            MouseScrollDelta::PixelDelta(at) => Delta::Pixels(at.x, at.y),
+            MouseScrollDelta::LineDelta(x, y) => {
+                self.wheel
+                    .classify_lines(x, y, crate::wheel::preferences(), at_ms)
+            }
+            MouseScrollDelta::PixelDelta(at) => {
+                self.wheel.record_touchpad_at(at_ms);
+                Delta::Pixels(at.x, at.y)
+            }
         };
+        let Some(p) = &self.presenter else { return };
         let report = Report {
             at_ms,
             position: self.pointer,
@@ -406,7 +491,7 @@ impl<D: DataSource + Default + 'static> App<D> {
         if self.ended {
             return false;
         }
-        if self.field_input.get() || self.touches.has_cancel() || self.appearance.pending() {
+        if self.fields_unread() || self.touches.has_cancel() || self.appearance.pending() {
             return true;
         }
         let now = Instant::now();
@@ -431,6 +516,7 @@ impl<D: DataSource + Default + 'static> App<D> {
                 .chain(pads_active.then(|| self.pads.next_poll(now)))
                 .chain(p.collect_painter_retirement(now))
                 .chain(self.presents.next_poll())
+                .chain(self.bounds.next_step())
                 .min();
         if self.service_wake_due() {
             return true;
@@ -499,14 +585,72 @@ impl<D: DataSource + Default + 'static> App<D> {
         }
     }
 
-    /// Once the app starts to end, its timers and commands can no longer run.
+    /// A service turn, whichever way it ends, then the web views
+    /// ([`Self::reconcile_web`]).
     pub(super) fn serve<const DEVELOPMENT: bool>(
+        &mut self,
+        events: &ActiveEventLoop,
+        before_sleep: bool,
+    ) {
+        self.serve_turn::<DEVELOPMENT>(events, before_sleep);
+        self.reconcile_web();
+        self.wakes.served(Instant::now());
+    }
+
+    /// Worker results wait for the turn before the loop waits (`wake.rs`).
+    /// Input that arrives faster than it is handled holds that turn off, so
+    /// input serves them once no turn has ended for a frame period. A wheel
+    /// run waiting for its frame is delivered by that turn, at most once a
+    /// frame period. Returns whether the app ended.
+    pub(super) fn serve_overdue<const DEVELOPMENT: bool>(
+        &mut self,
+        events: &ActiveEventLoop,
+    ) -> bool {
+        if self.wakes.overdue(Instant::now()) {
+            self.serve::<DEVELOPMENT>(events, false);
+        }
+        self.ended
+    }
+
+    /// The iframes' web views follow what the presenter commits, which it
+    /// does outside a paint too: in window events (input), service events
+    /// (timers, worker and image wakes, the agent's operations), a turn's
+    /// commands, idle work and presentation acknowledgements, and the paint.
+    /// The invariant: after anything that can commit a change to the tree or
+    /// a node's props, and before the loop sleeps, the web views match the
+    /// tree (which frames exist and what each shows), are hidden while the
+    /// window cannot be seen, and only then take the app's posts. It holds
+    /// because this runs at the end of every service turn (`serve`, also
+    /// inside native modal loops, where winit sends no `AboutToWait`) and at
+    /// the end of `about_to_wait`, which winit's loop calls whenever its
+    /// queue empties, after every event of any kind, before it blocks.
+    /// What this does can commit in turn (a web view's event, a refused
+    /// partition): it follows such commits itself, and when the tree still
+    /// moved it wakes the loop for another turn, whose work and schedule
+    /// follow from it. Only placement waits for a paint (`sync`).
+    pub(super) fn reconcile_web(&mut self) {
+        let seen = !self.unseen();
+        let Some(p) = &mut self.presenter else { return };
+        if self.web.reconcile(p, seen, self.scale, self.ended) {
+            if let Some(window) = &self.window {
+                window.request_redraw();
+            }
+            let _ = self.proxy.send_event(crate::accessibility::Event::Wake);
+        }
+    }
+
+    /// Once the app starts to end, its timers and commands can no longer run.
+    fn serve_turn<const DEVELOPMENT: bool>(
         &mut self,
         events: &ActiveEventLoop,
         before_sleep: bool,
     ) {
         if self.ended {
             return;
+        }
+        // A result published from here on posts another wake.
+        if self.wakes.drain() && counters::enabled() {
+            self.service_causes |= counters::WORKER;
         }
         self.flush_wheel_and_sync();
         self.drain_cancels();
@@ -540,8 +684,9 @@ impl<D: DataSource + Default + 'static> App<D> {
         let _span = crate::probe::Span::new("carrier service", causes);
         crate::probe::sample();
         let now = self.now();
+        // What the editors reported came before the timers due now.
+        self.field_edits(now);
         self.deliver_due_timers(now);
-        self.field_edits(self.now());
         if let Some(p) = self.presenter.as_mut() {
             p.timer_visibility(self.minimized || self.occluded || self.hidden);
             if !self.config.agent {
@@ -594,6 +739,12 @@ impl<D: DataSource + Default + 'static> App<D> {
         if let Err(error) = self.blink(Instant::now()) {
             self.fail(events, error);
             return;
+        }
+        if let Some(window) = self.window.clone() {
+            if self.bounds.tick(&window, Instant::now()) {
+                self.resized();
+                window.request_redraw();
+            }
         }
         let visible = !self.unseen();
         let Some(p) = &mut self.presenter else { return };
@@ -667,6 +818,7 @@ impl<D: DataSource + Default + 'static> App<D> {
             .chain(retirement)
             .chain(pad_poll)
             .chain(caret)
+            .chain(self.bounds.next_step())
             .min();
         if redraw.is_some_and(|due| now >= due) {
             if let Some(window) = &self.window {
@@ -684,7 +836,14 @@ impl<D: DataSource> App<D> {
         }
     }
 
-    fn field_edits(&mut self, now: f64) {
+    /// Whether an editor took input or made a report the presenter has not
+    /// read, such as the end of a composition that retiring it or making its
+    /// field read-only made outside its message hook.
+    pub(super) fn fields_unread(&self) -> bool {
+        self.field_input.get() || exact_ink::device::d3d11::fields::unread()
+    }
+
+    pub(super) fn field_edits(&mut self, now: f64) {
         self.field_input.set(false);
         if let Some(p) = &mut self.presenter {
             p.windows_field_edits(now);
@@ -711,6 +870,20 @@ impl<D: DataSource> App<D> {
     pub(super) fn flush_wheel_and_sync(&mut self) {
         self.flush_wheel();
         self.sync_wheel_input();
+    }
+
+    /// Input the windowless editor takes never reaches `window_event`, which
+    /// serves overdue results (`serve_overdue`). So the editor's hook asks
+    /// for that turn as a winit user event, which Windows retrieves ahead of
+    /// input. A request counts as a turn for `Wakes::overdue`, so a refused
+    /// post is asked again a frame period later, not at every message.
+    fn ask_for_overdue_results(&self) {
+        let now = Instant::now();
+        if self.wakes.overdue(now) {
+            self.wakes.served(now);
+            // Only a closed loop refuses, and it has no turn to ask for.
+            let _ = self.proxy.send_event(Event::Wake);
+        }
     }
 
     fn deliver_wheel(&mut self, run: Run) {

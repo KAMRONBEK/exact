@@ -1,5 +1,6 @@
 //! The sampled executor's next wake, in the engine's seconds.
 use super::{base, Curve, Engine};
+use crate::animation::composite;
 use crate::Easing;
 
 impl Engine {
@@ -46,8 +47,12 @@ impl Engine {
                 _ => Some(now),
             }
         });
+        // A play's missing ends are what the plays before it make now, which
+        // holds until their own next change (`composite`).
         let animations = self.animating.iter().flat_map(|node| {
-            self.animations[node].iter().flat_map(move |play| {
+            let plays = &self.animations[node];
+            plays.iter().enumerate().flat_map(move |(i, play)| {
+                let below = &plays[..i];
                 play.animation
                     .keyframes
                     .properties()
@@ -59,10 +64,45 @@ impl Engine {
                         if play.pending.is_some() {
                             return held.then_some(now);
                         }
-                        let underlying = self.target(*node, property).or_else(|| base(property))?;
-                        play.animation
-                            .next_change(play.local(now), property, underlying, play.dark)
-                            .map(|local| (play.start + local).max(now))
+                        let local = if property == crate::Property::ClipPath {
+                            let row = self
+                                .clips
+                                .get(node)
+                                .map(|t| t.target.as_ref())
+                                .unwrap_or(&crate::clip::ClipValue::None);
+                            let under = composite(below, row, |p, u| {
+                                p.animation.sample_clip(p.local(now), u)
+                            });
+                            play.animation
+                                .next_change_clip(play.local(now), under.as_ref().unwrap_or(row))
+                        } else if property == crate::Property::Transform {
+                            static NONE: crate::TransformValue = crate::TransformValue(Vec::new());
+                            let row = self
+                                .transforms
+                                .get(node)
+                                .map(|t| t.target.as_ref())
+                                .unwrap_or(&NONE);
+                            let under = composite(below, row, |p, u| {
+                                p.animation.sample_transform(p.local(now), u)
+                            });
+                            play.animation.next_change_transform(
+                                play.local(now),
+                                under.as_ref().unwrap_or(row),
+                            )
+                        } else {
+                            let row = self.target(*node, property).or_else(|| base(property))?;
+                            let under = composite(below, &row, |p, u| {
+                                (p.animation).sample_over(p.local(now), property, *u, row, p.dark)
+                            });
+                            play.animation.next_change_over(
+                                play.local(now),
+                                property,
+                                under.unwrap_or(row),
+                                row,
+                                play.dark,
+                            )
+                        };
+                        local.map(|local| (play.start + local).max(now))
                     })
             })
         });

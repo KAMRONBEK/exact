@@ -64,7 +64,7 @@ extension GroupedListView {
               let frame = collection.layoutAttributesForItem(at: path)?.frame else { return nil }
         let m = cell.directionalLayoutMargins
         let rtl = cell.effectiveUserInterfaceLayoutDirection == .rightToLeft
-        return GroupedCellMargins(cardLeft: max(0, frame.minX - reach.left - horizontalPadding.left),
+        return GroupedCellMargins(cardLeft: frame.minX - owner.scrollOutset.left - horizontalPadding.left,
                                   cellLeft: rtl ? m.trailing : m.leading, cellRight: rtl ? m.leading : m.trailing, width: frame.width)
     }
 
@@ -95,6 +95,7 @@ extension GroupedListView {
             default: return restore()
             }
         }
+        if !alone.isEmpty { restoredInPrepare = true }
         for row in alone where carried[row.id] != nil { sendHome(row) }
     }
 
@@ -151,6 +152,9 @@ extension GroupedListView {
     /// where a batch taking every such row home at once moved each back
     /// into the window. Home, a row that does not show has no native cell.
     func collectionView(_ view: UICollectionView, didEndDisplaying cell: UICollectionViewCell, forItemAt path: IndexPath) {
+        #if os(iOS)
+        (cell as? GroupedCell)?.detachSpringLoad()
+        #endif
         for case let row as NodeView in cell.contentView.subviews where carried[row.id] != nil { sendHome(row) }
     }
 
@@ -159,7 +163,18 @@ extension GroupedListView {
     /// its parent's last `children` op put either side of it, in the box
     /// layout last gave it there, which a batch may have changed while it
     /// was carried.
+    /// Additional quiet-mount checks beyond `restoredInPrepare`, `resized`, and `superview`.
+    var needsQuietMount: Bool {
+        (!owner.scrollFrameDeferred && collection.frame != owner.scrollFrame)
+            || collection.alwaysBounceVertical != owner.scrollsVertically
+            || collection.bounces != (owner.style["overscroll_behavior_y"]?.string != "none")
+            || !unsized.isEmpty
+    }
+
     func sendHome(_ row: NodeView) {
+        #if DEBUG
+        host.testSendHomeCalls &+= 1
+        #endif
         guard host.presenter.views[row.id] === row, let place = carried[row.id] else {
             row.removeFromSuperview()
             return
@@ -175,7 +190,7 @@ extension GroupedListView {
         } else {
             parent.insertSubview(row, at: 0)
         }
-        row.frame = row.grid?.drawn ?? place.frame
+        UIView.performWithoutAnimation { row.frame = row.grid?.drawn ?? place.frame }
     }
 }
 extension GroupedListView {
@@ -218,79 +233,5 @@ extension GroupedListView {
             collection.layoutIfNeeded()
         }
     }
-}
-extension GroupedListView {
-    #if os(iOS)
-    /// How far past each side the list's edge meets the collection reaches,
-    /// a safe area there, where nothing from the list to the window
-    /// transforms it or clips away the width of that side's band (by its
-    /// bounds, or a mask whose coverage is known by its frame; any other mask
-    /// gives no reach): the band, not the list, so a list that slides out of
-    /// view on its other side, as a pushed route's does, keeps its reach
-    /// while the band still shows. The side safe area of the list's own
-    /// controller view, a route's or a sheet's, as UIKit gives it: Exact's
-    /// layout keeps a route's content inside it (LLP 1123), where UIKit lays
-    /// an inset-grouped list over the whole view and puts its cards 20 in,
-    /// and 16 past it when the list spans the screen, as a hand-built one
-    /// does; in a sheet, the list reaches the sheet's edge, not the window's.
-    /// Half a fold's band (LLP 1078): a hand-built split view's column
-    /// reaches the band's middle, that half its safe area, and its card ends
-    /// 20 short of the band, where a list ending at the band has its card run
-    /// into it (iPhone Duo, iOS 27.1, `~/audits/exact2-no-tells-2026-10-11/duo-fold-probe/`).
-    func sideReach() -> (left: CGFloat, right: CGFloat) {
-        foldReach = (0, 0)
-        guard let window = owner.window else { return (0, 0) }
-        let container = sequence(first: owner as UIView, next: \.superview).first { $0.next is UIViewController } ?? window
-        let safe = container.safeAreaInsets, edges = owner.convert(owner.bounds, to: container), r = owner.convert(owner.bounds, to: window)
-        let meets = { (inset: CGFloat, edge: CGFloat) in inset > 0 && abs(edge - inset) < 0.5 ? inset : 0 }
-        var reach = (left: meets(safe.left, edges.minX - container.bounds.minX), right: meets(safe.right, container.bounds.maxX - edges.maxX))
-        for band in (ReservedRegions.divisions(of: window) ?? []).filter(\.active).map(\.frame) where band.height > band.width {
-            if abs(r.maxX - band.minX) < 0.5 { reach.right = band.width / 2; foldReach.right = reach.right }
-            if abs(r.minX - band.maxX) < 0.5 { reach.left = band.width / 2; foldReach.left = reach.left }
-        }
-        guard reach.left > 0 || reach.right > 0 else { return reach }
-        let bands = (left: CGRect(x: r.minX - reach.left, y: r.minY, width: reach.left, height: r.height),
-                     right: CGRect(x: r.maxX, y: r.minY, width: reach.right, height: r.height))
-        // From the list itself, whose transform and mask (a `clip-path` on it) count as its ancestors' do, though not its
-        // bounds, which its collection reaches past
-        var at: UIView? = owner
-        while let v = at, v !== window {
-            // Its layer's transform and the perspective it gives its sublayers (CSS `perspective`), not only the
-            // affine part `UIView.transform` reads
-            guard CATransform3DIsIdentity(v.layer.transform), CATransform3DIsIdentity(v.layer.sublayerTransform) else {
-                foldReach = (0, 0)
-                return (0, 0)
-            }
-            // What the ancestor shows of its subviews: its bounds where it clips, cut to its mask's frame where the mask
-            // is an opaque plain layer; any other mask (a gradient, a shape, drawn contents) may hide the band, so none
-            var shown: CGRect? = v.clipsToBounds && v !== owner ? v.bounds : nil
-            if let mask = v.layer.mask {
-                guard let covered = Self.maskCoverage(mask) else {
-                    foldReach = (0, 0)
-                    return (0, 0)
-                }
-                shown = (shown ?? covered).intersection(covered)
-            }
-            // Across only: a clip above or below the list leaves the rows it shows their reach
-            if let shown = shown.map({ v.convert($0, to: window).insetBy(dx: -0.5, dy: -0.5) }) {
-                let spans = { (band: CGRect) in shown.minX <= band.minX && shown.maxX >= band.maxX }
-                if reach.left > 0, !spans(bands.left) { (reach.left, foldReach.left) = (0, 0) }
-                if reach.right > 0, !spans(bands.right) { (reach.right, foldReach.right) = (0, 0) }
-            }
-            at = v.superview
-        }
-        return reach
-    }
-
-    /// The rectangle a mask shows all of, in its layer's superlayer: an untransformed, opaque, square-cornered, shown
-    /// plain layer's frame; nil where that cannot be told from the layer (a gradient, a shape, a transform, drawn
-    /// contents, sublayers, a mask of its own, rounded corners, any transparency).
-    static func maskCoverage(_ mask: CALayer) -> CGRect? {
-        guard !(mask is CAGradientLayer), !(mask is CAShapeLayer), CATransform3DIsIdentity(mask.transform), mask.contents == nil, mask.sublayers?.isEmpty ?? true,
-              mask.cornerRadius == 0, mask.opacity >= 1, !mask.isHidden, mask.mask == nil,
-              let fill = mask.backgroundColor, fill.alpha >= 1 else { return nil }
-        return mask.frame
-    }
-    #endif
 }
 #endif

@@ -35,5 +35,6 @@ macro_rules! canvas_jni_pad {
                 )
             });
         }
+        $crate::canvas_jni_pointer!();
     };
 }

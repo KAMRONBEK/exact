@@ -177,8 +177,9 @@ extension NavigationMoreIOSTests {
         setSizeClasses(tabs, horizontal: .compact)
         XCTAssertNotNil(p.carriedFocus)
         let dialog = try self.node(session, "editor-dialog")
-        p.dialogCommand("showModal", "editor-dialog")
-        defer { p.dialogCommand("close", "editor-dialog") }
+        let dialogId = try XCTUnwrap(dialog.props["id"])
+        p.dialogCommand("showModal", dialogId)
+        defer { p.dialogCommand("close", dialogId) }
         XCTAssertEqual(p.menus.openModally(dialog), true, "the modal opens before the carry lands")
         waitForMainQueue("the carry lands after the move's sync")
         XCTAssertTrue(p.inertUnderModalDialog(node))
@@ -470,8 +471,9 @@ extension NavigationMoreIOSTests {
         return (session, tabs, more, try XCTUnwrap(more.topViewController as? RouteController))
     }
 
-    /// While UIKit changes its tabs, a transition's end leaves its fit, a projection its layout of the container, and a report
-    /// of the covers itself, to the end; the app's delegate and the rest of the projection run as they come.
+    /// While UIKit changes its tabs, a transition's end leaves its fit and a projection its layout of the container to the
+    /// end; the app's delegate, the rest of the projection and the routes' owner updates, sampled in UIKit's layout (LLP
+    /// 1123, the insets model's rule 4), run as they come. A route's safe area is its owner update, not a cover.
     func testExactLaysOutItsTabContainerOnceUIKitHasChangedItsTabs() throws {
         final class Laid: UIView {
             var times = 0, laying = false, during: () -> Void = {}
@@ -489,25 +491,20 @@ extension NavigationMoreIOSTests {
         let app = MoveHeard(), proxy = try XCTUnwrap(home.delegate as? NavigationDelegateProxy)
         proxy.give(app)
         waitForMainQueue()
-        let laid = Laid(), full = tabs.view.frame, reported = presenter.onCovers
+        let laid = Laid(), full = tabs.view.frame
         tabs.view.addSubview(laid)
-        var laidOutAsTold: [Bool] = [], times = 0, settled = full
-        presenter.onCovers = { [unowned tabs] in
-            laidOutAsTold.append(tabs.view.frame == settled && laid.times > times && !laid.laying)
-            reported?($0)
-        }
+        var times = 0, settled = full
         laid.during = { [weak navigation] in navigation?.reportCovers() }
         defer {
-            presenter.onCovers = reported
             proxy.give(nil)
             laid.removeFromSuperview()
         }
         let block = { presenter.owners.told[root.node.id]?.block }, whole = block(), page = presenter.viewport.frame
+        let band = { presenter.owners.toldUpdates[root.node.id]?.band }
         for (fits, projects) in [(true, false), (false, true), (true, true)] {
             tabs.view.frame = CGRect(x: full.minX, y: full.minY, width: full.width, height: full.height - 100)
             let partway = tabs.view.frame, heard = app.times
             times = laid.times
-            laidOutAsTold = []
             // A transition's fit restores the shortened viewport. A projection alone keeps the one-point offset, and lays out
             // the container at it.
             let placed = fits ? CGRect(x: page.minX, y: page.minY, width: page.width, height: page.height - 100) : page.offsetBy(dx: 0, dy: 1)
@@ -526,7 +523,6 @@ extension NavigationMoreIOSTests {
                     home.delegate?.navigationController?(home, didShow: root, animated: false)
                     XCTAssertEqual(app.times, heard + 1, "the app's delegate hears the call as it comes")
                     let told = block()
-                    XCTAssertNotEqual(told, whole, "UIKit's own layout of the stack was told")
                     root.view.bounds.size.height -= 50
                     presenter.owners.publish()
                     XCTAssertEqual(block(), told, "a block waits for the fit, which tells it with the viewport")
@@ -534,14 +530,13 @@ extension NavigationMoreIOSTests {
                 XCTAssertEqual(presenter.viewport.frame, placed, "nothing fits the session within the change")
                 XCTAssertEqual(tabs.view.frame, partway, "or sizes the container")
                 XCTAssertEqual(laid.times, times, "or lays it out")
-                XCTAssertEqual(laidOutAsTold, [], "or tells a cover")
                 XCTAssertTrue(navigation.coversAnswerOwed, "for which carried positions wait")
             }
             XCTAssertEqual(presenter.viewport.frame, fits ? page : placed, "the session is fitted where a transition ended")
             presenter.viewport.frame = page
             XCTAssertEqual(tabs.view.frame, settled)
             XCTAssertGreaterThan(laid.times, times)
-            XCTAssertEqual(Set(laidOutAsTold), [true], "the covers are told once the container is laid out")
+            waitFor("the route's new safe area is told once the container is laid out") { band()?.bottom == root.view.safeAreaInsets.bottom }
             XCTAssertEqual(block(), whole, "and the routes' blocks")
             XCTAssertFalse(navigation.coversAnswerOwed)
         }
@@ -549,9 +544,9 @@ extension NavigationMoreIOSTests {
         waitFor("UIKit and the router agree") { !navigation.inTransition && !navigation.syncScheduled && navigation.restDifference == nil }
     }
 
-    /// A scroll made as the covers are told, as a batch that answers them makes it, is for the container as it is laid out. A
-    /// view the app takes out of its window as it hears a move is not fitted.
-    func testTheCoversAreToldOnceTheContainerIsLaidOut() throws {
+    /// A scroll made once the tabs' change ends, as a batch that answers the routes' owner updates makes it, is for the
+    /// container as it is laid out (LLP 1123 D2). A view the app takes out of its window as it hears a move is not fitted.
+    func testAScrollAfterTheTabsChangeIsForTheContainerAsLaidOut() throws {
         let session = try fixture("more-change-answer", wholeScreen: true)
         let presenter = session.presenter, navigation = presenter.navigationHost, view = try XCTUnwrap(session.view)
         let tabs = try XCTUnwrap(navigation.tabController as? TabController)
@@ -563,11 +558,6 @@ extension NavigationMoreIOSTests {
         let middle = try XCTUnwrap(presenter.views.values.first { $0.props["id"] == "list-middle" })
         // How far the middle's end is from the port's
         let off = { scroller.convert(middle.bounds, from: middle).maxY - (scroller.bounds.maxY - scroller.adjustedContentInset.bottom) }
-        let reported = presenter.onCovers
-        presenter.onCovers = {
-            reported?($0)
-            presenter.scrollElementIntoView(["list-middle", "end", "nearest", "instant"])
-        }
         tabs.view.frame.size.height -= 100
         XCTAssertGreaterThan(abs(off()), 1, "the middle's end is elsewhere to begin with")
         navigation.whileTabsChange(tabs) {
@@ -575,7 +565,7 @@ extension NavigationMoreIOSTests {
             root.additionalSafeAreaInsets.bottom = 20
             root.view.layoutIfNeeded()
         }
-        presenter.onCovers = reported
+        presenter.scrollElementIntoView(["list-middle", "end", "nearest", "instant"])
         XCTAssertEqual(off(), 0, accuracy: 1, "the scroll is for the container as it is laid out")
         let size = session.rootSize
         app.hear = {
@@ -587,6 +577,64 @@ extension NavigationMoreIOSTests {
         app.hear = {}
         proxy.give(nil)
         waitForMainQueue()
+    }
+
+    func testPendingTabEditorKeepsFocusWhenMovedBetweenBarAndMore() throws {
+        let (session, tabs, more) = try moreFixture("more-pending-tab-editor")
+        let p = session.presenter, navigation = p.navigationHost
+        let controller = try XCTUnwrap(tabs as? TabController)
+        let five = try XCTUnwrap(tabs.viewControllers?[4] as? UINavigationController)
+        let pending = PendingTab(navigation: true)
+        var vcs = try XCTUnwrap(tabs.viewControllers)
+        vcs[4] = pending
+        tabs.setViewControllers(vcs, animated: false)
+        pending.install(five)
+        navigation.tabStacks[navigation.tabPanels[4]] = pending
+        tapTab(tabs, of: more)
+        pickRow(tabs, 4)
+        waitFor("Five is shown inside PendingTab") { navigation.routerTab == 4 && five.stackRoutes.count == 1 && settled(navigation) }
+        try tapNode(session, "open-editor")
+        waitFor("the editor is pushed in PendingTab's stack") { five.stackRoutes.count == 2 && settled(navigation) }
+        let route = try XCTUnwrap(five.topViewController as? RouteController)
+        let node = try node(session, "editor"), editor = try XCTUnwrap(node.textArea)
+        XCTAssertTrue(navigation.tabStack(4) is PendingTab)
+        XCTAssertEqual(navigation.selectedKey, route.key)
+        XCTAssertTrue(editor.becomeFirstResponder())
+        XCTAssertEqual(p.focusEvents.focused, node.id)
+
+        // Move the editor's route from PendingTab's unwrapped stack into More: carryTabEditor
+        // must unwrap PendingTab so the move arms carriedFocus and restores first responder.
+        let moreRoot = more.viewControllers.first ?? UIViewController()
+        let savedFive = five.stackRoutes
+        var armed = false
+        navigation.whileTabsChange(controller, sizeClassChange: true) {
+            armed = p.carriedFocus != nil
+            five.setViewControllers([], animated: false)
+            more.setViewControllers([moreRoot] + savedFive, animated: false)
+            _ = editor.resignFirstResponder()
+        }
+        XCTAssertTrue(armed, "carryTabEditor must unwrap PendingTab when moving into More")
+        XCTAssertEqual(p.focusEvents.focused, node.id, "page focus stays held while moving into More")
+        waitForMainQueue()
+        XCTAssertTrue(editor.isFirstResponder, "editor regains first responder in More")
+        XCTAssertEqual(p.focusEvents.focused, node.id)
+        XCTAssertNil(p.carriedFocus)
+
+        // Move the route back from More into PendingTab's unwrapped stack: carryTabEditor must
+        // recognize the unwrapped destination stack and restore first responder again.
+        armed = false
+        navigation.whileTabsChange(controller, sizeClassChange: true) {
+            armed = p.carriedFocus != nil
+            more.setViewControllers([moreRoot, pending], animated: false)
+            five.setViewControllers(savedFive, animated: false)
+            _ = editor.resignFirstResponder()
+        }
+        XCTAssertTrue(armed, "carryTabEditor must unwrap PendingTab when returning from More")
+        XCTAssertEqual(p.focusEvents.focused, node.id, "page focus stays held while returning from More")
+        waitForMainQueue()
+        XCTAssertTrue(editor.isFirstResponder, "editor regains first responder back in PendingTab")
+        XCTAssertEqual(p.focusEvents.focused, node.id)
+        XCTAssertNil(p.carriedFocus)
     }
 }
 

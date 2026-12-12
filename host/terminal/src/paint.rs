@@ -9,8 +9,8 @@ use crate::grid::{CellRect, Grid, Rgb, Style};
 use crate::measure::{columns, wrap, Glyph, Line};
 use exact_kernel::style::cells::{COLUMN, ROW};
 use exact_kernel::{
-    BorderStyle, Color, ColorValue, Dimension, Display, Kernel, NodeRef, NodeType, Overflow,
-    PropId, TextDecorationLine, TextOverflow, ViewId, Visibility,
+    BorderStyle, Color, ColorValue, Dimension, Display, Kernel, NodeKey, NodeRef, NodeType,
+    Overflow, PropId, TextDecorationLine, TextOverflow, ViewId, Visibility,
 };
 use std::collections::HashMap;
 use unicode_segmentation::UnicodeSegmentation;
@@ -19,13 +19,19 @@ use unicode_width::UnicodeWidthStr;
 mod grouped;
 mod marker;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CellPress {
+    Run(ViewId),
+    Node(ViewId),
+}
+
 /// A painted frame: the grid, and the boxes a press can hit, in paint order.
 pub struct Painted {
     /// The screen.
     pub grid: Grid,
     /// Interactive nodes and their visible cells; the last that contains a
     /// cell is the one on top.
-    pub hits: Vec<(ViewId, CellRect)>,
+    pub(crate) hits: Vec<(CellPress, CellRect)>,
     /// Scrollable nodes: their visible cells and how far their content reaches.
     pub scrollers: Vec<(ViewId, CellRect, f32)>,
     /// Image nodes and the cells they occupy (unclipped), for a writer that
@@ -33,11 +39,18 @@ pub struct Painted {
     pub images: Vec<(ViewId, CellRect)>,
     /// The open top layer's cells, when one is painted.
     pub layer: Option<CellRect>,
-    /// Inline runs a click reaches (a `text` inside a paragraph, as an
-    /// HTML `a` or `span` is): the run's node and its cells on one line.
-    pub runs: Vec<(ViewId, CellRect)>,
     /// Every node painted with visible cells: what a tap may name.
-    pub shown: Vec<ViewId>,
+    pub shown: Vec<(ViewId, CellRect)>,
+}
+
+impl Painted {
+    /// Inline runs and the cells they occupy on each line.
+    pub fn runs(&self) -> impl Iterator<Item = (ViewId, CellRect)> + '_ {
+        self.hits.iter().filter_map(|&(target, rect)| match target {
+            CellPress::Run(id) => Some((id, rect)),
+            CellPress::Node(_) => None,
+        })
+    }
 }
 
 /// What the walk needs from the host.
@@ -50,6 +63,8 @@ pub struct Scene<'a> {
     pub scroll: &'a HashMap<ViewId, f32>,
     /// The caret in the focused field, in clusters from its start.
     pub caret: usize,
+    /// Uncommitted field drafts keyed by view id (`(node_key, typed, bound)`).
+    pub drafts: &'a HashMap<ViewId, (NodeKey, String, String)>,
     /// The appearance `light-dark()` resolves by.
     pub dark: bool,
     /// Output palette; monochrome images use their alternate text.
@@ -77,7 +92,6 @@ pub fn paint(scene: &Scene<'_>, roots: &[ViewId], cols: usize, rows: usize, top:
         scrollers: Vec::new(),
         images: Vec::new(),
         layer: None,
-        runs: Vec::new(),
         shown: Vec::new(),
     };
     let clip = out.grid.bounds();
@@ -119,7 +133,6 @@ pub fn paint(scene: &Scene<'_>, roots: &[ViewId], cols: usize, rows: usize, top:
         out.grid.dim();
         out.hits.clear();
         out.scrollers.clear();
-        out.runs.clear();
         out.shown.clear();
         let (dx, ldy) = placement(scene, layer, cols, rows, dy);
         if let Some(n) = scene.kernel.node(layer) {
@@ -294,14 +307,14 @@ fn node(
     let content = content_cells(kernel, &n, dx, dy);
     let seen = rect.intersect(clip);
     if visible && seen.w > 0 && seen.h > 0 {
-        out.shown.push(id);
-    }
-    if matches!(
-        n.node_type,
-        NodeType::Pressable | NodeType::TextInput | NodeType::Control
-    ) || (visible && (scene.presses)(id))
-    {
-        out.hits.push((id, seen));
+        out.shown.push((id, seen));
+        if matches!(
+            n.node_type,
+            NodeType::Pressable | NodeType::TextInput | NodeType::Control
+        ) || (scene.presses)(id)
+        {
+            out.hits.push((CellPress::Node(id), seen));
+        }
     }
     if visible {
         match n.node_type {
@@ -599,26 +612,63 @@ fn border(
     }
 }
 
-/// The decoration a node draws with: its own, or the nearest ancestor's
-/// (CSS propagates `text-decoration` to descendants' text).
-fn decoration(kernel: &Kernel, id: ViewId) -> (bool, bool) {
-    let mut at = Some(id);
+/// Effective `text-decoration-line` for `node`, applying its `:focus-visible` look while focused.
+fn decoration_line(scene: &Scene<'_>, node: &NodeRef<'_>) -> TextDecorationLine {
+    if scene.focus == Some(node.id) && node.props.bool(PropId::Disabled) != Some(true) {
+        if let Some((_, look)) = node
+            .looks()
+            .iter()
+            .find(|(state, _)| *state == exact_kernel::LOOK_FOCUS_VISIBLE)
+        {
+            if look.mask.has(exact_kernel::StyleId::TextDecorationLine) {
+                return look.text_decoration_line;
+            }
+            if look.written.has(exact_kernel::StyleId::TextDecorationLine) {
+                return TextDecorationLine::None;
+            }
+        }
+    }
+    node.style.text_decoration_line
+}
+
+/// The decoration a node draws with: its own, or an in-flow non-atomic
+/// ancestor's (CSS Text Decoration 3 §2.1: out-of-flow boxes and atomic
+/// controls stop propagation from ancestors above them).
+fn decoration(scene: &Scene<'_>, id: ViewId) -> (bool, bool) {
+    let Some(start) = scene.kernel.node(id) else {
+        return (false, false);
+    };
+    let mut in_paragraph = start.node_type == NodeType::Text;
+    let mut at = Some(start);
     let (mut under, mut strike) = (false, false);
-    while let Some(id) = at {
-        let Some(node) = kernel.node(id) else { break };
-        match node.style.text_decoration_line {
+    while let Some(node) = at {
+        match decoration_line(scene, &node) {
             TextDecorationLine::Underline => under = true,
             TextDecorationLine::LineThrough => strike = true,
             TextDecorationLine::UnderlineLineThrough => (under, strike) = (true, true),
             TextDecorationLine::None => {}
         }
-        at = node.parent;
+        let parent = node.parent.and_then(|p| scene.kernel.node(p));
+        let leaving_paragraph = in_paragraph
+            && parent
+                .as_ref()
+                .is_none_or(|p| p.node_type != NodeType::Text);
+        let out_of_flow = node.layout_position().is_out_of_flow();
+        let atomic =
+            !in_paragraph && matches!(node.node_type, NodeType::Pressable | NodeType::Control);
+        if (leaving_paragraph || !in_paragraph) && (out_of_flow || atomic) {
+            break;
+        }
+        if leaving_paragraph {
+            in_paragraph = false;
+        }
+        at = parent;
     }
     (under, strike)
 }
 
 fn base_style(scene: &Scene<'_>, n: &NodeRef<'_>, current: ColorValue) -> Style {
-    let (underline, strike) = decoration(scene.kernel, n.id);
+    let (underline, strike) = decoration(scene, n.id);
     Style {
         fg: rgb(current.resolve(scene.dark)),
         underline,
@@ -706,7 +756,7 @@ fn run_paints(
             {
                 next.bg = Some(bg);
             }
-            match child.style.text_decoration_line {
+            match decoration_line(scene, &child) {
                 TextDecorationLine::Underline => next.underline = true,
                 TextDecorationLine::LineThrough => next.strike = true,
                 TextDecorationLine::UnderlineLineThrough => {
@@ -749,11 +799,12 @@ struct TextPaint<'a> {
 
 impl TextPaint<'_> {
     fn finish(&mut self) {
-        self.out.runs.extend(
-            self.reach
-                .take()
-                .map(|(id, r)| (id, r.intersect(self.clip))),
-        );
+        if let Some((id, rect)) = self.reach.take() {
+            let rect = rect.intersect(self.clip);
+            if rect.w > 0 && rect.h > 0 {
+                self.out.hits.push((CellPress::Run(id), rect));
+            }
+        }
     }
 
     fn glyph(&mut self, x: i32, y: i32, text: &str, cols: usize, run: usize) {
@@ -761,13 +812,13 @@ impl TextPaint<'_> {
         let style = paint.map_or_else(Style::default, |p| p.style);
         self.out.grid.put(x, y, text, cols, style, self.clip);
         // The run's own node, where it has one (not the paragraph's).
-        let leaf = paint.map(|p| &p.id).filter(|id| **id != self.owner);
+        let leaf = paint.map(|p| p.id).filter(|id| *id != self.owner);
         match (leaf, &mut self.reach) {
-            (Some(id), Some((at, r))) if at == id => r.w += cols as i32,
+            (Some(id), Some((at, r))) if *at == id => r.w += cols as i32,
             (Some(id), _) => {
-                self.out.runs.extend(self.reach.take());
+                self.finish();
                 self.reach = Some((
-                    *id,
+                    id,
                     CellRect {
                         x,
                         y,
@@ -776,7 +827,7 @@ impl TextPaint<'_> {
                     },
                 ));
             }
-            (None, _) => self.out.runs.extend(self.reach.take()),
+            (None, _) => self.finish(),
         }
     }
 }
@@ -935,7 +986,12 @@ fn field(
     clip: CellRect,
     current: ColorValue,
 ) {
-    let value = exact_kernel::control::bound_field_value(n.props);
+    let value = scene
+        .drafts
+        .get(&n.id)
+        .filter(|(key, _, bound)| *key == n.key && crate::keys::bound_at(n, bound))
+        .map(|(_, typed, _)| std::borrow::Cow::Borrowed(typed.as_str()))
+        .unwrap_or_else(|| exact_kernel::control::bound_field_value(n.props));
     let focused = scene.focus == Some(n.id);
     let multiline = n.props.str(PropId::SemanticTag) == Some("textarea");
     let mut style = base_style(scene, n, current);

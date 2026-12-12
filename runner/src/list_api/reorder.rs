@@ -223,7 +223,10 @@ impl ReorderGeometry {
         let mut r = exact_plan::bytes::Reader::new(bytes);
         let out = (|| -> Result<Self, exact_plan::PlanError> {
             if r.u32()? != 1 {
-                return Err(exact_plan::PlanError::BadCount(0));
+                return Err(exact_plan::PlanError::BadCount {
+                    table: "count",
+                    count: 0,
+                });
             }
             Ok(Self {
                 list: NodeKey {

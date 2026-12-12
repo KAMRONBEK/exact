@@ -32,10 +32,11 @@ impl<D: DataSource> Presenter<D> {
         )
     }
 
-    /// The value of the range `id` at viewport `x`: the point under the
-    /// thumb's centre, as the painter places it, stepped as HTML sanitizes a
-    /// range's value. `None` when `id` is no range or has no box.
-    pub(super) fn range_at(&self, id: ViewId, x: f32) -> Option<f64> {
+    /// The value of the range `id` at viewport point `(x, y)`: the point
+    /// under the thumb's centre, mapped through the box's inverse transform
+    /// onto its local track, stepped as HTML sanitizes a range's value. `None`
+    /// when `id` is no range, has no box, or has a singular transform.
+    pub(super) fn range_at(&self, id: ViewId, (x, y): (f32, f32)) -> Option<f64> {
         let node = self.host.kernel().node(id)?;
         if exact_kernel::ControlKind::of(node.node_type, node.props)
             != Some(exact_kernel::ControlKind::Range)
@@ -43,10 +44,12 @@ impl<D: DataSource> Presenter<D> {
             return None;
         }
         let range = exact_kernel::Range::of(node.props);
-        let (bx, _, bw, bh) = self.boxes.iter().find(|b| b.id == id)?.rect;
+        let b = self.boxes.iter().find(|b| b.id == id)?.for_hit();
+        let (lx, _) = b.local_point(x, y)?;
+        let (_, _, bw, bh) = b.scroll_rect();
         let d = crate::paint::control::range_thumb(&node, bw, bh);
         let t = if bw > d {
-            ((x - bx - d / 2.0) / (bw - d)).clamp(0.0, 1.0) as f64
+            ((lx - d / 2.0) / (bw - d)).clamp(0.0, 1.0) as f64
         } else {
             0.5
         };
@@ -60,7 +63,7 @@ impl<D: DataSource> Presenter<D> {
     /// A press on a range moves its thumb to the pointer (D7): the value
     /// there, `input` then `change`; a drag's lift, nothing more, since the
     /// drag set it. False when `id` is not a range.
-    pub(crate) fn press_range(&mut self, id: ViewId, x: f32) -> bool {
+    pub(crate) fn press_range(&mut self, id: ViewId, point: (f32, f32)) -> bool {
         let Some(node) = self.host.kernel().node(id) else {
             return false;
         };
@@ -72,7 +75,7 @@ impl<D: DataSource> Presenter<D> {
         if self.range_dragged(id) {
             return true;
         }
-        if let Some(value) = self.range_at(id, x) {
+        if let Some(value) = self.range_at(id, point) {
             if let Err(e) = self.set_control_value(id, &value.to_string()) {
                 self.host.log(format!("range: {e}"));
             }
@@ -92,7 +95,7 @@ impl<D: DataSource> Presenter<D> {
         }
         let Some(from) = self
             .range_value(id)
-            .filter(|_| self.range_at(id, x).is_some())
+            .filter(|_| self.range_at(id, (x, y)).is_some())
         else {
             return;
         };
@@ -103,7 +106,7 @@ impl<D: DataSource> Presenter<D> {
             following: false,
         });
         if !self.contact_is_direct() {
-            self.follow_range(x);
+            self.follow_range((x, y));
         }
     }
 
@@ -113,23 +116,32 @@ impl<D: DataSource> Presenter<D> {
             return false;
         };
         if !drag.following {
-            let (dx, dy) = (x - drag.origin.0, y - drag.origin.1);
+            let (key, origin) = (drag.key, drag.origin);
+            let (dx, dy) = (x - origin.0, y - origin.1);
             let slop = self.slop as f32;
             if dx.abs() <= slop && dy.abs() <= slop {
                 return true;
             }
-            // A finger that leaves along the other axis is the page's.
-            if dx.abs() < dy.abs() {
+            // A finger that leaves across the track is the page's. The slop
+            // is the screen's; the track's axis is the range's own, which a
+            // turned range runs down the screen.
+            let along = self.host.kernel().node_by_key(key).and_then(|n| {
+                let b = self.boxes.iter().find(|b| b.id == n.id)?;
+                let (x0, y0) = b.local_point(origin.0, origin.1)?;
+                let (x1, y1) = b.local_point(x, y)?;
+                Some((x1 - x0).abs() >= (y1 - y0).abs())
+            });
+            if along != Some(true) {
                 self.range_drag = None;
                 return false;
             }
         }
-        self.follow_range(x);
+        self.follow_range((x, y));
         true
     }
 
     /// The thumb to the pointer: an `input` where the value changes.
-    fn follow_range(&mut self, x: f32) {
+    fn follow_range(&mut self, point: (f32, f32)) {
         let Some(drag) = self.range_drag.as_mut() else {
             return;
         };
@@ -145,7 +157,7 @@ impl<D: DataSource> Presenter<D> {
             self.range_drag = None;
             return;
         };
-        let (Some(to), Some(now)) = (self.range_at(id, x), self.range_value(id)) else {
+        let (Some(to), Some(now)) = (self.range_at(id, point), self.range_value(id)) else {
             return;
         };
         if to != now {
@@ -182,6 +194,16 @@ impl<D: DataSource> Presenter<D> {
     pub(super) fn range_dragged(&self, id: ViewId) -> bool {
         self.range_drag.as_ref().is_some_and(|d| {
             d.following && self.host.kernel().node(id).is_some_and(|n| n.key == d.key)
+        })
+    }
+
+    /// Whether the active range contact moved past slop as a drag rather than
+    /// a stationary mouse click.
+    pub(super) fn range_drag_moved(&self, at: (f32, f32)) -> bool {
+        self.range_drag.as_ref().is_some_and(|d| {
+            d.following
+                && (self.contact_is_direct()
+                    || super::contact::crossing::Crossing::of(d.origin, &[at], self.slop).is_some())
         })
     }
 

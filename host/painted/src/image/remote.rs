@@ -41,15 +41,21 @@ pub(crate) fn without_query(link: &str) -> &str {
     &link[..link.find(['?', '#']).unwrap_or(link.len())]
 }
 
-/// `text` about source `source` with no link's query: the source, quoted
-/// whole (a space in it too), is first cut at its query and marked as one
-/// (`?…`), so what follows it in its word goes with it ([`without_queries`]).
+/// `text` about source `source` with no link's query, credentials, or `data:`
+/// payload: the source, quoted whole (a space in it too), is first replaced by
+/// its redacted form (`?…` kept when `source` carried a query so any trailing
+/// suffix in `text` is stripped by [`without_queries`]).
 pub(crate) fn redacted(text: &str, source: &str) -> String {
-    let cut = without_query(source);
-    if cut.len() == source.len() {
+    let cut = super::journal::journal_source(source);
+    if cut.as_ref() == source {
         return without_queries(text);
     }
-    without_queries(&text.replace(source, &format!("{cut}?\u{2026}")))
+    let replacement = if without_query(source).len() < source.len() {
+        std::borrow::Cow::Owned(format!("{cut}?\u{2026}"))
+    } else {
+        cut
+    };
+    without_queries(&text.replace(source, &replacement))
 }
 
 /// `text` with no query or fragment of any link in it: a CDN's links carry
@@ -524,8 +530,8 @@ impl Downloads {
     pub fn cached_bytes(&self) -> u64 {
         self.cache.lock().unwrap().bytes
     }
-    /// Whether `url`'s downloaded body is held in the cache.
-    pub(crate) fn holds(&self, url: &str) -> bool {
+    #[cfg(test)]
+    pub fn holds(&self, url: &str) -> bool {
         self.cache.lock().unwrap().entries.contains_key(url)
     }
     /// Forget `url`'s cached body if it is `body`, which no decode can use,
@@ -877,7 +883,7 @@ impl Downloads {
                     return Err(refused(if redirects > MAX_REDIRECTS {
                         "too many redirects".to_owned()
                     } else {
-                        format!("a redirect to {}", without_query(location))
+                        format!("a redirect to {}", super::journal::journal_source(location))
                     }));
                 };
                 url = next;
@@ -1137,13 +1143,23 @@ fn clean(url: &str) -> Option<url::Url> {
 /// (whose reader sets `XDG_CACHE_HOME` to the app's cache directory),
 /// `%LOCALAPPDATA%` on Windows (out of reach of the temporary directory's
 /// cleaners), the user's temporary directory on a Mac.
-fn spool_dir() -> Result<PathBuf, String> {
+pub(crate) fn spool_dir() -> Result<PathBuf, String> {
     // The directory and its held lock, once made; a failure is tried again
     // at the next spool.
     static DIR: Mutex<Option<(PathBuf, std::fs::File)>> = Mutex::new(None);
     let mut dir = DIR.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some((path, _)) = &*dir {
-        return Ok(path.clone());
+    if let Some((path, held)) = &mut *dir {
+        // Android may clear the cache under the process, file by file (this `.lock`, never
+        // written after it is made, among the oldest) or whole. A spool still there takes its
+        // lock again, so nothing in it is swept; one gone is made again.
+        let lock_path = path.join(".lock");
+        if lock_path.is_file() {
+            return Ok(path.clone());
+        }
+        if let Some(file) = lock_file(&lock_path).ok().filter(lock) {
+            *held = file;
+            return Ok(path.clone());
+        }
     }
     #[cfg(any(target_os = "linux", target_os = "android"))]
     let base = std::env::var_os("XDG_CACHE_HOME")

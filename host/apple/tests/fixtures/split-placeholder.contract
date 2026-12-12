@@ -1,0 +1,70 @@
+// LLP 1127 D17, LLP 1084.000 D3 & D4, LLP 1134:
+// - `navigationSplit="placeholder"` mounts in the empty detail column when expanded at root,
+//   hides when a detail route opens or when collapsed, and keeps controls inside it live.
+// - Semantic row disclosures (`rowDisclosure="semantic"`) hide in expanded split sidebars
+//   and return on collapse, while `disclosure="always"` and detail-list disclosures stay shown.
+// - A filter tablist under a sidebar header with search stays in the page with top edge-effect
+//   (no UIKit scope bar) so it neither overlaps rows nor blocks search collapse.
+routes nav
+  library "/"
+    book "/book/:id"
+
+component App
+  state query = ""
+  state filter = "all"
+  state items = ["a", "b"]
+  state picks = 0
+  action follow(url: string)
+    nav = top(nav).name == "book" and url.startsWith("/book/") ? replace(nav, url) : go(nav, url)
+  action back
+    nav = back(nav)
+  action setQuery(v: string)
+    query = v
+  action setFilter(f: string)
+    filter = f
+  action addItem
+    items = items.concat(["c"])
+  action chooseFirst
+    picks = picks + 1
+    nav = go(nav, path("book", "a"))
+  view
+    main navigationKey=`${top(nav).id}` navigationBack="back" navigate=follow testId="app" width="100%" height="100%"
+      for e in stack(nav) key=e.id
+        if e.name == "library"
+          column navigationKey=`${e.id}` navigationSplit="split" navigationScroll="books" testId="route-library" position="absolute" inset=0 display="flex" flex-direction="column"
+            header
+              text "Library" role="heading" aria-level=1
+              button press=addItem testId="add-item"
+                text "Add"
+              input type="search" value=query input=setQuery placeholder="Search" testId="search" width="100%"
+            row role="tablist" aria-label="Filter" testId="filter" margin="8px 16px" -exact-safe-area-bar="top edge-effect"
+              button role="tab" aria-selected=(filter == "all") press=setFilter("all") testId="filter-all" flex=1
+                text "All"
+              button role="tab" aria-selected=(filter == "reading") press=setFilter("reading") testId="filter-reading" flex=1
+                text "Reading"
+              button role="tab" aria-selected=(filter == "done") press=setFilter("done") testId="filter-done" flex=1
+                text "Done"
+            list id="books" testId="books" flex=1 min-height=0
+              for id in items key=id
+                link href=path("book", id) testId=`row-${id}` display="flex" align-items="center" gap=8 padding="12px 16px"
+                  text `Book ${id}` testId=`title-${id}` flex=1
+                  image "symbol:forward-chevron" testId=`chev-${id}`
+              link href=path("book", "always") testId="row-always" display="flex" align-items="center" gap=8 padding="12px 16px"
+                text "Always" flex=1
+                image "symbol:forward-chevron" disclosure="always" testId="chev-always"
+            column navigationSplit="placeholder" testId="placeholder" flex=1 align-items="center" justify-content="center" gap=8 padding=24
+              image "symbol:book" aria-hidden=true font="-exact-large-title" color="-exact-secondary-label"
+              text "No Book Selected" role="heading" aria-level=2 testId="placeholder-title"
+              text "Add or choose a book" color="-exact-secondary-label" testId="placeholder-message"
+              button press=chooseFirst testId="placeholder-choose"
+                text "Choose first"
+        if e.name == "book"
+          column navigationKey=`${e.id}` testId=`book-${e.params.id}` position="absolute" inset=0 display="flex" flex-direction="column"
+            header
+              text `Book ${e.params.id}` role="heading" aria-level=2
+            button id="back" press=back testId="back-book"
+              text "Back"
+            list testId="detail-list" flex=1 min-height=0
+              link href=path("book", "other") testId="detail-row" display="flex" align-items="center" gap=8 padding="12px 16px"
+                text "Related" flex=1
+                image "symbol:forward-chevron" testId="detail-chev"

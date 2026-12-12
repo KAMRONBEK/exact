@@ -1,10 +1,11 @@
 // `forma import css` (LLP 1153 D6.2): a stylesheet's custom properties written into app.forma between markers.
-// The subset it translates, each thing it refuses by name, each scheme's value by CSS's cascade, an author's tokens
-// kept outside the markers, a second import rewriting only its block, and one that would leave the author's tokens
-// refused writing nothing. Runs the debug compiler the lane builds, as forma-dtcg.test.mjs does.
+// The subset it translates, each thing it refuses by name (leaving app.forma unchanged and creating no file when
+// absent), each scheme's value by CSS's cascade, an author's tokens kept outside the markers, a second import
+// rewriting only its block, and one that would leave the author's tokens refused writing nothing. Runs the debug
+// compiler the lane builds, as forma-dtcg.test.mjs does.
 import { expect, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 
@@ -18,7 +19,14 @@ function imported(files, again = []) {
     const run = (written) => {
       for (const [name, text] of Object.entries(written)) writeFileSync(resolve(dir, name), text);
       const r = spawnSync(compiler, ['forma', 'import', 'css', 'tokens.css', '--app', '.'], { cwd: dir, encoding: 'utf8' });
-      return { status: r.status, out: `${r.stdout}${r.stderr}`, design: readFileSync(resolve(dir, 'app.forma'), 'utf8') };
+      const formaPath = resolve(dir, 'app.forma');
+      return {
+        status: r.status,
+        stdout: r.stdout,
+        stderr: r.stderr,
+        out: `${r.stdout}${r.stderr}`,
+        design: existsSync(formaPath) ? readFileSync(formaPath, 'utf8') : null,
+      };
     };
     return [run(files), ...again.map(run)];
   } finally { rmSync(dir, { recursive: true, force: true }); }
@@ -85,7 +93,7 @@ test('the report gives each token its kind and names the role it overrides', () 
   ]);
 });
 
-test('each thing outside the subset is refused by name, and nothing is written for it', () => {
+test('each thing outside the subset is refused by name, and nothing is written', () => {
   const [r] = imported({ 'tokens.css': `:root {
   --ink: #111111;
   --h: 220;
@@ -103,6 +111,8 @@ test('each thing outside the subset is refused by name, and nothing is written f
 @media (min-width: 600px) { :root { --ink: #222222; } }
 ` });
   expect(r.status).toBe(1);
+  expect(r.stdout).toBe('');
+  expect(r.stderr).toContain('nothing written');
   const refused = r.out.split('\n').filter((l) => l.startsWith('  refused ')).map((l) => l.slice('  refused '.length));
   const why = (name) => refused.filter((l) => l.startsWith(`${name}: `)).join('\n');
   expect(why('--ink')).toContain('`.dark` is a scope the page switches');
@@ -119,9 +129,10 @@ test('each thing outside the subset is refused by name, and nothing is written f
   // The evaluator types it and the compiler refuses it: `link` is drawn in the app's tint.
   expect(why('--link')).toContain('`link = ink`: [lower-');
   expect(why('--only-dark')).toContain('declared only under `prefers-color-scheme: dark`');
-  // What translates is written, a number among it, and nothing refused is.
-  expect(r.design).toContain('  ink = #111111  scheme=fixed\n  h = 220\n  // forma:end');
-  for (const name of ['brand', 'grid', '1x', 'orphan', 'only-dark', 'link', 'edge', '-ink']) expect(r.design).not.toContain(`${name} =`);
+  // Any refusal writes nothing and creates no design file.
+  expect(r.design).toBeNull();
+  expect(r.out).not.toContain('scheme=fixed');
+  expect(r.out).not.toContain('no dark value in the stylesheet');
 });
 
 // A colour with no dark value is one colour in both schemes in CSS, so it is written `scheme=fixed` and the build does
@@ -169,33 +180,41 @@ theme
   ink = #000000
   card = light-dark(paper, #1c1c1e)
 `;
-  const [first, second, third] = imported(
+  const [first, second, third, fourth] = imported(
     { 'app.forma': design, 'tokens.css': ':root { --ink: #111111; --paper: #ffffff; --line: #dddddd; }\n' },
     [
+      { 'tokens.css': ':root { --paper: #ffffff; --line: #dddddd; }\n' },
       { 'tokens.css': ':root { --paper: #fafafa; --rule: var(--line2); --line2: #cccccc; }\n' },
       { 'tokens.css': ':root { --rule: var(--line2); --line2: #cccccc; }\n' },
     ],
   );
-  // The author's `ink` stays theirs; the stylesheet's is refused, and `card` reads the imported `paper`.
+  // The author's `ink` stays theirs; refusing `--ink` leaves app.forma unchanged.
   expect(first.status).toBe(1);
+  expect(first.stdout).toBe('');
   expect(first.out).toContain('refused --ink: the design declares `ink` outside the import\'s markers');
-  expect(first.design).toBe(`${design}  // forma:import tokens.css
+  expect(first.out).toContain('nothing written');
+  expect(first.design).toBe(design);
+  // Without `--ink`, the import succeeds and `card` reads the imported `paper`.
+  expect(second.status).toBe(0);
+  expect(second.design).toBe(`${design}  // forma:import tokens.css
   paper = #ffffff  scheme=fixed
   line = #dddddd  scheme=fixed
   // forma:end
 `);
-  expect(second.status).toBe(0);
-  expect(second.design).toBe(`${design}  // forma:import tokens.css
+  // A later import rewrites only its marker block.
+  expect(third.status).toBe(0);
+  expect(third.design).toBe(`${design}  // forma:import tokens.css
   paper = #fafafa  scheme=fixed
   rule = line2
   line2 = #cccccc  scheme=fixed
   // forma:end
 `);
   // Without `--paper`, the author's `card` would name no token: the file is left as it was.
-  expect(third.status).toBe(1);
-  expect(third.out).toContain("is refused outside the import's markers, so it is left as it was");
-  expect(third.out).toMatch(/app\.forma:\d+:\d+: .*`paper`/);
-  expect(third.design).toBe(second.design);
+  expect(fourth.status).toBe(1);
+  expect(fourth.stdout).toBe('');
+  expect(fourth.out).toContain("is refused outside the import's markers, so it is left as it was");
+  expect(fourth.out).toMatch(/app\.forma:\d+:\d+: .*`paper`/);
+  expect(fourth.design).toBe(third.design);
 });
 
 const SCOPE_HINT =
@@ -205,29 +224,32 @@ function hintLines(out) {
   return out.split('\n').filter((line) => line === SCOPE_HINT);
 }
 
-test('a scope refusal prints one fixed scoped-theme sentence once after the refusals', () => {
-  // Unlayered :root + .dark (the issue's reproduction): written design and exit code stay main's,
-  // and the refusal list ends with the fixed hint printed once (not once per refused declaration).
-  const [shadcnInline] = imported({
-    'tokens.css': `:root { --background: white; --foreground: #111; --primary: #222; --radius: 8px; }
+test('a scope refusal prints one fixed scoped-theme sentence once after the refusals and writes nothing', () => {
+  // Unlayered :root + .dark (the issue's reproduction): exits 1, creates no file when absent,
+  // emits no scheme=fixed / "no dark value" note, and ends with the fixed hint printed once.
+  const shadcnCss = `:root { --background: white; --foreground: #111; --primary: #222; --radius: 8px; }
 .dark { --background: black; --foreground: #eee; --primary: #ddd; }
-`,
-  });
+`;
+  const [shadcnInline] = imported({ 'tokens.css': shadcnCss });
   expect(shadcnInline.status).toBe(1);
-  expect(shadcnInline.design).toBe(`forma app
-
-theme
-  // forma:import tokens.css
-  background = white  scheme=fixed
-  foreground = #111  scheme=fixed
-  primary = #222  scheme=fixed
-  radius = 8px
-  // forma:end
-`);
+  expect(shadcnInline.stdout).toBe('');
+  expect(shadcnInline.stderr).toContain('nothing written');
+  expect(shadcnInline.out).not.toContain('scheme=fixed');
+  expect(shadcnInline.out).not.toContain('no dark value in the stylesheet');
+  expect(shadcnInline.design).toBeNull();
   expect(hintLines(shadcnInline.out)).toHaveLength(1);
   expect(shadcnInline.out.trimEnd().endsWith(SCOPE_HINT)).toBe(true);
 
-  // Every scoped CSS fixture in forma/tests/import/ triggers the fixed hint once.
+  // With an existing app.forma, a :root + .dark refusal leaves it byte-for-byte unchanged.
+  const priorDesign = 'forma shop\n\ntheme\n  brand = #c8102e  scheme=fixed\n';
+  const [shadcnExisting] = imported({ 'app.forma': priorDesign, 'tokens.css': shadcnCss });
+  expect(shadcnExisting.status).toBe(1);
+  expect(shadcnExisting.stdout).toBe('');
+  expect(shadcnExisting.design).toBe(priorDesign);
+  expect(hintLines(shadcnExisting.out)).toHaveLength(1);
+  expect(shadcnExisting.out.trimEnd().endsWith(SCOPE_HINT)).toBe(true);
+
+  // Every scoped CSS fixture in forma/tests/import/ writes nothing and triggers the fixed hint once.
   for (const fixture of [
     'shadcn-neutral.css',
     'shadcn-blue.css',
@@ -238,11 +260,13 @@ theme
     const css = readFileSync(resolve(ROOT, 'forma/tests/import', fixture), 'utf8');
     const [r] = imported({ 'tokens.css': css });
     expect(r.status).toBe(1);
+    expect(r.stdout).toBe('');
+    expect(r.design).toBeNull();
     expect(hintLines(r.out)).toHaveLength(1);
     expect(r.out.trimEnd().endsWith(SCOPE_HINT)).toBe(true);
   }
 
-  // Selector, layer, and at-rule refusals each print the fixed hint once.
+  // Selector, layer, and at-rule refusals each write nothing and print the fixed hint once.
   for (const css of [
     ':root { --ink: white }\n[data-theme="dark"] { --ink: black }\n',
     '@layer base { :root { --ink: white } }\n',
@@ -253,11 +277,13 @@ theme
   ]) {
     const [r] = imported({ 'tokens.css': css });
     expect(r.status).toBe(1);
+    expect(r.stdout).toBe('');
+    expect(r.design).toBeNull();
     expect(hintLines(r.out)).toHaveLength(1);
     expect(r.out.trimEnd().endsWith(SCOPE_HINT)).toBe(true);
   }
 
-  // Outside-marker refusal alongside a scoped refusal still leaves app.forma untouched and prints the hint once.
+  // Outside-marker refusal alongside a scoped refusal leaves app.forma untouched and prints the hint once.
   const existing = `forma shop
 
 theme
@@ -271,9 +297,11 @@ theme
     'tokens.css': ':root { --ink: #111; }\n.dark { --ink: #eee; }\n',
   });
   expect(leftAlone.status).toBe(1);
+  expect(leftAlone.stdout).toBe('');
   expect(leftAlone.design).toBe(existing);
   expect(leftAlone.out).toContain("is refused outside the import's markers, so it is left as it was");
   expect(hintLines(leftAlone.out)).toHaveLength(1);
+  expect(leftAlone.out.trimEnd().endsWith(SCOPE_HINT)).toBe(true);
 });
 
 test('non-scope refusals and empty ignored blocks do not print the scoped-theme hint', () => {
@@ -285,8 +313,9 @@ test('non-scope refusals and empty ignored blocks do not print the scoped-theme 
   expect(emptyDark.status).toBe(0);
   expect(hintLines(emptyDark.out)).toHaveLength(0);
 
+  const existing = 'forma app\n\ntheme\n  taken = #000000  scheme=fixed\n';
   const [nonScope] = imported({
-    'app.forma': 'forma app\n\ntheme\n  taken = #000000  scheme=fixed\n',
+    'app.forma': existing,
     'tokens.css': `:root {
   --taken: #111111;
   --1x: 4px;
@@ -298,6 +327,8 @@ test('non-scope refusals and empty ignored blocks do not print the scoped-theme 
 `,
   });
   expect(nonScope.status).toBe(1);
+  expect(nonScope.stdout).toBe('');
+  expect(nonScope.design).toBe(existing);
   expect(nonScope.out).toContain('refused --taken:');
   expect(nonScope.out).toContain('refused --only-dark:');
   expect(hintLines(nonScope.out)).toHaveLength(0);

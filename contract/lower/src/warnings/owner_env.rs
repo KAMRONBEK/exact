@@ -9,7 +9,7 @@ use crate::tags::{attr_valued, AttrTarget};
 use crate::LowerError;
 use contract_checking::Visit;
 use contract_syntax::{media::base_attr, Attr, Expr, StyleDecl};
-use exact_kernel::style::env::{owner_text, LOCAL_PREFIX};
+use exact_kernel::style::env::owner_text;
 use std::collections::BTreeSet;
 
 /// Warns once per literal row that reads the window's safe area in a route,
@@ -80,9 +80,7 @@ fn warn(row: &Attr, seen: &mut BTreeSet<(u32, u32, u32)>, out: &mut Vec<LowerErr
         attr_valued(name, &row.value),
         Some(AttrTarget::Styles(_) | AttrTarget::Flex | AttrTarget::Shorthand)
     );
-    // A row that sets the owner's own inset reads the window's on purpose, and the rewrite of one
-    // that reads its own edge would read itself, a cycle the kernel ignores.
-    if !style || name.starts_with(LOCAL_PREFIX) {
+    if !style {
         return;
     }
     let Some(owned) = owner_text(value) else {

@@ -1,6 +1,7 @@
 // #223: a system tab bar under a `viewport-fit="cover"` root, whose routes
-// keep the bar's cover. `home`'s last in-flow child is a scroller with nothing
-// under it, drawn on under the bar (PageEdgesIOSTests). `shape` picks a variant:
+// lay out in their content roots, clear of the bar (LLP 1123 D3). `home`'s last
+// in-flow child is a scroller with nothing under it, which reaches under the
+// bar (D13, PageEdgesIOSTests). `shape` picks a variant:
 // `bare` (the issue's), `padded` (the route padded by env(safe-area-inset-bottom)),
 // `footer` (a caption under the scroller: no band), `short` (content that fits),
 // `list` (a virtualized list), `titled` (a large title, and a line over the

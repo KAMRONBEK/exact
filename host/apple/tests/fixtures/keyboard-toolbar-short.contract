@@ -1,0 +1,28 @@
+// KeyboardToolbarOwnerIOSTests' short transcripts (LLP 1123 D7, D14; LLP 1008 §9.1): the route of
+// `keyboard-toolbar.contract` with rows shorter than its port, which the keys' lift pushes past the port's
+// end, and, after `fewer`, rows the lift leaves inside it. The transcript hears its scroll events.
+routes nav
+  home "/"
+
+component App
+  state text = ""
+  state count = 7
+  state ports = ""
+  action edit(v: string)
+    text = v
+  action fewer
+    count = 2
+  action scrolled(scrollLeft: number, scrollTop: number, e: ScrollEvent)
+    ports = `${ports} ${round(e.clientHeight)}`
+  view
+    main navigationKey=`${top(nav).id}` interactive-widget="overlays-content" width="100%" height="100%"
+      for e in stack(nav) key=e.id
+        column navigationKey=`${e.id}` navigationBar="none" position="absolute" inset=0 display="flex" flex-direction="column"
+          scroll testId="transcript" scrollFollowEnd=true flex=1 min-height=0 scroll=scrolled
+            column testId="rows" padding=12 gap=8
+              for i in range(count) key=i
+                text `Row ${i}` height=60
+          row role="toolbar" toolbarPlacement="keyboard" aria-label="Compose" padding="8px 16px" gap=8 flex-shrink=0 background-color="-exact-secondary-grouped-background" testId="composer"
+            input value=text input=edit placeholder="Message" aria-label="Message" testId="message" flex=1
+            button press=fewer testId="fewer"
+              text "Fewer"

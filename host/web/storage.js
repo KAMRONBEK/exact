@@ -1,6 +1,6 @@
 // Storage completions belong to an answer checkpoint, not an arbitrary browser
 // microtask. @ref LLP 1027 D10: host work returns through the data seam.
-import { knownFolderPath } from './grant-admission.js';
+import { hasGrant, knownFolderPath } from './grant-admission.js';
 import { agentReads, agentStorageRefusal, directories, emptyRead, storageKey } from './storage-environment.js';
 import { loadOnce } from './load-once.js';
 
@@ -151,19 +151,45 @@ export function createStorage(win, admitted, scope, key = storageKey(admitted.ap
     ? Promise.reject(error({message:'storage: the documents the person chose live in the page; a worker-placed module cannot reach them (placement main reaches them)', code:'unsupported'}))
     : rawThen.call(rawThen.call(import('./documents-glue.js'), () => globalThis.exact.documents.keeping(admitted.appId, admitted.grantSet)), () => globalThis.exact.documents.files(admitted.grantSet))), undefined, rawThen);
   const files = {directories};
-  for (const method of ['readFile','writeFile','atomicWriteFile','appendFile','readdir','mkdir','rm','stat','rename','copyFile','realpath']) {
+  for (const method of ['readFile','readRange','writeFile','atomicWriteFile','appendFile','readdir','mkdir','rm','stat','rename','copyFile','realpath']) {
     files[method] = (...args) => {
       // Snapshot input bytes before the caller can mutate its buffers.
       let captured;
       try { captured = structuredClone(args); } catch (e) { return failed(e); }
+      if (method === 'readRange') {
+        // The prelude flattens `{ expect }` to `(modifiedMs, size)` for JSI;
+        // direct callers may pass an options object.
+        const opts = typeof captured[3] === 'number'
+          ? { expect: { modifiedMs: captured[3], size: captured[4] } }
+          : captured[3];
+        captured = opts === undefined ? captured.slice(0, 3) : [captured[0], captured[1], captured[2], opts];
+      }
       if (captured.slice(0, /^(rename|copyFile)$/.test(method) ? 2 : 1).some(knownFolderPath)) return failed(Object.assign(new Error('NotSupportedError: well-known folders are unavailable on this host'), { name: 'NotSupportedError', code: 'failed' }));
+      // With no storage grant a range read is denied before its path is checked, as on the JS target (ts-data.js
+      // `hasStorageGrant`).
+      if (method === 'readRange' && !['fs-read', 'fs-write', 'sqlite-open'].some(kind => hasGrant(admitted.grantSet, kind))) return failed(Object.assign(new Error('denied: fs.readRange'), { kind: 'Unavailable', code: 'denied' }));
       // A document copied into an app file needs both (documents-glue.js `copyFile`).
       if (method === 'copyFile' && typeof captured[0] === 'string' && captured[0].startsWith('doc:/') && typeof captured[1] === 'string' && captured[1].startsWith('app:/'))
         return enqueue(async active => { await documentFiles(); const backend = await fileSystem(); active(); return globalThis.exact.documents.copyFile(captured[0], captured[1], admitted.grantSet, backend); }, clone, () => {}, true, method);
       if (captured.slice(0, 2).some(p => typeof p === 'string' && p.startsWith('doc:/')))
         return enqueue(async active => { const backend = await documentFiles(); active(); return backend[method](...captured); }, clone, () => {}, false);
       // A refused read answers as an empty store would, in its answer's turn (storage-environment.js `emptyRead`).
-      if (key == null && agentReads.includes(method)) return enqueue(() => { tellAgent(); return emptyRead(method, captured[0]); }, clone, () => {}, false);
+      // For `readRange`, enforce argument validation, grant admission, and the byte limit before empty-store ENOENT.
+      if (key == null && agentReads.includes(method)) return enqueue(async active => {
+        let target = captured[0];
+        if (method === 'readRange') {
+          const [{ authorize }, { READ_BYTES, RESULT_LIMIT, parseReadRange }] = await Promise.all([
+            import('./storage-fs.js'),
+            import('./storage-environment.js'),
+          ]);
+          active();
+          const spec = parseReadRange(captured[1], captured[2], captured[3]);
+          target = authorize(admitted.grantSet, 'fs.read', captured[0]);
+          if (spec.length > READ_BYTES) throw Object.assign(new Error(RESULT_LIMIT), { kind: 'Unavailable', code: 'failed' });
+        }
+        tellAgent();
+        return emptyRead(method, target);
+      }, clone, () => {}, false);
       return enqueue(async active => { const backend = await fileSystem(); active(); return backend[method](...captured); }, clone, () => {}, true, method);
     };
   }

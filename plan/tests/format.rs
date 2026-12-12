@@ -5,8 +5,8 @@ use exact_plan::asm::Asm;
 use exact_plan::builder::{Face, PlanBuilder};
 use exact_plan::bytes::Reader;
 use exact_plan::{
-    BindingKind, BindingsRow, Code, CodeError, EventKind, Opcode, Plan, PlanError, RegionKind,
-    StackMemberKind, Stdlib, TypeKind, Value, FORMAT_DIGEST, HOST_FONT_STACK,
+    BindingKind, BindingsRow, Code, CodeError, EventKind, MutationMode, Opcode, Plan, PlanError,
+    RegionKind, StackMemberKind, Stdlib, TypeKind, Value, FORMAT_DIGEST, HOST_FONT_STACK,
 };
 
 /// A small but complete plan: a counter slot, a derive, a resource, an
@@ -645,11 +645,19 @@ fn a_mutations_then_signature_matches_its_captures_and_reply() {
     wrong_arity.mutations[0].then_args.len = 0;
     let mut no_reply_flag = valid.clone();
     no_reply_flag.mutations[0].then_reply = false;
+    let mut parallel_reply = valid.clone();
+    parallel_reply.mutations[0].mode = MutationMode::Parallel;
+    let mut parallel_plain = parallel_reply.clone();
+    parallel_plain.mutations[0].then = Some(no_params);
+    parallel_plain.mutations[0].then_args.len = 0;
+    parallel_plain.mutations[0].then_reply = false;
     let mut wrong_type = valid;
     wrong_type.params[1].ty = string;
     for (bad, field) in [
         (wrong_arity, "then"),
         (no_reply_flag, "then"),
+        (parallel_reply, "then"),
+        (parallel_plain, "then"),
         (wrong_type, "then_reply"),
     ] {
         assert_eq!(
@@ -744,8 +752,12 @@ fn values_round_trip_and_conform_to_shapes() {
         Err(PlanError::ValueTooDeep)
     );
     let mut r = Reader::new(&[6, 0xff, 0xff, 0xff, 0x7f]);
-    assert!(
-        matches!(Value::decode(&mut r), Err(PlanError::BadCount(_))),
+    assert_eq!(
+        Value::decode(&mut r),
+        Err(PlanError::BadCount {
+            table: "value_items",
+            count: 0x7fff_ffff,
+        }),
         "a huge count is refused before allocation"
     );
 }
@@ -880,9 +892,38 @@ fn a_huge_announced_count_reserves_little_before_it_is_refused() {
     // (count > remaining), and never reserved 16M entries first.
     let plan = sample();
     let mut bytes = plan.encode();
-    // The strings count sits right after the 60-byte header.
-    bytes[60..64].copy_from_slice(&(1u32 << 24).to_le_bytes());
-    assert!(matches!(Plan::decode(&bytes), Err(PlanError::BadCount(_))));
+    let strings_pos = strings_count_offset(&bytes);
+    bytes[strings_pos..strings_pos + 4].copy_from_slice(&(1u32 << 24).to_le_bytes());
+    let err = Plan::decode(&bytes).unwrap_err();
+    assert_eq!(
+        err,
+        PlanError::BadCount {
+            table: "strings",
+            count: 1 << 24,
+        }
+    );
+    assert_eq!(
+        err.to_string(),
+        "the plan's string pool announces 16,777,216 entries, exceeding the remaining input bytes"
+    );
+}
+
+fn strings_count_offset(bytes: &[u8]) -> usize {
+    let mut r = Reader::new(bytes);
+    let _ = r.bytes(32).unwrap();
+    let _ = r.string().unwrap(); // app_id
+    for _ in 0..3 {
+        let _ = r.u32().unwrap(); // router, locale, format
+    }
+    let _ = (
+        r.string().unwrap(), // snapshot_entry
+        r.string().unwrap(), // surface
+        r.u32().unwrap(),    // snapshot_refresh
+        r.string().unwrap(), // routes_external
+        r.u32().unwrap(),    // routes_external_fallback
+        r.string().unwrap(), // lang
+    );
+    r.position()
 }
 
 #[test]
@@ -899,8 +940,77 @@ fn a_count_is_bounded_by_max_count_and_the_bytes_left() {
     assert_eq!(at(MAX_COUNT), Ok(MAX_COUNT));
     assert_eq!(
         at(MAX_COUNT + 1),
-        Err(PlanError::BadCount(MAX_COUNT as u32 + 1))
+        Err(PlanError::BadCount {
+            table: "count",
+            count: MAX_COUNT + 1,
+        })
     );
+}
+
+#[test]
+fn validate_and_decode_name_each_over_limit_pool_header_and_table() {
+    use exact_plan::bytes::MAX_COUNT;
+    let over = MAX_COUNT + 1;
+    let mut bad = sample();
+    bad.data = std::borrow::Cow::Owned(vec![0u8; over]);
+    assert_eq!(
+        bad.validate(),
+        Err(PlanError::BadCount {
+            table: "data",
+            count: over
+        })
+    );
+
+    let mut bad = sample();
+    bad.strings.push("a".repeat(over));
+    assert_eq!(
+        bad.validate(),
+        Err(PlanError::BadCount {
+            table: "string",
+            count: over
+        })
+    );
+
+    let mut bad = sample();
+    bad.app_id = "a".repeat(over);
+    assert_eq!(
+        bad.validate(),
+        Err(PlanError::BadCount {
+            table: "header.app_id",
+            count: over
+        })
+    );
+
+    // Walk an empty plan's wire layout to overwrite each count field past MAX_COUNT.
+    let base = PlanBuilder::new(0, 0).finish().unwrap().encode();
+    let app_id_pos = 32;
+    let strings_pos = strings_count_offset(&base);
+    let mut r = Reader::new(&base[strings_pos..]);
+    for _ in 0..r.count().unwrap() {
+        let _ = r.string().unwrap();
+    }
+    let code_pos = strings_pos + r.position();
+    let n = r.count().unwrap();
+    let _ = r.bytes(n).unwrap();
+    let data_pos = strings_pos + r.position();
+    let n = r.count().unwrap();
+    let _ = r.bytes(n).unwrap();
+    let types_pos = strings_pos + r.position();
+
+    for (pos, table) in [
+        (app_id_pos, "header.app_id"),
+        (strings_pos, "strings"),
+        (code_pos, "code"),
+        (data_pos, "data"),
+        (types_pos, "types"),
+    ] {
+        let mut wire = base.clone();
+        wire[pos..pos + 4].copy_from_slice(&(over as u32).to_le_bytes());
+        assert_eq!(
+            Plan::decode(&wire),
+            Err(PlanError::BadCount { table, count: over })
+        );
+    }
 }
 
 // @ref LLP 1038 D2/D3/D5 — new rows, header link, cache key, and typed roster.
@@ -1029,6 +1139,9 @@ fn router_format_round_trips_and_checks_semantic_links() {
         ("endsWith", vec!["string", "string"], "bool"),
         ("cbrt", vec!["number"], "number"),
         ("atan2", vec!["number", "number"], "number"),
+        ("foldAccents", vec!["string"], "string"),
+        ("sqrt", vec!["number"], "number"),
+        ("exp", vec!["number"], "number"),
     ] {
         let f = Stdlib::from_name(name).unwrap();
         assert_eq!(f.params(), params);

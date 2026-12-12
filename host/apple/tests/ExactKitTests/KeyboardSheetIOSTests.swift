@@ -36,9 +36,9 @@ final class KeyboardSheetIOSTests: XCTestCase {
         return try XCTUnwrap((state["resources"] as? [String: Any])?["viewport"] as? [String: Any])
     }
 
-    private func fixture(_ scene: UIWindowScene, ownerLayout: Bool = false) throws -> ExactSession {
+    private func fixture(_ scene: UIWindowScene) throws -> ExactSession {
         let path = try XCTUnwrap(ProcessInfo.processInfo.environment["EXACT_KEYBOARD_SHEET_PLAN"], "build.mjs --test --ios compiles keyboard-sheet.contract")
-        let session = ExactApp.shared.makeSession(label: "keyboard-sheet", ownerLayout: ownerLayout)
+        let session = ExactApp.shared.makeSession(label: "keyboard-sheet")
         self.session = session
         let view = ExactView(session: session)
         let host = UIViewController()
@@ -63,13 +63,13 @@ final class KeyboardSheetIOSTests: XCTestCase {
         try toolbarSitsOnTheKeys(try fixture(scene))
     }
 
-    /// Under the owner layout the sheet's block stays its controller's bounds and the kernel clears the keyboard's
+    /// The sheet's block stays its controller's bounds and the kernel clears the keyboard's
     /// occupancy from it, which covers the bottom band (LLP 1123 D3, D7): the toolbar still sits on the keys.
-    func testUnderTheOwnerLayoutASheetsKeyboardToolbarSitsOnTheKeys() throws {
+    func testASheetsKeyboardToolbarSitsOnTheKeys() throws {
         guard let scene = hostedWindowScene() else {
             throw missing("scene", "a sheet and the system keyboard need the hosted app's window scene")
         }
-        try toolbarSitsOnTheKeys(try fixture(scene, ownerLayout: true))
+        try toolbarSitsOnTheKeys(try fixture(scene))
     }
 
     private func toolbarSitsOnTheKeys(_ session: ExactSession) throws {
@@ -150,9 +150,10 @@ final class KeyboardSheetIOSTests: XCTestCase {
         XCTAssertTrue(risen, "the keyboard rose while the sheet was being presented")
         XCTAssertGreaterThan(frames, 0, "frames were drawn while the sheet slid up")
         let sheet = try XCTUnwrap(p.modalHost.coordinateView), route = try XCTUnwrap(p.modalHost.routes.last?.node)
+        // The route's native view reaches past the keys to the sheet's edge (LLP 1123 D13)
         until("then the route ends at the keys") {
             guard let top = p.keyboardTop else { return false }
-            return abs(route.convert(route.bounds, to: nil).maxY - top) < 1
+            return abs(route.convert(route.laidOutBox, to: nil).maxY - top) < 1
         }
         let laid = Dictionary(p.views.values.filter { $0.window != nil }.map { ($0.id, $0.convert(CGPoint.zero, to: sheet)) }) { a, _ in a }
         let off = drawn.compactMap { d in laid[d.id].map { (d, max(abs(d.at.x - $0.x), abs(d.at.y - $0.y))) } }.max { $0.1 < $1.1 }
@@ -165,8 +166,8 @@ final class KeyboardSheetIOSTests: XCTestCase {
 
     /// A grouped list in a sheet reaches across the sheet's side clearance to its edge, as UIKit lays its own list over
     /// the whole sheet, so its vertical indicator lies at the sheet's edge: on an iPhone Duo, outside the vertical bar's
-    /// strip (`GroupedListView.sideReach`, from the list's controller view's safe area, not the window's). Where nothing
-    /// clears the list's side, it keeps its box.
+    /// strip (from the kernel's D13 reach over the presented route's side band, not the window's). Where nothing clears
+    /// the list's side, it keeps its box.
     func testASheetsGroupedListReachesTheSheetsSideClearance() throws {
         guard let scene = hostedWindowScene() else {
             throw missing("scene", "a sheet's side clearance is its window scene's safe area")
@@ -179,12 +180,11 @@ final class KeyboardSheetIOSTests: XCTestCase {
         until("the presentation lands") { !owner.isBeingPresented }
         let list = try XCTUnwrap(p.views.values.first { $0.props["id"] == "form-list" })
         let collection = try XCTUnwrap(sequence(first: list.subviews, next: { $0.flatMap(\.subviews).nilIfEmpty }).joined().first { $0 is UICollectionView } as? UICollectionView)
-        // The presented route's own controller, from the modal stack, and the phone from the window, apart from the
-        // lookup `sideReach` makes
+        // The presented route's own controller, from the modal stack, to verify the list's reach against its container
         let route = try XCTUnwrap(p.modalHost.routes.last?.node)
         let container = try XCTUnwrap(session.presenter.navigationHost.controllers[route.id]?.view)
         XCTAssertTrue(list.isDescendant(of: container), "the list lies in the presented route's view")
-        let side = container.safeAreaInsets.right, box = list.convert(list.bounds, to: container).maxX
+        let side = container.safeAreaInsets.right, box = list.convert(list.laidOutBox, to: container).maxX
         let reached = try XCTUnwrap(collection.superview).convert(collection.frame, to: container).maxX
         if try XCTUnwrap(window).traitCollection.placesVerticalBar {
             // On an iPhone Duo the case is the one this tests: the list's edge meets the sheet's clearance of the strip
@@ -252,6 +252,44 @@ final class KeyboardSheetIOSTests: XCTestCase {
         until("the dialog's entry ends") { p.dialogHost.top == nil }
         XCTAssertEqual(scroller.keyboardDismissMode, UIScrollView.KeyboardDismissMode.none, "given back: UIKit's")
         XCTAssertFalse(dialog.pageScroller === scroller, "it no longer scrolls for the dialog")
+    }
+
+    /// Swiping down a route sheet or a dialog sheet dismisses the keyboard when the swipe starts, rather than leaving
+    /// it over the page after the sheet has gone.
+    func testASheetSwipedDownTakesTheKeyboardWithIt() throws {
+        guard let scene = hostedWindowScene() else {
+            throw missing("scene", "a sheet and the system keyboard need the hosted app's window scene")
+        }
+        let session = try fixture(scene)
+        let p = session.presenter
+        p.press(try XCTUnwrap(named("open")).id)
+        until("the sheet is presented") { self.named("name")?.field?.window != nil && p.modalHost.coordinateView != nil }
+        let route = try XCTUnwrap(p.modalHost.owner?.presentationController)
+        try swipeTakesTheKeyboard(try XCTUnwrap(named("name")?.field)) { p.modalHost.presentationControllerWillDismiss(route) }
+        // The swipe finishes: UIKit dismisses the sheet, then tells its delegate.
+        route.presentingViewController.dismiss(animated: false)
+        p.modalHost.presentationControllerDidDismiss(route)
+        until("the sheet has gone") { p.modalHost.owner == nil && self.named("open-note")?.window != nil }
+
+        p.press(try XCTUnwrap(named("open-note")).id)
+        until("the dialog sheet is presented") { self.named("note")?.field?.window != nil && p.dialogHost.top != nil }
+        var presented: UIViewController = try XCTUnwrap(p.dialogHost.top)
+        while let parent = presented.parent { presented = parent }
+        let dialog = try XCTUnwrap(presented.presentationController), sheets = try XCTUnwrap(p.dialogHost as? DialogSheets)
+        try swipeTakesTheKeyboard(try XCTUnwrap(named("note")?.field)) { sheets.presentationControllerWillDismiss(dialog) }
+    }
+
+    /// `begin` makes the delegate call UIKit makes as the swipe starts: the field resigns at once, while the sheet is
+    /// still on screen.
+    private func swipeTakesTheKeyboard(_ field: UIView, file: StaticString = #filePath, line: UInt = #line, _ begin: () -> Void) {
+        let shown = expectation(forNotification: UIResponder.keyboardDidShowNotification, object: nil)
+        field.becomeFirstResponder()
+        wait(for: [shown], timeout: 10)
+        let hidden = expectation(forNotification: UIResponder.keyboardDidHideNotification, object: nil)
+        begin()
+        XCTAssertFalse(field.isFirstResponder, "the field let go of the keyboard as the swipe began", file: file, line: line)
+        wait(for: [hidden], timeout: 10)
+        until("the app reads no overlap", file: file, line: line) { (try? self.viewport()["keyboardHeight"] as? Double) == 0 }
     }
 }
 /// A display link's target, which a run of the run loop calls each frame.

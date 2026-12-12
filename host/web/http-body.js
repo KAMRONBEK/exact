@@ -1,4 +1,7 @@
 import { socketProtocols } from './grant-admission.js';
+// A driver's fixtures and faults answer only where the agent may drive the page: a release has none, and its bundle
+// drops their code (agent-gate.mjs writes this false).
+const AGENT_ADMITTED = true;
 // Native ordered HTTP defaults to 64 MiB; independent requests may lower it.
 // A body over it is the host refusing the response (kind `Refused`, `failure(x)`'s
 // `refused`, LLP 1109 D3), on every host and executor, as a stream's event over its ceiling is.
@@ -417,7 +420,7 @@ export async function readLongPoll(op, init, limit, message, controller, admits,
     const signal = deadline ? AbortSignal.any([controller.signal, deadline]) : controller.signal;
     let wait, error = null;
     try {
-      if (takeFault(url.href)) throw new TypeError(faultMessage(url.href));
+      if (AGENT_ADMITTED && takeFault(url.href)) throw new TypeError(faultMessage(url.href));
       const options = { ...init, signal };
       const response = globalThis.__exactFetchSelf !== false && self && !globalThis.__exactRender ? await fetch(sameOriginRequest(new Request(url.href, options)), undefined, admits) : await fetch(url.href, options, admits);
       const drop = () => response.body?.cancel().catch(() => {});
@@ -611,24 +614,44 @@ export function readSocket(url, limit, message, controller, protocol, idleMs, pr
 
 // `waiting()` is the work still counted; a promise it drops (a ticket the
 // runner let go of) stops holding the wait at the next commit or settle.
-export async function waitForInflight(waiting, deadline) {
-  for (let now = waiting(); now.length; now = waiting()) {
+export async function waitForInflight(waiting, deadline, interrupted) {
+  for (let now = waiting(); now.length && !interrupted?.(); now = waiting()) {
     const remaining = deadline - performance.now();
     if (remaining <= 0) return false;
     let timer;
     const completed = await Promise.race([
       Promise.race(now).then(() => true),
-      new Promise((resolve) => { timer = setTimeout(() => resolve(false), remaining); }),
-    ]);
-    clearTimeout(timer);
+      new Promise((resolve, reject) => {
+        const check = () => {
+          try {
+            if (interrupted()) resolve(true);
+            else {
+              const left = deadline - performance.now();
+              if (left <= 0) resolve(false);
+              else timer = setTimeout(check, Math.min(50, left));
+            }
+          } catch (error) {
+            reject(error);
+          }
+        };
+        timer = interrupted ? setTimeout(check, Math.min(50, remaining)) : setTimeout(() => resolve(false), remaining);
+      }),
+    ]).finally(() => clearTimeout(timer));
     if (!completed) return false;
   }
   return true;
 }
 
-import { bundledAsset, admitsNetwork, admittingGrant, admitsFetchHop, isSelfGrant, sameOriginRequest, fetchConnectSrc, selfWithoutPage, coversPath, grantError, scopedGrantSet, timeoutRefusal } from './grant-admission.js';
+import { bundledAsset, admitsNetwork, admittingGrant, admitsFetchHop, isSelfGrant, sameOriginRequest, fetchConnectSrc, selfWithoutPage, coversPath, grantError, scopedGrantSet, timeoutRefusal, keepaliveRefusal } from './grant-admission.js';
 import { answeredFetch, captureSyncRequest, countFault, countStreamFailureByPrefix, countStreamFault, decodeBase64, faultMessage, immutableHeaders, matchFault, matchHold, matchStreamFault, nextFetchSeq, recordFetch, takeFault } from './faults.js';
 import { reachRefusal, redirectFor, UNATTRIBUTED } from './address-space.js';
+
+// Uint8Array.from on a string collects an array of characters before mapping them.
+function requestBytes(body) {
+  const raw = atob(body), bytes = new Uint8Array(raw.length);
+  for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+  return bytes;
+}
 
 // Network and page-module requests share admission and the byte ceiling.
 // Called after the enclosing batch, so even an immediate refusal cannot re-enter it.
@@ -642,6 +665,13 @@ export async function request(op, { grantSet, loadPageNative, moduleLoader, loca
   // Request and stream idle deadlines (LLP 1016 D4, LLP 1016.000 D11), checked on the authored request before URL resolution.
   const deadlineWhy = timeoutRefusal(op, url);
   if (deadlineWhy) return failed(2, deadlineWhy);
+  let keepaliveBytes = bytes;
+  if (op.keepalive && body && !keepaliveBytes) {
+    try { keepaliveBytes = requestBytes(body); }
+    catch (error) { return failed(4, `invalid request body: ${error}`); }
+  }
+  const keepaliveWhy = keepaliveRefusal(keepaliveBytes ? { ...op, bodyBytes: keepaliveBytes } : op, url);
+  if (keepaliveWhy) return failed(2, keepaliveWhy);
   // An upload is an http: or https: request (LLP 1016.000 D10), whatever the scheme otherwise means here.
   if (op.upload && /^[a-z][a-z0-9+.-]*:/i.test(url) && !/^https?:/i.test(url)) return failed(2, /^wss?:/i.test(url) ? 'exactUploadProgress: a WebSocket sends no body' : 'exactUploadProgress: an upload is an http: or https: request');
   const native = url === 'exact-native:';
@@ -702,12 +732,12 @@ export async function request(op, { grantSet, loadPageNative, moduleLoader, loca
     controller.streamUrl = url;
     return readSocket(url, op.maxResponseBytes ?? 1024 * 1024, message, controller, protocol && { ...protocol, admit: () => active() && admitsNetwork(scopedGrantSet(grantSet, op.scope), url, 'websocket') }, op.idleTimeoutMs, op.protocols);
   }
-  let decodedBody = bytes ?? undefined;
-  try { if (body && !bytes) decodedBody = Uint8Array.from(atob(body), c => c.charCodeAt(0)); }
+  let decodedBody = keepaliveBytes ?? undefined;
+  try { if (body && !decodedBody) decodedBody = requestBytes(body); }
   catch (error) { return failed(4, `invalid request body: ${error}`); }
   // @ref LLP 1103 — scripted HTTP stream fixture (`answer stream`): checked after
   // grants, reach, and request limits, before any file I/O or live network call.
-  const streamFixture = op.stream && !op.longPoll && !op.upload && !socket && !asset && /^https?:/i.test(url) && matchStreamFault(url, method);
+  const streamFixture = AGENT_ADMITTED && op.stream && !op.longPoll && !op.upload && !socket && !asset && /^https?:/i.test(url) && matchStreamFault(url, method);
   if (streamFixture) {
     if (op.bodyFrom != null) return failed(2, 'answer stream does not support exactBodyFrom');
     if (op.bodyTo != null) return failed(2, 'answer stream does not support exactBodyTo');
@@ -933,7 +963,7 @@ export async function request(op, { grantSet, loadPageNative, moduleLoader, loca
   // `exactBodyFrom` (LLP 1108 D6 R2): the app file, read now under the
   // request's `fs.read` grant into a Blob body (a picked file is its own
   // File, never copied into a string), or refused before anything is sent.
-  const issueSeq = !asset && !op.stream ? nextFetchSeq() : 0;
+  const issueSeq = AGENT_ADMITTED && !asset && !op.stream ? nextFetchSeq() : 0;
   let fileBody;
   if (op.bodyFrom != null) {
     // Nothing is sent on any of these ends, and the idle timeout is over with them.
@@ -983,7 +1013,7 @@ export async function request(op, { grantSet, loadPageNative, moduleLoader, loca
   }
   // A browser answers a `manual` redirect with an opaque-redirect response
   // (Fetch §2.2.6: status 0, no Location)
-  const init = { method, headers, credentials: op.credentials, redirect: redirectFor(op.origin, op.redirect ?? 'follow', op.reachState), cache: cache === undefined ? 'default' : cache, ...(op.mode !== undefined ? { mode: op.mode } : cache === 'only-if-cached' ? { mode: 'same-origin' } : {}), signal };
+  const init = { method, headers, credentials: op.credentials, redirect: redirectFor(op.origin, op.redirect ?? 'follow', op.reachState), cache: cache === undefined ? 'default' : cache, ...(op.mode !== undefined ? { mode: op.mode } : cache === 'only-if-cached' ? { mode: 'same-origin' } : {}), ...(op.keepalive ? { keepalive: true } : {}), signal };
   if (decodedBody) init.body = decodedBody;
   else if (fileBody) init.body = fileBody;
   if (op.stream && !headers.some(([k]) => k.toLowerCase() === 'accept')) init.headers = [...headers, ['accept', 'text/event-stream']];
@@ -992,10 +1022,10 @@ export async function request(op, { grantSet, loadPageNative, moduleLoader, loca
     const early = !asset && !self && moduleLoader?.claim?.(url, init);
     // @ref LLP 1103 D1, D2 — a driver fault is a refused connection, never sent; a GET
     // `fetchEarly` already sent (before the fault was armed) is not one it decides.
-    if (!early && !asset && !op.stream && matchHold(url, method)) {
+    if (AGENT_ADMITTED && !early && !asset && !op.stream && matchHold(url, method)) {
       return failed(2, 'hold fetch / release fetch is not supported on the wasm web host; use the JS web host or a native host');
     }
-    const fixture = !early && !asset && !op.stream && matchFault(url, true, method);
+    const fixture = AGENT_ADMITTED && !early && !asset && !op.stream && matchFault(url, true, method);
     if (fixture && !fixture.response) { countFault(url, fixture); return failed(1, faultMessage(url)); }
     if (!early && expired()) return failed(10, `the request timed out after ${op.timeoutMs} ms`);
     if (fixture && signal.aborted) return failed(4, 'request aborted');
@@ -1076,7 +1106,7 @@ export async function request(op, { grantSet, loadPageNative, moduleLoader, loca
 // is the asking commit's (LLP 1133.036 D6); a request without one is
 // checked as a non-app one is, never taken for the app's.
 export function streamed(req, grantSet, message, controller, bodyFile, protocol) {
-  return request({ method: req.method ?? 'GET', url: req.url, headers: req.headers ?? [], credentials: req.credentials, body: '', bodyBytes: req.raw?.length ? Uint8Array.from(req.raw) : undefined, bodyFrom: req.bodyFrom, cache: req.forced && req.cache !== 'no-store' ? 'reload' : req.cache, mode: req.mode, redirect: req.redirect, longPoll: req.longPoll, upload: req.upload, timeoutMs: req.timeoutMs, idleTimeoutMs: req.idleTimeoutMs, protocols: req.protocols, stream: true, streamOpen: req.streamOpen, maxResponseBytes: req.maxResponseBytes, scope: req.scope, origin: req.origin ?? UNATTRIBUTED },
+  return request({ method: req.method ?? 'GET', url: req.url, headers: req.headers ?? [], credentials: req.credentials, body: '', bodyBytes: req.raw?.length ? Uint8Array.from(req.raw) : undefined, bodyFrom: req.bodyFrom, cache: req.forced && req.cache !== 'no-store' ? 'reload' : req.cache, mode: req.mode, redirect: req.redirect, longPoll: req.longPoll, upload: req.upload, timeoutMs: req.timeoutMs, idleTimeoutMs: req.idleTimeoutMs, keepalive: req.keepalive, protocols: req.protocols, stream: true, streamOpen: req.streamOpen, maxResponseBytes: req.maxResponseBytes, scope: req.scope, origin: req.origin ?? UNATTRIBUTED },
     { grantSet, controllers: new Set(), controller, message, bodyFile, protocol, localAssetURL: url => new URL(url, location.href).href,
       loadPageNative: () => Promise.reject(new Error('a stream is not a page-module request')) })
     .then(outcome => controller.dropped ? { kind: 1, status: 0, headers: '', body: new TextEncoder().encode('stream dropped by test') } : outcome)

@@ -6,6 +6,7 @@ mod accent;
 mod animation;
 mod arrange;
 mod box_filter;
+mod box_transform;
 mod clip_motion;
 mod colors;
 mod focus;
@@ -16,6 +17,7 @@ mod grouped_rows;
 mod height;
 mod height_binding;
 mod hit_slop;
+mod hit_slop_targets;
 mod holds;
 mod image;
 mod kept_rows;
@@ -33,6 +35,8 @@ mod top_layer;
 mod transform_binding;
 mod transform_contact;
 mod viewport;
+#[cfg(target_os = "linux")]
+mod web_engine;
 
 #[test]
 fn a_cold_share_is_claimed_in_either_drive_mode() {

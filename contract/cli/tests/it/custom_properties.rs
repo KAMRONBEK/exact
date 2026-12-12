@@ -168,10 +168,10 @@ fn the_compiler_refuses_what_cannot_resolve() {
     refused(&view(r#"height="var(--gap, var(--typo))""#), "`--typo`");
     // One attribute declares one property
     refused(&view(r#"--a="1px; --b: 8px""#), "is one length");
-    // An owner's inset override is resolved before any custom property
+    // `--exact-*` names are the host's and an app declares none (LLP 1123 D10)
     refused(
         &view(r#"--exact-safe-area-inset-top="var(--gap)""#),
-        "reads none",
+        "lower-host-name-declared",
     );
     // A colour names a token, not a runtime property
     refused(&view(r#"background-color="var(--gap)""#), "a length");

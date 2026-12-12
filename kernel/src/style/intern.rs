@@ -92,7 +92,6 @@ impl Clone for super::Dimension {
             Dimension::Percent(v) => Dimension::Percent(v),
             Dimension::Calc(p, v) => Dimension::Calc(p, v),
             Dimension::Env(e, v) => Dimension::Env(e, v),
-            Dimension::Region(r, e, v) => Dimension::Region(r, e, v),
             Dimension::Segment(s, x, y, v) => Dimension::Segment(s, x, y, v),
             Dimension::Viewport(u, v) => Dimension::Viewport(u, v),
             Dimension::Keyword(k) => Dimension::Keyword(k),

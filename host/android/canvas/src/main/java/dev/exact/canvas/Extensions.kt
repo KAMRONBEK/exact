@@ -83,6 +83,13 @@ abstract class ExactExtension(val context: ExtensionContext) {
                      cancel: PictureCancellation, reply: (android.graphics.Bitmap?, String?) -> Unit) =
         reply(null, "NotSupportedError")
 
+    /** Like [picture], also returning the source's upright natural dimensions `(naturalWidth, naturalHeight)`
+     * separately from the thumbnail's pixels so zoomed asks keep layout's intrinsic size stable. */
+    open fun pictureSized(source: String, width: Int, height: Int, fit: String, owned: Boolean,
+                          cancel: PictureCancellation,
+                          reply: (android.graphics.Bitmap?, Int, Int, String?) -> Unit) =
+        picture(source, width, height, fit, owned, cancel) { bitmap, error -> reply(bitmap, 0, 0, error) }
+
     /** The state the runner holds of each permission this extension's interfaces declare, by name, told with
      * [preferred] under the agent (LLP 1133.019 §10). */
     open fun permissions(states: JSONObject) {}
@@ -184,6 +191,10 @@ interface ExtensionRoster {
     val startAtLoad: List<String> get() = emptyList()
     /** Each extension's configuration as JSON, by extension ([ExtensionContext.config]). */
     val config: Map<String, String> get() = emptyMap()
+    /** Host-side calls carrier for cold FCM `exact-call` delivery before the session boots (LLP 1133.033 D12). */
+    val callsCarrier: CallsPushCarrier? get() = null
+    /** FCM token provider for `@exact/calls` `callsPushSubscription()` under `device.calls-push`. */
+    val callsPushToken: CallsPushTokenProvider? get() = null
 }
 
 /**
@@ -241,6 +252,10 @@ class Cause internal constructor(
     }
 }
 
+/** The phase of the activity that shows the app, as its [Activity.onStart], [Activity.onResume], [Activity.onPause] and
+ * [Activity.onStop] leave it. */
+internal enum class ActivityPhase { STOPPED, STARTING, RESUMED, PAUSED }
+
 /** What an extension may use of the host. */
 class ExtensionContext internal constructor(
     val application: Context,
@@ -258,7 +273,7 @@ class ExtensionContext internal constructor(
      * Under the agent, unless the drive bound this extension as in production (`--bind`): an implementation that is its
      * own substitute then opens no device and asks the OS for nothing (LLP 1133.006 D8).
      */
-    val agent: Boolean = try { Native.underAgent(name) } catch (e: UnsatisfiedLinkError) { false }
+    val agent: Boolean = try { Native.underAgent(name) } catch (_: LinkageError) { false }
 
     /**
      * The package's configuration (LLP 1133.021 §9 item 7): each key its interface's `exact.json` declares under
@@ -287,7 +302,7 @@ class ExtensionContext internal constructor(
      */
     val scratch: Boolean get() = Native.scratchStorage()
     private fun root(index: Int): java.io.File =
-        java.io.File(try { Native.appRoot(index) } catch (e: UnsatisfiedLinkError) { null } ?: application.cacheDir.path)
+        java.io.File(try { Native.appRoot(index) } catch (_: LinkageError) { null } ?: application.cacheDir.path)
 
     /** The session's track table, which its implementations share (LLP 1133.009 D10 item 6). */
     val tracks: Tracks get() = Extensions.tracks
@@ -304,7 +319,7 @@ class ExtensionContext internal constructor(
      * the path is a symbolic link. Writers and directory removals must use the descriptor-relative helpers
      * ([openWriteDescriptor], [openWrite], [write], [openParent], [replaceDirectory], [removeTree]) rather than opening
      * the returned path. */
-    private fun place(path: String): java.io.File? = try { Native.appFile(path)?.let { java.io.File(it) } } catch (e: UnsatisfiedLinkError) { null }
+    private fun place(path: String): java.io.File? = try { Native.appFile(path)?.let { java.io.File(it) } } catch (_: LinkageError) { null }
 
     /** A file for the module to write ([place]): a regular file, or nothing there yet; null for a directory. */
     fun file(path: String): java.io.File? = place(path)?.takeUnless { it.isDirectory }
@@ -315,9 +330,12 @@ class ExtensionContext internal constructor(
     /** A directory for the module to fill or empty ([place]): a directory, or nothing there yet; null for a file. */
     fun directory(path: String): java.io.File? = place(path)?.takeUnless { it.isFile }
 
+    /** A readable regular file for an app asset under `assets/` in the running generation (LLP 1067.001 D1, D5). */
+    fun asset(path: String): java.io.File? = AssetRoot.packageAsset(application, path)
+
     /** Open an admitted `app:/` regular file for reading relative to its app root, through no symbolic link. */
     fun openRead(path: String): android.os.ParcelFileDescriptor? =
-        try { Native.openApp(path) } catch (_: UnsatisfiedLinkError) { null }
+        try { Native.openApp(path) } catch (_: LinkageError) { null }
 
     /** Open an admitted `app:/` regular file for writing (creating missing directories via `mkdirat` + `openat`),
      * refusing symbolic links at any component. */
@@ -327,7 +345,7 @@ class ExtensionContext internal constructor(
             append -> AppFiles.WRITE_APPEND
             else -> AppFiles.WRITE_TRUNCATE
         }
-        return try { Native.openAppWrite(path, mode) } catch (_: UnsatisfiedLinkError) { null }
+        return try { Native.openAppWrite(path, mode) } catch (_: LinkageError) { null }
     }
 
     /** Open an admitted `app:/` regular file as an [java.io.OutputStream], refusing symbolic links at any component. */
@@ -342,7 +360,7 @@ class ExtensionContext internal constructor(
     /** Open an admitted `app:/` directory descriptor (creating missing directories when [create] is true), refusing
      * symbolic links at the root or any descendant. */
     fun openDirectory(path: String, create: Boolean = true): AppDirectory? =
-        try { Native.openAppDir(path, create = create, replace = false) } catch (_: UnsatisfiedLinkError) { null }
+        try { Native.openAppDir(path, create = create, replace = false) } catch (_: LinkageError) { null }
 
     /** Open the parent [AppDirectory] and leaf name of an admitted `app:/` file path. */
     fun openParent(path: String, create: Boolean = true): Pair<AppDirectory, String>? =
@@ -351,11 +369,11 @@ class ExtensionContext internal constructor(
     /** Empty and recreate an admitted `app:/` directory (never a root itself) without following symbolic links, and
      * return its held descriptor for subsequent relative opens. */
     fun replaceDirectory(path: String): AppDirectory? =
-        try { Native.openAppDir(path, create = true, replace = true) } catch (_: UnsatisfiedLinkError) { null }
+        try { Native.openAppDir(path, create = true, replace = true) } catch (_: LinkageError) { null }
 
     /** Remove a file, symlink, or directory tree beneath an `app:/` root without following links. */
     fun removeTree(path: String): Boolean =
-        try { Native.removeAppTree(path) } catch (_: UnsatisfiedLinkError) { false }
+        try { Native.removeAppTree(path) } catch (_: LinkageError) { false }
 
     /** A content URI for the file an admitted `app:/` path names, which an intent may carry with a read grant
      * (`FLAG_GRANT_READ_URI_PERMISSION`), or null when it names none ([Files], LLP 1133.024 D22 item 2). */
@@ -368,6 +386,10 @@ class ExtensionContext internal constructor(
      * another (["Restrictions on starting activities from the background"](https://developer.android.com/guide/components/activities/background-starts)),
      * as Credential Manager starts its sheet. */
     val visible: Boolean get() = Extensions.visibleNow
+
+    /** Whether the activity is starting, or resumed and has not had window focus since: focus is still to come, as it
+     * is not for an activity paused under another or one that lost focus to the notification shade. */
+    val awaitingWindowFocus: Boolean get() = Extensions.awaitingFocusNow
 
     /**
      * [go] with the activity once it is resumed, on the main thread: at once when it is; asked while it shows but is
@@ -411,7 +433,7 @@ class ExtensionContext internal constructor(
 
     /** Hold or release warm over-the-air replacements while this package owns a live session (LLP 1030.003 D5). */
     fun holdReplacement(held: Boolean, key: String) {
-        try { Native.holdReplacement("$name:$key", held) } catch (_: UnsatisfiedLinkError) {}
+        try { Native.holdReplacement("$name:$key", held) } catch (_: LinkageError) {}
     }
 
     /**
@@ -533,13 +555,13 @@ class ExtensionContext internal constructor(
      */
     fun invoke(handle: String, handler: String, args: JSONObject, reply: (JSONObject) -> Unit) {
         val body = JSONObject().put("extension", name).put("handle", handle).put("handler", handler).put("args", args)
-        val id = try { Exact.invoke(body.toString()) } catch (e: UnsatisfiedLinkError) { -1 }
+        val id = try { Exact.invoke(body.toString()) } catch (_: LinkageError) { -1 }
         if (id < 0) return reply(JSONObject().put("error", "InvalidStateError").put("message", "no session runs"))
         // The answer lands on the host's turn; the main thread reads it a frame at a time.
         val main = android.os.Handler(android.os.Looper.getMainLooper())
         lateinit var poll: Runnable
         poll = Runnable {
-            val answer = try { Native.invoked(id) } catch (e: UnsatisfiedLinkError) { "{\"error\":\"InvalidStateError\"}" }
+            val answer = try { Native.invoked(id) } catch (_: LinkageError) { "{\"error\":\"InvalidStateError\"}" }
             if (answer != null) reply(JSONObject(answer)) else main.postDelayed(poll, 16)
         }
         main.post(poll)
@@ -626,7 +648,7 @@ class ExtensionSurfaces internal constructor() {
      */
     fun input(surface: String): SurfaceInput? = try {
         if (Native.surfaceHas(surface)) SurfaceInput(surface) else null
-    } catch (e: UnsatisfiedLinkError) { null }
+    } catch (_: LinkageError) { null }
 }
 
 /**
@@ -745,6 +767,8 @@ internal object Extensions {
         type.getDeclaredConstructor().newInstance() as ExtensionRoster
     }
     private val roster: Map<String, (ExtensionContext) -> ExactExtension> get() = written?.extensions ?: emptyMap()
+    fun callsCarrier(): CallsPushCarrier? = written?.callsCarrier
+    fun callsPushToken(): CallsPushTokenProvider? = written?.callsPushToken
     fun config(name: String): JSONObject = written?.config?.get(name)?.let { JSONObject(it) } ?: JSONObject()
     private val made = HashMap<String, ExactExtension>()
     /** Picture request ids retired by the owner thread before main-thread dispatch (LLP 1145 D5). */
@@ -807,6 +831,9 @@ internal object Extensions {
     private var foreground = false
     /** The activity shows: started and not stopped ([started], [stopped]). */
     private var visible = false
+    private var phase = ActivityPhase.STOPPED
+    /** The activity has had window focus since it last resumed ([windowFocusChanged]). */
+    private var focusSeen = false
     /** The activity that shows the app; a test sets its own. */
     internal var front: () -> Activity? = { Exact.reader?.get() }
     private val permissions = PermissionRequests { names, code ->
@@ -955,8 +982,8 @@ internal object Extensions {
                         return
                     }
                     try {
-                        extension.picture(source, width, height, request.optString("fit", "fill"), request.optBoolean("owned"), cancel) { bitmap, error ->
-                            if (!claimOutcome()) return@picture
+                        extension.pictureSized(source, width, height, request.optString("fit", "fill"), request.optBoolean("owned"), cancel) { bitmap, nw, nh, error ->
+                            if (!claimOutcome()) return@pictureSized
                             if (bitmap == null && error == null) {
                                 Exact.answer(id, null)
                             } else {
@@ -966,7 +993,7 @@ internal object Extensions {
                                     inFlightPictures.remove(id, cancel)
                                     throw e
                                 }
-                                Exact.picture(id, pixels, if (pixels == null) error ?: "UnknownError" else null)
+                                Exact.picture(id, pixels, nw, nh, if (pixels == null) error ?: "UnknownError" else null)
                             }
                         }
                     } catch (e: Throwable) {
@@ -1058,6 +1085,12 @@ internal object Extensions {
     /** Whether the activity shows, resumed or paused under a dialog ([started], [stopped]): what Android's own rule for
      * a start from the foreground reads, an app with a visible activity. */
     val visibleNow: Boolean get() = visible
+
+    /** [ExtensionContext.awaitingWindowFocus]. */
+    val awaitingFocusNow: Boolean
+        get() = phase == ActivityPhase.STARTING ||
+            (phase == ActivityPhase.RESUMED && !focusSeen &&
+                runCatching { front()?.window?.decorView?.hasWindowFocus() != true }.getOrDefault(false))
 
     /** The extension that serves the authenticator entry (LLP 1133.010 D13), made if need be. */
     fun authenticator(): ExactAuthenticator? = roster.keys.firstNotNullOfOrNull { extension(it) as? ExactAuthenticator }
@@ -1188,6 +1221,8 @@ internal object Extensions {
     /** [Activity.onStart]. */
     fun started() {
         visible = true
+        phase = ActivityPhase.STARTING
+        focusSeen = false
         credentials.advance()
     }
 
@@ -1195,6 +1230,8 @@ internal object Extensions {
      * (the activity was made again) is read as the state now. */
     fun resumed() {
         foreground = true
+        phase = ActivityPhase.RESUMED
+        focusSeen = runCatching { front()?.window?.decorView?.hasWindowFocus() == true }.getOrDefault(false)
         credentials.resumed()
         val starts = waiting.toList()
         waiting.clear()
@@ -1209,6 +1246,7 @@ internal object Extensions {
     /** [Activity.onPause]. */
     fun paused() {
         foreground = false
+        phase = ActivityPhase.PAUSED
         permissions.paused()
         made.values.forEach { it.paused() }
     }
@@ -1217,6 +1255,8 @@ internal object Extensions {
      * stops to be made again for a configuration change ([changing]), whose successor makes them. */
     fun stopped(changing: Boolean) {
         visible = false
+        phase = ActivityPhase.STOPPED
+        focusSeen = false
         if (changing) return
         val starts = waiting.toList()
         waiting.clear()
@@ -1224,5 +1264,10 @@ internal object Extensions {
         val calls = resumes.toList()
         resumes.clear()
         calls.forEach { it.failed("AbortError") }
+    }
+
+    /** [Activity.onWindowFocusChanged]. */
+    fun windowFocusChanged(hasFocus: Boolean) {
+        if (hasFocus && phase == ActivityPhase.RESUMED) focusSeen = true
     }
 }

@@ -124,7 +124,7 @@ impl<D: DataSource> Presenter<D> {
     /// drive's (`agent.rs` `retell_offset`), never this.
     pub fn follow_local_offset(&mut self) -> Option<String> {
         let clock = self.live_clock.as_ref()?;
-        let epoch = unix_ms() - clock();
+        let epoch = (unix_ms() - clock()).floor().max(0.0);
         let time = self.host.runner().wall_time();
         let offset = crate::zone::local_offset_minutes();
         let moved = (epoch - time.epoch_at_zero).abs() >= 1000.0;
@@ -139,7 +139,9 @@ impl<D: DataSource> Presenter<D> {
     /// one commit.
     pub fn set_preferences(&mut self, preferences: exact_runner::Preferences) -> Option<String> {
         let was = self.host.runner().viewport().preferences.reduced_motion;
-        let error = self.host.set_preferences(preferences);
+        let error = self
+            .host
+            .set_preferences_with_scheme(preferences, None, self.live_time());
         if error.is_some() {
             return error;
         }
@@ -163,6 +165,7 @@ impl<D: DataSource> Presenter<D> {
         if page.hidden != was_hidden {
             if page.hidden {
                 self.brush.trim(true);
+                self.images.trim_app_files(true);
             } else {
                 self.repaint();
             }
@@ -245,6 +248,10 @@ impl<D: DataSource> Presenter<D> {
         self.after_commit()
     }
 
+    pub(crate) fn has_hinge(&self) -> bool {
+        self.window.has_hinge
+    }
+
     /// `devicePosture` and the viewport segments (LLP 1078 D7): what the
     /// agent's `prefer posture` and `prefer segments` set on a host without a hinge.
     pub fn set_segments(
@@ -269,10 +276,20 @@ impl<D: DataSource> Presenter<D> {
     /// edges reserve: a host drawing under a status bar reports them here.
     pub fn set_safe_area(&mut self, insets: [f32; 4]) -> Option<String> {
         match self.host.set_safe_area(insets) {
-            Ok(true) => self.after_commit(),
+            Ok(true) => {
+                self.dirty = true;
+                self.after_commit()
+            }
             Ok(false) => None,
             Err(e) => Some(e),
         }
+    }
+
+    /// Initialize both the app's kept `setScheme` and the system's appearance
+    /// before sending the first appearance report to paint and motion.
+    pub(super) fn init_scheme(&mut self, app: Option<bool>, system: bool) {
+        self.scheme = (app, system);
+        self.apply_scheme();
     }
 
     /// The system's appearance, which `setScheme("system")` follows.
@@ -288,6 +305,7 @@ impl<D: DataSource> Presenter<D> {
         // View reports are paint state, outside the kernel's commit epoch.
         if before != self.host.presented(view).dark {
             self.window.status_bar.invalidate();
+            self.bars.invalidate_scheme();
         }
         self.dirty = true;
     }
@@ -300,7 +318,10 @@ impl<D: DataSource> Presenter<D> {
     /// What a `light-dark()` colour resolves to here (LLP 1034 D2).
     fn apply_scheme(&mut self) {
         let dark = self.scheme.0.unwrap_or(self.scheme.1);
-        self.dirty |= self.brush.dark != dark;
+        if self.brush.dark != dark {
+            self.dirty = true;
+            self.bars.invalidate_scheme();
+        }
         self.host.set_scheme(dark);
         self.brush.dark = dark;
         if let Some(error) = self.host.content_region_appearance(dark) {

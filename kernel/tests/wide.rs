@@ -64,6 +64,18 @@ fn shown(k: &Kernel) -> String {
 
 #[test]
 fn the_wide_table_reclaims_what_no_holder_holds() {
+    // A value refused whole takes no slot: not for a stop before the one
+    // that refuses it, nor for a layer before a refused one.
+    let used = wide::used();
+    for refused in [
+        "linear-gradient(oklab(0.52 0 0), invalid)",
+        "linear-gradient(oklab(0.52 0 0), red), linear-gradient(red, invalid)",
+        "radial-gradient(oklab(0.52 0 0) -1px, red)",
+    ] {
+        let image = exact_kernel::gradient::BackgroundImage::check(refused);
+        assert!(image.is_err(), "{refused}");
+    }
+    assert_eq!(wide::used(), used);
     let mut batch = 0;
     // An idle kernel holding one colour, made first and never touched again.
     let idle = kernel_with(&p3(9_999), &mut batch);
@@ -303,6 +315,27 @@ fn the_wide_table_reclaims_what_no_holder_holds() {
         .is_err());
     assert_eq!(wide::refusals(), refusals + 1);
     assert_eq!(shown(&busy), before);
+    // With all 4,096 slots held, a legacy gradient stop falls back to its
+    // rounded 8-bit colour.
+    exact_kernel::gradient::link();
+    let legacy_fallback =
+        exact_kernel::gradient::BackgroundImage::parse("linear-gradient(rgb(0.5 0 0), blue)")
+            .expect("full wide table must fall back to Fixed for legacy stops");
+    assert_eq!(
+        legacy_fallback.gradient().unwrap().stops[0].color,
+        ColorValue::Fixed(exact_kernel::Color::rgba(1, 0, 0, 255))
+    );
+    let legacy_pair = exact_kernel::gradient::BackgroundImage::parse(
+        "linear-gradient(light-dark(rgb(0.5 0 0), blue), white)",
+    )
+    .expect("full wide table must fall back to LightDark for legacy pair stops");
+    assert_eq!(
+        legacy_pair.gradient().unwrap().stops[0].color,
+        ColorValue::LightDark(
+            exact_kernel::Color::rgba(1, 0, 0, 255),
+            exact_kernel::Color::rgba(0, 0, 255, 255)
+        )
+    );
     // Once holders let go, there is room again.
     many.clear();
     batch += 1;

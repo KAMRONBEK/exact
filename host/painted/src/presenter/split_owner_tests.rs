@@ -1,13 +1,12 @@
-//! The split under the owner layout (LLP 1123 D2): its list is a pane in a
+//! The split (LLP 1123 D2): its list is a pane in a
 //! block of its column beside the detail's pane, and each pane's band takes
 //! the window's unsafe sides only where the pane meets them.
 use super::regression::{act, after};
 use super::*;
 use exact_kernel::{BlockAxis, BlockShown};
 
-/// `p` laid out under the owner layout from its next commit on.
+/// `p` laid out from its next commit on.
 fn owners(mut p: Presenter<()>) -> Presenter<()> {
-    p.host.runner_mut().kernel_mut().set_owner_layout(true);
     assert_eq!(p.after_commit(), None);
     p
 }
@@ -21,7 +20,7 @@ fn block(p: &Presenter<()>, view: ViewId) -> Option<(BlockAxis, BlockAxis)> {
 }
 
 #[test]
-fn under_the_owner_layout_the_list_is_a_pane_in_its_columns_block() {
+fn the_list_is_a_pane_in_its_columns_block() {
     let mut p = owners(boot(1200., ""));
     let home = id(&p, "route-home");
     let column = Some((BlockAxis::Is(320.), BlockAxis::Is(800.)));
@@ -61,7 +60,7 @@ fn under_the_owner_layout_the_list_is_a_pane_in_its_columns_block() {
 }
 
 #[test]
-fn under_the_owner_layout_a_list_is_refused_only_where_its_margin_box_leaves_its_column() {
+fn a_list_is_refused_only_where_its_margin_box_leaves_its_column() {
     // A list that fills its column splits, as does one its margin moves in from the column's start; one its padding
     // widens past it is refused, once
     for (attributes, splits) in [
@@ -74,7 +73,7 @@ fn under_the_owner_layout_a_list_is_refused_only_where_its_margin_box_leaves_its
     ] {
         let source =
             (APP.replace("SPLIT", "")).replace("position=\"absolute\" inset=0", attributes);
-        // Too narrow to split until the owner layout is on, so its trial is the owner layout's
+        // Too narrow to split at boot, so the resize makes its first trial
         let mut p = owners(boot_source(500., &source));
         assert!(state(&mut p).is_null());
         assert_eq!(p.resize(1200., 800.), None);
@@ -92,7 +91,7 @@ fn under_the_owner_layout_a_list_is_refused_only_where_its_margin_box_leaves_its
 }
 
 #[test]
-fn under_the_owner_layout_each_pane_clears_only_the_cutout_on_its_outer_edge() {
+fn each_pane_clears_only_the_cutout_on_its_outer_edge() {
     let source = APP.replace("SPLIT", "280")
         .replace("main navigationKey", r#"main viewport-fit="cover" navigationKey"#)
         .replace("column navigationKey=", r#"column navigationBar="none" navigationKey="#)
@@ -157,7 +156,7 @@ fn in_another_navigator(placement: &str, edit: &dyn Fn(String) -> String) -> Pre
 /// A split in a navigator the owners' pass does not visit still gives its
 /// list its column, and its back button the cover the list's stack takes.
 #[test]
-fn under_the_owner_layout_a_split_in_another_navigator_gives_its_list_its_column() {
+fn a_split_in_another_navigator_gives_its_list_its_column() {
     let mut p = in_another_navigator("position=\"absolute\" inset=0", &|s| s);
     let home = id(&p, "route-home");
     act(&mut p, "open", vec![exact_runner::Value::str("a")]);
@@ -184,7 +183,7 @@ fn under_the_owner_layout_a_split_in_another_navigator_gives_its_list_its_column
 /// point over it for the shell and for `elementFromPoint` alike: the list lies
 /// in a column of its own, in its place among its siblings.
 #[test]
-fn under_the_owner_layout_a_box_drawn_over_the_list_takes_the_point_over_it() {
+fn a_box_drawn_over_the_list_takes_the_point_over_it() {
     let source = (APP.replace("SPLIT", ""))
         .replace(
             "  state value",
@@ -245,7 +244,7 @@ fn rooted(attributes: &str) -> String {
 /// window's right, which the page's band holds and the column's does not,
 /// leaves a list its padding widens past its column refused.
 #[test]
-fn under_the_owner_layout_the_trial_lays_the_list_out_with_its_columns_band() {
+fn the_trial_lays_the_list_out_with_its_columns_band() {
     let source = rooted(r#"width="100%" height=800 padding=16 box-sizing="content-box""#);
     // The page's band holds the cutout before the split's trial
     let mut p = owners(boot_source(500., &source));
@@ -266,7 +265,7 @@ fn under_the_owner_layout_the_trial_lays_the_list_out_with_its_columns_band() {
 /// The trial reads the list's margins as its layout resolved them: a
 /// percentage of the width its column leaves after the band.
 #[test]
-fn under_the_owner_layout_the_trial_reads_the_lists_resolved_margins() {
+fn the_trial_reads_the_lists_resolved_margins() {
     let source = rooted(r#"width="90%" margin-right="10%" height=800"#);
     let mut p = owners(boot_source(500., &source));
     cut(&mut p, 500., 52., 0.);
@@ -277,7 +276,7 @@ fn under_the_owner_layout_the_trial_reads_the_lists_resolved_margins() {
 /// A split route's owner space starts at its column: the window map puts
 /// what the route lays out where the shell draws it.
 #[test]
-fn under_the_owner_layout_a_split_routes_window_map_starts_at_its_column() {
+fn a_split_routes_window_map_starts_at_its_column() {
     let source = APP
         .replace("SPLIT", "")
         .replace("main navigationKey", r#"main viewport-fit="cover" navigationKey"#)
@@ -303,7 +302,7 @@ fn under_the_owner_layout_a_split_routes_window_map_starts_at_its_column() {
 /// Moving between the page and a pane at one window size changes a route's
 /// configuration's identity, so an `observed-max` reader measures afresh.
 #[test]
-fn under_the_owner_layout_a_route_moving_out_of_its_pane_changes_its_configuration() {
+fn a_route_moving_out_of_its_pane_changes_its_configuration() {
     let source = rooted(r#"width=(wide ? 600 : 320) height=800"#).replace(
         "  state value",
         "  state wide = false\n  action widen\n    wide = true\n  state value",
@@ -329,7 +328,7 @@ fn under_the_owner_layout_a_route_moving_out_of_its_pane_changes_its_configurati
 /// Under a full-screen route that shows the split through it and a route
 /// pushed over that, which hides the page, the list is hidden as the detail is.
 #[test]
-fn under_the_owner_layout_the_list_is_hidden_where_navigation_hides_the_detail() {
+fn the_list_is_hidden_where_navigation_hides_the_detail() {
     let source = (APP.replace("SPLIT", ""))
         .replace(r#"(e.name == "sheet" ? "modal" : "push")"#, r#"(e.name == "sheet" ? "fullscreen" : "push")"#)
         .replace(
@@ -352,7 +351,7 @@ fn under_the_owner_layout_the_list_is_hidden_where_navigation_hides_the_detail()
 /// A split with no detail is hidden under a full-screen route that hides the
 /// page and shown again when it goes, as the stacks' projection decides.
 #[test]
-fn under_the_owner_layout_a_list_with_no_detail_follows_a_full_screen_route_over_it() {
+fn a_list_with_no_detail_follows_a_full_screen_route_over_it() {
     let source = (APP.replace("SPLIT", "")).replace(
         r#"(e.name == "sheet" ? "modal" : "push")"#,
         r#"(e.name == "sheet" ? "fullscreen" : "push")"#,
@@ -375,7 +374,7 @@ fn under_the_owner_layout_a_list_with_no_detail_follows_a_full_screen_route_over
 /// A split route's window map moves with a scroll of the split's holder, as
 /// its pane does.
 #[test]
-fn under_the_owner_layout_a_split_routes_window_map_follows_its_holders_scroll() {
+fn a_split_routes_window_map_follows_its_holders_scroll() {
     let source = APP
         .replace("SPLIT", "")
         .replace("main navigationKey", "main overflow=\"auto\" testId=\"parent\" navigationKey")
@@ -403,7 +402,7 @@ fn under_the_owner_layout_a_split_routes_window_map_follows_its_holders_scroll()
 /// widened into a window whose right cutout reaches 50 points into the
 /// column, a list its padding widens to 302 points fits.
 #[test]
-fn under_the_owner_layout_the_trial_reads_the_band_its_column_meets() {
+fn the_trial_reads_the_band_its_column_meets() {
     let source = rooted(r#"width="100%" height=800 padding=16 box-sizing="content-box""#);
     let mut p = owners(boot_source(500., &source));
     cut(&mut p, 1200., 0., 930.);
@@ -415,7 +414,7 @@ fn under_the_owner_layout_the_trial_reads_the_band_its_column_meets() {
 
 /// A zoom into a detail starts from where the detail lies, in its pane.
 #[test]
-fn under_the_owner_layout_a_zoom_into_a_split_detail_starts_at_its_pane() {
+fn a_zoom_into_a_split_detail_starts_at_its_pane() {
     let source = (APP.replace("SPLIT", "280"))
         .replace("main navigationKey", r#"main viewport-fit="cover" navigationKey"#)
         .replace("column navigationKey=", r#"column navigationBar="none" navigationSource=(e.name == "item" ? "card" : "") navigationKey="#)
@@ -443,7 +442,7 @@ fn under_the_owner_layout_a_zoom_into_a_split_detail_starts_at_its_pane() {
 /// A flight into a detail an authored part scales aims at the detail's rest
 /// in its pane.
 #[test]
-fn under_the_owner_layout_a_flight_into_a_scaled_split_detail_aims_at_its_pane() {
+fn a_flight_into_a_scaled_split_detail_aims_at_its_pane() {
     let motion = "keyframes grow\n  from scale=\"0.5\"\nstyle Grows\n  ::view-transition-new\n    animation=\"grow 400ms linear both\"\ncomponent App";
     let source = (APP.replace("SPLIT", "").replace("component App", motion))
         .replace(
@@ -517,7 +516,7 @@ fn held(attributes: &str, reader: &str) -> Presenter<()> {
 /// configuration, which starts from the column's own: a list the page's
 /// held band would narrow to fit is refused, as it would overflow once shown.
 #[test]
-fn under_the_owner_layout_the_trial_measures_a_tracked_reader_in_its_columns_configuration() {
+fn the_trial_measures_a_tracked_reader_in_its_columns_configuration() {
     let mut p = held(
         r#"width="calc(100% - var(--exact-layout-margins-inset-left))" height=800 padding=16 box-sizing="content-box" -exact-safe-area-track="observed-max""#,
         "",
@@ -528,7 +527,7 @@ fn under_the_owner_layout_the_trial_measures_a_tracked_reader_in_its_columns_con
 
 /// A refused trial leaves the largest band the list held in the page.
 #[test]
-fn under_the_owner_layout_a_refused_trial_keeps_the_pages_largest_band() {
+fn a_refused_trial_keeps_the_pages_largest_band() {
     let mut p = held(
         r#"width=600 height=800"#,
         "            box testId=\"reader\" height=10 padding-top=\"var(--exact-layout-margins-inset-left)\" -exact-safe-area-track=\"observed-max\"\n",
@@ -564,7 +563,7 @@ fn seen_where_painted(p: &mut Presenter<()>, painted: &str) {
 /// A page route's window map follows a scroll of its navigator, as its paint
 /// does.
 #[test]
-fn under_the_owner_layout_a_page_routes_window_map_follows_its_navigators_scroll() {
+fn a_page_routes_window_map_follows_its_navigators_scroll() {
     let source = APP
         .replace("SPLIT", "")
         .replace(
@@ -584,7 +583,7 @@ fn under_the_owner_layout_a_page_routes_window_map_follows_its_navigators_scroll
 /// lies in, as its paint does: the split in a tab's panel, the panels in a
 /// scroller.
 #[test]
-fn under_the_owner_layout_a_split_routes_window_map_follows_a_scroll_above_its_holder() {
+fn a_split_routes_window_map_follows_a_scroll_above_its_holder() {
     let source = r#"routes nav
   tab home "/"
     item "/item"
@@ -630,7 +629,7 @@ component App
 /// A split's holder claimed with a leading reach displaces its panes at a CSS
 /// offset of zero: the runner's frames and the window map follow the paint.
 #[test]
-fn under_the_owner_layout_a_claimed_holder_moves_its_panes_frames_and_window_maps() {
+fn a_claimed_holder_moves_its_panes_frames_and_window_maps() {
     let source = APP
         .replace("SPLIT", "")
         .replace("main navigationKey", "main overflow=\"auto\" testId=\"parent\" navigationKey")
@@ -662,7 +661,7 @@ fn under_the_owner_layout_a_claimed_holder_moves_its_panes_frames_and_window_map
 /// A split's placeholder takes the band of the detail's pane: it keeps clear
 /// of a cutout reaching into the pane before any detail opens.
 #[test]
-fn under_the_owner_layout_a_placeholder_clears_the_cutout_its_pane_meets() {
+fn a_placeholder_clears_the_cutout_its_pane_meets() {
     let source = (APP.replace("SPLIT", "")).replace(
         "main navigationKey",
         r#"main viewport-fit="cover" navigationKey"#,
@@ -678,7 +677,7 @@ fn under_the_owner_layout_a_placeholder_clears_the_cutout_its_pane_meets() {
 /// A page route's window map follows the document's own scroll, as its paint
 /// does.
 #[test]
-fn under_the_owner_layout_a_page_routes_window_map_follows_the_documents_scroll() {
+fn a_page_routes_window_map_follows_the_documents_scroll() {
     let source = (APP.replace("SPLIT", ""))
         .replace("list testId=\"rows\"", "list id=\"rows\" testId=\"rows\"")
         .replace(
@@ -694,7 +693,7 @@ fn under_the_owner_layout_a_page_routes_window_map_follows_the_documents_scroll(
 /// A list a split's candidate covers the chevron of, so its widest row fits
 /// its column, is weighed with that cover: it splits.
 #[test]
-fn under_the_owner_layout_a_list_is_weighed_with_the_covers_its_split_gives() {
+fn a_list_is_weighed_with_the_covers_its_split_gives() {
     let source = rooted(r#"width="max-content" height=800"#)
         .replace(
             r#"link href=path("item", "linked") height=48 testId="linked""#,
@@ -702,7 +701,7 @@ fn under_the_owner_layout_a_list_is_weighed_with_the_covers_its_split_gives() {
         )
         // 280 points and the row's padding fit the 320-point column; its 16-point chevron would not
         .replace("                text \"Linked\"", "                box width=280 height=20 flex-shrink=0");
-    // Too narrow to split until the owner layout is on, so its weighing is the owner layout's
+    // Too narrow to split at boot, so the resize weighs it first
     let mut p = owners(boot_source(500., &source));
     assert_eq!(p.resize(1200., 800.), None);
     assert!(!state(&mut p).is_null(), "its chevron covered, it fits");
@@ -713,7 +712,7 @@ fn under_the_owner_layout_a_list_is_weighed_with_the_covers_its_split_gives() {
 /// a weighing reads has moved, and a kept split's list is read from its own
 /// layout.
 #[test]
-fn under_the_owner_layout_a_list_is_weighed_once_for_each_column() {
+fn a_list_is_weighed_once_for_each_column() {
     let source = APP
         .replace("\"SPLIT\"", "column")
         .replace("  state value = \"\"", "  state value = \"\"\n  state column = \"split\"")
@@ -762,7 +761,7 @@ fn under_the_owner_layout_a_list_is_weighed_once_for_each_column() {
 /// A split's placeholder below its navigator's top margin, in a page that
 /// covers the window, takes none of a top cutout it lies below.
 #[test]
-fn under_the_owner_layout_a_placeholder_below_its_navigators_margin_takes_no_top_cutout() {
+fn a_placeholder_below_its_navigators_margin_takes_no_top_cutout() {
     let source = (APP.replace("SPLIT", ""))
         .replace(
             "main navigationKey",
@@ -800,7 +799,7 @@ fn under_the_owner_layout_a_placeholder_below_its_navigators_margin_takes_no_top
 /// A list refused when it held no block keeps none: it was weighed in a copy
 /// of the layout, so its navigator's layout is as it was.
 #[test]
-fn under_the_owner_layout_a_list_refused_from_no_block_keeps_none() {
+fn a_list_refused_from_no_block_keeps_none() {
     let mut p = in_another_navigator("width=600 height=400", &|s| s);
     let home = id(&p, "route-home");
     assert!(state(&mut p).is_null(), "refused");
@@ -811,7 +810,7 @@ fn under_the_owner_layout_a_list_refused_from_no_block_keeps_none() {
 /// A split whose covered chevron a commit removes is weighed again without
 /// it, the cover gone with the box.
 #[test]
-fn under_the_owner_layout_a_split_follows_a_covered_chevron_a_commit_removes() {
+fn a_split_follows_a_covered_chevron_a_commit_removes() {
     let source = (APP.replace("SPLIT", ""))
         .replace(
             "                image \"symbol:forward-chevron\" width=16 height=16 testId=\"chevron\"",
@@ -831,7 +830,7 @@ fn under_the_owner_layout_a_split_follows_a_covered_chevron_a_commit_removes() {
 /// A list refused while its row ended in a plain symbol is weighed again
 /// once the symbol becomes a chevron its split covers, and fits.
 #[test]
-fn under_the_owner_layout_a_refusal_goes_once_its_list_could_fit() {
+fn a_refusal_goes_once_its_list_could_fit() {
     let source = rooted(r#"width="max-content" height=800"#)
         .replace(
             r#"link href=path("item", "linked") height=48 testId="linked""#,
@@ -857,7 +856,7 @@ fn under_the_owner_layout_a_refusal_goes_once_its_list_could_fit() {
 /// column, is weighed again once the box narrows, though its root, its column,
 /// its update and its covers stay as they were, and fits.
 #[test]
-fn under_the_owner_layout_a_refusal_goes_once_a_descendant_narrows() {
+fn a_refusal_goes_once_a_descendant_narrows() {
     let source = rooted(r#"width="max-content" height=800"#)
         .replace(
             r#"link href=path("item", "linked") height=48 testId="linked""#,
@@ -898,7 +897,7 @@ fn a_refusal_names_the_edges_outside_the_column() {
 /// only the cutouts reaching its pane edges (top here, not the list column's
 /// left cutout).
 #[test]
-fn under_the_owner_layout_a_fitted_pages_split_takes_no_band_from_its_cutouts() {
+fn a_fitted_pages_split_takes_no_band_from_its_cutouts() {
     let mut p = owners(boot(1200., ""));
     p.serve_windows(Box::new(SplitSurface));
     assert_eq!(p.serve_bars(Box::new(SplitSurface)), None);
@@ -924,10 +923,10 @@ fn under_the_owner_layout_a_fitted_pages_split_takes_no_band_from_its_cutouts() 
 /// cutout, and refused, standing in its page block again at once; scrolled
 /// back, it splits again.
 #[test]
-fn under_the_owner_layout_a_scroll_that_moves_a_list_out_of_its_cutout_weighs_it_again() {
+fn a_scroll_that_moves_a_list_out_of_its_cutout_weighs_it_again() {
     let source = rooted(r#"width="100%" height=800 padding=16 box-sizing="content-box""#).replace(
         "main viewport-fit=",
-        r#"main overflow-x="auto" testId="holder" viewport-fit="#,
+        r#"main overflow-x="auto" -exact-safe-area-ignore="container" testId="holder" viewport-fit="#,
     ) + "      box position=\"absolute\" left=2000 width=1 height=1\n";
     let mut p = owners(boot_source(500., &source));
     cut(&mut p, 1200., 0., 930.);
@@ -956,10 +955,10 @@ fn under_the_owner_layout_a_scroll_that_moves_a_list_out_of_its_cutout_weighs_it
 /// A list column scrolled past the window's edge into a left cutout clears
 /// the strip from its inner edge: its content stays clear of the cutout.
 #[test]
-fn under_the_owner_layout_a_list_scrolled_into_a_cutout_clears_it_from_its_inner_edge() {
+fn a_list_scrolled_into_a_cutout_clears_it_from_its_inner_edge() {
     let source = rooted(r#"width="100%" height=800"#).replace(
         "main viewport-fit=",
-        r#"main overflow-x="auto" testId="holder" viewport-fit="#,
+        r#"main overflow-x="auto" -exact-safe-area-ignore="container" testId="holder" viewport-fit="#,
     ) + "      box position=\"absolute\" left=2000 width=1 height=1\n";
     let mut p = owners(boot_source(500., &source));
     cut(&mut p, 1200., 52., 0.);
@@ -980,7 +979,7 @@ fn under_the_owner_layout_a_list_scrolled_into_a_cutout_clears_it_from_its_inner
 /// holder's scroll moves its list out of the cutout whose band let it fit, is
 /// offered again when scrolled back.
 #[test]
-fn under_the_owner_layout_another_navigators_split_is_offered_again_when_scrolled_back() {
+fn another_navigators_split_is_offered_again_when_scrolled_back() {
     let wide = |s: String| {
         s.replace(
             "    box width=\"100%\" height=\"100%\"\n",
@@ -1009,7 +1008,7 @@ fn under_the_owner_layout_another_navigators_split_is_offered_again_when_scrolle
 /// A kept split whose holder's scroll moves its list's band settles what its
 /// boxes reach with it: the host's reach is the kernel's.
 #[test]
-fn under_the_owner_layout_a_scroll_that_moves_a_kept_lists_band_settles_its_reach() {
+fn a_scroll_that_moves_a_kept_lists_band_settles_its_reach() {
     let source = rooted(r#"width="100%" height=800"#)
         .replace("main viewport-fit=", r#"main overflow-x="auto" testId="holder" viewport-fit="#)
         .replace(
@@ -1039,10 +1038,10 @@ fn under_the_owner_layout_a_scroll_that_moves_a_kept_lists_band_settles_its_reac
 /// A list column scrolled wholly past the window's left edge takes none of
 /// the cutouts there or at its top, and their strips again once scrolled back.
 #[test]
-fn under_the_owner_layout_a_list_scrolled_off_the_window_takes_no_band() {
+fn a_list_scrolled_off_the_window_takes_no_band() {
     let source = rooted(r#"width="100%" height=800"#).replace(
         "main viewport-fit=",
-        r#"main overflow-x="auto" testId="holder" viewport-fit="#,
+        r#"main overflow-x="auto" -exact-safe-area-ignore="container" testId="holder" viewport-fit="#,
     ) + "      box position=\"absolute\" left=2000 width=1 height=1\n";
     let mut p = owners(boot_source(500., &source));
     p.serve_windows(Box::new(SplitSurface));
@@ -1081,7 +1080,7 @@ fn under_the_owner_layout_a_list_scrolled_off_the_window_takes_no_band() {
 /// A split that stands lays out with its owners' new updates when its placeholder's receipt commits: the list's
 /// keyboard facts tell a keyboard that rose meanwhile, with nothing left for a later layout.
 #[test]
-fn under_the_owner_layout_a_kept_splits_placeholder_receipt_lays_out_with_its_new_updates() {
+fn a_kept_splits_placeholder_receipt_lays_out_with_its_new_updates() {
     let mut p = owners(boot(1200., ""));
     cut(&mut p, 1200., 0., 0.);
     assert!(!state(&mut p).is_null());
@@ -1114,10 +1113,10 @@ fn under_the_owner_layout_a_kept_splits_placeholder_receipt_lays_out_with_its_ne
 /// claim is set: a content inset of 20 on the holder moves its content, the list's column with it, 20 to the right,
 /// and the list's window map and band follow.
 #[test]
-fn under_the_owner_layout_a_claim_that_moves_a_splits_holder_settles_its_owners_again() {
+fn a_claim_that_moves_a_splits_holder_settles_its_owners_again() {
     let source = rooted(r#"width="100%" height=800"#).replace(
         "main viewport-fit=",
-        r#"main overflow-x="auto" testId="holder" viewport-fit="#,
+        r#"main overflow-x="auto" -exact-safe-area-ignore="container" testId="holder" viewport-fit="#,
     ) + "      box position=\"absolute\" left=2000 width=1 height=1\n";
     let mut p = owners(boot_source(500., &source));
     p.serve_windows(Box::new(SplitSurface));

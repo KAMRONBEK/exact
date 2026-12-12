@@ -1,6 +1,6 @@
 {
   "name": "@exact/push",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": true,
   "description": "Push from the app's own server: live platform credentials, Android data-message wakes and Expo token exchange, by the Push API's names.",
   "exports": {

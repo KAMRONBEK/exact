@@ -104,9 +104,9 @@ extension NodeView {
     }
 
     /// The box a material (glass or a blur) fills: the surface's shown box
-    /// while a layout transition resizes it, else `bounds`. Its corners and
+    /// while a layout transition resizes it, else `ownBox`. Its corners and
     /// clip are resolved at this size (`applyMaterialRadius`).
-    var materialBox: CGRect { surface.map { CGRect(origin: .zero, size: $0.frame.size) } ?? bounds }
+    var materialBox: CGRect { surface.map { CGRect(origin: .zero, size: $0.frame.size) } ?? ownBox }
 
     #if os(iOS) || os(tvOS)
 
@@ -138,8 +138,7 @@ extension NodeView {
         applyGradientLayer()
         setNeedsDisplay()
         #else
-        syncEllipticalClip()
-        syncScrollCorner()
+        applyBoxLayer()
         needsDisplay = true
         #endif
     }
@@ -246,7 +245,12 @@ extension NodeView {
         } else if hostLayer?.boxMask === s.ownClip { hostLayer?.mask = nil }
         let scroller: CALayer? = scroll?.layer
         let target: CALayer?
-        if let clipped = clipBox?.layer { target = clipped }
+        #if os(macOS)
+        let contentClip = materialClipsContent ? materialContent?.layer : nil
+        #else
+        let contentClip = materialClipsContent ? materialView?.contentView.layer : nil
+        #endif
+        if let clipped = clipBox?.layer ?? contentClip { target = clipped }
         else if let scroller { target = scroller }
         else if clipsToBounds, (boxFilter == nil && style["mask_image"] == nil) || hostLayer?.boxMask === s.clip {
             clipsToBounds = false

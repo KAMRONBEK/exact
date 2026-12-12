@@ -6,12 +6,12 @@ use exact_executor::preload::{preload_url, MAX_PRELOADS};
 use exact_runner::{request::PreloadWhen, DataSource, Runner};
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
 #[path = "launch_rust.rs"]
 mod rust;
 #[path = "launch_store.rs"]
 mod store;
-pub use store::StoreWatch;
+pub use store::{Endow, StoreWatch};
 
 const BEGUN: u8 = 1;
 const PREWARM: u8 = 2;
@@ -40,6 +40,8 @@ struct Launch {
     invalidated: Mutex<BTreeMap<String, u64>>,
     rust: OnceLock<Arc<rust::Running>>,
     hosts: Mutex<Vec<std::sync::Weak<StoreWatch>>>,
+    early_store: Mutex<store::EarlyStore>,
+    early_store_read: Condvar,
     foreground: Mutex<Vec<rust::Prepared>>,
     #[cfg(test)]
     backend: Mutex<Option<Arc<dyn exact_data::secrets::Backend>>>,
@@ -146,6 +148,12 @@ pub trait LaunchWork: Send + Sync {
     fn committed(&self, definitions: Vec<PreloadId>, sequence: u64);
     /// Watch the launch's store writes, `pending` read under the writers' lock.
     fn watch_store(&self, pending: &dyn Fn() -> bool) -> Arc<StoreWatch>;
+    /// The store as read while UIKit finished launching, with its watch, for the first boot.
+    fn take_store(
+        &self,
+        grants: &str,
+        app: &str,
+    ) -> Option<(Arc<StoreWatch>, crate::store::Endowed)>;
 }
 
 impl LaunchWork for LaunchPreloads {
@@ -193,6 +201,13 @@ impl LaunchWork for LaunchPreloads {
     }
     fn watch_store(&self, pending: &dyn Fn() -> bool) -> Arc<StoreWatch> {
         LaunchPreloads::watch_store(self, pending)
+    }
+    fn take_store(
+        &self,
+        grants: &str,
+        app: &str,
+    ) -> Option<(Arc<StoreWatch>, crate::store::Endowed)> {
+        LaunchPreloads::take_store(self, grants, app)
     }
 }
 
@@ -251,6 +266,44 @@ impl dyn LaunchWork {
 #[inline(never)]
 fn sort_requests(requests: &mut [exact_runner::RequestOut]) {
     requests.sort_by_key(|request| request.ticket);
+}
+
+/// Read the store for the first boot while UIKit launches
+/// ([`LaunchPreloads::read_store_early`]).
+pub fn read_store_early<D: DataSource>(endow: Endow, new: impl FnOnce() -> D + Send + 'static) {
+    if let Some(launch) = PROCESS.get() {
+        launch.read_store_early(endow, new);
+    }
+}
+
+/// Discard any in-flight or ready early store read so the first boot reads for
+/// itself ([`LaunchPreloads::discard_store`]).
+pub fn discard_store_early() {
+    if let Some(launch) = PROCESS.get() {
+        launch.discard_store();
+    }
+}
+
+/// Whether a driver runs this process (`EXCLUSIONS`): nothing starts at launch.
+fn driven() -> bool {
+    EXCLUSIONS
+        .iter()
+        .any(|name| std::env::var_os(name).is_some())
+}
+
+/// Run the calling thread at `QOS_CLASS_USER_INTERACTIVE` (`<sys/qos.h>`).
+#[allow(unsafe_code)]
+fn user_interactive() {
+    #[cfg(target_vendor = "apple")]
+    {
+        extern "C" {
+            fn pthread_set_qos_class_self_np(class: u32, relative_priority: i32) -> i32;
+        }
+        // SAFETY: changes only the calling thread's class
+        unsafe {
+            pthread_set_qos_class_self_np(0x21, 0);
+        }
+    }
 }
 
 /// Begin at the top of main; the factory is evaluated only on the launch thread.
@@ -341,10 +394,7 @@ impl LaunchPreloads {
         plan: &'static [u8],
         factory: impl FnOnce() -> D + Send + 'static,
     ) {
-        if EXCLUSIONS
-            .iter()
-            .any(|name| std::env::var_os(name).is_some())
-        {
+        if driven() {
             return;
         }
         let mut started = false;

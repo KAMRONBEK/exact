@@ -801,16 +801,17 @@ final class GroupedListIOSTests: GroupedListFixture {
         XCTAssertEqual(after.later.minY - after.footer.maxY, 20, accuracy: 0.5, "20 between the footer and the next section")
     }
 
-    /// The space under a last section is under its footer, and follows an update.
+    /// The space under a last section is under its footer, held for D14's writer, and follows an update.
     func testAnAuthoredSpaceUnderTheLastSectionIsUnderItsFooter() throws {
         var below: CGFloat? = nil
-        let p = presenter {
+        let p = presenter(inController: true) {
             var m = self.model()
             m.sections[1].footer = "The end."
             m.spaceBelow = below
             return m
         }
-        let l = try list(p)
+        let node = try XCTUnwrap(p.views[1]), l = try list(p)
+        node.more.scrollTerms = ScrollTerms(); node.writeTerms()
         func extent() -> CGFloat { l.collection.layoutIfNeeded(); return l.collection.contentSize.height + l.collection.contentInset.bottom }
         let before = extent()
         below = 60
@@ -821,18 +822,16 @@ final class GroupedListIOSTests: GroupedListFixture {
         XCTAssertEqual(extent() - before, 20, accuracy: 0.5, "and 20 after an update")
     }
 
-    /// The list's own padding is room before its first section and after its
-    /// last, as a scroll's is: a tab bar's under a settings list.
+    /// The list's own padding is content-only room before its first section and after its last, held for D14's writer.
     func testTheListsPaddingIsRoomAboveAndBelowItsSections() throws {
-        let p = presenter { self.model() }
-        // A port shorter than the rows, so a resting offset of 0 would stay
-        // legal under the new inset and only the follow moves the rows.
+        let p = presenter(inController: true) { self.model() }
+        // A port shorter than the rows, so a resting offset of 0 stays legal and only D14's writer moves the rows.
         p.apply(wireBatch([["op": "frame", "id": 1, "x": 0.0, "y": 0.0, "w": 402.0, "h": 200.0]]))
-        let l = try list(p)
+        let node = try XCTUnwrap(p.views[1]), l = try list(p)
+        node.more.scrollTerms = ScrollTerms(); node.writeTerms()
         l.collection.layoutIfNeeded()
         XCTAssertGreaterThan(l.collection.contentSize.height, l.collection.bounds.height, "taller than its port")
         let before = l.collection.contentInset, indicator = l.collection.verticalScrollIndicatorInsets
-        // Where the first row shows in the port, at rest.
         func shown() throws -> CGFloat {
             l.collection.layoutIfNeeded()
             return try XCTUnwrap(l.cell(10)).frame.minY - l.collection.contentOffset.y
@@ -842,8 +841,7 @@ final class GroupedListIOSTests: GroupedListFixture {
         XCTAssertEqual(l.collection.contentInset.top - before.top, 12, accuracy: 0.5)
         XCTAssertEqual(l.collection.contentInset.bottom - before.bottom, 83, accuracy: 0.5)
         XCTAssertEqual(try shown() - top, 12, accuracy: 0.5, "the room shows at rest, not only past the top")
-        XCTAssertEqual(l.collection.verticalScrollIndicatorInsets.top - indicator.top, 12, accuracy: 0.5)
-        XCTAssertEqual(l.collection.verticalScrollIndicatorInsets.bottom - indicator.bottom, 83, accuracy: 0.5, "the indicator keeps out of it")
+        XCTAssertEqual(l.collection.verticalScrollIndicatorInsets, indicator, "content-only room leaves indicators to D14")
         XCTAssertEqual(l.collection.contentOffset.y + l.collection.adjustedContentInset.top, 0, accuracy: 0.5, "at its top")
         // A reader among the rows keeps them where they are as the padding goes.
         l.collection.contentOffset.y = 60

@@ -63,7 +63,10 @@
 /// 23: `TextDecoderStream`, `TextEncoderStream`, `Symbol.dispose`, and `Symbol.asyncDispose` (#2759).
 /// 24: `Headers.prototype.getSetCookie()` and native `fetch` `Set-Cookie` response headers (LLP 1195.000 D5, #2721).
 /// 25: `StreamSocket.notifyWhenLow(threshold)` one-shot buffer-low notification (LLP 1016.000 D7, #3003).
-pub(crate) const TYPESCRIPT_RUNTIME: u32 = 25;
+/// 26: `storage.fs.readRange(path, position, length, options?)` stateless bounded range read (#3640).
+/// 27: `fetch`'s `keepalive` validation and `Request.keepalive` parity (LLP 1016 D4, LLP 1162, #3606).
+/// 28: the effective credentials mode is preserved by Request and native fetch.
+pub(crate) const TYPESCRIPT_RUNTIME: u32 = 28;
 
 /// What each runtime past the first added that a bundle names to use (see
 /// [`TYPESCRIPT_RUNTIME`]): a `fetch` option an older prelude would ignore,
@@ -74,7 +77,10 @@ pub(crate) const TYPESCRIPT_RUNTIME: u32 = 25;
 /// `Response` now needs 8, as do constructors whose readable side can become
 /// a request body. `structuredClone` names none of them. 10 is read from the
 /// grants, not the bundle.
-const RUNTIME_OPTIONS: [(u32, &str); 45] = [
+const RUNTIME_OPTIONS: [(u32, &str); 48] = [
+    (28, "credentials"),
+    (27, "keepalive"),
+    (26, "readRange"),
     (25, "notifyWhenLow"),
     (24, "getSetCookie"),
     (23, "TextDecoderStream"),

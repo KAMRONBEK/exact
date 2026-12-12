@@ -3,19 +3,17 @@ export type { ExpoPushApp, ExpoPushOptions, ExpoPushSubscription } from './expo.
 
 /** Exchange the current APNs or FCM token with Expo. Call again when pushSubscription changes; send the result to your server. */
 export async function getExpoPushTokenAsync(subscription: ExpoPushSubscription, app: ExpoPushApp, options: ExpoPushOptions = {}): Promise<{ type: 'expo'; data: string }> {
-  const device = deviceOf(subscription, options);
+  const device = deviceOf(subscription);
   const projectId = app.extra?.eas?.projectId;
   if (!device) throw new TypeError('Expo push needs an APNs device token, or an Android FCM token and installationId');
   if (!projectId) throw new TypeError('app.json extra.eas.projectId is required for Expo push');
   if (!device.appId) throw new TypeError(`${device.platform} push subscription must name its application id`);
   if (!device.installation) throw new TypeError(`${device.platform} push subscription must name its installationId`);
-  if (typeof device.development !== 'boolean') {
-    throw new TypeError('Expo push needs options.development for an APNs token: true when the build registers with the APNs sandbox');
-  }
+  const development = device.type === 'apns' ? apnsDevelopment(device.environment, options.development) : false;
   const response = await fetch('https://exp.host/--/api/v2/push/getExpoPushToken', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ type: device.type, deviceId: await expoDeviceId(device.installation), development: device.development,
+    body: JSON.stringify({ type: device.type, deviceId: await expoDeviceId(device.installation), development,
       appId: device.appId, deviceToken: device.token, projectId }),
   });
   if (!response.ok) {
@@ -34,14 +32,29 @@ export async function getExpoPushTokenAsync(subscription: ExpoPushSubscription, 
  * stays the same across token rotation: Firebase's case-sensitive installation ID, or the UUID the Apple package keeps
  * in the Keychain for the installation.
  */
-function deviceOf({ apple, android }: ExpoPushSubscription, options: ExpoPushOptions) {
+function deviceOf({ apple, android }: ExpoPushSubscription) {
   if (apple?.deviceToken) {
-    return { type: 'apns', platform: 'Apple', token: apple.deviceToken, installation: apple.installationId, appId: apple.appId, development: options.development };
+    return { type: 'apns' as const, platform: 'Apple', token: apple.deviceToken, installation: apple.installationId, appId: apple.appId, environment: apple.environment };
   }
   if (android?.token && android.installationId) {
-    return { type: 'fcm', platform: 'Android', token: android.token, installation: android.installationId, appId: android.appId, development: false };
+    return { type: 'fcm' as const, platform: 'Android', token: android.token, installation: android.installationId, appId: android.appId };
   }
   return null;
+}
+
+/** Expo's `development` for an APNs token: the environment the host read, else the one the app states. */
+function apnsDevelopment(environment: unknown, stated: unknown): boolean {
+  if (environment == null) {
+    if (typeof stated !== 'boolean') throw new TypeError('Expo push needs options.development for an APNs token: true when the build registers with the APNs sandbox');
+    return stated;
+  }
+  if (environment !== 'development' && environment !== 'production') {
+    throw new TypeError(`subscription.apple.environment must be "development", "production" or null, not ${JSON.stringify(environment)}`);
+  }
+  if (stated !== undefined && stated !== (environment === 'development')) {
+    throw new TypeError(`Expo push options.development (${String(stated)}) contradicts subscription.apple.environment ("${environment}")`);
+  }
+  return environment === 'development';
 }
 
 async function expoDeviceId(installation: string): Promise<string> {

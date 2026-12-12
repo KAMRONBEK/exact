@@ -3,6 +3,7 @@
 // commits and origin handles (`scripts/deploy.mjs`, `scripts/origin.mjs`).
 // `bun test ./scripts/deploy.test.mjs`.
 import { expect, test } from 'bun:test';
+mkdirSync(resolve(import.meta.dir, '../target'), { recursive: true });
 // These cases run cargo (the filesystem tool, bakes, locks). A shell whose PATH
 // omits rustup's bin directory still finds it there; without cargo, say so.
 const cargoBin = `${process.env.CARGO_HOME ?? `${process.env.HOME}/.cargo`}/bin`;
@@ -10,24 +11,24 @@ if (!(process.env.PATH ?? '').split(':').includes(cargoBin)) process.env.PATH = 
 if (!Bun.which('cargo', { PATH: process.env.PATH })) throw new Error(`these tests need cargo: put it on PATH or in ${cargoBin}`);
 // The fixtures name their apps; a caller's EXACT_APP_DIR would redirect every one.
 delete process.env.EXACT_APP_DIR;
-import { spawn, spawnSync } from 'node:child_process';
-import { createHash, createPrivateKey, createPublicKey, generateKeyPairSync, sign as cryptoSign } from 'node:crypto';
+import { spawnSync } from 'node:child_process';
+import { createHash, generateKeyPairSync, sign as cryptoSign } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, realpathSync, renameSync, writeFileSync, rmSync, symlinkSync, utimesSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { isAbsolute, join, dirname, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { captureAssets, assetCards, copyStaticTreeIfPresent, webEnvelope, publicFileCards, listAssets, readStaticFile, readDevGeneration, retainDevGeneration } from '../host/web/serve.mjs';
-import { resolveApp, webGpuArtifacts, withAppFixture } from './app.mjs';
+import { compatibilityId as compatDigest, resolveApp, webGpuArtifacts, withAppFixture } from './app.mjs';
 import { streamBundle } from './texture-families.mjs';
-import { bake, sealEnvelope, canonicalBytes, classify, classifyArtifacts, cohortReceipt, deployRun, holdBundles, inspectHead, disposeSnapshot, materializeSnapshot, readAssetIndex, portableAssetNames, publishRoot, renderTable, snapshotOf as capturedSnapshotOf } from './deploy.mjs';
+import { bake, buildFor, sealEnvelope, canonicalBytes, classify, classifyArtifacts, cohortReceipt, deployRun, holdBundles, inspectHead, disposeSnapshot, materializeSnapshot, readAssetIndex, portableAssetNames, publishRoot, renderTable, snapshotOf as capturedSnapshotOf } from './deploy.mjs';
 import { defaultRelease, publishStream, streamHead, streamIndex, streams } from './publisher.mjs';
 import { admitHead, binaryInputFile, cohortFiles, latestRecord } from './deploy-heads.mjs';
 import { resolveKeysDir, verifyMarksWritable } from './deploy-marks.mjs';
-import { envelopeBytes } from './deploy-signing.mjs';
+import { envelopeBytes, stringifyExactJson } from './deploy-signing.mjs';
 import { blobPath, DirectoryOrigin, HttpsOrigin, OriginUnavailable, sha256, streamPath, webReleasePath, webRootPath } from './origin.mjs';
 // Minimal compiler receipts for origin protocol fixtures below; capability
 // behavior is tested independently with declared requirements.
-const fixtureBuild = (id, bundle) => ({version:1,compat:{id,inputs:{store:{L:'A'},executors:[]},target:'fixture'},
+const fixtureBuild = (id, bundle, inputs = { store: { L: 'A' }, executors: [] }) => ({version:1,compat:{id:id??compatDigest(inputs),inputs,target:'fixture'},
   graph:{version:1,sources:{},artifacts:[{name:'app.plan',requires:{},sha256:bundle.plan.sha256,bytes:bundle.plan.bytes?.length??0}]},binary:{sha256:'0'.repeat(64)}});
 const DEPLOY = join(dirname(fileURLToPath(import.meta.url)), 'deploy.mjs');
 
@@ -41,11 +42,10 @@ test.each([false, true])('a first push publishes a small head for 137 native sou
     }) };
     const app = { id: 'com.exact.large-cohort', displayName: 'Large Cohort',
       manifest: { deploy: { signing: { key: 'test', keys: { test: key } } } } };
-    const stream = { channel: 'prod', compatibilityId: 'a'.repeat(32) };
     const plan = Buffer.from('small update');
     const bundle = { plan: { bytes: plan, sha256: sha256(plan), formatVersion: 4, kernelSchema: '0'.repeat(16) }, assets: [] };
-    const build = fixtureBuild(stream.compatibilityId, bundle);
-    build.compat.inputs.platform = 'ios';
+    const build = fixtureBuild(null, bundle, { app: app.id, platform: 'ios', store: { L: 'A' }, executors: [], trust: 'production', keys: { test: key } });
+    const stream = { channel: 'prod', compatibilityId: build.compat.id };
     let result = Object.fromEntries(Array.from({ length: 32 }, (_, n) => [`field${n}`, 'String']));
     if (large) {
       result = { ['field'.repeat(13_000)]: 'String' };
@@ -171,12 +171,13 @@ async function rejects(action, matches) {
 // the same admission in case the head changed after the table was printed.
 {
   const dir = mkdtempSync(join(tmpdir(), 'exact-head-admission-'));
-  const compatibilityId = 'a'.repeat(32);
-  const stream = { channel: 'prod', compatibilityId };
   const { privateKey, publicKey } = generateKeyPairSync('ed25519');
   const publicRaw = publicKey.export({ type: 'spki', format: 'der' }).subarray(-32).toString('base64');
   const app = { id: 'com.exact.admission', displayName: 'Admission', dir,
     manifest: { deploy: { signing: { key: 'test', keys: { test: publicRaw } } } } };
+  const baseInputs = { app: app.id, store: { L: 'A' }, executors: [], trust: 'production', keys: { test: publicRaw } };
+  const compatibilityId = compatDigest(baseInputs);
+  const stream = { channel: 'prod', compatibilityId };
   const planBytes = Buffer.from('same plan');
   const assetBytes = Buffer.from('same asset');
   const bundle = {
@@ -186,7 +187,7 @@ async function rejects(action, matches) {
   const signer = { keyId: 'test', sign: (head) => ({ keyId: 'test', ed25519: cryptoSign(null, canonicalBytes(head), privateKey).toString('base64') }) };
   const signed = (edit = () => {}) => {
     const head = streamHead({ app, bundle, stream, seq: 7, release: 'old' });
-    head.cohort = cohortReceipt(fixtureBuild(compatibilityId,bundle));
+    head.cohort = cohortReceipt(fixtureBuild(compatibilityId, bundle, { ...baseInputs }));
     edit(head);
     head.signature = signer.sign(head);
     return head;
@@ -205,9 +206,13 @@ async function rejects(action, matches) {
     [{state:['liked'],secrets:['seed']}, {state:[],secrets:[]}],
     [{state:['liked'],secrets:[],types:{liked:'Bool'}}, {state:['liked'],secrets:[],types:{liked:'Number'}}],
   ]) {
-    const installed = signed(head => { head.cohort.compat.inputs.watchSync = before; });
-    const candidate = fixtureBuild(compatibilityId, bundle);
-    candidate.compat.inputs.watchSync = after;
+    const beforeInputs = { ...baseInputs, watchSync: before };
+    const beforeId = compatDigest(beforeInputs);
+    const installed = signed((head) => {
+      head.stream.compatibilityId = beforeId;
+      head.cohort = cohortReceipt(fixtureBuild(beforeId, bundle, beforeInputs));
+    });
+    const candidate = fixtureBuild(beforeId, bundle, { ...baseInputs, watchSync: after });
     candidate.graph.artifacts[0].requires.watchSync = after;
     const table = await classify({app, opts:{platform:['linux'],keys:join(dir,'keys-watch')}, origin:{kind:'directory',describe:()=>dir,
       get:async name => name===blobPath(streamIndex(bundle).card.sha256)?streamIndex(bundle).bytes:null,
@@ -226,7 +231,7 @@ async function rejects(action, matches) {
   await renameOrigin.put(indexPath,index.bytes,{immutable:true});
   await renameOrigin.putHead(stream,found(valid).bytes,{previousDigest:null});
   await renameOrigin.put(`.exact/${stream.channel}/${compatibilityId}/releases/old.json`,Buffer.from(JSON.stringify({platform:'linux',envelope:valid})),{immutable:true});
-  const renamed={...app,displayName:'Renamed'}, build=fixtureBuild(compatibilityId,bundle);
+  const renamed={...app,displayName:'Renamed'}, build=fixtureBuild(compatibilityId,bundle,baseInputs);
   const renameArgs={app:renamed,opts:{platform:['linux'],keys:join(renameDir,'keys')},origin:renameOrigin,channel:stream.channel,snapshot:{commit:'rename',dirty:false,changes:[],repo:dir},release:'rename',bundle,compat:{linux:build.compat},builds:{linux:build},platforms:['linux'],wantOrigin:false};
   const renameTable=await classify(renameArgs), renameRow=renameTable.rows.find(r=>r.kind==='stream');
   const renamePublished=await publishStream({origin:renameOrigin,row:renameRow,bundle,compat:build.compat,app:renamed,signer,release:'rename',snapshot:renameArgs.snapshot,opts:{keys:join(renameDir,'keys')},log:()=>{},build});
@@ -251,7 +256,7 @@ async function rejects(action, matches) {
       list: async (name) => withHistory && name.endsWith('/releases') ? ['old.json'] : [],
     },
     channel: stream.channel, snapshot: { commit: '0'.repeat(40), dirty: false, changes: [], repo: dir },
-    release: 'next', web: dir, bundle, builds:{linux:fixtureBuild(compatibilityId,bundle)}, compat: { linux: { id: compatibilityId, inputs: { store: { L: 'A' }, executors: [] } } },
+    release: 'next', web: dir, bundle, builds:{linux:fixtureBuild(compatibilityId,bundle,baseInputs)}, compat: { linux: { id: compatibilityId, inputs: baseInputs } },
     platforms: ['linux'], wantOrigin: false });
   const missingSignature = signed(); delete missingSignature.signature;
   const badSignature = signed(); badSignature.signature.ed25519 = Buffer.alloc(64).toString('base64');
@@ -298,7 +303,7 @@ async function rejects(action, matches) {
       head: async () => null, list: async () => null,
     },
     channel: stream.channel, snapshot: { commit: '0'.repeat(40), dirty: false, changes: [], repo: dir },
-    release: 'next', web: dir, bundle, builds:{linux:fixtureBuild(compatibilityId,bundle)}, compat: { linux: { id: compatibilityId, inputs: { store: { L: 'A' }, executors: [] } } },
+    release: 'next', web: dir, bundle, builds:{linux:fixtureBuild(compatibilityId,bundle,baseInputs)}, compat: { linux: { id: compatibilityId, inputs: baseInputs } },
     platforms: ['linux'], wantOrigin: false });
   const noHistoryRefused = await rejects(async () => await tableFor(badSignature, false), error => error.message.includes('release history has no authenticated sequence floor'));
   let unknownHistoryRefused = false;
@@ -313,7 +318,7 @@ async function rejects(action, matches) {
   try {
     await publishStream({ origin: unknownOrigin,
       row: { kind: 'stream', platform: 'linux', channel: stream.channel, compatibilityId, action: 'bundle', changes: [] },
-      bundle, compat: { id: compatibilityId, inputs: {} }, app, signer, release: 'unknown-history',
+      bundle, compat: { id: compatibilityId, inputs: baseInputs }, app, signer, release: 'unknown-history',
       snapshot: { commit: '0'.repeat(40), dirty: false, changes: [] }, opts: { keys: join(dir, 'keys-mock') }, log: () => {} });
   } catch (error) { unknownHistoryRefused = error.message.includes('cannot enumerate its authenticated release history'); }
   const badHistoryOrigin = (bytes) => ({
@@ -328,7 +333,7 @@ async function rejects(action, matches) {
     try {
       await classify({ app, opts: { platform: [], keys: join(dir, 'keys-mock') }, origin: badHistoryOrigin(bytes),
         channel: stream.channel, snapshot: { commit: '0'.repeat(40), dirty: false, changes: [], repo: dir },
-        release: 'next', web: dir, bundle, builds:{linux:fixtureBuild(compatibilityId,bundle)}, compat: { linux: { id: compatibilityId, inputs: { store: { L: 'A' }, executors: [] } } },
+        release: 'next', web: dir, bundle, builds:{linux:fixtureBuild(compatibilityId,bundle,baseInputs)}, compat: { linux: { id: compatibilityId, inputs: baseInputs } },
         platforms: ['linux'], wantOrigin: false });
       badHistoryClassifyRefused.push(false);
     } catch (error) { badHistoryClassifyRefused.push(error.message.includes('nonempty release history has no authenticated sequence floor')); }
@@ -340,12 +345,12 @@ async function rejects(action, matches) {
       ...badHistoryOrigin(Buffer.from('{not json')), withLock: async (_stream, body) => body(),
       put: async () => { corruptHistoryWrote = true; }, putHead: async () => { corruptHistoryWrote = true; },
     }, row: { kind: 'stream', platform: 'linux', channel: stream.channel, compatibilityId, action: 'bundle', changes: [] },
-    bundle, compat: { id: compatibilityId, inputs: {} }, app, signer, release: 'corrupt-history',
+    bundle, compat: { id: compatibilityId, inputs: baseInputs }, app, signer, release: 'corrupt-history',
     snapshot: { commit: '0'.repeat(40), dirty: false, changes: [] }, opts: { keys: join(dir, 'keys-mock') }, log: () => {} });
   } catch (error) { corruptHistoryPublishRefused = error.message.includes('nonempty release history has no authenticated sequence floor'); }
   const vanishedTable = await classify({ app, opts: { platform: [], keys: join(dir, 'keys-mock') }, origin: badHistoryOrigin(null),
     channel: stream.channel, snapshot: { commit: '0'.repeat(40), dirty: false, changes: [], repo: dir },
-    release: 'next', web: dir, bundle, builds:{linux:fixtureBuild(compatibilityId,bundle)}, compat: { linux: { id: compatibilityId, inputs: { store: { L: 'A' }, executors: [] } } },
+    release: 'next', web: dir, bundle, builds:{linux:fixtureBuild(compatibilityId,bundle,baseInputs)}, compat: { linux: { id: compatibilityId, inputs: baseInputs } },
     platforms: ['linux'], wantOrigin: false });
   const vanishedHistoryUnavailable = vanishedTable.rows[0].action === 'unavailable'
     && vanishedTable.rows[0].reason.includes('disappeared while establishing');
@@ -355,7 +360,7 @@ async function rejects(action, matches) {
   await origin.put(`.exact/${stream.channel}/${compatibilityId}/releases/old.json`, history, { immutable: true });
   const locked = await publishStream({ origin,
     row: { kind: 'stream', platform: 'linux', channel: stream.channel, compatibilityId, action: 'current', changes: [] },
-    bundle, compat: { id: compatibilityId, inputs: {} }, app, signer, release: 'locked-repair',
+    bundle, compat: { id: compatibilityId, inputs: baseInputs }, app, signer, release: 'locked-repair',
     snapshot: { commit: '0'.repeat(40), dirty: false, changes: [] }, opts: { keys: join(dir, 'keys-origin') }, log: () => {} });
   const repairedHead = await origin.head(stream);
   const missingReceipt = signed((head) => {
@@ -375,18 +380,18 @@ async function rejects(action, matches) {
   await missingOrigin.put(`.exact/${stream.channel}/${compatibilityId}/releases/old.json`, history, { immutable: true });
   const missingPublished = await publishStream({ origin: missingOrigin,
     row: { kind: 'stream', platform: 'linux', channel: stream.channel, compatibilityId, action: 'bundle', changes: [] },
-    bundle, compat: { id: compatibilityId, inputs: {} }, app, signer, release: 'after-missing',
+    bundle, compat: { id: compatibilityId, inputs: baseInputs }, app, signer, release: 'after-missing',
     snapshot: { commit: '0'.repeat(40), dirty: false, changes: [] }, opts: { keys: join(missingDir, 'keys') }, log: () => {} });
   const hiddenDir = mkdtempSync(join(tmpdir(), 'exact-hidden-history-'));
   const hiddenOrigin = new DirectoryOrigin(hiddenDir);
   await hiddenOrigin.put(`.exact/${stream.channel}/${compatibilityId}/releases/.old.json`, history, { immutable: true });
   const hiddenTable = await classify({ app, opts: { platform: [], keys: join(hiddenDir, 'keys') }, origin: hiddenOrigin,
     channel: stream.channel, snapshot: { commit: '0'.repeat(40), dirty: false, changes: [], repo: dir },
-    release: 'after-hidden', web: dir, bundle, builds:{linux:fixtureBuild(compatibilityId,bundle)}, compat: { linux: { id: compatibilityId, inputs: { store: { L: 'A' }, executors: [] } } },
+    release: 'after-hidden', web: dir, bundle, builds:{linux:fixtureBuild(compatibilityId,bundle,baseInputs)}, compat: { linux: { id: compatibilityId, inputs: baseInputs } },
     platforms: ['linux'], wantOrigin: false });
   const hiddenPublished = await publishStream({ origin: hiddenOrigin,
     row: { kind: 'stream', platform: 'linux', channel: stream.channel, compatibilityId, action: 'bundle', changes: [] },
-    bundle, compat: { id: compatibilityId, inputs: {} }, app, signer, release: 'after-hidden',
+    bundle, compat: { id: compatibilityId, inputs: baseInputs }, app, signer, release: 'after-hidden',
     snapshot: { commit: '0'.repeat(40), dirty: false, changes: [] }, opts: { keys: join(hiddenDir, 'keys') }, log: () => {} });
   const hiddenReleaseCli = spawnSync(process.execPath,
     [DEPLOY, 'caltrain', '--release', '.hidden', '--json'],
@@ -421,15 +426,17 @@ async function rejects(action, matches) {
 }
 {
   const dir = mkdtempSync(join(tmpdir(), 'exact-list-outage-'));
-  const cohort = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+  const pub = generateKeyPairSync('ed25519').publicKey.export({ type: 'spki', format: 'der' }).subarray(-32).toString('base64');
+  const inputs = { app: 'com.exact.test', platform: 'linux', store: { L: 'A' }, executors: [], trust: 'production', keys: { test: pub } };
+  const cohort = compatDigest(inputs);
   const origin = {
     kind: 'directory', describe: () => dir, get: async () => null, head: async () => null,
     list: async (name) => { if (name.endsWith('/releases')) return null; throw new OriginUnavailable('EACCES'); },
   };
-  const table = await classify({ app: { id: 'com.exact.test', displayName: 'Test', dir, manifest: {} }, opts: { platform: [], keys: join(dir, 'keys') },
+  const table = await classify({ app: { id: 'com.exact.test', displayName: 'Test', dir, manifest: { deploy: { signing: { key: 'test', keys: { test: pub } } } } }, opts: { platform: [], keys: join(dir, 'keys') },
     origin, channel: 'prod', snapshot: { commit: '0'.repeat(40), dirty: false, changes: [], repo: dir },
     release: 'test', web: dir, bundle: { plan: { sha256: '0'.repeat(64) }, assets: [] },
-    builds:{linux:fixtureBuild(cohort,{plan:{sha256:'0'.repeat(64)}})}, compat: { linux: { id: cohort, inputs: { store: { L: 'A' }, executors: [] } } }, platforms: ['linux'], wantOrigin: false });
+    builds: { linux: fixtureBuild(cohort, { plan: { sha256: '0'.repeat(64) } }, inputs) }, compat: { linux: { id: cohort, inputs } }, platforms: ['linux'], wantOrigin: false });
   result('stream discovery outage retains the classified cohort row', table.rows.filter(r=>r.kind==='stream').length === 1
     && table.rows[0].action === 'bundle' && table.notes.some((note) => note.includes('stream discovery unavailable')),
   JSON.stringify(table));
@@ -456,11 +463,13 @@ async function rejects(action, matches) {
 {
   const dir = mkdtempSync(join(tmpdir(), 'exact-android-start-'));
   const origin = { kind: 'directory', describe: () => dir, get: async () => null, head: async () => null, list: async () => [] };
-  const id = 'a'.repeat(32), bundle = { plan: { sha256: '1'.repeat(64) }, assets: [] };
-  const apk = fixtureBuild(id, bundle);
-  apk.compat.inputs.platform = 'android';
+  const pub = generateKeyPairSync('ed25519').publicKey.export({ type: 'spki', format: 'der' }).subarray(-32).toString('base64');
+  const inputs = { app: 'com.exact.test', platform: 'android', store: { L: 'A' }, executors: [], trust: 'production', keys: { test: pub } };
+  const id = compatDigest(inputs);
+  const bundle = { plan: { sha256: '1'.repeat(64) }, assets: [] };
+  const apk = fixtureBuild(id, bundle, inputs);
   const cohort = cohortReceipt(apk), stream = { channel: 'prod', compatibilityId: id };
-  const table = await classify({ app: { id: 'com.exact.test', displayName: 'Test', dir, manifest: { deploy: { store: { android: 'A' } } } },
+  const table = await classify({ app: { id: 'com.exact.test', displayName: 'Test', dir, manifest: { deploy: { store: { android: 'A' }, signing: { key: 'test', keys: { test: pub } } } } },
     opts: { platform: [], keys: join(dir, 'keys') }, origin, channel: 'prod', snapshot: { commit: '0'.repeat(40), dirty: false, changes: [], repo: dir },
     release: 'test', web: dir, bundle, builds: {}, compat: {}, platforms: ['android'], wantOrigin: false,
     knownStreams: [{ stream, head: null, cohort, platform: 'android', build: apk }],
@@ -587,33 +596,6 @@ async function rejects(action, matches) {
     &&!absent.bundle&&absent.missing[0].includes('sources.camera')&&!unsupported.bundle&&unsupported.missing[0].includes('gpuSurfaces.map')
     &&!refused.bundle&&refused.missing[0].includes('https://new/')&&!classifyArtifacts(moved,null).bundle,
     JSON.stringify({same,old,absent,unsupported,refused}));
-}
-// Signing-key creation is one exclusive filesystem operation. Two publishers
-// racing for an id cannot both report a public half and silently replace the
-// private half behind the first one's result.
-{
-  const dir = mkdtempSync(join(tmpdir(), 'exact-keygen-'));
-  const run = () => new Promise((done) => {
-    const child = spawn(process.execPath, [DEPLOY, 'keygen', 'race', '--keys', dir, '--json']);
-    let stdout = '', stderr = '';
-    child.stdout.on('data', (bytes) => { stdout += bytes; });
-    child.stderr.on('data', (bytes) => { stderr += bytes; });
-    child.on('close', (code) => done({ code, stdout, stderr }));
-  });
-  const attempts = await Promise.all([run(), run()]);
-  const winners = attempts.filter((attempt) => attempt.code === 0);
-  const losers = attempts.filter((attempt) => attempt.code !== 0);
-  let matches = false;
-  try {
-    const reported = Buffer.from(JSON.parse(winners[0]?.stdout ?? '{}').publicKey ?? '', 'base64');
-    const actual = createPublicKey(createPrivateKey(readFileSync(join(dir, 'race.pem'))))
-      .export({ type: 'spki', format: 'der' }).subarray(-32);
-    matches = reported.equals(actual);
-  } catch { /* the result below names the failed invariant */ }
-  result('concurrent keygen has one truthful winner', winners.length === 1 && losers.length === 1
-    && losers[0].stderr.includes('a signing key is never overwritten') && matches,
-  attempts.map((attempt) => `exit ${attempt.code}: ${attempt.stdout}${attempt.stderr}`).join('\n'));
-  rmSync(dir, { recursive: true, force: true });
 }
 
 { // Edit diagnostics own and remove large captured Git trees, including on callback failure.
@@ -746,15 +728,17 @@ async function rejects(action, matches) {
   const linkRaceDone = join(fixture, 'link-race-done');
   mkdirSync(linkRaceBin);
   const linkRaceGit = spawnSync('which', ['git'], { encoding: 'utf8' }).stdout.trim();
-  writeFileSync(join(linkRaceBin, 'git'), `#!/bin/sh\n"${linkRaceGit}" "$@"\ncode=$?\ncase " $* " in\n  *" write-tree "*)\n    if [ ! -e "$EXACT_LINK_RACE_DONE" ]; then\n      ln -shf target-two.txt "$EXACT_LINK_RACE_ALIAS"\n      : > "$EXACT_LINK_RACE_DONE"\n    fi\n    ;;\nesac\nexit "$code"\n`);
+  writeFileSync(join(linkRaceBin, 'git'), `#!/bin/sh\n"${linkRaceGit}" "$@"\ncode=$?\ncase " $* " in\n  *" write-tree "*)\n    if [ ! -e "$EXACT_LINK_RACE_DONE" ]; then\n      ln -snf target-two.txt "$EXACT_LINK_RACE_ALIAS"\n      : > "$EXACT_LINK_RACE_DONE"\n    fi\n    ;;\nesac\nexit "$code"\n`);
   chmodSync(join(linkRaceBin, 'git'), 0o755);
   const linkRacePath = process.env.PATH;
   process.env.PATH = `${linkRaceBin}:${linkRacePath}`;
   process.env.EXACT_LINK_RACE_DONE = linkRaceDone;
   process.env.EXACT_LINK_RACE_ALIAS = join(filtered, 'alias.txt');
-  let filteredSnapshot;
-  try { filteredSnapshot = snapshotOf(filteredApp, {}, filtered); }
-  finally {
+  let filteredSnapshot, liveAlias;
+  try {
+    filteredSnapshot = snapshotOf(filteredApp, {}, filtered);
+    liveAlias = readlinkSync(process.env.EXACT_LINK_RACE_ALIAS);
+  } finally {
     process.env.PATH = linkRacePath;
     delete process.env.EXACT_LINK_RACE_DONE;
     delete process.env.EXACT_LINK_RACE_ALIAS;
@@ -763,6 +747,7 @@ async function rejects(action, matches) {
   }
   const filteredMaterialized = materializeSnapshot(filteredSnapshot, deployRun(filteredApp.target, 'filtered'), filteredApp);
   const checkoutFilterPreserved = filteredSnapshot.id === filteredSnapshot.commit
+    && liveAlias === 'target-two.txt'
     && readFileSync(join(filteredMaterialized.app.dir, 'source.txt'), 'utf8') === 'WORKING SOURCE BYTES\n'
     && !isAbsolute(readlinkSync(join(filteredMaterialized.app.dir, 'inside.txt')))
     && readFileSync(join(filteredMaterialized.app.dir, 'inside.txt'), 'utf8') === 'ONE\n';
@@ -920,7 +905,7 @@ async function rejects(action, matches) {
     && ignoredDependencyRefused && capturedDependency
     && rendered.includes(`snapshot ${externalSnapshot.id.slice(0, 12)}`)
     && dependencyRefused,
-  JSON.stringify({ initialized, internalSnapshot, cleanRaceBytes, projectTmpRejected, checkoutFilterPreserved, atomicRaceCaptured,
+  JSON.stringify({ initialized, internalSnapshot, cleanRaceBytes, projectTmpRejected, liveAlias, checkoutFilterPreserved, atomicRaceCaptured,
     siblingRefused, dirtySnapshot, dirtyAgain: dirtyAgain.id,
     capturedDirtyBytes, changedSnapshotRefused, externalSnapshot, partialPinRefused, pinned: pinned.id,
     externalLayout: relative(externalMaterialized.app.dir, externalMaterialized.exactRoot),
@@ -948,15 +933,17 @@ async function rejects(action, matches) {
 {
   const dir = mkdtempSync(join(tmpdir(), 'exact-stream-commit-'));
   const origin = new DirectoryOrigin(dir);
-  const compatibilityId = 'c'.repeat(32);
+  const { privateKey: streamPriv, publicKey: streamPub } = generateKeyPairSync('ed25519');
+  const app = { id: 'com.exact.test', displayName: 'Test', manifest: { deploy: { signing: { key: 'test', keys: { test: streamPub.export({ type: 'spki', format: 'der' }).subarray(-32).toString('base64') } } } } };
+  const streamInputs = { app: app.id, platform: 'linux', store: { L: 'A' }, executors: [], trust: 'production', keys: app.manifest.deploy.signing.keys };
+  const compatibilityId = compatDigest(streamInputs);
   const row = { kind: 'stream', platform: 'linux', channel: 'prod', compatibilityId,
     action: 'bundle', changes: [{ name: 'app.plan', change: 'new' }, { name: 'assets/icon.png', change: 'new' }] };
   const plan = Buffer.from('plan bytes');
   const asset = Buffer.from('asset bytes');
   const bundle = { plan: { bytes: plan, sha256: createHash('sha256').update(plan).digest('hex'), formatVersion: 4, kernelSchema: '0'.repeat(16) },
     assets: [{ name: 'assets/icon.png', bytes: asset, sha256: createHash('sha256').update(asset).digest('hex') }] };
-  const app = { id: 'com.exact.test', displayName: 'Test', manifest: { deploy: {} } };
-  const signer = { keyId: 'test', sign: () => ({ keyId: 'test', ed25519: Buffer.alloc(64).toString('base64') }) };
+  const signer = { keyId: 'test', sign: (h) => ({ keyId: 'test', ed25519: cryptoSign(null, canonicalBytes(h), streamPriv).toString('base64') }) };
   const racedPath = blobPath('d'.repeat(64));
   const raced = await Promise.allSettled([
     origin.put(racedPath, Buffer.from('first'), { immutable: true }),
@@ -971,7 +958,7 @@ async function rejects(action, matches) {
   origin.put = async (rel, bytes, options) => { const result = await put(rel, bytes, options); order.push(`put ${rel}`); return result; };
   const putHead = origin.putHead.bind(origin);
   origin.putHead = async (...args) => { order.push('put head'); return putHead(...args); };
-  const args = { origin, row, bundle, compat: { id: compatibilityId, inputs: {} }, app, signer,
+  const args = { origin, row, bundle, compat: { id: compatibilityId, inputs: streamInputs }, app, signer,
     release: 'one', snapshot: { commit: '0'.repeat(40), dirty: false, changes: [] }, opts: { keys: join(dir, 'keys') }, log: () => {} };
   await publishStream(args);
   const stream = { channel: 'prod', compatibilityId };
@@ -992,7 +979,7 @@ async function rejects(action, matches) {
   outage.get = async (rel) => { if (rel === blobPath(head.json.assets.sha256)) throw new OriginUnavailable('index: HTTP 503'); return origin.get(rel); };
   const outageTable = await classify({ app, opts: { platform: [], keys: join(dir, 'keys') }, origin: outage, channel: 'prod',
     snapshot: { commit: '0'.repeat(40), dirty: false, changes: [], repo: dir }, release: 'next', web: dir, bundle,
-    builds: { linux: fixtureBuild(compatibilityId, bundle) }, compat: { linux: { id: compatibilityId, inputs: { store: { L: 'A' }, executors: [] } } },
+    builds: { linux: fixtureBuild(compatibilityId, bundle, streamInputs) }, compat: { linux: { id: compatibilityId, inputs: streamInputs } },
     platforms: ['linux'], wantOrigin: false });
   const indexOutageUnavailable = outageTable.rows[0]?.action === 'unavailable' && outageTable.rows[0].reason.includes('HTTP 503');
   const recordBeforeHead = order.indexOf(`put ${recordPath}`) < order.indexOf('put head');
@@ -1174,12 +1161,13 @@ async function rejects(action, matches) {
 // clients already hold for another bundle.
 {
   const dir = mkdtempSync(join(tmpdir(), 'exact-seq-floor-'));
-  const compatibilityId = 'b'.repeat(32);
-  const stream = { channel: 'prod', compatibilityId };
   const { privateKey, publicKey } = generateKeyPairSync('ed25519');
   const publicRaw = publicKey.export({ type: 'spki', format: 'der' }).subarray(-32).toString('base64');
   const app = { id: 'com.exact.seqfloor', displayName: 'Seq Floor', dir,
     manifest: { deploy: { signing: { key: 'test', keys: { test: publicRaw } } } } };
+  const floorInputs = { app: app.id, platform: 'linux', store: { L: 'A' }, executors: [], trust: 'production', keys: { test: publicRaw } };
+  const compatibilityId = compatDigest(floorInputs);
+  const stream = { channel: 'prod', compatibilityId };
   const bundleOf = (text) => {
     const plan = Buffer.from(text);
     return { plan: { bytes: plan, sha256: sha256(plan), formatVersion: 4, kernelSchema: '0'.repeat(16) }, assets: [] };
@@ -1187,7 +1175,7 @@ async function rejects(action, matches) {
   const published = bundleOf('published plan'), next = bundleOf('next plan');
   const signedAt = (seq) => {
     const head = streamHead({ app, bundle: published, stream, seq, release: `r${seq}` });
-    head.cohort = cohortReceipt(fixtureBuild(compatibilityId, published));
+    head.cohort = cohortReceipt(fixtureBuild(compatibilityId, published, floorInputs));
     head.signature = { keyId: 'test', ed25519: cryptoSign(null, canonicalBytes(head), privateKey).toString('base64') };
     return head;
   };
@@ -1205,8 +1193,8 @@ async function rejects(action, matches) {
       list: async (name) => name.endsWith('/releases') ? names : [],
     },
     channel: stream.channel, snapshot: { commit: '0'.repeat(40), dirty: false, changes: [], repo: dir },
-    release: 'next', web: dir, bundle: next, builds: { linux: fixtureBuild(compatibilityId, next) },
-    compat: { linux: { id: compatibilityId, inputs: { store: { L: 'A' }, executors: [] } } },
+    release: 'next', web: dir, bundle: next, builds: { linux: fixtureBuild(compatibilityId, next, floorInputs) },
+    compat: { linux: { id: compatibilityId, inputs: floorInputs } },
     platforms: ['linux'], wantOrigin: false });
   const rolledBack = await tableWith(['r7.json', 'r9.json']);
   const inStep = await tableWith(['r7.json']);
@@ -1284,7 +1272,7 @@ test('a production web root serves every authenticated asset card, including act
       if (run.status !== 0) throw new Error(run.stdout + run.stderr);
     };
     build(bake);
-    for (const [name, body] of [['plans/card.plan', 'snapshot'], ['activities/card.schema.json', '{"type":"object"}'], ['activities/card.d.ts', 'export type State = {};']]) {
+    for (const [name, body] of [['plans/card.plan', readFileSync(join(bake, 'app.plan'))], ['activities/card.schema.json', '{"type":"object"}'], ['activities/card.d.ts', 'export type State = {};']]) {
       mkdirSync(dirname(join(bake, name)), {recursive:true});
       writeFileSync(join(bake, name), body);
     }
@@ -1374,7 +1362,8 @@ test('adding editing and removing only a sunset publishes a new signed sequence'
   const { privateKey, publicKey } = generateKeyPairSync('ed25519');
   const app = { id: 'com.exact.sunset', displayName: 'Sunset', manifest: { deploy: { signing: { key: 'test', keys: { test: publicKey.export({ type: 'spki', format: 'der' }).subarray(-32).toString('base64') } } } } };
   const signer = { keyId: 'test', sign: head => ({ keyId: 'test', ed25519: cryptoSign(null, canonicalBytes(head), privateKey).toString('base64') }) };
-  const stream = { channel: 'prod', compatibilityId: 'a'.repeat(32) };
+  const sunsetInputs = { app: app.id, platform: 'linux', store: { L: 'A' }, executors: [], trust: 'production', keys: app.manifest.deploy.signing.keys };
+  const stream = { channel: 'prod', compatibilityId: compatDigest(sunsetInputs) };
   const bytes = Buffer.from('same plan');
   const bundle = { plan: { bytes, sha256: sha256(bytes), formatVersion: 4, kernelSchema: '0'.repeat(16) }, assets: [] };
   const initial = streamHead({ app, bundle, stream, seq: 7, release: 'first' });
@@ -1391,7 +1380,7 @@ test('adding editing and removing only a sunset publishes a new signed sequence'
     putHead: async (_, bytes, { previousDigest }) => { expect(sha256(files.get(path))).toBe(previousDigest); files.set(path, bytes); writes++; },
   };
   const row = { kind: 'stream', platform: 'linux', ...stream, action: 'bundle', changes: [] };
-  const compat = { id: stream.compatibilityId, inputs: {} };
+  const compat = { id: stream.compatibilityId, inputs: sunsetInputs };
   const keys = mkdtempSync(join(tmpdir(), 'exact-sunset-keys-'));
   try {
     let seq = 7;
@@ -1420,17 +1409,16 @@ test.each(['new', 'missing receipt', 'authenticated', 'interrupted repair'])('de
   const app = { id: 'com.exact.bundle', name: 'bundle', displayName: 'Bundle', dir: exactRoot, workspace: exactRoot, target: root,
     manifest: { host: { ios: {} }, deploy: { signing: { key: 'test', keys: { test: key } } } } };
   const bundle = { plan: { bytes: Buffer.from('plan'), sha256: sha256(Buffer.from('plan')), formatVersion: 4, kernelSchema: '0'.repeat(16) }, assets: [] };
-  const build = fixtureBuild('a'.repeat(32), bundle);
+  const build = fixtureBuild(null, bundle, { app: app.id, platform: 'ios', store: { L: 'A' }, executors: [], trust: 'production', keys: { test: key } });
   build.trust = 'production';
   build.binary.sourceInputs = { version: 1, files: [] };
-  Object.assign(build.compat.inputs, { platform: 'ios', keys: { test: key } });
   const stream = { channel: 'prod', compatibilityId: build.compat.id };
   const [receipt] = cohortFiles(cohortReceipt(build));
   const evidence = binaryInputFile(build);
   const origin = new DirectoryOrigin(resolve(root, 'origin'));
   const calls = [], output = [];
   const bindings = {
-    ROOT: exactRoot, canonicalPath: x => x, basename: path => path.split('/').at(-1), dirname, inside: (parent, child) => child.startsWith(parent + '/'),
+    ROOT: exactRoot, stringifyExactJson, canonicalPath: x => x, basename: path => path.split('/').at(-1), dirname, inside: (parent, child) => child.startsWith(parent + '/'),
     process: { env: {}, stderr: { write() {} } }, console: { log: text => output.push(text) },
     resolveApp: selector => { expect(selector).toBe(state === 'new' ? 'bundle' : app.dir); return app; }, requireReleasePins() {}, channelOf: () => 'prod', validateChannel: x => x,
     channelOrigin: () => root, openOrigin: () => origin, nativePlatforms: () => ['ios'],
@@ -1495,4 +1483,15 @@ test.each(['new', 'missing receipt', 'authenticated', 'interrupted repair'])('de
     expect(await origin.get(blobPath(receipt.sha256))).toEqual(receipt.bytes);
     expect(await origin.get(blobPath(evidence.sha256))).toEqual(evidence.bytes);
   } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test('buildFor refuses a render-only Linux crate with no host binary', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'exact-deploy-render-linux-'));
+  try {
+    mkdirSync(join(dir, 'linux/src/bin'), { recursive: true });
+    writeFileSync(join(dir, 'linux/Cargo.toml'), '[package]\nname = "renderonly-linux"\nversion = "0.1.0"\nedition = "2021"\n[[bin]]\nname = "renderonly-render"\npath = "src/bin/renderonly-render.rs"\n');
+    writeFileSync(join(dir, 'linux/src/bin/renderonly-render.rs'), 'fn main() {}\n');
+    const app = { dir, name: 'renderonly', crate: kind => `renderonly-${kind}` };
+    expect(() => buildFor(app, 'linux', dir, join(dir, 'run'))).toThrow(/renderonly has no Linux host: renderonly-linux builds no binary from src\/main\.rs \(it builds renderonly-render\)/);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });

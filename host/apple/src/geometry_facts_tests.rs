@@ -101,3 +101,57 @@ fn a_press_after_a_delivery_that_moved_nothing_starts_a_chain() {
         );
     }
 }
+
+/// Nothing reads a geometry fact until `open`, and no node shows `open`.
+const WOKEN: &str = r#"shape Rect
+  x: number
+  y: number
+  width: number
+  height: number
+shape G
+  frame: option<Rect>
+
+component App
+  state open = false
+  action toggle
+    open = true
+  resource g = exactGeometry("hero") when open as shape G
+  view
+    column
+      button press=toggle testId="toggle" width=60 height=20
+      column id="hero" width=100 height=40
+"#;
+
+#[test]
+fn a_report_lays_out_for_the_facts_only_while_a_geometry_resource_is_awake() {
+    // A band no style reads owes no layout. The host lays out for the facts once a resource
+    // is awake to read them: in the commit that wakes it, and at each such report after
+    let plan = contract::compile(WOKEN).unwrap().encode();
+    let measurer = Box::new(MonospaceMeasurer::default());
+    let (mut host, _) = Host::boot(&plan, NoData, measurer, 390.0, 844.0).unwrap();
+    let report = |host: &mut Host<NoData>, top: f32| {
+        let band = [top, 0.0, 0.0, 0.0];
+        let sessions = vec![exact_kernel::SessionUpdate {
+            band,
+            ..Default::default()
+        }];
+        let owners = OwnerReports {
+            sessions,
+            ..Default::default()
+        };
+        host.set_claims(&[], &[], &[], &[], &[], &[], &[], &[], owners);
+        host.runner.kernel().layouts()
+    };
+    let booted = host.runner.kernel().layouts();
+    assert_eq!(report(&mut host, 20.0), booted, "nothing reads the facts");
+    assert!(
+        host.runner.kernel().facts_await_layout(),
+        "the wait is kept"
+    );
+    let k = host.runner.kernel();
+    let toggle = k.node_by_key(k.find_by_test_id("toggle")[0]).unwrap().id;
+    host.dispatch_at(toggle, exact_runner::Event::Press, 0.0);
+    assert_eq!(host.runner.kernel().layouts(), booted + 1, "the woken one");
+    assert!(!host.runner.kernel().facts_await_layout());
+    assert_eq!(report(&mut host, 30.0), booted + 2, "a report it reads");
+}

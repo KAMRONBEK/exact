@@ -1,14 +1,15 @@
-import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { spawnSync as rawSpawnSync } from 'node:child_process';
 import { spawn, spawnSync } from '../host/apple/toolchain.mjs';
 import { homedir } from 'node:os';
 import { createHash } from 'node:crypto';
 import { OFFLINE_MISSING, withHostDeployment } from './filesystem.mjs';
 import { BUILD_SCRIPT_FAILED_LINE, buildScriptFailed, throwContractErrors } from './contract-diagnosis.mjs';
-import { basename, delimiter, dirname, parse, relative, resolve, sep } from 'node:path';
+import { basename, delimiter, dirname, isAbsolute, parse, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import process from 'node:process';
-import { resolveAppleLLVM, writtenPath } from './paths.mjs';
-export { writtenPath } from './paths.mjs';
+import { parseManifest, physicalPath, resolveAppleLLVM, writtenPath } from './paths.mjs';
+export { physicalPath, writtenPath } from './paths.mjs';
 
 const ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)));
 
@@ -111,8 +112,12 @@ export function stableLlvmToolsFault(channel, env = process.env, execute = spawn
 
 /** Cargo's unused-patch diagnostics for the patches every outside workspace must carry (LLP 1036.001 D2).
  * Match both package and canonical path; an author's patch with the same name still needs attention.
- * Cargo shares one help block across consecutive unused patches, so keep it if any of them is the author's. */
-export function cargoDiagnosticFilter(write) {
+ * Cargo shares one help block across consecutive unused patches, so keep it if any of them is the author's.
+ * When `onNativeStaticLibs` is provided, capture `rustc --print native-static-libs` notes and omit them from stderr. */
+const NATIVE_STATIC_LIBS_HINT = 'note: link against the following native artifacts when linking against this static library. The order and any duplication can be significant on some platforms';
+const NATIVE_STATIC_LIBS_PREFIX = 'note: native-static-libs:';
+
+export function cargoDiagnosticFilter(write, { onNativeStaticLibs } = {}) {
   const real = path => { try { return realpathSync(path); } catch { return resolve(path); } };
   const required = new Set(Object.entries(Bun.TOML.parse(readFileSync(resolve(ROOT, 'Cargo.toml'), 'utf8')).patch?.['crates-io'] ?? {})
     .map(([name, spec]) => `${name} ${real(resolve(ROOT, spec.path))}`));
@@ -122,9 +127,17 @@ export function cargoDiagnosticFilter(write) {
     '      what is locked in the Cargo.lock file, run `cargo update` to use the new',
     '      version. This may also occur with an optional dependency that is not enabled.',
   ];
-  let pending = '', patches = false, kept = false, help = 0;
+  let pending = '', patches = false, kept = false, help = 0, skipBlank = false;
   const line = text => {
     const plain = text.replace(/\x1b\[[0-9;]*m/g, '').replace(/\r?\n$/, '');
+    if (skipBlank && plain === '') { skipBlank = false; return; }
+    skipBlank = false;
+    if (onNativeStaticLibs && plain === NATIVE_STATIC_LIBS_HINT) { skipBlank = true; return; }
+    if (onNativeStaticLibs && plain.startsWith(NATIVE_STATIC_LIBS_PREFIX)) {
+      onNativeStaticLibs(plain.slice(NATIVE_STATIC_LIBS_PREFIX.length).trim());
+      skipBlank = true;
+      return;
+    }
     const unused = /^warning: patch `(\S+) v\S+ \((.+)\)` was not used in the crate graph$/.exec(plain);
     if (unused) {
       patches = true; help = 0;
@@ -184,7 +197,8 @@ async function streamCargo(args) {
     const handler = () => child.kill(signal);
     process.on(signal, handler); return [signal, handler];
   });
-  const filter = cargoDiagnosticFilter(text => process.stderr.write(text));
+  const nativeLibs = [];
+  const filter = cargoDiagnosticFilter(text => process.stderr.write(text), { onNativeStaticLibs: libs => { nativeLibs.push(libs); } });
   // Whether a build script failed, which the caller cannot read from the stderr this streams (contract-diagnosis.mjs),
   // read from whole lines however the stream splits them
   let partial = '', failed = false;
@@ -200,6 +214,7 @@ async function streamCargo(args) {
     failed ||= buildScriptFailed(partial);
     const { code, signal } = await ended;
     if (failed && (signal || code !== 0)) process.stdout.write(`${BUILD_SCRIPT_FAILED_LINE}\n`);
+    if (!signal && code === 0 && nativeLibs.length) process.stdout.write(`${JSON.stringify({ reason: 'exact-native-static-libs', libs: nativeLibs.join(' ') })}\n`);
     for (const [signal, handler] of handlers) process.off(signal, handler);
     if (signal) process.kill(process.pid, signal); else process.exitCode = code;
   } finally { for (const [signal, handler] of handlers) process.off(signal, handler); }
@@ -480,22 +495,6 @@ export function cargoBuildEnv(cwd, env) {
   return result;
 }
 
-/** `path` as the system reaches it, or null when a part of it cannot be read. Windows collapses a `..` before it
- * opens a path, as `path.resolve` does; POSIX follows each link before a later `..`, which `path.resolve`, and Bun's
- * `realpathSync.native`, collapse first, so there a path with `..` is followed part by part, split at `/` alone. Bun
- * 1.4.2's `realpathSync` cannot read a POSIX name that holds a backslash, which the system and Node read, so such a
- * path gives null here and its root is remapped only as written. */
-export function physicalPath(path) {
-  const written = writtenPath(path), { root } = parse(written);
-  const parts = written.slice(root.length).split(/\/+/).filter(part => part && part !== '.');
-  try {
-    if (process.platform === 'win32' || !parts.includes('..')) return realpathSync.native(resolve(written));
-    let at = realpathSync.native(root);
-    for (const part of parts) at = part === '..' ? dirname(at) : realpathSync.native(resolve(at, part));
-    return at;
-  } catch { return null; }
-}
-
 /** The `--config` that gives `target` the rustflags `flags` beside those its Cargo configuration gives it. A TOML array
  * keeps an argument with a space whole, and Cargo appends it to a configured array. Cargo refuses to merge an array
  * into a configured string ("expected string, but found array"), so over a string the flags are one string, the
@@ -582,9 +581,13 @@ export function appleCargo(command, arguments_, options = {}, platform = process
  * before r28 align to 4 KB. */
 export const ANDROID_PAGE_SIZE = '-Clink-arg=-Wl,-z,max-page-size=16384';
 
-/** Compact relative relocations into `.relr.dyn` (supported from API 28; Exact's minSdk is 29), shrinking `.rela.dyn`
- * and speeding up dynamic linking at launch. */
-export const ANDROID_RELR = '-Clink-arg=-Wl,--pack-dyn-relocs=android+relr';
+/** Compact relative relocations into `.relr.dyn`, shrinking `.rela.dyn` and speeding up dynamic linking at launch.
+ * Pass `--use-android-relr-tags` so LLD emits `DT_ANDROID_RELR` tags: Exact's minSdk is 29, API 28 and 29 read only
+ * those (ignoring the standard `DT_RELR` tags added in API 30 and running constructors unrelocated), and every later
+ * Android release keeps reading them
+ * (https://android.googlesource.com/platform/ndk/+/master/docs/BuildSystemMaintainers.md#relr-and-relocation-packing,
+ * https://android.googlesource.com/platform/bionic/+/master/android-changes-for-ndk-developers.md#relative-relocations-relr). */
+export const ANDROID_RELR = '-Clink-arg=-Wl,--pack-dyn-relocs=android+relr,--use-android-relr-tags';
 
 /** C++ exception support for C++ that a build script compiles (`CXXSTDLIB_aarch64_linux_android`, `androidToolchainEnv`):
  * the NDK's libc++_static.a leaves `__cxa_throw` and the `std` exceptions' typeinfo to libc++abi.a, and a shared library
@@ -598,7 +601,7 @@ const ANDROID_CXXABI = '-Clink-arg=-lc++abi';
  * build scripts start, whose linker refuses the argument. Other runs pass through. */
 export function androidCargo(command, arguments_, options = {}) {
   const target = arguments_.find((value, index) => value.startsWith('--target=') || arguments_[index - 1] === '--target')?.replace(/^--target=/, '');
-  if (command !== 'cargo' || !target?.endsWith('-linux-android')) return [command, arguments_, options];
+  if (command !== 'cargo' || !/-linux-android(eabi)?$/.test(target ?? '')) return [command, arguments_, options];
   const environment = { ...(options.env ?? process.env) };
   const add = (value, separator) => [value, ...[ANDROID_PAGE_SIZE, ANDROID_RELR, ANDROID_CXXABI].filter((flag) => !value.split(separator).includes(flag))].filter(Boolean).join(separator);
   if (environment.CARGO_ENCODED_RUSTFLAGS !== undefined) environment.CARGO_ENCODED_RUSTFLAGS = add(environment.CARGO_ENCODED_RUSTFLAGS, '\x1f');
@@ -920,4 +923,478 @@ export function windowsCargo(command, arguments_, options = {}) {
     }
   }
   return [command, [...cargoArgs, ...configurationArgs, ...arguments_.slice(at)], { ...options, env: environment }];
+}
+
+/** Whether `manifest`'s current `deploy.store` embeds an updater store for `(kind, target)`,
+ * matching `bake/src/compat.rs` (android, web and Windows default/stay `"0"`; ios, macos and linux default to `"A"`). */
+export function manifestStoreEnabled(manifest, kind, target = null) {
+  if (!manifest || manifest.game) return false;
+  if (kind === 'android' || target?.includes('android')) return manifest.deploy?.store?.android === 'A';
+  if (kind === 'web' || target === 'wasm32-unknown-unknown' || kind === 'windows' || target?.includes('-windows')) return false;
+  if (kind === 'linux' && !target && process.platform === 'win32') return false;
+  const platform = kind === 'linux' ? 'linux'
+    : (['ios', 'tvos', 'watchos'].includes(kind) || /-(?:ios|tvos|watchos)\b/.test(target ?? '')) ? 'ios'
+    : 'macos';
+  return (manifest.deploy?.store?.[platform] ?? 'A') === 'A';
+}
+
+/** The manifest the host bake will consume now (`.shells/app.json`, then `app.json`, matching
+ * `contract::Manifest::file_in`), re-read from disk so edits made during GPU preparation take effect. */
+function currentBakeManifest(app) {
+  if (!app?.dir) return app?.manifest ?? null;
+  for (const rel of ['.shells/app.json', 'app.json']) {
+    const path = resolve(app.dir, rel);
+    if (!existsSync(path)) continue;
+    try { return parseManifest(readFileSync(path, 'utf8')); }
+    catch { return null; }
+  }
+  return app.declared ? {} : (app.manifest ?? {});
+}
+
+/** Resolve the build script Cargo selects for a crate manifest (`package.build`),
+ * or null when no build script is configured or present. */
+export function selectedBuildScript(crateDir, doc) {
+  const build = doc?.package?.build;
+  if (build === false) return null;
+  let rel;
+  if (typeof build === 'string') rel = build;
+  else if (build === true || build === undefined) rel = 'build.rs';
+  else return null;
+  const path = resolve(crateDir, rel);
+  return existsSync(path) ? path : null;
+}
+
+/** Tokenize Rust source into `{ text, start, end }` spans in the original string, skipping
+ * line (`//`) and nested block comments while preserving string, raw string, and char literals
+ * verbatim. Returns null on an unclosed comment or literal. */
+function tokenizeRustWithSpans(source) {
+  const tokens = [];
+  const n = source.length;
+  const isIdentStart = c => (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c === '_';
+  const isIdent = c => isIdentStart(c) || (c >= '0' && c <= '9');
+  let i = 0;
+  while (i < n) {
+    const ch = source[i], next = source[i + 1];
+    if (ch === ' ' || ch === '\t' || ch === '\n' || ch === '\r') { i++; continue; }
+    if (ch === '/' && next === '/') {
+      i += 2;
+      while (i < n && source[i] !== '\n') i++;
+      continue;
+    }
+    if (ch === '/' && next === '*') {
+      let depth = 1;
+      i += 2;
+      while (i < n && depth > 0) {
+        if (source[i] === '/' && source[i + 1] === '*') { depth++; i += 2; }
+        else if (source[i] === '*' && source[i + 1] === '/') { depth--; i += 2; }
+        else i++;
+      }
+      if (depth !== 0) return null;
+      continue;
+    }
+    // Raw strings: r"...", r#"..."#, br#"..."#, cr#"..."#.
+    const rawPrefix = ch === 'r' ? 1 : ((ch === 'b' || ch === 'c') && next === 'r') ? 2 : 0;
+    if (rawPrefix) {
+      let j = i + rawPrefix;
+      while (j < n && source[j] === '#') j++;
+      if (source[j] === '"') {
+        const hashes = j - (i + rawPrefix);
+        const start = i;
+        i = j + 1;
+        let closed = false;
+        while (i < n) {
+          if (source[i] === '"') {
+            let k = 0;
+            while (k < hashes && source[i + 1 + k] === '#') k++;
+            if (k === hashes) { i += 1 + hashes; closed = true; break; }
+          }
+          i++;
+        }
+        if (!closed) return null;
+        tokens.push({ text: source.slice(start, i), start, end: i });
+        continue;
+      }
+    }
+    // Byte / C / normal strings: "...", b"...", c"...".
+    if (ch === '"' || ((ch === 'b' || ch === 'c') && next === '"')) {
+      const start = i;
+      i += ch === '"' ? 1 : 2;
+      let closed = false;
+      while (i < n) {
+        if (source[i] === '\\') { i += 2; continue; }
+        if (source[i] === '"') { i++; closed = true; break; }
+        i++;
+      }
+      if (!closed) return null;
+      tokens.push({ text: source.slice(start, i), start, end: i });
+      continue;
+    }
+    // Char and byte-char literals ('a', '\n', '\u{...}', b'a') without confusing lifetimes ('static).
+    const charOff = ch === "'" ? 0 : (ch === 'b' && next === "'" ? 1 : -1);
+    if (charOff >= 0) {
+      const q = i + charOff;
+      if (source[q + 1] === '\\') {
+        let j = q + 2;
+        if (j < n) j++;
+        const limit = Math.min(n, q + 16);
+        while (j < limit && source[j] !== "'" && source[j] !== '\n' && source[j] !== '\r') j++;
+        if (source[j] !== "'") return null;
+        tokens.push({ text: source.slice(i, j + 1), start: i, end: j + 1 });
+        i = j + 1;
+        continue;
+      }
+      if (q + 2 < n && source[q + 1] !== "'" && source[q + 1] !== '\n' && source[q + 1] !== '\r' && source[q + 2] === "'") {
+        tokens.push({ text: source.slice(i, q + 3), start: i, end: q + 3 });
+        i = q + 3;
+        continue;
+      }
+    }
+    if (isIdentStart(ch) || (ch >= '0' && ch <= '9')) {
+      const start = i++;
+      while (i < n && isIdent(source[i])) i++;
+      tokens.push({ text: source.slice(start, i), start, end: i });
+      continue;
+    }
+    const two = source.slice(i, i + 2);
+    if (source.slice(i, i + 3) === '..=') { tokens.push({ text: '..=', start: i, end: i + 3 }); i += 3; continue; }
+    if (two === '::' || two === '=>' || two === '->' || two === '..') { tokens.push({ text: two, start: i, end: i + 2 }); i += 2; continue; }
+    tokens.push({ text: ch, start: i, end: i + 1 });
+    i++;
+  }
+  return tokens;
+}
+
+/** Whether `source` references `gateCrate` outside comments (as `extern crate`, `use`, or path). */
+export function hasBuildScriptGateRef(source, gateCrate = 'exact_update_trust_gate') {
+  const tokens = tokenizeRustWithSpans(source);
+  if (!tokens) return false;
+  for (let i = 0; i < tokens.length; i++) {
+    if (tokens[i].text === 'extern' && tokens[i + 1]?.text === 'crate' && tokens[i + 2]?.text === gateCrate) return true;
+    if (tokens[i].text === 'use' && tokens[i + 1]?.text === gateCrate) return true;
+    if (tokens[i].text === gateCrate && tokens[i + 1]?.text === '::') return true;
+  }
+  return false;
+}
+
+const STOCK_BAKE_ERROR_TAIL = '. unwrap_or_else ( | error | { eprintln ! ( "{error}" ) ; std :: process :: exit ( 1 ) ; } ) ;';
+const STOCK_BAKE_PANIC_TAIL = '. unwrap_or_else ( | e | panic ! ( "Android bake: {e}" ) ) ;';
+
+/** Strip one optional leading or trailing `extern crate <gateCrate> as _;` / `use <gateCrate> as _;`
+ * and optional rustfmt trailing commas before `)` or `}`, keeping original source spans. */
+function normalizeStockBuildTokens(source, bakeCrate, gateCrate) {
+  if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(bakeCrate) || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(gateCrate)) return null;
+  const raw = tokenizeRustWithSpans(source);
+  if (!raw || !raw.length) return null;
+  const tokens = raw.slice();
+  const matchesExternAt = (arr, idx) =>
+    arr[idx]?.text === 'extern' && arr[idx + 1]?.text === 'crate' && arr[idx + 2]?.text === gateCrate
+    && arr[idx + 3]?.text === 'as' && arr[idx + 4]?.text === '_' && arr[idx + 5]?.text === ';';
+  const matchesUseAt = (arr, idx) =>
+    arr[idx]?.text === 'use' && arr[idx + 1]?.text === gateCrate
+    && arr[idx + 2]?.text === 'as' && arr[idx + 3]?.text === '_' && arr[idx + 4]?.text === ';';
+  if (matchesExternAt(tokens, 0)) tokens.splice(0, 6);
+  else if (matchesUseAt(tokens, 0)) tokens.splice(0, 5);
+  else if (tokens.length >= 6 && matchesExternAt(tokens, tokens.length - 6)) tokens.splice(tokens.length - 6, 6);
+  else if (tokens.length >= 5 && matchesUseAt(tokens, tokens.length - 5)) tokens.splice(tokens.length - 5, 5);
+  return tokens.filter((tok, i) => !(tok.text === ',' && (tokens[i + 1]?.text === ')' || tokens[i + 1]?.text === '}')));
+}
+
+/** Upgrade an older stock Apple `build.rs` that maps `Ok("ios") => "ios"` (missing `"tvos"` and
+ * `"watchos"`) to `Ok("ios" | "tvos" | "watchos") => "ios"`, preserving leading comments, renamed
+ * `exact-js-bake` aliases, and any existing `extern crate` gate reference. Returns null when
+ * `source` does not token-match the older Apple stock script. */
+export function upgradeEarlierAppleBuildScript(source, bakeCrate = 'exact_js_bake', gateCrate = 'exact_update_trust_gate') {
+  const kept = normalizeStockBuildTokens(source, bakeCrate, gateCrate);
+  if (!kept) return null;
+  const normalized = kept.map(t => t.text).join(' ');
+  const matchesEarlier = ['".."', '"../../.."'].some(app =>
+    normalized === `fn main ( ) { let platform = match std :: env :: var ( "CARGO_CFG_TARGET_OS" ) . as_deref ( ) { Ok ( "ios" ) => "ios" , _ => "macos" } ; ${bakeCrate} :: build ( std :: path :: Path :: new ( ${app} ) , platform ) ${STOCK_BAKE_ERROR_TAIL} }`);
+  if (!matchesEarlier) return null;
+  const armIdx = kept.findIndex((_, i) =>
+    kept[i].text === 'Ok' && kept[i + 1]?.text === '(' && kept[i + 2]?.text === '"ios"'
+    && kept[i + 3]?.text === ')' && kept[i + 4]?.text === '=>');
+  if (armIdx < 0) throw new Error('earlier Apple build.rs token invariant violated');
+  const upgraded = source.slice(0, kept[armIdx].start) + 'Ok("ios" | "tvos" | "watchos")' + source.slice(kept[armIdx + 3].end);
+  if (!isStockJsBakeBuildScript(upgraded, 'apple', bakeCrate, gateCrate)) {
+    throw new Error('upgraded earlier Apple build.rs failed stock-script postcondition');
+  }
+  return upgraded;
+}
+
+/** Whether `source` is a stock Exact TypeScript host `build.rs` (running no author logic before
+ * `exact_js_bake::build*` and never calling `build_beside`), matched after stripping comments and
+ * normalizing whitespace/formatting. Apple requires the current `Ok("ios" | "tvos" | "watchos")`
+ * arm so tvOS/watchOS builds never disagree with the gate's platform mapping. */
+export function isStockJsBakeBuildScript(source, kind, bakeCrate = 'exact_js_bake', gateCrate = 'exact_update_trust_gate') {
+  const kept = normalizeStockBuildTokens(source, bakeCrate, gateCrate);
+  if (!kept) return false;
+  const normalized = kept.map(t => t.text).join(' ');
+  const expected = new Set();
+  for (const app of ['".."', '"../../.."']) {
+    if (kind === 'android') {
+      expected.add(`fn main ( ) { ${bakeCrate} :: build_android ( std :: path :: Path :: new ( ${app} ) ) ${STOCK_BAKE_ERROR_TAIL} }`);
+      expected.add(`fn main ( ) { ${bakeCrate} :: build_android ( std :: path :: Path :: new ( ${app} ) ) ${STOCK_BAKE_PANIC_TAIL} }`);
+      expected.add(`fn main ( ) { if ${bakeCrate} :: take_android_linked ( ) . unwrap_or_else ( | e | panic ! ( "Android bake: {e}" ) ) { return ; } ${bakeCrate} :: build_android ( std :: path :: Path :: new ( ${app} ) ) ${STOCK_BAKE_PANIC_TAIL} }`);
+    } else if (kind === 'linux') {
+      expected.add(`fn main ( ) { ${bakeCrate} :: build ( std :: path :: Path :: new ( ${app} ) , "linux" ) ${STOCK_BAKE_ERROR_TAIL} }`);
+    } else if (['apple', 'ios', 'macos'].includes(kind)) {
+      expected.add(`fn main ( ) { let platform = match std :: env :: var ( "CARGO_CFG_TARGET_OS" ) . as_deref ( ) { Ok ( "ios" | "tvos" | "watchos" ) => "ios" , _ => "macos" } ; ${bakeCrate} :: build ( std :: path :: Path :: new ( ${app} ) , platform ) ${STOCK_BAKE_ERROR_TAIL} }`);
+    }
+  }
+  return expected.has(normalized);
+}
+
+/** Local workspace metadata (`cargo metadata --no-deps --offline`), resolving workspace-inherited
+ * dependencies and selected build scripts without touching external registries or lockfiles. */
+export function localWorkspaceMetadata(cwd, env = process.env) {
+  const result = rawSpawnSync('cargo', ['metadata', '--no-deps', '--offline', '--format-version', '1'], {
+    cwd, env: cargoEnvironment(env), stdio: ['ignore', 'pipe', 'pipe'], encoding: 'utf8', maxBuffer: 64 * 1024 * 1024,
+  });
+  if (result.error || result.status !== 0) {
+    throw new Error(`cargo metadata --no-deps --offline failed in ${cwd}: ${result.error?.message ?? result.stderr ?? `exit ${result.signal ?? result.status}`}`);
+  }
+  return JSON.parse(result.stdout);
+}
+
+const VALID_GATE_TARGET_OS = new Set(['android', 'linux', 'macos', 'ios', 'tvos', 'watchos', 'windows']);
+
+/** Target OS name passed to `exact_update_trust::check_gate_inputs` (matching `bake/src/compat.rs`
+ * `store_level_of`, where `EXACT_APPSTORE=1` strips the store only for `"macos"` builds). */
+function trustGateTargetOs(kind, target, platform) {
+  if (kind === 'android' || target?.includes('-android')) return 'android';
+  if (kind === 'linux') return 'linux';
+  if (target?.includes('-watchos')) return 'watchos';
+  if (target?.includes('-tvos')) return 'tvos';
+  if (target?.includes('-ios') || kind === 'ios' || (platform === 'ios' && !target)) return 'ios';
+  if (target?.includes('-darwin') || kind === 'macos' || platform === 'macos') return 'macos';
+  if (target?.includes('-windows') || kind === 'windows') return 'windows';
+  return process.platform === 'darwin' ? 'macos' : process.platform === 'win32' ? 'windows' : 'linux';
+}
+
+/** Build a host-safe Cargo environment for compiling the zero-dependency gate crate under `--target host-tuple`,
+ * isolating it from cross `CARGO_BUILD_TARGET`, `-Zbuild-std` nightly overrides, inherited iOS `SDKROOT`,
+ * app/global `[build].rustflags`, clippy wrappers, and relative tool paths. */
+function hostGateEnv(app, env, { targetDir, buildDir, lockPath }) {
+  mkdirSync(targetDir, { recursive: true });
+  const toolchainFile = resolve(ROOT, 'rust-toolchain.toml');
+  const toolchainChannel = existsSync(toolchainFile)
+    ? /^channel\s*=\s*"([^"]+)"/m.exec(readFileSync(toolchainFile, 'utf8'))?.[1] ?? null
+    : null;
+  const own = { ...env };
+  delete own.MACOSX_DEPLOYMENT_TARGET;
+  const buildEnv = cargoEnvironment({
+    ...own,
+    CARGO_TARGET_DIR: targetDir,
+    CARGO_BUILD_BUILD_DIR: buildDir.includes('{') ? resolve(targetDir, 'build') : buildDir,
+    CARGO_RESOLVER_LOCKFILE_PATH: lockPath,
+  });
+  for (const key of [
+    'EXACT_UPDATE_TRUST_GATE', 'CARGO_BUILD_TARGET', 'SDKROOT',
+    'RUSTUP_TOOLCHAIN', 'RUSTFLAGS', 'CARGO_BUILD_RUSTFLAGS', 'RUSTDOCFLAGS', 'CLIPPY_ARGS',
+  ]) {
+    delete buildEnv[key];
+  }
+  // Explicitly empty CARGO_ENCODED_RUSTFLAGS overrides app-local and global `$CARGO_HOME/config.toml`
+  // `[build].rustflags` and `[target.<host>].rustflags` with highest Cargo precedence.
+  buildEnv.CARGO_ENCODED_RUSTFLAGS = '';
+  const baseDir = app.workspace ?? app.dir;
+  const resolveRelativePath = value => {
+    if (!value || isAbsolute(value)) return value;
+    const fromBase = resolve(baseDir, value);
+    if (existsSync(fromBase)) return fromBase;
+    const fromCwd = resolve(process.cwd(), value);
+    return existsSync(fromCwd) ? fromCwd : fromBase;
+  };
+  const resolveRelativeTool = value => (value && !isAbsolute(value) && /[\\/]/.test(value) ? resolveRelativePath(value) : value);
+  for (const name of ['CARGO_HOME', 'RUSTUP_HOME']) {
+    if (buildEnv[name]) buildEnv[name] = resolveRelativePath(buildEnv[name]);
+  }
+  if (toolchainChannel) buildEnv.RUSTUP_TOOLCHAIN = toolchainChannel;
+  for (const name of ['RUSTC_WRAPPER', 'RUSTC_WORKSPACE_WRAPPER', 'CARGO_BUILD_RUSTC_WRAPPER', 'CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER']) {
+    if (buildEnv[name] && /^clippy-driver(?:\.exe)?$/i.test(basename(buildEnv[name]))) delete buildEnv[name];
+  }
+  for (const name of [
+    'RUSTC', 'CARGO_BUILD_RUSTC', 'RUSTC_WRAPPER', 'CARGO_BUILD_RUSTC_WRAPPER',
+    'RUSTC_WORKSPACE_WRAPPER', 'CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER',
+    'RUSTDOC', 'CARGO_BUILD_RUSTDOC', 'CARGO', 'RUSTC_LINKER', 'CC', 'CXX', 'LD',
+    ...Object.keys(buildEnv).filter(k => /^CARGO_TARGET_.*_(?:LINKER|RUNNER)$/i.test(k)),
+  ]) {
+    if (buildEnv[name]) buildEnv[name] = resolveRelativeTool(buildEnv[name]);
+  }
+  const pathKey = Object.keys(buildEnv).find(k => k.toLowerCase() === 'path');
+  if (pathKey && buildEnv[pathKey]) {
+    buildEnv[pathKey] = buildEnv[pathKey].split(delimiter)
+      .map(seg => (seg && !isAbsolute(seg) ? resolveRelativePath(seg) : seg)).join(delimiter);
+  }
+  return buildEnv;
+}
+
+const TRUST_GATE_MANIFEST = resolve(ROOT, 'tools/update-trust-gate/Cargo.toml');
+const MAX_CONFIG_INCLUDE_DEPTH = 16;
+const MAX_CONFIG_ASCENT_DEPTH = 256;
+
+function readConfigLockfile(file, baseDir, visited, depth) {
+  if (depth >= MAX_CONFIG_INCLUDE_DEPTH || !existsSync(file)) return null;
+  let real;
+  try { real = realpathSync(file); } catch { return null; }
+  if (visited.has(real)) return null;
+  visited.add(real);
+  let doc;
+  try { doc = Bun.TOML.parse(readFileSync(real, 'utf8')); } catch { return null; }
+  const configured = doc?.resolver?.['lockfile-path'];
+  if (typeof configured === 'string' && configured.length > 0) return resolve(baseDir, configured);
+  if (Array.isArray(doc?.include)) {
+    const configDir = dirname(real);
+    for (let i = doc.include.length - 1; i >= 0; i--) {
+      const entry = doc.include[i];
+      const rel = typeof entry === 'string' ? entry : (typeof entry?.path === 'string' ? entry.path : null);
+      if (!rel) continue;
+      const included = resolve(configDir, rel);
+      const found = readConfigLockfile(included, dirname(dirname(included)), visited, depth + 1);
+      if (found) return found;
+    }
+  }
+  return null;
+}
+
+/** Resolve the Cargo.lock path Cargo uses for `cwd` / `workspaceRoot`, following Cargo's
+ * precedence (`CARGO_RESOLVER_LOCKFILE_PATH`, `.cargo/config.toml` / `.cargo/config` walking up
+ * to root, `$CARGO_HOME/config.toml` / `$CARGO_HOME/config`, then `<workspaceRoot>/Cargo.lock`). */
+function resolveAppLockfile(cwd, workspaceRoot, env = process.env) {
+  const base = resolve(cwd);
+  if (typeof env.CARGO_RESOLVER_LOCKFILE_PATH === 'string' && env.CARGO_RESOLVER_LOCKFILE_PATH.length > 0) {
+    return resolve(base, env.CARGO_RESOLVER_LOCKFILE_PATH);
+  }
+  const visited = new Set();
+  let dir = base;
+  for (let step = 0; step < MAX_CONFIG_ASCENT_DEPTH; step++) {
+    for (const name of ['config.toml', 'config']) {
+      const file = resolve(dir, '.cargo', name);
+      if (!existsSync(file)) continue;
+      const found = readConfigLockfile(file, dir, visited, 0);
+      if (found) return found;
+      break;
+    }
+    const parent = dirname(dir);
+    if (parent === dir) break;
+    dir = parent;
+  }
+  const home = (process.platform === 'win32' ? env.USERPROFILE : env.HOME) || homedir();
+  const cargoHome = env.CARGO_HOME ? resolve(base, env.CARGO_HOME) : resolve(home, '.cargo');
+  for (const name of ['config.toml', 'config']) {
+    const file = resolve(cargoHome, name);
+    if (!existsSync(file)) continue;
+    const found = readConfigLockfile(file, dirname(cargoHome), visited, 0);
+    if (found) return found;
+    break;
+  }
+  return resolve(workspaceRoot ?? base, 'Cargo.lock');
+}
+
+/** Seed a fresh writable per-invocation `Cargo.lock` copy from `sourceLock` (when present) inside
+ * an isolated subdirectory of `gateTarget` so offline Cargo checks inherit pinned vendored Git
+ * revisions from the app's lockfile without touching the app's or checkout's `Cargo.lock`. */
+function withTempGateLockfile(gateTarget, sourceLock, fn) {
+  const locksRoot = resolve(gateTarget, 'locks');
+  mkdirSync(locksRoot, { recursive: true });
+  const lockDir = mkdtempSync(resolve(locksRoot, `run-${process.pid}-`));
+  const lockPath = resolve(lockDir, 'Cargo.lock');
+  try {
+    if (sourceLock && existsSync(sourceLock)) {
+      const st = statSync(sourceLock);
+      if (st.isFile()) writeFileSync(lockPath, readFileSync(sourceLock));
+    }
+    return fn(lockPath);
+  } finally {
+    rmSync(lockDir, { recursive: true, force: true });
+  }
+}
+
+/** Run `tools/update-trust-gate/build.rs` directly in the linked Apple TypeScript baker's actual environment
+ * (`cargoEnvironment(env)` without `.cargo/config.toml` `[env]`), compiled from `tools/update-trust-gate/Cargo.toml`
+ * inside `gateTarget` for `--target host-tuple` from the filesystem root. */
+export function runLinkedTrustGate(app, { targetOs, env = process.env, gateTarget, gateBuildDir, sourceLock = null }) {
+  if (!VALID_GATE_TARGET_OS.has(targetOs)) throw new Error(`invalid trust-gate target OS: ${targetOs}`);
+  const appLock = sourceLock ?? resolveAppLockfile(app.workspace ?? app.dir, app.workspace ?? app.dir, env);
+  const executable = withTempGateLockfile(gateTarget, appLock, lockPath => {
+    const buildEnv = hostGateEnv(app, env, { targetDir: gateTarget, buildDir: gateBuildDir, lockPath });
+    const built = rawSpawnSync('cargo', [
+      'build', '--offline', '--manifest-path', TRUST_GATE_MANIFEST, '--target', 'host-tuple',
+      '--bin', 'exact-update-trust-gate-check', '--message-format=json-render-diagnostics',
+    ], { cwd: parse(TRUST_GATE_MANIFEST).root, env: buildEnv, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+    if (built.error || built.status !== 0) {
+      throw new Error(`exact-update-trust-gate build failed: ${built.error?.message ?? built.stderr ?? `exit ${built.status}`}`);
+    }
+    const bin = (built.stdout ?? '').split('\n').filter(line => line.startsWith('{')).map(line => JSON.parse(line))
+      .find(m => m.reason === 'compiler-artifact' && m.target?.name === 'exact-update-trust-gate-check'
+        && m.target?.kind?.includes('bin') && typeof m.executable === 'string')?.executable;
+    if (!bin) throw new Error('cargo build exact-update-trust-gate-check named no executable');
+    return bin;
+  });
+  const checked = rawSpawnSync(executable, ['--check', targetOs], { cwd: app.dir, env: cargoEnvironment(env), encoding: 'utf8' });
+  if (checked.error || checked.status !== 0) {
+    throw new Error((checked.stderr || checked.error?.message || `exact-update-trust-gate exited ${checked.status}`).trim());
+  }
+}
+
+/** Run `tools/update-trust-gate/build.rs` directly under Cargo (`--manifest-path tools/update-trust-gate/Cargo.toml`)
+ * from `app.workspace` with a temporary copy of the app's resolved `Cargo.lock` so Cargo applies
+ * `.cargo/config.toml` `[env]` and resolves vendored/patched Git revisions offline without
+ * cross-compiling, invoking `-Zbuild-std`, modifying `Cargo.lock`, or dirtying host `fresh: true`. */
+function runCargoTrustGate(app, { targetOs, env = process.env, gateTarget, gateBuildDir, sourceLock = null }) {
+  if (!VALID_GATE_TARGET_OS.has(targetOs)) throw new Error(`invalid trust-gate target OS: ${targetOs}`);
+  const appLock = sourceLock ?? resolveAppLockfile(app.workspace ?? app.dir, app.workspace ?? app.dir, env);
+  withTempGateLockfile(gateTarget, appLock, lockPath => {
+    const buildEnv = {
+      ...hostGateEnv(app, env, { targetDir: gateTarget, buildDir: gateBuildDir, lockPath }),
+      EXACT_UPDATE_TRUST_GATE: targetOs,
+    };
+    const checked = rawSpawnSync('cargo', [
+      'check', '--offline', '--manifest-path', TRUST_GATE_MANIFEST, '--target', 'host-tuple', '--lib',
+    ], { cwd: app.workspace ?? app.dir, env: buildEnv, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+    if (checked.error || checked.status !== 0) {
+      throw new Error((checked.stderr || checked.error?.message || `exact-update-trust-gate check failed (exit ${checked.signal ?? checked.status})`).trim());
+    }
+  });
+}
+
+/** Run early production update-input admission in an isolated target/build subdir so the host build
+ * never watches trust, receipt, genesis, analysis or App Store variables and never builds `-Zbuild-std`
+ * twice (LLP 1030 D3a, LLP 1030.000). */
+export function runUpdateTrustGate(app, {
+  kind, target = null, env, linkedBaker = false, platform = null, external = false,
+}) {
+  if (app.manifest?.game) return false;
+  const manifest = currentBakeManifest(app);
+  if (!manifest || manifest.game || !manifestStoreEnabled(manifest, kind, target)) return false;
+  const pkgName = app.crate(kind);
+  const meta = localWorkspaceMetadata(app.workspace, env);
+  const pkg = meta.packages?.find(p => p.name === pkgName);
+  if (!pkg) return false;
+  const scriptPath = pkg.targets?.find(t => t.kind?.includes('custom-build'))?.src_path ?? null;
+  if (!scriptPath || !existsSync(scriptPath)) return false;
+  const ownGate = realpathSync(resolve(ROOT, 'tools/update-trust-gate'));
+  const sameReal = path => { try { return realpathSync(path) === ownGate; } catch { return false; } };
+  const gateDep = pkg.dependencies?.find(d => d.kind === 'build' && !d.optional && !d.target && d.name === 'exact-update-trust-gate' && d.path && sameReal(d.path));
+  if (!gateDep) return false;
+  // External authored shells gate early only when their build.rs is a stock TypeScript script
+  // (no author code before exact_js_bake::build* and no build_beside). Generated shells are Exact-owned.
+  if (!app.generated && external) {
+    const jsBakeDep = pkg.dependencies?.find(d => d.kind === 'build' && d.name === 'exact-js-bake');
+    if (!jsBakeDep) return false;
+    const jsBakeCrate = (jsBakeDep.rename ?? jsBakeDep.name).replaceAll('-', '_');
+    const gateCrate = (gateDep.rename ?? gateDep.name).replaceAll('-', '_');
+    if (!isStockJsBakeBuildScript(readFileSync(scriptPath, 'utf8'), kind, jsBakeCrate, gateCrate)) return false;
+  }
+  const gateTarget = resolve(app.workspace, env.CARGO_TARGET_DIR ?? app.target, 'update-trust-gate');
+  const subDir = (dir, leaf) => dir.includes('{') ? `${dir.replace(/[\\/]+$/, '')}/${leaf}` : resolve(app.workspace, dir, leaf);
+  const gateBuildDir = env.CARGO_BUILD_BUILD_DIR ? subDir(env.CARGO_BUILD_BUILD_DIR, 'update-trust-gate') : resolve(gateTarget, 'build');
+  const targetOs = trustGateTargetOs(kind, target, platform);
+  const sourceLock = resolveAppLockfile(app.workspace ?? app.dir, meta.workspace_root ?? app.workspace ?? app.dir, env);
+  if (linkedBaker) {
+    runLinkedTrustGate(app, { targetOs, env, gateTarget: resolve(gateTarget, 'linked'), gateBuildDir: subDir(gateBuildDir, 'linked'), sourceLock });
+    return true;
+  }
+  runCargoTrustGate(app, { targetOs, env, gateTarget, gateBuildDir, sourceLock });
+  return true;
 }

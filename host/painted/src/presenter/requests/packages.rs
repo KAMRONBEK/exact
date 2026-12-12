@@ -49,7 +49,7 @@ pub(crate) fn boot_roster(
     shell: Option<BootRoster>,
     packages: &[Entry],
     config_agent: bool,
-) -> (Option<&'static str>, Vec<String>, Vec<String>) {
+) -> (&'static str, Vec<String>, Vec<String>) {
     let (shell_target, mut real, mut under) = match shell {
         Some(roster) => (Some(roster.target), roster.real, roster.agent),
         None => (None, Vec::new(), Vec::new()),
@@ -61,9 +61,7 @@ pub(crate) fn boot_roster(
         real.extend(pkg_real);
         under.extend(pkg_under);
     }
-    let target =
-        shell_target.or_else(|| (!real.is_empty() || !under.is_empty()).then(default_target));
-    (target, real, under)
+    (shell_target.unwrap_or_else(default_target), real, under)
 }
 
 /// A call whose `admit` status probe is in flight or queued for the next turn.
@@ -91,6 +89,7 @@ struct Admitting {
 pub(in crate::presenter) struct Packages {
     table: Vec<Entry>,
     development: bool,
+    pub(in crate::presenter) window_inactive: Rc<Cell<bool>>,
     made: Vec<(&'static str, Box<dyn Package>, Context)>,
     /// Extensions told they run under the agent (`--bind` names the others).
     agent: Vec<&'static str>,
@@ -115,7 +114,7 @@ pub(crate) fn install_boot_inbox<D: exact_runner::DataSource>(
     runner: &exact_runner::Runner<D>,
     inbox: Option<Arc<Mutex<ModuleInbox>>>,
 ) {
-    if let Some(inbox) = inbox.filter(|_| runner.has_boot_roster()) {
+    if let Some(inbox) = inbox.filter(|_| runner.has_boot_bindings()) {
         let handler = inbox_handler(inbox, Arc::new(|| {}));
         runner.native_slot().host_packages(Some(handler));
     }
@@ -221,6 +220,18 @@ pub(super) fn told(body: &[u8]) -> bool {
     })
 }
 
+/// If `body` is a directly dispatched `captureScreens` send, return its `args`.
+fn capture_args(body: &[u8]) -> Option<Json> {
+    let v: Json = exact_runner::json::parse_exact(body)
+        .ok()
+        .or_else(|| serde_json::from_slice(body).ok())?;
+    (v["send"].as_str() == Some("captureScreens") && v.get("admit").is_none()).then(|| {
+        v.get("args")
+            .cloned()
+            .unwrap_or(Json::Object(Default::default()))
+    })
+}
+
 impl Packages {
     /// The table the entry handed over; which of them run told they are
     /// under the agent: under the agent, all but those `EXACT_AGENT_BIND`
@@ -262,6 +273,18 @@ impl Packages {
         self.table.iter().any(|e| e.extension == extension)
     }
 
+    fn is_agent(&self, extension: &str) -> bool {
+        self.agent.contains(&extension)
+    }
+
+    fn take_admitted(&self, ticket: u64) -> Option<PendingAdmit> {
+        self.admitting
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .pending
+            .remove(&ticket)
+    }
+
     /// The journal lines the instances wrote since the last call.
     pub(super) fn take_lines(&self) -> Vec<String> {
         std::mem::take(&mut *self.lines.borrow_mut())
@@ -284,46 +307,50 @@ impl Packages {
 
     /// Dispatch admitted calls snapshotted at the start of this turn, skipping
     /// any cancelled before reaching this point.
+    #[cfg(test)]
     pub(super) fn dispatch_admitted(
         &mut self,
         ready: Vec<u64>,
         now: f64,
         wake: &Arc<dyn Fn() + Send + Sync>,
     ) {
-        self.now.set(now);
         for ticket in ready {
-            let entry = self
-                .admitting
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .pending
-                .remove(&ticket);
-            let Some(entry) = entry else {
-                continue;
-            };
-            let Some(at) = self.instance(&entry.extension, wake) else {
-                entry.reply.error("NotSupportedError", None);
-                continue;
-            };
-            let (_, package, context) = &mut self.made[at];
-            if entry
-                .registration
-                .is_some_and(|id| !context.0.registrations.borrow().contains(&id))
-            {
-                entry.reply.error("AbortError", Some("registration closed"));
-                continue;
+            if let Some(entry) = self.take_admitted(ticket) {
+                self.dispatch_one_admitted(entry, now, wake);
             }
-            *context.0.origin.borrow_mut() = entry.origin;
-            context.0.request.set(entry.request);
-            let _registration =
-                ScopedRegistration::set(&context.0.registration, entry.registration);
-            package.later(
-                &entry.name,
-                &entry.args,
-                entry.preferred.as_ref(),
-                entry.reply,
-            );
         }
+    }
+
+    /// Dispatch one admitted call whose status probe succeeded, skipping any
+    /// whose registration closed meanwhile.
+    fn dispatch_one_admitted(
+        &mut self,
+        entry: PendingAdmit,
+        now: f64,
+        wake: &Arc<dyn Fn() + Send + Sync>,
+    ) {
+        self.now.set(now);
+        let Some(at) = self.instance(&entry.extension, wake) else {
+            entry.reply.error("NotSupportedError", None);
+            return;
+        };
+        let (_, package, context) = &mut self.made[at];
+        if entry
+            .registration
+            .is_some_and(|id| !context.0.registrations.borrow().contains(&id))
+        {
+            entry.reply.error("AbortError", Some("registration closed"));
+            return;
+        }
+        *context.0.origin.borrow_mut() = entry.origin;
+        context.0.request.set(entry.request);
+        let _registration = ScopedRegistration::set(&context.0.registration, entry.registration);
+        package.later(
+            &entry.name,
+            &entry.args,
+            entry.preferred.as_ref(),
+            entry.reply,
+        );
     }
 
     /// Body `body` of a composed package's extension, at `now` on the
@@ -420,8 +447,16 @@ impl Packages {
                 open.insert(id);
                 debug_assert!(open.len() <= REGISTRATIONS_MAX);
             }
-            let args = args.cloned().unwrap_or(Json::Object(Default::default()));
-            match admission(&request) {
+            let exact = package
+                .exact_numbers()
+                .then(|| exact_runner::json::parse_exact(body).ok())
+                .flatten();
+            let request = exact.as_ref().unwrap_or(&request);
+            let args = request
+                .get("args")
+                .cloned()
+                .unwrap_or(Json::Object(Default::default()));
+            match admission(request) {
                 Some((status, field, denied)) => {
                     // The instance's own status first (LLP 1133.002 D12):
                     // only a person may answer its prompt.
@@ -497,7 +532,7 @@ impl Packages {
         #[cfg(windows)]
         crate::com::ensure_sta();
         let (pictures, wake) = (self.pictures.clone(), wake.clone());
-        let context = Context::new(
+        let mut context = Context::new(
             entry.extension,
             self.agent.contains(&entry.extension),
             self.development,
@@ -513,6 +548,7 @@ impl Packages {
                 wake();
             }),
         );
+        Rc::get_mut(&mut context.0).unwrap().window_inactive = self.window_inactive.clone();
         context.0.notifier.borrow_mut().publisher = self.publisher.clone();
         let package = entry.make(context.clone());
         self.made.push((entry.extension, package, context));
@@ -620,7 +656,7 @@ impl<D: exact_runner::DataSource> super::Presenter<D> {
     /// of boot's first `after_commit` (LLP 1133 D7).
     pub(crate) fn prepare_boot_modules(&mut self, shell: bool) {
         self.requests.shell |= shell;
-        if self.host.runner().has_boot_roster() {
+        if self.host.runner().has_boot_bindings() {
             self.handle_modules();
             let queued = !self
                 .requests
@@ -661,12 +697,136 @@ impl<D: exact_runner::DataSource> super::Presenter<D> {
             if is_numbered_read(&body) {
                 crate::package::Reply::new(reply).error("AbortError", Some("registration closed"));
             } else {
-                crate::desktop::surface(self.viewport, self.brush.scale, self.pointer);
-                self.requests.packages.dispatch(&body, reply, now, &wake);
+                let ext = extension_of(&body).unwrap_or_default();
+                self.dispatch_package(&ext, &body, reply, now, &wake);
             }
         }
         self.requests.packages.reset_registrations();
         self.package_lines();
+    }
+
+    /// Prepare a tightly cropped headless frame only when the headless display
+    /// service is bound (`window-management` real) and the call names a `screen`.
+    /// Validates selection, display match, crop bounds, and pixel limits before
+    /// painting, drops the full pixmap immediately, and rejects failed paints.
+    fn headless_capture_crop(&mut self, args: &Json) -> crate::desktop::HeadlessFrame {
+        use crate::desktop::{
+            crop_pixmap_rgba, Displays, FullScreen, HeadlessCapture, HeadlessFrame,
+        };
+        use crate::screen_capture::{selection, sizes};
+        if args["screen"].is_null() || !args["window"].is_null() {
+            return HeadlessFrame::none();
+        }
+        crate::desktop::surface(self.viewport, self.brush.scale, self.pointer);
+        if selection::validate(args).is_err() {
+            return HeadlessFrame::set(HeadlessCapture::NoFrame);
+        }
+        let screens = FullScreen::headless().screens().screens;
+        let Some(screen) = screens
+            .into_iter()
+            .map(|s| s.json(true))
+            .find(|s| selection::matches(s, &args["screen"]))
+        else {
+            return HeadlessFrame::set(HeadlessCapture::NoFrame);
+        };
+        let fw = ((f64::from(self.viewport.0) * f64::from(self.brush.scale)).round() as u32).max(1);
+        let fh = ((f64::from(self.viewport.1) * f64::from(self.brush.scale)).round() as u32).max(1);
+        let Ok([cx, cy, cw, ch]) = selection::crop(&screen, &args["rect"], fw, fh) else {
+            return HeadlessFrame::set(HeadlessCapture::NoFrame);
+        };
+        if let Ok(Some(css)) = selection::point(&args["point"]) {
+            let sl = screen["left"].as_f64().unwrap_or(0.);
+            let st = screen["top"].as_f64().unwrap_or(0.);
+            let scale = screen["devicePixelRatio"].as_f64().unwrap_or(1.);
+            if selection::map_point(css, [sl, st], scale, [cx, cy]).is_err() {
+                return HeadlessFrame::set(HeadlessCapture::NoFrame);
+            }
+        }
+        if sizes([(cw, ch)]).is_err() || !crate::screen_capture::frame_within_budget(fw, fh) {
+            return HeadlessFrame::set(HeadlessCapture::NoFrame);
+        }
+        if !crate::screen_capture::has_queue_room(fw, fh) {
+            return HeadlessFrame::set(HeadlessCapture::QueueFull);
+        }
+        let include_cursor = args["cursor"] == "always";
+        let hidden = (!include_cursor).then(|| self.pointer.take()).flatten();
+        if hidden.is_some() {
+            self.dirty = true;
+        }
+        let pixels = self.frame_with_canvas_tick(crate::paint::FrameTarget::Pixels, false);
+        let succeeded = self.last_frame_succeeded();
+        if let Some(pointer) = hidden {
+            self.pointer = Some(pointer);
+            self.dirty = true;
+        }
+        if !succeeded {
+            return HeadlessFrame::set(HeadlessCapture::PaintFailed);
+        }
+        let Some(pixmap) = pixels else {
+            return HeadlessFrame::set(HeadlessCapture::PaintFailed);
+        };
+        let Ok(crop) = selection::crop(&screen, &args["rect"], pixmap.width(), pixmap.height())
+        else {
+            return HeadlessFrame::set(HeadlessCapture::NoFrame);
+        };
+        if sizes([(crop[2], crop[3])]).is_err() {
+            return HeadlessFrame::set(HeadlessCapture::NoFrame);
+        }
+        let tight = crop_pixmap_rgba(&pixmap, crop);
+        drop(pixmap);
+        HeadlessFrame::set(HeadlessCapture::Ready(tight))
+    }
+
+    fn headless_capture_bound(&self) -> bool {
+        crate::desktop::is_headless_displays()
+            && !self.requests.packages.is_agent("screen-capture")
+            && self.requests.packages.serves("window-management")
+            && !self.requests.packages.is_agent("window-management")
+    }
+
+    pub(super) fn dispatch_package(
+        &mut self,
+        extension: &str,
+        body: &[u8],
+        reply: exact_runner::Reply,
+        now: f64,
+        wake: &Arc<dyn Fn() + Send + Sync>,
+    ) {
+        let _headless = if extension == "screen-capture" && self.headless_capture_bound() {
+            match capture_args(body) {
+                Some(args) => self.headless_capture_crop(&args),
+                None => crate::desktop::HeadlessFrame::none(),
+            }
+        } else {
+            crate::desktop::HeadlessFrame::none()
+        };
+        crate::desktop::surface(self.viewport, self.brush.scale, self.pointer);
+        self.requests.packages.dispatch(body, reply, now, wake);
+    }
+
+    pub(super) fn dispatch_admitted_packages(
+        &mut self,
+        ready: Vec<u64>,
+        now: f64,
+        wake: &Arc<dyn Fn() + Send + Sync>,
+    ) {
+        for ticket in ready {
+            let Some(entry) = self.requests.packages.take_admitted(ticket) else {
+                continue;
+            };
+            let _headless = if entry.extension == "screen-capture"
+                && entry.name == "captureScreens"
+                && self.headless_capture_bound()
+            {
+                self.headless_capture_crop(&entry.args)
+            } else {
+                crate::desktop::HeadlessFrame::none()
+            };
+            crate::desktop::surface(self.viewport, self.brush.scale, self.pointer);
+            self.requests
+                .packages
+                .dispatch_one_admitted(entry, now, wake);
+        }
     }
 }
 

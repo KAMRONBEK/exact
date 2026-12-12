@@ -2,13 +2,11 @@
 //! Hardware opens outside this loop so headless tests use the same wake dispatch.
 use exact_painted::app::Config;
 use exact_painted::launch_marks::LaunchMarks;
-use exact_painted::presenter::{PanelImage, Presenter, SubmittedFrame};
+use exact_painted::presenter::{next_vblank, DisplayKind, PanelImage, Presenter, SubmittedFrame};
 use exact_runner::DataSource;
 use std::path::Path;
 use std::sync::Arc;
-#[cfg(target_os = "linux")]
-use std::time::Duration;
-use std::time::{Instant, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 use tiny_skia::Pixmap;
 
 pub(crate) struct PanelFrame {
@@ -162,8 +160,15 @@ pub(crate) fn run<D: DataSource>(
     // SIGUSR1 (LLP 1079 D3, D5); a production binary does neither.
     let measured = !exact_runner::delivery::production(p.compat());
     let mut frames = exact_painted::frames::Frames::new(display.refresh());
+    let period = display.period_ms();
     // A GPU canvas's `Frame::period_ms` (LLP 1009).
-    p.set_frame_period(display.period_ms());
+    p.set_frame_period(period);
+    // Each frame's work is due by the vblank after it began, on the refresh
+    // grid through the last flip (LLP 1079.000 §6.4)
+    let frame_period =
+        (period.is_finite() && period > 0.0).then(|| Duration::from_secs_f64(period / 1000.0));
+    p.record_display_frames(DisplayKind::Linux, measured);
+    let mut last_flip: Option<Instant> = None;
     let mut local_plan = config.dev_plan.as_deref().map(LocalPlan::new);
     // First pixel is the first frame presented (LLP 1026 D11). It asks for
     // the launch's update check; the presenter's cadence asks for the rest
@@ -179,6 +184,7 @@ pub(crate) fn run<D: DataSource>(
             }
         }
         if p.dirty() && can_prepare(&p, display) {
+            let began = Instant::now();
             #[cfg(target_os = "linux")]
             let frame = if display.direct() {
                 p.panel_frame_ahead(events.mirror())
@@ -200,6 +206,10 @@ pub(crate) fn run<D: DataSource>(
                     picture: frame,
                     sample,
                 });
+                if let (Some(period), Some(anchor)) = (frame_period, last_flip) {
+                    let deadline = next_vblank(anchor, began, period);
+                    p.display_frame_worked(began, deadline, period, Instant::now());
+                }
                 if !marks.done() {
                     marks.submitted(first_pixel.is_none());
                 }
@@ -207,7 +217,8 @@ pub(crate) fn run<D: DataSource>(
                     // The first picture's synchronous modeset has no flip event:
                     // it is presented when `set_crtc` returns (LLP 1003.001 D9).
                     Ok(Completion::Shown(frame)) => {
-                        presented(&mut p, frame.picture, wall(), events, &mut first_pixel)
+                        presented(&mut p, frame.picture, wall(), events, &mut first_pixel);
+                        last_flip = Some(Instant::now());
                     }
                     Ok(Completion::Pending) => {}
                     Ok(Completion::Retry(lost)) => {
@@ -231,6 +242,12 @@ pub(crate) fn run<D: DataSource>(
                 return 1;
             }
         }
+        // The frames follow the tree before the loop waits: after everything
+        // that can commit (input, timers, hatches, frame tasks, a reload, the
+        // paint), on every turn, the first included. What a frame told may
+        // commit; the wait below is then cut short to paint it.
+        #[cfg(target_os = "linux")]
+        p.web_turn(true);
         if p.module_pending() {
             p.first_pixel();
         }
@@ -279,6 +296,10 @@ pub(crate) fn run<D: DataSource>(
         fds.push(p.executor_fd());
         fds.push(p.image_fd());
         fds.push(p.surface_wake_fd());
+        #[cfg(target_os = "linux")]
+        if let Some(fd) = p.web_wake_fd() {
+            fds.push(fd);
+        }
         if let Some(fd) = p.content_region_fd() {
             fds.push(fd);
         }
@@ -286,6 +307,9 @@ pub(crate) fn run<D: DataSource>(
             fds.push(fd);
         }
         fds.push(display.fd());
+        if !p.dirty() && !p.wants_frames() && !p.needs_animation_frame() {
+            p.display_frames_idle();
+        }
         let ready = match display.wait(&fds, timeout) {
             Ok(ready) => ready,
             Err(e) => {
@@ -312,6 +336,18 @@ pub(crate) fn run<D: DataSource>(
                         #[cfg(not(target_os = "linux"))]
                         let at = wall();
                         presented(&mut p, frame.picture, at, events, &mut first_pixel);
+                        #[cfg(target_os = "linux")]
+                        {
+                            last_flip = Some(
+                                display
+                                    .last_flip()
+                                    .map_or_else(Instant::now, monotonic_instant),
+                            );
+                        }
+                        #[cfg(not(target_os = "linux"))]
+                        {
+                            last_flip = Some(Instant::now());
+                        }
                         // Read after the runner heard the present, so work the
                         // present starts (a task on `page.presented`) holds TTI.
                         #[cfg(target_os = "linux")]
@@ -476,6 +512,26 @@ fn monotonic_ms(at: Duration, wall: f64) -> f64 {
     wall - (now - at.as_secs_f64()) * 1000.0
 }
 
+/// A `CLOCK_MONOTONIC` time (a DRM flip's kernel timestamp) as an `Instant`,
+/// which reads the same clock on Linux.
+#[cfg(target_os = "linux")]
+#[allow(unsafe_code)]
+fn monotonic_instant(at: Duration) -> Instant {
+    let mut now = libc::timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    };
+    // SAFETY: `now` is a valid timespec for the call to fill.
+    unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut now) };
+    let instant = Instant::now();
+    let now = Duration::new(now.tv_sec.max(0) as u64, now.tv_nsec.max(0) as u32);
+    if now >= at {
+        instant.checked_sub(now - at).unwrap_or(instant)
+    } else {
+        instant + (at - now)
+    }
+}
+
 fn presented<D: DataSource>(
     p: &mut Presenter<D>,
     frame: SubmittedFrame<PanelImage>,
@@ -535,3 +591,6 @@ mod attach_tests;
 #[cfg(all(test, target_os = "linux"))]
 #[path = "event_loop/ahead_tests.rs"]
 mod ahead_tests;
+#[cfg(all(test, target_os = "linux"))]
+#[path = "event_loop/web_tests.rs"]
+mod web_tests;

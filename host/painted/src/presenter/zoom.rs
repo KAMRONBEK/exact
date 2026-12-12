@@ -41,7 +41,7 @@ pub(super) struct Zooms {
     /// The kernel epoch whose zoomable containers have state.
     primed: Option<u64>,
     /// The zoomable containers in tree order, so parent writes settle first.
-    containers: Vec<ViewId>,
+    pub(super) containers: Vec<ViewId>,
     by: BTreeMap<ViewId, Zoom>,
     /// A first tap's press, waiting to learn whether a second tap comes.
     held: Option<HeldTap>,
@@ -72,6 +72,11 @@ impl Zooms {
     /// picture's zoom worth a walk of its ancestors.
     pub(super) fn has_picture_zoom(&self) -> bool {
         self.by.values().any(|zoom| zoom.rested != 1.)
+    }
+
+    /// Whether `id` (of `key`) is a zoomable container (excluded from region parts).
+    pub(super) fn zoomable(&self, id: ViewId, key: NodeKey) -> bool {
+        self.by.get(&id).is_some_and(|zoom| zoom.key == key)
     }
 
     /// What `id`'s pictures are decoded at beyond the device scale: the
@@ -180,6 +185,7 @@ struct Animation {
     to: f32,
     focal: (f32, f32),
     start: f64,
+    act: bool,
 }
 
 struct HandlerTap {
@@ -194,6 +200,7 @@ struct HeldTap {
     at: (f32, f32),
     due: f64,
     contact: Contact,
+    act: bool,
 }
 
 /// Who moves the zoom: what the scroll event and the scroll's end follow.
@@ -270,6 +277,7 @@ impl<D: DataSource> Presenter<D> {
         for id in self.zooms.containers.clone() {
             self.settle_zoom(id, false);
         }
+        self.publish_scroll_zooms();
     }
 
     /// Container `id`'s range and a write, unless the reader holds it;
@@ -342,6 +350,7 @@ impl<D: DataSource> Presenter<D> {
         let Some(fit) = Fit::of(kernel, &node) else {
             self.brush.zoom.insert(id, to);
             self.rest_picture_zoom(id);
+            self.publish_scroll_offset(id);
             return false;
         };
         let key = node.key;
@@ -359,6 +368,8 @@ impl<D: DataSource> Presenter<D> {
             return false;
         }
         self.scroll.insert(id, next);
+        self.publish_scroll_offset(id);
+        self.sync_scroll_state();
         self.dirty = true;
         if let Some(z) = self.zooms.by.get_mut(&id) {
             if z.reported.len() == 64 {
@@ -380,7 +391,7 @@ impl<D: DataSource> Presenter<D> {
         match mover {
             Mover::Input | Mover::Frame => self.collection_scrolled(id),
             Mover::App => {
-                self.collection.scroll_event(id, key);
+                self.collection.scroll_event(id, key, self.host.in_act());
                 self.executor.notify();
             }
         }
@@ -584,6 +595,7 @@ impl<D: DataSource> Presenter<D> {
             return;
         }
         self.scroll.insert(id, next);
+        self.publish_scroll_offset(id);
         self.dirty = true;
         self.scroll_end_moved(id, Completion::Reader);
         self.collection_scrolled(id);
@@ -592,12 +604,14 @@ impl<D: DataSource> Presenter<D> {
     fn animate_zoom(&mut self, id: ViewId, to: f32, focal: (f32, f32)) {
         let from = self.zoom_now(id);
         let start = self.host.now();
+        let act = self.host.in_act();
         if let Some(zoom) = self.zooms.by.get_mut(&id) {
             zoom.animation = Some(Animation {
                 from,
                 to,
                 focal,
                 start,
+                act,
             });
         }
         self.dirty = true;
@@ -635,7 +649,8 @@ impl<D: DataSource> Presenter<D> {
                     zoom.animation = None;
                 }
             }
-            self.move_zoom(id, if t >= 1. { a.to } else { z }, a.focal, Mover::Frame);
+            let to = if t >= 1. { a.to } else { z };
+            self.with_lineage(a.act, |p| p.move_zoom(id, to, a.focal, Mover::Frame));
         }
     }
 
@@ -735,6 +750,7 @@ impl<D: DataSource> Presenter<D> {
             at,
             due: now + DOUBLE_TAP_MS,
             contact,
+            act: self.host.in_act(),
         });
     }
 
@@ -751,8 +767,11 @@ impl<D: DataSource> Presenter<D> {
             return None;
         }
         let held = self.zooms.held.take()?;
-        self.press_lifted(held.contact, held.at.0, held.at.1, self.host.now())
-            .err()
+        let now = self.host.now();
+        self.with_lineage(held.act, |p| {
+            p.defer_role_recovery(|p| p.press_lifted(held.contact, held.at.0, held.at.1, now))
+        })
+        .err()
     }
 
     fn double_tap_listener(&mut self, at: (f32, f32)) -> Option<NodeKey> {

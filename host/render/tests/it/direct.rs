@@ -394,3 +394,49 @@ component Pages
         }
     }
 }
+
+#[test]
+fn render_refuses_listed_input_plan_under_web_platform() {
+    let dir = std::env::temp_dir().join(format!("exact-render-listed-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    struct Cleanup(std::path::PathBuf);
+    impl Drop for Cleanup {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+    let _cleanup = Cleanup(dir.clone());
+    let pkg = dir.join("node_modules/@scratch/listed");
+    std::fs::create_dir_all(&pkg).unwrap();
+    std::fs::write(
+        pkg.join("package.json"),
+        r#"{"name":"@scratch/listed","version":"1.0.0","exports":{".":"./exact.json"}}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        pkg.join("exact.json"),
+        r#"{"kind":"interface","name":"@scratch/listed","names":[{"source":"peek","answers":"string","origin":{"input":["window"]}}]}"#,
+    )
+    .unwrap();
+    let src = dir.join("app.contract");
+    std::fs::write(
+        &src,
+        "use peek from \"@scratch/listed\"\nroutes nav\n  home \"/\" render=build\ncomponent App\n  resource r = peek() as shape string\n  view\n    text r\n",
+    )
+    .unwrap();
+    let plan = contract::compile_path(&src).unwrap();
+    let err = exact_render::render(
+        &plan,
+        || (),
+        Default::default(),
+        "/",
+        &SITE,
+        Duration::from_secs(5),
+    )
+    .err()
+    .expect("render must refuse listed plan");
+    assert!(
+        err.contains("[web-listed-input]") && err.contains("@scratch/listed.peek"),
+        "{err}"
+    );
+}

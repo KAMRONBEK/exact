@@ -322,8 +322,9 @@ fn the_bake_compiles_no_answer_asked_at_its_unknown_date() {
 /// The date reaches a resource's arguments by more than a derive: through
 /// another resource asked with it (and a field of its answer), a state an
 /// action assigns it (directly or through a `let`), and a state copied
-/// from another dated state, and a state the date only decides: written in
-/// either arm of a branch on it, or from a conditional expression on it.
+/// from another dated state, and a state the date only decides: written or
+/// forgotten in either arm of a branch on it, or from a conditional
+/// expression on it.
 /// None of those answers is compiled. States that copy each other without
 /// the date terminate the analysis and keep theirs, as does a write after
 /// the dated branch has joined.
@@ -343,12 +344,14 @@ component App
   state a = 0
   state b = 0
   state flag = 0
+  state kept = 0 persist
   state other = 0
   state after = 0
   state pick = 0
   action decide
     if time.epochAtZero > 0
       flag = 1
+      forget kept
     else
       other = 1
     after = 2
@@ -370,12 +373,13 @@ component App
   resource viaCopy = answer(copied) as shape number
   resource cycle = answer(a + b) as shape number
   resource decided = answer(flag) as shape number
+  resource forgotten = answer(kept) as shape number
   resource otherwise = answer(other) as shape number
   resource joined = answer(after) as shape number
   resource picked = answer(pick) as shape number
   resource plain = answer(1) as shape number
   view
-    text "{viaResource}{viaAction}{viaLet}{viaCopy}{cycle}{decided}{otherwise}{joined}{picked}{plain}"
+    text "{viaResource}{viaAction}{viaLet}{viaCopy}{cycle}{decided}{forgotten}{otherwise}{joined}{picked}{plain}"
 "#;
     struct Source;
     impl DataSource for Source {
@@ -407,6 +411,7 @@ component App
         "viaLet",
         "viaCopy",
         "decided",
+        "forgotten",
         "otherwise",
         "picked",
     ] {

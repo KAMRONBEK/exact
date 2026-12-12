@@ -14,7 +14,28 @@
 #if os(macOS)
 import AppKit
 import CoreText
+import ExactCore
 import IOSurface
+
+/// Cached local ink extent used to bound `NSView.visibleRect` for plain single-line
+/// drawn labels so AppKit does not invalidate their backing store on origin moves.
+enum LabelInkBounds {
+    case uncomputed
+    case full
+    case bounded(rect: CGRect, scale: CGFloat, namespace: Int, clipped: Bool)
+}
+
+extension BatchOp {
+    /// Placement and stacking carry the backing store. Frame and style setters
+    /// invalidate it when the new geometry or resolved paint requires it.
+    var paintsMacText: Bool {
+        switch op {
+        case .rank, .frame, .style: return false
+        case .present: return !["translate", "rotate", "scale", "layout", "opacity"].contains(property)
+        default: return true
+        }
+    }
+}
 
 final class TextRasterizer {
     /// Points — about a screenful. A taller paragraph is never seen whole, and a
@@ -62,15 +83,15 @@ final class TextRasterizer {
     private var kept: [TextRasterKey: Kept] = [:]
     private var keptBytes = 0
     private var keptClock: UInt64 = 0
-    private weak var keptEngine: TextEngine?
-    private var keptNamespace = -1
+    /// The `TextEngine.namespace` the kept surfaces were painted in.
+    private var keptNamespace: Int?
     private static let keptLimit = 4 * 1024 * 1024
     private static let keptEntryLimit = 256 * 1024
 
-    private func keptImage(_ key: TextRasterKey, engine: TextEngine) -> TextRasterImage? {
-        if keptEngine !== engine || keptNamespace != engine.namespace {
+    private func keptImage(_ key: TextRasterKey, namespace: Int) -> TextRasterImage? {
+        if keptNamespace != namespace {
             kept.removeAll(); keptBytes = 0
-            keptEngine = engine; keptNamespace = engine.namespace
+            keptNamespace = namespace
         }
         guard var hit = kept[key] else { return nil }
         keptClock += 1
@@ -78,10 +99,10 @@ final class TextRasterizer {
         return hit.image
     }
 
-    private func keep(_ image: TextRasterImage?, for key: TextRasterKey, engine: TextEngine, namespace: Int) -> TextRasterImage? {
-        // A late worker cannot repopulate an obsolete font catalog or line scale.
-        guard let image, keptEngine === engine, namespace == keptNamespace, namespace == engine.namespace else { return image }
-        if let shared = keptImage(key, engine: engine) { return shared }
+    private func keep(_ image: TextRasterImage?, for key: TextRasterKey, namespace: Int) -> TextRasterImage? {
+        // A late worker cannot repopulate an obsolete engine, font catalog or line scale.
+        guard let image, namespace == keptNamespace else { return image }
+        if let shared = keptImage(key, namespace: namespace) { return shared }
         let text = key.spec.runs.reduce(0) { $0 + $1.text.utf8.count }
         let bytes = image.surface.allocationSize + (image.cast?.allocationSize ?? 0) + text
         guard bytes <= Self.keptEntryLimit else { return image }
@@ -94,19 +115,21 @@ final class TextRasterizer {
                 if keptBytes <= Self.keptLimit * 3 / 4 { break }
             }
         }
+        assert(keptBytes >= 0)
         return image
     }
 
-    private func begin(_ node: NodeView, key: TextRasterKey) {
+    private func begin(_ node: NodeView, key: TextRasterKey, namespace: Int) {
         node.textRasterKey = key
+        node.textRasterNamespace = namespace
         node.textRasterReady = false
         node.textRasterFailed = false
         node.textRasterPending = false
     }
 
     private func reuse(_ node: NodeView, key: TextRasterKey, deferOffscreen: Bool = false) -> Bool {
-        guard let engine = node.text, let image = keptImage(key, engine: engine) else { return false }
-        begin(node, key: key)
+        guard let namespace = node.text?.namespace, let image = keptImage(key, namespace: namespace) else { return false }
+        begin(node, key: key, namespace: namespace)
         node.showTextRaster(image.surface, for: key, frame: image.frame, cast: image.cast, deferOffscreen: deferOffscreen)
         return true
     }
@@ -121,7 +144,7 @@ final class TextRasterizer {
         let layout = engine.measuredLayout(key.spec, width: key.box.width, wantGlyphs: key.spec.color.count == 4)
         let paragraph = layout.lines == nil ? node.paragraphLayout() : nil
         guard let geometry = layout.lines ?? paragraph.map(LineGeometry.init) else { return nil }
-        begin(node, key: key)
+        begin(node, key: key, namespace: engine.namespace)
         let source = paragraph?.shape?.attributed ?? engine.attributed(key.spec)
         return TextRasterJob(source: source.copy() as! NSAttributedString,
                    ranges: geometry.ranges, baselines: geometry.baselines,
@@ -136,10 +159,10 @@ final class TextRasterizer {
     /// visible batch below, or a worker if an AppKit display pass gets here first.
     @discardableResult
     func ensure(_ node: NodeView, urgent: Bool) -> Bool {
-        if node.textRasterFailed, node.textRasterKey != nil { return true }
+        if node.textRasterFailed, node.textRasterKey != nil, node.textRasterNamespaceCurrent { return true }
         guard node.rastersText else { return true }
         let key = key(node)
-        if node.textRasterKey == key, node.textRasterReady || !urgent || node.textRaster != nil {
+        if node.textRasterKey == key, node.textRasterNamespaceCurrent, node.textRasterReady || !urgent || node.textRaster != nil {
             if node.textRasterReady && node.textRasterPending { node.presentTextRaster() }
             return true
         }
@@ -151,22 +174,24 @@ final class TextRasterizer {
         guard let job = prepare(node, key: key) else { node.dropTextRaster(); return true }
         if firstPixels {
             let lines = job.measuredGlyphs == nil ? node.text?.rasterLines(key.spec, ranges: job.ranges, width: key.box.width).1 : nil
-            let image = keep(Self.render(job, firstPixels: true, lines: lines), for: key, engine: engine, namespace: namespace)
+            let image = keep(Self.render(job, firstPixels: true, lines: lines), for: key, namespace: namespace)
             node.showTextRaster(image?.surface, for: key, frame: image?.frame, cast: image?.cast)
             return true
         }
         if urgent { node.useTextStrips() }
         active += 1
-        RegionTextExecutor.queue.addOperation { [weak self, weak node] in
+        RegionTextExecutor.queue.addOperation { [weak self, weak node, weak engine] in
             let image = Self.render(job)
             DispatchQueue.main.async { [weak self, weak node, weak engine] in
-                self?.active -= 1
-                if let self, let engine, engine.namespace == namespace {
-                    let image = self.keep(image, for: key, engine: engine, namespace: namespace)
-                    if node?.text === engine {
-                        node?.showTextRaster(image?.surface, for: key, frame: image?.frame, cast: image?.cast, deferOffscreen: true)
-                    }
-                } else if let node, node.textRasterKey == key, !node.textRasterReady {
+                if let self {
+                    assert(self.active > 0)
+                    self.active -= 1
+                }
+                if let self, let engine, engine.namespace == namespace, node == nil || node?.text === engine {
+                    let image = self.keep(image, for: key, namespace: namespace)
+                    node?.showTextRaster(image?.surface, for: key, frame: image?.frame, cast: image?.cast, deferOffscreen: true)
+                } else if let node, node.textRasterKey == key, node.textRasterNamespace == namespace, !node.textRasterReady {
+                    // Still the node's job, in a namespace no longer its engine's: ask again.
                     node.invalidateText()
                 }
                 self?.slotFreed?()
@@ -209,7 +234,7 @@ final class TextRasterizer {
         // `canRasterText` is the costly question.
         for node in nodes where (node.textRaster != nil || node.textRasterUsesStrips) && node.needsTextRaster && node.canRasterText {
             let key = key(node)
-            if node.textRasterKey == key {
+            if node.textRasterKey == key, node.textRasterNamespaceCurrent {
                 if node.textRasterReady && node.textRasterPending { node.presentTextRaster() }
                 continue
             }
@@ -247,16 +272,20 @@ final class TextRasterizer {
         let publish = { [weak self] in
             guard !result.published else { return }
             result.published = true
-            self?.active -= workers
-            self?.replacing = false
+            if let self {
+                assert(self.active >= workers)
+                self.active -= workers
+                self.replacing = false
+            }
             CATransaction.begin()
             CATransaction.setDisableActions(true)
             for (index, entry) in jobs.enumerated() {
                 guard entry.node.text === entry.engine, entry.engine.namespace == entry.namespace else {
-                    if entry.node.textRasterKey == entry.key, !entry.node.textRasterReady { entry.node.invalidateText() }
+                    if entry.node.textRasterKey == entry.key, entry.node.textRasterNamespace == entry.namespace,
+                       !entry.node.textRasterReady { entry.node.invalidateText() }
                     continue
                 }
-                let image = self?.keep(result.images[index], for: entry.key, engine: entry.engine, namespace: entry.namespace)
+                let image = self?.keep(result.images[index], for: entry.key, namespace: entry.namespace)
                 entry.node.showTextRaster(image?.surface, for: entry.key, frame: image?.frame, cast: image?.cast)
             }
             CATransaction.commit()
@@ -283,12 +312,226 @@ final class TextRasterizer {
 }
 
 extension NodeView {
+    private static let placementStyleKeys: Set<String> = ["left", "top", "right", "bottom", "z_index", "transform_origin"]
+
+    func applyBatchStyle(_ incoming: NodeStyle) {
+        let next = presented(incoming)
+        if isParagraph, onlyPlacementChanged(to: next) {
+            guard next != style else { return }
+            let originChanged = next["transform_origin"] != style["transform_origin"]
+            style = next
+            if originChanged { applyTransform() }
+            return
+        }
+        if kind == "text" { presenter?.touched(id, textChanged: true) }
+        applyStyle(next)
+    }
+
+    /// Placement rows that the presenter applies through frame, rank and transform ops,
+    /// without altering a paragraph's painted text or box. Fixed gradients, filters,
+    /// backdrops and materials depend on viewport geometry, so `transform_origin` edits
+    /// on them take the full style path.
+    private func onlyPlacementChanged(to next: NodeStyle) -> Bool {
+        if next == style { return true }
+        if next["transform_origin"] != style["transform_origin"],
+           gradientFixed || hasBoxFilter || !backdropOperations.isEmpty || materialView != nil {
+            return false
+        }
+        func sameWritten(_ a: BatchValue?, _ b: BatchValue?) -> Bool {
+            if a == b { return true }
+            let la = a?.array?.filter { !Self.placementStyleKeys.contains($0.string ?? "") } ?? []
+            let lb = b?.array?.filter { !Self.placementStyleKeys.contains($0.string ?? "") } ?? []
+            return la == lb
+        }
+        for (k, v) in style {
+            if Self.placementStyleKeys.contains(k) { continue }
+            if k == "written" {
+                if !sameWritten(v, next[k]) { return false }
+            } else if next[k] != v {
+                return false
+            }
+        }
+        for (k, v) in next where style[k] == nil {
+            if Self.placementStyleKeys.contains(k) { continue }
+            if k == "written" {
+                if !sameWritten(nil, v) { return false }
+            } else {
+                return false
+            }
+        }
+        return true
+    }
+
+    private var hasActiveTextSelection: Bool {
+        guard let selection = presenter?.selection, selection.isActive,
+              let range = selection.range(self) else { return false }
+        return range.length > 0
+    }
+
+    private func resolvedLabelScale(for gridScale: CGFloat = 0) -> CGFloat {
+        if let scale = pixelScale, scale > 0 { return scale }
+        if gridScale > 0 { return gridScale }
+        return presenter?.gridScale ?? 1
+    }
+
+    /// Plain single-line labels whose drawn pixels lie inside `bounds.union(ink)`.
+    /// Shadows, filters, focus rings, active selections, fixed gradients and
+    /// `background-clip: text` stay on AppKit's full backing.
+    private var eligibleForBoundedLabelInk: Bool {
+        isParagraph && window != nil && bounds.width > 0 && bounds.height > 0
+            && !rastersText && readerParagraph == nil
+            && !focusVisible && !bareFieldFocused && !pressPaint.focusShown && !showsFocusRingLayer
+            && !hasActiveTextSelection && !hasBoxFilter && style["filter"] == nil
+            && shadowCaster == nil && insetCaster == nil && shadowStand == nil && style["box_shadow"] == nil
+            && backdropOperations.isEmpty && materialView == nil && frameHolder == nil && !hasFrameOutset
+            && !gradientFixed && backgroundClip == "border-box"
+            && proseMarker == nil && subviews.isEmpty
+            && flowShapes.isEmpty && columnRecord == nil
+            && presenter?.session?.regions.owns(self) != true
+    }
+
+    @discardableResult
+    func cacheDirectLabelInk(_ paragraph: Paragraph, spec: Spec, scale: CGFloat) -> CGRect? {
+        guard let namespace = text?.namespace,
+              let rect = directLabelInk(paragraph, spec: spec, scale: scale) else {
+            labelInk = .full
+            return nil
+        }
+        let covered = bounds.union(rect)
+        labelInk = .bounded(rect: rect, scale: scale, namespace: namespace,
+                            clipped: super.visibleRect.intersection(covered) != covered)
+        return rect
+    }
+
+    func noteLabelDrawn(_ paragraph: Paragraph, spec: Spec, scale: CGFloat) {
+        guard !Capture.capturing else { return }
+        switch labelInk {
+        case .uncomputed:
+            _ = cacheDirectLabelInk(paragraph, spec: spec, scale: scale)
+        case .bounded(let rect, let cachedScale, let namespace, _):
+            let covered = bounds.union(rect)
+            labelInk = .bounded(rect: rect, scale: cachedScale, namespace: namespace,
+                                clipped: super.visibleRect.intersection(covered) != covered)
+        case .full:
+            break
+        }
+    }
+
+    package override var visibleRect: NSRect {
+        let raw = super.visibleRect
+        guard case .bounded(let rect, let cachedScale, let namespace, _) = labelInk,
+              !raw.isEmpty, !Capture.capturing,
+              cachedScale == resolvedLabelScale(), namespace == text?.namespace,
+              eligibleForBoundedLabelInk else {
+            return raw
+        }
+        return raw.intersection(bounds.union(rect))
+    }
+
+    /// Checks whether moving a paragraph to `place` can keep its existing backing store.
+    /// Returns the pre-move clipped backing rect when bounded, so `finishLabelMove` can
+    /// force a clean redraw if the move changed viewport-edge clipping.
+    func prepareLabelMove(to place: GridPlace) -> CGRect? {
+        guard let old = grid, old != place else { return nil }
+        guard old.layout.size == place.layout.size,
+              old.drawn.size == place.drawn.size,
+              old.origin.scale == place.origin.scale,
+              !gradientFixed,
+              !hasActiveTextSelection else {
+            labelInk = .uncomputed
+            needsDisplay = true
+            return nil
+        }
+        let scale = resolvedLabelScale(for: place.origin.scale)
+        if case .uncomputed = labelInk, textLayoutValid,
+           let paragraph = cachedTextLayout?.paragraph, let spec = cachedTextSpec {
+            _ = cacheDirectLabelInk(paragraph, spec: spec, scale: scale)
+        }
+        if old.baselineDrop != place.baselineDrop {
+            if case .bounded(_, let cachedScale, let namespace, _) = labelInk,
+               cachedScale == scale, namespace == text?.namespace,
+               let paragraph = cachedTextLayout?.paragraph,
+               let baseline = paragraph.baselines.first {
+                let top = paragraphBox().minY
+                let next = top + place.baselineDrop - old.baselineDrop
+                if TextEngine.paintedLine(baseline, top: top, scale: scale, lineScale: paragraph.lineScale)
+                    != TextEngine.paintedLine(baseline, top: next, scale: scale, lineScale: paragraph.lineScale) {
+                    labelInk = .uncomputed
+                    needsDisplay = true
+                    return nil
+                }
+            } else {
+                labelInk = .uncomputed
+                needsDisplay = true
+                return nil
+            }
+        }
+        guard case .bounded(let rect, let cachedScale, let namespace, _) = labelInk,
+              cachedScale == scale, namespace == text?.namespace,
+              eligibleForBoundedLabelInk else { return nil }
+        return super.visibleRect.intersection(bounds.union(rect))
+    }
+
+    func finishLabelMove(previousClip: CGRect) {
+        guard case .bounded(let rect, let cachedScale, let namespace, _) = labelInk,
+              cachedScale == resolvedLabelScale(), namespace == text?.namespace,
+              eligibleForBoundedLabelInk else { return }
+        let covered = bounds.union(rect)
+        let currentClip = super.visibleRect.intersection(covered)
+        if currentClip.isEmpty {
+            labelInk = .bounded(rect: rect, scale: cachedScale, namespace: namespace, clipped: true)
+        } else if currentClip != previousClip {
+            needsDisplay = true
+        }
+    }
+
+    /// Re-display a bounded label whose ancestor moved it into, within, or out of a viewport clip.
+    func labelMovedByAncestor() {
+        guard case .bounded(let rect, let cachedScale, let namespace, let wasClipped) = labelInk,
+              cachedScale == resolvedLabelScale(), namespace == text?.namespace,
+              eligibleForBoundedLabelInk else { return }
+        let covered = bounds.union(rect)
+        let currentClip = super.visibleRect.intersection(covered)
+        let nowClipped = currentClip != covered
+        if currentClip.isEmpty {
+            if !wasClipped {
+                labelInk = .bounded(rect: rect, scale: cachedScale, namespace: namespace, clipped: true)
+            }
+        } else if wasClipped || nowClipped {
+            needsDisplay = true
+        }
+    }
+
+    /// AppKit backs an unclipped view out to its visible rectangle, which can
+    /// reach the far side of the window. For a single line of plain glyphs,
+    /// Core Text gives us its ink, including overhang outside the layout box.
+    /// Other paint keeps AppKit's full coverage.
+    func directLabelInk(_ paragraph: Paragraph, spec: Spec, scale: CGFloat) -> CGRect? {
+        guard eligibleForBoundedLabelInk,
+              paragraph.lines.count == 1, let line = paragraph.lines.first, let baseline = paragraph.baselines.first,
+              spec.runs.count == 1, let run = spec.runs.first,
+              spec.shadow == nil, spec.hdrShadow == nil, run.shadow == nil, run.stroke == nil,
+              run.decoration.isEmpty, run.decorationSpec.isDefault, !run.underlined,
+              run.atomIcon == nil, run.box == nil, run.background == nil,
+              run.border == nil, run.outerBackgrounds.isEmpty else { return nil }
+        let box = paragraphBox(), drawn = spec.ellipsis ? paragraph.ellipsized(0, spec: spec, width: box.width) : line
+        let ink = CTLineGetImageBounds(drawn, nil).union(CTLineGetBoundsWithOptions(drawn, .useGlyphPathBounds))
+        var ascent: CGFloat = 0, descent: CGFloat = 0
+        let width = CGFloat(CTLineGetTypographicBounds(drawn, &ascent, &descent, nil))
+        let extent = CGRect(x: 0, y: -descent, width: width, height: ascent + descent).union(ink)
+        let x = box.minX + paragraph.origin(0, align: spec.align, width: box.width)
+        let y = TextEngine.paintedLine(baseline, top: box.minY, scale: scale, lineScale: paragraph.lineScale)
+        // Two points of slack cover Core Graphics font smoothing and italic overhang beyond path bounds.
+        return CGRect(x: x + extent.minX, y: y - extent.maxY, width: extent.width, height: extent.height)
+            .insetBy(dx: -2, dy: -2).integral
+    }
+
     /// Whether this paragraph's text is a rasterized surface rather than
     /// something `draw` paints. Asked by AppKit through `wantsUpdateLayer`.
     var rastersText: Bool { canRasterText && !textRasterUsesStrips }
 
     var canRasterText: Bool {
-        if textRasterFailed, textRasterKey != nil { return false }
+        if textRasterFailed, textRasterKey != nil, textRasterNamespaceCurrent { return false }
         // Cheapest first: this is asked of every visible paragraph on every
         // text refresh, and the ancestor walk and the paragraph's spec are
         // the costly questions.
@@ -296,7 +539,7 @@ extension NodeView {
         // does, and a `line-clamp`'s last line is made again from the range
         // it broke at (`LineGeometry.clamped`), as on iOS (873cec46e): a
         // clamped or ellipsized label no longer paints on the main thread.
-        guard kind == "text", isParagraph, flowShapes.isEmpty, columnRecord == nil, !hasBoxPaint, !Capture.capturing, backgroundClip != "text",
+        guard kind == "text", isParagraph, flowShapes.isEmpty, columnRecord == nil, !hasBoxPaint, !Capture.capturing, !hasBackgroundClipText,
               bounds.width > 0, bounds.height > 0, bounds.height <= TextRasterizer.maxHeight,
               window != nil, readerParagraph == nil, let presenter else { return false }
         // Canvas snapshots must share our surfaces, not AppKit's backing
@@ -323,15 +566,23 @@ extension NodeView {
     /// measured on. The answer follows the parents each node was mounted
     /// under to the first list, and holds until the next epoch.
     var inKeptRow: Bool {
+        guard presenter?.hasRenewedLists == true else { return false }
         if let kept = keptRowCache, kept.epoch == NodeView.mountEpoch { return kept.kept }
-        var kept = false, node = self, seen: Set<ObjectIdentifier> = [ObjectIdentifier(self)]
-        // A stale parent can name a descendant: the walk ends where it began.
-        while let parent = node.mountParent, seen.insert(ObjectIdentifier(parent)).inserted {
+        var kept = false, node = self, fast: NodeView? = mountParent
+        // A stale parent can name a descendant: Floyd's cycle guard ends without heap allocation.
+        while let parent = node.mountParent {
             if parent.kind == "list" {
                 kept = node.renewals > 0 && presenter?.collections.owns(parent.id) == true
                 break
             }
             node = parent
+            if let f = fast?.mountParent {
+                if f === node { break }
+                fast = f.mountParent
+                if fast === node { break }
+            } else {
+                fast = nil
+            }
         }
         keptRowCache = (NodeView.mountEpoch, kept)
         return kept
@@ -347,14 +598,26 @@ extension NodeView {
         // on every text refresh, where the walk to the window that
         // `pixelScale` takes was the costliest question.
         let scale = window.map { $0.backingScaleFactor * (presenter?.viewport.magnification ?? 1) } ?? 2
-        guard bounds.width * bounds.height * scale * scale < (inKeptRow ? TextRasterizer.minPixelsInList : TextRasterizer.minPixels) else { return false }
-        return !(isParagraph && paragraphHeadroom(drawing: true) > 1)
+        if let cached = textSmallCache,
+           cached.size == bounds.size, cached.scale == scale,
+           cached.mount == NodeView.mountEpoch, cached.style == textStyleEpoch {
+            return cached.small
+        }
+        let small: Bool
+        if bounds.width * bounds.height * scale * scale < (inKeptRow ? TextRasterizer.minPixelsInList : TextRasterizer.minPixels) {
+            small = !(isParagraph && paragraphHeadroom(drawing: true) > 1)
+        } else {
+            small = false
+        }
+        textSmallCache = (bounds.size, scale, NodeView.mountEpoch, textStyleEpoch, small)
+        return small
     }
 
     /// Whether the pump still owes this paragraph pixels.
     var needsTextRaster: Bool {
-        if textRasterFailed, textRasterKey != nil { return false }
-        return !textRasterReady || textRasterKey == nil || textRasterPending
+        if textRasterFailed, textRasterKey != nil, textRasterNamespaceCurrent { return false }
+        if textRaster == nil, textRasterOverflowLayer == nil, !NodeView.hasCanvasOverlays, textIsSmall { return false }
+        return !textRasterReady || textRasterKey == nil || textRasterPending || !textRasterNamespaceCurrent
     }
 
     /// The box a raster was painted for is gone — the layer would stretch its
@@ -375,12 +638,20 @@ extension NodeView {
             needsDisplay = true
             return
         }
-        if let key = textRasterKey, key.size == bounds.size && key.box == paragraphBox() { return }
+        if let key = textRasterKey, key.size == bounds.size, key.box == paragraphBox(),
+           key.scale == (pixelScale ?? 2) { return }
+        let hadKey = textRasterKey != nil || textRaster != nil
         textRasterKey = nil
+        textRasterNamespace = nil
         textRasterPending = false
+        presenter?.textWorkOwed.insert(id)
         // Position the accepted surface at its original dimensions immediately;
         // the node's new frame must never stretch old glyphs.
         if textRaster != nil { presentTextRaster() }
+        if hadKey, rastersText {
+            needsDisplay = true
+            presenter?.requestTextPublication()
+        }
     }
 
     func useTextStrips() {
@@ -393,8 +664,10 @@ extension NodeView {
         // instead of committing identical pixels again when that worker ends.
         guard textRasterKey == key, !textRasterReady else { return }
         guard let image else {
+            let namespace = textRasterNamespace
             dropTextRaster()
             textRasterKey = key
+            textRasterNamespace = namespace
             textRasterFailed = true
             needsDisplay = true
             // A synchronous failure can occur inside updateLayer, whose dirty
@@ -416,6 +689,7 @@ extension NodeView {
         guard rastersText else { return }
         if deferOffscreen, let presenter, !presenter.textIsVisible(self) {
             textRasterPending = true
+            presenter.textWorkOwed.insert(id)
             presenter.requestTextPublication()
         } else { presentTextRaster() }
     }
@@ -431,7 +705,8 @@ extension NodeView {
         let shadow = textRasterKey.flatMap { $0.spec.hdrShadow == nil ? $0.spec.shadow : nil }
         // HDR ink too needs its own layer, for its range (LLP 1100 D8).
         let headroom = TextRasterJob.headroom(of: surface)
-        if textRasterFrame == CGRect(origin: .zero, size: bounds.size), shadow == nil, headroom <= 1, textRasterCast == nil {
+        let host = clipBox?.layer ?? layer
+        if clipBox == nil, textRasterFrame == CGRect(origin: .zero, size: bounds.size), shadow == nil, headroom <= 1, textRasterCast == nil {
             textRasterOverflowLayer?.dropTextCast(); textRasterOverflowLayer?.removeFromSuperlayer()
             textRasterOverflowLayer = nil
             layer.contentsScale = textRasterScale
@@ -442,7 +717,7 @@ extension NodeView {
             layer.contents = nil
             layer.applyTextRange(headroom: 0, limit: style["dynamic_range_limit"]?.string)
             let ink = textRasterOverflowLayer ?? CALayer()
-            if ink.superlayer == nil { layer.addSublayer(ink) }
+            if ink.superlayer !== host { host.addSublayer(ink) }
             textRasterOverflowLayer = ink
             ink.frame = textRasterFrame
             ink.contentsScale = textRasterScale
@@ -465,10 +740,12 @@ extension NodeView {
         layer?.setValue(nil, forKey: CALayer.textHeadroomKey)
         textRaster = nil; textRasterCast = nil
         textRasterKey = nil
+        textRasterNamespace = nil
         textRasterReady = false
         textRasterFailed = false
         textRasterPending = false
         textRasterUsesStrips = false
+        presenter?.textWorkOwed.insert(id)
     }
 }
 

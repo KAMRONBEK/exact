@@ -16,6 +16,10 @@ pub(super) enum Cause {
     FocusMove,
 }
 
+mod pending;
+pub(crate) use pending::PendingScrollReveal;
+use pending::{ScrollAlign, ScrollApply};
+
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Geometry {
     Presented,
@@ -24,25 +28,6 @@ pub(super) enum Geometry {
 }
 
 impl<D: DataSource> Presenter<D> {
-    pub(super) fn reveal_before_paint(&mut self) {
-        let arrivals = std::mem::take(&mut self.host.flights.reveal);
-        let focus = self.focus_reveal.take().filter(|key| {
-            self.focus
-                .and_then(|id| self.host.kernel().node(id))
-                .is_some_and(|n| n.key == *key)
-        });
-        for key in arrivals.into_iter().chain(focus) {
-            let Some(id) = self.host.kernel().node_by_key(key).map(|n| n.id) else {
-                continue;
-            };
-            self.scroll_into_with(id, false, true, false, Geometry::Current, |t, p| {
-                (
-                    aligned("nearest", t.0, t.0 + t.2, p.0, p.2) - p.0,
-                    aligned("nearest", t.1, t.1 + t.3, p.1, p.3) - p.1,
-                )
-            });
-        }
-    }
     /// `{"revealed":id,"scrolled":…}`, with the observed middle before and after the request.
     pub fn reveal(&mut self, id: ViewId) -> Result<String, String> {
         let select_open = self.live_select_list_owner();
@@ -65,7 +50,7 @@ impl<D: DataSource> Presenter<D> {
                 if !self.surface_row(id) && !self.bar_node(id) {
                     if self.host.route_visibility(id).1
                         || self.placement_hidden(id)
-                        || events::css_hidden(self.host.kernel(), id, &self.alert_roots())
+                        || self.host.css_hidden(id, &self.alert_roots())
                     {
                         return Err(format!("view {id} is hidden or inert"));
                     }
@@ -122,28 +107,17 @@ impl<D: DataSource> Presenter<D> {
     /// tap's clear of a sticky box).
     pub(crate) fn scroll_by(&mut self, id: ViewId, dy: f32) -> bool {
         self.restore_scroll_anchors();
-        let kernel = self.host.kernel();
-        let Some(node) = kernel.node(id) else {
+        let Some((min, max)) = self.travel_down(id) else {
             return false;
         };
-        let bounds = self.display.bounds(kernel, id).unwrap_or_else(|| {
-            let limits = self.collection_scroll_limits();
-            self.brush.scroll_bounds(
-                kernel,
-                self.host.content_region(),
-                &node,
-                limits.get(&id).copied(),
-                &|id| self.host.presented(id),
-                self.host.scaled_presented(),
-            )
-        });
         let off = self.scroll.get(&id).copied().unwrap_or((0.0, 0.0));
-        let ny = (off.1 + dy).clamp(bounds.min.1.min(0.0), bounds.max.1.max(0.0));
+        let ny = (off.1 + dy).clamp(min, max);
         let moved = self.anchor_input(id, off, dy, (off.0, ny));
         if ny == off.1 && moved.is_none_or(|dy| dy == 0.) {
             return false;
         }
         self.scroll.insert(id, (off.0, ny));
+        self.publish_scroll_offset(id);
         self.scroll_end_input(id, off, Completion::Instant);
         self.dirty = true;
         self.collection_scroll_input(id, off);
@@ -152,6 +126,28 @@ impl<D: DataSource> Presenter<D> {
             self.host.log(error);
         }
         true
+    }
+
+    /// The least and greatest offset down `id` scrolls to, in points, as [`Self::scroll_by`] clamps it; `None` for a
+    /// node that is gone.
+    pub(crate) fn travel_down(&self, id: ViewId) -> Option<(f32, f32)> {
+        let kernel = self.host.kernel();
+        let node = kernel.node(id)?;
+        let bounds = self.display.bounds(kernel, id).unwrap_or_else(|| {
+            let limits = self.collection_scroll_limits();
+            self.brush.scroll_bounds(
+                kernel,
+                self.host.content_region(),
+                &node,
+                limits.get(&id).copied(),
+                &|id| self.host.presented(id),
+                self.host.transformed_presented(),
+            )
+        });
+        if !programmatic_scrolls(bounds.axes.1) {
+            return Some((0.0, 0.0));
+        }
+        Some((bounds.min.1.min(0.0), bounds.max.1.max(0.0)))
     }
 
     /// A target whose middle (`at`) a sticky box of its own scroller covers, as the tap's own hit test finds it (the
@@ -258,9 +254,7 @@ impl<D: DataSource> Presenter<D> {
                         root = Some(a);
                     }
                     let (ox, oy) = effective_overflow(&an);
-                    if matches!(ox, Overflow::Scroll | Overflow::Auto)
-                        || matches!(oy, Overflow::Scroll | Overflow::Auto)
-                    {
+                    if programmatic_scrolls(ox) || programmatic_scrolls(oy) {
                         found = Some(a);
                         break;
                     }
@@ -284,25 +278,50 @@ impl<D: DataSource> Presenter<D> {
         let text = |i: usize| args.get(i).and_then(exact_plan::Value::as_str);
         let name = text(0).unwrap_or_default();
         let kernel = self.host.kernel();
-        let Some(id) = kernel
+        let Some((id, key)) = kernel
             .find_by_id(name)
             .first()
             .and_then(|key| kernel.node_by_key(*key))
-            .map(|n| n.id)
+            .map(|n| (n.id, n.key))
         else {
             self.host.log(format!(
                 "scrollIntoView \"{name}\" refused: no live node with that id"
             ));
             return;
         };
-        let (block, inline) = (text(1).unwrap_or("start"), text(2).unwrap_or("nearest"));
+        let block = ScrollAlign::parse(text(1), ScrollAlign::Start);
+        let inline = ScrollAlign::parse(text(2), ScrollAlign::Nearest);
         let glide = self.reveal_glides(text(3));
-        self.scroll_into_with(id, true, true, glide, Geometry::Presented, |t, p| {
-            (
-                aligned(inline, t.0, t.0 + t.2, p.0, p.2) - p.0,
-                aligned(block, t.1, t.1 + t.3, p.1, p.3) - p.1,
-            )
-        });
+        if self.display.attached()
+            && (!self.pending_scroll_reveals.is_empty()
+                || self.reveal_box(id, Geometry::Presented).is_none())
+        {
+            let awaits_frame = !self.pending_scroll_reveals.is_empty()
+                || self.dirty
+                || self.display.blocked()
+                || !self
+                    .display
+                    .boxes_current(self.host.kernel().epoch(), self.viewport);
+            if awaits_frame && self.reveal_live_paintable(id) {
+                self.queue_scroll_reveal(PendingScrollReveal {
+                    key,
+                    block,
+                    inline,
+                    glide,
+                    act: self.host.in_act(),
+                });
+                if !self.display.blocked() {
+                    self.dirty = true;
+                }
+            }
+            return;
+        }
+        let apply = if glide {
+            ScrollApply::Glide
+        } else {
+            ScrollApply::Immediate
+        };
+        self.apply_scroll_into_view(id, block, inline, apply, Geometry::Presented);
     }
 
     /// The runner's `scrollToFragment(visit, fragment, activation)`, once a
@@ -391,6 +410,7 @@ impl<D: DataSource> Presenter<D> {
             .collect();
         for (id, off) in scrolled {
             self.scroll.insert(id, (0.0, 0.0));
+            self.publish_scroll_offset(id);
             self.scroll_end_input(id, off, Completion::Instant);
             self.collection_scroll_input(id, off);
             self.dirty = true;
@@ -405,8 +425,15 @@ impl<D: DataSource> Presenter<D> {
     /// `scroll-restoration="manual"` stays where it is.
     fn open_arrived(&mut self, route: ViewId) {
         let limits = self.collection_scroll_limits();
+        let collections: BTreeMap<ViewId, exact_runner::ListAxis> = self
+            .host
+            .runner()
+            .collections()
+            .into_iter()
+            .map(|c| (c.view, c.axis))
+            .collect();
         let kernel = self.host.kernel();
-        let scrolls = |o| matches!(o, Overflow::Scroll | Overflow::Auto);
+        let scrolls = programmatic_scrolls;
         let opening: Vec<_> = (kernel.preorder_where(&[route], |_, props| {
             props.str(PropId::ScrollRestoration) != Some("manual")
         }))
@@ -424,7 +451,7 @@ impl<D: DataSource> Presenter<D> {
                     &node,
                     limits.get(&id).copied(),
                     &|id| self.host.presented(id),
-                    self.host.scaled_presented(),
+                    self.host.transformed_presented(),
                 )
             });
             let (min_x, min_y, rx, ry) = (bounds.min.0, bounds.min.1, bounds.max.0, bounds.max.1);
@@ -435,11 +462,42 @@ impl<D: DataSource> Presenter<D> {
                     .unwrap_or(0.) as f32
             };
             let at = if node.props.str(PropId::ScrollStart) == Some("end") {
-                (self.scroll_of(id).0, ry)
+                let axis = collections.get(&id).copied();
+                let horizontal = axis.map_or_else(
+                    || {
+                        if node.style.display == exact_kernel::Display::Flex {
+                            matches!(
+                                node.style.flex_direction,
+                                exact_kernel::FlexDirection::Row
+                                    | exact_kernel::FlexDirection::RowReverse
+                            )
+                        } else {
+                            scrolls(x) && (!scrolls(y) || (rx > min_x && ry <= min_y))
+                        }
+                    },
+                    |axis| axis == exact_runner::ListAxis::Horizontal,
+                );
+                let [rev_x, rev_y] = node.content_reversed();
+                let cur = self.scroll_of(id);
+                if horizontal {
+                    let end = if axis.is_none() && rev_x { min_x } else { rx };
+                    (if scrolls(x) { end } else { cur.0 }, cur.1)
+                } else {
+                    let end = if axis.is_none() && rev_y { min_y } else { ry };
+                    (cur.0, if scrolls(y) { end } else { cur.1 })
+                }
             } else {
                 (
-                    authored(PropId::ScrollLeft).clamp(min_x, rx),
-                    authored(PropId::ScrollTop).clamp(min_y, ry),
+                    if scrolls(x) {
+                        authored(PropId::ScrollLeft).clamp(min_x, rx)
+                    } else {
+                        0.0
+                    },
+                    if scrolls(y) {
+                        authored(PropId::ScrollTop).clamp(min_y, ry)
+                    } else {
+                        0.0
+                    },
                 )
             };
             Some((id, at))
@@ -451,6 +509,7 @@ impl<D: DataSource> Presenter<D> {
                 continue;
             }
             self.scroll.insert(id, at);
+            self.publish_scroll_offset(id);
             self.scroll_end_input(id, before, Completion::Instant);
             self.collection_scroll_input(id, before);
             self.dirty = true;
@@ -493,17 +552,51 @@ impl<D: DataSource> Presenter<D> {
         };
         if document {
             self.stop_glide(PAGE);
+            let (dx, dy) = (by(0), by(1));
+            if dx == 0.0 && dy == 0.0 {
+                return;
+            }
             let (vw, vh) = self.display.viewport().unwrap_or(self.viewport);
             let doc = self.document();
-            let max = ((doc.0 - vw).max(0.0), (doc.1 - vh).max(0.0));
-            let (dx, dy) = (by(0), by(1));
-            let next = (
-                (self.page.0 + dx).clamp(0.0, max.0),
-                (self.page.1 + dy).clamp(0.0, max.1),
+            let shown_max = ((doc.0 - vw).max(0.0), (doc.1 - vh).max(0.0));
+            let live_doc = self.live_document();
+            let live_max = (
+                (live_doc.0 - self.viewport.0).max(0.0),
+                (live_doc.1 - self.viewport.1).max(0.0),
             );
-            let moved = self.anchor_input(PAGE, self.page, dy, next);
-            if next != self.page || moved.is_some_and(|dy| dy != 0.) {
-                self.set_scroll_offset(PAGE, self.page, next, Completion::Instant);
+            let pending_app = self
+                .pending_model_scroll(PAGE)
+                .filter(collection::ModelScroll::is_app);
+            let base = pending_app.map_or(self.page, |p| (p.left.unwrap_or(self.page.0), p.top));
+            let shown_next = (
+                (self.page.0 + dx).clamp(0.0, shown_max.0),
+                (self.page.1 + dy).clamp(0.0, shown_max.1),
+            );
+            let live_next = (
+                (base.0 + dx).clamp(0.0, live_max.0),
+                (base.1 + dy).clamp(0.0, live_max.1),
+            );
+            if self.display.attached()
+                && (pending_app.is_some()
+                    || (self.anchor_input_position(PAGE, self.page.1).is_none()
+                        && live_next != shown_next))
+            {
+                if live_next != base {
+                    self.stage_scroll_by(
+                        PAGE,
+                        exact_kernel::NodeKey {
+                            index: u32::MAX,
+                            generation: 0,
+                        },
+                        self.page,
+                        live_next,
+                    );
+                }
+                return;
+            }
+            let moved = self.anchor_input(PAGE, self.page, dy, shown_next);
+            if shown_next != self.page || moved.is_some_and(|dy| dy != 0.) {
+                self.set_scroll_offset(PAGE, self.page, shown_next, Completion::Instant);
             }
             return;
         }
@@ -523,19 +616,17 @@ impl<D: DataSource> Presenter<D> {
             ));
             return;
         };
-        let id = node.id;
-        let bounds = self.display.bounds(kernel, id).unwrap_or_else(|| {
-            self.brush.scroll_bounds(
-                kernel,
-                self.host.content_region(),
-                &node,
-                collection_limits.get(&id).copied(),
-                &|id| self.host.presented(id),
-                self.host.scaled_presented(),
-            )
-        });
-        let scrolls = |o| matches!(o, Overflow::Scroll | Overflow::Auto);
-        let (ox, oy) = bounds.axes;
+        let (id, key) = (node.id, node.key);
+        let live_bounds = self.brush.scroll_bounds(
+            kernel,
+            self.host.content_region(),
+            &node,
+            collection_limits.get(&id).copied(),
+            &|id| self.host.presented(id),
+            self.host.transformed_presented(),
+        );
+        let shown_bounds = self.display.bounds(kernel, id).unwrap_or(live_bounds);
+        let scrolls = programmatic_scrolls;
         let dx = if self
             .brush
             .field_text
@@ -546,25 +637,55 @@ impl<D: DataSource> Presenter<D> {
         } else {
             by(1)
         };
+        let dy = by(2);
+        if dx == 0.0 && dy == 0.0 {
+            return;
+        }
         let off = self.scroll.get(&id).copied().unwrap_or((0.0, 0.0));
-        let next = (
-            if scrolls(ox) {
-                (off.0 + dx).clamp(bounds.min.0, bounds.max.0)
+        let (sox, soy) = shown_bounds.axes;
+        let shown_next = (
+            if scrolls(sox) {
+                (off.0 + dx).clamp(shown_bounds.min.0, shown_bounds.max.0)
             } else {
                 off.0
             },
-            if scrolls(oy) {
-                (off.1 + by(2)).clamp(bounds.min.1, bounds.max.1)
+            if scrolls(soy) {
+                (off.1 + dy).clamp(shown_bounds.min.1, shown_bounds.max.1)
             } else {
                 off.1
             },
         );
-        let moved = self.anchor_input(id, off, if scrolls(oy) { by(2) } else { 0. }, next);
-        if next != off || moved.is_some_and(|dy| dy != 0.) {
-            self.scroll.insert(id, next);
-            self.scroll_end_input(id, off, Completion::Instant);
-            self.dirty = true;
-            self.collection_scroll_input(id, off);
+        let pending_app = self
+            .pending_model_scroll(id)
+            .filter(collection::ModelScroll::is_app);
+        let base = pending_app.map_or(off, |p| (p.left.unwrap_or(off.0), p.top));
+        let (lox, loy) = live_bounds.axes;
+        let live_next = (
+            if scrolls(lox) {
+                (base.0 + dx).clamp(live_bounds.min.0, live_bounds.max.0)
+            } else {
+                base.0
+            },
+            if scrolls(loy) {
+                (base.1 + dy).clamp(live_bounds.min.1, live_bounds.max.1)
+            } else {
+                base.1
+            },
+        );
+        if self.display.attached()
+            && (pending_app.is_some()
+                || (self.anchor_input_position(id, off.1).is_none() && live_next != shown_next))
+        {
+            if live_next != base {
+                self.stop_glide(id);
+                self.stage_scroll_by(id, key, off, live_next);
+            }
+            return;
+        }
+        let moved = self.anchor_input(id, off, if scrolls(soy) { dy } else { 0. }, shown_next);
+        if shown_next != off || moved.is_some_and(|dy| dy != 0.) {
+            self.stop_glide(id);
+            self.set_scroll_offset(id, off, shown_next, Completion::Instant);
         }
     }
 
@@ -576,10 +697,13 @@ impl<D: DataSource> Presenter<D> {
     /// and every ancestor clip, with no shape clips or `mask-image`.
     pub(super) fn keep_in_view(&mut self, id: ViewId, cause: Cause) {
         let keep_x = matches!(cause, Cause::InsetAdjustment) && self.editing_visible_x(id);
-        self.scroll_into(
+        self.scroll_into_with(
             id,
             false,
             matches!(cause, Cause::FieldNavigation | Cause::FocusMove),
+            ScrollApply::Immediate,
+            true,
+            Geometry::Presented,
             |t, p| {
                 (
                     if keep_x {
@@ -603,22 +727,32 @@ impl<D: DataSource> Presenter<D> {
         completion: bool,
         by: impl Fn(Rect4, Rect4) -> (f32, f32),
     ) -> bool {
-        self.scroll_into_with(id, spacing, completion, false, Geometry::Presented, by)
+        self.scroll_into_with(
+            id,
+            spacing,
+            completion,
+            ScrollApply::Immediate,
+            false,
+            Geometry::Presented,
+            by,
+        )
     }
 
-    /// [`Self::scroll_into`], each move a glide when `glide` says so: the
-    /// destinations are found as for a jump, then each port is put back
-    /// where it was and glides there from it.
+    /// [`Self::scroll_into`], applying immediately, staging into pending model
+    /// scroll for the next submitted picture, or gliding from where each port was.
+    #[allow(clippy::too_many_arguments)]
     fn scroll_into_with(
         &mut self,
         id: ViewId,
         spacing: bool,
         completion: bool,
-        glide: bool,
+        apply: ScrollApply,
+        clear_pinned: bool,
         geometry: Geometry,
         by: impl Fn(Rect4, Rect4) -> (f32, f32),
     ) -> bool {
         self.restore_scroll_anchors();
+        let staged = apply == ScrollApply::Stage;
         let mut glides = Vec::new();
         if self.reveal_box(id, geometry).is_none() {
             return false;
@@ -646,7 +780,26 @@ impl<D: DataSource> Presenter<D> {
                 .map(|d| d.at_basis(&kernel.env_of(n.id), 0.0))
             })
             .unwrap_or([0.0; 4]);
-        let mut at = self.reveal_parent(id, geometry);
+        // Follow fixed containing blocks so viewport-fixed targets do not scroll
+        // ancestor scrollers or the document viewport (matching Chromium).
+        let next_containing =
+            |n: ViewId, node: &exact_kernel::NodeRef<'_>| match node.fixed_containing_block() {
+                Some(exact_kernel::FixedContainingBlock::Viewport) => (None, false),
+                Some(
+                    exact_kernel::FixedContainingBlock::Ancestor(cb)
+                    | exact_kernel::FixedContainingBlock::Block(cb),
+                ) => (Some(cb), true),
+                None => (self.reveal_parent(n, geometry), true),
+            };
+        let mut moves_with_page = true;
+        let mut at = match kernel.node(id) {
+            Some(node) => {
+                let (next, page_moves) = next_containing(id, &node);
+                moves_with_page = page_moves;
+                next
+            }
+            None => None,
+        };
         while let Some(a) = at {
             let Some(node) = kernel.node(a) else { break };
             let bounds = (geometry == Geometry::Presented)
@@ -659,11 +812,12 @@ impl<D: DataSource> Presenter<D> {
                         &node,
                         collection_limits.get(&a).copied(),
                         &|id| self.host.presented(id),
-                        self.host.scaled_presented(),
+                        self.host.transformed_presented(),
                     )
                 });
-            // `auto` scrolls as `scroll` does (a `scroll`'s default, `wheel_at`).
-            let scrolls = |o| matches!(o, Overflow::Scroll | Overflow::Auto);
+            // CSS Overflow 3 / CSSOM View: programmatic scroll moves `hidden`
+            // axes too, while `visible` and `clip` never scroll.
+            let scrolls = programmatic_scrolls;
             let (ox, oy) = bounds.axes;
             if scrolls(ox) || scrolls(oy) {
                 let r = &node.style.rare;
@@ -686,12 +840,17 @@ impl<D: DataSource> Presenter<D> {
             if self.is_alert_root(a) {
                 break;
             }
-            at = self.reveal_parent(a, geometry);
+            let (next, page_moves) = next_containing(a, &node);
+            if !page_moves {
+                moves_with_page = false;
+                break;
+            }
+            at = next;
         }
         for (a, sx, sy, min, max, padding, borders) in scrollers {
             let (Some((target_map, target)), Some((port_map, port))) = (
-                self.reveal_geometry(id, geometry),
-                self.reveal_geometry(a, geometry),
+                self.reveal_geometry(id, geometry, staged),
+                self.reveal_geometry(a, geometry, staged),
             ) else {
                 continue;
             };
@@ -707,7 +866,15 @@ impl<D: DataSource> Presenter<D> {
             // painted, so the region begins at the port's laid-out start and is as long as the clear region.
             let port = match self.host.presented(a).scroll {
                 Some(c) => {
-                    let [t, r, b, l] = std::array::from_fn(|i| c.insets[i] - c.reach[i]);
+                    let bottom_inset = if clear_pinned {
+                        c.insets[2].max(c.pinned_depth)
+                    } else {
+                        c.insets[2]
+                    };
+                    let t = c.insets[0] - c.reach[0];
+                    let r = c.insets[1] - c.reach[1];
+                    let b = bottom_inset - c.reach[2];
+                    let l = c.insets[3] - c.reach[3];
                     inset(port, [0.0, l + r, t + b, 0.0])
                 }
                 None => port,
@@ -718,7 +885,11 @@ impl<D: DataSource> Presenter<D> {
                     .at_basis(&self.host.kernel().env_of(a), basis[i])
                     .max(0.0)
             });
-            let off = self.scroll.get(&a).copied().unwrap_or((0.0, 0.0));
+            let off = if staged {
+                self.effective_scroll_of(a)
+            } else {
+                self.scroll.get(&a).copied().unwrap_or((0.0, 0.0))
+            };
             let (area, port) = if spacing {
                 (inset(target, margin.map(|n| -n)), inset(port, padding))
             } else {
@@ -739,29 +910,41 @@ impl<D: DataSource> Presenter<D> {
             );
             // A new request, or a jump, replaces a glide under way.
             self.stop_glide(a);
-            if glide {
-                if next != off {
-                    scrolled = true;
-                    self.scroll.insert(a, next);
-                    glides.push((a, off, next));
+            match apply {
+                ScrollApply::Glide => {
+                    if next != off {
+                        scrolled = true;
+                        self.scroll.insert(a, next);
+                        glides.push((a, off, next));
+                    }
                 }
-                continue;
-            }
-            let moved = self.anchor_input(a, off, if sy { dy } else { 0. }, next);
-            if next != off || moved.is_some_and(|dy| dy != 0.) {
-                scrolled = true;
-                self.scroll.insert(a, next);
-                if completion {
-                    self.scroll_end_input(a, off, Completion::Instant);
+                ScrollApply::Stage => {
+                    if next != off {
+                        if let Some(key) = self.host.kernel().node(a).map(|n| n.key) {
+                            scrolled = true;
+                            self.stage_scroll_by(a, key, self.scroll_of(a), next);
+                        }
+                    }
                 }
-                self.dirty = true;
-                self.collection_scroll_input(a, off);
+                ScrollApply::Immediate => {
+                    let moved = self.anchor_input(a, off, if sy { dy } else { 0. }, next);
+                    if next != off || moved.is_some_and(|dy| dy != 0.) {
+                        scrolled = true;
+                        self.scroll.insert(a, next);
+                        self.publish_scroll_offset(a);
+                        if completion {
+                            self.scroll_end_input(a, off, Completion::Instant);
+                        }
+                        self.dirty = true;
+                        self.collection_scroll_input(a, off);
+                    }
+                }
             }
         }
-        // The page under an open box does not move; the scrollers above
-        // still glide (below).
-        let page = (!self.alert_inert())
-            .then(|| self.reveal_rect(id, geometry))
+        // The page under an open box or for a viewport-fixed target does not move;
+        // the scrollers above still glide (below).
+        let page = (!self.alert_inert() && moves_with_page)
+            .then(|| self.reveal_rect(id, geometry, staged))
             .flatten();
         if let Some(target) = page {
             let doc = if geometry == Geometry::Current {
@@ -776,22 +959,42 @@ impl<D: DataSource> Presenter<D> {
                 target
             };
             let (dx, dy) = by(target, (0.0, 0.0, vw, vh));
+            let page_off = if staged { self.model_page() } else { self.page };
             let next = (
-                (self.page.0 + dx).clamp(0.0, max.0),
-                (self.page.1 + dy).clamp(0.0, max.1),
+                (page_off.0 + dx).clamp(0.0, max.0),
+                (page_off.1 + dy).clamp(0.0, max.1),
             );
             self.stop_glide(PAGE);
-            if glide {
-                if next != self.page {
-                    scrolled = true;
-                    glides.push((PAGE, self.page, next));
+            match apply {
+                ScrollApply::Glide => {
+                    if next != page_off {
+                        self.retire_for_wheel(PAGE);
+                        scrolled = true;
+                        glides.push((PAGE, page_off, next));
+                    }
                 }
-            } else {
-                let moved = self.anchor_input(PAGE, self.page, dy, next);
-                if next != self.page || moved.is_some_and(|dy| dy != 0.) {
-                    scrolled = true;
-                    self.page = next;
-                    self.dirty = true;
+                ScrollApply::Stage => {
+                    if next != page_off {
+                        scrolled = true;
+                        self.stage_scroll_by(
+                            PAGE,
+                            exact_kernel::NodeKey {
+                                index: u32::MAX,
+                                generation: 0,
+                            },
+                            self.page,
+                            next,
+                        );
+                    }
+                }
+                ScrollApply::Immediate => {
+                    let moved = self.anchor_input(PAGE, self.page, dy, next);
+                    if next != self.page || moved.is_some_and(|dy| dy != 0.) {
+                        self.retire_for_wheel(PAGE);
+                        scrolled = true;
+                        self.page = next;
+                        self.dirty = true;
+                    }
                 }
             }
         }
@@ -810,8 +1013,8 @@ impl<D: DataSource> Presenter<D> {
 
     /// Geometry for a new scroll intent, projected through offsets already queued
     /// by earlier input. Hit testing keeps the acknowledged picture.
-    fn reveal_rect(&mut self, id: ViewId, geometry: Geometry) -> Option<Rect4> {
-        let (mapping, b) = self.reveal_geometry(id, geometry)?;
+    fn reveal_rect(&mut self, id: ViewId, geometry: Geometry, staged: bool) -> Option<Rect4> {
+        let (mapping, b) = self.reveal_geometry(id, geometry, staged)?;
         b.scroll_bounds(&mapping)
     }
 
@@ -821,10 +1024,11 @@ impl<D: DataSource> Presenter<D> {
     /// a current presented picture, with no pending commit, motion, resize,
     /// density change, horizontal scroll shift, or horizontal safe-area claim.
     /// Non-field targets (`editing: None`) return `false`.
-    fn editing_visible_x(&mut self, id: ViewId) -> bool {
+    pub(super) fn editing_visible_x(&mut self, id: ViewId) -> bool {
         self.restore_scroll_anchors();
         if !self.display.is_current(
             self.host.kernel().epoch(),
+            self.host.kernel().layouts(),
             self.host.presented_generation,
             self.viewport,
             self.brush.scale,
@@ -911,19 +1115,24 @@ impl<D: DataSource> Presenter<D> {
             if !caret.0.is_finite() || !caret.2.is_finite() {
                 return false;
             }
-            if caret.2 > 0.0 && (caret.0 < clip_l_pt - EPS || caret.0 + caret.2 > clip_r_pt + EPS) {
+            if caret.2 > 0.0
+                && (caret.0 < clip_l_pt - EPS
+                    || caret.0 + caret.2 > clip_r_pt + EPS
+                    || self.caret_occluded_by_sibling(id, caret))
+            {
                 return false;
             }
         }
         #[cfg(windows)]
-        if let Some([x, _, w, _]) = exact_ink::device::d3d11::fields::caret(id) {
+        if let Some([x, y, w, h]) = exact_ink::device::d3d11::fields::caret(id) {
             let s = self.brush.scale;
             if s.is_finite() && s > 0.0 && w > 0.0 {
-                let (cx, cw) = (x / s, w / s);
-                if !cx.is_finite()
-                    || !cw.is_finite()
-                    || cx < clip_l_pt - EPS
-                    || cx + cw > clip_r_pt + EPS
+                let caret = (x / s, y / s, w / s, h / s);
+                if !caret.0.is_finite()
+                    || !caret.2.is_finite()
+                    || caret.0 < clip_l_pt - EPS
+                    || caret.0 + caret.2 > clip_r_pt + EPS
+                    || self.caret_occluded_by_sibling(id, caret)
                 {
                     return false;
                 }
@@ -998,6 +1207,58 @@ impl<D: DataSource> Presenter<D> {
         }
     }
 
+    /// Whether any later-painted opaque box outside `id`'s subtree overlaps `caret` in the
+    /// acknowledged picture, so a keyboard-inset reveal should fall back to `nearest`.
+    fn caret_occluded_by_sibling(&self, id: ViewId, caret: Rect4) -> bool {
+        let Some(pos) = self.boxes.iter().rposition(|b| b.id == id) else {
+            return false;
+        };
+        let kernel = self.host.kernel();
+        let (cx0, cy0, cx1, cy1) = (caret.0, caret.1, caret.0 + caret.2, caret.1 + caret.3);
+        for later in &self.boxes[pos + 1..] {
+            if !later.visible || later.id == id || self.is_inside(later.id, id) {
+                continue;
+            }
+            let (mut x0, mut y0, mut x1, mut y1) = (
+                later.rect.0,
+                later.rect.1,
+                later.rect.0 + later.rect.2,
+                later.rect.1 + later.rect.3,
+            );
+            if let Some(c) = later.clip {
+                x0 = x0.max(c.0);
+                y0 = y0.max(c.1);
+                x1 = x1.min(c.0 + c.2);
+                y1 = y1.min(c.1 + c.3);
+            }
+            if x1 <= cx0 || x0 >= cx1 || y1 <= cy0 || y0 >= cy1 {
+                continue;
+            }
+            let Some(node) = kernel.node(later.id) else {
+                continue;
+            };
+            if node.style.opacity < 1.0 {
+                continue;
+            }
+            let opaque_fill = node.style.background_color.is_some_and(|c| {
+                let _accent = crate::paint::accent_scope(&node);
+                crate::paint::rgba(c.resolve(self.dark_at(later.id)))[3] == 255
+            });
+            let replaced = matches!(
+                node.node_type,
+                NodeType::Image
+                    | NodeType::Canvas
+                    | NodeType::WebView
+                    | NodeType::Video
+                    | NodeType::NativeView
+            );
+            if opaque_fill || replaced {
+                return true;
+            }
+        }
+        false
+    }
+
     pub(super) fn reveal_box(&mut self, id: ViewId, geometry: Geometry) -> Option<PaintedBox> {
         match geometry {
             Geometry::Presented => self.box_of(id),
@@ -1006,7 +1267,8 @@ impl<D: DataSource> Presenter<D> {
                 .iter()
                 .find(|b| b.id == id)
                 .cloned()
-                .or_else(|| self.inline_box(id)),
+                .or_else(|| self.inline_box(id))
+                .or_else(|| self.svg_box_in(id, true)),
         }
     }
 
@@ -1021,11 +1283,13 @@ impl<D: DataSource> Presenter<D> {
         &mut self,
         id: ViewId,
         geometry: Geometry,
+        staged: bool,
     ) -> Option<([f32; 9], PaintedBox)> {
         let b = self.reveal_box(id, geometry)?;
         let mut mapping = b.scroll_mapping()?;
         let page = self.boxes_page;
-        let mut page_shift = (page.0 - self.page.0, page.1 - self.page.1);
+        let page_after = if staged { self.model_page() } else { self.page };
+        let mut page_shift = (page.0 - page_after.0, page.1 - page_after.1);
         let mut at = self.reveal_parent(id, geometry);
         while let Some(a) = at {
             at = self.reveal_parent(a, geometry);
@@ -1033,7 +1297,11 @@ impl<D: DataSource> Presenter<D> {
                 continue;
             };
             if let Some(before) = scroller.scroll {
-                let after = self.scroll_of(a);
+                let after = if staged {
+                    self.effective_scroll_of(a)
+                } else {
+                    self.scroll_of(a)
+                };
                 if before != after {
                     mapping = self.reveal_shift(
                         id,
@@ -1044,9 +1312,9 @@ impl<D: DataSource> Presenter<D> {
                         geometry,
                     )?;
                 }
-            } else if at.is_none() && page != self.page {
+            } else if at.is_none() && page != page_after {
                 mapping =
-                    self.reveal_shift(id, a, mapping, IDENTITY, (page, self.page), geometry)?;
+                    self.reveal_shift(id, a, mapping, IDENTITY, (page, page_after), geometry)?;
                 page_shift = (0., 0.);
             }
         }
@@ -1154,9 +1422,20 @@ fn at_start(t: Rect4, p: Rect4) -> (f32, f32) {
     )
 }
 
+/// CSS Overflow 3 §3 / CSSOM View: programmatic scrolling (`scrollBy`,
+/// `scrollIntoView`, `focus`, fragment navigation) moves `hidden` axes as well
+/// as `scroll` and `auto`; `visible` and `clip` never scroll.
+fn programmatic_scrolls(o: Overflow) -> bool {
+    matches!(o, Overflow::Scroll | Overflow::Auto | Overflow::Hidden)
+}
+
 #[cfg(test)]
 #[path = "fragment_tests.rs"]
 mod fragment_tests;
+
+#[cfg(test)]
+#[path = "reveal_overflow_tests.rs"]
+mod overflow_tests;
 
 #[cfg(test)]
 #[path = "reveal_tests.rs"]

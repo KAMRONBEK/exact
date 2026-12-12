@@ -24,7 +24,11 @@ export function gridValue(kind, value) {
     if (/^subgrid(?:\s|\[|$)/.test(lower)) return refuse("Taffy has no value for it");
     for (const m of source.matchAll(/([a-z-]+)\s*\(/g)) if (!/^(?:calc|min|max|clamp|minmax|repeat|fit-content)$/.test(m[1])) return refuse("unsupported track function");
     // Consume the whole number even without a unit, so an exponent cannot backtrack into one.
-    for (const m of source.matchAll(/(?:^|[^\w.])[+-]?(?:\d*\.)?\d+(?:e[+-]?\d+)?(?:([a-z]+)|%)?/g)) if (m[1] && !/^(?:px|fr|rem|vw|vh|vmin|vmax|svw|svh|lvw|lvh|dvw|dvh)$/.test(m[1])) return refuse("Taffy has no value for its unit");
+    // The absolute units (in, cm, mm, q, pt, pc) are fixed px multiples the kernel resolves to px.
+    for (const m of source.matchAll(/(?:^|[^\w.])[+-]?(?:\d*\.)?\d+(?:e[+-]?\d+)?(?:([a-z]+)|%)?/g)) if (m[1] && !/^(?:px|in|cm|mm|q|pt|pc|fr|rem|vw|vh|vmin|vmax|svw|svh|lvw|lvh|dvw|dvh)$/.test(m[1])) return refuse("Taffy has no value for its unit");
+    // A bare absolute `fit-content()` limit is px in the kernel: refused when negative (even a tiny `-1e-46in`, which the kernel's f32 token would round to -0) or when its f32 px overflows.
+    const per = { in: 96, cm: 96 / 2.54, mm: 96 / 25.4, q: 96 / 101.6, pt: 96 / 72, pc: 16 };
+    for (const m of source.matchAll(/\bfit-content\(\s*([+-]?(?:\d*\.)?\d+(?:e[+-]?\d+)?)(in|cm|mm|q|pt|pc)\s*\)/g)) if (Number(m[1]) < 0 || !Number.isFinite(Math.fround(Number(m[1]) * per[m[2]]))) return refuse("fit-content() limit is negative or overflows");
     if (/\bfit-content\(\s*(?:calc|min|max|clamp)\(/.test(sizes)) return refuse("calculated fit-content() limits are unsupported");
     if (trackCount(lower) > 10000) return refuse("Taffy supports at most 10000 explicit tracks");
   }

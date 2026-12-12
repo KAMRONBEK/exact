@@ -330,7 +330,7 @@ test('tinted rasters fit and position like images through static and bound sourc
   state changed = false
   state invalid = "var(--missing) 75%"
   state invalidFallback = "var(--missing, bogus) 75%"
-  state region = "env(-exact-layout-margins-inset-left, 90px) top"
+  state region = "env(safe-area-inset-left, 90px) top"
   state mixedCaseFit = "CoNtAiN"
   state fallbackFit = "var(--missing, none)"
   action change
@@ -340,8 +340,8 @@ test('tinted rasters fit and position like images through static and bound sourc
       button "Change" press=change testId="change"
       image "assets/bar.png" width=160 height=80 object-fit="none" object-position=invalid -exact-tint-color="#ff0000" testId="invalid"
       image "assets/bar.png" width=160 height=80 object-fit="none" object-position=(changed ? "7px 11px" : invalidFallback) -exact-tint-color="#ff0000" testId="invalid-fallback"
-      image "assets/bar.png" width=160 height=80 object-fit="none" object-position="env(-exact-layout-margins-inset-left, 90px) top" -exact-tint-color="#ff0000" testId="static"
-      image "assets/bar.png" width=160 height=80 object-fit="none" object-position="env(-exact-layout-margins-inset-left, 90px) top" testId="untinted-region"
+      image "assets/bar.png" width=160 height=80 object-fit="none" object-position="env(safe-area-inset-left, 90px) top" -exact-tint-color="#ff0000" testId="static"
+      image "assets/bar.png" width=160 height=80 object-fit="none" object-position="env(safe-area-inset-left, 90px) top" testId="untinted-region"
       image "assets/bar.png" width=160 height=80 object-fit="none" object-position=region -exact-tint-color="#ff0000" testId="bound-region"
       image (changed ? "assets/bar.png#changed" : "assets/bar.png") width=160 height=80 object-fit=(changed ? mixedCaseFit : "none") object-position=(changed ? "right bottom" : "7px 11px") -exact-tint-color="#ff0000" testId="bound"
       image "assets/bar.png" width=160 height=80 object-fit=(changed ? fallbackFit : "scale-down") object-position=(changed ? "1em 0" : "7px 11px") -exact-tint-color="#ff0000" testId="style" font-size=20

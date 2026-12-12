@@ -1,11 +1,41 @@
-//! LLP 1075.003 §9.11: a route whose `navigationDetent` names `fit-content`
+//! LLP 1075.003 §9.11 & LLP 1123 D7: a route whose `navigationDetent` names `fit-content`
 //! carries a natural height for the detent alongside its scroll extent.
-//! The natural height follows the rows, not the box the sheet gives the route.
+//! Under Stage 5, fitted sheets measure on demand via `Kernel::fit_content_height` /
+//! `Host::step_owner_fit` (not via per-layout `content` ops), and the natural height
+//! follows the rows, not the box the sheet gives the route.
 
 use crate::host::{count, view, NoData};
 use exact_apple::Host;
-use exact_kernel::{HostCover, MonospaceMeasurer};
+use exact_kernel::{BlockAxis, FitCandidate, HostBlock, HostCover, MonospaceMeasurer, OwnerUpdate};
 use exact_runner::Event;
+
+/// The route's on-demand natural height (`Kernel::fit_content_height`).
+fn fit_height(host: &mut Host<NoData>, id: u32) -> f32 {
+    let k = host.runner_mut().kernel_mut();
+    let key = k.node(id).unwrap().key;
+    k.fit_content_height(key).unwrap()
+}
+
+/// Fitted-sheet natural detent height under an owner safe-area `band`, leaving out UIKit's
+/// bottom safe area (`below`) as `Host::step_owner_fit` (LLP 1123 D7) does.
+fn fit_with_band(host: &mut Host<NoData>, id: u32, width: f32, band: [f32; 4]) -> f32 {
+    let candidate = FitCandidate {
+        block: HostBlock {
+            tactic: Default::default(),
+            width: BlockAxis::Is(width),
+            height: BlockAxis::Is(844.0),
+        },
+        update: OwnerUpdate {
+            band: Some(band),
+            ..Default::default()
+        },
+        covers: vec![],
+        below: band[2],
+    };
+    host.step_owner_fit(id, 844.0, 844.0, false, true, candidate)
+        .unwrap()
+        .natural
+}
 
 #[test]
 fn a_scrolling_fit_content_route_measures_shrinkable_rows_alone() {
@@ -33,26 +63,33 @@ fn a_scrolling_fit_content_route_measures_shrinkable_rows_alone() {
     )
     .unwrap();
     let sheet = view(&host, "sheet");
-    let check = |batch: &str, natural: f64| {
+    let check = |host: &mut Host<NoData>, batch: &str, natural: f32| {
         let json: serde_json::Value = serde_json::from_str(batch).unwrap();
-        let content = json["ops"]
+        if let Some(content) = json["ops"]
             .as_array()
             .unwrap()
             .iter()
             .rfind(|op| op["op"] == "content" && op["id"] == sheet)
-            .expect("the route publishes its content");
-        assert_eq!(content["fitHeight"].as_f64(), Some(natural), "{batch}");
-        assert!(content["h"].as_f64().unwrap() < natural, "{batch}");
+        {
+            assert!(content.get("fitHeight").is_none(), "{batch}");
+            assert!(
+                content["h"].as_f64().unwrap() < f64::from(natural),
+                "{batch}"
+            );
+        }
+        assert_eq!(fit_height(host, sheet), natural, "{batch}");
     };
-    check(&first, 164.0);
-    check(&host.resize(390.0, 80.0), 164.0);
+    check(&mut host, &first, 164.0);
+    let b = host.resize(390.0, 80.0);
+    check(&mut host, &b, 164.0);
     let grown = host.dispatch_at(view(&host, "more"), Event::Press, 0.0);
-    check(&grown, 208.0);
-    check(
-        &host.set_covers(&[(sheet, Some(HostCover::Edges([0.0, 0.0, 34.0, 0.0])))]),
-        208.0,
+    check(&mut host, &grown, 208.0);
+    assert_eq!(
+        fit_with_band(&mut host, sheet, 390.0, [0.0, 0.0, 34.0, 0.0]),
+        208.0
     );
-    check(&host.resize(390.0, 120.0), 208.0);
+    let b = host.resize(390.0, 120.0);
+    check(&mut host, &b, 208.0);
 }
 
 /// The `content` ops for `id`, in order.
@@ -95,26 +132,31 @@ fn a_fit_content_route_reports_its_rows_and_not_its_box() {
     )
     .unwrap();
     let sheet = view(&host, "sheet");
+    // Only the root publishes a `content` op; non-scrolling fitted routes measure on demand.
+    assert!(heights(&first, sheet).is_empty(), "{first}");
+    assert!(heights(&first, view(&host, "plain")).is_empty());
+    assert_eq!(count(&first, "content"), 1, "{first}");
     // The handle's row and two more, inside 16 points of padding; the box
     // is the whole viewport.
-    assert_eq!(heights(&first, sheet), [16.0 + 3.0 * 44.0 + 16.0]);
-    assert!(heights(&first, view(&host, "plain")).is_empty());
-    // The sheet's, and the root's (the document's extent).
-    assert_eq!(count(&first, "content"), 2, "{first}");
+    assert_eq!(fit_height(&mut host, sheet), 16.0 + 3.0 * 44.0 + 16.0);
     let more = view(&host, "more");
-    let grown = host.dispatch_at(more, Event::Press, 0.0);
-    assert_eq!(heights(&grown, sheet), [16.0 + 4.0 * 44.0 + 16.0]);
+    let _grown = host.dispatch_at(more, Event::Press, 0.0);
+    assert_eq!(fit_height(&mut host, sheet), 16.0 + 4.0 * 44.0 + 16.0);
     // The sheet's own height is the viewport the route lays out in: a
     // shorter one leaves the extent alone, so the detent cannot feed back.
-    let shorter = host.resize(390.0, 300.0);
-    assert!(heights(&shorter, sheet).is_empty(), "{shorter}");
+    let _shorter = host.resize(390.0, 300.0);
+    assert_eq!(fit_height(&mut host, sheet), 16.0 + 4.0 * 44.0 + 16.0);
     // Under a tab bar the route's container covers the sheet's safe area at
     // the bottom, which UIKit adds below the detent itself: not counted. A
     // bar over the top is, as the rows move down under it.
-    let bottom = host.set_covers(&[(sheet, Some(HostCover::Edges([0.0, 0.0, 34.0, 0.0])))]);
-    assert!(heights(&bottom, sheet).is_empty(), "{bottom}");
-    let top = host.set_covers(&[(sheet, Some(HostCover::Edges([56.0, 0.0, 34.0, 0.0])))]);
-    assert_eq!(heights(&top, sheet), [56.0 + 16.0 + 4.0 * 44.0 + 16.0]);
+    assert_eq!(
+        fit_with_band(&mut host, sheet, 390.0, [0.0, 0.0, 34.0, 0.0]),
+        16.0 + 4.0 * 44.0 + 16.0
+    );
+    assert_eq!(
+        fit_with_band(&mut host, sheet, 390.0, [56.0, 0.0, 34.0, 0.0]),
+        56.0 + 16.0 + 4.0 * 44.0 + 16.0
+    );
 }
 
 #[test]
@@ -141,22 +183,27 @@ fn an_empty_route_measures_its_padding_and_a_scrolling_one_its_scroll_extent() {
     .unwrap();
     // Laid out empty is measured, not unmeasured: the sheet does not open
     // at its maximum for a menu with no rows.
-    assert_eq!(heights(&first, view(&host, "empty")), [32.0]);
+    let empty = view(&host, "empty");
+    assert_eq!(fit_height(&mut host, empty), 32.0);
     // A route that scrolls itself keeps the extent its scroller needs.
-    assert_eq!(
-        heights(&first, view(&host, "scrolls")),
-        [16.0 + 500.0 + 16.0]
-    );
     let scrolls = view(&host, "scrolls");
+    assert_eq!(heights(&first, scrolls), [16.0 + 500.0 + 16.0]);
+    assert_eq!(fit_height(&mut host, scrolls), 16.0 + 500.0 + 16.0);
     let covered = host.set_covers(&[(scrolls, Some(HostCover::Edges([0.0, 0.0, 34.0, 0.0])))]);
     // Its scroller needs the bottom cover in that extent. The independent
-    // detent height leaves it out, since UIKit adds the band itself.
+    // detent height leaves UIKit's bottom band out, since UIKit adds the band itself.
     assert_eq!(heights(&covered, scrolls), [16.0 + 500.0 + 16.0 + 34.0]);
-    // One that only clips is measured as one that does not: no cover.
+    assert_eq!(
+        fit_with_band(&mut host, scrolls, 390.0, [0.0, 0.0, 34.0, 0.0]),
+        16.0 + 500.0 + 16.0
+    );
+    // One that only clips is measured as one that does not: no bottom band.
     let clips = view(&host, "clips");
-    assert_eq!(heights(&first, clips), [16.0 + 44.0 + 16.0]);
-    let covered = host.set_covers(&[(clips, Some(HostCover::Edges([0.0, 0.0, 34.0, 0.0])))]);
-    assert!(heights(&covered, clips).is_empty(), "{covered}");
+    assert_eq!(fit_height(&mut host, clips), 16.0 + 44.0 + 16.0);
+    assert_eq!(
+        fit_with_band(&mut host, clips, 390.0, [0.0, 0.0, 34.0, 0.0]),
+        16.0 + 44.0 + 16.0
+    );
 }
 
 /// Astra's regression: rows that may shrink (CSS's default `flex-shrink:
@@ -184,7 +231,7 @@ fn rows_that_may_shrink_still_grow_the_extent() {
         box height="50%"
 "##;
     let plan = contract::compile(src).unwrap();
-    let (mut host, first) = Host::boot(
+    let (mut host, _first) = Host::boot(
         &plan.encode(),
         NoData,
         Box::new(MonospaceMeasurer::default()),
@@ -193,21 +240,17 @@ fn rows_that_may_shrink_still_grow_the_extent() {
     )
     .unwrap();
     let sheet = view(&host, "sheet");
-    assert_eq!(heights(&first, sheet), [16.0 + 3.0 * 44.0 + 16.0]);
+    assert_eq!(fit_height(&mut host, sheet), 16.0 + 3.0 * 44.0 + 16.0);
     // Neither the spare height nor half of it is the content's.
     let grows = view(&host, "grows");
-    assert_eq!(heights(&first, grows), [44.0]);
+    assert_eq!(fit_height(&mut host, grows), 44.0);
     // The sheet at the content's height, as UIKit sets it.
-    let fitted = host.resize(390.0, 164.0);
-    assert!(heights(&fitted, sheet).is_empty(), "{fitted}");
-    assert!(heights(&fitted, grows).is_empty(), "{fitted}");
+    let _fitted = host.resize(390.0, 164.0);
+    assert_eq!(fit_height(&mut host, sheet), 164.0);
+    assert_eq!(fit_height(&mut host, grows), 44.0);
     let more = view(&host, "more");
-    let grown = host.dispatch_at(more, Event::Press, 0.0);
-    assert_eq!(
-        heights(&grown, sheet),
-        [16.0 + 4.0 * 44.0 + 16.0],
-        "{grown}"
-    );
+    let _grown = host.dispatch_at(more, Event::Press, 0.0);
+    assert_eq!(fit_height(&mut host, sheet), 16.0 + 4.0 * 44.0 + 16.0);
 }
 
 /// A percentage padding is of the containing block's width (CSS Box Model
@@ -232,7 +275,7 @@ fn percentage_padding_is_of_the_containing_block() {
           text "Row"
 "##;
     let plan = contract::compile(src).unwrap();
-    let (host, first) = Host::boot(
+    let (mut host, _first) = Host::boot(
         &plan.encode(),
         NoData,
         Box::new(MonospaceMeasurer::default()),
@@ -241,7 +284,8 @@ fn percentage_padding_is_of_the_containing_block() {
     )
     .unwrap();
     for id in ["visible", "hidden", "flex-scrolls", "block-scrolls"] {
-        assert_eq!(heights(&first, view(&host, id)), [44.0 + 40.0], "{id}");
+        let vid = view(&host, id);
+        assert_eq!(fit_height(&mut host, vid), 44.0 + 40.0, "{id}");
     }
 }
 
@@ -265,7 +309,7 @@ fn a_block_routes_padding_change_alone_refits() {
             text "Row"
 "##;
     let plan = contract::compile(src).unwrap();
-    let (mut host, first) = Host::boot(
+    let (mut host, _first) = Host::boot(
         &plan.encode(),
         NoData,
         Box::new(MonospaceMeasurer::default()),
@@ -274,10 +318,10 @@ fn a_block_routes_padding_change_alone_refits() {
     )
     .unwrap();
     let sheet = view(&host, "sheet");
-    assert_eq!(heights(&first, sheet), [44.0 + 40.0]);
+    assert_eq!(fit_height(&mut host, sheet), 44.0 + 40.0);
     let widen = view(&host, "widen");
-    let wide = host.dispatch_at(widen, Event::Press, 0.0);
-    assert_eq!(heights(&wide, sheet), [44.0 + 80.0], "{wide}");
+    let _wide = host.dispatch_at(widen, Event::Press, 0.0);
+    assert_eq!(fit_height(&mut host, sheet), 44.0 + 80.0);
 }
 
 /// A scroller inside the route: one sized by its rows in the trial (`flex:
@@ -305,7 +349,7 @@ fn a_nested_scroller_grows_the_extent_unless_its_height_is_fixed() {
               text `Row ${i}`
 "##;
     let plan = contract::compile(src).unwrap();
-    let (mut host, first) = Host::boot(
+    let (mut host, _first) = Host::boot(
         &plan.encode(),
         NoData,
         Box::new(MonospaceMeasurer::default()),
@@ -314,23 +358,23 @@ fn a_nested_scroller_grows_the_extent_unless_its_height_is_fixed() {
     )
     .unwrap();
     let (flexed, fixed) = (view(&host, "flexed"), view(&host, "fixed"));
-    assert_eq!(heights(&first, flexed), [44.0]);
-    assert_eq!(heights(&first, fixed), [100.0]);
+    assert_eq!(fit_height(&mut host, flexed), 44.0);
+    assert_eq!(fit_height(&mut host, fixed), 100.0);
     let more = view(&host, "more");
-    let grown = host.dispatch_at(more, Event::Press, 0.0);
-    assert_eq!(heights(&grown, flexed), [88.0], "{grown}");
-    assert!(heights(&grown, fixed).is_empty(), "{grown}");
+    let _grown = host.dispatch_at(more, Event::Press, 0.0);
+    assert_eq!(fit_height(&mut host, flexed), 88.0);
+    assert_eq!(fit_height(&mut host, fixed), 100.0);
 }
 
 /// The routes of `src`, booted at 390 × 844 with that screen set as a
 /// fit-content sheet's host sets it (LLP 1075.003 §9.11): each route's
-/// first extent is `routes`' height; none sends another as the sheet
+/// first extent is `routes`' height; none moves as the sheet
 /// resizes (844, 44, 200, 844, 44, 200); and the sheet laid out at a
 /// route's extent lays that route's content out at exactly that height —
 /// the measure and the layout agree.
 fn settles_and_agrees(src: &str, routes: &[(&str, f32)]) {
     let plan = contract::compile(src).unwrap();
-    let (mut host, first) = Host::boot(
+    let (mut host, _first) = Host::boot(
         &plan.encode(),
         NoData,
         Box::new(MonospaceMeasurer::default()),
@@ -340,28 +384,27 @@ fn settles_and_agrees(src: &str, routes: &[(&str, f32)]) {
     .unwrap();
     let mut extent = Vec::new();
     for &(id, h) in routes {
-        let sent = heights(&first, view(&host, id));
-        assert!(
-            sent.len() == 1 && (sent[0] - h).abs() < 0.01,
-            "{id}: {sent:?}, not {h}"
-        );
-        extent.push(sent[0]);
+        let vid = view(&host, id);
+        let sent = fit_height(&mut host, vid);
+        assert!((sent - h).abs() < 0.01, "{id}: {sent}, not {h}");
+        extent.push(sent);
     }
     // The screen, as `ExactViewIOS.fit` sends it before the sheet's
     // resize: the boot's viewport, so nothing moves.
-    let screened = host.set_screen(Some((390.0, 844.0)));
-    for &(id, _) in routes {
-        assert!(
-            heights(&screened, view(&host, id)).is_empty(),
-            "{id}: {screened}"
-        );
+    let _screened = host.set_screen(Some((390.0, 844.0)));
+    for (&(id, _), &expected) in routes.iter().zip(&extent) {
+        let vid = view(&host, id);
+        let got = fit_height(&mut host, vid);
+        assert!((got - expected).abs() < 0.01, "{id}: {got} != {expected}");
     }
     for h in [44.0, 200.0, 844.0, 44.0, 200.0] {
-        let resized = host.resize(390.0, h);
-        for &(id, _) in routes {
+        let _resized = host.resize(390.0, h);
+        for (&(id, _), &expected) in routes.iter().zip(&extent) {
+            let vid = view(&host, id);
+            let got = fit_height(&mut host, vid);
             assert!(
-                heights(&resized, view(&host, id)).is_empty(),
-                "{id} at {h}: {resized}"
+                (got - expected).abs() < 0.01,
+                "{id} at {h}: {got} != {expected}"
             );
         }
     }
@@ -568,8 +611,9 @@ fn the_window_is_every_sheets() {
             "fit first: {fit_first}"
         );
         let show = view(&host, "show");
-        let shown = host.dispatch_at(show, Event::Press, 0.0);
-        assert_eq!(heights(&shown, view(&host, "late")), [400.0], "{shown}");
+        let _shown = host.dispatch_at(show, Event::Press, 0.0);
+        let late = view(&host, "late");
+        assert_eq!(fit_height(&mut host, late), 400.0);
     }
 }
 
@@ -587,7 +631,7 @@ fn a_width_through_a_percentage_height_does_not_cycle() {
           text "Row"
 "##;
     let plan = contract::compile(src).unwrap();
-    let (mut host, first) = Host::boot(
+    let (mut host, _first) = Host::boot(
         &plan.encode(),
         NoData,
         Box::new(MonospaceMeasurer::default()),
@@ -597,15 +641,14 @@ fn a_width_through_a_percentage_height_does_not_cycle() {
     .unwrap();
     host.set_screen(Some((390.0, 844.0)));
     let ratio = view(&host, "ratio");
-    let start = heights(&first, ratio);
-    let mut last = *start.last().unwrap();
+    let mut last = fit_height(&mut host, ratio);
     for h in [100.0, 300.0, 100.0, 300.0, 100.0] {
-        let resized = host.resize(390.0, h);
-        if let Some(&next) = heights(&resized, ratio).last() {
-            last = next;
-        }
-        assert!(
-            heights(&host.resize(390.0, last), ratio).is_empty(),
+        let _resized = host.resize(390.0, h);
+        last = fit_height(&mut host, ratio);
+        let _ = host.resize(390.0, last);
+        assert_eq!(
+            fit_height(&mut host, ratio),
+            last,
             "at {last}: the next measure moved"
         );
     }
@@ -634,7 +677,7 @@ fn a_parents_viewport_padding_is_the_screens_in_the_measure() {
 "##
         );
         let plan = contract::compile(&src).unwrap();
-        let (mut host, first) = Host::boot(
+        let (mut host, _first) = Host::boot(
             &plan.encode(),
             NoData,
             Box::new(MonospaceMeasurer::default()),
@@ -644,13 +687,11 @@ fn a_parents_viewport_padding_is_the_screens_in_the_measure() {
         .unwrap();
         host.set_screen(Some((390.0, 844.0)));
         let menu = view(&host, "menu");
-        assert_eq!(heights(&first, menu).len(), 1, "{sizing}: {first}");
+        let initial = fit_height(&mut host, menu);
+        assert!(initial > 0.0, "{sizing}: {initial}");
         for h in [44.0, 200.0, 844.0, 44.0] {
-            let resized = host.resize(390.0, h);
-            assert!(
-                heights(&resized, menu).is_empty(),
-                "{sizing} at {h}: {resized}"
-            );
+            let _resized = host.resize(390.0, h);
+            assert_eq!(fit_height(&mut host, menu), initial, "{sizing} at {h}");
         }
     }
 }
@@ -669,7 +710,7 @@ fn a_rows_siblings_set_the_routes_width_in_the_measure() {
         text "Twenty-six letters wrap at each width the route is given, so its height follows that width."
 "##;
     let plan = contract::compile(src).unwrap();
-    let (mut host, first) = Host::boot(
+    let (mut host, _first) = Host::boot(
         &plan.encode(),
         NoData,
         Box::new(MonospaceMeasurer::default()),
@@ -679,16 +720,18 @@ fn a_rows_siblings_set_the_routes_width_in_the_measure() {
     .unwrap();
     host.set_screen(Some((390.0, 844.0)));
     let menu = view(&host, "menu");
-    let k = host.runner().kernel();
-    let node = k.node(menu).unwrap();
-    assert_eq!(node.frame.width, 200.0);
-    // The text's laid-out height at that width is the extent.
-    let text = node.children()[0];
-    let laid = k.node(text).unwrap().frame.height;
-    assert_eq!(heights(&first, menu), [laid], "{first}");
+    let laid = {
+        let k = host.runner().kernel();
+        let node = k.node(menu).unwrap();
+        assert_eq!(node.frame.width, 200.0);
+        // The text's laid-out height at that width is the extent.
+        let text = node.children()[0];
+        k.node(text).unwrap().frame.height
+    };
+    assert_eq!(fit_height(&mut host, menu), laid);
     for h in [44.0, 200.0, 844.0] {
-        let resized = host.resize(390.0, h);
-        assert!(heights(&resized, menu).is_empty(), "at {h}: {resized}");
+        let _resized = host.resize(390.0, h);
+        assert_eq!(fit_height(&mut host, menu), laid, "at {h}");
     }
 }
 
@@ -723,18 +766,16 @@ fn segments_are_the_windows_in_every_sheet() {
         exact_kernel::Rect::new(0.0, 400.0, 390.0, 400.0),
     ];
     host.set_segments(1, 1, 2, rects);
-    let first = host.resize(390.0, 400.0);
+    let _first = host.resize(390.0, 400.0);
     let k = host.runner().kernel();
     for id in ["medium-pane", "fit-pane"] {
         assert_eq!(k.node(view(&host, id)).unwrap().frame.height, 400.0, "{id}");
     }
+    let fit = view(&host, "fit");
+    assert_eq!(fit_height(&mut host, fit), 400.0);
     // And the sheet resizing moves neither, nor the fit-content extent.
-    let _ = first;
-    let resized = host.resize(390.0, 200.0);
-    assert!(
-        heights(&resized, view(&host, "fit")).is_empty(),
-        "{resized}"
-    );
+    let _resized = host.resize(390.0, 200.0);
+    assert_eq!(fit_height(&mut host, fit), 400.0);
     let k = host.runner().kernel();
     assert_eq!(
         k.node(view(&host, "medium-pane")).unwrap().frame.height,
@@ -865,7 +906,7 @@ fn a_fitted_sheet_whose_scroller_takes_the_bottom_cover_keeps_its_extent() {
             text "Rows"
 "##;
     let plan = contract::compile(src).unwrap();
-    let (mut host, first) = Host::boot(
+    let (mut host, _first) = Host::boot(
         &plan.encode(),
         NoData,
         Box::new(MonospaceMeasurer::default()),
@@ -873,17 +914,11 @@ fn a_fitted_sheet_whose_scroller_takes_the_bottom_cover_keeps_its_extent() {
         844.0,
     )
     .unwrap();
-    let (sheet, list) = (view(&host, "sheet"), view(&host, "list"));
-    assert_eq!(heights(&first, sheet), [16.0 + 44.0 + 300.0]);
-    let covered = host.set_covers(&[(sheet, Some(HostCover::Edges([0.0, 0.0, 34.0, 0.0])))]);
-    assert!(heights(&covered, sheet).is_empty(), "{covered}");
-    let inset = host.set_covers(&[
-        (sheet, Some(HostCover::Edges([0.0, 0.0, 34.0, 0.0]))),
-        (list, Some(HostCover::Inset([0.0, 34.0]))),
-    ]);
-    assert!(
-        heights(&inset, sheet).is_empty(),
-        "the rows' height still: {inset}"
+    let sheet = view(&host, "sheet");
+    assert_eq!(fit_height(&mut host, sheet), 16.0 + 44.0 + 300.0);
+    assert_eq!(
+        fit_with_band(&mut host, sheet, 390.0, [0.0, 0.0, 34.0, 0.0]),
+        16.0 + 44.0 + 300.0
     );
 }
 

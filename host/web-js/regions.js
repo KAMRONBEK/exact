@@ -1,17 +1,9 @@
-// A bound length's layout regions (LLP 1123 D10) as the browser's safe area:
-// the name in `env(-exact-<region>-inset-<edge>)` becomes
-// `safe-area-inset-<edge>`, as css.rs writes a literal one through the
-// kernel's `browser_css`. A browser keeps an `env()` value's text as written,
-// escapes included, so the text is read as CSS Syntax §4 tokenizes it, after
-// its preprocessing (§3.3): comments, strings, numbers, hashes, at-keywords,
-// CDO and CDC and `url()` contents are passed over, and an identifier is compared with its
-// escapes decoded. `regions` renames only `env()`'s first argument; `cssNames`
-// also resolves named length identifiers from the literal CSS projection.
-const REGION = /^-exact-(?:safe-area-corners|layout-margins(?:-corners)?|readable-content(?:-corners)?)-inset-(top|right|bottom|left)$/;
+// Resolve named length identifiers and detect CSS function tokens as CSS Syntax §4
+// tokenizes them, after preprocessing (§3.3): comments, strings, numbers, hashes,
+// at-keywords, CDO and CDC and `url()` contents are passed over, and an identifier
+// is compared with its escapes decoded.
 
-export const regions = text => cssNames(text);
-
-/** Resolve named lengths and layout regions at CSS identifier boundaries. Strings, URLs and comments keep their text. */
+/** Resolve named lengths at CSS identifier boundaries. Strings, URLs and comments keep their text. */
 export const cssNames = (text, names) => readCssWords(text, names);
 
 /** Whether `text` contains a CSS function token named `name` (case-insensitive, escapes decoded, ignoring comments/strings/URLs). */
@@ -21,7 +13,7 @@ function readCssWords(text, names, functionName) {
   // A named length needs a hyphen or an escape; most numeric values pass through.
   if (!functionName && !text.includes("-") && !text.includes("\\")) return text;
   const s = text.includes("\r") || text.includes("\f") ? text.replace(/\r\n?|\f/g, "\n") : text;
-  let out = "", copied = 0, i = 0, argument = false; // whether the next token is `env()`'s first
+  let out = "", copied = 0, i = 0;
   while (i < s.length) {
     const start = i, c = s.charCodeAt(i);
     if (c === 0x2f && s.charCodeAt(i + 1) === 0x2a) { // a comment
@@ -31,31 +23,23 @@ function readCssWords(text, names, functionName) {
       i++;
     } else if (c === 0x22 || c === 0x27) {
       i = stringEnd(s, i);
-      argument = false;
     } else if (s.startsWith("<!--", i) || s.startsWith("-->", i)) {
       i += c === 0x3c ? 4 : 3; // CDO or CDC
-      argument = false;
     } else if (startsNumber(s, i)) {
       i = numberEnd(s, i);
-      argument = false;
     } else if ((c === 0x23 && (nameChar(s.charCodeAt(i + 1)) || escapes(s, i + 1))) || (c === 0x40 && startsIdent(s, i + 1))) {
       i = identEnd(s, i + 1); // a hash or an at-keyword
-      argument = false;
     } else if (!startsIdent(s, i)) {
       i++;
-      argument = false;
     } else {
       i = identEnd(s, i);
       if (s.charCodeAt(i) === 0x28) { // a function
         const name = decode(s.slice(start, i++)).toLowerCase();
         if (name === functionName) return null;
-        argument = name === "env";
         if (name === "url") i = urlEnd(s, i);
       } else {
-        const name = decode(s.slice(start, i)), region = argument && REGION.exec(name);
-        const value = region ? `safe-area-inset-${region[1]}`
-          : names && Object.hasOwn(names, name.toLowerCase()) ? names[name.toLowerCase()] : null;
-        argument = false;
+        const name = decode(s.slice(start, i));
+        const value = names && Object.hasOwn(names, name.toLowerCase()) ? names[name.toLowerCase()] : null;
         if (value != null) {
           out += s.slice(copied, start) + value;
           copied = i;

@@ -4,14 +4,15 @@ export interface ExpoPushApp {
 }
 
 export interface ExpoPushSubscription {
-  apple?: { deviceToken: string; appId: string; installationId: string } | null;
+  apple?: { deviceToken: string; appId: string; installationId: string; environment?: 'development' | 'production' | null } | null;
   android?: { installationId: string; token: string; appId: string } | null;
 }
 
 export interface ExpoPushOptions {
   /**
-   * Required for an APNs token: whether the build registers with APNs's sandbox. True on a simulator and under a
-   * development profile; false under an Ad Hoc, TestFlight or App Store one.
+   * APNs environment fallback used only when `subscription.apple.environment` is `null` or absent: `true` for APNs's
+   * sandbox, `false` for production. Omit when the host supplies `environment`; passing a value that contradicts a
+   * known `environment` throws `TypeError`. Ignored for Android tokens.
    */
   development?: boolean;
 }

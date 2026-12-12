@@ -3,15 +3,14 @@
 use exact_kernel::{paint_order, NodeFacts, NodeType, PropId, SortedMap, StyleId, StyleProps};
 use exact_plan::{BindingKind, BindingsRow, Plan};
 
-/// The CSS value, with NaN for a value outside the row's grammar.
+/// The CSS value, with NaN for a value outside the row's grammar. Trims CSS
+/// Syntax Level 3 §4.2 whitespace (`[\t\n\f\r ]`), matching `StyleValue::auto_i32`.
 pub const Z_INDEX: &str = r#"v=>{
   if(v==null)return null;
-  if(typeof v==='string'){
-    const t=v.trim();
-    if(!t)return null;
-    if(/^(auto|unset)$/i.test(t))return t.toLowerCase();
-  }
-  const n=typeof v==='number'?v:typeof v==='string'&&/^[+-]?\d+$/.test(v.trim())?Number(v):NaN;
+  const t=typeof v==='string'?v.replace(/^[\t\n\f\r ]+|[\t\n\f\r ]+$/g,''):null;
+  if(t==='')return null;
+  if(t&&/^(auto|unset)$/i.test(t))return t.toLowerCase();
+  const n=typeof v==='number'?v:t&&/^[+-]?\d+$/.test(t)?Number(t):NaN;
   return Number.isInteger(n)&&n>=-2147483648&&n<=2147483647?Math.max(-2147483645,Math.min(2147483645,n)):NaN;
 }"#;
 
@@ -34,19 +33,18 @@ pub(super) fn motion_words() -> String {
 #[allow(clippy::field_reassign_with_default)]
 pub(super) fn transitions(words: &str, sampler: &str) -> String {
     exact_motion::link_transitions();
-    let properties: std::collections::BTreeMap<_, _> = exact_motion::Property::ALL
-        .iter()
-        .flat_map(|p| [p.name(), p.css_name()])
-        .chain(["all", "border-color"])
-        .chain(exact_motion::Property::TRANSITION_ONLY.map(|p| p.name()))
-        .filter_map(|name| {
-            let transition = exact_motion::Transitions::parse(name).ok()?;
-            let mut style = StyleProps::default();
-            style.transition = transition;
-            style.mask.set(StyleId::Transition);
-            Some((name, own(&style).policy))
-        })
-        .collect();
+    let properties: std::collections::BTreeMap<_, _> =
+        exact_motion::Property::transitionable_properties()
+            .flat_map(|p| [p.name(), p.css_name()])
+            .chain(["all", "border-color"])
+            .filter_map(|name| {
+                let transition = exact_motion::Transitions::parse(name).ok()?;
+                let mut style = StyleProps::default();
+                style.transition = transition;
+                style.mask.set(StyleId::Transition);
+                Some((name, own(&style).policy))
+            })
+            .collect();
     include_str!("../transition-paint.js")
         .replace(
             "MAX_TRANSITIONS",
@@ -102,25 +100,20 @@ pub(super) fn press_timing_map(
     )
 }
 
+/// Validate a computed `:active transition` on a node with no press paint, journaling invalid values.
+pub(super) fn press_timing_check(parser: &str, say: &str, view: &str) -> String {
+    format!(
+        "(v,el)=>{{if(v!=null&&!({parser})(v,false)){{{say}(`view ${{{view}(el)}}: invalid press-transition value ${{JSON.stringify(v)}}; unset`);}}return null;}}"
+    )
+}
+
 fn animations(plan: &Plan, words: &str) -> String {
     let names: Vec<_> = plan
         .keyframes
         .iter()
         .filter(|k| {
-            exact_motion::Keyframes::parse(plan.str(k.css)).is_ok_and(|f| {
-                f.0.iter().any(|k| {
-                    k.values.iter().any(|(p, _)| {
-                        matches!(
-                            p,
-                            exact_motion::Property::Opacity
-                                | exact_motion::Property::Translate
-                                | exact_motion::Property::Scale
-                                | exact_motion::Property::Rotate
-                                | exact_motion::Property::Layout
-                        )
-                    })
-                })
-            })
+            exact_motion::Keyframes::parse(plan.str(k.css))
+                .is_ok_and(|f| exact_kernel::paint_order::keyframes_stack(&f))
         })
         .map(|k| plan.str(k.name))
         .collect();
@@ -131,10 +124,16 @@ fn animations(plan: &Plan, words: &str) -> String {
         .replace("NAMES", &serde_json::to_string(&names).unwrap())
 }
 
+fn composed_animation(words: &str) -> String {
+    include_str!("../composed-animation.js").replace("WORDS", words)
+}
+
 #[derive(Clone, Copy)]
 pub enum Parser {
     Transition,
     Animation,
+    ComposedAnimation,
+    PressTranslate,
 }
 
 impl Parser {
@@ -142,10 +141,15 @@ impl Parser {
         match self {
             Self::Transition => transitions(words, sampler),
             Self::Animation => animations(plan, words),
+            Self::ComposedAnimation => composed_animation(words),
+            Self::PressTranslate => unreachable!("pressTranslateParts is a runtime export"),
         }
     }
 
     pub fn emit(self, plan: &Plan, uses: &mut crate::code::Uses) -> String {
+        if matches!(self, Self::PressTranslate) {
+            return uses.rt("pressTranslateParts").to_string();
+        }
         let words = uses.constant("$motionWords", motion_words);
         // (Only a transition's parser lowers a spring, for a layout row's text)
         let (name, sampler) = match self {
@@ -154,6 +158,8 @@ impl Parser {
                 uses.constant("$transitionSpring", crate::style::transition_spring),
             ),
             Self::Animation => ("$animationStacks", String::new()),
+            Self::ComposedAnimation => ("$composeAnimation", String::new()),
+            Self::PressTranslate => unreachable!(),
         };
         uses.constant(name, || self.source(plan, &words, &sampler))
     }
@@ -192,6 +198,19 @@ const DISABLED: u32 = 65536;
 const DIM: u32 = 131072;
 
 pub fn attributes(node: &NodeFacts<'_>, attrs: &mut SortedMap<String, String>) {
+    let (bits, z) = facts(node);
+    attrs.insert("data-exact-f".into(), bits.to_string());
+    if bits & ISOLATION != 0 {
+        attrs.insert("data-exact-own-isolation".into(), String::new());
+    }
+    if let Some(z) = z {
+        attrs.insert("data-exact-zi".into(), z.to_string());
+    }
+}
+
+/// Static paint-fact bitfield and clamped authored `z-index` for `node`,
+/// computed from `kernel/src/paint_order.rs` as the one definition.
+pub fn facts(node: &NodeFacts<'_>) -> (u32, Option<i32>) {
     let s = node.style;
     let mut authored = s.clone();
     for row in MOTION
@@ -270,16 +289,187 @@ pub fn attributes(node: &NodeFacts<'_>, attrs: &mut SortedMap<String, String>) {
             bits |= bit;
         }
     }
-    attrs.insert("data-exact-f".into(), bits.to_string());
-    if bits & ISOLATION != 0 {
-        attrs.insert("data-exact-own-isolation".into(), String::new());
+    let z = s
+        .z_index
+        .filter(|_| s.mask.has(StyleId::ZIndex))
+        .map(|z| z.clamp(-paint_order::Z_MAX, paint_order::Z_MAX));
+    (bits, z)
+}
+
+/// Disjoint viewport-width intervals where a node's active `@media` rules
+/// change its static paint facts (`data-exact-f` / `data-exact-zi`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MediaPaint {
+    pub has_z: bool,
+    pub base_z: Option<i32>,
+    pub entries: Vec<(String, u32, Option<i32>)>,
+}
+
+/// Active `@media` paint-fact overrides keyed by plan node index.
+pub type MediaPaintMap = std::collections::BTreeMap<u32, MediaPaint>;
+
+type WidthBound = Option<(f64, bool)>;
+
+impl MediaPaint {
+    /// Emit a `Pm(el, rules[, baseZi]);` statement updating `paint.js` facts
+    /// on mount and whenever viewport width crosses a `@media` breakpoint.
+    pub fn emit_js(&self, pm: &str, el: &str) -> String {
+        use std::fmt::Write;
+        let mut out = format!("{pm}({el},[");
+        for (idx, (query, bits, z)) in self.entries.iter().enumerate() {
+            if idx > 0 {
+                out.push(',');
+            }
+            let q = serde_json::to_string(query).unwrap();
+            if self.has_z {
+                let z = z.map_or_else(|| "null".to_string(), |v| v.to_string());
+                let _ = write!(out, "[{q},{bits},{z}]");
+            } else {
+                let _ = write!(out, "[{q},{bits}]");
+            }
+        }
+        out.push(']');
+        if self.has_z {
+            let z = self
+                .base_z
+                .map_or_else(|| "null".to_string(), |v| v.to_string());
+            let _ = write!(out, ",{z}");
+        }
+        out.push_str(");");
+        out
     }
-    if let Some(z) = s.z_index.filter(|_| s.mask.has(StyleId::ZIndex)) {
-        attrs.insert(
-            "data-exact-zi".into(),
-            z.clamp(-paint_order::Z_MAX, paint_order::Z_MAX).to_string(),
-        );
+}
+
+/// Compute active `@media` paint-fact overrides for plan node `node_idx`.
+/// Returns `None` when no `@media` rule changes stacking, isolation or paint
+/// facts for this node.
+pub fn media_facts(plan: &Plan, node_idx: usize, node: &NodeFacts<'_>) -> Option<MediaPaint> {
+    if node.node_type.is_svg_element() || node.node_type.is_metadata() {
+        return None;
     }
+    let rows = plan.media_for(exact_plan::NodesId(node_idx as u32));
+    if rows.is_empty() {
+        return None;
+    }
+    let touches_paint = rows.iter().flat_map(|m| m.bindings.iter()).any(|b| {
+        let b = plan.binding(b);
+        binding_with_props(plan, node.node_type, &b, Some(&[]), |_| String::new()).is_some()
+    });
+    if !touches_paint {
+        return None;
+    }
+    let (base_bits, base_z) = facts(node);
+    if base_bits & OUTSIDE != 0 {
+        return None;
+    }
+    let has_z = rows.iter().flat_map(|m| m.bindings.iter()).any(|b| {
+        let b = plan.binding(b);
+        b.kind == BindingKind::Style && b.id == StyleId::ZIndex as u16
+    });
+    let mut bounds: Vec<f64> = Vec::new();
+    for m in rows {
+        if m.flags & exact_plan::MEDIA_HAS_MIN != 0 && m.min_px.is_finite() && m.min_px >= 0.0 {
+            bounds.push(m.min_px);
+        }
+        if m.flags & exact_plan::MEDIA_HAS_MAX != 0 && m.max_px.is_finite() && m.max_px >= 0.0 {
+            bounds.push(m.max_px);
+        }
+    }
+    bounds.sort_by(f64::total_cmp);
+    bounds.dedup();
+    let mut pieces: Vec<(WidthBound, WidthBound, f64)> = Vec::new();
+    if bounds.is_empty() {
+        pieces.push((None, None, 0.0));
+    } else {
+        if bounds[0] > 0.0 {
+            pieces.push((None, Some((bounds[0], false)), bounds[0] / 2.0));
+        }
+        for (j, &b) in bounds.iter().enumerate() {
+            pieces.push((Some((b, true)), Some((b, true)), b));
+            if let Some(&next) = bounds.get(j + 1) {
+                pieces.push((Some((b, false)), Some((next, false)), (b + next) / 2.0));
+            } else {
+                pieces.push((Some((b, false)), None, b + 1.0));
+            }
+        }
+    }
+    let keyframes = exact_runner::bridge::keyframes(plan);
+    let mut coalesced: Vec<(WidthBound, WidthBound, u32, Option<i32>)> = Vec::new();
+    for (lo, hi, sample) in pieces {
+        let mut style = node.style.clone();
+        for m in rows.iter().filter(|m| m.matches(sample)) {
+            for b in m.bindings.iter().map(|b| plan.binding(b)) {
+                let Some(v) = crate::style::literal(plan, plan.code(b.expr)) else {
+                    continue;
+                };
+                if exact_runner::bridge::unsets(b.id, &v) {
+                    if let Some(id) = StyleId::from_bit(b.id as u32) {
+                        style.clear(exact_kernel::StyleMask::of(id));
+                    }
+                } else {
+                    let _ = exact_runner::bridge::set_binding_style(&mut style, &b, &v, plan);
+                }
+            }
+        }
+        let _ = keyframes.resolve(&mut style.animation);
+        let _ = keyframes.resolve(&mut style.rare.exit_animation);
+        let merged = NodeFacts {
+            style: &style,
+            ..*node
+        };
+        let (bits, z) = facts(&merged);
+        if let Some(last) = coalesced.last_mut() {
+            if last.2 == bits && (!has_z || last.3 == z) {
+                last.1 = hi;
+                continue;
+            }
+        }
+        coalesced.push((lo, hi, bits, z));
+    }
+    let mut entries = Vec::new();
+    for (lo, hi, bits, z) in coalesced {
+        if bits == base_bits && (!has_z || z == base_z) {
+            continue;
+        }
+        let (mut flags, mut min_px, mut max_px) = (0u8, 0.0, 0.0);
+        if let Some((px, inc)) = lo {
+            if px > 0.0 || !inc || hi.is_some() {
+                flags |= exact_plan::MEDIA_HAS_MIN;
+                if inc {
+                    flags |= exact_plan::MEDIA_MIN_INCLUSIVE;
+                }
+                min_px = px;
+            }
+        }
+        if let Some((px, inc)) = hi {
+            flags |= exact_plan::MEDIA_HAS_MAX;
+            if inc {
+                flags |= exact_plan::MEDIA_MAX_INCLUSIVE;
+            }
+            max_px = px;
+        }
+        if flags == 0 {
+            flags = exact_plan::MEDIA_HAS_MIN | exact_plan::MEDIA_MIN_INCLUSIVE;
+            min_px = 0.0;
+        }
+        let row = exact_plan::MediaRow {
+            node: exact_plan::NodesId(node_idx as u32),
+            flags,
+            min_px,
+            max_px,
+            bindings: exact_plan::BindingsRange { start: 0, len: 0 },
+        };
+        debug_assert!(row.is_valid(), "invalid media paint interval: {row:?}");
+        entries.push((row.to_css(), bits, z));
+    }
+    if entries.is_empty() {
+        return None;
+    }
+    Some(MediaPaint {
+        has_z,
+        base_z,
+        entries,
+    })
 }
 
 /// A pass is needed only when a non-root box can introduce a layer. Static
@@ -337,7 +527,7 @@ pub fn binding(
     plan: &Plan,
     kind: NodeType,
     b: &BindingsRow,
-    parser: impl FnOnce(Parser) -> String,
+    parser: impl FnMut(Parser) -> String,
 ) -> Option<(String, String)> {
     binding_with_props(plan, kind, b, None, parser)
 }
@@ -348,7 +538,7 @@ pub fn binding_with_props(
     kind: NodeType,
     b: &BindingsRow,
     props: Option<&[(String, String)]>,
-    parser: impl FnOnce(Parser) -> String,
+    mut parser: impl FnMut(Parser) -> String,
 ) -> Option<(String, String)> {
     let bits = |value: String| Some((format!("data-exact-f-{}-{}", b.kind as u8, b.id), value));
     let flag = |bit: u32, test: &str| bits(format!("({test})?{bit}:0"));
@@ -386,7 +576,14 @@ pub fn binding_with_props(
             return flag(POLICY, &format!("({})(v,false)?.stacks", parser(Parser::Transition)));
         }
         StyleId::Animation => {
-            return flag(POLICY, &format!("({})(v)", parser(Parser::Animation)));
+            let stacks = parser(Parser::Animation);
+            if crate::style::can_be(plan, plan.code(b.expr), &|s| {
+                s.contains(exact_motion::animation::COMPOSED_SEP)
+            }) {
+                let compose = parser(Parser::ComposedAnimation);
+                return flag(POLICY, &format!("({stacks})({compose}(v))"));
+            }
+            return flag(POLICY, &format!("({stacks})(v)"));
         }
         // A number token's name (LLP 1121 D7) stands for its value: one that
         // varies may be below 1; a name no token has is unset, 1.
@@ -430,7 +627,7 @@ pub fn binding_with_props(
             return flag(STACK, &test);
         }
         StyleId::Perspective => "v!=null&&parseFloat(v)>0",
-        StyleId::PressTranslate => return flag(POLICY, "v!=null&&String(v).trim()!==\"\"&&!/^(none|unset|initial|inherit|revert|revert-layer)$/i.test(String(v).trim())"),
+        StyleId::PressTranslate => return flag(POLICY, &format!("({})(v)!=null", parser(Parser::PressTranslate))),
         // A `rotate` row stacks at any angle, as the kernel counts it (paint_order.rs `own_from`): `none` is the
         // zero angle, which rows.rs writes as `0deg`.
         StyleId::Rotate => "v!=null",

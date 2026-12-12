@@ -370,9 +370,9 @@ test('a refused commit that fails an owed read leaves nothing owed when it is re
   clock.agent = true;
   try {
     data.answer = source => source === 'twiceCount' ? { v: 1 } : null;
-    let count, fail, broken = true;
+    let count, fail; const broken = sig(true, 'b'); // the app's key, broken until a commit mends it
     commit(() => { count = res('twiceCount', 'twiceCount', () => [], undefined, undefined, 'n', 0); count(); });
-    gated(1000, act(() => {}), 1, 0, () => true, () => (broken && (count() === 99 || count.f()) ? NaN : 1), 'twice');
+    gated(1000, act(() => {}), 1, 0, () => true, () => (broken() && (count() === 99 || count.f()) ? NaN : 1), 'twice');
     data.answer = source => source === 'twiceCount' ? { v: 1 } : { promise: new Promise((_, no) => { fail = no; }) };
     const slot = sig(null), m = mut('twice-write', slot, [count], 'n');
     commit(() => M(m, 'save', [1]));
@@ -382,8 +382,7 @@ test('a refused commit that fails an owed read leaves nothing owed when it is re
     expect(journal.some(l => l.includes('refused the reads a refused commit owed'))).toBe(true);
     expect([count(), count.f()]).toEqual([1, true]);
     const k = sig(0, 'n');
-    broken = false; // the app's key is a key again: commits stand
-    act(() => W(k, 1))();
+    act(() => { W(broken, false); W(k, 1); })(); // the app's key is a key again: commits stand
     expect(k()).toBe(1);
   } finally { clock.agent = false; }
 });
@@ -599,8 +598,8 @@ test('a key handler stops and prevents its event while a view transition holds t
   globalThis.requestAnimationFrame = f => setTimeout(f, 0);
   globalThis.document = { getElementById: () => ({}) };
   try {
-    const { on, onKey, act, C, pr, pieces, useCommands, useShared } = await import(resolve(dir, 'rt.js'));
-    const { preventDefault, stopPropagation } = await import(resolve(dir, 'commands.js'));
+    const { on, onKey, act, C, pr, pieces, useCommands, useShared } = await freshRuntime('key-transition');
+    const { preventDefault, stopPropagation } = await import(resolve(root, 'web-js-key-transition', 'commands.js'));
     useCommands({ preventDefault, stopPropagation });
     useShared(); pr({}); await pieces();
     const listeners = [];
@@ -610,7 +609,7 @@ test('a key handler stops and prevents its event while a view transition holds t
     for (const [type, f] of listeners) if (type === 'keydown') f(ev);
     expect(typeof globalThis.heldTail).toBe('function'); // the tree update waits for the transition
     expect([ev.defaultPrevented, ev.$stopped]).toEqual([true, true]);
-  } finally { delete globalThis.document; delete globalThis.requestAnimationFrame; }
+  } finally { delete globalThis.heldTail; delete globalThis.document; delete globalThis.requestAnimationFrame; }
 });
 
 test('a key handler hears isComposing last in its KeyboardEvent record', async () => {
@@ -824,13 +823,12 @@ test('indexOf and split are the web methods, on the caller\'s list steps', async
   expect(B.x_split('a,b', ',', 65534, 6)).toEqual(['a', 'b']);
 });
 
-test('requestFullscreen names the refusal for the window and for a missing video', async () => {
-  const { Hosts, journal } = await import(resolve(dir, 'rt.js'));
-  Hosts.requestFullscreen();
-  expect(journal.at(-1).replace(/^t=\S+ /, '')).toBe('requestFullscreen refused: not built on this host yet');
-  Hosts.requestFullscreen('player');
-  expect(journal.at(-1).replace(/^t=\S+ /, '')).toBe('requestFullscreen: refused: no video with id "player"');
-});
+test('requestFullscreen asks document root, skips repeat entry, journals refusals, and checks video id', async () => {
+  const { Hosts, journal } = await import(resolve(dir, 'rt.js')), saved = globalThis.document, calls = [], last = () => journal.at(-1).replace(/^t=\S+ /, ''), root = { requestFullscreen: () => (calls.push('ok'), Promise.resolve()) };
+  try { globalThis.document = { documentElement: {}, fullscreenElement: null }; Hosts.requestFullscreen(); expect(last()).toBe('requestFullscreen refused: fullscreen API is unavailable');
+    globalThis.document = { documentElement: root, fullscreenElement: null }; Hosts.requestFullscreen(); globalThis.document.fullscreenElement = root; Hosts.requestFullscreen(); expect(calls).toEqual(['ok']);
+    root.requestFullscreen = () => Promise.reject(new TypeError('gesture')); globalThis.document.fullscreenElement = null; Hosts.requestFullscreen(); await Promise.resolve(); expect(last()).toBe('requestFullscreen refused: TypeError'); Hosts.requestFullscreen('player'); expect(last()).toBe('requestFullscreen: refused: no video with id "player"');
+  } finally { globalThis.document = saved; } });
 
 // `@exact/notifications`' web implementation (LLP 1133.004): it asks permission once and posts through the
 // Notification API, now or at `showTrigger` while the page is open; a tag's `closeNotification` takes away a shown or
@@ -1022,17 +1020,18 @@ test('whilePrompt answers only for the permission a call selects, and not for a 
 
 // LLP 1133.004 D6, LLP 1133.002 D12: a module event's origin on the JS target.
 test('a command keeps the origin of the commit that queued it, whenever its tail runs', async () => {
-  const { commit, C, Hosts, Origin } = await import(resolve(dir, 'rt.js'));
-  let got = null;
-  Hosts.probe = Object.assign((from, x) => { got = [from, x]; }, { origin: true });
-  const was = Origin.now;
+  globalThis.requestAnimationFrame = f => setTimeout(f, 0);
+  globalThis.document = { getElementById: () => ({}) };
   try {
+    const { commit, C, Hosts, Origin, pr, pieces, useShared } = await freshRuntime('command-origin');
+    useShared(); pr({}); await pieces();
+    let got = null;
+    Hosts.probe = Object.assign((from, x) => { got = [from, x]; }, { origin: true });
     commit(() => { Origin.now = () => 'device'; C('probe', [1]); Origin.now = () => 'app'; });
-    // This file's view transition holds every tree update: the tail, and its commands, run later.
     expect(got).toBe(null);
     globalThis.heldTail();
     expect(got).toEqual(['device', 1]);
-  } finally { Origin.now = was; delete Hosts.probe; }
+  } finally { delete globalThis.heldTail; delete globalThis.document; delete globalThis.requestAnimationFrame; }
 });
 
 test('an emitted event\'s requests make data code the device\'s until they land; activation binds only a person\'s input', async () => {
@@ -1260,8 +1259,8 @@ test('translation expansion stops when its output exceeds the byte budget', asyn
 });
 
 test('an argument or a write past MAX_STRING is refused by name, and a trapping argument is a trap, poisoned or not', async () => {
-  const { act, sig, W, effect, journal } = await import(resolve(dir, 'rt.js'));
-  const { Trap, tg, x_encodeRouteSegment } = await import(resolve(dir, 'budget.js'));
+  const { act, sig, W, effect, journal } = await freshRuntime('write-traps');
+  const { Trap, tg, x_encodeRouteSegment } = await import(resolve(root, 'web-js-write-traps', 'budget.js'));
   const last = () => journal.at(-1).replace(/^t=\S+ /, '');
   const t = sig('', 's', 't');
   const put = act(v => W(t, v), ['s'], 0, ['v']);
@@ -1291,7 +1290,7 @@ test('an argument or a write past MAX_STRING is refused by name, and a trapping 
     let shown, painted;
     effect(() => { shown = tg(el, 4, row, text)(); });
     effect(() => { painted = tg(el, 4, row, text)(); });
-    const set = v => { act(() => W(m, v))(); globalThis.heldTail?.(); };
+    const set = v => act(() => W(m, v))();
     set(1);
     expect(lines()).toBe(1);
     expect([shown, painted]).toEqual([null, null]);
@@ -1307,14 +1306,12 @@ test('an argument or a write past MAX_STRING is refused by name, and a trapping 
   const n = sig(0, 'n');
   effect(() => { if (n() > 0) throw new Trap('IterationLimit', 9); });
   act(() => W(n, 1))();
-  globalThis.heldTail?.(); // a view transition (shared.js, above) holds the tree update
   expect(last()).toBe('poisoned: Instance(Trap(IterationLimit { pc: 9 }))');
   put.t(() => { throw new Trap('IterationLimit', 17); })();
   expect(last()).toBe('refused action: Trap(IterationLimit { pc: 17 })');
   put.t(() => ['x'])();
   expect(last()).toBe('refused action: the runner is poisoned; reload');
 });
-
 
 // A runtime with state of its own: the runtime's files copied to a directory of their own, so each module is loaded
 // afresh (a query on rt.js alone would load only rt.js again, not the files it is split into).
@@ -1343,7 +1340,6 @@ test('a refused derive traces only failed resources it read through retained val
   expect(invalid).toThrow(/derive "inverse".*resource "count".*source "loadCount".*storage unavailable/);
   expect(invalid).not.toThrow(/loadOther/);
 });
-
 
 test('an input runs a due then before its own action', async () => {
   // Runner::dispatch_at moves the clock first, so a focus answer's `then` runs
@@ -1466,22 +1462,24 @@ test('focus handlers stop bubbling while a view transition holds their commit', 
   globalThis.requestAnimationFrame = f => setTimeout(f, 0);
   globalThis.document = { getElementById: () => ({}) };
   try {
-    const { on, onFocusWithin, act, C, pr, pieces, useCommands } = await freshRuntime('focus-events');
+    const { on, onFocusWithin, act, C, pr, pieces, useCommands, useShared } = await freshRuntime('focus-events');
     const { preventDefault, stopPropagation } = await import(resolve(root, 'web-js-focus-events', 'commands.js'));
     useCommands({ preventDefault, stopPropagation });
-    pr({}); await pieces();
+    useShared(); pr({}); await pieces();
     for (const kind of ['focusin', 'focusout']) {
       const listeners = [], heard = [];
-      const inner = { addEventListener: (_, f) => listeners.push(f) };
-      const outer = { addEventListener: (_, f) => listeners.push(f) };
+      const inner = { addEventListener: (_, f) => listeners.push(f), contains: () => false };
+      const outer = { addEventListener: (_, f) => listeners.push(f), contains: () => false };
       on(inner, kind, act(e => { heard.push(e); C('stopPropagation', []); }), onFocusWithin);
       on(outer, kind, act(() => heard.push('outer')), onFocusWithin);
       const ev = { type: kind, target: { id: 'a' }, relatedTarget: { id: 'b' } };
       for (const f of listeners) f(ev);
-      expect(heard).toEqual([['a', 'b']]);
+      expect(typeof globalThis.heldTail).toBe('function');
+      expect(heard).toEqual([['a', 'b', false]]);
       expect(ev.$stopped).toBe(true);
+      globalThis.heldTail();
     }
-  } finally { delete globalThis.document; delete globalThis.requestAnimationFrame; }
+  } finally { delete globalThis.heldTail; delete globalThis.document; delete globalThis.requestAnimationFrame; }
 });
 
 test('a trap names its evaluation and bound, and preserves an upstream evaluation', async () => {

@@ -136,18 +136,20 @@ fn a_snap_padding_and_margin_read_the_boxes_own_inset() {
     let source = SNAPPERS
         .replace(
             "scroll-padding-top=20",
-            r#"scroll-padding-top="var(--exact-safe-area-inset-top)""#,
+            r#"-exact-safe-area-ignore="container left" scroll-padding-top="var(--exact-safe-area-inset-left)""#,
         )
         .replace(
             "scroll-margin-top=(i == 1 ? 10 : 0)",
-            r#"scroll-margin-top=(i == 1 ? "calc(var(--exact-safe-area-inset-top) - 10px)" : "0px")"#,
+            r#"scroll-margin-top=(i == 1 ? "calc(var(--exact-safe-area-inset-left) - 10px)" : "0px")"#,
         );
     let mut p = boot(&source);
     let pager = id(&p, "pager");
-    let kernel = p.host.runner_mut().kernel_mut();
-    let root = kernel.roots()[0];
-    let local = Some([20.0, 0.0, 0.0, 0.0]);
-    kernel.set_local_insets(root, local).unwrap();
+    p.host
+        .runner_mut()
+        .kernel_mut()
+        .set_session_band([0.0, 0.0, 0.0, 20.0])
+        .unwrap();
+    p.host.layout().unwrap();
     let y = p.snap(pager, true).unwrap();
     let want = vec![
         (0., 0., false),
@@ -841,17 +843,19 @@ fn a_reveal_keeps_a_margin_that_reads_the_targets_inset() {
         r#"component App
   view
     column width=400 height=600
-      scroll testId="list" width=400 height=200
+      scroll testId="list" width=400 height=200 -exact-safe-area-ignore="container left"
         column
           view width=400 height=500 flex-shrink=0
-          view id="target" testId="target" width=400 height=40 flex-shrink=0 scroll-margin-bottom="var(--exact-safe-area-inset-bottom)"
+          view id="target" testId="target" width=400 height=40 flex-shrink=0 scroll-margin-bottom="var(--exact-safe-area-inset-left)"
           view width=400 height=500 flex-shrink=0
 "#,
     );
-    let kernel = p.host.runner_mut().kernel_mut();
-    let root = kernel.roots()[0];
-    let local = Some([0.0, 0.0, 30.0, 0.0]);
-    kernel.set_local_insets(root, local).unwrap();
+    p.host
+        .runner_mut()
+        .kernel_mut()
+        .set_session_band([0.0, 0.0, 0.0, 30.0])
+        .unwrap();
+    p.host.layout().unwrap();
     let (list, target) = (id(&p, "list"), id(&p, "target"));
     let (name, end) = (
         exact_plan::Value::str("target"),
@@ -1391,6 +1395,99 @@ fn enabling_mandatory_with_a_scroll_request_settles_the_request() {
         assert_eq!(p.scroll_of(pager), (400., 0.), "bound={bound}");
         assert!(p.pending_model_scroll(pager).is_none());
         assert!(!p.snap_probe_needed());
+    }
+}
+
+#[test]
+fn mandatory_wheel_settle_survives_perpendicular_ticks_and_plain_clicks() {
+    let mut p = boot(
+        r#"component App
+  state ends = 0
+  action ended
+    ends = ends + 1
+  view
+    column width=400 height=600
+      scroll testId="wide" width=400 height=200 overflow-x="scroll" overflow-y="scroll" scroll-snap-type="x mandatory" scrollend=ended
+        row height=600
+          for i in [0, 1, 2] key=i
+            view width=400 height=600 flex-shrink=0 scroll-snap-align="start"
+      scroll testId="grid" width=400 height=200 overflow-x="scroll" overflow-y="scroll" scroll-snap-type="both mandatory"
+        column
+          for j in [0, 1, 2] key=j
+            row
+              for i in [0, 1, 2] key=i
+                view width=400 height=200 flex-shrink=0 scroll-snap-align="start"
+"#,
+    );
+    let (wide, grid) = (id(&p, "wide"), id(&p, "grid"));
+    let clock = std::rc::Rc::new(std::cell::Cell::new(p.host.now()));
+    let reader = clock.clone();
+    p.set_live_clock(Some(std::rc::Rc::new(move || reader.get())));
+    let mut t = clock.get();
+    let step = |clock: &std::cell::Cell<f64>, t: &mut f64, dt: f64| {
+        *t += dt;
+        clock.set(*t);
+        *t
+    };
+
+    // 1. Unsnapped Y tick mid-glide on an `x mandatory` scroller keeps the X glide landing at 400.
+    for _ in 0..60 {
+        step(&clock, &mut t, 8.);
+        p.touchpad_at(200., 100., 4., 0.);
+    }
+    p.advance(step(&clock, &mut t, 100.));
+    assert!(p.gliding(wide));
+    p.tick(step(&clock, &mut t, 100.));
+    assert!(p.scroll_of(wide).0 > 240. && p.scroll_of(wide).0 < 400.);
+    p.wheel_at(200., 100., 0., 4.);
+    assert!(p.gliding(wide), "unsnapped Y tick must not cancel X glide");
+    assert_eq!(p.scroll_of(wide).1, 4.);
+    let end = step(&clock, &mut t, 300.);
+    p.tick(end);
+    p.advance(end);
+    assert_eq!(p.scroll_of(wide), (400., 4.));
+    if !cfg!(windows) {
+        assert_eq!(
+            p.host.runner().slot("ends"),
+            Some(&exact_runner::Value::Number(1.))
+        );
+    }
+
+    // 2. Fine Y tick mid-glide on a `both mandatory` scroller still snaps X instead of stranding it.
+    for _ in 0..60 {
+        step(&clock, &mut t, 8.);
+        p.touchpad_at(200., 300., 4., 0.);
+    }
+    p.advance(step(&clock, &mut t, 100.));
+    p.tick(step(&clock, &mut t, 100.));
+    p.wheel_at(200., 300., 0., 4.);
+    assert!(!p.gliding(grid));
+    p.advance(step(&clock, &mut t, 100.));
+    let end = step(&clock, &mut t, 400.);
+    p.tick(end);
+    p.advance(end);
+    assert_eq!(p.scroll_of(grid), (400., 200.));
+
+    // 3. Click (press+release without drag) inside quiet window, and held past it, both settle.
+    for hold_ms in [10., 150.] {
+        p.scroll_to(wide, (0., 0.));
+        step(&clock, &mut t, 50.);
+        for _ in 0..5 {
+            step(&clock, &mut t, 8.);
+            p.touchpad_at(200., 100., 4., 0.);
+        }
+        assert_eq!(p.scroll_of(wide).0, 20.);
+        p.pointer_down(200., 100., step(&clock, &mut t, 20.))
+            .unwrap();
+        assert_eq!(p.wheel_snap_due(), None, "paused while pointer held");
+        p.advance(step(&clock, &mut t, hold_ms));
+        assert_eq!(p.scroll_of(wide).0, 20., "no yank while held ({hold_ms})");
+        p.pointer_up(200., 100., t).unwrap();
+        p.advance(step(&clock, &mut t, 100.));
+        let end = step(&clock, &mut t, 400.);
+        p.tick(end);
+        p.advance(end);
+        assert_eq!(p.scroll_of(wide).0, 0., "settled after click ({hold_ms})");
     }
 }
 

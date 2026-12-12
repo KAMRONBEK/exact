@@ -1,10 +1,10 @@
-// LLP 1123 D3, D13 (PageEdgesIOSTests): under a `viewport-fit="cover"` root
-// with no tab bar, a pushed route that says it has no bar and opts its top out
-// of the clearance (`-exact-safe-area="top"`), its one scroller filling it.
-// The scroller takes the route's bottom edge, its bottom inset the home
-// indicator's, and its top stays opted out: UIKit insets none of it. Lead is
-// a route whose list, under a button, holds its bottom edge alone; Clear turns
-// its bar transparent and back, so its top has nothing to inset and then does.
+// LLP 1123 D3, D4, D13 (PageEdgesIOSTests): under a `viewport-fit="cover"`
+// root with no tab bar, a pushed route that says it has no bar and ignores its
+// top (`-exact-safe-area-ignore="container top"`), its one scroller filling
+// it. The scroller takes the route's bottom edge, its bottom inset the home
+// indicator's, and, not ignoring its own top, takes the status bar's band as
+// its top inset. Lead is a route whose list, under a button, holds its bottom
+// edge alone; Clear turns its bar transparent and back.
 routes nav
   home "/"
     page "/page"
@@ -30,7 +30,7 @@ component CoverBarlessTop
             scroll testId="list" flex=1 min-height=0
               column height=1600
         if e.name == "page"
-          column navigationKey=`${e.id}` navigationBar="none" -exact-safe-area="top" testId="route-page" position="absolute" inset=0 display="flex" flex-direction="column"
+          column navigationKey=`${e.id}` navigationBar="none" -exact-safe-area-ignore="container top" testId="route-page" position="absolute" inset=0 display="flex" flex-direction="column"
             scroll testId="page-list" flex=1 min-height=0
               text "list top" testId="list-top"
               column height=1600

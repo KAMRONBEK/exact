@@ -71,6 +71,12 @@ func requireFront(_ window: UIWindow?) throws {
     if let refusal = Agent.frontRefusal(window) { throw missing("foreground", refusal) }
 }
 
+/// A phone's scene of regular width and height, as the unfolded display's is.
+func unfolded(_ scene: UIWindowScene) -> Bool {
+    let traits = scene.traitCollection
+    return UIDevice.current.userInterfaceIdiom == .phone && traits.horizontalSizeClass == .regular && traits.verticalSizeClass == .regular
+}
+
 /// The keys in a test process. An app makes its window and its first `ExactView` before its keys first show; a test
 /// process makes a window for each test, so a test's window can come after another test's keys.
 enum TestKeys {

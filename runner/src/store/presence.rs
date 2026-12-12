@@ -141,6 +141,7 @@ impl Store {
         if !self.is_granted(name) {
             return Ok(false);
         }
+        self.record_read_key(name);
         self.record_secret_read(name);
         if let Some(o) = self.occupancy(name) {
             return Ok(o != Occupancy::Absent);
@@ -171,6 +172,7 @@ impl Store {
         if !self.is_granted(name) {
             return false;
         }
+        self.record_read_key(name);
         self.record_secret_read(name);
         self.occupancy(name).is_some_and(Occupancy::locked)
     }
@@ -192,6 +194,7 @@ impl Store {
         if !self.presence_capable() {
             return Err(StoreError::NotSupported(name.to_owned()));
         }
+        self.record_written_key(name);
         let key = entry_name(name);
         self.remember(name);
         self.remember(&key);
@@ -395,7 +398,7 @@ mod tests {
         });
         // A refresh from the host keeps the occupancy and drops bytes.
         let mut refreshed = Store::new(LINES, store.snapshot());
-        refreshed.refresh_snapshot(vec![("token".into(), b"secret-3".to_vec())]);
+        refreshed.refresh_snapshot(vec![("token".into(), b"secret-3".to_vec())], false);
         holds_no(&refreshed, b"secret");
         assert!(refreshed.locked("token"));
     }
@@ -485,7 +488,7 @@ mod tests {
         let mut store = Store::new(LINES, [(Store::PRESENCE.into(), b"1".to_vec())]);
         assert_eq!(store.occupancy("key"), Some(Occupancy::Absent));
         let rev = store.revision();
-        let change = store.refresh_snapshot(vec![("key".into(), b"peer-secret".to_vec())]);
+        let change = store.refresh_snapshot(vec![("key".into(), b"peer-secret".to_vec())], false);
         assert!(change.any && change.read);
         assert!(store.revision() > rev);
         assert_eq!(store.occupancy("key"), Some(Occupancy::Pending));
@@ -519,12 +522,12 @@ mod tests {
         // Optional name starting Absent receiving peer plain bytes reconciles to Plain.
         let mut opt = Store::new(LINES, [occupancy("token", Occupancy::Absent)]);
         assert!(!opt.has("token"));
-        opt.refresh_snapshot(vec![("token".into(), b"peer-plain".to_vec())]);
+        opt.refresh_snapshot(vec![("token".into(), b"peer-plain".to_vec())], false);
         assert_eq!(opt.occupancy("token"), Some(Occupancy::Plain));
         assert!(opt.has("token") && !opt.locked("token"));
         assert_eq!(opt.get("token"), Some("peer-plain"));
         // Peer forgets optional plain value: reconciles to Absent.
-        opt.refresh_snapshot(vec![]);
+        opt.refresh_snapshot(vec![], false);
         assert_eq!(opt.occupancy("token"), Some(Occupancy::Absent));
         assert!(!opt.has("token") && !opt.locked("token"));
         assert_eq!(opt.get("token"), None);
@@ -533,6 +536,39 @@ mod tests {
         opt.values.insert("key".into(), b"stray-secret".to_vec());
         opt.adopt_occupancy("key", Occupancy::Absent, || None);
         holds_no(&opt, b"stray-secret");
+    }
+
+    #[test]
+    fn key_observation_getters_respect_with_grants_scope() {
+        let mut store = Store::new(
+            "secret.keep profile\nsecret.keep theme\n",
+            [
+                ("profile".into(), b"alice".to_vec()),
+                ("theme".into(), b"dark".to_vec()),
+            ],
+        );
+        // Child A accesses `profile` and marks unkeyed overflow in its own scope.
+        store.with_grants("secret.keep profile", |child_a| {
+            assert_eq!(child_a.get("profile"), Some("alice"));
+            child_a.set("profile", "bob").unwrap();
+            child_a.observe_unkeyed_secret_read();
+            child_a.observe_unkeyed_secret_write();
+        });
+        // Sibling Child B scoped to `theme` must neither see `profile` nor erase
+        // the parent's record of Child A's reads, writes, or unkeyed flags.
+        store.with_grants("secret.keep theme", |child_b| {
+            assert_eq!(child_b.take_read_keys(), (Vec::new(), false));
+            assert_eq!(child_b.take_written_keys(), (Vec::new(), false));
+            assert_eq!(child_b.get("theme"), Some("dark"));
+            child_b.set("theme", "light").unwrap();
+            child_b.observe_read_keys(&["profile".into()]);
+            child_b.observe_written_keys(&["profile".into()]);
+            assert_eq!(child_b.take_read_keys(), (vec!["theme".into()], false));
+            assert_eq!(child_b.take_written_keys(), (vec!["theme".into()], false));
+        });
+        // Parent still holds Child A's hidden `profile` observations and unkeyed flags.
+        assert_eq!(store.take_read_keys(), (vec!["profile".into()], true));
+        assert_eq!(store.take_written_keys(), (vec!["profile".into()], true));
     }
 
     #[test]
@@ -552,10 +588,13 @@ mod tests {
         assert!(!store.stale(&ra, r0) && !store.stale(&StoreReadSet::All, r0));
         // UNAVAILABLE prefix strips to its secret name; runner-owned kept/state do not.
         let unavail = format!("{}a", Store::UNAVAILABLE);
-        store.refresh_snapshot(vec![
-            (unavail, b"1".to_vec()),
-            (format!("{}x", Store::KEPT), b"k".to_vec()),
-        ]);
+        store.refresh_snapshot(
+            vec![
+                (unavail, b"1".to_vec()),
+                (format!("{}x", Store::KEPT), b"k".to_vec()),
+            ],
+            false,
+        );
         assert!(store.stale(&ra, r0) && !store.stale(&rb, r0));
         // External/entropy/native/topic reads add no secret names; granted reads do.
         store.observe_external_read();

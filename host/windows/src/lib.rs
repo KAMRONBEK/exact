@@ -1,5 +1,6 @@
 //! Native Windows carrier over the shared native Contract/game presenter.
-//! A native executable and lazily loaded GPU DLL; no browser or dev server.
+//! A native executable with two DLLs it loads when first needed, the GPU
+//! module and an iframe's web view (`web.rs`); no dev server.
 #![deny(unsafe_code)]
 #![deny(missing_docs)]
 
@@ -12,11 +13,12 @@ mod accessibility_model;
 mod appearance;
 #[cfg(windows)]
 mod caret;
-#[cfg(windows)]
+#[cfg(any(windows, test))]
 mod clicks;
 pub mod clipboard;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod desktop;
+pub mod desktop_accessibility;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod displays;
 #[cfg(windows)]
@@ -46,6 +48,9 @@ mod pad_poll;
 mod pads;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod placement;
+#[cfg(any(windows, test))]
+#[cfg_attr(windows, allow(unsafe_code))]
+mod pointing;
 #[cfg(windows)]
 mod probe;
 pub mod screen_capture;
@@ -60,6 +65,8 @@ mod touch;
 mod tray;
 #[cfg(windows)]
 mod url;
+#[cfg(windows)]
+mod web;
 #[cfg(any(windows, test))]
 mod wheel;
 #[cfg(windows)]
@@ -67,6 +74,12 @@ mod window;
 #[cfg(all(test, not(windows)))]
 #[path = "window/agent.rs"]
 mod window_agent;
+#[cfg(all(test, not(windows)))]
+#[path = "window/bounds.rs"]
+mod window_bounds;
+#[cfg(all(test, not(windows)))]
+#[path = "window/wake.rs"]
+mod window_wake;
 
 #[cfg(windows)]
 fn shell_path(path: &std::path::Path) -> windows::core::Result<windows::core::HSTRING> {
@@ -118,30 +131,33 @@ impl Default for Window {
 #[cfg(windows)]
 pub use windows;
 
-/// Run a Windows app with its display name, window, baked plan and product identity,
-/// as a development build: it links the headless driver and every transport.
-/// A production shell calls [`run_baked`] with the constants its bake wrote.
+/// Run a Windows app with its display name, window, baked plan, product identity
+/// and bake-selected services, as a development build: it links the headless
+/// driver and every transport. A production shell calls [`run_baked`] with the
+/// constants its bake wrote.
 pub fn run<D: exact_runner::DataSource + Default + 'static>(
     name: &str,
     window: Window,
     plan: &[u8],
     compat: &str,
+    services: Services,
 ) -> i32 {
-    run_composed::<D>(name, window, plan, compat, Default::default())
+    run_composed::<D>(name, window, plan, compat, Default::default(), services)
 }
 
-/// [`run`] with what the app's build composed: its hatches and its
-/// packages' Windows implementations (`exact_painted::package`, LLP 1133.022
-/// D10 item 5). The host owns an 8 MiB thread for the window, runner and
-/// package calls; the caller waits until it exits.
+/// [`run`] with what the app's build composed: its hatches, its packages'
+/// Windows implementations (`exact_painted::package`, LLP 1133.022 D10 item 5),
+/// and the services its bake selected. The host owns an 8 MiB thread for the
+/// window, runner and package calls; the caller waits until it exits.
 pub fn run_composed<D: exact_runner::DataSource + Default + 'static>(
     name: &str,
     window: Window,
     plan: &[u8],
     compat: &str,
     composed: exact_painted::Composed,
+    services: Services,
 ) -> i32 {
-    run_baked::<D, true>(name, window, plan, compat, composed, Services::default())
+    run_baked::<D, true>(name, window, plan, compat, composed, services)
 }
 
 pub use exact_painted::{app::Services, executor::Executor};
@@ -211,12 +227,13 @@ pub fn run_with_hatches<
     plan: &[u8],
     compat: &str,
     words: &'static [&'static str],
+    services: Services,
 ) -> i32 {
     let composed = exact_painted::Composed {
         hatches: Some(exact_painted::hatches::install::<H>(words)),
         ..Default::default()
     };
-    run_composed::<D>(name, window, plan, compat, composed)
+    run_composed::<D>(name, window, plan, compat, composed, services)
 }
 
 #[cfg(not(windows))]

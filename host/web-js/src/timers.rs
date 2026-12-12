@@ -32,22 +32,19 @@ pub(super) fn task(
     uses: &mut code::Uses,
 ) -> Result<String, String> {
     let t = &plan.timers[i];
+    debug_assert!(!t.computed_delay || (t.gated || t.keyed));
     let name = serde_json::to_string(plan.str(t.name)).unwrap();
     let mut args = Vec::new();
     if code::touches_rows(plan, plan.code(plan.actions[t.action.0 as usize].body)) {
         args.push(scope.rows.clone().unwrap_or_else(|| "{}".into()));
     }
-    for a in t.args.iter() {
-        let before = uses.metered;
+    for (k, a) in t.args.iter().enumerate() {
         args.push(code::expression(
             plan,
             plan.code(plan.arg(a).expr),
-            scope,
+            &code::evaluation(scope, format!("task {name} argument {}", k + 1), false),
             uses,
         )?);
-        if uses.metered != before {
-            uses.commit_trap = true;
-        }
     }
     let action = if args.is_empty() {
         format!("a_{}", t.action.0)
@@ -84,8 +81,21 @@ pub(super) fn task(
         } else {
             "null"
         };
+        let delay = if t.computed_delay {
+            format!(
+                ",()=>{}",
+                code::expression(
+                    plan,
+                    plan.code(t.delay),
+                    &code::evaluation(scope, format!("task {name} delay"), false),
+                    uses,
+                )?
+            )
+        } else {
+            String::new()
+        };
         return Ok(format!(
-            "{gated}({},{action},{},{},()=>{gate},{key},{name},{},{},{},{},{i},{path});",
+            "{gated}({},{action},{},{},()=>{gate},{key},{name},{},{},{},{},{i},{path}{delay});",
             t.interval_ms,
             t.once as u8,
             t.frame as u8,
@@ -237,4 +247,101 @@ pub(super) fn sequences(em: &mut Em<'_>, body: &mut String) -> Result<(), String
         let _ = write!(body, "$sequence([{}]);", entries.join(","));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn computed_after_delay_emits_delay_thunk_for_root_and_child_tasks() {
+        let sse = contract::compile(
+            "shape LiveEvents\n  reconnectDelayMs: number\n  reconnectAttempt: number\ncomponent App\n  state liveEvents = LiveEvents(reconnectDelayMs=250, reconnectAttempt=1)\n  action reconnectLiveEvents\n    liveEvents = LiveEvents(liveEvents, reconnectAttempt=liveEvents.reconnectAttempt + 1)\n  task sseRetry when liveEvents.reconnectDelayMs > 0 key=liveEvents.reconnectAttempt\n    after(liveEvents.reconnectDelayMs, reconnectLiveEvents)\n  view\n    text `${liveEvents.reconnectAttempt}`\n",
+        )
+        .unwrap();
+        let emitted = crate::emit::emit(&sse, false, false).expect("C1 SSE retry emits");
+        assert!(
+            emitted.js.contains(r#""sseRetry",0,0,0,0,0,null,()=>"#),
+            "expected delay thunk on gated(): {}",
+            emitted.js
+        );
+
+        let metered = contract::compile(
+            "component App\n  state on = false\n  state n = 10\n  action tick\n    on = false\n  task retry when on\n    after(range(n).length, tick)\n  view\n    text `${n}`\n",
+        )
+        .unwrap();
+        let emitted = crate::emit::emit(&metered, false, false).expect("metered delay emits");
+        assert!(
+            emitted.names.contains("export const commitTraps=true;"),
+            "metered delay must enable commit-trap reporting: {}",
+            emitted.names
+        );
+
+        // Child prop, inject, and derive computed delays emit delay thunks even when
+        // they substitute to a numeric literal (`500`).
+        for (label, source) in [
+            (
+                "child dynamic prop",
+                "component App\n  state show = true\n  state delay = 250\n  view\n    column\n      if show\n        Retry(delay=delay)\ncomponent Retry\n  props\n    delay: number\n  state n = 0\n  action tick\n    n = n + 1\n  task childRetry when true\n    after(delay, tick)\n  view\n    text `${n}`\n",
+            ),
+            (
+                "prop literal",
+                "component App\n  view\n    Retry(delay=500)\ncomponent Retry\n  props\n    delay: number\n  state n = 0\n  action tick\n    n = n + 1\n  task childRetry when true\n    after(delay, tick)\n  view\n    text `${n}`\n",
+            ),
+            (
+                "inject literal",
+                "component App\n  provide\n    delay = 500\n  view\n    Retry()\ncomponent Retry\n  inject\n    delay: number\n  state n = 0\n  action tick\n    n = n + 1\n  task childRetry when true\n    after(delay, tick)\n  view\n    text `${n}`\n",
+            ),
+            (
+                "child derive literal",
+                "component App\n  view\n    Retry()\ncomponent Retry\n  derive delay = 500\n  state n = 0\n  action tick\n    n = n + 1\n  task childRetry when true\n    after(delay, tick)\n  view\n    text `${n}`\n",
+            ),
+        ] {
+            let plan = contract::compile(source).expect(label);
+            let out = crate::emit::emit(&plan, false, false).expect(label);
+            assert!(
+                out.js.contains(",()=>"),
+                "{label}: expected delay thunk in emitted JS: {}",
+                out.js
+            );
+        }
+    }
+
+    #[test]
+    fn metered_timer_argument_wraps_in_evaluation_label() {
+        let metered = contract::compile(
+            "component App\n  view\n    Clock(value=range(100000).length)\ncomponent Clock\n  props\n    value: number\n  state seen = 0\n  action tick\n    seen = value\n  task beat mount\n    every(100, tick)\n  view\n    text `${seen}`\n",
+        )
+        .unwrap();
+        let out = crate::emit::emit(&metered, false, false).unwrap();
+        let task_name = serde_json::to_string(metered.str(metered.timers[0].name)).unwrap();
+        let expected = format!(
+            "$E($e,{},0)",
+            serde_json::to_string(&format!("task {task_name} argument 1")).unwrap()
+        );
+        assert!(
+            out.js.contains(&expected),
+            "expected {expected} on metered timer arg: {}",
+            out.js
+        );
+        assert!(
+            out.names.contains("export const commitTraps=true;"),
+            "{}",
+            out.names
+        );
+
+        let unmetered = contract::compile(
+            "component App\n  view\n    Clock(value=42)\ncomponent Clock\n  props\n    value: number\n  state seen = 0\n  action tick\n    seen = value\n  task beat mount\n    every(100, tick)\n  view\n    text `${seen}`\n",
+        )
+        .unwrap();
+        let out = crate::emit::emit(&unmetered, false, false).unwrap();
+        assert!(
+            !out.js.contains("$E("),
+            "unmetered timer arg should not emit $E: {}",
+            out.js
+        );
+        assert!(
+            out.names.contains("export const commitTraps=false;"),
+            "{}",
+            out.names
+        );
+    }
 }

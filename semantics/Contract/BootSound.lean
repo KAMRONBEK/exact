@@ -2,7 +2,7 @@
 Boot fails only legitimately.
 
 Boot initializes the root slots (each in the scope of the slots before it,
-`rootScope`), starts the timers (each interval a literal), settles (the
+`rootScope`), starts the timers (each non-computed interval a literal), settles (the
 derives and resources read no lifted slot, `settleScope`, so not the late
 slots that still hold `()`), initializes the late slots (each against the
 settled values and the late slots before it, `lateScope`) and renders. Each
@@ -215,9 +215,24 @@ theorem startTimers_good {p : Program} (hp : WellTyped p) (slots : List (String 
   refine mapM_goodW fun t ht => ?_
   split
   · simp [pure, Except.pure, GoodW]
-  · obtain ⟨b, hb⟩ := hp.taskLiterals t ht
-    rw [hb, show fuel = (fuel - 1) + 1 from rfl]
-    simp [eval, Value.asNum, bind, Except.bind, pure, Except.pure, GoodW]
+  · split
+    · simp [pure, Except.pure, GoodW]
+    · next hnot =>
+      obtain ⟨ms, hlit, -⟩ := hp.taskLiterals t ht (Bool.eq_false_iff.mpr hnot)
+      cases hms : t.ms with
+      | num b =>
+        rw [show fuel = (fuel - 1) + 1 from rfl]
+        simp [eval, Value.asNum, bind, Except.bind, pure, Except.pure, GoodW]
+      | unary op e =>
+        cases op with
+        | neg =>
+          cases e with
+          | num b =>
+            rw [show fuel = (fuel - 2) + 1 + 1 from rfl]
+            simp [eval, Value.asNum, bind, Except.bind, pure, Except.pure, GoodW]
+          | _ => simp [hms, Expr.numLiteral?] at hlit
+        | not => simp [hms, Expr.numLiteral?] at hlit
+      | _ => simp [hms, Expr.numLiteral?] at hlit
 
 /-! ## The late initializers -/
 
@@ -338,8 +353,8 @@ theorem boot_sound {p : Program} (hp : WellTyped p) (o : Oracle) : OutcomeOK (bo
   next timers ht =>
   split
   · next e he =>
-    exact ofW (settle_strict (o := o) (now := 0) (prev := {}) (force := []) N.resources
-      (settleEnvOK hp (hpres.of _) fun x v hv hx =>
+    exact ofW (settle_strict (o := o) (now := 0) (prev := {}) (force := []) (lateReady := false) N.resources
+      (settleEnvOK_early hp (hpres.of _) fun x v hv hx =>
         (hb x v hv).valTy hp fun hm => by simp [lateNames_lifted hm] at hx) SettledOK.empty) he
   next st hst =>
   have hok := settle_settledOK N.resources SettledOK.empty hst
@@ -352,15 +367,17 @@ theorem boot_sound {p : Program} (hp : WellTyped p) (o : Oracle) : OutcomeOK (bo
   obtain ⟨hs, hkeys⟩ := hl
   have htimers : TimersOK p timers := by
     intro tm htm
-    obtain ⟨t, htk, ha, hg, hk, ho⟩ := startTimers_tasks ht tm htm
-    refine ⟨by rw [ha]; exact (hp.taskActions t htk).imp fun _ h => h.1, ?_⟩
-    rw [hg, hk, ho]; exact hp.taskGates t htk
+    obtain ⟨t, htk, ha, hg, hk, ho, hd⟩ := startTimers_tasks ht tm htm
+    refine ⟨by rw [ha]; exact (hp.taskActions t htk).imp fun _ h => h.1, fun ho' => ?_⟩
+    rw [ho] at ho'
+    exact ⟨by rw [hg, hk]; exact hp.taskGates t htk ho',
+      fun d hde => by rw [hd d hde]; exact hp.tasks t htk ho'⟩
   -- A late resource's settlement, once the late slots exist (LLP 1035.005.004 D2).
   split
   · next e he =>
     split at he
     · exact ofW (settle_strict (o := o) (now := 0) (prev := st) (force := []) (lateReady := true) N.resources
-        (settleEnvOK hp ((hpres.of_keys hkeys).of _) fun _ _ hx _ => hs.valTy hp hx) hok) he
+        (settleEnvOK hp (hpres.of_keys hkeys) hs) hok) he
     · cases he
   next st₂ hst₂ =>
   have hst₂' : SettledOK p st₂ ∧ Complete p st₂ := by

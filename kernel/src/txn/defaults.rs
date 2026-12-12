@@ -117,6 +117,33 @@ pub(super) fn changed(
         crate::segmented::detached_keyed(arena, layout, slot);
     }
     let after = arena.default_context(slot);
+    apply_changed(arena, layout, slot, before, after, touched, receipt);
+}
+
+pub(super) fn changed_with_after(
+    arena: &mut NodeArena,
+    layout: &mut dyn LayoutMirror,
+    slot: u32,
+    before: DefaultContext,
+    after: DefaultContext,
+    touched: &mut Vec<NodeKey>,
+    receipt: &mut CommitReceipt,
+) {
+    if arena.parent(slot).is_none() && !arena.is_root(slot) {
+        crate::segmented::detached_keyed(arena, layout, slot);
+    }
+    apply_changed(arena, layout, slot, before, after, touched, receipt);
+}
+
+fn apply_changed(
+    arena: &mut NodeArena,
+    layout: &mut dyn LayoutMirror,
+    slot: u32,
+    before: DefaultContext,
+    after: DefaultContext,
+    touched: &mut Vec<NodeKey>,
+    receipt: &mut CommitReceipt,
+) {
     // Whether a symbol image draws in its colour (LLP 1121 stage 9 B) can
     // change with the colour equal: its images are sent again.
     if before.ink_said != after.ink_said {
@@ -155,7 +182,7 @@ pub(super) fn changed(
         rows = rows.union(NodeArena::segmented_rows());
     }
     if !rows.is_empty() {
-        style_changed(arena, layout, slot, rows, receipt);
+        style_changed(arena, layout, slot, rows, touched, receipt);
         propagate_inherited(arena, layout, slot, rows, touched, receipt);
     }
     // A source can change a descendant's text style with equal values here.
@@ -165,7 +192,7 @@ pub(super) fn changed(
         .union(after.said_style.minus(before.said_style));
     propagate_inherited(arena, layout, slot, said.minus(rows), touched, receipt);
     if before.native_tab != after.native_tab {
-        control_env_changed(arena, layout, slot);
+        control_env_changed(arena, layout, slot, touched, receipt);
         receipt.layout_invalidated = true;
     }
     if before.mac_menu != after.mac_menu {

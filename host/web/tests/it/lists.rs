@@ -405,3 +405,24 @@ fn virtualized_list_positions_follow_the_row_role() {
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
+
+#[test]
+fn authored_set_numbers_render_in_web_document() {
+    let html = super::document::document(
+        r#"
+component Repro
+  view
+    column role="listbox" aria-label="Fruits"
+      text "Apple" role="option" aria-selected=false aria-posinset=5 aria-setsize=100
+      text "Pear" role="option" aria-setsize=-1
+"#,
+    );
+    assert!(
+        html.contains(r#"aria-posinset="5""#) && html.contains(r#"aria-setsize="100""#),
+        "expected authored position and size in web document: {html}"
+    );
+    assert!(
+        html.contains(r#"aria-setsize="-1""#),
+        "expected unknown -1 size in web document: {html}"
+    );
+}

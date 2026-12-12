@@ -231,9 +231,14 @@ impl<D: DataSource + Default> CanvasHost<D> {
             // Launch modules' services send what they hold (`modules/observe`), as on Apple.
             crate::journal::record("background", Default::default());
         }
-        self.force |= self
-            .p
-            .page_execution(hidden, eligible, super::agent::seekable());
+        let seekable = super::agent::seekable();
+        self.force |= if !hidden && was {
+            let now = self.now();
+            self.p
+                .person_changed(now, |p| p.page_execution(hidden, eligible, seekable))
+        } else {
+            self.p.page_execution(hidden, eligible, seekable)
+        };
     }
 
     /// Whether the data module is active (`Native.dataActive`): 1, 0 while
@@ -372,10 +377,14 @@ impl<D: DataSource + Default> CanvasHost<D> {
         self.p.bind_pictures();
     }
 
-    /// A package's picture for request `id` (`Native.picture`): its pixels,
-    /// or the implementation's error.
-    pub fn picture_answer(&mut self, id: u32, answer: Result<tiny_skia::Pixmap, String>) {
-        self.force |= self.p.picture_answered(id, answer);
+    /// A package's picture for request `id` (`Native.picture`): its pixels and
+    /// optional natural dimensions, or the implementation's error.
+    pub fn picture_answer(
+        &mut self,
+        id: u32,
+        answer: Result<crate::image::PackagePicture, String>,
+    ) {
+        self.force |= self.p.picture_answered_sized(id, answer);
     }
 
     /// An extension announced picture `source` changed or revoked it

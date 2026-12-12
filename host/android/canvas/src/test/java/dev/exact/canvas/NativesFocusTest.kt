@@ -357,7 +357,7 @@ class NativesFocusTest {
         stream.rewind()
         try {
             natives.ensure(1, 0, 0, 0, audio.toString(), 0)
-            owner.queue.add(Owner.Pub(1, stream.asIntBuffer(), false, 0, 0, null, null, null, null))
+            owner.queue.add(Owner.Pub(1, stream.asIntBuffer(), false, 0, 0, 1f, null, null, null, null))
             reader.running(false, host = false)
             natives.stopMedia()
             reader.onPublished()

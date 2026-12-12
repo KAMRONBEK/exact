@@ -3,11 +3,9 @@
 use super::*;
 
 impl Painter {
-    pub(super) fn warp_extent(&self) -> crate::placement::RasterExtent {
-        self.backend.raster_extent().unwrap_or_else(|| {
-            let pixels = |points: f32| (points * self.scale).round() as u32;
-            ((0., 0.), (pixels(self.viewport.0), pixels(self.viewport.1)))
-        })
+    /// Where a warp or a picture lands: the backend's backing, else the window.
+    pub(super) fn pixel_space(&self) -> crate::placement::PixelSpace {
+        pixel_space(self.backend.as_ref(), self.viewport, self.scale)
     }
 
     pub(super) fn placed(
@@ -55,6 +53,7 @@ impl Painter {
         }
         let mut painter = self.apart(walk.scene.kernel, f.width, f.height);
         painter.placements.remove(&id);
+        painter.stage.skip.retain(|root| *root != id);
         painter.apart_pass_roots.retain(|root| *root != id);
         let mut child_walk = walk.apart();
         painter.node(
@@ -68,12 +67,12 @@ impl Painter {
         self.gather(walk.scene.kernel, &mut painter);
         if let Ok(source) = painter.backend.finish() {
             if let Some((pixels, rect)) =
-                placement::warp_clipped(&source, h, clip_depth, self.scale, self.warp_extent())
+                placement::warp_clipped(&source, h, clip_depth, self.scale, self.pixel_space())
             {
                 if opacity < 1. {
                     self.backend.push_opacity(opacity);
                 }
-                self.backend.surface_image(Arc::new(pixels), rect);
+                self.backend.backing_image(Arc::new(pixels), rect);
                 if opacity < 1. {
                     self.backend.pop_opacity();
                 }
@@ -99,6 +98,21 @@ impl Painter {
         }
         true
     }
+}
+
+/// [`Painter::pixel_space`] for `backend`, whose frame is `viewport` at `scale`.
+pub(super) fn pixel_space(
+    backend: &dyn Backend,
+    viewport: (f32, f32),
+    scale: f32,
+) -> crate::placement::PixelSpace {
+    backend.pixel_space().unwrap_or_else(|| {
+        let pixels = |points: f32| (points * scale).round() as u32;
+        (
+            Transform::identity(),
+            (pixels(viewport.0), pixels(viewport.1)),
+        )
+    })
 }
 
 #[cfg(test)]
@@ -144,7 +158,7 @@ mod tests {
             roots: &kernel.roots(),
             hidden: &|_| false,
             presented: &|_| Presented::IDENTITY,
-            scaled_presented: &Default::default(),
+            transformed_presented: &Default::default(),
             paths: &|_| None,
             filters: &|_| None,
             clips: &|_| None,
@@ -249,7 +263,7 @@ mod tests {
             roots: &kernel.roots(),
             hidden: &|_| false,
             presented: &|_| Presented::IDENTITY,
-            scaled_presented: &Default::default(),
+            transformed_presented: &Default::default(),
             paths: &|_| None,
             filters: &|_| None,
             clips: &|_| None,

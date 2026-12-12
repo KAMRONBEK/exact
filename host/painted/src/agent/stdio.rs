@@ -32,7 +32,7 @@ pub fn handle_for_window_at_native_scale<D: DataSource + Default>(
     native_scale: f32,
 ) -> String {
     debug_assert!(native_scale.is_finite() && native_scale > 0.0);
-    let op = field_str(line, "op");
+    let op = carrier_op(line);
     if op.as_deref() == Some("prefer") {
         let request: serde_json::Value = serde_json::from_str(line).unwrap_or_default();
         let value = &request["page"]["display-scale"];
@@ -107,14 +107,23 @@ fn handle_request<D: DataSource + Default>(
     }
     let reply = answer(p, line);
     p.sync_surfaces();
-    let reply = p.merge_surfaces(line, reply);
+    let reply = if exact_runner::agent::source_hold_refusal(line).is_some() {
+        reply
+    } else {
+        p.merge_surfaces(line, reply)
+    };
     p.sync_surfaces();
-    let reply = p
-        .surfaces
-        .error
-        .take()
-        .map_or(reply, |e| refusal("gpu", &e).to_string());
+    let reply = match p.surfaces.error.take() {
+        Some(e) => with_surface_error(reply, &e),
+        None => reply,
+    };
     p.run_commands(D::default);
+    // A frame follows the tree this command left, and its new picture is
+    // painted below.
+    #[cfg(target_os = "linux")]
+    p.web_turn(true);
+    #[cfg(not(target_os = "linux"))]
+    p.refuse_web_frames();
     let reply = p.settle_scroll_commands(line, reply);
     // The moments this command's commits caused, after them and before its picture.
     p.hatch_moments();
@@ -127,6 +136,12 @@ fn handle_request<D: DataSource + Default>(
     }
     p.first_pixel();
     tagged(p, line, reply)
+}
+
+/// The `op` this carrier reads before answering, which is none for a source
+/// hold or release: those are answered as every carrier reads them.
+pub fn carrier_op(line: &str) -> Option<String> {
+    field_str(line, "op").filter(|_| exact_runner::agent::source_hold_refusal(line).is_none())
 }
 
 /// Hand each request line to `serve` until stdin closes or `serve` says to
@@ -149,10 +164,22 @@ pub(super) fn each_request<D: DataSource + Default>(
                 return;
             }
         }
-        let Some([input, replies, pictures]) = wait([0, p.executor_fd(), p.image_fd()]) else {
+        // The frames follow the tree before the loop waits, after whatever
+        // a request or a wake committed.
+        #[cfg(target_os = "linux")]
+        p.web_turn(true);
+        #[cfg(not(target_os = "linux"))]
+        p.refuse_web_frames();
+        #[cfg(target_os = "linux")]
+        let web = p.web_wake_fd().unwrap_or(-1);
+        #[cfg(not(target_os = "linux"))]
+        let web = -1;
+        let Some([input, replies, pictures, frames]) =
+            wait([0, p.executor_fd(), p.image_fd(), web])
+        else {
             return;
         };
-        if replies || pictures {
+        if replies || pictures || frames {
             arrived(p);
         }
         if input {
@@ -183,7 +210,8 @@ pub(super) fn each_request<D: DataSource + Default>(
 }
 
 /// What a wake brings between requests: replies into the runner, the
-/// commands their commits asked for, and loaded pictures' sizes. The
+/// commands their commits asked for, loaded pictures' sizes, and what a web
+/// engine's frames told. The
 /// picture itself is painted at the next request, which is presentation in
 /// the headless carrier.
 #[cfg(unix)]
@@ -197,11 +225,12 @@ fn arrived<D: DataSource + Default>(p: &mut Presenter<D>) {
     p.poll_images();
 }
 
-/// Which of stdin, the executor and the image workers is readable; `None`
-/// when polling fails. A signal that interrupts the poll is a turn with none.
+/// Which of stdin, the executor, the image workers and the web engine (a
+/// negative descriptor where there is none) is readable; `None` when
+/// polling fails. A signal that interrupts the poll is a turn with none.
 #[cfg(unix)]
 #[allow(unsafe_code)] // poll through libc
-fn wait(fds: [i32; 3]) -> Option<[bool; 3]> {
+fn wait(fds: [i32; 4]) -> Option<[bool; 4]> {
     let mut pfds = fds.map(|fd| libc::pollfd {
         fd,
         events: libc::POLLIN,
@@ -212,9 +241,27 @@ fn wait(fds: [i32; 3]) -> Option<[bool; 3]> {
     let result = unsafe { libc::poll(pfds.as_mut_ptr(), pfds.len() as libc::nfds_t, -1) };
     if result < 0 {
         return (std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted)
-            .then_some([false; 3]);
+            .then_some([false; 4]);
     }
     // A closed stdin is readable: its read answers 0 and ends the loop.
     let ready = libc::POLLIN | libc::POLLHUP | libc::POLLERR;
     Some(pfds.map(|fd| fd.revents & ready != 0))
+}
+
+/// `reply` with the surface error `e` the turn's sync left: a reply that is a refusal of its own
+/// keeps it, with `e` after it unless it names `e` already; any other reply is refused by `e`.
+fn with_surface_error(reply: String, e: &str) -> String {
+    let mut r: serde_json::Value = serde_json::from_str(&reply).unwrap_or_default();
+    let Some(own) = r["error"].as_str() else {
+        return refusal("gpu", e).to_string();
+    };
+    if own.contains(e) {
+        return reply;
+    }
+    let joined = serde_json::Value::from(format!("{own}; gpu: {e}"));
+    if r["refused"]["message"].is_string() {
+        r["refused"]["message"] = joined.clone();
+    }
+    r["error"] = joined;
+    r.to_string()
 }

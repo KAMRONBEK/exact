@@ -58,19 +58,24 @@ const pathOf = (url) => url.split(/[?#]/)[0];
 /** Whether `next` holds another page than an entry at `url`. */
 const anotherPage = (url, next) => pathOf(url) !== pathOf(next);
 
+/** Whether `record`, at `url` now, shows a page not yet displayed in that entry: replaced while covered (`unshown`) or
+ * replaced at another path with the navigation back (`replace(back(r), u)`). */
+export const firstDisplay = (record, url) => !!record && (!!record.unshown || anotherPage(record.url, url));
+
 /** Entry `at`, at `url`, is written again at `next`: one at another path is a new page, which goes back to no place
- * of the old one's. */
+ * of the old one's. Returns whether the path changed. */
 export function restamped(places, at, url, next) {
-  if (anotherPage(url, next)) places?.renewed(at, at);
+  if (!anotherPage(url, next)) return false;
+  places?.renewed(at, at);
+  return true;
 }
 
-/** The history has come back to entry `j`, `record` as this document wrote it, now at `url`, by a Back or Forward whose
- * tree update has run (`now`) or by the app's own `back`, whose echo comes later: the page goes back to its place there,
- * or, where `url` holds another page than the entry did, as a navigation that replaced it with the Back
- * (`replace(back(r), u)`), stays where its app has put it. An entry this document has not written, such as one a reload
- * left ahead of it, is the browser's to place. */
-export function landed(places, record, j, url, now) {
-  if (!record) return places?.arrived(j);
-  if (anotherPage(record.url, url)) places?.replaced(j, now);
+/** The history has come back to entry `j`, `record` as this document wrote it, now at `url` on visit `id`, by a Back
+ * or Forward whose tree update has run (`now`) or by the app's own `back`, whose echo comes later: the page goes back
+ * to its place there, or, where `url` holds another page than the entry did, as a navigation that replaced it with the
+ * Back (`replace(back(r), u)`) or while it was covered (`push(replace(r, u), ...)`), stays where its app has put it.
+ * An entry this document has not written, such as one a reload left ahead of it, is the browser's to place. */
+export function landed(places, record, j, url, now, id) {
+  if (firstDisplay(record, url)) places?.replaced(j, now, id);
   else places?.arrived(j);
 }

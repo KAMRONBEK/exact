@@ -56,14 +56,13 @@ final class SplitIOSTests: XCTestCase {
 
     /// `fixture` booted in a window of `size` at the size class `width`
     /// (compact collapses the split, regular expands it); `link` starts the
-    /// launch; `ownerLayout` lays it out as LLP 1123's stage 5 does.
+    /// launch.
     func boot(_ fixture: String = "SPLIT_BACK", size: CGSize = CGSize(width: 402, height: 874),
-                      width: UIUserInterfaceSizeClass = .compact, mounted: Bool = true, link: String? = nil,
-                      ownerLayout: Bool = false) throws -> ExactSession {
+                      width: UIUserInterfaceSizeClass = .compact, mounted: Bool = true, link: String? = nil) throws -> ExactSession {
         if ExactEnv.authoredChrome { throw XCTSkip("under the agent's chrome the stack is not split") }
         let plan = try fixturePlan(fixture)
         ExactGroupedLists.install() // split-back's list is a grouped list
-        let session = ExactApp.shared.makeSession(label: "split-\(UUID().uuidString)", ownerLayout: ownerLayout)
+        let session = ExactApp.shared.makeSession(label: "split-\(UUID().uuidString)")
         self.session = session
         let view = ExactView(session: session), host = UIViewController()
         let scene = UIApplication.shared.connectedScenes.first as? UIWindowScene
@@ -725,26 +724,6 @@ final class SplitIOSTests: XCTestCase {
         until("back at the list") { split.shown.count == 1 && !has(session, "book-b") && !agent.nativeInFlight() }
     }
 
-    /// A split's sidebar over its detail is a side UIKit gives the detail's route, which the route's scroller runs under
-    /// as a hand-built detail's scroll view does (LLP 1188 D2, `platformSides`); what an app adds to a controller's safe
-    /// area is not.
-    func testTheSidebarOverTheDetailIsASideUIKitGivesTheDetail() throws {
-        let session = try boot(size: CGSize(width: 1100, height: 800), width: .regular)
-        let agent = Agent(session: session)
-        let split = try split(session)
-        until("expanded") { !split.controller.isCollapsed && !agent.nativeInFlight() }
-        try tap(session, "row-a")
-        until("book a is the detail") { split.shown.count == 2 && has(session, "book-a") && !agent.nativeInFlight() }
-        let route = try XCTUnwrap(split.detailRoutes.last as? RouteController)
-        let overlap = route.view.safeAreaInsets.left
-        try XCTSkipIf(overlap < 1, "the sidebar sits beside the detail here, not over it")
-        XCTAssertEqual(session.presenter.platformSides(of: route.node)?.left ?? 0, overlap, accuracy: 0.5)
-        route.additionalSafeAreaInsets.left = 10
-        route.view.layoutIfNeeded()
-        XCTAssertEqual(session.presenter.platformSides(of: route.node)?.left ?? 0, overlap, accuracy: 0.5, "what an app adds is not UIKit's")
-        route.additionalSafeAreaInsets.left = 0
-    }
-
     /// A detail no row brought, one the app opened at its location as a
     /// launch there does, selects the row the app marks current
     /// (`aria-current`); a base a press row brought selects that row (LLP
@@ -1008,7 +987,7 @@ final class SplitIOSTests: XCTestCase {
         ExactSession.startLocation = "/book/a"
         defer { ExactSession.startLocation = was }
         let session = try boot()
-        XCTAssertTrue(session.openedAtStartLocation)
+        XCTAssertEqual(session.openedAt, .start)
         let split = try split(session), agent = Agent(session: session), window = try XCTUnwrap(self.window)
         until("collapsed") { split.controller.isCollapsed && !agent.nativeInFlight() }
         XCTAssertFalse(split.nested, "the list on top")
@@ -1020,21 +999,38 @@ final class SplitIOSTests: XCTestCase {
         }
         window.traitOverrides.horizontalSizeClass = .compact
         until("folded with the book on top") { split.controller.isCollapsed && split.nested && !agent.nativeInFlight() }
-        split.startDetailUnchosen = true
+        split.launchTop = .primary
         XCTAssertEqual(split.splitViewController(split.controller, topColumnForCollapsingToProposedTopColumn: .secondary), .primary)
         XCTAssertEqual(split.splitViewController(split.controller, topColumnForCollapsingToProposedTopColumn: .secondary), .secondary)
     }
 
+    /// A launch the app's `launch=` named (LLP 1038 D5) opens there as a
+    /// link's does, over the manifest's start location: on a folded phone the
+    /// book is on top from the first frame, not kept behind the list.
+    func testALaunchTheAppNamedShowsItsPlaceWhenFolded() throws {
+        let was = ExactSession.startLocation
+        ExactSession.startLocation = "/book/b"
+        defer { ExactSession.startLocation = was }
+        let session = try boot("SPLIT_LAUNCH")
+        XCTAssertEqual(session.openedAt, .named)
+        let split = try split(session), agent = Agent(session: session)
+        until("collapsed") { split.controller.isCollapsed && !agent.nativeInFlight() }
+        XCTAssertTrue(split.nested, "the book on top")
+        XCTAssertTrue(has(session, "book-a") && !has(session, "book-b"))
+    }
+
     /// A launch a link started opens where the link goes, which is no start
-    /// location, whatever the manifest's start location is.
+    /// location, whatever the manifest's start location is: on a folded phone
+    /// the book is on top, as the link's reveal owes (LLP 1127 D14).
     func testALaunchALinkStartedIsNotTheStartLocations() throws {
         let was = ExactSession.startLocation
         ExactSession.startLocation = "/book/b"
         defer { ExactSession.startLocation = was }
         let session = try boot(link: "/book/a")
-        XCTAssertFalse(session.openedAtStartLocation)
-        let split = try split(session)
-        XCTAssertFalse(split.startDetailUnchosen)
+        XCTAssertEqual(session.openedAt, .named)
+        let split = try split(session), agent = Agent(session: session)
+        until("collapsed") { split.controller.isCollapsed && !agent.nativeInFlight() }
+        XCTAssertTrue(split.nested, "the book on top")
         XCTAssertTrue(has(session, "book-a") && !has(session, "book-b"))
     }
 

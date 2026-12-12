@@ -49,40 +49,16 @@ fn a_moved_declaration_reads_its_new_parents() {
 }
 
 #[test]
-fn a_capture_follows_an_override_above_it() {
-    // 2 an owner (inset 100); 3 overrides its top; 4 captures it; 5 pads by
-    // the capture; 6 in 5
-    let mut ops = create(1..=6);
-    ops.push(style(3, &[(StyleId::LocalInsetTop, "40")]));
-    ops.push(style(
-        4,
-        &[(PROPERTIES, "--top: var(--exact-safe-area-inset-top)")],
-    ));
-    ops.push(style(5, &[(TOP, "var(--top)")]));
-    ops.push(style(6, &[(StyleId::Height, "10")]));
-    ops.extend([
-        children(1, &[2]),
-        children(2, &[3]),
-        children(3, &[4]),
-        children(4, &[5]),
-        children(5, &[6]),
-    ]);
-    let mut k = kernel(ops);
-    k.set_local_insets(2, Some([100.0, 0.0, 0.0, 0.0])).unwrap();
-    assert_eq!(y(&mut k, 6), 40.0);
-    k.apply(0, 2, &[style(3, &[(StyleId::LocalInsetTop, "25")])])
-        .unwrap();
-    assert_eq!(y(&mut k, 6), 25.0);
-}
-
-#[test]
 fn an_inset_reaches_a_reader_through_a_declaration_below_its_capture() {
-    // 2 an owner that captures its top; 3 declares twice the capture; 4
-    // pads by that; 5 in 4
+    // 2 an owner that ignores the container and captures its top; 3 declares twice the capture;
+    // 4 pads by that; 5 in 4
     let mut ops = create(1..=5);
     ops.push(style(
         2,
-        &[(PROPERTIES, "--top: var(--exact-safe-area-inset-top)")],
+        &[
+            (StyleId::SafeAreaIgnore, "container"),
+            (PROPERTIES, "--top: var(--exact-safe-area-inset-top)"),
+        ],
     ));
     ops.push(style(3, &[(PROPERTIES, "--twice: calc(var(--top) * 2)")]));
     ops.push(style(4, &[(TOP, "var(--twice)")]));
@@ -94,11 +70,20 @@ fn an_inset_reaches_a_reader_through_a_declaration_below_its_capture() {
         children(4, &[5]),
     ]);
     let mut k = kernel(ops);
-    k.set_local_insets(2, Some([10.0, 0.0, 0.0, 0.0])).unwrap();
+    let block = crate::HostBlock {
+        tactic: Default::default(),
+        width: crate::BlockAxis::Is(390.0),
+        height: crate::BlockAxis::Is(844.0),
+    };
+    k.set_host_block(2, Some(block)).unwrap();
+    k.set_owner_band(2, Some([10.0, 0.0, 0.0, 0.0]), &[])
+        .unwrap();
     assert_eq!(y(&mut k, 5), 20.0);
-    assert!(k.set_local_insets(2, Some([15.0, 0.0, 0.0, 0.0])).unwrap());
+    assert!(k
+        .set_owner_band(2, Some([15.0, 0.0, 0.0, 0.0]), &[])
+        .unwrap());
     assert_eq!(y(&mut k, 5), 30.0);
-    // The capture removed: --twice reads nothing defined, and no inset reaches 4
+    // The capture removed: --twice reads nothing defined, and no observer remains
     let clear = Op::ClearStyle {
         id: 2,
         mask: crate::StyleMask::of(PROPERTIES),
@@ -106,267 +91,32 @@ fn an_inset_reaches_a_reader_through_a_declaration_below_its_capture() {
     };
     k.apply(0, 2, &[clear]).unwrap();
     assert_eq!(y(&mut k, 5), 0.0);
-    assert!(!k.set_local_insets(2, Some([25.0, 0.0, 0.0, 0.0])).unwrap());
-}
-
-#[test]
-fn an_inset_reaches_no_reader_under_a_nested_owner_with_its_own() {
-    // 2 an owner; 3 an owner in it; 4, in 3, pads by its local inset; 5 in 4
-    let mut ops = create(1..=5);
-    ops.push(style(4, &[(TOP, "var(--exact-safe-area-inset-top)")]));
-    ops.push(style(5, &[(StyleId::Height, "10")]));
-    ops.extend([
-        children(1, &[2]),
-        children(2, &[3]),
-        children(3, &[4]),
-        children(4, &[5]),
-    ]);
-    let mut k = kernel(ops);
-    k.set_local_insets(3, Some([30.0, 0.0, 0.0, 0.0])).unwrap();
-    assert!(
-        !k.set_local_insets(2, Some([100.0, 0.0, 0.0, 0.0])).unwrap(),
-        "4 reads 3's insets, so nothing reads 2's"
-    );
-    assert_eq!(y(&mut k, 5), 30.0);
-    // Without its own, 3's subtree reads 2's
-    assert!(k.set_local_insets(3, None).unwrap());
-    assert_eq!(y(&mut k, 5), 100.0);
-}
-
-#[test]
-fn an_override_change_reaches_a_captures_reader_below_another_override() {
-    // 2 overrides its top with 40; 3 captures it; 4 overrides its own top
-    // with 5; 5 pads by the capture; 6 in 5
-    let mut ops = create(1..=6);
-    ops.push(style(2, &[(StyleId::LocalInsetTop, "40")]));
-    ops.push(style(
-        3,
-        &[(PROPERTIES, "--p: var(--exact-safe-area-inset-top)")],
-    ));
-    ops.push(style(4, &[(StyleId::LocalInsetTop, "5")]));
-    ops.push(style(5, &[(TOP, "var(--p)")]));
-    ops.push(style(6, &[(StyleId::Height, "10")]));
-    ops.extend([
-        children(1, &[2]),
-        children(2, &[3]),
-        children(3, &[4]),
-        children(4, &[5]),
-        children(5, &[6]),
-    ]);
-    let mut k = kernel(ops);
-    assert_eq!(y(&mut k, 6), 40.0);
-    let receipt = k
-        .apply(0, 2, &[style(2, &[(StyleId::LocalInsetTop, "25")])])
-        .unwrap();
-    let key = |k: &Kernel, id| k.arena.key(k.arena.slot_of(id).unwrap());
-    assert!(
-        receipt.touched.contains(&key(&k, 5)),
-        "a host restyles what the receipt names"
-    );
-    assert_eq!(
-        y(&mut k, 6),
-        25.0,
-        "4's override stops inheritance, not 3's value"
-    );
-}
-
-#[test]
-fn an_override_in_em_reaches_a_captures_reader_when_its_font_size_changes() {
-    // 2, 10 points to an em, overrides its top with 2em; 3 captures it; 4
-    // overrides its own top with 5; 5 pads by the capture; 6 in 5
-    let mut ops = create(1..=6);
-    ops.push(style(
-        2,
-        &[(StyleId::FontSize, "10px"), (StyleId::LocalInsetTop, "2em")],
-    ));
-    ops.push(style(
-        3,
-        &[(PROPERTIES, "--p: var(--exact-safe-area-inset-top)")],
-    ));
-    ops.push(style(4, &[(StyleId::LocalInsetTop, "5")]));
-    ops.push(style(5, &[(TOP, "var(--p)")]));
-    ops.push(style(6, &[(StyleId::Height, "10")]));
-    ops.extend([
-        children(1, &[2]),
-        children(2, &[3]),
-        children(3, &[4]),
-        children(4, &[5]),
-        children(5, &[6]),
-    ]);
-    let mut k = kernel(ops);
-    assert_eq!(y(&mut k, 6), 20.0);
-    k.apply(0, 2, &[style(2, &[(StyleId::FontSize, "15px")])])
-        .unwrap();
-    assert_eq!(y(&mut k, 6), 30.0);
-}
-
-#[test]
-fn an_override_change_derives_no_reader_behind_a_nearer_override() {
-    // 2 overrides its top with 10; 3 overrides its own with 7 and pads by
-    // it; 4 in 3
-    let mut ops = create(1..=4);
-    ops.push(style(2, &[(StyleId::LocalInsetTop, "10")]));
-    ops.push(style(
-        3,
-        &[
-            (StyleId::LocalInsetTop, "7"),
-            (TOP, "var(--exact-safe-area-inset-top)"),
-        ],
-    ));
-    ops.push(style(4, &[(StyleId::Height, "10")]));
-    ops.extend([children(1, &[2]), children(2, &[3]), children(3, &[4])]);
-    let mut k = kernel(ops);
-    assert_eq!(y(&mut k, 4), 7.0);
-    let receipt = k
-        .apply(0, 2, &[style(2, &[(StyleId::LocalInsetTop, "20")])])
-        .unwrap();
-    let three = k.arena.key(k.arena.slot_of(3).unwrap());
-    assert!(!receipt.touched.contains(&three), "3's input stays 7");
-    assert_eq!(y(&mut k, 4), 7.0);
-}
-
-#[test]
-fn a_reparent_between_overrides_reads_the_new_parents_insets() {
-    // 2 and 3 each override their top with their left, 8 and 20; 4, in 2,
-    // overrides its left with 1 and pads by its top; 5 in 4. No host sets
-    // an inset, and 4 moves to 3 without leaving 2 first.
-    let mut ops = create(1..=5);
-    let top = "var(--exact-safe-area-inset-left)";
-    ops.push(style(
-        2,
-        &[
-            (StyleId::LocalInsetTop, top),
-            (StyleId::LocalInsetLeft, "8"),
-        ],
-    ));
-    ops.push(style(
-        3,
-        &[
-            (StyleId::LocalInsetTop, top),
-            (StyleId::LocalInsetLeft, "20"),
-        ],
-    ));
-    ops.push(style(
-        4,
-        &[
-            (StyleId::LocalInsetLeft, "1"),
-            (TOP, "var(--exact-safe-area-inset-top)"),
-        ],
-    ));
-    ops.push(style(5, &[(StyleId::Height, "10")]));
-    ops.extend([children(1, &[2, 3]), children(2, &[4]), children(4, &[5])]);
-    let mut k = kernel(ops);
-    assert_eq!(y(&mut k, 5), 8.0);
-    k.apply(0, 2, &[children(3, &[4])]).unwrap();
-    assert_eq!(y(&mut k, 5), 20.0);
-}
-
-#[test]
-fn a_root_font_change_reaches_a_reader_below_an_override_in_rem() {
-    // The root overrides its top with 1rem; 2, whose own font size is
-    // fixed, pads by its top; 3 in 2
-    let mut ops = create(1..=3);
-    ops.push(style(
-        2,
-        &[
-            (StyleId::FontSize, "16px"),
-            (TOP, "var(--exact-safe-area-inset-top)"),
-        ],
-    ));
-    ops.push(style(3, &[(StyleId::Height, "10")]));
-    ops.extend([children(1, &[2]), children(2, &[3])]);
-    ops.push(style(1, &[(StyleId::LocalInsetTop, "calc(1rem + 0px)")]));
-    let mut k = kernel(ops);
-    assert_eq!(y(&mut k, 3), 16.0);
-    k.set_root_font_size(20.0).unwrap();
-    k.apply(0, 2, &[]).unwrap();
-    assert_eq!(y(&mut k, 3), 20.0);
-}
-
-#[test]
-fn an_inset_change_derives_no_reader_whose_input_stays() {
-    // 2 an owner; 3 overrides its top with 7 and pads by it; 4 pads by its
-    // bottom; 5 pads by a declared property whose fallback reads the top; 6
-    // declares a capture whose top is in a fallback not taken, which 7 pads
-    // by; 8 pads by a declared property whose fallback is a capture, and 9
-    // by a declaration whose only read of the capture is such a fallback;
-    // 10 reads no capture beside an `env()` with a fallback; 11 and 12 read
-    // one only in a fallback their text leaves unused; 13 to 15 read
-    // declarations of the capture's name that are invalid: one reading
-    // itself, two reading each other and one reading a missing property,
-    // and 16 reads a capture that is invalid itself
-    let mut ops = create(1..=16);
-    let reads = |edge| format!("var(--exact-safe-area-inset-{edge})");
-    ops.push(style(2, &[(PROPERTIES, "--x: 3px")]));
-    ops.push(style(
-        3,
-        &[(StyleId::LocalInsetTop, "7"), (TOP, &reads("top"))],
-    ));
-    ops.push(style(4, &[(TOP, &reads("bottom"))]));
-    ops.push(style(5, &[(TOP, &format!("var(--x, {})", reads("top")))]));
-    ops.push(style(
-        6,
-        &[(
-            PROPERTIES,
-            "--fixed: 3px; --held: var(--fixed, var(--exact-safe-area-inset-top)); --top: var(--exact-safe-area-inset-top); --alias: var(--fixed, var(--top)); --own: var(--own, var(--top)); --a: var(--b); --b: var(--a, var(--top)); --gone: calc(var(--missing) + var(--top)); --bad: calc(var(--exact-safe-area-inset-top) + var(--missing))",
-        )],
-    ));
-    ops.push(style(7, &[(TOP, "var(--held)")]));
-    ops.push(style(8, &[(TOP, "var(--fixed, var(--top))")]));
-    ops.push(style(9, &[(TOP, "var(--alias)")]));
-    ops.push(style(
-        10,
-        &[
-            (TOP, "var(--fixed)"),
-            (StyleId::Width, "env(safe-area-inset-left, 100px)"),
-        ],
-    ));
-    ops.push(style(
-        11,
-        &[(
-            TOP,
-            "calc(var(--fixed, var(--top)) + env(safe-area-inset-left, 100px))",
-        )],
-    ));
-    ops.push(style(
-        12,
-        &[(StyleId::Width, "env(safe-area-inset-left, var(--top))")],
-    ));
-    for (id, name) in [(13, "own"), (14, "a"), (15, "gone"), (16, "bad")] {
-        ops.push(style(id, &[(TOP, &format!("var(--{name}, 7px)"))]));
-    }
-    ops.extend([
-        children(1, &[2]),
-        children(2, &[3, 4, 5, 6]),
-        children(6, &[7, 8, 9, 10, 11, 12, 13, 14, 15, 16]),
-    ]);
-    let mut k = kernel(ops);
-    k.set_local_insets(2, Some([10.0, 0.0, 0.0, 0.0])).unwrap();
-    y(&mut k, 3);
-    assert!(
-        !k.set_local_insets(2, Some([20.0, 0.0, 0.0, 0.0])).unwrap(),
-        "an override, another edge and fallbacks not taken, in a reader or a capture"
-    );
-    assert!(k.set_local_insets(2, Some([20.0, 0.0, 6.0, 0.0])).unwrap());
-    y(&mut k, 4);
-    assert_eq!(k.node(4).unwrap().frame.height, 6.0);
+    assert!(!k
+        .set_owner_band(2, Some([25.0, 0.0, 0.0, 0.0]), &[])
+        .unwrap());
 }
 
 #[test]
 fn a_capture_below_a_capture_follows_each_owner() {
-    // 2 an owner (inset 100) captures --a; 3 an owner in it (inset 30)
+    // 2 an owner (band 100) captures --a; 3 an owner in it (band 30)
     // declares --b as --a plus its own top; 4 pads by --b; 5 in 4
     let mut ops = create(1..=5);
     ops.push(style(
         2,
-        &[(PROPERTIES, "--a: var(--exact-safe-area-inset-top)")],
+        &[
+            (StyleId::SafeAreaIgnore, "container"),
+            (PROPERTIES, "--a: var(--exact-safe-area-inset-top)"),
+        ],
     ));
     ops.push(style(
         3,
-        &[(
-            PROPERTIES,
-            "--b: calc(var(--a) + var(--exact-safe-area-inset-top))",
-        )],
+        &[
+            (StyleId::SafeAreaIgnore, "container"),
+            (
+                PROPERTIES,
+                "--b: calc(var(--a) + var(--exact-safe-area-inset-top))",
+            ),
+        ],
     ));
     ops.push(style(4, &[(TOP, "var(--b)")]));
     ops.push(style(5, &[(StyleId::Height, "10")]));
@@ -377,18 +127,31 @@ fn a_capture_below_a_capture_follows_each_owner() {
         children(4, &[5]),
     ]);
     let mut k = kernel(ops);
-    k.set_local_insets(2, Some([100.0, 0.0, 0.0, 0.0])).unwrap();
-    k.set_local_insets(3, Some([30.0, 0.0, 0.0, 0.0])).unwrap();
+    let block = crate::HostBlock {
+        tactic: Default::default(),
+        width: crate::BlockAxis::Is(390.0),
+        height: crate::BlockAxis::Is(844.0),
+    };
+    k.set_host_block(2, Some(block)).unwrap();
+    k.set_host_block(3, Some(block)).unwrap();
+    k.set_owner_band(2, Some([100.0, 0.0, 0.0, 0.0]), &[])
+        .unwrap();
+    k.set_owner_band(3, Some([30.0, 0.0, 0.0, 0.0]), &[])
+        .unwrap();
     assert_eq!(y(&mut k, 5), 130.0);
-    assert!(k.set_local_insets(2, Some([90.0, 0.0, 0.0, 0.0])).unwrap());
+    assert!(k
+        .set_owner_band(2, Some([90.0, 0.0, 0.0, 0.0]), &[])
+        .unwrap());
     assert_eq!(y(&mut k, 5), 120.0);
-    assert!(k.set_local_insets(3, Some([10.0, 0.0, 0.0, 0.0])).unwrap());
+    assert!(k
+        .set_owner_band(3, Some([10.0, 0.0, 0.0, 0.0]), &[])
+        .unwrap());
     assert_eq!(y(&mut k, 5), 100.0);
 }
 
 #[test]
 fn kept_values_follow_a_reader_and_a_declaration_through_their_lives() {
-    // 2 declares --a; 3 in it reads it as a length, a local inset or a
+    // 2 declares --a; 3 in it reads it as a length, an observation or a
     // literal in turn; 4 in 3
     let mut ops = create(1..=4);
     ops.push(style(2, &[(PROPERTIES, "--a: 8px")]));
@@ -403,7 +166,7 @@ fn kept_values_follow_a_reader_and_a_declaration_through_their_lives() {
         &[style(3, &[(TOP, "var(--exact-safe-area-inset-top)")])],
     )
     .unwrap();
-    k.set_local_insets(2, Some([12.0, 0.0, 0.0, 0.0])).unwrap();
+    k.set_session_band([12.0, 0.0, 0.0, 0.0]).unwrap();
     assert_eq!(y(&mut k, 4), 12.0);
     k.apply(0, 3, &[style(3, &[(TOP, "5px")])]).unwrap();
     assert_eq!(y(&mut k, 4), 5.0);
@@ -521,7 +284,7 @@ fn the_walks_down_and_up_find_the_same_readers() {
             .wrapping_add(1442695040888963407);
         (seed >> 33) % n
     };
-    let (mut found, mut members) = (0, 0);
+    let mut found = 0;
     for _ in 0..40 {
         let count = 30;
         let mut ops = create(1..=count);
@@ -556,38 +319,10 @@ fn the_walks_down_and_up_find_the_same_readers() {
                 ops.push(children(id as ViewId, list));
             }
         }
-        // Some nodes read a local inset or override one, and some are owners
-        for id in 2..=count {
-            match next(6) {
-                0 => ops.push(style(
-                    id,
-                    &[(StyleId::MarginLeft, "var(--exact-safe-area-inset-top)")],
-                )),
-                1 => ops.push(style(
-                    id,
-                    &[(StyleId::LocalInsetTop, "var(--exact-safe-area-inset-left)")],
-                )),
-                _ => {}
-            }
-        }
         let mut k = Kernel::with_monospace_on_demand();
         ops.push(Op::AttachRoot { id: 1 });
         k.apply(0, 1, &ops).unwrap();
-        for id in 2..=count {
-            if next(5) == 0 {
-                k.set_local_insets(id, Some([1.0, 2.0, 3.0, 4.0])).unwrap();
-            }
-        }
         let arena = &k.arena;
-        for id in 1..=count {
-            let slot = arena.slot_of(id).unwrap();
-            let mut down = region_within(arena, slot, usize::MAX);
-            let up = region_within(arena, slot, 0);
-            down.0.sort_unstable();
-            down.1.sort_unstable();
-            assert_eq!(down, up, "the region at node {id}");
-            members += up.0.len() + up.1.len();
-        }
         for id in 1..=count {
             let slot = arena.slot_of(id).unwrap();
             let changed: Vec<Arc<str>> = (NAMES.iter())
@@ -612,5 +347,4 @@ fn the_walks_down_and_up_find_the_same_readers() {
         found > 100,
         "the trees hold readers of what changes: {found}"
     );
-    assert!(members > 100, "the regions hold readers: {members}");
 }

@@ -20,7 +20,9 @@
 //! pass is enough and a second changes nothing.
 
 use crate::arena::NodeArena;
-use crate::generated::{Display, Isolation, MixBlendMode, NodeType, PositionType, PropId, StyleId};
+use crate::generated::{
+    Display, Isolation, MixBlendMode, NodeType, PositionType, PropId, SafeAreaBar, StyleId,
+};
 use crate::id::ViewId;
 use crate::kernel::Kernel;
 
@@ -116,14 +118,16 @@ pub fn potentials(children: &[Child]) -> Potentials {
 /// a sibling that is positioned, stacks, is isolated or leaks; (b) a static,
 /// non-stacking child after a sibling that leaks.
 pub fn decide(children: &[(Own, Potentials)]) -> Vec<bool> {
-    let mut out = Vec::with_capacity(children.len());
+    decisions(children).collect()
+}
+
+fn decisions(children: &[(Own, Potentials)]) -> impl Iterator<Item = bool> + '_ {
     // Whether an earlier sibling is positioned, stacks, is isolated or leaks;
     // and whether one leaks.
     let (mut layered, mut leaked) = (false, false);
-    for &(own, pot) in children {
+    children.iter().map(move |&(own, pot)| {
         if own.outside {
-            out.push(false);
-            continue;
+            return false;
         }
         let free = !own.stacks;
         let stat = !own.positioned;
@@ -132,9 +136,8 @@ pub fn decide(children: &[(Own, Potentials)]) -> Vec<bool> {
         let leaks = stat && free && !isolated && pot.level0;
         layered |= own.positioned || own.stacks || isolated || leaks;
         leaked |= leaks;
-        out.push(isolated);
-    }
-    out
+        isolated
+    })
 }
 
 /// A child's place among its siblings (§2.4), as an integer twice the rank:
@@ -162,13 +165,34 @@ pub struct Placed {
 }
 
 /// The motion properties that change stacking while they animate (D3):
-/// `filter` too, whose `none` end stacks nothing (LLP 1003.002 D9).
+/// `filter` (LLP 1003.002 D9) and `clip-path` (CSS Masking 1 §5.1) too, whose
+/// `none` end stacks nothing.
 fn stacking_property(p: exact_motion::Property) -> bool {
     use exact_motion::Property as P;
     matches!(
         p,
-        P::Translate | P::Scale | P::Rotate | P::Opacity | P::Layout | P::Filter
+        P::Translate
+            | P::Scale
+            | P::Rotate
+            | P::Transform
+            | P::Opacity
+            | P::Layout
+            | P::Filter
+            | P::ClipPath
     )
+}
+
+/// Whether keyframes move a property that stacks (D3), so a node they play
+/// on stacks at rest: the web writes `isolation: isolate` for it.
+pub fn keyframes_stack(keyframes: &exact_motion::Keyframes) -> bool {
+    keyframes.0.iter().any(|k| {
+        let lists = k.lists.iter().map(exact_motion::ListValue::property);
+        k.values
+            .iter()
+            .map(|(p, _)| *p)
+            .chain(lists)
+            .any(stacking_property)
+    })
 }
 
 /// Whether a node's motion can stack it (D3), so it stacks at rest.
@@ -182,12 +206,7 @@ fn motion_stacks(s: &crate::StyleProps) -> bool {
             T::BorderColor => false,
         }
     });
-    let animation = s.animation.0.iter().any(|a| {
-        a.keyframes
-            .0
-            .iter()
-            .any(|k| k.values.iter().any(|(p, _)| stacking_property(*p)))
-    });
+    let animation = s.animation.0.iter().any(|a| keyframes_stack(&a.keyframes));
     (m.has(StyleId::Transition) && transition)
         || (m.has(StyleId::Animation) && animation)
         || m.has(StyleId::LayoutTransition)
@@ -217,6 +236,27 @@ pub struct Facts<'a> {
 
 /// A node's own facts from its rows, props and structure (§2.1, D2, D3).
 pub fn own_from(f: Facts<'_>) -> Own {
+    let position = crate::style::top_layer::of(f.style, f.props);
+    let edges = [
+        SafeAreaBar::Top,
+        SafeAreaBar::Right,
+        SafeAreaBar::Bottom,
+        SafeAreaBar::Left,
+        SafeAreaBar::Start,
+        SafeAreaBar::End,
+    ];
+    let bar = !f.root
+        && !position.is_out_of_flow()
+        && f.style.display != Display::None
+        && edges
+            .iter()
+            .filter(|e| f.style.rare.safe_area_bar & e.keyword_bits() != 0)
+            .count()
+            == 1;
+    own_from_bar(f, bar)
+}
+
+fn own_from_bar(f: Facts<'_>, bar: bool) -> Own {
     let s = f.style;
     let m = &s.mask;
     let props = f.props;
@@ -226,12 +266,18 @@ pub fn own_from(f: Facts<'_>) -> Own {
         || props.str(PropId::SemanticTag) == Some("dialog")
         || props.str(PropId::Popover).is_some();
     let position = crate::style::top_layer::of(s, props);
-    let positioned = position != PositionType::Static || f.root;
+    // A bar (LLP 1123 D12) is out of its parent's flow and the containing block of its own
+    // positioned descendants, and a scroller among the content it reserves for reaches under it
+    // (D13): it paints over that content, at z-index 1 unless authored, as a UIKit bar pinned over
+    // its content and SwiftUI's `safeAreaInset` content draw above it, a scroller that traps its
+    // positioned rows at level 0 included
+    let positioned = position != PositionType::Static || f.root || bar;
     let item = matches!(f.parent_display, Some(Display::Flex | Display::Grid));
     let z = (m.has(StyleId::ZIndex) && (positioned || item))
         .then_some(s.z_index)
         .flatten()
-        .map(|z| z.clamp(-Z_MAX, Z_MAX));
+        .map(|z| z.clamp(-Z_MAX, Z_MAX))
+        .or(bar.then_some(1));
     let authored = (m.has(StyleId::Opacity) && s.opacity < 1.0)
         || m.has(StyleId::Translate)
         || m.has(StyleId::Scale)
@@ -299,42 +345,29 @@ fn beside_exclusion(arena: &NodeArena, parent: u32) -> bool {
 
 fn own_beside(arena: &NodeArena, slot: u32, beside_exclusion: bool) -> Own {
     let style = arena.effective_style(slot);
-    own_from(Facts {
-        style: &style,
-        props: arena.props(slot),
-        kind: arena.node_type(slot),
-        root: arena.is_root(slot),
-        parent_display: arena.parent(slot).map(|p| arena.style(p).display),
-        beside_exclusion,
-        holds_layout_transition: arena
-            .children(slot)
-            .iter()
-            .any(|&c| arena.style(c).mask.has(StyleId::LayoutTransition)),
-    })
+    own_from_bar(
+        Facts {
+            style: &style,
+            props: arena.props(slot),
+            kind: arena.node_type(slot),
+            root: arena.is_root(slot),
+            parent_display: arena.parent(slot).map(|p| arena.style(p).display),
+            beside_exclusion,
+            holds_layout_transition: arena
+                .children(slot)
+                .iter()
+                .any(|&c| arena.style(c).mask.has(StyleId::LayoutTransition)),
+        },
+        crate::kernel::bar::edge(arena, slot).is_some(),
+    )
 }
 
 impl Kernel {
     /// Every live node's [`Placed`] under every root, in one post-order pass.
     pub fn paint_order(&self) -> Vec<(ViewId, Placed)> {
-        let arena = self.arena();
-        let mut out = Vec::new();
-        for &root in arena.roots() {
-            let own_root = own(arena, root);
-            walk(arena, root, &mut out);
-            out.push((
-                arena.local_id(root),
-                Placed {
-                    isolated: false,
-                    rank: rank(&own_root, false),
-                    policy: own_root.policy,
-                },
-            ));
-        }
-        out
+        self.order(|_| None, |id, placed, _| (id, placed))
     }
-}
 
-impl Kernel {
     /// [`Kernel::paint_order`] for a caller that kept earlier answers:
     /// `known(view)` is a node's potentials when nothing under it changed
     /// since they were found. Such a node is decided among its siblings
@@ -345,91 +378,65 @@ impl Kernel {
         &self,
         known: &mut dyn FnMut(ViewId) -> Option<Potentials>,
     ) -> Vec<(ViewId, Placed, Potentials)> {
+        self.order(known, |id, placed, pot| (id, placed, pot))
+    }
+
+    fn order<T>(
+        &self,
+        mut known: impl FnMut(ViewId) -> Option<Potentials>,
+        answer: impl Fn(ViewId, Placed, Potentials) -> T,
+    ) -> Vec<T> {
         let arena = self.arena();
         let mut out = Vec::new();
+        let mut records = Vec::new();
+        let mut emit = |slot, own: Own, isolated, pot| {
+            let placed = Placed {
+                isolated,
+                rank: rank(&own, isolated),
+                policy: own.policy,
+            };
+            out.push(answer(arena.local_id(slot), placed, pot));
+        };
         for &root in arena.roots() {
-            let own_root = own(arena, root);
-            let pot = walk_reusing(arena, root, &mut out, known);
-            out.push((
-                arena.local_id(root),
-                Placed {
-                    isolated: false,
-                    rank: rank(&own_root, false),
-                    policy: own_root.policy,
-                },
-                pot,
-            ));
+            let pot = walk(arena, root, &mut records, &mut known, &mut emit);
+            emit(root, own(arena, root), false, pot);
         }
         out
     }
 }
 
-/// [`walk`], taking a child's potentials from `known` instead of walking it.
-fn walk_reusing(
+fn walk(
     arena: &NodeArena,
     slot: u32,
-    out: &mut Vec<(ViewId, Placed, Potentials)>,
-    known: &mut dyn FnMut(ViewId) -> Option<Potentials>,
+    records: &mut Vec<(Own, Potentials)>,
+    known: &mut impl FnMut(ViewId) -> Option<Potentials>,
+    emit: &mut impl FnMut(u32, Own, bool, Potentials),
 ) -> Potentials {
     let children = arena.children(slot);
+    // Each sibling list borrows the tail until it has emitted its answers.
+    let start = records.len();
+    records.reserve(children.len());
     let beside = beside_exclusion(arena, slot);
-    let records: Vec<(Own, Potentials)> = children
-        .iter()
-        .map(|&c| {
-            let pot = match known(arena.local_id(c)) {
-                Some(pot) => pot,
-                None => walk_reusing(arena, c, out, known),
-            };
-            (own_beside(arena, c, beside), pot)
-        })
-        .collect();
-    let isolated = decide(&records);
-    let mut list = Vec::with_capacity(children.len());
-    for ((&c, &(own, pot)), iso) in children.iter().zip(&records).zip(isolated) {
-        out.push((
-            arena.local_id(c),
-            Placed {
-                isolated: iso,
-                rank: rank(&own, iso),
-                policy: own.policy,
-            },
-            pot,
-        ));
-        list.push(Child {
-            own,
-            isolated: iso,
-            potentials: pot,
-        });
+    for &c in children {
+        let pot = known(arena.local_id(c)).unwrap_or_else(|| walk(arena, c, records, known, emit));
+        records.push((own_beside(arena, c, beside), pot));
     }
-    potentials(&list)
-}
-
-/// Decides `slot`'s children, records them, and returns `slot`'s potentials.
-fn walk(arena: &NodeArena, slot: u32, out: &mut Vec<(ViewId, Placed)>) -> Potentials {
-    let children = arena.children(slot);
-    let beside = beside_exclusion(arena, slot);
-    let records: Vec<(Own, Potentials)> = children
-        .iter()
-        .map(|&c| (own_beside(arena, c, beside), walk(arena, c, out)))
-        .collect();
-    let isolated = decide(&records);
-    let mut list = Vec::with_capacity(children.len());
-    for ((&c, &(own, pot)), iso) in children.iter().zip(&records).zip(isolated) {
-        out.push((
-            arena.local_id(c),
-            Placed {
-                isolated: iso,
-                rank: rank(&own, iso),
-                policy: own.policy,
-            },
-        ));
-        list.push(Child {
+    let siblings = &records[start..];
+    let mut out = Potentials::default();
+    for ((&c, &(own, potentials)), isolated) in
+        children.iter().zip(siblings).zip(decisions(siblings))
+    {
+        emit(c, own, isolated, potentials);
+        let part = contribution(&Child {
             own,
-            isolated: iso,
-            potentials: pot,
+            isolated,
+            potentials,
         });
+        out.z |= part.z;
+        out.level0 |= part.level0;
     }
-    potentials(&list)
+    records.truncate(start);
+    out
 }
 
 /// Whether `child` under `parent` has a non-negative paint rank (i.e. does not paint behind
@@ -551,6 +558,57 @@ mod tests {
         pub(super) static EXCLUSION_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     }
 
+    /// A bar paints over the content after it in tree order, which a scroller reaches under it
+    /// with (LLP 1123 D12, D13), a box at level 0 among it, as a scroller that traps its
+    /// positioned rows is.
+    #[test]
+    fn a_bar_paints_over_the_in_flow_content_after_it() {
+        use crate::{Op, StyleProps, StyleValue};
+        let mut ops: Vec<_> = (1..=3)
+            .map(|id| Op::CreateView {
+                id,
+                node_type: NodeType::View,
+            })
+            .collect();
+        ops.push(Op::SetChildren {
+            id: 1,
+            children: vec![2, 3],
+        });
+        let mut patch = StyleProps::default();
+        patch
+            .set_dynamic(
+                StyleId::SafeAreaBar,
+                &StyleValue::Text("top edge-effect".into()),
+            )
+            .unwrap();
+        ops.push(Op::SetStyle {
+            id: 2,
+            patch: Box::new(patch),
+        });
+        let mut relative = StyleProps::default();
+        relative
+            .set_dynamic(StyleId::PositionType, &StyleValue::Text("relative".into()))
+            .unwrap();
+        ops.push(Op::SetStyle {
+            id: 3,
+            patch: Box::new(relative),
+        });
+        ops.push(Op::AttachRoot { id: 1 });
+        let mut kernel = Kernel::with_monospace();
+        kernel.apply(0, 1, &ops).unwrap();
+        let order = kernel.paint_order();
+        let rank = |id: u32| {
+            let local = kernel.arena().local_id(kernel.arena().slot_of(id).unwrap());
+            order.iter().find(|(v, _)| *v == local).unwrap().1.rank
+        };
+        assert!(
+            rank(2) > rank(3),
+            "the bar {} over the content {}",
+            rank(2),
+            rank(3)
+        );
+    }
+
     #[test]
     fn reusing_a_subtree_s_potentials_answers_the_rest_as_a_full_pass() {
         use crate::{Op, StyleProps, StyleValue};
@@ -598,6 +656,12 @@ mod tests {
         assert!(
             full.iter().any(|(_, p)| p.rank != 0 && p.rank != 1),
             "a z-index is ranked"
+        );
+        // Descendants precede the sibling list even when a previous sibling
+        // has descendants of its own.
+        assert_eq!(
+            full.iter().map(|(id, _)| *id).collect::<Vec<_>>(),
+            [4, 3, 5, 7, 8, 2, 6, 9, 1]
         );
         let fresh = kernel.paint_order_reusing(&mut |_| None);
         assert_eq!(
@@ -694,7 +758,30 @@ mod tests {
             motion_stacks(&s)
         };
         assert!(covering("filter 1s"));
+        assert!(covering("clip-path 1s"));
         assert!(!covering("color 1s"));
+    }
+
+    /// expo/exact#3616: keyframes that move `clip-path` stack their node at
+    /// rest, as keyframes that move `opacity` do, so the reveal's `none`
+    /// ends paint where its middle does.
+    #[test]
+    fn keyframes_moving_clip_path_stack_at_rest() {
+        exact_motion::link_animations();
+        let playing = |frames: &str| {
+            let rule = exact_motion::Keyframes::parse(frames).unwrap();
+            let mut s = crate::StyleProps::default();
+            s.animation = exact_motion::Animations::parse("k 1s").unwrap().into();
+            assert!(s.animation.resolve(|_| Some(&rule)).is_empty());
+            s.mask.set(StyleId::Animation);
+            assert_eq!(keyframes_stack(&rule), motion_stacks(&s), "{frames}");
+            motion_stacks(&s)
+        };
+        assert!(playing(
+            "from{clip-path:inset(0 100% 0 0)}to{clip-path:none}"
+        ));
+        assert!(playing("to{opacity:0}"));
+        assert!(!playing("to{color:red}"));
     }
 
     #[test]

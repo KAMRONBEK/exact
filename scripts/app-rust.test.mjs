@@ -2,8 +2,8 @@
 import { test } from 'bun:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import { createApp } from '../game/new.mjs';
 import { ensureShells, rustDataOf } from './app-shells.mjs';
@@ -12,7 +12,24 @@ import { buildModule } from '../host/web-js/module.mjs';
 import { hostTriple } from './tools.mjs';
 import { refreshCargoRustBindings } from './cargo-dep-info.mjs';
 import { resolveApp } from './app.mjs';
+import { linkCheckout } from './paths.mjs';
+import { linkable } from './linked-plan.mjs';
 import { webSourceRoots } from '../host/web/build.mjs';
+mkdirSync(resolve(import.meta.dir, '../target'), { recursive: true });
+
+test('a failed generated web module build releases the checkout (#3684)', () => {
+  const scratch = realpathSync(mkdtempSync(resolve(tmpdir(), 'exact-module-lease-')));
+  const dir = resolve(scratch, 'module-fixture'), out = resolve(scratch, 'out');
+  const next = resolve(scratch, 'next-exact');
+  try {
+    createApp(dir, { rust: true });
+    mkdirSync(resolve(next, 'scripts'), { recursive: true });
+    writeFileSync(resolve(next, 'scripts/app-cli.mjs'), '');
+    writeFileSync(out, '');
+    assert.throws(() => buildModule('module-fixture', out, false, dir), { code: 'EEXIST' });
+    assert.equal(linkCheckout(dir, undefined, next).retargeted, true);
+  } finally { rmSync(scratch, { recursive: true, force: true }); }
+}, 60_000);
 
 test('a generated Rust Linux app opens its default update store', () => {
   const root = resolve(import.meta.dir, '..'), recipe = resolve(root, 'docs/recipes/progressive-tabs');
@@ -40,8 +57,20 @@ test('a generated Rust Linux app opens its default update store', () => {
     assert.equal(launch.status, 0, launch.stderr || launch.error?.message);
     assert.equal(JSON.parse(launch.stdout.trimEnd().split('\n').at(-1)).delivery.L, 'A');
     assert.ok(existsSync(resolve(store, 'owner.lock')), 'the delivery adapter opened the store');
+    // Whether building again after `edit` compiles the data crate, whose generated Rust comes from app.contract.
+    const compilesData = (edit = text => text) => {
+      const path = resolve(app, 'app.contract');
+      writeFileSync(path, edit(readFileSync(path, 'utf8')));
+      const again = spawnSync(process.execPath, ['scripts/build-linux.mjs', app], { cwd: root, env, encoding: 'utf8', timeout: 900_000 });
+      assert.equal(again.status, 0, again.stderr || again.error?.message);
+      return /Compiling progressive-tabs-data /.test(again.stderr);
+    };
+    // Cargo establishes a newly generated file's watch on the following build.
+    compilesData();
+    assert.equal(compilesData(text => text.replace('text "Home" role=', 'text "Start" role=')), false, 'a presentation edit leaves the data crate built');
+    assert.equal(compilesData(text => text.replace('shape Section', 'shape Extra\n  value: number\n\nshape Section')), true, 'a shape edit rebuilds the data crate');
   } finally { rmSync(scratch, { recursive: true, force: true }); }
-}, 940_000);
+}, 1_200_000);
 
 test.skipIf(!process.env.EXACT_BAKE_CACHE_TEST)('Contract presentation edits keep a Rust module; shape edits rebuild it', () => {
   const root = resolve(import.meta.dir, '..');
@@ -241,7 +270,11 @@ moduleTest('the web watcher retains a shape generator\'s separate Contract packa
   writeFileSync(script, readFileSync(script, 'utf8').replace('../app.contract', '../data.contract'));
   build();
   build();
-  const files = () => webSourceRoots(resolveApp(dir), true, 'none').filter(root => root.file).map(root => root.file);
+  const files = () => {
+    const app = resolveApp(dir);
+    try { return webSourceRoots(app, true, 'none').filter(root => root.file).map(root => root.file); }
+    finally { app.releaseRust(); }
+  };
   const watched = files();
   for (const path of [entry, resolve(pkg, 'package.json'), resolve(pkg, 'index.contract'), resolve(pkg, 'first.contract')]) {
     assert.ok(watched.includes(path), `the watcher must retain ${path}`);
@@ -308,7 +341,7 @@ moduleTest('an existing shape generator still rebuilds after a Contract edit', (
 test('exact new --rust writes a data crate that joins the generated workspace, and no host crate', () => {
   const scratch = realpathSync(mkdtempSync(resolve(tmpdir(), 'exact-new-rust-'))), dir = resolve(scratch, 'field-log');
   try {
-    createApp(dir, { rust: true, title: 'Field Log', with: ['linux'] });
+    createApp(dir, { rust: true, title: 'Field Log', with: ['linux', 'macos'] });
     assert.equal(existsSync(resolve(dir, 'app.ts')), false);
     for (const file of ['data/Cargo.toml', 'data/build.rs', 'data/src/lib.rs']) assert.ok(existsSync(resolve(dir, file)), file);
     for (const file of ['Cargo.toml', 'Cargo.lock', '.cargo', 'apple', 'web', 'linux']) assert.equal(existsSync(resolve(dir, file)), false, file);
@@ -320,7 +353,15 @@ test('exact new --rust writes a data crate that joins the generated workspace, a
     assert.equal(loads.status, 0, loads.stderr);
     const { packages, workspace_root } = JSON.parse(loads.stdout);
     assert.equal(workspace_root, workspace);
-    for (const name of ['field-log-data', 'field-log-web', 'field-log-linux']) assert.ok(packages.some(p => p.name === name), name);
+    for (const name of ['field-log-data', 'field-log-web', 'field-log-linux', 'field-log-apple']) assert.ok(packages.some(p => p.name === name), name);
+    // Its Apple crate's plan is baked before Cargo and linked beside the archive, as an authored crate's that takes the
+    // linked bake is; one whose data crate is not data/ has no Rust baker `bakeOutside` runs, and embeds its plan.
+    const apple = resolve(workspace, 'apple');
+    const crate = { targets: [{ kind: ['custom-build'], src_path: resolve(apple, 'build.rs') }, { kind: ['lib'], src_path: resolve(apple, 'src/lib.rs') }] };
+    assert.equal(linkable({ dir }, crate), true);
+    renameSync(resolve(dir, 'data'), resolve(dir, 'log'));
+    assert.equal(linkable({ dir }, crate), false);
+    renameSync(resolve(dir, 'log'), resolve(dir, 'data'));
     // The source answers the starter's one source, under the type app.json names.
     assert.match(readFileSync(resolve(dir, 'data/src/lib.rs'), 'utf8'), /pub struct FieldLog;[^]*"greeting" =>/);
     const manifest = JSON.parse(readFileSync(resolve(dir, 'app.json'), 'utf8'));
@@ -332,6 +373,49 @@ test('exact new --rust writes a data crate that joins the generated workspace, a
     assert.match(readFileSync(resolve(dir, 'app.contract'), 'utf8'), /^\/\/ Field Log: the view\. data\/src\/lib\.rs answers/);
   } finally { rmSync(scratch, { recursive: true, force: true }); }
 }, 300_000);
+
+// A Contract edit to a generated Rust app reaches its Apple build as a bake and a link: the bake runs before Cargo with
+// the build script's own executable, which links the data crate the archive does (exact_bake::take_linked).
+test.skipIf(process.platform !== 'darwin')('a generated Rust app\'s Apple build compiles no Rust for a view edit, and its data crate for a shape edit', () => {
+  const root = resolve(import.meta.dir, '..');
+  const scratch = realpathSync(mkdtempSync(resolve(tmpdir(), 'exact-linked-rust-'))), dir = resolve(scratch, 'linked-rust-fixture');
+  try {
+    createApp(dir, { rust: true, title: 'Linked Rust Fixture', with: ['macos'] });
+    mkdirSync(resolve(dir, 'modules/apple'), { recursive: true });
+    writeFileSync(resolve(dir, 'modules/apple/Marker.swift'), 'let exactModule: ExactModule.Type = Marker.self\nfinal class Marker: ExactModule {}\n');
+    writeFileSync(resolve(dir, 'app.forma'), 'forma demo\n\ntheme\n  station.mark = #0077cc\n');
+    const env = { ...process.env, EXACT_APP_DIR: dir, CARGO_TARGET_DIR: resolve(scratch, 'target'), EXACT_UPDATE_TRUST: 'development' };
+    const path = resolve(dir, 'app.contract');
+    // What building after `edit` compiled, and whether it built.
+    const build = (edit = text => text) => {
+      writeFileSync(path, edit(readFileSync(path, 'utf8')));
+      const built = spawnSync(process.execPath, ['host/apple/build.mjs', 'linked-rust-fixture-apple'], { cwd: root, env, encoding: 'utf8', timeout: 900_000, maxBuffer: 64 << 20 });
+      const said = `${built.stdout}${built.stderr}`;
+      return { ok: built.status === 0, said, archive: /Compiling linked-rust-fixture-apple /.test(said), data: /Compiling linked-rust-fixture-data /.test(said) };
+    };
+    const linkedPlan = () => readFileSync(new Bun.Glob('target/bake/**/macos-*.baked/app.plan').scanSync({ cwd: scratch, absolute: true }).next().value, 'latin1');
+    let built = build();
+    assert.ok(built.ok, built.said);
+    // Cargo establishes a newly generated file's watch on the following build.
+    build();
+    built = build(text => text.replace('text "Linked Rust Fixture" role=', 'text "Edited title" role='));
+    assert.ok(built.ok, built.said);
+    assert.deepEqual([built.archive, built.data], [false, false], 'a view edit compiles no Rust');
+    assert.ok(linkedPlan().includes('Edited title'), 'the linked plan is the edited one');
+    const names = new Bun.Glob('target/clients/**/link/forma.swift').scanSync({ cwd: scratch, absolute: true }).next().value;
+    assert.ok(names, 'the Swift module uses private bindings from the linked bake without running the CLI again');
+    assert.match(readFileSync(names, 'utf8'), /stationMark/);
+    built = build(text => text.replace('shape Greeting', 'shape Extra\n  value: number\n\nshape Greeting'));
+    assert.ok(built.ok, built.said);
+    assert.equal(built.data, true, 'a shape edit compiles the data crate the bake runs');
+    // A field the data crate does not fill fails the build: no plan is baked against the crate as it was.
+    const before = linkedPlan();
+    built = build(text => text.replace('  text: string', '  count: number\n  text: string'));
+    assert.equal(built.ok, false);
+    assert.match(built.said, /missing `count`|missing field `count`/);
+    assert.equal(linkedPlan(), before);
+  } finally { rmSync(scratch, { recursive: true, force: true }); }
+}, 1_500_000);
 
 test('exact new --rust refuses, before writing, a Snapback starter', () => {
   const scratch = realpathSync(mkdtempSync(resolve(tmpdir(), 'exact-new-rust-refusal-'))), dir = resolve(scratch, 'notes');
@@ -412,4 +496,69 @@ test('rust.data.type accepts re-exported and aliased paths and refuses mismatche
     const mixed = spawnSync('cargo', ['check', '--offline', '--locked', '-p', 'koma-web'], { cwd: workspace, env, encoding: 'utf8' });
     assert.equal(mixed.status, 0, mixed.stderr);
   } finally { rmSync(scratch, { recursive: true, force: true }); }
+}, 300_000);
+
+// LLP 1153.003 D5.1: a GPU module links nothing of the host's, so its crates resolve in a generated workspace of their
+// own, with a lock of their own captured by the host's rule.
+test('a GPU crate builds in .exact/gpu, apart from the host\'s graph, and captures Cargo.gpu.lock only when it leaves exact2\'s', async () => {
+  const { GPU_LOCK, ensureGpuShells, lockShells } = await import('./app-shells.mjs');
+  const scratch = realpathSync(mkdtempSync(resolve(tmpdir(), 'exact-gpu-workspace-'))), dir = resolve(scratch, 'field-log'), was = process.env.EXACT_APP_DIR, target = process.env.CARGO_TARGET_DIR;
+  const sdk = readFileSync(resolve(import.meta.dir, '../Cargo.lock'), 'utf8');
+  const held = /name = "itoa"\nversion = "([^"]+)"/.exec(sdk)[1];
+  const cache = resolve(process.env.CARGO_HOME ?? resolve(homedir(), '.cargo'), 'registry/cache');
+  const other = (existsSync(cache) ? readdirSync(cache).flatMap(index => readdirSync(resolve(cache, index))) : [])
+    .map(file => /^itoa-(1\.\d+\.\d+)\.crate$/.exec(file)?.[1]).find(version => version && version !== held);
+  // The recipe's manifest (docs/recipes/gpu-module.md).
+  const gpu = (deps = '', workspace = '../.exact/gpu') => writeFileSync(resolve(dir, 'gpu/Cargo.toml'), `[package]\nname = "field-log-gpu"\nversion.workspace = true\nedition.workspace = true\nlicense.workspace = true\npublish = false\nworkspace = "${workspace}"\n\n[lib]\ncrate-type = ["cdylib", "rlib"]\n\n[dependencies]\nexact-gpu.workspace = true\n${deps}\n[target.'cfg(target_arch = "wasm32")'.dependencies]\nwasm-bindgen.workspace = true\nwasm-bindgen-futures.workspace = true\nweb-sys.workspace = true\n`);
+  let app;
+  try {
+    createApp(dir, { with: ['macos'] });
+    delete process.env.CARGO_TARGET_DIR;
+    process.env.EXACT_APP_DIR = dir;
+    mkdirSync(resolve(dir, 'gpu/src'), { recursive: true });
+    writeFileSync(resolve(dir, 'gpu/src/lib.rs'), '');
+    // A GPU crate that names the host's workspace is pointed at its own.
+    gpu('', '../.exact/shells');
+    assert.throws(() => ensureShells(dir), /gpu\/Cargo\.toml: field-log-gpu is a GPU module, which resolves apart from the host's crates: set package\.workspace = "\.\.\/\.exact\/gpu"/);
+    gpu();
+    app = resolveApp();
+    const workspace = app.workspace, own = resolve(dir, '.exact/gpu');
+    assert.equal(app.gpuWorkspace, own);
+    assert.equal(app.hasGpu, true);
+    const manifest = readFileSync(resolve(own, 'Cargo.toml'), 'utf8');
+    assert.match(manifest, /^members = \["\.\.\/\.\.\/gpu"\]$/m);
+    assert.match(manifest, /^wgpu-hal = \{ path = "[^"]*\/vendor\/wgpu-hal" \}$/m);
+    assert.match(manifest, /^wasm-bindgen = "=\d+\.\d+\.\d+"$/m);
+    const names = at => JSON.parse(spawnSync('cargo', ['metadata', '--locked', '--offline', '--format-version', '1'], { cwd: at, encoding: 'utf8', maxBuffer: 1 << 28 }).stdout).packages.map(p => p.name);
+    assert.ok(names(own).includes('field-log-gpu'));
+    assert.ok(names(own).includes('exact-gpu'));
+    // The host's graph holds neither the GPU crate nor wgpu.
+    assert.equal(names(workspace).some(name => name === 'field-log-gpu' || name === 'exact-gpu' || name === 'wgpu'), false);
+    assert.match(lockShells(dir, own, resolve(dir, GPU_LOCK)), /resolves against exact2's lock; the app's crates there add nothing, so it commits no Cargo\.gpu\.lock of its own/);
+    assert.equal(existsSync(resolve(dir, GPU_LOCK)), false);
+    // mln-rs 0.0.11 needs these versions in the same GPU graph (#426).
+    gpu('rustls-platform-verifier = "=0.7.1"\nwasm-bindgen = "=0.2.130"\n');
+    assert.match(lockShells(dir, own, resolve(dir, GPU_LOCK)), /resolves against exact2's lock|Cargo\.gpu\.lock: captured/);
+    const locked = Bun.TOML.parse(readFileSync(resolve(own, 'Cargo.lock'), 'utf8')).package;
+    for (const [name, version] of [['rustls-platform-verifier', '0.7.1'], ['wasm-bindgen', '0.2.130']]) {
+      assert.deepEqual(locked.filter(p => p.name === name).map(p => p.version), [version]);
+    }
+    if (other) {
+      gpu(`itoa = "=${other}"\n`);
+      assert.match(lockShells(dir, own, resolve(dir, GPU_LOCK)), /Cargo\.gpu\.lock: captured \(\d+ packages\); commit it/);
+      assert.match(readFileSync(resolve(dir, GPU_LOCK), 'utf8'), new RegExp(`name = "itoa"\nversion = "${other.replaceAll('.', '\\.')}"`));
+      // The host's lock is untouched: it captures nothing of the GPU crate's.
+      assert.equal(existsSync(resolve(dir, 'Cargo.lock')), false);
+      assert.equal(readFileSync(resolve(workspace, 'Cargo.lock'), 'utf8').includes(`name = "itoa"\nversion = "${other}"`), false);
+    }
+    // Without a GPU crate the workspace goes.
+    rmSync(resolve(dir, 'gpu'), { recursive: true });
+    assert.equal(ensureGpuShells(dir), null);
+    assert.equal(existsSync(own), false);
+  } finally {
+    app?.releaseRust();
+    if (was === undefined) delete process.env.EXACT_APP_DIR; else process.env.EXACT_APP_DIR = was;
+    if (target !== undefined) process.env.CARGO_TARGET_DIR = target;
+    rmSync(scratch, { recursive: true, force: true });
+  }
 }, 300_000);

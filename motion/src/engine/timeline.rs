@@ -62,6 +62,13 @@ pub(super) struct Timelines {
     /// next frame unless rebound first (so a commit that removes a scroller and
     /// detaches its consumer preserves the consumer's held progress).
     pending_seek: BTreeSet<u64>,
+    /// While `MotionSync::apply` installs rows, drag-timeline seeks wait until
+    /// drag sources' `translate` changes in the same commit are observed.
+    pub(super) held: bool,
+    /// `(node, play_index)` pairs that switched from running to paused on a
+    /// drag timeline while `held`, so releasing seeks them once against the
+    /// committed source `translate`.
+    pub(super) freshly_paused: BTreeSet<(u64, usize)>,
     /// Each scroller a host has given an offset, and that offset.
     scrolls: Vec<(u64, [f64; 2])>,
 }
@@ -171,6 +178,9 @@ impl Engine {
         if !self.timelines.pending_seek.is_empty() {
             self.timelines.pending_seek.remove(&node);
         }
+        if !self.timelines.freshly_paused.is_empty() {
+            self.timelines.freshly_paused.retain(|&(n, _)| n != node);
+        }
         let previous = self.timelines.bound.get(&node).copied();
         match (binding, previous) {
             (Some((timeline, range)), Some((old_timeline, _))) => {
@@ -237,9 +247,44 @@ impl Engine {
         }
     }
 
+    /// Hold drag-timeline seeks until [`Engine::release_drag_seeks`]: a
+    /// commit's drag-source `translate` targets are observed first.
+    pub fn hold_drag_seeks(&mut self) {
+        self.timelines.held = true;
+    }
+
+    /// Release held drag-timeline seeks, seeking every drag-bound consumer
+    /// against its source's committed `translate`.
+    pub fn release_drag_seeks(&mut self) {
+        self.timelines.held = false;
+        if !self.timelines.drag_bound.is_empty() {
+            // Preserve deferred scroll `pending_seek` entries for `frame()`.
+            let pending = std::mem::take(&mut self.timelines.pending_seek);
+            self.seek_timelines();
+            self.timelines.pending_seek = pending;
+        }
+        self.timelines.freshly_paused.clear();
+    }
+
+    /// Whether any node currently drives a drag timeline.
+    pub fn has_drag_sources(&self) -> bool {
+        !self.timelines.sources.is_empty()
+    }
+
+    /// Whether `node` currently drives a drag timeline.
+    pub fn is_drag_source(&self, node: u64) -> bool {
+        self.timelines.sources.iter().any(|s| s.0 == node)
+    }
+
     /// Whether `node`'s animations follow a timeline instead of the clock.
     pub fn timeline_bound(&self, node: u64) -> bool {
         self.timelines.bound.contains_key(&node)
+    }
+
+    /// The timeline `node`'s animations follow and the stretch of it they
+    /// run over, as [`Engine::set_animation_timeline`] last bound it.
+    pub fn timeline_binding(&self, node: u64) -> Option<(NamedTimeline, [f64; 2])> {
+        self.timelines.bound.get(&node).copied()
     }
 
     /// What timeline `node` is currently bound to, if any.
@@ -255,6 +300,9 @@ impl Engine {
         }
         if !self.timelines.pending_seek.is_empty() {
             self.timelines.pending_seek.remove(&node);
+        }
+        if !self.timelines.freshly_paused.is_empty() {
+            self.timelines.freshly_paused.retain(|&(n, _)| n != node);
         }
         self.timelines.scrolls.retain(|s| s.0 != node);
         // Defer re-seeking scroll consumers whose scroller was forgotten until
@@ -320,6 +368,9 @@ impl Engine {
         let Some(&(timeline, [a, b])) = self.timelines.bound.get(&node) else {
             return;
         };
+        if self.timelines.held && matches!(timeline, NamedTimeline::Source(_)) {
+            return;
+        }
         // The source's presented translate on its axis, as progress through
         // the range; `None` for no timeline, NaN for an inactive one. A
         // source the engine has not heard of yet is no timeline until it is.
@@ -366,12 +417,16 @@ impl Engine {
             return;
         };
         let mut moved = false;
-        for play in plays.iter_mut().filter(|p| !p.exit) {
+        for (i, play) in plays.iter_mut().enumerate().filter(|(_, p)| !p.exit) {
             // A paused animation keeps a resolved finite hold time across
             // timeline changes and progress updates (Web Animations 2 pause
             // model). An unresolved hold (`None` or `Some(NaN)`) is still
-            // waiting for its first active timeline sample.
-            if play.animation.paused && play.hold.is_some_and(|h| !h.is_nan()) {
+            // waiting for its first active timeline sample, as is a play that
+            // transitioned from running to paused in the same commit its drag
+            // source's `translate` moved.
+            let paused_here =
+                progress.is_some() && self.timelines.freshly_paused.contains(&(node, i));
+            if play.paused_at_resolved_time() && !paused_here {
                 continue;
             }
             // The range spans the delay and the active interval together, as

@@ -116,6 +116,26 @@ public enum ExactDocuments {
             && metadata["ExactLaunchMode"] as? String != "navigate-new"
     }
 
+    /// Opening size, window content minimum, and unsplit page minimum width from `ExactWindow` and `EXACT_WINDOW_*`.
+    /// Declared `minWidth` raises opening width; height and page minimum keep their caps (scripted height is 0).
+    public static func windowSizes(metadata: [String: Any] = ExactEnv.appMetadata,
+                                   environment: [String: String] = ExactEnv.environment,
+                                   scripted: Bool = false) -> (size: NSSize, minimum: NSSize, pageMinimumWidth: CGFloat) {
+        func declared(_ name: String) -> CGFloat? {
+            let value = environment["EXACT_WINDOW_" + name.uppercased()].flatMap(Double.init)
+                ?? (scripted ? nil : ((metadata["ExactWindow"] as? [String: Any])?[name] as? NSNumber)?.doubleValue)
+            return value.flatMap { $0.isFinite && $0 > 0 && $0 <= 16384 ? CGFloat($0) : nil }
+        }
+        let width = declared("width") ?? (scripted ? 420 : 900)
+        let height = declared("height") ?? (scripted ? 860 : 640)
+        let minWidth = !scripted || environment["EXACT_WINDOW_MINWIDTH"] != nil ? (declared("minWidth") ?? min(320, width)) : 0
+        let minHeight = scripted ? 0 : min(declared("minHeight") ?? 240, height)
+        let pageMinimumWidth = min(minWidth, width)
+        let size = NSSize(width: max(width, minWidth), height: height)
+        assert(size.width >= minWidth && size.height >= minHeight && pageMinimumWidth <= minWidth)
+        return (size, NSSize(width: minWidth, height: minHeight), pageMinimumWidth)
+    }
+
     /// Whether the app ends once no window shows
     /// (`applicationShouldTerminateAfterLastWindowClosed`): a one-window app
     /// does, unless it keeps running and its window is only hidden (`hiding`:

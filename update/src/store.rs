@@ -17,7 +17,7 @@ pub mod refusal;
 use crate::envelope::{safe_name, Card, Envelope, FileCard};
 use crate::signing::TrustRoot;
 use disk::{
-    hold_entry, lock_entry, read_bounded, read_card, regular_file, remove_entry,
+    copier, hold_entry, lock_entry, read_bounded, read_card, regular_file, remove_entry,
     replace_entry_in_place, swap_entry, sweep, sync_dir, temporary_name, write_atomic, write_file,
     Blobs,
 };
@@ -164,6 +164,16 @@ impl AssetSet {
     /// The directory the names resolve under (`entries/<entry>/assets`).
     pub fn root(&self) -> &Path {
         &self.root
+    }
+
+    /// A copier for a reader that keeps files of its own (LLP 1067.001 D5): given a listed name
+    /// and a directory, it answers `<directory>/<entry>/<name>`, a copy of the bytes that match
+    /// the name's signed card. It answers a copy of its own again while that file is unchanged,
+    /// and never another file found there. It holds the roster and its copies' stamps, none of
+    /// the bytes or refusals `resolve` keeps. `Ok(None)`: the roster omits the name.
+    pub fn copier(&self) -> impl Fn(&str, &Path) -> Result<Option<PathBuf>, String> + Send + Sync {
+        let entry = self.generation.entry.clone().expect("an entry's roster");
+        copier(entry, self.root.clone(), Arc::clone(&self.cards))
     }
 
     /// Read every asset and check it against its signed card, for a reader

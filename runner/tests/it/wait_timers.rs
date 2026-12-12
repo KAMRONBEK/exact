@@ -333,7 +333,7 @@ fn continuing_a_refused_frame_does_not_repeat_completed_frame_tasks() {
 "#,
     );
     live(&mut r);
-    let first = r.frame_tasks(10.0);
+    let first = r.frame(10.0);
     assert!(first.error.is_some());
     assert_eq!(number(&r, "first"), 1.0);
     assert_eq!(number(&r, "last"), 0.0);

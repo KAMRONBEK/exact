@@ -7,6 +7,7 @@ routes nav
 component BarHero
   state topOff = true
   state bottomOff = false
+  state scrollerToo = false
   state clearBar = false
   state short = false
   state layout = "normal"
@@ -21,6 +22,8 @@ component BarHero
     topOff = not topOff
   action toggleBottom
     bottomOff = not bottomOff
+  action toggleScroller
+    scrollerToo = not scrollerToo
   action toggleBar
     clearBar = not clearBar
   action toggleTabs
@@ -32,10 +35,11 @@ component BarHero
       column id="panel-home" role="tabpanel"
         for e in stack(nav) key=e.id
           column navigationKey=`${e.id}` position="absolute" inset=0 testId="route"
-            navigationScroll=`content-${e.id}`
+            // The normal layout names its scroller; the others leave the route's edges to geometry (LLP 1123 rule 4)
+            navigationScroll=(layout == "normal" ? `content-${e.id}` : "")
             height=(layout == "short-route" ? "50%" : "auto")
             padding-bottom=(layout == "padded" or layout == "footer" ? "env(safe-area-inset-bottom)" : "0px")
-            -exact-safe-area=(topOff ? (bottomOff ? "top bottom" : "top") : (bottomOff ? "bottom" : none))
+            -exact-safe-area-ignore=(topOff ? (bottomOff ? "container top bottom" : "container top") : (bottomOff ? "container bottom" : none))
             navigationBar=(layout == "barless" ? "none" : (clearBar ? "transparent" : "auto"))
             header display="flex"
               if e.name == "orientation"
@@ -43,14 +47,18 @@ component BarHero
               text "Window" role="heading" aria-level=1
             view position="absolute" width=0 height="env(safe-area-inset-top)" testId="window-top"
             view position="absolute" width=0 height="env(safe-area-inset-bottom)" testId="window-bottom"
+            // With `scrollerToo` the scroller ignores the same edges, so it takes no inset there, as a UIKit scroll view
+            // whose adjustment is off (LLP 1123 D4, D14); the route's ignore alone leaves the scroller its inset
             scroll id=`content-${e.id}` flex=1 min-height=0 testId="list"
-              max-height=(short ? "calc(100vh - var(--exact-safe-area-inset-bottom))" : "none")
+              -exact-safe-area-ignore=(scrollerToo ? (topOff ? (bottomOff ? "container top bottom" : "container top") : (bottomOff ? "container bottom" : none)) : none)
+              max-height=(short ? "calc(100% - 44px)" : "none")
               column padding-top="var(--exact-safe-area-inset-top)" background-color="-exact-system-orange" testId="hero"
                 text "Start" testId="hero-text"
                 if e.name == "home"
                   button "Open" testId="open" press=open
                 button "Top" testId="top" press=toggleTop
                 button "Bottom" testId="bottom" press=toggleBottom
+                button "Scroller" testId="scroller" press=toggleScroller
                 button "Bar" testId="bar" press=toggleBar
                 button "Tabs" testId="tabs" press=toggleTabs
                 button "Height" testId="height" press=toggleHeight

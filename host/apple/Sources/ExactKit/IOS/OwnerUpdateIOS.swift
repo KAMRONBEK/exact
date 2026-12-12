@@ -2,6 +2,14 @@
 import ObjectiveC
 import UIKit
 
+#if os(iOS)
+/// A search-results owner controller whose live safe-area sample filters top pull stretch
+/// the same way `NavigationHost.filterOwnerUpdate` filters a route's (LLP 1123 D9).
+package protocol SearchResultsOwnerFilter: UIViewController {
+    func filterSearchResultsUpdate(_ update: inout OwnerUpdateIOS, view: UIView)
+}
+#endif
+
 /// One content owner's update (LLP 1123 D2) as UIKit gives it at one layout pass, sampled
 /// from the owner's controller and its view, and its encoding, the kernel's
 /// (`OwnerUpdate::encode`), which `exact_host_covers` kind 21 carries. The OS decides every
@@ -43,6 +51,8 @@ package struct OwnerUpdateIOS: Equatable {
         package var minimum: UIEdgeInsets
         /// The width UIKit keeps text to, before any view's margins clamp it (`ReadableWidthIOS`).
         package var readableWidth: CGFloat
+        /// The corners of the owner's window (`WindowCornersIOS`), `nil` before iOS 26.
+        package var corners: OwnerUpdateWire.Corners?
     }
 
     /// The kernel's `Kind::bit`s.
@@ -119,6 +129,12 @@ package struct OwnerUpdateIOS: Equatable {
     package var holdsEditor = false
     /// The owner view's bounds that `keyboard` was converted into (D2, D7).
     package var bounds: CGSize?
+    /// `UITrackingLayoutGuide` near/away edge state for this owner's keyboard (D6, D7).
+    package var keyboardTracking: OwnerUpdateWire.KeyboardTracking?
+    /// Native insets and guides of scrollers inside this owner (D6, D14).
+    package var scrollFacts: [OwnerUpdateWire.ScrollFact] = []
+    /// Side safe-area depth consumed by native list layouts inside this owner (D9, D14, D15).
+    package var consumedBands: [OwnerUpdateWire.ConsumedBand] = []
 
     /// What the owner's chrome is: its view's vertical bar edge, as the kernel's
     /// `VerticalBarEdge` takes it, `nil` before iOS 27.1; and whether the sidebar of the tab
@@ -169,7 +185,7 @@ package struct OwnerUpdateIOS: Equatable {
         (update.chain, update.relations) = targets(controller: controller, view: view, session: session)
         let tabs = sequence(first: controller, next: \.parent).lazy.compactMap { $0 as? UITabBarController }.first
         // Out of a window the guides were never laid out: no margins, as there is no band
-        guard view.window != nil else { return update }
+        guard let window = view.window else { return update }
         let minimum = controller.systemMinimumLayoutMargins
         let rtl = view.effectiveUserInterfaceLayoutDirection == .rightToLeft
         // The root's margins less Exact's contributions, as the band is (D8, D11): UIKit measures them from the safe area,
@@ -184,20 +200,29 @@ package struct OwnerUpdateIOS: Equatable {
             root: root, plain: Self.plainLayoutMargins,
             minimum: UIEdgeInsets(top: minimum.top, left: rtl ? minimum.trailing : minimum.leading,
                                   bottom: minimum.bottom, right: rtl ? minimum.leading : minimum.trailing),
-            readableWidth: ReadableWidthIOS.of(in: session.flatMap { $0.window === view.window ? $0 : nil } ?? view))
+            readableWidth: ReadableWidthIOS.of(in: session.flatMap { $0.window === window ? $0 : nil } ?? view),
+            corners: WindowCornersIOS.corners(for: controller, in: window))
         // The regions are in the view's bounds; the segments and the keyboard are reported from its origin
         let origin = view.bounds.origin
         update.bounds = view.bounds.size
         #if os(iOS)
-        if let window = view.window, let sampler = KeyboardSampleIOS.existing(in: window) {
+        if let sampler = KeyboardSampleIOS.existing(in: window) {
             update.keyboard = .dismissed
+            update.keyboardTracking = sampler.tracking
             if var keys = sampler.sample {
                 keys.frame = view.convert(keys.frame, from: window).offsetBy(dx: -origin.x, dy: -origin.y)
+                // An owner the page's viewport scrolls is judged where it lies at the page's scroll offset zero, as
+                // a box outside every owner is (LLP 1123 D3, "The session's allocation"), so no scroll moves its keys
+                if let page = sequence(first: view.superview, next: { $0?.superview }).lazy.compactMap({ $0 as? Viewport }).first(where: { $0.documentNode == nil }) {
+                    let inset = page.adjustedContentInset
+                    keys.frame = keys.frame.offsetBy(dx: -page.contentOffset.x - inset.left, dy: -page.contentOffset.y - inset.top)
+                }
                 update.keyboard = .shown(keys)
             }
         }
         #endif
-        let active = (ReservedRegions.divisions(of: view) ?? []).filter(\.active).map { $0.frame.offsetBy(dx: -origin.x, dy: -origin.y) }
+        let regions = ReservedRegions.all(of: view)
+        let active = (regions ?? []).compactMap { $0.kind == 0 && $0.active ? $0.frame : nil }
         let fold = Segments.split(viewport: view.bounds.size, dividers: active)
         update.segments = fold.cols * fold.rows > 1 ? fold : nil
         #if os(iOS)
@@ -214,7 +239,12 @@ package struct OwnerUpdateIOS: Equatable {
         let below = view.convert(CGPoint(x: origin.x, y: origin.y + 1), to: nil)
         update.windowMap = CGAffineTransform(a: right.x - at.x, b: right.y - at.y, c: below.x - at.x, d: below.y - at.y, tx: at.x, ty: at.y)
         update.configuration = configuration(of: controller, view: view, tabs: tabs)
-        update.regions = ReservedRegions.all(of: view)
+        update.regions = regions
+        #if os(iOS)
+        if let filter = controller as? any SearchResultsOwnerFilter {
+            filter.filterSearchResultsUpdate(&update, view: view)
+        }
+        #endif
         return update
     }
 
@@ -325,7 +355,7 @@ package struct OwnerUpdateIOS: Equatable {
         w.contributions = contributions.map { .init(node: $0.identity.node, operation: $0.identity.operation.rawValue, effect: Self.edges($0.effect)) }
         w.chain = chain.map { (Self.wire($0.target), $0.kinds) }
         w.relations = relations.map { ($0.relation, Self.wire($0.target)) }
-        w.margins = margins.map { .init(root: Self.edges($0.root), plain: Self.edges($0.plain), minimum: Self.edges($0.minimum), readableWidth: $0.readableWidth) }
+        w.margins = margins.map { .init(root: Self.edges($0.root), plain: Self.edges($0.plain), minimum: Self.edges($0.minimum), readableWidth: $0.readableWidth, corners: $0.corners) }
         switch keyboard {
         case .unreported: w.keyboard = .unreported
         case .dismissed: w.keyboard = .dismissed
@@ -342,6 +372,9 @@ package struct OwnerUpdateIOS: Equatable {
         w.paired = paired
         w.holdsEditor = holdsEditor
         w.bounds = bounds
+        w.keyboardTracking = keyboardTracking
+        w.scrollFacts = scrollFacts
+        w.consumedBands = consumedBands
         return w
     }
 
@@ -352,6 +385,85 @@ package struct OwnerUpdateIOS: Equatable {
 extension OwnerUpdateIOS {
     /// A target in the kernel's wire form (`OwnerUpdateWire.encode(target:)`).
     static func encode(target t: Target) -> Data { OwnerUpdateWire.encode(target: wire(t)) }
+
+    /// Native geometry snapshot of one scroll view in its own coordinates (D6, D14).
+    package static func scrollGeometry(of scroll: UIScrollView) -> OwnerUpdateWire.ScrollGeometry {
+        let frameGuide = scroll.frameLayoutGuide.layoutFrame
+        let frame = frameGuide.size == .zero && !scroll.bounds.size.equalTo(.zero)
+            ? CGRect(origin: .zero, size: scroll.bounds.size) : frameGuide
+        let contentGuide = scroll.contentLayoutGuide.layoutFrame
+        let content = contentGuide.size == .zero && !scroll.contentSize.equalTo(.zero)
+            ? CGRect(origin: .zero, size: scroll.contentSize) : contentGuide
+        return .init(adjustedContentInset: edges(scroll.adjustedContentInset), frameLayoutGuide: frame, contentLayoutGuide: content)
+    }
+
+    /// Translate a controller-root `OwnerUpdateIOS` into a scroller's already-inset content space
+    /// (for `<dialog>` sheets whose `UIScrollView` clears `inset` via `.always`).
+    package mutating func insetContentSpace(
+        by inset: UIEdgeInsets,
+        size: CGSize,
+        insetsMarginsFromSafeArea: Bool
+    ) {
+        let rawBand = band ?? .zero
+        if band != nil { band = .zero }
+        if insetsMarginsFromSafeArea, var margins {
+            margins.root = UIEdgeInsets(
+                top: max(0, margins.root.top - rawBand.top),
+                left: max(0, margins.root.left - rawBand.left),
+                bottom: max(0, margins.root.bottom - rawBand.bottom),
+                right: max(0, margins.root.right - rawBand.right)
+            )
+            self.margins = margins
+        }
+        bounds = size
+        #if os(iOS)
+        if case .shown(var keys) = keyboard {
+            keys.frame = keys.frame.offsetBy(dx: -inset.left, dy: -inset.top)
+            keyboard = .shown(keys)
+        }
+        #endif
+        if let regions {
+            let shifted = regions.map { r in
+                ReservedRegions.Region(
+                    id: r.id,
+                    kind: r.kind,
+                    frame: r.frame.offsetBy(dx: -inset.left, dy: -inset.top),
+                    margins: r.margins,
+                    active: r.active
+                )
+            }
+            self.regions = shifted
+            let dividers = shifted.filter { $0.kind == 0 && $0.active }.map(\.frame)
+            let fold = Segments.split(viewport: size, dividers: dividers)
+            segments = fold.cols * fold.rows > 1 ? fold : nil
+        } else {
+            segments = nil
+        }
+        if barRegions.count == 4 {
+            let edgeInsets = [inset.top, inset.right, inset.bottom, inset.left]
+            let sideInsets: [(CGFloat, CGFloat)] = [
+                (inset.left, inset.right),
+                (inset.top, inset.bottom),
+                (inset.left, inset.right),
+                (inset.top, inset.bottom),
+            ]
+            for i in 0..<4 {
+                if let r = barRegions[i] {
+                    barRegions[i] = BarRegion(
+                        distance: max(0, r.distance - edgeInsets[i]),
+                        sides: (max(0, r.sides.0 - sideInsets[i].0), max(0, r.sides.1 - sideInsets[i].1))
+                    )
+                }
+            }
+        }
+        if let m = windowMap {
+            windowMap = CGAffineTransform(
+                a: m.a, b: m.b, c: m.c, d: m.d,
+                tx: m.a * inset.left + m.c * inset.top + m.tx,
+                ty: m.b * inset.left + m.d * inset.top + m.ty
+            )
+        }
+    }
 }
 
 /// The width UIKit keeps text to (LLP 1123 D8), read from a hidden view that no margins clamp:
@@ -366,28 +478,58 @@ extension OwnerUpdateIOS {
 enum ReadableWidthIOS {
     nonisolated(unsafe) private static var key: UInt8 = 0
 
-    /// `host`'s measuring view, if one was made.
-    static func view(in host: UIView) -> UIView? {
-        (objc_getAssociatedObject(host, &key) as? UIView).flatMap { $0.superview === host ? $0 : nil }
+    private final class Box {
+        let view: UIView
+        var cached: (traits: TraitKey, width: CGFloat)?
+        init(_ view: UIView) { self.view = view }
     }
 
-    /// The width as `host`'s measuring view gives it, the view made on first use.
+    private struct TraitKey: Equatable {
+        let horizontal: UIUserInterfaceSizeClass
+        let category: UIContentSizeCategory
+        let legibility: UILegibilityWeight
+        let scale: CGFloat
+        init(_ t: UITraitCollection) {
+            horizontal = t.horizontalSizeClass
+            category = t.preferredContentSizeCategory
+            legibility = t.legibilityWeight
+            scale = t.displayScale
+        }
+    }
+
+    /// `host`'s measuring view, if one was made.
+    static func view(in host: UIView) -> UIView? {
+        (objc_getAssociatedObject(host, &key) as? Box).flatMap { $0.view.superview === host ? $0.view : nil }
+    }
+
+    /// The width as `host`'s measuring view gives it, cached per trait combination so sampling
+    /// avoids running Auto Layout on every scroll or geometry frame.
     static func of(in host: UIView) -> CGFloat {
-        let measure: UIView
-        if let held = view(in: host) {
-            measure = held
+        let box: Box
+        if let held = objc_getAssociatedObject(host, &key) as? Box, held.view.superview === host {
+            box = held
         } else {
-            measure = UIView(frame: CGRect(x: 0, y: 0, width: 10_000, height: 10))
+            let measure = UIView(frame: CGRect(x: 0, y: 0, width: 10_000, height: 10))
             measure.isHidden = true
             measure.isUserInteractionEnabled = false
             measure.insetsLayoutMarginsFromSafeArea = false
             measure.preservesSuperviewLayoutMargins = false
             measure.layoutMargins = .zero
             host.insertSubview(measure, at: 0)
-            objc_setAssociatedObject(host, &key, measure, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+            box = Box(measure)
+            objc_setAssociatedObject(host, &key, box, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
         }
-        measure.layoutIfNeeded()
-        return measure.readableContentGuide.layoutFrame.width
+        guard host.window != nil else {
+            box.cached = nil
+            box.view.layoutIfNeeded()
+            return box.view.readableContentGuide.layoutFrame.width
+        }
+        let traits = TraitKey(host.traitCollection)
+        if let cached = box.cached, cached.traits == traits { return cached.width }
+        box.view.layoutIfNeeded()
+        let width = box.view.readableContentGuide.layoutFrame.width
+        if width > 0 { box.cached = (traits, width) }
+        return width
     }
 }
 

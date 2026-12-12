@@ -107,6 +107,12 @@ fn the_rows_are_css_text_and_refuse_what_is_not_their_grammar() {
         (StyleId::AnimationTimeline, "view(20%)", "view(20%)"),
         (StyleId::AnimationRange, "0px", "0px normal"),
         (StyleId::AnimationRange, "0% 100%", "normal"),
+        (StyleId::AnimationRange, "10px 10px", "10px 10px"),
+        (
+            StyleId::AnimationRange,
+            "exit 0% exit 0%",
+            "exit 0% exit 0%",
+        ),
         (
             StyleId::AnimationRange,
             "exit -100% exit 0%",
@@ -135,8 +141,6 @@ fn the_rows_are_css_text_and_refuse_what_is_not_their_grammar() {
         (StyleId::DragTimeline, "--dismiss y x"),
         (StyleId::AnimationTimeline, "scroll(far)"),
         (StyleId::AnimationTimeline, "--a, --b"),
-        (StyleId::AnimationRange, "10px 10px"),
-        (StyleId::AnimationRange, "exit 0% exit 0%"),
         (StyleId::AnimationRange, "exit 1em"),
         (StyleId::AnimationRange, "-300 300px"),
         (StyleId::TimelineScope, "--a --b"),
@@ -754,4 +758,189 @@ fn single_commit_none_switch_does_not_inherit_old_scroller_and_preserves_on_scro
         engine3.set_animation_timeline(node, binding);
     }
     assert!((opacity(&mut engine3, consumer3).unwrap() - 0.375).abs() < 1e-9);
+}
+
+#[test]
+fn a_drag_timeline_consumer_reads_source_translate_from_the_same_commit() {
+    // Mount a drag source at 50px and a paused consumer on it in one commit:
+    // the consumer's initial hold must sample the committed 50px (0.5), not 0.
+    let mut k = Kernel::with_monospace();
+    let create = |id| Op::CreateView {
+        id,
+        node_type: NodeType::View,
+    };
+    let anim = |css: &str| {
+        let mut s = StyleProps::default();
+        s.animation = crate::keyframed(css).into();
+        s.mask.set(StyleId::Animation);
+        Box::new(s)
+    };
+    let receipt = k
+        .apply(
+            0,
+            1,
+            &[
+                create(1),
+                create(SOURCE),
+                create(CONSUMER),
+                Op::SetStyle {
+                    id: 1,
+                    patch: rows(&[(StyleId::TimelineScope, "--d")]),
+                },
+                Op::SetStyle {
+                    id: SOURCE,
+                    patch: rows(&[
+                        (StyleId::DragTimeline, "--d x"),
+                        (StyleId::Translate, "50px 0px"),
+                    ]),
+                },
+                Op::SetStyle {
+                    id: CONSUMER,
+                    patch: anim(
+                        "fade 1s linear both paused @keyframes fade{from{opacity:0}to{opacity:1}}",
+                    ),
+                },
+                Op::SetStyle {
+                    id: CONSUMER,
+                    patch: rows(&[
+                        (StyleId::AnimationTimeline, "--d"),
+                        (StyleId::AnimationRange, "0px 100px"),
+                    ]),
+                },
+                Op::SetChildren {
+                    id: 1,
+                    children: vec![SOURCE, CONSUMER],
+                },
+                Op::AttachRoot { id: 1 },
+            ],
+        )
+        .unwrap();
+    let mut e = Engine::new();
+    k.motion_sync(&receipt).apply(&mut e).unwrap();
+    let consumer = motion_node(k.node(CONSUMER).unwrap().key);
+    assert!(
+        (opacity(&mut e, consumer).unwrap() - 0.5).abs() < 1e-9,
+        "paused consumer must lock at committed 50px"
+    );
+
+    // Jump source to 80px while unpausing and switching back to paused in one commit:
+    // first unpause at 50px, then jump source to 80px + pause in one commit.
+    let receipt = k
+        .apply(
+            1,
+            2,
+            &[Op::SetStyle {
+                id: CONSUMER,
+                patch: anim("fade 1s linear both @keyframes fade{from{opacity:0}to{opacity:1}}"),
+            }],
+        )
+        .unwrap();
+    k.motion_sync(&receipt).apply(&mut e).unwrap();
+    e.frame();
+    let receipt = k
+        .apply(
+            2,
+            3,
+            &[
+                Op::SetStyle {
+                    id: SOURCE,
+                    patch: rows(&[(StyleId::Translate, "80px 0px")]),
+                },
+                Op::SetStyle {
+                    id: CONSUMER,
+                    patch: anim(
+                        "fade 1s linear both paused @keyframes fade{from{opacity:0}to{opacity:1}}",
+                    ),
+                },
+            ],
+        )
+        .unwrap();
+    k.motion_sync(&receipt).apply(&mut e).unwrap();
+    e.frame();
+    assert!(
+        (e.sampled_value(consumer, Property::Opacity).unwrap().x - 0.8).abs() < 1e-9,
+        "pausing alongside a source jump locks at the committed 80px"
+    );
+
+    // An unpaused drag-bound consumer whose opacity row changes in the same
+    // commit that its source enters the active range must start no transition.
+    let mut k2 = Kernel::with_monospace();
+    let receipt = k2
+        .apply(
+            0,
+            1,
+            &[
+                create(1),
+                create(SOURCE),
+                create(CONSUMER),
+                Op::SetStyle {
+                    id: 1,
+                    patch: rows(&[(StyleId::TimelineScope, "--d")]),
+                },
+                Op::SetStyle {
+                    id: SOURCE,
+                    patch: rows(&[
+                        (StyleId::DragTimeline, "--d x"),
+                        (StyleId::Translate, "-10px 0px"),
+                    ]),
+                },
+                Op::SetStyle {
+                    id: CONSUMER,
+                    patch: anim("fade 1s linear @keyframes fade{from{opacity:0}to{opacity:1}}"),
+                },
+                Op::SetStyle {
+                    id: CONSUMER,
+                    patch: {
+                        let mut s = rows(&[
+                            (StyleId::AnimationTimeline, "--d"),
+                            (StyleId::AnimationRange, "0px 100px"),
+                            (StyleId::Transition, "opacity 1s linear"),
+                        ]);
+                        s.set_dynamic(StyleId::Opacity, &StyleValue::Number(0.2))
+                            .unwrap();
+                        s
+                    },
+                },
+                Op::SetChildren {
+                    id: 1,
+                    children: vec![SOURCE, CONSUMER],
+                },
+                Op::AttachRoot { id: 1 },
+            ],
+        )
+        .unwrap();
+    let mut e2 = Engine::new();
+    k2.motion_sync(&receipt).apply(&mut e2).unwrap();
+    e2.frame();
+    let consumer2 = motion_node(k2.node(CONSUMER).unwrap().key);
+    let receipt = k2
+        .apply(
+            1,
+            2,
+            &[
+                Op::SetStyle {
+                    id: SOURCE,
+                    patch: rows(&[(StyleId::Translate, "50px 0px")]),
+                },
+                Op::SetStyle {
+                    id: CONSUMER,
+                    patch: {
+                        let mut s = Box::new(StyleProps::default());
+                        s.set_dynamic(StyleId::Opacity, &StyleValue::Number(0.9))
+                            .unwrap();
+                        s
+                    },
+                },
+            ],
+        )
+        .unwrap();
+    k2.motion_sync(&receipt).apply(&mut e2).unwrap();
+    assert!(
+        !e2.is_active(consumer2, Property::Opacity),
+        "source entered range in the same commit, so animation applies and no transition starts"
+    );
+    assert!(
+        (opacity(&mut e2, consumer2).unwrap() - 0.5).abs() < 1e-9,
+        "consumer shows the drag animation at 50%"
+    );
 }

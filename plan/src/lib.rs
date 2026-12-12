@@ -49,6 +49,8 @@ pub mod pool;
 pub use error::{CodeError, PlanError};
 pub use fns::{MAX_FN_DEPTH, MAX_FN_ENTRIES};
 pub use media::{MEDIA_HAS_MAX, MEDIA_HAS_MIN, MEDIA_MAX_INCLUSIVE, MEDIA_MIN_INCLUSIVE};
+mod sources;
+pub use sources::{data_module_source, is_geometry_source};
 mod unsettled;
 pub use entry::entry_identifier;
 /// ActivityKit's ordered placement identities (LLP 1126.001 WP8).
@@ -252,6 +254,8 @@ pub struct Bytes {
 }
 
 /// How deeply sites may nest: nodes inside nodes and region arms.
+/// Fits within the 8 MiB owner-thread stack (`exact_runner::OWNER_STACK_BYTES`)
+/// across native hosts and the 2 MiB compiler test stack.
 pub const MAX_SITE_DEPTH: usize = 256;
 
 /// Prefixes of event records that installed binaries can dispatch (LLP 1005 §3, LLP 1021).
@@ -352,6 +356,63 @@ impl Plan {
             }
         }
         Ok(())
+    }
+
+    /// Check `self.strings` against [`crate::bytes::MAX_COUNT`], classifying an
+    /// over-limit entry by what names it in the plan (cold error path only).
+    pub(crate) fn validate_strings(&self) -> Result<(), PlanError> {
+        let Some((id, count)) = self.strings.first_over_limit()? else {
+            return Ok(());
+        };
+        debug_assert!(id < crate::bytes::MAX_COUNT);
+        let sid = StrId(id as u32);
+        let text = &self.strings[id];
+        let table = self.over_limit_string_table(sid, text);
+        Err(PlanError::BadCount { table, count })
+    }
+
+    fn over_limit_string_table(&self, id: StrId, text: &str) -> &'static str {
+        let is_resource = self.resources.iter().any(|r| r.name == id);
+        let is_member = is_resource
+            || self.slots.iter().any(|r| r.name == id)
+            || self.derives.iter().any(|r| r.name == id)
+            || self.actions.iter().any(|r| r.name == id)
+            || self.mutations.iter().any(|r| r.name == id)
+            || self.timers.iter().any(|r| r.name == id);
+        if is_member {
+            let generated = crate::pool::is_qualified(text)
+                || text.starts_with("@argument:")
+                || text.ends_with("#else")
+                || (is_resource && text.contains('@'));
+            return if generated {
+                "member_name"
+            } else {
+                "declaration_name"
+            };
+        }
+        let is_declaration = self.types.iter().any(|r| r.name == id)
+            || self.fields.iter().any(|r| r.name == id)
+            || self.params.iter().any(|r| r.name == id)
+            || self.sources.iter().any(|r| r.name == id)
+            || self.routes.iter().any(|r| r.name == id)
+            || self.sequences.iter().any(|r| r.name == id)
+            || self.place_steps.iter().any(|r| r.name == id)
+            || self.surfaces.iter().any(|r| r.name == id)
+            || self.surface_args.iter().any(|r| r.name == id)
+            || self.tools.iter().any(|r| r.name == id)
+            || self.families.iter().any(|r| r.name == id)
+            || self.keyframes.iter().any(|r| r.name == id)
+            || self.profiles.iter().any(|r| r.name == id)
+            || self.axes.iter().any(|r| r.name == id)
+            || self.icons.iter().any(|r| r.name == id)
+            || self.hatches.iter().any(|r| r.word == id)
+            || self.theme.iter().any(|r| r.name == id)
+            || self.locales.iter().any(|r| r.name == id);
+        if is_declaration {
+            "declaration_name"
+        } else {
+            "string"
+        }
     }
 
     /// The rules the row codecs cannot express: region topology and timer
@@ -579,6 +640,11 @@ impl Plan {
             }
         }
         for (i, t) in self.timers.iter().enumerate() {
+            if t.computed_delay
+                && (!t.once || t.frame || t.change || (!t.gated && !t.keyed) || t.interval_ms != 0)
+            {
+                return Err(PlanError::TimerDelay { timer: i as u32 });
+            }
             if t.change
                 && (!t.keyed
                     || !t.once
@@ -600,7 +666,7 @@ impl Plan {
             if t.frame && (t.interval_ms != 0 || t.once) {
                 return Err(PlanError::FrameTimer { timer: i as u32 });
             }
-            if !t.frame && !t.change && t.interval_ms == 0 {
+            if !t.frame && !t.change && !t.computed_delay && t.interval_ms == 0 {
                 return Err(PlanError::ZeroInterval { timer: i as u32 });
             }
         }
@@ -777,39 +843,45 @@ impl Plan {
                 (None, None) => None,
             }
         };
-        let refuse = |site: usize| match site.checked_sub(first_region) {
+        let refuse = |site: usize, measured: Option<usize>| match site.checked_sub(first_region) {
             None => PlanError::SiteTooDeep {
                 table: "nodes",
                 row: site as u32,
+                depth: measured,
             },
             Some(r) => PlanError::SiteTooDeep {
                 table: "regions",
                 row: r as u32,
+                depth: measured,
             },
         };
         let mut path = Vec::new();
+        let mut deepest: Option<(usize, usize)> = None;
         for start in 0..depth.len() {
             let mut site = Some(start);
             while let Some(s) = site.filter(|s| depth[*s] == 0) {
-                if path.len() >= MAX_SITE_DEPTH {
-                    return Err(refuse(start));
-                }
                 depth[s] = u32::MAX;
                 path.push(s);
                 site = up(s);
             }
             let mut below = match site {
-                None => 0,
-                Some(s) if depth[s] == u32::MAX => return Err(refuse(s)),
+                None => 0u32,
+                Some(s) if depth[s] == u32::MAX => return Err(refuse(s, None)),
                 Some(s) => depth[s],
             };
             while let Some(s) = path.pop() {
+                debug_assert!(below < u32::MAX - 1);
                 below += 1;
-                if below as usize > MAX_SITE_DEPTH {
-                    return Err(refuse(s));
-                }
                 depth[s] = below;
+                if below as usize > MAX_SITE_DEPTH
+                    && deepest.is_none_or(|(_, max)| below as usize > max)
+                {
+                    deepest = Some((s, below as usize));
+                }
             }
+        }
+        if let Some((site, measured)) = deepest {
+            return Err(refuse(site, Some(measured)));
         }
         Ok(())
     }
@@ -1260,7 +1332,7 @@ impl Plan {
     pub fn application_source_rows(&self) -> impl Iterator<Item = &SourcesRow> {
         self.sources.iter().filter(|row| {
             let name = self.str(row.name);
-            !runner_owned_source(name)
+            data_module_source(name)
                 && self.module_named(name).is_none()
                 && self.fetch_named(name).is_none()
         })
@@ -1333,5 +1405,49 @@ mod drag_file_tests {
         ] {
             assert!(!is_shipped_drag_file(no), "{no}");
         }
+    }
+
+    #[test]
+    fn validate_strings_distinguishes_generated_members_declarations_and_literals() {
+        use crate::{builder::PlanBuilder, bytes::MAX_COUNT, value::Value, PlanError, TypeKind};
+        let over = MAX_COUNT + 1;
+        let hex = "0123456789abcdef".repeat(4);
+        let qualified = format!("{}#{hex}", "a".repeat(MAX_COUNT - 64));
+        assert_eq!(qualified.len(), over);
+
+        let mut b = PlanBuilder::new(0, 0);
+        let ty = b.primitive(TypeKind::Number);
+        let init = b.constant(&Value::Number(0.0));
+        b.slot(&qualified, ty, init);
+        assert_eq!(
+            b.finish(),
+            Err(PlanError::BadCount {
+                table: "member_name",
+                count: over,
+            })
+        );
+
+        let mut b = PlanBuilder::new(0, 0);
+        let ty = b.primitive(TypeKind::Number);
+        let init = b.constant(&Value::Number(0.0));
+        b.slot(&"a".repeat(over), ty, init);
+        assert_eq!(
+            b.finish(),
+            Err(PlanError::BadCount {
+                table: "declaration_name",
+                count: over,
+            })
+        );
+
+        // A literal string that happens to end in `#<64-hex>` stays `"string"`.
+        let mut b = PlanBuilder::new(0, 0);
+        let _ = b.str(&qualified);
+        assert_eq!(
+            b.finish(),
+            Err(PlanError::BadCount {
+                table: "string",
+                count: over,
+            })
+        );
     }
 }

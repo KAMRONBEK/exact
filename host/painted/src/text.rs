@@ -11,9 +11,10 @@
 //! wrappers. It is cached by (spec, width); the measurer answers
 //! from it and the painter paints from it, so what was measured is what is
 //! painted, by construction. `line-height: normal` is the font's ascent +
-//! descent + line gap (the browser's); a set line height centers the glyphs
-//! in the box. Glyphs are rasterized by swash once per (glyph, color) into
-//! small premultiplied pixmaps.
+//! descent + line gap, with the top share of the gap rounded to match
+//! Chrome's baseline placement. An explicit line height centers the ascent
+//! and descent in the box. Swash rasterizes glyphs once per (glyph, color)
+//! into small premultiplied pixmaps.
 
 #[cfg(target_os = "android")]
 pub(crate) mod android_advances;
@@ -303,11 +304,11 @@ impl Spec {
         spec.shown(request.runs, request.paragraph.markup)
     }
 
-    /// Whether there is nothing to shape.
+    /// Whether there is nothing to shape or measure.
     pub fn is_empty(&self) -> bool {
         self.runs
             .iter()
-            .all(|r| r.text.is_empty() && r.inline.is_none())
+            .all(|r| r.text.is_empty() && r.inline.is_none() && r.edges.is_empty())
     }
 }
 
@@ -424,6 +425,11 @@ impl Paragraph {
     /// The canonical runs referenced by this paragraph's glyphs.
     pub fn runs(&self) -> &[Run] {
         &self.source.spec.runs
+    }
+
+    /// The paragraph's strut font's unrounded ascent and descent, in points.
+    pub(crate) fn strut_font(&self) -> (f32, f32) {
+        self.source.data.strut_font
     }
 
     /// Root font cap height in points when the paragraph breaks onto a single line.
@@ -937,6 +943,19 @@ impl TextEngine {
         Some(self.paragraph_for(&spec, width, key))
     }
 
+    /// Cached empty paragraph layout for a container `Text` node whose runs
+    /// have no glyphs or edges yet still carry shown inline `Text` children
+    /// (for insertion-rectangle reads without duplicating layout work).
+    pub(crate) fn empty_paragraph_identified(
+        &mut self,
+        stamp: &ParagraphStamp,
+        width: Option<f32>,
+        build: impl FnOnce() -> Spec,
+    ) -> Rc<Paragraph> {
+        let (key, spec) = self.identified_spec(stamp, build);
+        self.paragraph_for(&spec, width, key)
+    }
+
     fn measure_identified(
         &mut self,
         stamp: &ParagraphStamp,
@@ -1282,7 +1301,7 @@ mod tests {
                 )),
                 Path::new(concat!(
                     env!("CARGO_MANIFEST_DIR"),
-                    "/../../docs/site/assets/fonts/JetBrainsMono-Regular.ttf"
+                    "/tests/fonts/JetBrainsMono-Regular.ttf"
                 )),
             ],
             "DejaVu Sans",
@@ -1355,3 +1374,5 @@ mod live_time_tests;
 
 #[cfg(test)]
 mod variable_face_tests;
+#[cfg(test)]
+mod woff2_face_tests;

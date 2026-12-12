@@ -1024,7 +1024,7 @@ component App
     // @ref LLP 1115.000 D5.5 — Back left the detail ahead: the platform's
     // Forward goes there by the runner's own `go`, and nothing is ahead then.
     assert_eq!(r.location_ahead().as_deref(), Some("/detail"));
-    r.host_go("/detail").unwrap().unwrap();
+    r.host_go("/detail", None).unwrap().unwrap();
     assert_eq!(selected(&state(&r)["slots"]["nav"]).len(), 2);
     assert_eq!(r.location_ahead(), None);
     // Routes now sit where every host finds them, or are refused.
@@ -1110,7 +1110,7 @@ component App
                 .str(PropId::Href),
             Some("/")
         );
-        r.host_go("/").unwrap().unwrap();
+        r.host_go("/", None).unwrap().unwrap();
         assert_eq!(r.take_router_change().unwrap().url, "/");
         assert_eq!(selected(&state(&r)["slots"]["nav"]).len(), 1);
         assert!(r.kernel().find_by_test_id("not-found").is_empty());
@@ -1385,4 +1385,102 @@ component App
         let err = contract::compile(bad).unwrap_err();
         assert_eq!(err.id, "lower-route-field", "{bad}: {err}");
     }
+}
+
+/// Issue #2780: empty `aria-controls=""` and empty `id=""` never link a tab to
+/// a tabpanel (including through ascriptions or beside a computed partner),
+/// never block a later linked tablist, and never satisfy `always_has_tablist`.
+#[test]
+fn empty_aria_controls_or_id_never_links_a_tabpanel_or_satisfies_tablist_presence() {
+    // 1. Empty `aria-controls=""` + `id=""` leaves the root untabbed, so a
+    //    direct child route compiles cleanly.
+    let direct_route = r#"component App
+  view
+    column navigationBack="nav" navigationKey="home"
+      row role="tablist"
+        button "Empty" role="tab" aria-controls=""
+      column role="tabpanel" id=""
+        text "Not a panel"
+      column navigationKey="home"
+        text "Home"
+"#;
+    contract::compile(direct_route).unwrap_or_else(|e| panic!("{e}"));
+
+    // Same through a type ascription (forwarded through a component prop),
+    // an empty template, and an always-empty choice beside a non-empty panel id.
+    let ascribed = r#"component App
+  state open = false
+  view
+    column navigationBack="nav" navigationKey="home"
+      row role="tablist"
+        Tab(controls="", open=open)
+      column role="tabpanel" id="panel-home"
+        text "Not a panel"
+      column navigationKey="home"
+        text "Home"
+
+component Tab
+  props
+    controls: string
+    open: bool
+  view
+    button "Empty" role="tab" aria-controls=(open ? controls : "")
+"#;
+    contract::compile(ascribed).unwrap_or_else(|e| panic!("{e}"));
+
+    // 2. Placing a route inside an empty `id` (or paired with an empty
+    //    `aria-controls`, even when the other side is computed or non-empty)
+    //    is refused with `lower-route-place`.
+    for (control, panel_id) in [
+        ("\"\"", "\"\""),
+        ("\"\"", "(shown ? \"a\" : \"b\")"),
+        ("(shown ? \"a\" : \"b\")", "\"\""),
+        ("(shown ? \"\" : \"\")", "\"panel-home\""),
+        ("\"panel-home\"", "(shown ? \"\" : \"\")"),
+    ] {
+        let bad = format!(
+            "component App\n  state shown = true\n  view\n    column navigationBack=\"nav\" navigationKey=\"home\"\n      row role=\"tablist\"\n        button \"Empty\" role=\"tab\" aria-controls={control}\n      column role=\"tabpanel\" id={panel_id}\n        column navigationKey=\"home\"\n          text \"Home\"\n"
+        );
+        let err = contract::compile(&bad).unwrap_err();
+        assert_eq!(err.id, "lower-route-place", "{control} / {panel_id}: {err}");
+    }
+
+    // 3. An earlier tablist whose only `aria-controls` is `""` does not shadow
+    //    a later real tablist.
+    let later_list = r#"component App
+  view
+    column navigationBack="nav" navigationKey="home"
+      row role="tablist"
+        button "Empty" role="tab" aria-controls=""
+      row role="tablist"
+        button "Home" role="tab" aria-controls="panel-home"
+      column role="tabpanel" id=""
+        text "Not a panel"
+      column role="tabpanel" id="panel-home"
+        column navigationKey="home"
+          text "Home"
+"#;
+    contract::compile(later_list).unwrap_or_else(|e| panic!("{e}"));
+
+    // 4. An unconditional tablist whose only `aria-controls` is `""` does not
+    //    suppress `lower-tablist-conditional` when the real tablist is under `if`.
+    let conditional_real = r#"component App
+  state show = true
+  view
+    column navigationBack="nav" navigationKey="home"
+      row role="tablist"
+        button "Empty" role="tab" aria-controls=(show ? "" : "")
+      if show
+        row role="tablist"
+          button "Home" role="tab" aria-controls="panel-home"
+      column role="tabpanel" id="panel-home"
+        column navigationKey="home"
+          text "Home"
+"#;
+    let (res, warnings) = contract::compile_warned(conditional_real);
+    res.unwrap_or_else(|e| panic!("{e}"));
+    assert!(
+        warnings.iter().any(|w| w.id == "lower-tablist-conditional"),
+        "expected lower-tablist-conditional, got {warnings:?}"
+    );
 }

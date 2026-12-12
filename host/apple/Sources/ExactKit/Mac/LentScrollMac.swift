@@ -17,8 +17,8 @@ package final class LentScrollMac {
 
     /// Write D14's insets to the lent view, a scroller of the owner whose view is `owner`, as `ScrollInsetsMac.write`
     /// writes one: its layout is told the container clearance it may take on each edge, in its own coordinates, and what
-    /// it says it cleared, at least 0 and at most that, is the consumed term. Activation supplies the terms and rows
-    /// (stage 5); tests give them.
+    /// it says it cleared, at least 0 and at most that, is the consumed term. `NativeViews.syncSafeArea` gives the
+    /// terms and rows from the kernel's.
     package func write(in owner: NSView, terms: ScrollTerms, rows: ScrollInsetsMac.Rows) {
         guard view.window != nil, view.isDescendant(of: owner) else { return }
         let allowed = terms.container(band: ScrollInsetsMac.band(of: view, in: owner))
@@ -26,7 +26,7 @@ package final class LentScrollMac {
             let i = layout(NSEdgeInsets(top: allowed[0], left: allowed[3], bottom: allowed[2], right: allowed[1]))
             return [i.top, i.right, i.bottom, i.left]
         } ?? [0, 0, 0, 0]
-        let consumed = (0..<4).map { e in said[e].isFinite ? min(max(0, said[e]), allowed[e]) : 0 }
+        let consumed = (0..<4).map { e in said[e].isFinite ? min(max(0, said[e]), max(0, allowed[e])) : 0 }
         ScrollInsetsMac.write(view, in: owner, terms: terms, rows: rows, consumed: consumed)
     }
 

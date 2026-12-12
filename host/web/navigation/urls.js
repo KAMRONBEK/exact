@@ -1,7 +1,9 @@
 // Location serialization shared by the web hosts (LLP 1038 §3 and D7).
-const HEX = "0123456789ABCDEF", utf8 = /* @__PURE__ */ new TextEncoder();
-export const enc = (s, esc) => { let o = ""; for (const b of utf8.encode(s)) o += esc(b) ? "%" + HEX[b >> 4] + HEX[b & 15] : String.fromCharCode(b); return o; };
-export const dec = (s, plus) => { const out = []; for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); if (c === 37 && /^[0-9a-f]{2}$/i.test(s.substr(i + 1, 2))) { out.push(parseInt(s.substr(i + 1, 2), 16)); i += 2; } else if (plus && c === 43) out.push(32); else out.push(...utf8.encode(s[i])); } return new TextDecoder("utf-8", { ignoreBOM: true }).decode(new Uint8Array(out)); };
+const HEX = "0123456789ABCDEF";
+let utf8;
+const encodeUtf8 = (s) => (utf8 ??= new TextEncoder()).encode(s);
+export const enc = (s, esc) => { let o = ""; for (const b of encodeUtf8(s)) o += esc(b) ? "%" + HEX[b >> 4] + HEX[b & 15] : String.fromCharCode(b); return o; };
+export const dec = (s, plus) => { const out = []; for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); if (c === 37 && /^[0-9a-f]{2}$/i.test(s.substr(i + 1, 2))) { out.push(parseInt(s.substr(i + 1, 2), 16)); i += 2; } else if (plus && c === 43) out.push(32); else out.push(...encodeUtf8(s[i])); } return new TextDecoder("utf-8", { ignoreBOM: true }).decode(new Uint8Array(out)); };
 // Scan inward to keep long runs of interior spaces linear.
 export function cleanURL(s) {
   let start = 0;
@@ -70,15 +72,19 @@ export function webPathQuery({ pathname, search, href }) {
 
 // LLP 1007 §4: the base is for files. A leading pair of slashes in a path
 // must survive writing that path back to an attribute without naming a host.
-function pageHref(href, path, origin) {
+export function pageHref(href, path, origin) {
   const resolved = new URL(href, origin + path).href.slice(origin.length);
   return resolved.startsWith("//") ? "/." + resolved : resolved;
 }
 
 export function linkDestination(link, shown) {
   const href = cleanURL(pageAuthoredHref(link) ?? "");
-  return new URL(shown?.startsWith("/") && location.origin !== "null" && pageReference(href)
-    ? pageHref(href, shown.split("#")[0], location.origin) : link.href, location.href);
+  try {
+    return new URL(shown?.startsWith("/") && location.origin !== "null" && pageReference(href)
+      ? pageHref(href, shown.split("#")[0], location.origin) : link.href, location.href);
+  } catch {
+    return null;
+  }
 }
 
 function setHref(el, href) {
@@ -113,16 +119,20 @@ function refreshPageHrefs() {
 function watchPageHrefs() {
   if (address !== undefined || globalThis.__exactRender || !globalThis.history) return;
   address = webPathQuery(location);
-  for (const method of ["pushState", "replaceState"]) {
-    const write = history[method];
-    history[method] = function (...args) {
-      const result = write.apply(this, args);
-      refreshPageHrefs();
+  addEventListener("popstate", refreshPageHrefs, true);
+  if (globalThis.navigation?.currentEntry) globalThis.navigation.addEventListener("currententrychange", refreshPageHrefs);
+  else for (const method of ["pushState", "replaceState"]) {
+    const owner = Object.hasOwn(history, method) ? history : Object.getPrototypeOf(history);
+    const descriptor = Object.getOwnPropertyDescriptor(owner, method);
+    if (!descriptor?.writable || typeof descriptor.value !== "function") continue;
+    const original = descriptor.value;
+    const wrapped = function (...args) {
+      const result = original.apply(this, args);
+      if (this === history) refreshPageHrefs();
       return result;
     };
+    Object.defineProperty(owner, method, { ...descriptor, value: wrapped });
   }
-  addEventListener("popstate", refreshPageHrefs, true);
-  globalThis.navigation?.addEventListener?.("currententrychange", refreshPageHrefs);
 }
 
 export function writeLinkHref(el, authored, written = authored) {
@@ -132,15 +142,18 @@ export function writeLinkHref(el, authored, written = authored) {
     const { pathname, origin } = location;
     written = pathname.startsWith("/") && origin !== "null" ? pageHref(href, webPathQuery(location), origin) : authored;
     watchPageHrefs();
-  } else if (el.hasAttribute(HREF)) {
-    el.removeAttribute(HREF);
+  } else {
+    if (el.hasAttribute(HREF)) el.removeAttribute(HREF);
+    if (written != null && /^https?:(?![/\\]{2})/i.test(href) && globalThis.document?.baseURI && !navigableURL(written)) {
+      written = null;
+    }
   }
   setHref(el, written);
 }
-/** A different HTTP(S) scheme also turns a slashless path into an authority. */
+/** A different or unknown HTTP(S) scheme also turns a slashless path into an authority. */
 export function leavesApp(href, protocol = globalThis.location?.protocol) {
   const [, scheme, rest] = /^(https?:)?([\s\S]*)$/i.exec(cleanURL(href ?? ""));
-  return /^[/\\]{2}/.test(rest) || !!(scheme && protocol && scheme.toLowerCase() !== protocol && /^[/\\]*[^/\\?#]/.test(rest));
+  return /^[/\\]{2}/.test(rest) || !!(scheme && (!protocol || scheme.toLowerCase() !== protocol.toLowerCase()) && /^[/\\]*[^/\\?#]/.test(rest));
 }
 
 // Use the browser URL parser to normalize schemes, including hidden whitespace, for every navigable URL.
@@ -158,6 +171,20 @@ export function navigableURL(href, base = document.baseURI) {
   } catch {
     return null;
   }
+}
+/** Opens the absolute `href` in a new tab for openURL; false when it did not ask the browser to.
+ * `noopener,noreferrer` gives the new page no handle on the app, no `Referer` and no copy of its `sessionStorage`,
+ * and makes `window.open` return null whether or not a window opened (HTML's window open steps), so the browser's
+ * answer cannot be read. Its pop-up blocker opens one only inside a press's transient activation, so an open whose
+ * outcome is `answered` is tried only inside one: outside, the answer would be a guess. Unanswered, the browser
+ * decides, and can offer the person the window it blocked. A browser without `navigator.userActivation` is always asked. */
+export function openBlank(href, answered, say) {
+  if (answered && navigator.userActivation && !navigator.userActivation.isActive) {
+    say(`openURL refused: ${new URL(href).protocol} outside a press; a browser's pop-up blocker opens no window there, and a noopener open cannot say whether it did`);
+    return false;
+  }
+  window.open(href, "_blank", "noopener,noreferrer");
+  return true;
 }
 export const navigates = (el, name) => name === "href" || name === "src" && el.localName === "iframe";
 // A present sandbox without `allow-same-origin` gives an opaque origin; tokens use ASCII whitespace and ignore case.

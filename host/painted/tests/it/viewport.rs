@@ -160,11 +160,18 @@ fn a_covered_scrollers_extent_keeps_the_cover() {
         assert_eq!(kernel.resolved_padding(node.key).unwrap().3, 0.0);
         exact_painted::paint::content_size(&node, &kernel).1
     };
-    for scale in [1.0, 0.5] {
+    // On desktop painted hosts an out-of-flow scaled child contributes its
+    // post-transform edge (400 + 75 = 475, matching Chromium) without the 80px cover.
+    let abs_scaled = if cfg!(target_os = "android") {
+        500.0
+    } else {
+        475.0
+    };
+    for (scale, abs_expected) in [(1.0, 500.0), (0.5, abs_scaled)] {
         let in_flow = extent("relative", 0.0, 500.0, scale);
         assert_eq!(in_flow, 580.0, "in flow, scale {scale}");
         let absolute = extent("absolute", 400.0, 100.0, scale);
-        assert_eq!(absolute, 500.0, "absolute, scale {scale}");
+        assert_eq!(absolute, abs_expected, "absolute, scale {scale}");
     }
 }
 

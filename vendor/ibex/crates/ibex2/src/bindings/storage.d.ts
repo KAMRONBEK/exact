@@ -12,6 +12,14 @@ export interface FileSystem {
     readonly temporary: "app:/tmp";
   };
   readFile(path: string): Promise<ArrayBuffer>;
+  /** Exact patch 63 (expo/exact#3640): read up to `length` bytes starting at
+   * byte `position` of a regular file (fewer at EOF, none at or past EOF).
+   * `position` is a non-negative safe integer (`0..=2^53 - 1`); `length` is
+   * an integer in `0..=12_582_900` (refused past the limit, never shortened).
+   * Optional `{ expect }` checks the opened file's `modifiedMs` and `size`
+   * on any path and rejects with `code` `ECHANGED` on mismatch. Needs
+   * `fs.read` on `path`. */
+  readRange(path: string, position: number, length: number, options?: ReadRangeOptions): Promise<ArrayBuffer>;
   writeFile(path: string, data: ArrayBuffer | Uint8Array, options?: WriteOptions): Promise<void>;
   /** Atomic replacement visibility; not a power-loss durability guarantee. */
   atomicWriteFile(path: string, data: ArrayBuffer | Uint8Array, options?: WriteOptions): Promise<void>;
@@ -103,6 +111,13 @@ export interface KeptDocument {
 export interface WatchOptions {
   /** The whole subtree, not only a folder's own entries. */
   readonly recursive?: boolean;
+}
+
+export interface ReadRangeOptions {
+  /** Exact patch 63 (expo/exact#3640): on any path, the stat last read.
+   * The read is refused with `code` `ECHANGED` when the opened file's
+   * `modifiedMs` or `size` is no longer this. */
+  readonly expect?: Pick<FileStat, "modifiedMs" | "size">;
 }
 
 export interface WriteOptions {

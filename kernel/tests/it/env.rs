@@ -1026,6 +1026,38 @@ mod viewport_translate {
     }
 
     #[test]
+    fn a_held_translate_keeps_its_hold_through_a_first_frame_restate() {
+        let mut k = Kernel::with_monospace();
+        k.set_viewport_basis(400.0, 200.0).unwrap();
+        let rows = [2, 3].map(|id| (id, vp_style(StyleId::Translate, vh(10.0), true)));
+        let keys = mount(&mut k, rows.to_vec());
+        let mut engine = seed(&k, &keys);
+        let held: Vec<_> = (keys.iter())
+            .map(|key| {
+                let start = engine.begin_hold(motion_node(*key), Property::Translate, 0.0, None);
+                start.unwrap().unwrap().token
+            })
+            .collect();
+        // Before the first frame, height 200 -> 600: node 2 restated alone, node 3
+        // coalesced into a commit that touches it
+        k.set_viewport_basis(400.0, 600.0).unwrap();
+        let mut opacity = StyleProps::default();
+        opacity
+            .set_dynamic(StyleId::Opacity, &StyleValue::Number(0.5))
+            .unwrap();
+        let receipt = k.apply(1, 2, &[style_op(3, opacity)]).unwrap();
+        k.coalesce_restated(&receipt, &mut engine, true);
+        k.motion_sync(&receipt).apply(&mut engine).unwrap();
+        drain(&mut k, &mut engine, true);
+        for (key, token) in keys.iter().zip(held) {
+            let node = motion_node(*key);
+            assert!(engine.has_hold(token));
+            assert_eq!(tr(&engine, *key), xy(0.0, 20.0));
+            assert_eq!(engine.target(node, Property::Translate), xy(0.0, 60.0));
+        }
+    }
+
+    #[test]
     fn coalesce_pre_first_frame_overlap_and_renewed_press_translate() {
         let mut k = Kernel::with_monospace();
         k.set_viewport_basis(400.0, 200.0).unwrap();

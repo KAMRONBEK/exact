@@ -79,6 +79,14 @@ final class PushedBarlessRouteIOSTests: XCTestCase {
         return samples
     }
 
+    /// The height of the pushed route's content root, its window's less what it clears (LLP 1123 D3), which its flex-1
+    /// column fills.
+    private func contentRootHeight(_ session: ExactSession, _ window: UIWindow) throws -> Int {
+        let route = try XCTUnwrap(session.presenter.views.values.first { $0.props["testId"] == "detail-route" })
+        let cleared = try XCTUnwrap(session.presenter.owners.ownerCleared[route.id], "the route's content root clears its band")
+        return Int((window.bounds.height - cleared.top - cleared.bottom).rounded())
+    }
+
     private func assertListAtEnd(_ session: ExactSession, file: StaticString = #filePath, line: UInt = #line) throws {
         waitFor("list at end") {
             guard let list = session.presenter.views.values.first(where: { $0.props["testId"] == "detail-rows" }),
@@ -98,10 +106,10 @@ final class PushedBarlessRouteIOSTests: XCTestCase {
     func testPushedBarlessRouteKeepsColumnHeightAndListEndThroughPush() throws {
         guard let scene = hostedWindowScene() else { throw missing("scene", "UIKit containment requires a window scene") }
         let (session, window) = try mount(scene: scene, label: "pushed-barless-immediate")
-        let fullHeight = Int(window.bounds.height.rounded())
         let samples = try observePush(in: session) {
             try press(session, testId: "open")
         }
+        let fullHeight = try contentRootHeight(session, window)
         let first = try XCTUnwrap(samples.first)
         let last = try XCTUnwrap(samples.last)
         XCTAssertTrue(samples.allSatisfy { $0.colHeight == fullHeight }, "flex-1 column should never shrink on push: \(samples.map(\.colHeight))")
@@ -120,13 +128,13 @@ final class PushedBarlessRouteIOSTests: XCTestCase {
     func testPushedBarlessEmptyListFilledMidPushStaysFullHeightAndAtEnd() throws {
         guard let scene = hostedWindowScene() else { throw missing("scene", "UIKit containment requires a window scene") }
         let (session, window) = try mount(scene: scene, label: "pushed-barless-empty")
-        let fullHeight = Int(window.bounds.height.rounded())
         try press(session, testId: "empty-list")
         let samples = try observePush(in: session) {
             try press(session, testId: "open")
             waitFor("detail mounted mid-push") { session.presenter.views.values.contains { $0.props["testId"] == "fill-rows" } }
             try press(session, testId: "fill-rows")
         }
+        let fullHeight = try contentRootHeight(session, window)
         XCTAssertTrue(samples.allSatisfy { $0.colHeight == fullHeight }, "empty-then-filled list column should never shrink")
         XCTAssertTrue(samples.allSatisfy { $0.collapseIsList && $0.edgeIsList }, "empty-then-filled list should keep both scroll edges")
         try assertListAtEnd(session)
@@ -135,13 +143,13 @@ final class PushedBarlessRouteIOSTests: XCTestCase {
     func testPushedBarlessDelayedListSettlesMidPush() throws {
         guard let scene = hostedWindowScene() else { throw missing("scene", "UIKit containment requires a window scene") }
         let (session, window) = try mount(scene: scene, label: "pushed-barless-delayed")
-        let fullHeight = Int(window.bounds.height.rounded())
         try press(session, testId: "delay-list")
         let samples = try observePush(in: session) {
             try press(session, testId: "open")
             waitFor("detail mounted mid-push") { session.presenter.views.values.contains { $0.props["testId"] == "mount-list" } }
             try press(session, testId: "mount-list")
         }
+        let fullHeight = try contentRootHeight(session, window)
         let settledMidPush = samples.contains { $0.inTransition && $0.hasList && $0.collapseIsList && $0.edgeIsList && $0.colHeight == fullHeight }
         XCTAssertTrue(settledMidPush, "a list mounted mid-push should adopt scroll edges before the push finishes")
         let last = try XCTUnwrap(samples.last)

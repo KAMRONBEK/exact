@@ -25,7 +25,10 @@ impl Input {
         let decode = || -> Result<Self, exact_plan::PlanError> {
             let mut r = Reader::new(bytes);
             if r.u32()? != 3 {
-                return Err(exact_plan::PlanError::BadCount(0));
+                return Err(exact_plan::PlanError::BadCount {
+                    table: "count",
+                    count: 0,
+                });
             }
             let op = r.u32()?;
             let runtime = r.u64()?;

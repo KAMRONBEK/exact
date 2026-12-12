@@ -212,8 +212,8 @@ fn choose_second_row(p: &mut Presenter<()>, host: &str) {
     let (x, y) = (x + w / 2., y + h / 2.);
     if host == "android" {
         let (serial, now) = (open.serial, p.host.now());
-        p.surface_event(serial, 0, x, y, now);
-        p.surface_event(serial, 1, x, y, now + 1.);
+        p.surface_tool(serial, 0, (x, y), 1, now);
+        p.surface_tool(serial, 1, (x, y), 1, now + 1.);
     } else {
         let [left, top, ..] = open.frame;
         click(p, left as f32 + x, top as f32 + y);
@@ -234,7 +234,7 @@ fn select_keeps_its_holder(host: &str, modal: bool) {
         match ending {
             "outside press" if host == "android" => {
                 let serial = p.surface().unwrap().serial;
-                p.surface_event(serial, event::DISMISSED, 0., 0., p.host.now());
+                p.surface_tool(serial, event::DISMISSED, (0., 0.), 0, p.host.now());
             }
             "outside press" => click(&mut p, 10., 340.),
             "Escape" => hw_key(&mut p, "Escape", "Escape"),
@@ -511,8 +511,8 @@ fn select_ownership_model(host: &str) {
         if let Some((serial, x, y)) = stale {
             if let Some(serial) = serial {
                 let now = p.host.now();
-                p.surface_event(serial, 0, x, y, now);
-                p.surface_event(serial, 1, x, y, now + 1.);
+                p.surface_tool(serial, 0, (x, y), 1, now);
+                p.surface_tool(serial, 1, (x, y), 1, now + 1.);
             } else {
                 click(&mut p, x, y);
             }
@@ -1161,13 +1161,44 @@ fn a_long_select_menu_opens_at_its_choice_and_scrolls() {
             offset > 0. && last.1 >= clip.1 && last.1 + last.3 <= clip.1 + clip.3,
             "{host}: the chosen row shows, {last:?} in {clip:?}"
         );
-        p.reader_access(1., true);
+        p.reader_access(1., true).expect("initial select access");
+        let visible_rows = |p: &Presenter<()>| -> Vec<u64> {
+            p.surface_json()["rows"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|r| r["visible"] == true)
+                .map(|r| r["id"].as_u64().unwrap())
+                .collect()
+        };
+        let exposed_options = |p: &Presenter<()>| -> Vec<u64> {
+            p.access_told()
+                .iter()
+                .filter(|n| n.role == role::OPTION)
+                .map(|n| n.view as u64)
+                .collect()
+        };
+        let rev_before = p.surface_json()["revision"].as_u64().unwrap();
+        let vis_before = visible_rows(&p);
+        assert!(vis_before.len() < 60, "{host}: clipped rows marked false");
+        assert_eq!(vis_before, exposed_options(&p), "{host}: before scroll");
         let list = p.access_told()[0].clone();
         assert_eq!(list.role, role::LIST_BOX);
         assert_ne!(list.flags & flag::BACKWARD, 0, "{host}: it scrolls back");
         assert!(p.access_act(list.id, act::BACKWARD, 0., p.host.now()));
         let (moved, _) = p.surface().unwrap().scroll.unwrap();
         assert!(moved < offset, "{host}: a service scrolls it");
+        let rev_after = p.surface_json()["revision"].as_u64().unwrap();
+        assert!(
+            rev_after > rev_before,
+            "{host}: scroll advances surface revision"
+        );
+        p.reader_access(1., false).expect("scroll access update");
+        assert_eq!(
+            visible_rows(&p),
+            exposed_options(&p),
+            "{host}: after scroll"
+        );
     }
 }
 
@@ -1185,6 +1216,135 @@ fn rtl_select_uses_its_final_width_for_the_options_labels() {
         assert!(
             (rect.0 + rect.2 - end).abs() < 1.,
             "option {index}: {rect:?}"
+        );
+    }
+}
+
+#[test]
+fn overlay_addressed_tap_at_explicit_point_hits_open_select_row() {
+    let source = r##"component App
+  state value = "a"
+  state events = ""
+  action inputValue(v: string)
+    events = `${events}input:${v} `
+  action changeValue(v: string)
+    value = v
+    events = `${events}change:${v} `
+  action hitCovered
+    events = `${events}covered `
+  view
+    box testId="behind" position="relative" width="100%" height="100%"
+      select value=value input=inputValue change=changeValue testId="pick" position="absolute" left=10 top=10 width=140 height=32
+        option "Alpha" value="a"
+        option "Beta" value="b"
+        option "Gamma" value="c" disabled=true
+      button "Covered" press=hitCovered testId="covered" position="absolute" left=20 top=90 width=80 height=24
+      button "Ghost" press=hitCovered testId="ghost" display="none" width=80 height=24
+"##;
+    let mut p = boot_presenter(&crate::test_plan(source), "windows", (360., 400.));
+    let (behind, select, covered, ghost) = (
+        named(&p, "behind"),
+        named(&p, "pick"),
+        named(&p, "covered"),
+        named(&p, "ghost"),
+    );
+    open_list(&mut p, select, "windows");
+    let (bleft, btop, ..) = p.box_of(behind).unwrap().rect;
+    let row_center = |p: &Presenter<()>, index: usize| {
+        let open = p.top.open.as_ref().unwrap();
+        let (rx, ry, rw, rh) = open.layout.targets[index].rect;
+        p.surface_client((rx + rw / 2., ry + rh / 2.)).unwrap()
+    };
+
+    // Out-of-bounds and boxless explicit points are refused without closing the surface.
+    assert!(p.tap_at(behind, Some((-1., 0.))).is_err());
+    assert!(p.tap_at(ghost, Some((1., 1.))).is_err());
+    assert_eq!(list_owner(&p, "windows"), Some(select));
+
+    // Sibling covered by the open overlay surface stays refused at a covered point.
+    let (cx, cy, cw, ch) = p.box_of(covered).unwrap().rect;
+    let (sl, st) = p.surface_client((0., 0.)).unwrap();
+    let open = p.top.open.as_ref().unwrap();
+    let [sw, sh] = [open.frame[2], open.frame[3]].map(|v| v as f32 / open.scale);
+    if cx + 4. >= sl && cx + 4. < sl + sw && cy + 4. >= st && cy + 4. < st + sh {
+        assert!(p.tap_at(covered, Some((4., 4.))).is_err());
+        assert_eq!(list_owner(&p, "windows"), Some(select));
+    }
+    let _ = (cw, ch);
+
+    // Explicit point on disabled option Gamma refuses as disabled without dismissing.
+    let (gx, gy) = row_center(&p, 2);
+    let err = p.tap_at(behind, Some((gx - bleft, gy - btop))).unwrap_err();
+    assert!(err.contains("disabled"), "{err}");
+    assert_eq!(list_owner(&p, "windows"), Some(select));
+
+    // Explicit point centered on Beta chooses Beta instead of dismissing the list.
+    let (bx, by) = row_center(&p, 1);
+    let out = json(p.tap_at(behind, Some((bx - bleft, by - btop))));
+    settle(&mut p);
+    let beta = p.host.kernel().select_choices(select)[1].view;
+    assert_eq!(out["tapped"], beta);
+    assert!(list_owner(&p, "windows").is_none());
+    assert_eq!(slot(&p, "value"), "b");
+    assert_eq!(slot(&p, "events"), "input:b change:b ");
+
+    // Explicit point outside the open surface dismisses the list without changing value.
+    open_list(&mut p, select, "windows");
+    let out = json(p.tap_at(behind, Some((320., 360.))));
+    settle(&mut p);
+    assert!(out["dismissed"].is_u64(), "{out}");
+    assert!(list_owner(&p, "windows").is_none());
+    assert_eq!(slot(&p, "value"), "b");
+}
+
+#[test]
+fn windows_select_keeps_label_inset_when_bound_value_matches_no_option() {
+    let source = r##"component App
+  state value = "z"
+  action choose(v: string)
+    value = v
+  view
+    column width="100%" height="100%" align-items="flex-start"
+      select value=value change=choose testId="pick" width=180 height=32
+        option "Alpha" value="a"
+        option "Beta" value="b"
+"##;
+    let mut p = boot_presenter(&crate::test_plan(source), "windows", (320., 400.));
+    let select = named(&p, "pick");
+    let label_xs = |p: &Presenter<()>| -> Vec<f32> {
+        p.top
+            .open
+            .as_ref()
+            .unwrap()
+            .layout
+            .texts()
+            .into_iter()
+            .map(|(_, (x, ..))| x)
+            .collect()
+    };
+
+    p.tap(select).unwrap();
+    let before = label_xs(&p);
+    assert_eq!(before.len(), 2);
+    for &x in &before {
+        assert!(
+            (x - 44.0).abs() < 1.0,
+            "expected 44 DIP inset, got {before:?}"
+        );
+    }
+
+    let first = p.host.kernel().select_choices(select)[0].view;
+    p.tap(first).unwrap();
+    assert!(p.surface().is_none());
+    assert_eq!(slot(&p, "value"), "a");
+
+    p.tap(select).unwrap();
+    let after = label_xs(&p);
+    assert_eq!(after.len(), 2);
+    for (a, b) in before.iter().zip(&after) {
+        assert!(
+            (a - b).abs() < 0.01,
+            "select label inset shifted from {before:?} to {after:?}"
         );
     }
 }

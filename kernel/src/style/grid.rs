@@ -249,8 +249,9 @@ impl GridTracks {
     }
 
     /// Parse the CSS grammar Taffy can lay out. `subgrid`, CSS lengths
-    /// other than px and `rem`, and calculated `fit-content()` limits remain
-    /// unsupported.
+    /// other than px, the absolute units (in, cm, mm, q, pt, pc), `rem` and
+    /// non-container viewport units, and calculated `fit-content()` limits
+    /// remain unsupported.
     pub fn parse(text: &str) -> Option<Self> {
         Self::parse_with(text, false)
     }
@@ -1413,7 +1414,7 @@ mod tests {
             "var(--track)",
             "min(1cqw, 20px)",
             "min(1em, 20px)",
-            "min(1cm, 20px)",
+            "min(1ch, 20px)",
             "minmax(min(1fr, 2fr), 20px)",
             "calc(env(safe-area-inset-top) + 10px)",
             "fit-content(min(100%, 200px))",

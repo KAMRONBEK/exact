@@ -89,7 +89,14 @@ class ExactCheckbox: UIControl {
             return hypot(there.x - other.bounds.midX, there.y - other.bounds.midY) < mine
         }
     }
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+        liftedInput = touches.first?.pressInput; defer { liftedInput = nil }
+        super.touchesEnded(touches, with: event)
+    }
     #endif
+    /// Click count and device for this touch lift or agent tap; none for VoiceOver, keys or tvOS.
+    fileprivate(set) var liftedInput: PressInput?
+    fileprivate func takeLiftedInput() -> PressInput? { defer { liftedInput = nil }; return liftedInput }
     @objc func activated() {
         isOn.toggle()
         sendActions(for: .valueChanged)
@@ -162,6 +169,15 @@ final class ExactSwitch: UISwitch {
         get { owner.flatMap { $0.presenter?.dragIn?.dropPoints(of: $0) } ?? super.accessibilityDropPointDescriptors }
         set { super.accessibilityDropPointDescriptors = newValue }
     }
+    #if DEBUG
+    var isConfiguring = false
+    override func setOn(_ on: Bool, animated: Bool) {
+        if isConfiguring, animated {
+            assert(owner?.presenter?.showed(owner!) == true, "ExactSwitch animated initial state before its owner was shown")
+        }
+        super.setOn(on, animated: animated)
+    }
+    #endif
 }
 #endif
 
@@ -199,8 +215,13 @@ final class BuiltInControlKinds: ControlKinding {
     func configure(_ control: UIControl, _ owner: NodeView, checked on: Bool?) {
         #if !os(tvOS)
         if let s = control as? UISwitch {
-            (s as? ExactSwitch)?.owner = owner
-            if let on, s.isOn != on { s.setOn(on, animated: s.window != nil) }
+            let exact = s as? ExactSwitch
+            exact?.owner = owner
+            #if DEBUG
+            exact?.isConfiguring = true
+            defer { exact?.isConfiguring = false }
+            #endif
+            if let on, s.isOn != on { s.setOn(on, animated: s.window != nil && owner.presenter?.showed(owner) == true) }
             assign(s, \.onTintColor, owner.accentUIColor())
             return
         }
@@ -229,7 +250,12 @@ final class BuiltInControlKinds: ControlKinding {
         else { return host.openValue(control) }
         #else
         if let s = control as? UISwitch { s.setOn(!s.isOn, animated: false); s.sendActions(for: .valueChanged) }
-        else if control is ExactCheckbox { control.sendActions(for: .touchUpInside) }
+        else if let box = control as? ExactCheckbox {
+            // A finger's press: one tap, by touch, as the agent's tap on a node.
+            box.liftedInput = PressInput(detail: 1, pointerType: "touch")
+            defer { box.liftedInput = nil }
+            box.sendActions(for: .touchUpInside)
+        }
         else { return host.openValue(control) }
         #endif
         return true
@@ -238,13 +264,19 @@ final class BuiltInControlKinds: ControlKinding {
     func observation(_ control: UIControl) -> [String: Any] {
         let size = [InspectionValue.r2(control.bounds.width), InspectionValue.r2(control.bounds.height)]
         if let value = host.valueObservation(control) { return value.merging(["size": size]) { a, _ in a } }
+        let authoredSize = host.presenter.views[UInt32(control.tag)]?.style["control_size"]?.string
         #if os(tvOS)
         let on = (control as? ExactCheckbox)?.isOn ?? false
-        return ["view": "checkbox", "on": on, "size": size]
+        var out: [String: Any] = ["view": "checkbox", "on": on, "size": size]
         #else
         let on = (control as? UISwitch)?.isOn ?? (control as? ExactCheckbox)?.isOn ?? false
-        return ["view": control is UISwitch ? "UISwitch" : control is ExactRadio ? "radio" : "checkbox", "on": on, "size": size]
+        let name = control is UISwitch ? "UISwitch" : control is ExactRadio ? "radio" : "checkbox"
+        var out: [String: Any] = ["view": name, "on": on, "size": size]
         #endif
+        if authoredSize != nil {
+            out["standIns"] = ["-exact-control-size": "UIKit \(out["view"] ?? "control") has no controlSize API; keeps platform size"]
+        }
+        return out
     }
 
     func syncProgress() { host.syncProgress() }
@@ -267,6 +299,7 @@ final class BuiltInControlKinds: ControlKinding {
 
 extension ControlHost {
     @objc func changed(_ sender: UIControl) {
+        let input = (sender as? ExactCheckbox)?.takeLiftedInput()
         let id = UInt32(sender.tag)
         guard let node = presenter.views[id] else { return }
         // Read first: clearing selection or the press's batch can sync a bound control back to `checked`.
@@ -281,7 +314,7 @@ extension ControlHost {
         #endif
         // A click on a checkbox is heard before its `input` and `change` (HTML
         // dispatches `click`, then fires those as its activation behaviour).
-        if node.handlers.contains("press") { presenter.press(id) }
+        if node.handlers.contains("press") { presenter.press(id, input: input) }
         presenter.checked(id, on)
         // The committed state is authoritative: an action that refused the
         // toggle snaps the control back (D4).

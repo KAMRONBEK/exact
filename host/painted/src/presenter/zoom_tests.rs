@@ -439,7 +439,7 @@ fn a_two_finger_pan_y_leaves_the_vertical_scroller_its_axis() {
         p.set_pointer_kind(PointerKind::Touch);
         let under = p.scrollers_at(100., 100.);
         assert!(under.chain.iter().any(|s| s.axes.1));
-        assert!(!under.claims.1);
+        assert!(!under.claims.intersects(PanSet::Y));
         p.pointer_down(100., 100., 0.).unwrap();
         assert!(p
             .begin_transform_pinch((1, (100., 100.)), 2, (200., 100.), 0.)
@@ -453,6 +453,44 @@ fn a_two_finger_pan_y_leaves_the_vertical_scroller_its_axis() {
         assert_eq!(number(&p, "releases"), 0.);
         assert!(p.scroll_of(named(&p, "port")).1 > 0.);
     }
+
+    // Directional `pan-down`: upward two-finger drag (dy < 0, physical DOWN) scrolls the list,
+    // while downward two-finger drag (dy > 0, physical UP) stays with the transform hold.
+    let pan_down = listed_photo().replace("touch-action=\"pan-y\"", "touch-action=\"pan-down\"");
+    let mut p = boot_source(&pan_down);
+    p.set_pointer_kind(PointerKind::Touch);
+    assert_eq!(
+        p.scrollers_at(100., 100.).claims,
+        PanSet::X.union(PanSet::UP)
+    );
+    p.pointer_down(100., 100., 0.).unwrap();
+    assert!(p
+        .begin_transform_pinch((1, (100., 100.)), 2, (200., 100.), 0.)
+        .unwrap());
+    p.transform_finger((2, (200., 80.)), Some((1, (100., 80.))), 2, 20., 20.)
+        .unwrap();
+    p.transform_finger((2, (200., 80.)), None, 1, 30., 30.)
+        .unwrap();
+    p.transform_finger((1, (100., 80.)), None, 1, 30., 30.)
+        .unwrap();
+    assert_eq!(number(&p, "releases"), 0.);
+    assert!(p.scroll_of(named(&p, "port")).1 > 0.);
+
+    let mut p = boot_source(&pan_down);
+    p.set_pointer_kind(PointerKind::Touch);
+    p.scroll_to(named(&p, "port"), (0., 40.)).unwrap();
+    p.pointer_down(100., 60., 0.).unwrap();
+    assert!(p
+        .begin_transform_pinch((1, (100., 60.)), 2, (200., 60.), 0.)
+        .unwrap());
+    p.transform_finger((2, (200., 90.)), Some((1, (100., 90.))), 2, 20., 20.)
+        .unwrap();
+    p.transform_finger((2, (200., 90.)), None, 1, 30., 30.)
+        .unwrap();
+    p.transform_finger((1, (100., 90.)), None, 1, 30., 30.)
+        .unwrap();
+    assert_eq!(number(&p, "releases"), 1.);
+    assert_eq!(p.scroll_of(named(&p, "port")).1, 40.);
 }
 
 /// The reader's own finger, as `CanvasHost` names it.
@@ -879,4 +917,158 @@ fn a_pinch_whose_scroller_stops_zooming_still_ends_its_scroll() {
     step(&mut p, 1000.);
     step(&mut p, 1500.);
     assert_eq!(number(&p, "ends"), ends_before + ONE_END);
+}
+
+#[test]
+fn frame_tracks_scroll_zoom_for_boxes_and_inline_runs_including_in_scroll_callback() {
+    let source = r#"component App
+  state zoom = 1
+  state cbBox = ""
+  state boxFrame = ""
+  state runFrame = ""
+  action onScroll(x: number, y: number, e: ScrollEvent)
+    zoom = e.scrollZoom
+    let f = frame("card")
+    cbBox = f.unavailable ? "unavailable" : `${f.x} ${f.y} ${f.width} ${f.height}`
+  action readFrames
+    let fb = frame("card")
+    let fr = frame("word")
+    boxFrame = fb.unavailable ? "unavailable" : `${fb.x} ${fb.y} ${fb.width} ${fb.height}`
+    runFrame = fr.unavailable ? "unavailable" : `${fr.x} ${fr.y} ${fr.width} ${fr.height}`
+  action two
+    zoom = 2
+  view
+    column
+      button "Read" press=readFrames testId="read"
+      button "Two" press=two testId="two"
+      scroll testId="port" width=300 height=200 padding=10 -exact-max-zoom=4 scrollZoom=zoom scroll=onScroll
+        box id="card" testId="card" width=200 height=150 margin=5
+          text width=120 height=20 font-size=16 line-height="20px"
+            text "hello" id="word"
+"#;
+    let parse = |p: &Presenter<NoData>, name: &str| -> [f64; 4] {
+        let s = p.host.runner().slot(name).unwrap().as_str().unwrap();
+        let v: Vec<f64> = s.split(' ').map(|t| t.parse().unwrap()).collect();
+        [v[0], v[1], v[2], v[3]]
+    };
+    let (mut p, error) = Presenter::boot_with_fixture_fonts(
+        &contract::compile(source).unwrap().encode(),
+        NoData,
+        (400., 500.),
+        1.,
+        PathBuf::new(),
+        PainterChoice::Cpu,
+    )
+    .unwrap();
+    assert_eq!(error, None);
+    settle(&mut p);
+
+    // At 1x rest, `frame("card")` matches the centred painted box, and `frame("word")` is inside it.
+    press(&mut p, "read");
+    let painted_card = p.rect_of(named(&p, "card")).unwrap();
+    let f1 = parse(&p, "boxFrame");
+    let r1 = parse(&p, "runFrame");
+    assert!(
+        close(
+            (f1[0] as f32, f1[1] as f32),
+            (painted_card.0, painted_card.1)
+        ) && close(
+            (f1[2] as f32, f1[3] as f32),
+            (painted_card.2, painted_card.3)
+        ),
+        "1x frame={f1:?} painted={painted_card:?}"
+    );
+    assert!(
+        (r1[0] - f1[0]).abs() < 1.0 && r1[2] > 10.0,
+        "1x run={r1:?} card={f1:?}"
+    );
+
+    // Pinch to 2x: the `scroll=` callback itself must see updated scroll & zoom in `frame("card")`.
+    let id = named(&p, "port");
+    let port_rect = p.rect_of(id).unwrap();
+    let centre = (port_rect.0 + 160., port_rect.1 + 110.);
+    p.zoom_pinch_began(id);
+    p.zoom_pinched(id, 2.0, centre, centre);
+    let cb = parse(&p, "cbBox");
+    assert!(
+        (cb[2] - 400.0).abs() < 1.0 && (cb[3] - 300.0).abs() < 1.0,
+        "callback frame during pinch must reflect 2x zoom: {cb:?}"
+    );
+    p.zoom_pinch_ended(id);
+    assert_eq!(p.after_commit(), None);
+    settle(&mut p);
+
+    press(&mut p, "read");
+    let painted_card2 = p.rect_of(named(&p, "card")).unwrap();
+    let f2 = parse(&p, "boxFrame");
+    let r2 = parse(&p, "runFrame");
+    assert!(
+        close(
+            (f2[0] as f32, f2[1] as f32),
+            (painted_card2.0, painted_card2.1)
+        ) && close(
+            (f2[2] as f32, f2[3] as f32),
+            (painted_card2.2, painted_card2.3)
+        ),
+        "2x frame={f2:?} painted={painted_card2:?}"
+    );
+    assert!(
+        (r2[2] - r1[2] * 2.0).abs() < 0.5 && (r2[3] - r1[3] * 2.0).abs() < 0.5,
+        "2x run={r2:?} vs 1x={r1:?}"
+    );
+}
+
+#[test]
+fn frame_of_position_fixed_box_and_inline_run_ignores_intermediate_scroll() {
+    let source = r#"component App
+  state boxFrame = ""
+  state runFrame = ""
+  action readFrames
+    let fb = frame("pinned")
+    let fr = frame("pinned-run")
+    boxFrame = fb.unavailable ? "unavailable" : `${fb.x} ${fb.y} ${fb.width} ${fb.height}`
+    runFrame = fr.unavailable ? "unavailable" : `${fr.x} ${fr.y} ${fr.width} ${fr.height}`
+  view
+    column width=400 height=400
+      button "Read" press=readFrames testId="read"
+      scroll testId="mid" width=300 height=120 overflow-y="auto"
+        box width=300 height=600
+          box id="pinned" position="fixed" left=20 top=220 width=100 height=40
+            text width=100 height=20 font-size=16 line-height="20px"
+              text "fixed" id="pinned-run"
+"#;
+    let parse = |p: &Presenter<NoData>, name: &str| -> [f64; 4] {
+        let s = p.host.runner().slot(name).unwrap().as_str().unwrap();
+        let v: Vec<f64> = s.split(' ').map(|t| t.parse().unwrap()).collect();
+        [v[0], v[1], v[2], v[3]]
+    };
+    let (mut p, error) = Presenter::boot_with_fixture_fonts(
+        &contract::compile(source).unwrap().encode(),
+        NoData,
+        (400., 400.),
+        1.,
+        PathBuf::new(),
+        PainterChoice::Cpu,
+    )
+    .unwrap();
+    assert_eq!(error, None);
+    settle(&mut p);
+
+    press(&mut p, "read");
+    let before_box = parse(&p, "boxFrame");
+    let before_run = parse(&p, "runFrame");
+    assert!(
+        close((before_box[0] as f32, before_box[1] as f32), (20.0, 220.0)),
+        "{before_box:?}"
+    );
+
+    let mid = named(&p, "mid");
+    p.scroll_to(mid, (0., 180.));
+    settle(&mut p);
+
+    press(&mut p, "read");
+    let after_box = parse(&p, "boxFrame");
+    let after_run = parse(&p, "runFrame");
+    assert_eq!(after_box, before_box);
+    assert_eq!(after_run, before_run);
 }

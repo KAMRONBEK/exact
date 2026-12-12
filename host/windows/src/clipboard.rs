@@ -9,7 +9,7 @@ mod system;
 #[cfg(windows)]
 pub(crate) use system::{show_paste_warning, Clipboard};
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 
 #[cfg(any(windows, test))]
 use exact_painted::presenter::clipboard::Paste as Contents;
@@ -165,6 +165,153 @@ thread_local! {
     // The Windows carrier has one session per window thread. Its agent
     // pasteboard is also used by the presenter's text clipboard adapter.
     pub(crate) static PRIVATE: RefCell<Item> = RefCell::new(Item::default());
+    static PRIVATE_CHANGES: Cell<u64> = const { Cell::new(0) };
+    static REAL_CHANGE: Cell<(Option<u32>, u64)> = const { Cell::new((None, 0)) };
+    static REVEAL: RefCell<RevealHold> = const { RefCell::new(RevealHold::new()) };
+}
+const MAX_HELD_PROBES: usize = 64;
+
+/// How a clipboard probe held across a pending window reveal finishes.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum ProbeHold {
+    /// The reveal settled; check current foreground activation.
+    Settled,
+    /// Foreground access ended before the reveal settled.
+    Denied,
+    /// The request was cancelled or the package ended.
+    Aborted,
+    /// The bounded held-probe queue is full.
+    Full,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Reveal {
+    Idle,
+    Pending,
+    Settling,
+}
+
+type HeldProbe = (Option<u64>, Box<dyn FnOnce(ProbeHold)>);
+
+struct RevealHold {
+    state: Reveal,
+    generation: u64,
+    held: Vec<HeldProbe>,
+}
+
+impl RevealHold {
+    const fn new() -> Self {
+        Self {
+            state: Reveal::Idle,
+            generation: 0,
+            held: Vec::new(),
+        }
+    }
+}
+
+/// Hold a clipboard probe while a window reveal is pending; runs at once when idle.
+pub fn hold_probe(request: Option<u64>, finish: impl FnOnce(ProbeHold) + 'static) {
+    let mut finish = Some(finish);
+    let immediate = REVEAL.with(|r| {
+        let mut r = r.borrow_mut();
+        if r.state == Reveal::Idle {
+            Some(ProbeHold::Settled)
+        } else if r.held.len() >= MAX_HELD_PROBES {
+            Some(ProbeHold::Full)
+        } else {
+            r.held.push((request, Box::new(finish.take().unwrap())));
+            debug_assert!(r.held.len() <= MAX_HELD_PROBES);
+            None
+        }
+    });
+    if let Some(outcome) = immediate {
+        finish.unwrap()(outcome);
+    }
+}
+
+/// Finish held probes matching `request` (or all when `None`) with `outcome`.
+pub fn finish_held_probes(request: Option<u64>, outcome: ProbeHold) {
+    let drained = REVEAL.with(|r| {
+        let mut r = r.borrow_mut();
+        match request {
+            None => std::mem::take(&mut r.held),
+            Some(id) => {
+                let (hit, keep) = std::mem::take(&mut r.held)
+                    .into_iter()
+                    .partition(|(req, _)| *req == Some(id));
+                r.held = keep;
+                hit
+            }
+        }
+    });
+    for (_, finish) in drained {
+        finish(outcome);
+    }
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn begin_reveal() {
+    REVEAL.with(|r| {
+        let mut r = r.borrow_mut();
+        r.generation = r.generation.wrapping_add(1);
+        r.state = Reveal::Pending;
+    });
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn settling_reveal() -> u64 {
+    REVEAL.with(|r| {
+        let mut r = r.borrow_mut();
+        r.generation = r.generation.wrapping_add(1);
+        r.state = Reveal::Settling;
+        r.generation
+    })
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn settle_reveal_generation(generation: u64) {
+    let held = REVEAL.with(|r| {
+        let mut r = r.borrow_mut();
+        if r.state != Reveal::Settling || r.generation != generation {
+            return Vec::new();
+        }
+        r.generation = r.generation.wrapping_add(1);
+        r.state = Reveal::Idle;
+        std::mem::take(&mut r.held)
+    });
+    for (_, finish) in held {
+        finish(ProbeHold::Settled);
+    }
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn settle_reveal() {
+    let held = REVEAL.with(|r| {
+        let mut r = r.borrow_mut();
+        if r.state != Reveal::Settling {
+            return Vec::new();
+        }
+        r.generation = r.generation.wrapping_add(1);
+        r.state = Reveal::Idle;
+        std::mem::take(&mut r.held)
+    });
+    for (_, finish) in held {
+        finish(ProbeHold::Settled);
+    }
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn end_reveal() {
+    REVEAL.with(|r| {
+        let mut r = r.borrow_mut();
+        r.generation = r.generation.wrapping_add(1);
+        r.state = Reveal::Idle;
+    });
+    finish_held_probes(None, ProbeHold::Settled);
+}
+pub(super) fn set_private(item: Item) {
+    PRIVATE.with(|board| *board.borrow_mut() = item);
+    PRIVATE_CHANGES.with(|count| count.set(count.get().wrapping_add(1)));
 }
 
 /// Replace this thread's clipboard with a prepared item. Under the agent
@@ -175,13 +322,112 @@ pub fn write(item: Item, agent: bool) -> Result<(), String> {
         return Ok(());
     }
     if agent {
-        PRIVATE.with(|board| *board.borrow_mut() = item);
+        set_private(item);
         return Ok(());
     }
     #[cfg(windows)]
     return system::write(&item);
     #[cfg(not(windows))]
     Err("Windows clipboard is unavailable on this host".into())
+}
+pub(super) type ProbeOps = (fn() -> bool, fn() -> Option<u32>, fn(&str) -> bool);
+#[cfg(test)]
+use tests::probe_ops;
+#[cfg(not(test))]
+fn probe_ops() -> ProbeOps {
+    #[cfg(windows)]
+    return system::PROBE;
+    #[cfg(not(windows))]
+    (|| false, || None, |_| false)
+}
+
+/// Why a Windows clipboard probe was refused.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ProbeError {
+    /// The host window is not active in the foreground.
+    NotForeground,
+    /// The window station denied clipboard access (`WINSTA_ACCESSCLIPBOARD`).
+    Denied,
+}
+
+/// Distinguish a fresh untouched Windows window station (`GetClipboardSequenceNumber() == 0`
+/// with `GetLastError() == 0`) from missing `WINSTA_ACCESSCLIPBOARD` access (`LastError != 0`),
+/// falling back to lock-free `CountClipboardFormats()` when sequence number is `0` with no error.
+#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+pub(super) fn resolve_seq(
+    read_seq: impl FnOnce() -> (u32, u32),
+    count_formats: impl FnOnce() -> (i32, u32),
+) -> Option<u32> {
+    let (seq, err) = read_seq();
+    if seq != 0 {
+        return Some(seq);
+    }
+    if err != 0 {
+        return None;
+    }
+    let (count, count_err) = count_formats();
+    if count <= 0 && count_err != 0 {
+        return None;
+    }
+    Some(0)
+}
+
+/// Whether this thread's real window is active in the foreground (LLP 1133.006 D6a).
+pub fn probe_allowed(agent: bool) -> bool {
+    agent || (probe_ops().0)()
+}
+fn real_change_token(seq: u32) -> u64 {
+    REAL_CHANGE.with(|cell| {
+        let (last, token) = cell.get();
+        let next = match last {
+            None => token,
+            Some(prev) if prev == seq => token,
+            Some(_) => token.wrapping_add(1),
+        };
+        cell.set((Some(seq), next));
+        next
+    })
+}
+
+/// Clear the session-local real clipboard change token state.
+pub fn reset_probe_token() {
+    REAL_CHANGE.with(|cell| cell.set((None, 0)));
+}
+
+/// Probe offered formats (`Some(mime)`) or the session-local change token (`None`)
+/// without opening the board. Real probes check foreground window ownership both
+/// before and after sampling so focus loss during the query never publishes stale
+/// formats or advances the session token.
+pub fn probe(mime: Option<&str>, agent: bool) -> Result<exact_painted::package::Json, ProbeError> {
+    match (agent, mime) {
+        (true, None) => Ok(PRIVATE_CHANGES.with(Cell::get).to_string().into()),
+        (true, Some("text/plain")) => Ok(PRIVATE.with(|b| b.borrow().text.is_some()).into()),
+        (true, Some("image/png")) => Ok(PRIVATE.with(|b| b.borrow().image.is_some()).into()),
+        (true, Some(_)) => Ok(false.into()),
+        (false, None) => {
+            let (allowed, seq, _) = probe_ops();
+            if !allowed() {
+                return Err(ProbeError::NotForeground);
+            }
+            let sampled = seq().ok_or(ProbeError::Denied)?;
+            if !allowed() {
+                return Err(ProbeError::NotForeground);
+            }
+            Ok(real_change_token(sampled).to_string().into())
+        }
+        (false, Some(m)) => {
+            let (allowed, seq, format) = probe_ops();
+            if !allowed() {
+                return Err(ProbeError::NotForeground);
+            }
+            let _ = seq().ok_or(ProbeError::Denied)?;
+            let offered = format(m);
+            if !allowed() {
+                return Err(ProbeError::NotForeground);
+            }
+            Ok(offered.into())
+        }
+    }
 }
 
 #[cfg(any(windows, test))]
@@ -221,7 +467,7 @@ pub(crate) fn run_headless<D: exact_runner::DataSource + Default>(
 #[cfg(windows)]
 pub(crate) fn paste_available(with_files: bool) -> bool {
     paste_from(substituting(), with_files, || {
-        system::paste_available(with_files)
+        system::has("text/plain") || with_files && system::has("image/png")
     })
 }
 
@@ -270,13 +516,24 @@ impl exact_painted::presenter::clipboard::Clipboard for Memory {
 #[cfg(any(windows, test))]
 impl Drop for Memory {
     fn drop(&mut self) {
-        PRIVATE.with(|board| *board.borrow_mut() = Item::default());
+        set_private(Item::default());
     }
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+
+    thread_local! {
+        pub(crate) static PROBE_OPS: Cell<Option<ProbeOps>> = const { Cell::new(None) };
+    }
+    pub(super) fn probe_ops() -> ProbeOps {
+        #[cfg(windows)]
+        let ops: ProbeOps = system::PROBE;
+        #[cfg(not(windows))]
+        let ops: ProbeOps = (|| false, || None, |_| false);
+        PROBE_OPS.with(Cell::get).unwrap_or(ops)
+    }
 
     #[test]
     fn image_paste_provides_a_document_without_changing_the_selected_text() {
@@ -286,7 +543,7 @@ mod tests {
   state received = ""
   action pasted(e: ClipboardEvent)
     if e.files.length > 0
-      received = e.files.join("")
+      received = e.files.map(f => f.path).join("")
       if e.text != ""
         preventDefault()
   view
@@ -502,5 +759,120 @@ mod tests {
         assert!(paste_from(false, false, || true));
         assert!(!paste_from(false, false, || false));
         PRIVATE.with(|board| *board.borrow_mut() = Item::default());
+    }
+
+    #[test]
+    fn resolve_seq_distinguishes_fresh_zero_from_access_denial() {
+        const ERROR_ACCESS_DENIED: u32 = 5;
+        // Non-zero sequence succeeds without consulting CountClipboardFormats.
+        let mut counted = false;
+        assert_eq!(
+            resolve_seq(
+                || (42, 0),
+                || {
+                    counted = true;
+                    (0, ERROR_ACCESS_DENIED)
+                }
+            ),
+            Some(42)
+        );
+        assert!(!counted);
+
+        // Fresh untouched Windows 11 window station: seq == 0, LastError == 0, CountClipboardFormats == (0, 0).
+        assert_eq!(resolve_seq(|| (0, 0), || (0, 0)), Some(0));
+
+        // Wrap-around to seq == 0 with formats present on the clipboard.
+        assert_eq!(resolve_seq(|| (0, 0), || (2, 0)), Some(0));
+
+        // Missing WINSTA_ACCESSCLIPBOARD reported directly by GetClipboardSequenceNumber.
+        let mut counted = false;
+        assert_eq!(
+            resolve_seq(
+                || (0, ERROR_ACCESS_DENIED),
+                || {
+                    counted = true;
+                    (0, 0)
+                }
+            ),
+            None
+        );
+        assert!(!counted);
+
+        // Missing WINSTA_ACCESSCLIPBOARD when GetClipboardSequenceNumber leaves LastError == 0
+        // is still caught by lock-free CountClipboardFormats returning (0, ERROR_ACCESS_DENIED).
+        assert_eq!(resolve_seq(|| (0, 0), || (0, ERROR_ACCESS_DENIED)), None);
+    }
+
+    #[test]
+    fn agent_probes_track_private_formats_and_monotonic_change_count() {
+        #[cfg(not(windows))]
+        {
+            assert_eq!(probe(None, false), Err(ProbeError::NotForeground));
+            assert_eq!(
+                probe(Some("text/plain"), false),
+                Err(ProbeError::NotForeground)
+            );
+            assert_eq!(
+                probe(Some("image/png"), false),
+                Err(ProbeError::NotForeground)
+            );
+            assert_eq!(
+                probe(Some("text/html"), false),
+                Err(ProbeError::NotForeground)
+            );
+        }
+
+        set_private(Item::default());
+        assert_eq!(probe(Some("text/plain"), true), Ok(false.into()));
+        assert_eq!(probe(Some("image/png"), true), Ok(false.into()));
+        assert_eq!(probe(Some("text/html"), true), Ok(false.into()));
+        let count = || {
+            probe(None, true)
+                .unwrap()
+                .as_str()
+                .unwrap()
+                .parse::<u64>()
+                .unwrap()
+        };
+        let c0 = count();
+        assert_eq!(count(), c0);
+
+        // Empty write leaves both contents and changeCount alone.
+        write(Item::default(), true).unwrap();
+        assert_eq!(count(), c0);
+
+        write(
+            Item {
+                text: Some("hi".into()),
+                image: None,
+            },
+            true,
+        )
+        .unwrap();
+        assert_eq!(probe(Some("text/plain"), true), Ok(true.into()));
+        assert_eq!(probe(Some("image/png"), true), Ok(false.into()));
+        let c1 = count();
+        assert!(c1 > c0);
+
+        let png = image::bitmap_png(1, 1, vec![0; 4]).unwrap();
+        write(
+            Item {
+                text: None,
+                image: Some(Image::decode(&png).unwrap()),
+            },
+            true,
+        )
+        .unwrap();
+        assert_eq!(probe(Some("text/plain"), true), Ok(false.into()));
+        assert_eq!(probe(Some("image/png"), true), Ok(true.into()));
+        let c2 = count();
+        assert!(c2 > c1);
+
+        // Dropping the memory adapter resets PRIVATE and advances changeCount.
+        drop(Memory::default());
+        assert_eq!(probe(Some("text/plain"), true), Ok(false.into()));
+        assert_eq!(probe(Some("image/png"), true), Ok(false.into()));
+        let c3 = count();
+        assert!(c3 > c2);
     }
 }

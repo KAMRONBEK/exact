@@ -9,9 +9,9 @@
 //! answer of that part when the tree holds no list.
 use super::*;
 use crate::list_api::{
-    CollectionEdges, CollectionFeedback, CollectionFill, CollectionSnapshot, ListTextPolicy,
-    ListTextPosition, ReorderBinding, ReorderFrame, ReorderGeometry, ReorderProgress, ReorderStart,
-    ReorderStep, ReorderToken,
+    CollectionEdges, CollectionFeedback, CollectionFill, CollectionSnapshot, ListAxis,
+    ListTextPolicy, ListTextPosition, ReorderBinding, ReorderFrame, ReorderGeometry,
+    ReorderProgress, ReorderStart, ReorderStep, ReorderToken,
 };
 use exact_kernel::{
     Display, Kernel, NodeKey, NodeType, Op, PropId, StyleId, StyleMask, Visibility,
@@ -33,6 +33,14 @@ pub trait Lists<D: DataSource> {
     fn collection(&self, _: &Tree, _view: ViewId) -> Option<CollectionSnapshot> {
         None
     }
+    /// Generated spacers as (id, axis, extent, gap).
+    fn collection_spacers(
+        &self,
+        _: &Tree,
+        _: usize,
+    ) -> Result<Vec<(ViewId, ListAxis, f64, f64)>, &'static str> {
+        Ok(Vec::new())
+    }
     /// List `view`'s mounted rows into `out`.
     fn collection_mounted(&self, _: &Tree, _view: ViewId, _out: &mut Vec<(ViewId, u64)>) {}
     /// Whether list `view` has shown its settled first rows.
@@ -53,10 +61,11 @@ pub trait Lists<D: DataSource> {
     }
     /// A host's latest travel of list `view`.
     fn collection_travel(&self, _: &mut Tree, _view: ViewId, _travel: (u64, u64, f64)) {}
-    /// [`Runner::measure_laid_out_rows`]'s pass: whether any list's snapshot changed.
+    /// [`Runner::measure_laid_out_rows`]'s pass: whether any list's snapshot or slack spacer changed.
     fn measure_laid_out(
         &self,
         _: &mut Tree,
+        _: &mut Update<'_>,
         _: &Kernel,
     ) -> Result<bool, crate::instance::InstanceError> {
         Ok(false)
@@ -272,7 +281,25 @@ pub trait Lists<D: DataSource> {
 pub(crate) struct NoLists;
 impl<D: DataSource> Lists<D> for NoLists {}
 
+/// Which retiring list rows a runner rebinds to new items (LLP 1078).
+#[derive(Debug, Default, Clone, Copy)]
+pub(super) struct RowReuse {
+    /// Rows a scroll takes past the window ([`Runner::set_row_reuse`]).
+    pub(super) scroll: bool,
+    /// Rows whose items a data update took out ([`Runner::set_row_reuse_on_update`]).
+    pub(super) on_update: bool,
+}
+
 impl<D: DataSource> Runner<D> {
+    /// With row reuse on, also rebind the rows whose items a data update took
+    /// out to the items it brought (off by default). Those rows are often on
+    /// screen, under the pointer, pressed or holding a text selection: a host
+    /// turns this on only when it resets that too for a renewed view, as it
+    /// would lose it with a destroyed one.
+    pub fn set_row_reuse_on_update(&mut self, on: bool) {
+        self.reuse.on_update = on;
+    }
+
     /// Nearest unmounted row snap area in a collection, along its axis, using
     /// its measured sizes or current estimates. At most 64 local rows are
     /// evaluated; no row is mounted. `geometry`: the snapport start's
@@ -434,6 +461,16 @@ impl<D: DataSource> Runner<D> {
     pub fn collection(&self, view: ViewId) -> Option<CollectionSnapshot> {
         self.seams.lists.collection(self.tree.as_ref()?, view)
     }
+    /// Generated spacers for a geometry comparison, straight from the list index.
+    pub fn collection_spacers(
+        &self,
+        limit: usize,
+    ) -> Result<Vec<(ViewId, ListAxis, f64, f64)>, &'static str> {
+        match &self.tree {
+            Some(tree) => self.seams.lists.collection_spacers(tree, limit),
+            None => Ok(Vec::new()),
+        }
+    }
     /// [`Tree::collection_mounted`].
     pub fn collection_mounted(&self, view: ViewId, out: &mut Vec<(ViewId, u64)>) {
         out.clear();
@@ -487,31 +524,39 @@ impl<D: DataSource> Runner<D> {
             _ => "[]".to_string(),
         }
     }
-    /// @ref LLP 1010 §6.5 — the rows the host's last layout settled, measured
-    /// by the runner itself: a host whose kernel lays the rows out calls it
-    /// after that layout and before it writes the lists' snapshots, so no
-    /// snapshot counts a mounted row at a size other than the one it shows.
-    /// Builds no row and fires no edge; whether any snapshot changed.
-    pub fn measure_laid_out_rows(&mut self) -> Result<bool, RunnerError> {
+    /// @ref LLP 1010 §6.5 — measure rows settled by layout before writing list
+    /// snapshots, applying any `align-content: end` slack-spacer update in one
+    /// kernel transaction and returning its receipt when layout must re-run.
+    pub fn measure_laid_out_rows(&mut self) -> Result<Option<CommitReceipt>, RunnerError> {
         if self.poisoned {
             return Err(RunnerError::Poisoned);
         }
-        let Some(tree) = self.tree.as_mut() else {
-            return Ok(false);
-        };
-        let lists = self.seams.lists;
-        match lists.measure_laid_out(tree, &self.kernel) {
-            Ok(changed) => Ok(changed),
-            Err(error) => {
-                self.poison();
-                Err(error.into())
-            }
+        if !self.seams.lists.linked() || !self.tree.as_ref().is_some_and(|t| t.has_collections) {
+            return Ok(None);
         }
+        let mut tree = self.tree.take().expect("checked");
+        let mut ids = std::mem::take(&mut self.ids);
+        // The next render's: this update renders nothing
+        let pending = (ids.theme.moved, ids.media_changed);
+        let mut u = Update::new(self.env(&[], &[]), &self.sites, &mut ids);
+        let measured = (self.seams.lists).measure_laid_out(&mut tree, &mut u, &self.kernel);
+        let mut ops = u.ops;
+        (ids.theme.moved, ids.media_changed) = pending;
+        (self.tree, self.ids) = (Some(tree), ids);
+        measured.inspect_err(|_| self.poison())?;
+        if ops.is_empty() {
+            return Ok(None);
+        }
+        self.place_portals(&mut ops);
+        self.batch += 1;
+        let receipt = (self.kernel.apply(0, self.batch, &ops)).inspect_err(|_| self.poison())?;
+        self.tally(&ops, &receipt.touched);
+        Ok(Some(receipt))
     }
     /// Decode the common numeric LE protocol before touching state.
     pub fn collection_feedback_bytes(&mut self, bytes: &[u8]) -> Result<Advanced, RunnerError> {
-        let (feedback, fill) = CollectionFeedback::decode_packet(bytes).map_err(|_| {
-            RunnerError::Instance(InstanceError::collection("malformed collection feedback"))
+        let (feedback, fill) = CollectionFeedback::decode_packet(bytes).map_err(|(_, view)| {
+            self.invalid_collection_feedback(view, "malformed collection feedback")
         })?;
         self.collection_feedback_with_message(feedback, fill, "malformed collection feedback")
     }
@@ -541,6 +586,30 @@ impl<D: DataSource> Runner<D> {
         self.collection_feedback_with_message(feedback, fill, "invalid collection feedback")
     }
 
+    fn invalid_collection_feedback(
+        &self,
+        view: Option<ViewId>,
+        message: &'static str,
+    ) -> RunnerError {
+        let mut error = InstanceError::collection(message);
+        if let Some(view) = view {
+            // Resolve from the mounted instance tree so detached kernels keep
+            // the list's view and site in the diagnostic.
+            let site = self
+                .tree
+                .as_ref()
+                .and_then(|tree| tree.site(view))
+                .map(|(site, _)| site)
+                .filter(|&site| {
+                    NodeType::from_wire(self.plan.node(site).node_type) == Some(NodeType::List)
+                });
+            if let Some(site) = site {
+                error = error.at_view(view, site);
+            }
+        }
+        error.into()
+    }
+
     fn collection_feedback_with_message(
         &mut self,
         feedback: CollectionFeedback,
@@ -555,16 +624,7 @@ impl<D: DataSource> Runner<D> {
             return self.continue_collection_visible_inner(view, fill);
         }
         if feedback.validate_with_fill(fill).is_err() {
-            let site = self
-                .kernel
-                .node(view)
-                .filter(|n| n.node_type == NodeType::List)
-                .and_then(|_| self.plan_site_of(view));
-            let mut error = InstanceError::collection(invalid);
-            if let Some(site) = site {
-                error = error.at_view(view, site);
-            }
-            return Err(error.into());
+            return Err(self.invalid_collection_feedback(Some(view), invalid));
         }
         let mut tree = self.tree.take().expect("booted");
         let mut ids = std::mem::take(&mut self.ids);
@@ -574,10 +634,14 @@ impl<D: DataSource> Runner<D> {
             let scroll_padding =
                 |view, port| super::render::scroll_padding(&self.kernel, view, port);
             let mut update = self.instance_update(&mut ids);
-            update.reuse = self.reuse;
+            update.reuse = self.reuse.scroll;
+            update.reuse_on_update = self.reuse.on_update;
             update.scroll_padding = Some(&scroll_padding);
             update.scroll_margin = Some(&scroll_margin);
             update.row_margins = Some(&row_margins);
+            update.port_box = (self.kernel.node(view))
+                .and_then(|n| self.kernel.laid_out_node(n.key))
+                .map(|n| n.frame.height);
             (self.seams.lists)
                 .update_collection(&mut tree, &mut update, feedback, fill)
                 .map(|changed| {
@@ -669,7 +733,8 @@ impl<D: DataSource> Runner<D> {
             let scroll_padding =
                 |view, port| super::render::scroll_padding(&self.kernel, view, port);
             let mut update = self.instance_update(&mut ids);
-            update.reuse = self.reuse;
+            update.reuse = self.reuse.scroll;
+            update.reuse_on_update = self.reuse.on_update;
             update.scroll_padding = Some(&scroll_padding);
             update.scroll_margin = Some(&scroll_margin);
             update.row_margins = Some(&row_margins);

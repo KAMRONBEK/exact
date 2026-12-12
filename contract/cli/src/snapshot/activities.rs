@@ -455,26 +455,21 @@ fn typescript(plan: &Plan, id: TypesId) -> String {
     }
 }
 
-pub(super) fn write(entries: &BTreeMap<String, Entry>, out: &Path) -> Result<(), String> {
-    let dir = out.join("activities");
-    if dir.exists() {
-        std::fs::remove_dir_all(&dir).map_err(|e| e.to_string())?;
-    }
+pub(super) fn files(entries: &BTreeMap<String, Entry>) -> Vec<(String, Vec<u8>)> {
+    let mut out = Vec::new();
     let mut registry = Vec::new();
     for (kind, entry) in entries {
         let Declaration::Activity(a) = &entry.declaration else {
             continue;
         };
-        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
         let schema = state_schema(&entry.plan);
         let digest = shape_digest(&entry.plan);
-        std::fs::write(
-            dir.join(format!("{kind}.schema.json")),
+        out.push((
+            format!("activities/{kind}.schema.json"),
             serde_json::to_vec_pretty(&schema).unwrap(),
-        )
-        .map_err(|e| e.to_string())?;
+        ));
         let ts = format!("// @generated from Contract; do not edit.\nexport type State = {};\nexport type Attributes = {{ kind: {}; generation: string; shape: {} }};\nexport type ContentState = {{ shape: {}; state: State }};\n", typescript(&entry.plan, state_type(&entry.plan)), serde_json::to_string(kind).unwrap(), serde_json::to_string(&digest).unwrap(), serde_json::to_string(&digest).unwrap());
-        std::fs::write(dir.join(format!("{kind}.d.ts")), ts).map_err(|e| e.to_string())?;
+        out.push((format!("activities/{kind}.d.ts"), ts.into_bytes()));
         registry.push(
             json!({"kind":kind, "state":a.state, "shape":digest, "preview":a.preview,
             "push":a.push, "frequent":a.frequent, "title":a.title, "description":a.description,
@@ -482,11 +477,10 @@ pub(super) fn write(entries: &BTreeMap<String, Entry>, out: &Path) -> Result<(),
         );
     }
     if !registry.is_empty() {
-        std::fs::write(
-            out.join("plans/activities.json"),
+        out.push((
+            "plans/activities.json".into(),
             serde_json::to_vec(&registry).unwrap(),
-        )
-        .map_err(|e| e.to_string())?;
+        ));
     }
-    Ok(())
+    out
 }

@@ -1096,6 +1096,110 @@ fn bound_animation_stacking_matches_kernel() {
 }
 
 #[test]
+fn composed_animation_helper_agrees_with_motion_grammar() {
+    use std::io::Write;
+    use std::process::Stdio;
+    let plan = contract::compile("component App\n  view\n    box\n").unwrap();
+    let helper = crate::paint::Parser::ComposedAnimation.source(
+        &plan,
+        &crate::paint::motion_words(),
+        &crate::style::transition_spring(),
+    );
+    let pack = |parts: [&str; 8]| format!("\x1f{}", parts.join("\x1f"));
+    let base = ["fade", "1s", "ease", "0s", "1", "normal", "none", "running"];
+    let mut cases = vec![
+        pack(base),
+        pack([
+            "linear",
+            "500ms",
+            "cubic-bezier(0.2, 0, 0, 1)",
+            "-100ms",
+            "infinite",
+            "alternate-reverse",
+            "both",
+            "paused",
+        ]),
+        pack([
+            "'fade'",
+            "1s",
+            "steps(4, end)",
+            "0s",
+            "2.5",
+            "reverse",
+            "forwards",
+            "running",
+        ]),
+        pack(["none", "1s", "ease", "0s", "1", "normal", "none", "running"]),
+        pack([
+            "none",
+            "1s reveal, 1s",
+            "ease",
+            "0s",
+            "1",
+            "normal",
+            "none",
+            "running",
+        ]),
+        "\x1ffade\x1f1s".to_string(),
+    ];
+    for (slot, bad) in [
+        (0, "fade, reveal"),
+        (0, "\"a\" 1s, \"reveal\""),
+        (1, "1s reveal, 1s"),
+        (1, "1s\x1freveal"),
+        (1, "-1s"),
+        (2, "reveal"),
+        (2, "-exact-spring(100, 10, 1)"),
+        (3, "0s reveal, 0s"),
+        (4, "1 reveal, 1"),
+        (5, "normal, reverse"),
+        (6, "both, none"),
+        (7, "running, paused"),
+    ] {
+        let mut p = base;
+        p[slot] = bad;
+        cases.push(pack(p));
+    }
+    let script = format!(
+        "const fn = {helper}; const cases = {}; console.log(JSON.stringify(cases.map(v => fn(v))));",
+        serde_json::to_string(&cases).unwrap()
+    );
+    let mut child = bun_command()
+        .arg("-")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(script.as_bytes())
+        .unwrap();
+    let output = child.wait_with_output().unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let actual: Vec<Option<String>> = serde_json::from_slice(&output.stdout).unwrap();
+    for (input, js) in cases.iter().zip(actual) {
+        let rust = exact_motion::Animations::parse(input).ok();
+        assert_eq!(
+            js.is_some(),
+            rust.is_some(),
+            "{input:?}: js={js:?}, rust={rust:?}"
+        );
+        if let (Some(js_css), Some(rust_anims)) = (js, rust) {
+            let reparsed = exact_motion::Animations::parse(&js_css)
+                .unwrap_or_else(|e| panic!("{input:?} -> {js_css:?}: {e}"));
+            assert_eq!(reparsed, rust_anims, "{input:?} -> {js_css:?}");
+        }
+    }
+}
+
+#[test]
 fn press_timing_from_a_bound_transition_matches_literal_lowering() {
     exact_kernel::style::link_all();
     let parser = crate::paint::transitions(
@@ -1158,7 +1262,7 @@ fn a_bound_transition_naming_none_is_held_as_the_kernel_parses_it() {
         &crate::style::transition_spring(),
     );
     let sampler = crate::style::transition_spring();
-    // The first eight are CSS's; the rest are refused.
+    // The first eight are accepted, including Exact’s spring extension.
     const ACCEPTED: usize = 8;
     let values = [
         "none",
@@ -1213,4 +1317,49 @@ fn a_refused_bound_transition_keeps_only_its_written_intent() {
     };
     assert_eq!(run(true), serde_json::json!(["{}", "{}"]));
     assert_eq!(run(false), serde_json::json!([null, null]));
+}
+
+#[test]
+fn media_motion_and_stacking_rules_emit_paint_media_updates() {
+    let plan = contract::compile(
+        r#"keyframes reveal
+  from clip-path="inset(0 100% 0 0)"
+  to clip-path="inset(0 0 0 0)"
+
+component App
+  view
+    box width=100 height=100
+      box testId="only-media" width=100 height=100
+        @media (min-width: 1px)
+          animation="reveal 600ms ease-out"
+      box testId="clears-media" width=100 height=100 animation="reveal 600ms ease-out"
+        @media (min-width: 600px)
+          animation="none"
+      box testId="band-media" width=100 height=100
+        @media (min-width: 1px)
+          animation="reveal 600ms ease-out"
+        @media (min-width: 600px)
+          animation="none"
+      box testId="z-media" width=100 height=100 position="relative" z-index=5
+        @media (min-width: 600px)
+          z-index="auto"
+"#,
+    )
+    .unwrap();
+    let out = crate::emit::emit(&plan, false, false).unwrap();
+    assert!(out.js.contains("from\"./paint.js\""), "{}", out.js);
+    assert!(out.js.contains("Pm("), "{}", out.js);
+    assert!(out.js.contains("[\"(min-width:1px)\",4]"), "{}", out.js);
+    assert!(out.js.contains("[\"(min-width:600px)\",0]"), "{}", out.js);
+    assert!(
+        out.js
+            .contains("[\"(min-width:1px) and (width < 600px)\",4]"),
+        "{}",
+        out.js
+    );
+    assert!(
+        out.js.contains("[\"(min-width:600px)\",1,null]],5)"),
+        "{}",
+        out.js
+    );
 }

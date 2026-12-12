@@ -1,8 +1,9 @@
-use ArrangementScreen, PaneViewport, Head, foldSpring, foldPaddingX, foldPaddingY from "./arrangement.contract"
+use ArrangementScreen, DuoPage, PaneSeparatorFade, PaneViewport, Head, paneSeparatorColor, foldSpring, foldPaddingX, foldPaddingY from "./arrangement.contract"
 use ArrangementView, ArrangementSettings from "./arrangement-view.contract"
+use SafeAreaRoute from "./safe-areas/screens.contract"
 
 // Duo Lab (LLP 1078 D8): the iPhone Duo's layout cases, the first consumer of `device-posture` and the viewport
-// segments, and what `bun scripts/smoke.mjs duo` drives fully open, partially folded and closed. Five tabs:
+// segments, and what `bun scripts/smoke.mjs duo` drives fully open, partially folded and closed. Six tabs:
 //
 // - Fold: what a fold does to a layout, as twelve claims in a list and its detail laid on the segments with
 //   `env(viewport-segment-*)`, meeting at a line in the fold band, under a card that reads the posture out. A claim
@@ -16,6 +17,8 @@ use ArrangementView, ArrangementSettings from "./arrangement-view.contract"
 //   951 to 466 points and back), each to fold mid-scroll.
 // - Keyboard: a pushed screen whose sheet holds fields, so keyboard, sheet, pushed screen and fold are one sequence of
 //   taps, and checks run by hand on a phone with an app-local geometry recorder and a native share sheet.
+// - Safe areas: LLP 1123's cases, a screen per group (`safe-areas/screens.contract`), each stating what it expects and
+//   printing what it reads. With six tabs an iPhone's tab bar shows four and UIKit's More holds the last two.
 
 routes nav
   tab fold "/"
@@ -31,6 +34,10 @@ routes nav
     keyboard-editor "/keyboard/editor"
     keyboard-form "/keyboard/form"
     keyboard-search "/keyboard/search"
+  tab safe-areas "/safe-areas"
+    safe-area "/safe-areas/:screen"
+    safe-area-step "/safe-areas/:screen/:step"
+    safe-area-over "/safe-areas/:screen/:step/:over"
 
 // The web's vocabulary, exactly (LLP 1078 D1, D2): two postures, two counts.
 shape Viewport
@@ -74,6 +81,11 @@ style Screen
   bottom=0
   display="flex"
   flex-direction="column"
+  // The route's layout margins, its controller's, which a box inside keeps to as a UIKit screen's content does: a box
+  // reads its own margins, none on the iPhone Duo, unless it takes its superview's, as the route does here (LLP 1123 D8)
+  -exact-preserves-superview-layout-margins="true"
+  --screen-margin-left="var(--exact-layout-margins-corners-inset-left, var(--exact-safe-area-inset-left))"
+  --screen-margin-right="var(--exact-layout-margins-corners-inset-right, var(--exact-safe-area-inset-right))"
 // Region insets clear obstructions; keep a text gutter inside them, even when they are zero.
 // Use layout-margins rather than readable-content: UIKit's readable-content region centres the
 // width less both margins, raising the side opposite the Duo's 84-point strip to 52 points.
@@ -82,17 +94,17 @@ style ReadingBody
   box-sizing="border-box"
   padding-top=16
   padding-bottom=16
-  padding-left="max(calc(env(-exact-safe-area-corners-inset-left) + 16px), env(-exact-layout-margins-corners-inset-left))"
-  padding-right="max(calc(env(-exact-safe-area-corners-inset-right) + 16px), env(-exact-layout-margins-corners-inset-right))"
+  padding-left="max(calc(var(--exact-safe-area-corners-inset-left, var(--exact-safe-area-inset-left)) + 16px), var(--screen-margin-left, 0px))"
+  padding-right="max(calc(var(--exact-safe-area-corners-inset-right, var(--exact-safe-area-inset-right)) + 16px), var(--screen-margin-right, 0px))"
 // The safe area kept clear of the panel's rounded corners (LLP 1123 D10), and at least the route's own inset, which
 // holds UIKit's bars, on a route that clears no edge itself; at the bottom the route's own alone, which holds the home
 // indicator and UIKit's tab bar along the bottom and is 0 above the web's tab bar
 style Safe
   box-sizing="border-box"
-  padding-top="max(env(-exact-safe-area-corners-inset-top), var(--exact-safe-area-inset-top))"
-  padding-right="max(env(-exact-safe-area-corners-inset-right), var(--exact-safe-area-inset-right))"
+  padding-top="max(var(--exact-safe-area-corners-inset-top, var(--exact-safe-area-inset-top)), var(--exact-safe-area-inset-top))"
+  padding-right="max(var(--exact-safe-area-corners-inset-right, var(--exact-safe-area-inset-right)), var(--exact-safe-area-inset-right))"
   padding-bottom="var(--exact-safe-area-inset-bottom)"
-  padding-left="max(env(-exact-safe-area-corners-inset-left), var(--exact-safe-area-inset-left))"
+  padding-left="max(var(--exact-safe-area-corners-inset-left, var(--exact-safe-area-inset-left)), var(--exact-safe-area-inset-left))"
 // A heading a screen draws itself, as large as UIKit's large title on the
 // Duo's panels (28 points bold at the default text size)
 style Title
@@ -120,21 +132,27 @@ style Card
 // A sheet snaps between a peek and a reading height from where it was let go.
 fn sheetStop(projected: number): number = projected < 300 ? 200 : 400
 
-// For the Fold screen's panes and the tab bar, the middle of the band between two segments, across and down, and how far
-// content and controls keep from it, each falling back to the last segments reported; with one segment, the middle of
-// the route. They keep at least 20 points either side of the middle: UIKit's band on the Duo is the crease and the
-// 20-point margins it keeps clear for interactive content (LLP 1078), while Safari reports the same fold as two
-// segments with no band between them (the iPhone Duo simulator, iOS 27.1, with Safari's Device Posture and Viewport
-// Segments feature flags on, 2026-11-20)
-fn middleX(v: PaneViewport): string = match v.segments.at(0) { case some(a) => match v.segments.at(1) { case some(b) => `calc((env(viewport-segment-width 0 0, ${a.width}px) + env(viewport-segment-left 1 0, ${b.x}px)) / 2)`, case none => "50%" }, case none => "50%" }
-fn middleY(v: PaneViewport): string = match v.segments.at(0) { case some(a) => match v.segments.at(1) { case some(b) => `calc((env(viewport-segment-height 0 0, ${a.height}px) + env(viewport-segment-top 0 1, ${b.y}px)) / 2)`, case none => "50%" }, case none => "50%" }
-fn clearHalfX(v: PaneViewport): string = match v.segments.at(0) { case some(a) => match v.segments.at(1) { case some(b) => `max(20px, calc((env(viewport-segment-left 1 0, ${b.x}px) - env(viewport-segment-width 0 0, ${a.width}px)) / 2))`, case none => "20px" }, case none => "20px" }
-fn clearHalfY(v: PaneViewport): string = match v.segments.at(0) { case some(a) => match v.segments.at(1) { case some(b) => `max(20px, calc((env(viewport-segment-top 0 1, ${b.y}px) - env(viewport-segment-height 0 0, ${a.height}px)) / 2))`, case none => "20px" }, case none => "20px" }
+// For the Fold screen's panes and the tab bar, the segment boundaries, band half-widths, and seam clearances across
+// and down, each falling back to the last segments reported; with one segment, the middle of the route. Fold's panes
+// take one segment each when partially folded so UIKit's 40-point hinge band stays clear; where a browser (Safari on
+// the iPhone Duo simulator, iOS 27.1) reports two segments with no band between them, each pane pads its seam edge so
+// content keeps at least 20 points from the crease (LLP 1078).
+fn middleX(v: PaneViewport): string = match v.segments.at(0) { case some(a) => match v.segments.at(1) { case some(b) => `calc((env(viewport-segment-right 0 0, ${a.x + a.width}px) + env(viewport-segment-left 1 0, ${b.x}px)) / 2)`, case none => "50%" }, case none => "50%" }
+fn clearHalfX(v: PaneViewport): string = match v.segments.at(0) { case some(a) => match v.segments.at(1) { case some(b) => `max(20px, calc((env(viewport-segment-left 1 0, ${b.x}px) - env(viewport-segment-right 0 0, ${a.x + a.width}px)) / 2))`, case none => "20px" }, case none => "20px" }
+fn seg0Right(v: PaneViewport): string = match v.segments.at(0) { case some(a) => `env(viewport-segment-right 0 0, ${a.x + a.width}px)`, case none => "50%" }
+fn seg1Left(v: PaneViewport): string = match v.segments.at(1) { case some(b) => `env(viewport-segment-left 1 0, ${b.x}px)`, case none => "50%" }
+fn seg0Bottom(v: PaneViewport): string = match v.segments.at(0) { case some(a) => `env(viewport-segment-bottom 0 0, ${a.y + a.height}px)`, case none => "50%" }
+fn seg1Top(v: PaneViewport): string = match v.segments.at(1) { case some(b) => `env(viewport-segment-top 0 1, ${b.y}px)`, case none => "50%" }
+fn seamClearX(v: PaneViewport): string = match v.segments.at(0) { case some(a) => match v.segments.at(1) { case some(b) => `max(0px, calc(20px - (env(viewport-segment-left 1 0, ${b.x}px) - env(viewport-segment-right 0 0, ${a.x + a.width}px)) / 2))`, case none => "0px" }, case none => "0px" }
+fn seamClearY(v: PaneViewport): string = match v.segments.at(0) { case some(a) => match v.segments.at(1) { case some(b) => `max(0px, calc(20px - (env(viewport-segment-top 0 1, ${b.y}px) - env(viewport-segment-bottom 0 0, ${a.y + a.height}px)) / 2))`, case none => "0px" }, case none => "0px" }
+fn lineOffsetX(v: PaneViewport): string = match v.segments.at(0) { case some(a) => match v.segments.at(1) { case some(b) => `calc(-1px - (env(viewport-segment-left 1 0, ${b.x}px) - env(viewport-segment-right 0 0, ${a.x + a.width}px)) / 2)`, case none => "-1px" }, case none => "-1px" }
+fn lineOffsetY(v: PaneViewport): string = match v.segments.at(0) { case some(a) => match v.segments.at(1) { case some(b) => `calc(-1px - (env(viewport-segment-top 0 1, ${b.y}px) - env(viewport-segment-bottom 0 0, ${a.y + a.height}px)) / 2)`, case none => "-1px" }, case none => "-1px" }
 
 // The posture in words, as a person holds the device
 fn postureSaid(v: Viewport): string = v.devicePosture == "folded" ? (v.horizontalViewportSegments == 2 ? "Folded like a book: two segments side by side" : v.verticalViewportSegments == 2 ? "Folded like a laptop: one segment above the other" : "Folded") : "Flat: one segment"
 
 component DuoLab
+  resource page = exactPage() as shape DuoPage
   resource paneSupport = arrangementSupport() as shape ArrangementSupport
   resource viewport = exactViewport() as shape Viewport
   resource paneViewport = exactViewport() as shape PaneViewport
@@ -166,19 +184,21 @@ component DuoLab
   derive twoDown = viewport.verticalViewportSegments == 2
   // The Fold screen's list and detail sit side by side across a book fold and on a flat display at least 700 points wide
   // (the inner display on its side, 951), else one above the other (upright, 669, as a laptop fold stacks them); width
-  // alone decides, so a keyboard that shortens the viewport changes nothing. The panes meet at a line in the middle of
-  // the band, or, flat, of the route, and each pads its content at least 20 points off that line inside its scroller, so
-  // a fold of the whole panel moves nothing and rewraps no line; where the fold is off the route's middle (a page beside
-  // Safari's tabs, or above the web's tablist), the line moves there, the detail sliding on the fold's spring on the
-  // web. Scrolling content may cross the band, as Apple's adaptive-layout talk allows. Folded, a browser drops
-  // `env(viewport-segment-*)` a frame before it reports the posture, so each length falls back to the last segments
-  // `exactViewport()` gave.
+  // alone decides, so a keyboard that shortens the viewport changes nothing. Flat, the panes meet at 50% with a hairline
+  // separator. Partially folded, each pane keeps to its own segment (`env(viewport-segment-*)`), leaving UIKit's 40-point
+  // hinge division band completely clear of scrollers, backgrounds and controls while the hairline stays centred in the
+  // band. Where a browser reports a zero-width band, `seamClear` adds 20-point inner padding off the crease. Folded, a
+  // browser drops `env(viewport-segment-*)` a frame before it reports the posture, so each length falls back to the last
+  // segments `exactViewport()` gave.
   derive across = twoAcross or (not twoDown and viewport.width >= 700)
-  derive listWidth = across ? middleX(paneViewport) : "100%"
-  derive listHeight = across ? "100%" : middleY(paneViewport)
-  derive detailLeft = across ? middleX(paneViewport) : "0px"
-  derive detailTop = across ? "0px" : middleY(paneViewport)
-  derive clearHalf = across ? clearHalfX(paneViewport) : clearHalfY(paneViewport)
+  derive listWidth = twoAcross ? seg0Right(paneViewport) : across ? "50%" : "100%"
+  derive listHeight = twoDown ? seg0Bottom(paneViewport) : across ? "100%" : "50%"
+  derive detailLeft = twoAcross ? seg1Left(paneViewport) : across ? "50%" : "0px"
+  derive detailTop = twoDown ? seg1Top(paneViewport) : across ? "0px" : "50%"
+  derive seamClear = twoAcross ? seamClearX(paneViewport) : twoDown ? seamClearY(paneViewport) : "0px"
+  derive lineLeft = across ? (twoAcross ? lineOffsetX(paneViewport) : "-1px") : "0px"
+  derive lineTop = across ? "0px" : (twoDown ? lineOffsetY(paneViewport) : "-1px")
+  derive lineColor = paneSeparatorColor(page.platform)
   // The note screen is a pane that does not scroll, so a fold
   // moves it (docs/recipes/foldables.md). On a book fold (two segments across) it takes
   // the trailing segment, as Apple's talk moves an alert there, near the outer display as
@@ -188,7 +208,7 @@ component DuoLab
   // not clear.
   // The tablist's tabs, on a book fold, keep at least 20 points either side of the band's middle,
   // as Apple keeps controls off the hinge: the first three share the first segment inside the bar's
-  // left padding, and the last two the second, the fourth starting past the band.
+  // left padding, and the last three the second, the fourth starting past the band.
   // The bar writes that padding itself, since the web drops its own where Safari's keyboard
   // lifts the bar. Duo Lab is left to right (it has no strings table), so the first segment is
   // the left one, and each segment holds its tabs, as the Duo's do; one too narrow for them
@@ -196,20 +216,23 @@ component DuoLab
   derive tabBasis = twoAcross ? `calc((${middleX(paneViewport)} - ${clearHalfX(paneViewport)} - env(safe-area-inset-left, 0px)) / 3)` : "0%"
   derive tabBand = twoAcross ? `calc(2 * ${clearHalfX(paneViewport)})` : "0px"
   derive spring = foldSpring(paneViewport)
-  // Where UIKit's arrangement is available (iOS 27.1), the window is the display and a fold does not move Fold's detail
-  derive detailSpring = paneSupport.available ? "none" : spring
+  // Both panes animate on the fold spring as they make way for the hinge division band and return flat.
+  derive detailSpring = spring
   derive gutter = "max(0px, calc((100% - 480px) / 2))"
   derive paneLeft = twoAcross ? "env(viewport-segment-left 1 0)" : gutter
   derive paneRight = twoAcross ? "0px" : gutter
-  // The column adds any safe-area or layout-margin corner inset left after its margin and its children's own 16-point
-  // padding; on a book fold, the larger of that and what `foldPaddingX` asks beyond those 16 points
-  derive panePadLeft = twoAcross ? `max(calc(${safeLeft} - ${paneLeft}), calc(env(-exact-layout-margins-corners-inset-left) - 16px - ${paneLeft}), calc(${foldPaddingX(paneViewport)} - 16px))` : `max(0px, calc(${safeLeft} - ${paneLeft}), calc(env(-exact-layout-margins-corners-inset-left) - 16px - ${paneLeft}))`
-  derive panePadRight = twoAcross ? `max(${safeRight}, calc(env(-exact-layout-margins-corners-inset-right) - 16px))` : `max(0px, calc(${safeRight} - ${gutter}), calc(env(-exact-layout-margins-corners-inset-right) - 16px - ${gutter}))`
-  // Fold and the note screen clear no edge of their routes and pad as `Safe` does
-  derive safeTop = "max(env(-exact-safe-area-corners-inset-top), var(--exact-safe-area-inset-top))"
-  derive safeRight = "max(env(-exact-safe-area-corners-inset-right), var(--exact-safe-area-inset-right))"
-  derive safeBottom = "var(--exact-safe-area-inset-bottom)"
-  derive safeLeft = "max(env(-exact-safe-area-corners-inset-left), var(--exact-safe-area-inset-left))"
+  // The column adds any safe-area corner inset or route layout margin (`Screen`) left after its margin and its
+  // children's own 16-point padding; on a book fold, the larger of that and what `foldPaddingX` asks beyond those 16
+  // points
+  derive panePadLeft = twoAcross ? `max(calc(${safeLeft} - ${paneLeft}), calc(var(--screen-margin-left, 0px) - 16px - ${paneLeft}), calc(${foldPaddingX(paneViewport)} - 16px))` : `max(0px, calc(${safeLeft} - ${paneLeft}), calc(var(--screen-margin-left, 0px) - 16px - ${paneLeft}))`
+  derive panePadRight = twoAcross ? `max(${safeRight}, calc(var(--screen-margin-right, 0px) - 16px))` : `max(0px, calc(${safeRight} - ${gutter}), calc(var(--screen-margin-right, 0px) - 16px - ${gutter}))`
+  // Fold and the note screen clear no edge of their routes and pad by the route's safe area, kept clear of the
+  // corners, as the route captures it (`--route-safe-*`, LLP 1123 D5). A box inside the route observes only the part
+  // over its own box (D9): the note's sheet, whose height reads the top, would rise until it observed almost none.
+  derive safeTop = "var(--route-safe-top)"
+  derive safeRight = "var(--route-safe-right)"
+  derive safeBottom = "var(--route-safe-bottom)"
+  derive safeLeft = "var(--route-safe-left)"
   // Folded like a laptop, the note sheet keeps to the lower segment while that holds its handle and a field, 140
   // points; with less, as in a short window, it moves above the fold, its bottom at the fold's top, so a field stays in
   // reach. While the keyboard ends the route above the fold, the sheet rides it at the route's end. The step
@@ -225,8 +248,8 @@ component DuoLab
   derive sheetPadTop = twoDown ? foldPaddingY(paneViewport) : "16px"
   derive sheetPadBottomBase = viewport.keyboardHeight > 0 ? "16px" : `calc(${safeBottom} + 16px)`
   derive sheetPadBottom = twoDown ? `max(${sheetPadBottomBase}, ${foldPaddingY(paneViewport)})` : sheetPadBottomBase
-  derive sheetPadRight = `calc(max(0px, env(-exact-safe-area-corners-inset-right) - ${paneRight}) + 16px)`
-  derive sheetPadLeftBase = `calc(max(0px, env(-exact-safe-area-corners-inset-left) - ${paneLeft}) + 16px)`
+  derive sheetPadRight = `calc(max(0px, ${safeRight} - ${paneRight}) + 16px)`
+  derive sheetPadLeftBase = `calc(max(0px, ${safeLeft} - ${paneLeft}) + 16px)`
   derive sheetPadLeft = twoAcross ? `max(${sheetPadLeftBase}, ${foldPaddingX(paneViewport)})` : sheetPadLeftBase
   action choose(id: number)
     selected = id
@@ -234,8 +257,8 @@ component DuoLab
     nav = select(nav, name)
   action openNote
     nav = push(nav, path("note"))
-  action showSheet
-    showModal("fold-sheet")
+  action showSheet(id: string)
+    showModal(id)
   action openPanesNext
     nav = push(nav, path("panes-next"))
   action openArrangement(settings: ArrangementSettings, depth: number)
@@ -299,7 +322,7 @@ component DuoLab
           column role="tabpanel" id=`panel-${t.name}` position="absolute" inset=0
             for entry, i in t.stack key=entry.id
               if t.name == "keyboard" and entry.name != "note"
-                column navigationKey=`${entry.id}` navigationSplit="none" navigationScroll=`keyboard-scroll-${entry.id}` id=`keyboard-route-${entry.id}` hatch="keyboard-route" -exact-safe-area="left right" data-keyboard-screen=entry.name data-focus-on-show=(entry.name == "keyboard-editor" ? "keyboard-editor" : entry.name == "keyboard" and returnFocus ? "keyboard-return" : "") class=Screen background-color=((entry.name == "keyboard" or entry.name == "keyboard-form") ? "-exact-grouped-background" : "Canvas") testId=`screen-${entry.name}`
+                column navigationKey=`${entry.id}` navigationSplit="none" navigationScroll=`keyboard-scroll-${entry.id}` id=`keyboard-route-${entry.id}` hatch="keyboard-route" data-keyboard-screen=entry.name data-focus-on-show=(entry.name == "keyboard-editor" ? "keyboard-editor" : entry.name == "keyboard" and returnFocus ? "keyboard-return" : "") class=Screen background-color=((entry.name == "keyboard" or entry.name == "keyboard-form") ? "-exact-grouped-background" : "Canvas") testId=`screen-${entry.name}`
                   header class=Head testId=`${entry.name}-header`
                     // Beside a button the title takes the room, so the button stands at the bar's end
                     text (entry.name == "keyboard" ? "Keyboard" : entry.name == "keyboard-form" ? "Far Focus" : entry.name == "keyboard-search" ? "Search" : "Editor") role="heading" aria-level=2 flex-grow=(entry.name == "keyboard-form" ? 1 : 0)
@@ -334,7 +357,7 @@ component DuoLab
                         button press=checkOpen("/keyboard/search") testId="keyboard-open-search"
                           text "Open header search"
                         row
-                          text `Last committed search: ${checkCommitted == "" ? "(empty)" : checkCommitted}. Blurs: ${checkBlurs}.`
+                          text `Last committed search: ${checkCommitted == "" ? "(empty)" : checkCommitted}. Blurs: ${checkBlurs}.` font-variant-numeric="tabular-nums"
                       section
                         header
                           text "Native returning focus"
@@ -359,26 +382,26 @@ component DuoLab
                         button press=checkOpen("/keyboard/form") testId="keyboard-open-form"
                           text "Open the long form"
                         row
-                          text "Tap the first field, then Focus last. The last field and Done should appear above the keyboard. Use First to jump back, and repeat."
+                          text "Use Focus last and First to jump between the fields. The keyboard stays up."
                   if entry.name == "keyboard-editor"
                     scroll id=`keyboard-scroll-${entry.id}` flex=1 min-height=0 width="100%" box-sizing="border-box" testId="keyboard-editor-scroll"
                       column class=ReadingBody gap=16
                         text "Type sample text. Try a cancelled swipe, a completed swipe, and the native Back button."
                         input id="keyboard-editor" hatch="keyboard-field" value=checkEditor input=checkWriteEditor placeholder="Type here" aria-label="Editor" testId="keyboard-editor" width="100%" box-sizing="border-box"
-                        button press=checkDismissBack testId="keyboard-dismiss-back"
+                        button press=checkDismissBack buttonStyle="tinted" align-self="flex-start" testId="keyboard-dismiss-back"
                           text "Dismiss keyboard and go Back"
                         text "If a blank band appears, tap Share immediately. The file keeps the recent geometry from before the share sheet."
                   if entry.name == "keyboard-form"
                     list id=`keyboard-scroll-${entry.id}` flex=1 min-height=0 appearance="auto" listStyle="inset-grouped" testId="keyboard-long-form"
                       section
                         row
-                          input id="keyboard-first" hatch="keyboard-field" value=checkFirst input=checkWriteFirst placeholder="First field" aria-label="First field" testId="keyboard-first" flex=1
+                          input id="keyboard-first" hatch="keyboard-field" value=checkFirst input=checkWriteFirst autofocus=(page.platform == "ios") placeholder="First field" aria-label="First field" testId="keyboard-first" flex=1
                         button press=checkFocusLast retainFocus=true testId="keyboard-focus-last"
                           text "Focus last"
                       section
                         for r in keyboardRows key=r.id
                           row
-                            text `Row ${r.id + 1}`
+                            text `Row ${r.id + 1}` font-variant-numeric="tabular-nums"
                       section
                         row
                           input id="keyboard-last" hatch="keyboard-field" value=checkLast input=checkWriteLast placeholder="Last field" aria-label="Last field" testId="keyboard-last" flex=1
@@ -394,7 +417,7 @@ component DuoLab
               // screen draw their own headers, which move with their panes when the
               // device folds (LLP 1115.000 D5.2).
               if entry.name == "scroll"
-                column navigationKey=`${entry.id}` navigationScroll="scroll-cases" -exact-safe-area="left right" class=Screen testId="screen-scroll"
+                column navigationKey=`${entry.id}` navigationScroll="scroll-cases" class=Screen testId="screen-scroll"
                   header class=Head testId="scroll-header"
                     text "Scroll" role="heading" aria-level=1 testId="scroll-title"
                   list id="scroll-cases" appearance="auto" listStyle="inset-grouped" flex=1 min-height=0 testId="scroll-cases"
@@ -417,7 +440,7 @@ component DuoLab
                       footer
                         text "Scroll partway, then fold or unfold. The pictures keep the row under the top edge where it was; the document reflows to the new width and keeps your place inside it."
               if entry.name == "images"
-                column navigationKey=`${entry.id}` navigationScroll="image-list" -exact-safe-area="left right" class=Screen testId="screen-images"
+                column navigationKey=`${entry.id}` navigationScroll="image-list" class=Screen testId="screen-images"
                   header class=Head testId="images-header"
                     text "Pictures" role="heading" aria-level=1 testId="images-title"
                   list id="image-list" appearance="none" virtualized=true estimated-item-height=236 flex=1 min-height=0 width="100%" box-sizing="border-box" overflow-x="hidden" testId="image-list"
@@ -426,7 +449,7 @@ component DuoLab
                         image row.asset aria-label=row.caption width="100%" height=190 border-radius=12 object-fit="cover" background-color="-exact-secondary-background" testId=`image-${row.id}`
                         text row.caption font-size=13 padding-top=6 color="-exact-secondary-label" testId=`image-caption-${row.id}`
               if entry.name == "reflow"
-                column navigationKey=`${entry.id}` navigationScroll="reflow-scroll" -exact-safe-area="left right" class=Screen testId="screen-reflow"
+                column navigationKey=`${entry.id}` navigationScroll="reflow-scroll" class=Screen testId="screen-reflow"
                   header class=Head testId="reflow-header"
                     text "A long document" role="heading" aria-level=1 testId="reflow-title"
                   scroll id="reflow-scroll" flex=1 min-height=0 width="100%" box-sizing="border-box" testId="reflow-scroll"
@@ -448,53 +471,48 @@ component DuoLab
                   ArrangementScreen(routeKey=`${entry.id}`, routeName=entry.name, prefix="pushed", title="Pushed panes", nextTitle="Back", openNext=back, pushed=true, nativeArrangement=paneSupport.available)
               if t.name == "arrangement"
                 ArrangementView(routeKey=`${entry.id}`, depth=(match parseNumber(entry.params.depth) { case some(n) => n, case none => i + 1 }), native=paneSupport.available, seed=arrangementSeed, openNext=openArrangement)
+              if t.name == "safe-areas"
+                SafeAreaRoute(routeKey=`${entry.id}`, name=entry.name, screen=(entry.name == "safe-areas" ? "" : entry.params.screen), step=(entry.name == "safe-area-step" or entry.name == "safe-area-over" ? entry.params.step : ""), over=(entry.name == "safe-area-over" ? entry.params.over : ""), native=paneSupport.available, autoEdit=(page.platform == "ios"), open=navigate, back=back)
               if entry.name == "fold" or entry.name == "note"
-                column navigationKey=`${entry.id}` navigationBar="none" -exact-safe-area="none" class=Screen testId=`screen-${entry.name}`
+                column navigationKey=`${entry.id}` navigationBar="none" -exact-safe-area-ignore="container" class=Screen testId=`screen-${entry.name}` --route-safe-top="max(var(--exact-safe-area-corners-inset-top, var(--exact-safe-area-inset-top)), var(--exact-safe-area-inset-top))" --route-safe-right="max(var(--exact-safe-area-corners-inset-right, var(--exact-safe-area-inset-right)), var(--exact-safe-area-inset-right))" --route-safe-bottom="var(--exact-safe-area-inset-bottom)" --route-safe-left="max(var(--exact-safe-area-corners-inset-left, var(--exact-safe-area-inset-left)), var(--exact-safe-area-inset-left))"
                   // Back's history names each screen by its tab's label, or the note's
                   head title=(entry.name == "fold" ? "Fold" : "Note")
                   if entry.name == "fold"
                     // Two segments across: the list on the first, the detail on the
                     // second; two down (the Duo's inner panel upright): the list on
-                    // the upper, the detail on the lower. They meet at a line in the
-                    // band's middle, and each pane's scroller reaches the display's
-                    // edges and the line, so its content scrolls under the safe area
-                    // and its scroll indicator stands at the edge, outside the Duo's
-                    // side bar. Inside it, the safe area kept clear of the panel's
-                    // corners (LLP 1123 D10) and at least 20 points either side of the
-                    // line pad the content (LLP 1078 D1, D3). A pane reaching the bottom
-                    // ends where the route does: under UIKit's tab bar along the
-                    // bottom; at the bottom beside UIKit's rail; above the web's
-                    // tablist. The line rides on the detail's left edge side by side
-                    // and its top edge stacked, as the right or bottom border of a
-                    // point just outside it: Safari draws no pixel for a hairline left
-                    // or top border on a box that starts half a point in, as the detail
-                    // does at 50% of the Duo's 951 points, and draws a right or bottom
-                    // one there. The two panes stay the
-                    // same views in every posture, so the list keeps its place. Where
-                    // a fold moves the line (on the web, whose page need not be centred
-                    // on the display), the detail and its line slide there on the
-                    // fold's spring; each pane's text takes its new size at once.
-                    column testId="pane-list" width=listWidth height=listHeight
+                    // the upper, the detail on the lower. Flat, they meet at 50%;
+                    // folded, each pane keeps to its own segment, leaving UIKit's
+                    // 40-point division band clear while the hairline stays centred
+                    // in the band. Each pane's scroller ignores the container safe
+                    // area and pads its own outer edges by `--route-safe-*` (LLP 1123
+                    // D10, D14) with `overflow-x="hidden"`, so content clears the
+                    // Duo's side bar without double insets or horizontal scrolling.
+                    // The line rides relative to `pane-detail` (`lineLeft`/`lineTop`)
+                    // as the right or bottom border of a 1px box (Safari draws no
+                    // pixel for a hairline left/top border on a half-point boundary).
+                    column testId="pane-list" width=listWidth height=listHeight -exact-layout-transition=spring
                       // The title and the readout scroll with the claims, so a short pane shows more of them
-                      scroll flex=1 min-height=0 width="100%" box-sizing="border-box" padding-top=safeTop padding-right=(across ? clearHalf : safeRight) padding-bottom=(across ? safeBottom : clearHalf) padding-left=safeLeft testId="item-list"
+                      scroll flex=1 min-height=0 width="100%" box-sizing="border-box" overflow-x="hidden" -exact-safe-area-ignore="container" padding-top=safeTop padding-right=(across ? seamClear : safeRight) padding-bottom=(across ? safeBottom : seamClear) padding-left=safeLeft testId="item-list"
                         Facts(viewport=viewport)
                         ItemList(items=items, selected=selected, choose=choose)
                     column testId="pane-detail" position="absolute" top=detailTop left=detailLeft right=0 bottom=0 box-sizing="border-box" -exact-layout-transition=detailSpring background-color="-exact-secondary-background"
-                      Detail(items=items, selected=selected, show=navigate, showSheet=showSheet, padTop=(across ? safeTop : clearHalf), padRight=safeRight, padBottom=safeBottom, padLeft=(across ? clearHalf : safeLeft))
-                      // The line: a point just outside the detail's left or top edge, its right or bottom border a hairline
-                      column position="absolute" pointer-events="none" aria-hidden=true box-sizing="border-box" top=(across ? "0px" : "-1px") left=(across ? "-1px" : "0px") right=(across ? "auto" : "0px") bottom=(across ? "0px" : "auto") width=(across ? "1px" : "auto") height=(across ? "auto" : "1px") border-right=(across ? "-exact-hairline solid -exact-separator" : none) border-bottom=(across ? none : "-exact-hairline solid -exact-separator") testId="pane-line"
+                      Detail(items=items, selected=selected, show=navigate, showSheet=showSheet(`fold-sheet-${entry.id}`), padTop=(across ? safeTop : seamClear), padRight=safeRight, padBottom=safeBottom, padLeft=(across ? seamClear : safeLeft))
+                      column position="absolute" pointer-events="none" aria-hidden=true box-sizing="border-box" top=lineTop left=lineLeft right=(across ? "auto" : "0px") bottom=(across ? "0px" : "auto") width=(across ? "1px" : "auto") height=(across ? "auto" : "1px") border-right=(across ? "-exact-hairline solid" : none) border-bottom=(across ? none : "-exact-hairline solid") border-right-color=lineColor border-bottom-color=lineColor testId="pane-line"
+                        // Start the fade below the hairline so the shadow stays on one side
+                        if page.platform == "ios" and not across
+                          PaneSeparatorFade(color=lineColor, top=1, testId="pane-line-shadow")
                     // The sheet a claim opens, which UIKit places
-                    dialog id="fold-sheet" testId="fold-sheet" width="100%" box-sizing="border-box"
+                    dialog id=`fold-sheet-${entry.id}` testId="fold-sheet" width="100%" box-sizing="border-box"
                       header
                         text "A sheet" role="heading" aria-level=2
-                        button command="close" commandfor="fold-sheet" testId="fold-sheet-done"
+                        button command="close" commandfor=`fold-sheet-${entry.id}` testId="fold-sheet-done"
                           text "Done"
                       text "On iOS, UIKit places this sheet: centred along the bottom of the display opened flat, on the leading segment folded like a book." padding=20
                   if entry.name == "note"
                     column flex=1 min-height=0 margin-left=paneLeft margin-right=paneRight class=Safe padding-left=panePadLeft padding-right=panePadRight
                       row align-items="center" gap=12 padding-left=16 padding-right=16 padding-top=12
-                        button press=back testId="note-back" padding=8 border-radius=8 background-color="-exact-tertiary-fill"
-                          text "Back" font-size=14 font-weight=600 color="AccentColor"
+                        button press=back buttonStyle="gray" testId="note-back"
+                          text "Back"
                         text "Note" font-size=20 font-weight=700 testId="note-title"
                       text "This pushed route hides the tab bar on purpose, to test a route without one; Back shows it again. The sheet below holds a textarea; its keyboard shortens the viewport (resizes-content)." class=Note padding-top=8 testId="note-description"
                     // Partially folded like a laptop (two segments down), the sheet keeps below the
@@ -513,17 +531,18 @@ component DuoLab
                       // lifted sheet. When the lifted sheet ends at a bandless fold's crease, the scroller's bottom edge
                       // meets it: at the end of the scroll range the bottom padding keeps the last field clear of it,
                       // and at other scroll positions a field can reach it
-                      scroll flex=1 min-height=0 box-sizing="border-box" padding-left=sheetPadLeft padding-right=sheetPadRight padding-bottom=sheetPadBottom testId="note-fields"
+                      scroll flex=1 min-height=0 box-sizing="border-box" overflow-x="hidden" -exact-safe-area-ignore="container" padding-left=sheetPadLeft padding-right=sheetPadRight padding-bottom=sheetPadBottom testId="note-fields"
                         column gap=12
                           row gap=12 align-items="center"
-                            button press=dismiss testId="note-dismiss" padding=10 border-radius=8 background-color="-exact-tertiary-fill"
-                              text "Dismiss the keyboard" font-size=14 font-weight=600
+                            button press=dismiss buttonStyle="tinted" testId="note-dismiss"
+                              text "Dismiss the keyboard"
                             text (noteFocused ? "editing" : "idle") testId="note-state" font-size=13 color="-exact-secondary-label"
                           input appearance="none" value=title input=writeTitle focus=focusIn blur=focusOut placeholder="Title" testId="note-title-input" aria-label="Title" width="100%" box-sizing="border-box" padding=10 border-width=1 border-style="solid" border-color="-exact-separator" border-radius=10 font-size=16
                           textarea appearance="none" value=draft input=write focus=focusIn blur=focusOut placeholder="Write, then fold" testId="note-textarea" aria-label="Note" width="100%" min-height=96 box-sizing="border-box" padding=12 border-width=1 border-style="solid" border-color="-exact-separator" border-radius=10 font-size=16 line-height="22px"
       // Hidden on the note screen, an editor, as the guide hides a route's tab bar
-      // (docs/contract-for-agents.md, "Hide the tab bar on a route").
-      row role="tablist" testId="tab-bar" position="sticky" bottom=0 display=(current.name == "note" ? "none" : "flex") padding-left="env(safe-area-inset-left, 0px)"
+      // (docs/contract-for-agents.md, "Hide the tab bar on a route"), and on the toolbar's safe-area screen, whose
+      // toolbar UIKit shows only without the tab bar on an iPhone (LLP 1123 C11b)
+      row role="tablist" testId="tab-bar" position="sticky" bottom=0 display=(current.name == "note" or current.name == "safe-area" and current.params.screen == "nav-toolbar" ? "none" : "flex") padding-left="env(safe-area-inset-left, 0px)"
         button role="tab" aria-controls="panel-fold" aria-selected=(nav.tab == "fold") press=selectTab("fold") testId="tab-fold" -exact-layout-transition=spring flex-grow=(twoAcross ? 0 : 1) flex-shrink=(twoAcross ? 0 : 1) flex-basis=tabBasis
           image "symbol:book"
           text "Fold"
@@ -539,6 +558,9 @@ component DuoLab
         button role="tab" aria-controls="panel-keyboard" aria-selected=(nav.tab == "keyboard") press=selectTab("keyboard") testId="tab-keyboard" -exact-layout-transition=spring flex=1
           image "symbol:icon.keyboard"
           text "Keyboard"
+        button role="tab" aria-controls="panel-safe-areas" aria-selected=(nav.tab == "safe-areas") press=selectTab("safe-areas") testId="tab-safe-areas" -exact-layout-transition=spring flex=1
+          image "symbol:smartphone"
+          text "Safe areas"
 
 // The posture in words, then the three facts and the viewport, so a screenshot is its own evidence. Each line keeps to
 // one line whatever it says, so the claims below never move when a fact changes.
@@ -559,13 +581,13 @@ component Facts
         row gap=12 align-items="baseline" white-space="nowrap" overflow="hidden"
           row gap=4 align-items="baseline" flex-shrink=0
             text "across" class=Note font-size=12 padding=0
-            text `${viewport.horizontalViewportSegments}` class=Fact font-size=13 testId="fact-h"
+            text `${viewport.horizontalViewportSegments}` class=Fact font-size=13 font-variant-numeric="tabular-nums" testId="fact-h"
           row gap=4 align-items="baseline" flex-shrink=0
             text "down" class=Note font-size=12 padding=0
-            text `${viewport.verticalViewportSegments}` class=Fact font-size=13 testId="fact-v"
+            text `${viewport.verticalViewportSegments}` class=Fact font-size=13 font-variant-numeric="tabular-nums" testId="fact-v"
         row gap=4 align-items="baseline" white-space="nowrap" overflow="hidden"
           text "viewport" class=Note font-size=12 padding=0
-          text `${viewport.width}×${viewport.height}` class=Fact font-size=13 testId="fact-size"
+          text `${viewport.width}×${viewport.height}` class=Fact font-size=13 font-variant-numeric="tabular-nums" testId="fact-size"
 
 component ItemList
   props
@@ -592,7 +614,7 @@ component Detail
     padBottom: string
     padLeft: string
   view
-    scroll flex=1 min-height=0 width="100%" box-sizing="border-box" padding-top=padTop padding-right=padRight padding-bottom=padBottom padding-left=padLeft testId="detail-scroll"
+    scroll flex=1 min-height=0 width="100%" box-sizing="border-box" overflow-x="hidden" -exact-safe-area-ignore="container" padding-top=padTop padding-right=padRight padding-bottom=padBottom padding-left=padLeft testId="detail-scroll"
       column padding=16 gap=10
         for item in items key=item.id
           if item.id == selected

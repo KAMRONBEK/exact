@@ -1,9 +1,37 @@
 //! Checked inputs to a canvas surface (LLP 1009 D2a).
 use crate::{err, LowerError};
-use contract_syntax::Expr;
+use contract_syntax::{Attr, Expr};
 use contract_types::Scope;
 
 impl crate::Lowerer<'_> {
+    pub(crate) fn lower_surface_attr(
+        &mut self,
+        tag: &str,
+        a: &Attr,
+        scope: &Scope,
+        locals: u16,
+    ) -> Result<exact_plan::SurfacesId, LowerError> {
+        if tag != "canvas" {
+            return err(
+                "lower-surface-tag",
+                format!("`surface` belongs to `canvas`, not `{tag}`"),
+                a.span,
+            );
+        }
+        let (name, args): (&str, &[Expr]) = match &a.value {
+            Expr::Ident(n, _) => (n, &[]),
+            Expr::Call(n, args, _) => (n, args),
+            _ => {
+                return err(
+                    "lower-surface",
+                    "a surface is a name or `name(args)`",
+                    a.span,
+                )
+            }
+        };
+        self.lower_surface(name, args, scope, locals)
+    }
+
     pub(crate) fn lower_surface(
         &mut self,
         name: &str,

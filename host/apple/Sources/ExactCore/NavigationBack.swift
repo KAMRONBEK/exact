@@ -4,14 +4,23 @@
 import Foundation
 
 package enum NavigationBack {
+    /// The `id` a navigation root's `navigationBack` names, or `nil` when
+    /// absent or empty (lowering writes `""` on an unnamed root; an empty `id`
+    /// is no id).
+    package static func name(_ raw: String?) -> String? {
+        guard let raw, !raw.isEmpty else { return nil }
+        return raw
+    }
+
     /// D1: the Back control is resolved at use, never captured at a
     /// gesture's start: the lowest view id among live controls whose HTML
     /// `id` is the container's `navigationBack`, that handle `press`, and are
     /// owned by the active route, else by no route at all (a header the
     /// routes share, where an app keeps one Back for every screen); a
     /// control in another route is that route's. A disabled one resolves to
-    /// nothing. `nil` when no such control is live — and then no gesture may
-    /// begin and no dismissal may complete.
+    /// nothing. `nil` for an empty name, which names no control (an empty
+    /// `id` is no id; lowering writes it on a root that names none), and when
+    /// no such control is live: `way` then says whether Back goes.
     package static func control<Control>(
         named target: String?,
         among controls: [Control],
@@ -22,7 +31,7 @@ package enum NavigationBack {
         inActiveRoute: (Control) -> Bool,
         inAnyRoute: (Control) -> Bool = { _ in true }
     ) -> Control? {
-        guard let target else { return nil }
+        guard let target = name(target) else { return nil }
         let named = controls.filter { htmlID($0) == target && pressable($0) }
         let own = named.filter(inActiveRoute)
         let candidates = own.isEmpty ? named.filter { !inAnyRoute($0) } : own

@@ -63,7 +63,6 @@ fn owner_with(
         }
     }
     let mut k = owner(390.0, 844.0, ops);
-    k.set_owner_layout(true);
     k.set_owner_band(2, band, &[]).unwrap();
     if let Some((policy, top)) = keyboard {
         k.set_keyboard_policy(Some(policy));
@@ -455,13 +454,13 @@ fn an_ancestor_that_clips_transforms_or_has_a_border_stops_reach_at_its_padding_
         );
         assert_eq!(terms(&k, 4).reach, reach, "{rows:?}");
     }
-    // 6 takes the band on its top, with a 5-point top border and 42 of padding, so 4 lies at the
-    // band's inner side: 4 reaches up to 6's padding edge, 42, not to the allocation's edge, 47
+    // 6 takes the band on its top, with a 5-point top border and 30 of padding, so 4 lies inside
+    // the band: 4 reaches up to 6's padding edge, 30, not to the allocation's edge, 35
     let rows = column(&[
         (StyleId::SafeAreaIgnore, "container top"),
         (StyleId::BorderWidthTop, "5"),
         (StyleId::BorderStyleTop, "solid"),
-        (StyleId::PaddingTop, "42"),
+        (StyleId::PaddingTop, "30"),
     ]);
     let k = owner_with(
         Some(BAND),
@@ -471,8 +470,8 @@ fn an_ancestor_that_clips_transforms_or_has_a_border_stops_reach_at_its_padding_
         &[],
         None,
     );
-    assert_eq!(frame(&k, 4).1, 47.0);
-    assert_eq!(terms(&k, 4).reach[0], 42.0);
+    assert_eq!(frame(&k, 4).1, 35.0);
+    assert_eq!(terms(&k, 4).reach[0], 30.0);
 }
 
 #[test]
@@ -1375,7 +1374,6 @@ fn page(margins: [f32; 4], root: &[(StyleId, &'static str)], held: &[(ViewId, Ro
     ops.push(children(1, &ids));
     ops.push(Op::AttachRoot { id: 1 });
     k.apply(0, 1, &ops).unwrap();
-    k.set_owner_layout(true);
     let update = crate::kernel::SessionUpdate {
         margins,
         ..Default::default()
@@ -1493,3 +1491,9 @@ fn the_first_root_takes_no_reach_for_its_colour_where_the_sessions_canvas_paints
         Some([0.0, 0.0, 34.0, 0.0])
     );
 }
+
+#[path = "scroll_terms_cross_tests.rs"]
+mod cross_axis;
+
+#[path = "scroll_terms_below_tests.rs"]
+mod below;

@@ -1,8 +1,7 @@
 // LLP 1116.005 D4: a large title stays as the content under the bar changes
 // in place, on iOS. Chat-rooms' shape: a large title over a grouped list that
-// collapses it; a failed load's reason appearing between the two, so the list
-// no longer follows the header and nothing collapses the title; and an error
-// view in the list's place (StillTitleIOSTests). With the reason shown, an
+// collapses it; a failed load's reason appearing between the two, the title
+// still drawn; and an error view in the list's place (StillTitleIOSTests). With the reason shown, an
 // empty state's `scroll` takes the list's place below it: made in that batch,
 // it is the route's bottom-edge scroller and rests at its start.
 routes nav

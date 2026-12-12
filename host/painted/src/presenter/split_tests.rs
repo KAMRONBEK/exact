@@ -115,7 +115,7 @@ fn back_key(p: &mut Presenter<()>) {
 fn root_column_and_authored_placeholder() {
     let mut p = boot(1200., "");
     let home = id(&p, "route-home");
-    assert_eq!(p.host.kernel().host_block(home), None);
+    assert_eq!(p.host.kernel().host_block_size(home), Some((320., 800.)));
     let rows = id(&p, "rows");
     assert_eq!(p.host.kernel().node(rows).unwrap().frame.width, 320.);
     let empty = id(&p, "empty");
@@ -178,14 +178,14 @@ fn resize_releases_blocks_covers_lifts_and_placements() {
     let item = id(&p, "route-item");
     let back = id(&p, "back-item");
     assert_eq!(p.host.route_visibility(home), (true, true));
-    assert_eq!(p.host.kernel().host_block(item), None);
+    assert_eq!(p.host.kernel().host_block_size(item), Some((800., 800.)));
     assert_eq!(cover(&p, home), None);
     assert_eq!(p.resize(1200., 800.), None);
     assert_eq!(split(&p).row, Some(id(&p, "a")));
     assert_eq!(p.box_of(item).unwrap().rect.0, 321.);
     assert_eq!(p.resize(800., 800.), None);
     assert!(state(&mut p).is_null());
-    assert_eq!(p.host.kernel().host_block(item), None);
+    assert_eq!(p.host.kernel().host_block_size(item), Some((800., 800.)));
     assert_eq!(cover(&p, home), None);
     assert_eq!(cover(&p, back), None);
     assert!(!p.host.navigation.lifted.contains(&back));
@@ -224,7 +224,10 @@ fn author_opt_out_width_and_minimum_detail() {
     let mut p = boot(1200., "none");
     tap(&mut p, "a");
     assert!(state(&mut p).is_null());
-    assert_eq!(p.host.kernel().host_block(id(&p, "route-item")), None);
+    assert_eq!(
+        p.host.kernel().host_block_size(id(&p, "route-item")),
+        Some((1200., 800.))
+    );
     let mut p = boot(1200., "400");
     assert_eq!(state(&mut p)["listWidth"], 400.);
     assert_eq!(state(&mut p)["authoredWidth"], 400.);
@@ -645,7 +648,7 @@ component App
             assert_eq!(p.after_commit(), None);
             assert_eq!(
                 p.host.kernel().node(home).unwrap().frame.width,
-                1200.,
+                320.,
                 "cover {:?}",
                 cover(&p, home)
             );
@@ -659,7 +662,6 @@ component App
         assert_eq!(p.box_of(vw).unwrap().rect.2, 600.);
         tap(&mut p, "tab-other");
         assert!(state(&mut p).is_null());
-        assert_eq!(p.host.kernel().host_block(item), None);
         assert_eq!(cover(&p, home), None);
         tap(&mut p, "tab-home");
         assert_eq!(split(&p).detail, Some(item));
@@ -684,8 +686,8 @@ component App
         );
         assert_eq!(split(&p).root, home);
         assert_eq!(split(&p).list, Some(rows));
-        assert_eq!(p.host.kernel().node(home).unwrap().frame.width, 1200.);
-        assert_eq!(cover(&p, home), Some(HostCover::Edges([0., 880., 0., 0.])));
+        assert_eq!(p.host.kernel().node(home).unwrap().frame.width, 320.);
+        assert_eq!(cover(&p, home), None);
     }
 }
 
@@ -710,7 +712,7 @@ fn a_shell_bar_room_takes_back_the_split() {
     p.host.set_bar_room(Some((60., 0., 0.))).unwrap();
     assert_eq!(p.after_commit(), None);
     assert!(state(&mut p).is_null());
-    assert_eq!(p.host.kernel().host_block(item), None);
+    assert_eq!(p.host.kernel().host_block_size(item), Some((1200., 800.)));
     assert!(p.host.runner().inactive(id(&p, "a")));
 }
 
@@ -794,11 +796,8 @@ fn split_cover_and_content_stay_stable_across_sync_and_resize() {
                 "an unchanged split must not lay out again"
             );
             let node = p.host.kernel().node(home).unwrap();
-            assert_eq!(node.frame.width, width, "cover {:?}", cover(&p, home));
-            assert_eq!(
-                cover(&p, home),
-                Some(HostCover::Edges([0., width - 320., 0., 0.]))
-            );
+            assert_eq!(node.frame.width, 320., "cover {:?}", cover(&p, home));
+            assert_eq!(cover(&p, home), None);
             assert_eq!(
                 p.host.kernel().node(id(&p, "rows")).unwrap().frame.width,
                 320.

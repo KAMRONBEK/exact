@@ -609,6 +609,13 @@ pub fn namespace_refusal(capability: &str, prefix: &PathPrefix) -> Result<(), St
             "home-grant-whole: a line names a subtree of the home directory, such as `home:/.ssh`"
                 .into(),
         ),
+        [app, root, ..]
+            if app == "app:" && !matches!(root.as_str(), "data" | "cache" | "tmp") =>
+        {
+            Err(format!(
+                "unknown app:/ root `{root}`: an app:/ line names `app:/` or a path under `data`, `cache` or `tmp`"
+            ))
+        }
         [folder, ..]
             if matches!(
                 folder.as_str(),
@@ -646,6 +653,50 @@ fn is_scheme_source(target: &str) -> bool {
 /// host lowercased, its port or the scheme's default.
 pub fn origin_of(url: &str) -> Result<Origin, String> {
     origin(url, false)
+}
+
+/// Normalize an HTTP(S)/WS(S) URL's scheme and authority through WHATWG URL origin
+/// parsing (lowercased scheme/host, compressed IPv6, default port omitted), returning
+/// `(canonical_origin, rest)` while preserving the raw case-sensitive path/query/fragment.
+pub fn split_canonical_net_url(input: &str) -> Option<(String, &str)> {
+    let (scheme, after) = input.split_once("://")?;
+    if !scheme.eq_ignore_ascii_case("http")
+        && !scheme.eq_ignore_ascii_case("https")
+        && !scheme.eq_ignore_ascii_case("ws")
+        && !scheme.eq_ignore_ascii_case("wss")
+    {
+        return None;
+    }
+    let end = after.find(['/', '?', '#']).unwrap_or(after.len());
+    let authority = &after[..end];
+    if authority.is_empty()
+        || authority.ends_with(':')
+        || authority.contains('@')
+        || authority
+            .bytes()
+            .any(|b| b.is_ascii_whitespace() || b == b'\\')
+    {
+        return None;
+    }
+    let origin = origin_of(&input[..scheme.len() + 3 + end]).ok()?;
+    let is_default = matches!(
+        (origin.scheme.as_str(), origin.port),
+        ("http" | "ws", 80) | ("https" | "wss", 443)
+    );
+    let canonical = if is_default {
+        format!("{}://{}", origin.scheme, origin.host)
+    } else {
+        format!("{}://{}:{}", origin.scheme, origin.host, origin.port)
+    };
+    Some((canonical, &after[end..]))
+}
+
+/// Identity of a network fault prefix. Relative and incomplete prefixes keep
+/// their literal spelling when there is no canonical origin.
+pub fn same_fault_prefix(a: &str, b: &str) -> bool {
+    a == b
+        || split_canonical_net_url(a)
+            .is_some_and(|left| split_canonical_net_url(b).is_some_and(|right| left == right))
 }
 
 /// The suffix origin of `scheme://*.suffix[:port]` (Exact patch 1): `*` is
@@ -1254,5 +1305,33 @@ mod tests {
         assert!(!set.permits(&Operation::EnvRead {
             name: "AWS_SECRET_ACCESS_KEY".into()
         }));
+    }
+
+    #[test]
+    fn app_namespace_admits_only_bare_root_and_data_cache_tmp() {
+        for ok in [
+            "fs.read app:/",
+            "fs.write app:/",
+            "fs.read app:/data",
+            "fs.read app:/data/notes.txt",
+            "fs.write app:/cache/img",
+            "sqlite.open app:/tmp/a.db",
+            "fs.read \"app:/data/a b\"",
+        ] {
+            assert!(GrantSet::parse(ok).is_ok(), "{ok} should parse");
+        }
+        for bad in [
+            "fs.read app:/secret",
+            "fs.write app:/notes",
+            "sqlite.open app:/blog.db",
+            "fs.read app:/Data",
+            "fs.read \"app:/secret/a b\"",
+        ] {
+            let err = GrantSet::parse(bad).unwrap_err();
+            assert!(
+                err.contains("unknown app:/ root"),
+                "{bad}: unexpected error {err}"
+            );
+        }
     }
 }

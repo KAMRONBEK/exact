@@ -4,6 +4,7 @@
 use crate::{Span, SyntaxError};
 
 mod press;
+mod safe_area;
 
 pub(crate) struct Edit {
     start: Span,
@@ -21,8 +22,9 @@ impl Edit {
     }
 }
 
-/// Rewrite retired spellings, including press paints moved into an active part.
-/// Other syntax errors refuse the migration without changing the source.
+/// Rewrite retired spellings, including press paints moved into an active part and the
+/// safe-area forms LLP 1123 retired. Other syntax errors refuse the migration without
+/// changing the source.
 pub fn migrate(src: &str) -> Result<String, Vec<SyntaxError>> {
     let (parsed, edits) = crate::parser::parsed_with_edits(src, 0, false);
     if let Err(partial) = parsed {
@@ -52,6 +54,8 @@ pub fn migrate(src: &str) -> Result<String, Vec<SyntaxError>> {
     // Finish expression repairs before moving their source into state parts.
     let file = crate::parse(&after).map_err(|e| vec![e])?;
     let after = press::rewrite(&after, &file)?;
+    let file = crate::parse(&after).map_err(|e| vec![e])?;
+    let after = safe_area::rewrite(&after, &file)?;
     crate::parse(&after).map_err(|e| vec![e])?;
     Ok(after)
 }

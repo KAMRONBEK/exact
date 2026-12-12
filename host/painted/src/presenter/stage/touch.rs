@@ -3,7 +3,7 @@
 //! **A sheet's drag.** A press on the scrim dismisses the sheet unless its
 //! route says `closedby="none"`. A contact on the sheet where nothing under
 //! it scrolls up and down (its handle, a header, a form's rows) presses
-//! what it is on until it has moved Android's 8-point slop vertically;
+//! what it is on until it has moved past touch slop vertically;
 //! past that the sheet follows the finger, what it pressed is let go, and
 //! on release it settles on the detent its speed carries it to, or leaves
 //! the window down, which is the route's Back. Where a scroller is under
@@ -26,9 +26,10 @@
 //! from a source runs its container's return (`zoom.rs`). One whose pop
 //! flies names stays in place while the gesture seeks them (LLP 1013.004 D4).
 use super::*;
+use crate::presenter::contact::crossing::Slop;
 use exact_motion::{gesture, Transition, Value, VelocityTracker};
 
-/// A slop of Android's (`ViewConfiguration`'s touch slop, 8 dp).
+/// Fallback sheet slop in points for moves without a reader decision.
 const SLOP: f32 = 8.0;
 /// A release this fast, points a second, goes on to the next detent.
 const FLING: f32 = 500.0;
@@ -54,6 +55,7 @@ pub(in crate::presenter) enum Gesture {
         what: super::bars::What,
         cancelled: bool,
         contact: Contact,
+        press: (u32, &'static str),
     },
     /// A contact on a sheet that moves it once past the slop.
     Drag {
@@ -77,12 +79,21 @@ pub(in crate::presenter) enum Gesture {
 /// driver reads a contact (`agent/contact.rs`).
 #[derive(Debug, Clone, Copy)]
 pub(in crate::presenter) struct Contact {
+    pub(in crate::presenter) owner: PointerKind,
     pub(in crate::presenter) at: (f32, f32),
     pub(in crate::presenter) event_ms: f64,
     pub(in crate::presenter) delivered_ms: f64,
 }
 
 impl Gesture {
+    fn owner(&self) -> PointerKind {
+        match self {
+            Gesture::Scrim { contact, .. }
+            | Gesture::Bar { contact, .. }
+            | Gesture::Drag { contact, .. } => contact.owner,
+        }
+    }
+
     fn contact(&mut self) -> &mut Contact {
         match self {
             Gesture::Scrim { contact, .. }
@@ -326,7 +337,7 @@ impl<D: DataSource> Presenter<D> {
         }
         let top = top.clamp(highest, lowest);
         if let Some(velocity) = release {
-            self.settle_sheet(modal, top, velocity, now);
+            self.settle_sheet(modal, top, velocity, true, now);
         } else if let Some(sheet) = self.stage.sheets.iter_mut().find(|s| s.modal == modal) {
             sheet.top = Glide::still(top);
             sheet.reader_dragging = true;
@@ -342,7 +353,24 @@ impl<D: DataSource> Presenter<D> {
         y: f32,
         now: f64,
         event: f64,
+        press: (u32, &'static str),
     ) -> bool {
+        self.stage_cancel(if now.is_finite() {
+            now
+        } else {
+            self.host.now()
+        });
+        if !x.is_finite() || !y.is_finite() || !now.is_finite() || !event.is_finite() {
+            return false;
+        }
+        // Touches inside an open modal box or painted popover never start
+        // sheet scrim, bar, or drag gestures.
+        if self.alert_inert() || self.grab_sheet().is_none() {
+            return false;
+        }
+        if !self.alerts.is_empty() && self.hit(x, y).is_some_and(|id| self.in_popover(id)) {
+            return false;
+        }
         let Some((sheet, top)) = self.grab_sheet() else {
             return false;
         };
@@ -350,6 +378,7 @@ impl<D: DataSource> Presenter<D> {
         let handle = sheet.handle > 0.0 && y < top + sheet.top_inset + sheet.handle;
         let (left, width) = self.sheet_span();
         let contact = Contact {
+            owner: self.pointer_kind,
             at: (x, y),
             event_ms: event,
             delivered_ms: now,
@@ -365,16 +394,18 @@ impl<D: DataSource> Presenter<D> {
                 what,
                 cancelled: false,
                 contact,
+                press,
             });
             return true;
         }
         let under = self.scrollers_at(x, y);
         let nested = !handle && under.nested_sheet.is_some();
-        let directions = if handle || (under.chain.is_empty() && !under.claims.1) {
-            (true, true)
-        } else {
-            under.sheet_directions
-        };
+        let directions =
+            if handle || (under.chain.is_empty() && !under.claims.intersects(PanSet::Y)) {
+                (true, true)
+            } else {
+                under.sheet_directions
+            };
         self.stage.gesture = (directions.0 || directions.1).then(|| {
             let mut velocity = VelocityTracker::new();
             velocity.push(event / 1000., Value::scalar(y.into()));
@@ -429,7 +460,19 @@ impl<D: DataSource> Presenter<D> {
         y: f32,
         now: f64,
         event: f64,
-    ) -> bool {
+        slop: Slop,
+    ) -> Result<bool, String> {
+        if self
+            .stage
+            .gesture
+            .as_ref()
+            .is_none_or(|g| g.owner() != self.pointer_kind)
+        {
+            return Ok(false);
+        }
+        if !x.is_finite() || !y.is_finite() || !now.is_finite() || !event.is_finite() {
+            return Err("invalid pointer sample or clock".into());
+        }
         if let Some(gesture) = &mut self.stage.gesture {
             if let Gesture::Drag {
                 sampled_ms,
@@ -441,6 +484,7 @@ impl<D: DataSource> Presenter<D> {
                 *sampled_ms = event;
             }
             *gesture.contact() = Contact {
+                owner: self.pointer_kind,
                 at: (x, y),
                 event_ms: event,
                 delivered_ms: now,
@@ -450,10 +494,10 @@ impl<D: DataSource> Presenter<D> {
         let Some(highest) =
             (self.front_sheets().last()).map(|s| h - s.heights[s.heights.len() - 1])
         else {
-            return false;
+            return Ok(false);
         };
         match self.stage.gesture {
-            Some(Gesture::Scrim { .. }) => return true,
+            Some(Gesture::Scrim { .. }) => return Ok(true),
             Some(Gesture::Bar {
                 index, cancelled, ..
             }) => {
@@ -463,7 +507,7 @@ impl<D: DataSource> Presenter<D> {
                         *cancelled = true;
                     }
                 }
-                return true;
+                return Ok(true);
             }
             Some(Gesture::Drag {
                 finger,
@@ -471,20 +515,23 @@ impl<D: DataSource> Presenter<D> {
                 directions,
                 ..
             }) => {
-                let dx = (x - finger.0).abs();
-                let dy = (y - finger.1).abs();
-                if dx.max(dy) <= SLOP {
-                    return false;
-                }
-                if dx > dy
-                    || !(if y < finger.1 {
-                        directions.0
-                    } else {
-                        directions.1
-                    })
-                {
+                let (sideways, upward) = match slop {
+                    Slop::Reader(Some(crossing)) => (crossing.sideways, crossing.signs.1 < 0),
+                    Slop::Reader(None) | Slop::ReaderUnowned | Slop::ReaderDisarm => {
+                        return Ok(false);
+                    }
+                    Slop::Local => {
+                        let dx = (x - finger.0).abs();
+                        let dy = (y - finger.1).abs();
+                        if dx.max(dy) <= SLOP {
+                            return Ok(false);
+                        }
+                        (dx > dy, y < finger.1)
+                    }
+                };
+                if sideways || !(if upward { directions.0 } else { directions.1 }) {
                     self.stage.gesture = None;
-                    return false;
+                    return Ok(false);
                 }
                 // Past the slop the drag is the sheet's: what the contact
                 // pressed is let go. Dragged directly, the sheet moves from
@@ -512,7 +559,7 @@ impl<D: DataSource> Presenter<D> {
                 }
             }
             Some(Gesture::Drag { .. }) => {}
-            None => return false,
+            None => return Ok(false),
         }
         if let Some(Gesture::Drag {
             finger, start, top, ..
@@ -521,12 +568,29 @@ impl<D: DataSource> Presenter<D> {
             *top = (*start + y - finger.1).clamp(highest, h);
             self.dirty = true;
         }
-        true
+        Ok(true)
     }
 
     /// A contact up: a press on the scrim dismisses; a drag settles on the
     /// detent its speed carries it to, or out of the window.
-    pub(in crate::presenter) fn stage_up(&mut self, x: f32, y: f32, now: f64, event: f64) -> bool {
+    pub(in crate::presenter) fn stage_up(
+        &mut self,
+        x: f32,
+        y: f32,
+        now: f64,
+        event: f64,
+    ) -> Result<bool, String> {
+        if self
+            .stage
+            .gesture
+            .as_ref()
+            .is_none_or(|g| g.owner() != self.pointer_kind)
+        {
+            return Ok(false);
+        }
+        if !x.is_finite() || !y.is_finite() || !now.is_finite() || !event.is_finite() {
+            return Err("invalid pointer sample or clock".into());
+        }
         if let Some(Gesture::Drag {
             moving: true,
             sampled_ms,
@@ -541,24 +605,25 @@ impl<D: DataSource> Presenter<D> {
                 if elapsed > gesture::LIFT_STILL {
                     velocity.reset();
                 }
-                self.stage_move(x, y, now, event);
+                let _ = self.stage_move(x, y, now, event, Slop::Local)?;
             }
         }
         let Some(gesture) = self.stage.gesture.take() else {
-            return false;
+            return Ok(false);
         };
         match gesture {
             Gesture::Bar {
                 index,
                 what,
                 cancelled,
+                press,
                 ..
             } => {
                 self.sheet_bar_ripple(None, now);
                 if !cancelled && self.sheet_bar_target_at(x, y).map(|a| a.0) == Some(index) {
-                    self.bar_choose(what, now);
+                    self.bar_choose(what, Some(((0., 0.), press)), now);
                 }
-                true
+                Ok(true)
             }
             Gesture::Scrim { modal, .. } => {
                 let closes = (self.host.kernel().node_by_key(modal))
@@ -567,12 +632,16 @@ impl<D: DataSource> Presenter<D> {
                     let (left, width) = self.sheet_span();
                     y < top || x < left || x >= left + width
                 });
-                if closes && outside {
-                    self.dismiss_sheet(modal, now);
+                if outside {
+                    if closes {
+                        self.dismiss_sheet(modal, now);
+                    } else {
+                        self.refuse_modal_dismissal(modal, "its closedby is \"none\"", now);
+                    }
                 }
-                true
+                Ok(true)
             }
-            Gesture::Drag { moving: false, .. } => false,
+            Gesture::Drag { moving: false, .. } => Ok(false),
             Gesture::Drag {
                 modal,
                 top,
@@ -584,21 +653,18 @@ impl<D: DataSource> Presenter<D> {
                     modal,
                     top,
                     velocity.estimate(sampled_ms / 1000.).x as f32,
+                    true,
                     now,
                 );
-                true
+                Ok(true)
             }
         }
     }
 
     /// A down lets go of any contact before it, but keeps the drag
-    /// `stage_down` began for this one.
+    /// `stage_down` and pending popover light-dismiss began for this one.
     pub(in crate::presenter) fn cancel_before_down(&mut self, now: f64) -> Result<(), String> {
-        let gesture = self.stage.gesture.take();
-        let result = self.pointer_cancel(now);
-        self.pointers.cancelled &= !1;
-        self.stage.gesture = gesture;
-        result
+        self.cancel_before_chrome(now, 1 | 8)
     }
 
     pub(in crate::presenter) fn stage_cancel(&mut self, now: f64) {
@@ -611,21 +677,80 @@ impl<D: DataSource> Presenter<D> {
                 top,
                 moving: true,
                 ..
-            }) => self.settle_sheet(modal, top, 0.0, now),
+            }) => self.settle_sheet(modal, top, 0.0, false, now),
             _ => {}
+        }
+    }
+
+    fn refuse_modal_dismissal(&mut self, modal: NodeKey, reason: &str, now: f64) {
+        self.host.log(format!("modal dismissal refused: {reason}"));
+        if let Some(id) = self.host.kernel().node_by_key(modal).map(|n| n.id) {
+            self.dispatch_modal_route_cancel(id, now);
+        }
+    }
+
+    fn sheet_target(
+        heights: &[f32],
+        viewport_h: f32,
+        top: f32,
+        velocity: f32,
+        leaves: bool,
+    ) -> f32 {
+        let mut rests: Vec<f32> = heights.iter().map(|d| viewport_h - d).collect();
+        if leaves {
+            rests.push(viewport_h);
+        }
+        rests.sort_by(f32::total_cmp);
+        let nearest = || {
+            (rests.iter().copied())
+                .min_by(|a, b| (a - top).abs().total_cmp(&(b - top).abs()))
+                .unwrap_or(viewport_h)
+        };
+        if velocity > FLING {
+            rests
+                .iter()
+                .copied()
+                .find(|r| *r > top + 1.0)
+                .unwrap_or_else(nearest)
+        } else if velocity < -FLING {
+            (rests.iter().rev().copied())
+                .find(|r| *r < top - 1.0)
+                .unwrap_or(rests[0])
+        } else {
+            nearest()
         }
     }
 
     /// A sheet let go at `top` moving at `velocity`: it rests on a detent,
     /// or, past its lowest toward the window's edge, goes Back. A sheet its
     /// route then keeps comes back from `top` to its nearest detent.
-    fn settle_sheet(&mut self, modal: NodeKey, top: f32, velocity: f32, now: f64) {
+    fn settle_sheet(
+        &mut self,
+        modal: NodeKey,
+        top: f32,
+        velocity: f32,
+        attempt_dismiss: bool,
+        now: f64,
+    ) {
         let closes = (self.host.kernel().node_by_key(modal))
             .is_some_and(|n| n.props.str(PropId::Closedby) != Some("none"));
+        let refused_drag = attempt_dismiss
+            && !closes
+            && self
+                .stage
+                .sheets
+                .iter()
+                .find(|s| s.modal == modal)
+                .is_some_and(|s| {
+                    Self::sheet_target(&s.heights, self.viewport.1, top, velocity, true)
+                        >= self.viewport.1 - 0.5
+                });
         if self.rest_sheet(modal, top, velocity, closes, now) {
             self.dismiss_sheet(modal, now);
             // From the time the Backs' dispatches left the clock at, as the exit is taken.
             self.rest_sheet(modal, top, 0.0, false, now.max(self.host.now()));
+        } else if refused_drag {
+            self.refuse_modal_dismissal(modal, "its closedby is \"none\"", now);
         }
     }
 
@@ -647,29 +772,7 @@ impl<D: DataSource> Presenter<D> {
             return false;
         };
         sheet.reader_dragging = false;
-        let mut rests: Vec<f32> = sheet.heights.iter().map(|d| h - d).collect();
-        if leaves {
-            rests.push(h);
-        }
-        rests.sort_by(f32::total_cmp);
-        let nearest = || {
-            (rests.iter().copied())
-                .min_by(|a, b| (a - top).abs().total_cmp(&(b - top).abs()))
-                .unwrap_or(h)
-        };
-        let target = if velocity > FLING {
-            rests
-                .iter()
-                .copied()
-                .find(|r| *r > top + 1.0)
-                .unwrap_or_else(nearest)
-        } else if velocity < -FLING {
-            (rests.iter().rev().copied())
-                .find(|r| *r < top - 1.0)
-                .unwrap_or(rests[0])
-        } else {
-            nearest()
-        };
+        let target = Self::sheet_target(&sheet.heights, h, top, velocity, leaves);
         if leaves && target >= h - 0.5 {
             sheet.top = Glide::still(top);
             return true;
@@ -743,11 +846,13 @@ impl<D: DataSource> Presenter<D> {
             (self.host.runner().handlers_of(r)).contains(&exact_plan::EventKind::Navigate)
         });
         let beneath = visit.and_then(|v| self.host.runner().location_beneath(v));
-        if let (true, Some(root), Some(location)) = (routes > 1 && hears, root, beneath) {
+        if let (true, Some(root), Some(visit), Some(_)) =
+            (routes > 1 && hears, root, visit, beneath)
+        {
             // A Back by the root's `navigate` starts no work of the person's (LLP 1123 D6)
             let error = self.not_the_persons(|p| {
                 (p.host)
-                    .dispatch_at(root, Event::Navigate(location), now)
+                    .host_back_navigate(root, visit, now)
                     .or(p.after_commit())
             });
             if let Some(error) = error {
@@ -770,7 +875,16 @@ impl<D: DataSource> Presenter<D> {
         let mut left = routes;
         while left > 0 {
             let before = selected(self);
+            let refused_route = self.route_back_refused();
             if !self.system_back(now) {
+                break;
+            }
+            if let Some(refused) = refused_route {
+                if let Some(modal_id) = self.host.kernel().node_by_key(modal).map(|n| n.id) {
+                    if modal_id != refused {
+                        self.dispatch_modal_route_cancel(modal_id, now);
+                    }
+                }
                 break;
             }
             let held = (self.stage.seen.iter())
@@ -817,8 +931,8 @@ impl<D: DataSource> Presenter<D> {
                     _ => None,
                 };
                 let flies = self.host.flights.enabled
-                    && matches!(target, Some(Target::Page { outgoing, .. })
-                    if self.stage.pops.1 == Some(outgoing)
+                    && matches!(target, Some(Target::Page { outgoing, incoming, .. })
+                    if self.stage.pops.1 == Some((outgoing, incoming))
                         && (self.stage.pops.2.iter()).any(|(from, _)| {
                             (self.host.flights.recorded)
                                 .contains(&exact_kernel::motion::motion_node(*from))
@@ -859,7 +973,7 @@ impl<D: DataSource> Presenter<D> {
             .filter(|p| p.release.is_none())
             .and_then(Preview::pair);
         match seeks {
-            Some((outgoing, _)) if self.stage.pops.1 == Some(outgoing) => {
+            Some((outgoing, incoming)) if self.stage.pops.1 == Some((outgoing, incoming)) => {
                 let pairs = self.stage.pops.2.clone();
                 let progress = match self.stage.preview.and_then(|p| p.container) {
                     Some(_) => zoom::emphasized(progress),

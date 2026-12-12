@@ -152,28 +152,33 @@ public final class AssetResolver {
         return error.code == .fileReadNoSuchFile || posix == .EISDIR || posix == .ENOTDIR
     }
 
-    package func url(_ name: String, maximumBytes: Int? = nil, cacheBytes: Bool = true) -> URL? {
+    /// `exact`: a package's lookup (LLP 1067.001 D5). Its copy of an update's file has a directory of its own: two
+    /// directories whose names differ only in letter case are one on a case-insensitive volume.
+    package func url(_ name: String, maximumBytes: Int? = nil, cacheBytes: Bool = true, exact: Bool = false) -> URL? {
+        let key = exact ? "\0" + name : name
         do {
             lock.lock(); defer { lock.unlock() }
-            guard isComplete else { return embeddedURL(name) }
-            if let url = files[name] { return url }
+            guard isComplete else { return embeddedURL(name, exact: exact) }
+            if let url = files[key] { return url }
         }
         // Read outside the lock, as `bytes` does; materialize under it.
         guard let bytes = bytes(name, cacheBytes: cacheBytes) else { return nil }
         if let maximumBytes, bytes.count > maximumBytes { return nil }
         lock.lock(); defer { lock.unlock() }
-        if let url = files[name] { return url } // another thread materialized it meanwhile
+        if let url = files[key] { return url } // another thread materialized it meanwhile
         do {
             if directory == nil {
                 let dir = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true).appendingPathComponent("exact-generation-\(UUID().uuidString)", isDirectory: true)
                 try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
                 directory = dir
             }
-            let url = directory!.appendingPathComponent(name)
+            let url = exact
+                ? directory!.appendingPathComponent(UUID().uuidString).appendingPathComponent((name as NSString).lastPathComponent)
+                : directory!.appendingPathComponent(name)
             try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
             try bytes.write(to: url, options: .atomic)
             try FileManager.default.setAttributes([.posixPermissions: 0o400], ofItemAtPath: url.path)
-            files[name] = url
+            files[key] = url
             return url
         } catch { lastRefusal = lastRefusal ?? "verified asset materialization failed: \(error)"; return nil }
     }
@@ -210,12 +215,19 @@ public final class AssetResolver {
 
     private static func validPath(_ name: String) -> Bool { validAssetName(name.hasPrefix("assets/") ? String(name.dropFirst(7)) : name) }
 
-    private func embeddedURL(_ name: String) -> URL? {
+    private func embeddedURL(_ name: String, exact: Bool = false) -> URL? {
         guard Self.validPath(name) else { return nil }
         let url = base.appendingPathComponent(name).standardizedFileURL.resolvingSymlinksInPath()
         guard url.path.hasPrefix(base.path + "/") else { return nil }
         var isDir: ObjCBool = false
-        return FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir) && !isDir.boolValue ? url : nil
+        guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir), !isDir.boolValue else { return nil }
+        if exact {
+            guard let basePath = try? base.resourceValues(forKeys: [.canonicalPathKey]).canonicalPath,
+                  let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .canonicalPathKey]),
+                  values.isRegularFile == true,
+                  values.canonicalPath == (basePath == "/" ? "/" : basePath + "/") + name else { return nil }
+        }
+        return url
     }
 }
 

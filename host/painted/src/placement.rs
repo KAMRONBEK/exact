@@ -2,8 +2,9 @@
 use crate::paint::Rect4;
 use tiny_skia::{Pixmap, Transform};
 
-/// Origin and integer size of the destination backing, in device pixels.
-pub(crate) type RasterExtent = ((f32, f32), (u32, u32));
+/// Where a warp or a picture lands: the map from the frame's points to the
+/// backing's points, and the backing's size in device pixels.
+pub(crate) type PixelSpace = (Transform, (u32, u32));
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Placement {
@@ -67,7 +68,13 @@ pub(crate) fn warp(
     scale: f32,
     pixels: (u32, u32),
 ) -> Option<(Pixmap, Rect4)> {
-    warp_clipped(source, h, [[0., 0., 1.]; 2], scale, ((0., 0.), pixels))
+    warp_clipped(
+        source,
+        h,
+        [[0., 0., 1.]; 2],
+        scale,
+        (Transform::identity(), pixels),
+    )
 }
 pub(crate) fn accepts(planes: &[[f32; 3]; 2], x: f32, y: f32) -> bool {
     planes.iter().all(|p| p[0] * x + p[1] * y + p[2] >= 0.)
@@ -110,14 +117,17 @@ pub(crate) fn clipped_bounds(h: &[f32; 9], planes: [[f32; 3]; 2], r: Rect4) -> R
     }
     (lo.0, lo.1, hi.0 - lo.0, hi.1 - lo.1)
 }
+/// `source`, whose points `h` carries into the frame, warped onto the pixels
+/// of the backing `space` names, clipped to it: what it returns is in the
+/// backing's points, so a sheared backing allocates no more than itself.
 pub(crate) fn warp_clipped(
     source: &Pixmap,
     h: [f32; 9],
     planes: [[f32; 3]; 2],
     scale: f32,
-    extent: RasterExtent,
+    space: PixelSpace,
 ) -> Option<(Pixmap, Rect4)> {
-    warp_with(source, h, planes, scale, extent, false)
+    warp_with(source, h, planes, scale, space, false)
 }
 
 /// [`warp_clipped`] with soft edges: past the picture is transparent, so a
@@ -128,9 +138,9 @@ pub(crate) fn warp_soft(
     h: [f32; 9],
     planes: [[f32; 3]; 2],
     scale: f32,
-    extent: RasterExtent,
+    space: PixelSpace,
 ) -> Option<(Pixmap, Rect4)> {
-    warp_with(source, h, planes, scale, extent, true)
+    warp_with(source, h, planes, scale, space, true)
 }
 
 fn warp_with(
@@ -138,9 +148,12 @@ fn warp_with(
     h: [f32; 9],
     planes: [[f32; 3]; 2],
     scale: f32,
-    extent: RasterExtent,
+    (to_backing, (width, height)): PixelSpace,
     soft: bool,
 ) -> Option<(Pixmap, Rect4)> {
+    // An affine map leaves the homogeneous row, so `h[6..9]` still tells
+    // which source points lie in front of the viewer.
+    let h = compose(h, to_backing, 0., 0.);
     let inv = inverse(h)?;
     let b = clipped_bounds(
         &h,
@@ -155,11 +168,10 @@ fn warp_with(
     if ![b.0, b.1, b.2, b.3].iter().all(|n| n.is_finite()) {
         return None;
     }
-    let ((ox, oy), (width, height)) = extent;
-    let x0 = (b.0 * scale).floor().max(ox);
-    let y0 = (b.1 * scale).floor().max(oy);
-    let x1 = ((b.0 + b.2) * scale).ceil().min(ox + width as f32);
-    let y1 = ((b.1 + b.3) * scale).ceil().min(oy + height as f32);
+    let x0 = (b.0 * scale).floor().max(0.);
+    let y0 = (b.1 * scale).floor().max(0.);
+    let x1 = ((b.0 + b.2) * scale).ceil().min(width as f32);
+    let y1 = ((b.1 + b.3) * scale).ceil().min(height as f32);
     if x1 <= x0 || y1 <= y0 {
         return None;
     }
@@ -266,7 +278,8 @@ mod tests {
         src.fill(tiny_skia::Color::WHITE);
         let h = [1., 0., 0., 0., 1., 0., 0., 0., 1.];
         let clip = [[1., 0., -50.], [0., 0., 1.]];
-        let (out, rect) = warp_clipped(&src, h, clip, 1., ((0., 0.), (100, 50))).unwrap();
+        let (out, rect) =
+            warp_clipped(&src, h, clip, 1., (Transform::identity(), (100, 50))).unwrap();
         assert_eq!(rect, (50., 0., 50., 50.));
         assert!(out.data().as_chunks::<4>().0.iter().all(|p| *p == [255; 4]));
         assert_eq!(
@@ -282,7 +295,7 @@ mod tests {
             h,
             [[1., 0., -30.], [0., 0., 1.]],
             1.,
-            ((0., 0.), (400, 400)),
+            (Transform::identity(), (400, 400)),
         )
         .unwrap();
         assert!(out.data().as_chunks::<4>().0.iter().any(|p| p[3] != 0));

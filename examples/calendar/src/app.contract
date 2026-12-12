@@ -918,13 +918,17 @@ component Calendar
 
   view
     main navigationKey=(editorOpen ? "editor" : "calendar") navigationBack="cancel-editor" id="calendar" testId="calendar" viewport-fit="cover" interactive-widget="resizes-content" position="relative" display="flex" flex-direction="row" width="100%" height="100%" min-height=0 box-sizing="border-box" overflow="hidden" background-color=themeBase color=themeInk accent-color=themeAccent font-family="system-ui"
-      row navigationKey="calendar" -exact-safe-area="none" position="absolute" inset=0
+      row navigationKey="calendar" -exact-safe-area-ignore="container" position="absolute" inset=0
+        --safe-top="var(--exact-safe-area-inset-top)"
+        --safe-right="var(--exact-safe-area-inset-right)"
+        --safe-bottom="var(--exact-safe-area-inset-bottom)"
+        --safe-left="var(--exact-safe-area-inset-left)"
         head title=(clockReady ? monthTitle : "Calendar")
         if theme != 0
           image themeWallpaper testId="theme-wallpaper" position="absolute" left=0 top=0 width="100%" height="100%" object-fit="cover" inert=true aria-hidden=true
           box testId="theme-veil" position="absolute" left=0 top=0 width="100%" height="100%" background-image="linear-gradient(180deg, light-dark(rgba(255,255,255,0.08), rgba(0,0,0,0.08)), light-dark(rgba(255,255,255,0.50), rgba(0,0,0,0.50)))" inert=true aria-hidden=true
         calendar-input-root id="calendar-input" testId="calendar-input" ack=`${contactAck}` swipe-right=`${portWidth > 0 ? portX + portWidth : max(0, viewport.width - 300)}` message=dragInput position="absolute" left=0 top=0 right=0 bottom=0 inert=true aria-hidden=true
-        column testId="calendar-main" position="relative" flex=1 min-width=0 height="100%" min-height=0 box-sizing="border-box" padding-top="env(safe-area-inset-top)"
+        column testId="calendar-main" position="relative" flex=1 min-width=0 height="100%" min-height=0 box-sizing="border-box" padding-top="var(--safe-top)" padding-left="var(--safe-left)" padding-right=(compact ? "var(--safe-right)" : "0px")
           row testId="calendar-header" background-color=themeBase height=56 flex-shrink=0 box-sizing="border-box" padding-left=(compact ? 12 : 24) padding-right=(compact ? 8 : 20) align-items="center" gap=(compact ? 2 : 8)
             row flex=1 min-width=0 align-items="baseline" gap=8
               text (clockReady ? monthLongName(month) : "Calendar") testId="month-label" font-size=(compact ? 20 : 26) font-weight=700 letter-spacing=-0.5 color=themeInk white-space="nowrap"
@@ -979,7 +983,7 @@ component Calendar
         if compact and popupOpen and not dragging and not editorOpen and not themeOpen
           box testId="date-backdrop" press=closeDate position="absolute" left=0 top=0 right=0 bottom=0 z-index=19 background-color="-exact-fill"
         if not compact or popupOpen
-          column testId=(compact ? "date-popup" : "inspector") role="complementary" aria-label="Selected date" position=(compact ? "absolute" : "relative") left=(compact ? 0 : "auto") bottom=(compact ? 0 : "auto") opacity=(compact and dragging ? 0 : 1) pointer-events=(compact and dragging ? "none" : "auto") z-index=20 width=(compact ? viewport.width : 300) flex-shrink=0 height=(compact ? sheetHeight : "100%") translate=`0px ${compact ? max(0, sheetOffset) : 0}px` border-top-left-radius=(compact ? 20 : 0) border-top-right-radius=(compact ? 20 : 0) min-height=0 box-sizing="border-box" padding-top=(compact ? "0px" : "env(safe-area-inset-top)") padding-bottom=(compact ? "env(safe-area-inset-bottom)" : "0px") border-style="solid" border-top-width=0 border-right-width=0 border-bottom-width=0 border-left-width=1 border-color=themeBorder background-color=themePanel
+          column testId=(compact ? "date-popup" : "inspector") role="complementary" aria-label="Selected date" position=(compact ? "absolute" : "relative") left=(compact ? 0 : "auto") bottom=(compact ? 0 : "auto") opacity=(compact and dragging ? 0 : 1) pointer-events=(compact and dragging ? "none" : "auto") z-index=20 width=(compact ? viewport.width : 300) flex-shrink=0 height=(compact ? sheetHeight : "100%") translate=`0px ${compact ? max(0, sheetOffset) : 0}px` border-top-left-radius=(compact ? 20 : 0) border-top-right-radius=(compact ? 20 : 0) min-height=0 box-sizing="border-box" padding-top=(compact ? "0px" : "var(--safe-top)") padding-right="var(--safe-right)" padding-bottom=(compact ? "var(--safe-bottom)" : "0px") padding-left=(compact ? "var(--safe-left)" : "0px") border-style="solid" border-top-width=0 border-right-width=0 border-bottom-width=0 border-left-width=1 border-color=themeBorder background-color=themePanel
             if compact
               row height=30 flex-shrink=0 justify-content="center" align-items="center" touch-action="none" pan=panSheet panrelease=releaseSheet testId="date-sheet-handle"
                 box width=36 height=5 border-radius=3 background-color=themeBorder
@@ -1029,7 +1033,7 @@ component Calendar
                         StickerChip(value="moon", title="Moon", selected=agenda.stickerId, disabled=(busy or modalOpen or dragging), dragId=dragId, held=held, hot=(hovered == "sticker-moon"), fill=themeHover, selectedFill=themeField, accent=themeAccent, pick=applySticker, hover=hoverOn)
                         StickerChip(value="picnic", title="Picnic", selected=agenda.stickerId, disabled=(busy or modalOpen or dragging), dragId=dragId, held=held, hot=(hovered == "sticker-picnic"), fill=themeHover, selectedFill=themeField, accent=themeAccent, pick=applySticker, hover=hoverOn)
         if compact and not editorOpen and not themeOpen and not popupOpen and not dragging
-          button "+" id="new-item" aria-expanded=pickerOpen press=openPicker testId="new-item" aria-label="Add Event" position="absolute" right=20 bottom="calc(env(safe-area-inset-bottom) + 24px)" width=56 height=56 border-radius=28 border-width=0 background-color=themeAccent color=themeAccentInk font-size=30 display="flex" align-items="center" justify-content="center" z-index=10
+          button "+" id="new-item" aria-expanded=pickerOpen press=openPicker testId="new-item" aria-label="Add Event" position="absolute" right="calc(var(--safe-right) + 20px)" bottom="calc(var(--safe-bottom) + 24px)" width=56 height=56 border-radius=28 border-width=0 background-color=themeAccent color=themeAccentInk font-size=30 display="flex" align-items="center" justify-content="center" z-index=10
         column id="type-picker" testId="type-picker" popover="auto" toggle=pickerToggled aria-label="Add to your calendar" position-area="top span-left" position-try-fallbacks="flip-inline" width="min(22rem, calc(100% - 40px))" box-sizing="border-box" padding=16 gap=12 border-radius=20 background-color=themeSurface
           button "Event" autofocus=true testId="add-event" press=create("event", day, agenda.date) height=44
           button "Plan" testId="add-plan" press=create("plan", day, agenda.date) height=44

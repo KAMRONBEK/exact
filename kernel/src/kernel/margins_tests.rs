@@ -54,6 +54,7 @@ fn pro(ops: Vec<Op>) -> Kernel {
         plain: [8.0; 4],
         minimum: Some([0.0, 16.0, 0.0, 16.0]),
         readable_width: Some(672.0),
+        corners: None,
     };
     k.set_owner_margins(2, Some(reported)).unwrap();
     lay_out(&mut k);
@@ -276,6 +277,7 @@ fn the_duo_gives_a_plain_view_no_margins_of_its_own() {
         plain: [0.0; 4],
         minimum: Some([0.0, 0.0, 0.0, 20.0]),
         readable_width: Some(1000.0),
+        corners: None,
     };
     k.set_owner_margins(2, Some(duo)).unwrap();
     lay_out(&mut k);
@@ -310,6 +312,7 @@ fn a_report_or_a_restyle_measures_the_readers_again() {
         plain: [0.0; 4],
         minimum: Some([0.0, 16.0, 0.0, 16.0]),
         readable_width: Some(672.0),
+        corners: None,
     };
     assert!(k.set_owner_margins(2, Some(none)).unwrap());
     lay_out(&mut k);
@@ -371,6 +374,7 @@ fn an_appkit_owners_readable_content_is_its_margins_and_it_has_no_minimum() {
         plain: [20.0; 4],
         minimum: None,
         readable_width: None,
+        corners: None,
     };
     k.set_owner_margins(2, Some(appkit)).unwrap();
     lay_out(&mut k);
@@ -402,6 +406,7 @@ fn the_readable_guide_centres_the_readable_width_in_the_margins() {
         plain: [8.0; 4],
         minimum: Some([0.0, 16.0, 0.0, 16.0]),
         readable_width: Some(300.0),
+        corners: None,
     };
     k.set_owner_margins(2, Some(narrow)).unwrap();
     lay_out(&mut k);
@@ -594,3 +599,441 @@ fn a_margin_that_reads_a_capture_the_solve_moves_settles_with_it() {
 
 #[path = "logical_tests.rs"]
 mod logical;
+
+/// [`pro`] with the 18 Pro's window corners, 62 at each, at its scale of 3, its owner filling
+/// the window.
+fn pro_with_corners(ops: Vec<Op>) -> Kernel {
+    let mut k = pro(ops);
+    k.set_display_scale(3.0).unwrap();
+    let owner = slot(&k, 2);
+    k.set_window_map(Some(owner), Some(identity()));
+    let corners = crate::kernel::WindowCorners {
+        origin: [0.0, 0.0],
+        size: [402.0, 874.0],
+        radii: [62.0; 4],
+    };
+    let reported = crate::kernel::OwnerMargins {
+        corners: Some(corners),
+        ..k.arena.observations.margins[&owner]
+    };
+    k.set_owner_margins(2, Some(reported)).unwrap();
+    lay_out(&mut k);
+    k
+}
+
+fn identity() -> crate::kernel::WindowMap {
+    crate::kernel::WindowMap([1.0, 0.0, 0.0, 1.0, 0.0, 0.0])
+}
+
+/// `values` to the hundredth, as the probe recorded UIKit's.
+fn hundredths(values: [f32; 4]) -> [f32; 4] {
+    values.map(|v| (v * 100.0).round() / 100.0)
+}
+
+#[test]
+fn a_corner_variant_follows_the_boxs_corners_against_the_windows() {
+    // Measured on the iPhone 18 Pro (iOS 27.0, `CornerProbeIOSTests`): a view filling the screen
+    // reads 18 at its sides; one 100 high along the top 14.67, its radius half its height;
+    // one in the middle its plain 8; a column 60 wide 8.67 on the window's side only; a strip
+    // 16 down 13.33; its own 24 stand; the safe area of a view 30 in from every edge reads 9.33
+    // at its sides and its bottom, over the 4 of the home indicator; a box overhanging the bottom
+    // with 40 inside caps its radius at 40 (11.67); and a box wholly past the bottom takes none.
+    let mut ops = create(3..=11);
+    let margins = "layout-margins-corners";
+    ops.push(probed(3, ("0", "0", "402", "874"), margins, &[]));
+    ops.push(probed(4, ("0", "0", "402", "100"), margins, &[]));
+    ops.push(probed(5, ("0", "387", "402", "100"), margins, &[]));
+    ops.push(probed(6, ("0", "0", "60", "874"), margins, &[]));
+    ops.push(probed(7, ("0", "16", "402", "100"), margins, &[]));
+    let wide = [
+        (StyleId::LayoutMarginTop, "24"),
+        (StyleId::LayoutMarginRight, "24"),
+        (StyleId::LayoutMarginBottom, "24"),
+        (StyleId::LayoutMarginLeft, "24"),
+    ];
+    ops.push(probed(8, ("0", "0", "402", "874"), margins, &wide));
+    ops.push(probed(
+        9,
+        ("30", "30", "342", "814"),
+        "safe-area-corners",
+        &[],
+    ));
+    ops.push(probed(
+        10,
+        ("0", "834", "402", "200"),
+        "safe-area-corners",
+        &[],
+    ));
+    ops.push(probed(
+        11,
+        ("0", "900", "402", "200"),
+        "safe-area-corners",
+        &[],
+    ));
+    ops.push(children(2, &[3, 4, 5, 6, 7, 8, 9, 10, 11]));
+    let k = pro_with_corners(ops);
+    assert_eq!(hundredths(read(&k, 3)), [70.0, 18.0, 42.0, 18.0]);
+    assert_eq!(hundredths(read(&k, 4)), [70.0, 14.67, 8.0, 14.67]);
+    assert_eq!(hundredths(read(&k, 5)), [8.0; 4]);
+    assert_eq!(hundredths(read(&k, 6)), [70.0, 8.0, 42.0, 8.67]);
+    assert_eq!(hundredths(read(&k, 7)), [54.0, 13.33, 8.0, 13.33]);
+    assert_eq!(hundredths(read(&k, 8)), [86.0, 24.0, 58.0, 24.0]);
+    assert_eq!(hundredths(read(&k, 9)), [32.0, 9.33, 9.33, 9.33]);
+    assert_eq!(hundredths(read(&k, 10)), [0.0, 11.67, 34.0, 11.67]);
+    assert_eq!(hundredths(read(&k, 11)), [0.0, 0.0, 34.0, 0.0]);
+}
+
+#[test]
+fn a_corner_variant_follows_the_owners_place_in_its_window() {
+    // The owner 16 points down its window reads a full box's sides as the strip 16 down does,
+    // a report of the map alone measuring its corner-variant readers again; with no map, or no
+    // corners, the variant is the plain region. A plain-margins reader owes no layout when only
+    // the map moves.
+    let mut ops = create(3..=3);
+    let margins = "layout-margins-corners";
+    ops.push(probed(3, ("0", "0", "402", "100"), margins, &[]));
+    ops.push(children(2, &[3]));
+    let mut k = pro_with_corners(ops);
+    assert_eq!(hundredths(read(&k, 3))[3], 14.67);
+    let moved = crate::kernel::WindowMap([1.0, 0.0, 0.0, 1.0, 0.0, 16.0]);
+    let mut update = crate::kernel::OwnerUpdate {
+        band: Some([62.0, 0.0, 34.0, 0.0]),
+        margins: k.arena.observations.margins.get(&slot(&k, 2)).copied(),
+        window_map: Some(moved),
+        ..Default::default()
+    };
+    assert!(k.update_owner(2, update.clone()).unwrap());
+    lay_out(&mut k);
+    assert_eq!(hundredths(read(&k, 3))[3], 13.33);
+    update.window_map = None;
+    assert!(k.update_owner(2, update.clone()).unwrap());
+    lay_out(&mut k);
+    assert_eq!(read(&k, 3)[3], 8.0);
+    // With only a plain-margins reader, moving the window map owes no layout
+    let mut plain_ops = create(3..=3);
+    plain_ops.push(probed(3, ("0", "0", "402", "100"), "layout-margins", &[]));
+    plain_ops.push(children(2, &[3]));
+    let mut plain = pro_with_corners(plain_ops);
+    update.window_map = Some(moved);
+    assert!(!plain.update_owner(2, update).unwrap());
+}
+
+#[test]
+fn margins_that_ignore_the_safe_area_clear_an_occlusion_at_the_windows_edge() {
+    // Measured on the closed iPhone Duo (iOS 27.1), 466 by 678 with corners of 8 on the left and
+    // 59 on the right and the camera housing's occlusion region 84 by 174 at the top right: a
+    // view whose margins ignore the safe area reads 84 at its right and 174 at its top, one whose
+    // margins come from the safe area only the corners' 17.33 and 2.33, one below the region its
+    // plain margins, and one in a scroll view only its corners'
+    let mut ops = vec![style(
+        2,
+        vec![],
+        &[
+            (StyleId::SafeAreaIgnore, "container"),
+            (StyleId::PositionType, "relative"),
+            (StyleId::Height, "100%"),
+        ],
+    )];
+    ops.extend(create(3..=7));
+    let margins = "layout-margins-corners";
+    let ignore = [(StyleId::LayoutMarginsFromSafeArea, "false")];
+    ops.push(probed(3, ("0", "0", "466", "678"), margins, &ignore));
+    ops.push(probed(4, ("0", "0", "466", "678"), margins, &[]));
+    ops.push(probed(5, ("0", "180", "466", "100"), margins, &ignore));
+    let scroller = [
+        (StyleId::PositionType, "absolute"),
+        (StyleId::Left, "0"),
+        (StyleId::Top, "0"),
+        (StyleId::Width, "466"),
+        (StyleId::Height, "678"),
+        (StyleId::OverflowY, "scroll"),
+    ];
+    ops.push(style(6, vec![], &scroller));
+    ops.push(probed(7, ("0", "0", "466", "678"), margins, &ignore));
+    ops.extend([
+        children(1, &[2]),
+        children(2, &[3, 4, 5, 6]),
+        children(6, &[7]),
+    ]);
+    let mut k = owner(466.0, 678.0, ops);
+    k.set_display_scale(3.0).unwrap();
+    k.set_owner_band(2, Some([0.0, 84.0, 34.0, 0.0]), &[])
+        .unwrap();
+    let owner = slot(&k, 2);
+    k.set_window_map(Some(owner), Some(identity()));
+    let housing = crate::kernel::ReservedRegion {
+        id: 1,
+        kind: crate::kernel::RegionKind::Occlusion,
+        frame: [382.0, 0.0, 84.0, 174.0],
+        margins: [0.0; 4],
+        active: true,
+    };
+    k.set_regions(Some(owner), Some(vec![housing]));
+    let duo = crate::kernel::OwnerMargins {
+        root: [0.0, 84.0, 34.0, 20.0],
+        plain: [0.0; 4],
+        minimum: Some([0.0, 0.0, 0.0, 20.0]),
+        readable_width: Some(1000.0),
+        corners: Some(crate::kernel::WindowCorners {
+            origin: [0.0, 0.0],
+            size: [466.0, 678.0],
+            radii: [8.0, 59.0, 59.0, 8.0],
+        }),
+    };
+    k.set_owner_margins(2, Some(duo)).unwrap();
+    lay_out(&mut k);
+    assert_eq!(hundredths(read(&k, 3)), [174.0, 84.0, 17.33, 2.33]);
+    assert_eq!(hundredths(read(&k, 4)), [17.33, 84.0, 34.0, 2.33]);
+    assert_eq!(hundredths(read(&k, 5)), [0.0; 4]);
+    assert_eq!(hundredths(read(&k, 7)), [17.33, 17.33, 17.33, 2.33]);
+    let (insets, radii) = k.box_corners(3).expect("box corners");
+    assert_eq!(hundredths(insets), [17.33, 17.33, 17.33, 2.33]);
+    assert_eq!(radii, [8.0, 59.0, 59.0, 8.0]);
+}
+
+#[test]
+fn preserving_child_inside_scroller_does_not_double_count_band() {
+    let mut ops = vec![style(
+        2,
+        vec![],
+        &[
+            (StyleId::SafeAreaIgnore, "container"),
+            (StyleId::PositionType, "relative"),
+            (StyleId::Height, "100%"),
+        ],
+    )];
+    ops.extend(create(3..=4));
+    ops.push(style(
+        3,
+        vec![],
+        &[
+            (StyleId::PositionType, "absolute"),
+            (StyleId::Left, "0"),
+            (StyleId::Top, "0"),
+            (StyleId::Width, "390"),
+            (StyleId::Height, "844"),
+            (StyleId::OverflowY, "scroll"),
+        ],
+    ));
+    ops.push(probed(
+        4,
+        ("0", "0", "390", "100"),
+        "layout-margins",
+        &[(StyleId::LayoutMarginsPreserved, "true")],
+    ));
+    ops.extend([children(1, &[2]), children(2, &[3]), children(3, &[4])]);
+    let mut k = owner(390.0, 844.0, ops);
+    k.set_owner_band(2, Some([47.0, 0.0, 34.0, 0.0]), &[])
+        .unwrap();
+    k.set_owner_margins(
+        2,
+        Some(crate::kernel::OwnerMargins {
+            root: [47.0, 16.0, 34.0, 16.0],
+            plain: [8.0; 4],
+            minimum: Some([0.0, 16.0, 0.0, 16.0]),
+            readable_width: Some(672.0),
+            corners: None,
+        }),
+    )
+    .unwrap();
+    lay_out(&mut k);
+    // Scroller 3 already clears the 47-point top band; preserving child 4 keeps plain 8, not 55
+    assert_eq!(hundredths(read(&k, 4)), [8.0, 8.0, 8.0, 8.0]);
+}
+
+#[test]
+fn occlusion_clearance_clamps_to_inset_superview_on_camera_side() {
+    // Closed iPhone Duo (466×678, camera occlusion 382..466): superview 3 stops 37 points short of
+    // the right edge (0..429), and overhanging child 4 runs to 466; occlusion clearance is 47, not 84
+    let mut ops = vec![style(
+        2,
+        vec![],
+        &[
+            (StyleId::SafeAreaIgnore, "container"),
+            (StyleId::PositionType, "relative"),
+            (StyleId::Height, "100%"),
+        ],
+    )];
+    ops.extend(create(3..=4));
+    ops.push(style(
+        3,
+        vec![],
+        &[
+            (StyleId::PositionType, "absolute"),
+            (StyleId::Left, "0"),
+            (StyleId::Top, "0"),
+            (StyleId::Width, "429"),
+            (StyleId::Height, "678"),
+        ],
+    ));
+    ops.push(probed(
+        4,
+        ("0", "0", "466", "678"),
+        "layout-margins-corners",
+        &[(StyleId::LayoutMarginsFromSafeArea, "false")],
+    ));
+    ops.extend([children(1, &[2]), children(2, &[3]), children(3, &[4])]);
+    let mut k = owner(466.0, 678.0, ops);
+    k.set_display_scale(3.0).unwrap();
+    k.set_owner_band(2, Some([0.0, 84.0, 34.0, 0.0]), &[])
+        .unwrap();
+    let o = slot(&k, 2);
+    k.set_window_map(Some(o), Some(identity()));
+    k.set_regions(
+        Some(o),
+        Some(vec![crate::kernel::ReservedRegion {
+            id: 1,
+            kind: crate::kernel::RegionKind::Occlusion,
+            frame: [382.0, 0.0, 84.0, 174.0],
+            margins: [0.0; 4],
+            active: true,
+        }]),
+    );
+    k.set_owner_margins(
+        2,
+        Some(crate::kernel::OwnerMargins {
+            root: [0.0, 84.0, 34.0, 20.0],
+            plain: [0.0; 4],
+            minimum: Some([0.0, 0.0, 0.0, 20.0]),
+            readable_width: Some(1000.0),
+            corners: Some(crate::kernel::WindowCorners {
+                origin: [0.0, 0.0],
+                size: [466.0, 678.0],
+                radii: [8.0, 59.0, 59.0, 8.0],
+            }),
+        }),
+    )
+    .unwrap();
+    lay_out(&mut k);
+    assert_eq!(hundredths(read(&k, 4))[1], 47.0);
+}
+
+#[test]
+fn non_display_container_corners_and_rotated_mirrored_window_maps_match_uikit() {
+    // 1. Presented card corners (iPad formSheet at (127, 275, 580, 660) with radii 32, scale 2):
+    // full box reads 9.5 on all sides; dx=10 box at (10, 0, 100, 100) reads 6.5 top/left (radius 22).
+    let mut ops = create(3..=4);
+    ops.push(probed(
+        3,
+        ("0", "0", "580", "660"),
+        "safe-area-corners",
+        &[],
+    ));
+    ops.push(probed(
+        4,
+        ("10", "0", "100", "100"),
+        "safe-area-corners",
+        &[],
+    ));
+    ops.extend([children(1, &[2]), children(2, &[3, 4])]);
+    let mut k = owner(580.0, 660.0, ops);
+    k.set_display_scale(2.0).unwrap();
+    k.set_owner_band(2, Some([0.0; 4]), &[]).unwrap();
+    let owner_slot = slot(&k, 2);
+    k.set_window_map(
+        Some(owner_slot),
+        Some(crate::kernel::WindowMap([1.0, 0.0, 0.0, 1.0, 127.0, 275.0])),
+    );
+    k.set_owner_margins(
+        2,
+        Some(crate::kernel::OwnerMargins {
+            root: [0.0; 4],
+            plain: [0.0; 4],
+            minimum: None,
+            readable_width: None,
+            corners: Some(crate::kernel::WindowCorners {
+                origin: [127.0, 275.0],
+                size: [580.0, 660.0],
+                radii: [32.0; 4],
+            }),
+        }),
+    )
+    .unwrap();
+    lay_out(&mut k);
+    assert_eq!(hundredths(read(&k, 3)), [9.5, 9.5, 9.5, 9.5]);
+    assert_eq!(hundredths(read(&k, 4)), [6.5, 0.0, 0.0, 6.5]);
+    assert_eq!(k.box_corners(4).unwrap().1, [22.0, 0.0, 0.0, 0.0]);
+
+    // 2. Mirrored, 180-deg rotated, 90-deg rotated, and scaled window maps on closed Duo
+    // (466 x 678, radii [8, 59, 59, 8], scale 3): matches UIKit probes to the exact pixel.
+    let mut xops = create(3..=3);
+    xops.push(probed(
+        3,
+        ("0", "0", "120", "120"),
+        "safe-area-corners",
+        &[],
+    ));
+    xops.extend([children(1, &[2]), children(2, &[3])]);
+    let mut xk = owner(466.0, 678.0, xops);
+    xk.set_display_scale(3.0).unwrap();
+    xk.set_owner_band(2, Some([0.0; 4]), &[]).unwrap();
+    let xs = slot(&xk, 2);
+    xk.set_owner_margins(
+        2,
+        Some(crate::kernel::OwnerMargins {
+            root: [0.0; 4],
+            plain: [0.0; 4],
+            minimum: None,
+            readable_width: None,
+            corners: Some(crate::kernel::WindowCorners {
+                origin: [0.0, 0.0],
+                size: [466.0, 678.0],
+                radii: [8.0, 59.0, 59.0, 8.0],
+            }),
+        }),
+    )
+    .unwrap();
+
+    // Horizontal mirror maps local (0, 0, 120, 120) to window top-right (346, 0, 120, 120), radius 59 -> 17.33
+    xk.set_window_map(
+        Some(xs),
+        Some(crate::kernel::WindowMap([-1.0, 0.0, 0.0, 1.0, 466.0, 0.0])),
+    );
+    lay_out(&mut xk);
+    assert_eq!(hundredths(read(&xk, 3)), [17.33, 17.33, 0.0, 0.0]);
+    assert_eq!(xk.box_corners(3).unwrap().1, [0.0, 59.0, 0.0, 0.0]);
+
+    // 180-deg rotation maps local (0, 0, 120, 120) to window bottom-right (346, 558, 120, 120), radius 59 -> 17.33
+    xk.set_window_map(
+        Some(xs),
+        Some(crate::kernel::WindowMap([
+            -1.0, 0.0, 0.0, -1.0, 466.0, 678.0,
+        ])),
+    );
+    xk.arena.observations.forget_readings(
+        &xk.arena.readers.observed,
+        crate::kernel::observe::corners_bits(),
+        |o| o == Some(xs),
+    );
+    lay_out(&mut xk);
+    assert_eq!(hundredths(read(&xk, 3)), [0.0, 17.33, 17.33, 0.0]);
+    assert_eq!(xk.box_corners(3).unwrap().1, [0.0, 0.0, 59.0, 0.0]);
+
+    // 90-deg CW rotation pinned at window top-right (346, 0, 120, 120): radius 59 -> 17.33
+    xk.set_window_map(
+        Some(xs),
+        Some(crate::kernel::WindowMap([0.0, 1.0, -1.0, 0.0, 466.0, 0.0])),
+    );
+    xk.arena.observations.forget_readings(
+        &xk.arena.readers.observed,
+        crate::kernel::observe::corners_bits(),
+        |o| o == Some(xs),
+    );
+    lay_out(&mut xk);
+    assert_eq!(hundredths(read(&xk, 3)), [17.33, 17.33, 0.0, 0.0]);
+    assert_eq!(xk.box_corners(3).unwrap().1, [0.0, 59.0, 0.0, 0.0]);
+
+    // Half-scale + horizontal mirror pinned at window top-left (0, 0, 60, 60): radius 8 -> 2.33
+    xk.set_window_map(
+        Some(xs),
+        Some(crate::kernel::WindowMap([-0.5, 0.0, 0.0, 0.5, 60.0, 0.0])),
+    );
+    xk.arena.observations.forget_readings(
+        &xk.arena.readers.observed,
+        crate::kernel::observe::corners_bits(),
+        |o| o == Some(xs),
+    );
+    lay_out(&mut xk);
+    assert_eq!(hundredths(read(&xk, 3)), [2.33, 0.0, 0.0, 2.33]);
+    assert_eq!(xk.box_corners(3).unwrap().1, [8.0, 0.0, 0.0, 0.0]);
+}

@@ -159,7 +159,7 @@ pub(super) enum Step {
     BarSymbols(Vec<(ViewId, f32)>),
     Dialog(ViewId, bool),
     ListMargins(ViewId, Option<[f32; 2]>),
-    LocalInsets(ViewId, Option<[f32; 4]>),
+    SessionBand([f32; 4]),
     RootFontSize(f32),
     BoldText(bool),
     Language(String),
@@ -221,8 +221,8 @@ impl FreshOracle {
             Step::ListMargins(id, margins) => {
                 kernel.set_list_margins(*id, *margins).unwrap();
             }
-            Step::LocalInsets(id, insets) => {
-                kernel.set_local_insets(*id, *insets).unwrap();
+            Step::SessionBand(band) => {
+                kernel.set_session_band(*band).unwrap();
             }
             Step::RootFontSize(size) => {
                 kernel.set_root_font_size(*size).unwrap();

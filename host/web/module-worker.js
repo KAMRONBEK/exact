@@ -47,7 +47,10 @@ const presenceRead = (store, op, name) => {
   return (said ? said !== 'absent' : store.has(name)) ? '1' : '0';
 };
 
-self.__exact_host = (op, name, value) => {
+// `body`: a page Blob a fetch sends (op 1), posted with its request for the page to read (module-glue.js `run`).
+self.__exact_host = (op, name, value, body) => {
+  // The runtime's own journal lines reach the page's log queue (LLP 1097 D8).
+  if (op === 13) { self.postMessage({ op: 'journal', line: String(name) }); return '1'; }
   // The runner's clock as the turn was dispatched: when a timer armed now is due; none outside a turn.
   if (op === 21) return context?.clock === undefined ? undefined : String(context.clock);
   // The prelude asks at load whether this host has a local listener (LLP 1133.005), is baking, or is dev.
@@ -81,7 +84,11 @@ self.__exact_host = (op, name, value) => {
     if (name === 'later') return admitted.native ? 'later' : '';
     throw new Error('the browser answers no native call at once; use native.later');
   }
-  if (op === 1) { context.requests.set(Number(name), JSON.parse(value)); requestMaps.set(Number(name), context.requests); return; }
+  if (op === 1) {
+    const request = JSON.parse(value);
+    if (body !== undefined) request.blob = body;
+    context.requests.set(Number(name), request); requestMaps.set(Number(name), context.requests); return;
+  }
   if (op === 2) { context.reads.push(name); return context.store.get(name); }
   if (op === 5) { context.externalRead = true; return; }
   // A draw of secure randomness: a device read the runner counts (LLP 1069.005 D2).
@@ -182,7 +189,12 @@ function init(message) {
 
 function begin(request) {
   context = {owner:{}, store:new Map(request.store), grants:new Set(request.grants), reads:[], writes:[], externalRead:false,entropy:false,clockRead:false,topics:[], requests:new Map(), clock:request.clock, epoch:request.epoch};
-  if (request.op === 'answer') return JSON.parse(self.__exact_call(request.source, JSON.stringify(request.args)));
+  if (request.op === 'answer') {
+    const answer = JSON.parse(self.__exact_call(request.source, JSON.stringify(request.args)));
+    // Made before its first `await`, these are the asking commit's (js/web/src/writes.rs).
+    for (const write of context.writes) write[3] = true;
+    return answer;
+  }
   const parked = pending.get(key(request));
   if (!parked) throw new Error('reply for an answer not in flight');
   pending.delete(key(request));

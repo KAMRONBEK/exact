@@ -13,6 +13,8 @@ mod channels;
 pub mod colors;
 pub mod compat;
 mod controls;
+mod drop_accept_endings;
+mod font_formats;
 pub mod host;
 mod icon_rules;
 mod link;
@@ -22,20 +24,47 @@ mod preload;
 mod reach;
 mod receipt;
 mod sandbox;
+mod web_only;
 mod widgets;
 mod windows_resources;
 
 pub use compat::{
     appdrop_origin_json, check_appdrop_signing_json, compatibility_digest, compatibility_id,
     compatibility_id_pinned, compatibility_id_sources, compatibility_id_sources_with_entries,
-    Compat,
+    compatibility_id_with_host, Compat, HostSpec,
 };
 /// Whether a source's type declares the host work it hands out (LLP 1047.001
 /// D12), for a build script's call of [`compatibility_id`].
 pub use exact_runner::hands_out_work;
 pub use link::{ahead, apple_link, take_linked};
+/// Cargo's rustc wrapper for build-host and target-cfg replay (`exact-bake compat`).
+pub use path_crates::host::{rustc_for_compat, TargetCfg, BUILD_HOST_RUSTC, TARGET_CFG_RUSTC};
+pub use path_crates::DataCrateReplay;
 pub use receipt::{plan_graph, plan_graph_entry, write_development_artifacts};
 pub use windows_resources::link_windows_resources;
+
+static SUPPRESS_CARGO_DIRECTIVES: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+/// Suppress `cargo:` stdout directives in CLI subcommands (`exact-bake compat`)
+/// so an inherited `OUT_DIR` never prepends build-script lines ahead of `--json` output.
+pub fn suppress_cargo_directives() {
+    SUPPRESS_CARGO_DIRECTIVES.store(true, std::sync::atomic::Ordering::Relaxed);
+    contract::Manifest::suppress_cargo_directives();
+}
+
+pub(crate) fn cargo_directives_enabled() -> bool {
+    !SUPPRESS_CARGO_DIRECTIVES.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+macro_rules! cargo_line {
+    ($($arg:tt)*) => {
+        if $crate::cargo_directives_enabled() {
+            println!($($arg)*);
+        }
+    };
+}
+pub(crate) use cargo_line;
 
 /// Pair a `DataSource` expression with its Rust type path, checked at compile time against the external crate root
 /// (`::crate_name::…`), so [`host::app`] and `exact_js_bake::build_mixed_with` accept `pub use` re-exports and type

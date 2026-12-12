@@ -99,6 +99,44 @@ final class SidebarBarHeightTests: XCTestCase {
         XCTAssertTrue(height.settled)
     }
 
+    /// Measuring a sidebar whose navigation bar shows a large title reports the inline bar height without mutating the
+    /// live item's `largeTitleDisplayMode` or collapsing the expanded bar.
+    @MainActor
+    func testALargeTitleSidebarMeasuresInlineHeightWithoutMutatingDisplayMode() throws {
+        let list = UIViewController()
+        list.title = "List"
+        list.navigationItem.largeTitleDisplayMode = .always
+        let navigation = UINavigationController(rootViewController: list)
+        navigation.navigationBar.prefersLargeTitles = true
+        let split = UISplitViewController(style: .doubleColumn)
+        split.setViewController(navigation, for: .primary)
+        split.setViewController(UIViewController(), for: .secondary)
+        split.preferredDisplayMode = .oneBesideSecondary
+        split.traitOverrides.horizontalSizeClass = .regular
+        let window = show(split)
+        navigation.navigationBar.setNeedsLayout()
+        navigation.view.setNeedsLayout()
+        navigation.view.layoutIfNeeded()
+        window.layoutIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        let bar = navigation.navigationBar
+        let expandedHeight = bar.bounds.height
+        XCTAssertGreaterThan(expandedHeight, 70, "the live sidebar bar expands to its large-title height")
+
+        let height = SidebarBarHeight()
+        var answers: [CGFloat] = []
+        let answered = expectation(description: "the check settles")
+        height.follow(list: list.view)
+        height.whenSettled { answers.append($0); answered.fulfill() }
+        wait(for: [answered], timeout: 5)
+
+        let measured = try XCTUnwrap(answers.first)
+        XCTAssertGreaterThan(measured, 0)
+        XCTAssertLessThan(measured, expandedHeight, "reports the inline bar height rather than the expanded large-title height")
+        XCTAssertEqual(list.navigationItem.largeTitleDisplayMode, .always, "does not mutate the live navigation item")
+        XCTAssertEqual(bar.bounds.height, expandedHeight, accuracy: 0.5, "leaves the live bar's expanded height untouched")
+    }
+
     /// A list in the primary column of a two-column split that shows both columns.
     @MainActor
     private func expandedSplit() -> (UIViewController, UISplitViewController) {

@@ -8,6 +8,7 @@ final class ControlledPromiseReceiver: NSFilePromiseReceiver {
     private let _fileNames: [String]
     private var completions: [(URL?, Error?) -> Void] = []
     private(set) var startCount = 0
+    private(set) var lastDestinationDir: URL?
 
     init(fileTypes: [String], fileNames: [String]) {
         self._fileTypes = fileTypes
@@ -23,6 +24,7 @@ final class ControlledPromiseReceiver: NSFilePromiseReceiver {
     /// Calls the reader on the queue AppKit was given, as AppKit does, and returns once it has run
     override func receivePromisedFiles(atDestination destinationDir: URL, options: [AnyHashable: Any] = [:], operationQueue: OperationQueue, reader: @escaping (URL, Error?) -> Void) {
         startCount += 1
+        lastDestinationDir = destinationDir
         completions.append { url, error in
             let read = BlockOperation { reader(url ?? destinationDir.appendingPathComponent("failed"), error) }
             operationQueue.addOperation(read)

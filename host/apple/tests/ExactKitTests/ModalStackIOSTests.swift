@@ -101,8 +101,9 @@ final class ModalStackIOSTests: XCTestCase {
         XCTAssertNotEqual(secondaryBack, backgroundBack)
         let scroll = try XCTUnwrap(try node(session, "long-scroll").scroll)
         scroll.setContentOffset(CGPoint(x: 0, y: 100), animated: false)
-        let offset = scroll.contentOffset
-        XCTAssertGreaterThan(offset.y, 0)
+        // CSS `scrollTop`, which a title that collapses in between keeps as UIKit does
+        let offset = scroll.contentOffset.y + scroll.adjustedContentInset.top
+        XCTAssertGreaterThan(scroll.contentOffset.y, 0)
         try press(session, "long-open-edit")
         until("the secondary editor settles") { secondary.viewControllers.count == 3 && !agent.nativeInFlight() }
         let editor = try node(session, "edit-draft")
@@ -114,7 +115,7 @@ final class ModalStackIOSTests: XCTestCase {
         XCTAssertTrue(p.navigationHost.modalNavigation === secondary)
         XCTAssertNotNil(secondary.view.window)
         let restoredScroll = try XCTUnwrap(try node(session, "long-scroll").scroll)
-        XCTAssertEqual(restoredScroll.contentOffset.y, offset.y, accuracy: 0.5)
+        XCTAssertEqual(restoredScroll.contentOffset.y + restoredScroll.adjustedContentInset.top, offset, accuracy: 0.5)
         XCTAssertEqual(primary.viewControllers, background)
         XCTAssertEqual(try stateSlots(session)["query"] as? String, "Secondary draft")
         _ = secondary.popViewController(animated: true)

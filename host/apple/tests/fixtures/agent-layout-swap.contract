@@ -1,0 +1,19 @@
+// AgentReplyTests' layout snapshots: each press moves testId "row" to the
+// other box, 140 points lower or higher, and the boxes it adds let the
+// press's batch stage on the Mac.
+component App
+  state swapped = false
+  action swap
+    swapped = !swapped
+  view
+    column
+      button press=swap testId="swap"
+        text "Swap"
+      box testId=(swapped ? "old-row" : "row") position="absolute" left=0 top=40 width=120 height=40
+      box testId=(swapped ? "row" : "other") position="absolute" left=0 top=(swapped ? 180 : 100) width=120 height=40
+      if swapped
+        column
+          box width=10 height=10
+          box width=10 height=10
+          box width=10 height=10
+          box width=10 height=10

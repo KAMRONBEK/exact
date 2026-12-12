@@ -1,5 +1,5 @@
-//! `Kernel::set_owner_layout`: LLP 1123's stage 5 layout, before the switch turns it on.
-use super::super::owner::tests::{children, create, style};
+//! Layout by LLP 1123's content owners.
+use super::owner::tests::{children, create, style};
 use super::*;
 use crate::id::Offer;
 use crate::kernel::{BlockAxis, HostBlock};
@@ -10,10 +10,9 @@ const BAND: [f32; 4] = [47.0, 0.0, 34.0, 0.0];
 const TOP: StyleId = StyleId::PaddingTop;
 
 /// 1 the document, 2 an owner's root (a 390 by 844 block) with `root`'s rows, 3 in it with
-/// `inner`'s, and 4, 10 tall, in 3; the owner layout `on` from the start.
-fn document(on: bool, root: &[(StyleId, &str)], inner: &[(StyleId, &str)]) -> Kernel {
+/// `inner`'s, and 4, 10 tall, in 3.
+fn document(root: &[(StyleId, &str)], inner: &[(StyleId, &str)]) -> Kernel {
     let mut k = Kernel::with_monospace();
-    k.set_owner_layout(on);
     build(&mut k, root, inner);
     k
 }
@@ -37,14 +36,6 @@ fn block() -> HostBlock {
         width: BlockAxis::Is(390.0),
         height: BlockAxis::Is(844.0),
     }
-}
-
-/// What a host reports for the owner under either layout: the cover and local insets main's
-/// layout reads, and the band stage 5's reads.
-fn report(k: &mut Kernel) {
-    k.set_host_cover(2, Some(HostCover::Edges(BAND))).unwrap();
-    k.set_local_insets(2, Some(BAND)).unwrap();
-    k.set_owner_band(2, Some(BAND), &[]).unwrap();
 }
 
 fn y(k: &mut Kernel, id: ViewId) -> f32 {
@@ -71,14 +62,10 @@ fn laid_padding(k: &Kernel, id: ViewId) -> [f32; 4] {
 
 #[test]
 fn an_owners_root_takes_no_padding_from_its_edge_cover() {
-    // Main's layout pads the root by the cover its hosts send today
-    let mut k = document(false, &[], &[]);
-    k.set_host_cover(2, Some(HostCover::Edges(BAND))).unwrap();
-    assert_eq!((y(&mut k, 2), y(&mut k, 3)), (0.0, 47.0));
-    // Stage 5's clears the band through the content root, with the cover or without it, and a
+    // Stage 5 clears the band through the content root, with the cover or without it, and a
     // host reads back the root's authored padding and no bottom clearance from the cover
     for cover in [false, true] {
-        let mut k = document(true, &[(TOP, "10")], &[]);
+        let mut k = document(&[(TOP, "10")], &[]);
         k.set_owner_band(2, Some(BAND), &[]).unwrap();
         if cover {
             k.set_host_cover(2, Some(HostCover::Edges(BAND))).unwrap();
@@ -100,7 +87,6 @@ fn an_owners_root_decides_its_own_bottom() {
     // inset below 3 is 3's
     let bottom = |cover: bool| {
         let mut k = Kernel::with_monospace();
-        k.set_owner_layout(true);
         let mut ops = create(1..=4);
         ops.push(style(1, &[(StyleId::Height, "844")]));
         ops.push(style(
@@ -131,7 +117,6 @@ fn giving_or_taking_a_block_moves_a_covered_boxs_bottom() {
     // itself the inset scroller, an owner's root keeps it too
     for inner_scroller in [false, true] {
         let mut k = Kernel::with_monospace();
-        k.set_owner_layout(true);
         let mut ops = create(1..=4);
         ops.push(style(1, &[(StyleId::Height, "844")]));
         let scroll = [(StyleId::OverflowY, "scroll"), (StyleId::Height, "100")];
@@ -157,9 +142,9 @@ fn giving_or_taking_a_block_moves_a_covered_boxs_bottom() {
 #[test]
 fn an_owners_ignored_cover_leaves_its_padding_alone() {
     // A checkbox's native appearance takes no padding, whatever it authors; the owner's
-    // cover, which pads nothing under the owner layout, must not bring the authored 10 back
+    // cover, which pads nothing, must not bring the authored 10 back
     let padding = |cover: Option<HostCover>| {
-        let mut k = document(true, &[(TOP, "10")], &[]);
+        let mut k = document(&[(TOP, "10")], &[]);
         let control = [
             Op::CreateView {
                 id: 5,
@@ -190,7 +175,6 @@ fn a_box_that_becomes_an_owner_in_the_same_block_moves_a_covered_boxs_bottom() {
     // scroller 4 the platform insets at its bottom: given that same block, 3 becomes an owner
     // and 2's bottom clearance comes back; released, 4 takes it again
     let mut k = Kernel::with_monospace();
-    k.set_owner_layout(true);
     let mut ops = create(1..=4);
     ops.push(style(1, &[(StyleId::Height, "844")]));
     let scroll = [(StyleId::OverflowY, "scroll"), (StyleId::Height, "100")];
@@ -221,58 +205,51 @@ fn a_box_that_becomes_an_owner_in_the_same_block_moves_a_covered_boxs_bottom() {
 #[test]
 fn a_box_in_its_own_block_beside_a_scroller_leaves_it_the_covered_boxs_bottom() {
     // 2, covered, holds the scroller 3 the platform insets at its bottom and 4, which its host
-    // gives a block and so is out of 2's layout (`block.rs`), with the owner layout on or off: in
-    // either order 3 is 2's last box in flow and takes its bottom clearance, also where 4 gains
-    // its block after a layout, as a search's results do when UIKit's results controller takes
-    // them, and 2 keeps that clearance again once a last 4 gives its block back
-    for on in [true, false] {
-        for owner_last in [true, false] {
-            for later in [false, true] {
-                let mut k = Kernel::with_monospace();
-                k.set_owner_layout(on);
-                let mut ops = create(1..=4);
-                ops.push(style(1, &[(StyleId::Height, "844")]));
-                let scroll = [(StyleId::OverflowY, "scroll"), (StyleId::Height, "100")];
-                ops.push(style(3, &scroll));
-                let order: &[ViewId] = if owner_last { &[3, 4] } else { &[4, 3] };
-                ops.extend([children(1, &[2]), children(2, order)]);
-                ops.push(Op::AttachRoot { id: 1 });
-                k.apply(0, 1, &ops).unwrap();
-                k.set_host_cover(2, Some(HostCover::Edges(BAND))).unwrap();
-                k.set_host_cover(3, Some(HostCover::Inset([0.0, 34.0])))
-                    .unwrap();
-                let facts =
-                    format!("owner layout {on}, owner last {owner_last}, block later {later}");
-                if later {
-                    y(&mut k, 3);
-                    let kept = if owner_last { BAND[2] } else { 0.0 };
-                    assert_eq!(laid_padding(&k, 2)[2], kept, "{facts}, before the block");
-                }
-                k.set_host_block(4, Some(block())).unwrap();
+    // gives a block and so is out of 2's layout (`block.rs`): in either order 3 is 2's last box
+    // in flow and takes its bottom clearance, also where 4 gains its block after a layout, as a
+    // search's results do when UIKit's results controller takes them, and 2 keeps that clearance
+    // again once a last 4 gives its block back
+    for owner_last in [true, false] {
+        for later in [false, true] {
+            let mut k = Kernel::with_monospace();
+            let mut ops = create(1..=4);
+            ops.push(style(1, &[(StyleId::Height, "844")]));
+            let scroll = [(StyleId::OverflowY, "scroll"), (StyleId::Height, "100")];
+            ops.push(style(3, &scroll));
+            let order: &[ViewId] = if owner_last { &[3, 4] } else { &[4, 3] };
+            ops.extend([children(1, &[2]), children(2, order)]);
+            ops.push(Op::AttachRoot { id: 1 });
+            k.apply(0, 1, &ops).unwrap();
+            k.set_host_cover(2, Some(HostCover::Edges(BAND))).unwrap();
+            k.set_host_cover(3, Some(HostCover::Inset([0.0, 34.0])))
+                .unwrap();
+            let facts = format!("owner last {owner_last}, block later {later}");
+            if later {
                 y(&mut k, 3);
-                assert_eq!(laid_padding(&k, 2)[2], 0.0, "{facts}");
-                if owner_last {
-                    k.set_host_block(4, None).unwrap();
-                    y(&mut k, 3);
-                    assert_eq!(
-                        laid_padding(&k, 2)[2],
-                        BAND[2],
-                        "{facts}, the block given back"
-                    );
-                }
+                let kept = if owner_last { BAND[2] } else { 0.0 };
+                assert_eq!(laid_padding(&k, 2)[2], kept, "{facts}, before the block");
+            }
+            k.set_host_block(4, Some(block())).unwrap();
+            y(&mut k, 3);
+            assert_eq!(laid_padding(&k, 2)[2], 0.0, "{facts}");
+            if owner_last {
+                k.set_host_block(4, None).unwrap();
+                y(&mut k, 3);
+                assert_eq!(
+                    laid_padding(&k, 2)[2],
+                    BAND[2],
+                    "{facts}, the block given back"
+                );
             }
         }
     }
 }
 
 #[test]
-fn an_arranged_pane_in_a_covered_box_takes_its_bottom_where_the_platform_insets_it() {
+fn an_arranged_pane_in_a_covered_box_keeps_its_own_band() {
     // 2, covered, holds 3, whose scrollers 4 and 5 their host arranges in 3's box, each in a
-    // block of its own. With the owner layout off, UIKit decides which pane sits on the bottom
-    // segment (second in split, first in laptop-fold overlay): when every shown pane is inset by
-    // the platform, any pane inset at the bottom takes 2's bottom clearance, while an uninset
-    // non-scrolling last pane (`None`) or panes inset at the top alone leave 2 the clearance.
-    // Under the owner layout every owner's inset is its own band's, turned on or off live.
+    // block of its own: every owner's inset is its own band's, so 2 keeps its bottom clearance
+    // regardless of the panes' covers
     let mut k = Kernel::with_monospace();
     let mut ops = create(1..=5);
     ops.push(style(1, &[(StyleId::Height, "844")]));
@@ -286,146 +263,116 @@ fn an_arranged_pane_in_a_covered_box_takes_its_bottom_where_the_platform_insets_
         k.set_host_block(pane, Some(block())).unwrap();
     }
     let inset = |bottom| Some(HostCover::Inset([47.0, bottom]));
-    let mut inset_last = false;
-    for on in [false, true, false] {
-        k.set_owner_layout(on);
-        let taken = if on { BAND[2] } else { 0.0 };
-        // With the covers as they were before the turn
+    for (first, second) in [
+        (inset(34.0), inset(34.0)),
+        (inset(0.0), inset(34.0)),
+        (inset(34.0), inset(0.0)),
+        (inset(34.0), None),
+        (inset(0.0), inset(0.0)),
+        (inset(0.0), None),
+        (inset(34.0), Some(HostCover::Whole)),
+        (None, None),
+        (None, inset(34.0)),
+    ] {
+        k.set_host_cover(4, first).unwrap();
+        k.set_host_cover(5, second).unwrap();
         y(&mut k, 3);
-        let kept = if inset_last { taken } else { BAND[2] };
-        assert_eq!(laid_padding(&k, 2)[2], kept, "owner layout turned {on}");
-        for (first, second, kept) in [
-            (inset(34.0), inset(34.0), taken),
-            (inset(0.0), inset(34.0), taken),
-            (inset(34.0), inset(0.0), taken),
-            (inset(34.0), None, BAND[2]),
-            (inset(0.0), inset(0.0), BAND[2]),
-            (inset(0.0), None, BAND[2]),
-            (inset(34.0), Some(HostCover::Whole), taken),
-            (None, None, BAND[2]),
-            (None, inset(34.0), taken),
-        ] {
-            k.set_host_cover(4, first).unwrap();
-            k.set_host_cover(5, second).unwrap();
-            y(&mut k, 3);
-            let facts = format!("owner layout {on}, covers {first:?} and {second:?}");
-            assert_eq!(laid_padding(&k, 2)[2], kept, "{facts}");
-        }
-        inset_last = true;
+        assert_eq!(
+            laid_padding(&k, 2)[2],
+            BAND[2],
+            "covers {first:?} and {second:?}"
+        );
     }
 }
 
 #[test]
-fn turning_it_on_or_off_lays_out_as_a_kernel_made_so() {
-    // An owner's root under a cover and a band, holding a covered box over an inset scroller
-    let frames = |k: &mut Kernel| [2, 3, 4].map(|id| (y(k, id), laid_padding(k, id)));
-    let made = |on| {
-        let mut k = document(on, &[], &[]);
-        report(&mut k);
-        frames(&mut k)
-    };
-    let mut k = document(false, &[], &[]);
-    report(&mut k);
-    assert!(!k.owner_layout());
-    assert_eq!(frames(&mut k), made(false));
-    k.set_owner_layout(true);
-    assert!(k.owner_layout());
-    assert_eq!(frames(&mut k), made(true));
-    k.set_owner_layout(false);
-    assert_eq!(frames(&mut k), made(false));
-    assert_ne!(made(true), made(false));
-    // A reset keeps it, as it keeps the session's other settings
-    k.set_owner_layout(true);
-    k.reset();
-    assert!(k.owner_layout());
-    build(&mut k, &[], &[]);
-    report(&mut k);
-    assert_eq!(frames(&mut k), made(true));
+fn safe_area_var_reads_the_boxs_own_observation_with_fallback_and_logical_sides() {
+    // `var(--exact-safe-area-inset-*)` is D10's observation leaf: inside an owner that ignores the
+    // top band it observes the band, takes its fallback while the band is unavailable, and
+    // resolves `start` / `end` against the reading box's direction
+    let mut k = document(
+        &[(StyleId::SafeAreaIgnore, "container")],
+        &[
+            (TOP, "var(--exact-safe-area-inset-top, 12px)"),
+            (
+                StyleId::PaddingLeft,
+                "var(--exact-safe-area-inset-start, 9px)",
+            ),
+        ],
+    );
+    k.set_owner_band(2, None, &[]).unwrap();
+    y(&mut k, 4);
+    assert_eq!(top(&k, 3), 12.0, "unavailable band takes fallback");
+    assert_eq!(laid_padding(&k, 3)[3], 9.0, "logical start takes fallback");
+
+    k.set_owner_band(2, Some([47.0, 22.0, 34.0, 11.0]), &[])
+        .unwrap();
+    y(&mut k, 4);
+    assert_eq!(top(&k, 3), 47.0, "live band resolves top");
+    assert_eq!(laid_padding(&k, 3)[3], 11.0, "ltr start reads left");
+
+    k.apply(0, 2, &[style(3, &[(StyleId::Direction, "rtl")])])
+        .unwrap();
+    y(&mut k, 4);
+    assert_eq!(laid_padding(&k, 3)[3], 22.0, "rtl start reads right");
 }
 
 #[test]
-fn the_name_keeps_mains_meaning_until_stage_5_lowers_it() {
-    // `var(--exact-safe-area-inset-top)` is the owner's local inset either way; stage 5's parser
-    // makes it the box's own observation
-    for on in [false, true] {
-        let mut k = document(on, &[], &[(TOP, "var(--exact-safe-area-inset-top)")]);
-        k.set_local_insets(2, Some([30.0, 0.0, 0.0, 0.0])).unwrap();
-        y(&mut k, 4);
-        assert_eq!(top(&k, 3), 30.0, "on {on}");
-    }
-}
-
-#[test]
-fn a_content_region_lays_out_again_when_it_turns() {
+fn a_content_region_lays_out_scrollport_bars_on_the_scrollport() {
     // 2 is a content region's owner, 3 its content holding the scroller 4 with a 50-point top
-    // bar 5 and the row 6, and 7 its placeholder: off, the bar is in the scroller's flow and
-    // the row below it; on, the bar is on the scrollport and the row at the scroller's top.
-    // Turned either way live, the region publishes what a kernel made so publishes
-    let made = |on: bool| {
-        let mut k = Kernel::with_monospace();
-        k.set_owner_layout(on);
-        let mut ops = create(1..=7);
-        ops.push(style(1, &[(StyleId::Height, "844")]));
-        ops.push(style(
-            2,
-            &[
-                (StyleId::PositionType, "relative"),
-                (StyleId::Width, "100%"),
-                (StyleId::Height, "180"),
-                (StyleId::OverflowX, "hidden"),
-                (StyleId::OverflowY, "hidden"),
-            ],
-        ));
-        let scroll = [(StyleId::OverflowY, "scroll"), (StyleId::Height, "150")];
-        ops.push(style(4, &scroll));
-        ops.push(style(
-            5,
-            &[(StyleId::SafeAreaBar, "top"), (StyleId::Height, "50")],
-        ));
-        ops.push(style(6, &[(StyleId::Height, "20")]));
-        ops.extend([
-            children(1, &[2]),
-            children(2, &[3, 7]),
-            children(3, &[4]),
-            children(4, &[5, 6]),
-        ]);
-        ops.push(Op::AttachRoot { id: 1 });
-        k.apply(0, 1, &ops).unwrap();
-        k
+    // bar 5 and the row 6, and 7 its placeholder: the bar lies on the scrollport and the row at
+    // the scroller's top
+    let mut k = Kernel::with_monospace();
+    let mut ops = create(1..=7);
+    ops.push(style(1, &[(StyleId::Height, "844")]));
+    ops.push(style(
+        2,
+        &[
+            (StyleId::PositionType, "relative"),
+            (StyleId::Width, "100%"),
+            (StyleId::Height, "180"),
+            (StyleId::OverflowX, "hidden"),
+            (StyleId::OverflowY, "hidden"),
+        ],
+    ));
+    let scroll = [(StyleId::OverflowY, "scroll"), (StyleId::Height, "150")];
+    ops.push(style(4, &scroll));
+    ops.push(style(
+        5,
+        &[(StyleId::SafeAreaBar, "top"), (StyleId::Height, "50")],
+    ));
+    ops.push(style(6, &[(StyleId::Height, "20")]));
+    ops.extend([
+        children(1, &[2]),
+        children(2, &[3, 7]),
+        children(3, &[4]),
+        children(4, &[5, 6]),
+    ]);
+    ops.push(Op::AttachRoot { id: 1 });
+    k.apply(0, 1, &ops).unwrap();
+    let key = |k: &Kernel, id| k.arena.key(k.arena.slot_of(id).unwrap());
+    let binding = crate::ContentRegion {
+        owner: key(&k, 2),
+        content: key(&k, 3),
+        pending: key(&k, 7),
     };
-    let row = |k: &mut Kernel| {
-        let key = |k: &Kernel, id| k.arena.key(k.arena.slot_of(id).unwrap());
-        let binding = crate::ContentRegion {
-            owner: key(k, 2),
-            content: key(k, 3),
-            pending: key(k, 7),
-        };
-        k.set_content_region_profile(Some(binding), Default::default())
-            .unwrap();
-        let inputs = crate::RegionInputs {
-            catalog: 1,
-            consumer_revision: 1,
-        };
-        let receipt = k
-            .compute_region_layout(1, Offer::definite(390.0, 300.0), inputs)
-            .unwrap();
-        receipt.current_frame(key(k, 6)).map(|f| f.y)
+    k.set_content_region_profile(Some(binding), Default::default())
+        .unwrap();
+    let inputs = crate::RegionInputs {
+        catalog: 1,
+        consumer_revision: 1,
     };
-    let (off, on) = (row(&mut made(false)), row(&mut made(true)));
-    assert_eq!((off, on), (Some(50.0), Some(0.0)));
-    for start in [false, true] {
-        let mut k = made(start);
-        row(&mut k);
-        k.set_owner_layout(!start);
-        assert_eq!(row(&mut k), if start { off } else { on }, "from {start}");
-    }
+    let receipt = k
+        .compute_region_layout(1, Offer::definite(390.0, 300.0), inputs)
+        .unwrap();
+    assert_eq!(receipt.current_frame(key(&k, 6)).map(|f| f.y), Some(0.0));
 }
 
 #[test]
 fn an_owners_cover_pads_again_once_it_is_no_owner() {
     // The kernel keeps an owner's ignored cover: given back its block, the box is no owner
     // and the cover pads it again
-    let mut k = document(true, &[], &[]);
+    let mut k = document(&[], &[]);
     k.set_host_cover(2, Some(HostCover::Edges(BAND))).unwrap();
     assert_eq!(y(&mut k, 3), 0.0);
     k.set_host_block(2, None).unwrap();
@@ -440,7 +387,6 @@ fn a_content_region_measures_again_when_a_box_becomes_an_owner() {
     // tall; given the block the kernel implied for it, 5 is an owner, 3 pads its 34 and is 54;
     // given it back, 20 again. The region publishes each without new inputs
     let mut k = Kernel::with_monospace();
-    k.set_owner_layout(true);
     let mut ops = create(1..=7);
     ops.push(style(1, &[(StyleId::Height, "844")]));
     ops.push(style(
@@ -507,7 +453,6 @@ fn a_bar_that_gains_or_gives_back_a_block_leaves_its_scroller_as_it_would_be() {
     // scroller lays its row and its extent out as a kernel made so does
     let made = |given: bool| {
         let mut k = Kernel::with_monospace();
-        k.set_owner_layout(true);
         let mut ops = create(1..=5);
         ops.push(style(1, &[(StyleId::Height, "844")]));
         let scroll = [

@@ -72,8 +72,23 @@ final class NativeButtonCellMac: NSButtonCell {
     override func isAccessibilitySelectorAllowed(_ selector: Selector) -> Bool {
         selector == #selector(accessibilityPerformShowMenu) ? owner?.isAccessibilitySelectorAllowed(selector) == true : super.isAccessibilitySelectorAllowed(selector)
     }
+    private var expandedAttribute: Bool? { owner?.props["accessibilityExpanded"].map { $0 == "true" } }
+    override func accessibilityAttributeNames() -> [NSAccessibility.Attribute] {
+        var names = super.accessibilityAttributeNames()
+        if expandedAttribute != nil {
+            if !names.contains(.expanded) { names.append(.expanded) }
+        } else {
+            names.removeAll { $0 == .expanded }
+        }
+        return names
+    }
     override func accessibilityAttributeValue(_ attribute: NSAccessibility.Attribute) -> Any? {
+        if attribute == .expanded { return expandedAttribute }
         if attribute.rawValue == "AXEnabled", owner?.ariaUnavailable == true { return false }
+        if attribute == .title, let written = (controlView as? NativeButtonMac)?.written,
+           written.label != written.face.title {
+            return written.label ?? ""
+        }
         return super.accessibilityAttributeValue(attribute)
     }
     /// An assistive app's press (VoiceOver's VO-Space, Switch Control)
@@ -97,8 +112,28 @@ final class NativeButtonMac: NSButton {
         guard let cell = cell as? NativeButtonCellMac, cell.borderlessImage else { return uncovered(super.focusRingMaskBounds) }
         return uncovered(cell.focusRingMaskBounds(forFrame: bounds, in: self))
     }
+    private var expandedAttribute: Bool? { owner?.props["accessibilityExpanded"].map { $0 == "true" } }
+    /// AppKit ignores the button and exposes its cell, so accessibility
+    /// notifications target the cell when present.
+    var exposedAccessibilityElement: NSObject {
+        if let cell { return cell }
+        return self
+    }
+    override func accessibilityAttributeNames() -> [NSAccessibility.Attribute] {
+        var names = super.accessibilityAttributeNames()
+        if expandedAttribute != nil {
+            if !names.contains(.expanded) { names.append(.expanded) }
+        } else {
+            names.removeAll { $0 == .expanded }
+        }
+        return names
+    }
     override func accessibilityAttributeValue(_ attribute: NSAccessibility.Attribute) -> Any? {
+        if attribute == .expanded { return expandedAttribute }
         if attribute.rawValue == "AXEnabled", owner?.ariaUnavailable == true { return false }
+        if attribute == .title, let written, written.label != written.face.title {
+            return written.label ?? ""
+        }
         return super.accessibilityAttributeValue(attribute)
     }
     override var bezelColor: NSColor? {
@@ -140,7 +175,7 @@ final class NativeButtonMac: NSButton {
         var label: String?
         var testId: String?
         var selected: Bool
-        var expanded: String?
+        var expanded: Bool?
         var pressed: String?
         var role: NSAccessibility.Role
         var appearance: String
@@ -149,6 +184,7 @@ final class NativeButtonMac: NSButton {
         func draws(as other: Written) -> Bool {
             var face = face, theirs = other.face
             face.label = nil; theirs.label = nil
+            face.spokenTitle = nil; theirs.spokenTitle = nil
             face.rows.button["written"] = nil; theirs.rows.button["written"] = nil
             face.rows.title["written"] = nil; theirs.rows.title["written"] = nil
             face.rows.subtitle["written"] = nil; theirs.rows.subtitle["written"] = nil
@@ -158,6 +194,8 @@ final class NativeButtonMac: NSButton {
         }
     }
     var written: Written?
+    /// Its authored active properties in motion (NativeButtonState.swift).
+    var activeMotion = ActiveMotion()
     private struct Saved<Value> { var value: Value }
     private var activeBezel: Saved<NSColor?>?
     private var activeTint: Saved<NSColor?>?
@@ -226,7 +264,7 @@ final class NativeButtonMac: NSButton {
                 }
             }
         }
-        written.active.present(on: owner, down: down)
+        written.active.present(on: owner, down: down, motion: &activeMotion)
     }
     override func highlight(_ flag: Bool) {
         super.highlight(flag)
@@ -240,7 +278,7 @@ final class NativeButtonMac: NSButton {
     // `autofocus` gives it whatever Keyboard Navigation says, and is a Tab
     // stop as that setting has an `NSButton` (`NodeView.tabStop`).
     override var acceptsFirstResponder: Bool {
-        guard let owner else { return false }
+        guard let owner, !owner.held else { return false }
         return !refusesFirstResponder && isEnabled && !owner.formDisabled && !owner.inert
             && !isHiddenOrHasHiddenAncestor && !owner.cssVisibilityHidden
     }
@@ -285,7 +323,7 @@ final class NativeButtonMac: NSButton {
     /// flash included. No press moves the focus (`activateNative`).
     func pressAsDefault() { performClick(nil) }
     override func hitTest(_ point: NSPoint) -> NSView? {
-        guard written?.interactive != false else { return nil }
+        guard owner?.held != true, written?.interactive != false else { return nil }
         return super.hitTest(point)
     }
     /// The click that brings its window forward is AppKit's to answer: true
@@ -310,38 +348,84 @@ final class NativeButtonMac: NSButton {
         refusesFirstResponder = true
         defer { refusesFirstResponder = false }
         clicked = false
-        tracked = event
-        super.mouseDown(with: event)
+        tracked = (event, NSApp.currentEvent)
+        transformedRelease = nil
+        defer { tracked = nil; transformedRelease = nil }
+        if let owner, let window, owner.drawnOffFrame || owner.placedAncestor != nil {
+            trackTransformed(with: event, owner: owner, in: window)
+        } else {
+            super.mouseDown(with: event)
+        }
         owner?.holdPresenter?.mouseLayoutPan.trackingEnded(event)
-        tracked = nil
         owner?.pointerReleased(nil)
         // The loop ends a click with the action; the second of two is then
         // a double click, heard from the node up after its press, the web's
         // order (LLP 1057.001 §1 rule 5), as a node's own `mouseUp` sends it.
         if clicked, let owner { owner.dispatchDblclick(owner.dblclickTarget(event)) }
     }
+    /// Tracks a mouse click when this button or an ancestor is drawn off its
+    /// AppKit frame (layer transform, 3D plane, view geometry, or canvas
+    /// placement): AppKit's `NSCell.trackMouse` converts events by view
+    /// geometry alone and misses the drawn face.
+    private func trackTransformed(with event: NSEvent, owner: NodeView, in window: NSWindow) {
+        guard isEnabled, owner.pressInside(NodeView.point(event, in: window)) else { return }
+        var inside = true
+        highlight(true)
+        defer { highlight(false) }
+        while let next = window.nextEvent(matching: [.leftMouseDragged, .leftMouseUp],
+                                          until: .distantFuture, inMode: .eventTracking, dequeue: true) {
+            let nowInside = !cancelsHeldContact && isEnabled && owner.window === window
+                && owner.pressInside(NodeView.point(next, in: window))
+            if next.type == .leftMouseDragged {
+                if nowInside != inside { inside = nowInside; highlight(inside) }
+                continue
+            }
+            highlight(false)
+            transformedRelease = next
+            if nowInside { _ = sendAction(action, to: target) }
+            break
+        }
+    }
     /// The tracking loop sent the action: the click landed.
     private var clicked = false
-    /// The press AppKit is tracking: the click an action sent inside the
-    /// loop is, its release the current event (VoiceOver's press, with no
-    /// loop, has none, whatever click is still current).
-    private var tracked: NSEvent?
-    var trackedClick: NSEvent? { tracked.map { NSApp.currentEvent?.type == .leftMouseUp ? NSApp.currentEvent ?? $0 : $0 } }
+    /// The press AppKit is tracking and the event current as it began: the
+    /// action the loop sends at its release carries that click (VoiceOver's
+    /// press, with no loop, has none, whatever click is still current).
+    private var tracked: (down: NSEvent, before: NSEvent?)?
+    private var transformedRelease: NSEvent?
+    private var pendingClick: NSEvent?
+    func takePendingClick() -> NSEvent? { defer { pendingClick = nil }; return pendingClick }
     /// AppKit has no cancelled mouse-up; an agent's cancellation withdraws its action.
     private var heldContact = false
     private var cancelsHeldContact = false
     func beginHeldContact() { heldContact = true }
     func cancelHeldContact() { if heldContact || tracked != nil { cancelsHeldContact = true } }
     override func sendAction(_ action: Selector?, to target: Any?) -> Bool {
-        if let tracked { owner?.holdPresenter?.mouseLayoutPan.trackingEnded(tracked) }
+        if let tracked { owner?.holdPresenter?.mouseLayoutPan.trackingEnded(tracked.down) }
         // This guards cancellation, independent of re-entry. AppKit has no cancelled mouse-up.
         guard !cancelsHeldContact else { return false }
+        let release = transformedRelease ?? tracked.flatMap { trackedRelease(of: $0.down, after: $0.before) }
         // A release AppKit tracked to its laid-out frame, where a move no longer shows the face, is no click, as one off
         // the face is: neither its press nor its double click
-        if let release = trackedClick, let owner, !owner.pressInside(release.locationInWindow) { return false }
+        if let click = release ?? tracked?.down, let owner, !owner.pressInside(NodeView.point(click, in: owner.window)) { return false }
+        // Only the release's action takes the click, once: one sent earlier in the loop, or inside this one, has none.
+        if release != nil { tracked = nil; transformedRelease = nil }
         clicked = true
         owner?.pointerReleased(nil)
+        pendingClick = release
+        defer { pendingClick = nil }
         return super.sendAction(action, to: target)
+    }
+}
+
+extension NSControl {
+    /// The release of `down` in which AppKit's tracking loop sends the control's action: the current event, a left
+    /// mouse-up in its window with `down`'s event number (a mouse-up carries its mouse-down's, `CGEventField.mouseEventNumber`)
+    /// other than `before`, the event current as tracking began. An action sent at any other time carries no click.
+    package func trackedRelease(of down: NSEvent, after before: NSEvent?) -> NSEvent? {
+        guard let current = NSApp.currentEvent, current.type == .leftMouseUp, current !== before,
+              current.eventNumber == down.eventNumber, current.windowNumber == window?.windowNumber else { return nil }
+        return current
     }
 }
 
@@ -383,7 +467,7 @@ extension NodeView {
         guard let presenter, !disabled, !inert else { return }
         // Through the transforms that show a box elsewhere, as a layout transition moving it does, which AppKit's
         // `convert` leaves out
-        let point = mouse?.locationInWindow ?? drawnPoint(NSPoint(x: bounds.midX, y: bounds.midY))
+        let point = mouse.map { NodeView.point($0, in: window) } ?? drawnPoint(NSPoint(x: bounds.midX, y: bounds.midY))
         var target: NodeView?, bubbled = false
         var path = PressPath()
         var at: NSView? = self
@@ -412,21 +496,21 @@ extension NodeView {
         }
         guard presenter.views[target.id] === target else { return }
         presenter.menus.activating(from: self, pressing: target) {
-            presenter.nativeClick = mouse; defer { presenter.nativeClick = nil }
-            presenter.press(target.id, bubbled: bubbled)
+            presenter.press(target.id, bubbled: bubbled, nativeClick: mouse, input: $0)
         }
         if !bubbled { target.finishPointerPress() }
     }
 }
 
 extension NodeView {
-    /// A field's text: its own `color`, else the design's `FieldText`, else
-    /// the platform's; an inherited colour never tints a field (LLP 1115 D4,
-    /// LLP 1121 D9).
+    /// A field's text: its own `color`, or the colour around it where a
+    /// look writes `color="unset"`, else the design's `FieldText`, else the
+    /// platform's; an inherited colour does not otherwise tint a field
+    /// (LLP 1115 D4, LLP 1121 D9).
     /// A field of the author's own (`appearance="none"`) is their box, and
     /// inherits as text does.
     package var fieldInk: NSColor {
-        showsOwnTextColor || !isNativeTextControl ? color("text_color", SystemColor.canvasText) : ThemeRoles.color("FieldText", in: self, or: SystemColor.canvasText)
+        usesTextColor || !isNativeTextControl ? color("text_color", SystemColor.canvasText) : ThemeRoles.color("FieldText", in: self, or: SystemColor.canvasText)
     }
 
     /// Whether the author wrote the style row `key` on this node (it is false of a value the node only
@@ -447,7 +531,7 @@ extension ControlHost {
 
     @objc func nativePressed(_ sender: NSControl) {
         guard let button = sender as? NativeButtonMac else { return }
-        button.owner?.activateNative(mouse: button.trackedClick)
+        button.owner?.activateNative(mouse: button.takePendingClick())
     }
 
     /// Its look, face, accent, enabled state and accessibility, written only
@@ -455,8 +539,8 @@ extension ControlHost {
     /// author's `disabled` changes, so a hatch's `isEnabled` holds through a
     /// redraw; a new button has none and is enabled.
     func configureNative(_ button: NativeButtonMac, _ owner: NodeView, accent: NSColor?) {
-        defer { button.written?.active.present(on: owner, down: button.isEnabled && button.cell?.isHighlighted == true) }
         let face = self.face(owner.id)
+        defer { button.written?.active.present(on: owner, down: button.isEnabled && button.cell?.isHighlighted == true, motion: &button.activeMotion) }
         // A destructive button is the destructive role AppKit draws (`hasDestructiveAction`), in the platform's red as
         // a hand-built pane's is: the accent it only inherits leaves it red, as on iOS, and an accent written on the
         // button itself wins over the red (LLP 1116.008; LLP 1115: what the author writes wins).
@@ -465,20 +549,21 @@ extension ControlHost {
         let accent = red ? NSColor.systemRed : accent
         let written = NativeButtonMac.Written(
             face: face, active: NativeButtonState(owner), accent: accent, destructive: destructive, red: red, disabled: owner.props["disabled"],
-            label: owner.authoredLabel ?? face.title, testId: owner.props["testId"],
-            selected: owner.props["accessibilitySelected"] == "true" || owner.checkedRole.map { $0.role == "radio" && $0.checked } == true,
-            expanded: owner.props["accessibilityExpanded"],
+            label: owner.authoredLabel ?? face.accessibleTitle, testId: owner.props["testId"],
+            selected: owner.props["accessibilitySelected"] == "true" || owner.checkedRole.map { $0.role == "radio" && $0.state == "true" } == true,
+            expanded: owner.props["accessibilityExpanded"].map { $0 == "true" },
             pressed: owner.pressedState, role: owner.isMenuItem ? .menuItem : .button, appearance: owner.effectiveAppearance.name.rawValue,
             interactive: owner.style["pointer_events"]?.string != "none",
             // HTML's `title`, else an icon-only button's label: AppKit's help
             // tag, as a toolbar item's label is (LLP 1115 wave 1).
             toolTip: owner.props["title"] ?? (face.title == nil ? owner.authoredLabel : nil))
         guard button.written != written else { return }
-        if !face.known, button.written?.face.style != face.style {
+        let previous = button.written
+        if !face.known, previous?.face.style != face.style {
             presenter.session?.log("buttonStyle `\(face.style ?? "")` is not a button style; drawing bordered")
         }
-        let redraw = button.written.map { !$0.draws(as: written) } ?? true
-        let disables = button.written?.disabled != written.disabled
+        let redraw = previous.map { !$0.draws(as: written) } ?? true
+        let disables = previous?.disabled != written.disabled
         button.written = written
         if redraw {
             let (look, glass) = button.configureBase {
@@ -496,11 +581,13 @@ extension ControlHost {
         button.setAccessibilityIdentifier(written.testId)
         if button.toolTip != written.toolTip { button.toolTip = written.toolTip }
         button.setAccessibilitySelected(written.selected)
-        if let expanded = written.expanded { button.setAccessibilityExpanded(expanded == "true") }
         // A menu's row is AppKit's menu item, as a custom button's is (`NodeView.buttonRole`).
         button.setAccessibilityToggle(written.pressed, else: written.role)
         // A `radio` is AXRadioButton, its value whether it is checked (a radio group's segment kept as authored).
-        if let checked = owner.checkedRole, checked.role == "radio" { button.setAccessibilityChecked(checked.role, checked.checked) }
+        if let checked = owner.checkedRole, checked.role == "radio" { button.setAccessibilityChecked(checked.role, checked.state) }
+        if let previous, previous.expanded != written.expanded {
+            NodeView.postAccessibility(button.exposedAccessibilityElement, .valueChanged)
+        }
     }
 
     /// What the agent's `layout` says of a native button (D10).
@@ -523,12 +610,24 @@ extension ControlHost {
     }
 }
 extension Presenter {
-    func dispatchButtonAncestor(_ source: NodeView, click: NSEvent?) {
-        let point = click.flatMap { [.leftMouseDown, .leftMouseUp].contains($0.type) ? $0.locationInWindow : nil }
-        guard let listener = buttonPressListener(above: source, at: point) else { return }
-        pressClick = click
-        defer { pressClick = nil }
-        onPress?(listener.id)
+    /// Dispatches `onPress` with isolated press state so nested eventless presses stay neutral.
+    package func dispatchPress(_ id: UInt32, held: String = "", click: NSEvent? = nil, nativeClick: NSEvent? = nil, at: CGPoint? = nil, input: PressInput? = nil) {
+        let saved = (pressHeld, pressClick, self.nativeClick, pressWindowPoint, pressGivenInput)
+        pressHeld = held; pressClick = click; self.nativeClick = nativeClick; pressWindowPoint = at; pressGivenInput = input
+        defer { (pressHeld, pressClick, self.nativeClick, pressWindowPoint, pressGivenInput) = saved }
+        onPress?(id)
+    }
+
+    func dispatchButtonAncestor(_ source: NodeView, fromNativeMenu: Bool = false, bubbled: Bool = false, held: String = "", click: NSEvent? = nil, nativeClick: NSEvent? = nil, at: CGPoint? = nil, input: PressInput? = nil) {
+        let eventPoint = (click ?? nativeClick).flatMap { [.leftMouseDown, .leftMouseUp].contains($0.type) ? NodeView.point($0, in: source.window) : nil } ?? at
+        let centre: CGPoint? = eventPoint != nil || !source.isNativeButton || fromNativeMenu || bubbled
+            || source.window == nil || source.bounds.isEmpty || source.isHiddenOrHasHiddenAncestor
+            || toolbar.contains(source) || segments.shown(source) != nil
+            || sidebar.shows(source) != nil || dataTables.shows(source) != nil
+            ? nil
+            : source.drawnPoint(NSPoint(x: source.bounds.midX, y: source.bounds.midY))
+        guard let listener = buttonPressListener(above: source, at: eventPoint ?? centre, pointer: eventPoint != nil) else { return }
+        dispatchPress(listener.id, held: held, click: click, nativeClick: nativeClick, at: at, input: input)
     }
 }
 #endif

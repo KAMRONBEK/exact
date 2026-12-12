@@ -81,44 +81,51 @@ impl<D: DataSource> Presenter<D> {
         if self.shape_surface_open() || !self.brush.scrollbars.enabled {
             return false;
         }
-        if let Some((key, vertical, grab)) = self.brush.scrollbars.drag {
-            let bar = self
-                .brush
-                .scrollbars
-                .bars
-                .iter()
-                .find(|b| (b.key, b.vertical) == (key, vertical))
-                .copied();
-            if phase == 1 {
-                self.brush.scrollbars.drag = None;
-                self.brush.scrollbars.pressed = false;
+        if phase != 0 {
+            if self.brush.scrollbars.pressed != Some(self.pointer_kind) {
+                return false;
             }
-            if let Some(bar) = bar.filter(|b| {
-                self.host
-                    .kernel()
-                    .node_by_key(key)
-                    .is_some_and(|n| n.id == b.id)
-                    && self.alert_allows(b.id)
-                    && !self.host.route_visibility(b.id).1
-            }) {
-                let mut to = self.scroll_of(bar.id);
-                let value = bar.scroll_offset(bar.destination(bar.coordinate(x, y), grab));
-                if vertical {
-                    to.1 = value;
-                } else {
-                    to.0 = value;
+            if let Some((key, vertical, grab)) = self.brush.scrollbars.drag {
+                let bar = self
+                    .brush
+                    .scrollbars
+                    .bars
+                    .iter()
+                    .find(|b| (b.key, b.vertical) == (key, vertical))
+                    .copied();
+                if phase == 1 {
+                    self.brush.scrollbars.drag = None;
+                    self.brush.scrollbars.pressed = None;
                 }
-                self.scroll_to(bar.id, to);
-            } else {
-                self.brush.scrollbars.drag = None;
+                if let Some(bar) = bar.filter(|b| {
+                    self.host
+                        .kernel()
+                        .node_by_key(key)
+                        .is_some_and(|n| n.id == b.id)
+                        && self.alert_allows(b.id)
+                        && !self.host.route_visibility(b.id).1
+                }) {
+                    let mut to = self.scroll_of(bar.id);
+                    let value = bar.scroll_offset(bar.destination(bar.coordinate(x, y), grab));
+                    if vertical {
+                        to.1 = value;
+                    } else {
+                        to.0 = value;
+                    }
+                    self.scroll_to(bar.id, to);
+                } else {
+                    self.brush.scrollbars.drag = None;
+                }
+                self.dirty = true;
+                return true;
             }
-            self.dirty = true;
-            return true;
+            if phase == 1 {
+                self.brush.scrollbars.pressed = None;
+                return true;
+            }
+            return false;
         }
-        if phase == 1 {
-            return std::mem::take(&mut self.brush.scrollbars.pressed);
-        }
-        if phase != 0 || !self.display.contains(x, y) {
+        if !self.display.contains(x, y) {
             return false;
         }
         self.boxes();
@@ -133,7 +140,7 @@ impl<D: DataSource> Presenter<D> {
         let Some(bar) = bar else {
             return false;
         };
-        self.brush.scrollbars.pressed = true;
+        self.brush.scrollbars.pressed = Some(self.pointer_kind);
         if contains(&bar, bar.thumb, x, y) {
             self.brush.scrollbars.drag = Some((
                 bar.key,
@@ -141,6 +148,7 @@ impl<D: DataSource> Presenter<D> {
                 bar.coordinate(x, y) - bar.start(bar.thumb),
             ));
         } else {
+            self.brush.scrollbars.drag = None;
             let direction = if bar.coordinate(x, y) < bar.start(bar.thumb) {
                 -1.
             } else {
@@ -325,9 +333,13 @@ mod tests {
             r##"      select pointerdown=click position="absolute" left=210 top=50 width=120 height=40 z-index=10 border-radius="50%"
         option "One" value="one""##,
         );
+        // Material's face is its filled field whatever the radius, so it
+        // covers the corner the radius leaves open; the neutral look's face
+        // is the box on the author's corners, as the web's select is.
+        let y = if neutral { 70 } else { 53 };
         let pixels = p.frame();
-        let face = pixels.pixel(215, 53).unwrap();
-        assert_eq!(Some(face), pixels.pixel(250, 53));
+        let face = pixels.pixel(215, y).unwrap();
+        assert_eq!(Some(face), pixels.pixel(280, y));
         assert_ne!(Some(face), pixels.pixel(215, 21));
         let kernel = p.host.kernel();
         let editor = kernel
@@ -335,9 +347,10 @@ mod tests {
             .unwrap()
             .id;
 
-        p.pointer_down(215., 53., 0.).unwrap();
-        p.pointer_move(215., 73., 1.).unwrap();
-        p.pointer_up(215., 73., 2.).unwrap();
+        let y = y as f32;
+        p.pointer_down(215., y, 0.).unwrap();
+        p.pointer_move(215., y + 20., 1.).unwrap();
+        p.pointer_up(215., y + 20., 2.).unwrap();
         assert_eq!(
             (p.host.runner().slot("count"), p.scroll_of(editor).1),
             (Some(&exact_runner::Value::Number(1.)), 0.)
@@ -642,7 +655,7 @@ mod tests {
                 p.wheel_at(x, y, offset.0, offset.1);
                 assert_eq!(p.scroll_of(bar.id), offset);
                 let dragging = p.brush.scrollbars.drag.is_some();
-                let pressed = p.brush.scrollbars.pressed;
+                let pressed = p.brush.scrollbars.pressed.is_some();
                 if redraw {
                     p.frame();
                 }
@@ -770,5 +783,102 @@ mod tests {
         assert_eq!(p.pointer_move(f32::NAN, y + 20., 1.), Ok(true));
         assert!(p.scroll_of(bar.id).1 > 0.);
         p.pointer_cancel(2.).unwrap();
+    }
+
+    #[test]
+    fn a_padded_select_with_authored_background_or_border_covers_the_scrollbar() {
+        for style in [
+            r##"padding=10 background-color="#e1eddf""##,
+            r##"padding=10 border-width=2 border-style="solid" border-color="#222222""##,
+            r##"padding=10 background-color="#e1eddf" border-radius="50%""##,
+        ] {
+            let mut p = covered(&format!(
+                r##"      select pointerdown=click position="absolute" left=206 top=40 width=120 height=60 z-index=10 {style}
+        option "One" value="one""##
+            ));
+            p.frame();
+            let kernel = p.host.kernel();
+            let editor = kernel
+                .node_by_key(kernel.find_by_test_id("editor")[0])
+                .unwrap()
+                .id;
+            // (214, 70) lies inside the select's 10-point left padding (outside
+            // the inset Material control face starting at x = 216) and directly
+            // over the textarea's vertical scrollbar track.
+            p.pointer_down(214., 70., 0.).unwrap();
+            p.pointer_move(214., 110., 1.).unwrap();
+            p.pointer_up(214., 110., 2.).unwrap();
+            assert_eq!(
+                (p.host.runner().slot("count"), p.scroll_of(editor).1),
+                (Some(&exact_runner::Value::Number(1.)), 0.),
+                "padding on select with `{style}` must cover scrollbar"
+            );
+        }
+    }
+
+    #[test]
+    fn a_removed_cover_still_blocks_the_scrollbar_until_its_removal_is_acknowledged() {
+        let source = r##"component App
+  state shown = true
+  action hide
+    shown = false
+  view
+    column width=400 height=260 position="relative" background-color="#ffffff"
+      textarea testId="editor" value="one\ntwo\nthree\nfour\nfive\nsix\nseven\neight\nnine\nten\neleven\ntwelve\nthirteen\nfourteen\nfifteen\nsixteen\nseventeen\neighteen\nnineteen\ntwenty" position="absolute" left=20 top=15 width=200 height=180 box-sizing="border-box" font-size=16 line-height=1.4 resize="none"
+      if shown
+        column testId="cover" position="absolute" left=150 top=25 width=132 height=145 z-index=10 background-color="#e1eddf"
+      button "Hide" testId="hide" press=hide position="absolute" left=20 top=210
+"##;
+        let (mut p, error) = Presenter::boot_with_fixture_fonts(
+            &crate::test_plan(source),
+            (),
+            (400., 260.),
+            1.,
+            PathBuf::new(),
+            PainterChoice::Cpu,
+        )
+        .unwrap();
+        assert!(error.is_none(), "{error:?}");
+        p.set_scrollbars(false);
+        let first = p.display_frame().unwrap();
+        assert!(p.display_complete(&first));
+        let kernel = p.host.kernel();
+        let editor = kernel
+            .node_by_key(kernel.find_by_test_id("editor")[0])
+            .unwrap()
+            .id;
+        let hide = kernel
+            .node_by_key(kernel.find_by_test_id("hide")[0])
+            .unwrap()
+            .id;
+
+        // Remove the covering panel in the live tree and submit (but do not yet
+        // acknowledge) the frame that shows it gone.
+        assert_eq!(p.host.dispatch_at(hide, Event::Press, 1.), None);
+        assert_eq!(p.after_commit(), None);
+        assert!(p.host.kernel().find_by_test_id("cover").is_empty());
+        let removed = p.display_frame().unwrap();
+
+        // While the old frame is still on screen, the removed cover keeps
+        // blocking presses on the scrollbar thumb beneath it.
+        p.pointer_down(215., 53., 2.).unwrap();
+        p.pointer_move(215., 93., 3.).unwrap();
+        p.pointer_up(215., 93., 4.).unwrap();
+        assert_eq!(
+            p.scroll_of(editor).1,
+            0.,
+            "scrollbar must stay covered until the removal frame is acknowledged"
+        );
+
+        // Once the display acknowledges the frame without the cover, the thumb
+        // takes drags immediately.
+        assert!(p.display_complete(&removed));
+        p.pointer_down(215., 53., 5.).unwrap();
+        p.pointer_move(215., 93., 6.).unwrap();
+        p.pointer_up(215., 93., 7.).unwrap();
+        assert!(
+            p.scroll_of(editor).1 > 0.,
+            "exposed thumb takes presses once the cover's removal is acknowledged"
+        );
     }
 }

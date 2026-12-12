@@ -27,9 +27,6 @@ macro_rules! canvas_jni_scroll {
             _env: *mut $crate::canvas::jni_sys::JNIEnv,
             _class: $crate::canvas::jni_sys::jclass,
         ) -> $crate::canvas::jni_sys::jboolean {
-            if PRIMED.with(|p| p.borrow().is_some()) {
-                return $crate::canvas::jni_sys::JNI_FALSE;
-            }
             let moved = with(|h| h.moved()).unwrap_or(false);
             if moved {
                 // As after a move's stream: the next paint is drawn,
@@ -51,6 +48,42 @@ macro_rules! canvas_jni_scroll {
                 Some(words) => ints(env, &words),
                 None => std::ptr::null_mut(),
             }
+        }
+
+        /// The feed a driver's `scroll` moves, which the reader is not
+        /// told of (`CanvasHost::driven_feed`), or null.
+        #[no_mangle]
+        pub unsafe extern "system" fn Java_dev_exact_canvas_Native_driven(
+            env: *mut $crate::canvas::jni_sys::JNIEnv,
+            _class: $crate::canvas::jni_sys::jclass,
+        ) -> $crate::canvas::jni_sys::jintArray {
+            match with(|h| h.driven_feed()).flatten() {
+                Some(words) => ints(env, &words),
+                None => std::ptr::null_mut(),
+            }
+        }
+
+        /// Where the last paint drew each scroller's rows
+        /// (`CanvasHost::painted`), or null.
+        #[no_mangle]
+        pub unsafe extern "system" fn Java_dev_exact_canvas_Native_painted(
+            env: *mut $crate::canvas::jni_sys::JNIEnv,
+            _class: $crate::canvas::jni_sys::jclass,
+        ) -> $crate::canvas::jni_sys::jintArray {
+            match with(|h| h.painted()).flatten() {
+                Some(words) => ints(env, &words),
+                None => std::ptr::null_mut(),
+            }
+        }
+
+        /// The scale the stream `frame` last delivered was recorded at
+        /// (`CanvasHost::stream_scale`); NaN with no host.
+        #[no_mangle]
+        pub unsafe extern "system" fn Java_dev_exact_canvas_Native_streamScale(
+            _env: *mut $crate::canvas::jni_sys::JNIEnv,
+            _class: $crate::canvas::jni_sys::jclass,
+        ) -> $crate::canvas::jni_sys::jfloat {
+            with(|h| h.stream_scale()).unwrap_or(f32::NAN)
         }
 
         /// The snap position selected by the reader, in its pixels.

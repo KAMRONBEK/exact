@@ -89,7 +89,7 @@ impl Taken {
 pub(crate) struct Holding {
     taken: Option<Taken>,
     margins: Option<[f32; 4]>,
-    measured: bool,
+    measured: Option<Option<u32>>,
 }
 
 impl Takings {
@@ -97,7 +97,7 @@ impl Takings {
     pub(crate) fn under(&self, arena: &NodeArena, root: u32) -> Vec<(u32, Holding)> {
         let mut slots: Vec<u32> = (self.taken.keys().copied())
             .chain(self.margins.keys().copied())
-            .chain(self.measured.iter().copied())
+            .chain(self.measured.keys().copied())
             .filter(|s| super::observe::within(arena, *s, root))
             .collect();
         slots.sort_unstable();
@@ -107,7 +107,7 @@ impl Takings {
                 let holding = Holding {
                     taken: self.taken.get(&s).copied(),
                     margins: self.margins.get(&s).copied(),
-                    measured: self.measured.contains(&s),
+                    measured: self.measured.get(&s).copied(),
                 };
                 (s, holding)
             })
@@ -132,7 +132,7 @@ impl Takings {
     pub(crate) fn restore(&mut self, held: Vec<(u32, Holding)>) {
         for (s, mut h) in held {
             self.adopted.remove(&s);
-            h.measured = false;
+            h.measured = None;
             self.set_holding(s, h);
         }
     }
@@ -146,9 +146,9 @@ impl Takings {
             Some(m) => self.margins.insert(s, m),
             None => self.margins.remove(&s),
         };
-        match h.measured {
-            true => self.measured.insert(s),
-            false => self.measured.remove(&s),
+        let _ = match h.measured {
+            Some(owner) => self.measured.insert(s, owner),
+            None => self.measured.remove(&s),
         };
     }
 }
@@ -164,10 +164,10 @@ pub(crate) struct Takings {
     margins: IdMap<u32, [f32; 4]>,
     /// The edges each box that ignores gave the band back on in this solve.
     pub(super) released: IdMap<u32, [bool; 4]>,
-    /// The boxes that ignore whose taking is current: their frames, their
-    /// styles and the area above them held since they were measured, so the
-    /// solve measures them again only when one of those moves.
-    pub(super) measured: IdSet<u32>,
+    /// The boxes that ignore whose taking is current, mapped to the owner whose band they read
+    /// (`None` for the session): their frames, their styles and the area above them held since
+    /// they were measured, so `invalidate_band` drops only takers in the affected owner.
+    pub(super) measured: IdMap<u32, Option<u32>>,
     /// The boxes whose `whole` state a fit's publication adopted, skipped once
     /// by `reopen_whole` so the publication does not replay take and release.
     pub(super) adopted: IdSet<u32>,
@@ -217,7 +217,7 @@ impl Kernel {
         };
         // Skip the walk over every box that ignores while each is measured
         if measured.len() < arena.ignoring.len() {
-            due.extend(arena.ignoring.iter().filter(|s| !measured.contains(s)));
+            due.extend(arena.ignoring.iter().filter(|s| !measured.contains_key(s)));
         }
         due.sort_unstable();
         due.dedup();
@@ -243,10 +243,10 @@ impl Kernel {
             }
             (a, b) => a == b,
         };
-        let measured: Vec<(u32, Option<Taken>, bool)> = (due.iter())
+        let measured: Vec<(u32, Option<Taken>, Option<Option<u32>>)> = (due.iter())
             .map(|&s| {
-                let (t, held) = taking(self, s);
-                (s, t, held)
+                let (t, held_owner) = taking(self, s);
+                (s, t, held_owner)
             })
             .collect();
         // One within tolerance of what it took keeps that, so it does not drift
@@ -255,11 +255,15 @@ impl Kernel {
             .map(|&(s, t, _)| (s, t))
             .collect();
         let observations = &mut self.arena.observations;
-        for &(s, _, held) in &measured {
-            match held && keep {
-                true => observations.takings.measured.insert(s),
-                false => observations.takings.measured.remove(&s),
-            };
+        for &(s, _, held_owner) in &measured {
+            match held_owner.filter(|_| keep) {
+                Some(owner) => {
+                    observations.takings.measured.insert(s, owner);
+                }
+                None => {
+                    observations.takings.measured.remove(&s);
+                }
+            }
         }
         if keep {
             for &(s, t) in &changed {
@@ -352,7 +356,7 @@ impl Kernel {
 /// takes nothing; and whether that holds while its frame, its style and the
 /// area above it do, which it does not in a top-layer box, whose block can
 /// move in the viewport.
-fn taking(kernel: &Kernel, slot: u32) -> (Option<Taken>, bool) {
+fn taking(kernel: &Kernel, slot: u32) -> (Option<Taken>, Option<Option<u32>>) {
     let arena = &kernel.arena;
     let hidden = arena.flags(slot).has(crate::id::NodeFlags::HIDDEN);
     if hidden
@@ -360,13 +364,17 @@ fn taking(kernel: &Kernel, slot: u32) -> (Option<Taken>, bool) {
         || arena.is_inline_run(slot)
         || super::block::owns(arena, slot)
     {
-        return (None, true);
+        let owner = match super::area::holder(arena, slot) {
+            super::area::Holder::Owner(o) => Some(o),
+            _ => None,
+        };
+        return (None, Some(owner));
     }
     let space = band_at(kernel, slot);
     // One in a top-layer box can move in the viewport without its frame
-    let held = space.owner.is_some() || space.root.is_none();
+    let held_owner = (space.owner.is_some() || space.root.is_none()).then_some(space.owner);
     let Some(band) = space.band else {
-        return (None, held);
+        return (None, held_owner);
     };
     let sides = area(arena, slot, &space, band);
     let named = edges(arena, slot, SafeAreaIgnore::Container);
@@ -374,9 +382,7 @@ fn taking(kernel: &Kernel, slot: u32) -> (Option<Taken>, bool) {
     let keyboard = layer > 0.0 && edges(arena, slot, SafeAreaIgnore::Keyboard)[2];
     // Its edges where its parent placed it: its frame less what it took
     let stored = arena.observations.taken(slot);
-    let [top, right, bottom, left] = space.edges(arena, slot);
-    let [x, y, width, height] = stored.map_or([0.0; 4], |t| t.frame());
-    let placed = [top - y, right + x + width, bottom + y + height, left - x];
+    let placed = space.placed_edges(arena, slot);
     let margins = (arena.observations.takings.margins.get(&slot)).map_or([0.0; 4], |m| *m);
     let tolerance = super::area::tolerance(arena);
     let at: [f32; 4] = std::array::from_fn(|e| placed[e] - margins[e]);
@@ -399,7 +405,7 @@ fn taking(kernel: &Kernel, slot: u32) -> (Option<Taken>, bool) {
         by[e] > tolerance && (released[e] || kept)
     });
     let taken = (by.iter().any(|&b| b > tolerance)).then(|| Taken::of(arena, slot, by, whole, at));
-    (taken, held)
+    (taken, held_owner)
 }
 
 /// How far in from the space's edge a bottom edge `at` in reaches over the

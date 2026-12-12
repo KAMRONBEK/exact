@@ -601,7 +601,6 @@ fn a_report_re_presents_an_owners_lengths_by_the_owner() {
         &[],
         &[],
         &[],
-        &[],
         crate::host::OwnerReports::default(),
     );
     let c = brand();

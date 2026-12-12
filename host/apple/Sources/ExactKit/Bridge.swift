@@ -186,27 +186,6 @@ extension Runtime {
         let bytes = encodeCovers(covers)
         postWithTopLayer(layout: true, done: done) { [self] in read(exact_host_covers(rt, write(bytes))) }
     }
-    private func encodeLocalInsets(_ owners: [(UInt32?, [CGFloat]?)]) -> Data {
-        var bytes = Data(capacity: owners.count * 24)
-        for (view, insets) in owners {
-            let kind: UInt32 = (view == nil ? 19 : 17) + (insets == nil ? 1 : 0)
-            for word in [view ?? 0, kind] + (insets ?? [0, 0, 0, 0]).map({ Float($0).bitPattern }) {
-                withUnsafeBytes(of: word.littleEndian) { bytes.append(contentsOf: $0) }
-            }
-        }
-        return bytes
-    }
-    /// Content owners' local insets (LLP 1123 D9), top right bottom left, under
-    /// one layout: the owner by its root's view, nil for the session root's;
-    /// nil insets take them back.
-    func localInsets(_ owners: [(UInt32?, [CGFloat]?)]) -> Batch {
-        let bytes = encodeLocalInsets(owners)
-        return on(layout: true) { read(exact_host_covers(rt, write(bytes))) }
-    }
-    func localInsetsAsync(_ owners: [(UInt32?, [CGFloat]?)], done: @escaping (RuntimeCompletion) -> Void) {
-        let bytes = encodeLocalInsets(owners)
-        postWithTopLayer(layout: true, done: done) { [self] in read(exact_host_covers(rt, write(bytes))) }
-    }
     /// Content owners' updates (LLP 1123 D2), each the owner by its root's view and its
     /// update in the kernel's encoding (`OwnerUpdateIOS.encode`), targets native code
     /// registered (D9, `ExactNativeTarget.encode`) and the session's update
@@ -341,6 +320,8 @@ extension Runtime {
 extension Batch {
     /// The ops after which a native control's state may differ.
     static let dropsFace: Set<BatchOp.Kind> = [.create, .renew, .props, .style, .children, .paragraph, .flow, .frame, .fieldContent]
+    /// The ops that change the tree, after which a radio's group may differ.
+    static let structuralOps: Set<BatchOp.Kind> = [.create, .destroy, .children, .roots, .renew, .exit, .flight, .land, .reorder]
     /// On the owner as the batch is read, with the runtime as it made it, the
     /// state of the native controls it may change that differs from what the
     /// last batch read carried: the face of each button and the options of
@@ -358,7 +339,7 @@ extension Batch {
                 if let type = op.props["type"] { runtime.controlTypes[op.id] = type } else if op.clear.contains("type") { runtime.controlTypes[op.id] = "" }
                 asked.insert(op.id)
             }
-            if BatchFootprint.structuralOps.contains(op.op) { regroup = true }
+            if Self.structuralOps.contains(op.op) { regroup = true }
         }
         if controls { asked.formUnion(runtime.controlTypes.keys) }
         if regroup || !asked.isEmpty { asked.formUnion(runtime.controlTypes.filter { $0.value == "radio" }.keys) }

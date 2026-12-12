@@ -26,6 +26,23 @@ def tabLiteral : Expr → Expr
   | .typed e _ => tabLiteral e
   | e => e
 
+mutual
+/-- A string constant through typed ascriptions and constant templates
+(`contract/lower/src/values/templates.rs`). -/
+def tabString : Expr → Option String
+  | .typed e _ => tabString e
+  | .str s => .some s
+  | .template parts => tabStringParts parts
+  | _ => .none
+
+def tabStringParts : List Expr → Option String
+  | [] => .some ""
+  | p :: ps => do
+    let a ← tabString p
+    let b ← tabStringParts ps
+    pure (a ++ b)
+end
+
 /-- Whether a panel below this element belongs to a navigation root. -/
 def tabScope (tabs first : Bool) (props : List (String × Expr)) : Bool :=
   if (lookupField "navigationKey" props).isSome then
@@ -71,7 +88,7 @@ def TabCx.next (cx : TabCx) (first : Bool := false) : TabCx :=
 def TabCx.element (cx : TabCx) (props : List (String × Expr))
     (values : List (String × Value)) : TabInfo :=
   let path := (cx.enter).path
-  let panel := cx.tabs && ((lookupField "role" props).map tabLiteral matches .some (.str "tabpanel"))
+  let panel := cx.tabs && (lookupField "role" props).bind tabString == .some "tabpanel"
   let values := if cx.first && (lookupField "navigationKey" props).isSome &&
       (lookupField "navigationBack" props).isNone then
     values ++ [("navigationBack", .str "")]
@@ -118,7 +135,8 @@ def panels (index : Index) (root : TabInfo) : Index := Id.run do
   for list in zone.filter (·.str "role" == .some "tablist") do
     let named := (children index list.path).filterMap fun tab =>
       if tab.str "role" != .some "tab" then .none else
-      (tab.str "aria-controls").bind fun name => candidates.find? (·.str "id" == .some name)
+      (tab.str "aria-controls").bind fun name =>
+        if name.isEmpty then .none else candidates.find? (·.str "id" == .some name)
     if !named.isEmpty then return named
   return []
 
@@ -127,7 +145,9 @@ root's tablist names. Repeating this after rendering the opened contents
 also opens all panels when none of their routes holds the root's key. -/
 def toOpen (index : Index) : List TabId := Id.run do
   let named := index.filterMap fun n =>
-    if (lookup "aria-selected" n.props matches .some (.bool true)) then n.str "aria-controls" else .none
+    if (lookup "aria-selected" n.props matches .some (.bool true) | .some (.some (.bool true))) then
+      (n.str "aria-controls").bind fun name => if name.isEmpty then .none else .some name
+    else .none
   let mut roots : List TabId := []
   let mut opened : List TabId := []
   for w in index.filter (fun n => n.panel && !n.opened) do

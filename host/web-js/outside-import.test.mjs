@@ -2,10 +2,10 @@
 // beside nodeNote across every output mode without reading outside files (LLP 1027 D5, #3303).
 import { expect, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
-import { webCompiler } from './module.mjs';
+import { resolveTypeScriptMounts, stageTypeScript, webCompiler } from './module.mjs';
 import { webBuildFailure } from '../../scripts/app-cli.mjs';
 import { mountNote, nodeNote } from '../../js/bake/src/typescript.mjs';
 
@@ -89,7 +89,7 @@ export type S = Stats;
     ));
     checkAllModes(noteLine);
 
-    // Both nodeNote and mountNote travel through the same `^note: ` path in webBuildFailure when a multiline TS2322 precedes them.
+    // Both nodeNote and mountNote preserve preceding multiline TS2322 continuation lines in webBuildFailure.
     const closing = "error: repro: app.ts failed the type check every host's build runs";
     const nodeNoteLine = nodeNote("app.ts(2,28): error TS2591: Cannot find name 'node:fs'.").trim();
     writeFileSync(resolve(app, 'app.ts'), `import type { Answer, Result, Sources } from './app.contract.d.ts';
@@ -106,8 +106,10 @@ export const z: { n: number } = bad;
     const nodeSummary = webBuildFailure(nodeWithMulti.stderr);
     expect(nodeSummary).toHaveLength(1);
     const nodeLines = nodeSummary[0].split('\n');
-    expect(nodeLines.slice(-3)).toEqual([
+    expect(nodeLines.slice(-5)).toEqual([
       "app.ts(8,14): error TS2322: Type '{ n: string; }' is not assignable to type '{ n: number; }'.",
+      "  Types of property 'n' are incompatible.",
+      "    Type 'string' is not assignable to type 'number'.",
       nodeNoteLine,
       closing,
     ]);
@@ -121,6 +123,8 @@ export const z: { n: number } = bad;
     expect(webBuildFailure(webWithMulti.stderr)).toEqual([[
       "app.ts(2,31): error TS2307: Cannot find module '../shared/types.ts' or its corresponding type declarations.",
       "app.ts(7,14): error TS2322: Type '{ n: string; }' is not assignable to type '{ n: number; }'.",
+      "  Types of property 'n' are incompatible.",
+      "    Type 'string' is not assignable to type 'number'.",
       noteLine,
       closing,
     ].join('\n')]);
@@ -191,6 +195,21 @@ export const answer: Answer = (source, args, store, storage, native) => sources[
     expect(buildWho('./shared', 'const _check: "MOUNT_INDEX" = who;')).toContain('MOUNT_INDEX');
     expect(buildWho('./shared.mjs')).toContain('APP_MJS');
     expect(buildWho('./shared/index.ts', 'const _check: "MOUNT_INDEX" = who;')).toContain('MOUNT_INDEX');
+
+    // With shared.json beside app.ts, ./shared still resolves shared/index.ts in both the checker and the web bundle,
+    // while explicit ./shared.json selects the sibling JSON file.
+    rmSync(resolve(app, 'shared.mjs'));
+    writeFileSync(resolve(app, 'shared.json'), JSON.stringify({ who: 'APP_JSON' }));
+    expect(buildWho('./shared', 'const _check: "MOUNT_INDEX" = who;')).toContain('MOUNT_INDEX');
+    writeFileSync(resolve(app, 'app.ts'), `import type { Answer, Result, Sources } from './app.contract.d.ts';
+import data from './shared.json';
+export const grants = '';
+const sources: Sources = { zone: (): Result<'zone'> => ({ name: data.who, offset: 0 }) };
+export const answer: Answer = (source, args, store, storage, native) => sources[source](args, store, storage, native);
+`);
+    const jsonRes = build();
+    expect(jsonRes.status, jsonRes.stdout + jsonRes.stderr).toBe(0);
+    expect(bundle()).toContain('APP_JSON');
   } finally {
     if (process.platform !== 'win32') {
       try { chmodSync(lockedDir, 0o755); } catch {}
@@ -200,3 +219,30 @@ export const answer: Answer = (source, args, store, storage, native) => sources[
     rmSync(dir, { recursive: true, force: true });
   }
 }, 120_000);
+
+test('resolveTypeScriptMounts and stageTypeScript refuse invalid or escaping mounts before copying', () => {
+  const dir = mkdtempSync(resolve(tmpdir(), 'exact-mount-validate-'));
+  const app = resolve(dir, 'app'), shared = resolve(dir, 'shared'), inside = resolve(app, 'sub');
+  const stage = resolve(dir, 'stage'), escaped = resolve(dir, 'escaped');
+  mkdirSync(inside, { recursive: true });
+  mkdirSync(shared, { recursive: true });
+  writeFileSync(resolve(shared, 'a.ts'), 'export const a = 1;\n');
+  writeFileSync(resolve(app, 'app.ts'), 'export const grants = "";\n');
+  try {
+    for (const bad of ['UPPER', '..', '../escaped', 'a/b', 'a\\b', '', 'web', 'assets']) {
+      expect(() => resolveTypeScriptMounts(app, { typescript: { sources: { [bad]: '../shared' } } }))
+        .toThrow(/typescript\.sources/);
+    }
+    expect(() => resolveTypeScriptMounts(app, { typescript: { sources: { shared } } }))
+      .toThrow(/a path relative to the app/);
+    expect(() => resolveTypeScriptMounts(app, { typescript: { sources: { sub: './sub' } } }))
+      .toThrow(/must be a directory outside the app/);
+    expect(() => resolveTypeScriptMounts(app, { typescript: { sources: { parent: '..' } } }))
+      .toThrow(/must be a directory outside the app/);
+    expect(() => stageTypeScript(app, stage, { manifest: {}, mounts: [['../escaped', shared]] }))
+      .toThrow(/escapes stage directory/);
+    expect(existsSync(escaped)).toBe(false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

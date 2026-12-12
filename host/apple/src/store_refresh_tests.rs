@@ -118,3 +118,35 @@ fn cold_unreadable_secret_is_marked_unavailable_and_clears_on_unlock() {
     assert!(absent.complete);
     assert!(absent.values.is_empty());
 }
+
+#[test]
+fn a_launch_reads_no_more_kept_answers_than_the_runner_keeps_together() {
+    let dir = crate::TempDir(
+        std::env::temp_dir().join(format!("exact-kept-total-{}", std::process::id())),
+    );
+    let kv = ibex2::kv::FileStore::new(&*dir);
+    let third = Store::KEPT_TOTAL_BYTES / 3 + 1;
+    for key in ["a", "b", "c"] {
+        ibex2::kv::KvStore::set(&kv, KEPT, key, &vec![0; third]).unwrap();
+    }
+    ibex2::kv::KvStore::set(&kv, KEPT, "d", &[1]).unwrap();
+    let host = Host::new()
+        .with_secret_store(Box::new(ibex2::secrets::MemoryStore::new()))
+        .with_kv_store(Box::new(ibex2::kv::FileStore::new(&*dir)));
+    let snapshot = snapshot_of(Some(&endow_in(host, "").unwrap()));
+    let kept: usize = snapshot
+        .iter()
+        .filter(|(n, _)| n.starts_with(Store::KEPT))
+        .map(|(_, v)| v.len())
+        .sum();
+    assert!(kept <= Store::KEPT_TOTAL_BYTES, "{kept}");
+    assert_eq!(
+        snapshot
+            .iter()
+            .filter(|(n, _)| n.starts_with(Store::KEPT))
+            .count(),
+        3,
+        "two of the three that fit, and the small one after"
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}

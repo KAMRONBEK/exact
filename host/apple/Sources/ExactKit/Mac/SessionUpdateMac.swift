@@ -14,12 +14,26 @@ extension Presenter {
     /// map is reported, as on iOS.
     package func sessionUpdate(of view: NSView) -> SessionUpdateWire {
         var update = SessionUpdateWire()
-        let sampled = OwnerUpdateMac.sample(view, session: view)
+        let context = OwnerUpdateMac.sessionContext(view)
         let zoom = max(viewport.magnification, 0.01), safe = view.safeAreaInsets
         update.band = .init(top: safe.top / zoom, right: safe.right / zoom, bottom: safe.bottom / zoom, left: safe.left / zoom)
-        update.chain = sampled.chain
-        update.relations = sampled.relations
-        update.configuration = sampled.configuration
+        update.chain = context.chain
+        update.relations = context.relations
+        update.configuration = context.configuration
+        if let window = view.window {
+            update.chrome = OwnerUpdateMac.chrome(of: view, in: window)
+            update.ownerMargins = OwnerUpdateMac.margins(of: view, less: [])
+            let map = OwnerUpdateMac.map(of: view, in: window)
+            update.windowMap = zoom == 1 ? map : CGAffineTransform(a: map.a * zoom, b: map.b * zoom, c: map.c * zoom, d: map.d * zoom, tx: map.tx, ty: map.ty)
+            var facts: [OwnerUpdateWire.ScrollFact] = []
+            for (id, node) in views {
+                guard let sv = node.scroll, sv.window === window, sv.isDescendant(of: view),
+                      !blocks.isInsideOwner(sv) else { continue }
+                facts.append(.init(view: id, geometry: OwnerUpdateMac.scrollGeometry(of: sv)))
+            }
+            facts.sort { $0.view < $1.view }
+            update.scrollFacts = facts
+        }
         return update
     }
 }

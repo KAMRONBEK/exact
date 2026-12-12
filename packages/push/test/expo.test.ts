@@ -117,10 +117,47 @@ test('a replacement APNs token is sent for the same Expo deviceId, and another i
 test('an APNs exchange without a named environment, bundle id, installation, token or project makes no request', async () => {
   const fetch = mock();
   globalThis.fetch = fetch as unknown as typeof globalThis.fetch;
-  await expect(getExpoPushTokenAsync(apple, app)).rejects.toThrow('development');
+  await expect(getExpoPushTokenAsync(apple, app)).rejects.toThrow('Expo push needs options.development for an APNs token: true when the build registers with the APNs sandbox');
+  await expect(getExpoPushTokenAsync({ apple: { ...apple.apple, environment: null } }, app)).rejects.toThrow('Expo push needs options.development for an APNs token: true when the build registers with the APNs sandbox');
   await expect(getExpoPushTokenAsync({ apple: { ...apple.apple, appId: '' } }, app, { development: true })).rejects.toThrow('application id');
   await expect(getExpoPushTokenAsync({ apple: { ...apple.apple, installationId: '' } }, app, { development: true })).rejects.toThrow('installationId');
   await expect(getExpoPushTokenAsync({ apple: { ...apple.apple, deviceToken: '' } }, app, { development: true })).rejects.toThrow('APNs device token');
   await expect(getExpoPushTokenAsync(apple, { ...app, extra: { eas: { projectId: '' } } }, { development: true })).rejects.toThrow('extra.eas.projectId');
   expect(fetch).not.toHaveBeenCalled();
+});
+
+test('subscription.apple.environment sets development without options and rejects contradictions', async () => {
+  const fetch = mock(async () => Response.json({ data: { expoPushToken: 'ExponentPushToken[guard]' } }));
+  globalThis.fetch = fetch as unknown as typeof globalThis.fetch;
+  const devSub = { apple: { ...apple.apple, environment: 'development' as const } };
+  const prodSub = { apple: { ...apple.apple, environment: 'production' as const } };
+  const nullSub = { apple: { ...apple.apple, environment: null } };
+
+  // The field alone sets development.
+  await getExpoPushTokenAsync(devSub, app);
+  expect(sent(fetch, 0)).toMatchObject({ type: 'apns', development: true, deviceToken: apple.apple.deviceToken, appId: 'dev.guard' });
+  await getExpoPushTokenAsync(prodSub, app);
+  expect(sent(fetch, 1)).toMatchObject({ type: 'apns', development: false, deviceToken: apple.apple.deviceToken, appId: 'dev.guard' });
+
+  // An option that agrees passes.
+  await getExpoPushTokenAsync(devSub, app, { development: true });
+  expect(sent(fetch, 2)).toMatchObject({ type: 'apns', development: true });
+  await getExpoPushTokenAsync(prodSub, app, { development: false });
+  expect(sent(fetch, 3)).toMatchObject({ type: 'apns', development: false });
+
+  // When the field is null, options.development behaves as on main.
+  await getExpoPushTokenAsync(nullSub, app, { development: true });
+  expect(sent(fetch, 4)).toMatchObject({ type: 'apns', development: true });
+  await getExpoPushTokenAsync(nullSub, app, { development: false });
+  expect(sent(fetch, 5)).toMatchObject({ type: 'apns', development: false });
+
+  const callsBeforeRefusals = fetch.mock.calls.length;
+  // An option that contradicts a known environment throws TypeError naming both values.
+  await expect(getExpoPushTokenAsync(devSub, app, { development: false })).rejects.toThrow(TypeError);
+  await expect(getExpoPushTokenAsync(devSub, app, { development: false })).rejects.toThrow(/false.*development|development.*false/);
+  await expect(getExpoPushTokenAsync(prodSub, app, { development: true })).rejects.toThrow(TypeError);
+  await expect(getExpoPushTokenAsync(prodSub, app, { development: true })).rejects.toThrow(/true.*production|production.*true/);
+  // An unrecognized runtime environment value is refused rather than treated as production.
+  await expect(getExpoPushTokenAsync({ apple: { ...apple.apple, environment: 'staging' as unknown as 'production' } }, app)).rejects.toThrow(TypeError);
+  expect(fetch.mock.calls.length).toBe(callsBeforeRefusals);
 });

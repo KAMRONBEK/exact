@@ -81,13 +81,21 @@ extension NavigationHost {
             }
             return
         }
+        let isNew = c.subtitleSegments == nil
         let segments = c.subtitleSegments ?? {
             let made = SubtitleSegments(host: self, route: c)
             c.subtitleSegments = made
             return made
         }()
-        segments.place(in: c)
-        segments.apply(list)
+        if isNew {
+            UIView.performWithoutAnimation {
+                segments.apply(list)
+                segments.place(in: c)
+            }
+        } else {
+            segments.apply(list)
+            segments.place(in: c)
+        }
     }
 
     /// D1: the next child the author shows in flow after a header the bar
@@ -285,7 +293,7 @@ final class SubtitleSegments: NSObject {
 
     /// The one the bar shows now: the bar's item, or under the large title while it is out.
     var shown: UISegmentedControl? {
-        let visible = { (v: UIView) in v.window != nil && v.bounds.height > 1 && sequence(first: v, next: \.superview).allSatisfy { !$0.isHidden && $0.alpha > 0.01 } }
+        let visible = { (v: UIView) in v.window != nil && v.bounds.height > 1 && v.isHitTestVisibleInAncestry() }
         return visible(large) ? large : visible(inline) ? inline : nil
     }
 
@@ -332,6 +340,8 @@ struct SearchLayout: Equatable {
     var width: UIUserInterfaceSizeClass
     /// Whether a vertical bar holds the bar's items (`RouteController.inVerticalBar`).
     var verticalBar: Bool
+    /// Whether the route is a split's sidebar (`NavigationHost.showsAsSidebar`).
+    var sidebar: Bool
 }
 
 private var subtitleSegmentsKey: UInt8 = 0
@@ -367,17 +377,19 @@ extension RouteController {
         if host?.presenter.session?.view?.window?.windowScene?.activationState == .background, let held = foregroundSearchLayout {
             return held
         }
-        let now = SearchLayout(placement: navigationItem.searchBarPlacement, width: traitCollection.horizontalSizeClass, verticalBar: inVerticalBar)
+        let sidebar = host?.showsAsSidebar(node) == true
+        let now = SearchLayout(placement: navigationItem.searchBarPlacement, width: traitCollection.horizontalSizeClass, verticalBar: inVerticalBar, sidebar: sidebar)
         foregroundSearchLayout = now
         return now
     }
     /// Whether a search's filter can be its scope bar (LLP 1134, amended 2026-11-25). Not at regular width where UIKit
     /// sets the field in the bar's row, as on an open iPhone Duo: it draws no scope bar there. Nor under a vertical
-    /// bar (an iPhone Duo, open or closed): a scope bar shown at rest counts in no bar height there, so the list lay
-    /// under it after a fold, and as the field collapsed on a scroll it hung over the rows with nothing behind it.
+    /// bar (an iPhone Duo, open or closed) or in a split's sidebar: a scope bar shown at rest counts in no bar height
+    /// there, so the list lay under it, the search field stayed partly open on scroll, and the scope bar hung over the
+    /// rows outside the bar's background and border.
     var scopeBarFits: Bool {
         let layout = searchLayout
-        return !(layout.placement != .stacked && layout.width == .regular) && !layout.verticalBar
+        return !(layout.placement != .stacked && layout.width == .regular) && !layout.verticalBar && !layout.sidebar
     }
     /// Whether UIKit sets a large title in one row with the bar's items: at regular width, and under a vertical bar.
     /// A filter under the title is a bar item there (LLP 1135, amended 2026-11-25).

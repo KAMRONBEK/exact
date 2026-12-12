@@ -27,9 +27,9 @@ const abs = 'position:absolute;inset:0;display:flex;flex-direction:column';
 // A route of rows (`rows` true: each row writes the router and draws the disclosure), as the hosts write a `list` of `button`s; `inner` after it.
 // It asks for the split (LLP 1127 D1) where its rows push, unless `extra` says its own `navigationSplit`.
 const asks = (rows, extra) => rows && !/navigationSplit=/.test(extra) ? `navigationSplit="split" ${extra}` : extra;
-const list = (id, key, rows = true, extra = '', inner = '') => `<div navigationKey="${key}" id="${id}" style="${abs}" ${asks(rows, extra)}><header><h1>People</h1></header>
+const list = (id, key, rows = true, extra = '', inner = '') => `<div navigationKey="${key}" data-exact-visit="${key}" id="${id}" style="${abs}" ${asks(rows, extra)}><header><h1>People</h1></header>
   <div data-exact-list role="list" id="${id}-list">${['ada', 'bo'].map(n => `<button id="${id}-${n}" data-exact-on="press" data-exact-router-press="${rows}" style="display:flex"><span data-exact-text>${n}</span>${rows ? chevron : ''}</button>`).join('')}</div>${inner}</div>`;
-const detail = (id, key, extra = '') => `<div navigationKey="${key}" id="${id}" style="${abs}" ${extra}><header><h2>${id}</h2></header><div>${id}</div></div>`;
+const detail = (id, key, extra = '') => `<div navigationKey="${key}" data-exact-visit="${key}" id="${id}" style="${abs}" ${extra}><header><h2>${id}</h2></header><div>${id}</div></div>`;
 const tabs = (bar) => `<main id="nav" navigationKey="2" navigationBack="back" style="width:100%;height:100%;display:flex;flex-direction:column;position:relative">
     <div id="panels" style="flex:1 1 0%;min-height:0;position:relative">
       <div role="tabpanel" id="p1" style="${abs}">${list('r1', 1)}${detail('r2', 2)}${detail('r3', 3, 'navigationPresentation="modal"')}</div>
@@ -38,14 +38,15 @@ const tabs = (bar) => `<main id="nav" navigationKey="2" navigationBack="back" st
     ${bar}
   </main>`;
 const BAR = `<div role="tablist" id="bar" style="display:flex;flex-direction:row"><button role="tab" id="tab1" aria-controls="p1" aria-selected="true" data-button-style="bordered" data-native style="flex:1 1 0%"><img alt=""><span data-exact-text>People</span></button><button role="tab" id="tab2" aria-controls="p2" aria-selected="false" data-button-style="bordered" data-native style="flex:1 1 0%"><img alt=""><span data-exact-text>Saved</span></button></div>`;
-const page = (body, routePaths = [], waitForActivation = false) => style + `<div id="exact-root">${body}</div><span id="secondary" style="position:absolute;color:var(--exact-secondary-label)"></span>
+// `dispatch`: the root's `navigate`, as source (`navigation.connect`); by default no handler hears it
+const page = (body, routePaths = [], waitForActivation = false, dispatch = '() => false') => style + `<div id="exact-root">${body}</div><span id="secondary" style="position:absolute;color:var(--exact-secondary-label)"></span>
 <script type="module">
   import { navigation, unselected } from './navigation.js';
   const root = document.getElementById('exact-root');
   window.calls = [];
   window.errors = [];
   addEventListener('error', event => errors.push(event.message));
-  navigation.connect(root, () => false, line => calls.push(line), id => calls.push('host back ' + id), null, href => ${JSON.stringify(routePaths)}.includes(href), ${waitForActivation});
+  navigation.connect(root, ${dispatch}, line => calls.push(line), id => calls.push('host back ' + id), null, href => ${JSON.stringify(routePaths)}.includes(href), ${waitForActivation});
   window.activate = () => navigation.activate(root, line => calls.push(line));
   window.select = key => { document.getElementById('nav').setAttribute('navigationKey', key); navigation.project(root, () => {}); };
   const locations = new Map();
@@ -128,6 +129,8 @@ check('the root bar along the bottom clears the home indicator for the box above
     await call('Emulation.setSafeAreaInsetsOverride', { insets: { top: 0, left: 0, right: 0, bottom: 34 } });
     await evaluate(`window.bottoms = ids => ids.map(id => getComputedStyle(document.getElementById(id))).map((style, i) => i ? style.getPropertyValue('--exact-safe-area-inset-bottom').trim() : style.paddingTop + ' ' + style.paddingBottom); select(document.getElementById('nav').getAttribute('navigationKey'))`);
     expect(await evaluate(`bottoms(['bar', 'panels', 'overlay'])`)).toEqual(['7px 27px', '0px', '34px']);
+    // A fixed overlay inside the box above the tab bar still reaches the window bottom and reads 34px
+    expect(await evaluate(`{ const f = Object.assign(document.createElement('div'), { id: 'fixed-in-panel', style: 'position:fixed;bottom:0' }); const d = Object.assign(document.createElement('div'), { id: 'fixed-attr' }); d.setAttribute('data-exact-fixed', ''); document.getElementById('panels').append(f, d); const seen = bottoms(['bar', 'panels', 'fixed-in-panel', 'fixed-attr']); f.remove(); d.remove(); seen }`)).toEqual(['7px 27px', '0px', '34px', '34px']);
     // The bar is 85 tall, its line, 7 above its 50-point tabs and 27 below, and the panels end at its top
     expect(await evaluate(`{ const bar = document.getElementById('bar').getBoundingClientRect(); [Math.round(bar.height), Math.round(bar.bottom), box('panels')[1] + box('panels')[3] === Math.round(bar.top)] }`)).toEqual([85, 800, true]);
     // A sheet, fixed to the window, reaches its bottom; a full-screen route stays in the panels' box
@@ -166,12 +169,10 @@ check('the root bar along the bottom follows its edges and leaves the window its
     expect(await evaluate(`{ const bar = document.getElementById('bar'), grow = document.getElementById('grow'); bar.style.height = '85px'; bar.style.boxSizing = 'border-box';
       frames().then(() => { grow.style.height = '64px'; document.getElementById('nav').className = 'committed'; select(2); const off = bottoms(['bar', 'panels']); grow.style.height = '0px'; return frames().then(() => [off, bottoms(['bar', 'panels'])]); })
         .then(seen => { bar.style.height = bar.style.boxSizing = ''; return seen; }) }`)).toEqual([['0px 0px', '34px'], ['7px 27px', '0px']]);
-    // A window resize is delivered to the host's root, so the bar is placed in the frame that lays the new height out:
-    // the resize's own frame callback reads the bar unplaced, and the next frame's reads it before a placement that
-    // waited would run
-    await evaluate(`document.getElementById('grow').style.height = 'max(0px, 100vh - 800px)'; window.resized = new Promise(done => addEventListener('resize', () => requestAnimationFrame(() => { const before = bottoms(['bar', 'panels']); requestAnimationFrame(() => done([before, bottoms(['bar', 'panels'])])); }), { once: true })); 0`);
+    // A window resize reprojects with the new viewport height, placing the bar in the resize's own frame
+    await evaluate(`document.getElementById('grow').style.height = 'max(0px, 100vh - 800px)'; window.resized = new Promise(done => addEventListener('resize', () => requestAnimationFrame(() => { const first = bottoms(['bar', 'panels']); requestAnimationFrame(() => done([first, bottoms(['bar', 'panels'])])); }), { once: true })); 0`);
     await call('Emulation.setDeviceMetricsOverride', { width: 390, height: 864, deviceScaleFactor: 1, mobile: false });
-    expect(await evaluate(`resized`)).toEqual([['7px 27px', '0px'], ['0px 0px', '34px']]);
+    expect(await evaluate(`resized`)).toEqual([['0px 0px', '34px'], ['0px 0px', '34px']]);
     await size(390);
     expect(await evaluate(`document.getElementById('grow').style.height = '0px'; bottoms(['bar', 'panels'])`)).toEqual(['7px 27px', '0px']);
     // A dialog in the top layer from within the panel reads the window's inset
@@ -228,7 +229,7 @@ check('the unplaced root tab bar clears the bottom inset on narrow and folded wi
       ['authored appearance', bar => bar.setAttribute('data-exact-said', 'appearance')],
       ['authored position', bar => bar.setAttribute('data-exact-said', 'position')],
       ['a column of tabs', bar => bar.setAttribute('data-exact-said', 'flex-direction')],
-      ['hidden', bar => bar.setAttribute('style', 'display:none;flex-direction:row')],
+      ['hidden', bar => { bar.setAttribute('style', 'display:none;flex-direction:row'); bar.setAttribute('data-exact-hidden', ''); }],
       ['hidden by a class', bar => bar.setAttribute('data-exact-hidden', '')],
       ['after another tablist', bar => { const first = bar.cloneNode(true); first.removeAttribute('id'); bar.before(first); }],
       ['followed by a footer', bar => bar.after(Object.assign(document.createElement('footer'), { textContent: 'After' }))],
@@ -1031,7 +1032,7 @@ check('the split and sidebar leave check nothing to advise', () => inChrome(page
 
 // LLP 1116.005 D3: each route keeps its own scroll (LLP 1038 §7: mounted rows keep theirs), on a phone and through a
 // split. A route of `n` tall rows over its own scroller; `rows` writes the router, and its stack asks to split.
-const tall = (id, key, n, rows = false) => `<div navigationKey="${key}" id="${id}" style="${abs}" ${asks(rows, '')}><header><h2>${id}</h2></header><div id="${id}-scroll" ${rows ? 'data-exact-list' : ''} style="flex:1 1 0%;min-height:0;overflow:auto">${
+const tall = (id, key, n, rows = false) => `<div navigationKey="${key}" data-exact-visit="${key}" id="${id}" style="${abs}" ${asks(rows, '')}><header><h2>${id}</h2></header><div id="${id}-scroll" ${rows ? 'data-exact-list' : ''} style="flex:1 1 0%;min-height:0;overflow:auto">${
   Array.from({ length: n }, (_, i) => rows ? `<button data-exact-on="press" data-exact-router-press="true" style="display:flex;height:50px"><span data-exact-text>${i}</span>${chevron}</button>` : `<div style="height:50px">${i}</div>`).join('')}</div></div>`;
 
 check('a pushed route opens at its top, and Back finds the list where it was', () => inChrome(page(`<main id="nav" navigationKey="1" navigationBack="back" style="width:100%;height:100%;position:relative">${tall('r1', 1, 60, true)}</main>`), async (evaluate, size) => {
@@ -1105,8 +1106,8 @@ check('only an ordinary outer press associates its row with navigation', () => {
 // A view presence takes out (presence-glue.js `exit`, the production controller's, with a fade the test ends) keeps
 // how the last projection showed it until it is removed, and the projection reads the live root without it
 check('a tab, panel, tablist, header, site nav or heading leaving a live root is none of the projection\'s input', () => {
-  const r2 = `<div navigationKey="2" id="r2" style="${abs}"><header id="head"><span data-exact-text role="heading" aria-level="2" id="title">r2</span><nav id="site"><a href="/a">A</a></nav></header><div>r2</div></div>`;
-  const t2 = `<div navigationKey="11" id="t2" data-navigationbar="transparent" style="${abs}"><header id="t2-head"><h2>t2</h2></header><button id="t2-go">Go</button><div style="flex:1;min-height:0;overflow-y:auto"><div style="height:1600px"></div></div></div>`;
+  const r2 = `<div navigationKey="2" data-exact-visit="2" id="r2" style="${abs}"><header id="head"><span data-exact-text role="heading" aria-level="2" id="title">r2</span><nav id="site"><a href="/a">A</a></nav></header><div>r2</div></div>`;
+  const t2 = `<div navigationKey="11" data-exact-visit="11" id="t2" data-navigationbar="transparent" style="${abs}"><header id="t2-head"><h2>t2</h2></header><button id="t2-go">Go</button><div style="flex:1;min-height:0;overflow-y:auto"><div style="height:1600px"></div></div></div>`;
   const body = tabs(`<nav id="rail">${BAR}<footer id="foot">Account</footer></nav>`).replace(detail('r2', 2), r2).replace(detail('t2', 11), t2);
   const leaves = `<style>@keyframes fade { to { opacity: 0 } }</style><script type="module">
     window.exact ??= {};
@@ -1172,7 +1173,7 @@ check('a tab, panel, tablist, header, site nav or heading leaving a live root is
 check('a split\'s first detail hides the control its bar holds, and a deeper or pushed detail keeps a Back', () => {
   // Each detail's header is a bar holding the author's Back control (`navigationBack="back"`), as the hosts write a
   // heading and a press
-  const backed = (id, key) => `<div navigationKey="${key}" id="${id}" style="${abs}"><header><span id="${id}-slot"></span><button id="back" data-exact-on="press">Back</button><span data-exact-text role="heading" aria-level="2">${id}</span></header><div id="${id}-body">${id}</div></div>`;
+  const backed = (id, key) => `<div navigationKey="${key}" data-exact-visit="${key}" id="${id}" style="${abs}"><header><span id="${id}-slot"></span><button id="back" data-exact-on="press">Back</button><span data-exact-text role="heading" aria-level="2">${id}</span></header><div id="${id}-body">${id}</div></div>`;
   const html = `<main id="nav" navigationKey="1" navigationBack="back" style="width:100%;height:100%;position:relative">${list('r1', 1)}${backed('r2', 2)}${backed('r3', 3)}</main><footer id="footer"></footer>`;
   return inChrome(page(html), async (evaluate, size) => {
     // The control's mark, whether a press at its middle reaches it, and whether the bar draws a Back
@@ -1211,7 +1212,7 @@ check('a split\'s first detail hides the control its bar holds, and a deeper or 
 }, 60000);
 
 // A detail whose header (`header`'s nodes first) is a bar holding the stack's Back control, which `data-of` names
-const barred = (id, key, header = '', control = '') => `<div navigationKey="${key}" id="${id}" style="${abs}"><header>${header}<button id="back" data-exact-on="press" data-of="${id}" ${control}>Back</button><span data-exact-text role="heading" aria-level="2">${id}</span></header><div id="${id}-body">${id}</div></div>`;
+const barred = (id, key, header = '', control = '') => `<div navigationKey="${key}" data-exact-visit="${key}" id="${id}" style="${abs}"><header>${header}<button id="back" data-exact-on="press" data-of="${id}" ${control}>Back</button><span data-exact-text role="heading" aria-level="2">${id}</span></header><div id="${id}-body">${id}</div></div>`;
 const heading = id => `<span data-exact-text role="heading" aria-level="2">${id}</span>`;
 // The control `data-of` names: its mark, whether it shows, and whether a press at its middle reaches it
 const backOf = of => `(e => { const b = e.getBoundingClientRect(); return [e.getAttribute('data-exact-bar-back'), e.checkVisibility({ visibilityProperty: true }), b.width > 0 && e.contains(document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2))]; })(document.querySelector('[data-of="${of}"]'))`;
@@ -1252,7 +1253,7 @@ check('a Back control\'s mark goes with the header that held it, before the proj
 check('a mark goes when its header stops being the bar or its route becomes the stack\'s root', () => {
   const nav = body => `<main id="nav" navigationKey="1" navigationBack="back" style="width:100%;height:100%;position:relative">${body}</main>`;
   // r2's Back control is a wrapper holding a list whose link names r3's address
-  const wrapped = `<div navigationKey="2" id="r2" style="${abs}"><header><div id="back" data-exact-on="press" data-of="r2"><div data-exact-list role="list"><a id="to-bo" href="/people/bo">Bo</a></div></div>${heading('r2')}</header><div>r2</div></div>`;
+  const wrapped = `<div navigationKey="2" data-exact-visit="2" id="r2" style="${abs}"><header><div id="back" data-exact-on="press" data-of="r2"><div data-exact-list role="list"><a id="to-bo" href="/people/bo">Bo</a></div></div>${heading('r2')}</header><div>r2</div></div>`;
   return inChrome(page(nav(`${list('r1', 1)}${barred('r2', 2)}`)), async evaluate => {
     // A header put before the bar's takes its place, and the old one's control shows as written
     await evaluate(`push(2, '/people/ada')`);
@@ -1295,7 +1296,7 @@ check('a leaving Back control or route keeps its mark, and a root with no route 
 check('a Back control moved between two tabs\' bars shows in a header that cannot hold it, in either order, and an unlinked panel keeps its bar', () => {
   const html = `<main id="nav" navigationKey="2" navigationBack="back" style="width:100%;height:100%;display:flex;flex-direction:column;position:relative">
     <div id="panels" style="flex:1 1 0%;min-height:0;position:relative">
-      <div role="tabpanel" id="p1" style="${abs}">${list('a1', 1)}<div navigationKey="2" id="a2" style="${abs}"><header>${heading('a2')}</header><div>a2</div></div></div>
+      <div role="tabpanel" id="p1" style="${abs}">${list('a1', 1)}<div navigationKey="2" data-exact-visit="2" id="a2" style="${abs}"><header>${heading('a2')}</header><div>a2</div></div></div>
       <div role="tabpanel" id="p2" style="${abs}">${list('b1', 10, false)}${barred('b2', 11)}</div>
     </div>${BAR}</main>`;
   return inChrome(page(html), async (evaluate, size) => {
@@ -1324,7 +1325,7 @@ check('a Back control moved between two tabs\' bars shows in a header that canno
 
 check('a popover anchored on a Back control opens by the marks of the projection that opens it', () => {
   // r3 is a popover route anchored on the first Back control in the page, r2's
-  const pick = `<div navigationKey="3" id="r3" navigationPresentation="popover" data-navigationpopoveranchor="back" style="width:240px"><header><h2>Pick</h2></header><div>pick</div></div>`;
+  const pick = `<div navigationKey="3" data-exact-visit="3" id="r3" navigationPresentation="popover" data-navigationpopoveranchor="back" style="width:240px"><header><h2>Pick</h2></header><div>pick</div></div>`;
   const opened = `document.getElementById('r3').matches(':popover-open')`;
   const twoHeadings = `<main id="nav" navigationKey="1" navigationBack="back" style="width:100%;height:100%;position:relative">${list('r1', 1)}${barred('r2', 2, heading('first'))}${pick}</main>`;
   const foreign = `<main id="nav" navigationKey="1" navigationBack="back" style="width:100%;height:100%;position:relative">${list('r1', 1)}${barred('r2', 2)}${pick}</main>`;
@@ -1359,42 +1360,66 @@ check('a popover anchored on a Back control opens by the marks of the projection
 
 check('nested navigation roots naming one Back control id leave each other\'s marks alone', () => {
   const html = `<main id="nav" navigationKey="2" navigationBack="back" style="width:100%;height:100%;position:relative">
-    <div navigationKey="1" id="o1" style="${abs}"><header><h1>Outer</h1></header></div>
-    <div navigationKey="2" id="o2" style="${abs}"><header>${heading('o2')}</header>
-      <div navigationKey="20" navigationBack="back" style="position:relative;flex:1 1 0%"><div navigationKey="10" id="i1" style="${abs}"><header><h1>Inner</h1></header></div>${barred('i2', 20)}</div></div></main>`;
+    <div navigationKey="1" data-exact-visit="1" id="o1" style="${abs}"><header><h1>Outer</h1></header></div>
+    <div navigationKey="2" data-exact-visit="2" id="o2" style="${abs}"><header>${heading('o2')}</header>
+      <div navigationKey="20" navigationBack="back" style="position:relative;flex:1 1 0%"><div navigationKey="10" data-exact-visit="10" id="i1" style="${abs}"><header><h1>Inner</h1></header></div>${barred('i2', 20)}</div></div></main>`;
   return inChrome(page(html), async evaluate => {
     expect(await evaluate(markOf('i2'))).toBe('');
     expect(await evaluate(quietMarks)).toBe(0);
   });
 }, 60000);
 
+// The detail's top, pushed over the detail's first route beside the inspector's column, draws the bar's Back, which goes
+// back past it and the inspector's route as a pop of that top takes both (the inspector, LLP 1127 §7): the root's
+// `navigate` to the route beneath, which the app answers here by selecting it. While the inspector's own Back control
+// is disabled, the Back is refused, as that route's Back is.
+check('the bar\'s Back of a detail beside the inspector\'s column goes back past both', async () => {
+  const insp = `<div navigationKey="3" data-exact-visit="3" id="r3" navigationPresentation="modal" data-navigationinspector="true" style="${abs}"><header><button id="back" data-exact-on="press" onclick="select(4)">Close</button><h2>Info</h2></header></div>`;
+  const html = `<main id="nav" navigationKey="3" navigationBack="back" style="width:100%;height:100%;position:relative">${list('r1', 1)}${detail('r2', 2)}${detail('r4', 4)}${insp}</main>`;
+  const answer = `location => { calls.push('navigate ' + location); if (location === '/two') select('2'); return true; }`;
+  await inChrome(page(html, [], false, answer), async (evaluate) => {
+    await evaluate(`push('1', '/one'); push('2', '/two'); push('4', '/four'); push('3', '/three')`);
+    expect(await evaluate(`[document.getElementById('r3').getAttribute('data-exact-split'), shown('r4'), shown('r3'), back('r4')]`))
+      .toEqual(['inspector', true, true, true]);
+    const clickBack = `calls.length = 0; document.querySelector('#r4 > header').shadowRoot.querySelector('button').click()`;
+    const after = `[calls, document.getElementById('nav').getAttribute('navigationKey'), document.getElementById('r3').hasAttribute('data-exact-split'), shown('r2')]`;
+    await evaluate(`document.querySelector('#r3 #back').disabled = true; ${clickBack}`);
+    expect(await evaluate(after)).toEqual([['app bar: Back refused: its id="back" control is disabled or inert'], '3', true, false]);
+    await evaluate(`document.querySelector('#r3 #back').disabled = false; ${clickBack}`);
+    expect(await evaluate(after)).toEqual([['navigate /two'], '2', false, true]);
+  }, 1280);
+}, 60000);
+
 // LLP 1127 D14 & D19 (r45): a modal route with `navigationInspector=true` projects as a non-modal trailing column
 // beside a wide split when room fits (`splitDetail + 320 + 320`), falling back to a modal sheet below that width.
 check('navigationInspector projects as a trailing non-modal column when wide enough and falls back to a sheet', async () => {
-  const insp = `<div navigationKey="3" id="r3" navigationPresentation="modal" data-navigationinspector="true" style="${abs}"><header><button id="back" data-exact-on="press" onclick="select(2)">Close</button><h2>Info</h2></header><button id="insp-btn">Inside</button></div>`;
+  const insp = `<div navigationKey="3" data-exact-visit="3" id="r3" navigationPresentation="modal" data-navigationinspector="true" style="${abs}"><header><button id="back" data-exact-on="press" onclick="select(2)">Close</button><h2>Info</h2></header><button id="insp-btn">Inside</button></div>`;
   const tabbed = `<main id="nav" navigationKey="3" navigationBack="back" style="width:100%;height:100%;display:flex;flex-direction:column;position:relative">
     <div id="panels" style="flex:1 1 0%;min-height:0;position:relative">
       <div role="tabpanel" id="p1" style="${abs}">${list('r1', 1)}${detail('r2', 2)}${insp}</div>
       <div role="tabpanel" id="p2" style="${abs}">${list('t1', 10, false)}</div>
     </div>${BAR}</main>`;
-  await inChrome(page(tabbed), async (evaluate, size) => {
+  await inChrome('<meta name="viewport" content="width=device-width, viewport-fit=cover">' + page(tabbed), async (evaluate, size, _click, call) => {
+    await call('Emulation.setSafeAreaInsetsOverride', { insets: { top: 47, right: 0, bottom: 0, left: 0 } });
     // 1280px wide with 240px sidebar -> 1040px container >= 320 + 320 + 320 (960px): 3 columns, all live, no scrim.
     expect(await evaluate(`[document.getElementById('r3').getAttribute('data-exact-split'), box('r1'), box('r2'), box('r3'), shown('r1'), shown('r2'), shown('r3'), document.getElementById('p1').getAttribute('data-exact-scrim'), document.getElementById('bar').inert, off()]`))
       .toEqual(['inspector', [240, 0, 320, 800], [560, 0, 400, 800], [960, 0, 320, 800], true, true, true, null, false, ['p2']]);
+    // Wide inspector column keeps the window's top safe area in its bar, unlike a narrow sheet
+    expect(await evaluate(`getComputedStyle(document.querySelector('#r3 > header')).paddingTop`)).toBe('53px');
     // Escape while focus is outside the inspector leaves it open; inside the inspector closes it via its Back control.
     await evaluate(`document.getElementById('r1-ada').focus(); document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))`);
     expect(await evaluate(`document.getElementById('nav').getAttribute('navigationKey')`)).toBe('3');
     await evaluate(`document.getElementById('insp-btn').focus(); document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))`);
     expect(await evaluate(`document.getElementById('nav').getAttribute('navigationKey')`)).toBe('2');
     await evaluate(`select('3')`);
-    // Narrow to 1100px -> 860px container < 960px: falls back to modal sheet with scrim and inert list/detail/tab bar.
+    // Narrow to 1100px -> 860px container < 960px: falls back to modal sheet with scrim, inert list/detail/tab bar, and zero top inset
     await size(1100);
-    expect(await evaluate(`[document.getElementById('r3').hasAttribute('data-exact-split'), shown('r1'), shown('r2'), shown('r3'), document.getElementById('p1').getAttribute('data-exact-scrim'), document.getElementById('bar').inert]`))
-      .toEqual([false, false, false, true, 'on', true]);
-    // Widen back to 1280px: returns to 3rd column cleanly.
+    expect(await evaluate(`[document.getElementById('r3').hasAttribute('data-exact-split'), shown('r1'), shown('r2'), shown('r3'), document.getElementById('p1').getAttribute('data-exact-scrim'), document.getElementById('bar').inert, getComputedStyle(document.getElementById('r3')).getPropertyValue('--exact-safe-area-inset-top').trim()]`))
+      .toEqual([false, false, false, true, 'on', true, '0px']);
+    // Widen back to 1280px: returns to 3rd column cleanly and restores the window's top safe area in its bar
     await size(1280);
-    expect(await evaluate(`[document.getElementById('r3').getAttribute('data-exact-split'), box('r2'), box('r3'), shown('r1'), shown('r2'), document.getElementById('p1').getAttribute('data-exact-scrim'), document.getElementById('bar').inert]`))
-      .toEqual(['inspector', [560, 0, 400, 800], [960, 0, 320, 800], true, true, 'off', false]);
+    expect(await evaluate(`[document.getElementById('r3').getAttribute('data-exact-split'), box('r2'), box('r3'), shown('r1'), shown('r2'), document.getElementById('p1').getAttribute('data-exact-scrim'), document.getElementById('bar').inert, getComputedStyle(document.querySelector('#r3 > header')).paddingTop]`))
+      .toEqual(['inspector', [560, 0, 400, 800], [960, 0, 320, 800], true, true, 'off', false, '53px']);
   }, 1280);
   // Explicit width `navigationSplit="440"` -> fits 3 columns at 1080px (440 + 320 + 320), sheet at 1079px.
   const custom = `<main id="nav" navigationKey="3" navigationBack="back" style="width:100%;height:100%;position:relative">${list('r1', 1, true, 'navigationSplit="440"')}${detail('r2', 2)}${insp}</main>`;

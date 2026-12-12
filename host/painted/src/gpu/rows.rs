@@ -353,7 +353,12 @@ impl Gpu {
         if !self.rows.capture.is_empty() {
             self.fragment();
         }
-        self.capture(Kind::Layer(space * own * space.inverse(), base[4]), origin);
+        let transform = if own == Affine::IDENTITY || space.determinant() == 0.0 {
+            own
+        } else {
+            space * own * space.inverse()
+        };
+        self.capture(Kind::Layer(transform, base[4]), origin);
     }
 
     pub(super) fn keep_layer(&mut self) {

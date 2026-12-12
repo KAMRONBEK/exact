@@ -347,3 +347,44 @@ fn removing_a_folder_retries_a_reader_that_finishes_during_the_removal() {
     });
     assert!(!folder.exists());
 }
+
+#[test]
+fn read_range_reads_slices_and_returns_typed_eisdir_for_roots_and_subdirectories() {
+    let f = Fixture::new();
+    f.call(FsOp::Mkdir, "app:/data/subdir", None, None).unwrap();
+    f.call(
+        FsOp::WriteFile,
+        "app:/data/rom.bin",
+        None,
+        Some(b"0123456789"),
+    )
+    .unwrap();
+    assert_eq!(
+        f.call(FsOp::ReadRange, "app:/data/rom.bin", None, Some(b"2 4"))
+            .unwrap(),
+        FsResult::Bytes(b"2345".to_vec())
+    );
+    assert_eq!(
+        f.call(FsOp::ReadRange, "app:/data/rom.bin", None, Some(b"0 0"))
+            .unwrap(),
+        FsResult::Bytes(Vec::new())
+    );
+    for dir in ["app:/data", "app:/data/subdir"] {
+        for range in [&b"0 0"[..], &b"0 4"[..]] {
+            let err = f
+                .call(FsOp::ReadRange, dir, None, Some(range))
+                .unwrap_err()
+                .to_string();
+            assert!(
+                err.ends_with("(filesystem code EISDIR)"),
+                "{dir} {range:?}: {err}"
+            );
+        }
+    }
+    let over = format!("0 {}", crate::stdlib::fs::READ_BYTES + 1);
+    let err = f
+        .call(FsOp::ReadRange, "app:/data", None, Some(over.as_bytes()))
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains(crate::stdlib::fs::RESULT_LIMIT), "{err}");
+}

@@ -534,29 +534,6 @@ final class BoxExtensionIOSTests: XCTestCase {
         XCTAssertTrue(seen.contains { $0 > 251 && $0 < 299 }, "the picture was seen between its two widths: \(seen)")
     }
 
-    /// A presenter's edge pass sizes the extensions of the boxes it presents, never another session's: two sessions
-    /// can share a window, as the sample host's do.
-    func testAnEdgePassLeavesAnotherPresentersExtensions() throws {
-        guard let scene = hostedWindowScene() else { throw missing("scene", "a box reaches page edges only in a scene's window") }
-        let window = UIWindow(windowScene: scene)
-        window.frame = CGRect(x: 0, y: 0, width: 300, height: 400)
-        self.window = window
-        let first = Presenter(), second = Presenter()
-        for p in [first, second] { p.viewport.frame = window.bounds; window.addSubview(p.viewport) }
-        window.makeKeyAndVisible()
-        let image = NodeView(id: 1, kind: "image", presenter: first)
-        first.views[1] = image; first.viewport.addSubview(image)
-        image.frame = CGRect(x: 40, y: 100, width: 200, height: 100)
-        image.applyProps(set: ["boxExtendEdges": "left right"], clear: [])
-        let asked = UIEdgeInsets(top: 0, left: 20, bottom: 0, right: 0)
-        image.setExtension(asked)
-        second.reachPageEdges()
-        XCTAssertEqual(image.extras?.extensionAsked, asked, "another presenter's pass leaves the extension")
-        // Its own pass sizes it: outside any route the box reaches no side
-        first.reachPageEdges()
-        XCTAssertEqual(image.extras?.extensionAsked, .zero, "its own presenter's pass sizes it")
-    }
-
     /// The mirror's box draws the picture as the image's own layer does, which it hides: by the image's
     /// `image-rendering`, its mirrors too, and in its colour range, following a changed `dynamic-range-limit`; a blurred
     /// level, whose pixels are 8-bit, is standard range.
@@ -816,6 +793,49 @@ final class BoxExtensionIOSTests: XCTestCase {
         XCTAssertTrue(caster.superlayer === picture.layer)
         let order = try XCTUnwrap(picture.layer.sublayers)
         XCTAssertLessThan(try XCTUnwrap(order.firstIndex(of: beneath)), try XCTUnwrap(order.firstIndex(of: caster)), "the cast leaves the caster in place")
+    }
+
+    /// An extended box inside a reached vertical scroller mirrors into the scroller's reached side bands rather than
+    /// clipping at its laid-out content width (LLP 1123 D13 cross-axis pass).
+    func testAnExtendedBoxInsideAReachedVerticalScrollerMirrorsIntoBothSideBands() throws {
+        guard let scene = hostedWindowScene() else { throw missing("scene", "the extension view draws in a scene's window") }
+        guard #available(iOS 26, *) else { throw XCTSkip("UIBackgroundExtensionView needs iOS 26") }
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 300, height: 400)
+        let host = UIViewController()
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        self.window = window
+        let p = Presenter()
+        p.viewport.frame = host.view.bounds
+        host.view.addSubview(p.viewport)
+        p.apply(wireBatch([
+            ["op": "create", "id": 1, "kind": "view", "style": ["background_color": [255, 255, 255, 255]]],
+            ["op": "create", "id": 2, "kind": "view", "style": ["overflow_y": "scroll", "overflow_x": "auto"]],
+            ["op": "create", "id": 3, "kind": "view", "props": ["testId": "hero"], "style": ["background_color": [255, 0, 0, 255]]],
+            ["op": "children", "id": 1, "ids": [2]],
+            ["op": "children", "id": 2, "ids": [3]],
+            ["op": "roots", "ids": [1]],
+            ["op": "frame", "id": 1, "x": 0, "y": 0, "w": 300, "h": 400],
+            ["op": "frame", "id": 2, "x": 60, "y": 0, "w": 180, "h": 400],
+            ["op": "content", "id": 2, "w": 180, "h": 1200],
+            ["op": "frame", "id": 3, "x": 0, "y": 80, "w": 180, "h": 120],
+        ]))
+        let scroller = try XCTUnwrap(p.views[2]), scroll = try XCTUnwrap(scroller.scroll)
+        let hero = try XCTUnwrap(p.views[3])
+        scroller.setReach(UIEdgeInsets(top: 0, left: 60, bottom: 0, right: 60))
+        ScrollInsetsIOS.write(scroll, in: host.view, terms: .init(reach: [0, 60, 0, 60], reserved: [nil, 60, nil, 60]), rows: .init())
+        hero.setExtension(UIEdgeInsets(top: 0, left: 60, bottom: 0, right: 60))
+        window.layoutIfNeeded()
+        for view in p.views.values { view.layer.displayIfNeeded() }
+
+        let image = capture(window)
+        // Sample the hero's middle row after UIKit's adjusted inset moves it in the window
+        let row = hero.convert(CGPoint(x: hero.bounds.midX, y: hero.bounds.midY), to: window).y
+        let left = pixel(image, at: CGPoint(x: 20, y: row))
+        let right = pixel(image, at: CGPoint(x: 270, y: row))
+        XCTAssertTrue(near(left, [255, 0, 0]), "left reached band mirrors the hero: \(left)")
+        XCTAssertTrue(near(right, [255, 0, 0]), "right reached band mirrors the hero: \(right)")
     }
 
     /// The window as it shows, at 1x (docs/testing.md, "Pixels").

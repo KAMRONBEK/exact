@@ -578,21 +578,24 @@ fn a_hidden_root_lays_nothing_out_and_its_used_size_is_zero() {
 }
 
 #[test]
-fn a_cover_applies_inside_a_block() {
-    // What a bar covers of a route is padding inside the route's block, as
-    // an iPad column's bar will be: the same boxes as that padding written.
+fn a_cover_applies_to_a_non_owner_inside_a_block() {
+    // An owner's root takes no padding from an edge cover (its content root clears its band);
+    // a non-owner child inside the block still takes an edge cover as padding.
     let mut covered = laid_out(small());
     covered.set_host_block(3, is(300.0, 200.0)).unwrap();
     covered
         .set_host_cover(3, Some(HostCover::Edges([44.0, 0.0, 0.0, 10.0])))
         .unwrap();
+    covered
+        .set_host_cover(4, Some(HostCover::Edges([12.0, 0.0, 0.0, 6.0])))
+        .unwrap();
     covered.compute_layout(1, OFFER).unwrap();
     let mut written = small();
     written.push(style(
-        3,
+        4,
         &[
-            (StyleId::PaddingTop, n(44.0)),
-            (StyleId::PaddingLeft, n(10.0)),
+            (StyleId::PaddingTop, n(12.0)),
+            (StyleId::PaddingLeft, n(6.0)),
         ],
     ));
     let mut written = laid_out(written);
@@ -605,7 +608,7 @@ fn a_cover_applies_inside_a_block() {
         );
         assert!(a.bits_eq(b), "{id}: {a:?} {b:?}");
     }
-    assert_eq!(covered.node(4).unwrap().frame.y, 44.0);
+    assert_eq!(covered.node(4).unwrap().frame.y, 0.0);
 }
 
 #[test]

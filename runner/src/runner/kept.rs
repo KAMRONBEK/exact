@@ -13,7 +13,7 @@ use super::provenance::Cause;
 use super::{DataSource, ResourceState, Runner, RunnerError};
 use crate::store::Store;
 use exact_kernel::CommitReceipt;
-use exact_plan::Value;
+use exact_plan::{PersistScope, Value};
 
 /// The largest kept answer: its identifying arguments' and its value's
 /// canonical bytes together. Reading, decoding and shape-checking one this
@@ -101,7 +101,7 @@ pub(super) fn kept_module(plan: &exact_plan::Plan, i: usize) -> bool {
 /// nor a declared source's, which the launch asks at boot, as it never waits
 /// for the module (LLP 1162.001 D4).
 pub(super) fn waits_for_module(plan: &exact_plan::Plan, source: &str) -> bool {
-    !exact_plan::runner_owned_source(source) && plan.fetch_named(source).is_none()
+    exact_plan::data_module_source(source) && plan.fetch_named(source).is_none()
 }
 
 /// The kept entries in `names` that no resource of `plan` seeds. A cold
@@ -286,7 +286,10 @@ impl<D: DataSource> Runner<D> {
             i,
             |_| true,
             |input| match input {
-                Input::Resource(r) | Input::PendingResource(r) | Input::FailedResource(r) => hit(r),
+                Input::Resource(r)
+                | Input::PendingResource(r)
+                | Input::CurrentResource(r)
+                | Input::FailedResource(r) => hit(r),
                 _ => false,
             },
         )
@@ -745,7 +748,10 @@ impl<D: DataSource> Runner<D> {
         while let Some(reads) = work.pop() {
             for input in deps.inputs(&reads) {
                 match input {
-                    Input::Resource(r) | Input::PendingResource(r) | Input::FailedResource(r)
+                    Input::Resource(r)
+                    | Input::PendingResource(r)
+                    | Input::CurrentResource(r)
+                    | Input::FailedResource(r)
                         if self.plan.str(self.resource_row(r).source) == crate::time::SOURCE =>
                     {
                         return true;
@@ -761,17 +767,53 @@ impl<D: DataSource> Runner<D> {
         false
     }
 
-    /// A peer committed to the app's store (LLP 1126.001 WP12). The host
-    /// supplies a fresh snapshot; only store readers and persisted slots
-    /// are refreshed. Ordinary window state and pure resources stay local.
+    /// A peer committed to `scope`'s store, now `snapshot` (LLP 1126.001
+    /// WP12; a web tab's frames share its window scope). Only store readers
+    /// and persisted slots are refreshed, the one whose key the notification
+    /// `named` even when the bytes match: the peer may have stored and
+    /// removed it before this window heard. Two values one writer changes
+    /// can arrive apart and stand only together, so a value refused before
+    /// is tried with the later ones, then they alone, as JS `reconcile` does.
+    /// The named key's value always counts as a later one: it is the news.
     pub fn store_changed(
         &mut self,
         snapshot: Vec<(String, Vec<u8>)>,
+        scope: PersistScope,
+        named: Option<&str>,
+    ) -> Result<Option<CommitReceipt>, RunnerError> {
+        let changes = self.persisted_changes(&snapshot, scope, named);
+        let (earlier, later): (Vec<_>, Vec<_>) = (changes.iter().cloned())
+            .partition(|c| named != Some(&c.0) && self.peer_refused.contains(c));
+        let retry = (!earlier.is_empty()).then(|| snapshot.clone());
+        let mut result = self.peer_commit(snapshot, scope, &changes);
+        let mut refused = if result.is_ok() { Vec::new() } else { changes };
+        if let Some(mut snapshot) = retry.filter(|_| result.is_err() && !self.poisoned) {
+            // The refused commit left the store holding this window's values.
+            for (key, _) in &earlier {
+                snapshot.retain(|(name, _)| name != key);
+                snapshot.extend(self.store.kept(key).map(|b| (key.clone(), b.to_vec())));
+            }
+            result = self.peer_commit(snapshot, scope, &later);
+            refused = if result.is_ok() { earlier } else { refused };
+        }
+        // This scope's record is what did not stand; the other scope's stays.
+        let window = scope == PersistScope::Window;
+        self.peer_refused
+            .retain(|(key, _)| key.starts_with(Store::WINDOW_STATE) != window);
+        self.peer_refused.extend(refused);
+        result
+    }
+
+    fn peer_commit(
+        &mut self,
+        snapshot: Vec<(String, Vec<u8>)>,
+        scope: PersistScope,
+        changes: &[(String, Option<Vec<u8>>)],
     ) -> Result<Option<CommitReceipt>, RunnerError> {
         let was_poisoned = self.poisoned;
         let checkpoint = self.checkpoint();
         let since_rev = self.store.revision();
-        let result = self.restore_store(snapshot).and_then(|change| {
+        let result = Ok(self.restore_store(snapshot, scope, changes)).and_then(|change| {
             if !change.any {
                 return Ok(None);
             }
@@ -813,7 +855,8 @@ impl<D: DataSource> Runner<D> {
     ) -> Result<crate::StoreChange, RunnerError> {
         let was_poisoned = self.poisoned;
         let checkpoint = self.checkpoint();
-        let result = self.restore_store(snapshot);
+        let changes = self.persisted_changes(&snapshot, PersistScope::App, None);
+        let result = Ok(self.restore_store(snapshot, PersistScope::App, &changes));
         self.conclude(checkpoint, &result, was_poisoned);
         result
     }
@@ -833,33 +876,22 @@ impl<D: DataSource> Runner<D> {
         }
     }
 
+    /// Adopt `snapshot` as `scope`'s store and refresh the slots `changes` names.
     fn restore_store(
         &mut self,
         snapshot: Vec<(String, Vec<u8>)>,
-    ) -> Result<crate::StoreChange, RunnerError> {
+        scope: PersistScope,
+        changes: &[(String, Option<Vec<u8>>)],
+    ) -> crate::StoreChange {
         // Another writer (an older build of the app) may have kept one again.
         let transient = transient(&self.plan, snapshot.iter().map(|(name, _)| name));
-        let change = self.store.refresh_snapshot(snapshot);
+        let window = scope == PersistScope::Window;
+        let mut change = self.store.refresh_snapshot(snapshot, window);
         for name in &transient {
             self.store.forget_kept(name);
         }
-        if !change.any {
-            return Ok(change);
-        }
-        for i in 0..self.slots.len() {
-            if self.plan.slots[i].persist == exact_plan::PersistScope::App {
-                let initial = self.eval(self.plan.slots[i].init, &[], &[]).map_err(|e| {
-                    e.evaluated(|| {
-                        crate::RunnerError::state_initializer(
-                            self.plan.str(self.plan.slots[i].name),
-                        )
-                    })
-                })?;
-                self.slots[i] = self.restore_persisted(i, initial);
-                self.settled = None;
-            }
-        }
-        Ok(change)
+        change.any |= self.refresh_persisted(changes);
+        change
     }
 
     /// The resources whose read secrets changed after `since_rev` (or after each
@@ -871,7 +903,7 @@ impl<D: DataSource> Runner<D> {
                     self.resources[i]
                         .state
                         .as_ref()
-                        .map_or(0, |s| s.store_revision)
+                        .map_or(0, |s| self.effective_state_store_revision(i, s))
                 });
                 !exact_plan::runner_owned_source(self.plan.str(self.resource_row(i).source))
                     && self.store_stale(i, rev)
@@ -934,6 +966,7 @@ impl<D: DataSource> Runner<D> {
             self.log("data_ready: the data source is not ready");
             return Ok(None);
         }
+        let was_held = self.keeping.source_held;
         self.keeping.source_held = false;
         // A pending presence move runs once the source has loaded (LLP
         // 1133.010 D4), so the store's readers see it from this commit on.
@@ -969,9 +1002,43 @@ impl<D: DataSource> Runner<D> {
         // (LLP 1133.023 D7a).
         let cause = self.ready_cause(&stale, change.any);
         let waiting = stale.clone();
-        self.as_activation(cause, change.any, &waiting, |r| {
+        let out = self.as_activation(cause, change.any, &waiting, |r| {
             r.activate_with(stale, launch)
-        })
+        });
+        if out.as_ref().is_err_and(RunnerError::is_held_at_once) {
+            self.keeping.source_held = was_held;
+        }
+        out
+    }
+
+    /// Refuses before running queued sends when a held placeholder row will
+    /// refuse this activation at once, so queued sends are neither dropped nor
+    /// run before the refusal.
+    fn held_at_once_before_sends(&self, stale: &[usize]) -> Result<(), RunnerError> {
+        if !self.faults.has_source_hold() {
+            return Ok(());
+        }
+        for i in 0..self.resources.len() {
+            if !self.is_placeholder_row(i)
+                || self.is_family(i)
+                || self.member(i).is_some_and(|m| m.gone)
+                || self.resource_row(i).gate.len != 0
+                || !self.source_ready(self.plan.str(self.resource_row(i).source))
+            {
+                continue;
+            }
+            let asked = stale.contains(&i)
+                || self.refresh_next.contains(&i)
+                || self.resources[i].state.as_ref().is_none_or(|s| {
+                    s.placeholder
+                        || s.answered_for.is_some()
+                        || self.store_stale(i, s.store_revision)
+                });
+            if asked {
+                self.refuse_held_at_once(i)?;
+            }
+        }
+        Ok(())
     }
 
     /// [`Self::activate`]'s commit, once something waited.
@@ -981,9 +1048,10 @@ impl<D: DataSource> Runner<D> {
         launch: Vec<usize>,
     ) -> Result<Option<CommitReceipt>, RunnerError> {
         if self.unsent.is_empty() {
-            self.owe(&stale);
             self.launch = launch;
-            return (self.reasking(|r| r.commit_again(stale, "data_ready"))).map(Some);
+            return self
+                .reasking(|r| r.commit_asks(stale.clone(), "data_ready", None, &[], &stale))
+                .map(Some);
         }
         let what = format!(
             "data_ready ({} asked again, {} sent)",
@@ -997,6 +1065,8 @@ impl<D: DataSource> Runner<D> {
         self.owe(&stale);
         let result = if self.poisoned {
             Err(RunnerError::Poisoned)
+        } else if let Err(e) = self.held_at_once_before_sends(&stale) {
+            Err(e)
         } else {
             let (by, later) = self.send_unsent();
             // The gate step joins this settlement as every commit's (LLP
@@ -1006,7 +1076,9 @@ impl<D: DataSource> Runner<D> {
             // under its own (LLP 1133.002 D12).
             match self
                 .router_change()
-                .and_then(|_| self.reasking(|r| r.settle(false)))
+                .and_then(|_| {
+                    self.reasking(|r| r.settle_with_mutations_unsynced(false, !later.is_empty()))
+                })
                 .and_then(|_| self.gate_step())
             {
                 Ok(()) => {
@@ -1022,10 +1094,11 @@ impl<D: DataSource> Runner<D> {
             }
         };
         self.conclude(checkpoint, &result, was_poisoned);
-        let dropped = result.is_err() && !self.poisoned;
+        let held_refusal = result.as_ref().is_err_and(RunnerError::is_held_at_once);
+        let dropped = result.is_err() && !self.poisoned && !held_refusal;
         // Refused, the sends it asked are not asked again (a host makes one
         // `data_ready`): they are dropped, said in the journal, and their
-        // writes end.
+        // writes end. A held at-once refusal propagates without dropping them.
         if dropped {
             for (target, ..) in std::mem::take(&mut self.unsent) {
                 let name = self.target_name(target);
@@ -1044,9 +1117,10 @@ impl<D: DataSource> Runner<D> {
         // what `data_ready` owed, is the host's to apply, as after a failed
         // reply.
         if dropped {
-            self.owe(&stale);
             let what = "the sends a refused data_ready dropped";
-            return (self.reasking(|r| r.commit_again(stale, what))).map(Some);
+            return self
+                .reasking(|r| r.commit_asks(stale.clone(), what, None, &[], &stale))
+                .map(Some);
         }
         result.map(Some)
     }

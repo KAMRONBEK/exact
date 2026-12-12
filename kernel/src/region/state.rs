@@ -450,6 +450,7 @@ impl RegionState {
                 changed,
                 updated,
                 flow_changed,
+                restyled: Vec::new(),
                 flow_skipped,
                 fragment_skipped: Vec::new(),
                 flow_passes: 0,
@@ -659,9 +660,10 @@ impl TextMeasurer for Candidate<'_> {
     fn field_text(
         &mut self,
         kind: crate::FieldKind,
+        stamp: Option<&ParagraphStamp>,
         request: &TextMeasureRequest<'_>,
     ) -> Option<TextMetrics> {
-        self.measurer.field_text(kind, request)
+        self.measurer.field_text(kind, stamp, request)
     }
 
     fn measure_revision(&self) -> u64 {

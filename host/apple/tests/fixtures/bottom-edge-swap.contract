@@ -283,13 +283,13 @@ component BottomEdgeSwap
                         text "End" testId="end-line" margin-top="auto"
                   else if homeKind == "flat-beside"
                     row flex=1 min-height=0 testId="beside-row"
-                      box width=(flatHide ? 0 : 20) height=(flatShrink ? 0 : 20) flex-shrink=0 display=(flatHide ? "none" : "flex") background-color=(flatTint ? "#e2e8f0" : "#cbd5e1")
+                      box width=(flatHide ? 0 : 20) height=(flatShrink ? 0 : 20) flex-shrink=0 display=(flatHide ? "none" : "flex") background-color=(flatTint ? "#e2e8f0" : "#cbd5e1") border-radius=2
                       scroll flex=1 min-height=0 id="flat-beside" testId="content"
                         for n in [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20] key=n
                           text `Row ${n}` padding=16
                   else if homeKind == "flat-beside-zero-w"
                     row flex=1 min-height=0 testId="beside-row"
-                      box width=0 height=20 flex-shrink=0 display=(flatHide ? "none" : "flex") background-color="#cbd5e1"
+                      box width=0 height=20 flex-shrink=0 display=(flatHide ? "none" : "flex") background-color="#cbd5e1" border-radius=2
                       scroll flex=1 min-height=0 id="flat-beside-zero-w" testId="content"
                         for n in [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20] key=n
                           text `Row ${n}` padding=16
@@ -382,6 +382,10 @@ component BottomEdgeSwap
                         scroll flex=1 min-height=0 id="press-loaded" testId="content"
                           for n in [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20] key=n
                             text `Row ${n}` padding=16
+                  else if homeKind == "press-scroller"
+                    scroll flex=1 min-height=0 press=noop -exact-press-scale=0.95 id="press-scroller" testId="content"
+                      for n in [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20] key=n
+                        text `Row ${n}` padding=16
                   else
                     column flex=1 min-height=0 testId="content"
                       text "Plain content" padding=16
@@ -491,6 +495,8 @@ component BottomEdgeSwap
                       text "SM"
                     button press=setHome("press-wrap-swap") testId="home-press-wrap-swap"
                       text "PW2"
+                    button press=setHome("press-scroller") testId="home-press-scroller"
+                      text "PS2"
                     button press=togglePressSwapLoaded testId="toggle-press-swap"
                       text "PL"
                     input type="range" min=0 max=4000 value=scaleTargetQuarterY input=setScaleTargetQuarterY aria-label="Scale target" testId="scale-target" width=1 height=1

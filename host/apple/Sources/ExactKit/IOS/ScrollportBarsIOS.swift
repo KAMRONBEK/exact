@@ -19,23 +19,36 @@ package final class ScrollportHolder: UIView {
     package override init(frame: CGRect) {
         super.init(frame: frame)
         clipsToBounds = true
-        autoresizingMask = [.flexibleWidth, .flexibleHeight]
     }
 
     @available(*, unavailable)
     package required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
-    // A touch goes to its bars in their paint order, and one on none of them to the scroll view beneath
+    #if os(tvOS)
+    @available(tvOS 18.0, *)
+    package override var isTransparentFocusItem: Bool { true }
+    #endif
+
+    // Send touches to bars in paint order, then to the scroll view beneath
+    // Allow D12 `region` bars outside the scrollport bounds to hit-test in the owner's bar region
     package override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
-        guard !isHidden, isUserInteractionEnabled, self.point(inside: point, with: event) else { return nil }
-        return NodeView.hitChildren(in: self, at: point, with: event)
+        guard !isHidden, isUserInteractionEnabled else { return nil }
+        if self.point(inside: point, with: event) {
+            return NodeView.hitChildren(in: self, at: point, with: event)
+        }
+        guard NodeView.regionBars > 0 else { return nil }
+        for entry in bars.reversed() {
+            guard let bar = entry.view, bar.isRegionBar else { continue }
+            if let hit = bar.hitTest(convert(point, to: bar), with: event) { return hit }
+        }
+        return nil
     }
 }
 
 package enum ScrollportBars {
     /// Replaces which bars lie on their parents' scrollports, by id, and mounts the children of
-    /// each parent that changes again: activation supplies them from the kernel
-    /// (`NodeArena::on_scrollport`, stage 5), and tests set them directly.
+    /// each parent that changes again, as the kernel's `scrollportBars` op gives them
+    /// (`NodeArena::on_scrollport`).
     package static func set(_ bars: Set<UInt32>, in presenter: Presenter) {
         guard let viewport = presenter.viewport as? Viewport, viewport.scrollportBars != bars else { return }
         let changed = viewport.scrollportBars.symmetricDifference(bars)
@@ -47,10 +60,11 @@ package enum ScrollportBars {
 
     /// `parent`'s children as its children op lists them less its bars on its scrollport, which
     /// this mounts in its holder in their order; the rest are the caller's to place in its
-    /// container. A scroller's list is kept, to mount it again when its bars change (`set`).
+    /// container. A scroller's or row container's list is kept: `set` mounts it again when its bars
+    /// change, and `authoredChildIDs` reads its order while `FixedOverlay` lifts a child out.
     static func place(_ parent: NodeView, _ ids: [UInt32], in presenter: Presenter) -> [UInt32] {
         guard let viewport = presenter.viewport as? Viewport else { return ids }
-        if parent.scrollView != nil || viewport.childLists[parent.id] != nil { viewport.childLists[parent.id] = ids.isEmpty ? nil : ids }
+        if parent.scrollView != nil || parent.holdsRows || viewport.childLists[parent.id] != nil { viewport.childLists[parent.id] = ids.isEmpty ? nil : ids }
         let on = viewport.scrollportBars
         let bars = on.isEmpty ? [] : ids.filter(on.contains)
         guard !bars.isEmpty || parent.scrollportHolder != nil else { return ids }
@@ -67,14 +81,15 @@ package enum ScrollportBars {
         let border = UIEdgeInsets(top: parent.number("border_width_top", uniform), left: parent.number("border_width_left", uniform),
                                   bottom: parent.number("border_width_bottom", uniform), right: parent.number("border_width_right", uniform))
         let frame = parent.laidOutBox.inset(by: border)
+        let borderOrigin = CGPoint(x: border.left, y: border.top)
         if holder.frame != frame { holder.frame = frame }
-        if holder.bounds.origin != frame.origin { holder.bounds.origin = frame.origin }
+        if holder.bounds.origin != borderOrigin { holder.bounds.origin = borderOrigin }
         parent.bringSubviewToFront(holder)
     }
 
     private static func mount(_ bars: [NodeView], keeping ids: Set<UInt32>, in parent: NodeView, _ presenter: Presenter) {
         let holder = parent.scrollportHolder ?? {
-            let made = ScrollportHolder(frame: parent.bounds)
+            let made = ScrollportHolder(frame: parent.laidOutBox)
             parent.addSubview(made)
             parent.scrollportHolder = made
             return made
@@ -97,12 +112,74 @@ package enum ScrollportBars {
             }
         }
         holder.bars = bars.map(ScrollportHolder.Bar.init)
+        holder.clipsToBounds = !bars.contains(where: \.isRegionBar)
         if bars.isEmpty, holder.subviews.isEmpty {
             holder.removeFromSuperview()
             parent.scrollportHolder = nil
         } else {
             raise(in: parent)
         }
+    }
+}
+
+extension NodeView {
+    /// Live `NodeView`s whose `safe_area_bar` style includes `region`.
+    /// Owned by the main thread; off-main `deinit` dispatches its decrement there.
+    package internal(set) static var regionBars = 0
+    #if DEBUG
+    static var regionBarHitWalksForTests = 0
+    #endif
+
+    private static func styleIsRegionBar(_ value: BatchValue?) -> Bool {
+        guard let raw = value?.string else { return false }
+        return raw == "region" || raw.split(separator: " ").contains("region")
+    }
+
+    private static func decrementRegionBars() {
+        assert(regionBars > 0)
+        if regionBars > 0 { regionBars -= 1 }
+    }
+
+    func syncRegionBar() {
+        assert(Thread.isMainThread)
+        let next = Self.styleIsRegionBar(style["safe_area_bar"])
+        guard next != isRegionBar else { return }
+        isRegionBar = next
+        if next {
+            Self.regionBars += 1
+        } else {
+            Self.decrementRegionBars()
+        }
+        if let holder = superview as? ScrollportHolder {
+            holder.clipsToBounds = !holder.bars.contains { $0.view?.isRegionBar == true }
+        }
+    }
+
+    nonisolated static func releaseRegionBar() {
+        if Thread.isMainThread {
+            MainActor.assumeIsolated { decrementRegionBars() }
+        } else {
+            DispatchQueue.main.async { MainActor.assumeIsolated { decrementRegionBars() } }
+        }
+    }
+
+    /// Hit-tests direct D12 `region` bar children when a touch falls outside this box's border box.
+    package func hitRegionBars(at point: CGPoint, with event: UIEvent?) -> UIView? {
+        guard Self.regionBars > 0 else { return nil }
+        #if DEBUG
+        Self.regionBarHitWalksForTests += 1
+        #endif
+        if let holder = scrollportHolder, !holder.isHidden, holder.isUserInteractionEnabled {
+            let p = convert(point, to: holder)
+            for entry in holder.bars.reversed() {
+                guard let bar = entry.view, bar.isRegionBar else { continue }
+                if let hit = bar.hitTest(holder.convert(p, to: bar), with: event) { return hit }
+            }
+        }
+        for bar in childNodes.reversed() where bar.isRegionBar && bar.superview === container {
+            if let hit = bar.hitTest(convert(point, to: bar), with: event) { return hit }
+        }
+        return nil
     }
 }
 #endif

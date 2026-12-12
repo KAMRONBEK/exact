@@ -29,7 +29,7 @@ struct BackHistory {
 extension NavigationHost {
     /// The control `navigationBack` names in `route`, which UIKit's back button stands for on a pushed route.
     func namedBackControl(in route: RouteController) -> NodeView? {
-        guard let name = container?.props["navigationBack"] else { return nil }
+        guard let name = backName else { return nil }
         return presenter.carrying("id").first { $0.props["id"] == name && presenter.authored($0, inside: route.node) }
     }
 

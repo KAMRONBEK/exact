@@ -1,0 +1,26 @@
+// ListRowsIOSTests: a food diary in small. One stack whose route has a header over the virtualized list it names as
+// its scroller, of rows that each scroll sideways to their Delete button (a swipe row) and open a context menu.
+routes nav
+  home "/"
+
+component App
+  state items = range(200)
+  state deletes = 0
+  action remove
+    deletes = deletes + 1
+  view
+    main navigationKey=`${top(nav).id}` width="100%" height="100%"
+      for e in stack(nav) key=e.id
+        column navigationKey=`${e.id}` navigationScroll="food-rows" position="absolute" inset=0 display="flex" flex-direction="column"
+          header display="flex" align-items="center" padding="8px 16px"
+            text "Diary" role="heading" aria-level=1
+          list id="food-rows" testId="food-rows" virtualized=true appearance="none" estimated-item-height=60 flex=1 min-height=0 width="100%"
+            for n in items key=n
+              scroll swipeContent=`food-${n}` swipeTrailing=`delete-${n}` width="100%" height=60 display="flex" overflow-x="scroll" overflow-y="hidden" scrollbar-width="none"
+                row width="100%" height=60
+                  column id=`food-${n}` contextPopover="food-menu" width="100%" height=60 flex-shrink=0 justify-content="center" padding-left=16 box-sizing="border-box"
+                    text `Food ${n}`
+                  button press=remove id=`delete-${n}` aria-label="Delete" destructive=true width="5.5rem" height=60 flex-shrink=0
+                    text "Delete"
+          view id="food-menu" popover="auto"
+            button "Remove" press=remove

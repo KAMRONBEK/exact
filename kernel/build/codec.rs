@@ -1,4 +1,4 @@
-const CODEC_PATHS: [&str; 12] = [
+const CODEC_PATHS: [&str; 13] = [
     "../vendor/taffy/src/style/grid.rs",
     "build.rs",
     "build/codec.rs",
@@ -9,6 +9,7 @@ const CODEC_PATHS: [&str; 12] = [
     "src/style/viewport.rs",
     "src/style/grid.rs",
     "src/style/grid/parse.rs",
+    "src/wire/animation.rs",
     "src/wire/codec.rs",
     "src/wire/ops.rs",
 ];
@@ -1138,4 +1139,27 @@ fn write_controls(w: &mut String, rows: &[[String; 9]]) {
         );
     }
     w.push_str("];\n");
+}
+
+/// Host-known state look row lists generated from `tables/schema.json` (LLP 1121 D8).
+fn write_look_rows(w: &mut String, schema: &Schema) {
+    let list = |admit: fn(&str) -> bool| {
+        schema
+            .styles
+            .iter()
+            .filter(|r| r.look.as_deref().is_some_and(admit))
+            .map(|r| format!("StyleId::{}", pascal(&r.field)))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let hover = list(|l| l == "all");
+    let focus = list(|l| matches!(l, "all" | "focus-visible"));
+    let _ = writeln!(
+        w,
+        "/// Style rows admitted in `:hover` looks, declared in `tables/schema.json` (LLP 1121 D8).\npub const LOOK_HOVER_ROWS: &[StyleId] = &[{hover}];"
+    );
+    let _ = writeln!(
+        w,
+        "/// Style rows admitted in `:focus-visible` looks, declared in `tables/schema.json` (LLP 1121 D8).\npub const LOOK_FOCUS_VISIBLE_ROWS: &[StyleId] = &[{focus}];"
+    );
 }

@@ -1,0 +1,33 @@
+// CornerVariantsIOSTests: boxes at varied frames in a route that fills its window, each padded by a corner
+// variant, around a child that shows the padding.
+routes nav
+  home "/"
+
+component CornerVariants
+  view
+    main navigationKey=`${top(nav).id}` width="100%" height="100%"
+      for e in stack(nav) key=e.id
+        if e.name == "home"
+          column navigationKey=`${e.id}` navigationBar="none" -exact-safe-area-ignore="container" testId="route" position="relative" width="100%" height="100%"
+            box testId="full" position="absolute" top=0 right=0 bottom=0 left=0 box-sizing="border-box" padding-top="var(--exact-layout-margins-corners-inset-top)" padding-right="var(--exact-layout-margins-corners-inset-right)" padding-bottom="var(--exact-layout-margins-corners-inset-bottom)" padding-left="var(--exact-layout-margins-corners-inset-left)"
+              box testId="full-inner" width="100%" height="100%"
+            box testId="top" position="absolute" top=0 right=0 left=0 height=100 box-sizing="border-box" padding-top="var(--exact-layout-margins-corners-inset-top)" padding-right="var(--exact-layout-margins-corners-inset-right)" padding-bottom="var(--exact-layout-margins-corners-inset-bottom)" padding-left="var(--exact-layout-margins-corners-inset-left)"
+              box testId="top-inner" width="100%" height="100%"
+            box testId="low" position="absolute" right=0 bottom=0 left=0 height=100 box-sizing="border-box" padding-top="var(--exact-layout-margins-corners-inset-top)" padding-right="var(--exact-layout-margins-corners-inset-right)" padding-bottom="var(--exact-layout-margins-corners-inset-bottom)" padding-left="var(--exact-layout-margins-corners-inset-left)"
+              box testId="low-inner" width="100%" height="100%"
+            box testId="side" position="absolute" top=0 right=0 bottom=0 width=60 box-sizing="border-box" padding-top="var(--exact-layout-margins-corners-inset-top)" padding-right="var(--exact-layout-margins-corners-inset-right)" padding-bottom="var(--exact-layout-margins-corners-inset-bottom)" padding-left="var(--exact-layout-margins-corners-inset-left)"
+              box testId="side-inner" width="100%" height="100%"
+            box testId="shifted" position="absolute" top=30 left=20 width=200 height=200 box-sizing="border-box" padding-top="var(--exact-layout-margins-corners-inset-top)" padding-right="var(--exact-layout-margins-corners-inset-right)" padding-bottom="var(--exact-layout-margins-corners-inset-bottom)" padding-left="var(--exact-layout-margins-corners-inset-left)"
+              box testId="shifted-inner" width="100%" height="100%"
+            box testId="safe" position="absolute" top=0 right=0 bottom=0 left=0 box-sizing="border-box" padding-top="var(--exact-safe-area-corners-inset-top)" padding-right="var(--exact-safe-area-corners-inset-right)" padding-bottom="var(--exact-safe-area-corners-inset-bottom)" padding-left="var(--exact-safe-area-corners-inset-left)"
+              box testId="safe-inner" width="100%" height="100%"
+            box testId="readable" position="absolute" top=0 right=0 bottom=0 left=0 box-sizing="border-box" padding-top="var(--exact-readable-content-corners-inset-top)" padding-right="var(--exact-readable-content-corners-inset-right)" padding-bottom="var(--exact-readable-content-corners-inset-bottom)" padding-left="var(--exact-readable-content-corners-inset-left)"
+              box testId="readable-inner" width="100%" height="100%"
+            box testId="unsafe" position="absolute" top=0 right=0 bottom=0 left=0 box-sizing="border-box" padding-top="var(--exact-layout-margins-corners-inset-top)" padding-right="var(--exact-layout-margins-corners-inset-right)" padding-bottom="var(--exact-layout-margins-corners-inset-bottom)" padding-left="var(--exact-layout-margins-corners-inset-left)" -exact-insets-layout-margins-from-safe-area="false"
+              box testId="unsafe-inner" width="100%" height="100%"
+            box testId="unsafe-low" position="absolute" top=100 right=0 left=0 height=100 box-sizing="border-box" padding-top="var(--exact-layout-margins-corners-inset-top)" padding-right="var(--exact-layout-margins-corners-inset-right)" padding-bottom="var(--exact-layout-margins-corners-inset-bottom)" padding-left="var(--exact-layout-margins-corners-inset-left)" -exact-insets-layout-margins-from-safe-area="false"
+              box testId="unsafe-low-inner" width="100%" height="100%"
+            box testId="overhang" position="absolute" right=0 bottom=-160 left=0 height=200 box-sizing="border-box" padding-top="var(--exact-safe-area-corners-inset-top)" padding-right="var(--exact-safe-area-corners-inset-right)" padding-bottom="var(--exact-safe-area-corners-inset-bottom)" padding-left="var(--exact-safe-area-corners-inset-left)"
+              box testId="overhang-inner" width="100%" height="100%"
+            box testId="offscreen" position="absolute" right=0 bottom=-260 left=0 height=200 box-sizing="border-box" padding-top="var(--exact-safe-area-corners-inset-top)" padding-right="var(--exact-safe-area-corners-inset-right)" padding-bottom="var(--exact-safe-area-corners-inset-bottom)" padding-left="var(--exact-safe-area-corners-inset-left)"
+              box testId="offscreen-inner" width="100%" height="100%"

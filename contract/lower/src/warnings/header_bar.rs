@@ -91,9 +91,11 @@ pub(super) fn part(node: HeaderNode<'_>) -> Part {
     if role == Some("heading") && lowers_to_text(tag) {
         return Part::Heading;
     }
-    // A link navigates, given the benefit as a pressed thing; a disabled button is a dimmed item.
+    // A link navigates, given the benefit as a pressed thing; a disabled
+    // `role="button"` (or omitted role) button is a dimmed item (`fact::DISABLED`).
     let disabled = |a: &Attr| a.name == "disabled" && !matches!(a.value, Expr::Bool(false, _));
-    let item = attrs.iter().any(disabled) || commands(attrs);
+    let button_role = role.is_none_or(|r| r == "button");
+    let item = (button_role && attrs.iter().any(disabled)) || commands(attrs);
     let follows = has(attrs, "href") && literal(attrs, "href") != Some("");
     if has(attrs, "press")
         || (tag == "button" && item)
@@ -589,9 +591,7 @@ pub(crate) fn refused(
     profile: crate::Profile,
 ) -> Vec<LowerError> {
     let ios_bar = match profile {
-        crate::Profile::Web | crate::Profile::WebJs => {
-            crate::icons::shipped().iter().any(|t| t.name == "ios")
-        }
+        crate::Profile::Web => crate::icons::shipped().iter().any(|t| t.name == "ios"),
         crate::Profile::Terminal | crate::Profile::Watch => false,
     };
     if !ios_bar {
@@ -1171,11 +1171,12 @@ fn computed_item(attrs: &[Attr]) -> bool {
     ]
     .iter()
     .any(|name| computed(attrs, name))
-        || attrs
-            .iter()
-            .rev()
-            .find(|attr| attr.name == "disabled")
-            .is_some_and(|attr| !matches!(attr.value, Expr::Bool(..)))
+        || literal(attrs, "role").is_none_or(|r| r == "button")
+            && attrs
+                .iter()
+                .rev()
+                .find(|attr| attr.name == "disabled")
+                .is_some_and(|attr| !matches!(attr.value, Expr::Bool(..)))
 }
 
 /// Whether the node makes a bar item by its command (`commands`).

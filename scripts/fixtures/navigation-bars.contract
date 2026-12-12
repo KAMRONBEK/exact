@@ -100,7 +100,7 @@ component NavigationBars
           button press=restore testId="restore-owners"
             text "Restore retained owners"
       for e in stack(nav).filter(x => not ["glass", "clear", "veil", "solid", "full"].includes(x.name)) key=e.id
-        column navigationKey=`${e.id}` navigationBar=(e.name == "viewer" or e.name == "form" ? "none" : "auto") navigationPresentation=(e.name == "sheet" or e.name == "titled" or e.name == "form" ? "modal" : "") navigationDetent=(e.name == "form" ? "45%" : "") navigationScroll=(e.name == "named" ? "named-second" : (e.name == "wrapped" ? "wrapped-scroll" : "")) testId=`route-${e.name}` position="absolute" inset=0 display="flex" flex-direction="column"
+        column navigationKey=`${e.id}` navigationBar=(e.name == "viewer" or e.name == "form" ? "none" : "auto") navigationPresentation=(e.name == "sheet" or e.name == "titled" or e.name == "form" ? "modal" : "") navigationDetent=(e.name == "form" ? "45%" : "") navigationScroll=(e.name == "named" ? "named-second" : "") testId=`route-${e.name}` position="absolute" inset=0 display="flex" flex-direction="column"
           if e.name == "wrapped"
             header display="flex" align-items="center"
               text "Wrapped" role="heading" aria-level=1
@@ -170,13 +170,13 @@ component NavigationBars
               if e.name == "start" and place.locale == "fr-FR"
                 head title="Sections en français"
               if e.name == "detail"
-                button "Show history dialog" testId="open-history-dialog" command="show-modal" commandfor="history-dialog"
-                dialog id="history-dialog" navigationDetent="300 large"
+                button "Show history dialog" testId="open-history-dialog" command="show-modal" commandfor=`history-dialog-${e.id}`
+                dialog id=`history-dialog-${e.id}` navigationDetent="300 large"
                   ::backdrop
                     background-color="transparent"
                   column
                     head title="Dialog title"
-                    button "Close" testId="close-history-dialog" command="close" commandfor="history-dialog"
+                    button "Close" testId="close-history-dialog" command="close" commandfor=`history-dialog-${e.id}`
       for e in stack(nav).filter(x => x.name == "glass") key=e.id
         column navigationKey=`${e.id}` navigationPresentation="modal" navigationDetent="medium large" testId="route-glass" position="absolute" inset=0
           header testId="header-glass" display="flex" align-items="center" padding="8px 16px"

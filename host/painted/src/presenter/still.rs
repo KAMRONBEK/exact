@@ -82,6 +82,8 @@ impl<D: DataSource> Presenter<D> {
             || self.host.content_region().is_some()
             || !self.brush.canvases.is_empty()
             || !self.brush.placements.is_empty()
+            || !self.alerts.is_empty()
+            || self.images.has_held_part()
         {
             return None;
         }
@@ -101,8 +103,10 @@ impl<D: DataSource> Presenter<D> {
             page: bits(self.page),
             viewport: bits(self.viewport),
             // A navigation root covering the window under `auto` keeps `env()` at 0.
-            safe: env
-                .root_local
+            safe: self
+                .host
+                .bars()
+                .window_safe
                 .unwrap_or([env.top, env.right, env.bottom, env.left]),
             dark: self.brush.dark,
             controls: self.controls.clone(),
@@ -113,13 +117,14 @@ impl<D: DataSource> Presenter<D> {
         })
     }
 
-    /// [`Self::still`] with the presented values the acknowledged picture
-    /// painted: acknowledging it can commit data that moves them (the first
-    /// picture activates its data module).
+    /// [`Self::still`] with the epoch and presented values the acknowledged
+    /// picture painted: acknowledging it can commit data that advances either
+    /// (the first picture activates its data module).
     #[cfg(any(target_os = "android", test))]
     pub(crate) fn painted_still(&self) -> Option<Still> {
         let still = self.still()?;
         Some(Still {
+            epoch: self.display.epoch().unwrap_or(still.epoch),
             presented: self.display.presented().unwrap_or(still.presented),
             ..still
         })

@@ -107,6 +107,7 @@ impl<D: DataSource> Bridge<D> {
             let unkept = r
                 .request
                 .timeout_refusal()
+                .or(r.request.keepalive_refusal())
                 .or(r.request.long_poll_refusal());
             if let Some(why) = unkept {
                 h.refuse_request(r.ticket, why, r.request.is_ordered());
@@ -131,7 +132,9 @@ impl<D: DataSource> Bridge<D> {
         h: &Host<D>,
         wake: Option<(crate::executor::WakeFn, *mut c_void)>,
     ) {
-        if let Some((wake, ctx)) = wake.filter(|_| h.has_request_refusals(true)) {
+        if let Some((wake, ctx)) =
+            wake.filter(|_| h.has_request_refusals(true) || h.runner().has_deferred_replies())
+        {
             wake(ctx);
         }
     }

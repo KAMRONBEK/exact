@@ -32,6 +32,9 @@ const FILTER: u8 = Property::Filter as u8 + 1;
 /// A box's `clip-path` (LLP 1003.003 D1): its property's code, past `filter`'s.
 const CLIP_PATH: u8 = Property::ClipPath as u8 + 1;
 
+/// 2D CSS `transform` (LLP 1055.000 D5): its property's code, past `clip-path`'s.
+const TRANSFORM: u8 = Property::Transform as u8 + 1;
+
 /// Round `n` up to a multiple of 8.
 pub const fn align8(n: usize) -> usize {
     (n + 7) & !7
@@ -201,17 +204,6 @@ impl<'a> Reader<'a> {
                 crate::style::ViewportUnit::from_kind(kind).expect("a unit's kind"),
                 value,
             ),
-            // A layout region's inset (LLP 1123 D10): its region and edge follow.
-            25 => {
-                let (region, edge) = (self.u8()?, self.u8()?);
-                match (
-                    crate::style::Region::from_index(region),
-                    Edge::from_index(edge),
-                ) {
-                    (Some(region), Some(edge)) => Dimension::Region(region, edge, value),
-                    _ => return Err(DecodeError::UnknownDimensionKind(kind)),
-                }
-            }
             // The leading `f32` is zero; the tree follows.
             24 if value.to_bits() == 0 => {
                 Dimension::Compare(crate::style::Comparison::decode(self, style)?)
@@ -386,6 +378,7 @@ impl<'a> Reader<'a> {
                 PATH_D => TransitionProperty::Property(Property::D),
                 FILTER => TransitionProperty::Property(Property::Filter),
                 CLIP_PATH => TransitionProperty::Property(Property::ClipPath),
+                TRANSFORM => TransitionProperty::Property(Property::Transform),
                 p => TransitionProperty::Property(
                     Property::from_wire(p - 1)
                         .filter(|p| *p != Property::ShadowColor)
@@ -574,12 +567,6 @@ impl Writer {
             Dimension::Env(edge, v) => {
                 self.u8(3 + *edge as u8);
                 self.f32(*v);
-            }
-            Dimension::Region(region, edge, v) => {
-                self.u8(25);
-                self.f32(*v);
-                self.u8(*region as u8);
-                self.u8(*edge as u8);
             }
             Dimension::Segment(var, x, y, v) => {
                 self.u8(8 + *var as u8);
@@ -784,7 +771,7 @@ mod tests {
         // Recomputed when the schema changes; the digest test prints the value.
         // Apple JSON record and inline style declarations participate (LLP 1172.001 E4),
         // even when the EXWF codec bytes above stay unchanged.
-        assert_eq!(SCHEMA_DIGEST, 0x85e17e447afd577e);
+        assert_eq!(SCHEMA_DIGEST, 0xd21d6d4a47f74c00);
     }
 
     #[test]

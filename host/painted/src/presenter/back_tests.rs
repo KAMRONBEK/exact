@@ -38,10 +38,9 @@ component App
             BACK
 "#;
 
-fn boot(root: &str, back: &str) -> Presenter<()> {
-    let source = APP.replace("ROOT", root).replace("BACK", back);
+fn boot_source(source: &str) -> Presenter<()> {
     let (p, error) = Presenter::boot_with(
-        &crate::test_plan(&source),
+        &crate::test_plan(source),
         (),
         (400., 800.),
         1.,
@@ -51,6 +50,10 @@ fn boot(root: &str, back: &str) -> Presenter<()> {
     .unwrap();
     assert!(error.is_none(), "{error:?}");
     p
+}
+
+fn boot(root: &str, back: &str) -> Presenter<()> {
+    boot_source(&APP.replace("ROOT", root).replace("BACK", back))
 }
 
 fn id(p: &Presenter<()>, name: &str) -> Option<ViewId> {
@@ -1326,7 +1329,7 @@ component App
             "history root + inert main",
             false,
             &["go-history", "toggle-busy"],
-            false,
+            true,
         ),
         ("history root TV no search", true, &["go-history"], true),
         (
@@ -1441,5 +1444,48 @@ component App
             and_p.system_back(2.),
             "unkeyed {op}"
         );
+    }
+}
+
+/// Issue #3610: an element whose `id` computes to "" names no control; system Back on an
+/// unnamed root returns to the previous route without pressing it, while a named root still does.
+#[test]
+fn empty_id_on_pushed_route_is_not_pressed_by_system_back() {
+    let page = |root_back: &str, named: bool| {
+        format!(
+            r#"routes nav
+  home "/"
+  next "/next"
+component EmptyBack
+  state named = {named}
+  state zooms = 0
+  action zoom
+    zooms = zooms + 1
+  action open
+    nav = push(nav, "/next")
+  view
+    main testId="root" navigationKey=`${{top(nav).id}}`{root_back} width="100%" height="100%"
+      for e in stack(nav) key=e.id
+        column navigationKey=`${{e.id}}` position="absolute" inset=0
+          text `route ${{e.name}}, zooms ${{zooms}}` testId="route"
+          if e.name == "home"
+            button "Open" press=open testId="card"
+          else
+            button "Photo" press=zoom id=(named ? "photo" : "") testId="photo"
+"#
+        )
+    };
+    for (root_back, named, pops, zooms) in [
+        ("", false, true, 0.0),
+        ("", true, true, 0.0),
+        (" navigationBack=\"photo\"", true, false, 1.0),
+    ] {
+        let mut p = boot_source(&page(root_back, named));
+        p.dispatch_press(id(&p, "card").unwrap(), 1., false);
+        assert!(p.system_back(2.), "{root_back:?} named={named}");
+        let router = p.host().runner().carry().router.unwrap().1;
+        let top = &exact_route::top(&router).unwrap().name;
+        assert_eq!(top == "home", pops, "{root_back:?} named={named}: {top}");
+        assert_eq!(slot(&p, "zooms"), zooms, "{root_back:?} named={named}");
     }
 }

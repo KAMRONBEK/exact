@@ -1,7 +1,7 @@
 import { test, expect } from 'bun:test';
 import { presenceLoader } from '../navigation/motion.js';
 import { readFileSync } from 'node:fs';
-import { glueCase, glueDeclarations, wasmSource } from './glue-fixture.mjs';
+import { glueDeclarations, wasmSource } from './glue-fixture.mjs';
 import '../midi-glue.js';
 import '../sound-glue.js';
 
@@ -53,18 +53,31 @@ function heldCommit(host, holding = true, apply = noop) {
 
 function commandDispatcher(log = noop, views = new Map()) {
   const source = readFileSync(new URL('../wasm/commit.js', import.meta.url), 'utf8');
-  const command = glueCase(source, 'command');
-  const dispatch = new Function('batch', 'host', 'log', 'views', `const AGENT_ADMITTED = false, focusCommands = []; for (const op of batch.ops ?? []) { switch (op.op) { ${command} } }`);
+  const command = glueDeclarations(source, ['focusCommands', 'runCommand']);
+  const dispatch = new Function('batch', 'host', 'log', 'views', `${command}\nfor (const op of batch.ops ?? []) if (op.op === 'command') runCommand(op);`);
   return (batch, host) => dispatch(batch, host, log, views);
 }
 
-test('wasm refuses a full-screen window and still sends a video request to its element', () => {
-  const journal = [], entered = [];
+test('wasm bare requestFullscreen targets document root, skips repeat entry, journals refusals, and keeps video id', async () => {
+  const journal = [], entered = [], saved = globalThis.document;
   const views = new Map([[1, { id: 'clip', exactMedia: {}, requestFullscreen: () => { entered.push('clip'); return Promise.resolve(); } }]]);
   const command = commandDispatcher(line => journal.push(line), views);
-  command({ ops: [[], ['clip']].map(args => ({ op: 'command', name: 'requestFullscreen', args })) }, {});
-  expect(journal).toEqual(['requestFullscreen refused: not built on this host yet']);
-  expect(entered).toEqual(['clip']);
+  try {
+    globalThis.document = { documentElement: {}, fullscreenElement: null };
+    command({ ops: [{ op: 'command', name: 'requestFullscreen', args: [] }] }, {});
+    expect(journal).toEqual(['requestFullscreen refused: fullscreen API is unavailable']);
+    const root = { requestFullscreen: () => { entered.push('root'); return Promise.resolve(); } };
+    globalThis.document = { documentElement: root, fullscreenElement: null };
+    command({ ops: [[], ['clip']].map(args => ({ op: 'command', name: 'requestFullscreen', args })) }, {});
+    globalThis.document.fullscreenElement = root;
+    command({ ops: [{ op: 'command', name: 'requestFullscreen', args: [] }] }, {});
+    expect(entered).toEqual(['root', 'clip']);
+    root.requestFullscreen = () => Promise.reject(Object.assign(new TypeError('gesture'), { name: 'TypeError' }));
+    globalThis.document.fullscreenElement = null;
+    command({ ops: [{ op: 'command', name: 'requestFullscreen', args: [] }] }, {});
+    await Promise.resolve();
+    expect(journal.at(-1)).toBe('requestFullscreen refused: TypeError');
+  } finally { globalThis.document = saved; }
 });
 
 function documentHolder() {

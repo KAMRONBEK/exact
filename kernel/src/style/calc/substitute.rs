@@ -168,11 +168,34 @@ pub(crate) fn position_tokens(text: &str, env: Option<&Env>) -> Option<(String, 
                         };
                         if let Some(env) = env {
                             let mut value = String::new();
-                            if let Some(edge) = name
-                                .strip_prefix(super::super::env::LOCAL_PREFIX)
-                                .and_then(super::super::env::Edge::from_name)
-                            {
-                                value = format!("{}px", env.local_inset(edge));
+                            if let Some((target, family, side)) = super::Family::observed(&name) {
+                                let leaf = super::Observe {
+                                    target,
+                                    family,
+                                    side,
+                                    fallback: None,
+                                };
+                                if let Some(points) = env.observation(&leaf) {
+                                    value = format!("{points}px");
+                                } else if let Some(fallback) = fallback {
+                                    value = fallback;
+                                } else {
+                                    return Err(ParseError::custom(()));
+                                }
+                            } else if let Some((var, x, y)) = super::SegmentRead::named(&name) {
+                                let leaf = super::SegmentRead {
+                                    var,
+                                    x,
+                                    y,
+                                    fallback: None,
+                                };
+                                if let Some(points) = env.owner_segment(&leaf) {
+                                    value = format!("{points}px");
+                                } else if let Some(fallback) = fallback {
+                                    value = fallback;
+                                } else {
+                                    return Err(ParseError::custom(()));
+                                }
                             } else if let Some(node) = env.property(&name) {
                                 super::text::length(node, &mut value);
                             } else if let Some(fallback) = fallback {

@@ -390,6 +390,26 @@ fn locked_items_are_the_keychain_s_by_name_and_generation_and_never_plain() {
 }
 
 #[test]
+fn a_keychain_snapshot_is_complete_only_with_the_hooks_answer() {
+    let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    ITEMS.lock().unwrap().clear();
+    FAIL_PROBE.store(false, std::sync::atomic::Ordering::Relaxed);
+    *FAIL_CANDIDATE.lock().unwrap() = 0;
+    let b = bindings();
+    let capable = |entries: &[(String, Vec<u8>)]| {
+        entries
+            .iter()
+            .any(|(name, value)| name == exact_runner::Store::PRESENCE && value == b"1")
+    };
+    on_keychain(None);
+    let (entries, complete) = keychain_snapshot(Some(&b), GRANTS, "com.example.unhooked");
+    assert!(!complete && !capable(&entries), "{entries:?}");
+    on_keychain(Some(keychain));
+    let (entries, complete) = keychain_snapshot(Some(&b), GRANTS, "com.example.unhooked");
+    assert!(complete && capable(&entries), "{entries:?}");
+}
+
+#[test]
 fn removing_last_presence_policy_tears_down_keychain_agent_and_stripped_vaults() {
     let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
     ITEMS.lock().unwrap().clear();
@@ -549,7 +569,7 @@ fn prepare_plan_and_prepare_module_do_not_mutate_live_presence_vault_before_comm
         let mut snapshot = Vec::new();
         if fresh {
             snapshot = crate::store::snapshot_of(Some(&bindings));
-            snapshot.extend(keychain_snapshot(Some(&bindings), grants, app_id));
+            snapshot.extend(keychain_snapshot(Some(&bindings), grants, app_id).0);
         }
         crate::store::Endowed {
             snapshot,
@@ -558,6 +578,7 @@ fn prepare_plan_and_prepare_module_do_not_mutate_live_presence_vault_before_comm
             secrets: Some(Box::new(crate::store::Platform::of(&bindings))),
             bindings: Some(bindings),
             unbound: None,
+            complete: true,
         }
     }
 

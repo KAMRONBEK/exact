@@ -99,8 +99,9 @@ impl KeyboardPolicy {
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct PairedSearch {
     /// The eligible search field in the owner's block space, x y width height: the capsule UIKit
-    /// floats it in, or the field UIKit carried onto the keys; `None` where none is eligible, as
-    /// for a results root whose `keyboardAvoidance` is `none`.
+    /// floats it in, the field UIKit carried onto the keys, or with the keys away the band UIKit
+    /// keeps for the field in the owner's safe area; `None` where none is eligible, as for a
+    /// results root whose `keyboardAvoidance` is `none`.
     pub field: Option<[f32; 4]>,
 }
 
@@ -146,6 +147,61 @@ impl Keyboards {
         self.paired.remove(&slot);
         self.editors.remove(&slot);
     }
+
+    /// The document's virtual-keyboard intersection rectangle for `env(keyboard-inset-*)`
+    /// when the host has reported the session keyboard; `None` when unreported so direct
+    /// `set_env` / `set_keyboard_inset` callers keep control.
+    pub(crate) fn session_keyboard_rect(&self, viewport: (f32, f32)) -> Option<crate::Rect> {
+        if !self.session_reported {
+            return None;
+        }
+        Some(session_keyboard_rect(self.session, viewport))
+    }
+}
+
+/// The intersection of a session keyboard frame with the layout viewport `[0, vw] × [0, vh]`,
+/// or empty when dismissed or outside the viewport (W3C VirtualKeyboard API §4.3).
+fn session_keyboard_rect(keyboard: Option<Keyboard>, (vw, vh): (f32, f32)) -> crate::Rect {
+    let Some(k) = keyboard else {
+        return crate::Rect::default();
+    };
+    let [x, y, w, h] = k.frame;
+    if vw > 0.0 && vh > 0.0 {
+        let x0 = x.clamp(0.0, vw);
+        let y0 = y.clamp(0.0, vh);
+        let x1 = (x + w).clamp(0.0, vw);
+        let y1 = (y + h).clamp(0.0, vh);
+        let rw = (x1 - x0).max(0.0);
+        let rh = (y1 - y0).max(0.0);
+        if rw > 0.0 && rh > 0.0 {
+            crate::Rect::new(x0, y0, rw, rh)
+        } else {
+            crate::Rect::default()
+        }
+    } else if w > 0.0 && h > 0.0 {
+        crate::Rect::new(x.max(0.0), y.max(0.0), w, h)
+    } else {
+        crate::Rect::default()
+    }
+}
+
+/// How deep a docked session keyboard overlaps `viewport` for the measured
+/// modal dialog `slot` under `resizes-content`: zero for popovers, under other
+/// policies, when `slot` ignores the keyboard bottom edge, when no docked
+/// session keyboard overlaps `viewport` (including hosts that already shrink
+/// `env.viewport_height` above the keyboard), or when `viewport` has no
+/// definite height.
+pub(super) fn modal_dialog_occupancy(arena: &NodeArena, slot: u32, viewport: (f32, f32)) -> f32 {
+    let keyboards = &arena.observations.keyboards;
+    if viewport.1 <= 0.0
+        || keyboards.policy != Some(KeyboardPolicy::ResizesContent)
+        || arena.props(slot).str(crate::PropId::SemanticTag) != Some("dialog")
+        || arena.props(slot).str(crate::PropId::Popover).is_some()
+        || ignore::edges(arena, slot, SafeAreaIgnore::Keyboard)[2]
+    {
+        return 0.0;
+    }
+    keyboards.session.map_or(0.0, |k| overlap(&k, viewport))
 }
 
 /// The depth the keyboard occupies on `slot`'s bottom edge: a docked
@@ -163,10 +219,10 @@ pub(crate) fn occupancy(arena: &NodeArena, slot: u32) -> f32 {
 
 /// The depth a docked `keyboard` occupies of bounds `(width, height)` in its
 /// space: its overlap with them, from their bottom up to its top; nothing
-/// for an undocked keyboard or one clear of them.
+/// for an undocked keyboard, an empty frame, or one clear of them.
 fn overlap(keyboard: &Keyboard, (width, height): (f32, f32)) -> f32 {
     let [x, y, w, h] = keyboard.frame;
-    let overlaps = x < width && x + w > 0.0 && y < height && y + h > 0.0;
+    let overlaps = w > 0.0 && h > 0.0 && x < width && x + w > 0.0 && y < height && y + h > 0.0;
     match keyboard.docked && overlaps {
         true => height - y.max(0.0),
         false => 0.0,
@@ -356,14 +412,20 @@ pub(super) fn passes(arena: &NodeArena, s: u32, space: &Space, depth: f32) -> bo
 /// the keyboard layer where the scroller reaches through it (D13) or is laid
 /// out in it, under a root that takes the keyboard region.
 pub(super) fn taken(arena: &NodeArena, s: u32, space: &Space, reach: f32) -> f32 {
+    let native = arena.node_type(s) == crate::NodeType::NativeView;
     match policy_in(arena, space.owner) {
         Some(KeyboardPolicy::ResizesVisual) => {}
         Some(KeyboardPolicy::ResizesContent)
-            if space.owner.is_some() && scroll_axes(arena, s).1 => {}
+            if space.owner.is_some() && (native || scroll_axes(arena, s).1) => {}
         _ => return 0.0,
     }
     let depth = obstruction(arena, space);
-    if depth <= 0.0 || passes(arena, s, space, depth) || !past_scrollers(arena, s, space, depth) {
+    let skipped = if native {
+        ignore::edges(arena, s, SafeAreaIgnore::Keyboard)[2]
+    } else {
+        passes(arena, s, space, depth)
+    };
+    if depth <= 0.0 || skipped || !past_scrollers(arena, s, space, depth) {
         return 0.0;
     }
     super::area::depth([0.0, depth], space.edges(arena, s)[2] - reach)
@@ -386,18 +448,24 @@ pub(super) fn passing(arena: &NodeArena, s: u32, space: &Space) -> bool {
 /// is a translation at paint: layout keeps the laid-out box.
 pub(crate) fn toolbar_lift(kernel: &Kernel, t: u32) -> f32 {
     let arena = &kernel.arena;
-    if arena
-        .props(t)
-        .str(crate::generated::PropId::ToolbarPlacement)
-        != Some("keyboard")
-        || kernel.laid_out_frame(arena.key(t)).is_none()
-    {
+    if !super::geometry::has_laid_out_slot(arena, t) {
         return 0.0;
     }
     let space = super::area::band_at(kernel, t);
     let Some(owner) = space.owner else {
         return 0.0;
     };
+    toolbar_lift_in(arena, t, owner, &space)
+}
+
+fn toolbar_lift_in(arena: &NodeArena, t: u32, owner: u32, space: &Space) -> f32 {
+    if arena
+        .props(t)
+        .str(crate::generated::PropId::ToolbarPlacement)
+        != Some("keyboard")
+    {
+        return 0.0;
+    }
     let keyboards = &arena.observations.keyboards;
     if policy_in(arena, Some(owner)) != Some(KeyboardPolicy::OverlaysContent)
         || !keyboards.editors.contains(&owner)
@@ -415,10 +483,12 @@ pub(crate) fn toolbar_lift(kernel: &Kernel, t: u32) -> f32 {
 /// bottom edge lies on a lifted toolbar's laid-out top and overlaps it across, the depth from its
 /// final bottom edge up to that toolbar's raised top, the lift and whatever it reaches under the
 /// toolbar; the deepest where two toolbars meet it, and 0 elsewhere.
-pub(super) fn under_toolbars(kernel: &Kernel, s: u32, space: &Space, reach: f32) -> f32 {
-    let arena = &kernel.arena;
+pub(super) fn under_toolbars_in(arena: &NodeArena, s: u32, space: &Space, reach: f32) -> f32 {
+    let Some(owner) = space.owner else {
+        return 0.0;
+    };
     if arena.toolbar_slots.is_empty()
-        || policy_in(arena, space.owner) != Some(KeyboardPolicy::OverlaysContent)
+        || policy_in(arena, Some(owner)) != Some(KeyboardPolicy::OverlaysContent)
         || !observes_keys(arena, s)
     {
         return 0.0;
@@ -434,10 +504,12 @@ pub(super) fn under_toolbars(kernel: &Kernel, s: u32, space: &Space, reach: f32)
     let edges = space.edges(arena, s);
     let mut deepest = 0.0f32;
     for t in arena.toolbar_slots.iter() {
-        if super::area::band_at(kernel, t).owner != space.owner {
+        if !super::geometry::has_laid_out_slot(arena, t)
+            || super::area::holder(arena, t) != super::area::Holder::Owner(owner)
+        {
             continue;
         }
-        let lift = toolbar_lift(kernel, t);
+        let lift = toolbar_lift_in(arena, t, owner, space);
         let te = space.edges(arena, t);
         let top = te[2] + arena.frame(t).height;
         let across = edges[3] < width - te[1] && width - edges[1] > te[3];
@@ -692,13 +764,33 @@ impl Kernel {
             check(k)?;
         }
         let keyboards = &mut self.arena.observations.keyboards;
+        let was_reported = keyboards.session_reported;
         keyboards.session_reported = report != KeyboardReport::Unreported;
-        if keyboards.session == keyboard {
+        let session_changed = keyboards.session != keyboard;
+        if !session_changed && was_reported == keyboards.session_reported {
             return Ok(false);
         }
         keyboards.session = keyboard;
-        let observations = &mut self.arena.observations;
-        Ok(observations.forget_keyboard_readings(&self.arena.readers.observed, |o| o.is_none()))
+        let obs_owed = if session_changed {
+            self.arena
+                .observations
+                .forget_keyboard_readings(&self.arena.readers.observed, |o| o.is_none())
+        } else {
+            false
+        };
+        let rect = session_keyboard_rect(
+            keyboard,
+            (
+                self.arena.env().viewport_width,
+                self.arena.env().viewport_height,
+            ),
+        );
+        let env_owed = self.replace_env(self.arena.env().with_keyboard_inset(rect))?;
+        let blocks_owed = self.imply_blocks();
+        if blocks_owed {
+            self.arena.observations.invalidate_band(None);
+        }
+        Ok(obs_owed || env_owed || blocks_owed)
     }
 
     /// Set the keyboard policy, the first root's `interactive-widget`, or
@@ -723,7 +815,11 @@ impl Kernel {
         for (&slot, (cleared, laid)) in owners.iter().zip(before) {
             owed |= self.laid_again(slot, cleared, laid);
         }
-        owed
+        let blocks_owed = self.imply_blocks();
+        if blocks_owed {
+            self.arena.observations.invalidate_band(None);
+        }
+        owed || blocks_owed
     }
 
     /// The width and height of `slot`'s owner view: on each axis the length
@@ -764,7 +860,9 @@ impl Kernel {
             return false;
         }
         self.arena.observations.invalidate_band(Some(slot));
-        super::block::clearance(&self.arena, slot) != cleared || now.2 != laid.2 || self.band_read()
+        super::block::clearance(&self.arena, slot) != cleared
+            || now.2 != laid.2
+            || self.band_read(Some(slot))
     }
 }
 

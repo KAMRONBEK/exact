@@ -5,7 +5,7 @@
 use super::*;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum PaintHit {
+pub(crate) enum PaintHit {
     Published,
     /// Front-to-back painted hit test including the page behind an open modal
     /// box, for validating an addressed outside tap over a painted select list.
@@ -28,6 +28,25 @@ impl<D: DataSource> Presenter<D> {
     /// center, else the point of its box nearest the center that does — or
     /// refused; one without never presses a control inside it.
     pub fn tap_at(&mut self, id: ViewId, at: Option<(f32, f32)>) -> Result<String, String> {
+        self.with_pointer(pointer::HOST_POINTER_KIND, |p| p.tap_as(id, at, true))
+    }
+
+    pub(super) fn tap_as(
+        &mut self,
+        id: ViewId,
+        at: Option<(f32, f32)>,
+        ptr: bool,
+    ) -> Result<String, String> {
+        self.advance_overdue(self.host.now());
+        self.defer_role_recovery(|p| p.tap_as_inner(id, at, ptr))
+    }
+
+    fn tap_as_inner(
+        &mut self,
+        id: ViewId,
+        at: Option<(f32, f32)>,
+        ptr: bool,
+    ) -> Result<String, String> {
         self.boxes();
         self.touched();
         // A painted select list takes the tap before its holder can; visible
@@ -35,6 +54,10 @@ impl<D: DataSource> Presenter<D> {
         // geometry, then verify the option is still live and enabled.
         let live_menu = self.live_painted_menu();
         let shown_menu = live_menu.and_then(|_| self.shown_painted_menu());
+        let stale_menu = live_menu
+            .is_none()
+            .then(|| self.stale_painted_menu())
+            .flatten();
         if let Some(menu) = &shown_menu {
             if at.is_none() {
                 if let Some((row, &(opt_view, opt_key))) = menu
@@ -62,7 +85,21 @@ impl<D: DataSource> Presenter<D> {
                         Self::witness_menu_row_at(menu, px, py),
                         Some((opt_view, opt_key))
                     );
-                    self.set_control_value(menu.select, &choice.value)?;
+                    if let Some(cover) = self.box_above(self.top.menu_serial, px, py) {
+                        return Err(format!(
+                            "view {id} is covered by view {cover}, opened above the open select list (view {})",
+                            menu.select
+                        ));
+                    }
+                    self.alert_close_hints(Some(menu.select), 0, self.host.now());
+                    if let Some(live) = self
+                        .live_painted_menu()
+                        .filter(|&s| s == menu.select)
+                        .and_then(|s| self.live_menu_choice(s, opt_view, opt_key))
+                        .filter(|c| !c.disabled)
+                    {
+                        self.set_control_value(menu.select, &live.value)?;
+                    }
                     return Ok(format!(
                         "{{\"tapped\":{id},\"at\":[{},{}]}}",
                         num(r2(px)),
@@ -71,16 +108,36 @@ impl<D: DataSource> Presenter<D> {
                 }
             }
         }
+        let svg_overflow = self
+            .host
+            .kernel()
+            .node(id)
+            .is_some_and(|n| super::svg_hit::svg_overflows(&n));
         if live_menu.is_none() {
             // An open surface of the top layer takes the tap: its own row is
-            // chosen, and the page under it is inert.
-            if let Some(result) = self.surface_tap(id) {
+            // chosen, and the page under it is inert. A point names one in
+            // the row's box there.
+            let row = self.surface_row_box(id);
+            let named = row.or_else(|| self.box_of(id).map(|b| b.rect));
+            let aim = match (at, named) {
+                (Some(at), Some(rect)) => Some(tap_point_in_box(
+                    id,
+                    at,
+                    rect,
+                    row.is_none() && svg_overflow,
+                )?),
+                (Some(_), None) if self.top.open.is_some() => {
+                    return Err(format!("no view {id} on screen"));
+                }
+                _ => None,
+            };
+            if let Some(result) = self.surface_tap(id, aim, ptr) {
                 return result;
             }
         }
         // What a shell's bar stands for is chosen in the bar: the page
         // holds no box for it.
-        if let Some(result) = self.bar_tap(id) {
+        if let Some(result) = self.bar_tap(id, ptr) {
             return result;
         }
         if (live_menu.is_none() && !self.alert_allows(id))
@@ -107,7 +164,16 @@ impl<D: DataSource> Presenter<D> {
         // point inside an ancestor of the select still reaches the panel.
         let menu_cover = shown_menu
             .as_ref()
-            .filter(|menu| at.is_none() || !(id == menu.select || self.is_inside(menu.select, id)))
+            .filter(|menu| {
+                !self.hint_holds_above(id, self.top.menu_serial)
+                    && (at.is_none() || !(id == menu.select || self.is_inside(menu.select, id)))
+            })
+            .or_else(|| {
+                stale_menu.as_ref().filter(|menu| {
+                    !self.hint_holds_above(id, menu.serial)
+                        && (at.is_none() || !(id == menu.select || self.is_inside(menu.select, id)))
+                })
+            })
             .map(|menu| menu.rect);
         let inline_frags = if at.is_none() {
             self.inline_fragment_boxes(id)
@@ -115,7 +181,7 @@ impl<D: DataSource> Presenter<D> {
             Vec::new()
         };
         let (mut x, mut y) = match at {
-            Some(at) => tap_point_in_box(id, at, b.rect)?,
+            Some(at) => tap_point_in_box(id, at, b.rect, svg_overflow)?,
             None => self.default_target_point(id, &b, &inline_frags, mode, menu_cover),
         };
         if !self.lands_in(id, x, y, mode, menu_cover) {
@@ -180,28 +246,50 @@ impl<D: DataSource> Presenter<D> {
             ));
         }
         if let Some(select) = live_menu {
-            let tapped = if at.is_some() {
-                let choice = shown_menu
-                    .as_ref()
-                    .and_then(|menu| self.menu_choice_in(menu, x, y));
-                self.menu_press(choice).unwrap_or(select)
+            let in_menu = shown_menu
+                .as_ref()
+                .is_some_and(|menu| inside(menu.rect, x, y));
+            let min_serial = if in_menu { self.top.menu_serial } else { 0 };
+            let target = if at.is_some() {
+                (!in_menu || self.alert_above_surface())
+                    .then(|| self.hint_hit_at(x, y))
+                    .flatten()
             } else {
-                debug_assert!(shown_menu
-                    .as_ref()
-                    .is_none_or(|menu| !inside(menu.rect, x, y)));
-                self.close_menu();
-                id
+                Some(id)
             };
-            return Ok(format!(
-                "{{\"tapped\":{tapped},\"at\":[{},{}]}}",
-                num(r2(x)),
-                num(r2(y))
-            ));
+            if !self.press_hint_surface(target, min_serial, !in_menu, now) {
+                let tapped = if at.is_some() {
+                    let choice = shown_menu
+                        .as_ref()
+                        .and_then(|menu| self.menu_choice_in(menu, x, y));
+                    self.menu_press(choice).unwrap_or(select)
+                } else {
+                    debug_assert!(shown_menu
+                        .as_ref()
+                        .is_none_or(|menu| !inside(menu.rect, x, y)));
+                    self.close_menu();
+                    self.alert_close_hints(None, 0, now);
+                    id
+                };
+                return Ok(format!(
+                    "{{\"tapped\":{tapped},\"at\":[{},{}]}}",
+                    num(r2(x)),
+                    num(r2(y))
+                ));
+            }
+        } else if let Some(stale) = &stale_menu {
+            if inside(stale.rect, x, y) && self.box_above(stale.serial, x, y).is_none() {
+                return Ok(format!(
+                    "{{\"tapped\":{id},\"at\":[{},{}]}}",
+                    num(r2(x)),
+                    num(r2(y))
+                ));
+            }
         }
         // Landing outside an open popover dismisses it first, as a person's
-        // press there does (HTML's light dismiss); the press goes on.
-        if !self.alerts.is_empty() && !self.alert_inert() {
-            self.alert_pointer(x, y, now);
+        // completed tap there does (HTML's light dismiss); the press goes on.
+        if self.dismissible_alert().is_some_and(|a| !a.modal) {
+            self.alert_light_dismiss_at(x, y, now);
         }
         let mark = self.hatch_pointer_mark(crate::hatches::Phase::Down, x, y);
         // The pointer's `pointerdown` and `pointerup` there before the press,
@@ -234,14 +322,14 @@ impl<D: DataSource> Presenter<D> {
                 num(r2(y))
             ));
         }
-        let had_contact = self.contact_position().is_some();
-        let activated = self.press_at(x, y, now);
+        let had_contact = self.contact_position().is_some() || self.pointer_held.is_some();
+        let sample = ptr.then_some(((x, y), (1, self.pointer_kind().label())));
+        let activated = self.with_press(sample, |p| p.press_at_after_down(x, y, now, None));
         self.hatch_tapped(mark, x, y);
-        if had_contact
-            && self.contact_position().is_none()
-            && self.agent_contact.take_held().is_some()
-        {
-            self.pointer_released();
+        if had_contact && self.contact_position().is_none() && self.pointer_held.is_none() {
+            if let Some((_, _, kind)) = self.agent_contact.take_held() {
+                self.buttons_released(kind.press_bit());
+            }
         }
         if actual.is_some() && activated.is_none() {
             return Err(format!("view {id} did not accept activation"));
@@ -306,6 +394,25 @@ impl<D: DataSource> Presenter<D> {
                 }
             }
             return inline_frags[0].1;
+        }
+        if self
+            .host
+            .kernel()
+            .node(id)
+            .is_some_and(|n| n.node_type.is_svg_element())
+        {
+            let (vw, vh) = self.viewport;
+            let in_vp = |x: f32, y: f32| x >= 0. && y >= 0. && x < vw && y < vh;
+            let (cx, cy) = b.center();
+            if in_vp(cx, cy) && self.lands_in(id, cx, cy, mode, cover) {
+                return (cx, cy);
+            }
+            for (px, py) in aim_points(b.rect, (cx, cy)) {
+                if in_vp(px, py) && b.contains(px, py) && self.lands_in(id, px, py, mode, cover) {
+                    return (px, py);
+                }
+            }
+            return (cx, cy);
         }
         crate::paint::tap_point(self.host.kernel(), b).unwrap_or_else(|| b.center())
     }
@@ -403,7 +510,7 @@ impl<D: DataSource> Presenter<D> {
         self.input_live(key)
             && self.host.kernel().node_by_key(key).is_some_and(|node| {
                 self.focus_refusal(node.id).is_none()
-                    && crate::paint::paints(self.host.kernel(), node.id, None)
+                    && self.host.paints(node.id)
                     && node.computed_row(exact_kernel::StyleId::PointerEvents, |s| s.pointer_events)
                         != exact_kernel::PointerEvents::None
                     // While a frame is submitted, `boxes` are the acknowledged
@@ -483,7 +590,7 @@ impl<D: DataSource> Presenter<D> {
     /// checkbox, radio, switch, select, file input or range toggles, opens or
     /// moves), a text field (it takes the focus and the caret) or a canvas
     /// that wants input.
-    fn takes_press(&self, id: ViewId) -> bool {
+    pub(super) fn takes_press(&self, id: ViewId) -> bool {
         let Some(node) = self.host.kernel().node(id) else {
             return false;
         };
@@ -519,7 +626,7 @@ impl<D: DataSource> Presenter<D> {
             .kernel()
             .node(hit)
             .is_some_and(|n| n.node_type == NodeType::Text);
-        if text && self.run_link(hit, x, y).is_some() {
+        if text && self.run_link_with(hit, x, y, mode).is_some() {
             return Some(Reach::Link(hit));
         }
         let mut at = Some(hit);
@@ -634,8 +741,12 @@ fn tap_point_in_box(
     id: ViewId,
     (x, y): (f32, f32),
     (left, top, width, height): (f32, f32, f32, f32),
+    allow_overflow: bool,
 ) -> Result<(f32, f32), String> {
-    if x.is_finite() && y.is_finite() && x >= 0. && y >= 0. && x < width && y < height {
+    if x.is_finite()
+        && y.is_finite()
+        && (allow_overflow || (x >= 0. && y >= 0. && x < width && y < height))
+    {
         return Ok((left + x, top + y));
     }
     Err(format!(

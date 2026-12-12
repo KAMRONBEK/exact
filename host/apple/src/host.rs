@@ -52,6 +52,9 @@ pub use content_region_host::LinkedRegions;
 mod control_text_tests;
 #[path = "covers.rs"]
 mod covers;
+#[cfg(test)]
+#[path = "env_roles_tests.rs"]
+mod env_roles_tests;
 #[path = "first_frame.rs"]
 mod first_frame;
 #[cfg(test)]
@@ -87,7 +90,7 @@ mod root_tabs;
 #[cfg(test)]
 #[path = "root_tabs_tests.rs"]
 mod root_tabs_tests;
-use paragraph::props_for;
+use paragraph::{fit_scale, handler_name, props_for};
 #[path = "forma.rs"]
 mod forma;
 #[path = "persistence.rs"]
@@ -140,6 +143,8 @@ use layout::{published_content_box, scroll_overflow::content_extent};
 mod reach;
 #[path = "resize.rs"]
 mod resize;
+#[path = "restate.rs"]
+mod restate;
 #[path = "scale.rs"]
 mod scale;
 #[path = "share_in.rs"]
@@ -158,7 +163,7 @@ mod storage_tests;
 #[path = "svg.rs"]
 pub(crate) mod svg;
 #[path = "svg_lower.rs"]
-mod svg_lower;
+pub(crate) mod svg_lower;
 #[cfg(test)]
 #[path = "svg_tests.rs"]
 mod svg_tests;
@@ -192,8 +197,9 @@ pub enum HostError {
     /// The plan uses capabilities this archive doesn't link, by name
     /// (LLP 1047.001 D5): `Unlinked("grouped_lists")`.
     Unlinked(String),
-    /// The plan runs a command this host does not support (LLP 1010 §6.5).
-    Unsupported(&'static str),
+    /// The plan runs a command or binds a prop no Apple host supports (LLP
+    /// 1010 §6.5; LLP 1166.001 D3).
+    Unsupported(String),
     RuntimeIdExhausted,
 }
 
@@ -214,7 +220,6 @@ pub(crate) struct Mirror {
     children: Box<[ViewId]>,
     frame: Option<(f32, f32, f32, f32)>,
     content: Option<(f32, f32, f32, f32)>,
-    fit_height: Option<f32>,
     flow: Box<[exact_kernel::FlowShape]>,
     /// Boxed: only a text field has one, and inline it was a quarter of the mirror.
     field_content: Option<Box<crate::batch::ContentBox>>,
@@ -223,6 +228,7 @@ pub(crate) struct Mirror {
     /// Whether the block is the kernel's (a popover's, the viewport): a
     /// host that gives the popover its own is sent the used size again.
     implied: bool,
+    overflow_transform: bool,
 }
 
 /// What a source's `captureCanvas` is answered with where canvases are not
@@ -274,7 +280,12 @@ pub struct Host<D: DataSource> {
     /// This session's display scale for Canvas 2D (LLP 1056 D4).
     canvas_scale: f64,
     dirty_paragraphs: BTreeSet<ViewId>,
+    /// Views rebound to another list item in this commit (`renew.rs`, LLP 1078),
+    /// shared with [`crate::measure::CallbackMeasurer`] so layout measurement
+    /// discards retained reader geometry before framing the replacement item.
+    pub(crate) renewed_measures: Option<std::rc::Rc<std::cell::RefCell<IdSet<ViewId>>>>,
     pending_layout: IdSet<NodeKey>,
+    pending_restyle: IdSet<NodeKey>,
     layout_withheld: bool,
     /// A layout failed or a commit's did not run: `inert_layout` lays out.
     layout_owed: bool,
@@ -282,15 +293,15 @@ pub struct Host<D: DataSource> {
     /// ([`Host::advanced`]), a list's feedback, an event's action. Any other
     /// entry changes what layout reads besides the tree.
     inert_entry: bool,
-    /// Routes whose `navigationDetent` names `fit-content` (LLP 1075.003
-    /// §9.11), each with its width, resolved padding, border and bottom cover when last measured.
-    fit_routes: Vec<(ViewId, Option<[f32; 10]>)>,
-    /// Multi-sample fitted transactions in progress under the owner layout (LLP 1123 D7).
+    /// Multi-sample fitted transactions in progress (LLP 1123 D7).
     pub(super) fit_states: IdMap<ViewId, exact_kernel::FitState>,
     /// Readers' inputs carried from each finished fitted transaction for `Kernel::adopt_fit` (D7).
     pub(super) fit_carries: IdMap<ViewId, exact_kernel::FitCarry>,
     /// Each sticky node's constraint as the presenter last heard it (LLP 1083).
     stickies: IdMap<ViewId, exact_kernel::StickyConstraint>,
+    /// Each `position: fixed` node's containing block, parent and hidden state as last published
+    /// (LLP 1083.001 D4), so a same-size block or containing-block change refreshes `fixedHost`.
+    fixed_nodes: IdMap<NodeKey, layout::closed::FixedState>,
     reach_sent: reach::ReachSent,
     /// The scrollers scroll and view timelines read (LLP 1057.003 D5).
     timeline_scrolls: timeline_scroll::TimelineScrolls,
@@ -360,11 +371,13 @@ pub struct Host<D: DataSource> {
     data_activated: bool,
     /// The source's activation, run ahead of `activate_data` by `prepare_data`.
     source_prepared: Option<Result<(), String>>,
+    source_held_for_activation: bool,
     /// The data source's last activation failed: nothing activates it again
     /// for this runner.
     pub(crate) activation_failed: bool,
     store_refresh_pending: bool,
     store_activation_pending: bool,
+    pre_activation_store_read: bool,
     store_retry_names: Vec<String>,
     /// The session's wake (`listen`), which a pending activation leaves with the data source.
     preload_wake: exact_runner::PreloadWake,
@@ -376,6 +389,7 @@ pub struct Host<D: DataSource> {
     finished_deadline: Option<Option<f64>>,
     quiet_collection: Option<([u64; 8], String, Option<Vec<u8>>)>,
     resize_pending: bool,
+    pub(crate) in_resize: std::rc::Rc<std::cell::Cell<bool>>,
     #[cfg(test)]
     finish_passes: usize,
     #[cfg(test)]
@@ -524,6 +538,7 @@ impl<D: DataSource> Host<D> {
             None,
             links,
             font_hook,
+            None,
             prepare,
         )
     }
@@ -548,6 +563,7 @@ impl<D: DataSource> Host<D> {
         previous: Option<&Self>,
         links: crate::link::Links<D>,
         font_hook: Option<(crate::measure::FontsFn, *mut std::ffi::c_void)>,
+        asset_root: Option<&std::path::Path>,
         prepare: impl FnOnce(&mut Runner<D>) -> Result<(), HostError>,
     ) -> Result<(Host<D>, String), HostError> {
         if let Some(json) = compat {
@@ -559,11 +575,7 @@ impl<D: DataSource> Host<D> {
             }
         }
         let entry_meta = match &plan_bytes {
-            PlanBytes::Entry(_, _, props, configuration)
-                if props.is_some() || configuration.is_some() =>
-            {
-                Some((*props, *configuration))
-            }
+            PlanBytes::Entry(_, _, p, c) if p.is_some() || c.is_some() => Some((*p, *c)),
             _ => None,
         };
         let plan = plan_bytes.decode().map_err(HostError::Plan)?;
@@ -574,20 +586,14 @@ impl<D: DataSource> Host<D> {
             )
             .map_err(HostError::Delivery)?;
         }
-        let entry_props = match entry_meta {
-            Some((props, configuration)) => {
-                Some(snapshot::slots(&plan, props, configuration).map_err(HostError::Layout)?)
-            }
-            None => None,
-        };
+        let entry_props = entry_meta
+            .map(|(props, configuration)| snapshot::slots(&plan, props, configuration))
+            .transpose()
+            .map_err(HostError::Layout)?;
         let carried = entry_props.as_ref().or(carried);
-        // Before anything is built from it (LLP 1047.001 D5; LLP 1010 §6.5).
-        if exact_runner::uses::runs_document_scroll_by(&plan) {
-            return Err(HostError::Unsupported(
-                "`scrollBy(x, y)` is unavailable on Apple hosts",
-            ));
-        }
-        if let Some(names) = crate::link::missing(&plan, crate::link::linked()) {
+        // Before anything is built from it (LLP 1047.001 D5; LLP 1010 §6.5; LLP 1069.011.001 D8; LLP 1166.001 D3).
+        crate::link::check_supported(&plan)?;
+        if let Some(names) = crate::link::missing_in(&plan, crate::link::linked(), asset_root) {
             return Err(HostError::Unlinked(names));
         }
         // This archive links its grammars; every public boot links all (LLP 1047.001 D3; 1053.000 §2).
@@ -618,6 +624,7 @@ impl<D: DataSource> Host<D> {
             data.configure_secrets(shared)
                 .map_err(|error| HostError::Layout(format!("shared secrets: {error:?}")))?;
         }
+        let runner_viewport = layout.runner_viewport(viewport)?;
         // A display presents its pictures: `presented` waits for the first's.
         let was = exact_runner::page::set_awaits_present(start_on_frame);
         let platform = if cfg!(target_os = "macos") {
@@ -629,15 +636,13 @@ impl<D: DataSource> Host<D> {
         } else {
             exact_runner::page::Platform::Ios
         };
+        // The boot sends the window archive, empty or not, exactly when the plan
+        // declares `persist window`: its absence tells Swift that the window keeps
+        // no state (`finishWindowState`, LLP 1018 D2).
         let window_state_changed = plan
             .slots
             .iter()
-            .any(|row| row.persist == exact_plan::PersistScope::Window)
-            || carried.is_some_and(|c| {
-                c.store
-                    .iter()
-                    .any(|(k, _)| k.starts_with(exact_runner::Store::WINDOW_STATE))
-            });
+            .any(|row| row.persist == exact_plan::PersistScope::Window);
         let runner = platform.boot(|| {
             Runner::boot_with_delivery_linked(
                 links.runner,
@@ -648,12 +653,13 @@ impl<D: DataSource> Host<D> {
                 carried,
                 snapshot,
                 facts,
-                viewport,
+                runner_viewport,
                 launch,
             )
         });
         exact_runner::page::set_awaits_present(was);
         let mut runner = runner.map_err(HostError::Runner)?;
+        runner.set_module_target(apple_module_target(std::env::consts::OS));
         runner.set_install_id(crate::bundle_install_id());
         runner.mark_inputs(layout.mark_inputs);
         runner.read_only_store(crate::watch_sync::read_only_names());
@@ -672,6 +678,9 @@ impl<D: DataSource> Host<D> {
         if let Some(compat) = compat {
             runner.place_controls(compat);
         }
+        // Install fonts, control text and any boot-time runner mode (such as
+        // holding modules) before the region's activation action or first layout.
+        prepare(&mut runner)?;
         if let Some(action) = region.and_then(|r| r.activate) {
             runner.act(action, Vec::new()).map_err(HostError::Runner)?;
         }
@@ -679,8 +688,6 @@ impl<D: DataSource> Host<D> {
             .regions
             .boot(runner.kernel_mut(), region, native)
             .map_err(HostError::Layout)?;
-        // Install the candidate catalog before first text measurement.
-        prepare(&mut runner)?;
         let font_hook =
             font_hook.map(|(callback, ctx)| (callback, ctx, runner.runtime_font_count()));
         let has_heads = runner
@@ -725,13 +732,14 @@ impl<D: DataSource> Host<D> {
             canvas_scale: layout.canvas_scale.unwrap_or(canvas2d::DEFAULT_SCALE),
             dirty_paragraphs: BTreeSet::new(),
             pending_layout: IdSet::default(),
+            pending_restyle: IdSet::default(),
             layout_withheld: false,
             layout_owed: false,
             inert_entry: false,
-            fit_routes: Vec::new(),
             fit_states: IdMap::default(),
             fit_carries: IdMap::default(),
             stickies: IdMap::default(),
+            fixed_nodes: IdMap::default(),
             reach_sent: Default::default(),
             timeline_scrolls: Default::default(),
             fragments: IdMap::default(),
@@ -784,9 +792,11 @@ impl<D: DataSource> Host<D> {
             now_ms: 0.0,
             data_activated: false,
             source_prepared: None,
+            source_held_for_activation: false,
             activation_failed: false,
             store_refresh_pending,
             store_activation_pending: false,
+            pre_activation_store_read: false,
             store_retry_names: Vec::new(),
             preload_wake: Default::default(),
             doc_watch: None,
@@ -794,6 +804,7 @@ impl<D: DataSource> Host<D> {
             finished_deadline: None,
             quiet_collection: None,
             resize_pending: false,
+            in_resize: Default::default(),
             #[cfg(test)]
             finish_passes: 0,
             #[cfg(test)]
@@ -814,6 +825,7 @@ impl<D: DataSource> Host<D> {
             holds_told: Default::default(),
             closed: Default::default(),
             declared_told: Vec::new(),
+            renewed_measures: None,
         };
         let mut batch = Batch::new();
         host.native_prepare_candidate().map_err(HostError::Layout)?;
@@ -869,6 +881,9 @@ impl<D: DataSource> Host<D> {
         if let Some(old) = previous {
             host.finish_replaced_motion(old, &order, &mut batch);
         }
+        host.runner.set_inline_geometry(Some(std::rc::Rc::new(
+            crate::geometry::InlineGeometry::kernel_only(host.in_resize.clone()),
+        )));
         let (mut batch, _) = host.resize_rounds(batch, None);
         host.state_onto(&mut batch);
         let batch = host.write(batch, None);
@@ -949,7 +964,7 @@ impl<D: DataSource> Host<D> {
         let picked = op.as_deref() == Some("pickedPath");
         exact_runner::agent::answer(&mut self.runner, request).map(|(reply, _)| {
             if picked {
-                crate::picker::with_files(reply)
+                crate::picker::with_files_for(self.runner.data_ref().app_id(), reply)
             } else {
                 reply
             }
@@ -1006,7 +1021,12 @@ impl<D: DataSource> Host<D> {
         crate::picker::empty_fresh_tree(source.app_id(), source.grants())?;
         // What `app:/` names for the picker and an image's source (LLP
         // 1069.002 D4, D7); the last launch's picks go.
-        crate::picker::set_roots(data.clone(), cache.clone(), temporary.clone());
+        crate::picker::set_roots_for(
+            source.app_id(),
+            data.clone(),
+            cache.clone(),
+            temporary.clone(),
+        );
         source.configure_storage(data, cache, temporary)
     }
 
@@ -1176,62 +1196,15 @@ impl<D: DataSource> Host<D> {
         {
             self.last_event = Some(event.clone());
         }
-        self.now_ms = now_ms.max(self.now_ms);
-        // At the event's time: an action's `performanceNow()` is the host's (LLP 1096 D3).
-        let a = self.runner.dispatch_at(view, event, self.now_ms);
+        let now = match self.advance_clock(now_ms) {
+            Ok(now) => now,
+            Err(batch) => return batch,
+        };
+        let is_cancel = matches!(event.bare(), Event::Cancel);
+        let a = self.runner.dispatch_at(view, event, now);
+        let strip_prevent = is_cancel && self.runner.take_arrival_prevented() != Some(true);
         let error = a.error.map(|e| format!("{e:?}"));
-        self.in_inert_entry(|host| host.commit(&a.receipts, error))
-    }
-
-    /// The platform's own Back from visit `id` (LLP 1115 D5), at `now_ms`.
-    pub fn host_back(&mut self, id: u64, now_ms: f64) -> String {
-        self.own_navigation(now_ms, |runner| runner.host_back(id))
-    }
-
-    /// Return to the visit selected in the platform's Back-history menu.
-    pub fn host_back_to(&mut self, source: u64, destination: u64, now_ms: f64) -> String {
-        self.own_navigation(now_ms, |runner| runner.host_back_to(source, destination))
-    }
-
-    /// Make `location` a rooted window's only visit (LLP 1030.004 D2).
-    pub fn host_root(&mut self, location: &str, now_ms: f64) -> String {
-        self.own_navigation(now_ms, |runner| runner.host_root(location))
-    }
-
-    /// Follow a declared route without an authored navigate handler.
-    pub fn host_go(&mut self, location: &str, now_ms: f64) -> String {
-        self.own_navigation(now_ms, |runner| runner.host_go(location))
-    }
-
-    /// Native Forward through the root's handler or the runner's own `go`.
-    pub fn host_forward(&mut self, root: ViewId, now_ms: f64) -> String {
-        self.now_ms = now_ms.max(self.now_ms);
-        let a = self.runner.host_navigation_at(
-            exact_runner::runner::NativeNavigation::Forward(root),
-            self.now_ms,
-        );
-        self.commit(&a.receipts, a.error.map(|e| format!("{e:?}")))
-    }
-
-    /// Advance the clock to `now_ms` and run `navigate` on the runner, as one
-    /// batch.
-    pub(crate) fn own_navigation(
-        &mut self,
-        now_ms: f64,
-        navigate: impl FnOnce(&mut Runner<D>) -> Result<Option<CommitReceipt>, RunnerError>,
-    ) -> String {
-        let mut a = self.runner.advance_timed(now_ms.max(self.now_ms));
-        self.now_ms = a.now_ms.max(self.now_ms);
-        if a.error.is_none() {
-            match navigate(&mut self.runner) {
-                Ok(receipt) => a.receipts.extend(receipt.map(|receipt| Timed {
-                    at_ms: self.now_ms,
-                    receipt,
-                })),
-                Err(e) => a.error = Some(e),
-            }
-        }
-        self.commit(&a.receipts, a.error.map(|e| format!("{e:?}")))
+        self.in_inert_entry(|h| h.commit_event(&a.receipts, error, strip_prevent, a.needs_apply))
     }
 
     /// [`Host::dispatch_at`] at the clock's last value.
@@ -1244,7 +1217,7 @@ impl<D: DataSource> Host<D> {
     /// A timer's refusal stops the clock there: the commits before it are in
     /// the batch, the refusal in `error`, and `clock` says where the runner stands.
     pub fn advance(&mut self, now_ms: f64) -> String {
-        if self.engine.starts_on_frame() {
+        if self.engine.starts_on_frame() && now_ms.is_finite() {
             self.now_ms = now_ms.max(self.now_ms);
         }
         let a = self.runner.advance_timed(now_ms);
@@ -1266,16 +1239,7 @@ impl<D: DataSource> Host<D> {
     }
 
     fn advanced(&mut self, a: exact_runner::Advanced) -> String {
-        // A frame task puts the runner at the display's target; with the
-        // first-frame rule the host's clock stays the wall's (LLP 1003.001 D5).
-        if !self.engine.starts_on_frame() {
-            self.now_ms = a.now_ms.max(self.now_ms);
-        }
-        if let Some(canvas) = self.turn.canvas {
-            (canvas.frame)(self);
-        }
-        let error = a.error.map(|e| format!("{e:?}"));
-        self.in_inert_entry(|host| host.commit(&a.receipts, error))
+        self.finish_advanced(a)
     }
 
     /// The viewport changed: lay out again; the batch carries the frames
@@ -1483,17 +1447,27 @@ fn kind_for(node: &NodeRef<'_>) -> &'static str {
     }
 }
 
-/// @ref LLP 1116.001 D1.4 — Swift's run-size multiplier for a fitted paragraph; none at full size.
-pub(super) fn fit_scale(node: &NodeRef<'_>) -> Option<String> {
-    let scale = node.fit_scale();
-    (node.node_type == NodeType::Text && scale != 1.0).then(|| style::num(scale))
+/// Module-seam target name for an Apple host build OS (`set_module_target`).
+fn apple_module_target(os: &str) -> &'static str {
+    match os {
+        "macos" => "macos",
+        "tvos" => "tvos",
+        "watchos" => "watchos",
+        "visionos" => "visionos",
+        _ => "ios",
+    }
 }
 
-fn handler_name(e: EventKind) -> Option<&'static str> {
-    match e {
-        // The runner raises these itself, after collection feedback and
-        // after layout: nothing for the presenter to listen for.
-        EventKind::Reachstart | EventKind::Reachend | EventKind::Resize => None,
-        _ => Some(e.name()),
+#[cfg(test)]
+mod apple_target_tests {
+    use super::apple_module_target;
+
+    #[test]
+    fn apple_module_target_names_each_apple_os() {
+        assert_eq!(apple_module_target("macos"), "macos");
+        assert_eq!(apple_module_target("ios"), "ios");
+        assert_eq!(apple_module_target("tvos"), "tvos");
+        assert_eq!(apple_module_target("watchos"), "watchos");
+        assert_eq!(apple_module_target("visionos"), "visionos");
     }
 }

@@ -95,6 +95,7 @@ impl Kernel {
         // Sticky for layout: a popover's platform start's sticky is not.
         if crate::style::top_layer::layout_position(arena, slot) != PositionType::Sticky
             || crate::fragment::in_flow(arena, slot)
+            || super::bar::edge(arena, slot).is_some()
         {
             return None;
         }
@@ -143,12 +144,15 @@ impl Kernel {
         if parent == scroller && scroller != slot && scrolls(arena, scroller) {
             let l = tree.layout(arena.taffy(scroller)?);
             let (w, h) = arena.content(scroller);
-            cb[3] = cb[3].max(l.border.top + h - l.padding.bottom);
-            if arena
-                .computed_source(scroller, StyleId::Direction)
-                .direction
-                != Direction::Rtl
-            {
+            let [x_reversed, y_reversed] = arena.content_reversed(scroller);
+            if y_reversed {
+                cb[1] = cb[1].min(at(scroller)[3] - l.border.bottom - h + l.padding.top);
+            } else {
+                cb[3] = cb[3].max(l.border.top + h - l.padding.bottom);
+            }
+            if x_reversed {
+                cb[0] = cb[0].min(at(scroller)[2] - l.border.right - w + l.padding.left);
+            } else {
                 cb[2] = cb[2].max(l.border.left + w - l.padding.right);
             }
         }
@@ -156,6 +160,8 @@ impl Kernel {
         let (w, h) = (port[2] - port[0], port[3] - port[1]);
         // An inset may read the safe area where the box is (LLP 1123 D9)
         let env = &*super::owner::env_for(arena, slot, &style);
+        let dir = arena.computed_source(slot, StyleId::Direction).direction;
+        let [left, right] = style.physical(crate::style::sides::Pair::Inset, dir);
         Some(StickyConstraint {
             scroller: arena.local_id(scroller),
             natural: at(slot),
@@ -168,9 +174,9 @@ impl Kernel {
             port,
             insets: [
                 length(style.top.clone(), h, env),
-                length(style.right.clone(), w, env),
+                length(right.clone(), w, env),
                 length(style.bottom.clone(), h, env),
-                length(style.left.clone(), w, env),
+                length(left.clone(), w, env),
             ],
         })
     }

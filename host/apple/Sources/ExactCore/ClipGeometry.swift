@@ -42,7 +42,7 @@ public enum ClipGeometry {
         }
         let iw = max(0, w - e[1] - e[3]), ih = max(0, h - e[0] - e[2])
         guard iw > 0 && ih > 0 else { return nil }
-        var rx = (4..<8).map { length($0, w) }, ry = (8..<12).map { length($0, h) }
+        var rx = (4..<8).map { max(0, length($0, w)) }, ry = (8..<12).map { max(0, length($0, h)) }
         let sums = [rx[0] + rx[1], rx[3] + rx[2], ry[0] + ry[3], ry[1] + ry[2]]
         var f: CGFloat = 1
         for (sum, extent) in zip(sums, [iw, iw, ih, ih]) where sum > 0 { f = min(f, extent / sum) }
@@ -83,15 +83,21 @@ public enum ClipGeometry {
             guard v.count == 8 else { return nil }
             let cx = length(0, w), cy = length(1, h)
             func radius(_ i: Int, _ center: CGFloat, _ extent: CGFloat) -> CGFloat {
-                switch v[i * 2] {
-                case -1: return min(abs(center), abs(extent - center))
-                case -2: return max(abs(center), abs(extent - center))
-                default: return length(i, extent)
+                if v[i * 2 + 1] == 0 {
+                    if v[i * 2] == -1 { return min(abs(center), abs(extent - center)) }
+                    if v[i * 2] == -2 { return max(abs(center), abs(extent - center)) }
                 }
+                return max(0, length(i, extent))
             }
             var rx = radius(2, cx, w), ry = radius(3, cy, h)
             if shape == "circle" {
-                rx = v[4] == -1 ? min(rx, ry) : v[4] == -2 ? max(rx, ry) : length(2, hypot(w, h) / sqrt(2))
+                if v[5] == 0 && v[4] == -1 {
+                    rx = min(rx, ry)
+                } else if v[5] == 0 && v[4] == -2 {
+                    rx = max(rx, ry)
+                } else {
+                    rx = max(0, length(2, hypot(w, h) / sqrt(2)))
+                }
                 ry = rx
             }
             if rx > 0 && ry > 0 { p.addEllipse(in: CGRect(x: cx - rx, y: cy - ry, width: rx * 2, height: ry * 2)) }

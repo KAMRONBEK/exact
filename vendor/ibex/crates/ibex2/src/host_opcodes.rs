@@ -173,6 +173,9 @@ pub(crate) mod async_ops {
     pub(crate) const FS_DIGEST: u32 = 127;
     pub(crate) const FS_FLOCK: u32 = 128;
     pub(crate) const FS_UNLOCK: u32 = 129;
+    // Exact patch 63 (expo/exact#3640): stateless bounded range read.
+    // 130..=137 belong to intl_datetime.
+    pub(crate) const FS_READ_RANGE: u32 = 138;
 }
 
 pub(crate) mod sqlite_async {
@@ -345,6 +348,7 @@ pub(crate) const ALL: &[Assignment] = &[
     assignment!("fs.digest", async_ops::FS_DIGEST, Async),
     assignment!("fs.flock", async_ops::FS_FLOCK, Async),
     assignment!("fs.unlock", async_ops::FS_UNLOCK, Async),
+    assignment!("fs.readRange", async_ops::FS_READ_RANGE, Async),
     assignment!("intl.datetime.create", intl_datetime::CREATE, IntlDateTime),
     assignment!("intl.datetime.format", intl_datetime::FORMAT, IntlDateTime),
     assignment!(

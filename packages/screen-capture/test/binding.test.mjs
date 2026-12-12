@@ -25,10 +25,17 @@ test('a capture-only installation and a display-list caller both type-check', as
     await checkEntry(header + "export const all = () => captureScreens({directory:'app:/tmp'});");
     install('window-management');
     await checkEntry(header + `
-      import {getScreenDetails} from '@exact/window-management';
+      import {getWindowAtPoint} from '@exact/screen-capture';
+      import {getPointerPosition, getScreenDetails} from '@exact/window-management';
       export async function region() {
         const {currentScreen} = await getScreenDetails();
         return captureScreens({directory:'app:/tmp', screen:currentScreen, rect:{x:0,y:0,width:10,height:10}});
+      }
+      export async function step() {
+        const {screenX: x, screenY: y} = await getPointerPosition();
+        const win = await getWindowAtPoint({x, y});
+        const {captures: [shot]} = await captureScreens({directory:'app:/tmp', window:win.handle, point:{x, y}, cursor:'always'});
+        return shot.point?.x ?? 0;
       }
     `);
   } finally { rmSync(root, {recursive:true, force:true}); }

@@ -1,5 +1,4 @@
 import { glueDeclarations, glueCase, wasmSource } from './glue-fixture.mjs';
-import { EXE } from '../../../scripts/paths.mjs';
 import { hostFixtureFile as readFileSync } from './glue-fixture.mjs';
 // The document parity check (LLP 1048.000 §4): Caltrain's page as the
 // projection renders it, parsed by Chrome with JavaScript off, against the
@@ -14,9 +13,9 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { dirname, resolve } from 'node:path';
 import { open, assertWebDistApp } from '../../../scripts/agent.mjs';
-import { cdpBrowser, chromium, DESKTOP_INPUT, refuseStale, webChanges, suiteBrowser } from '../../../scripts/agent-launch.mjs';
+import { cdpBrowser, chromium, DESKTOP_INPUT, refuseStale, webChanges } from '../../../scripts/agent-launch.mjs';
 import { hermesBundle, hermesTarget, resolveApp } from '../../../scripts/app.mjs';
-import { jsTargetBuild, serveStatic, serveBuildTree } from '../serve.mjs';
+import { jsTargetBuild, serveStatic } from '../serve.mjs';
 import { withLook } from '../look.mjs';
 import { need, notApplicable } from '../../../scripts/coverage.mjs';
 import { decodePng } from '../../../scripts/png.mjs';
@@ -163,14 +162,17 @@ function differences(served, live, where = 'root', out = []) {
 
 /** Serve the rendered page for `location` beside dist/, launch Chrome, and
  * hand `drive` a way to open tabs on it; everything is torn down after. */
-async function withDocument(location, drive, { wasmAfter = null, glueAfter = null, tamper = (page) => page, origin = null, html = null, files = {}, answers = {}, requested = () => {}, hints = false, needs = [] } = {}) {
+async function withDocument(location, drive, { wasmAfter = null, glueAfter = null, docGlueAfter = null, tamper = (page) => page, origin = null, html = null, files = {}, answers = {}, requested = () => {}, hints = false, needs = [] } = {}) {
   let server = null, url = `${origin}${location}`;
   if (!origin) {
     const page = tamper(html ?? renderedPage(location));
     server = createServer(async (req, res) => {
       requested(req.url);
       if (req.url === location || req.url === '/') { res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }); res.end(page); return; }
-      if (files[req.url]) { res.writeHead(200, { 'content-type': 'text/javascript' }); res.end(files[req.url]); return; }
+      if (docGlueAfter && req.url.startsWith('/document-glue.js')) await docGlueAfter;
+      if (glueAfter && (req.url.startsWith('/glue.js') || req.url.startsWith('/document-glue.js'))) await glueAfter;
+      const fileBody = typeof files === 'function' ? files(req.url) : files[req.url];
+      if (fileBody != null) { res.writeHead(200, { 'content-type': 'text/javascript' }); res.end(fileBody); return; }
       // Another page, or a response that doesn't navigate (a 204).
       if (answers[req.url]) { const [status, body] = answers[req.url]; res.writeHead(status, { 'content-type': 'text/html; charset=utf-8' }); res.end(body); return; }
       // A slow network, where a test needs the runtime to still be loading.
@@ -261,7 +263,7 @@ browserCheck('Markdown adoption keeps every document element and later source ch
       const host = { inputReady: true, page: { adopting: new Map([[1, el]]) } }, views = new Map();
       const syncMedia = () => {}, syncMarkup = () => {}, noteFit = () => {}, noteSymbolEffect = () => {}, attach = () => {}, listView = () => {}, rowChanged = () => {};
       const collectionOp = null;
-      ${glueDeclarations(wasmSource, ['applyProps', 'loadAfterPaint'])}
+      ${glueDeclarations(wasmSource, ['applyProps', 'loadAfterPaint', 'adoptedStyleMatches'])}
       const create = op => { switch (op.op) { ${glueCase(wasmSource, 'create')} } return views.get(op.id); };
       globalThis.createMarkdown = () => create({ op: 'create', id: 1, tag: 'div', css: '', props: { markupPieces: ${JSON.stringify(pieces)} }, handlers: [] });
       globalThis.checkMarkdown = () => {
@@ -605,11 +607,242 @@ browserCheck(`interaction documents stay readable, then replay edits and actions
   }, { html, files });
 }, 60000);
 
+// LLP 1007 §4: links use the reader's URL from first paint through adoption.
+browserCheck('waiting wasm interaction documents refresh fragment and query links from location', async () => {
+  const capture = readFileSync(resolve(ROOT, 'host/web/capture.js'), 'utf8');
+  const html = `<!doctype html><meta charset="utf-8"><base href="/"><script>${capture}</script>
+    <div id="exact-root">
+      <div data-view="1">
+        <a id="help-link" href="/about#help" data-exact-href="#help">Help</a>
+        <a id="shadow-link" href="/about#help" data-exact-href="#help"><exact-shadow-label></exact-shadow-label></a>
+        <a id="tab-link" href="/about?tab=b" data-exact-href="?tab=b">Tab B</a>
+        <svg><a id="svg-link" href="#old" data-exact-href="#help"></a></svg>
+        <div style="height:2000px"></div>
+        <div id="help">Help section</div>
+        <button data-view="2" data-exact-on="press" id="wake">Wake</button>
+      </div>
+    </div>
+    <script>
+      if (!customElements.get('exact-shadow-label')) customElements.define('exact-shadow-label', class extends HTMLElement {
+        constructor() { super(); this.attachShadow({ mode: 'open' }).innerHTML = '<span id="inner" tabindex="0">Shadow Help</span>'; }
+      });
+    </script>
+    <script type="application/vnd.exact.checkpoint" data-activate="interaction" data-digest="test">{}</script>
+    <script type="module" src="./document-glue.js"></script>`;
+  const files = {
+    '/document-glue.js': readFileSync(resolve(ROOT, 'host/web/document-glue.js'), 'utf8'),
+    '/glue.js': `globalThis.__loads = (globalThis.__loads ?? 0) + 1;
+      const views = new Map([...document.querySelectorAll('[data-view]')].map(el => [Number(el.dataset.view), el]));
+      const page = exact.documentPage.connect({ views, log: () => {}, dispatch: () => {} });
+      page.hold({ ops: [{ op: 'adopt', adopted: true }] });
+      page.release(() => {});`,
+  };
+  let docHits = 0;
+  // While `document-glue.js` is still pending, clicking `#help-link` (or a shadow child inside `#shadow-link`)
+  // on `/about?agent=1` stays in-document without requesting `/about` again or dropping `?agent=1`.
+  const pendingHtml = html.replace('<script type="application/vnd.exact.checkpoint"',
+    '<script src="/glue.js?parser=1"></script><script type="application/vnd.exact.checkpoint"');
+  let releaseGlue, releaseParser;
+  const glueAfter = new Promise(resolve => { releaseGlue = resolve; });
+  const parserAfter = new Promise(resolve => { releaseParser = resolve; });
+  try {
+    await withDocument('/about?agent=1', async tab => {
+      const live = await tab(true, `Object.defineProperty(window, "navigation", { value: undefined });
+        Object.preventExtensions(history);`);
+      await live.until('!!document.getElementById("help-link") && !!customElements.get("exact-shadow-label")', 'pending document links');
+      expect(await live('!!globalThis.exact?.documentPage')).toBe(false);
+      await live.until('document.getElementById("help-link").href === location.origin + "/about?agent=1#help"', 'paint refresh with parser held');
+      expect(await live('document.readyState')).toBe('loading');
+      await live('document.getElementById("help-link").setAttribute("href", "/about#help")');
+      releaseParser();
+      await live.until('document.readyState === "interactive"', 'parsed document with glue pending');
+      expect(await live('document.getElementById("help-link").href === location.origin + "/about?agent=1#help"')).toBe(true);
+      const hitsBefore = docHits;
+      await live(`self.sameDoc = true;
+        const link = document.getElementById("help-link");
+        link.addEventListener("click", () => history.replaceState(null, "", "/about?agent=1&step=2"), { once: true });
+        link.click();`);
+      await live.until('location.hash === "#help"', 'pending fragment click');
+      expect(await live('[self.sameDoc, location.pathname + location.search + location.hash, !!globalThis.exact?.documentPage, document.getElementById("svg-link").getAttribute("href")]'))
+        .toEqual([true, '/about?agent=1&step=2#help', false, '#old']);
+      expect(docHits).toBe(hitsBefore);
+      await live('history.back()');
+      await live.until('location.hash === ""', 'back before shadow click');
+      await live('document.querySelector("#shadow-link exact-shadow-label").shadowRoot.getElementById("inner").click()');
+      await live.until('location.hash === "#help"', 'pending shadow fragment click');
+      expect(await live('[self.sameDoc, location.pathname + location.search + location.hash, !!globalThis.exact?.documentPage]'))
+        .toEqual([true, '/about?agent=1&step=2#help', false]);
+      expect(docHits).toBe(hitsBefore);
+      releaseGlue();
+      await live.until('!!globalThis.exact?.documentPage', 'document-glue handoff');
+      expect(await live('document.getElementById("tab-link").getAttribute("href")')).toBe('/about?tab=b');
+    }, {
+      html: pendingHtml, files: { ...files, '/glue.js?parser=1': '' },
+      glueAfter: parserAfter, docGlueAfter: glueAfter,
+      requested: url => { if (url.startsWith('/about')) docHits++; },
+    });
+  } finally { releaseParser(); releaseGlue(); }
+  docHits = 0;
+  await withDocument('/about?utm=x', async tab => {
+    const live = await tab(true, `Object.defineProperty(window, 'navigation', { value: undefined });
+      self.pushes = 0;
+      const push = History.prototype.pushState;
+      History.prototype.pushState = function (...args) { self.pushes++; return push.apply(this, args); };
+      Object.preventExtensions(history);`);
+    await live.until('!!globalThis.exact?.documentPage', 'document entry');
+    expect(await live(`[
+      document.getElementById('help-link').href.slice(location.origin.length),
+      document.getElementById('tab-link').href.slice(location.origin.length),
+      document.getElementById('svg-link').getAttribute('href'),
+    ]`)).toEqual(['/about?utm=x#help', '/about?tab=b', '#old']);
+    const hitsBefore = docHits;
+    await live('self.sameDoc = true; document.getElementById("help-link").click()');
+    await live.until('location.hash === "#help"', 'fragment jump');
+    expect(await live('[self.sameDoc, location.pathname + location.search + location.hash, globalThis.__loads ?? 0]'))
+      .toEqual([true, '/about?utm=x#help', 0]);
+    expect(docHits).toBe(hitsBefore);
+    await live('history.back()');
+    await live.until('location.hash === ""', 'back from fragment');
+    expect(await live('[self.sameDoc, location.pathname + location.search + location.hash]'))
+      .toEqual([true, '/about?utm=x']);
+    await live('history.replaceState(null, "", "/about?q=2")');
+    expect(await live('document.getElementById("help-link").href.slice(location.origin.length)')).toBe('/about?q=2#help');
+    await live('history.pushState(null, "", "/about?q=3")');
+    expect(await live('[self.pushes, Object.hasOwn(history, "pushState"), document.getElementById("help-link").href.slice(location.origin.length)]'))
+      .toEqual([1, false, '/about?q=3#help']);
+    await live('history.back()');
+    await live.until('location.search === "?q=2"', 'popstate refresh');
+    expect(await live('document.getElementById("help-link").href.slice(location.origin.length)')).toBe('/about?q=2#help');
+    await live(`(() => {
+      const link = document.getElementById('help-link');
+      link.remove();
+      history.replaceState(null, '', '/about?next=1');
+      document.querySelector('[data-view="1"]').append(link);
+      link.click();
+    })()`);
+    await live.until('location.search === "?next=1" && location.hash === "#help"', 'reinserted fragment click');
+    expect(await live('self.sameDoc')).toBe(true);
+    await live('document.getElementById("wake").click()');
+    await live.until('!exact.documentPage.holding', 'document release');
+    expect(await live(`(() => {
+      let scans = 0;
+      const qsa = Document.prototype.querySelectorAll;
+      document.querySelectorAll = function (sel) { if (sel === 'a[data-exact-href]') scans++; return qsa.call(this, sel); };
+      try {
+        history.replaceState(null, '', '/about?after=1');
+        return [scans, location.pathname + location.search, document.getElementById('help-link').href.slice(location.origin.length)];
+      } finally { document.querySelectorAll = qsa; }
+    })()`)).toEqual([0, '/about?after=1', '/about?next=1#help']);
+  }, { html, files, requested: url => { if (url.startsWith('/about')) docHits++; } });
+  // One-sidedness: when location already matches the rendered href, document-glue writes nothing.
+  await withDocument('/about', async tab => {
+    const live = await tab(true, `self.hrefWrites = [];
+      const orig = Element.prototype.setAttribute;
+      Element.prototype.setAttribute = function (k, v) {
+        if (k === 'href' && this.localName === 'a' && this.hasAttribute('data-exact-href')) self.hrefWrites.push(v);
+        return orig.call(this, k, v);
+      };`);
+    await live.until('!!globalThis.exact?.documentPage', 'document entry at /about');
+    expect(await live('[self.hrefWrites, document.getElementById("help-link").getAttribute("href")]'))
+      .toEqual([[], '/about#help']);
+  }, { html, files });
+  // Idle pages claim the press queue before document-glue arrives. Links still need their own capture.
+  const idleHtml = `<!doctype html><meta charset="utf-8"><base href="/"><script>${capture}</script>
+    <div id="exact-root"><div data-view="1">
+      <a id="help-link" href="/about#help" data-exact-href="#help">Help</a>
+      <div style="height:2000px"></div><div id="help">Help section</div>
+    </div></div>
+    <script type="application/vnd.exact.checkpoint" data-activate="idle" data-digest="test">{}</script>
+    <script type="module" src="./glue.js"></script>`;
+  for (const useRealGlue of [true, false]) {
+    docHits = 0;
+    let docGlueRequested = false, releaseDocGlue;
+    const docGlueAfter = new Promise(resolve => { releaseDocGlue = resolve; });
+    try {
+      await withDocument('/about?agent=1', async tab => {
+        const live = await tab(true);
+        await live.until(useRealGlue ? '!!document.querySelector(\'script[src$="/document-glue.js"]\')' : 'self.__tapsTaken === true', 'idle glue evaluated');
+        const hitsBefore = docHits;
+        if (useRealGlue) {
+          expect(await live('document.getElementById("help-link").href.slice(location.origin.length)')).toBe('/about?agent=1#help');
+          await live('history.pushState(null, "", "/about?agent=1&step=2")');
+          expect(await live('document.getElementById("help-link").href.slice(location.origin.length)')).toBe('/about?agent=1&step=2#help');
+        }
+        await live('self.sameDoc = true; document.getElementById("help-link").click()');
+        await live.until('location.hash === "#help"', 'idle pending document-glue click');
+        expect(await live('[self.sameDoc, location.pathname + location.search + location.hash]'))
+          .toEqual([true, useRealGlue ? '/about?agent=1&step=2#help' : '/about?agent=1#help']);
+        expect(docHits).toBe(hitsBefore);
+        if (useRealGlue) {
+          releaseDocGlue();
+          await live.until('self.documentBooted || self.bootError', 'document boot after the early click');
+          expect(await live('[!!self.documentBooted, self.bootError ?? null]')).toEqual([true, null]);
+        } else {
+          expect(docGlueRequested).toBe(false);
+          releaseDocGlue();
+          await live('void import("./document-glue.js").then(() => { exact.documentBoot({ root: document.getElementById("exact-root") }); self.__booted = true; })');
+          await live.until('self.__booted === true', 'stub documentBoot handoff');
+        }
+      }, {
+        html: idleHtml,
+        docGlueAfter,
+        files: useRealGlue ? url => {
+          const rel = url.split('?')[0].slice(1);
+          if (!rel.endsWith('.js') || rel.includes('..')) return null;
+          const full = resolve(ROOT, 'host/web', rel);
+          if (rel === 'document-glue.js') return files['/document-glue.js'] + `
+            const boot = exact.documentBoot;
+            exact.documentBoot = options => {
+              try { const page = boot(options); self.documentBooted = true; return page; }
+              catch (error) { self.bootError = String(error); throw error; }
+            };`;
+          return existsSync(full) ? readFileSync(full, 'utf8') : null;
+        } : { '/glue.js': 'globalThis.exact?.taps?.(); self.__tapsTaken = true;', '/document-glue.js': files['/document-glue.js'] },
+        requested: url => { if (url.startsWith('/about')) docHits++; if (url.startsWith('/document-glue.js')) docGlueRequested = true; },
+      });
+    } finally { releaseDocGlue(); }
+  }
+  // The host's runtime lookup must leave an alternate with the same filename prefix alone.
+  let altWasmHits = 0;
+  const altHtml = `<!doctype html><head><meta charset="utf-8"><link rel="alternate" href="./app.wasm-guide.html"><script>${capture}</script></head>
+    <body><div id="exact-root"><p>Reading</p></div>
+    <script type="application/vnd.exact.checkpoint" data-activate="interaction" data-digest="test">{}</script></body>`;
+  await withDocument('/alt-check', async tab => {
+    const live = await tab(true);
+    await live(`new Promise(resolve => {
+      new PerformanceObserver((_, observer) => { observer.disconnect(); resolve(); })
+        .observe({ type: 'paint', buffered: true });
+    })`);
+    expect(await live('globalThis.exact?.runtime === undefined')).toBe(true);
+    expect(altWasmHits).toBe(0);
+  }, { html: altHtml, requested: url => { if (url.includes('app.wasm')) altWasmHits++; } });
+}, 60000);
+
+browserCheck('wasm capture shares the download when glue replaces exact before paint', async () => {
+  const capture = readFileSync(resolve(ROOT, 'host/web/capture.js'), 'utf8');
+  const html = `<!doctype html><script>${capture}</script>
+    <link rel="preload" href="./app.wasm?v=fixture" as="fetch" crossorigin data-wasm>
+    <p>Reading</p>
+    <script type="application/vnd.exact.checkpoint" data-activate="idle">{}</script>
+    <script>self.exact = { ...self.exact };</script>`;
+  const wasm = [];
+  await withDocument('/paint', async tab => {
+    const live = await tab(true, `const Observer = PerformanceObserver;
+      self.PerformanceObserver = class extends Observer {
+        constructor(callback) { super((entries, observer) => { callback(entries, observer); self.capturePaintRan = true; }); }
+      };`);
+    await live.until('self.capturePaintRan', 'capture after first paint');
+    expect(await live('!!self.exact.runtime')).toBe(true);
+    expect(await live('self.exact.runtime.then(response => response.text())')).toBe('fixture');
+    expect(wasm).toEqual(['/app.wasm?v=fixture']);
+  }, { html, requested: url => { if (url.startsWith('/app.wasm')) wasm.push(url); }, answers: { '/app.wasm?v=fixture': [200, 'fixture'] } });
+}, 60000);
+
 browserCheck('wasm replay retains the click count and device before and during adoption', async () => {
   const capture = readFileSync(resolve(ROOT, 'host/web/capture.js'), 'utf8');
   const html = `<!doctype html><div id="exact-root">
     <button data-view="1" data-exact-on="press">Press</button>
-    <div data-view="2" data-exact-on="press" tabindex="0">Card</div></div>
+    <div data-view="2" data-exact-on="press" tabindex="0">Card<svg><a href="#help"><text>Help</text></a></svg></div></div>
     <script type="application/vnd.exact.checkpoint" data-activate="interaction">{}</script>
     <script>${capture}</script>`;
   const files = {
@@ -625,6 +858,12 @@ browserCheck('wasm replay retains the click count and device before and during a
   };
   await withDocument('/', async tab => {
     const live = await tab(true);
+    await live(`const card = document.querySelector('[data-view="2"]');
+      const keys = ['ArrowDown', 'Tab', 'a'];
+      for (let i = 0; i < 64; i++) card.dispatchEvent(new KeyboardEvent('keydown', { key: keys[i % keys.length], bubbles: true }));
+      const link = card.querySelector('a');
+      link.addEventListener('click', event => event.preventDefault(), { once: true });
+      link.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));`);
     await live(`document.querySelector('button').dispatchEvent(new PointerEvent('click',
       { bubbles: true, detail: 2, pointerType: 'pen', clientX: 9, shiftKey: true }))`);
     await live(`document.querySelector('[data-view="2"]').dispatchEvent(new KeyboardEvent('keydown',
@@ -1060,201 +1299,3 @@ test('native button WebKit allowance ends at exactly 6.00 px', () => {
   for (const delta of ['0.00', '4.99', '5.99', '6.00']) expect(pattern.test(`(delta ${delta} px, tolerance 4 px)`)).toBe(true);
   for (const delta of ['6.01', '6.99', '7.00', '16.00']) expect(pattern.test(`(delta ${delta} px, tolerance 4 px)`)).toBe(false);
 });
-
-// These event probes need only Chrome and the production document entry.
-async function withFocusDocument(drive, {html, files = {}}) {
-  const {chromium} = await import('playwright-core');
-  const server = Bun.serve({port: 0, hostname: '127.0.0.1', fetch(req) {
-    const path = new URL(req.url).pathname;
-    return new Response(path === '/' ? html : files[path] ?? '',
-      {headers: {'content-type': path === '/' ? 'text/html' : 'text/javascript'}});
-  }});
-  let browser;
-  try {
-    browser = await suiteBrowser();
-    const page = await browser.newPage();
-    await page.goto(`http://127.0.0.1:${server.port}`);
-    const session = await page.context().newCDPSession(page);
-    const live = expression => page.evaluate(expression);
-    live.until = expression => page.waitForFunction(expression);
-    live.call = (method, params) => session.send(method, params);
-    await drive(async () => live);
-  } finally { await browser?.close(); server.stop(true); }
-}
-
-browserCheck('early focus replay stops at the inner handler for each transition', async () => {
-  const html = `<!doctype html><div id="exact-root">
-    <div data-view="1" data-exact-on="focusin focusout"><div data-view="2" data-exact-on="focusin focusout">
-    <input id="a" data-view="3"><input id="b" data-view="4"></div></div></div>
-    <script type="application/vnd.exact.checkpoint" data-activate="interaction">{}</script>
-    <script type="module" src="./document-glue.js"></script>`;
-  const files = {
-    '/document-glue.js': readFileSync(resolve(ROOT, 'host/web/document-glue.js'), 'utf8'),
-    '/glue.js': `globalThis.__events = [];
-      const views = new Map([...document.querySelectorAll('[data-view]')].map(el => {
-        el.exactHandlers = (el.dataset.exactOn ?? '').split(' '); return [Number(el.dataset.view), el];
-      }));
-      const page = exact.documentPage.connect({ views, log: console.warn,
-        dispatch: (id, kind, value, event) => { __events.push([id, kind, value]); if (id === 2 && event) event.exactStopped = true; } });
-      globalThis.__release = () => { page.hold({ops:[{op:'adopt',adopted:true}]}); page.release(() => {}); };`,
-  };
-  await withFocusDocument(async tab => {
-    const live = await tab(true);
-    await live.until('!!globalThis.exact?.documentPage', 'document entry');
-    await live("document.getElementById('a').focus(); document.getElementById('b').focus()");
-    await live.until('!!globalThis.__release', 'runtime connection');
-    await live('__release()');
-    expect(await live('__events')).toEqual([[2,46,'1:a0'],[2,47,'1:a1b'],[2,46,'1:b1a']]);
-  }, {html, files});
-}, 180000);
-
-browserCheck('Chrome orders edited focus transitions including wrapper removal during blur', async () => {
-  await withFocusDocument(async tab => {
-    const live = await tab(true);
-    await live.until('!!document.getElementById("b")', 'fields');
-    const prepare = remove => live(`(() => {
-      globalThis.heard = [];
-      const a = document.getElementById('a'), b = document.getElementById('b'), wrapper = document.getElementById('wrapper');
-      for (const el of [a,b]) for (const kind of ['change','blur','focusout','focus','focusin'])
-        el.addEventListener(kind, () => heard.push(el.id + ':' + kind));
-      wrapper.addEventListener('focusout', () => heard.push('wrapper:focusout'));
-      document.body.addEventListener('focusout', () => heard.push('body:focusout'));
-      if (${remove}) a.addEventListener('blur', () => wrapper.remove());
-      a.focus(); heard.length = 0;
-    })()`);
-    await prepare(false);
-    await live.call('Input.insertText', {text:'edited'});
-    await live("document.getElementById('b').focus()");
-    expect(await live('heard')).toEqual(['a:change','a:blur','a:focusout','wrapper:focusout','body:focusout','b:focus','b:focusin']);
-    await live("document.body.innerHTML = '<div id=wrapper><input id=a></div><input id=b>'");
-    await prepare(true);
-    await live.call('Input.insertText', {text:'edited'});
-    await live("document.getElementById('b').focus()");
-    expect(await live('heard')).toEqual(['a:change','a:blur','a:focusout','wrapper:focusout','b:focus','b:focusin']);
-  }, {html:'<!doctype html><div id="wrapper"><input id="a"></div><input id="b">'});
-}, 180000);
-
-browserCheck('Chrome runs disabling blur before the next focus', async () => {
-  await withFocusDocument(async tab => {
-    const live = await tab(true);
-    expect(await live(`(() => {
-      const a = document.getElementById('a'), b = document.getElementById('b'), heard = [];
-      let focused = true;
-      a.addEventListener('blur', () => { heard.push('blur'); focused = false; });
-      b.addEventListener('focus', () => { heard.push('focus'); focused = true; });
-      a.focus(); a.disabled = true; b.hidden = false; b.focus();
-      return [heard, focused, document.activeElement.id];
-    })()`)).toEqual([['blur', 'focus'], true, 'b']);
-  }, {html: '<!doctype html><input id="a"><input id="b" hidden>'});
-}, 180000);
-
-async function withFocusContract(target, webDist, contract, drive) {
-  const dir = mkdtempSync(resolve(tmpdir(), 'exact-compiled-focus-'));
-  try {
-    const source = resolve(dir, 'app.contract'), plan = resolve(dir, 'app.plan');
-    writeFileSync(source, contract);
-    const compiler = resolve(app.target, `debug/contract${EXE}`);
-    const built = spawnSync(compiler, ['build', source, '-o', plan], { cwd: ROOT, encoding: 'utf8' });
-    if (built.error) throw built.error;
-    if (built.status !== 0) throw new Error(built.stderr);
-    let server;
-    let options = { plan, webDist: target === 'wasm' ? resolve(webDist) : undefined };
-    if (target === 'JS') {
-      const out = resolve(dir, 'dist');
-      const build = spawnSync(process.execPath, ['host/web-js/build.mjs', 'caltrain', '--plan', plan, '--out', out, '--render', 'none'], { cwd: ROOT, encoding: 'utf8' });
-      if (build.status !== 0) throw new Error(build.stderr);
-      server = createServer((req, res) => serveBuildTree(out, req, res));
-      await new Promise(ok => server.listen(0, '127.0.0.1', ok));
-      options = { url: `http://127.0.0.1:${server.address().port}/` };
-    }
-    let s;
-    try {
-      s = await open({ host: 'web', ...options });
-      await drive(s);
-    } finally { await s?.close(); server?.close(); }
-  } finally { rmSync(dir, { recursive: true, force: true }); }
-}
-
-// Exercise compiled Contract through both runtimes; raw DOM alone misses retired listeners.
-// The wasm fixtures need an EXACT_WEB_LINK=all build for animation support.
-for (const [target, webDist] of Object.entries({ wasm: process.env.EXACT_WEB_DIST, JS: true })) {
-  const check = browserUnavailable ? need('chrome', browserUnavailable)
-    : need('fixture', webDist ? null : 'no wasm dist built with EXACT_WEB_LINK=all: name one with EXACT_WEB_DIST');
-  for (const animated of [false, true]) check(`${target} compiled focusout survives ${animated ? 'exit-animated' : 'immediate'} wrapper removal during blur`, async () => {
-    await withFocusContract(target, webDist, `keyframes leave
-  to opacity=0
-
-component App
-  state shown = true
-  state log = ""
-  action reset
-    shown = true
-    log = ""
-  action changed(value: string)
-    log = \`\${log}change;\`
-  action remove
-    log = \`\${log}blur;\`
-    shown = false
-  action heard(label: string, e: FocusEvent)
-    log = \`\${log}\${label}:\${e.target}:\${match e.relatedTarget { case some(id) => id, case none => "-" }};\`
-  view
-    column focusout=heard("outer")
-      if shown
-        for label in ["wrapper"] key=label
-          column focusout=heard(label) ${animated ? '-exact-exit-animation="leave 10s linear both"' : ""}
-            input id="a" change=changed blur=remove focusout=heard("field")
-      input id="b" focusin=heard("in")
-      button "Reset" id="reset" press=reset
-      button "Remove" id="remove" press=remove
-      text log testId="log"
-`, async s => {
-      const evaluate = s.carrier.evaluate;
-      if (animated && target === 'JS') await evaluate("(async () => { while (!globalThis.exact?.presenceLive) await new Promise(requestAnimationFrame); })()", 15000);
-      for (const mode of ['focus', 'Tab', 'teardown']) {
-        await evaluate("document.activeElement.blur(); document.getElementById('reset').click(); document.getElementById('a').focus()");
-        if (mode === 'teardown') {
-          await evaluate("document.getElementById('remove').click()");
-          expect(await evaluate("document.querySelector('[data-testid=log]').textContent.match(/blur;/g)")).toEqual(['blur;']);
-          expect(await evaluate("document.getElementById('a') === null")).toBe(true);
-          continue;
-        }
-        await s.carrier.call('Input.insertText', { text: 'edited' });
-        if (mode === 'focus') await evaluate("document.getElementById('b').focus()");
-        else {
-          await s.carrier.call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 });
-          await s.carrier.call('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 });
-        }
-        if (animated) expect(await evaluate("!!document.querySelector('[data-exiting]')")).toBe(true);
-        expect(await evaluate("document.querySelector('[data-testid=log]').textContent")).toBe('change;blur;field:a:b;wrapper:a:b;in:b:a;');
-      }
-    });
-  }, 240000);
-  for (const command of [false, true]) check(`${target} compiled flush blur precedes ${command ? 'focus command' : 'autofocus'}`, async () => {
-    await withFocusContract(target, webDist, `component App
-  state disabled = false
-  state focused = true
-  state log = ""
-  action move
-    disabled = true
-    ${command ? 'focus("b")' : ''}
-  action left
-    focused = false
-    log = \`\${log}blur;\`
-  action entered
-    focused = true
-    log = \`\${log}focus;\`
-  view
-    column
-      input id="a" disabled=disabled blur=left
-      if disabled
-        input id="b" ${command ? '' : 'autofocus'} focus=entered
-      button "Move" id="move" press=move
-      text log testId="log"
-      text \`\${focused}\` testId="focused"
-`, async s => {
-      const evaluate = s.carrier.evaluate;
-      await evaluate("document.getElementById('a').focus(); document.getElementById('move').click()");
-      expect(await evaluate("[document.querySelector('[data-testid=log]').textContent, document.querySelector('[data-testid=focused]').textContent, document.activeElement.id]")).toEqual(['blur;focus;', 'true', 'b']);
-    });
-  }, 240000);
-}

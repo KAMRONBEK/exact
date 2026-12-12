@@ -215,9 +215,15 @@ impl BackgroundImage {
         if calls.len() > MAX_LAYERS {
             return Err("at most four background layers");
         }
-        calls
+        // Every layer parses before any colour takes a slot of the wide
+        // table, which a value refused whole would hold for nothing.
+        let parsed: Vec<Parsed> = calls
             .iter()
             .map(|c| one_gradient(c))
+            .collect::<Result<_, _>>()?;
+        parsed
+            .into_iter()
+            .map(Parsed::admit)
             .collect::<Result<_, _>>()
             .map(Self)
     }
@@ -281,8 +287,104 @@ pub fn refused_function(css: &str) -> Option<&'static str> {
         .map(|(_, why)| *why)
 }
 
+/// A gradient parsed whole, its wide colours not yet interned.
+struct Parsed {
+    repeating: bool,
+    kind: GradientKind,
+    stops: Vec<WrittenStop>,
+    interpolation: Option<exact_color::Interpolation>,
+}
+
+/// A stop as written: its colour, and its position when it has one.
+struct WrittenStop {
+    color: StopColour,
+    at: Option<f32>,
+    unit: StopUnit,
+}
+
+impl Parsed {
+    /// The gradient, its wide colours interned and its positions fixed up
+    /// as CSS does (CSS Images 3 §3.5.3): with no length among them, the
+    /// first defaults to 0%, the last to 100%, a position before an earlier
+    /// one moves up to it, and the rest share their gaps evenly.
+    fn admit(self) -> Result<Gradient, &'static str> {
+        let mut stops = self
+            .stops
+            .into_iter()
+            .map(|s| {
+                Ok(Stop {
+                    color: s.color.admit()?,
+                    at: s.at.unwrap_or(0.0),
+                    unit: s.unit,
+                })
+            })
+            .collect::<Result<Vec<_>, &'static str>>()?;
+        if !stops.iter().any(|s| s.unit == StopUnit::Px) {
+            fix_up(&mut stops);
+        }
+        Ok(Gradient {
+            repeating: self.repeating,
+            kind: self.kind,
+            stops,
+            interpolation: self.interpolation,
+        })
+    }
+}
+
+/// A stop's colour, read and not yet interned.
+#[derive(Clone)]
+enum StopColour {
+    /// A colour the wide table holds no slot for.
+    Ready(ColorValue),
+    /// One it interns, and the text it was read from, whose 8-bit colour
+    /// stands for a legacy one when the table is full.
+    Wide(crate::style::wide::WideValue, String),
+}
+
+const BAD_STOP: &str = "a stop's colour is a CSS colour (hex, `rgb()`, `hsl()`, `hwb()`, a named colour, `transparent`) or `light-dark(a, b)`";
+
+impl StopColour {
+    /// A token is the colour its entry is written as (LLP 1095 D4), so
+    /// `hsl(120 0% 100%)` keeps the hue it gives a gray, as that text
+    /// written out does. A legacy colour as written (`parse_light_dark`
+    /// would take a `light-dark()` of legacy colours as their bytes, losing
+    /// a `none` or a hue) and a modern one wait to be interned; anything
+    /// else is what `parse_light_dark` reads (a role, a reference, a
+    /// profile's colour, a pair of legacy colours: none is a modern colour).
+    fn read(text: &str) -> Option<StopColour> {
+        if let Some(colour) = crate::style::theme::resolved(text, StopColour::read) {
+            return colour;
+        }
+        let wide = crate::style::wide::value;
+        if let Some(value) = wide(text, true).or_else(|| wide(text, false)) {
+            return Some(StopColour::Wide(value, text.into()));
+        }
+        ColorValue::parse_light_dark(text)
+            .or_else(|| Color::parse(text).map(ColorValue::Fixed))
+            .map(StopColour::Ready)
+    }
+
+    /// The colour, interned. A legacy one the full table refuses is its
+    /// 8-bit colour; a modern one is refused.
+    fn admit(self) -> Result<ColorValue, &'static str> {
+        match self {
+            StopColour::Ready(colour) => Ok(colour),
+            StopColour::Wide(value, text) => {
+                let legacy = value.modern == [false; 2];
+                let bytes = || {
+                    ColorValue::parse_light_dark(&text)
+                        .or_else(|| Color::parse(&text).map(ColorValue::Fixed))
+                };
+                (crate::style::wide::admit(value))
+                    .or_else(|| legacy.then(bytes).flatten())
+                    .ok_or(BAD_STOP)
+            }
+        }
+    }
+}
+
 /// One `*-gradient()` call.
-fn one_gradient(css: &str) -> Result<Gradient, &'static str> {
+fn one_gradient(css: &str) -> Result<Parsed, &'static str> {
     let css = css.trim();
     let lower = css.to_ascii_lowercase();
     for (prefix, why) in REFUSED {
@@ -325,11 +427,13 @@ fn one_gradient(css: &str) -> Result<Gradient, &'static str> {
     let conic = matches!(kind, GradientKind::Conic { .. });
     let stops = stops(&args[usize::from(first)..], conic)?;
     if matches!(kind, GradientKind::Radial { .. })
-        && stops.iter().any(|s| s.unit == StopUnit::Px && s.at < 0.0)
+        && stops
+            .iter()
+            .any(|s| s.unit == StopUnit::Px && s.at.is_some_and(|at| at < 0.0))
     {
         return Err("negative radial length stops are not implemented");
     }
-    Ok(Gradient {
+    Ok(Parsed {
         repeating: lower.starts_with("repeating-linear-gradient"),
         kind,
         stops,
@@ -848,10 +952,10 @@ fn angle(token: &str) -> Option<f32> {
     .into_iter()
     .find_map(|(unit, scale)| lower.strip_suffix(unit).map(|n| (n, scale)))
     .unwrap_or((lower.as_str(), 0.0));
-    let n = exact_num::parse_f32(number).ok()?;
+    let n = css_f32(number)?;
     // A unitless angle is only zero.
     let deg = if per_degree == 0.0 {
-        (n == 0.0).then_some(0.0)?
+        css_zero(number).then_some(0.0)?
     } else {
         n * per_degree
     };
@@ -1020,11 +1124,12 @@ fn position(words: &[&str]) -> Result<[Length; 2], &'static str> {
             "center" => (Length::Percent(50.0), true, true),
             other => {
                 let length = if let Some(p) = other.strip_suffix('%') {
-                    Length::Percent(exact_num::parse_f32(p).ok()?)
+                    Length::Percent(css_f32(p)?)
                 } else if let Some(px) = other.strip_suffix("px") {
-                    Length::Px(exact_num::parse_f32(px).ok()?)
+                    Length::Px(css_f32(px)?)
                 } else {
-                    (exact_num::parse_f32(other).ok()? == 0.0).then_some(Length::Px(0.0))?
+                    css_f32(other)?;
+                    css_zero(other).then_some(Length::Px(0.0))?
                 };
                 match length {
                     Length::Px(n) | Length::Percent(n) if !n.is_finite() => return None,
@@ -1054,18 +1159,16 @@ fn position(words: &[&str]) -> Result<[Length; 2], &'static str> {
     }
 }
 
-/// Stops with CSS's fix-up (CSS Images 3 §3.5.3): the first defaults to
-/// 0%, the last to 100%, a position before an earlier one moves up to it,
-/// and the rest share their gaps evenly.
-fn stops(args: &[&str], conic: bool) -> Result<Vec<Stop>, &'static str> {
+/// The stops as written, each colour read and each position checked.
+fn stops(args: &[&str], conic: bool) -> Result<Vec<WrittenStop>, &'static str> {
     // A conic stop's position may be an angle: its share of the turn.
     let percent = |w: &str| -> Option<f32> {
         if let Some(p) = w.strip_suffix('%') {
-            return exact_num::parse_f32(p).ok();
+            return css_f32(p);
         }
         conic.then(|| angle(w)).flatten().map(|deg| deg / 3.6)
     };
-    let mut authored: Vec<(ColorValue, Option<f32>, StopUnit)> = Vec::new();
+    let mut authored: Vec<WrittenStop> = Vec::new();
     for arg in args {
         let words = split_top(arg, ' ');
         let mut split = words.len();
@@ -1078,19 +1181,17 @@ fn stops(args: &[&str], conic: bool) -> Result<Vec<Stop>, &'static str> {
         if split == 0 {
             return Err("colour hints (a lone position between stops) are not implemented");
         }
-        let color = words[..split].join(" ");
-        // As written first: `parse_light_dark` would take a `light-dark()`
-        // of legacy colours as their bytes, losing a `none` or a hue.
-        let color = crate::style::wide::parse_written(&color)
-            .or_else(|| ColorValue::parse_light_dark(&color))
-            .or_else(|| Color::parse(&color).map(ColorValue::Fixed))
-            .ok_or("a stop's colour is a CSS colour (hex, `rgb()`, `hsl()`, `hwb()`, a named colour, `transparent`) or `light-dark(a, b)`")?;
+        let color = StopColour::read(&words[..split].join(" ")).ok_or(BAD_STOP)?;
         // LLP 1100 D3: nothing converts a profile's colour, so nothing mixes it.
-        if matches!(color, ColorValue::Profiled(_)) {
+        if matches!(color, StopColour::Ready(ColorValue::Profiled(_))) {
             return Err("a color in a profile's space (`color(--name …)`) is drawn by the platform and never mixed: not in a gradient");
         }
         if split == words.len() {
-            authored.push((color, None, StopUnit::Auto));
+            authored.push(WrittenStop {
+                color: color.clone(),
+                at: None,
+                unit: StopUnit::Auto,
+            });
         }
         for w in &words[split..] {
             let lower = w.to_ascii_lowercase();
@@ -1102,16 +1203,20 @@ fn stops(args: &[&str], conic: bool) -> Result<Vec<Stop>, &'static str> {
                 (n, StopUnit::Percent)
             } else if !conic {
                 let n = if let Some(px) = w.strip_suffix("px") {
-                    exact_num::parse_f32(px).ok()
+                    css_f32(px)
                 } else {
-                    exact_num::parse_f32(w).ok().filter(|n| *n == 0.0)
+                    css_f32(w).filter(|_| css_zero(w))
                 }.filter(|n| n.is_finite())
                     .ok_or("a stop's position is a percentage or a px length (or unitless zero); other lengths are not implemented")?;
                 (n, StopUnit::Px)
             } else {
                 return Err("a conic stop's position is a percentage or an angle");
             };
-            authored.push((color, Some(n), unit));
+            authored.push(WrittenStop {
+                color: color.clone(),
+                at: Some(n),
+                unit,
+            });
         }
     }
     if authored.len() < 2 {
@@ -1120,18 +1225,7 @@ fn stops(args: &[&str], conic: bool) -> Result<Vec<Stop>, &'static str> {
     if authored.len() > MAX_STOPS {
         return Err("a gradient takes at most 64 colour stops");
     }
-    let mut stops: Vec<Stop> = authored
-        .into_iter()
-        .map(|(color, at, unit)| Stop {
-            color,
-            at: at.unwrap_or(0.0),
-            unit,
-        })
-        .collect();
-    if !stops.iter().any(|s| s.unit == StopUnit::Px) {
-        fix_up(&mut stops);
-    }
-    Ok(stops)
+    Ok(authored)
 }
 
 /// CSS Images 3 §3.4.3, after every position has the same unit.
@@ -1166,13 +1260,32 @@ fn fix_up(stops: &mut [Stop]) {
     }
 }
 
+/// A number token as an `f32`: CSS Syntax 3 §4.3.12's grammar first (a `.`
+/// needs a digit after it; `inf` and `nan` are words), because Rust's float
+/// reader takes `5.`, `inf` and `nan`, which no browser reads as numbers.
+fn css_f32(text: &str) -> Option<f32> {
+    crate::style::parse_css_number(text)?;
+    exact_num::parse_f32(text).ok()
+}
+
+/// Whether a unitless number is zero as CSS reads it. A float underflow is not:
+/// `1e-50` (f32) and `1e-350` (f64) are non-zero numbers, not the unitless zero
+/// a length or angle allows.
+fn css_zero(text: &str) -> bool {
+    crate::style::parse_css_number(text).is_some()
+        && text
+            .split(['e', 'E'])
+            .next()
+            .is_some_and(|m| !m.bytes().any(|b| b.is_ascii_digit() && b != b'0'))
+}
+
 fn is_position(word: &str) -> bool {
     let lower = word.to_ascii_lowercase();
     let number = lower
         .strip_suffix('%')
         .or_else(|| lower.strip_suffix("px"))
         .unwrap_or(&lower);
-    exact_num::parse_f32(number).is_ok()
+    css_f32(number).is_some()
 }
 
 #[cfg(test)]

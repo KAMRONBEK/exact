@@ -26,13 +26,10 @@ pub(crate) fn link(app: &Path, platform: &str, linked: bool) -> Result<(), Strin
     // whose generated Rust is the same. The slot's own `exact.json` is still
     // watched: its `native.link` and `native.library` reach only the lines
     // printed below, never module.rs.
-    let watched = match (&selection.slot, linked) {
-        (_, false) => selection.watched.iter().collect::<Vec<_>>(),
-        (Some(slot), true) => vec![&slot.declaration],
-        (None, true) => Vec::new(),
-    };
-    for file in watched {
-        println!("cargo:rerun-if-changed={}", file.display());
+    match (&selection.slot, linked) {
+        (_, false) => selection.watch(),
+        (Some(slot), true) => println!("cargo:rerun-if-changed={}", slot.declaration.display()),
+        (None, true) => {}
     }
     let Some(slot) = selection.slot else {
         return Ok(());

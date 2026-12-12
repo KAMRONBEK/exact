@@ -223,7 +223,7 @@ final class CanvasPlacedControlsIOSTests: XCTestCase {
         picker.datePickerMode = .date
         picker.frame = CGRect(x: 10, y: 10, width: 200, height: 40)
         card.addSubview(picker)
-        picker.empty = true
+        XCTAssertTrue(picker.empty, "a picker holds no value until one is applied")
         picker.layoutIfNeeded()
         d.frame()
         let before = try voiceOver(d.window).compactMap { $0 as? EmptyDateElement }

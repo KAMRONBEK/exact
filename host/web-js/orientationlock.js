@@ -5,7 +5,8 @@
 // the runner's bridge journals it, and holds nothing.
 // `state.orientationlock` reads it.
 import { After, journal, clock, viewId } from './rt.js';
-import { WORDS, hold, session, state } from './orientationlock-glue.js';
+import { WORDS, hold, session, state, projected } from './orientationlock-glue.js';
+import { watchFold } from './wakelock-glue.js';
 
 const say = line => journal.push(`t=${clock.now} ${line}`);
 const root = () => document.getElementById('exact-root');
@@ -13,9 +14,11 @@ const root = () => document.getElementById('exact-root');
 const last = new WeakMap();
 
 export function install() {
+  let watching = false;
   After.push(() => {
     const r = root();
     if (!r) return;
+    if (!watching) { watching = true; watchFold(() => { const cur = root(); if (cur) projected(cur); }); }
     for (const el of r.querySelectorAll('[data-exact-orientationlock]')) {
       const v = '$orient' in el ? el.$orient : el.getAttribute('data-exact-orientationlock'), shown = JSON.stringify(v);
       if (last.get(el) === shown) continue;

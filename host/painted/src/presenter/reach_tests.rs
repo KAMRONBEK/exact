@@ -278,19 +278,6 @@ fn a_scrollers_own_bar_stays_on_its_scrollport_over_its_content() {
     .unwrap();
     assert!(error.is_none(), "{error:?}");
     let (port, bar) = (id(&p, "port"), id(&p, "bar"));
-    p.frame();
-    assert!(
-        p.host().kernel().scrollport_bars(port).is_empty(),
-        "no bars on scrollports until the kernel lays them"
-    );
-    p.scroll.insert(port, (0., 100.));
-    assert_ne!(
-        pixel(&mut p, 150., 110.),
-        GREY,
-        "off, the bar scrolls away with the content"
-    );
-    p.host.runner_mut().kernel_mut().set_owner_layout(true);
-    p.scroll.insert(port, (0., 0.));
     let _ = p.after_commit();
     p.frame();
     assert_eq!(p.host().kernel().scrollport_bars(port), vec![bar]);
@@ -564,10 +551,10 @@ fn a_claimed_scroller_that_follows_its_end_keeps_it() {
     );
 }
 
-/// Under the owner layout a scroller that reaches nowhere and clears nothing, as on a desktop shell with no band,
+/// A scroller that reaches nowhere and clears nothing, as on a desktop shell with no band,
 /// keeps no claim: a claim marks its paint as moved, which would repaint each frame whole.
 #[test]
-fn under_the_owner_layout_a_scroller_with_nothing_to_clear_keeps_no_claim() {
+fn a_scroller_with_nothing_to_clear_keeps_no_claim() {
     let (mut p, error) = Presenter::boot_with(
         &crate::test_plan(SCROLLER),
         (),
@@ -578,7 +565,6 @@ fn under_the_owner_layout_a_scroller_with_nothing_to_clear_keeps_no_claim() {
     )
     .unwrap();
     assert!(error.is_none(), "{error:?}");
-    p.host.runner_mut().kernel_mut().set_owner_layout(true);
     assert_eq!(p.after_commit(), None);
     p.frame();
     let key = p.host().kernel().node(id(&p, "port")).unwrap().key;
@@ -589,10 +575,10 @@ fn under_the_owner_layout_a_scroller_with_nothing_to_clear_keeps_no_claim() {
     assert!(p.host.safe_area.scroll_claim(key).is_none());
 }
 
-/// Under the owner layout, a scroller that extends past a zero-band viewport keeps no phantom bottom
+/// A scroller that extends past a zero-band viewport keeps no phantom bottom
 /// band claim and aligns `reveal` against its full port height.
 #[test]
-fn under_the_owner_layout_an_overflowing_scroller_takes_no_phantom_band_claim() {
+fn an_overflowing_scroller_takes_no_phantom_band_claim() {
     let rows: String = (0..40)
         .map(|i| format!("        box height=50 testId=\"row-{i}\" flex-shrink=0\n"))
         .collect();
@@ -615,7 +601,6 @@ fn under_the_owner_layout_an_overflowing_scroller_takes_no_phantom_band_claim() 
     )
     .unwrap();
     assert!(error.is_none(), "{error:?}");
-    p.host.runner_mut().kernel_mut().set_owner_layout(true);
     assert_eq!(p.after_commit(), None);
     p.frame();
     let port = id(&p, "port");
@@ -674,8 +659,22 @@ fn claims_set_together_settle_a_pending_anchor_correction_against_their_new_rang
         height(&mut p, "above", 60.);
         height(&mut p, "trailing", 80.);
         p.host.layout().unwrap();
-        let claim_a = (a, Some(([0.; 4], [10., 0., 0., 0.])));
-        let claim_b = (b, Some(([0.; 4], [0., 0., 20., 0.])));
+        let claim_a = (
+            a,
+            Some(crate::safe_area::ScrollClaim {
+                reach: [0.; 4],
+                insets: [10., 0., 0., 0.],
+                pinned_depth: 0.,
+            }),
+        );
+        let claim_b = (
+            b,
+            Some(crate::safe_area::ScrollClaim {
+                reach: [0.; 4],
+                insets: [0., 0., 20., 0.],
+                pinned_depth: 0.,
+            }),
+        );
         let claims = match a_first {
             true => vec![claim_a, claim_b],
             false => vec![claim_b, claim_a],
@@ -685,11 +684,11 @@ fn claims_set_together_settle_a_pending_anchor_correction_against_their_new_rang
     }
 }
 
-/// Under the owner layout, `sync_reach` wires `Kernel::extension` into `SafeArea::set_extension`,
+/// `sync_reach` wires `Kernel::extension` into `SafeArea::set_extension`,
 /// painting the colour-only strip without taking hits, and clears the extension once
 /// `-exact-safe-area-extend` is removed (LLP 1123 D13).
 #[test]
-fn sync_reach_applies_and_clears_box_extension_under_owner_layout() {
+fn sync_reach_applies_and_clears_box_extension() {
     let source = r##"component App
   state extending = true
   action toggle
@@ -710,7 +709,6 @@ fn sync_reach_applies_and_clears_box_extension_under_owner_layout() {
     )
     .unwrap();
     assert!(error.is_none(), "{error:?}");
-    p.host.runner_mut().kernel_mut().set_owner_layout(true);
     assert_eq!(p.after_commit(), None);
     p.frame();
     let (root, card) = (id(&p, "root"), id(&p, "card"));
@@ -725,7 +723,7 @@ fn sync_reach_applies_and_clears_box_extension_under_owner_layout() {
     assert_eq!(pixel(&mut p, 80., 28.), WHITE, "strip gone after clear");
 }
 
-/// Under the owner layout, `sync_reach` withdraws a box's reach when it leaves `reaching_boxes()`
+/// `sync_reach` withdraws a box's reach when it leaves `reaching_boxes()`
 /// and releases a scroller's claim when its overflow turns visible and it leaves `scrollers()`.
 #[test]
 fn sync_reach_clears_box_reach_and_scroll_claim_when_nodes_leave_sets() {
@@ -734,7 +732,7 @@ fn sync_reach_clears_box_reach_and_scroll_claim_when_nodes_leave_sets() {
   action deactivate
     active = false
   view
-    box testId="root" width="100%" height="100%" padding-top=50 background-color="#ffffff"
+    box testId="root" width="100%" height=750 margin-top=50 background-color="#ffffff" -exact-safe-area-reach="none"
       box testId="banner" width="100%" height=60 background-color="#ff0000" -exact-safe-area-reach=(active ? "top" : "none")
       scroll testId="port" width=300 height=200 overflow=(active ? "scroll" : "visible") -exact-scroll-content-inset="0 0 40 0"
         box width=300 height=500 background-color="#00ff00"
@@ -751,9 +749,10 @@ fn sync_reach_clears_box_reach_and_scroll_claim_when_nodes_leave_sets() {
     )
     .unwrap();
     assert!(error.is_none(), "{error:?}");
-    p.host.runner_mut().kernel_mut().set_owner_layout(true);
-    let mut session = exact_kernel::SessionUpdate::default();
-    session.band = [50., 0., 0., 0.];
+    let session = exact_kernel::SessionUpdate {
+        band: [50., 0., 0., 0.],
+        ..Default::default()
+    };
     p.host
         .runner_mut()
         .kernel_mut()
@@ -794,7 +793,7 @@ fn sync_reach_clears_box_reach_and_scroll_claim_when_nodes_leave_sets() {
 fn sync_reach_prunes_dead_nodes_and_bumps_generation_with_surviving_boxes() {
     let source = r##"component App
   view
-    box testId="root" width="100%" height="100%" padding-top=50 background-color="#ffffff"
+    box testId="root" width="100%" height=750 margin-top=50 background-color="#ffffff" -exact-safe-area-reach="none"
       row width="100%" height=60
         box testId="keep" width=100 height=60 background-color="#ff0000" -exact-safe-area-reach="top"
         box testId="gone" width=100 height=60 background-color="#0000ff" -exact-safe-area-reach="top"
@@ -809,9 +808,10 @@ fn sync_reach_prunes_dead_nodes_and_bumps_generation_with_surviving_boxes() {
     )
     .unwrap();
     assert!(error.is_none(), "{error:?}");
-    p.host.runner_mut().kernel_mut().set_owner_layout(true);
-    let mut session = exact_kernel::SessionUpdate::default();
-    session.band = [50., 0., 0., 0.];
+    let session = exact_kernel::SessionUpdate {
+        band: [50., 0., 0., 0.],
+        ..Default::default()
+    };
     p.host
         .runner_mut()
         .kernel_mut()
@@ -843,4 +843,52 @@ fn sync_reach_prunes_dead_nodes_and_bumps_generation_with_surviving_boxes() {
     assert!(p.sync_reach(), "last dead box pruned");
     assert!(p.host.safe_area.generation() > gen_before_last);
     assert_eq!(p.host.safe_area.reach_keys().count(), 0);
+}
+
+#[test]
+fn set_scroll_claims_does_not_snap_held_follower_to_end() {
+    let source = r##"component App
+  view
+    box width="100%" height="100%"
+      scroll testId="feed" width=300 height=200 scrollFollowEnd=true
+        box width=300 height=400
+"##;
+    let (mut p, error) = Presenter::boot_with(
+        &crate::test_plan(source),
+        (),
+        (300., 200.),
+        1.,
+        PathBuf::new(),
+        PainterChoice::Cpu,
+    )
+    .unwrap();
+    assert!(error.is_none(), "{error:?}");
+    let feed = id(&p, "feed");
+    p.scroll_to(feed, (0., 200.));
+    assert_eq!(p.scroll_of(feed), (0., 200.));
+
+    // While the reader holds the scroller during drag or fling, a claim change must not snap to the new end
+    p.scroll_end_hold(feed);
+    let claim = crate::safe_area::ScrollClaim {
+        reach: [0.; 4],
+        insets: [0., 0., 40., 0.],
+        pinned_depth: 0.,
+    };
+    assert!(p.set_scroll_claims(vec![(feed, Some(claim))]));
+    assert_eq!(
+        p.scroll_of(feed),
+        (0., 200.),
+        "held follower keeps reader offset"
+    );
+
+    // Once released and resting at end, a further claim change follows to the new end
+    p.scroll_end_release(feed);
+    p.scroll_to(feed, (0., 240.));
+    let deeper = crate::safe_area::ScrollClaim {
+        reach: [0.; 4],
+        insets: [0., 0., 80., 0.],
+        pinned_depth: 0.,
+    };
+    assert!(p.set_scroll_claims(vec![(feed, Some(deeper))]));
+    assert_eq!(p.scroll_of(feed), (0., 280.), "unheld follower tracks end");
 }

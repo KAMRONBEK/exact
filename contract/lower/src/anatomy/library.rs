@@ -581,6 +581,17 @@ fn has(attrs: &[Attr], name: &str) -> bool {
     attrs.iter().any(|a| a.name == name)
 }
 
+/// Whether attribute `name` may be non-blank: some possible result of its
+/// value is not a blank constant. An empty name is left out
+/// (`PropId::omits_empty`) and a blank one names nothing.
+fn nonblank(attrs: &[Attr], name: &str) -> bool {
+    attrs
+        .iter()
+        .rev()
+        .find(|a| a.name == name)
+        .is_some_and(|a| !contract_checking::always_blank_text(&a.value))
+}
+
 /// What [`control`] finds.
 #[derive(Default)]
 pub(crate) struct Controls {
@@ -593,13 +604,40 @@ pub(crate) struct Controls {
     pub buttons: Vec<LowerError>,
 }
 
+fn is_bool_ty(ty: &contract_types::Ty) -> bool {
+    matches!(ty, contract_types::Ty::Bool)
+        || matches!(
+            ty,
+            contract_types::Ty::Option(inner) if matches!(inner.as_ref(), contract_types::Ty::Bool)
+        )
+}
+
+/// `names` and every name a derive in `derives` among them reads, transitively.
+fn expand_derives(derives: &[contract_syntax::Binding], names: &mut Vec<String>) {
+    let mut i = 0;
+    while i < names.len() {
+        if let Some(d) = derives.iter().find(|d| d.name == names[i]) {
+            let mut read = Vec::new();
+            super::reads(&d.expr, &mut Vec::new(), true, &mut read);
+            for r in read {
+                if !names.contains(&r) {
+                    names.push(r);
+                }
+            }
+        }
+        i += 1;
+    }
+}
+
 /// The controls of library component `c` (`lower-library-control`, D6).
-pub(crate) fn control(c: &Component) -> Controls {
+pub(crate) fn control(c: &Component, ct: &contract_types::ComponentTypes) -> Controls {
     let mut out = Controls::default();
     walk_controls(&c.view, &c.name, &mut out);
-    let states: Vec<&str> = c
+    debug_assert_eq!(c.derives.len(), ct.derives.len());
+    let mut states: Vec<&str> = c
         .props
         .iter()
+        .chain(&c.injects)
         .filter(|p| STATES.contains(&p.name.as_str()))
         .filter(|p| match &p.ty {
             Some(contract_syntax::TypeExpr::Named(n, _)) => n == "bool",
@@ -610,6 +648,27 @@ pub(crate) fn control(c: &Component) -> Controls {
         })
         .map(|p| p.name.as_str())
         .collect();
+    // A bool derive named for a state (such as `derive on = groupValue == value`)
+    // is judged too, unless it already aliases another state checked here.
+    let derive_states: Vec<(&str, &Expr)> = c
+        .derives
+        .iter()
+        .zip(&ct.derives)
+        .filter(|(d, ty)| STATES.contains(&d.name.as_str()) && is_bool_ty(ty))
+        .map(|(d, _)| (d.name.as_str(), &d.expr))
+        .collect();
+    for &(name, expr) in &derive_states {
+        let mut reads = Vec::new();
+        super::reads(expr, &mut Vec::new(), true, &mut reads);
+        expand_derives(&c.derives, &mut reads);
+        let aliases_state = reads.iter().any(|r| {
+            r != name
+                && (states.iter().any(|s| s == r) || derive_states.iter().any(|(d, _)| d == r))
+        });
+        if !aliases_state && !states.contains(&name) {
+            states.push(name);
+        }
+    }
     let mut labels = std::collections::HashMap::new();
     texts_by_id(&c.view, &mut Vec::new(), &mut labels);
     let cx = Buttons {
@@ -683,19 +742,7 @@ struct Buttons<'a> {
 impl Buttons<'_> {
     /// `names` and every name a derive among them reads, transitively.
     fn expand(&self, names: &mut Vec<String>) {
-        let mut i = 0;
-        while i < names.len() {
-            if let Some(d) = self.derives.iter().find(|d| d.name == names[i]) {
-                let mut read = Vec::new();
-                super::reads(&d.expr, &mut Vec::new(), true, &mut read);
-                for r in read {
-                    if !names.contains(&r) {
-                        names.push(r);
-                    }
-                }
-            }
-            i += 1;
-        }
+        expand_derives(self.derives, names);
     }
     /// The names `e` reads as a look: inside a `?:` or `match`, or inside one
     /// a derive it names holds (`opacity=fade` where `derive fade = (selected
@@ -797,9 +844,7 @@ fn check_button(
     } else {
         format!("a `{tag}` of `role=\"button\"`")
     };
-    let labelled = (has(attrs, "aria-label")
-        && text(attrs, "aria-label").is_none_or(|t| !t.trim().is_empty()))
-        || has(attrs, "aria-labelledby");
+    let labelled = nonblank(attrs, "aria-label") || nonblank(attrs, "aria-labelledby");
     if !labelled && !texted(children) {
         out.push(error(format!(
             "{what} without a name: write `aria-label` (or `aria-labelledby`), or give it a text, which assistive technology reads as the control it stands in for"
@@ -822,21 +867,21 @@ fn check_button(
         // it), else a non-empty `aria-label`, else its own text.
         // (A text it names reads in its own scope, with its own bindings,
         // not the button's; an empty `aria-labelledby` names nothing.)
-        let name_says = match text(attrs, "aria-labelledby").filter(|ids| !ids.trim().is_empty()) {
+        let labelledby = attrs
+            .iter()
+            .rev()
+            .find(|a| a.name == "aria-labelledby")
+            .and_then(|a| crate::routes::constant_text(&a.value))
+            .filter(|ids| !ids.trim().is_empty());
+        let name_says = match labelledby {
             Some(ids) => ids.split_whitespace().any(|id| {
                 cx.labels
                     .get(id)
                     .and_then(Option::as_ref)
                     .is_none_or(|(e, bound)| cx.mentions(e, state, bound))
             }),
-            None if has(attrs, "aria-labelledby") && text(attrs, "aria-labelledby").is_none() => {
-                true
-            }
-            None if has(attrs, "aria-label")
-                && text(attrs, "aria-label").is_none_or(|t| !t.trim().is_empty()) =>
-            {
-                says("aria-label")
-            }
+            None if nonblank(attrs, "aria-labelledby") => true,
+            None if nonblank(attrs, "aria-label") => says("aria-label"),
             None => text_says(children, cx, state, &mut bound.to_vec()),
         };
         if !SAID.iter().any(|a| says(a)) && !name_says {
@@ -845,6 +890,22 @@ fn check_button(
             )));
         }
     }
+}
+
+fn is_aria_hidden(attrs: &[Attr]) -> bool {
+    fn is_true(expr: &Expr) -> bool {
+        match crate::controls::without_ascriptions(expr) {
+            Expr::Bool(true, _) => true,
+            Expr::Str(s, _) => s == "true",
+            Expr::Some(inner, _) => is_true(inner),
+            _ => false,
+        }
+    }
+    attrs
+        .iter()
+        .rev()
+        .find(|a| a.name == "aria-hidden")
+        .is_some_and(|a| is_true(&a.value))
 }
 
 /// Whether `nodes` name a button whatever their arms: a text of its own
@@ -860,13 +921,7 @@ fn texted(nodes: &[Node]) -> bool {
             children,
             ..
         } => {
-            let hidden = matches!(
-                attrs
-                    .iter()
-                    .find(|a| a.name == "aria-hidden")
-                    .map(|a| &a.value),
-                Some(Expr::Bool(true, _))
-            );
+            let hidden = is_aria_hidden(attrs);
             let empty = matches!(positional.first(), Some(Expr::Str(s, _)) if s.trim().is_empty());
             (tag == "text" && !hidden && !empty) || (!hidden && texted(children))
         }
@@ -897,13 +952,7 @@ fn text_says(nodes: &[Node], cx: &Buttons, state: &str, bound: &mut Vec<String>)
             children,
             ..
         } => {
-            let hidden = matches!(
-                attrs
-                    .iter()
-                    .find(|a| a.name == "aria-hidden")
-                    .map(|a| &a.value),
-                Some(Expr::Bool(true, _))
-            );
+            let hidden = is_aria_hidden(attrs);
             !hidden
                 && ((tag == "text" && positional.iter().any(|e| cx.mentions(e, state, bound)))
                     || text_says(children, cx, state, bound))
@@ -1037,7 +1086,7 @@ fn check_control(
     let refuse = |out: &mut Vec<LowerError>, message: String| out.push(error(message));
     // Contract has no `label` element: a field is named by `aria-label`, or
     // `aria-labelledby` with its text's `id`.
-    let named = has(attrs, "aria-label") || has(attrs, "aria-labelledby");
+    let named = nonblank(attrs, "aria-label") || nonblank(attrs, "aria-labelledby");
     let mut needed: Vec<String> = Vec::new();
     let mut need = |what: &str, ok: bool| {
         if !ok && !needed.iter().any(|n| n == what) {

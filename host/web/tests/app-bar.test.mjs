@@ -31,8 +31,8 @@ const page = withLook(readFileSync(resolve(WEB, 'index.html'), 'utf8')).match(/<
 <div id="exact-root">
   <main id="nav" navigationKey="2" navigationBack="back" style="display:block">
     <div role="tabpanel" id="p1">
-      <div navigationKey="1" id="r1"><header><h1>People</h1></header></div>
-      <div navigationKey="2" id="r2">
+      <div navigationKey="1" data-exact-visit="1" id="r1"><header><h1>People</h1></header></div>
+      <div navigationKey="2" data-exact-visit="2" id="r2">
         <header style="display:flex;align-items:center"><h2 id="title2">Ada</h2></header>
         <div id="links" style="color:rgb(1, 2, 3)">
           <a data-view href="tel:555" id="l-text"><div data-exact-text>555</div></a>
@@ -47,13 +47,13 @@ const page = withLook(readFileSync(resolve(WEB, 'index.html'), 'utf8')).match(/<
           <span id="ink" style="color:var(--exact-label)"></span><span id="accent" style="color:var(--exact-accent, AccentColor)"></span>
         </div>
       </div>
-      <div navigationKey="3" id="r3"><header><h2>More</h2></header><button id="back">Done</button></div>
-      <div navigationKey="4" id="r4" navigationPresentation="modal"><header><button id="back">Cancel</button><h2>New</h2></header></div>
+      <div navigationKey="3" data-exact-visit="3" id="r3"><header><h2>More</h2></header><button id="back">Done</button></div>
+      <div navigationKey="4" data-exact-visit="4" id="r4" navigationPresentation="modal"><header><button id="back">Cancel</button><h2>New</h2></header></div>
     </div>
     <div role="tabpanel" id="p2">
-      <div navigationKey="10" id="t1"><header><h1>Favorites of everyone</h1></header></div>
-      <div navigationKey="11" id="t2"><header><h2>Favorite</h2></header></div>
-      <div navigationKey="12" id="t3"><header><button id="back" data-exact-on="press">Mine</button><h2 role="heading" data-exact-text>Own</h2></header></div>
+      <div navigationKey="10" data-exact-visit="10" id="t1"><header><h1>Favorites of everyone</h1></header></div>
+      <div navigationKey="11" data-exact-visit="11" id="t2"><header><h2>Favorite</h2></header></div>
+      <div navigationKey="12" data-exact-visit="12" id="t3"><header><button id="back" data-exact-on="press">Mine</button><h2 role="heading" data-exact-text>Own</h2></header></div>
     </div>
     <div role="tablist"><button role="tab" aria-controls="p1">People</button><button role="tab" aria-controls="p2">Favorites</button></div>
   </main>
@@ -246,30 +246,34 @@ const keyed = '<title>Starter</title>' + page.match(/<style>[\s\S]*?<\/style>/)[
   import { navigation } from './navigation.js';
   const root = document.getElementById('exact-root'), nav = document.getElementById('nav');
   window.calls = []; window.heard = false; window.byVisit = false; window.stack = [[0, '/']];
-  const show = window.show = removed => {
+  // traversal: the Back or Forward a delivery answers, whose own change names it (history.js applied)
+  // remade: the runner's own go made the entry's dropped visit again, which its receipt says (LLP 1038 §3)
+  const show = window.show = (removed, traversal, remade = false) => {
     const [top, url] = stack.at(-1);
     nav.setAttribute('navigationKey', stack.length === 1 && !byVisit ? 'items' : String(top));
-    navigation.project(root, line => calls.push('log ' + line)); navigation.apply({ top, url, removed, visits: stack.map(visit => [...visit]), roots: [stack[0][0]], tab: 'items' });
+    const traversed = remade && traversal?.visit != null ? { delivery: traversal.delivery, top, rebound: [[traversal.visit, top]] } : undefined;
+    navigation.project(root, line => calls.push('log ' + line)); navigation.apply({ top, url, removed, visits: stack.map(visit => [...visit]), roots: [stack[0][0]], tab: 'items', delivery: traversal?.delivery, traversed });
   };
-  window.pop = () => { const [id] = stack.pop(); nav.lastElementChild.remove(); show([id]); };
-  window.push = (id, url, sheet = false) => {
+  window.pop = traversal => { const [id] = stack.pop(); nav.lastElementChild.remove(); show([id], traversal); };
+  window.push = (id, url, sheet = false, traversal, remade = false) => {
     const route = document.createElement('div');
     route.setAttribute('navigationKey', String(id));
+    route.setAttribute('data-exact-visit', String(id));
     if (sheet) { route.setAttribute('navigationPresentation', 'modal'); route.innerHTML = '<header><button id="back">Cancel</button><h2>New</h2></header>'; }
     else route.innerHTML = '<header><h2>' + url + '</h2></header>';
-    route.querySelector('#back')?.addEventListener('click', () => { calls.push('pressed ' + id); pop(); });
-    nav.append(route); stack.push([id, url]); show([]);
+    route.querySelector('#back')?.addEventListener('click', e => { calls.push('pressed ' + id); pop(e.exactTraversal); });
+    nav.append(route); stack.push([id, url]); show([], traversal, remade);
   };
-  navigation.connect(root, location => {
+  navigation.connect(root, (location, traversal) => {
     calls.push('navigate ' + location);
-    if (heard) while (stack.length > 1 && stack.at(-1)[1] !== location) pop();
+    if (heard) while (stack.length > 1 && stack.at(-1)[1] !== location) pop(traversal);
     return heard;
-  }, line => calls.push('log ' + line), id => { calls.push('host back ' + id); if (stack.length > 1 && stack.at(-1)[0] === id) pop(); },
+  }, line => calls.push('log ' + line), (id, traversal) => { calls.push('host back ' + id); if (stack.length > 1 && stack.at(-1)[0] === id) pop(traversal); },
   // The runner's own go: to a location in the stack, else a push; window.lost names a location no route matches.
-  location => {
+  (location, traversal) => {
     calls.push('host go ' + location);
     if (location === window.lost) return;
-    if (stack.some(([, url]) => url === location)) while (stack.at(-1)[1] !== location) pop(); else push(100 + stack.length, location);
+    if (stack.some(([, url]) => url === location)) while (stack.at(-1)[1] !== location) pop(traversal); else push(100 + stack.length, location, false, traversal, true);
   });
   show([]);
   // The browser's Back (Forward, or any number of entries), after the popstates it causes (a restored entry is a second).
@@ -280,26 +284,27 @@ const keyed = '<title>Starter</title>' + page.match(/<style>[\s\S]*?<\/style>/)[
   window.ready = true;
 </script>`;
 
-check('the browser\'s Back with no navigate handler is the runner\'s own back, however the routes are keyed', () => inChrome(async (evaluate) => {
-  // The route beneath is keyed "items", not visit 0: unheard, Back one entry down is the runner's own `back` from the
-  // visit the entry left (LLP 1115 D5), accepted where it landed.
-  expect(await evaluate(`push(1, '/item/1'); back()`)).toEqual([['navigate /', 'host back 1'], '/', 1]);
+check('the browser\'s Back with no navigate handler is the router\'s own restore, however the routes are keyed', () => inChrome(async (evaluate) => {
+  // The route beneath is keyed "items", not visit 0: unheard, Back one entry down is the router's, the runner's own `go`
+  // to the entry's location with its stamp (LLP 1038 D7), accepted where it landed.
+  expect(await evaluate(`push(1, '/item/1'); back()`)).toEqual([['navigate /', 'host go /'], '/', 1]);
   // A `navigate` handler still wins: it is the Back, and the runner does nothing of its own.
   expect(await evaluate(`heard = true; push(2, '/item/2'); back().finally(() => { heard = false; })`)).toEqual([['navigate /'], '/', 1]);
-  // A sheet's Back control is what Back presses, as iOS presses it wherever it is: in the sheet header's closed menu too.
-  expect(await evaluate(`push(3, '/add', true); back()`)).toEqual([['navigate /', 'pressed 3'], '/', 1]);
+  // A sheet's Back control is what Back presses, before the root's `navigate`, as iOS presses it wherever it is: in the
+  // sheet header's closed menu too.
+  expect(await evaluate(`push(3, '/add', true); back()`)).toEqual([['pressed 3'], '/', 1]);
   expect(await evaluate(`push(5, '/add', true); { const header = document.querySelector('[navigationKey="5"] > header'), menu = document.createElement('div'); menu.popover = 'manual'; header.append(menu); menu.append(header.querySelector('#back')); } back()`))
-    .toEqual([['navigate /', 'pressed 5'], '/', 1]);
+    .toEqual([['pressed 5'], '/', 1]);
   // A disabled one refuses, and the entry is restored.
   expect(await evaluate(`push(4, '/add', true); document.querySelector('[navigationKey="4"] #back').disabled = true; back(2)`))
-    .toEqual([['navigate /', 'log history: Back refused: its id="back" control is disabled or inert; restoring the entry'], '/add', 2]);
+    .toEqual([['log history: Back refused: its id="back" control is disabled or inert; restoring the entry'], '/add', 2]);
 }, keyed), 60000);
 
 check('the browser\'s Forward with no navigate handler is the runner\'s own go', () => inChrome(async (evaluate) => {
   // LLP 1115.000 D4.3. Back pops two pushed routes, one entry at a time; Forward then re-pushes each: unheard, the
   // runner's own `go` to the entry's location, accepted where it landed (no restoring traversal, nothing refused).
   await evaluate(`push(1, '/item/1'); push(2, '/item/1/more'); back()`);
-  expect(await evaluate('back()')).toEqual([['navigate /', 'host back 1'], '/', 1]);
+  expect(await evaluate('back()')).toEqual([['navigate /', 'host go /'], '/', 1]);
   expect(await evaluate('back(1, 1)')).toEqual([['navigate /item/1', 'host go /item/1'], '/item/1', 2]);
   expect(await evaluate('back(1, 1)')).toEqual([['navigate /item/1/more', 'host go /item/1/more'], '/item/1/more', 3]);
   // Two entries back at once is not "the route beneath": the runner's `go` to that location, which pops to it.
@@ -307,7 +312,7 @@ check('the browser\'s Forward with no navigate handler is the runner\'s own go',
 }, keyed), 60000);
 
 check('Forward to a location the runner\'s own go refuses restores the entry', () => inChrome(async (evaluate) => {
-  expect(await evaluate(`push(1, '/item/1'); back()`)).toEqual([['navigate /', 'host back 1'], '/', 1]);
+  expect(await evaluate(`push(1, '/item/1'); back()`)).toEqual([['navigate /', 'host go /'], '/', 1]);
   expect(await evaluate(`lost = '/item/1'; back(2, 1)`)).toEqual([['navigate /item/1', 'host go /item/1',
     'log history: navigate "/item/1" refused: the navigation root has no navigate handler (navigate=…), and the runner\'s own go there committed no router change; restoring the entry'], '/', 1]);
 }, keyed), 60000);
@@ -366,7 +371,9 @@ const bars = withLook(readFileSync(resolve(WEB, 'index.html'), 'utf8')).match(/<
   ].map(([id, how, mark, flow, before, after]) => `<div navigationKey="${id}" id="${id}"${how ? ` navigationPresentation="${how}"` : ''} style="display:flex;flex-direction:column">
     <header style="display:flex;align-items:center;padding:8px 16px;${flow}" ${mark}>${before.replace('<button', '<button style="flex:none;width:60px"')}<h2 id="${id}-title">Create an event</h2>${after.replace('<button', '<button style="flex:none;width:60px"')}</header><div style="height:100px"><input id="${id}-field" aria-label="Field"></div></div>`).join('\n  ')}
 </div>
-<script>
+<script type="module">
+  import { syncDialogFrame } from './navigation.js';
+  for (const el of document.querySelectorAll('[navigationKey]')) syncDialogFrame(el);
   // Where each part is in the route: a title by its words, which its padding moves, a button by its box.
   window.place = id => {
     const r = document.getElementById(id).getBoundingClientRect(), range = document.createRange();
@@ -474,18 +481,102 @@ const clear = page.match(/^<style>[\s\S]*?<\/style>/)[0] + `
   </main>
 </div>
 <script type="module">
-  import { navigation } from './navigation.js';
+  import { navigation, treeWatch } from './navigation.js';
   const root = document.getElementById('exact-root');
   navigation.connect(root, () => false, () => {});
   window.project = () => navigation.project(root, () => {});
+  // The generation of the host's tree (navigation/watch.js), which the passes after a commit compare.
+  window.generation = () => treeWatch(root).generation();
   window.look = () => {
     const header = document.querySelector('#photo > header'), style = getComputedStyle(header), top = document.getElementById('photo').getBoundingClientRect().top;
-    return { ground: style.backgroundColor, line: style.borderBottomColor, header: header.offsetHeight, content: document.getElementById('scroller').getBoundingClientRect().top - top, below: document.getElementById('below').getBoundingClientRect().top - top };
+    return { ground: style.backgroundColor, line: style.borderBottomColor, header: header.getBoundingClientRect().height, content: document.getElementById('scroller').getBoundingClientRect().top - top, below: document.getElementById('below').getBoundingClientRect().top - top };
   };
   window.scrolled = (y) => new Promise((done) => { document.getElementById('scroller').scrollTop = y; requestAnimationFrame(() => requestAnimationFrame(() => done(look()))); });
   project();
   window.ready = true;
 </script>`;
+
+// The focus's arrival and picture discovery skip a commit whose tree is as the last one left it (#3718), and every
+// commit projects. Measuring a clear bar in the frame after a projection writes what its route and header already
+// have, which changes nothing.
+check('a clear bar measured after each projection leaves the tree as it was', () => inChrome(async (evaluate) => {
+  expect(await evaluate(`(async () => {
+    const frames = () => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+    for (let i = 0; i < 2; i++) { project(); await frames(); }
+    const at = generation();
+    for (let i = 0; i < 5; i++) { project(); await frames(); }
+    return [generation() - at, document.querySelector('#photo > header').getAttribute('data-exact-clear')];
+  })()`)).toEqual([0, '']);
+}, clear), 60000);
+
+// A root whose tabs share a Back control in no route, after a pushed route that carries the control's id itself, and
+// a form among the root's own elements whose controls shadow the form's `children` and `getAttribute`.
+const shared = page.match(/^<style>[\s\S]*?<\/style>/)[0] + `
+<div id="exact-root">
+  <main id="nav" navigationKey="2" navigationBack="back" style="display:block">
+    <form id="form"><input name="children"><input name="getAttribute"></form>
+    <div role="tabpanel" id="p1">
+      <div navigationKey="1" data-exact-visit="1" id="r1"><header><h1>Chats</h1></header></div>
+      <section navigationKey="2" data-exact-visit="2" id="back"><header><h2>Chat</h2></header><p>Body</p></section>
+    </div>
+    <div role="tabpanel" id="p2"><div navigationKey="10" data-exact-visit="10" id="t1"><header><h1>Other</h1></header></div></div>
+    <div role="tablist"><button role="tab" aria-controls="p1">Chats</button><button role="tab" aria-controls="p2">Other</button></div>
+    <footer><button id="back" data-t="shared">Back</button></footer>
+  </main>
+</div>
+<script type="module">
+  import { navigation, panelsOf, routeScroller } from './navigation.js';
+  const root = document.getElementById('exact-root'), nav = document.getElementById('nav');
+  window.routeScroller = routeScroller;
+  window.calls = [];
+  // Each query for an id over a box that holds the route, which reads every row such a box holds.
+  window.queries = [];
+  const contains = Node.prototype.contains, body = document.querySelector('section > p');
+  for (const proto of [Element.prototype, Document.prototype]) for (const name of ['querySelector', 'querySelectorAll']) {
+    const own = proto[name];
+    proto[name] = function (selector) { if (String(selector).includes('id=') && contains.call(this, body)) queries.push(selector); return own.call(this, selector); };
+  }
+  navigation.connect(root, () => false, line => calls.push('log ' + line), id => calls.push('host back ' + id));
+  document.querySelector('[data-t="shared"]').addEventListener('click', () => calls.push('pressed shared'));
+  document.getElementById('back').addEventListener('click', event => { if (event.target === event.currentTarget) calls.push('pressed route'); });
+  window.project = () => navigation.project(root, () => {});
+  window.panels = () => panelsOf(nav).map(panel => panel.id);
+  window.press = () => document.querySelector('section > header').shadowRoot.querySelector('button').click();
+  window.ready = true;
+</script>`;
+
+// A route's Back control is the first in it with the root's name, else the first in the document in no route (LLP
+// 1035.001 D1), and its named scroller the first in it that scrolls, neither the route itself. Each is found among the
+// document's elements with the id (#3718), not by a query over the route and the document on each projection; and
+// the tab walk reads a form as any element.
+check('a shared Back control is pressed though the route itself carries its id, found with no query', () => inChrome(async (evaluate) => {
+  expect(await evaluate(`(() => {
+    project();
+    queries.length = 0;
+    for (let i = 0; i < 3; i++) project();
+    const projected = queries.splice(0);
+    press();
+    const route = document.getElementById('t1');
+    route.setAttribute('data-navigationscroll', 't1');
+    route.style.overflowY = 'auto';
+    const alone = routeScroller(route);
+    const inner = route.appendChild(Object.assign(document.createElement('div'), { id: 't1' }));
+    inner.style.overflowY = 'auto';
+    // A route rendered as a <form> with an input shadowing contains still resolves Back and its scroller.
+    const formRoute = document.createElement('form');
+    formRoute.setAttribute('navigationKey', '3');
+    formRoute.setAttribute('data-exact-visit', '3');
+    formRoute.setAttribute('data-navigationscroll', 'feed');
+    formRoute.innerHTML = '<header><h2>Form</h2></header><input name="contains"><button id="back" type="button">Back</button><div id="feed" style="overflow-y:auto"></div>';
+    formRoute.querySelector('#back').addEventListener('click', () => calls.push('pressed form'));
+    document.getElementById('p1').append(formRoute);
+    nav.setAttribute('navigationKey', '3');
+    project();
+    formRoute.querySelector('header').shadowRoot.querySelector('button').click();
+    const formScroller = routeScroller(formRoute) === formRoute.querySelector('#feed');
+    return { panels: panels(), projected, calls: calls.splice(0), scroller: [alone, routeScroller(route) === inner, formScroller] };
+  })()`)).toEqual({ panels: ['p1', 'p2'], projected: [], calls: ['pressed shared', 'pressed form'], scroller: [null, true, true] });
+}, shared), 60000);
 
 // With a top inset of 47 a route's bar holds the band: its box starts at the route's top, and its title and Back
 // stand below 47. What follows an opaque bar starts at the bar's bottom and still reads 47. What follows a transparent
@@ -522,6 +613,18 @@ check('a route\'s bar, opaque or transparent, holds the window\'s top inset', ()
   expect(opaque.backTop).toBeGreaterThanOrEqual(47);
   expect(opaque.content).toBe(opaque.barBottom);
   expect(opaque.below).toBe(47);
+  // Route bar clears window side safe areas (left 24 > 16, right 16 == 16)
+  expect(await evaluate(`{ const s = getComputedStyle(document.querySelector('#photo > header')); [s.paddingLeft, s.paddingRight]; }`)).toEqual(['24px', '16px']);
+  // A route nested below an opaque outer bar does not pad its own bar by the window top band again
+  expect(await evaluate(`(async () => {
+    const scroller = document.getElementById('scroller');
+    scroller.insertAdjacentHTML('beforeend', '<main id="inner-opaque-nav" navigationKey="inner" navigationBack="inner-back"><section id="inner-opaque" navigationKey="inner"><header><h2>Inner</h2></header></section></main>');
+    project();
+    const pad = getComputedStyle(document.querySelector('#inner-opaque > header')).paddingTop;
+    document.getElementById('inner-opaque-nav').remove();
+    project();
+    return pad;
+  })()`)).toBe('6px');
 
   await evaluate(`document.getElementById('photo').setAttribute('data-navigationbar', 'transparent'); project()`);
   const transparent = await measure();

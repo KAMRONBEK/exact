@@ -11,8 +11,8 @@ import XCTest
 /// presenters have no kernel, so nothing is laid out; the native fixture's
 /// readout, pushed and laid out, is NavigationBasicsIOSTests'.
 final class BarHostedIOSTests: XCTestCase {
-    private var window: UIWindow!
-    private var sessions: [ExactSession] = []
+    var window: UIWindow!
+    var sessions: [ExactSession] = []
 
     override func tearDown() {
         for session in sessions { session.destroy() }
@@ -25,7 +25,7 @@ final class BarHostedIOSTests: XCTestCase {
     /// A route whose header holds a level-2 heading "Log" (id 3) and then
     /// `rest`, created as given; `kids` are the header's children after the
     /// heading, `more` any further `children` ops.
-    private func route(_ rest: [[String: Any]], kids: [Int], more: [[String: Any]] = [], header: [Int]? = nil,
+    func route(_ rest: [[String: Any]], kids: [Int], more: [[String: Any]] = [], header: [Int]? = nil,
                        faces: [UInt32: ButtonFace] = [:]) -> Presenter {
         // A session's presenter: a face's texts are set by its text engine.
         let session = ExactApp.shared.makeSession(label: "hosted-\(UUID().uuidString)")
@@ -47,18 +47,18 @@ final class BarHostedIOSTests: XCTestCase {
         return p
     }
 
-    private func text(_ id: Int, _ words: String, _ props: [String: String] = [:], style: [String: Any] = [:]) -> [String: Any] {
+    func text(_ id: Int, _ words: String, _ props: [String: String] = [:], style: [String: Any] = [:]) -> [String: Any] {
         ["op": "create", "id": id, "kind": "text", "props": ["text": words].merging(props) { $1 }, "style": style]
     }
 
-    private func status(_ id: Int, _ props: [String: String] = [:], style: [String: Any] = [:]) -> [String: Any] {
+    func status(_ id: Int, _ props: [String: String] = [:], style: [String: Any] = [:]) -> [String: Any] {
         ["op": "create", "id": id, "kind": "view", "props": ["accessibilityRole": "status"].merging(props) { $1 }, "style": style]
     }
 
     private let dot: [String: Any] = ["background_color": [52, 199, 89, 255], "width": 7, "height": 7]
 
     private func progress(_ id: Int) -> [String: Any] { ["op": "create", "id": id, "kind": "control", "props": ["type": "progress"]] }
-    private func bar(_ p: Presenter) throws -> HeaderShape { try XCTUnwrap(HeaderShape(route: try XCTUnwrap(p.views[1]), back: nil, projected: true)) }
+    func bar(_ p: Presenter) throws -> HeaderShape { try XCTUnwrap(HeaderShape(route: try XCTUnwrap(p.views[1]), back: nil, projected: true)) }
 
     func testTheNavigationBarTitleKeepsTheHiddenRun() throws {
         let p = route([], kids: [])
@@ -381,6 +381,18 @@ final class BarHostedIOSTests: XCTestCase {
         XCTAssertEqual(p.views[2]?.container.subviews.compactMap { ($0 as? NodeView)?.id }, [3, 4, 5], "at its place")
     }
 
+    /// A readout takes no part in the bar's shared background: an item that
+    /// shares one still draws it while the item enters or leaves the bar, the
+    /// square flash behind a readout with none.
+    func testAReadoutTakesNoPartInTheBarsSharedBackground() throws {
+        guard #available(iOS 26.0, *) else { throw XCTSkip("shared backgrounds are the iOS 26 bar's") }
+        let p = route([status(4), text(5, "Syncing")], kids: [4, 5])
+        let route = RouteController(try XCTUnwrap(p.views[1]))
+        let item = try XCTUnwrap(p.navigationHost.barItems(try bar(p).trailing, route).first)
+        XCTAssertTrue(item.hidesSharedBackground, "a readout presses nothing: no glass")
+        XCTAssertFalse(item.sharesBackground, "and no part in the bar's shared background")
+    }
+
     /// UIKit brings an item into the bar at the size its view has then, and
     /// takes it out with an animation that shows its view (D3). A readout's
     /// item is in the bar while its element has a size: a new element's comes
@@ -458,7 +470,7 @@ final class BarHostedIOSTests: XCTestCase {
     }
 
     /// A route over the hand-built presenter `p`, the root of a stack Exact keeps, shown in the app's window.
-    private func shownRoute(_ p: Presenter, in scene: UIWindowScene) throws -> (RouteController, UINavigationController) {
+    func shownRoute(_ p: Presenter, in scene: UIWindowScene) throws -> (RouteController, UINavigationController) {
         let c = RouteController(try XCTUnwrap(p.views[1])), nav = UINavigationController(rootViewController: c)
         c.host = p.navigationHost
         window.isHidden = true
@@ -669,7 +681,7 @@ final class BarHostedIOSTests: XCTestCase {
         for (got, want) in zip(try share(), [255.0, 0, 0, 51]) { XCTAssertEqual(got, want, accuracy: 2, "a fifth of the red tint, undimmed, while dimmed") }
     }
 
-    private func until(_ what: String, _ seconds: Double = 5, _ done: () -> Bool) {
+    func until(_ what: String, _ seconds: Double = 5, _ done: () -> Bool) {
         let deadline = Date().addingTimeInterval(seconds)
         while !done(), Date() < deadline { RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.02)) }
         XCTAssertTrue(done(), what)
@@ -750,7 +762,28 @@ final class BarHostedIOSTests: XCTestCase {
         waitFor("a release in the row's padding pressed the header", cap: 5) { presses.drawnContent == "2" }
     }
 
-    private func stops(in object: NSObject) -> [NSObject] {
+    /// A batch of presented values alone, a fade's ticks, runs no naming pass, so a fade that carries a button in a
+    /// readout across the opacity at which it stops being a stop of its own names the readout again as it lands.
+    func testAFadeAloneNamesAHostedReadoutAgain() throws {
+        let session = try session(), p = session.presenter
+        let readout = try node("sync-status", in: p), words = try node("sync-text", in: p)
+        let home = try XCTUnwrap(p.navigationHost.primaryNavigation?.topViewController)
+        // A Retry button comes into the readout after its words
+        p.apply(wireBatch([
+            ["op": "create", "id": 90_000, "kind": "button", "handlers": ["press"]],
+            ["op": "create", "id": 90_001, "kind": "text", "props": ["text": "Retry"]],
+            ["op": "children", "id": 90_000, "ids": [90_001]], ["op": "children", "id": Int(readout.id), "ids": [Int(words.id), 90_000]],
+        ]))
+        let view = try XCTUnwrap(item("sync-status", on: home).customView as? HostedItemView)
+        XCTAssertEqual(stops(in: view).map(\.accessibilityLabel), ["Ready", "Retry"])
+        for (opacity, said) in [(0.5, ["Ready", "Retry"]), (0.0, ["Ready Retry"]), (1.0, ["Ready", "Retry"])] {
+            let fade = wireBatch([["op": "present", "id": 90_000, "property": "opacity", "x": opacity]])
+            XCTAssertTrue(p.applyPresentOnly(fade, languageChanged: false), "a batch of presented values alone")
+            XCTAssertEqual(stops(in: view).map(\.accessibilityLabel), said, "at opacity \(opacity)")
+        }
+    }
+
+    func stops(in object: NSObject) -> [NSObject] {
         if let view = object as? UIView, view.isHidden || view.accessibilityElementsHidden { return [] }
         if object.isAccessibilityElement { return [object] }
         let children = object.accessibilityElements ?? (object as? UIView)?.subviews ?? []

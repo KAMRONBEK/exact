@@ -48,6 +48,22 @@ object AssetRoot {
         val clean = normalizeRelative(relativePath) ?: return null
         val ota = otaRoot()?.let(::File)
         if (ota != null) return existingRegularUnder(ota, clean)
+        return materializeApk(context, clean)
+    }
+
+    /** Resolve a package's app asset under LLP 1067.001 D1 and D5 from the running generation. */
+    internal fun packageAsset(context: Context, path: String): File? {
+        val rel = path.removePrefix("assets/")
+        val parts = rel.split('/')
+        if (rel.length > 128 || rel.any { it.code !in 0x20..0x7E || it == '\\' }) return null
+        // A colon in the first segment makes it a URL's scheme (`data:`, `app:`), not a relative path (RFC 3986 §4.2).
+        if (':' in parts[0] || parts.any { it.isEmpty() || it == "." || it == ".." }) return null
+        // `extractFile` answers a file already in place, so only a name the APK ships is looked up there.
+        if (otaRoot() == null) return if (inApk(context, "assets/$rel")) materializeApk(context, "assets/$rel") else null
+        return (try { Native.packageAsset("assets/$rel") } catch (_: LinkageError) { null })?.let(::File)?.takeIf(Files::regular)
+    }
+
+    private fun materializeApk(context: Context, clean: String): File? {
         val root = defaultRoot(context)
         val stamp = installStamp(context)
         synchronized(lock) { prepareIfStaleLocked(root, stamp) }
@@ -114,6 +130,9 @@ object AssetRoot {
     internal fun imageSource(context: Context, path: String): ImageDecoder.Source =
         if (path.startsWith("apk:app/")) ImageDecoder.createSource(context.assets, path.removePrefix("apk:"))
         else ImageDecoder.createSource(File(path))
+
+    private fun inApk(context: Context, clean: String): Boolean =
+        try { context.assets.open("app/$clean").close(); true } catch (_: IOException) { false }
 
     private fun otaRoot(): String? = try { Native.assetRoot() } catch (_: LinkageError) { null }
 

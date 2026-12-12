@@ -20,14 +20,10 @@
 //! inset moves it) and its published scroll extent leaves them out (the
 //! platform adds them back). Scrolling content still passes under both.
 //!
-//! A covered route is a content owner (@ref LLP 1123 D3, D4): its cover is
-//! its chrome's clearance, the owner's local inset on each edge its padding
-//! executes. Clearance adds to the authored padding, as SwiftUI's safe area
-//! adds to `padding()`, except where that padding already clears the inset
-//! (it reads `env(safe-area-inset-<edge>)` or `var(--exact-safe-area-inset-
-//! <edge>)`): the edge is then the larger of the two. `-exact-safe-area`
-//! turns an edge's clearance off; the author pads it themselves. A header
-//! the bar replaces neither clears nor is credited.
+//! A covered route is a content owner (@ref LLP 1123 D2, D3): its cover pads
+//! nothing, since its content root clears its band, and a box in it that
+//! ignores the band (`-exact-safe-area-ignore`, D4) reaches into it. A box
+//! that is no owner's root takes its cover as added padding.
 //!
 //! The margins a platform's own list gives a grouped list's cards and cells
 //! are a claim of the same kind (`grouped::GroupedMargins`), set here.
@@ -37,7 +33,7 @@ use crate::arena::NodeArena;
 use crate::error::{KernelError, LayoutError};
 use crate::id::ViewId;
 use crate::layout::LayoutMirror;
-use crate::style::{Dimension, Edge, Region};
+use crate::style::{Dimension, Edge};
 
 /// A host container's claim on one box.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -222,7 +218,9 @@ impl Kernel {
     }
 
     /// Set or clear (`None`) the margins the platform's list gives the
-    /// grouped list `view`. Nonfinite or negative lengths are refused.
+    /// grouped list `view`. Nonfinite lengths, and negative right-card, cell,
+    /// or cell-width lengths, are refused; `card[0]` may be negative when a
+    /// full-width row spans a left reach past the list's content box.
     pub fn set_grouped_margins(
         &mut self,
         view: ViewId,
@@ -232,17 +230,14 @@ impl Kernel {
             .arena
             .slot_of(view)
             .ok_or(LayoutError::UnknownView(view))?;
-        let lengths = margins.map_or([0.0; 5], |m| {
-            [
-                m.card[0],
-                m.card[1],
-                m.cell[0],
-                m.cell[1],
-                m.width.unwrap_or(0.0),
-            ]
-        });
-        if !lengths.iter().all(|l| l.is_finite() && *l >= 0.0) {
-            return Err(LayoutError::InvalidIntrinsicSize(view).into());
+        if let Some(m) = margins {
+            let valid = m.card[0].is_finite()
+                && [m.card[1], m.cell[0], m.cell[1], m.width.unwrap_or(0.0)]
+                    .iter()
+                    .all(|l| l.is_finite() && *l >= 0.0);
+            if !valid {
+                return Err(LayoutError::InvalidIntrinsicSize(view).into());
+            }
         }
         if self.arena.grouped_margins(slot) == margins {
             return Ok(());
@@ -287,7 +282,7 @@ pub(crate) fn apply(arena: &NodeArena, slot: u32, s: &mut taffy::style::Style) {
             s.border = taffy::geometry::Rect::zero();
             s.aspect_ratio = None;
         }
-        // An owner's root's cover under the owner layout pads nothing: its content root clears
+        // An owner's root's cover pads nothing: its content root clears its band (LLP 1123 D3)
         Some(HostCover::Edges(_)) if owner_root(arena, slot) => {}
         Some(HostCover::Edges(_)) => {
             let cleared = applied_padding(arena, slot);
@@ -304,11 +299,7 @@ pub(crate) fn apply(arena: &NodeArena, slot: u32, s: &mut taffy::style::Style) {
             let (down, across) = (crate::style::cells::ROW, crate::style::cells::COLUMN);
             let pad = |authored: &Dimension, cell: f32, edge: Edge| {
                 let clearance = cleared[edge as usize];
-                let spaced = authored.spaced(&env, cell);
-                match clearance > 0.0 && credited(authored, edge, &env) {
-                    true => spaced.floor_lp_at_least(&env, clearance),
-                    false => spaced.floor_lp(&env, clearance),
-                }
+                authored.spaced(&env, cell).floor_lp(&env, clearance)
             };
             // A pair that mirrors pads the other edge (`sides::place_pairs`, later).
             let direction = arena
@@ -343,22 +334,6 @@ pub(crate) fn apply(arena: &NodeArena, slot: u32, s: &mut taffy::style::Style) {
         }
         None => {}
     }
-    // The solver sizes and places absolute descendants inside the cleared
-    // containing block (LLP 1123 D3). Mark matching inset references so they
-    // clear the same edge once, after percentages and calculations resolve.
-    if s.position.is_out_of_flow() {
-        let env = crate::kernel::owner::env_for(arena, slot, &style);
-        for (authored, edge) in [
-            (&style.top, Edge::Top),
-            (&style.right, Edge::Right),
-            (&style.bottom, Edge::Bottom),
-            (&style.left, Edge::Left),
-        ] {
-            if credited(authored, edge, &env) {
-                s.rare.inset_credit |= 1 << edge as u8;
-            }
-        }
-    }
 }
 
 /// Whether the scroller at `slot`'s bottom edge is one the platform insets
@@ -373,39 +348,17 @@ fn scroller_insets_bottom(arena: &NodeArena, slot: u32) -> bool {
     loop {
         let children = arena.children(at);
         // A box its host gave a block is laid out there, out of its parent's layout (`block.rs`),
-        // and where it lies is the host's. A search's results lie in a view of their own and have
-        // no place in this walk. The panes a platform arranges lie in this box, in its children's
-        // order, and keep their places: such a box is known by the inset the platform gives one
-        // of its panes (`Inset`). Under the owner layout an owner's inset is its own band's, and
-        // no owner's root has a place
-        let in_flow = |c: u32| {
+        // and where it lies is the host's: an owner's inset is its own band's, and no owner's root
+        // has a place in this walk.
+        let flowing = |&&c: &&u32| {
             !layout_hidden(arena, c)
                 // A head is the document's metadata: no box (LLP 1048.003 D1).
                 && !arena.node_type(c).is_metadata()
                 // A popover or fixed box is out of flow (`style::top_layer`, LLP 1083.001).
                 && !crate::style::top_layer::layout_position(arena, c).is_out_of_flow()
                 && !arena.cover(c).is_some_and(HostCover::replaces)
+                && !super::block::owns(arena, c)
         };
-        let arranges = !arena.observations.owner_layout
-            && children.iter().any(|&c| {
-                in_flow(c)
-                    && super::block::owns(arena, c)
-                    && matches!(arena.cover(c), Some(HostCover::Inset(_)))
-            });
-        let flowing = |&&c: &&u32| in_flow(c) && (arranges || !super::block::owns(arena, c));
-        // A box whose host arranges its flowing children (`UIArrangementViewController`) decides their
-        // order itself: in laptop overlay mode UIKit places the first child on the lower segment and
-        // the last on the upper one. When every flowing child is an arranged pane inset by the host,
-        // any pane inset at the bottom owns the route's foot.
-        if arranges
-            && children.iter().filter(flowing).all(|&c| {
-                super::block::owns(arena, c) && matches!(arena.cover(c), Some(HostCover::Inset(_)))
-            })
-        {
-            return children.iter().filter(flowing).any(
-                |&c| matches!(arena.cover(c), Some(HostCover::Inset([_, bottom])) if bottom > 0.0),
-            );
-        }
         let Some(&last) = children.iter().rev().find(flowing) else {
             return false;
         };
@@ -486,8 +439,18 @@ pub(crate) fn chain_changed(arena: &NodeArena, layout: &mut dyn LayoutMirror, sl
     if layout.tree_ref().is_none() {
         return;
     }
-    if let Some((above, node)) = covering(arena, slot).and_then(|a| Some((a, arena.taffy(a)?))) {
-        layout.restyle(arena, above, node);
+    if let Some(above) = covering(arena, slot) {
+        restyle_bottom_cover(arena, layout, above);
+    }
+}
+
+/// Restyles `slot` only when a bottom edge cover actually applies there (non-owner root with positive bottom edge).
+fn restyle_bottom_cover(arena: &NodeArena, layout: &mut dyn LayoutMirror, slot: u32) {
+    if owner_root(arena, slot) || added_padding(arena, slot)[2] <= 0.0 {
+        return;
+    }
+    if let Some(node) = arena.taffy(slot) {
+        layout.restyle(arena, slot, node);
         layout.mark_dirty(node);
     }
 }
@@ -508,51 +471,27 @@ pub(crate) fn applied_padding(arena: &NodeArena, slot: u32) -> [f32; 4] {
 }
 
 /// What the clearance adds to the box's padding beyond its authored padding,
-/// as layout pads it (`apply`): `applied_padding`, less what a credited
-/// padding already clears (LLP 1123 D3), so the padding a host reads back is
-/// the authored one. A percentage is of the parent's width as last laid out.
+/// as layout pads it (`apply`): `applied_padding`, so the padding a host reads
+/// back is the authored one.
 pub(crate) fn contributed_padding(arena: &NodeArena, slot: u32) -> [f32; 4] {
-    let applied = applied_padding(arena, slot);
-    if applied == [0.0; 4] {
-        return applied;
-    }
-    let style = arena.effective_style(slot);
-    let env = crate::kernel::owner::env_for(arena, slot, &style);
-    let basis = arena.parent(slot).map_or(0.0, |p| arena.frame(p).width);
-    // Each side where layout placed it (`apply`).
-    let direction = arena
-        .computed_source(slot, crate::StyleId::Direction)
-        .direction;
-    let [left, right] = style.physical(crate::style::sides::Pair::Padding, direction);
-    let pads = [&style.padding_top, right, &style.padding_bottom, left];
-    std::array::from_fn(|i| {
-        let clearance = applied[i];
-        match clearance > 0.0 && credited(pads[i], Edge::ALL[i], &env) {
-            true => (clearance - pads[i].at_basis(&env, basis).max(0.0)).max(0.0),
-            false => clearance,
-        }
-    })
+    applied_padding(arena, slot)
 }
 
 /// The points a cover adds to the box's padding for layout (`apply`), top,
 /// right, bottom and left: the host's sizing, not the box's CSS padding. None
-/// on an owner's root under `Kernel::set_owner_layout`, whose band its content
-/// root clears instead (LLP 1123 D3).
+/// on an owner's root, whose band its content root clears instead (LLP 1123 D3).
 pub(crate) fn added_padding(arena: &NodeArena, slot: u32) -> [f32; 4] {
     match arena.cover(slot) {
-        Some(HostCover::Edges(edges)) if !owner_root(arena, slot) => {
-            let off = arena.style(slot).rare.safe_area;
-            std::array::from_fn(|i| if off & (1 << i) != 0 { 0.0 } else { edges[i] })
-        }
+        Some(HostCover::Edges(edges)) if !owner_root(arena, slot) => edges,
         _ => [0.0; 4],
     }
 }
 
-/// Whether `slot` is an owner's root under `Kernel::set_owner_layout`: laid out
-/// in its own block, out of its parent's flow, its content root clearing its
-/// band, so an edge cover pads it nothing (LLP 1123 D2, D3).
+/// Whether `slot` is an owner's root: laid out in its own block, out of its
+/// parent's flow, its content root clearing its band, so an edge cover pads it
+/// nothing (LLP 1123 D2, D3).
 fn owner_root(arena: &NodeArena, slot: u32) -> bool {
-    arena.observations.owner_layout && super::block::owns(arena, slot)
+    super::block::owns(arena, slot)
 }
 
 /// AppKit leaves this distance between row rectangles regardless of their content.
@@ -571,35 +510,6 @@ fn table_margin(
         Margin::Auto => Length::length(0.0),
     };
     crate::style::plus(length, spacing).into()
-}
-
-/// The edges, as bits top 1, right 2, bottom 4 and left 8, whose padding in
-/// `style`, its pairs placed (`NodeRef::placed_style`), clears its own inset
-/// ([`credited`]): what a host that executes an owner's clearance itself (a
-/// scroller's content inset) credits.
-pub fn credited_edges(style: &crate::StyleProps, env: &crate::style::Env) -> u8 {
-    let pads = [
-        &style.padding_top,
-        &style.padding_right,
-        &style.padding_bottom,
-        &style.padding_left,
-    ];
-    (0..4).fold(0, |bits, i| match credited(pads[i], Edge::ALL[i], env) {
-        true => bits | 1 << i,
-        false => bits,
-    })
-}
-
-/// Whether an owner root's authored padding on `edge` clears that edge's
-/// inset itself (LLP 1123 D3, "How credit is defined"): it references
-/// `env(safe-area-inset-<edge>)`, the corner-adapted safe area's, which is
-/// never less (D10), or `var(--exact-safe-area-inset-<edge>)`, anywhere in it.
-pub(crate) fn credited(padding: &Dimension, edge: Edge, env: &crate::style::Env) -> bool {
-    match padding {
-        Dimension::Env(e, _) | Dimension::Region(Region::SafeAreaCorners, e, _) => *e == edge,
-        Dimension::Compare(c) => c.reads(edge, env),
-        _ => false,
-    }
 }
 
 /// Whether the platform insets this scroller (`Inset`).
@@ -642,11 +552,13 @@ fn parent_is_room(arena: &NodeArena, slot: u32) -> bool {
         .is_some_and(|parent| is_room(arena, parent))
 }
 
-/// The box hides in layout when its parent keeps room or its own `display`
-/// hides it and no host keeps its room. Callers also account for ancestors.
+/// The box hides in layout when its parent keeps room, it is a closed dialog,
+/// or its own `display` hides it and no host keeps its room. Callers also
+/// account for ancestors.
 pub(crate) fn layout_hidden(arena: &NodeArena, slot: u32) -> bool {
     (arena.style(slot).display == crate::Display::None && !is_room(arena, slot))
         || parent_is_room(arena, slot)
+        || super::block::closed_dialog(arena, slot)
 }
 
 /// The children of `new`, about to be `slot`'s, that come into a box a bar keeps the room of or
@@ -676,9 +588,8 @@ pub(crate) fn children_changed(
     slot: u32,
     touched: &mut Vec<crate::NodeKey>,
 ) {
-    if let (Some(HostCover::Edges(_)), Some(node)) = (arena.cover(slot), arena.taffy(slot)) {
-        layout.restyle(arena, slot, node);
-        layout.mark_dirty(node);
+    if matches!(arena.cover(slot), Some(HostCover::Edges(_))) {
+        restyle_bottom_cover(arena, layout, slot);
     }
     if layout.tree_ref().is_some() {
         // And the scroller at the covered box's bottom edge may be another

@@ -477,7 +477,6 @@ fn stacked_inner_bar_and_host_dependent_inner_control_report_unavailable_while_s
     // Outside owners, when the document root itself scrolls (so the page viewport does not scroll),
     // a fixed bottom bar resolves to its height instead of returning None.
     let mut k = Kernel::with_monospace();
-    k.set_owner_layout(true);
     let ops = vec![
         Op::CreateView {
             id: 1,

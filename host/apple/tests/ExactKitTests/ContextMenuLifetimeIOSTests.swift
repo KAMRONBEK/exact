@@ -113,28 +113,6 @@ final class ContextMenuLifetimeIOSTests: XCTestCase {
 
     private final class ProjectedCell: UIView, GroupedMenuSurface {
         var menuSource: NodeView?
-        var liftOutline: UIBezierPath?
-    }
-
-    /// A standard row's cell whose ground runs on past its frame (a plain list beside the folded iPhone Duo's strip)
-    /// lifts in that outline, the cell and its strip, as UIKit's preview stands in for it while the press is held.
-    func testAProjectedCellLiftsInItsOutline() throws {
-        if ExactEnv.agentPaints { throw XCTSkip("the agent paints the popover (D4)") }
-        let p = presenter(kind: "view")
-        defer { p.menus.reset(); window.isHidden = true }
-        let cell = ProjectedCell(frame: CGRect(x: 0, y: 200, width: 300, height: 60))
-        p.viewport.addSubview(cell)
-        cell.menuSource = try XCTUnwrap(p.views[1])
-        let outline = UIBezierPath(rect: cell.bounds)
-        outline.append(UIBezierPath(rect: CGRect(x: 300, y: 0, width: 84, height: 60)))
-        cell.liftOutline = outline
-        p.menus.context.syncProjected(cell)
-        let interaction = try XCTUnwrap(cell.interactions.compactMap { $0 as? UIContextMenuInteraction }.first)
-        let configuration = try XCTUnwrap(p.menus.context.contextMenuInteraction(interaction, configurationForMenuAtLocation: CGPoint(x: 10, y: 10)))
-        defer { p.menus.context.contextMenuInteraction(interaction, willEndFor: configuration, animator: nil) }
-        let lifted = try XCTUnwrap(p.menus.context.contextMenuInteraction(interaction, configuration: configuration, highlightPreviewForItemWithIdentifier: configuration.identifier))
-        XCTAssertTrue(lifted.view === cell, "the cell itself")
-        XCTAssertEqual(lifted.parameters.visiblePath?.cgPath, outline.cgPath, "the cell and its strip")
     }
 
     func testProjectedContextMenuFollowsThePresentationOwnerAndRetiresOnReuse() throws {
@@ -487,6 +465,69 @@ final class ContextMenuLifetimeIOSTests: XCTestCase {
         XCTAssertEqual(commit.preferredCommitStyle, .dismiss, "a press that stays")
         XCTAssertTrue(p.menus.context.contextMenuInteraction(interaction, configuration: configuration, dismissalPreviewForItemWithIdentifier: configuration.identifier)?.view === p.views[1],
                       "and returns to its source")
+    }
+
+    /// #3312: late `willDisplayMenuFor` and `willPerformPreviewActionForMenuWith` callbacks for a
+    /// superseded configuration A must not fire toggles or follow links on the active configuration B.
+    func testLateDisplayAndPreviewCommitCallbacksForSupersededConfigurationAreIgnored() throws {
+        if ExactEnv.agentPaints { throw XCTSkip("the agent paints the popover (D4)") }
+        let p = Presenter()
+        window = UIWindow(frame: CGRect(x: 0, y: 0, width: 400, height: 800))
+        p.viewport.frame = window.bounds
+        window.addSubview(p.viewport)
+        window.makeKeyAndVisible()
+        defer { p.menus.reset(); window.isHidden = true }
+        p.apply(wireBatch([
+            ["op": "create", "id": 9, "kind": "view"],
+            ["op": "create", "id": 1, "kind": "view", "handlers": ["contextmenu"], "props": ["contextPopover": "popA"]],
+            ["op": "create", "id": 2, "kind": "view", "handlers": ["toggle"], "props": ["popover": "auto", "id": "popA"]],
+            ["op": "create", "id": 3, "kind": "button", "handlers": ["press"], "props": ["accessibilityLabel": "Action A"]],
+            ["op": "create", "id": 4, "kind": "view", "handlers": ["contextmenu"], "props": ["contextPopover": "popB"]],
+            ["op": "create", "id": 5, "kind": "view", "handlers": ["toggle"], "props": ["popover": "auto", "id": "popB"]],
+            ["op": "create", "id": 6, "kind": "button", "handlers": ["press"], "props": ["accessibilityLabel": "Action B"]],
+            ["op": "create", "id": 7, "kind": "button", "handlers": ["press"], "props": ["href": "https://example.com/b", "accessibilityLabel": "Link B"]],
+            ["op": "children", "id": 2, "ids": [3]],
+            ["op": "children", "id": 5, "ids": [6]],
+            ["op": "children", "id": 9, "ids": [1, 2, 4, 5, 7]],
+            ["op": "roots", "ids": [9]],
+            ["op": "frame", "id": 9, "x": 0.0, "y": 0.0, "w": 400.0, "h": 800.0],
+            ["op": "frame", "id": 1, "x": 0.0, "y": 0.0, "w": 200.0, "h": 44.0],
+            ["op": "frame", "id": 2, "x": 0.0, "y": 0.0, "w": 200.0, "h": 44.0],
+            ["op": "frame", "id": 3, "x": 0.0, "y": 0.0, "w": 200.0, "h": 44.0],
+            ["op": "frame", "id": 4, "x": 0.0, "y": 60.0, "w": 200.0, "h": 44.0],
+            ["op": "frame", "id": 5, "x": 0.0, "y": 0.0, "w": 200.0, "h": 44.0],
+            ["op": "frame", "id": 6, "x": 0.0, "y": 0.0, "w": 200.0, "h": 44.0],
+            ["op": "frame", "id": 7, "x": 0.0, "y": 120.0, "w": 200.0, "h": 44.0],
+        ]))
+        let srcA = try XCTUnwrap(p.views[1]), srcB = try XCTUnwrap(p.views[4]), linkB = try XCTUnwrap(p.views[7])
+        let intA = try XCTUnwrap(srcA.interactions.compactMap { $0 as? UIContextMenuInteraction }.first)
+        let intB = try XCTUnwrap(srcB.interactions.compactMap { $0 as? UIContextMenuInteraction }.first)
+        let intLink = try XCTUnwrap(linkB.interactions.compactMap { $0 as? UIContextMenuInteraction }.first)
+
+        // 1. Open A then supersede with B; late willDisplayMenuFor(A) must not toggle B's popover.
+        let cfgA = try XCTUnwrap(p.menus.context.contextMenuInteraction(intA, configurationForMenuAtLocation: .zero))
+        let cfgB = try XCTUnwrap(p.menus.context.contextMenuInteraction(intB, configurationForMenuAtLocation: .zero))
+        var toggles: [(UInt32, String)] = []
+        p.onClipboard = { id, kind, detail in if kind == 50 { toggles.append((id, detail)) } }
+        p.menus.context.contextMenuInteraction(intA, willDisplayMenuFor: cfgA, animator: nil)
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.02))
+        XCTAssertEqual(p.menus.context.open?.toggled, false, "late display for cfgA must not mark cfgB toggled")
+        XCTAssertTrue(toggles.isEmpty, "late display for cfgA must not fire popover toggle for popB: \(toggles)")
+        p.menus.context.contextMenuInteraction(intB, willDisplayMenuFor: cfgB, animator: nil)
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.02))
+        XCTAssertEqual(p.menus.context.open?.toggled, true)
+        XCTAssertEqual(toggles.map(\.0), [5])
+        XCTAssertEqual(toggles.map(\.1), ["closed,open"])
+
+        // 2. Open link B; late willPerformPreviewActionForMenuWith(cfgA) must not follow link B.
+        let cfgLink = try XCTUnwrap(p.menus.context.contextMenuInteraction(intLink, configurationForMenuAtLocation: .zero))
+        XCTAssertEqual(p.menus.context.open?.isLink, true)
+        var pressed: [UInt32] = []
+        p.onPress = { pressed.append($0) }
+        p.menus.context.contextMenuInteraction(intA, willPerformPreviewActionForMenuWith: cfgA, animator: Commit())
+        XCTAssertEqual(pressed, [], "late preview commit for cfgA must not follow link B")
+        p.menus.context.contextMenuInteraction(intLink, willPerformPreviewActionForMenuWith: cfgLink, animator: Commit())
+        XCTAssertEqual(pressed, [7], "matching preview commit for cfgLink follows link B")
     }
 }
 #endif

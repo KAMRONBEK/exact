@@ -26,6 +26,8 @@ extension SplitMacTests {
         if viewerEntrance {
             source = "keyframes enter\n  from opacity=0 translate=\"100% 0\"\n  to opacity=1 translate=\"0 0\"\n\n" + source
         }
+        // A viewer that covers the window whole runs under its bars (LLP 1123 D4)
+        let ignore = sidebarOnly ? #" -exact-safe-area-ignore="container""# : ""
         if sidebarOnly {
             source = source.replacingOccurrences(of: #"testId="app""#, with: #"testId="app" viewport-fit="cover""#)
                 .replacingOccurrences(of: #"testId="route-library""#, with: #"testId="route-library" navigationSplit="none""#)
@@ -36,10 +38,10 @@ extension SplitMacTests {
         ], in: source)
         func dialog(_ name: String) -> [String] {
             [
-                "button commandfor=\"\(name)\" command=\"show-modal\" testId=\"open-\(name)\"",
+                "button commandfor=`\(name)-${e.id}` command=\"show-modal\" testId=\"open-\(name)\"",
                 "  text \"Open details\"",
-                "dialog id=\"\(name)\" width=260 testId=\"\(name)\"",
-                "  button commandfor=\"\(name)\" command=\"close\" testId=\"close-\(name)\"",
+                "dialog id=`\(name)-${e.id}` width=260 testId=\"\(name)\"",
+                "  button commandfor=`\(name)-${e.id}` command=\"close\" testId=\"close-\(name)\"",
                 "    text \"Close details\"",
             ]
         }
@@ -82,10 +84,10 @@ extension SplitMacTests {
         return replacing(#"if e.name == "notes""#, with: [
             #"if e.name == "viewer""#,
             #"  if e.params.mode == "tinted""#,
-            ##"    column navigationKey=`${e.id}` navigationPresentation="fullscreen" position="absolute" inset=0 testId="route-viewer" background-color="#00000055""##
+            ##"    column navigationKey=`${e.id}` navigationPresentation="fullscreen" position="absolute" inset=0 testId="route-viewer" background-color="#00000055""## + ignore
         ] + body.map { "  " + $0 } + [
             "  else",
-            #"    column navigationKey=`${e.id}` navigationPresentation="fullscreen" closedby=(e.params.mode == "locked" ? "none" : "closerequest") position="absolute" inset=0 testId="route-viewer""#
+            #"    column navigationKey=`${e.id}` navigationPresentation="fullscreen" closedby=(e.params.mode == "locked" ? "none" : "closerequest") position="absolute" inset=0 testId="route-viewer""# + ignore
         ] + body.map { "  " + $0 } + [#"if e.name == "notes""#], in: source)
     }
 
@@ -690,7 +692,7 @@ extension SplitMacTests {
 
     func testFocusReturnsWhenTheFullscreenRouteAndItsSheetCloseTogether() throws {
         let source = viewerApp(tabs: false, dialogs: true).replacingOccurrences(
-            of: #"commandfor="viewer-dialog" command="close" testId="close-viewer-dialog""#,
+            of: #"commandfor=`viewer-dialog-${e.id}` command="close" testId="close-viewer-dialog""#,
             with: #"press=back testId="close-viewer-dialog""#)
         let session = try boot(tabs: false, size: CGSize(width: 900, height: 500), source: source)
         let p = session.presenter, columns = compose(ExactView(session: session), width: 900, sidebar: false)

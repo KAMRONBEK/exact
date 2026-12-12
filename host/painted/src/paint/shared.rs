@@ -198,15 +198,19 @@ impl Painter {
             & (crate::host::lower::LOWER_TRANSFORM | crate::host::lower::LOWER_DRAG_TRANSFORM)
             == 0
         {
-            ts.pre_concat(
-                shown.transform(rect, node.style.transform_origin.resolve(rect.2, rect.3)),
-            )
+            ts.pre_concat(shown.node_transform(&node, rect))
         } else {
-            ts.pre_translate(shown.layout[0], shown.layout[1])
+            let (basis, origin) = shown.reference_box(&node, rect);
+            ts.pre_concat(shown.unplayed(basis, origin))
         };
         // `visibility: hidden` paints no pixels of this node, so a flight must
         // not draw its raster either; visible descendants stay live content.
-        let painted = paints(walk.scene.kernel, id, walk.reveal);
+        let painted = super::visibility::paints_with(
+            walk.scene.kernel,
+            walk.scene.presented,
+            id,
+            walk.reveal,
+        );
         let bitmap = (painted && node.node_type == NodeType::Image)
             .then(|| walk.scene.images.get(&id))
             .flatten();
@@ -266,7 +270,9 @@ impl Painter {
             && node.computed_row(StyleId::ImageRendering, |s| s.image_rendering)
                 == exact_kernel::ImageRendering::Auto
             && node.style.rare.mask_image.gradient().is_none()
-            && !node.style.rare.clip_path.has_path()
+            && (walk.scene.clips)(id)
+                .as_ref()
+                .map_or(!node.style.rare.clip_path.has_path(), |c| !c.has_path())
             && paint.background[3] == 0
             && paint.gradients.is_empty()
             && paint.widths.iter().all(|w| *w == 0.0)

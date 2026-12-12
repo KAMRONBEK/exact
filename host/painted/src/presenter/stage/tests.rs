@@ -315,9 +315,17 @@ fn a_modal_route_with_no_detent_rests_below_the_status_bar() {
     after(&mut p, 1000.0);
     let body = rect(&mut p, "form-body");
     assert!(near(body.1, STATUS + SHEET_HANDLE), "{body:?}");
-    // Laid out to the window's foot, the gesture bar's room left out.
-    let route = p.host().kernel().node(id(&p, "route-form")).unwrap().frame;
-    assert!(near(route.height, H - STATUS), "{route:?}");
+    // Laid out to the window's foot: the owner block spans below the status bar,
+    // and its content root clears the sheet handle and bottom gesture bar (LLP 1123 D3).
+    let route_id = id(&p, "route-form");
+    let block = p.host().kernel().owner_block(route_id).unwrap();
+    assert!(near(block.height, H - STATUS), "{block:?}");
+    let route = p.host().kernel().node(route_id).unwrap().frame;
+    assert!(near(route.y, SHEET_HANDLE), "{route:?}");
+    assert!(
+        near(route.height, H - STATUS - SHEET_HANDLE - FOOT),
+        "{route:?}"
+    );
 }
 
 #[test]
@@ -438,8 +446,11 @@ fn a_sheets_claim_on_a_drag_is_told_apart_from_a_gestures() {
     let map = rect(&mut p, "map");
     let (x, y) = (map.0 + map.2 / 2., map.1 + map.3 / 2.);
     let under = p.scrollers_at(x, y);
-    assert_eq!((under.claims, under.sheet), ((false, true), true));
-    assert_eq!(p.reader_under(x, y, 1.0)[0], 0b110);
+    assert_eq!((under.claims, under.sheet), (PanSet::Y, true));
+    assert_eq!(
+        p.reader_under(x, y, 1.0)[0],
+        i32::from(PanSet::Y.bits()) | crate::presenter::scrollers::UNDER_SHEET
+    );
     assert_ne!(p.reader_module(x, y, 1.0)[0], 0, "the map is offered it");
     // The map kept the drag: with the contact cancelled, the sheet is not
     // dragged by what the finger does next.
@@ -462,8 +473,8 @@ fn a_sheets_claim_on_a_drag_is_told_apart_from_a_gestures() {
     let strip = rect(&mut p, "strip");
     let (x, y) = (strip.0 + strip.2 / 2., strip.1 + strip.3 / 2.);
     let under = p.scrollers_at(x, y);
-    assert_eq!((under.claims, under.sheet), ((true, true), false));
-    assert_eq!(p.reader_under(x, y, 1.0)[0], 0b011);
+    assert_eq!((under.claims, under.sheet), (PanSet::ALL, false));
+    assert_eq!(p.reader_under(x, y, 1.0)[0], i32::from(PanSet::ALL.bits()));
 }
 
 /// Android moves the last paint instead of painting while

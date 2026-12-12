@@ -1,9 +1,11 @@
 import { isDeepStrictEqual } from 'node:util';
 import { basename, dirname, isAbsolute, relative, resolve, sep } from 'node:path';
-import { existsSync, readFileSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
+import { accessSync, chmodSync, closeSync, constants, existsSync, lstatSync, openSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync, writeSync } from 'node:fs';
 import { INHERITING_KEYS, checkoutPathDependencies, pathFrom } from '../scripts/app.mjs';
-import { MEMBER_OF, appCrates } from '../scripts/cargo-check.mjs';
-import { exact2Crates } from '../scripts/app-shells.mjs';
+import { within } from '../scripts/paths.mjs';
+import { MEMBER_OF, appCrates, hasBuildScriptGateRef, isStockJsBakeBuildScript, localWorkspaceMetadata, selectedBuildScript, upgradeEarlierAppleBuildScript } from '../scripts/cargo-check.mjs';
+import { copiedBuildScripts, exact2Crates } from '../scripts/app-shells.mjs';
+import { APPLE_BUILD_SCRIPT, EARLIER_APPLE_BUILD_SCRIPT } from '../scripts/linked-plan.mjs';
 
 const ROOT = resolve(import.meta.dir, '..');
 // The workspaces exact2 generates, as a crate that joins one names it in package.workspace.
@@ -52,14 +54,15 @@ function replaceSpans(text, edits) {
 }
 
 /** Whether a path dependency on another of the checkout's crates (the build script's `contract`, say) points into a
- * checkout: it ends in that crate's place in this one, and what precedes that is gone or is an exact2 checkout (its
- * scripts/app-cli.mjs), so an app's own crate of the same name, even at the same place under the app, stays. A path
- * that holds `<exact2>` is `exact2Placeholders`' to resolve or name as unresolved. */
+ * checkout: it ends in that crate's place in this one, and either that target path is gone (a moved checkout or
+ * copied-up shell) or what precedes it is an exact2 checkout (its scripts/app-cli.mjs), so an app's own crate of
+ * the same name, even at the same place under the app, stays. A path that holds `<exact2>` is `exact2Placeholders`'
+ * to resolve or name as unresolved. */
 function intoCheckout(path, from, dir) {
   const at = relative(ROOT, dir).split(sep).join('/'), p = path.replace(/\\/g, '/').replace(/\/+$/, '');
   if (path.includes('<exact2>') || at.startsWith('..') || isAbsolute(at) || !(p + '/').endsWith(`/${at}/`)) return false;
   const old = resolve(from, p.slice(0, p.length - at.length) || '.');
-  return !existsSync(old) || existsSync(resolve(old, 'scripts/app-cli.mjs'));
+  return !existsSync(resolve(from, path)) || existsSync(resolve(old, 'scripts/app-cli.mjs'));
 }
 
 /** Mark candidate strings, then let TOML resolve their locations. This covers dotted keys, child tables and inline
@@ -69,7 +72,7 @@ function relocate(text, expected, from, crates, advice) {
   for (const [keys, table] of dependencyTables(expected, ['dependencies', 'build-dependencies', 'dev-dependencies'])) {
     for (const [name, dep] of Object.entries(table)) {
       const crate = dep?.package ?? name;
-      if (typeof dep?.path !== 'string' || !crates.has(crate) || !(crate.startsWith('exact-') || crate === 'ibex2-sqlite' || intoCheckout(dep.path, from, crates.get(crate)))) continue;
+      if (typeof dep?.path !== 'string' || !crates.has(crate) || !((crate.startsWith('exact-') && crate !== 'exact-update-trust-gate') || crate === 'ibex2-sqlite' || intoCheckout(dep.path, from, crates.get(crate)))) continue;
       const path = pathFrom(from, crates.get(crate));
       if (dep.path !== path) paths.push({ keys: [...keys, name], old: dep.path, path });
     }
@@ -279,14 +282,27 @@ function usesLinux(android, doc, source, migrated) {
   } catch { return true; }
 }
 
+/** Whether `path` exists as a non-symlink of `kind` ('dir' | 'file') whose canonical target stays within `rootReal`. */
+function safeWithin(rootReal, path, kind) {
+  try {
+    const stat = lstatSync(path);
+    if (stat.isSymbolicLink()) return false;
+    if (kind === 'dir' ? !stat.isDirectory() : !stat.isFile()) return false;
+    return within(rootReal, realpathSync(path));
+  } catch { return false; }
+}
+
 /** Rewrite only the old inline path declaration; authored Cargo forms get the complete manual edit instead. */
 function androidCanvas(dir) {
-  const manifest = resolve(dir, 'android/Cargo.toml'), source = resolve(dir, 'android/src/lib.rs');
-  if (!existsSync(source)) return [];
+  const realApp = realpathSync(dir), androidDir = resolve(dir, 'android');
+  if (!safeWithin(realApp, androidDir, 'dir')) return [];
+  const realAndroid = realpathSync(androidDir);
+  const manifest = resolve(androidDir, 'Cargo.toml'), source = resolve(androidDir, 'src/lib.rs');
+  if (!safeWithin(realAndroid, source, 'file')) return [];
   const text = readFileSync(source, 'utf8'), macro = /\bexact_linux\s*::\s*canvas_jni\s*!/g;
   if (!macro.test(text)) return [];
-  const advice = `android/src/lib.rs: change exact_linux::canvas_jni! to exact_painted::canvas_jni!; android/Cargo.toml: add exact-painted = { path = ${JSON.stringify(pathFrom(resolve(dir, 'android'), resolve(ROOT, 'host/painted')))} } in the macro's dependency table (edit an existing entry instead of adding a second), and remove exact-linux only if no other code uses it`;
-  if (!existsSync(manifest)) return [advice];
+  const advice = `android/src/lib.rs: change exact_linux::canvas_jni! to exact_painted::canvas_jni!; android/Cargo.toml: add exact-painted = { path = ${JSON.stringify(pathFrom(androidDir, resolve(ROOT, 'host/painted')))} } in the macro's dependency table (edit an existing entry instead of adding a second), and remove exact-linux only if no other code uses it`;
+  if (!safeWithin(realAndroid, manifest, 'file')) return [advice];
   const cargo = readFileSync(manifest, 'utf8');
   const entries = [...cargo.matchAll(/^exact-linux[ \t]*=[ \t]*\{[ \t]*path[ \t]*=[ \t]*("(?:\\.|[^"\\])*")[ \t]*\}[ \t]*$/gm)];
   let doc; try { doc = Bun.TOML.parse(cargo); } catch { return [advice]; }
@@ -336,6 +352,192 @@ function packagePaths(dir) {
     writeFileSync(file, replaceSpans(text, edits));
     return ['package.json: refreshed @exact package paths; run bun install'];
   } catch (error) { return [`package.json: left unchanged; could not refresh @exact package paths (${error.message})`]; }
+}
+
+const MAX_ATOMIC_TMP_ATTEMPTS = 64;
+let atomicEditSeq = 0;
+
+/** Replace `file` through a same-directory rename preserving its mode, after verifying write
+ * permission on both `file` and its parent directory, so read-only files return `EACCES` and
+ * hard-linked sibling files keep their original inode untouched. Temporary files are created
+ * exclusively (`O_CREAT | O_EXCL`) with bounded retry on collision, and only a file this call
+ * created is removed on failure. */
+export function replaceFileAtomically(file, text) {
+  const st = lstatSync(file);
+  if (st.isSymbolicLink() || !st.isFile()) throw new Error(`${file}: expected regular file`);
+  accessSync(file, constants.W_OK);
+  accessSync(dirname(file), constants.W_OK);
+  const mode = st.mode & 0o777;
+  let tmp = null;
+  let fd = -1;
+  for (let attempt = 0; attempt < MAX_ATOMIC_TMP_ATTEMPTS; attempt++) {
+    const candidate = resolve(dirname(file), `.${basename(file)}.exact-update.${process.pid}.${++atomicEditSeq}.tmp`);
+    try {
+      fd = openSync(candidate, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL, mode);
+      tmp = candidate;
+      break;
+    } catch (error) {
+      if (error?.code === 'EEXIST') continue;
+      throw error;
+    }
+  }
+  if (tmp === null) throw new Error(`${file}: could not create unique temporary file after ${MAX_ATOMIC_TMP_ATTEMPTS} attempts`);
+  try {
+    const buf = Buffer.from(text, 'utf8');
+    let written = 0;
+    while (written < buf.length) {
+      const n = writeSync(fd, buf, written, buf.length - written);
+      if (n <= 0) throw new Error(`${file}: short write to temporary file`);
+      written += n;
+    }
+    closeSync(fd);
+    fd = -1;
+    if (process.platform !== 'win32') chmodSync(tmp, mode);
+    renameSync(tmp, file);
+  } catch (error) {
+    if (fd >= 0) { try { closeSync(fd); } catch {} }
+    rmSync(tmp, { force: true });
+    throw error;
+  }
+}
+
+/** Reconcile authored host shells on `exact update`: normalize older Apple and copied build scripts,
+ * and install `[build-dependencies]` `exact-update-trust-gate` (plus `extern crate` in `build.rs`)
+ * only on stock TypeScript host shells whose `build.rs` runs no author logic before `exact_js_bake::build*`
+ * (never touching runtime crate roots, custom build scripts, `build_beside`, or symlinked crates). */
+export function reconcileAuthoredHosts(dir, manifest, skip = []) {
+  const notes = [];
+  const note = entry => { if (!notes.includes(entry)) notes.push(entry); };
+  const realApp = realpathSync(dir);
+  // The Apple entry's plan and compatibility document come with its host.rs (`exact_plan()`, `exact_compat()`): an
+  // Apple build links them (`exact_apple::baked`), and the constants an older entry declares read a file it no longer writes.
+  // And the build script `exact new` wrote before, which mapped iOS alone, is the one it writes now.
+  for (const crate of ['apple', 'ios', 'macos']) {
+    const crateDir = resolve(dir, crate);
+    if (!safeWithin(realApp, crateDir, 'dir')) continue;
+    const realCrate = realpathSync(crateDir);
+    const entry = resolve(crateDir, 'src/lib.rs');
+    if (safeWithin(realCrate, entry, 'file')) {
+      const source = readFileSync(entry, 'utf8');
+      const entryNow = source.replace(/^const (?:PLAN|COMPAT): [^\n]*"\/(?:app\.plan|compat\.json)"\)\);\n/gm, '');
+      if (entryNow !== source && source.includes('/host.rs"')) { replaceFileAtomically(entry, entryNow); note(`${crate}/src/lib.rs`); }
+    }
+    const script = resolve(crateDir, 'build.rs');
+    if (safeWithin(realCrate, script, 'file') && readFileSync(script, 'utf8') === EARLIER_APPLE_BUILD_SCRIPT) {
+      replaceFileAtomically(script, APPLE_BUILD_SCRIPT); note(`${crate}/build.rs`);
+    }
+  }
+  // A host crate copied up from .exact/shells/ (LLP 1153 D1.4) bakes the app three levels up; beside app.json it is one.
+  // Only a script that is still exactly the generated one is replaced: one the author wrote or edited is theirs.
+  const stripLeadingGateExtern = text => text.replace(/^extern crate exact_update_trust_gate as _;\n\n/, '');
+  for (const [crate, [shell, authored]] of Object.entries(copiedBuildScripts())) {
+    const crateDir = resolve(dir, crate);
+    if (!safeWithin(realApp, crateDir, 'dir')) continue;
+    const script = resolve(crateDir, 'build.rs');
+    if (!safeWithin(realpathSync(crateDir), script, 'file')) continue;
+    const current = readFileSync(script, 'utf8');
+    if (current === shell) {
+      replaceFileAtomically(script, authored); note(`${crate}/build.rs`);
+    } else if (current === stripLeadingGateExtern(shell)) {
+      replaceFileAtomically(script, stripLeadingGateExtern(authored)); note(`${crate}/build.rs`);
+    }
+  }
+  if (manifest?.rust?.data) return notes;
+  // Resolve workspace-inherited and renamed build-dependencies (`baker.workspace = true`) and
+  // Cargo's selected build script through local metadata when a workspace root exists.
+  const workspacePkgs = new Map();
+  if (existsSync(resolve(dir, 'Cargo.toml'))) {
+    try {
+      for (const pkg of localWorkspaceMetadata(dir).packages ?? []) {
+        try { workspacePkgs.set(realpathSync(pkg.manifest_path), pkg); } catch { /* ignore */ }
+      }
+    } catch { /* fall back to direct Cargo.toml inspection */ }
+  }
+  const ownGate = realpathSync(resolve(ROOT, 'tools/update-trust-gate'));
+  const sameReal = path => { try { return realpathSync(path) === ownGate; } catch { return false; } };
+  const tomlBuildDep = (doc, pkgName, plainOnly = false) => {
+    const tables = plainOnly ? (doc['build-dependencies'] ? [['build-dependencies', doc['build-dependencies']]] : []) : dependencyTables(doc, ['build-dependencies']);
+    for (const [, table] of tables) {
+      for (const [key, value] of Object.entries(table)) {
+        if ((value?.package ?? key) === pkgName && !value?.optional) {
+          return { name: pkgName, rename: value?.package && value.package !== key ? key : null, path: typeof value?.path === 'string' ? value.path : null };
+        }
+      }
+    }
+    return null;
+  };
+  for (const kind of ['android', 'linux', 'apple', 'ios', 'macos']) {
+    if (skip.includes(kind)) continue;
+    const crateDir = resolve(dir, kind), manifestPath = resolve(crateDir, 'Cargo.toml');
+    if (!safeWithin(realApp, crateDir, 'dir')) continue;
+    const realCrate = realpathSync(crateDir);
+    if (!safeWithin(realCrate, manifestPath, 'file')) continue;
+    const text = readFileSync(manifestPath, 'utf8');
+    let doc; try { doc = Bun.TOML.parse(text); } catch { continue; }
+    const pkg = workspacePkgs.get(realpathSync(manifestPath));
+    const scriptPath = pkg
+      ? (pkg.targets?.find(t => t.kind?.includes('custom-build'))?.src_path ?? null)
+      : selectedBuildScript(crateDir, doc);
+    if (!scriptPath || !safeWithin(realCrate, scriptPath, 'file')) continue;
+    const jsBakeDep = pkg
+      ? pkg.dependencies?.find(d => d.kind === 'build' && d.name === 'exact-js-bake')
+      : tomlBuildDep(doc, 'exact-js-bake');
+    if (!jsBakeDep) continue;
+    const gateDep = pkg
+      ? pkg.dependencies?.find(d => d.kind === 'build' && !d.optional && !d.target && d.name === 'exact-update-trust-gate')
+      : tomlBuildDep(doc, 'exact-update-trust-gate', true);
+    if (gateDep) {
+      const resolvedGatePath = pkg ? gateDep.path : (gateDep.path ? resolve(crateDir, gateDep.path) : null);
+      if (!resolvedGatePath || !sameReal(resolvedGatePath)) continue;
+    }
+    const jsBakeCrate = (jsBakeDep.rename ?? jsBakeDep.name).replaceAll('-', '_');
+    const gateCrate = (gateDep?.rename ?? gateDep?.name ?? 'exact-update-trust-gate').replaceAll('-', '_');
+    const scriptSource = readFileSync(scriptPath, 'utf8');
+    const upgradedApple = ['apple', 'ios', 'macos'].includes(kind)
+      ? upgradeEarlierAppleBuildScript(scriptSource, jsBakeCrate, gateCrate)
+      : null;
+    const workingScript = upgradedApple ?? scriptSource;
+    const scriptUpgraded = upgradedApple !== null && upgradedApple !== scriptSource;
+    if (!isStockJsBakeBuildScript(workingScript, kind, jsBakeCrate, gateCrate)) continue;
+    const needDep = !gateDep;
+    const needExtern = !hasBuildScriptGateRef(workingScript, gateCrate);
+    const needScript = scriptUpgraded || needExtern;
+    if (!needDep && !needScript) continue;
+    const gatePath = pathFrom(crateDir, resolve(ROOT, 'tools/update-trust-gate'));
+    let nextManifest = text, manifestOk = true;
+    if (needDep) {
+      const expected = structuredClone(doc);
+      (expected['build-dependencies'] ??= {})['exact-update-trust-gate'] = { path: gatePath };
+      nextManifest = `${text.trimEnd()}\n\n[build-dependencies.exact-update-trust-gate]\npath = ${JSON.stringify(gatePath)}\n`;
+      let parsed; try { parsed = Bun.TOML.parse(nextManifest); } catch {}
+      manifestOk = isDeepStrictEqual(parsed, expected);
+    }
+    if (!manifestOk) {
+      note(`${kind}/Cargo.toml: left unchanged; add exact-update-trust-gate = { path = ${JSON.stringify(gatePath)} } under [build-dependencies] and extern crate ${gateCrate} as _; to ${relative(dir, scriptPath).replaceAll('\\', '/')}`);
+      continue;
+    }
+    const externLine = `extern crate ${gateCrate} as _;\n`;
+    const nextScript = needExtern
+      ? (workingScript.trim() ? `${workingScript.trimEnd()}\n\n${externLine}` : externLine)
+      : workingScript;
+    // Check write permissions on every target file before editing so a read-only build.rs cannot
+    // leave a half-edited Cargo.toml.
+    const checkWritable = file => {
+      accessSync(file, constants.W_OK);
+      accessSync(dirname(file), constants.W_OK);
+    };
+    if (needDep) checkWritable(manifestPath);
+    if (needScript) checkWritable(scriptPath);
+    if (needDep) {
+      replaceFileAtomically(manifestPath, nextManifest);
+      note(`${kind}/Cargo.toml`);
+    }
+    if (needScript) {
+      replaceFileAtomically(scriptPath, nextScript);
+      note(relative(dir, scriptPath).replaceAll('\\', '/'));
+    }
+  }
+  return notes;
 }
 
 export const updateScaffold = dir => [...androidCanvas(dir), ...packagePaths(dir), ...inheritInMembers(dir)];

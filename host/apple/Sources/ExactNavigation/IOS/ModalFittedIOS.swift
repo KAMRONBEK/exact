@@ -4,9 +4,6 @@ import UIKit
 import ExactKit
 
 extension ModalController {
-    /// Whether this controller's session runs under LLP 1123's owner layout.
-    var usesOwnerLayout: Bool { host?.presenter.session?.ownerLayout == true }
-
     /// The sheet's own root route controller inside its navigation controller.
     var sheetRootRoute: RouteController? {
         if let nav = sheetNavigation as? UINavigationController {
@@ -76,7 +73,7 @@ extension ModalController {
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
             self.waitingForMaximumRefresh = false
-            guard self.usesOwnerLayout, self.fitted != nil else { return }
+            guard self.fitted != nil else { return }
             if self.observedMaximum == nil, !self.isMidDragOrTransition,
                let container = self.sheetPresentationController?.containerView, container.window != nil {
                 container.layoutIfNeeded()
@@ -177,7 +174,7 @@ extension ModalController {
     /// under the fitted stop's own sample if terminal `fit-content` moves selection onto it (or if an
     /// independent input changes before acceptance), then publishes once before the sheet is drawn.
     func settleInitialFit() {
-        guard usesOwnerLayout, let fitted, !fitted.hasAccepted, !settlingInitialFit,
+        guard let fitted, !fitted.hasAccepted, !settlingInitialFit,
               isSheet, let sheet = sheetPresentationController,
               let route, let routeController = sheetRootRoute,
               let host, let session = host.presenter.session,
@@ -304,9 +301,9 @@ extension ModalController {
         }
     }
 
-    /// Called from `viewDidLayoutSubviews` under the owner layout before `owners.publish()`.
+    /// Called from `viewDidLayoutSubviews` before `owners.publish()`.
     func fittedDidLayoutSubviews() {
-        guard usesOwnerLayout, let fitted else { return }
+        guard let fitted else { return }
         // Re-entry from `settleInitialFit`'s synchronous `layoutIfNeeded` loses nothing: the loop samples every pass and rechecks final inputs.
         if settlingInitialFit { return }
         if steppingFit {
@@ -314,7 +311,7 @@ extension ModalController {
             return
         }
         SafeAreaSteps.react(self) { [weak self] in
-            guard let self, self.usesOwnerLayout, let fitted = self.fitted else { return }
+            guard let self, let fitted = self.fitted else { return }
             // Re-entry while `settleInitialFit` owns the unanimated layout loop loses nothing: it re-reads geometry before finishing.
             if self.settlingInitialFit { return }
             if self.steppingFit {
@@ -337,9 +334,9 @@ extension ModalController {
 
     /// Called after a batch lands, traits change, presentation ends, or `updateSheet` changes detents.
     func refreshFittedSheet() {
-        guard usesOwnerLayout, fitted != nil else { return }
+        guard fitted != nil else { return }
         SafeAreaSteps.react(self) { [weak self] in
-            guard let self, self.usesOwnerLayout, let fitted = self.fitted else { return }
+            guard let self, let fitted = self.fitted else { return }
             if !fitted.hasAccepted {
                 self.settleInitialFit()
                 return
@@ -350,9 +347,9 @@ extension ModalController {
 
     /// Called when UIKit reports `sheetPresentationControllerDidChangeSelectedDetentIdentifier`.
     func selectedDetentChangedForFit() {
-        guard usesOwnerLayout, let fitted, fitted.hasAccepted else { return }
+        guard let fitted, fitted.hasAccepted else { return }
         SafeAreaSteps.react(self) { [weak self] in
-            guard let self, self.usesOwnerLayout, let fitted = self.fitted, fitted.hasAccepted else { return }
+            guard let self, let fitted = self.fitted, fitted.hasAccepted else { return }
             self.stepOrRefreshFit(fromLayout: false, selectionChanged: true)
         }
     }
@@ -380,11 +377,22 @@ extension ModalController {
 
     /// Evaluate at most ONE candidate for the current UIKit sample after first presentation (LLP 1123 D7).
     private func stepOrRefreshFit(fromLayout: Bool, selectionChanged: Bool) {
-        guard usesOwnerLayout, let fitted, fitted.hasAccepted, !settlingInitialFit, !steppingFit,
+        guard let fitted, fitted.hasAccepted, !settlingInitialFit, !steppingFit,
               isSheet, let sheet = sheetPresentationController,
               let route, let routeController = sheetRootRoute,
               let host, let session = host.presenter.session,
-              session.state != .destroyed, !host.presenter.applying else { return }
+              session.state != .destroyed else { return }
+        if fromLayout {
+            // This layout is the sample UIKit owed, even if a check below defers the step. A later
+            // refresh then steps against it instead of waiting for a layout nothing has requested.
+            fitted.awaitingSample = false
+        } else if fitted.awaitingSample {
+            // Restarting before UIKit lays out the offered candidate would invalidate detents again.
+            // That layout reads the latest inputs and restarts there if they changed.
+            viewIfLoaded?.setNeedsLayout()
+            return
+        }
+        guard !host.presenter.applying else { return }
         if FittedSheetTransaction.isServingMain {
             DispatchQueue.main.async { [weak self] in self?.refreshFittedSheet() }
             return
@@ -419,8 +427,6 @@ extension ModalController {
                     scheduleNextSampleIfLaidOut()
                     return
                 }
-            } else if fitted.awaitingSample && !fromLayout {
-                return
             }
         } else {
             guard movedToFitted || inputs != fitted.acceptedInputs else {
@@ -511,7 +517,7 @@ extension ModalController {
         }
     }
 
-    /// Publication decision for `OwnersIOS.take()` for this modal's root route under `ownerLayout` (D7).
+    /// Publication decision for `OwnersIOS.take()` for this modal's root route (D7).
     func fittedPublication(view: UIView, block: CGRect) -> FittedPublication? {
         if clearFittedOnPublish {
             rolledBackClearFitted = true

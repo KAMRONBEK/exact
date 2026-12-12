@@ -145,4 +145,42 @@ fn calls_push_derives_aps_environment_and_requires_callincoming_handler() {
         err.contains("grant-calls-push") && err.contains("callincoming"),
         "{err}"
     );
+    // Android (`linux` bake platform) records `device.calls-push`, derives the `Call` service,
+    // and enforces the same root `callincoming` requirement.
+    let mut android = compat(grants);
+    derive(&dir.0, "linux", None, &mut android).unwrap();
+    assert!(
+        android.reach["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r["grant"] == "device.calls-push"),
+        "{}",
+        android.reach["rows"]
+    );
+    assert_eq!(
+        android.reach["androidServices"]["call"]["types"],
+        json!(["phoneCall", "microphone"])
+    );
+    let mut android_missing = compat(grants);
+    let android_err = derive(&dir.0, "linux", Some(&plan), &mut android_missing).unwrap_err();
+    assert!(
+        android_err.contains("grant-calls-push") && android_err.contains("callincoming"),
+        "{android_err}"
+    );
+}
+
+// The web popup's moved return (`host.web.authCallback`) is the browser's: the AASA names no webcredentials for it,
+// and the signed app asked for webcredentials:<app.origin> anyway.
+#[test]
+fn the_moved_web_callback_signs_no_webcredentials() {
+    let dir = app(&[("en", "{}")]);
+    let grants = "auth.session https://bsky.social\nauth.callback https://app.example/oauth/callback\nauth.callback https://auth.example/native";
+    let mut moved = compat(grants);
+    moved.inputs["webAuthCallback"] = json!("https://app.example/oauth/callback");
+    derive(&dir.0, "ios", None, &mut moved).unwrap();
+    assert_eq!(
+        moved.reach["auth"]["associatedDomains"],
+        json!(["webcredentials:auth.example"])
+    );
 }

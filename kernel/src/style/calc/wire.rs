@@ -3,7 +3,7 @@
 //! parser makes, one whose own text (§10.13) parses back to it, so the wire,
 //! the text and the parser hold one form of every value.
 
-use super::super::env::{Edge, Region, SegmentVar, Side, TitleBarVar};
+use super::super::env::{Edge, KeyboardInsetVar, SegmentVar, Side, TitleBarVar};
 use super::super::targets::{self, Kind, Relation, Target};
 use super::super::ViewportUnit;
 use super::{Comparison, Entry, EnvTerm, Node, Unit};
@@ -25,7 +25,7 @@ pub(super) const MAX_LEVELS: usize = 2 * super::MAX_DEPTH + 2;
 /// number, 1 a percentage, 2 px, 3–12 a viewport unit, 13–18 a container
 /// unit, 128 rem); an `env()`'s tag
 /// (0–3 an inset's edge, 8–13 a segment's variable, then its two indices,
-/// 16–35 a layout region's inset, 36–39 a title-bar area variable);
+/// 36–39 a title-bar area variable, 40–45 a keyboard inset variable);
 /// a list's `u8` count; clamp's three presence bytes, each before its
 /// argument; 10 an author's custom property (LLP 1123 D5), its name as the
 /// codec's string, then its fallback's presence byte and the fallback; 11
@@ -38,10 +38,7 @@ pub(super) const MAX_LEVELS: usize = 2 * super::MAX_DEPTH + 2;
 /// the fallback; or, with family 10 and the box as its target, an owner
 /// segment (D16): its field's index in [`SegmentVar::ALL`], its column and
 /// row, each 0 to 15, then its fallback's presence byte and the fallback.
-/// The round trip through the text admits only the leaves the parser reads:
-/// every target's safe area, the box's other families and its owner's
-/// segments, not the box's own safe area, whose name is the local inset until
-/// activation.
+/// The round trip through the text admits only the leaves the parser reads.
 pub(super) fn encode(entry: &Entry, w: &mut Writer) {
     match entry {
         Entry::Tree(n) => node_out(n, w),
@@ -73,16 +70,13 @@ fn node_out(n: &Node, w: &mut Writer) {
             w.u8(1);
             match term {
                 EnvTerm::Inset(edge) => w.u8(*edge as u8),
-                // A local inset (LLP 1123 D5): 4 + edge
-                EnvTerm::Local(edge) => w.u8(4 + *edge as u8),
                 EnvTerm::Segment(var, x, y) => {
                     w.u8(8 + *var as u8);
                     w.u8(*x);
                     w.u8(*y);
                 }
-                // A layout region's inset (LLP 1123 D10): 16 + region × 4 + edge
-                EnvTerm::Region(region, edge) => w.u8(16 + *region as u8 * 4 + *edge as u8),
                 EnvTerm::TitleBar(var) => w.u8(36 + *var as u8),
+                EnvTerm::KeyboardInset(var) => w.u8(40 + *var as u8),
             }
         }
         Node::Sum(c) | Node::Product(c) | Node::Min(c) | Node::Max(c) => {
@@ -230,16 +224,12 @@ fn node(r: &mut Reader<'_>, level: usize, nodes: &mut usize) -> Option<Node> {
         1 => {
             let term = match r.u8().ok()? {
                 tag @ 0..=3 => EnvTerm::Inset(Edge::from_index(tag)?),
-                tag @ 4..=7 => EnvTerm::Local(Edge::from_index(tag - 4)?),
                 tag @ 8..=13 => {
                     let var = SegmentVar::from_index(tag - 8)?;
                     EnvTerm::Segment(var, r.u8().ok()?, r.u8().ok()?)
                 }
-                tag @ 16..=35 => EnvTerm::Region(
-                    Region::from_index((tag - 16) / 4)?,
-                    Edge::from_index((tag - 16) % 4)?,
-                ),
                 tag @ 36..=39 => EnvTerm::TitleBar(TitleBarVar::from_index(tag - 36)?),
+                tag @ 40..=45 => EnvTerm::KeyboardInset(KeyboardInsetVar::from_index(tag - 40)?),
                 _ => return None,
             };
             Node::Env(term)

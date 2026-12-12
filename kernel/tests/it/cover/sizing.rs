@@ -162,9 +162,17 @@ fn nested_positioned_boxes_and_host_blocks_take_clearance_once() {
     k.compute_layout(1, OFFER).unwrap();
     assert_eq!(
         frame(&k, 5),
-        [0., 0., 600., 451.],
-        "its own cover still applies"
+        [0., 0., 600., 500.],
+        "an owner root ignores HostCover::Edges and clears through its band"
     );
+    k.set_owner_band(4, Some([0., 0., 49., 0.]), &[]).unwrap();
+    k.compute_layout(1, OFFER).unwrap();
+    assert_eq!(
+        frame(&k, 5),
+        [0., 0., 600., 451.],
+        "its own band clears its content root"
+    );
+    k.set_owner_band(4, None, &[]).unwrap();
     k.set_host_block(4, None).unwrap();
     k.set_host_cover(4, None).unwrap();
     k.set_host_cover(2, Some(COVER)).unwrap();
@@ -173,33 +181,16 @@ fn nested_positioned_boxes_and_host_blocks_take_clearance_once() {
 }
 
 #[test]
-fn resizing_and_opting_out_change_the_percentage_basis() {
+fn resizing_changes_the_percentage_basis() {
     let mut k = fixture("flex", "left:0;bottom:0;width:100%;height:100%");
     k.set_host_cover(2, Some(COVER)).unwrap();
     for (width, height) in [(390., 951.), (700., 1000.), (390., 951.)] {
         k.compute_layout(1, Offer::definite(width, height)).unwrap();
         assert_eq!(frame(&k, 4), [10., 20., width - 40., height - 69.]);
     }
-    for (batch, value, expected) in [
-        (3, "bottom", [10., 20., 350., 931.]),
-        (4, "none", [0., 0., 390., 951.]),
-        (5, "auto", [10., 20., 350., 882.]),
-    ] {
-        k.apply(
-            1,
-            batch,
-            &[Op::SetStyle {
-                id: 2,
-                patch: Box::new(style(&[(
-                    StyleId::SafeArea,
-                    StyleValue::Text(value.into()),
-                )])),
-            }],
-        )
-        .unwrap();
-        k.compute_layout(1, OFFER).unwrap();
-        assert_eq!(frame(&k, 4), expected);
-    }
+    k.set_host_cover(2, None).unwrap();
+    k.compute_layout(1, OFFER).unwrap();
+    assert_eq!(frame(&k, 4), [0., 0., 390., 951.]);
 }
 
 #[test]
@@ -233,132 +224,4 @@ fn grid_track_edges_are_already_inside_the_cover() {
     .unwrap();
     k.compute_layout(1, OFFER).unwrap();
     assert_eq!(frame(&k, 4), [117., 127., 243., 775.]);
-}
-
-#[test]
-fn grid_insets_credit_only_edges_that_use_the_cleared_padding_box() {
-    // Chrome 156.0.8078.4: explicit tracks in the inner-box fixture above
-    // keep the full inset (62 top, 70 right, 80 bottom, 35 left).
-    let cases = [
-        (
-            "top:env(safe-area-inset-top);grid-row:1 / 2",
-            [10., 89.],
-            [10., 89.],
-        ),
-        (
-            "top:auto;bottom:env(safe-area-inset-bottom);grid-row:1 / 2",
-            [10., 27.],
-            [10., 27.],
-        ),
-        (
-            "top:env(safe-area-inset-top);grid-row:auto / 2",
-            [10., 62.],
-            [10., 62.],
-        ),
-        (
-            "top:auto;bottom:env(safe-area-inset-bottom);grid-row:1 / auto",
-            [10., 851.],
-            [10., 851.],
-        ),
-        (
-            "top:calc(25% + env(safe-area-inset-top));grid-row:1 / 2",
-            [10., 114.],
-            [10., 114.],
-        ),
-        (
-            "top:calc(25% + env(safe-area-inset-top));grid-row:auto / 2",
-            [10., 88.75],
-            [10., 88.75],
-        ),
-        (
-            "left:env(safe-area-inset-left);grid-column:1 / 2",
-            [52., 20.],
-            [288., 20.],
-        ),
-        (
-            "left:auto;right:env(safe-area-inset-right);grid-column:1 / 2",
-            [27., 20.],
-            [263., 20.],
-        ),
-        (
-            "left:env(safe-area-inset-left);grid-column:1 / auto",
-            [52., 20.],
-            [35., 20.],
-        ),
-        (
-            "left:env(safe-area-inset-left);grid-column:auto / 2",
-            [35., 20.],
-            [288., 20.],
-        ),
-        (
-            "left:auto;right:env(safe-area-inset-right);grid-column:1 / auto",
-            [300., 20.],
-            [263., 20.],
-        ),
-        (
-            "left:auto;right:env(safe-area-inset-right);grid-column:auto / 2",
-            [27., 20.],
-            [300., 20.],
-        ),
-    ];
-    let mut failures = Vec::new();
-    for direction in ["ltr", "rtl"] {
-        for (css, ltr, rtl) in cases {
-            let mut k = fixture(
-                "grid",
-                &format!("top:0;left:0;width:20px;height:20px;{css}"),
-            );
-            k.apply(
-                1,
-                3,
-                &[Op::SetStyle {
-                    id: 2,
-                    patch: Box::new(props(&css_rows(&format!(
-                        "direction:{direction};grid-template-columns:100px 1fr;grid-template-rows:100px 1fr"
-                    )))),
-                }],
-            )
-            .unwrap();
-            k.set_env(exact_kernel::Env::new(62., 70., 80., 35.))
-                .unwrap();
-            k.compute_layout(1, OFFER).unwrap();
-            let authored = frame(&k, 4);
-            let [x, y] = if direction == "ltr" { ltr } else { rtl };
-            for cover in [Some(COVER), None, Some(COVER)] {
-                k.set_host_cover(2, cover).unwrap();
-                k.compute_layout(1, OFFER).unwrap();
-                let want = if cover.is_some() {
-                    [x, y, 20., 20.]
-                } else {
-                    authored
-                };
-                let got = frame(&k, 4);
-                if got != want {
-                    failures.push(format!(
-                        "{direction}, {css}, {cover:?}: {got:?}, want {want:?}"
-                    ));
-                }
-            }
-        }
-    }
-    assert!(failures.is_empty(), "{}", failures.join("\n"));
-}
-
-#[test]
-fn a_calculated_inset_credits_the_cover_after_resolving_its_percentage() {
-    let mut k = fixture(
-        "flex",
-        "left:calc(10% + env(safe-area-inset-left));top:clamp(0px,25%,env(safe-area-inset-top));width:50%;height:50%",
-    );
-    k.set_env(exact_kernel::Env::new(62., 0., 0., 15.)).unwrap();
-    for cover in [Some(COVER), None, Some(COVER)] {
-        k.set_host_cover(2, cover).unwrap();
-        k.compute_layout(1, OFFER).unwrap();
-        let want = if cover.is_some() {
-            [50., 62., 175., 441.]
-        } else {
-            [54., 62., 195., 475.5]
-        };
-        assert_eq!(frame(&k, 4), want);
-    }
 }

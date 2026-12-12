@@ -39,6 +39,7 @@ impl<D: DataSource> Presenter<D> {
         state: &str,
         now_ms: f64,
     ) -> bool {
+        self.advance_overdue(now_ms);
         if session != self.brush.native_session {
             return false;
         }
@@ -131,6 +132,7 @@ impl<D: DataSource> Presenter<D> {
         if poster_changed {
             if framed {
                 self.brush.media.framed.insert(key);
+                self.images.hide_part(id);
             } else {
                 self.brush.media.framed.remove(&key);
             }

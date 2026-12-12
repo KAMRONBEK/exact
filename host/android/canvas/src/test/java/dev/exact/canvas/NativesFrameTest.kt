@@ -189,6 +189,39 @@ class NativesFrameTest {
         natives.destroyAll()
     }
 
+    @Test fun hostedForAxTracksOnlyVisibleUnparkedFrames() {
+        val natives = natives().apply { lazy = true }
+        natives.ensure(10, 1, 200, 100, props(), 0)
+        natives.ensure(11, 1, 200, 100, props(), 0, hidden = true)
+        natives.ensure(12, 1, 200, 100, props(), 5)
+        assertEquals(listOf(10), natives.hostedForAx().map { it.id })
+        natives.near(setOf(5), setOf(5), setOf(5))
+        assertEquals(listOf(10, 12), natives.hostedForAx().map { it.id }.sorted())
+        natives.unrowed(emptySet())
+        assertEquals(listOf(12), natives.hostedForAx().map { it.id })
+        natives.rowFreed(5)
+        assertEquals(emptyList<Int>(), natives.hostedForAx().map { it.id })
+        natives.destroyAll()
+    }
+
+    /** An iframe a scroller clips out of the page shows nowhere, and its [FrameWindow] gives the reader no rectangle
+     * for it: no service reaches it, so `tree --ax` leaves nothing of the screen unread for it. */
+    @Test fun hostedForAxLeavesOutAFrameClippedOutOfThePage() {
+        val natives = natives()
+        val graph = PaintedOrigins()
+        natives.origins = graph
+        natives.ensure(10, 1, 200, 100, props(), 0)
+        val page = android.graphics.RenderNode("page").apply { setPosition(0, 0, 1080, 2400) }
+        graph.record(null, listOf(PaintedOrigins.Placement(page, 0f, 0f)))
+        graph.record(page, listOf(PaintedOrigins.Placement(natives.node(10)!!, 0f, 0f)))
+        natives.placeFrames()
+        assertEquals(listOf(10), natives.hostedForAx().map { it.id })
+        graph.record(page, listOf(PaintedOrigins.Placement(natives.node(10)!!, 0f, 0f, clip = android.graphics.Rect(0, 500, 1080, 900))))
+        natives.placeFrames()
+        assertEquals(emptyList<Int>(), natives.hostedForAx().map { it.id })
+        natives.destroyAll()
+    }
+
     @Test fun documentStartReportsLoadsBeforeFinishAndKeepsRecoveryAndCleanupSilent() {
         Features.navigationListener = false
         Features.webMessages = true

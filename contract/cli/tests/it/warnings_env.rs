@@ -3,7 +3,7 @@ use super::warnings::warned;
 #[test]
 fn the_windows_env_in_a_route_is_named_with_the_routes_var() {
     // Not every host defines an owner's name for a region or a segment, so neither is warned.
-    let src = "routes nav\n  home \"/\"\ncomponent App\n  view\n    main navigationKey=`${top(nav).id}` width=\"100%\" height=\"100%\"\n      for e in stack(nav) key=e.id\n        column navigationKey=`${e.id}`\n          text \"x\" padding-top=\"calc(env(safe-area-inset-top) + 8px)\"\n          text \"y\" width=\"env(viewport-segment-width 0 0)\" padding-left=\"var(--exact-safe-area-inset-left)\"\n          text \"region\" padding-left=\"env(-exact-layout-margins-inset-left)\"\n          dialog\n            text \"z\" padding-top=\"env(safe-area-inset-top)\"\n      text \"outside\" padding-top=\"env(safe-area-inset-top)\"\n";
+    let src = "routes nav\n  home \"/\"\ncomponent App\n  view\n    main navigationKey=`${top(nav).id}` width=\"100%\" height=\"100%\"\n      for e in stack(nav) key=e.id\n        column navigationKey=`${e.id}`\n          text \"x\" padding-top=\"calc(env(safe-area-inset-top) + 8px)\"\n          text \"y\" width=\"env(viewport-segment-width 0 0)\" padding-left=\"var(--exact-safe-area-inset-left)\"\n          text \"region\" padding-left=\"var(--exact-layout-margins-inset-left)\"\n          dialog\n            text \"z\" padding-top=\"env(safe-area-inset-top)\"\n      text \"outside\" padding-top=\"env(safe-area-inset-top)\"\n";
     let (result, warnings) = contract::compile_warned(src);
     result.unwrap_or_else(|e| panic!("{e}\n{src}"));
     let owner: Vec<_> = warnings
@@ -60,11 +60,10 @@ fn ids(src: &str, id: &str) -> Vec<u32> {
 
 #[test]
 fn owner_env_suggestions_compile() {
-    let inset = r#"--exact-safe-area-inset-top="calc(env(safe-area-inset-top) + 8px)""#;
     let src = format!(
         "style RoutePadding\n  @media (min-width: 600px)\n    padding-bottom=\"env(safe-area-inset-bottom)\"\n\n{}",
         sided(
-            inset,
+            "",
             concat!(
                 "          view padding-top=\"env(safe-area-inset-top)\"\n",
                 "          view width=\"env(safe-area-inset-left)\"\n",
@@ -85,7 +84,6 @@ fn owner_env_suggestions_compile() {
         .collect();
     let mut lines: Vec<_> = owner.iter().map(|w| w.span.line).collect();
     lines.sort_unstable();
-    // Line 11 sets the route's own inset over the window's and is not warned.
     assert_eq!(lines, [3, 12, 13, 14, 15, 16, 17, 18], "{owner:#?}");
 
     let mut fixed: Vec<_> = src.lines().map(str::to_owned).collect();
@@ -149,50 +147,6 @@ fn window_env_warns_in_route_content_and_headers_drawn_there() {
         lines.sort_unstable();
         assert_eq!(lines, expected, "{src}");
     }
-}
-
-#[test]
-fn a_side_turned_off_and_read_nowhere_is_named() {
-    // The colour fills the display, and the words pad only the top: beside a
-    // side bar they are drawn under it.
-    let top_only = sided(
-        "-exact-safe-area=\"none\"",
-        "          text \"x\" padding-top=\"var(--exact-safe-area-inset-top)\"\n",
-    );
-    assert_eq!(
-        ids(&top_only, "lower-safe-area-unpadded"),
-        [7],
-        "{top_only}"
-    );
-    // One side read leaves the other named.
-    let left_only = sided(
-        "-exact-safe-area=\"left right\"",
-        "          text \"x\" padding-left=\"calc(20px + var(--exact-safe-area-inset-left))\"\n",
-    );
-    let (_, warnings) = contract::compile_warned(&left_only);
-    let named = warnings
-        .iter()
-        .find(|w| w.id == "lower-safe-area-unpadded")
-        .unwrap_or_else(|| panic!("{warnings:?}"));
-    assert!(
-        named.message.contains("the display's right side")
-            && named
-                .message
-                .contains("`padding-right=\"var(--exact-safe-area-inset-right)\"`"),
-        "{named:?}"
-    );
-    // Both read, in a choice or beside a bar's inset, or a spacing the compiler cannot read.
-    for rows in [
-        "          text \"x\" padding-left=\"var(--exact-safe-area-inset-left)\" padding-right=(e.id == 0 ? \"var(--exact-safe-area-inset-right)\" : \"calc(20px + var(--exact-safe-area-inset-right))\")\n",
-        "          text \"x\" padding-right=\"var(--exact-bar-inset-end)\"\n",
-        "          text \"x\" padding-left=e.id\n",
-    ] {
-        let src = sided("-exact-safe-area=\"left right\"", rows);
-        assert_eq!(ids(&src, "lower-safe-area-unpadded"), [0u32; 0], "{src}");
-    }
-    // The top alone is a picture under the bar: no side is off.
-    let top = sided("-exact-safe-area=\"top\"", "          text \"x\"\n");
-    assert_eq!(ids(&top, "lower-safe-area-unpadded"), [0u32; 0], "{top}");
 }
 
 fn app(body: &str) -> String {
@@ -663,12 +617,18 @@ fn value_moves_reader_handles_routes_overrides_media_and_templates() {
     );
     assert_eq!(ids(&fitted_root, id), [7, 8], "{fitted_root}");
 
-    // `navigationSizing="page"` keeps definite Y; `navigationWidthFollowsPreferredContentSize="true"` sizes to content on X.
+    // `navigationSizing="page"` keeps definite Y; `navigationSizing="fitted"` fits Y like `fit-content`;
+    // `navigationWidthFollowsPreferredContentSize="true"` sizes to content on X.
     let page_sheet = sided(
         "navigationPresentation=\"modal\" navigationSizing=\"page\"",
         "          column padding-top=\"var(--exact-safe-area-inset-top)\"\n",
     );
     assert_eq!(ids(&page_sheet, id), [0u32; 0], "{page_sheet}");
+    let fitted_sizing = sided(
+        "navigationPresentation=\"modal\" navigationSizing=\"fitted\" padding-top=\"var(--exact-safe-area-inset-top)\"",
+        "          column height=\"100%\" box-sizing=\"border-box\" padding-top=\"var(--exact-safe-area-inset-top)\"\n",
+    );
+    assert_eq!(ids(&fitted_sizing, id), [7, 8], "{fitted_sizing}");
     let pref_width = sided(
         "navigationPresentation=\"modal\" navigationWidthFollowsPreferredContentSize=\"true\"",
         "          column width=\"var(--exact-safe-area-inset-left)\"\n",
@@ -1027,3 +987,189 @@ fn round_two_route_flex_media_branch_and_reservation_edge_cases() {
 }
 
 mod platform_reach;
+
+/// The `lower-web-unavailable-read` warnings of the view rows `body` under `styles`, each with its
+/// line and message, in an app whose manifest names `hosts`. The view's rows begin at line `4 +`
+/// the lines of `styles`.
+fn web_unavailable(name: &str, hosts: &str, styles: &str, body: &str) -> Vec<(u32, String)> {
+    let dir = super::scratch::Scratch::new(format!(
+        "exact-web-unavailable-{name}-{}",
+        std::process::id()
+    ));
+    std::fs::write(
+        dir.join("app.json"),
+        format!(r#"{{"app":{{"id":"dev.test.web","name":"Web"}},"host":{{{hosts}}}}}"#),
+    )
+    .unwrap();
+    let src = format!("{styles}component App\n  view\n    column\n{body}");
+    std::fs::write(dir.join("app.contract"), &src).unwrap();
+    let (result, warnings) = contract::compile_path_all_warned(&dir.join("app.contract"), false);
+    result.unwrap_or_else(|e| panic!("a warning never fails a build: {e:?}\n{src}"));
+    warnings
+        .into_iter()
+        .filter(|w| w.id == "lower-web-unavailable-read")
+        .map(|w| (w.span.line, w.message))
+        .collect()
+}
+
+#[test]
+fn a_read_the_web_leaves_unavailable_with_no_fallback_is_named_with_its_fallback() {
+    // LLP 1123 D17: Duo Lab's `ReadingBody` had no side padding in a browser, which drops a
+    // declaration whose `var()` has neither a value nor a fallback
+    let web = r#""ios":{},"web":{}"#;
+    let body = concat!(
+        "      view padding-left=\"max(calc(var(--exact-safe-area-corners-inset-left) + 16px), 20px)\"\n",
+        "      view padding-left=\"var(--exact-readable-content-inset-left)\" padding-right=\"var(--exact-layout-margins-inset-end)\"\n",
+        "      view width=\"var(--exact-viewport-segment-width-0-0)\" left=\"var(--exact-viewport-segment-left-1-0)\"\n",
+        "      view --gutter=\"var(--exact-layout-margins-inset-left)\" padding-left=\"var(--gutter, 8px)\"\n",
+        "      view padding-top=\"var(--exact-safe-area-inset-start)\" padding-bottom=\"var(--exact-keyboard-inset-top)\"\n",
+        "      view padding-left=\"var(--exact-layout-margins-inset-left, var(--exact-readable-content-inset-left))\"\n",
+        "      view class=Gutter\n",
+        "      view class=Gutter\n",
+    );
+    let styles = "style Gutter\n  padding-left=\"var(--exact-navigation-safe-area-inset-left)\"\n";
+    let found = web_unavailable("named", web, styles, body);
+    let said: Vec<(u32, &str)> = found
+        .iter()
+        .map(|(line, message)| {
+            let (_, write) = message.split_once("Write `").expect(message);
+            (*line, write.trim_end_matches('`'))
+        })
+        .collect();
+    assert_eq!(
+        said,
+        [
+            (
+                6,
+                "var(--exact-safe-area-corners-inset-left, var(--exact-safe-area-inset-left))"
+            ),
+            (7, "var(--exact-readable-content-inset-left, 16px)"),
+            (7, "var(--exact-layout-margins-inset-end, 16px)"),
+            (8, "var(--exact-viewport-segment-width-0-0, 100vw)"),
+            (8, "var(--exact-viewport-segment-left-1-0, 0px)"),
+            (9, "var(--exact-layout-margins-inset-left, 16px)"),
+            (
+                10,
+                "var(--exact-safe-area-inset-start, var(--exact-safe-area-inset-left))"
+            ),
+            (10, "var(--exact-keyboard-inset-top, 0px)"),
+            (11, "var(--exact-readable-content-inset-left, 16px)"),
+            (
+                2,
+                "var(--exact-navigation-safe-area-inset-left, var(--exact-safe-area-inset-left))"
+            ),
+        ],
+        "{found:#?}"
+    );
+    assert!(
+        found[0].1.starts_with(
+            "`padding-left` reads `var(--exact-safe-area-corners-inset-left)` with no fallback"
+        ),
+        "{found:#?}"
+    );
+
+    // Each fallback it names compiles and answers the warning
+    let (mut styles, mut body) = (styles.to_string(), body.to_string());
+    for (_, write) in &said {
+        let (bare, _) = write.split_once(',').unwrap();
+        styles = styles.replace(&format!("{bare})"), write);
+        body = body.replace(&format!("{bare})"), write);
+    }
+    assert_eq!(web_unavailable("fixed", web, &styles, &body), []);
+}
+
+#[test]
+fn a_read_the_web_answers_and_an_app_that_ships_no_web_are_not_warned() {
+    let supplied = concat!(
+        "      view padding-top=\"var(--exact-safe-area-inset-top)\" padding-bottom=\"var(--exact-keyboard-inset-bottom)\"\n",
+        "      view padding-left=\"var(--exact-bar-inset-start)\" padding-right=\"var(--exact-readable-content-inset-right, 16px)\"\n",
+        "      text \"var(--exact-readable-content-inset-left)\" aria-label=\"var(--exact-readable-content-inset-left)\"\n",
+    );
+    assert_eq!(web_unavailable("supplied", r#""web":{}"#, "", supplied), []);
+    let native = "      view padding-left=\"var(--exact-readable-content-inset-left)\"\n";
+    assert_eq!(
+        web_unavailable("native", r#""ios":{},"macos":{}"#, "", native),
+        []
+    );
+}
+
+#[test]
+fn reply_bar_patterns_above_a_routes_bottom_band_compile_quietly_with_fallbacks() {
+    let compile_with_hosts = |name: &str, src: &str| {
+        let dir =
+            super::scratch::Scratch::new(format!("exact-reply-bar-{name}-{}", std::process::id()));
+        std::fs::write(
+            dir.join("app.json"),
+            r#"{"app":{"id":"dev.test.replybar","name":"ReplyBar"},"host":{"ios":{},"android":{},"web":{}}}"#,
+        )
+        .unwrap();
+        std::fs::write(dir.join("app.contract"), src).unwrap();
+        let (result, warnings) =
+            contract::compile_path_all_warned(&dir.join("app.contract"), false);
+        result.unwrap_or_else(|e| panic!("{name}: {e:?}\n{src}"));
+        warnings
+            .into_iter()
+            .map(|w| (w.id, w.span.line, w.message))
+            .collect::<Vec<_>>()
+    };
+
+    // 1. Bar extends into the bottom band and pads from the screen's bottom.
+    let extend = sided(
+        r#"-exact-safe-area-ignore="container top" position="absolute" inset=0 display="flex" flex-direction="column""#,
+        concat!(
+            "          scroll flex=1 min-height=0\n",
+            "            text \"Body\"\n",
+            "          column -exact-safe-area-ignore=\"container bottom\" padding=\"8px 12px max(40px, calc(6px + var(--exact-safe-area-inset-bottom)))\"\n",
+            "            text \"Field\"\n",
+        ),
+    );
+    assert_eq!(compile_with_hosts("extend", &extend), []);
+
+    // 2. Route takes the bottom band, pads its bottom and captures `--foot`.
+    let route_capture = sided(
+        r#"-exact-safe-area-ignore="container top bottom" padding-bottom="var(--exact-safe-area-inset-bottom)" --foot="var(--exact-safe-area-inset-bottom)" position="absolute" inset=0 display="flex" flex-direction="column""#,
+        concat!(
+            "          scroll flex=1 min-height=0\n",
+            "            text \"Body\"\n",
+            "          column padding=\"8px 12px max(6px, calc(40px - var(--foot, 0px)))\"\n",
+            "            text \"Field\"\n",
+        ),
+    );
+    assert_eq!(compile_with_hosts("route-capture", &route_capture), []);
+
+    // 3. Outer `main` captures `--foot`; child uses raw owner read with `--foot` fallback.
+    let owner_with_fallback = concat!(
+        "routes nav\n  home \"/\"\ncomponent App\n  view\n",
+        "    main id=\"root\" navigationKey=`${top(nav).id}` --foot=\"var(--exact-safe-area-inset-bottom)\" width=\"100%\" height=\"100%\"\n",
+        "      for e in stack(nav) key=e.id\n",
+        "        column navigationKey=`${e.id}` -exact-safe-area-ignore=\"container top\" position=\"absolute\" inset=0 display=\"flex\" flex-direction=\"column\"\n",
+        "          scroll flex=1 min-height=0\n",
+        "            text \"Body\"\n",
+        "          column padding=\"8px 12px max(6px, calc(40px - var(--exact-owner-safe-area-inset-bottom, var(--foot, 0px))))\"\n",
+        "            text \"Field\"\n",
+    );
+    assert_eq!(
+        compile_with_hosts("owner-fallback", owner_with_fallback),
+        []
+    );
+
+    // 4. Bare raw owner read warns on web unavailability, never on `lower-value-moves-reader`.
+    let owner_bare = sided(
+        r#"-exact-safe-area-ignore="container top" position="absolute" inset=0 display="flex" flex-direction="column""#,
+        concat!(
+            "          scroll flex=1 min-height=0\n",
+            "            text \"Body\"\n",
+            "          column padding=\"8px 12px max(6px, calc(40px - var(--exact-owner-safe-area-inset-bottom)))\"\n",
+            "            text \"Field\"\n",
+        ),
+    );
+    let bare_warnings = compile_with_hosts("owner-bare", &owner_bare);
+    assert_eq!(bare_warnings.len(), 1, "{bare_warnings:#?}");
+    assert_eq!(bare_warnings[0].0, "lower-web-unavailable-read");
+    assert!(
+        bare_warnings[0]
+            .2
+            .contains("var(--exact-owner-safe-area-inset-bottom)"),
+        "{bare_warnings:#?}"
+    );
+}

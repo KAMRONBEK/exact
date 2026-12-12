@@ -29,7 +29,7 @@ fn a_routes_update_is_the_room_its_bars_take() {
     assert!(top > 0.0 && bottom > 0.0, "{:?}", home.band);
     assert_eq!(
         home.band,
-        kernel.local_insets(route),
+        kernel.owner_band(route),
         "the room the route is inset by"
     );
     assert!(home.contributions.is_empty());
@@ -382,11 +382,11 @@ fn a_routes_keyboard_follows_the_keyboards_animation() {
     assert_eq!(depth(&p), 300., "the window's once it ends");
 }
 
-/// Under the owner layout every route the page shows is an owner: it takes a block of the page's area and the kernel
-/// its update, whose band its content root clears, and no cover pads it (LLP 1123 D2, D3). Its list stays where the
-/// cover put it without the owner layout, below the room its bars take.
+/// Every route the page shows is an owner: it takes a block of the page's area and the kernel
+/// its update, whose band its content root clears, and no cover pads it (LLP 1123 D2, D3): its list starts below the
+/// room its bars take.
 #[test]
-fn under_the_owner_layout_a_route_is_an_owner_its_band_cleared_with_no_cover() {
+fn a_route_is_an_owner_its_band_cleared_with_no_cover() {
     let (mut p, _) = barred(APP);
     let id = |p: &Presenter<Nothing>, name: &str| {
         let kernel = p.host().kernel();
@@ -400,47 +400,33 @@ fn under_the_owner_layout_a_route_is_an_owner_its_band_cleared_with_no_cover() {
         let arena = p.host().kernel().arena();
         arena.slot_of(route).and_then(|slot| arena.cover(slot))
     };
-    assert!(
-        cover(&p).is_some(),
-        "without the owner layout a cover pads the route"
-    );
-    let before = p.rect_of(list).unwrap();
-    p.host.runner_mut().kernel_mut().set_owner_layout(true);
-    p.host.project_bars();
-    let _ = p.after_commit();
     assert_eq!(cover(&p), None, "no cover pads an owner");
     assert!(
         p.host().kernel().host_block(route).is_some(),
         "the route has a block of its own"
     );
+    let top = p.host().kernel().owner_band(route).unwrap()[0];
     assert_eq!(
-        p.rect_of(list),
-        Some(before),
+        p.rect_of(list).unwrap().1,
+        top,
         "its content root clears the room its bars take"
     );
 }
 
-/// Under the owner layout a route's scroller under its bars reaches under them and takes their room as its content
+/// A route's scroller under its bars reaches under them and takes their room as its content
 /// inset, D14's band term with no native adjustment, so its content starts where it did and scrolls under the bars
-/// (LLP 1123 D13, D14); without the owner layout it has no claim.
+/// (LLP 1123 D13, D14).
 #[test]
-fn under_the_owner_layout_a_routes_scroller_reaches_under_its_bars_and_is_inset_by_them() {
-    let (mut p, _) = barred(APP);
+fn a_routes_scroller_reaches_under_its_bars_and_is_inset_by_them() {
+    let (p, _) = barred(APP);
     let kernel = p.host().kernel();
     let list = kernel.find_by_test_id("list")[0];
-    assert_eq!(p.host().safe_area.scroll_claim(list), None);
-    let before = p.rect_of(kernel.node_by_key(list).unwrap().id).unwrap();
-    p.host.runner_mut().kernel_mut().set_owner_layout(true);
-    p.host.project_bars();
-    let _ = p.after_commit();
     let claim = p.host().safe_area.scroll_claim(list).expect("a claim");
     assert!(
         claim.reach[0] > 0.0,
         "it reaches under the top bar: {claim:?}"
     );
     assert_eq!(claim.insets[0], claim.reach[0], "and is inset by as much");
-    let id = p.host().kernel().node_by_key(list).unwrap().id;
-    assert_eq!(p.rect_of(id), Some(before), "its box stays where it was");
     assert_eq!(
         claim.displacement((0.0, 0.0)),
         (0.0, 0.0),
@@ -453,13 +439,13 @@ fn pixel(frame: &Pixmap, x: u32, y: u32) -> [u8; 3] {
     [p.red(), p.green(), p.blue()]
 }
 
-/// Under the owner layout, a page route's computed background colour paints over its whole block
+/// A page route's computed background colour paints over its whole block
 /// once (translucent colours included), outside the root's own effects (opacity, transform,
-/// border-radius), while its background gradients paint only in the root's own box; without the
-/// owner layout no D3 canvas paints (LLP 1123 D3, "The canvas").
+/// border-radius), while its background gradients paint only in the root's own box (LLP 1123 D3,
+/// "The canvas").
 #[test]
-fn under_the_owner_layout_a_page_routes_canvas_fills_its_block_once_outside_effects() {
-    let make = |route_attrs: &str, owner_layout: bool| {
+fn a_page_routes_canvas_fills_its_block_once_outside_effects() {
+    let make = |route_attrs: &str| {
         let source = format!(
             r##"routes nav
   home "/"
@@ -484,9 +470,6 @@ component App
         )
         .unwrap();
         assert!(error.is_none(), "{error:?}");
-        if owner_layout {
-            p.host.runner_mut().kernel_mut().set_owner_layout(true);
-        }
         assert_eq!(
             p.set_window(Window {
                 size: (412., 840.),
@@ -497,15 +480,13 @@ component App
             }),
             None
         );
-        if owner_layout {
-            p.sync_owners();
-        }
+        p.sync_owners();
         p
     };
 
     // 1. Translucent root background paints ONCE over the whole block (top band, content root,
     // and bottom band all match single-blended rgba(0, 128, 255, 0.5) over #ffffff).
-    let mut p = make(r##"background-color="rgba(0, 128, 255, 0.5)""##, true);
+    let mut p = make(r##"background-color="rgba(0, 128, 255, 0.5)""##);
     let route = id_of(&p, "route-home");
     assert!((p.rect_of(route).unwrap().1 - 52.0).abs() < 0.5);
     let frame = p.frame();
@@ -527,7 +508,6 @@ component App
     // 2. Background colour fills the whole block while background-image gradient stays in the root's own box.
     let mut p = make(
         r##"background-color="#00ff00" background-image="linear-gradient(to bottom, #ff0000, #ff0000)""##,
-        true,
     );
     let frame = p.frame();
     assert_eq!(
@@ -549,7 +529,6 @@ component App
     // 3. Root effects (opacity, transform, border-radius) do not affect the D3 canvas.
     let mut p = make(
         r##"background-color="#00ff00" opacity=0.2 transform="translateX(80px)" border-radius=30"##,
-        true,
     );
     let frame = p.frame();
     // (5, 5) is inside the top band, inside the 30px corner radius, and left of the 80px translate.
@@ -569,25 +548,13 @@ component App
         child_px[1] > 150 && child_px[2] > 30 && child_px[2] < 100,
         "child is faded by root opacity=0.2 over green canvas: {child_px:?}"
     );
-
-    // 4. Without the owner layout, no D3 canvas paints outside the root's effects.
-    let mut p = make(
-        r##"background-color="#00ff00" transform="translateX(80px)""##,
-        false,
-    );
-    let frame = p.frame();
-    assert_eq!(
-        pixel(&frame, 10, 200),
-        [255, 255, 255],
-        "legacy layout keeps root background inside root transform"
-    );
 }
 
-/// Under the owner layout, a sheet route with an authored translucent background colour paints its
+/// A sheet route with an authored translucent background colour paints its
 /// D3 canvas once across the whole sheet allocation (handle band and content root alike), while a
 /// bare sheet route without an authored background keeps the sheet's ground (LLP 1123 D3).
 #[test]
-fn under_the_owner_layout_a_sheets_canvas_fills_its_block_once() {
+fn a_sheets_canvas_fills_its_block_once() {
     let source = r##"routes nav
   home "/"
     tinted "/tinted"
@@ -615,7 +582,6 @@ component App
             text "Bare body"
 "##;
     let (mut p, _) = barred(source);
-    p.host.runner_mut().kernel_mut().set_owner_layout(true);
     p.host.project_bars();
     let _ = p.after_commit();
 
@@ -676,11 +642,11 @@ component App
     );
 }
 
-/// Under the owner layout, a sheet route with CSS `backdrop-filter` keeps its background colour
+/// A sheet route with CSS `backdrop-filter` keeps its background colour
 /// inside its own box over its backdrop blur rather than painting an unblurred tint across the
 /// handle band (LLP 1123 D3).
 #[test]
-fn under_the_owner_layout_a_backdrop_filter_route_keeps_its_tint_inside_its_blur() {
+fn a_backdrop_filter_route_keeps_its_tint_inside_its_blur() {
     let source = r##"routes nav
   home "/"
     frosted "/frosted"
@@ -701,7 +667,6 @@ component App
             text "Frosted body"
 "##;
     let (mut p, _) = barred(source);
-    p.host.runner_mut().kernel_mut().set_owner_layout(true);
     p.host.project_bars();
     let _ = p.after_commit();
     tap(&mut p, "open-frosted").unwrap();
@@ -721,11 +686,11 @@ component App
     );
 }
 
-/// Under the owner layout, a split detail route with a D3 canvas keeps its colour inside its
+/// A split detail route with a D3 canvas keeps its colour inside its
 /// column without leaking across the divider, and text edits inside the detail pane still use
 /// partial flow damage rather than forcing full-surface repaints (LLP 1123 D3).
 #[test]
-fn under_the_owner_layout_split_columns_canvas_and_flow_damage() {
+fn split_columns_canvas_and_flow_damage() {
     let source = r##"routes nav
   home "/"
     detail "/detail"
@@ -761,7 +726,6 @@ component App
     )
     .unwrap();
     assert!(error.is_none(), "{error:?}");
-    p.host.runner_mut().kernel_mut().set_owner_layout(true);
     let _ = p.after_commit();
     tap(&mut p, "row-a").unwrap();
     p.pointer = None;
@@ -808,11 +772,11 @@ component App
     );
 }
 
-/// Under the owner layout, a route pushed inside a sheet paints its D3 canvas across the sheet's
+/// A route pushed inside a sheet paints its D3 canvas across the sheet's
 /// handle band and content root alike, and a leaving page route keeps its canvas in its top band
 /// during its exit crossing (LLP 1123 D3).
 #[test]
-fn under_the_owner_layout_inner_sheet_and_leaving_route_keep_their_canvas() {
+fn inner_sheet_and_leaving_route_keep_their_canvas() {
     let source = r##"routes nav
   home "/"
     page "/page"
@@ -845,7 +809,6 @@ component App
             text "Inner body"
 "##;
     let (mut p, _) = barred(source);
-    p.host.runner_mut().kernel_mut().set_owner_layout(true);
     p.host.project_bars();
     let _ = p.after_commit();
 
@@ -891,12 +854,12 @@ component App
     );
 }
 
-/// Under the owner layout, rounded crossings — `navigationSource` container transforms and
+/// Rounded crossings — `navigationSource` container transforms and
 /// predictive-Back previews — pose and clip in the owner's full block so the container never
 /// protrudes above its source card at `t = 0` and preserves the D3 canvas in both top and bottom
 /// bands through container push, kept-route return, and rounded predictive-Back preview (LLP 1123 D3).
 #[test]
-fn under_the_owner_layout_container_transform_and_predictive_back_keep_canvas() {
+fn container_transform_and_predictive_back_keep_canvas() {
     let source = r##"routes nav
   home "/"
     detail "/detail"
@@ -923,7 +886,6 @@ component App
             text "Plain body"
 "##;
     let (mut p, _) = barred(source);
-    p.host.runner_mut().kernel_mut().set_owner_layout(true);
     p.host.project_bars();
     let _ = p.after_commit();
     p.frame();
@@ -1001,11 +963,11 @@ component App
     );
 }
 
-/// Under the owner layout, `set_keyboard_progress` delivers owner updates immediately without
+/// `set_keyboard_progress` delivers owner updates immediately without
 /// waiting for a commit: readers of `--exact-keyboard-inset-bottom` and scroller keyboard insets
 /// move step by step through the animation and return to the window's inset once it ends (LLP 1123 D7).
 #[test]
-fn under_the_owner_layout_keyboard_progress_updates_owners_immediately() {
+fn keyboard_progress_updates_owners_immediately() {
     let source = |policy: &str| {
         format!(
             r##"routes nav
@@ -1031,7 +993,6 @@ component App
     // content root ends 24pt above the window's bottom; a keyboard of depth `d` overlaps `probe`
     // by `d - 24`.
     let (mut p, _) = barred(&source("overlays-content"));
-    p.host.runner_mut().kernel_mut().set_owner_layout(true);
     p.host.project_bars();
     let _ = p.after_commit();
     let probe = id_of(&p, "probe");
@@ -1078,7 +1039,6 @@ component App
               column height=1500 flex-shrink=0
 "##;
     let (mut p, _) = barred(scroller_source);
-    p.host.runner_mut().kernel_mut().set_owner_layout(true);
     p.host.project_bars();
     let _ = p.after_commit();
     let list_key = p.host().kernel().find_by_test_id("list")[0];
@@ -1109,11 +1069,11 @@ component App
     );
 }
 
-/// Under the owner layout, a first `set_window` whose size and zero insets leave the page frame
+/// A first `set_window` whose size and zero insets leave the page frame
 /// unchanged (so `fit_view` lays nothing out) and a later `overlays-content` keyboard change still
 /// deliver owner updates immediately without waiting for a commit (LLP 1123 D7).
 #[test]
-fn under_the_owner_layout_a_first_window_at_the_same_size_delivers_owner_updates() {
+fn a_first_window_at_the_same_size_delivers_owner_updates() {
     let source = r##"routes nav
   home "/"
 component App
@@ -1137,7 +1097,6 @@ component App
     )
     .unwrap();
     assert!(error.is_none(), "{error:?}");
-    p.host.runner_mut().kernel_mut().set_owner_layout(true);
     let _ = p.after_commit();
     let probe = id_of(&p, "probe");
     // No window told yet: keyboard is unreported so D6 keyboard facts are None.
@@ -1178,12 +1137,11 @@ component App
     );
 }
 
-/// Under the owner layout, a fit that changes nothing tells the owners nothing (no per-frame
+/// A fit that changes nothing tells the owners nothing (no per-frame
 /// owner-sync work on redraws).
 #[test]
-fn under_the_owner_layout_a_fit_that_changes_nothing_syncs_no_owners() {
+fn a_fit_that_changes_nothing_syncs_no_owners() {
     let (mut p, _) = barred(APP);
-    p.host.runner_mut().kernel_mut().set_owner_layout(true);
     p.host.project_bars();
     let _ = p.after_commit();
     let before = p.window.owner_syncs;
@@ -1195,12 +1153,11 @@ fn under_the_owner_layout_a_fit_that_changes_nothing_syncs_no_owners() {
     );
 }
 
-/// Under the owner layout, rooms that `set_bar_rooms` stores without a layout (`Ok(false)`) still
+/// Rooms that `set_bar_rooms` stores without a layout (`Ok(false)`) still
 /// reach the owners, whose configurations read them; the same rooms again sync nothing.
 #[test]
-fn under_the_owner_layout_rooms_stored_without_a_layout_reach_the_owners() {
+fn rooms_stored_without_a_layout_reach_the_owners() {
     let (mut p, _) = barred(APP);
-    p.host.runner_mut().kernel_mut().set_owner_layout(true);
     p.host.project_bars();
     let _ = p.after_commit();
     // Perturb only `subtitled` and `sheet` rooms (not `bars.bands`, since `APP`'s home route has
@@ -1231,14 +1188,14 @@ fn under_the_owner_layout_rooms_stored_without_a_layout_reach_the_owners() {
     );
 }
 
-/// Under the owner layout and the default `resizes-content`, a route's content root clears the
+/// Under the default `resizes-content`, a route's content root clears the
 /// keyboard as its animation shows it where the page does not (dismissal: window inset already 0),
 /// clears nothing more where the page already ends at the window's inset (rise: no double
 /// clearance), and switching `interactive-widget` on a commit between `resizes-content` and
 /// `overlays-content` moves clearance between the content root and `--exact-keyboard-inset-bottom`
 /// readers (LLP 1123 D7).
 #[test]
-fn under_the_owner_layout_resizes_content_follows_progress_without_clearing_twice() {
+fn resizes_content_follows_progress_without_clearing_twice() {
     let source = r##"routes nav
   home "/"
 component App
@@ -1259,7 +1216,6 @@ component App
             column testId="probe" height="calc(20px + var(--exact-keyboard-inset-bottom, 0px))" flex-shrink=0
 "##;
     let (mut p, _) = barred(source);
-    p.host.runner_mut().kernel_mut().set_owner_layout(true);
     p.host.project_bars();
     let _ = p.after_commit();
     let probe = id_of(&p, "probe");
@@ -1329,12 +1285,12 @@ component App
     );
 }
 
-/// Under `viewport-fit="auto"` with the owner layout on, an authored custom tablist
+/// Under `viewport-fit="auto"`, an authored custom tablist
 /// (`appearance="none"`) keeps its non-owner bottom edge cover for the gesture bar while the route
 /// inside the tabpanel above it clips the window's bottom safe strip out of its band and ends flush
 /// at the custom tablist without duplicate clearance (LLP 1123 D1, D3).
 #[test]
-fn under_the_owner_layout_custom_tablist_clears_gesture_bar_and_route_above_it_once() {
+fn custom_tablist_clears_gesture_bar_and_route_above_it_once() {
     let base = r#"routes home
   index "/"
 
@@ -1355,7 +1311,6 @@ component App
 "#;
     let boot = |extra: &str| {
         let (mut p, _) = barred(&base.replace("EXTRA", extra));
-        p.host.runner_mut().kernel_mut().set_owner_layout(true);
         p.host.project_bars();
         let _ = p.after_commit();
         p
@@ -1367,7 +1322,7 @@ component App
     assert_eq!(
         p.host().kernel().arena().cover(slot),
         Some(exact_kernel::HostCover::Edges([0., 0., 24., 0.])),
-        "custom tablist keeps its non-owner bottom cover under owner layout"
+        "custom tablist keeps its non-owner bottom cover"
     );
     let tabs = p.rect_of(custom_tabs).unwrap();
     let tab_item = p.rect_of(id_of(&p, "tab-item")).unwrap();
@@ -1408,11 +1363,11 @@ component App
     );
 }
 
-/// Under the owner layout, an in-flow route whose auto-height parent collapses to zero once the
+/// An in-flow route whose auto-height parent collapses to zero once the
 /// route takes a host block falls back to the nearest visible sized ancestor (or the viewport) on
 /// both initial sync and subsequent commits, never crushing the route's block to zero height.
 #[test]
-fn under_the_owner_layout_auto_height_route_parent_does_not_collapse_route_block() {
+fn auto_height_route_parent_does_not_collapse_route_block() {
     let source = r#"component App
   state count = 0
   action bump
@@ -1433,7 +1388,6 @@ fn under_the_owner_layout_auto_height_route_parent_does_not_collapse_route_block
     )
     .unwrap();
     assert!(error.is_none(), "{error:?}");
-    p.host.runner_mut().kernel_mut().set_owner_layout(true);
     let _ = p.after_commit();
 
     let route = id_of(&p, "route");

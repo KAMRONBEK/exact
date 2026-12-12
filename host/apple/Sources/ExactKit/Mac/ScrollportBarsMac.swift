@@ -27,11 +27,11 @@ package final class ScrollportHolder: NSView {
     package override var isFlipped: Bool { true }
     package override func isAccessibilityElement() -> Bool { false }
 
-    // A click goes to its bars, the last drawn first, and one on none of them to the scroll view beneath
+    // A click goes to its bars in CSS paint order, and one on none of them to the scroll view beneath
     package override func hitTest(_ point: NSPoint) -> NSView? {
         guard !isHidden, frame.contains(point) else { return nil }
         let inside = convert(point, from: superview)
-        for bar in subviews.reversed() {
+        for bar in NodeView.hitOrder(subviews) {
             if let hit = bar.hitTest(inside) { return hit }
         }
         return nil
@@ -53,11 +53,15 @@ package enum ScrollportBars {
         init(_ parent: NodeView, _ ids: [UInt32]) { (self.parent, self.ids) = (parent, ids) }
     }
 
-    nonisolated(unsafe) static let states = NSMapTable<Presenter, State>.weakToStrongObjects()
+    nonisolated(unsafe) static let states = NSMapTable<Presenter, State>(keyOptions: [.weakMemory, .objectPointerPersonality], valueOptions: .strongMemory)
     nonisolated(unsafe) static let holders = NSMapTable<NodeView, ScrollportHolder>.weakToWeakObjects()
 
     package static func reset(in presenter: Presenter) {
         states.removeObject(forKey: presenter)
+    }
+
+    static func forget(_ parent: NodeView, in presenter: Presenter) {
+        states.object(forKey: presenter)?.childLists.removeValue(forKey: ObjectIdentifier(parent))
     }
 
     private static func state(of presenter: Presenter) -> State {
@@ -68,11 +72,12 @@ package enum ScrollportBars {
     }
 
     /// Replaces which bars lie on their parents' scrollports, by id, and places the children of each parent that
-    /// changes again: activation supplies them from the kernel (`NodeArena::on_scrollport`, stage 5), and tests set
-    /// them directly.
+    /// changes again, as the kernel's `scrollportBars` op gives them (`NodeArena::on_scrollport`).
     package static func set(_ bars: Set<UInt32>, in presenter: Presenter) {
         let state = state(of: presenter)
         guard state.bars != bars else { return }
+        // Prune dead child-list entries when scrollport bars change rather than on every `place()` call
+        state.childLists = state.childLists.filter { _, list in list.parent.map { presenter.views[$0.id] === $0 } ?? false }
         let changed = state.bars.symmetricDifference(bars)
         state.bars = bars
         for list in Array(state.childLists.values) {
@@ -93,8 +98,6 @@ package enum ScrollportBars {
         let state = state(of: presenter)
         let key = ObjectIdentifier(parent)
         if parent.scroll != nil || state.childLists[key] != nil { state.childLists[key] = ids.isEmpty ? nil : ChildList(parent, ids) }
-        // A destroyed or renewed scroller's list goes, which its view may outlive
-        state.childLists = state.childLists.filter { _, list in list.parent.map { presenter.views[$0.id] === $0 } ?? false }
         let bars = state.bars.isEmpty ? [] : ids.filter(state.bars.contains)
         guard !bars.isEmpty || holders.object(forKey: parent) != nil else { return ids }
         mount(bars.compactMap { presenter.views[$0] }, keeping: Set(ids), in: parent, presenter)
@@ -113,11 +116,12 @@ package enum ScrollportBars {
         if holder.frame != frame { holder.frame = frame }
         if holder.bounds.origin != frame.origin { holder.setBoundsOrigin(frame.origin) }
         if parent.subviews.last !== holder { parent.addSubview(holder, positioned: .above, relativeTo: nil) }
+        parent.presenter?.fixedOverlay.raise(in: parent)
     }
 
     private static func mount(_ bars: [NodeView], keeping ids: Set<UInt32>, in parent: NodeView, _ presenter: Presenter) {
         let holder = holders.object(forKey: parent) ?? {
-            let made = ScrollportHolder(frame: parent.bounds)
+            let made = ScrollportHolder(frame: parent.laidOutBox)
             parent.addSubview(made)
             holders.setObject(made, forKey: parent)
             return made

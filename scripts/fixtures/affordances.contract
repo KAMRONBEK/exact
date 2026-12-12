@@ -22,5 +22,5 @@ component Affordances
       text "Secondary" testId="secondary" position="absolute" left=90 top=118 font-size=17 color="-apple-system-secondary-label"
       button testId="tap" press=tap -exact-press-haptic="impact-light" position="absolute" left=20 top=160 width=120 height=44 border-radius=22 background-color="#1e88e5" color="#ffffff"
         text "Tap"
-      column testId="scroller" position="absolute" left=160 top=160 width=200 height=120 overflow-y="scroll" -exact-scroll-edge-effect="soft" background-color="#eeeeee"
+      column testId="scroller" position="absolute" left=160 top=160 width=200 height=120 overflow-y="scroll" -exact-scroll-edge-effect-style="top right bottom left soft" background-color="#eeeeee"
         box height=300 background-image="linear-gradient(#e53935, #1e88e5)"

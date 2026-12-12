@@ -77,7 +77,7 @@ def Ty.lePrefix : List Ty → List Ty → Bool
 arguments (the formats and `t`), and those the semantics refuses as
 unsupported (geometry), at the types the roster spells. `t` is typed as
 `contract lean` writes it: the locale slot, the key, then each
-placeholder's name and its value as `toString` prints it. A localized
+placeholder's name and its value as a one-part template prints it. A localized
 format takes the format locale last, as `contract lean` writes it (LLP
 1054.000.003 D6). -/
 def unsupportedTy (name : String) (ts : List Ty) : Option Ty :=
@@ -100,6 +100,7 @@ def unsupportedTy (name : String) (ts : List Ty) : Option Ty :=
   else if name = "frame" ∨ name = "measure" then
     match ts with | [.string] => .some (.record "Geometry") | _ => .none
   else if name = "toLowerCase" ∨ name = "toUpperCase" then match ts with | [.string] => .some .string | _ => .none
+  else if name = "foldAccents" then match ts with | [.string] => .some .string | _ => .none
   else if name = "elementFromPoint" then
     match ts with | [.number, .number] => .some (.option .string) | _ => .none
   else .none
@@ -149,7 +150,7 @@ def rosterTy (name : String) (ts : List Ty) : Option Ty :=
   else if name = "toString" then
     match ts with | [t] => if t.displayable then .some .string else .none | _ => .none
   else if name = "floor" then match ts with | [.number] => .some .number | _ => .none
-  else if name = "ceil" ∨ name = "round" ∨ name = "sin" ∨ name = "cos" ∨ name = "cbrt" then match ts with | [.number] => .some .number | _ => .none
+  else if name = "ceil" ∨ name = "round" ∨ name = "sin" ∨ name = "cos" ∨ name = "cbrt" ∨ name = "sqrt" ∨ name = "exp" then match ts with | [.number] => .some .number | _ => .none
   else if name = "sum" then
     match ts with | [.list .number] | [.list .unknown] => .some .number | _ => .none
   else if name = "range" then match ts with | [.number] => .some (.list .number) | _ => .none
@@ -400,9 +401,19 @@ def StmtsTy (p : Program) (G : Scope) : Scope → List Stmt → Prop
 
 /-! ## Views -/
 
-/-- The states an arm instance owns are initialized in the arm's scope. -/
+/-- Every region arm `(tag, arm)` declared in a view: arms 0 and 1 for
+`when` and `matchN`, arm 0 for `each`. -/
+def viewArms : List Node → List (Nat × Nat)
+  | [] => []
+  | .element _ _ _ _ children :: rest => viewArms children ++ viewArms rest
+  | .when tag _ thn els :: rest => (tag, 0) :: (tag, 1) :: viewArms thn ++ viewArms els ++ viewArms rest
+  | .each tag _ _ _ _ body :: rest => (tag, 0) :: viewArms body ++ viewArms rest
+  | .matchN tag _ _ sm nn :: rest => (tag, 0) :: (tag, 1) :: viewArms sm ++ viewArms nn ++ viewArms rest
+
+/-- The states and task delays an arm instance owns are typed in the arm's scope. -/
 def ArmInits (p : Program) (G Γ : Scope) (owner : Nat × Nat) : Prop :=
-  ∀ st ∈ p.states, st.owner = .some owner → ∃ t, HasTy p G Γ st.init t ∧ t.le st.ty = true
+  (∀ st ∈ p.states, st.owner = .some owner → ∃ t, HasTy p G Γ st.init t ∧ t.le st.ty = true) ∧
+  (∀ tk ∈ p.tasks, tk.owner = .some owner → ∃ t, HasTy p G Γ tk.ms t ∧ t.le .number = true)
 
 /-- What a rendered element evaluates: a `text`'s text and a `testId`
 are displayable; navigation attributes are typed; a handler names an action, its curried arguments at most
@@ -454,11 +465,25 @@ owns. Its name (`x#N`) cannot be written in the root's source. -/
 def lifted (p : Program) (x : String) : Bool :=
   p.states.any fun s => s.name == x && (s.late || s.owner.isSome)
 
-/-- What a derive's body or a resource's argument reads: the root's own
+/-- An arm-owned state lifted from a child component (`s.owner.isSome`). -/
+def ownedState (p : Program) (x : String) : Bool :=
+  p.states.any fun s => s.name == x && s.owner.isSome
+
+/-- What a derive's body or a non-late root resource reads: the root's own
 names — no lifted state (the expander substitutes a child's derive where
-it is read, and a resource lives in the root). So settlement, which boot
-runs before the late slots are initialized, reads none of them. -/
+it is read). So boot's first settlement, which runs before the late slots
+are initialized, reads none of them. -/
 def settleScope (p : Program) : Scope := (compScope p).filter fun q => !lifted p q.1
+
+/-- What settlement reads once the late slots are initialized: the root's own
+names and its late slots (no arm-owned state). -/
+def lateSettleScope (p : Program) : Scope := (compScope p).filter fun q => !ownedState p q.1
+
+/-- The scope in which a root resource (`r.owner = .none`) is typed: before
+the late slots at boot (`settleScope`), or with them for a late child
+resource (`lateSettleScope`, LLP 1035.005.004 D2). -/
+def resourceScope (p : Program) (r : ResourceDecl) : Scope :=
+  if r.late then lateSettleScope p else settleScope p
 
 /-- A resource's arguments typed as `ts` in `G`. Over a list (LLP 1017.000
 P4c, amended 2026-11-04) the list is a list of some `te`, and the key and
@@ -511,23 +536,30 @@ structure WellTyped (p : Program) : Prop where
   lateInits : ∀ i st, p.states[i]? = .some st → st.owner = .none → st.late = true →
     ∃ t, HasTy p (lateScope p i) [] st.init t ∧ t.le st.ty = true
   derives : ∀ d ∈ p.derives, ∃ t, HasTy p (settleScope p) [] d.body t ∧ t.le d.ty = true
-  /-- A resource's arguments type, and meet its source's one signature. -/
-  resources : ∀ r ∈ p.resources, ∃ ts, ResTy p (settleScope p) r ts ∧
+  /-- A root resource's arguments type, and meet its source's one signature. -/
+  resources : ∀ r ∈ p.resources, r.owner = .none → ∃ ts, ResTy p (resourceScope p r) r ts ∧
     sourceOk p r.source ts r.answer = true
+  /-- A resource over a list is declared at the root (never owned or late). -/
+  resourceEachRoot : ∀ r ∈ p.resources, r.each.isSome = true → r.owner = .none ∧ r.late = false
   actions : ∀ a ∈ p.actions, StmtsTy p (compScope p) a.params.reverse a.body
-  tasks : ∀ t ∈ p.tasks, ∃ u, HasTy p (compScope p) [] t.ms u ∧ u.le .number = true
+  tasks : ∀ t ∈ p.tasks, t.owner = .none → ∃ u, HasTy p (compScope p) [] t.ms u ∧ u.le .number = true
   /-- A task names an action, which takes no parameters (the analyzer's
   `analyze-unknown-action`, `analyze-handler-arity`): a timer passes none. -/
   taskActions : ∀ t ∈ p.tasks, ∃ a, p.actions.find? (·.name == t.action) = .some a ∧ a.params.length = t.args.length
-  /-- A task's interval is a number literal (the compiler's
-  `lower-timer-literal`). -/
-  taskLiterals : ∀ t ∈ p.tasks, ∃ b, t.ms = .num b
+  /-- Every non-computed task carries a numeric literal interval
+  (`lower-timer-literal`; LLP 1092 D8), and an `after` or `every` one is a
+  whole number of milliseconds from 1 to 4294967295 (`lower-timer-interval`). -/
+  taskLiterals : ∀ t ∈ p.tasks, t.hasComputedDelay = false → ∃ ms, t.ms.numLiteral? = .some ms ∧
+    (t.kind = .after ∨ t.kind = .every → validDelayMs ms = true)
   /-- A gated task's gate and key are well typed (the compiler's
   `type-task-gate`, `type-task-key`; LLP 1092 D9). -/
   taskGates : ∀ t ∈ p.tasks, t.owner = .none → ∀ e ∈ t.gate.toList ++ t.key.toList, ∃ u, HasTy p (compScope p) [] e u
-  /-- A resource's `when` is well typed where its arguments are (the
+  /-- An owned task names an arm declared in the view. -/
+  taskOwners : ∀ t ∈ p.tasks, ∀ o, t.owner = .some o → o ∈ viewArms p.view
+  /-- A root resource's `when` is well typed where its arguments are (the
   compiler's `type-when-not-bool`; LLP 1161.002 D1). -/
-  resourceGates : ∀ r ∈ p.resources, ∀ g, r.gate = .some g → ∃ u, HasTy p (settleScope p) [] g u
+  resourceGates : ∀ r ∈ p.resources, r.owner = .none → ∀ g, r.gate = .some g →
+    ∃ u, HasTy p (resourceScope p r) [] g u
   /-- A mutation's `then` takes the captured props and may also take its reply. -/
   thenActions : ∀ m ∈ p.mutations, ∀ a, m.andThen = .some a →
     ∃ ad, p.actions.find? (·.name == a) = .some ad ∧ ThenSignature m ad

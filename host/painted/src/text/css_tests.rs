@@ -914,3 +914,503 @@ fn a_line_negative_letter_spacing_runs_back_is_measured_at_each_width() {
     let grows = [(StyleId::FlexGrow, StyleValue::Number(1.0))];
     assert_eq!(lay_out(&row, &grows).height, wrapped.height);
 }
+
+/// Patch a TrueType font's vertical line gap (`hhea.lineGap`, `OS/2.sTypoLineGap`,
+/// and `OS/2.fsSelection` bit 7 `USE_TYPO_METRICS`) with valid table and head checksums.
+fn with_line_gap(font: &[u8], hhea_gap: i16, os2_gap: i16, use_typo: bool) -> Vec<u8> {
+    fn checksum(buf: &[u8]) -> u32 {
+        let mut sum = 0u32;
+        for chunk in buf.chunks(4) {
+            let mut word = [0u8; 4];
+            word[..chunk.len()].copy_from_slice(chunk);
+            sum = sum.wrapping_add(u32::from_be_bytes(word));
+        }
+        sum
+    }
+    let mut data = font.to_vec();
+    let count = u16::from_be_bytes([data[4], data[5]]) as usize;
+    let table = |data: &[u8], tag: &[u8; 4]| -> (usize, usize, usize) {
+        let rec = (0..count)
+            .map(|i| 12 + i * 16)
+            .find(|&i| &data[i..i + 4] == tag)
+            .unwrap();
+        let off = u32::from_be_bytes(data[rec + 8..rec + 12].try_into().unwrap()) as usize;
+        let len = u32::from_be_bytes(data[rec + 12..rec + 16].try_into().unwrap()) as usize;
+        (rec, off, len)
+    };
+    let (rec, off, len) = table(&data, b"hhea");
+    data[off + 8..off + 10].copy_from_slice(&hhea_gap.to_be_bytes());
+    let sum = checksum(&data[off..off + len]);
+    data[rec + 4..rec + 8].copy_from_slice(&sum.to_be_bytes());
+
+    let (rec, off, len) = table(&data, b"OS/2");
+    let mut fs = u16::from_be_bytes([data[off + 62], data[off + 63]]);
+    if use_typo {
+        fs |= 1 << 7;
+    } else {
+        fs &= !(1 << 7);
+    }
+    data[off + 62..off + 64].copy_from_slice(&fs.to_be_bytes());
+    data[off + 72..off + 74].copy_from_slice(&os2_gap.to_be_bytes());
+    let sum = checksum(&data[off..off + len]);
+    data[rec + 4..rec + 8].copy_from_slice(&sum.to_be_bytes());
+
+    let (rec, off, len) = table(&data, b"head");
+    data[off + 8..off + 12].copy_from_slice(&0u32.to_be_bytes());
+    let sum = checksum(&data[off..off + len]);
+    data[rec + 4..rec + 8].copy_from_slice(&sum.to_be_bytes());
+    let adjust = 0xB1B0_AFBAu32.wrapping_sub(checksum(&data));
+    data[off + 8..off + 12].copy_from_slice(&adjust.to_be_bytes());
+    data
+}
+
+/// CSS 2.1 §10.8.1 and CSS Inline 3 §5 (#3701): an explicit `line-height`
+/// computes half-leading from `ascent + descent` alone, never the font's
+/// `hhea`/`OS/2` line gap. Normal line height includes the gap.
+#[test]
+fn line_gap_is_excluded_from_explicit_line_height_and_split_in_normal() {
+    use exact_kernel::{LineHeight, TextBoxEdge, TextBoxTrim};
+
+    struct GapCase<'a> {
+        family: &'a str,
+        zero: &'a [u8],
+        with_gap: &'a [u8],
+        ascent: f32,
+        descent: f32,
+        gap: f32,
+    }
+    // DejaVu Sans (`USE_TYPO_METRICS=false`, `hhea.lineGap=450/2048 ≈ 0.22 em`)
+    // and Inter (`USE_TYPO_METRICS=true`, `OS/2.sTypoLineGap=620/2816 ≈ 0.22 em`).
+    let dejavu_gap = with_line_gap(DEJAVU, 450, 450, false);
+    let inter_gap = with_line_gap(INTER, 0, 620, true);
+    let cases = [
+        GapCase {
+            family: "DejaVu Sans",
+            zero: DEJAVU,
+            with_gap: &dejavu_gap,
+            ascent: 100.0 * 1901.0 / 2048.0,
+            descent: 100.0 * 483.0 / 2048.0,
+            gap: 100.0 * 450.0 / 2048.0,
+        },
+        GapCase {
+            family: "Inter",
+            zero: INTER,
+            with_gap: &inter_gap,
+            ascent: 100.0 * 2728.0 / 2816.0,
+            descent: 100.0 * 680.0 / 2816.0,
+            gap: 100.0 * 620.0 / 2816.0,
+        },
+    ];
+
+    for GapCase {
+        family,
+        zero: zero_bytes,
+        with_gap: gap_bytes,
+        ascent,
+        descent,
+        gap,
+    } in cases
+    {
+        let mut zero = TextEngine::from_font_bytes(&[zero_bytes], family);
+        let mut with_gap = TextEngine::from_font_bytes(&[gap_bytes], family);
+
+        // Explicit line-heights (positive, negative, and zero half-leading):
+        // the gap font matches the zero-gap font bit-for-bit in metrics and pixels.
+        for lh in [
+            LineHeight::Number(1.2),
+            LineHeight::Length(200.0),
+            LineHeight::Length(80.0),
+            LineHeight::Length(0.0),
+        ] {
+            let style = StyleProps::default().with_rows(|rows| {
+                rows.font_size = 100.0;
+                rows.line_height = lh;
+            });
+            let s = crate::paint::text_spec(&style, "Hxg");
+            let p_zero = zero.paragraph(&s, Some(600.0));
+            let p_gap = with_gap.paragraph(&s, Some(600.0));
+            assert_eq!(
+                p_gap.first_baseline.to_bits(),
+                p_zero.first_baseline.to_bits(),
+                "{family} {lh:?}: baseline {} vs {}",
+                p_gap.first_baseline,
+                p_zero.first_baseline
+            );
+            assert_eq!(p_gap.height.to_bits(), p_zero.height.to_bits());
+            assert_eq!(p_gap.baselines(), p_zero.baselines());
+            assert_eq!(p_gap.line_bottoms(), p_zero.line_bottoms());
+
+            let expected_h = match lh {
+                LineHeight::Number(n) => 100.0 * n as f32,
+                LineHeight::Length(px) => px,
+                LineHeight::Normal => unreachable!(),
+            };
+            let expected_baseline = ascent + (expected_h - (ascent + descent)) / 2.0;
+            assert!(
+                (p_gap.first_baseline - expected_baseline).abs() < 1e-3,
+                "{family} {lh:?}: {} vs {expected_baseline}",
+                p_gap.first_baseline
+            );
+
+            // Rendered pixels under `line-height: 1.2` match byte-for-bit.
+            if matches!(lh, LineHeight::Number(_)) {
+                let palette = [RunPaint {
+                    color: [0, 0, 0, 255],
+                    source: 0,
+                }];
+                let mut a = Pixmap::new(300, 160).unwrap();
+                let mut b = Pixmap::new(300, 160).unwrap();
+                zero.paint(
+                    &mut a,
+                    &p_zero,
+                    &palette,
+                    (0.0, 0.0),
+                    1.0,
+                    Transform::identity(),
+                    None,
+                );
+                with_gap.paint(
+                    &mut b,
+                    &p_gap,
+                    &palette,
+                    (0.0, 0.0),
+                    1.0,
+                    Transform::identity(),
+                    None,
+                );
+                assert!(a.data().iter().any(|&byte| byte != 0));
+                assert_eq!(
+                    a.data(),
+                    b.data(),
+                    "{family}: ink position must ignore line gap"
+                );
+            }
+        }
+
+        // Mixed font sizes under one fixed `line-height` keep identical height and baseline.
+        let fixed = StyleProps::default().with_rows(|rows| {
+            rows.font_size = 20.0;
+            rows.line_height = LineHeight::Length(20.0);
+        });
+        let mut mixed = crate::paint::text_spec(&fixed, "Larger");
+        mixed.runs[0].size = 40.0;
+        let m_zero = zero.measure(&mixed, AxisOffer::MaxContent);
+        let m_gap = with_gap.measure(&mixed, AxisOffer::MaxContent);
+        assert_eq!(
+            m_gap.height.to_bits(),
+            m_zero.height.to_bits(),
+            "{family} mixed height"
+        );
+        assert_eq!(
+            m_gap.first_baseline.map(f32::to_bits),
+            m_zero.first_baseline.map(f32::to_bits),
+            "{family} mixed baseline"
+        );
+
+        // Both normal gaps round to 22px, with 11px above the ascent.
+        let normal_style = StyleProps::default().with_rows(|rows| {
+            rows.font_size = 100.0;
+            rows.line_height = LineHeight::Normal;
+        });
+        let normal_spec = crate::paint::text_spec(&normal_style, "Hxg");
+        let p_normal = with_gap.paragraph(&normal_spec, Some(600.0));
+        let normal_h = ascent + descent + gap;
+        let top_gap = 11.0;
+        assert_eq!(p_normal.height, normal_h.ceil(), "{family} normal height");
+        assert!(
+            (p_normal.first_baseline - (ascent + top_gap)).abs() < 1e-3,
+            "{family} normal baseline: {} vs {}",
+            p_normal.first_baseline,
+            ascent + top_gap
+        );
+        // The inline background starts below the leading and covers the font's content area.
+        let bg = p_normal.run_backgrounds(&[Some([200, 200, 200, 255])]);
+        assert_eq!(bg.len(), 1);
+        assert!(
+            (bg[0].0 .1 - top_gap).abs() < 1e-3,
+            "{family} normal bg top: {:?}",
+            bg[0].0
+        );
+        assert!(
+            (bg[0].0 .3 - (ascent + descent)).abs() < 1e-3,
+            "{family} normal bg height: {:?}",
+            bg[0].0
+        );
+
+        // Start trim cuts the leading above the ascent.
+        let mut trim_start = normal_spec.clone();
+        trim_start.text_box_trim = TextBoxTrim::TrimStart;
+        trim_start.text_box_edge = TextBoxEdge::Text;
+        let m_start = with_gap.measure(&trim_start, AxisOffer::Definite(600.0));
+        assert!(
+            (m_start.first_baseline.unwrap() - ascent).abs() < 1e-3,
+            "{family} trim-start baseline: {m_start:?}"
+        );
+        assert!(
+            (p_normal.height - m_start.height - top_gap).abs() < 1e-3,
+            "{family} trim-start cut: {} -> {}",
+            p_normal.height,
+            m_start.height
+        );
+
+        // `strut_font()` returns the font's ascent and descent without the line gap.
+        let (sa, sd) = p_normal.strut_font();
+        assert!((sa - ascent).abs() < 1e-3 && (sd - descent).abs() < 1e-3);
+
+        // Text flowed around shapes uses the same line box.
+        let flow_style = StyleProps::default().with_rows(|rows| {
+            rows.font_size = 100.0;
+            rows.line_height = LineHeight::Number(1.2);
+        });
+        let flow_spec = crate::paint::text_spec(&flow_style, "Hxg");
+        let shapes = [exact_textflow::FlowShape::Circle {
+            cx: 550.0,
+            cy: 60.0,
+            r: 20.0,
+        }];
+        let f_zero = zero.paragraph_flow(&flow_spec, 600.0, &shapes, None);
+        let f_gap = with_gap.paragraph_flow(&flow_spec, 600.0, &shapes, None);
+        assert_eq!(
+            f_gap.first_baseline.to_bits(),
+            f_zero.first_baseline.to_bits()
+        );
+        assert_eq!(
+            f_gap.flow_line_height().to_bits(),
+            f_zero.flow_line_height().to_bits()
+        );
+    }
+
+    // Only normal line height uses the fallback glyph's own font metrics.
+    const ARABIC: &[u8] = include_bytes!("../../tests/fonts/NotoSansArabic.ttf");
+    let arabic_gap = with_line_gap(ARABIC, 250, 250, false);
+    let mut fb_zero = TextEngine::from_font_bytes(&[INTER, ARABIC], "Inter");
+    let mut fb_gap = TextEngine::from_font_bytes(&[INTER, &arabic_gap], "Inter");
+    let explicit = StyleProps::default().with_rows(|rows| {
+        rows.font_size = 100.0;
+        rows.line_height = LineHeight::Number(1.2);
+    });
+    let explicit_spec = crate::paint::text_spec(&explicit, "A بيت");
+    assert_eq!(
+        fb_gap.measure(&explicit_spec, AxisOffer::MaxContent),
+        fb_zero.measure(&explicit_spec, AxisOffer::MaxContent)
+    );
+    let normal = StyleProps::default().with_rows(|rows| {
+        rows.font_size = 100.0;
+        rows.line_height = LineHeight::Normal;
+    });
+    let normal_spec = crate::paint::text_spec(&normal, "A بيت");
+    let fb_normal = fb_gap.paragraph(&normal_spec, Some(600.0));
+    // Noto Sans Arabic has a 25px gap. 12px go above ascent and 13px below descent.
+    let expected_above = 100.0 * 1374.0 / 1000.0 + 12.0;
+    let expected_height = (100.0 * (1374.0 + 738.0 + 250.0) / 1000.0_f32).ceil();
+    assert!(
+        (fb_normal.first_baseline - expected_above).abs() < 1e-3,
+        "fallback normal baseline: {} vs {expected_above}",
+        fb_normal.first_baseline
+    );
+    assert_eq!(fb_normal.height, expected_height, "fallback normal height");
+
+    // Negative `hhea.lineGap` is clamped to zero, matching Chrome.
+    let dejavu_neg = with_line_gap(DEJAVU, -200, -200, false);
+    let mut zero = TextEngine::from_font_bytes(&[DEJAVU], "DejaVu Sans");
+    let mut neg = TextEngine::from_font_bytes(&[&dejavu_neg], "DejaVu Sans");
+    let style = StyleProps::default().with_rows(|rows| {
+        rows.font_size = 100.0;
+        rows.line_height = LineHeight::Normal;
+    });
+    let s = crate::paint::text_spec(&style, "Hxg");
+    assert_eq!(
+        neg.measure(&s, AxisOffer::MaxContent),
+        zero.measure(&s, AxisOffer::MaxContent)
+    );
+}
+
+#[test]
+fn normal_line_gap_keeps_the_odd_pixel_below_the_baseline() {
+    let gap = with_line_gap(DEJAVU, 371, 371, false);
+    let mut engine = TextEngine::from_font_bytes(&[&gap], "DejaVu Sans");
+    let style = StyleProps::default().with_rows(|rows| rows.font_size = 8.0);
+    let p = engine.paragraph(&crate::paint::text_spec(&style, "Hxg"), None);
+    // Chromium 159 places this 1.45px gap below the baseline at row 7.
+    assert_eq!(p.first_baseline.floor(), 7.0);
+}
+
+#[test]
+fn short_line_height_can_cancel_large_font_extents() {
+    use exact_kernel::LineHeight;
+
+    let mut dejavu = TextEngine::from_font_bytes(&[DEJAVU], "DejaVu Sans");
+    for (font_size, lh) in [(8192.0, 0.12), (6000.0, 0.11), (20_000.0, 1.2)] {
+        let style = StyleProps::default().with_rows(|rows| {
+            rows.font_size = font_size;
+            rows.line_height = LineHeight::Length(lh);
+        });
+        let p = dejavu.paragraph(&crate::paint::text_spec(&style, "Hxg"), None);
+        assert!(p.first_baseline.is_finite(), "{font_size}/{lh}: baseline");
+        assert!(
+            (p.height - lh).abs() <= f32::EPSILON * font_size,
+            "{font_size}/{lh}: height {}",
+            p.height
+        );
+    }
+}
+
+#[test]
+fn overflowing_line_height_uses_the_font_content_area() {
+    use exact_kernel::LineHeight;
+
+    let gap = with_line_gap(DEJAVU, 450, 450, false);
+    let mut engine = TextEngine::from_font_bytes(&[&gap], "DejaVu Sans");
+    let style = StyleProps::default().with_rows(|rows| {
+        rows.font_size = 16.0;
+        rows.line_height = LineHeight::Number(f64::from(1e38_f32));
+    });
+    assert!(style.line_height.is_valid());
+    let s = crate::paint::text_spec(&style, "Hxg");
+    assert_eq!(s.strut.line_height, Some(f32::INFINITY));
+    let p = engine.paragraph(&s, None);
+    let ascent = 16.0 * 1901.0 / 2048.0;
+    let descent = 16.0 * 483.0 / 2048.0;
+    assert_eq!(p.first_baseline, ascent);
+    assert_eq!(p.height, ascent + descent);
+    assert_eq!(p.line_bottoms(), &[p.height]);
+
+    let style = style.with_rows(|rows| rows.line_height = LineHeight::Length(f32::MAX));
+    let p = engine.paragraph(&crate::paint::text_spec(&style, "Hxg"), None);
+    assert!(p.first_baseline.is_finite());
+    assert_eq!(p.height, f32::MAX);
+}
+
+#[test]
+fn plain_paragraph_control_characters_match_chrome_and_textflow() {
+    let mut e = engine(DEJAVU, "DejaVu Sans");
+    let line_count = |e: &mut TextEngine, text: &str, ws: WhiteSpace, width: Option<f32>| {
+        e.paragraph(&spec(text, ws), width).lines().lines.len()
+    };
+    let plain_w = e
+        .paragraph(&spec("aaabbb", WhiteSpace::PreWrap), None)
+        .width;
+    let plain_glyphs = e
+        .paragraph(&spec("aaabbb", WhiteSpace::PreWrap), None)
+        .lines()
+        .glyphs
+        .len();
+
+    // 1. Preserved CR and FF have zero advance, zero glyphs, and open no break.
+    for control in ['\r', '\u{c}'] {
+        let joined = format!("aaa{control}bbb");
+        for ws in [WhiteSpace::PreWrap, WhiteSpace::Pre] {
+            let p = e.paragraph(&spec(&joined, ws), Some(0.0));
+            assert_eq!(p.lines().lines.len(), 1, "{ws:?} {control:?}");
+            assert!(
+                (p.width - plain_w).abs() < 0.01,
+                "{ws:?} {control:?}: {} vs {plain_w}",
+                p.width
+            );
+            assert_eq!(
+                p.lines().glyphs.len(),
+                plain_glyphs,
+                "{ws:?} {control:?} must emit no glyph"
+            );
+            let min = e.measure(&spec(&joined, ws), AxisOffer::MinContent);
+            let max = e.measure(&spec(&joined, ws), AxisOffer::MaxContent);
+            assert!((min.width - plain_w).abs() < 0.01, "{ws:?} {control:?}");
+            assert!((max.width - plain_w).abs() < 0.01, "{ws:?} {control:?}");
+        }
+        // Beside preserved spaces, trailing ignored controls hang with spaces.
+        assert_eq!(
+            line_count(
+                &mut e,
+                &format!("aaa {control}bbb"),
+                WhiteSpace::PreWrap,
+                Some(0.0)
+            ),
+            2
+        );
+        assert_eq!(
+            line_count(
+                &mut e,
+                &format!("aaa {control} bbb"),
+                WhiteSpace::PreWrap,
+                Some(0.0)
+            ),
+            2
+        );
+        assert_eq!(
+            line_count(
+                &mut e,
+                &format!("aaa {control}"),
+                WhiteSpace::PreWrap,
+                Some(0.0)
+            ),
+            1
+        );
+        let spaced = e.paragraph(
+            &spec(&format!("aaa {control} bbb"), WhiteSpace::PreWrap),
+            Some(0.0),
+        );
+        let aaa_w = e
+            .paragraph(&spec("aaa", WhiteSpace::PreWrap), None)
+            .lines()
+            .lines[0]
+            .w;
+        assert!(
+            (spaced.lines().lines[0].w - aaa_w).abs() < 0.01,
+            "hanging spaces around preserved {control:?} do not add to line width: got {} vs {aaa_w}",
+            spaced.lines().lines[0].w,
+        );
+    }
+
+    // 2. Collapsed CR acts as a space; collapsed FF and VT in any mode open no break.
+    for ws in [WhiteSpace::Normal, WhiteSpace::PreLine] {
+        assert_eq!(line_count(&mut e, "aaa\rbbb", ws, Some(0.0)), 2, "{ws:?}");
+        assert_eq!(
+            line_count(&mut e, "aaa\u{c}bbb", ws, Some(0.0)),
+            1,
+            "{ws:?}"
+        );
+        assert_eq!(
+            line_count(&mut e, "aaa\u{b}bbb", ws, Some(0.0)),
+            1,
+            "{ws:?}"
+        );
+    }
+    assert_eq!(
+        line_count(&mut e, "aaa\u{b}bbb", WhiteSpace::PreWrap, Some(0.0)),
+        1
+    );
+
+    // 3. NEL, U+2028, and U+2029 are soft-break opportunities, never forced breaks.
+    for sep in ['\u{85}', '\u{2028}', '\u{2029}'] {
+        let text = format!("aaa{sep}bbb");
+        assert_eq!(
+            line_count(&mut e, &text, WhiteSpace::Pre, Some(0.0)),
+            1,
+            "Pre must not break at {sep:?}"
+        );
+        for ws in [WhiteSpace::Normal, WhiteSpace::PreLine, WhiteSpace::PreWrap] {
+            assert_eq!(
+                line_count(&mut e, &text, ws, Some(500.0)),
+                1,
+                "{ws:?} wide must not force break at {sep:?}"
+            );
+            assert_eq!(
+                line_count(&mut e, &text, ws, Some(0.0)),
+                2,
+                "{ws:?} narrow wraps after {sep:?}"
+            );
+        }
+    }
+
+    // 4. U+001C..=U+001E are not paragraph breaks.
+    for sep in ['\u{1c}', '\u{1d}', '\u{1e}'] {
+        let text = format!("aaa{sep}bbb");
+        for ws in [WhiteSpace::Normal, WhiteSpace::Pre, WhiteSpace::PreWrap] {
+            assert_eq!(
+                line_count(&mut e, &text, ws, Some(500.0)),
+                1,
+                "{ws:?} must not force break at {sep:?}"
+            );
+        }
+    }
+}

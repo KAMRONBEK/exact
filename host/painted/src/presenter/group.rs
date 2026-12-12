@@ -160,7 +160,11 @@ impl<D: DataSource> Presenter<D> {
         ghost: bool,
         now: f64,
     ) -> Result<bool, String> {
-        if let Some(e) = self.refine_collections() {
+        let refined = match self.host.kernel().node_by_key(binding.list).map(|n| n.id) {
+            Some(list) => self.refine_collection(list),
+            None => self.refine_collections(),
+        };
+        if let Some(e) = refined {
             return Err(e);
         }
         let (Some(_), Some(g), Some(base)) = (
@@ -547,7 +551,7 @@ impl<D: DataSource> Presenter<D> {
                 &node,
                 limits.get(&id).copied(),
                 &|id| self.host.presented(id),
-                self.host.scaled_presented(),
+                self.host.transformed_presented(),
             );
             let off = self.scroll_of(id);
             let scrolls = |o: Overflow| matches!(o, Overflow::Scroll | Overflow::Auto);
@@ -610,7 +614,7 @@ impl<D: DataSource> Presenter<D> {
             &node,
             self.collection_scroll_limits().get(&id).copied(),
             &|id| self.host.presented(id),
-            self.host.scaled_presented(),
+            self.host.transformed_presented(),
         );
         let old = self.scroll_of(id);
         let next = if vertical {

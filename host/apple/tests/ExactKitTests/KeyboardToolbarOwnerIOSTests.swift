@@ -3,7 +3,7 @@ import UIKit
 import XCTest
 @testable import ExactKit
 
-/// LLP 1123 D7 under the owner layout, over `host/apple/tests/fixtures/keyboard-toolbar.contract`: under
+/// LLP 1123 D7, over `host/apple/tests/fixtures/keyboard-toolbar.contract`: under
 /// `overlays-content` the keyboard toolbar rides the keys, and the transcript ending on it, which D14's writer holds,
 /// takes the kernel's term for the lift as its bottom inset, so its content ends on the raised toolbar. A transcript
 /// that follows its end and rests there keeps its content on the toolbar in every frame the keys' animation shows.
@@ -18,21 +18,9 @@ final class KeyboardToolbarOwnerIOSTests: XCTestCase {
         super.tearDown()
     }
 
-    func testUnderTheOwnerLayoutATranscriptOnAKeyboardToolbarTakesItsLift() throws {
+    func testATranscriptOnAKeyboardToolbarTakesItsLift() throws {
         guard let scene = hostedWindowScene() else { throw missing("scene", "the system keyboard needs the hosted app's window scene") }
-        let path = try XCTUnwrap(ProcessInfo.processInfo.environment["EXACT_KEYBOARD_TOOLBAR_PLAN"], "build.mjs --test --ios compiles the fixture")
-        let session = ExactApp.shared.makeSession(label: "keyboard-toolbar-owner", ownerLayout: true)
-        self.session = session
-        let view = ExactView(session: session), host = UIViewController()
-        let window = UIWindow(windowScene: scene)
-        window.frame = scene.coordinateSpace.bounds
-        window.rootViewController = host
-        window.makeKeyAndVisible()
-        self.window = window
-        view.frame = host.view.bounds
-        host.view.addSubview(view)
-        XCTAssertNil(session.boot(plan: try Data(contentsOf: URL(fileURLWithPath: path)), size: view.bounds.size).error)
-        view.layoutIfNeeded()
+        let session = try mount("EXACT_KEYBOARD_TOOLBAR_PLAN", in: scene)
         let p = session.presenter
         func named(_ id: String) -> NodeView? { p.views.values.first { $0.props["testId"] == id && $0.window != nil } }
         func screen(_ v: UIView) -> CGRect { v.convert(v.bounds, to: nil) }
@@ -66,6 +54,77 @@ final class KeyboardToolbarOwnerIOSTests: XCTestCase {
         }
         frames.check("as the keys go")
         frames.stop()
+    }
+
+    /// Rows shorter than the port that the lift pushes past its end rest their last row on the raised toolbar, and
+    /// rows the lift leaves inside the port do not move, yet the keys send the port above the toolbar in a scroll event.
+    func testAShortTranscriptRisesOnlyByWhatTheToolbarCoversAndHearsTheNewPort() throws {
+        guard let scene = hostedWindowScene() else { throw missing("scene", "the system keyboard needs the hosted app's window scene") }
+        let session = try mount("EXACT_KEYBOARD_TOOLBAR_SHORT_PLAN", in: scene)
+        let p = session.presenter
+        func named(_ id: String) -> NodeView? { p.views.values.first { $0.props["testId"] == id && $0.window != nil } }
+        waitFor("the route shows its transcript and composer") { named("transcript")?.scrollView?.window != nil && named("message")?.field != nil }
+        let field = try XCTUnwrap(named("message")?.field), transcript = try XCTUnwrap(named("transcript")?.scrollView)
+        var ports: [Double] = []
+        let report = p.onScroll
+        p.onScroll = { id, metrics in ports.append(metrics[5]); report?(id, metrics) }
+        // The port and the offset below the top band the transcript takes where it reaches under the status bar
+        let top = transcript.adjustedContentInset.top, port = transcript.bounds.height - top
+        let lift = { transcript.adjustedContentInset.bottom }
+        let offset = { transcript.contentOffset.y + top }
+        let facts = { "port \(port) rows \(named("rows")?.bounds.height ?? -1) lift \(lift()) content \(transcript.contentSize.height) offset \(offset()) ports \(ports.suffix(3))" }
+        func keys(up: Bool) {
+            let name = up ? UIResponder.keyboardDidShowNotification : UIResponder.keyboardDidHideNotification
+            let done = expectation(forNotification: name, object: nil)
+            XCTAssertTrue(up ? field.becomeFirstResponder() : field.resignFirstResponder())
+            wait(for: [done], timeout: 10)
+        }
+        var rows = try XCTUnwrap(named("rows")).bounds.height
+        XCTAssertLessThan(rows, port, "the rows are shorter than the port")
+        XCTAssertEqual(transcript.contentSize.height, port, accuracy: 0.5, "with no keys the content fills the port")
+        keys(up: true)
+        waitFor("the last row to rest on the raised toolbar", facts: facts) {
+            lift() > 0 && rows + lift() > port && abs(offset() - (rows + lift() - port)) < 0.5
+        }
+        XCTAssertEqual(transcript.contentSize.height, rows, accuracy: 0.5, "the lift leaves the content's least height")
+        XCTAssertLessThan(offset(), lift() - 1, "the rows rise by what the toolbar covers of them, not by the whole lift")
+        keys(up: false)
+        waitFor("the rows to come back to the port's start", facts: facts) {
+            lift() == 0 && abs(offset()) < 0.5 && abs(transcript.contentSize.height - port) < 0.5
+        }
+        p.press(try XCTUnwrap(named("fewer")).id)
+        waitFor("fewer rows", facts: facts) { (named("rows")?.bounds.height ?? rows) < rows }
+        rows = try XCTUnwrap(named("rows")).bounds.height
+        ports = []
+        keys(up: true)
+        waitFor("the port above the raised toolbar in a scroll event", facts: facts) {
+            lift() > 0 && ports.last.map { abs($0 - Double(port - lift())) < 0.5 } == true
+        }
+        XCTAssertLessThan(rows + lift(), port, "the lift leaves the rows inside the port")
+        XCTAssertEqual(offset(), 0, accuracy: 0.5)
+        keys(up: false)
+        waitFor("the whole port in a scroll event, though the offset never moved", facts: facts) {
+            lift() == 0 && ports.last.map { abs($0 - Double(port)) < 0.5 } == true
+        }
+        XCTAssertEqual(offset(), 0, accuracy: 0.5)
+    }
+
+    /// A session of the plan `variable` names, its view filling a window of `scene`.
+    private func mount(_ variable: String, in scene: UIWindowScene) throws -> ExactSession {
+        let path = try XCTUnwrap(ProcessInfo.processInfo.environment[variable], "build.mjs --test --ios compiles the fixture")
+        let session = ExactApp.shared.makeSession(label: "keyboard-toolbar-owner")
+        self.session = session
+        let view = ExactView(session: session), host = UIViewController()
+        let window = UIWindow(windowScene: scene)
+        window.frame = scene.coordinateSpace.bounds
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        self.window = window
+        view.frame = host.view.bounds
+        host.view.addSubview(view)
+        XCTAssertNil(session.boot(plan: try Data(contentsOf: URL(fileURLWithPath: path)), size: view.bounds.size).error)
+        view.layoutIfNeeded()
+        return session
     }
 }
 

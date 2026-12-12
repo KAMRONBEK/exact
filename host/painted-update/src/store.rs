@@ -581,4 +581,239 @@ mod tests {
         drop(updates);
         let _ = std::fs::remove_dir_all(base);
     }
+
+    /// A package's asset (LLP 1067.001 D5) under a production store: none at entry zero,
+    /// then the generation each live activation runs, as this process's checked copy.
+    #[test]
+    fn a_package_asset_follows_each_signed_generation_the_presenter_activates() {
+        use base64::Engine as _;
+        use ed25519_dalek::Signer as _;
+        use exact_painted::delivery::{package_asset, reader_root, set_reader_root};
+        // The image spool and the reader root are the process's: the test runs in a child whose
+        // caches are its own, so it neither sweeps the machine's spools nor leaves files there.
+        const CHILD: &str = "EXACT_PACKAGE_ASSET_TEST";
+        if std::env::var_os(CHILD).is_none() {
+            let caches = crate::TempDir(
+                std::env::temp_dir().join(format!("exact-package-asset-{}", std::process::id())),
+            );
+            let _ = std::fs::remove_dir_all(&caches);
+            std::fs::create_dir_all(&caches).unwrap();
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "store::tests::a_package_asset_follows_each_signed_generation_the_presenter_activates",
+                    "--nocapture",
+                ])
+                .env(CHILD, "1")
+                .env("TMPDIR", &*caches)
+                .env("XDG_CACHE_HOME", &*caches)
+                .env("LOCALAPPDATA", &*caches)
+                .output()
+                .unwrap();
+            let said = String::from_utf8_lossy(&output.stdout);
+            assert!(
+                output.status.success() && said.contains("1 passed"),
+                "{said}\n{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            return;
+        }
+        let base64 = |bytes: &[u8]| base64::engine::general_purpose::STANDARD.encode(bytes);
+        let signing = ed25519_dalek::SigningKey::from_bytes(&[7; 32]);
+        let plan = caltrain::build().unwrap().encode();
+        let mut compat: serde_json::Value = serde_json::from_str(COMPAT).unwrap();
+        compat["inputs"]["trust"] = "production".into();
+        compat["inputs"]["keys"] =
+            serde_json::json!({ "k1": base64(&signing.verifying_key().to_bytes()) });
+        compat["embedded"] = serde_json::json!({
+            "seq": 0, "genesis": true, "assets": [],
+            "plan": { "sha256": exact_update::sha256_hex(&plan), "bytes": plan.len() }
+        });
+        let compat = compat.to_string();
+        let base = std::env::temp_dir().join("store");
+        let client = Client::open_at(&base, &base, &compat, &plan, None).unwrap();
+        let head_url = client.head_url().unwrap().to_string();
+        // A bundle as `exact deploy` publishes it, its head signed by the key the binary trusts.
+        let publish = |seq: u64, assets: &[(&str, &[u8])]| {
+            let at = |name: &str| head_url.replace("exact.json", name);
+            let cards: Vec<_> = assets
+                .iter()
+                .map(|(name, bytes)| {
+                    let (sha256, size) = (exact_update::sha256_hex(bytes), bytes.len());
+                    serde_json::json!({ "name": name, "url": format!("./{name}"), "sha256": sha256, "bytes": size })
+                })
+                .collect();
+            let index = serde_json::to_vec(&serde_json::json!({ "assets": cards })).unwrap();
+            let mut head = serde_json::json!({
+                "exact": 1,
+                "app": { "id": "com.exact.host-cache" },
+                "plan": { "url": "./app.plan", "sha256": exact_update::sha256_hex(&plan), "bytes": plan.len() },
+                "assets": { "url": "./assets.json", "sha256": exact_update::sha256_hex(&index), "bytes": index.len(), "count": cards.len() },
+                "stream": { "channel": "prod", "compatibilityId": "abc", "seq": seq }
+            });
+            let signed = exact_update::canonical_bytes(&head.to_string()).unwrap();
+            let signature = base64(&signing.sign(&signed).to_bytes());
+            head["signature"] = serde_json::json!({ "keyId": "k1", "ed25519": signature });
+            let mut files: std::collections::HashMap<String, Vec<u8>> = assets
+                .iter()
+                .map(|(name, bytes)| (at(name), bytes.to_vec()))
+                .collect();
+            files.insert(at("exact.json"), head.to_string().into_bytes());
+            files.insert(at("app.plan"), plan.clone());
+            files.insert(at("assets.json"), index);
+            files
+        };
+        let check = |client: &Mutex<Client>, files: &std::collections::HashMap<String, Vec<u8>>| {
+            lock(client).check(&mut |url| files.get(url).cloned().ok_or(format!("no {url}")))
+        };
+        let copy = |name: &str| package_asset(name).unwrap().expect(name);
+        let pin = vec![1u8; 3 << 20];
+        let one = publish(
+            1,
+            &[
+                ("assets/pin.png", &pin),
+                ("assets/a.png", b"same"),
+                ("assets/b.png", b"same"),
+                ("assets/late.png", b"late"),
+            ],
+        );
+        let updates = Updates::from_client(client).unwrap();
+        let client = Arc::clone(&updates.client);
+        assert!(matches!(
+            check(&client, &one),
+            exact_update::Outcome::Staged { seq: 1, .. }
+        ));
+        let data = || caltrain_data::Caltrain;
+        let (mut presenter, error) =
+            exact_painted::Presenter::boot(&plan, data(), (390.0, 844.0), 1.0, base.to_path_buf())
+                .unwrap();
+        assert!(error.is_none(), "{error:?}");
+        assert!(presenter.set_delivery_from_compat(&compat).is_none());
+        presenter.set_updates(Some(Box::new(updates)));
+        assert_eq!(
+            package_asset("assets/pin.png"),
+            Ok(None),
+            "entry zero's assets are the APK's"
+        );
+
+        assert!(presenter.activate_update(data()).unwrap());
+        let one_dir = reader_root().expect("the running update's directory").0;
+        let first = copy("assets/pin.png");
+        assert!(first.ends_with(
+            Path::new(one_dir.parent().unwrap().file_name().unwrap()).join("assets/pin.png")
+        ));
+        assert_eq!(std::fs::read(&first).unwrap(), pin);
+        // Two names with the same bytes are two regular files, side by side as in the update.
+        let (a, b) = (copy("assets/a.png"), copy("assets/b.png"));
+        assert_eq!(a.parent(), first.parent());
+        for file in [&first, &a, &b] {
+            assert!(
+                std::fs::symlink_metadata(file)
+                    .unwrap()
+                    .file_type()
+                    .is_file(),
+                "{file:?}"
+            );
+        }
+        assert_eq!(
+            (std::fs::read(&a).unwrap(), std::fs::read(&b).unwrap()),
+            (b"same".to_vec(), b"same".to_vec())
+        );
+        // An answered copy is answered again without reading the update.
+        std::fs::write(one_dir.join("assets/pin.png"), b"changed").unwrap();
+        assert_eq!(copy("assets/pin.png"), first);
+        // Only a name the update lists is answered, whatever lies in its entry or beside a copy.
+        std::fs::write(one_dir.join("stray.png"), b"stray").unwrap();
+        std::fs::write(one_dir.join("assets/stray.png"), b"stray").unwrap();
+        std::fs::write(first.with_file_name("thumbnail.png"), b"written").unwrap();
+        for unlisted in [
+            "assets/stray.png",
+            "assets/thumbnail.png",
+            "assets/PIN.png",
+            "stray.png",
+            "assets/../stray.png",
+            "assets//a.png",
+            "assets\\a.png",
+            "assets/a\\..\\pin.png",
+        ] {
+            assert_eq!(package_asset(unlisted), Ok(None), "{unlisted}");
+        }
+        // A damaged entry is rewritten by the next check. While its file is away, a lookup
+        // fails; once the store has rewritten it, the lookup answers it.
+        let one_plan = one_dir.parent().unwrap().join("app.plan");
+        std::fs::write(&one_plan, b"damaged").unwrap();
+        std::fs::remove_file(one_dir.join("assets/late.png")).unwrap();
+        assert!(package_asset("assets/late.png").is_err());
+        assert_eq!(check(&client, &one), exact_update::Outcome::Current);
+        assert_eq!(std::fs::read(&one_plan).unwrap(), plan);
+        assert_eq!(std::fs::read(copy("assets/late.png")).unwrap(), b"late");
+
+        let pin_two = vec![2u8; 1 << 20];
+        let two = publish(
+            2,
+            &[("assets/pin.png", &pin_two), ("assets/a.png", b"same")],
+        );
+        assert!(matches!(
+            check(&client, &two),
+            exact_update::Outcome::Staged { seq: 2, .. }
+        ));
+        assert!(presenter.activate_update(data()).unwrap());
+        assert_ne!(reader_root().map(|(dir, _)| dir), Some(one_dir.clone()));
+        std::fs::remove_dir_all(one_dir.parent().unwrap()).unwrap();
+        assert_eq!(
+            std::fs::read(&first).unwrap(),
+            pin,
+            "a handed-out copy outlives its update"
+        );
+        let second = copy("assets/pin.png");
+        assert_ne!(second, first);
+        assert_eq!(std::fs::read(&second).unwrap(), pin_two);
+        assert_ne!(copy("assets/a.png"), a);
+        assert_eq!(package_asset("assets/late.png"), Ok(None));
+
+        // Android may clear the cache under the running process: the next lookup copies anew,
+        // into a spool of its own that holds its lock again.
+        let spool = second.ancestors().nth(3).unwrap();
+        std::fs::remove_dir_all(spool).unwrap();
+        let third = copy("assets/pin.png");
+        let respooled = third.ancestors().nth(3).unwrap();
+        assert_ne!(respooled, spool);
+        assert!(respooled.join(".lock").is_file(), "{respooled:?}");
+        assert_eq!(std::fs::read(&third).unwrap(), pin_two);
+
+        // Android may trim the cache file by file, the spool's lock among them: a spool that lost
+        // only its lock during a copy takes it again, and keeps what it holds.
+        let (dir, running) = reader_root().unwrap();
+        let clearing = |whole: bool| {
+            let (cleared, running) = (std::sync::atomic::AtomicBool::new(false), running.clone());
+            move |name: &str, spool: &Path| {
+                if !cleared.swap(true, Ordering::SeqCst) {
+                    let cleared = if whole {
+                        std::fs::remove_dir_all(spool)
+                    } else {
+                        std::fs::remove_file(spool.join(".lock"))
+                    };
+                    cleared.unwrap();
+                }
+                running(name, spool)
+            }
+        };
+        set_reader_root(Some((dir.clone(), Arc::new(clearing(false)))));
+        let held = copy("assets/pin.png");
+        assert_eq!(held, third);
+        let lock = std::fs::File::open(respooled.join(".lock")).unwrap();
+        assert!(lock.try_lock().is_err(), "the spool holds its lock again");
+        assert_eq!(std::fs::read(&held).unwrap(), pin_two);
+        // When the whole spool goes during a copy, the copy is made once more, in the spool made
+        // in its place.
+        set_reader_root(Some((dir, Arc::new(clearing(true)))));
+        let fourth = copy("assets/pin.png");
+        let next = fourth.ancestors().nth(3).unwrap();
+        assert_ne!(next, respooled);
+        assert!(
+            !respooled.exists() && next.join(".lock").is_file(),
+            "{next:?}"
+        );
+        assert_eq!(std::fs::read(&fourth).unwrap(), pin_two);
+    }
 }

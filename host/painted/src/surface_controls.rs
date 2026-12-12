@@ -1,5 +1,6 @@
 //! Pointer focus, canvas action ownership, and restored contact routing.
 use super::{ControlBinding, DataSource, Presenter, Value};
+use crate::presenter::pointer::{press_event, Press};
 use exact_kernel::{ControlKind, NodeRef, NodeType, PropId, ViewId};
 use exact_plan::EventKind;
 use exact_runner::Event;
@@ -18,6 +19,18 @@ pub(crate) fn disabled_control(n: &exact_kernel::NodeRef<'_>) -> bool {
             NodeType::TextInput | NodeType::Control => true,
             _ => false,
         }
+}
+
+/// What chose a press's target, which decides the link the press follows
+/// (`Presenter::target_link`).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum PressTarget {
+    /// What is under the release point.
+    Hit,
+    /// What a finger or pen first touched.
+    Touched,
+    /// What a mouse click's down and up share.
+    Clicked,
 }
 
 /// Where the pads' states go: the canvas that has them, and each connected
@@ -504,15 +517,22 @@ impl<D: DataSource> Presenter<D> {
         }
         let surface_was_open = self.surface_takes_keys();
         if let Some(id) = self.focus.or_else(|| {
-            self.surfaces.canvases.keys().copied().find(|view| {
-                self.surfaces.wants_input(*view)
-                    && self.host.route_visibility(*view) == (false, false)
-                    && self
-                        .host
-                        .kernel()
-                        .node(*view)
-                        .is_some_and(|n| n.props.bool(PropId::Disabled) != Some(true))
-            })
+            // Tab with nothing focused takes the first stop (including a
+            // `tabindex=0` canvas), rather than focusing the canvas in
+            // `type_key` and immediately tabbing past it.
+            (code != "Tab")
+                .then(|| {
+                    self.surfaces.canvases.keys().copied().find(|view| {
+                        self.surfaces.wants_input(*view)
+                            && self.host.route_visibility(*view) == (false, false)
+                            && self
+                                .host
+                                .kernel()
+                                .node(*view)
+                                .is_some_and(|n| n.props.bool(PropId::Disabled) != Some(true))
+                    })
+                })
+                .flatten()
         }) {
             let _ = self.type_key(id, code, key, down, repeat);
         } else if down {
@@ -792,8 +812,7 @@ impl<D: DataSource> Presenter<D> {
             return true;
         }
         !self.in_hidden_mover(id) && self.host.kernel().node(id).is_some_and(|n| {
-            n.computed_row(exact_kernel::StyleId::Visibility, |s| s.visibility)
-                == exact_kernel::Visibility::Visible
+            self.host.paints(id)
                 && !disabled_control(&n)
                 && (n.props.get(PropId::TabIndex).is_some()
                     || self.desktop_scroll_focus(id)
@@ -853,10 +872,19 @@ impl<D: DataSource> Presenter<D> {
         })
     }
 
+    pub(crate) fn with_press<R>(&mut self, s: Option<Press>, f: impl FnOnce(&mut Self) -> R) -> R {
+        self.press_point = s;
+        let out = f(self);
+        self.press_point = None;
+        out
+    }
+
     /// Pointer activation returns HUD button focus to its input canvas after press.
     pub fn press_at(&mut self, x: f32, y: f32, now_ms: f64) -> Option<ViewId> {
+        self.advance_overdue(now_ms);
         self.touched();
-        self.press_at_after_down(x, y, now_ms, None)
+        let s = Some(((x, y), (1, self.pointer_kind().label())));
+        self.defer_role_recovery(|p| p.with_press(s, |p| p.press_at_after_down(x, y, now_ms, None)))
     }
 
     /// A geometric press after down; Material contacts keep their down target.
@@ -873,7 +901,7 @@ impl<D: DataSource> Presenter<D> {
             return self.menu_press(choice);
         }
         let hit = self.hit(x, y)?;
-        self.press_hit_after_down(hit, (x, y), now_ms, focus_before_down, false)
+        self.press_hit_after_down(hit, (x, y), now_ms, focus_before_down, PressTarget::Hit)
     }
 
     pub(crate) fn press_hit_after_down(
@@ -882,9 +910,9 @@ impl<D: DataSource> Presenter<D> {
         (x, y): (f32, f32),
         now_ms: f64,
         focus_before_down: Option<Option<ViewId>>,
-        mouse_click: bool,
+        chosen: PressTarget,
     ) -> Option<ViewId> {
-        self.press_point = Some((x, y));
+        let mouse_click = chosen == PressTarget::Clicked;
         self.note_press_from(hit, focus_before_down.unwrap_or(self.focus));
         let focus = focus_before_down.is_none() && !self.pointerdown_prevents_focus(hit);
         let click = mouse_click.then(|| self.mouse_press_target(hit)).flatten();
@@ -892,7 +920,7 @@ impl<D: DataSource> Presenter<D> {
             return self.retained_press(picture, now_ms);
         }
         let click = click.filter(|&target| {
-            let link = self.link_at(hit, Some((x, y)));
+            let link = self.target_link(hit, (x, y));
             self.link_listener(hit, target, link.as_ref())
         });
         // A popover's invoker, or a dialog's button: the top layer's, where
@@ -933,24 +961,13 @@ impl<D: DataSource> Presenter<D> {
         if focus {
             self.focus_for_press(hit, (x, y), now_ms, self.direct());
         }
-        if self.press_range(hit, x) {
-            if let Some(target) = click {
-                self.dispatch_press(target, now_ms, true);
-            }
+        if self.press_control_at(hit, (x, y), now_ms, click, mouse_click) {
             return Some(hit);
         }
-        let control = if mouse_click {
-            self.click_control(hit, now_ms, click, true)
-        } else {
-            self.toggle_control(hit, now_ms)
-        };
-        if control {
-            return Some(hit);
-        }
-        let (target, link) = if mouse_click {
-            (click, self.link_at(hit, Some((x, y))))
-        } else {
-            self.press_targets(hit, Some((x, y)))
+        let (target, link) = match chosen {
+            PressTarget::Hit => self.press_targets(hit, Some((x, y))),
+            PressTarget::Touched => self.press_targets_for(hit, self.target_link(hit, (x, y))),
+            PressTarget::Clicked => (click, self.target_link(hit, (x, y))),
         };
         if let Some(target) = target {
             self.press_then_follow(target, now_ms, true);
@@ -1006,6 +1023,8 @@ impl<D: DataSource> Presenter<D> {
                 eprintln!("exact: {e}");
             }
             self.queue_collections();
+        } else if focus.is_none() && !editing {
+            self.set_focus_press(None, now_ms, true);
         }
         // A press in a text field puts its caret there (x2apps codeedit #2).
         if let Some(id) = focus.filter(|id| self.focus == Some(*id)) {
@@ -1040,15 +1059,12 @@ impl<D: DataSource> Presenter<D> {
             .is_some_and(|view| self.canvas_pointer(view, "down", 1, x, y, at))
     }
 
-    /// A press's event: the modifiers held, and the point the pointer path
+    /// A press's event: the modifiers held, and the sample the pointer path
     /// that sent it left (`press_point`), taken so no later press reads it.
     /// A key's press has none, as a browser's synthetic click is at 0, 0.
     pub(crate) fn press_event(&mut self, pointer: bool) -> Event {
-        let point = self.press_point.take();
-        Event::pressed(exact_runner::MouseEvent::from_point(
-            point.filter(|_| pointer).map(|(x, y)| (x.into(), y.into())),
-            self.modifiers(),
-        ))
+        let sample = self.press_point.take().filter(|_| pointer);
+        press_event(sample, self.modifiers())
     }
 
     /// Press `target` as its activation does at `now_ms`: by a pointer, or
@@ -1076,6 +1092,9 @@ impl<D: DataSource> Presenter<D> {
         if let Some(e) = self.host.dispatch_at_with(target, press, now_ms, receipt) {
             eprintln!("exact: {e}");
         }
+        let fallback = (!self.host.acts.dispatch_focus_yield)
+            .then_some(fallback)
+            .flatten();
         let prior_autofocus = self.autofocus_from;
         if pointer && fallback.is_some() {
             self.autofocus_from = Some(target);
@@ -1090,6 +1109,7 @@ impl<D: DataSource> Presenter<D> {
         // even to a control its blur enabled again.
         let blurred = !std::mem::take(&mut self.disabled_blur).is_empty();
         if !blurred
+            && self.focus_state.pending.is_none()
             && (self.focus.is_none()
                 || (pointer && self.focus == Some(target) && fallback != Some(target)))
         {
@@ -1102,7 +1122,7 @@ impl<D: DataSource> Presenter<D> {
             };
             // A pressed button its own handler removed: `focusout` at the
             // ancestors still mounted, as the web's focused node removal.
-            let (sent, mut error) = self.clear_removed_focus();
+            let (sent, mut error, _) = self.clear_removed_focus();
             if sent {
                 error = error.or(self.after_commit());
             }

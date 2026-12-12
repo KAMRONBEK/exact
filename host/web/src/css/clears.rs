@@ -15,10 +15,10 @@ pub(super) fn push(out: &mut String, style: &StyleProps, id: StyleId, press: boo
         ObjectFit => out.push_str("object-fit:unset;--exact-tint-size:100% 100%;"),
         TintColor | ExitAnimation | DragTimeline | AnimationTimeline | AnimationRange
         | TimelineScope | SafeAreaProperties | LayoutTransition | PressScale | PressHaptic
-        | ControlSize | ControlCornerStyle | Fit | LineClamp | RotateAxis | TranslateZ
-        | TranslatePercent | SymbolRendering | TintAdjustment | SymbolPalette | SymbolValue
-        | SymbolEffect | ContentTransition | ScrollEdgeEffect | HoverEffect | SmartInvert
-        | AnimationTrigger | AnchorTop | AnchorBottom => return false,
+        | ControlCornerStyle | Fit | LineClamp | RotateAxis | TranslateZ | TranslatePercent
+        | SymbolRendering | TintAdjustment | SymbolPalette | SymbolValue | SymbolEffect
+        | ContentTransition | HoverEffect | SmartInvert | AnimationTrigger | AnchorTop
+        | AnchorBottom => return false,
         // The name and the drag code's copy of it (css.rs).
         ScrollTimelineName => {
             out.push_str("scroll-timeline-name:unset;--exact-scroll-timeline:unset;")
@@ -30,15 +30,25 @@ pub(super) fn push(out: &mut String, style: &StyleProps, id: StyleId, press: boo
         // A clear is unsaid, as `auto` is (selection.rs): no declaration, so the
         // page's sheet decides.
         UserSelect => {}
-        // The route clearance opt-out writes nothing (css.rs), as the web clears no route (LLP 1123 D17), so neither
-        // does a clear
-        SafeArea => {}
+        // Bare-node `outline="unset"` leaves the platform focus ring intact: `outline-style`
+        // is non-inherited, so `outline-style:unset` computes to `none` and hides the UA
+        // `:focus-visible` ring. `:focus-visible` looks emit their own clear in `looks::declarations`.
+        OutlineStyle => {}
         // Which names a pair's sides take writes nothing (css.rs), so neither does a clear.
-        PaddingInlineSides | MarginInlineSides => {}
+        PaddingInlineSides | MarginInlineSides | InsetInlineSides => {}
         // The absent part uses the shell's platform placeholder fallback.
         PlaceholderColor => out.push_str("--exact-placeholder-color:initial;"),
+        // Clearing `text-decoration-color` returns to `currentcolor` (the placeholder's foreground on empty fields).
+        TextDecorationColor => {
+            out.push_str("text-decoration-color:var(--exact-decoration-current,currentcolor);")
+        }
         // And the platform's dim beneath a dialog.
         BackdropColor => out.push_str("--exact-backdrop-color:initial;"),
+        BackdropPartFilter => out.push_str("--exact-backdrop-filter:initial;"),
+        // Cleared control size returns to unsaid inheritance/UA font and platform touch floor.
+        ControlSize => {
+            out.push_str("--exact-control-font-size:initial;--exact-touch-floor:initial;")
+        }
         // No pressed paint is no declaration: the glue and the shell's
         // dim read one's presence (LLP 1061 D7).
         PressOpacity
@@ -99,6 +109,8 @@ mod tests {
         let rows = [
             (StyleId::PaddingInlineSides, "logical"),
             (StyleId::PaddingRight, "12px"),
+            (StyleId::InsetInlineSides, "logical"),
+            (StyleId::Right, "8px"),
         ];
         for (id, text) in rows {
             style
@@ -106,11 +118,15 @@ mod tests {
                 .unwrap();
         }
         style.written.set(StyleId::PaddingLeft);
+        style.written.set(StyleId::Left);
         style.written.set(StyleId::MarginInlineSides);
         let (css, skipped) = super::super::css_text(&style, &[]);
         assert!(css.contains("padding-inline-end:12px;"), "{css}");
         assert!(css.contains("padding-inline-start:unset;"), "{css}");
+        assert!(css.contains("inset-inline-end:8px;"), "{css}");
+        assert!(css.contains("inset-inline-start:unset;"), "{css}");
         assert!(!css.contains("padding-left"), "{css}");
+        assert!(!css.contains("left:unset"), "{css}");
         assert!(!css.contains("inline-sides"), "{css}");
         assert!(skipped.is_empty(), "{skipped:?}");
     }
@@ -124,5 +140,14 @@ mod tests {
             css.contains("-webkit-box-decoration-break:unset;box-decoration-break:unset;"),
             "{css}"
         );
+    }
+
+    #[test]
+    fn a_cleared_outline_style_omits_unset_on_a_bare_node() {
+        let mut style = StyleProps::default();
+        style.written.set(StyleId::OutlineStyle);
+        let (css, skipped) = super::super::css_text(&style, &[]);
+        assert!(!css.contains("outline-style"), "{css}");
+        assert!(skipped.is_empty(), "{skipped:?}");
     }
 }

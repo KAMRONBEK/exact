@@ -2,6 +2,7 @@ import { afterEach, expect, mock, test } from 'bun:test';
 import { createTimerScheduler } from '../web/timer-glue.js';
 const rt = {};
 mock.module('./rt-link.js', () => ({ rt }));
+mock.module('./clock.js', () => ({ useTimerWait: control => rt.timerWait = control }));
 const { timerWaits } = await import('./timer-waits.js');
 const globals = ['document', 'window', 'IntersectionObserver', 'requestAnimationFrame', 'cancelAnimationFrame', 'requestIdleCallback', 'setTimeout', 'clearTimeout'];
 const original = Object.fromEntries(globals.map(name => [name, Object.getOwnPropertyDescriptor(globalThis, name)]));
@@ -16,7 +17,7 @@ function fixture() {
   const frames = new Map(), timeouts = new Map(), idles = new Map(), events = new Map(), fired = [];
   const scroller = { scrollLeft: 0, scrollTop: 0, isConnected: true };
   const document = {
-    hidden: false, documentElement: { append() {} }, scrollingElement: scroller, timeline: {}, animations: [],
+    hidden: false, documentElement: { prepend() {} }, scrollingElement: scroller, timeline: {}, animations: [],
     addEventListener(type, f) { events.set(type, f); }, getAnimations() { return this.animations; },
     createElement() { return { style: {}, setAttribute() {}, remove() {} }; },
   };
@@ -88,6 +89,63 @@ test('each admitted batch resamples demand before selecting another held firing'
   f.at(10); f.check();
   expect(f.fired).toEqual(['task0']);
   f.frame(); expect(f.fired).toEqual(['task0', 'task1']);
+});
+test('a full admission batch resumes at its original cutoff', () => {
+  const f = fixture();
+  const cutoffs = [];
+  rt.advance = to => { cutoffs.push(to); };
+  for (let i = 0; i < 4097; i++) f.task(3);
+  f.at(10);
+  f.check();
+  expect(f.fired.length).toBe(4096);
+  expect([...f.timeouts.values()].map(task => task.due)).toEqual([10]);
+  f.timeout();
+  expect(f.fired.length).toBe(4097);
+  expect(f.now()).toBe(10);
+  expect(cutoffs).toEqual([10]);
+});
+test('a full ordinary batch resumes at its original cutoff before admitting a wait', () => {
+  for (const drop of [false, true]) {
+    const f = fixture();
+    let remaining = 4097;
+    const cutoffs = [];
+    rt.advance = to => {
+      cutoffs.push(to);
+      if (!remaining) return false;
+      remaining--;
+      if (drop && remaining === 1) rt.clock.timers.length = 0;
+      return true;
+    };
+    f.task(2, () => { expect(remaining).toBe(0); });
+    f.at(10);
+    f.check();
+    expect(f.fired).toEqual([]);
+    expect(remaining).toBe(1);
+    f.timeout();
+    expect(f.fired).toEqual(drop ? [] : ['task0']);
+    expect(cutoffs).toHaveLength(4098);
+    expect(new Set(cutoffs)).toEqual(new Set([10]));
+  }
+});
+test('a held continuation interrupts the turn at its original cutoff', () => {
+  const f = fixture();
+  const waiting = f.task(3);
+  const cutoffs = [];
+  let held = true;
+  rt.mutationHeld = () => held;
+  rt.advance = to => {
+    cutoffs.push(to);
+    if (to >= 11) rt.clock.timers = rt.clock.timers.filter(t => t !== waiting);
+    return false;
+  };
+  f.at(10);
+  f.check();
+  expect(f.fired).toEqual([]);
+  held = false;
+  f.at(20);
+  f.check();
+  expect(cutoffs).toEqual([10, 10]);
+  expect(f.fired).toEqual(['task0']);
 });
 test('touch holds survive pointer cancellation, old scroll completion and the first finger lifting', () => {
   const f = fixture(); f.task(3);
@@ -278,4 +336,29 @@ test('the wasm scheduler keeps timeout wakes armed while requestFrame is pending
   expect(fired).toEqual([2000, 2050, 2050]);
   expect(timers.size).toBe(0);
   scheduler.dispose();
+});
+
+test('both timer-wait covers prepend ahead of head regardless of body and skip creation without IntersectionObserver', () => {
+  for (const hasBody of [true, false]) {
+    for (const hasIO of [true, false]) {
+      const ops = [], body = hasBody ? {} : null;
+      let created = 0, removed = 0;
+      const f = fixture();
+      f.document.body = body;
+      f.document.createElement = () => ({ style: {}, setAttribute() {}, remove() { removed++; }, id: ++created });
+      f.document.documentElement = {
+        append() { ops.push('append'); },
+        insertBefore() { ops.push('insertBefore'); },
+        prepend(node) { ops.push(['prepend', node.id]); },
+      };
+      if (!hasIO) delete globalThis.IntersectionObserver;
+      delete rt.timerWait;
+      timerWaits();
+      const scheduler = createTimerScheduler({ now: f.now, advance() {}, release() { return {}; } });
+      scheduler.update(100, false, [10, -1, -1, -1]);
+      scheduler.dispose();
+      const expected = hasIO ? [['prepend', 1], ['prepend', 2]] : [];
+      expect([hasBody, hasIO, ops, created, removed]).toEqual([hasBody, hasIO, expected, hasIO ? 2 : 0, hasIO ? 1 : 0]);
+    }
+  }
 });

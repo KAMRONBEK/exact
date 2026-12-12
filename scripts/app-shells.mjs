@@ -13,12 +13,13 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync,
 import { basename, dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { cargoCheckout, cargoEnvironment, checkoutPathRefusal, lockedMetadata, pathFrom, patchLines, readManifest as readAppManifest } from './app.mjs';
-import { dependencyTables, pathWithin } from './paths.mjs';
+import { checkoutHead, dependencyTables, pathWithin, useShellCheckout } from './paths.mjs';
 import { baseManifest } from './variants.mjs';
 import { directDependencies, nativePackages } from './package-libraries.mjs';
 import { MEMBER_OF, appCrates, authoredWorkspace, gpuShellsDir, notAMember, readToml, shellsDir } from './cargo-check.mjs';
 import { OFFLINE_MISSING } from './filesystem.mjs';
 import { APPLE_BUILD_SCRIPT, appleBuildScript } from './linked-plan.mjs';
+import { takeLock } from '../host/web/build-lock.mjs';
 
 const ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)));
 
@@ -26,7 +27,7 @@ const ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)));
  * takes `host.ios` (scripts/app.schema.json). */
 export const PLATFORMS = { ios: 'apple', macos: 'apple', linux: 'linux', android: 'android', windows: 'windows' };
 /** SDK dependencies whose names app and game crates may not take. */
-export const SDK_CRATES = new Set(['ibex2-sqlite', 'exact-logic', 'exact-apple', 'exact-apple-update', 'exact-js', 'exact-js-bake', 'exact-linux', 'exact-linux-update', 'exact-painted', 'exact-painted-update', 'exact-web', 'exact-web-capabilities', 'exact-js-web', 'exact-game-bake', 'exact-game-render']);
+export const SDK_CRATES = new Set(['ibex2-sqlite', 'exact-logic', 'exact-apple', 'exact-apple-update', 'exact-js', 'exact-js-bake', 'exact-linux', 'exact-linux-update', 'exact-painted', 'exact-painted-update', 'exact-update-trust-gate', 'exact-web', 'exact-web-capabilities', 'exact-js-web', 'exact-game-bake', 'exact-game-render']);
 
 /** Authored host crates own their identity. Otherwise package.json keeps the scaffold's prefix across directory
  * and display-name changes; a caller's name or the folder supplies it for an app without a package manifest. */
@@ -185,6 +186,8 @@ const cargoLints = kind => ({
  * (`exact_bake::host::app`) as its build script's one line; no exact-js, so no Hermes. `data.dependency` is the data
  * crate's dependency from the crate's directory; `updates` links the Android library's update store, as for app.ts. */
 function rustCrateFiles(kind, { name, title, dep, app, data, updates = false }) {
+  const gated = ['apple', 'linux', 'android'].includes(kind);
+  const gateExtern = gated ? 'extern crate exact_update_trust_gate as _;\n\n' : '';
   const target = { web: `[lib]\ncrate-type = ["cdylib", "rlib"]`, apple: '[lib]\ncrate-type = ["rlib"]', android: '[lib]\ncrate-type = ["cdylib"]\ntest = false\nbench = false' }[kind]
     ?? `[[bin]]\nname = "${name}-${kind}"\npath = "src/main.rs"${kind === 'windows' ? '\ntest = false\nbench = false' : ''}`;
   // The web dev loop's resident driver bakes with the source's `default()` (`exact_web::dev::main`).
@@ -214,9 +217,9 @@ exact-linux-update = ${dep('host/linux-update')}
 ` : ''}
 [build-dependencies]
 exact-bake = ${dep('bake')}
-${data.krate} = ${data.dependency}
+${data.krate} = ${data.dependency}${gated ? `\nexact-update-trust-gate = ${dep('tools/update-trust-gate')}` : ''}
 ${cargoLints(kind)}`,
-    'build.rs': `fn main() {\n    let source: ${data.ty} = ${data.source};\n    let host_work = exact_bake::hands_out_work!(source);\n    exact_bake::host::app(${JSON.stringify(kind)}, ${JSON.stringify(app)}, exact_bake::named!(${data.ty}, source), host_work);\n}\n`,
+    'build.rs': `${gateExtern}fn main() {\n    let source: ${data.ty} = ${data.source};\n    let host_work = exact_bake::hands_out_work!(source);\n    exact_bake::host::app(${JSON.stringify(kind)}, ${JSON.stringify(app)}, exact_bake::named!(${data.ty}, source), host_work);\n}\n`,
     [['linux', 'windows'].includes(kind) ? 'src/main.rs' : 'src/lib.rs']: `//! ${commentTitle(title)} on ${on}: the host over the Rust data crate (\`${data.ty}\`) and the baked plan.
 ${kind === 'windows' ? '#![cfg_attr(target_os = "windows", windows_subsystem = "windows")]\n' : ''}
 include!(concat!(env!("OUT_DIR"), "/entry.rs"));
@@ -362,8 +365,10 @@ ${native ? '        .with_native(exact_native)\n' : ''}        .placed(TYPESCRIP
 ${plan ? `const PLAN: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/app.plan"));
 const COMPAT: &str = include_str!(concat!(env!("OUT_DIR"), "/compat.json"));
 ` : ''}`;
+  const gated = ['apple', 'linux', 'android'].includes(kind);
+  const gateExtern = gated ? 'extern crate exact_update_trust_gate as _;\n\n' : '';
   const build = `[build-dependencies]
-exact-js-bake = ${dep('js/bake')}
+exact-js-bake = ${dep('js/bake')}${gated ? `\nexact-update-trust-gate = ${dep('tools/update-trust-gate')}` : ''}
 ${data ? `exact-data = ${dep('data')}\nexact-runner = ${dep('runner')}\n${data.krate} = ${data.dependency}\n` : ''}`;
   // What the composition links beside the TypeScript module.
   const linked = data ? `exact-data = ${dep('data')}\nexact-data-host = ${dep('data/host')}\nexact-runner = ${dep('runner')}\n${data.krate} = ${data.dependency}\n` : '';
@@ -399,7 +404,7 @@ exact-apple-update = ${dep('host/apple-update')}
 exact-js = ${dep('js')}
 ${linked}
 ${build}${cargoLints(kind)}`,
-    'build.rs': data ? beside('apple') : appleBuildScript(app),
+    'build.rs': `${gateExtern}${data ? beside('apple') : appleBuildScript(app)}`,
     // Names no app: a change to only its identity leaves the compiled archive fresh (linked-plan.mjs compiledBakeDir).
     'src/lib.rs': `//! The app on Apple: the Contract UI and the TypeScript data module.
 
@@ -421,7 +426,7 @@ ${linked}
 exact-linux-update = ${dep('host/linux-update')}
 
 ${build}${cargoLints(kind)}`,
-    'build.rs': bake('linux'),
+    'build.rs': `${gateExtern}${bake('linux')}`,
     'src/main.rs': `//! ${commentTitle(title)} on Linux (and Android): the Contract UI and the TypeScript data module.
 
 ${includes(true)}
@@ -442,15 +447,15 @@ exact-logic = ${dep('logic')}
 exact-painted = ${dep('host/painted')}
 ${updates ? `exact-painted-update = ${dep('host/painted-update')}\n` : ''}exact-js = ${dep('js')}
 ${linked}
-${build}`,
-    'build.rs': data ? beside('android') : `fn main() {
+${build}${cargoLints(kind)}`,
+    'build.rs': `${gateExtern}${data ? beside('android') : `fn main() {
     exact_js_bake::build_android(std::path::Path::new(${JSON.stringify(app)})).unwrap_or_else(|error| {
         // What the bake found (tsc's and the compiler's diagnostics), as it is: no panic around it.
         eprintln!("{error}");
         std::process::exit(1);
     });
 }
-`,
+`}`,
     'src/lib.rs': `//! ${commentTitle(title)} on Android: the Contract UI and the TypeScript data module, in the library
 //! exact2's Canvas reader loads (\`bun exact.mjs android\` builds the APK).
 
@@ -480,7 +485,7 @@ exact-windows = ${dep('host/windows')}
 exact-painted = ${dep('host/painted')}
 exact-js = ${dep('js')}
 ${linked}
-${build}`,
+${build}${cargoLints(kind)}`,
     'build.rs': bake('windows'),
     // A GUI executable in every profile, as Excord's: opened from Explorer or the desktop, a development build shows
     // no console window beside its own; a parent's handles still carry its stderr.
@@ -533,6 +538,34 @@ function writeChanged(path, text) {
   mkdirSync(dirname(path), { recursive: true });
   writeFileSync(path, text);
   return true;
+}
+
+function readDerivedLock(path) {
+  try {
+    const text = readFileSync(path, 'utf8');
+    const { package: packages } = Bun.TOML.parse(text);
+    return packages === undefined || Array.isArray(packages) ? text : null;
+  } catch { return null; }
+}
+
+function seedDerivedLock(path, sdk, previous) {
+  if (previous === null) rmSync(path, { force: true });
+  writeFileSync(path, sdk);
+}
+
+function refreshDerivedLock(workspace, path, sdk) {
+  const previous = readDerivedLock(path);
+  const update = (...flags) => spawnSync('cargo', ['update', '--workspace', '--offline', ...flags], {
+    cwd: workspace, env: cargoEnvironment(), stdio: ['ignore', 'ignore', 'pipe'], encoding: 'utf8',
+  });
+  if (previous !== null && !outsideExact2(previous, sdk).length && update('--locked').status === 0) return;
+  seedDerivedLock(path, sdk, previous);
+  const result = update();
+  if (result.status === 0 && !outsideExact2(readFileSync(path, 'utf8'), sdk).length) return;
+  // The hook can supply missing path dependencies. Preserve the prior resolution until the build retries.
+  writeChanged(path, previous ?? sdk);
+  if (result.error?.code === 'ENOENT') throw new Error('cargo was not found on PATH or in ~/.cargo/bin; install Rust with rustup (https://rustup.rs)');
+  if (result.error) throw result.error;
 }
 
 /** The refusal of a crate whose `package` (`declared`) does not name `workspace`, so the app owns `owns`, or null.
@@ -592,7 +625,8 @@ export function exact2Crates() {
   const listed = spawnSync('cargo', ['metadata', '--no-deps', '--offline', '--format-version', '1'], { cwd: ROOT, env: cargoEnvironment(), encoding: 'utf8', maxBuffer: 1 << 26 });
   if (listed.status !== 0) throw new Error(`cargo metadata in ${ROOT}:\n${listed.stderr || listed.error?.message}`);
   exact2CrateDirs = new Map(JSON.parse(listed.stdout).packages.map(p => [p.name, dirname(p.manifest_path)]));
-  return exact2CrateDirs.set('ibex2-sqlite', resolve(ROOT, 'vendor/ibex/crates/ibex2-sqlite'));
+  exact2CrateDirs.set('ibex2-sqlite', resolve(ROOT, 'vendor/ibex/crates/ibex2-sqlite'));
+  return exact2CrateDirs.set('exact-update-trust-gate', resolve(ROOT, 'tools/update-trust-gate'));
 }
 
 /** What the members `manifests` of a generated workspace take from exact2 by `<name>.workspace = true` beyond
@@ -621,24 +655,36 @@ export function takenFromExact2(manifests, offered) {
 /** A `[workspace.dependencies]` line for `takenFromExact2`'s entry, its path relative to the workspace at `from`. */
 const takenLine = (from, { name, dir, defaults }) => `${name} = { path = ${JSON.stringify(pathWithin(from, dir))}${defaults ? '' : ', default-features = false'} }`;
 
+function refreshShells(dir, write) {
+  const release = useShellCheckout(dir);
+  try {
+    const endRefresh = takeLock(resolve(dir, '.exact/shells.refresh.lock'), { noFollow: true });
+    try { return write(); } finally { endRefresh(); }
+  } finally { release(); }
+}
+
 /** The generated workspace for the app at `dir`, current with its inputs: the manifest's platforms and name, the app's
  * own crates, the checkout's path and the files the workspace copies from it, and this module. Returns the workspace
  * directory and whether anything was written. The crates are `<name>-<kind>`, with the prefix `appCrateName` reads.
  * Its lock is the app's captured `Cargo.lock` when it has one (LLP 1153.003 D1.4), copied in; otherwise exact2's,
- * re-resolved offline for these members, and one this machine's cache cannot resolve is left as the copy for the
- * build, which `settleLock` resolves. */
-export function ensureShells(dir, manifest = readBaseManifest(dir), name = null) {
+ * re-resolved offline when possible. A build resolves the seed in `settleLock` after `before_build` can prepare
+ * dependencies. */
+export function ensureShells(dir, manifest, name) {
   dir = realpathSync(dir);
-  if (manifest.variant) manifest = manifest[baseManifest] ?? readBaseManifest(dir);
+  const shells = shellsDir(dir);
+  return refreshShells(dir, () => writeShells(dir, manifest, name, shells, stampOf(shells)));
+}
+
+function writeShells(dir, manifest = readBaseManifest(dir), name = null, shells, before) {
+  if (manifest.variant) manifest = existsSync(resolve(dir, 'app.json')) ? readBaseManifest(dir) : (manifest[baseManifest] ?? readBaseManifest(dir));
   name = appCrateName(dir, name ?? basename(dir));
-  const shells = shellsDir(dir), crates = shellCrates(manifest), members = appMembers(dir, name);
+  const crates = shellCrates(manifest), members = appMembers(dir, name);
   const config = hostConfiguration(dir, manifest, name, members.host, true);
   const { title, native, data, dataCrate, typescript, preload, updates } = config;
   const workspaceTitle = crates.includes('android') ? titleOf(name) : title;
   const taken = takenFromExact2(members.host.map(member => member.manifest), []), checkout = cargoCheckout(dir, true);
-  // The paths written are relative (`pathWithin`), which reads real directories.
-  for (const kind of crates) mkdirSync(resolve(shells, kind), { recursive: true });
   const copied = ['rust-toolchain.toml', '.cargo/config.toml'].map(file => [file, readFileSync(resolve(ROOT, file), 'utf8')]);
+  const sdkLock = readFileSync(resolve(ROOT, 'Cargo.lock'), 'utf8');
   const patches = patchLines(shells, pathWithin);
   const own = members.host.map(member => pathWithin(shells, member.dir));
   // A crate the host links is the data crate or a helper of it (D1.1). Without rust.data no host crate links one, so
@@ -651,23 +697,14 @@ export function ensureShells(dir, manifest = readBaseManifest(dir), name = null)
   // The inputs whose change rewrites the workspace: the app's path, the checkout's and its commit, the templates (this
   // module), the files copied from the checkout, its patch table and its lock (a dependency the SDK moved), the
   // manifest's platforms, the app's name, its own crates and the package that fills the native slot.
-  const commit = spawnSync('git', ['-C', ROOT, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).stdout?.trim() ?? '';
+  const commit = checkoutHead(ROOT) ?? '';
   const stamp = {
     exact2: ROOT, app: dir, commit, name, title, crates, native, members: own, taken: taken.stamp, data, typescript,
     ...(preload ? { preload } : {}),
     ...(updates ? { updates } : {}),
-    inputs: createHash('sha256').update([readFileSync(fileURLToPath(import.meta.url), 'utf8'), APPLE_BUILD_SCRIPT, ...copied.map(([, text]) => text), ...patches, readFileSync(resolve(ROOT, 'Cargo.lock'), 'utf8')].join('\0')).digest('hex'),
+    inputs: createHash('sha256').update([readFileSync(fileURLToPath(import.meta.url), 'utf8'), APPLE_BUILD_SCRIPT, ...copied.map(([, text]) => text), ...patches, sdkLock].join('\0')).digest('hex'),
   };
-  besideApp(dir, members.host.length + members.gpu.length > 0);
-  const captured = resolve(dir, 'Cargo.lock'), before = stampOf(shells);
-  const expected = ['Cargo.toml', 'Cargo.lock', ...copied.map(([file]) => file), ...(data ? ['module/Cargo.toml', 'module/src/lib.rs'] : []), ...crates.flatMap(kind => Object.keys(hostCrateFiles(kind, config, '', () => '')).map(file => `${kind}/${file}`))];
-  const complete = expected.every(file => existsSync(resolve(shells, file)));
-  if (before && JSON.stringify(before) === JSON.stringify(stamp) && complete) {
-    // The captured lock is the workspace's whenever it changed (`bun exact.mjs lock`, a pull).
-    if (existsSync(captured)) writeChanged(resolve(shells, 'Cargo.lock'), readFileSync(captured, 'utf8'));
-    return { workspace: shells, wrote: false, crates };
-  }
-  let wrote = writeChanged(resolve(shells, 'Cargo.toml'), `# ${commentTitle(workspaceTitle)}'s native workspace, generated by exact2 from app.json and the app's own crates (LLP 1153 D1,
+  const workspaceManifest = `# ${commentTitle(workspaceTitle)}'s native workspace, generated by exact2 from app.json and the app's own crates (LLP 1153 D1,
 # LLP 1153.003 D1): never edited, rewritten when the manifest's platforms, the app's crates or the checkout change. A
 # crate beside app.json joins it with package.workspace = "${MEMBER_OF.host}".
 [workspace]
@@ -683,22 +720,16 @@ license = "MIT"
 ${taken.entries().map(entry => takenLine(shells, entry) + '\n').join('')}
 [patch.crates-io]
 ${patches.join('\n')}
-`);
-  for (const [file, text] of copied) wrote = writeChanged(resolve(shells, file), text) || wrote;
-  for (const kind of crates) {
+`;
+  const hosts = crates.map(kind => {
     const host = kind === 'android' ? { ...config, title: workspaceTitle } : config;
     const files = hostCrateFiles(kind, host, '../../..', path => `{ path = ${JSON.stringify(pathWithin(resolve(shells, kind), resolve(checkout, path)))} }`);
-    for (const [file, text] of Object.entries(files)) wrote = writeChanged(resolve(shells, kind, file), text) || wrote;
-    // A file an earlier shape wrote (app.ts added or removed, the dev driver) goes.
-    const keep = new Set(Object.keys(files));
-    for (const file of listFiles(resolve(shells, kind))) if (!keep.has(file)) { rmSync(resolve(shells, kind, file)); wrote = true; }
-  }
+    return [kind, files];
+  });
   // The web's Rust module (LLP 1153.003 D2): the source app.json's rust.data names, exported for the JS runtime.
   // host/web-js/module.mjs writes its src/lib.rs, which exports the Canvas 2D draw only for a plan that draws.
   const module = resolve(shells, 'module');
-  if (data) {
-    mkdirSync(module, { recursive: true });
-    wrote = writeChanged(resolve(module, 'Cargo.toml'), `[package]
+  const moduleManifest = data ? `[package]
 name = "${name}-module"
 version.workspace = true
 edition.workspace = true
@@ -713,23 +744,37 @@ bench = false
 [dependencies]
 ${data.krate} = { path = ${JSON.stringify(pathWithin(module, dataCrate.dir))} }
 exact-logic-abi = { path = ${JSON.stringify(pathWithin(module, resolve(checkout, 'logic/abi')))} }
-`) || wrote;
-    if (!existsSync(resolve(module, 'src/lib.rs'))) wrote = writeChanged(resolve(module, 'src/lib.rs'), `exact_logic_abi::export!(${data.ty}, ${data.source});\n`) || wrote;
-  } else if (existsSync(module)) { rmSync(module, { recursive: true, force: true }); wrote = true; }
+` : null;
+  const files = [['Cargo.toml', workspaceManifest], ...copied,
+    ...hosts.flatMap(([kind, files]) => Object.entries(files).map(([file, text]) => [`${kind}/${file}`, text])),
+    ...(moduleManifest ? [['module/Cargo.toml', moduleManifest]] : [])];
+  const captured = resolve(dir, 'Cargo.lock'), stampPath = resolve(shells, '.stamp.json');
+  const lockPath = resolve(shells, 'Cargo.lock'), moduleSource = resolve(module, 'src/lib.rs');
+  besideApp(dir, members.host.length + members.gpu.length > 0);
+  // An older generator can overwrite these files and fail while the current stamp is still in place.
+  if (JSON.stringify(before) === JSON.stringify(stamp) && existsSync(lockPath) && (!data || existsSync(moduleSource)) &&
+      files.every(([file, text]) => {
+        const path = resolve(shells, file);
+        return existsSync(path) && readFileSync(path, 'utf8') === text;
+      })) {
+    if (existsSync(captured)) writeChanged(lockPath, readFileSync(captured, 'utf8'));
+    return { workspace: shells, wrote: false, crates };
+  }
+  rmSync(stampPath, { force: true });
+  for (const [file, text] of files) writeChanged(resolve(shells, file), text);
+  for (const [kind, entries] of hosts) {
+    const keep = new Set(Object.keys(entries));
+    for (const file of listFiles(resolve(shells, kind))) if (!keep.has(file)) rmSync(resolve(shells, kind, file));
+  }
+  if (data && !existsSync(moduleSource)) writeChanged(moduleSource, `exact_logic_abi::export!(${data.ty}, ${data.source});\n`);
+  if (!data && existsSync(module)) rmSync(module, { recursive: true, force: true });
   // A crate for a platform no longer named goes with its platform.
   for (const entry of readdirSync(shells, { withFileTypes: true })) {
-    if (entry.isDirectory() && Object.values(PLATFORMS).concat('web').includes(entry.name) && !crates.includes(entry.name)) { rmSync(resolve(shells, entry.name), { recursive: true, force: true }); wrote = true; }
+    if (entry.isDirectory() && Object.values(PLATFORMS).includes(entry.name) && !crates.includes(entry.name)) rmSync(resolve(shells, entry.name), { recursive: true, force: true });
   }
-  // The lock follows every change. A captured one is the workspace's and is never replaced by exact2's (D1.4).
-  if (existsSync(captured)) writeChanged(resolve(shells, 'Cargo.lock'), readFileSync(captured, 'utf8'));
-  else {
-    writeFileSync(resolve(shells, 'Cargo.lock'), readFileSync(resolve(ROOT, 'Cargo.lock')));
-    const lock = spawnSync('cargo', ['metadata', '--offline', '--format-version', '1'], { cwd: shells, env: cargoEnvironment(), stdio: ['ignore', 'ignore', 'pipe'], encoding: 'utf8' });
-    if (lock.error?.code === 'ENOENT') throw new Error('cargo was not found on PATH or in ~/.cargo/bin; install Rust with rustup (https://rustup.rs)');
-    // Cargo may have rewritten the lock before failing to download; `settleLock` recognises exact2's bytes.
-    if (lock.status !== 0) writeFileSync(resolve(shells, 'Cargo.lock'), readFileSync(resolve(ROOT, 'Cargo.lock')));
-  }
-  writeFileSync(resolve(shells, '.stamp.json'), JSON.stringify(stamp) + '\n');
+  if (existsSync(captured)) writeChanged(lockPath, readFileSync(captured, 'utf8'));
+  else refreshDerivedLock(shells, lockPath, sdkLock);
+  writeFileSync(stampPath, JSON.stringify(stamp) + '\n');
   return { workspace: shells, wrote: true, crates };
 }
 
@@ -745,6 +790,10 @@ export const GPU_LOCK = 'Cargo.gpu.lock';
  * workspace, or null when the app has no GPU crate (and removes a workspace written before). */
 export function ensureGpuShells(dir, name = null) {
   dir = realpathSync(dir);
+  return refreshShells(dir, () => writeGpuShells(dir, name));
+}
+
+function writeGpuShells(dir, name) {
   name = appCrateName(dir, name ?? basename(dir));
   const gpu = gpuShellsDir(dir), { gpu: members } = appMembers(dir, name);
   if (!members.length) {
@@ -796,10 +845,14 @@ const listed = (items, most = 6) => items.length > most ? `${items.slice(0, most
 /** Writes the app's generated workspaces and settles their locks (LLP 1153.003 D1.4, D5.1); returns the GPU
  * workspace, or null for an app without GPU crates. */
 export function settleShells(dir, manifest, name) {
-  settleLock(dir, ensureShells(dir, manifest, name).workspace);
-  const gpu = ensureGpuShells(dir, name);
-  if (gpu) settleLock(dir, gpu, resolve(dir, GPU_LOCK));
-  return gpu;
+  const release = useShellCheckout(dir);
+  try {
+    const { workspace } = ensureShells(dir, manifest, name);
+    const gpu = ensureGpuShells(dir, name);
+    settleLock(dir, workspace);
+    if (gpu) settleLock(dir, gpu, resolve(dir, GPU_LOCK));
+    return gpu;
+  } finally { release(); }
 }
 
 /** Refusal text for a `gpu/Cargo.toml` whose `[package] name` does not match `expected`. */
@@ -987,7 +1040,7 @@ export function packageGpuLock(sdk, own, attempt = 'merged', pins = {}) {
 export function settlePackageGpuLock(dir, sdk, own, label) {
   const options = { cwd: dir, env: cargoEnvironment(), encoding: 'utf8', maxBuffer: 1 << 26 };
   const failures = [];
-  const allowed = `${sdk}\n${lockBlocks(own).join('\n\n')}`;
+  const allowed = `${sdk.replaceAll('\r\n', '\n')}\n${lockBlocks(own).join('\n\n')}`;
   // The generated manifest carries the dependencies copied from game/Cargo.toml, including CLI pins.
   const manifest = Bun.TOML.parse(readFileSync(resolve(dir, 'Cargo.toml'), 'utf8'));
   const tables = [manifest.dependencies, manifest['build-dependencies'],
@@ -1026,7 +1079,7 @@ function repairOutside(dir, options, allowed) {
     if (!id) return outside;
     tried.add(id);
     const [name, version, source = ''] = id.split(' ');
-    const before = readFileSync(lockPath, 'utf8');
+    const before = readFileSync(lockPath, 'utf8').replaceAll('\r\n', '\n');
     const current = lockBlocks(before).find(b => field(b, 'name') === name && field(b, 'version') === version);
     const candidates = held.filter(b => field(b, 'name') === name && field(b, 'source') === source && series(field(b, 'version')) === series(version))
       .sort((a, b) => Bun.semver.order(field(b, 'version'), field(a, 'version')));
@@ -1139,37 +1192,55 @@ export function joinMetadata(host, gpu) {
  * lock (`captured`, beside app.json) must match its crates: a build never changes it. Without one, the lock derived
  * from exact2's stands while it is current and holds nothing exact2's lacks; otherwise it is derived again, fetching
  * only what this machine's cache lacks, and a derivation that needs a version exact2's lock does not hold is refused,
- * since only `bun exact.mjs lock` captures a lock. */
-export function settleLock(dir, workspace, captured = resolve(dir, 'Cargo.lock')) {
+ * since only `bun exact.mjs lock` captures a lock. Scoped checks need only lock resolution, which Cargo can do
+ * without loading the graph's sources. */
+export function settleLock(dir, workspace, captured = resolve(dir, 'Cargo.lock'), { metadata = true } = {}) {
   const shell = resolve(workspace, 'Cargo.lock'), sdk = readFileSync(resolve(ROOT, 'Cargo.lock'), 'utf8');
   const relock = `\`bun exact.mjs lock\` in ${dir}`;
+  const command = metadata ? ['metadata', '--format-version', '1'] : ['update', '--workspace'];
+  const cargo = metadata ? 'cargo metadata' : 'cargo update --workspace';
+  const options = { cwd: workspace, env: cargoEnvironment(), stdio: ['ignore', 'ignore', 'pipe'], encoding: 'utf8' };
+  const resolveLock = (...flags) => spawnSync('cargo', [...command, ...flags], options);
+  const checkLock = () => metadata ? lockedMetadata(workspace) : resolveLock('--locked', '--offline');
+  const parsed = result => metadata ? JSON.parse(result.stdout) : null;
+  const canFetch = options.env.CARGO_NET_OFFLINE !== 'true';
+  const cacheMiss = result => result.status !== 0 && !staleLock(result.stderr) && OFFLINE_MISSING.test(result.stderr ?? '');
   if (existsSync(captured)) {
     writeChanged(shell, readFileSync(captured, 'utf8'));
-    const result = lockedMetadata(workspace);
-    if (result.status === 0) return JSON.parse(result.stdout);
+    const result = checkLock();
+    if (result.status === 0) return parsed(result);
     throw new Error(staleLock(result.stderr)
       ? `${captured} does not match the app's crates (a dependency or member changed since it was captured), and a build never changes it: ${relock} resolves it again.\n${result.stderr.trim()}`
-      : `cargo metadata --locked --offline in ${workspace}:\n${result.stderr || result.error?.message}`);
+      : `${cargo} --locked --offline in ${workspace}:\n${result.stderr || result.error?.message}`);
   }
-  const derived = existsSync(shell) ? readFileSync(shell, 'utf8') : sdk;
-  if (!outsideExact2(derived, sdk).length) {
-    const result = lockedMetadata(workspace);
-    if (result.status === 0) return JSON.parse(result.stdout);
+  const derived = readDerivedLock(shell);
+  if (derived !== null && !outsideExact2(derived, sdk).length) {
+    let result = checkLock();
+    if (!metadata && cacheMiss(result)) {
+      if (canFetch) {
+        console.error(`${workspace}: fetching what Cargo needs to check its existing lock (${cargo} --locked)`);
+        result = resolveLock('--locked');
+      }
+      if (result.status !== 0 && !staleLock(result.stderr)) {
+        throw new Error(`${cargo} --locked in ${workspace}:\n${result.stderr || result.error?.message}`);
+      }
+    }
+    if (result.status === 0) return parsed(result);
   }
-  writeFileSync(shell, sdk);
-  const options = { cwd: workspace, env: cargoEnvironment(), stdio: ['ignore', 'ignore', 'pipe'], encoding: 'utf8' };
-  let resolved = spawnSync('cargo', ['metadata', '--offline', '--format-version', '1'], options);
-  if (resolved.status !== 0) {
-    console.error(`${workspace}: resolving its lock from exact2's, fetching what Cargo's cache lacks (cargo metadata)`);
-    resolved = spawnSync('cargo', ['metadata', '--format-version', '1'], options);
+  seedDerivedLock(shell, sdk, derived);
+  let resolved = resolveLock('--offline');
+  const fetch = canFetch && resolved.status !== 0 && (metadata || cacheMiss(resolved));
+  if (fetch) {
+    console.error(`${workspace}: resolving its lock from exact2's, fetching what Cargo's cache lacks (${cargo})`);
+    resolved = resolveLock();
   }
   const outside = resolved.status === 0 ? outsideExact2(readFileSync(shell, 'utf8'), sdk) : [];
   if (resolved.status !== 0 || outside.length) writeFileSync(shell, sdk);
-  if (resolved.status !== 0) throw new Error(`cargo metadata in ${workspace}:\n${resolved.stderr || resolved.error?.message}`);
+  if (resolved.status !== 0) throw new Error(`${cargo}${fetch ? '' : ' --offline'} in ${workspace}:\n${resolved.stderr || resolved.error?.message}`);
   if (outside.length) throw new Error(`${dir}: the app's crates need versions exact2's lock does not hold (${listed(outside)}). An app whose crates add dependencies commits a lock of its own: ${relock} captures it.`);
-  const result = lockedMetadata(workspace);
-  if (result.status !== 0) throw new Error(`cargo metadata --locked --offline in ${workspace}:\n${result.stderr || result.error?.message}`);
-  return JSON.parse(result.stdout);
+  const result = checkLock();
+  if (result.status !== 0) throw new Error(`${cargo} --locked --offline in ${workspace}:\n${result.stderr || result.error?.message}`);
+  return parsed(result);
 }
 
 /** `bun exact.mjs lock` for a generated workspace (LLP 1153.003 D1.4, D5.1): Cargo starts from the captured lock
@@ -1247,7 +1318,7 @@ export async function bringPlatform(dir, platform, { report = null, os = process
 export const series = version => { const [major, minor, patch] = String(version).split('.'); return major !== '0' ? major : minor !== '0' ? `0.${minor}` : `0.0.${patch}`; };
 const seriesId = block => `${/^name = "([^"]+)"/m.exec(block)?.[1]} ${series(/^version = "([^"]+)"/m.exec(block)?.[1])}`;
 /** A lock's `[[package]]` tables in the file's order, without what precedes or follows them (the header, `[[patch.unused]]`). */
-export const lockBlocks = text => (text.match(/^\[\[package\]\]\n(?:(?!\[).*\n?)*/gm) ?? []).map(block => block.trimEnd());
+export const lockBlocks = text => (text.replaceAll('\r\n', '\n').match(/^\[\[package\]\]\n(?:(?!\[).*\n?)*/gm) ?? []).map(block => block.trimEnd());
 
 // A git source without its revision: one repository and reference, as a dependency entry writes it.
 const lockSource = pkg => (pkg.source ?? '').split('#', 1)[0];
@@ -1321,7 +1392,8 @@ const lockBlockId = block => `${/^name = "([^"]+)"/m.exec(block)[1]} ${/^version
 export function mergeLockBlocks(sdk, incoming, pinned = new Set()) {
   const held = new Map(lockBlocks(sdk).map(block => [lockSeriesSource(block), block]));
   const version = block => /^version = "([^"]+)"/m.exec(block)[1];
-  for (const block of incoming) {
+  for (const raw of incoming) {
+    const block = raw.replaceAll('\r\n', '\n');
     const id = lockSeriesSource(block), previous = held.get(id);
     if (!previous || pinned && !pinned.has(id) && Bun.semver.order(version(block), version(previous)) > 0
       && gpuVersionMatches(version(block), version(previous))) held.set(id, block);

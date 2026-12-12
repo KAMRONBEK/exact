@@ -1,10 +1,11 @@
-// LLP 1123 D9 (LocalInsetsIOSTests): a route's content reads its own safe area,
-// the bars included, as `var(--exact-safe-area-inset-*)`. Inside the route a
-// sidebar's background reaches up under the navigation bar and its content
-// starts below it, without a hard-coded bar height (expo/exact#36); the list
-// beside it already clears the bar and stays. A box outside every route reads
-// the session root's insets, the status bar's, which `env()` leaves at 0. A
-// pushed route lets the first come back in a pop.
+// LLP 1123 D3, D9, D13 (LocalInsetsIOSTests): a route lays out in its content
+// root, clear of its bars, where its content reads
+// `var(--exact-safe-area-inset-*)` as 0. A sidebar's background reaches up
+// under the navigation bar and its content starts below it, without a
+// hard-coded bar height: the margin and padding that read the inset are 0.
+// The list beside it starts below the bar too. A box outside every route
+// reads the session root's insets, the status bar's, which `env()` leaves at
+// 0. A pushed route lets the first come back in a pop.
 routes nav
   home "/"
   sheet "/sheet"
@@ -31,7 +32,6 @@ component BarInsets
             header
               text "Inbox" role="heading" aria-level=1
             box position="absolute" top="var(--exact-safe-area-inset-top)" right=0 width=4 height=4 testId="absolute-probe"
-            box position="absolute" bottom=0 left=0 width="var(--exact-safe-area-inset-left)" height=4 testId="left-probe"
             row flex=1 min-height=0
               column width=290 margin-top="calc(-1 * var(--exact-safe-area-inset-top))" padding-top="var(--exact-safe-area-inset-top)" background-color="-exact-system-orange" testId="sidebar"
                 text "Sidebar" testId="sidebar-first"
@@ -51,17 +51,16 @@ component BarInsets
             header
               text "Detail" role="heading" aria-level=1
             box width="100%" height=40 testId="detail-fill"
-            box width="var(--exact-safe-area-inset-right)" height=4 testId="detail-right-probe"
         if e.name == "sheet"
           column navigationKey=`${e.id}` navigationPresentation="modal" testId="sheet" display="flex" flex-direction="column"
             column height="var(--exact-safe-area-inset-bottom)" testId="sheet-probe"
         if e.name == "cover"
-          column navigationKey=`${e.id}` navigationPresentation="fullscreen" navigationBar="none" testId="cover" position="absolute" inset=0 -exact-safe-area="none" background-color="Canvas"
+          column navigationKey=`${e.id}` navigationPresentation="fullscreen" navigationBar="none" testId="cover" position="absolute" inset=0 -exact-safe-area-ignore="container" background-color="Canvas"
             row testId="cover-bar" padding-top="var(--exact-safe-area-inset-top)" height=44 align-items="center"
               button press=back testId="close-cover"
                 text "Close"
         if e.name == "coverNav"
-          column navigationKey=`${e.id}` navigationPresentation="fullscreen" testId="cover-nav" position="absolute" inset=0 -exact-safe-area="none" background-color="Canvas"
+          column navigationKey=`${e.id}` navigationPresentation="fullscreen" testId="cover-nav" position="absolute" inset=0 -exact-safe-area-ignore="container" background-color="Canvas"
             header
               text "Modal Bar" role="heading" aria-level=1
               button press=back testId="close-cover-nav"

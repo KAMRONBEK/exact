@@ -60,9 +60,11 @@ export async function moreEditorDuo({ root, compile, plans, open, pose, settle, 
       const refusal = await tabRefusal();
       check(refusal.includes(to === 0 ? more : 'its tab bar is not shown'),
         `${tag}: Notes moves between More and the bar (${refusal})`);
-      const frame = layout?.node.space.viewport;
-      check(Math.abs(frame?.y) <= 0.34 && layout?.node.native.navigationBar?.visible === false,
-        `${tag}: the note starts at the top of the viewport with no navigation bar (${JSON.stringify(frame)})`);
+      // With no navigation bar the route's content root clears only the window's band, as a view pinned to UIKit's
+      // safe-area layout guide does (LLP 1123 D3)
+      const frame = layout?.node.space.viewport, top = layout?.safeArea?.top;
+      check(Math.abs(frame?.y - top) <= 0.34 && layout?.node.native.navigationBar?.visible === false,
+        `${tag}: the note starts at the window's safe area (top ${top}) with no navigation bar (${JSON.stringify(frame)})`);
       if (st.keyboard.visible) {
         check(Math.abs(frame?.y + frame?.h - st.keyboard.top) <= 0.34,
           `${tag}: the note ends at the keyboard's top (route ${JSON.stringify(frame)}, keyboard ${st.keyboard.top})`);

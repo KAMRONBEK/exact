@@ -270,3 +270,55 @@ test('compiled JS renders abort stalled response headers and bodies when their d
     expect([began, closed]).toEqual([6, 6]);
   } finally { for (const socket of sockets) socket.destroy(); api.close(); rmSync(dir, { recursive: true, force: true }); }
 }, 60_000);
+
+test('cold requests proceed independently until a shareable response is cached, and cached clones preserve url', async () => {
+  let t = Date.parse('2026-10-30T12:00:00Z'), served = 0;
+  let coldActive = 0;
+  const bothCold = Promise.withResolvers();
+  const outbound = async (input, init) => {
+    const request = new Request(input, init);
+    const id = ++served;
+    const path = new URL(request.url).pathname;
+    if (path === '/cold-no-store') {
+      if (++coldActive === 2) bothCold.resolve();
+      await bothCold.promise;
+      return new Response(`dyn-${id}`, { headers: { date: new Date(t).toUTCString(), 'cache-control': 'no-store' } });
+    }
+    if (path === '/shared') {
+      return new Response(`rev-${id}`, { headers: { date: new Date(t).toUTCString(), 'cache-control': 'public, max-age=3600' } });
+    }
+    if (path === '/utf16-shared') {
+      return new Response(new Blob([new Uint8Array([0xff, 0xfe, 0x41, 0x00])]), {
+        headers: { date: new Date(t).toUTCString(), 'content-type': 'text/plain', 'cache-control': 'public, max-age=3600' },
+      });
+    }
+    throw new Error(`unexpected path: ${path}`);
+  };
+  const cache = cachingFetch(outbound, { now: () => t });
+
+  // Two cold concurrent requests to the same uncacheable URL both reach the origin without waiting on headers.
+  const [r1, r2] = await Promise.all([cache('http://api.test/cold-no-store'), cache('http://api.test/cold-no-store')]);
+  expect((await Promise.all([r1.text(), r2.text()])).sort()).toEqual(['dyn-1', 'dyn-2']);
+  expect(served).toBe(2);
+
+  // Once a shareable response is stored, hits and their clones preserve the fetched URL, FRESH metadata, and Blob BOM decoding.
+  served = 0;
+  const first = await cache('http://api.test/shared');
+  expect(await first.text()).toBe('rev-1');
+  await cache.stored();
+  const hit = await cache('http://api.test/shared');
+  const clone1 = hit.clone();
+  const clone2 = clone1.clone();
+  expect([hit.url, clone1.url, clone2.url]).toEqual(['http://api.test/shared', 'http://api.test/shared', 'http://api.test/shared']);
+  expect([hit[FRESH], clone1[FRESH], clone2[FRESH]]).toEqual([3600 * 1000, 3600 * 1000, 3600 * 1000]);
+  expect(await Promise.all([hit.text(), clone1.text(), clone2.text()])).toEqual(['rev-1', 'rev-1', 'rev-1']);
+  expect(served).toBe(1);
+
+  const utf16Miss = await cache('http://api.test/utf16-shared');
+  expect(await utf16Miss.text()).toBe('A');
+  await cache.stored();
+  const utf16Hit = await cache('http://api.test/utf16-shared');
+  const utf16Clone = utf16Hit.clone();
+  expect(await Promise.all([utf16Hit.text(), utf16Clone.text()])).toEqual(['A', 'A']);
+  expect(served).toBe(2);
+});

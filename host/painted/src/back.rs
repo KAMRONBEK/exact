@@ -50,7 +50,34 @@ impl<D: DataSource> Host<D> {
         let a = self
             .runner
             .host_navigation_at(NativeNavigation::Forward(root), self.now_ms);
+        self.acts.dispatch_focus_yield |= a.needs_apply && self.has_focus_yield();
         self.commit(&a.receipts, a.error.map(|e| format!("host forward: {e:?}")))
+    }
+
+    /// System Back through the navigation root's `navigate` handler or direct
+    /// pop (LLP 1115 D5), keeping the visit identity so a top visit sharing the
+    /// destination URL still pops to the visit beneath `from`.
+    pub(crate) fn host_back_navigate(
+        &mut self,
+        root: ViewId,
+        from: u64,
+        now_ms: f64,
+    ) -> Option<String> {
+        self.now_ms = now_ms.max(self.now_ms);
+        let a = self.runner.host_navigation_at(
+            NativeNavigation::Back {
+                root,
+                from: Some(from),
+                to: None,
+                acted: false,
+            },
+            self.now_ms,
+        );
+        self.acts.dispatch_focus_yield |= a.needs_apply && self.has_focus_yield();
+        self.commit(
+            &a.receipts,
+            a.error.map(|e| format!("host back navigate: {e:?}")),
+        )
     }
 
     /// Android Back to the first declared tab through the root's `navigate`
@@ -60,6 +87,7 @@ impl<D: DataSource> Host<D> {
         let a = self
             .runner
             .host_navigation_at(NativeNavigation::BackToFirstTab { root, from }, self.now_ms);
+        self.acts.dispatch_focus_yield |= a.needs_apply && self.has_focus_yield();
         self.commit(
             &a.receipts,
             a.error.map(|e| format!("host tab back: {e:?}")),

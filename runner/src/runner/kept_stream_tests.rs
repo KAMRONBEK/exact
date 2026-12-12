@@ -992,7 +992,8 @@ fn a_peer_windows_later_answer_is_not_forgotten_again() {
     );
     persist_writes(&mut disk, writes);
 
-    a.store_changed(disk.clone()).unwrap();
+    a.store_changed(disk.clone(), exact_plan::PersistScope::App, None)
+        .unwrap();
     a.fulfill(stream.ticket, msg("ready")).unwrap();
     assert!(kept_writes_of(&a.take_store_writes(), &key).is_empty());
 }
@@ -1044,6 +1045,8 @@ fn a_reply_socket_retired_before_handoff_does_not_change_kept_answers() {
             .into_iter()
             .chain(snapshot)
             .collect(),
+        exact_plan::PersistScope::App,
+        None,
     )
     .unwrap();
     assert_eq!(r.resource("live"), Some(&Value::str("fresh")));

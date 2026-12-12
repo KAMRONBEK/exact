@@ -108,6 +108,7 @@ extension NodeView {
         }
         applyBoxLayer()
         applyShadow()
+        if boxGradient != nil || imageLayer != nil { needsDisplay = true }
     }
 
     /// Builds, places or ends the extension asked for as the box allows it now, the picture's layers moving to where
@@ -147,7 +148,7 @@ extension NodeView {
     /// which may show it through a capture. Before macOS 26, where only the background colour extends, the box needs
     /// a colour.
     var extensionAllowed: Bool {
-        guard ["view", "button", "image"].contains(kind), scroll == nil, layerBoxEligible, !drawsPaint, style["clip_path"] == nil,
+        guard surface == nil, ["view", "button", "image"].contains(kind), scroll == nil, layerBoxEligible, !drawsPaint, style["clip_path"] == nil,
               style["mask_image"] == nil, boxFilter == nil, !overflowClips, materialContent == nil, canvasAbove == nil,
               presenter?.boxFilters?.filtered(above: self) != true else { return false }
         return Self.extensionMirrors || (pictureFill?.alpha ?? 0) > 0
@@ -196,17 +197,18 @@ extension NodeView {
     /// While the picture is mirrored, the box's own fill over what its reach draws past the extension (D13): its bounds
     /// less the extension's frame, under its children, so each point shows one paint.
     private func placeReachStrip(_ e: BoxExtension, frame: CGRect) {
-        guard e.picture != nil, !frame.contains(bounds), let layer, let fill = pictureFill, fill.alpha > 0 else {
+        let box = ownBox
+        guard e.picture != nil, !frame.contains(box), let layer, let fill = pictureFill, fill.alpha > 0 else {
             e.reachStrip?.removeFromSuperlayer()
             e.reachStrip = nil
             return
         }
         let strip = e.reachStrip ?? CAShapeLayer()
         e.reachStrip = strip
-        // The reached bounds less what of them the extension covers: even-odd over the bounds and that overlap only
+        // The own reached box less what of it the extension covers: even-odd over `ownBox` and that overlap only
         let path = CGMutablePath()
-        path.addRect(bounds)
-        path.addRect(frame.intersection(bounds))
+        path.addRect(box)
+        path.addRect(frame.intersection(box))
         CATransaction.begin(); CATransaction.setDisableActions(true)
         strip.fillRule = .evenOdd
         strip.frame = layer.bounds

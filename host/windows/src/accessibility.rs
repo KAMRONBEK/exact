@@ -15,12 +15,16 @@ pub(super) enum Event {
     /// True on `WM_DISPLAYCHANGE`, false on style, visibility, DPI or monitor notices.
     DisplayChanged(bool),
     Wake,
+    /// A pending window reveal finished its activation turn; matches `clipboard::RevealHold`.
+    RevealSettled(u64),
     Close,
     /// The app's bare `focus()`.
     Focus,
     /// The app's `hideWindow()`.
     Hide,
     Fullscreen(bool),
+    SetBounds([f64; 4], bool),
+    SetAspectRatio(f64),
     Agent(String, std::sync::mpsc::SyncSender<String>),
     AgentClosed,
     /// The session's end (`window::session_end`): the loop ends, whether or
@@ -92,7 +96,8 @@ impl Access {
             AccessEvent::ActionRequested(request) => {
                 self.sync(p, window, title);
                 if let Some(tree) = &self.tree {
-                    tree.action(p, request, crate::wheel::LINE);
+                    let now = p.host().now();
+                    p.person(now, |p| tree.action(p, request, crate::wheel::LINE));
                 }
             }
         }

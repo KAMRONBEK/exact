@@ -315,3 +315,90 @@ fn booting_a_plan_with_document_scroll_by_is_refused_by_name_while_element_form_
     .unwrap();
     assert!(Host::boot(elem, (), Mode::Fullscreen, 80, 24).is_ok());
 }
+
+#[test]
+fn interactive_budget_reports_geometry_feedback_without_alerting_before_renewal() {
+    // Interactive boot admits live alerts: spending the budget raises `geometry-feedback` once,
+    // while a person's press or resize that renews a spent budget does not alert before `ActEnd`.
+    let source = app(
+        "  state wide = false
+  action widen
+    wide = true
+",
+        "      button \"Widen\" press=widen testId=\"widen\"\n",
+    )
+    .replace(
+        "derive width = match g.frame { case some(f) => f.width, case none => 80 }",
+        "derive width = match g.frame { case some(f) => f.width, case none => 80 }\n  derive next = width < 144 ? width + 8 : width",
+    )
+    .replace(
+        "width=`${width + 8}px`",
+        "width=`${wide ? 240 : next}px`",
+    );
+    let mut host = boot(
+        &source,
+        Start {
+            marked: true,
+            ..Start::default()
+        },
+    );
+    let alerts = |h: &Host<()>| {
+        h.runner
+            .journal()
+            .filter(|line| line.contains("geometry-feedback"))
+            .count()
+    };
+    assert!(host.runner.geometry_spent());
+    assert_eq!(
+        alerts(&host),
+        0,
+        "settled on the 8th correction without overflowing"
+    );
+    let widen = host.by_test_id("widen").unwrap();
+    host.person(|h| h.press(widen));
+    assert_eq!(
+        alerts(&host),
+        0,
+        "act renewing a spent budget must not alert before ActEnd"
+    );
+    assert_eq!(width(&host), 240.0);
+
+    // Unbounded drift raises `geometry-feedback` once when the budget runs out
+    let mut looping = boot(
+        &app("", ""),
+        Start {
+            marked: true,
+            ..Start::default()
+        },
+    );
+    assert_eq!(
+        alerts(&looping),
+        1,
+        "interactive boot reports geometry-feedback once"
+    );
+    looping.resize(50, 8);
+    assert_eq!(alerts(&looping), 1, "alert fires once per spent budget");
+}
+
+#[test]
+fn terminal_boot_refuses_plain_atoms_in_a_web_plan() {
+    let source =
+        "atom mention prefix=\"@\"\ncomponent App\n  view\n    text \"@ada \" atoms=\"mention\"\n";
+    let plan = contract::compile(source).unwrap();
+    let Err(error) = Host::boot(plan, (), Mode::Fullscreen, 80, 24) else {
+        panic!("terminal boot admitted plain atoms");
+    };
+    assert!(
+        error.contains("`atoms`") && error.contains("terminal"),
+        "{error}"
+    );
+    let markdown = source.replace("atoms=", "markup=\"markdown\" atoms=");
+    assert!(Host::boot(
+        contract::compile(&markdown).unwrap(),
+        (),
+        Mode::Fullscreen,
+        80,
+        24
+    )
+    .is_ok());
+}

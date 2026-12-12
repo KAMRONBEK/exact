@@ -1,5 +1,5 @@
-// FittedSheetOwnerIOSTests (LLP 1123 D7): iOS fitted-sheet transactions under
-// the owner layout — pure `fit-content`, `fit-content large`, terminal
+// FittedSheetOwnerIOSTests (LLP 1123 D7): iOS fitted-sheet transactions —
+// pure `fit-content`, `fit-content large`, terminal
 // `medium fit-content`, a safe-area reader inside a barred sheet, dynamic
 // detent changes onto and off `fit-content`, `navigationSelectedDetent`,
 // unsettled fitted routes in `exactSafeAreaUnsettled()`, a docked keyboard
@@ -68,7 +68,7 @@ component App
               text "Start Large"
             link href="/osc" testId="open-osc"
               text "Osc"
-            dialog id="barred-fitted-dialog" testId="barred-fitted-dialog" navigationDetent="fit-content large" -exact-preserves-superview-layout-margins="true"
+            dialog id=`barred-fitted-dialog-${e.id}` testId="barred-fitted-dialog" navigationDetent="fit-content large" -exact-preserves-superview-layout-margins="true"
               header
                 text "Dialog Bar" role="heading" aria-level=2
               box testId="barred-dialog-body" height=dialogHeight -exact-preserves-superview-layout-margins="true" padding-top="var(--exact-layout-margins-inset-top, 0px)" padding-left="var(--exact-layout-margins-inset-left, 0px)"

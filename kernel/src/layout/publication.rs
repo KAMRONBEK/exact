@@ -458,6 +458,7 @@ pub(super) fn publish(
         changed,
         updated,
         flow_changed,
+        restyled: Vec::new(),
         flow_skipped,
         fragment_skipped: crate::fragment::skipped(arena),
         flow_passes: 0,

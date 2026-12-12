@@ -8,7 +8,7 @@ impl Lowerer<'_> {
     pub(super) fn declare_fonts(
         &mut self,
         file: &File,
-        asset_root: Option<&Path>,
+        roots: Roots<'_>,
     ) -> Result<(), LowerError> {
         const GENERICS: &[(&str, u32)] = &[
             ("system-ui", 0),
@@ -25,21 +25,23 @@ impl Lowerer<'_> {
                 .iter()
                 .map(|(name, id)| ((*name).to_string(), StacksId(*id))),
         );
-        let root = if file.fonts.is_empty() {
-            None
+        let (root, real_root) = if file.fonts.is_empty() {
+            (None, None)
         } else {
-            let Some(root) = asset_root else {
+            let Some(root) = roots.assets else {
                 return err(
                     "lower-font-path",
                     "a font source is relative to its app directory; compile this source with `compile_path`",
                     file.fonts[0].span,
                 );
             };
-            Some(root.canonicalize().map_err(|e| LowerError {
+            let root = root.canonicalize().map_err(|e| LowerError {
                 id: "lower-font-unreadable",
                 message: format!("font asset root `{}` is unreadable: {e}", root.display()),
                 span: file.fonts[0].span,
-            })?)
+            })?;
+            let real_root = roots.assets_real.and_then(|r| r.canonicalize().ok());
+            (Some(root), real_root)
         };
         for font in &file.fonts {
             // `-apple-system` unquoted is the system face, as a generic is.
@@ -80,22 +82,14 @@ impl Lowerer<'_> {
                     );
                 }
                 let source = Path::new(&face.source);
-                let lower = face.source.to_ascii_lowercase();
-                if lower.ends_with(".woff2") {
-                    return err(
-                        "lower-font-format",
-                        format!("`{}` is WOFF2; v1 font sources are TTF or OTF", face.source),
-                        face.span,
-                    );
-                }
                 let extension = source
                     .extension()
                     .and_then(|x| x.to_str())
                     .map(str::to_ascii_lowercase);
-                if !matches!(extension.as_deref(), Some("ttf" | "otf")) {
+                if !matches!(extension.as_deref(), Some("ttf" | "otf" | "woff2")) {
                     return err(
                         "lower-font-format",
-                        format!("`{}` is not a TTF or OTF source", face.source),
+                        format!("`{}` is not a TTF, OTF or WOFF2 source", face.source),
                         face.span,
                     );
                 }
@@ -142,28 +136,62 @@ impl Lowerer<'_> {
                     );
                 }
                 let root = root.as_ref().expect("fonts have an asset root");
-                let full = root.join(source);
-                let canonical = full.canonicalize().map_err(|e| LowerError {
+                let (full, canonical) = crate::icons::resolve_asset_file(
+                    root,
+                    real_root.as_deref(),
+                    source,
+                )
+                .map_err(|e| match e {
+                    crate::icons::AssetFileError::Io(e) => LowerError {
+                        id: "lower-font-unreadable",
+                        message: format!("font source `{}` is unreadable: {e}", face.source),
+                        span: face.span,
+                    },
+                    crate::icons::AssetFileError::Outside => LowerError {
+                        id: "lower-font-unreadable",
+                        message: format!(
+                            "font source `{}` is unreadable under the app directory",
+                            face.source
+                        ),
+                        span: face.span,
+                    },
+                })?;
+                let bytes = std::fs::read(&canonical).map_err(|e| LowerError {
                     id: "lower-font-unreadable",
                     message: format!("font source `{}` is unreadable: {e}", face.source),
                     span: face.span,
                 })?;
-                if !canonical.starts_with(root) || std::fs::File::open(&canonical).is_err() {
+                // A file that is not one font is refused here rather than
+                // left for a native host to fall back from (LLP 1019 D5).
+                let sfnt = exact_woff2::sfnt(&bytes).map_err(|e| LowerError {
+                    id: "lower-font-format",
+                    message: format!("font source `{}` is refused: {e}", face.source),
+                    span: face.span,
+                })?;
+                // The name says the format, so the plan says what a native
+                // binary must decode (`fontFormats`) and the web's preload
+                // and served type are true.
+                let woff2 = exact_woff2::is_woff2(&bytes);
+                if woff2 != (extension.as_deref() == Some("woff2")) {
+                    let (is, named) = if woff2 {
+                        ("a WOFF2 file", "`.woff2`")
+                    } else {
+                        ("a TrueType or OpenType font", "`.ttf` or `.otf`")
+                    };
                     return err(
-                        "lower-font-unreadable",
+                        "lower-font-format",
                         format!(
-                            "font source `{}` is unreadable under the app directory",
+                            "font source `{}` is refused: it is {is}, so its name must end in {named}",
                             face.source
                         ),
                         face.span,
                     );
                 }
                 // `@font-face`'s `auto` descriptors are the file's own
-                // ranges: a static face is normal width at 400.
-                let axes = std::fs::read(&canonical)
-                    .map(|bytes| crate::font_axes::read(&bytes))
-                    .unwrap_or_default();
-                // (Unread, it is recorded as no length any file has, so the
+                // ranges, a WOFF2 file's those of the font it compresses: a
+                // static face is normal width at 400.
+                let axes = crate::font_axes::read(&sfnt);
+                // (Without metadata, it is recorded as no length any file has, so the
                 // write check never trusts its faces: Grok's D1 round 3.)
                 if face.weight.is_none() {
                     let m = std::fs::metadata(&canonical).ok();
@@ -265,7 +293,7 @@ impl Lowerer<'_> {
             }
             folded
         };
-        self.replace_arms(stacks, &mut Vec::new())
+        self.replace_arms(stacks, 0, &mut Vec::new())
     }
 
     /// Refuses a runtime family of an enum type that can name a declared
@@ -320,16 +348,38 @@ impl Lowerer<'_> {
     /// string, becomes the stack's number (stage 6 C's type and family
     /// tokens).
     pub(super) fn replace_family(&mut self, e: &mut Expr) -> Result<(), LowerError> {
-        *e = self.replace_arms(e.clone(), &mut Vec::new())?;
+        *e = self.replace_arms(e.clone(), 0, &mut Vec::new())?;
         Ok(())
     }
 
+    /// `e`'s literal families replaced by their stacks once `unwrap` `some`
+    /// wrappers are taken off: an option match's binding names its
+    /// subject's payload, which [`contract_checking::value_leaves`] resolved
+    /// through ascriptions, `some` and names before `e` came here.
     fn replace_arms(
         &mut self,
         e: Expr,
-        locals: &mut Vec<(String, bool)>,
+        unwrap: usize,
+        locals: &mut Vec<FamilyLocal>,
     ) -> Result<Expr, LowerError> {
         Ok(match e {
+            // The original family passed its ascription before stack lowering.
+            Expr::Typed(value, ..) => self.replace_arms(*value, unwrap, locals)?,
+            Expr::Ident(name, span) => {
+                let index = locals
+                    .iter()
+                    .rposition(|local| local.name == name)
+                    .expect("literal family result resolves to a let or a some match");
+                let local = &mut locals[index];
+                // A binding's type fixes how many `some` wrap its family.
+                debug_assert!(local.unwrap.is_none_or(|u| u == unwrap));
+                local.unwrap = Some(unwrap);
+                Expr::Ident(stack_local(&name, index), span)
+            }
+            Expr::Some(payload, _) if unwrap > 0 => {
+                self.replace_arms(*payload, unwrap - 1, locals)?
+            }
+            _ if unwrap > 0 => unreachable!("a resolved some subject has only these"),
             // A clear stays a string so the runner retains its written bit.
             Expr::Str(ref name, _) if name.trim().is_empty() || family_clear(name) => e,
             Expr::Str(name, span) => {
@@ -379,8 +429,8 @@ impl Lowerer<'_> {
             }
             Expr::Ternary(cond, yes, no, span) => Expr::Ternary(
                 cond,
-                Box::new(self.replace_arms(*yes, locals)?),
-                Box::new(self.replace_arms(*no, locals)?),
+                Box::new(self.replace_arms(*yes, 0, locals)?),
+                Box::new(self.replace_arms(*no, 0, locals)?),
                 span,
             ),
             Expr::Match {
@@ -389,28 +439,43 @@ impl Lowerer<'_> {
                 some,
                 none,
                 span,
-            } => Expr::Match {
-                subject,
-                var,
-                some: Box::new(self.replace_arms(*some, locals)?),
-                none: Box::new(self.replace_arms(*none, locals)?),
-                span,
-            },
-            // The original family passed its ascription before stack lowering.
-            Expr::Typed(value, ..) => self.replace_arms(*value, locals)?,
+            } => {
+                let index = locals.len();
+                locals.push(FamilyLocal::new(&var));
+                let some = self.replace_arms(*some, 0, locals)?;
+                let local = locals.pop().unwrap();
+                debug_assert_eq!(locals.len(), index);
+                let none = self.replace_arms(*none, 0, locals)?;
+                // The payload's stack, read in the subject's scope.
+                let stack = match local.unwrap {
+                    Some(unwrap) => {
+                        Some(self.replace_arms((*subject).clone(), unwrap + 1, locals)?)
+                    }
+                    None => None,
+                };
+                let matched = Expr::Match {
+                    subject,
+                    var: var.clone(),
+                    some: Box::new(some),
+                    none: Box::new(none),
+                    span,
+                };
+                with_stack_local(matched, &var, index, stack, span)
+            }
             Expr::Let {
                 name,
                 value,
                 body,
                 span,
             } => {
-                locals.push((name.clone(), false));
-                let body = self.replace_arms(*body, locals)?;
-                let (_, used) = locals.pop().unwrap();
-                let stack_value = if used {
-                    Some(self.replace_arms((*value).clone(), locals)?)
-                } else {
-                    None
+                let index = locals.len();
+                locals.push(FamilyLocal::new(&name));
+                let body = self.replace_arms(*body, 0, locals)?;
+                let local = locals.pop().unwrap();
+                debug_assert_eq!(locals.len(), index);
+                let stack = match local.unwrap {
+                    Some(unwrap) => Some(self.replace_arms((*value).clone(), unwrap, locals)?),
+                    None => None,
                 };
                 let body = Expr::Let {
                     name: name.clone(),
@@ -418,30 +483,48 @@ impl Lowerer<'_> {
                     body: Box::new(body),
                     span,
                 };
-                if let Some(value) = stack_value {
-                    // The string local still serves conditions and subjects.
-                    // Its result uses share a separate stack-valued local.
-                    Expr::Let {
-                        name: format!("{name}@font-stack"),
-                        value: Box::new(value),
-                        body: Box::new(body),
-                        span,
-                    }
-                } else {
-                    body
-                }
-            }
-            Expr::Ident(name, span) => {
-                let (_, used) = locals
-                    .iter_mut()
-                    .rev()
-                    .find(|(local, _)| *local == name)
-                    .expect("literal family result resolves to a let");
-                *used = true;
-                Expr::Ident(format!("{name}@font-stack"), span)
+                with_stack_local(body, &name, index, stack, span)
             }
             _ => unreachable!("family_arms admitted only these"),
         })
+    }
+}
+
+/// A `let` or option match binding in scope while [`Lowerer::replace_arms`]
+/// rewrites a family, and, once a result reads it, how many `some` its
+/// stack-valued local unwraps from the binding's value.
+struct FamilyLocal {
+    name: String,
+    unwrap: Option<usize>,
+}
+
+impl FamilyLocal {
+    fn new(name: &str) -> Self {
+        Self {
+            name: name.to_string(),
+            unwrap: None,
+        }
+    }
+}
+
+/// The name of the stack-valued local beside binding `name`, `index` deep.
+/// The depth keeps a match's local, which also wraps the `none` arm, from
+/// capturing a same-named outer binding's there.
+fn stack_local(name: &str, index: usize) -> String {
+    format!("{name}@font-stack{index}")
+}
+
+/// `body` under binding `name`'s stack-valued local, when a result read
+/// it. The string binding still serves conditions and subjects.
+fn with_stack_local(body: Expr, name: &str, index: usize, stack: Option<Expr>, span: Span) -> Expr {
+    match stack {
+        Some(value) => Expr::Let {
+            name: stack_local(name, index),
+            value: Box::new(value),
+            body: Box::new(body),
+            span,
+        },
+        None => body,
     }
 }
 
@@ -546,10 +629,20 @@ fn fold_constant_families(value: &mut Expr, normalized: bool) {
             fold_constant_families(yes, normalized);
             fold_constant_families(no, normalized);
         }
-        Expr::Match { some, none, .. } => {
+        Expr::Match {
+            subject,
+            some,
+            none,
+            ..
+        } => {
+            // A `some` subject's payload is the binding's family.
+            if normalized {
+                fold_constant_families(subject, normalized);
+            }
             fold_constant_families(some, normalized);
             fold_constant_families(none, normalized);
         }
+        Expr::Some(payload, _) if normalized => fold_constant_families(payload, normalized),
         Expr::Let { value, body, .. } => {
             if normalized {
                 fold_constant_families(value, normalized);

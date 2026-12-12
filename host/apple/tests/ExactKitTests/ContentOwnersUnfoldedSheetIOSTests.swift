@@ -21,11 +21,5 @@ extension ContentOwnersIOSTests {
         let session = try fixture("owner-cover-sheet-unfolded", scene.screen.bounds.size, plan: "EXACT_COVER_SCROLL_PLAN")
         try assertSheetScrollerReachesItsBottom(session, opener: "open-picker", route: "route-picker", scroller: "picker-scroll")
     }
-
-    /// A phone's scene of regular width and height, as the unfolded display's is.
-    private func unfolded(_ scene: UIWindowScene) -> Bool {
-        let traits = scene.traitCollection
-        return UIDevice.current.userInterfaceIdiom == .phone && traits.horizontalSizeClass == .regular && traits.verticalSizeClass == .regular
-    }
 }
 #endif

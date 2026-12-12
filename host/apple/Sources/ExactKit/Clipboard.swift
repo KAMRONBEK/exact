@@ -285,6 +285,59 @@ final class RootEdits: NSResponder, NSMenuItemValidation {
 }
 #endif
 
+/// A captured leave shares this with the enter that may still be queued.
+package final class DragEnterDelivery {
+    fileprivate var delivered = false
+    package init() {}
+}
+
+extension Presenter {
+    /// A queued hover event belongs to the mount that heard the drag.
+    @discardableResult
+    package func dragHoverEvent(
+        _ node: NodeView, _ kind: UInt32, _ line: String, enter: DragEnterDelivery? = nil,
+        leaveAfter: DragEnterDelivery? = nil, still: @escaping (NodeView) -> Bool
+    ) -> Bool {
+        let id = node.id, incarnation = node.incarnation
+        guard views[id] === node, still(node) else { return false }
+        #if os(macOS)
+        guard !resetting else { return false }
+        #endif
+        send(id) { [weak self, weak node] in
+            guard let self, let node, views[id] === node, node.incarnation == incarnation,
+                  still(node), leaveAfter?.delivered != false, let onClipboard else { return }
+            assert((enter == nil || kind == 55) && (leaveAfter == nil || kind == 56))
+            enter?.delivered = true
+            onClipboard(id, kind, line)
+        }
+        return true
+    }
+
+    /// Build the drop line only after the taker survives the batch. Building it can keep documents.
+    package func drop(_ id: UInt32, payload: @escaping () -> String?, settled: @escaping (Bool) -> Void) {
+        guard let node = views[id], onDrop != nil else { return settled(false) }
+        let incarnation = node.incarnation
+        let deliver = { [weak self, weak node] in
+            guard let self, let node, views[id] === node, node.incarnation == incarnation,
+                  node.handlers.contains("drop"), !node.inert, !node.disabled,
+                  let onDrop, let line = payload() else { return settled(false) }
+            settled(onDrop(id, line))
+        }
+        #if os(macOS)
+        guard !resetting else { return settled(false) }
+        guard applying else { return deliver() }
+        waiting.append((id, deliver, { settled(false) }))
+        #else
+        guard applying else { navigation.finishBootOwner(); return deliver() }
+        // The person's act it is sent in, which it lands as part of, or which its dropping releases (`send`)
+        let act = session?.carryAct()
+        waiting.append((id, { [weak self] in
+            self?.session?.resumeAct(act, deliver) ?? deliver()
+        }, { [weak self] in self?.session?.releaseAct(act); settled(false) }))
+        #endif
+    }
+}
+
 extension NodeView {
     /// The field's or text area's selection replaced with `text`, as its
     /// editor's paste would, so its `input` follows.

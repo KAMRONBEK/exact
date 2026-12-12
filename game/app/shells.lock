@@ -777,6 +777,7 @@ dependencies = [
  "exact-plan",
  "exact-runner",
  "exact-svg-file",
+ "exact-woff2",
  "icu_locale",
  "serde_json",
  "sha2 0.10.9",
@@ -786,6 +787,7 @@ dependencies = [
 name = "contract-syntax"
 version = "0.1.0"
 dependencies = [
+ "exact-grants",
  "exact-motion",
  "serde_json",
  "sha2 0.10.9",
@@ -1364,6 +1366,7 @@ dependencies = [
  "exact-runner",
  "exact-svg-file",
  "exact-textflow",
+ "exact-woff2",
  "foldhash 0.2.0",
  "group",
  "ibex2",
@@ -1402,6 +1405,7 @@ dependencies = [
  "exact-runner",
  "exact-svg-file",
  "exact-update",
+ "exact-update-trust",
  "ibex2",
  "serde",
  "serde_json",
@@ -1445,6 +1449,7 @@ name = "exact-data-host"
 version = "0.1.0"
 dependencies = [
  "exact-data",
+ "exact-js-value",
  "exact-plan",
  "exact-runner",
  "ibex2",
@@ -1786,6 +1791,7 @@ dependencies = [
  "exact-svg-file",
  "exact-svg-raster",
  "exact-textflow",
+ "exact-woff2",
  "fontconfig-parser",
  "fontique",
  "getrandom 0.3.4",
@@ -1860,6 +1866,8 @@ dependencies = [
  "exact-num",
  "exact-plan",
  "exact-route",
+ "icu_normalizer",
+ "icu_properties",
  "serde_json",
  "sha2 0.10.9",
 ]
@@ -1909,6 +1917,10 @@ dependencies = [
  "sha2 0.10.9",
  "url",
 ]
+
+[[package]]
+name = "exact-update-trust"
+version = "0.1.0"
 
 [[package]]
 name = "exact-ureq"
@@ -1987,6 +1999,13 @@ dependencies = [
  "windows-core",
  "windows-sys 0.61.2",
  "winit",
+]
+
+[[package]]
+name = "exact-woff2"
+version = "0.1.0"
+dependencies = [
+ "brotli-decompressor",
 ]
 
 [[package]]

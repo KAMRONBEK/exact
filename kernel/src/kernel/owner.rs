@@ -1,59 +1,32 @@
 //! The environment a box's lengths resolve against (`NodeArena::env_of`,
-//! @ref LLP 1123 D9), and two things it resolves: runtime custom properties
-//! and captures (D5), and main's local insets (expo/exact#36).
-//!
-//! The local insets stay until LLP 1123 is activated, which replaces them
-//! with D9's observations and D10's leaf, and their authored overrides with
-//! D5's captures (§"What it replaces"). A native container that hosts Exact
-//! content (a route under a navigation bar, a tab panel above a tab bar, a
-//! sheet under its grabber) says its owner's insets on the owner's root
-//! (`Kernel::set_local_insets`); `var(--exact-safe-area-inset-<edge>)` reads
-//! the nearest one at or above a node, as an inherited custom property reads
-//! its nearest declaration, and the session root's ([`crate::Env::local`])
-//! where no owner holds the node. An author may declare the property on any
-//! node, spelled as it is read (`--exact-safe-area-inset-bottom="0px"`); its
-//! subtree then reads that, as CSS Variables 1 inherits a custom property's
-//! computed value, and on an owner's root the authored value stands over the
-//! host's, which stands over the parent's.
+//! @ref LLP 1123 D9), and the runtime custom properties and captures it
+//! resolves (D5).
 //!
 //! Neither changes layout by itself: a length that reads one is resolved per
 //! node where its engine style is derived. An owner's own clearance of its
 //! chrome is D3's content root (`block.rs`).
 
 use super::area::Holder;
-use super::readers::InsetReaders;
 use super::Kernel;
 use crate::arena::NodeArena;
-use crate::error::{KernelError, LayoutError};
 use crate::generated::{StyleId, StyleMask, StyleProps};
 use crate::id::ViewId;
 use crate::layout::LayoutMirror;
 use crate::style::calc::{self, simplify, Node};
 use crate::style::env::HeldSegments;
 use crate::style::safe_area_properties::{Resolved, SafeAreaProperties};
-use crate::style::{Dimension, Edge, Env, RowValue};
+use crate::style::{Dimension, Env, RowValue};
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-/// The rows an author overrides the four insets with, top right bottom left.
-pub(crate) const OVERRIDES: [StyleId; 4] = [
-    StyleId::LocalInsetTop,
-    StyleId::LocalInsetRight,
-    StyleId::LocalInsetBottom,
-    StyleId::LocalInsetLeft,
-];
-
 /// Style rows whose `RowValue` can carry a `Dimension` or `ObjectPosition`
-/// (`calc::in_row` and `calc::reads_plain_container`), excluding `OVERRIDES`.
+/// (`calc::in_row` and `calc::reads_plain_container`).
 pub(crate) fn calc_rows() -> StyleMask {
     static MASK: std::sync::LazyLock<StyleMask> = std::sync::LazyLock::new(|| {
         let default = StyleProps::default();
         let mut mask = StyleMask::EMPTY;
         for id in StyleId::ALL {
-            if OVERRIDES.contains(&id) {
-                continue;
-            }
             if matches!(
                 default.get(id),
                 RowValue::Dimension(_) | RowValue::ObjectPosition(_)
@@ -67,18 +40,14 @@ pub(crate) fn calc_rows() -> StyleMask {
 }
 
 /// Whether a style's lengths read what only the node's own environment
-/// has: a local inset, an author's custom property, an observation or a
-/// container unit (LLP 1123 D5, D9, D16).
+/// has: an author's custom property, an observation, a container unit or an
+/// owner segment (LLP 1123 D5, D9, D16).
 pub(crate) fn reads_node(style: &StyleProps) -> bool {
     for id in style.mask.intersect(calc_rows()).iter() {
         let row = style.get(id);
         if calc::reads_plain_container(&row)
             || calc::in_row(row).any(|c| {
-                c.reads_local()
-                    || c.reads_custom()
-                    || c.reads_observed()
-                    || c.reads_container()
-                    || c.reads_segment()
+                c.reads_custom() || c.reads_observed() || c.reads_container() || c.reads_segment()
             })
         {
             return true;
@@ -144,21 +113,15 @@ pub(crate) fn segments_differ(arena: &NodeArena) -> bool {
         && (!arena.observations.segments.is_empty() || !arena.env().segments.is_empty())
 }
 
-/// The rows of `style` whose lengths read a local inset, its own overrides
-/// aside (they read their parent's, [`local_at`]), an author's custom
-/// property, an observation, a container unit or an owner segment (LLP 1123
-/// D16).
+/// The rows of `style` whose lengths read an author's custom property, an
+/// observation, a container unit or an owner segment (LLP 1123 D5, D9, D16).
 fn node_rows(style: &StyleProps) -> StyleMask {
     let mut rows = StyleMask::EMPTY;
     for id in style.mask.intersect(calc_rows()).iter() {
         let row = style.get(id);
         if calc::reads_plain_container(&row)
             || calc::in_row(row).any(|c| {
-                c.reads_local()
-                    || c.reads_custom()
-                    || c.reads_observed()
-                    || c.reads_container()
-                    || c.reads_segment()
+                c.reads_custom() || c.reads_observed() || c.reads_container() || c.reads_segment()
             })
         {
             rows.set(id);
@@ -179,10 +142,16 @@ pub(crate) fn rederive(
     layout: &mut dyn LayoutMirror,
     slot: u32,
     dirty: bool,
+    touched: &mut Vec<crate::id::NodeKey>,
     receipt: &mut crate::CommitReceipt,
 ) {
     let rows = node_rows(&arena.effective_style(slot));
-    crate::txn::style_changed(arena, layout, slot, rows, receipt);
+    if rows.is_empty() {
+        return;
+    }
+    crate::txn::style_changed(arena, layout, slot, rows, touched, receipt);
+    touched.push(arena.key(slot));
+    crate::txn::propagate_inherited(arena, layout, slot, rows, touched, receipt);
     // Measure the box again where a margin reads what moved (D8): its own readings are the
     // ones its margins reach, and a preserving box below it is measured at every layout
     if super::margins::ROWS.iter().any(|&id| rows.has(id)) {
@@ -194,12 +163,10 @@ pub(crate) fn rederive(
 }
 
 /// What a change of `slot`'s rows `changed` can reach, taken before it:
-/// its declarations, where it changes them (LLP 1123 D5), and the readers
-/// of its inset overrides with the insets they read, where it changes one
-/// (D9).
+/// its declarations, where it changes them (LLP 1123 D5), and whether the
+/// change changes the box's own direction.
 pub(crate) struct Before {
     declared: Option<SafeAreaProperties>,
-    insets: Option<InsetReaders>,
     /// Whether the change changes the box's own direction.
     direction: bool,
 }
@@ -209,17 +176,13 @@ pub(crate) fn before_style(arena: &NodeArena, slot: u32, changed: StyleMask) -> 
         declared: changed
             .has(StyleId::SafeAreaProperties)
             .then(|| own_declarations(arena, slot)),
-        insets: (OVERRIDES.iter().any(|&id| changed.has(id)))
-            .then(|| InsetReaders::before(arena, slot)),
         direction: changed.has(StyleId::Direction),
     }
 }
 
 /// Derive again, and touch, what a change of `slot`'s rows moved
-/// ([`before_style`]): the readers of each changed declaration, and each
-/// reader whose inset an override's change moved, a capture's reader below
-/// a nearer override among them, which the override's inheritance alone
-/// does not reach; and what its own direction moves ([`direction_changed`]).
+/// ([`before_style`]): the readers of each changed declaration, and what its
+/// own direction moves ([`direction_changed`]).
 pub(crate) fn after_style(
     arena: &mut NodeArena,
     layout: &mut dyn LayoutMirror,
@@ -230,9 +193,6 @@ pub(crate) fn after_style(
 ) {
     if let Some(old) = before.declared {
         declarations_changed(arena, layout, slot, &old, touched, receipt);
-    }
-    if let Some(insets) = before.insets {
-        insets_moved(arena, layout, insets, touched, receipt);
     }
     if before.direction {
         direction_changed(arena, layout, slot, touched, receipt);
@@ -255,38 +215,7 @@ pub(crate) fn direction_changed(
         return;
     }
     for s in super::readers::Readers::captured_logical(arena, slot) {
-        rederive(arena, layout, s, false, receipt);
-        touched.push(arena.key(s));
-    }
-}
-
-/// `slot`'s rows `rows` resolved again under a new root font size: where
-/// one is an inset override, every reader of it is derived again, the
-/// insets it gave before being gone.
-pub(crate) fn resolved_again(
-    arena: &mut NodeArena,
-    layout: &mut dyn LayoutMirror,
-    slot: u32,
-    rows: StyleMask,
-    touched: &mut Vec<crate::id::NodeKey>,
-    receipt: &mut crate::CommitReceipt,
-) {
-    if OVERRIDES.iter().any(|&id| rows.has(id)) {
-        let insets = InsetReaders::unknown(arena, slot);
-        insets_moved(arena, layout, insets, touched, receipt);
-    }
-}
-
-fn insets_moved(
-    arena: &mut NodeArena,
-    layout: &mut dyn LayoutMirror,
-    insets: InsetReaders,
-    touched: &mut Vec<crate::id::NodeKey>,
-    receipt: &mut crate::CommitReceipt,
-) {
-    for s in insets.moved(arena) {
-        rederive(arena, layout, s, true, receipt);
-        touched.push(arena.key(s));
+        rederive(arena, layout, s, false, touched, receipt);
     }
 }
 
@@ -313,8 +242,7 @@ pub(crate) fn declarations_changed(
         return;
     }
     for s in super::readers::of_declarations(arena, slot, changed) {
-        rederive(arena, layout, s, false, receipt);
-        touched.push(arena.key(s));
+        rederive(arena, layout, s, false, touched, receipt);
     }
 }
 
@@ -419,7 +347,6 @@ pub(crate) fn env_for_reservations<'a>(
 fn env_with_containers(arena: &NodeArena, slot: u32, from: Option<u32>) -> Cow<'_, Env> {
     let mut env = arena.env().clone();
     env.font_size = arena.computed_source(slot, StyleId::FontSize).font_size;
-    env.local = Some(local_at(arena, slot));
     env.properties = Some(properties_at(arena, slot, &arena.effective_style(slot)));
     env.observed = Some(arena.observations.input(slot));
     env.targets = arena.observations.targets.scope(arena, slot);
@@ -455,7 +382,7 @@ pub(crate) fn properties_at(arena: &NodeArena, slot: u32, style: &StyleProps) ->
         .zip(keys)
         .filter_map(|(name, key)| {
             let (value, raw) = resolver.captured(&key?);
-            Some((name, value?, raw))
+            (value.is_some() || raw).then_some((name, value, raw))
         })
         .collect();
     Resolved(values)
@@ -509,14 +436,11 @@ impl<'a> Depends<'a> {
         }
     }
 
-    /// Whether a length of `slot`, its inset overrides aside, takes a value
-    /// that depends on a changed declaration.
+    /// Whether a length of `slot` takes a value that depends on a changed
+    /// declaration.
     pub(crate) fn reader(&mut self, slot: u32) -> bool {
         let style = self.arena.style(slot);
         style.mask.iter().any(|id| {
-            if OVERRIDES.contains(&id) {
-                return false;
-            }
             // A text reads what its `env()` calls leave, as its row reads it
             calc::in_row(style.get(id)).any(|c| {
                 c.tree(|t| self.takes(slot, t)).unwrap_or_else(|| {
@@ -720,6 +644,34 @@ impl<'a> Resolver<'a> {
         self.captured(key).0
     }
 
+    /// Whether `key`'s declaration tree reads a raw observation directly, in a fallback, or
+    /// through any referenced custom property, even when the declaration is cyclic or its
+    /// fallback is unused (LLP 1123 D5, "Provenance").
+    fn reads_raw_key(&mut self, key: &Key, visiting: &mut Vec<Key>) -> bool {
+        if visiting.contains(key) {
+            return false;
+        }
+        if let Some((_, true)) = self.arena.readers.value(key) {
+            return true;
+        }
+        let Some(tree) = self.found.get(key).and_then(|d| d.tree.clone()) else {
+            return false;
+        };
+        let raw_leaf = |n: &Node| matches!(n, Node::Observe(o) if o.family.raw(&o.target));
+        if tree.any(&raw_leaf) {
+            return true;
+        }
+        visiting.push(key.clone());
+        let mut names = Vec::new();
+        tree.names(&mut names);
+        let found = names.into_iter().any(|name| {
+            self.reach(key.0, &name)
+                .is_some_and(|dep| self.reads_raw_key(&dep, visiting))
+        });
+        visiting.pop();
+        found
+    }
+
     /// [`Self::value`], and whether it read a raw observation, itself or
     /// through a declaration it read (LLP 1123 D5, "Provenance"), which a
     /// reservation may not take.
@@ -734,9 +686,7 @@ impl<'a> Resolver<'a> {
             return (None, false);
         };
         let tree = d.tree.clone().filter(|_| !d.cyclic);
-        let local = local_at(self.arena, key.0);
-        let raw_leaf = |n: &Node| matches!(n, Node::Observe(o) if o.family.raw(&o.target));
-        let mut raw = tree.as_ref().is_some_and(|t| t.any(&raw_leaf));
+        let mut raw = self.reads_raw_key(key, &mut Vec::new());
         let value = tree
             .and_then(|tree| {
                 // A capture holds its declaring box's own observation, as the
@@ -757,7 +707,6 @@ impl<'a> Resolver<'a> {
                 let held = segments_held(self.arena, key.0);
                 let env = self.arena.env();
                 let leaves = calc::Leaves {
-                    local: &|edge| local[edge as usize],
                     observed: &observed,
                     // A declaration holds no container unit (`SafeAreaProperties::value`)
                     container: &|_| None,
@@ -779,162 +728,26 @@ impl<'a> Resolver<'a> {
 
 impl NodeArena {
     /// The environment a box's lengths resolve against (LLP 1123 D9): the
-    /// document's, with the box's own local insets where its style reads
-    /// one. Every reader of a box's style rows takes this, never
-    /// [`NodeArena::env`]: the document's has no local insets, and a
-    /// length that reads one there would take the session root's under a
-    /// route's bar (a debug build stops at it, `Env::local_inset`).
+    /// document's, with the box's own observations, custom properties, query
+    /// containers and owner segments where its style reads them. Every reader
+    /// of a box's style rows takes this, never [`NodeArena::env`].
     pub fn env_of(&self, slot: u32) -> Cow<'_, Env> {
         env_for(self, slot, &self.effective_style(slot))
     }
 }
 
-/// The four local insets at `slot`, top right bottom left (main's model,
-/// which LLP 1123 retires): an
-/// override `slot` declares, else its owner's host value when `slot` is an
-/// owner's root, else its parent's; at a root, the session root's. An
-/// override's `var()` reads the edge as `slot` has it: that edge's override
-/// on `slot`, else what `slot` inherits. Overrides that read themselves,
-/// directly or through one another, form a cycle, invalid at computed-value
-/// time, and so unset (CSS Variables 1 §3).
-pub(crate) fn local_at(arena: &NodeArena, slot: u32) -> [f32; 4] {
-    let base = match arena.blocks.local(slot) {
-        Some(host) => host,
-        None => match arena.parent(slot) {
-            Some(parent) => local_at(arena, parent),
-            None => Edge::ALL.map(|e| arena.env().root_inset(e)),
-        },
-    };
-    with_overrides(arena, slot, base)
-}
-
-/// [`local_at`] for many nodes: those of `keep` are kept for the nodes
-/// below them, so a chain of them is worked out once.
-pub(crate) struct LocalInsets<'a> {
-    keep: &'a crate::sorted::SlotSet,
-    known: crate::id::IdMap<u32, [f32; 4]>,
-    path: Vec<u32>,
-}
-
-impl<'a> LocalInsets<'a> {
-    pub(crate) fn new(keep: &'a crate::sorted::SlotSet) -> Self {
-        LocalInsets {
-            keep,
-            known: Default::default(),
-            path: Vec::new(),
-        }
-    }
-
-    pub(crate) fn at(&mut self, arena: &NodeArena, slot: u32) -> [f32; 4] {
-        // The nodes up to the first whose insets are known or given
-        let (path, mut at) = (&mut self.path, slot);
-        path.clear();
-        let base = loop {
-            // Only a kept node is known, so only one is looked up
-            if self.keep.contains(at) {
-                if let Some(&known) = self.known.get(&at) {
-                    break known;
-                }
-            }
-            path.push(at);
-            if let Some(host) = arena.blocks.local(at) {
-                break host;
-            }
-            match arena.parent(at) {
-                Some(parent) => at = parent,
-                None => break Edge::ALL.map(|e| arena.env().root_inset(e)),
-            }
-        };
-        // The topmost node takes `base`: what is known above it, its host's or the root's
-        let mut insets = base;
-        for &s in path.iter().rev() {
-            insets = with_overrides(arena, s, insets);
-            if self.keep.contains(s) {
-                self.known.insert(s, insets);
-            }
-        }
-        insets
-    }
-}
-
-/// `slot`'s insets, `base` those it inherits, with its own overrides.
-fn with_overrides(arena: &NodeArena, slot: u32, base: [f32; 4]) -> [f32; 4] {
-    let style = arena.style(slot);
-    if !OVERRIDES.iter().any(|&id| style.mask.has(id)) {
-        return base;
-    }
-    let declared = OVERRIDES.map(|id| match style.get(id) {
-        RowValue::Dimension(d) if style.mask.has(id) => Some(d),
-        _ => None,
-    });
-    // Which declared edge reads which, and so, closed, which reads itself
-    // through others: a cycle, whose members are unset (CSS Variables 1 §3)
-    let mut reads = [[false; 4]; 4];
-    for (i, d) in declared.iter().enumerate() {
-        if let Some(Dimension::Compare(c)) = d {
-            reads[i] = Edge::ALL.map(|e| declared[e as usize].is_some() && c.reads_local_edge(e));
-        }
-    }
-    for k in 0..4 {
-        for i in 0..4 {
-            for j in 0..4 {
-                reads[i][j] |= reads[i][k] && reads[k][j];
-            }
-        }
-    }
-    let mut out: [Option<f32>; 4] = [None; 4];
-    for i in 0..4 {
-        resolve(i, &declared, &reads, base, arena.env(), &mut out);
-    }
-    out.map(|v| v.unwrap_or(0.0))
-}
-
-/// Edge `i`'s value at a node: its override, read against the node's own
-/// values of the edges it references (resolved first, the graph being
-/// acyclic past its cycles), else what the node inherits (`base`), which a
-/// cycle's member takes too.
-fn resolve(
-    i: usize,
-    declared: &[Option<Dimension>; 4],
-    reads: &[[bool; 4]; 4],
-    base: [f32; 4],
-    env: &Env,
-    out: &mut [Option<f32>; 4],
-) -> f32 {
-    if let Some(v) = out[i] {
-        return v;
-    }
-    let value = match &declared[i] {
-        Some(d) if !reads[i][i] => {
-            let mut local = base;
-            for (j, v) in local.iter_mut().enumerate() {
-                if j != i && reads[i][j] {
-                    *v = resolve(j, declared, reads, base, env, out);
-                }
-            }
-            let mut env = env.clone();
-            env.local = Some(local);
-            // An override reads no custom property and no owner segment, so a
-            // `var()` of either takes its fallback
-            env.properties = Some(Resolved::default());
-            env.segments_held = Some(HeldSegments::Holder(None));
-            d.at_basis(&env, 0.0)
-        }
-        _ => base[i],
-    };
-    out[i] = Some(value);
-    value
-}
-
 /// A box moved to another parent, created ones included, may be in another
 /// owner, and below other declarations, now: what in its subtree reads a
-/// local inset, a custom property, a native target, a container unit or an
-/// owner segment is derived again. Whether anything was.
-pub(crate) fn moved(arena: &mut NodeArena, layout: &mut dyn LayoutMirror, slot: u32) -> bool {
+/// custom property, a native target, a container unit or an owner segment is
+/// derived again. Whether anything was.
+pub(crate) fn moved(
+    arena: &mut NodeArena,
+    layout: &mut dyn LayoutMirror,
+    slot: u32,
+    touched: &mut Vec<crate::id::NodeKey>,
+    receipt: &mut crate::CommitReceipt,
+) -> bool {
     let readers = &arena.readers;
-    // A host's insets or an override make insets differ from place to place
-    let differ = !arena.blocks.local_slots().is_empty() || readers.overrides();
-    let local = differ && !readers.local.is_empty();
     // With nothing declared, a property reader takes its fallback anywhere
     let properties = !readers.properties.is_empty() && readers.declares();
     // With no owner's or session's targets, a raw reader reads none anywhere
@@ -942,19 +755,17 @@ pub(crate) fn moved(arena: &mut NodeArena, layout: &mut dyn LayoutMirror, slot: 
     // With no owner's block, a container unit reads the small viewport anywhere
     let container = !readers.container.is_empty() && arena.blocks.any_given();
     let segments = segments_differ(arena);
-    if !local && !properties && !targets && !container && !segments {
+    if !properties && !targets && !container && !segments {
         return false;
     }
-    let mut receipt = crate::CommitReceipt::default();
     let mut any = false;
     for s in arena.subtree(slot) {
-        let reads = local && arena.readers.local.contains(s)
-            || properties && arena.readers.properties.contains(s)
+        let reads = properties && arena.readers.properties.contains(s)
             || targets && arena.readers.targets.contains_key(&s)
             || container && arena.readers.container.contains(s)
             || segments && arena.readers.segments.contains(s);
         if reads {
-            rederive(arena, layout, s, false, &mut receipt);
+            rederive(arena, layout, s, false, touched, receipt);
             // The transaction resolves the queued relative rows after its operations
             if container && arena.readers.container.contains(s) {
                 queue_contained(arena, s);
@@ -968,7 +779,10 @@ pub(crate) fn moved(arena: &mut NodeArena, layout: &mut dyn LayoutMirror, slot: 
 /// Queue `slot`'s relative rows to be resolved again where one is in a container unit, whose
 /// query containers may have moved (LLP 1123 D16); whether it was queued.
 pub(crate) fn queue_contained(arena: &mut NodeArena, slot: u32) -> bool {
-    let contained = (arena.style(slot).relative.iter_specs()).any(|(_, spec)| spec.is_container());
+    let contained = (arena.style(slot).relative.iter_specs()).any(|(_, spec)| spec.is_container())
+        || arena.looks(slot).iter().any(|(_, p)| {
+            !p.relative.is_empty() && p.relative.iter_specs().any(|(_, spec)| spec.is_container())
+        });
     if contained {
         arena.relative.invalidate(slot);
     }
@@ -976,72 +790,15 @@ pub(crate) fn queue_contained(arena: &mut NodeArena, slot: u32) -> bool {
 }
 
 impl Kernel {
-    /// Set or clear (`None`) the local insets of the content owner whose
-    /// root is `view`, top right bottom left in points: what its container's
-    /// chrome takes of its box, which `var(--exact-safe-area-inset-*)`
-    /// reads in its subtree (main's model, which LLP 1123 replaces with D9's
-    /// observations). Re-derives and dirties exactly the
-    /// nodes there whose style reads one; whether any did (a layout is owed
-    /// then). Nonfinite or negative insets are refused.
-    pub fn set_local_insets(
-        &mut self,
-        view: ViewId,
-        insets: Option<[f32; 4]>,
-    ) -> Result<bool, KernelError> {
-        let slot = self
-            .arena
-            .slot_of(view)
-            .ok_or(LayoutError::UnknownView(view))?;
-        if !insets
-            .unwrap_or([0.0; 4])
-            .iter()
-            .all(|v| v.is_finite() && *v >= 0.0)
-        {
-            return Err(LayoutError::InvalidEnv.into());
-        }
-        if self.arena.blocks.local(slot) == insets {
-            return Ok(false);
-        }
-        let before = super::readers::InsetReaders::before(&self.arena, slot);
-        self.arena.blocks.set_local(slot, insets);
-        self.arena.readers.insets_changed();
-        let readers = before.moved(&self.arena);
-        self.restyle_readers(&readers);
-        Ok(!readers.is_empty())
-    }
-
-    /// Set the session root's local insets (`None`: the safe-area insets,
-    /// `env()`'s), which a node outside every owner reads: the insets of
-    /// the area the document covers (main's model, which LLP 1123 replaces
-    /// with D9's session band). A host whose document
-    /// covers its view while `env()` is 0 sets them to the view's. Returns
-    /// whether a layout is owed, as [`Kernel::set_env`] does.
-    pub fn set_root_local_insets(&mut self, insets: Option<[f32; 4]>) -> Result<bool, KernelError> {
-        let mut next = self.arena.env().clone();
-        next.root_local = insets;
-        if !next.is_finite() || insets.is_some_and(|l| l.iter().any(|v| *v < 0.0)) {
-            return Err(LayoutError::InvalidEnv.into());
-        }
-        self.replace_env(next)
-    }
-
-    /// What `var(--exact-safe-area-inset-*)` reads at `view`, top right
-    /// bottom left: its owner's local insets, or the session root's.
-    pub fn local_insets(&self, view: ViewId) -> Option<[f32; 4]> {
-        let slot = self.arena.slot_of(view)?;
-        let env = env_at(&self.arena, slot);
-        Some(Edge::ALL.map(|e| env.local_inset(e)))
-    }
-
     /// The environment `view`'s lengths resolve against: the page's, with
-    /// its owner's local insets (LLP 1123 D9). A host that resolves a row
-    /// itself reads this one.
+    /// its own observations and custom properties (LLP 1123 D5, D9). A host
+    /// that resolves a row itself reads this one.
     pub fn env_of(&self, view: ViewId) -> Env {
         match self.arena.slot_of(view) {
             Some(slot) => env_at(&self.arena, slot).into_owned(),
-            // A node gone (a leaving view's last style) reads the root's
+            // A node gone (a leaving view's last style) has no observations
             None => Env {
-                local: Some(Edge::ALL.map(|e| self.arena.env().root_inset(e))),
+                observed: Some([None; calc::COMPONENTS]),
                 properties: Some(Default::default()),
                 segments_held: Some(HeldSegments::Document),
                 ..self.env()
@@ -1049,23 +806,59 @@ impl Kernel {
         }
     }
 
+    /// Derive again in place the lengths of `readers`, whose readings moved, and keep each for
+    /// the next layout's receipt to name ([`LayoutReceipt::restyled`]): no commit names them,
+    /// and one whose frame stays is in none of a layout's other lists.
     pub(super) fn restyle_readers(&mut self, readers: &[u32]) {
         if readers.is_empty() {
             return;
         }
-        if let Some(r) = &mut self.region {
-            r.invalidate();
-        }
         let mut unmirrored = crate::layout::Unmirrored;
         let layout = self.layout.as_deref_mut().unwrap_or(&mut unmirrored);
+        let mut touched = Vec::new();
         let mut receipt = crate::CommitReceipt::default();
         for &slot in readers {
-            rederive(&mut self.arena, layout, slot, true, &mut receipt);
+            rederive(
+                &mut self.arena,
+                layout,
+                slot,
+                true,
+                &mut touched,
+                &mut receipt,
+            );
+        }
+        if touched.is_empty() {
+            return;
+        }
+        self.restyled.extend(touched);
+        if let Some(r) = &mut self.region {
+            r.invalidate();
         }
         // A replayed row checks its styles, not what they now resolve to
         if let Some(tree) = self.layout.as_deref_mut().and_then(|l| l.tree()) {
             tree.forget_memo();
         }
+    }
+
+    /// The live boxes under `root` restyled in place since the last receipt, each once in key
+    /// order, for the receipt of `root`'s layout; keys under other roots stay pending and dead
+    /// keys are dropped.
+    pub(super) fn take_restyled(&mut self, root: u32) -> Vec<crate::NodeKey> {
+        if self.restyled.is_empty() {
+            return Vec::new();
+        }
+        let mut taken = Vec::new();
+        let arena = &self.arena;
+        self.restyled.retain(|key| match arena.resolve(*key) {
+            Some(slot) if super::observe::within(arena, slot, root) => {
+                taken.push(*key);
+                false
+            }
+            Some(_) => true,
+            None => false,
+        });
+        taken.sort_unstable();
+        taken
     }
 }
 

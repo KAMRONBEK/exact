@@ -16,6 +16,7 @@ import { webCompiler } from './module.mjs';
 import { suiteBrowser } from '../../scripts/agent-launch.mjs';
 import { drivable } from '../../scripts/coverage.mjs';
 import { warmRustRenderer } from './rendered-pages.mjs';
+mkdirSync(resolve(import.meta.dir, '../../target'), { recursive: true });
 
 const root = resolve(import.meta.dir, '../..');
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.ttf': 'font/ttf', '.wasm': 'application/wasm' };
@@ -207,10 +208,10 @@ for (const how of ['js', 'rust']) test(`the sheet swap of a page ${how === 'js' 
       const browser = await suiteBrowser(engine);
       try {
         // `late`: the font's file comes only once the page has painted, so its text is the fallback's for this view.
-        // Chromium alone: WebKit paints no frame while the file is on its way, and uses a late face once any sheet
-        // is linked or removed, whichever sheet declares it.
+        // In WebKit, holding the file past the optional block period sets the plan face's status to `error` (rAF waits
+        // on the held load there, so poll on a timer); boot deletes errored face rules and holds their slots with
+        // failed buffer-backed `FontFace` stubs before swapping sheets (#3657).
         for (const [policy, late] of [['public, max-age=0, must-revalidate', false], ['no-store', false], ['public, max-age=31536000, immutable', true]]) {
-          if (late && engine !== 'chromium') continue;
           let release;
           cache = policy; asked = []; held = late ? new Promise(r => { release = r; }) : null;
           const page = await browser.newPage();
@@ -231,7 +232,12 @@ for (const how of ['js', 'rust']) test(`the sheet swap of a page ${how === 'js' 
           });
           const frames = () => page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
           const loading = page.goto(server.url.href);
-          if (late) { await page.waitForSelector('h1'); await frames(); release(); }
+          if (late) {
+            await page.waitForSelector('h1');
+            if (engine === 'webkit') await page.waitForFunction(() => [...document.fonts].some(f => /^"?ExactPlanStack\d+"?$/.test(f.family) && f.status === 'error'), null, { polling: 50 });
+            else await frames();
+            release();
+          }
           await loading;
           await page.waitForFunction(() => globalThis.exact?.views); // the first render stands, after the swap
           await frames();

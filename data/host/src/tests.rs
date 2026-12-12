@@ -3,6 +3,7 @@ use super::*;
 mod composition;
 mod delivery;
 mod image;
+mod read_range;
 mod storage_changed;
 
 use exact_data::storage;
@@ -543,6 +544,7 @@ fn forgotten_hands_a_child_its_own_tokens_and_lets_go_of_the_rest() {
         args: &[],
         fetch: None,
         continuation: Some(continuation),
+        call: None,
     };
     // The second replaced the first: the child hears its own token back.
     host.forgotten(&store, &[in_flight(second)]);

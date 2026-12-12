@@ -344,11 +344,11 @@ pub(super) const SWAP: &str = r##"component App
   view
     main navigationKey=(second ? "b" : "a") viewport-fit="cover" width="100%" height="100%" background-color="#000000"
       if !second
-        column navigationKey="a" testId="original" position="absolute" left=40 top=100 right=0 bottom=0 background-color="#ff0000"
+        column navigationKey="a" testId="original" position="absolute" left=40 top=100 right=0 bottom=0 background-image="linear-gradient(#ff0000, #ff0000)"
           button press=swap testId="swap" height=40
             text "Swap"
       if second
-        column navigationKey="b" testId="replacement" position="absolute" left=60 top=150 right=0 bottom=0 background-color="#0000ff"
+        column navigationKey="b" testId="replacement" position="absolute" left=60 top=150 right=0 bottom=0 background-image="linear-gradient(#0000ff, #0000ff)"
           text "Second root"
 "##;
 
@@ -1004,9 +1004,9 @@ fn a_removed_branch_uses_its_surviving_ancestors_live_clip_and_opacity() {
 fn a_removed_branch_follows_its_surviving_ancestors_layout_and_scroll() {
     let source = CONTAINED
         .replace("WRAP", "translate=\"30px 0px\"")
-        .replace("    main ", "    main testId=\"port\" overflow=\"scroll\" position=\"absolute\" top=(full ? 100 : 0) ")
+        .replace("    main ", "    main testId=\"port\" overflow=\"scroll\" -exact-safe-area-ignore=\"container\" position=\"absolute\" top=(full ? 100 : 0) ")
         .replace("height=\"100%\" background-color=\"#000000\"", "height=400 background-color=\"#000000\"")
-        .replace("testId=\"original\"", "testId=\"original\" -exact-safe-area=\"top\"")
+        .replace("testId=\"original\"", "testId=\"original\" -exact-safe-area-ignore=\"container top\"")
         .replace("              button press=swap", "              column position=\"absolute\" left=100 top=200 width=40 height=40 background-color=\"#00ff00\"\n              button press=swap");
     let mut p = phone_source(&source);
     assert_eq!(p.frame().pixel(150, 210).unwrap().green(), 255);
@@ -1043,17 +1043,20 @@ fn a_removed_sticky_route_keeps_its_position() {
     let source = SWAP
         .replace(
             "main navigationKey=",
-            "main testId=\"port\" overflow=\"scroll\" navigationKey=",
+            "main testId=\"port\" overflow=\"scroll\" -exact-safe-area-ignore=\"container\" navigationKey=",
         )
         .replace("height=\"100%\"", "height=400")
         .replace(
-            "position=\"absolute\" left=40 top=100 right=0 bottom=0",
-            "position=\"sticky\" top=100 height=100 -exact-safe-area=\"top\"",
+            "      if !second\n        column navigationKey=\"a\" testId=\"original\" position=\"absolute\" left=40 top=100 right=0 bottom=0 background-image=\"linear-gradient(#ff0000, #ff0000)\"",
+            "      if !second\n        column role=\"tabpanel\" id=\"panel-a\" testId=\"branch\" position=\"sticky\" top=100 height=100 background-color=\"#ff0000\"\n          column navigationKey=\"a\" testId=\"original\" position=\"absolute\" inset=0 -exact-safe-area-ignore=\"container\"",
         )
+        .replace("          button press=swap", "            button press=swap")
+        .replace("            text \"Swap\"", "              text \"Swap\"")
         .replace(
-            "      if second",
-            "      column height=1000\n      if second",
-        );
+            "      if second\n        column navigationKey=\"b\"",
+            "      column height=1000\n      if second\n        column role=\"tabpanel\" id=\"panel-b\" position=\"absolute\" inset=0\n          column navigationKey=\"b\"",
+        )
+        .replace("          text \"Second root\"", "            text \"Second root\"\n      row role=\"tablist\" position=\"absolute\" top=400 width=1 height=1 opacity=0\n        button role=\"tab\" aria-controls=\"panel-a\" aria-selected=(!second)\n          text \"A\"\n        button role=\"tab\" aria-controls=\"panel-b\" aria-selected=second\n          text \"B\"");
     let mut p = phone_source(&source);
     let port = id(&p, "port");
     p.scroll.insert(port, (0.0, 100.0));
@@ -1072,18 +1075,21 @@ fn a_removed_sticky_route_follows_its_surviving_scrollers_grid() {
     let source = SWAP
         .replace(
             "main navigationKey=",
-            "main testId=\"port\" overflow=\"scroll\" scale=(second ? 2 : 1) transform-origin=\"0 0\" navigationKey=",
+            "main testId=\"port\" overflow=\"scroll\" -exact-safe-area-ignore=\"container\" scale=(second ? 2 : 1) transform-origin=\"0 0\" navigationKey=",
         )
         .replace("height=\"100%\"", "height=400")
         .replace("testId=\"swap\" height=40", "testId=\"swap\" width=40 height=40")
         .replace(
-            "position=\"absolute\" left=40 top=100 right=0 bottom=0",
-            "position=\"sticky\" top=100 height=100 -exact-safe-area=\"top\"",
+            "      if !second\n        column navigationKey=\"a\" testId=\"original\" position=\"absolute\" left=40 top=100 right=0 bottom=0 background-image=\"linear-gradient(#ff0000, #ff0000)\"",
+            "      if !second\n        column role=\"tabpanel\" id=\"panel-a\" testId=\"branch\" position=\"sticky\" top=100 height=100 background-color=\"#ff0000\"\n          column navigationKey=\"a\" testId=\"original\" position=\"absolute\" inset=0 -exact-safe-area-ignore=\"container\"",
         )
+        .replace("          button press=swap", "            button press=swap")
+        .replace("            text \"Swap\"", "              text \"Swap\"")
         .replace(
-            "      if second",
-            "      column height=(second ? 700 : 500)\n      if second",
-        );
+            "      if second\n        column navigationKey=\"b\"",
+            "      column height=(second ? 700 : 500)\n      if second\n        column role=\"tabpanel\" id=\"panel-b\" position=\"absolute\" inset=0\n          column navigationKey=\"b\"",
+        )
+        .replace("          text \"Second root\"", "            text \"Second root\"\n      row role=\"tablist\" position=\"absolute\" top=400 width=1 height=1 opacity=0\n        button role=\"tab\" aria-controls=\"panel-a\" aria-selected=(!second)\n          text \"A\"\n        button role=\"tab\" aria-controls=\"panel-b\" aria-selected=second\n          text \"B\"");
     let mut p = phone_source(&source);
     p.brush.enable_test_pixel_grid();
     p.dirty = true;

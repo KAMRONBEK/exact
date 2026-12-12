@@ -46,16 +46,13 @@ impl Kernel {
         Ok(ended)
     }
 
-    /// After a commit and before its layout, under the owner layout: where the commit made (`created`) the route
+    /// After a commit and before its layout: where the commit made (`created`) the route
     /// above the root of a stack shown in place, each route of the stack's column the commit made waits for its block
     /// (`set_pending`) unless it has one: the platform places the column's top without a transition, and a route under
     /// it only as it shows it. A route that waits from an earlier commit stops where this one took it out of every such
     /// column: laid out in flow, as a route its host never placed is, where its stack's root is gone, and waiting on as
     /// a presented owner does where a route presented below it put it in that presentation. The routes that now wait.
     pub fn hold_in_place(&mut self, created: &[NodeKey]) -> Vec<ViewId> {
-        if !self.owner_layout() {
-            return Vec::new();
-        }
         let stacks: Vec<u32> = self.arena.blocks.in_place.iter().collect();
         let columns: Vec<u32> = stacks.iter().flat_map(|&root| self.column(root)).collect();
         let waiting: Vec<u32> = self.arena.blocks.arriving.iter().collect();
@@ -85,15 +82,12 @@ impl Kernel {
         held
     }
 
-    /// After a commit and before its layout, under the owner layout, where its host lays its presentations out itself
+    /// After a commit and before its layout, where its host lays its presentations out itself
     /// (the painted hosts): each route the commit changed (`touched`) that its host now presents, and that holds the
     /// block its host gave it in the document's surface as a page's route, gives that block back and waits for the
     /// one its presentation gives, so it is never laid out as a presentation in the page's geometry (LLP 1123, "a
     /// presented owner waits for its block"). The routes that now wait.
     pub fn hold_newly_presented(&mut self, touched: &[NodeKey]) -> Vec<ViewId> {
-        if !self.owner_layout() {
-            return Vec::new();
-        }
         let mut held = Vec::new();
         for &key in touched {
             let Some(slot) = self.arena.resolve(key) else {
@@ -124,7 +118,7 @@ impl Kernel {
         held
     }
 
-    /// After a commit and before its layout, under the owner layout: each route the commit made that its host presents
+    /// After a commit and before its layout: each route the commit made that its host presents
     /// with a block of its own waits for that block (`set_pending`) unless it has one: a route `navigationPresentation`
     /// presents, and each route above it in its column, which the platform shows only as a pop does. The host gives the
     /// block in the presentation's setup. The wait ends with the block or the route's removal; a presentation the
@@ -132,17 +126,15 @@ impl Kernel {
     /// its host measures it in a trial (`trial_fits`, `solve_owner_fit`, LLP 1123 D7); elsewhere it is laid out as
     /// before, its host sizing it by its route's laid-out content. The routes that now wait.
     pub fn hold_presented(&mut self, created: &[NodeKey], trial_fits: bool) -> Vec<ViewId> {
-        if !self.owner_layout() {
-            return Vec::new();
-        }
         let mut held = Vec::new();
         for &key in created {
             let Some(slot) = self.arena.resolve(key) else {
                 continue;
             };
             let props = self.arena.props(slot);
-            let fits = (props.str(PropId::NavigationDetent))
-                .is_some_and(|d| d.split_whitespace().any(|w| w == "fit-content"));
+            let fits = props.str(PropId::NavigationSizing) == Some("fitted")
+                || (props.str(PropId::NavigationDetent))
+                    .is_some_and(|d| d.split_whitespace().any(|w| w == "fit-content"));
             if props.presentation().is_none()
                 || props.str(PropId::NavigationKey).is_none()
                 || (fits && !trial_fits)

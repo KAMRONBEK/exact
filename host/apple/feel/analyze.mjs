@@ -336,7 +336,9 @@ export function analyze(t, meta) {
     out.scrollToTop.verdict = { reached: !far ? 'n/a' : top ? band(top.t - bar.m0, ...T.toTop) : 'bad' };
   }
 
-  // A tap during deceleration: the list stops at the touch, and nothing is activated.
+  // A tap during deceleration: the list stops at the touch, and nothing is activated. Past an end, UIKit takes a touch
+  // as a tap however fast the content moves (a `UICollectionView` selects the row it lands on) and bounces back after
+  // the lift, so a fling that reached the end before the tap leaves nothing to judge.
   const tap = byName(/^tap-decelerating$/)[0];
   if (tap) {
     const tt = touchesIn(tap), began = tt.find((x) => x.ph === 'began');
@@ -347,9 +349,10 @@ export function analyze(t, meta) {
     const next = gestures[gestures.indexOf(tap) + 1]?.m0 ?? Infinity;
     const view = scanView(t.scans.findLast((s) => s.t < next) ?? t.scans.at(-1));
     const activated = !view || !view.reach || !view.shown;
+    const touched = pre.at(-1)?.f;
     const v = out.tapToStop = { beforeV: round(pre.at(-1)?.v, 0), stopFrames: stopI >= 0 ? stopI : null,
-      travelPt: fs.length ? round(Math.abs(fs.at(-1).vy - fs[0].vy)) : null, activated };
-    v.verdict = { stop: !began || Math.abs(v.beforeV ?? 0) < 100 ? 'n/a' : activated ? 'bad' : v.travelPt < 5 ? 'ok' : v.travelPt < 50 ? 'tell' : 'bad' };
+      travelPt: fs.length ? round(Math.abs(fs.at(-1).vy - fs[0].vy)) : null, activated, pastEnd: !!touched && !inside(touched) };
+    v.verdict = { stop: !began || v.pastEnd || Math.abs(v.beforeV ?? 0) < 100 ? 'n/a' : activated ? 'bad' : v.travelPt < 5 ? 'ok' : v.travelPt < 50 ? 'tell' : 'bad' };
   }
 
   // Blank bands: rows not yet drawn where the list shows content.
@@ -497,7 +500,7 @@ const VERDICTS = [
     (r, e) => r.scrollToTop.reached
       ? `a tap on the status bar takes the list to its top slower than UIKit: ${OWN(e)}`
       : `a tap on the status bar did not take the list to its top: iOS scrolls one scroller a screen, the route's content (navigationScroll names it), so name this list there when the screen has more than one; where it is named, it is ${OWN(e)}`],
-  ['tap while decelerating: travel (pt)', (r) => r.tapToStop?.activated ? 'activated' : r.tapToStop?.travelPt, (r) => r.tapToStop?.verdict.stop, '0',
+  ['tap while decelerating: travel (pt)', (r) => r.tapToStop?.pastEnd ? 'past the end' : r.tapToStop?.activated ? 'activated' : r.tapToStop?.travelPt, (r) => r.tapToStop?.verdict.stop, '0',
     (r, e) => r.tapToStop.activated
       ? `a tap that stopped the gliding list also opened what it landed on, where UIKit only stops the list: a row that acts on pointerdown or a touch's start does this (act on press=); without one it is ${OWN(e)}`
       : `the list kept moving ${r.tapToStop.travelPt} pt after a finger landed on it: ${OWN(e)}`],

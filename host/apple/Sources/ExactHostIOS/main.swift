@@ -20,6 +20,7 @@ import UserNotifications
 #endif
 
 AgentLink.install()
+_ = ExactEnv.environment
 
 setvbuf(stdout, nil, _IOLBF, 0)
 let exact = ExactComposition.app

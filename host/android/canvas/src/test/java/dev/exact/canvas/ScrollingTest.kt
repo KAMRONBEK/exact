@@ -223,6 +223,7 @@ class ScrollingTest {
         val s = f.scroller()
         s.own = true
         s.pendX = 3f
+        f.view.deviceScale = 2f
         // The second landscape page moves to 411 points when the new range ends at 822.
         f.scrolling.told(intArrayOf(2f.toBits(), 1, 1, 1, 411f.toBits(), 0, 822f.toBits(), 0, 822f.toBits(), 0, 0, 0))
         assertEquals(822f, s.at(true), 0f)
@@ -491,5 +492,110 @@ class ScrollingTest {
         both.scrolling.told(intArrayOf(1f.toBits()))
         assertNull(bV.parent)
         assertNull(bH.parent)
+    }
+
+    @Test fun unclaimedPortFlagRefitsPortWithoutRequiringClaim() {
+        val f = Fixture(2)
+        f.down(); f.under(f.reply(0)); f.told(2); f.indicate()
+        val bar = requireNotNull(f.scroller().bar)
+        assertEquals(200, bar.height)
+        f.scrolling.told(intArrayOf(
+            1f.toBits(), 1, 2 or Scrolling.PORT_FLAG, 0, 0, 0, 0, 0, 500f.toBits(), 500f.toBits(), 0, 0,
+            0, 40f.toBits(), 200f.toBits(), 120f.toBits(),
+        ), 1L)
+        assertEquals(40f, f.scroller().port.top, 0f)
+        assertEquals(120, bar.height)
+        assertEquals(f.view.top + 40f, bar.translationY, 0f)
+    }
+
+    @Test fun untouchedOuterRevisionDoesNotHaltInnerFling() {
+        val f = Fixture(2)
+        val down = MotionEvent.obtain(0, 0, MotionEvent.ACTION_DOWN, 100f, 100f, 0)
+        f.scrolling.touch(down); down.recycle()
+        // Chain: inner (id=1) inside outer (id=2), both vertical
+        f.scrolling.under(f.scrolling.serial, intArrayOf(
+            0, 2, 0,
+            1, 2, 0, 0, 0, 500f.toBits(), 500f.toBits(), 0, 0, 200f.toBits(), 200f.toBits(),
+            2, 2, 0, 0, 0, 500f.toBits(), 500f.toBits(), 0, 0, 200f.toBits(), 200f.toBits(),
+        ))
+        val scrollers = Scrolling::class.java.getDeclaredField("scrollers").apply { isAccessible = true }.get(f.scrolling) as Map<*, *>
+        val inner = scrollers[1] as Scrolling.Scroller
+        val outer = scrollers[2] as Scrolling.Scroller
+        f.scrolling.told(intArrayOf(
+            1f.toBits(),
+            1, 2, 0, 0, 0, 0, 0, 500f.toBits(), 500f.toBits(), 0, 0,
+            2, 2, 0, 0, 0, 500f.toBits(), 500f.toBits(), 0, 0,
+        ))
+        Scrolling::class.java.getDeclaredField("active").apply { isAccessible = true }.set(f.scrolling, listOf(inner, outer))
+        @Suppress("UNCHECKED_CAST")
+        (Scrolling::class.java.getDeclaredField("held").apply { isAccessible = true }.get(f.scrolling) as MutableSet<Scrolling.Scroller>).add(inner)
+        val modeField = Scrolling::class.java.getDeclaredField("mode").apply { isAccessible = true }
+        modeField.setInt(f.scrolling, Scrolling.FLINGING)
+
+        // Outer revision bumps while only inner is held by the active fling: fling survives
+        f.scrolling.told(intArrayOf(
+            1f.toBits(),
+            1, 2, 0, 0, 0, 0, 0, 500f.toBits(), 500f.toBits(), 0, 0,
+            2, 2, 1, 0, 10f.toBits(), 0, 10f.toBits(), 500f.toBits(), 500f.toBits(), 0, 0,
+        ))
+        assertEquals(Scrolling.FLINGING, modeField.getInt(f.scrolling))
+
+        // Inner revision bumps: fling halts
+        f.scrolling.told(intArrayOf(
+            1f.toBits(),
+            1, 2, 1, 0, 20f.toBits(), 0, 20f.toBits(), 500f.toBits(), 500f.toBits(), 0, 0,
+            2, 2, 1, 0, 10f.toBits(), 0, 10f.toBits(), 500f.toBits(), 500f.toBits(), 0, 0,
+        ))
+        assertEquals(Scrolling.IDLE, modeField.getInt(f.scrolling))
+    }
+
+    @Test fun transformedScrollerIndicatorUsesAnimationMatrixAndClipsToViewportClip() {
+        val f = Fixture(2)
+        f.down(); f.under(f.reply(0)); f.told(2); f.indicate()
+        val bar = requireNotNull(f.scroller().bar)
+        assertNull(bar.animationMatrix)
+        assertFalse(bar.hasClip)
+
+        // skewX(45deg) about local (0, 0) placed at (20, 20), local size 100×200, clipped to [0, 0, 250, 250].
+        f.scrolling.told(intArrayOf(
+            1f.toBits(),
+            1, 2 or Scrolling.PORT_FLAG or Scrolling.TRANSFORM_FLAG, 0,
+            0, 0, 0, 0, 0, 500f.toBits(), 0, 0,
+            // bounding box port (x, y, w, h)
+            20f.toBits(), 20f.toBits(), 230f.toBits(), 200f.toBits(),
+            // TRANSFORM_WORDS: localW, localH, sx, kx, ox, ky, sy, oy, clipX, clipY, clipW, clipH
+            100f.toBits(), 200f.toBits(),
+            1f.toBits(), 1f.toBits(), 20f.toBits(),
+            0f.toBits(), 1f.toBits(), 20f.toBits(),
+            0f.toBits(), 0f.toBits(), 250f.toBits(), 250f.toBits(),
+        ), 1L)
+
+        // Bar uses local height (200) and places its strip along the sheared right edge via setAnimationMatrix.
+        assertEquals(200, bar.height)
+        assertEquals(200, bar.extentY)
+        assertEquals(0f, bar.translationX, 0f)
+        assertEquals(0f, bar.translationY, 0f)
+        val m = requireNotNull(bar.animationMatrix)
+        val edge = floatArrayOf(bar.width.toFloat(), 0f, bar.width.toFloat(), 200f)
+        m.mapPoints(edge)
+        // Local top-right (100, 0) -> (120, 20); bottom-right (100, 200) -> (320, 220).
+        assertEquals(120f, edge[0], 1e-3f)
+        assertEquals(20f, edge[1], 1e-3f)
+        assertEquals(320f, edge[2], 1e-3f)
+        assertEquals(220f, edge[3], 1e-3f)
+        assertTrue("viewport clip mapped into local clipPath", bar.hasClip)
+        assertFalse(bar.clipPath.isEmpty)
+
+        // Returning upright (statement without TRANSFORM_FLAG) clears animationMatrix and clipPath.
+        f.scrolling.told(intArrayOf(
+            1f.toBits(),
+            1, 2 or Scrolling.PORT_FLAG, 0,
+            0, 0, 0, 0, 0, 500f.toBits(), 0, 0,
+            20f.toBits(), 20f.toBits(), 100f.toBits(), 200f.toBits(),
+        ), 2L)
+        assertNull(bar.animationMatrix)
+        assertFalse(bar.hasClip)
+        assertEquals(20f + 100f - bar.width, bar.translationX, 1e-3f)
+        assertEquals(20f, bar.translationY, 1e-3f)
     }
 }

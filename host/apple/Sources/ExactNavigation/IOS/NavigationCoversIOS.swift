@@ -48,17 +48,17 @@ extension NavigationHost {
         let pass = siblings.passes
         // Each shown route's box where CSS lays it out, within its logical parent (UIKit holds a tab's route at its
         // container's origin, sized to the page, which leaves out the panel's place; a parent with no box of its
-        // own leaves the frame as it is), and where its view is drawn. Under the owner layout each is where the route's
-        // own placement puts it: its root lies past what its host clears, which this clearance grows (LLP 1123 D3), so
-        // a box measured with that clearance would grow it on every pass.
+        // own leaves the frame as it is), and where its view is drawn. Each is where the route's own placement puts it:
+        // its root lies past what its host clears, which this clearance grows (LLP 1123 D3), so a box measured with
+        // that clearance would grow it on every pass.
         let shown = primaryRoutes.filter { $0.viewIfLoaded?.window != nil && presenter.views[$0.node.id] === $0.node }
         let routes = shown.map { c in
             let parent = logicalParent(of: c.node) ?? root
-            let frame = parent.container.convert(presenter.owners.placed(c.node.id, laid: c.node.frame), to: root)
-            let within = frame.intersection(parent.convert(parent.bounds, to: root))
+            let frame = parent.container.convert(presenter.owners.placed(c.node.id, laid: c.node.placedFrame), to: root)
+            let within = frame.intersection(parent.convert(parent.laidOutBox, to: root))
             return within.isEmpty ? frame : within
         }.filter { !$0.isEmpty }
-        let drawn = shown.map { $0.node.convert(presenter.owners.placed($0.node.id, laid: $0.node.bounds), to: root) }.filter { !$0.isEmpty }
+        let drawn = shown.map { $0.node.convert(presenter.owners.placed($0.node.id, laid: $0.node.laidOutBox), to: root) }.filter { !$0.isEmpty }
         var owned = Set(tabPanels + (tablistAppearanceNone ? [] : [adoptedTablist].compactMap { $0 }))
         if let footer = sidebarFooter() { owned.insert(footer.id) }
         #if os(iOS)
@@ -154,7 +154,7 @@ extension NavigationHost {
     /// it is (LLP 1123 D1).
     func unsafeEdges(of node: NodeView) -> HostCover.Edges? {
         guard wantsWholeView, presenter.viewportFit != "cover", let view = presenter.session?.view, view.window != nil else { return nil }
-        let rect = node.convert(node.bounds, to: view).intersection(view.bounds)
+        let rect = node.convert(node.laidOutBox, to: view).intersection(view.bounds)
         guard !rect.isNull, !rect.isEmpty else { return nil }
         let safe = view.bounds.inset(by: view.safeAreaInsets)
         let edges = HostCover.Edges(top: max(0, min(rect.height, safe.minY - rect.minY)), right: max(0, min(rect.width, rect.maxX - safe.maxX)),
@@ -175,30 +175,6 @@ extension NavigationHost {
                             right: box.minX >= end - 0.5 ? max(0, area.maxX - end) : 0)
     }
 
-    /// What a route's padding clears of its controller's safe area (`safe`),
-    /// its local inset on each edge it executes (LLP 1123 D3): the kernel
-    /// adds it to the route's authored padding, or credits a padding that
-    /// reads the inset, and turns off an edge the route opts out of (D4).
-    /// The top is a collapsing title's scroller's when it has one; the sides
-    /// and the bottom only while the containers take the whole view
-    /// (`whole`) or the page covers it (`covered`, `viewport-fit="cover"`),
-    /// and the bottom only as far as the route reaches it.
-    /// What of its controller's safe area (`safe`) a route's box (`box`, within its view's `bounds`) leaves to cover:
-    /// a route offset in its block, past a box beside or above it (`clearBesideRoutes`), already clears the part of
-    /// each of those edges' insets its box reaches
-    static func routeSafe(_ safe: UIEdgeInsets, box: CGRect, in bounds: CGRect) -> UIEdgeInsets {
-        UIEdgeInsets(top: max(0, safe.top - max(0, box.minY - bounds.minY)), left: max(0, safe.left - max(0, box.minX - bounds.minX)),
-                     bottom: safe.bottom, right: max(0, safe.right - max(0, bounds.maxX - box.maxX)))
-    }
-
-    static func routeEdges(safe: UIEdgeInsets, whole: Bool, covered: Bool = false, collapses: Bool, reached: CGFloat) -> HostCover.Edges {
-        let edges = whole || covered
-        return .init(top: collapses ? 0 : max(0, safe.top),
-                     right: edges ? max(0, safe.right) : 0,
-                     bottom: edges ? max(0, min(safe.bottom, reached)) : 0,
-                     left: edges ? max(0, safe.left) : 0)
-    }
-
     /// What covers `node` but for `kept`, which stays in the page: the node
     /// itself, or, where it holds any of `kept`, each part of it that holds
     /// none (host/painted/src/bars.rs `covered`).
@@ -212,22 +188,11 @@ extension NavigationHost {
     /// Whether the scroller rests at its top under the bar as UIKit lays it out now: nothing moving it (the reader, a
     /// deceleration, an animation) and no refresh holding it open.
     static func restsAtTop(_ sv: UIScrollView) -> Bool {
-        guard !sv.isTracking, !sv.isDragging, !sv.isDecelerating else { return false }
+        guard !sv.scrollsItself else { return false }
         #if os(iOS)
         if sv.refreshControl?.isRefreshing == true { return false }
         #endif
-        if #available(iOS 17.4, tvOS 17.4, *), sv.isScrollAnimating { return false }
         return abs(sv.contentOffset.y + sv.adjustedContentInset.top) < 0.5
-    }
-
-    /// Whether `sv` is pulled past where its title's inset rests (`origin`),
-    /// as to refresh. UIKit grows the scroller's safe area with the pull, and
-    /// with the refresh control's room while it shows, and gives it back as
-    /// the list returns: neither is the bar's inset, where CSS scrollTop 0
-    /// rests, and a hand-built list lays out nothing for it. Reported, each
-    /// frame of a pull laid the page out again.
-    static func stretched(_ sv: UIScrollView, origin: CGFloat) -> Bool {
-        origin > 0 && sv.contentOffset.y < -origin - 0.5
     }
 
     /// The coordinator of a stack push or pop that moves `c`, if one is running.
@@ -271,8 +236,8 @@ extension NavigationHost {
     func barSettlement(for c: RouteController, in nav: UINavigationController?, departing: Bool) -> (search: Bool, barAbove: Bool, settled: Bool) {
         let search = searching(c)
         let barAbove = nav.map { c.parent is PlainTab ? !$0.isNavigationBarHidden : routeShowsBar(c, in: $0) } ?? false
-        // Nested in a split's list column, the detail's routes are under that column's bar (LLP 1127 §1, item 2)
-        let barNav = split.flatMap { $0.nested && nav === $0.detail ? $0.list : nil } ?? nav
+        // Nested in a split's list column, a pushed column's routes are under that column's bar (LLP 1127 §1, item 2)
+        let barNav = split.flatMap { $0.isNested(nav) ? $0.list : nil } ?? nav
         // A departing route holds its settled cover through the stack transition: sliding it
         // away clears its side safe area (e.g. an open iPhone Duo's vertical bar) mid-swipe (#1942).
         let settled = !c.safeAreaNeedsLayout && c.surface.window != nil && !departing && (search || (barNav?.isNavigationBarHidden ?? true) != barAbove)
@@ -291,29 +256,9 @@ extension NavigationHost {
         }
     }
 
-    /// Flushes pending UIKit layout along `node`'s ancestor chain inside `route` so
-    /// `scrollView.safeAreaInsets` matches the current frame before `reportCovers`
-    /// reads it, without reentrantly firing `coversChanged()`.
-    private func flushSafeArea(of node: NodeView, in route: NodeView) {
-        let held = coversPending
-        coversPending = true
-        defer { coversPending = held }
-        var chain: [UIView] = []
-        var at: UIView? = node.scrollView ?? node
-        while let v = at, v !== route {
-            chain.append(v)
-            at = v.superview
-        }
-        guard at === route else { node.layoutIfNeeded(); node.scrollView?.layoutIfNeeded(); return }
-        if route.layer.needsLayout() { chain.append(route) }
-        for v in chain.reversed() { v.layoutIfNeeded() }
-    }
-
-    /// What Exact's containers cover of each route — its controller's safe
-    /// area past the insets the kernel already has as `env()`: a shown bar's
-    /// top, and every edge while the containers take the whole view for a
-    /// page that did not ask to cover it — and the header a bar replaces,
-    /// reported when they change, after the batch being applied.
+    /// What Exact's containers cover of the page — the header a bar replaces, the tablist the tab bar takes, a row above
+    /// the routes, a hidden sidebar footer or pane — reported when it changes, after the batch being applied. A route's
+    /// safe area is its owner's (LLP 1123 D2), not a cover.
     func reportCovers() {
         // Report what UIKit settles, once it has changed its tabs (`whileTabsChange`)
         if let tabs = tabController as? TabController {
@@ -328,176 +273,14 @@ extension NavigationHost {
         var changes: [(UInt32, HostCover?)] = []
         var wanted: [UInt32: HostCover] = [:]
         if let hiddenSidebarFooter { wanted[hiddenSidebarFooter.id] = .whole }
+        for id in syncRowDisclosures().ids { wanted[id] = .whole }
         #if os(iOS)
         wanted.merge(dialogBarCovers) { a, _ in a }
         #endif
-        var extras: [ObjectIdentifier: ClearanceInset] = [:]
-        var startingProbes: [RouteController] = []
-        let ownerLayout = presenter.session?.ownerLayout == true
+        // A lifted header takes no room, on a stack yet or not (`coverLifted`). No cover pads a route or insets its
+        // scrollers: its content root clears its band, and D14's writer insets its scrollers (LLP 1123, the insets model)
         for c in controllers.values where presenter.views[c.node.id] === c.node {
-            // A lifted header takes no room, on a stack yet or not (`coverLifted`).
             for node in c.coveredBarNodes { wanted[node.id] = NavigationHost.cover(of: node, in: c) }
-            // Include the departing route until UIKit finishes its transition
-            let departing = isDeparting(c)
-            let nav = c.navigationController ?? (departing ? c.lastStack : nil)
-            let stacked = c.stack?.stackRoutes.contains(c) == true || departing
-            // A cancelled swipe's source leaves the stack for a moment before UIKit puts it back: while it shows,
-            // its last covers stand (dropped, its content jumped under the bar).
-            guard stacked else {
-                if c.surface.window != nil { for id in [c.node, c.collapseScroll, c.edgeScroll].compactMap({ $0?.id }) { wanted[id] = covers[id] } }
-                continue
-            }
-            // Under the owner layout the route's content root clears its band, and D14's writer insets its scrollers
-            // (LLP 1123, the amendment of 2026-11-29, "the insets model"): no cover pads the route or insets them
-            if ownerLayout { continue }
-            // A presented route's controller takes its sheet's whole view, and
-            // the document's insets (`env()`) are not the sheet's: its route is
-            // covered for its own safe area whatever the document's fit (LLP
-            // 1123 D2; its own clearance and credit are stage 2's)
-            let presented = isPresented(nav)
-            let covered = wantsWholeView && presenter.viewportFit == "cover"
-            let whole = presented || (wantsWholeView && !covered)
-            let shows = nav.map(barShows) ?? !ExactEnv.authoredChrome
-            guard shows || whole || covered else { continue }
-            let edges: HostCover.Edges?
-            // A collapsing title's scroller goes under the bar, which insets it;
-            // its expanded inset is where CSS scrollTop 0 rests.
-            // While the bar is not as the route wants it (mid-transition to or
-            // from a route without one, §9.10), or the route is not in a window
-            // (a tab UIKit has yet to show), its last cover stands.
-            // An active search's bar is UIKit's: the content follows it, as
-            // UIKit's own does, but a title's insets are not sampled.
-            // A plain tab's route has no bar of its own: More's shows above it
-            // under More, and none on the tab bar.
-            let (search, barAbove, settled) = barSettlement(for: c, in: nav, departing: departing)
-            // A route showing no bar has no title: its inset is the status bar's, none in landscape (LLP 1130 D3).
-            let barless = !barAbove
-            let topPeers = arrangementScrollers(in: c, top: true), bottomPeers = arrangementScrollers(in: c, top: false)
-            if settled, !search, let node = c.collapseScroll, let sv = c.collapseScrollView, sv === node.scrollView, sv.adjustedContentInset.top > 0 || barless {
-                let inset = sv.adjustedContentInset.top
-                if c.insetsBarless != barless { c.insetsBarless = barless; node.scrollOrigin = 0 }
-                // tvOS has no large titles: every title is inline.
-                #if os(tvOS)
-                let inline = true
-                #else
-                let inline = c.navigationItem.largeTitleDisplayMode != .always || barless
-                #endif
-                if nav?.transitionCoordinator == nil, Self.restsAtTop(sv) {
-                    // A bar's inset, where CSS `scrollTop` 0 lays its content out: the one its scroller has at
-                    // rest at its top, the latest such, larger or smaller (UIKit lays the bar out anew at launch, on a
-                    // fold, as a filter moves into it, and a widest kept from before held the layout to a bar that
-                    // was gone). Before it first rests there, the one it has.
-                    node.scrollOrigin = inset
-                } else if Self.stretched(sv, origin: node.scrollOrigin) {
-                    // Pulled past its top, as to refresh: no title's inset.
-                } else if inline || node.scrollOrigin == 0 && nav?.transitionCoordinator == nil {
-                    // An inline title does not collapse: its inset is the one it has.
-                    node.scrollOrigin = inset
-                }
-            }
-            if settled {
-                var surfaceSafe = c.surface.safeAreaInsets
-                if c.inPresentation, stackTransition(for: c) == nil, let landing = Self.landingSafeArea(c) {
-                    surfaceSafe = UIEdgeInsets(
-                        top: max(surfaceSafe.top, landing.top),
-                        left: landing.left,
-                        bottom: max(surfaceSafe.bottom, landing.bottom),
-                        right: landing.right
-                    )
-                }
-                let safe = Self.routeSafe(surfaceSafe, box: c.node.convert(c.node.bounds, to: c.surface), in: c.surface.bounds)
-                // The route's end with its page unscrolled: scrolling moves the route, not the bars.
-                // A route the keyboard shortens can end above the bars, with no bottom cover.
-                let end = c.node.convert(c.node.bounds, to: c.contentMount).maxY + (c.contentViewport?.frame.minY ?? 0)
-                let reached = end - (c.surface.bounds.maxY - safe.bottom)
-                // A transparent bar covers nothing of the route's top, scroller or not: the content starts under it.
-                let measured = Self.routeEdges(safe: safe, whole: whole, covered: covered,
-                                               collapses: c.collapseScroll != nil || !topPeers.isEmpty || !c.ridingBars.isEmpty || RouteGeometry.insetsNoTop(c.node),
-                                               reached: reached)
-                // Measurements can feed the frame that produced them. Snap before comparing covers.
-                let scale = c.surface.traitCollection.displayScale
-                var measuredEdges = HostCover.Edges(top: PixelGrid.round(measured.top, scale: scale), right: PixelGrid.round(measured.right, scale: scale),
-                                                    bottom: PixelGrid.round(measured.bottom, scale: scale), left: PixelGrid.round(measured.left, scale: scale))
-                // Keep the potential cover for discovery: restoring clearance can pad
-                // the route before its bottom scroller is selected again.
-                c.bottomClearance = measuredEdges.bottom
-                if applyBottomEdgeProbe(for: c, edges: &measuredEdges, presented: presented) { startingProbes.append(c) }
-                edges = measuredEdges
-                if let node = c.collapseScroll, node !== c.edgeScroll, !c.bottomEdge.isProbing,
-                   !RouteGeometry.insetsNoTop(c.node),
-                   !topPeers.contains(where: { $0 === node }), !bottomPeers.contains(where: { $0 === node }),
-                   RouteGeometry.clearanceOff(c.node) & 4 != 0 || !(covered && !presented && c.tabBarController != nil) {
-                    flushSafeArea(of: node, in: c.node)
-                }
-                if let node = c.collapseScroll, let sv = node.scrollView, !RouteGeometry.insetsNoTop(c.node) {
-                    let top = clearanceExtra(c, scroller: node, top: true)
-                    extras[ObjectIdentifier(sv), default: ClearanceInset(scroll: sv)].top = top
-                }
-                if let node = c.edgeScroll ?? c.collapseScroll, let sv = node.scrollView,
-                   node === c.edgeScroll || RouteGeometry.clearanceOff(c.node) & 4 != 0 && !RouteGeometry.insetsNoTop(c.node) {
-                    let bottom = clearanceExtra(c, scroller: node, top: false)
-                    let id = ObjectIdentifier(sv)
-                    extras[id, default: ClearanceInset(scroll: sv)].bottom = bottom
-                    if node === c.edgeScroll && sv.contentInsetAdjustmentBehavior == .never {
-                        extras[id]?.unadjustedBottom = node.safeAreaInsets.bottom
-                    }
-                }
-            } else if case .edges(let e)? = covers[c.node.id] {
-                edges = e
-            } else { edges = nil }
-            // Unsettled, the scrollers keep the clearance they hold, as the route its cover.
-            for sv in [c.collapseScrollView, c.edgeScroll?.scrollView].compactMap({ $0 }) where !settled {
-                if var held = clearance[ObjectIdentifier(sv)] {
-                    if sv.contentInsetAdjustmentBehavior != .never { held.unadjustedBottom = 0 }
-                    extras[ObjectIdentifier(sv)] = held
-                }
-            }
-            // A scroller UIKit insets lays its content out between those
-            // insets (LLP 1116.000 D1.2): content that fills its height rests
-            // under the bar and above the home indicator, and scrolling
-            // content still passes under both. A large title's inset is the
-            // one it last had at rest at its top (CSS scrollTop 0).
-            var insetNodes = [c.collapseScroll, c.edgeScroll].compactMap { $0 }
-            for peer in topPeers + bottomPeers where !insetNodes.contains(where: { $0 === peer }) { insetNodes.append(peer) }
-            for node in insetNodes where wanted[node.id] != .whole && wanted[node.id] != .bar && node.scrollView != nil {
-                if settled, let safe = node.scrollView?.safeAreaInsets {
-                    // The bottom edge's scroller takes the route's bottom
-                    // clearance, which the route then pads nothing of
-                    // (`scroller_insets_bottom`) and still moves an
-                    // absolutely positioned footer past. Its own safe area
-                    // holds none while that padding ends it above the bars:
-                    // read alone, it would leave it there for good.
-                    let peerTop = topPeers.contains { $0 === node }, peerBottom = bottomPeers.contains { $0 === node }
-                    let reach = node === c.edgeScroll || peerBottom ? c.bottomClearance : 0
-                    let ownsTop = node === c.collapseScroll || peerTop
-                    #if os(iOS)
-                    if peerTop, let scroll = node.scrollView {
-                        if c.navigationItem.largeTitleDisplayMode != .always || node.scrollOrigin == 0 || Self.restsAtTop(scroll) {
-                            node.scrollOrigin = scroll.adjustedContentInset.top
-                        }
-                    }
-                    #endif
-                    // A band's part of the safe area is a UI inset over control bars, not layout (LLP 1131 D2).
-                    let title = ownsTop ? node.scrollOrigin : 0
-                    let stretched = title > 0 && node.scrollView.map { Self.stretched($0, origin: title) } == true
-                    // A route's top opt-out holds for its bottom-only scroller as for its title's
-                    let noTop = (node === c.collapseScroll || node === c.edgeScroll) && RouteGeometry.insetsNoTop(c.node)
-                    let top = noTop ? 0 : max(0, max(stretched ? min(safe.top, title) : safe.top, title) - node.pageBand.top)
-                    // Only the scroller whose clearance takes back UIKit's inset loses it in layout.
-                    let back = min(0, node.scrollView.flatMap { extras[ObjectIdentifier($0)]?.bottom } ?? 0)
-                    let bottomOff = RouteGeometry.clearanceOff(c.node) & 4 != 0
-                    // A cover page's route that keeps its bottom clearance (its title scroller does not hold the
-                    // bottom edge) pads it, and the scroller takes none: its safe area can still hold a tab bar
-                    // that went away until UIKit lays it out again. An arranged top-only peer also owns no bottom
-                    // edge and must not leak its scroll view's safe area into the kernel's bottom-inset walk.
-                    let keepsBottom = node !== c.edgeScroll && !peerBottom
-                        && (peerTop || (!bottomOff && covered && !presented && c.tabBarController != nil))
-                    let bottom = c.bottomEdge.isProbing || keepsBottom || (noTop && node !== c.edgeScroll) ? 0 : max(0, max(safe.bottom, bottomOff ? 0 : reach) + back - node.pageBand.bottom)
-                    if top > 0 || bottom > 0 { wanted[node.id] = .inset(top: top, bottom: bottom) }
-                } else if case .inset? = covers[node.id] { wanted[node.id] = covers[node.id] }
-            }
-            guard let edges else { continue }
-            if edges != .init(top: 0, right: 0, bottom: 0, left: 0) { wanted[c.node.id] = .edges(edges) }
         }
         // The tablist whose place the tab bar takes takes no room, or, with a row written between the
         // panels and it, that of what UIKit keeps at the bottom (`barRoom`). One that holds the root's panels keeps
@@ -518,7 +301,6 @@ extension NavigationHost {
         }
         // Clear a row above the routes, over the container, of them too: its content would show under the status bar
         for node in above { if let edges = unsafeEdges(of: node) { wanted[node.id] = .edges(edges) } }
-        applyClearance(extras)
         #if os(iOS)
         if #available(iOS 27.1, *) {
             // Keep the cover of a pane UIKit hid since the arrangement's last pass, as it owns no edge, until the next pass
@@ -529,16 +311,11 @@ extension NavigationHost {
         for (id, cover) in wanted where covers[id] != cover { changes.append((id, cover)) }
         for id in covers.keys where wanted[id] == nil && presenter.uncovers(id) { changes.append((id, nil)) }
         covers = wanted
-        let locals = reportLocalInsets()
-        guard !changes.isEmpty || locals else {
-            for c in startingProbes { c.bottomEdge.probe = coversAnswerOwed ? .waiting(coversReported) : .idle }
-            return writeCarriedScrollsWhenAnswered()
-        }
+        guard !changes.isEmpty else { return writeCarriedScrollsWhenAnswered() }
         // A scroller's least content height is the port its cover leaves
         // (`scrollFloor`); the kernel sends no new content size when only that changed.
         for (id, _) in changes { presenter.views[id]?.fitScroll() }
         countReport()
-        for c in startingProbes { c.bottomEdge.probe = .waiting(coversReported) }
         // Under Q3 (c) a cold launch's first frame runs no app code: a hatch
         // that changes a bar the plan already showed moves the content once.
         if replayingHatches, changes.contains(where: { presenter.views[$0.0]?.props["navigationKey"] != nil }) {
@@ -599,7 +376,7 @@ extension NavigationHost {
         }
     }
 
-    /// Count a report that changed the covers or the local insets, in the chain of the work making it
+    /// Count a report that changed the covers, in the chain of the work making it
     /// (`ExactSession.coversCause`), or in a new one. Reports told together are told in the chain with more passes left,
     /// so a change no answer causes keeps its own eight. A report in a spent chain is not counted: no delivery tells it in
     /// that chain, so no carried position waits for its answer (`coversAnswerOwed`).
@@ -609,12 +386,11 @@ extension NavigationHost {
         if !chain.spent { coversReported += 1 }
     }
 
-    /// Deliver the covers and local insets not yet told, in their chain, unless it is spent. Every pass is one of its
+    /// Deliver the covers not yet told, in their chain, unless it is spent. Every pass is one of its
     /// chain's eight, and the runtime's answers and the write and the sync that close it run in the chain, so what they
     /// report is told in that chain.
     private func deliverCoversOnce() {
-        let views = presenter.views
-        let untold = !untoldCovers().isEmpty || localInsets.changed(live: { views[$0] != nil })
+        let untold = !untoldCovers().isEmpty
         let chain = untoldChain ?? CoversChain(), spent = chain.spent
         // A spent chain keeps what it left untold, so a delivery asked again tells nothing in it
         if untold, spent { presenter.session?.log("Navigation covers did not settle in 8 passes; what the last changed is told with the next change no answer causes") }
@@ -625,10 +401,7 @@ extension NavigationHost {
         let inChain = { (work: () -> Void) in if let session = self.presenter.session { session.inCoversChain(chain, work) } else { work() } }
         inChain {
             if untold, !spent {
-                presenter.session?.localInsets(localInsets.take { views[$0] != nil })
-                // Read the covers once the local insets are told, so covers their answer changes at once, as it does
-                // when no work waits, go out in this pass. A report that answer makes stays owed, and the next pass
-                // answers it, telling what is still untold, local insets among it, or nothing.
+                // A report the answer makes stays owed, and the next pass answers it, telling what is still untold
                 let changes = untoldCovers()
                 delivered = covers
                 if !changes.isEmpty { presenter.onCovers?(changes) }
@@ -658,145 +431,25 @@ extension NavigationHost {
     }
 
     /// Write the positions Exact carried across a change of its own (`Presenter.writeCarriedScrolls`) once every report
-    /// that changed the covers or local insets is answered, so each lands in the layout it is for. A delivery passes
-    /// the last report it told (`report`): the session runs this after the runtime's answer to it, which answers it,
-    /// and a reset cancels both, which makes it moot. A call for covers and local insets that changed nothing passes
-    /// none and answers nothing. While a report is unanswered a batch's restore leaves the positions
-    /// (`coversAnswerOwed`), a fill's among them; inside a batch with none unanswered, the batch's restore writes them.
+    /// that changed the covers is answered, so each lands in the layout it is for. A delivery passes the last report it
+    /// told (`report`): the session runs this after the runtime's answer to it, which answers it, and a reset cancels
+    /// both, which makes it moot. A call for covers that changed nothing passes none and answers nothing. While a report
+    /// is unanswered a batch's restore leaves the positions (`coversAnswerOwed`), a fill's among them; inside a batch
+    /// with none unanswered, the batch's restore writes them.
     func writeCarriedScrollsWhenAnswered(through report: Int? = nil) {
         let answered = { [weak self, weak presenter = livePresenter] in
             guard let self, let presenter, let report else { return }
             coversAnswered = max(coversAnswered, report)
-            // The boxes now come from the covers held: a side kept while they did not is read again
-            if !coversAnswerOwed { presenter.releaseHeldSides() }
         }
         let write = { [weak self, weak presenter = livePresenter] in
             answered()
             guard let self, let presenter, !coversAnswerOwed, !presenter.applying else { return }
-            if finishBottomEdgeProbes() { return }
             presenter.writeCarriedScrolls()
         }
         // Covers that changed nothing, with no answer owed, have nothing to wait for: written now, before work waiting
         // in the session can scroll the scroller
         guard let session = presenter.session, report != nil || coversAnswerOwed else { return write() }
         session.whenIdle(bound: true, write, cancelled: answered)
-    }
-
-    /// The safe area `c.surface` will have where a presentation still running lands
-    /// (`UIPresentationController.frameOfPresentedViewInContainerView`). During presentation
-    /// UIKit reports transitional values: a full-screen route sliding up from off-screen reads 0
-    /// at the top until it moves into place, a full-screen route with a navigation bar can report
-    /// the bar alone before the status bar propagates, and a sheet on the iPhone Duo reads 8 points
-    /// wider on the button-strip side. Preserves `additionalSafeAreaInsets` owned by controllers in
-    /// the presented hierarchy.
-    static func landingSafeArea(_ c: RouteController) -> UIEdgeInsets? {
-        // UIKit floors each child controller at its inherited safe area, so a negative
-        // `additionalSafeAreaInsets` on `c` can offset its own navigation bar height
-        // down to the inherited floor, while never subtracting an ancestor's inset
-        // (LLP 1123, "Floored bar"). Ancestor additions project into `c.surface`
-        // (for `navigationExtendedLayout="none"`, `c.surface` starts below the bar).
-        var top: UIViewController = c
-        var ancestor = UIEdgeInsets.zero
-        while let parent = top.parent {
-            top = parent
-            ancestor.top += max(0, top.additionalSafeAreaInsets.top)
-            ancestor.left += max(0, top.additionalSafeAreaInsets.left)
-            ancestor.bottom += max(0, top.additionalSafeAreaInsets.bottom)
-            ancestor.right += max(0, top.additionalSafeAreaInsets.right)
-        }
-        guard top.isBeingPresented, let sheet = top.presentationController, let container = sheet.containerView else { return nil }
-        let landed = sheet.frameOfPresentedViewInContainerView
-        guard !landed.isEmpty else { return nil }
-        let bounds = top.view.bounds
-        let surface = c.surface.bounds.isEmpty ? bounds : c.surface.convert(c.surface.bounds, to: top.view)
-        let safe = container.safeAreaInsets
-        var barTop: CGFloat = 0
-        if let nav = c.navigationController, !nav.isNavigationBarHidden, !nav.navigationBar.isHidden,
-           c.edgesForExtendedLayout.contains(.top) {
-            barTop = max(0, nav.navigationBar.bounds.height)
-        }
-        let inheritedTop = max(0, max(0, safe.top - landed.minY) + ancestor.top - max(0, surface.minY))
-        let withBarTop = max(0, max(0, safe.top - landed.minY) + ancestor.top + barTop - max(0, surface.minY))
-        let leftFromContainer = max(0, safe.left - landed.minX) + ancestor.left
-        let bottomFromContainer = max(0, safe.bottom - (container.bounds.maxY - landed.maxY)) + ancestor.bottom
-        let rightFromContainer = max(0, safe.right - (container.bounds.maxX - landed.maxX)) + ancestor.right
-        return UIEdgeInsets(
-            top: max(inheritedTop, withBarTop + c.additionalSafeAreaInsets.top),
-            left: max(0, leftFromContainer - max(0, surface.minX)) + max(0, c.additionalSafeAreaInsets.left),
-            bottom: max(0, bottomFromContainer - max(0, bounds.maxY - surface.maxY)) + max(0, c.additionalSafeAreaInsets.bottom),
-            right: max(0, rightFromContainer - max(0, bounds.maxX - surface.maxX)) + max(0, c.additionalSafeAreaInsets.right)
-        )
-    }
-
-    /// @ref LLP 1123 D9 — each route's own safe area, which its content reads as
-    /// `var(--exact-safe-area-inset-*)`: its controller's view's, the bars, the
-    /// status bar and the home indicator in it, on the sides only as far as the
-    /// route's box reaches them, as its covers are. A route out of a window keeps
-    /// the last it had, UIKit's zero there being no measurement, and so does one
-    /// while its stack's transition or modal dismissal runs, as its cover does,
-    /// except for sides while a route returns in a pop (`RouteController.appearing`),
-    /// and a route whose modal presentation is running (`RouteController.inPresentation`),
-    /// which reads its landed safe area (`landingSafeArea`) from frame 0 and adopts
-    /// bar insets as UIKit lays them out. And the session root's while the containers
-    /// take the whole view, where `env()` is 0 but the screen's insets are not.
-    /// Whether any changed.
-    func reportLocalInsets() -> Bool {
-        var wanted: [UInt32?: [CGFloat]] = [:], borrowed: Set<UInt32> = []
-        for c in controllers.values where presenter.views[c.node.id] === c.node {
-            // What UIKit last gave the route: nothing while it holds insets it borrowed arriving (`arrivingInsets`)
-            let last = localInsets.borrowed.contains(c.node.id) ? nil : localInsets.wanted[c.node.id]
-            let stack = stackTransition(for: c)
-            let moving = stack != nil || c.navigationController?.transitionCoordinator != nil
-            let presenting = c.inPresentation && stack == nil
-            let view = c.surface
-            guard view.window != nil, c.node.window != nil, !c.safeAreaNeedsLayout, last == nil || !moving || c.appearing || presenting else {
-                // A route written to a stack UIKit has yet to place it in borrows the insets of the route that stack
-                // shows, the safe area UIKit gives it there (`RouteController.arriving`): its content lays out where
-                // it will rest, and UIKit's first measure once it places the route changes nothing
-                if last == nil, view.window == nil, let insets = arrivingInsets(c) {
-                    wanted[c.node.id] = insets
-                    borrowed.insert(c.node.id)
-                } else {
-                    wanted[c.node.id] = localInsets.wanted[c.node.id]
-                    if localInsets.borrowed.contains(c.node.id) { borrowed.insert(c.node.id) }
-                }
-                continue
-            }
-            let box = c.node.convert(c.node.bounds, to: view)
-            var safe = view.safeAreaInsets
-            if (last == nil || c.appearing || presenting), let landing = Self.landingSafeArea(c) {
-                safe = UIEdgeInsets(
-                    top: max(safe.top, landing.top),
-                    left: landing.left,
-                    bottom: max(safe.bottom, landing.bottom),
-                    right: landing.right
-                )
-            }
-            let sides = (left: max(0, safe.left - max(0, box.minX)), right: max(0, safe.right - max(0, view.bounds.maxX - box.maxX)))
-            // An appearing pop destination takes its sides afresh while the transition runs and keeps its top and
-            // bottom, which the bars' own transition moves, until it ends. A presenting modal takes its landed insets
-            // from frame 0 and tracks any bar height UIKit adds during presentation setup.
-            if let last, moving, !presenting { wanted[c.node.id] = [last[0], sides.right, last[2], sides.left] }
-            else { wanted[c.node.id] = [safe.top, sides.right, safe.bottom, sides.left] }
-        }
-        if wantsWholeView, let view = presenter.session?.view, view.window != nil {
-            // The agent's explicit size is drawn inside the view's safe area
-            let safe = ExactView.agentSize == nil ? view.safeAreaInsets : .zero
-            wanted[nil] = [safe.top, safe.right, safe.bottom, safe.left]
-        }
-        defer { localInsets.wanted = wanted; localInsets.borrowed = borrowed }
-        return localInsets.wanted != wanted
-    }
-
-    /// The local insets of the route shown in the stack `route` is written to (`RouteController.arriving`).
-    private func arrivingInsets(_ route: RouteController) -> [CGFloat]? {
-        guard let shown = route.arriving?.stackRoutes.last as? RouteController, shown !== route else { return nil }
-        return localInsets.wanted[shown.node.id]
-    }
-
-    func padsTop(_ route: RouteController) -> Bool {
-        guard case .edges(let edges)? = covers[route.node.id] else { return false }
-        return edges.top > 0.5 && route.collapseScroll == nil
     }
 
     // MARK: The development check (LLP 1075.003 §3.5)
@@ -849,8 +502,8 @@ extension NavigationHost {
         // no hatch, so the `hatched` guard skips it
         for nav in allNavigations {
             guard let stack = stacks[ObjectIdentifier(nav)], stack.hatched else { continue }
-            // Nested, a split's detail column's bar is UIKit's to hide
-            if nav.transitionCoordinator == nil, split.map({ !$0.nested || nav !== $0.detail }) ?? true, !searching(nav.topViewController as? RouteController), nav.isNavigationBarHidden == topShowsBar(nav) { say("navigation \(stack.label)", "navigation bar visibility") }
+            // Nested, a split's pushed column's bar is UIKit's to hide
+            if nav.transitionCoordinator == nil, split.map({ !$0.isNested(nav) }) ?? true, !searching(nav.topViewController as? RouteController), nav.isNavigationBarHidden == topShowsBar(nav) { say("navigation \(stack.label)", "navigation bar visibility") }
             #if !os(tvOS)
             if let pop = nav.interactivePopGestureRecognizer, pop.delegate !== self { say("navigation \(stack.label)", "the pop gesture's delegate") }
             if #available(iOS 26.0, tvOS 26.0, *), let pop = nav.interactiveContentPopGestureRecognizer, pop.delegate !== self {
@@ -861,22 +514,24 @@ extension NavigationHost {
         for c in controllers.values where c.hatched && presenter.views[c.node.id] === c.node {
             if c.navigationController != nil, c.isViewLoaded, c.node.superview !== c.contentMount { say("route \(c.key)", "view") }
             guard let node = c.ownedScroll, let scroll = node.scrollView else { continue }
-            for property in RouteGeometry.ownedChanges(scroll, of: node, insetByUIKit: insetByUIKit(node)) { say("route \(c.key)", property) }
+            for property in RouteGeometry.ownedChanges(scroll, of: node) { say("route \(c.key)", property) }
         }
     }
 
     /// The tabs and their controllers Exact made with its container, hooked
-    /// or not (LLP 1075.003 §3.7): Exact never replaces a tab's controller,
-    /// and makes a container's `UITab`s again only when an app's
-    /// `tabContainer` took their stacks and returned no container
+    /// or not (LLP 1075.003 §3.7): Exact never replaces a tab's controller
+    /// except when an externally retained `UITab` still pins the old controller
+    /// during `replayTabs`, `installTabs`, or `DrawnTabContainer` decline recovery (`unpinSingleStack`), and
+    /// rebuilds a container's `UITab`s only when `replayTabs` releases them for
+    /// `tabContainer` and restores them after a declined handoff
     /// (`restoreBuiltTabs`). They are compared as members, since More's Edit
     /// reorders them as UIKit lets a person do. A container built from
     /// `UITab`s holds them in its `tabs`, and its `viewControllers` reads nil,
     /// so it is compared by its tabs. One built from controllers is compared
     /// by its `viewControllers`, which reads nil once the app sets `tabs` on it.
     private func checkTabs() {
-        // Skip during a sync, which can set `builtTabs` before the container's tabs: the next batch checks them
-        guard !syncing, let tabs = tabController, tabOwner === tabs else { return }
+        // Skip during a sync or transient `UITab` handoff detach: the next batch checks them once settled.
+        guard !syncing, tabHandoff.detachedBuiltSearch == nil, let tabs = tabController, tabOwner === tabs else { return }
         // Skip within UIKit's change of its tabs, where it can list the moving tab twice
         if let changing = tabs as? TabController, changing.changes > 0 || changing.ends > 0 { return }
         // Compare by identity as sets: Exact's are distinct, so equal counts and equal sets are the same members
@@ -913,10 +568,11 @@ extension RouteController {
     /// the next turn, after UIKit's layout, as a title that turns large
     /// again in place is (`restAtTop`).
     func reopenTitle() {
-        guard collapseScroll != nil, let host, let sv = host.contentScrollView(of: self), !sv.isTracking, !sv.isDecelerating,
+        guard collapseScroll != nil, let host, let sv = host.contentScrollView(of: self), !sv.scrollsItself,
               sv.contentOffset.y <= 0.5 - sv.adjustedContentInset.top else { return }
         DispatchQueue.main.async { [weak self, weak sv] in
-            guard let self, let sv, let host = self.host, sv.contentOffset.y <= 0.5 - sv.adjustedContentInset.top else { return }
+            guard let self, let sv, let host = self.host, !sv.scrollsItself,
+                  sv.contentOffset.y <= 0.5 - sv.adjustedContentInset.top else { return }
             host.restAtTop(sv, in: self)
         }
     }

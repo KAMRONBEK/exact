@@ -62,6 +62,20 @@ package final class ContributionsMac {
         apply()
     }
 
+    /// Write the owner's root's own contributions (LLP 1123 D11, D3): its additional insets, then its
+    /// safe-area padding, each apart and none where zero.
+    package func writeRoot(_ node: UInt32, additional: NSEdgeInsets, padding: NSEdgeInsets) {
+        let inset = Identity(node: node, operation: .additionalInsets), pad = Identity(node: node, operation: .safeAreaPadding)
+        guard !Self.same(additional, insets(of: inset)) || !Self.same(padding, insets(of: pad)) else { return }
+        let nextGen = { (id: Identity) in (self.entries.first { $0.identity == id }?.generation ?? self.retired[id] ?? 0) + 1 }
+        if !Self.same(additional, NSEdgeInsetsZero), Self.same(insets(of: inset), NSEdgeInsetsZero), !Self.same(insets(of: pad), NSEdgeInsetsZero) {
+            set(pad, nil, generation: nextGen(pad))
+        }
+        set(inset, Self.same(additional, NSEdgeInsetsZero) ? nil : additional, generation: nextGen(inset))
+        set(pad, Self.same(padding, NSEdgeInsetsZero) ? nil : padding, generation: nextGen(pad))
+        apply()
+    }
+
     /// Record that `identity` adds `insets` at `generation`, after the contributions recorded before
     /// it, or take it away (`nil`); `apply()` writes it. A generation older than the one recorded is
     /// refused (`false`), as a stale write is (D11).

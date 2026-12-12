@@ -39,8 +39,13 @@ class SetupAssetsTest {
     class FakeNative {
         companion object {
             var otaRoot: String? = null
+            /** What `delivery::package_asset` answers by name, under a signed update. */
+            var copies: Map<String, String> = emptyMap()
+            val asked = ArrayList<String>()
             @JvmStatic @Implementation fun __staticInitializer__() {}
             @JvmStatic @Implementation fun assetRoot(): String? = otaRoot
+            @JvmStatic @Implementation fun packageAsset(path: String): String? = copies[path].also { asked += path }
+            @JvmStatic @Implementation fun underAgent(name: String): Boolean = false
             @JvmStatic @Implementation fun appFile(path: String): String? = null
             @JvmStatic @Implementation fun openApp(path: String): ParcelFileDescriptor? = null
         }
@@ -87,6 +92,8 @@ class SetupAssetsTest {
 
     @Before fun setUp() {
         FakeNative.otaRoot = null
+        FakeNative.copies = emptyMap()
+        FakeNative.asked.clear()
         FakeAssets.reset()
         Files.removeTree(defaultRoot)
         setPackageStamp(versionCode = 1L, lastUpdateTime = 1000L)
@@ -94,6 +101,7 @@ class SetupAssetsTest {
 
     @After fun tearDown() {
         FakeNative.otaRoot = null
+        FakeNative.copies = emptyMap()
         FakeAssets.reset()
         Files.removeTree(defaultRoot)
     }
@@ -307,6 +315,117 @@ class SetupAssetsTest {
         } finally {
             output.destroy()
             while (tasks.isNotEmpty()) tasks.removeFirst().run()
+        }
+    }
+
+    @Test fun extensionContextResolvesAssetsAcrossApkAndSignedUpdates() {
+        FakeAssets.entries["app/assets/x.png"] = "apk-x".toByteArray()
+        FakeAssets.entries["app/assets/sub/nested.png"] = "apk-nested".toByteArray()
+        FakeAssets.entries["app/assets/assets/x.png"] = "apk-double".toByteArray()
+        FakeAssets.entries["app/assets/data:,pin"] = "apk-data-url".toByteArray()
+        FakeAssets.entries["app/assets/app:/data/pin.png"] = "apk-app-url".toByteArray()
+        FakeAssets.entries["app/assets/store:night.png"] = "apk-scheme".toByteArray()
+        FakeAssets.entries["app/assets/pins/store:night.png"] = "apk-colon".toByteArray()
+        FakeAssets.entries["app/assets/only-in-apk.png"] = "apk-only".toByteArray()
+        FakeAssets.entries["app/plans/app.plan"] = "plan-bytes".toByteArray()
+        Setup.assets(app)
+
+        val pkg = object : ExactExtension(ExtensionContext(app, "asset-probe")) {
+            override fun later(name: String, args: JSONObject, reply: (JSONObject) -> Unit) {
+                val resolved = context.asset(args.getString("path"))
+                reply(JSONObject().put("path", resolved?.path ?: JSONObject.NULL))
+            }
+        }
+        fun resolve(path: String): File? {
+            var out: String? = null
+            pkg.later("asset", JSONObject().put("path", path)) { answer ->
+                if (!answer.isNull("path")) out = answer.getString("path")
+            }
+            return out?.let(::File)
+        }
+
+        val bare = resolve("x.png")
+        val prefixed = resolve("assets/x.png")
+        assertNotNull(bare)
+        assertEquals(bare, prefixed)
+        assertEquals("apk-x", bare!!.readText())
+
+        val nested = resolve("sub/nested.png")
+        assertEquals(nested, resolve("assets/sub/nested.png"))
+        assertEquals("apk-nested", nested!!.readText())
+
+        val doublePrefixed = resolve("assets/assets/x.png")
+        assertNotNull(doublePrefixed)
+        assertNotEquals(bare, doublePrefixed)
+        assertEquals("apk-double", doublePrefixed!!.readText())
+        // Only a first segment's colon is a URL's scheme.
+        assertEquals("apk-colon", resolve("pins/store:night.png")!!.readText())
+
+        val rejected = listOf(
+            "", "assets/", "../secret", "assets/../x", "assets/sub/../x", "assets/./x",
+            "/assets/x.png", "/etc/passwd", "https://example.com/x.png", "data:image/png;base64,AA==",
+            "data:,pin", "assets/data:,pin", "app:/data/pin.png", "assets/app:/data/pin.png", "store:night.png",
+            "assets\\x.png", "assets/sub", "assets/sub/", "assets/missing.png",
+            "plans/app.plan", ".done", "a".repeat(129), "é.png", "a\u0000b",
+        )
+        for (bad in rejected) assertNull("APK expected null for $bad", resolve(bad))
+        // A file written beside an extracted one is not the APK's.
+        File(bare.parentFile, "preview.png").writeText("written")
+        assertNull(resolve("preview.png"))
+
+        // Under a signed update the answer is the native copy of what its roster lists (`delivery::package_asset`,
+        // tested there), only as a regular file, and never the APK's.
+        val copies = File(app.cacheDir, "package-copies").apply { mkdirs() }
+        val copy = File(copies, "x.png").apply { writeText("ota-x") }
+        val link = File(copies, "link.png").toPath()
+        java.nio.file.Files.createSymbolicLink(link, copy.toPath())
+        FakeNative.otaRoot = File(app.noBackupFilesDir, "entries/e/assets").absolutePath
+        FakeNative.copies = mapOf("assets/x.png" to copy.path, "assets/link.png" to link.toString())
+        try {
+            assertEquals(copy, resolve("x.png"))
+            assertEquals(copy, resolve("assets/x.png"))
+            assertNull(resolve("assets/link.png"))
+            assertNull(resolve("assets/only-in-apk.png"))
+            for (bad in rejected) assertNull("OTA expected null for $bad", resolve(bad))
+            // Only a path D1 admits reaches the update, in its one spelling.
+            assertEquals(listOf("assets/x.png", "assets/x.png", "assets/link.png", "assets/only-in-apk.png"), FakeNative.asked.take(4))
+            assertTrue(FakeNative.asked.drop(4).all { it in setOf("assets/sub", "assets/missing.png", "assets/plans/app.plan", "assets/.done") })
+        } finally {
+            Files.removeTree(copies)
+        }
+    }
+}
+
+/**
+ * A suite whose `Native` shadow does not implement `assetRoot` or `packageAsset`, as most here do not, gets
+ * Robolectric's `null` from `assetRoot`: a package's asset is then the APK's.
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(
+    sdk = [31],
+    manifest = Config.NONE,
+    shadows = [UnshadowedNativeAssetTest.MinimalNative::class, SetupAssetsTest.FakeAssets::class],
+)
+class UnshadowedNativeAssetTest {
+    @Implements(Native::class, isInAndroidSdk = false)
+    class MinimalNative {
+        companion object {
+            @JvmStatic @Implementation fun __staticInitializer__() {}
+        }
+    }
+
+    @Test fun unshadowedNativeFallsBackToApk() {
+        val app = RuntimeEnvironment.getApplication()
+        SetupAssetsTest.FakeAssets.reset()
+        Files.removeTree(File(app.filesDir, "app"))
+        try {
+            SetupAssetsTest.FakeAssets.entries["app/assets/x.png"] = "apk-minimal".toByteArray()
+            val file = ExtensionContext(app, "minimal-probe").asset("assets/x.png")
+            assertNotNull(file)
+            assertEquals("apk-minimal", file!!.readText())
+        } finally {
+            SetupAssetsTest.FakeAssets.reset()
+            Files.removeTree(File(app.filesDir, "app"))
         }
     }
 }

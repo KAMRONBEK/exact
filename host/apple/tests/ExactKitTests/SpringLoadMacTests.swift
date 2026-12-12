@@ -88,6 +88,54 @@ final class SpringLoadMacTests: XCTestCase {
         XCTAssertEqual(try slot(a.session, "opened") as? Int, 1, "its own session's reset ends it")
     }
 
+    /// A spring-loadable node that hears `dragenter` or `dragover` paints its own hover, so AppKit's spring-loading
+    /// highlight draws nothing over it, whether or not it takes drops; a node that hears neither still shows it, `drop`
+    /// or not (LLP 1094.002 D5).
+    func testASpringLoadableNodeThatPaintsItsHoverDrawsNoSpringHighlight() throws {
+        let page = try fixture("""
+        component App
+          state drops = 0
+          state hovers = 0
+          action took(e: DragEvent)
+            drops = drops + 1
+          action hovered(e: DragEvent)
+            hovers = hovers + 1
+          view
+            column width="100%" height="100%"
+              list virtualized=true estimated-item-height=56 height=56 width="100%" testId="rows"
+                for r in [0] key=`k${r}`
+                  text "Row" height=56
+              button testId="zone" drop=took dropAccept="text/plain" dragenter=hovered springload=true width=300 height=56
+                text "Zone"
+              button testId="hover" dragover=hovered springload=true width=300 height=56
+                text "Hover"
+              button testId="plain-zone" drop=took dropAccept="text/plain" springload=true width=300 height=56
+                text "Plain zone"
+              button testId="spring" springload=true width=300 height=56
+                text "Spring"
+
+        """)
+        let clip = try XCTUnwrap(page.presenter.viewport.contentView as? DropClipView)
+        var sequence = 97
+        func highlight(over testId: String) throws -> NSSpringLoadingHighlight {
+            let view = try node(page.presenter, testId)
+            sequence += 1
+            let info = words(at: view.convert(NSPoint(x: view.bounds.midX, y: view.bounds.midY), to: nil), in: page.window, sequence: sequence)
+            info.mockSpringHighlight = .standard
+            XCTAssertEqual(clip.springLoadingEntered(info), .enabled, testId)
+            clip.springLoadingHighlightChanged(info)
+            defer {
+                clip.springLoadingExited(info)
+                XCTAssertEqual(view.springLoadingHighlight, NSSpringLoadingHighlight.none, testId)
+            }
+            return view.springLoadingHighlight
+        }
+        XCTAssertEqual(try highlight(over: "zone"), NSSpringLoadingHighlight.none, "a drop target that paints its hover draws no highlight")
+        XCTAssertEqual(try highlight(over: "hover"), NSSpringLoadingHighlight.none, "nor does a node that paints its hover and takes no drops")
+        XCTAssertEqual(try highlight(over: "plain-zone"), NSSpringLoadingHighlight.standard, "a drop target that paints no hover shows AppKit's")
+        XCTAssertEqual(try highlight(over: "spring"), NSSpringLoadingHighlight.standard, "as does a node that only springs")
+    }
+
     func testTheAgentDropsTextOverAnEditorThatIsNotEditableOnItsContainer() throws {
         let page = try fixture("""
         component App

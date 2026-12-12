@@ -166,9 +166,9 @@ final class IdleWorkOrderTests: XCTestCase {
         XCTAssertFalse(session.ownerInFlight)
     }
 
-    /// Direct `onCovers` and `localInsets` calls while a reply is building on the owner post asynchronously without
-    /// blocking main, holding later `whenIdle` work (such as carried scroll writes) until they land (#1375).
-    func testDirectCoversAndLocalInsetsPostAsyncBehindInFlightReply() {
+    /// A direct `onCovers` call while a reply is building on the owner posts asynchronously without blocking main,
+    /// holding later `whenIdle` work (such as carried scroll writes) until it lands (#1375).
+    func testDirectCoversPostAsyncBehindInFlightReply() {
         let session = ExactApp.shared.makeSession(label: "idle-order-direct-reply")
         defer { session.destroy() }
         let release = DispatchSemaphore(value: 0)
@@ -181,33 +181,14 @@ final class IdleWorkOrderTests: XCTestCase {
         let enteredBefore = session.runtime.entered
         let began = CACurrentMediaTime()
         session.presenter.onCovers?([(1, .whole)])
-        session.localInsets([(nil, [10, 0, 0, 0])])
         session.whenIdle(bound: true) { ran.append("scrolls") }
         XCTAssertLessThan(CACurrentMediaTime() - began, 0.5)
-        XCTAssertTrue(ran.isEmpty, "covers waits on the owner while insets and later idle work queue behind it")
-        XCTAssertEqual(session.coversInFlight, 1, "localInsets waits in afterFill until the first covers batch lands")
-        XCTAssertEqual(session.runtime.entered, enteredBefore, "neither covers nor insets blocked main on Owner.sync")
+        XCTAssertTrue(ran.isEmpty, "covers waits on the owner while later idle work queues behind it")
+        XCTAssertEqual(session.coversInFlight, 1)
+        XCTAssertEqual(session.runtime.entered, enteredBefore, "covers did not block main on Owner.sync")
         release.signal()
         session.drainFill()
         XCTAssertEqual(ran, ["covers-landed", "scrolls"])
-        XCTAssertEqual(session.runtime.entered, enteredBefore + 1, "once the owner is idle, queued localInsets applies synchronously before scrolls")
-        XCTAssertFalse(session.ownerInFlight)
-
-        // Direct `localInsets` while a reply is in flight also posts asynchronously without blocking main.
-        let release2 = DispatchSemaphore(value: 0)
-        Owner.shared.post { _ = release2.wait(timeout: .now() + 5) }
-        session.pumpReplies()
-        let enteredBefore2 = session.runtime.entered
-        let began2 = CACurrentMediaTime()
-        session.localInsets([(nil, [20, 0, 0, 0])])
-        session.whenIdle(bound: true) { ran.append("after-insets") }
-        XCTAssertLessThan(CACurrentMediaTime() - began2, 0.5)
-        XCTAssertEqual(session.coversInFlight, 1)
-        XCTAssertEqual(session.runtime.entered, enteredBefore2)
-        release2.signal()
-        session.drainFill()
-        XCTAssertEqual(ran, ["covers-landed", "scrolls", "covers-landed", "after-insets"])
-        XCTAssertEqual(session.runtime.entered, enteredBefore2)
         XCTAssertFalse(session.ownerInFlight)
     }
 }

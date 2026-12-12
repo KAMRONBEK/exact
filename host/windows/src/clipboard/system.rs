@@ -3,16 +3,16 @@
 #![allow(unsafe_code)]
 use super::{image, substituting, Contents, PastedImages};
 use windows_sys::Win32::{
-    Foundation::{GlobalFree, HGLOBAL, HWND},
+    Foundation::{GetLastError, GlobalFree, SetLastError, HGLOBAL, HWND},
     Graphics::Gdi::{
         GetDC, GetDIBits, GetObjectW, ReleaseDC, BITMAP, BITMAPINFO, BITMAPINFOHEADER, BI_RGB,
         DIB_RGB_COLORS,
     },
     System::{DataExchange::*, Memory::*},
     UI::WindowsAndMessaging::{
-        CreateWindowExW, DestroyWindow, DispatchMessageW, GetMessageW, GetWindowThreadProcessId,
-        MessageBoxW, PostThreadMessageW, TranslateMessage, HWND_MESSAGE, MB_ICONWARNING, MSG,
-        WM_QUIT,
+        CreateWindowExW, DestroyWindow, DispatchMessageW, GetAncestor, GetForegroundWindow,
+        GetMessageW, GetWindowThreadProcessId, MessageBoxW, PostThreadMessageW, TranslateMessage,
+        GA_ROOTOWNER, HWND_MESSAGE, MB_ICONWARNING, MSG, WM_QUIT,
     },
 };
 
@@ -23,18 +23,38 @@ fn png_format() -> u32 {
     unsafe { RegisterClipboardFormatW(windows_sys::w!("PNG")) }
 }
 
-fn has_image() -> bool {
-    let png = png_format();
+fn has_format(format: u32) -> bool {
     // SAFETY: availability can be queried without opening the board.
-    unsafe {
-        (png != 0 && IsClipboardFormatAvailable(png) != 0)
-            || IsClipboardFormatAvailable(BITMAP_FORMAT) != 0
-    }
+    format != 0 && unsafe { IsClipboardFormatAvailable(format) != 0 }
 }
 
-pub(super) fn paste_available(with_files: bool) -> bool {
-    // SAFETY: availability can be queried without opening the board.
-    unsafe { IsClipboardFormatAvailable(UNICODE_TEXT) != 0 || with_files && has_image() }
+pub(super) const PROBE: super::ProbeOps = (probe_allowed, seq, has);
+pub(super) fn has(mime: &str) -> bool {
+    mime == "text/plain" && has_format(UNICODE_TEXT)
+        || mime == "image/png" && (has_format(png_format()) || has_format(BITMAP_FORMAT))
+}
+fn seq() -> Option<u32> {
+    // SAFETY: GetClipboardSequenceNumber and CountClipboardFormats inspect the
+    // window station without opening the clipboard. Clearing LastError first
+    // separates a fresh untouched window station (seq == 0, err == 0) from
+    // missing WINSTA_ACCESSCLIPBOARD (err != 0).
+    super::resolve_seq(
+        || unsafe {
+            SetLastError(0);
+            (GetClipboardSequenceNumber(), GetLastError())
+        },
+        || unsafe {
+            SetLastError(0);
+            (CountClipboardFormats(), GetLastError())
+        },
+    )
+}
+pub(super) fn probe_allowed() -> bool {
+    let hwnd = WINDOW.with(std::cell::Cell::get) as HWND;
+    // SAFETY: GetForegroundWindow and GetAncestor inspect handles without opening the board.
+    let front = unsafe { GetForegroundWindow() };
+    let owned = || !front.is_null() && unsafe { GetAncestor(front, GA_ROOTOWNER) == hwnd };
+    !hwnd.is_null() && (front == hwnd || owned())
 }
 
 pub(crate) fn show_paste_warning(hwnd: isize, message: &str) {
@@ -80,7 +100,8 @@ impl Drop for Clipboard {
                 w.set(0);
             }
         });
-        super::PRIVATE.with(|b| *b.borrow_mut() = super::Item::default());
+        super::set_private(super::Item::default());
+        super::reset_probe_token();
         if let Some(owner) = self.owner.take() {
             // SAFETY: the owner created its message queue before publishing hwnd.
             // It destroys the window itself after the loop receives WM_QUIT.
@@ -305,12 +326,12 @@ impl exact_painted::presenter::clipboard::Clipboard for Clipboard {
         let open = self.open()?;
         let text = open
             .text()
-            .map(|text| text.filter(|text| !text.is_empty() || !has_image()));
+            .map(|text| text.filter(|text| !text.is_empty() || !has("image/png")));
         // A full window keeps no more images, so it converts none.
         let full = with_files && self.pasted.full();
         let picture = match (with_files, full) {
             (false, _) => Ok(None),
-            (true, true) if has_image() => Err(super::PASTED_LIMIT.to_owned()),
+            (true, true) if has("image/png") => Err(super::PASTED_LIMIT.to_owned()),
             (true, true) => Ok(None),
             (true, false) => open.image(false),
         };
@@ -452,6 +473,7 @@ mod tests {
     #[test]
     fn headless_owner_answers_messages_while_the_agent_thread_waits() {
         let clipboard = Clipboard::headless().unwrap();
+        assert!(!probe_allowed());
         let hwnd = clipboard.hwnd;
         let answered = std::thread::spawn(move || {
             // SAFETY: the adapter keeps this window alive until the thread joins.
@@ -470,6 +492,7 @@ mod tests {
         .join()
         .unwrap();
         drop(clipboard);
+        assert!(!probe_allowed());
         assert!(answered, "the idle agent's clipboard owner did not answer");
         // SAFETY: IsWindow accepts an expired handle; the owner has joined.
         assert_eq!(unsafe { IsWindow(hwnd as HWND) }, 0);

@@ -25,6 +25,7 @@ pub enum DocumentErrorKind {
     DirectoryNotEmpty,
     AlreadyExists,
     ResultLimit,
+    Changed,
     Io,
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -51,6 +52,7 @@ impl DocumentError {
                 DocumentErrorKind::DirectoryNotEmpty => "ENOTEMPTY",
                 DocumentErrorKind::AlreadyExists => "EEXIST",
                 DocumentErrorKind::ResultLimit => unreachable!("handled above"),
+                DocumentErrorKind::Changed => "ECHANGED",
                 DocumentErrorKind::Io => "EIO",
             }
         ))
@@ -59,12 +61,19 @@ impl DocumentError {
 impl From<std::io::Error> for DocumentError {
     fn from(error: std::io::Error) -> Self {
         use std::io::ErrorKind;
-        // Preserve only Ibex's constant quota marker. Native diagnostic text
+        // Preserve only Ibex's constant markers. Native diagnostic text
         // remains private, since it can contain the physical selected path.
-        if error.kind() == ErrorKind::Other && error.to_string() == super::fs::RESULT_LIMIT {
-            return Self::new(DocumentErrorKind::ResultLimit);
+        if error.kind() == ErrorKind::Other {
+            let text = error.to_string();
+            if text == super::fs::RESULT_LIMIT {
+                return Self::new(DocumentErrorKind::ResultLimit);
+            }
+            if text == super::fs::FILE_CHANGED {
+                return Self::new(DocumentErrorKind::Changed);
+            }
         }
         Self::new(match error.kind() {
+            ErrorKind::InvalidInput => DocumentErrorKind::InvalidPath,
             ErrorKind::IsADirectory => DocumentErrorKind::IsDirectory,
             ErrorKind::NotADirectory => DocumentErrorKind::NotDirectory,
             ErrorKind::DirectoryNotEmpty => DocumentErrorKind::DirectoryNotEmpty,
@@ -211,6 +220,10 @@ pub fn run_document(
         return Err(HostError::Failed(format!(
             "NotSupportedError: realpath: this host has no native path for a document: {path}"
         )));
+    }
+    if op == FsOp::ReadRange {
+        super::fs::parse_read_range(data.unwrap_or(&[]))
+            .map_err(|e| DocumentError::from(e).guest(path))?;
     }
     let documents =
         documents.ok_or_else(|| DocumentError::new(DocumentErrorKind::Unsupported).guest(path))?;

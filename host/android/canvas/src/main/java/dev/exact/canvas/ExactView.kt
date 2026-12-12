@@ -11,7 +11,6 @@ import android.os.Looper
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewTreeObserver
-import java.io.File
 import java.nio.IntBuffer
 
 /** Canvas reader for exact2's op stream (host/painted/src/canvas.rs; LLP 1076 §3.3).
@@ -39,16 +38,16 @@ class ExactView(context: Context, private val live: Boolean, private val onFirst
     private var accessible = false
     private var accessAgain = false
     internal fun accessible(on: Boolean) {
-        if (on) { accessible = true; accessAgain = true; invalidate() } else if (accessible) { accessible = false; Native.accessOff() }
+        if (on) { accessible = true; accessAgain = true; refresh() } else if (accessible) { accessible = false; Native.accessOff() }
     }
     /** The row whose body [ingest] is in (0: none), and the elements the unrowed stream names. */
     private val flatAlpha = (context as Activity).intent.getStringExtra("flatalpha") != "0"
     private var ingestRow = 0
-    /** Each row's top in stream pixels and scroller group (0: none), used by [rowShows]. */
+    /** Each row's top in stream pixels and scroller group, used by [rowShows]; the group id is boxed once, for [groups]. */
     private val rowTop = android.util.SparseIntArray()
-    private val rowGroup = android.util.SparseIntArray()
-    private var ingestGroup = 0
-    private val ingestGroups = ArrayList<Int>(4)
+    private val rowGroup = android.util.SparseArray<Int?>()
+    private var ingestGroup: Int? = null
+    private val ingestGroups = ArrayList<Int?>(4)
     private val liveGroups = HashSet<Int>()
     private val recordedGroups = HashSet<Int>()
     private val fieldMatrix = android.graphics.Matrix()
@@ -65,7 +64,7 @@ class ExactView(context: Context, private val live: Boolean, private val onFirst
         val k = rowTop.indexOfKey(row)
         if (k < 0) return true
         val y = java.lang.Float.intBitsToFloat(rowTop.valueAt(k))
-        val at = y + groupOffsetY(rowGroup.get(row, 0))
+        val at = y + groupOffset(rowGroup.get(row), false)
         val margin = height / 3f
         return at + rowTall.get(row, height) > -margin && at < height + margin
     }
@@ -92,21 +91,24 @@ class ExactView(context: Context, private val live: Boolean, private val onFirst
     private var picturesCopy: Map<Int, Bitmap>? = null
     private var playingCopy: Map<Int, android.graphics.drawable.AnimatedImageDrawable>? = null
     private var heldCopy: Map<Int, android.graphics.RenderNode>? = null
-    /** Nodes exact2's reader animates, sampled every frame while any plays. */
-    private val layers: Layers = Layers({ node, ops, ox, oy, memo, scale ->
+    /** Nodes exact2's reader animates: sampled every frame while a clock track plays, and as their scrollers move. */
+    internal val layers: Layers = Layers({ node, ops, ox, oy, memo, scale ->
         // A layer recorded again (a dash phase, a colour, a pixelated image's scale, a drawing HWUI let go): its paths
         // are read once. Through [relayer], as the drawing HWUI let go is recorded while [main] replays a row.
         val c = node.beginRecording()
         relayer.memo = memo; relayer.layerScale = scale
         try { relayer.replayAt(c, IntBuffer.wrap(ops), 0, ops.size, ox, oy, node, fallback = layerFallback(layers.recordingRow, node, relayer.window)) } finally { relayer.memo = null; relayer.layerScale = 1f }
         node.endRecording()
-    }) { fonts[it] }.also { it.origins = nativeOrigins; if (skipOffscreen) it.rowShows = Layers.RowShows { row -> rowShows(row) } }
+    }) { fonts[it] }.also {
+        it.origins = nativeOrigins
+        if (skipOffscreen) it.rowShows = Layers.RowShows { row -> rowShows(row) }
+    }
     /** layerbounds=0: layers' nodes cover everything, unclipped (each move or fade damages the window), to compare. */
     private val layerBounds = (context as Activity).intent.getStringExtra("layerbounds") != "0"
     private val bounds = Bounds().also { it.row = { id -> rows[id] }; it.slot = { id -> slots.nodes[id] } }
-    private val measured = RectF()
-    private val placed = android.graphics.Rect()
     @Volatile internal var deviceScale = Device.scale(context) // the scale ExactActivity.window last told exact2
+    /** The scale the last stream taken was recorded at, which its translations are in ([Owner.Pub.scale]). */
+    internal var streamScale = deviceScale
     /** Resolve the stream's node references against the live scene. */
     private fun resolving(p: Player): Player {
         p.origins = nativeOrigins; p.density = { deviceScale }
@@ -116,9 +118,9 @@ class ExactView(context: Context, private val live: Boolean, private val onFirst
         p.image = { images[it] }
         p.animated = { animated[it] }
         p.native = { natives?.node(it) ?: fields?.node(it) }
-        fun row(id: Int) = rows[id]?.let { slots.refill(id); rowDrawings.drawn(it) }
+        fun row(id: Int) = rows[id]?.let { slots.refill(id); layers.refill(id) { lid -> slots.refill(Slots.layer(lid)) }; rowDrawings.drawn(it) }
         p.row = { id -> row(id) ?: pending[id]?.let { row(it) } }
-        p.group = { id -> groups.getOrPut(id) { android.graphics.RenderNode("exact group").apply { setClipToBounds(false) } } }
+        p.group = { id -> groupNode(id) }
         p.holder = { id -> scrolling.holder(id) }
         p.slot = { slots.nodes[it] }
         return p
@@ -157,33 +159,41 @@ class ExactView(context: Context, private val live: Boolean, private val onFirst
     private fun asking() { Native.requests()?.let(asked) }
     /** exact2's own thread, when it has one ([Owner]); null: exact2 runs here, on the main thread. */
     internal var owner: Owner? = null
-        set(value) { field = value; value?.timerReader(this) }
+        set(value) { field = value; lastTimerFlags = -1; value?.timerReader(this) }
     internal var touchDown = false
-    private var timerApplied = 0L
+    private var timerApplied = 0L; private var lastTimerKey = -1L; private var lastTimerFlags = -1
     /** When the ingest of the streams [timerReport] tells of began and ended (`System.nanoTime`), 0 when none. */
-    private var ingestBegan = 0L
-    private var ingestEnded = 0L
+    private var ingestBegan = 0L; private var ingestEnded = 0L
     private var timerIdlePosted = false
     internal fun timerReport() {
+        val active = touchDown || scrolling.timerActive
+        val flags = (if (active) 1 else 0) or (if (samplerPosted) 2 else 0)
         val o = owner
         if (o != null) {
-            o.timerReport(this, touchDown || scrolling.timerActive, samplerPosted, timerApplied, ingestBegan, ingestEnded)
+            if (ingestEnded == 0L && flags == lastTimerFlags && timerApplied == lastTimerKey) return
+            lastTimerFlags = flags; lastTimerKey = timerApplied
+            o.timerReport(this, active, samplerPosted, timerApplied, ingestBegan, ingestEnded)
             ingestBegan = 0L; ingestEnded = 0L
+        } else if (started && flags != lastTimerFlags) {
+            lastTimerFlags = flags; if (Native.timerObservation(active, samplerPosted, false, false)) pump()
         }
-        else if (started && Native.timerObservation(touchDown || scrolling.timerActive, samplerPosted, false, false)) pump()
     }
+    @Volatile internal var scrollFeel: ScrollFeel? = null
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        if (!running) return true
+        scrollFeel?.touch(event)
         if (event.actionMasked == MotionEvent.ACTION_DOWN) touchDown = true
         if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) touchDown = false
         return try { contacts.dispatch(event) { super.dispatchTouchEvent(event) } } finally { timerReport() }
     }
-    /** Scrolls sent to the owner that no published stream includes yet, and the feed's group with its translation in
-     * the last stream: the group is drawn that far moved, less what the owner has yet to apply. */
+    /** Scrolls sent to the owner that no published stream includes yet, and each group's translation in the last
+     * stream: a group is drawn that far moved, less what the owner has yet to apply. */
     private var mainSeq = 0
-    private val sent = ArrayDeque<Pair<Int, Float>>()
-    private var feed = 0
-    private var feedBaseX = 0f
-    private var feedBaseY = 0f
+    internal val pendingScrolls = PendingScrolls()
+    private val eff = FloatArray(2)
+    private val baseScratch = FloatArray(2)
+    /** exact2's feed once it takes the moves sent to it: the scroller a driver's scroll moves. */
+    private val feed get() = pendingScrolls.current()
     /** A 1x1 view whose invalidation draws a frame without re-recording this one (a move). */
     var ticker: View? = null
 
@@ -223,6 +233,7 @@ class ExactView(context: Context, private val live: Boolean, private val onFirst
             HttpNetworkWatch.start(context.applicationContext)
             started = Native.start(window.first, window.second, Device.scale(context), dir, store, live)
         }
+        if (started) Device.tellCurrent(context)
         // Executor replies and decoded images wake the main looper; poll drains them. A wake with no turn to take
         // still owes the next timer (a dev loop's next poll among them). The GPU module's acquisitions wake it too.
         wakes = Wakes(Looper.getMainLooper().queue) { index ->
@@ -255,6 +266,7 @@ class ExactView(context: Context, private val live: Boolean, private val onFirst
             return
         }
         val frames = android.view.Choreographer.getInstance()
+        touchDown = false
         scrolling.stopped()
         contacts.stop()
         touching(false) // a stopped activity hears no lift
@@ -267,7 +279,7 @@ class ExactView(context: Context, private val live: Boolean, private val onFirst
     }
 
     /** A finger's scroll, its fling and its ends ([Scrolling], LLP 1115.001 D7), and the fingers past a touch's first. */
-    private val scrolling = Scrolling(this)
+    internal val scrolling = Scrolling(this)
     internal val fingers = Fingers(this, scrolling)
 
     internal val textSelection = TextSelection(this)
@@ -277,18 +289,14 @@ class ExactView(context: Context, private val live: Boolean, private val onFirst
 
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(e: MotionEvent): Boolean {
-        // Where the platform delivers the touch, before [Contacts] gives it to a scroll, a field or a hosted view.
-        if (e.actionMasked == MotionEvent.ACTION_DOWN) touching(true)
+        if (e.actionMasked == MotionEvent.ACTION_DOWN) touching(true, e.tool(0))
         val taken = textSelection.touch(e) || contacts.touch(e)
         if (e.actionMasked == MotionEvent.ACTION_UP || e.actionMasked == MotionEvent.ACTION_CANCEL) touching(false)
         return taken
     }
 
-    /** exact2 is told whether a touch is down on this view ([Native.touching]). */
-    private fun touching(on: Boolean) {
-        if (!started) return
-        val o = owner
-        if (o != null) o.touching(on) else if (Native.touching(on)) pump()
+    private fun touching(on: Boolean, tool: Int = MotionEvent.TOOL_TYPE_UNKNOWN) {
+        if (started) owner?.touching(on, tool) ?: if (Native.touching(on, tool)) pump() else Unit
     }
 
     /** A mouse's wheel with `ctrl` held zooms the zoomable scroller under the pointer about it (LLP 1057.001.000 §5),
@@ -298,21 +306,20 @@ class ExactView(context: Context, private val live: Boolean, private val onFirst
             !e.isFromSource(android.view.InputDevice.SOURCE_CLASS_POINTER) || !started) return super.onGenericMotionEvent(e)
         val notch = android.view.ViewConfiguration.get(context).scaledVerticalScrollFactor / Device.scale(context)
         val (x, y, dy) = Triple(e.x, e.y, -e.getAxisValue(MotionEvent.AXIS_VSCROLL) * notch)
-        val o = owner
-        if (o != null) o.call { Native.zoomWheel(x, y, dy) } else { Native.zoomWheel(x, y, dy); pump() }
+        owner?.call { Native.zoomWheel(x, y, dy) } ?: run { Native.zoomWheel(x, y, dy); pump() }
         return true
     }
 
-    /** The hit reply follows the down on the engine's thread. */
-    internal fun ask(x: Float, y: Float, then: (IntArray) -> Unit) {
-        val o = owner
-        if (o != null) o.under(x, y) { u, at -> scrolling.replied(u, at); then(u) } else then(Native.under(x, y))
+    internal val hover = Hover(this)
+    /** A hover exact2 heard goes on to the views under the page; for TalkBack, [Access] speaks of it, not this view. */
+    override fun onHoverEvent(e: MotionEvent): Boolean = !hover.heard(e) && super.onHoverEvent(e)
+
+    internal fun ask(x: Float, y: Float, tool: Int, then: (IntArray) -> Unit) {
+        owner?.under(x, y, tool) { u, at -> scrolling.replied(u, at); then(u) } ?: then(Native.under(x, y, tool))
     }
 
-    /** [Native.snapsAround], on exact2's thread when it has one. */
     internal fun snapsAround(id: Int, vertical: Boolean, release: Float, projected: Float, then: (IntArray) -> Unit) {
-        val o = owner
-        if (o != null) o.snapsAround(id, vertical, release, projected, then) else then(Native.snapsAround(id, vertical, release, projected))
+        owner?.snapsAround(id, vertical, release, projected, then) ?: then(Native.snapsAround(id, vertical, release, projected))
     }
 
     /** Whether the touch that is down is a hosted field's that asked to keep it ([Fields.keeps]): no scroll takes it. */
@@ -322,11 +329,11 @@ class ExactView(context: Context, private val live: Boolean, private val onFirst
      * textarea (3). For a hosted field ([field], LLP 1115.001 D8) the field takes the focus and shows its keyboard
      * only when editable ([state] != 0); a read-only hosted field keeps its focus with the keyboard hidden. For one
      * exact2 paints, this view's ([Keys]). */
-    internal fun keyboard(state: Int, field: Int) {
+    internal fun keyboard(state: Int, field: Int, preventScroll: Boolean = false) {
         val hosted = fields
         // A field in a frame's page took the focus from exact2's: the keyboard up is the page's.
         if (state == 0 && rootView.findFocus() is android.webkit.WebView) { hosted?.blur(false); keys?.show(0, hide = false) }
-        else if (field != 0 && hosted != null) { keys?.show(0, hide = false); hosted.focus(field, keyboard = state != 0) }
+        else if (field != 0 && hosted != null) { keys?.show(0, hide = false); hosted.focus(field, keyboard = state != 0, preventScroll = preventScroll) }
         else { hosted?.blur(state == 0); keys?.show(state) }
     }
 
@@ -337,7 +344,8 @@ class ExactView(context: Context, private val live: Boolean, private val onFirst
     private var heard = false
 
     /** Forward a touch in view pixels. A negative [wait] uses the action's usual wait in milliseconds. */
-    internal fun forward(action: Int, x: Float, y: Float, tool: Int, wait: Long, at: Long, history: MotionEvent? = null, sample: Int = Int.MAX_VALUE) {
+    internal fun forward(action: Int, x: Float, y: Float, tool: Int, wait: Long, at: Long, history: MotionEvent? = null,
+        sample: Int = Int.MAX_VALUE, crossing: Int = 0, crossingSample: Int = Int.MAX_VALUE) {
         // A scroll that takes a hosted field's touch cancels it in the field: exact2 never heard of it.
         if (action == 3 && fields?.cancel() == true) return
         // Nor is a touch whose end exact2 has heard cancelled there: one that lifted before exact2's answer for its
@@ -360,14 +368,15 @@ class ExactView(context: Context, private val live: Boolean, private val onFirst
                 o.held(true)
             }
             if (action == 1 || action == 3) { holdFrom = 0L; removeCallbacks(unpin); if (holdScheduled) { android.view.Choreographer.getInstance().removeFrameCallback(holder); holdScheduled = false } }
-            val answered = o.touch(action, x, y, tool, if (wait >= 0) wait else if (press) 0L else if (action == 2) 2L else releaseWait, at, history, scrolling.onHeightRelease(action), scrolling.onPaired(sample))
+            val answered = o.touch(action, x, y, tool, if (wait >= 0) wait else if (press) 0L else if (action == 2) 2L else releaseWait, at, history, scrolling.onHeightRelease(action), scrolling.onPaired(sample), crossing, crossingSample)
             if (action == 1 || action == 3) o.held(false)
             if (answered) publish()
             return
         }
         val paired = scrolling.onPaired(sample)
-        history?.forwardHistory(tool) { h -> scrolling.heard(null, paired, h) }
-        scrolling.heard(Native.touch(action, x, y, tool, at), paired)
+        history?.forwardHistory(tool, crossing, crossingSample) { h -> scrolling.heard(null, paired, h) }
+        val current = if (crossingSample >= (history?.historySize ?: 0)) crossing else 0
+        scrolling.heard(Native.touch(action, x, y, tool, at, current), paired)
         // A frame only when the touch changed what exact2 draws (a down on a plain row changes nothing).
         if (started) pump()
     }
@@ -385,7 +394,7 @@ class ExactView(context: Context, private val live: Boolean, private val onFirst
             return 0
         }
         val s = ++mainSeq
-        o.scrolled(id, dx, dy, rev, s)
+        pendingScrolls.finger(s, o.scrolled(id, dx, dy, rev, s), id, dx, dy, deviceScale, rev)
         return s
     }
 
@@ -396,18 +405,23 @@ class ExactView(context: Context, private val live: Boolean, private val onFirst
         if (o.answer(2L) {}) publish()
     }
 
-    /** Scroller [id]'s rows' node, once a stream drew them. */
+    /** Scroller [id]'s rows' node, once a frame drew them or a move placed them. */
     internal fun group(id: Int): android.graphics.RenderNode? = groups[id]
-    internal fun groupOffsetX(id: Int): Float {
-        var x = 0f; var cur = id
-        while (cur != 0) { groups[cur]?.let { x += it.translationX }; cur = structure.groupParents[cur] ?: 0 }
-        return x
+    /** Scroller [id]'s rows' node, made where the reader has them: a paint's group is first made as [onDraw] draws it,
+     * after the stream's [placeScrolled], which may have moved its rows already (a finger, or a statement). */
+    private fun groupNode(id: Int): android.graphics.RenderNode = groups[id]
+        ?: android.graphics.RenderNode("exact group").also {
+            it.setClipToBounds(false)
+            groups[id] = it
+            if (!scrolling.made(id, it)) pendingScrolls.made(id, streamScale, it, nativeOrigins, eff, baseScratch)
+        }
+    private fun groupOffset(id: Int?, x: Boolean): Float {
+        var sum = 0f; var cur = id
+        while (cur != null && cur != 0) { groups[cur]?.let { sum += if (x) it.translationX else it.translationY }; cur = structure.groupParents[cur] }
+        return sum
     }
-    internal fun groupOffsetY(id: Int): Float {
-        var y = 0f; var cur = id
-        while (cur != 0) { groups[cur]?.let { y += it.translationY }; cur = structure.groupParents[cur] ?: 0 }
-        return y
-    }
+    internal fun groupOffsetX(id: Int): Float = groupOffset(id, true)
+    internal fun groupOffsetY(id: Int): Float = groupOffset(id, false)
     internal fun groupParentOffsetX(id: Int): Float = groupOffsetX(structure.groupParents[id] ?: 0)
     internal fun groupParentOffsetY(id: Int): Float = groupOffsetY(structure.groupParents[id] ?: 0)
     internal fun hasParentGroup(id: Int): Boolean = structure.groupParents.containsKey(id)
@@ -426,6 +440,7 @@ class ExactView(context: Context, private val live: Boolean, private val onFirst
     internal fun tick() { ticker?.invalidate() }
     /** The view's own drawing is recorded again from the last stream (what it names changed). */
     internal fun again() { invalidate() }
+    internal fun refresh() { taken = false; invalidate() } // host changed after a taken stream: onDraw takes anew
 
     override fun onKeyDown(keyCode: Int, event: android.view.KeyEvent): Boolean =
         keys?.down(event)?.also { if (it) pump() } ?: super.onKeyDown(keyCode, event)
@@ -483,6 +498,7 @@ class ExactView(context: Context, private val live: Boolean, private val onFirst
         booting = false
         if (!ok) viewTreeObserver.removeOnPreDrawListener(bootDraw)
         started = ok
+        if (ok && running && touchDown) touching(true)
         contacts.started()
         invalidate()
     }
@@ -521,10 +537,12 @@ class ExactView(context: Context, private val live: Boolean, private val onFirst
     private val warmer = Warm()
     /** wait=N: a release waits N ms for exact2's answer (Exact.WAIT_MS by default), to compare. */
     internal val releaseWait = (context as Activity).intent.getStringExtra("wait")?.toLongOrNull() ?: Exact.WAIT_MS
-    /** Each picture exact2 asked about, reported when it reaches the screen (LLP 1003.001 D9). */
-    private val presents = Presents(this, { owner?.queue?.isNotEmpty() ?: true }) { t, at ->
+    /** Pictures exact2 asked about (LLP 1003.001 D9) and the visit shown on screen ([Presents.visit]). */
+    internal val presents = Presents(this, { owner?.queue?.isNotEmpty() ?: true }) { t, at ->
         owner?.presented(t, at) ?: run { if (Native.picturePresented(t, at)) pump() }
     }
+    /** The location of the visit in the frame on screen ([Presents.visit]). Main thread. */
+    internal val shownVisit: String get() = presents.visit
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
         if (owner?.awaitingColdDraw == true) viewTreeObserver.addOnPreDrawListener(bootDraw)
@@ -540,7 +558,7 @@ class ExactView(context: Context, private val live: Boolean, private val onFirst
         viewTreeObserver.removeOnPreDrawListener(bootDraw)
         presents.detach(); viewTreeObserver.removeOnDrawListener(warmer)
         running(false, host = false)
-        stopMainWakes()
+        stopMainWakes(); propsDecoded.clear()
         scrolling.stopped()
         val frames = android.view.Choreographer.getInstance()
         for (callback in listOf(laterFrame, regroupFrame, turn, sampler, holder)) frames.removeFrameCallback(callback)
@@ -569,31 +587,36 @@ class ExactView(context: Context, private val live: Boolean, private val onFirst
             val p = o.queue.poll() ?: break
             any = true
             publication = p.publication
-            presents.ingested(p.picture)
+            presents.ingested(p.picture, p.visit)
             // The fields first: the stream that came with them draws their nodes.
             p.fields?.let { fields?.told(it) }
             p.bars?.let { bars?.told(it) }
             p.access?.let { access?.invoke(it) }
+            // The reader's moves this stream took, before its ops, at the scale it was recorded at.
+            streamScale = p.scale
+            scrolling.acked(p.seq)
             val ops = p.ops
+            pendingScrolls.ack(p.seq, p.feed, p.scale, layers, if (ops == null) shiftPendingBase else null)
             if (ops != null) {
-                if (p.move) { move = p; applyMoveTracks(ops) } else {
-                    move = null; painted = true; feedNext = p.feed; applyStream(ops); feedBaseX = 0f; feedBaseY = 0f
+                if (p.move) {
+                    move = p
+                    layers.moved(ops, p.scale, p.painted)
+                    moveBases(ops)
+                    applyMoveTracks(ops)
+                } else {
+                    move = null
+                    painted = true
+                    feedNext = p.feed
+                    applyStream(ops, p.painted)
                     if (!retained(ops, recordGroups = allQuiet)) allQuiet = false
                 }
-                feed = p.feed
             }
-            while (sent.isNotEmpty() && sent.first().first <= p.seq) sent.removeFirst()
-            // What the reader's own scrolling was told with this stream, in the streams' order.
-            scrolling.acked(p.seq)
-            p.scrollers?.let { scrolling.told(it, p.publication) }
+            // What exact2 says of its scrollers with this stream, in the streams' order.
+            stated(p.scrollers, p.publication, p.driven, ops != null && !p.move)
         }
-        val moveOps = move?.ops
-        if (moveOps != null) {
-            applyMove(moveOps)
-            groups[feed]?.let { feedBaseX = it.translationX; feedBaseY = it.translationY }
-        }
-        if (any) { placeScrolled(); textSelection.refresh() }
-        if (coverTrace && painted) traceNewRows()
+        move?.ops?.let(::applyMove)
+        if (any) { placeScrolled(); playLayers(); textSelection.refresh() }
+        if (painted) cover?.newRows(ops, feed, feedY(), height)
         rootRetained = allQuiet
         // The root display list stands. All of its changed children have published their new placements.
         if (painted && rootRetained) { nativeOrigins.publishing = false; natives?.placeFrames(); fields?.place(); retireGroups() }
@@ -629,67 +652,64 @@ class ExactView(context: Context, private val live: Boolean, private val onFirst
         return true
     }
 
+    private val shiftPendingBase = PendingScrolls.BaseShift { id, dx, dy -> pendingScrolls.shiftBase(id, dx, dy) }
+
+    /** What exact2 says of its scrollers with a publication, after its ops: [told], of those the reader is told of
+     * ([Native.scrollers]), and [driven], of the feed a driver moves. Each told scroller's rows are where the last
+     * statement has them, which exact2 does not repeat while it holds, whatever a paint or a move drew. After a
+     * [paint], only the scrollers exact2 still tells of keep their travel. */
+    private fun stated(told: IntArray?, publication: Long, driven: IntArray?, paint: Boolean) {
+        told?.let { scrolling.told(it, publication) }
+        if (paint) pendingScrolls.repainted(scrolling)
+        scrolling.acknowledgedBases(pendingScrolls)
+        driven?.let { driven(it) }
+    }
+
+    /** [Native.driven]'s statement of the feed a driver moves: its rows, its layers and its travel where exact2 has
+     * them, in the pixels of the last stream taken ([streamScale]), and it is no longer the reader's to place. */
+    private fun driven(w: IntArray) {
+        require(w.size == 6) { "a driven feed of ${w.size} words" }
+        val id = w[0]
+        val at = java.lang.Float.intBitsToFloat(w[1])
+        val drawn = java.lang.Float.intBitsToFloat(w[2])
+        val claimY = java.lang.Float.intBitsToFloat(w[5])
+        layers.driven(id, at, drawn, streamScale, claimY)
+        pendingScrolls.driven(id, at, java.lang.Float.intBitsToFloat(w[3]), java.lang.Float.intBitsToFloat(w[4]), claimY)
+        // Its rows as far down from where the last delivered paint drew them as the painter's pixel of its claimed offset.
+        pendingScrolls.base(id, baseScratch)
+        pendingScrolls.setBase(id, baseScratch[0], paintedPixel(drawn) - paintedPixel((at + claimY) * streamScale))
+        scrolling.forgetDriver(id)
+    }
+
+    /** A move's translation of each group it places. */
+    private fun moveBases(stream: IntBuffer) {
+        val end = 2 + 3 * stream.get(1)
+        for (at in 2 until end step 3) pendingScrolls.setBase(stream.get(at), f(stream, at + 1), f(stream, at + 2))
+    }
+
+    /** Where the reader has a scroller, for its layers: where the group is placed from. A told scroller is where
+     * [scrolling] has it; any other replays its pending moves per owner step from its acknowledged logical offset. */
+    private val scrollSource = Layers.ScrollSource { id, at ->
+        if (scrolling.pointsOf(id, at)) return@ScrollSource
+        val raw = id ?: 0
+        pendingScrolls.base(raw, baseScratch)
+        val x = pendingScrolls.replay(raw, true, at.base(1, baseScratch[0], streamScale))
+        val y = pendingScrolls.replay(raw, false, at.base(0, baseScratch[1], streamScale))
+        at.groupAt(baseScratch[0], baseScratch[1], x, y)
+    }
+    internal fun sampleScrollLayers(): Boolean = layers.sampleScrolls(streamScale, scrollSource)
     /** After a stream, and each move of the reader's own, which may make none ([Owner]): the feed, the scrollers' rows,
      * the hosted fields and a view lent to another element. */
-    internal fun placeScrolled() { scrolling.place(); placeFeed(); fields?.place(); Formas.placed() }
+    internal fun placeScrolled() { scrolling.place(); placeFeed(); sampleScrollLayers(); fields?.place(); Formas.placed() }
 
     private fun placeFeed() {
-        val g = groups[feed]
-        if (g != null && scrolling.shift(feed) == null) nativeOrigins.translate(g, feedBaseX, feedY())
+        pendingScrolls.place(streamScale, scrolling, groups, nativeOrigins, eff, baseScratch)
         nearNatives()
-        if (g == null) return
-        // cover=1: how far the view reaches past the feed's drawn rows (px, either side), a trace counter.
-        if (coverTrace && reach()) {
-            val y = feedY()
-            val gap = Math.max(0f, Math.max((-y + height) - reachDown, reachUp - (-y)))
-            android.os.Trace.setCounter("exact uncovered", gap.toLong())
-            var missing = 0; var inView = 0; var orphan = 0
-            var oldest = 0L
-            val now = System.nanoTime()
-            for (r in spans) if (r[1] > -y && r[0] < -y + height) {
-                inView++
-                if (r[2] == 0f) { missing++; if (r[3] == 0f) orphan++; oldest = Math.max(oldest, (now - (definedAt[r[4].toInt()] ?: now)) / 1000) }
-            }
-            android.os.Trace.setCounter("exact missing age us", oldest)
-            android.os.Trace.setCounter("exact rows in view", inView.toLong())
-            android.os.Trace.setCounter("exact rows missing", missing.toLong())
-            android.os.Trace.setCounter("exact rows missing unknown", orphan.toLong())
-        }
+        val f = feed
+        if (groups[f] != null) cover?.placed(ops, f, feedY(), height)
     }
-    private val coverTrace = (context as Activity).intent.getStringExtra("cover") == "1"
-    private val definedAt = HashMap<Int, Long>()
-    private val traced = HashSet<Int>()
-    /** cover=1: where the feed's rows first defined by the streams just taken lie from the view (px past its edge in
-     * the direction they are: 0 in view), the nearest, and how many are in view. */
-    private fun traceNewRows() {
-        val b = ops ?: return
-        val range = structure.groupRange(b, feed) ?: return
-        val y = feedY()
-        var nearest = Long.MAX_VALUE; var inView = 0; var n = 0
-        var drawn = 0; var above = 0f; var below = 0f
-        structure.forEachDirectRow(b, range) { i ->
-            val id = b.get(i + 1)
-            drawn++
-            val t = f(b, i + 3) + y
-            above = Math.max(above, -t); below = Math.max(below, t + (rows[id]?.height ?: 1) - height)
-            if (definedAt.containsKey(id) && traced.add(id)) {
-                n++
-                val top = f(b, i + 3) + y
-                val bottom = top + (rows[id]?.height ?: 1)
-                val d = when { bottom < 0 -> -bottom; top > height -> top - height; else -> 0f }.toLong()
-                if (d == 0L) inView++
-                nearest = Math.min(nearest, d)
-            }
-        }
-        android.os.Trace.setCounter("exact group rows", drawn.toLong())
-        android.os.Trace.setCounter("exact group above px", above.toLong())
-        android.os.Trace.setCounter("exact group below px", below.toLong())
-        if (n > 0) {
-            android.os.Trace.setCounter("exact new rows", n.toLong())
-            android.os.Trace.setCounter("exact new rows in view", inView.toLong())
-            android.os.Trace.setCounter("exact new row nearest px", nearest)
-        }
-    }
+    private val cover =
+        if ((context as Activity).intent.getStringExtra("cover") == "1") Cover(structure, rows, pending) else null
 
     /** lazy=0: every platform element has its view for as long as the stream keeps its row, to compare. Otherwise a
      * row's WebView or module view exists while the row is within [Structure.NEAR_AHEAD] view heights of the view in the
@@ -698,7 +718,8 @@ class ExactView(context: Context, private val live: Boolean, private val onFirst
     private val nearAhead = (context as Activity).intent.getStringExtra("nearahead")?.toFloatOrNull() ?: Structure.NEAR_AHEAD
     private val nearBehind = (context as Activity).intent.getStringExtra("nearbehind")?.toFloatOrNull() ?: Structure.NEAR_BEHIND
     private val nearKeepMore = (context as Activity).intent.getStringExtra("nearkeep")?.toFloatOrNull() ?: Structure.NEAR_KEEP
-    /** Every scroll group's rows in the last stream: ids, tops in their group's coordinates, and group id. */
+    /** Every row the last stream draws, in a scroll group or not (a scroller only a paint may move has none): ids, tops
+     * in their group's coordinates, and group id (0: none, its top in the view's). */
     private var feedIds = IntArray(64)
     private var feedTops = FloatArray(64)
     private var feedGroups = IntArray(64)
@@ -710,7 +731,7 @@ class ExactView(context: Context, private val live: Boolean, private val onFirst
     private val nearKnown = HashSet<Int>()
     private val nearSeen = HashSet<Int>()
 
-    /** All grouped rows in the last stream, read once a stream so switching feeds keeps nested views live. */
+    /** All rows in the last stream, read once a stream so switching feeds keeps nested views live. */
     private fun feedRows() {
         feedCount = -1
         val n = natives ?: return
@@ -722,8 +743,8 @@ class ExactView(context: Context, private val live: Boolean, private val onFirst
         while (i < lim) {
             when (b.get(i)) {
                 20 -> { sawGroup = true; ingestGroups.add(cur); cur = b.get(i + 1) }
-                21 -> cur = if (ingestGroups.isEmpty()) 0 else ingestGroups.removeAt(ingestGroups.lastIndex)
-                17 -> if (cur != 0) {
+                21 -> cur = if (ingestGroups.isEmpty()) 0 else ingestGroups.removeAt(ingestGroups.lastIndex) ?: 0
+                17 -> {
                     if (k == feedIds.size) { feedIds = feedIds.copyOf(2 * k); feedTops = feedTops.copyOf(2 * k); feedGroups = feedGroups.copyOf(2 * k) }
                     feedIds[k] = b.get(i + 1); feedTops[k] = f(b, i + 3); feedGroups[k] = cur; k++
                 }
@@ -758,12 +779,12 @@ class ExactView(context: Context, private val live: Boolean, private val onFirst
     }
 
     /** Where the feed's group is drawn: the last stream's place, less the scrolls the owner has yet to apply; where a
-     * finger moved it, the reader's own place for it ([Scrolling.shift]). */
+     * finger moved it, the reader's own place ([Scrolling.shift]). */
     private fun feedY(): Float {
-        scrolling.shift(feed)?.let { return it }
-        var residual = 0f
-        for ((_, d) in sent) residual += d
-        return feedBaseY - residual
+        val f = feed
+        scrolling.shift(f)?.let { return it }
+        pendingScrolls.base(f, baseScratch)
+        return baseScratch[1] - pendingScrolls.effectiveY(f, streamScale, eff)
     }
 
     /** near=0: a row out of view when exact2 painted it records on the worker however soon the scroll brings it in.
@@ -780,8 +801,7 @@ class ExactView(context: Context, private val live: Boolean, private val onFirst
         nearY.clear()
         if (!nearOn || !async || Math.abs(scrollV) * Structure.NEAR_S < height * 0.1f) return
         val range = structure.groupRange(stream, feed) ?: return
-        var residual = 0f
-        for ((_, d) in sent) residual += d
+        val residual = pendingScrolls.effectiveY(feed, streamScale, eff)
         structure.forEachDirectRow(stream, range) { i ->
             nearY[stream.get(i + 1)] = f(stream, i + 3) - residual
         }
@@ -805,53 +825,23 @@ class ExactView(context: Context, private val live: Boolean, private val onFirst
     }
 
     /** A driver's scroll of the feed by [dy] px ([ExactActivity.drive]): to exact2, on its thread or here. With an
-     * owner, the feed's drawn rows move now. A finger's scroll is [Scrolling]'s. */
+     * owner, the feed's rows and layers move now, on from where a finger's scrolls put it, as far as its travel takes
+     * them; its node is made if no frame has drawn it, as [applyMove] makes one. */
     fun scrollBy(dy: Float) {
         travelled(dy)
+        val f = feed
         scrolling.released()
         val o = owner
-        if (o == null) { Native.scroll(dy); step(); return }
+        if (o == null) {
+            Native.scroll(dy)
+            drove = true
+            step()
+            return
+        }
         val s = ++mainSeq
-        sent.addLast(s to dy)
-        o.scroll(dy, s)
-        if (groups[feed] != null) { placeFeed(); fields?.place(); Formas.placed(); ticker?.invalidate() }
+        pendingScrolls.driver(s, o.scroll(dy, s), dy, deviceScale)
+        if (f != 0) { groupNode(f); placeFeed(); sampleScrollLayers(); fields?.place(); Formas.placed(); ticker?.invalidate() }
     }
-
-    /** How far the feed's drawn rows reach from the view, down ([reachDown]) and up ([reachUp]), in the group's own
-     * coordinates (device px); false when that is unknown. */
-    private var reachDown = 0f
-    private var reachUp = 0f
-    private fun reach(): Boolean {
-        val b = ops ?: return false
-        val range = structure.groupRange(b, feed) ?: return false
-        val y = feedY()
-        val top = -y; val bottom = -y + height
-        // The drawn rows, by top: a row still recording on the worker (nothing drawn in its place) ends the reach.
-        spans.clear()
-        structure.forEachDirectRow(b, range) { i ->
-            val id = b.get(i + 1)
-            val node = rows[id] ?: pending[id]?.let { rows[it] }
-            val ry = f(b, i + 3)
-            spans.add(floatArrayOf(ry, ry + (node?.height ?: 1).toFloat(), if (node != null) 1f else 0f,
-                if (pending.containsKey(id)) 1f else 0f, id.toFloat()))
-        }
-        spans.sortBy { it[0] }
-        var down = top
-        for (r in spans) {
-            if (r[1] <= down) continue
-            if (r[0] > down + Structure.REACH_GAP || r[2] == 0f) break
-            down = r[1]
-        }
-        var up = bottom
-        for (r in spans.asReversed()) {
-            if (r[0] >= up) continue
-            if (r[1] < up - Structure.REACH_GAP || r[2] == 0f) break
-            up = r[0]
-        }
-        reachDown = down; reachUp = up
-        return true
-    }
-    private val spans = ArrayList<FloatArray>()
 
     /** tag=1: the feed's rows near the view as this frame draws them: `y=<feed y> h=<view h> | id:top:bottom:how ...`
      * (px from the view's top; how: D recorded, E a node with no drawing, P a row on the worker drawing its previous
@@ -908,20 +898,17 @@ class ExactView(context: Context, private val live: Boolean, private val onFirst
     }
 
     private enum class Change { NONE, MOVE, GROUP, ROOT }
-    private var pendingStream: Pair<IntBuffer, Long>? = null
+    /** A stream held for its platform views ([Natives.prepare]), with its picture's token and its visit. */
+    private var pendingStream: Triple<IntBuffer?, Long, String?>? = null
+    /** A driver scrolled since [take] last asked where exact2 left the feed it moves ([Native.driven]). */
+    private var drove = false
     private fun take(vsync: Boolean = false): Change {
         if (!running) return Change.NONE
-        var picture = pendingStream?.second ?: 0L
-        val stream = pendingStream?.first ?: run {
-            val fresh = traceSection("exact native frame") {
-                Native.frame(vsync).also { if (it != null) picture = Native.presentToken() }
-            }
-            fresh?.let(IntBuffer::wrap)
+        val (stream, picture, visit) = pendingStream ?: traceSection("exact native frame") {
+            val fresh = Native.frame(vsync)
+            Triple(fresh?.let(IntBuffer::wrap), if (fresh != null) Native.presentToken() else 0L, if (fresh != null && Setup.quietPush) Native.visit() else null)
         }
-        if (stream != null && natives?.prepare(stream, structure) { post { pump() } } == false) {
-            pendingStream = stream to picture
-            return Change.NONE
-        }
+        if (stream != null && natives?.prepare(stream, structure) { post { pump() } } == false) { pendingStream = Triple(stream, picture, visit); return Change.NONE }
         pendingStream = null
         // The fields first: the stream that came with them draws their nodes; a statement may come with none.
         Native.fields()?.let { fields?.told(it) }
@@ -930,30 +917,42 @@ class ExactView(context: Context, private val live: Boolean, private val onFirst
         // exact2 runs on this thread (owner=0): its bindings are checked here, as the owner checks them after a turn.
         Formas.turned()
         Native.chrome()?.let(chrome)
-        stream ?: return Change.NONE
-        presents.ingested(picture)
+        hover.show(Native.pointerIcon())
         val told = Native.scrollers()
+        // Only a driver's scroll or a stream moves the feed a driver scrolls.
+        val driven = if (stream != null || drove) Native.driven() else null
+        drove = false
+        // Translations and statements are in the delivered stream's pixels: a driver's stream queued before the window's
+        // scale changed keeps its own, and with none delivered they are the window's, which may change with none taken.
+        if (stream != null || told != null || driven != null) streamScale = Native.streamScale()
+        require(streamScale.isFinite() && streamScale > 0f) { "a stream recorded at scale $streamScale" }
+        if (stream == null) {
+            stated(told, 0L, driven, paint = false)
+            if (told != null || driven != null) { placeScrolled(); tick() }
+            return Change.NONE
+        }
+        presents.ingested(picture, visit)
         val move = stream.limit() > 0 && stream.get(0) == 22
+        val offsets = Native.painted()
         val change = if (move) {
-            applyMove(stream); applyMoveTracks(stream); Change.MOVE
+            applyMove(stream); moveBases(stream); layers.moved(stream, streamScale, offsets)
+            applyMoveTracks(stream)
+            Change.MOVE
         } else {
-            applyStream(stream)
+            applyStream(stream, offsets)
             if (retained(stream)) Change.GROUP else Change.ROOT
         }
-        told?.let { scrolling.told(it) }
-        scrolling.place(); nearNatives()
-        fields?.place()
-        Formas.placed()
-        textSelection.refresh()
+        stated(told, 0L, driven, paint = !move)
+        placeScrolled(); playLayers(); textSelection.refresh()
         if (change == Change.GROUP) { nativeOrigins.publishing = false; natives?.placeFrames(); fields?.place(); retireGroups() }
         return change
     }
 
-    /** The last stream, its scrollers' rows moved: nothing new to make. */
+    /** The last stream, its scrollers' rows moved (a group's node made if no frame drew it yet): nothing new to make. */
     private fun applyMove(stream: IntBuffer) {
         for (k in 0 until stream.get(1)) {
             val at = 2 + 3 * k
-            groups[stream.get(at)]?.let { nativeOrigins.translate(it, f(stream, at + 1), f(stream, at + 2)) }
+            nativeOrigins.translate(groupNode(stream.get(at)), f(stream, at + 1), f(stream, at + 2))
         }
     }
 
@@ -963,18 +962,22 @@ class ExactView(context: Context, private val live: Boolean, private val onFirst
         val from = 2 + 3 * stream.get(1)
         if (from >= stream.limit()) return
         traceSection("exact move tracks") {
-            ingest(stream, from, stream.limit())
-            // Sampled at the next frame, with every other layer (sampling them all here, per move, was 0.4 ms of the main
-            // thread a move).
-            playLayers()
+            // Sampled once the scrollers are placed, and at the next frame while a clock track plays ([playLayers], after
+            // the drain): sampling them all here, per move, was 0.4 ms of the main thread a move.
+            layers.inMove(stream, streamScale) { ingest(stream, from, stream.limit()) }
         }
     }
 
-    /** A new paint: what it announces made, then replayed by [onDraw]. */
-    private fun applyStream(stream: IntBuffer) {
+    private val propsDecoded = PropsDecoded()
+
+    /** A new paint: what it announces made, then replayed by [onDraw]. [painted]: where it drew each scroller's rows
+     * ([Native.painted]). */
+    private fun applyStream(stream: IntBuffer, painted: IntArray?) {
         nativeOrigins.publishing = true
         shared.begin(stream); streamFrame = true
         for (g in groups.values) nativeOrigins.translate(g, 0f, 0f)
+        pendingScrolls.clearBases()
+        layers.repainted(painted)
         ops = stream
         tookAt = System.nanoTime()
         traceSection("exact ingest") {
@@ -983,7 +986,7 @@ class ExactView(context: Context, private val live: Boolean, private val onFirst
             layers.flush { slots.gone(Slots.layer(it)); natives?.layerFreed(it) }
             unrowedSeen.clear()
             nativeLayerRows.clear()
-            rowTop.clear(); rowGroup.clear(); ingestGroups.clear(); ingestGroup = 0; liveGroups.clear()
+            rowTop.clear(); rowGroup.clear(); ingestGroups.clear(); ingestGroup = null; liveGroups.clear()
             nearRows(stream)
             // A row's platform view waits for [feedRows] to say where the row is (it gives every one its view when it cannot).
             natives?.lazy = lazyOn
@@ -1014,7 +1017,7 @@ class ExactView(context: Context, private val live: Boolean, private val onFirst
         if (retirement.keepIfDrawn(id)) return false
         if (pending.containsKey(id)) cancelled.add(id)
         else { rows.remove(id)?.discardDisplayList(); tokens.remove(id) }
-        slots.gone(id)
+        slots.gone(id); layers.rowGone(id)
         return true
     }
 
@@ -1132,15 +1135,17 @@ class ExactView(context: Context, private val live: Boolean, private val onFirst
                 }
                 28 -> {
                     val id = b.get(i + 1); val kind = b.get(i + 2) and 255; val len = b.get(i + 15)
-                    val bytes = ByteArray(len)
-                    for (k in 0 until len) bytes[k] = (b.get(i + 16 + k / 4) ushr (8 * (k % 4))).toByte()
                     val scale = Device.scale(context)
                     val w = Math.round(f(b, i + 5) * scale); val h = Math.round(f(b, i + 6) * scale)
                     if (ingestRow == 0) unrowedSeen.add(id)
                     // A hosted text field (kind 4) is not the stream's to make: exact2 says its fields apart ([Fields]),
                     // and the stream says only that it draws one.
-                    if (kind == 4) fields?.drawn(id) else natives?.ensure(id, kind, w, h, String(bytes), ingestRow,
-                        b.get(i + 2) and 256 != 0, if (slotOwner < 0) -1 - slotOwner else null, b.get(i + 2) and 512 != 0)
+                    if (kind == 4) fields?.drawn(id) else {
+                        val props = propsDecoded.decode(id, b, i + 16, len)
+                        natives?.ensure(id, kind, w, h, props, ingestRow, b.get(i + 2) and 256 != 0,
+                            if (slotOwner < 0) -1 - slotOwner else null, b.get(i + 2) and 512 != 0,
+                            parse = { propsDecoded.parse(id, it) })
+                    }
                     i += 16 + (len + 3) / 4
                 }
                 26 -> {
@@ -1207,7 +1212,7 @@ class ExactView(context: Context, private val live: Boolean, private val onFirst
                 }
                 18 -> { retirement.queue(b.get(i + 1)); i += 2 }
                 20 -> { if (ingestRow == 0) { val gid = b.get(i + 1); liveGroups.add(gid); ingestGroups.add(ingestGroup); ingestGroup = gid }; i += 2 }
-                21 -> { if (ingestRow == 0) ingestGroup = if (ingestGroups.isEmpty()) 0 else ingestGroups.removeAt(ingestGroups.lastIndex); i += 1 }
+                21 -> { if (ingestRow == 0) ingestGroup = if (ingestGroups.isEmpty()) null else ingestGroups.removeAt(ingestGroups.lastIndex); i += 1 }
                 23 -> {
                     // Its row's bounds, clipped: a slot is drawn in its row's coordinates.
                     val s = slots.node(b.get(i + 1))
@@ -1230,13 +1235,7 @@ class ExactView(context: Context, private val live: Boolean, private val onFirst
                     if (!skipDefs) layerDefs(b, i, len)
                     val node = layers.node(id)
                     // Its node only as big as its drawing (clipped to that): what HWUI damages as it moves and fades.
-                    if (layerBounds && bounds.measure(b, body, i + 3 + len, measured)) {
-                        measured.roundOut(placed); layers.place(id, placed)
-                    } else layers.place(id, null)
-                    // One shape has no text to rasterize again at each scale: it is scaled as it is drawn (a chart's
-                    // pulse ring, in every row in view; flatalpha=0 to compare). The node's overlapping-rendering flag
-                    // is left alone: a RenderNode's is off natively, and turning it on gave every fading layer an
-                    // offscreen surface its own size (xheavy: 10 GB of graphics memory in bursts).
+                    layers.place(id, b, body, i + 3 + len, if (layerBounds) bounds else null)
                     layers.flat(id, flatAlpha && main.singleShape(b, body, i + 3 + len))
                     slots.refill(Slots.layer(id))
                     val c = node.beginRecording()
@@ -1248,7 +1247,7 @@ class ExactView(context: Context, private val live: Boolean, private val onFirst
                     val len = if (b.get(i) == 34) 10 else 3 + b.get(i + 2)
                     val wait = if (skipDefs) null else laterLayers[b.get(i + 1)]?.takeIf { !it.made }
                     if (wait != null) wait.after.add(b.copyRange(i, len))
-                    else if (b.get(i) == 34) layers.base(b.get(i + 1), b, i + 2) else layers.tracks(b.get(i + 1), b, i + 3, b.get(i + 2))
+                    else if (b.get(i) == 34) layers.base(b.get(i + 1), b, i + 2) else layers.tracks(b.get(i + 1), b, i + 3, b.get(i + 2), skipDefs)
                     i += len
                 }
                 32 -> { laterLayers[b.get(i + 1)]?.let { makeOne(it) }; layers.free(b.get(i + 1)); i += 2 }
@@ -1347,6 +1346,7 @@ class ExactView(context: Context, private val live: Boolean, private val onFirst
         val now = soon ?: return
         traceSection("exact rows soon") {
             for (l in now) makeOne(l, true)
+            sampleScrollLayers()
             picturesCopy = null; playingCopy = null; heldCopy = null
         }
     }
@@ -1405,6 +1405,7 @@ class ExactView(context: Context, private val live: Boolean, private val onFirst
             }
             picturesCopy = null; playingCopy = null; heldCopy = null
             if (later.isEmpty()) { laterLayers.clear(); laterSlots.clear() }
+            sampleScrollLayers()
             if (layers.playing()) playLayers()
             if (later.isNotEmpty() && !laterPosted) { laterPosted = true; android.view.Choreographer.getInstance().postFrameCallback(laterFrame) }
         }
@@ -1422,7 +1423,7 @@ class ExactView(context: Context, private val live: Boolean, private val onFirst
         val animating = layers.nodes()
         val named = shared.nodes()
         pending[id] = previous.takeUnless { it == 0 }
-        if (coverTrace) definedAt[id] = System.nanoTime()
+        cover?.defined(id)
         val replacing = previous != 0
         worker.execute {
             if (worker.isShutdown) return@execute
@@ -1455,8 +1456,7 @@ class ExactView(context: Context, private val live: Boolean, private val onFirst
     }
 
     /** hw=1: each picture moves to GPU memory (a hardware bitmap, as Coil's are), made on the worker; the slots drawing it
-     * are recorded again with it. Without, a picture is a heap bitmap plus the texture HWUI uploads from it.
-     */
+     * are recorded again with it. Without, a picture is a heap bitmap plus the texture HWUI uploads from it. */
     private val hardware = (context as Activity).intent.getStringExtra("hw") == "1"
     private fun harden(id: Int, bmp: Bitmap) {
         if (worker.isShutdown) return

@@ -35,6 +35,7 @@ extension NodeView {
     /// The transform drag's pan and pinch on the window for a passing
     /// handle, else on the handle itself.
     package func hostTransformGestures() {
+        guard transformRecognizer != nil || transformContact?.pinchRecognizer != nil else { return }
         let host: UIView = passesTaps ? window ?? self : self
         for g in transformGestures where g.view !== host {
             g.view?.removeGestureRecognizer(g)
@@ -48,6 +49,13 @@ extension NodeView {
         transformRecognizer = nil
         transformContact = nil
         passingTouch = nil
+        passingEvent = nil
+    }
+    /// Keep the event UIKit offers before `shouldReceive(_:touch:)` so `isPrimary` reads all active touches.
+    @objc(gestureRecognizer:shouldReceiveEvent:)
+    package func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive event: UIEvent) -> Bool {
+        if gestureRecognizer === transformRecognizer { passingEvent = event }
+        return true
     }
     /// `shouldReceive` for a passing handle's pan or pinch, nil for any other recognizer.
     func passingReceive(_ gesture: UIGestureRecognizer, _ touch: UITouch) -> Bool? {
@@ -58,8 +66,9 @@ extension NodeView {
         transformContact?.panReceived(touch, at: touch.location(in: window))
         if hearsPassingDown {
             let point = touch.location(in: self), box = contentBox(), client = presenter?.client(touch.location(in: nil)) ?? .zero
+            let isPrimary = touch.isPrimary(in: passingEvent?.allTouches?.contains(touch) == true ? passingEvent : nil)
             presenter?.pointer(id, .down, PointerSample(x: Double(point.x - box.minX), y: Double(point.y - box.minY), buttons: 1, pressure: 0.5,
-                                                        type: "touch", id: 2, clientX: Double(client.x), clientY: Double(client.y)))
+                                                        type: "touch", id: 2, clientX: Double(client.x), clientY: Double(client.y), isPrimary: isPrimary))
         }
         return true
     }

@@ -98,7 +98,8 @@ fn family_stack_check_and_css_import_report_the_refused_value() {
     assert!(!ok && error.contains("app.forma:4:17:"), "{error}");
     assert!(error.contains("cursive"), "{error}");
 
-    std::fs::write(dir.join("app.forma"), "forma t\n").unwrap();
+    let original = "forma t\n";
+    std::fs::write(dir.join("app.forma"), original).unwrap();
     let css = dir.join("tokens.css");
     std::fs::write(
         &css,
@@ -109,23 +110,118 @@ fn family_stack_check_and_css_import_report_the_refused_value() {
         .args(["forma", "import", "css", css.to_str().unwrap(), "--app", at])
         .output()
         .unwrap();
-    let report = format!(
-        "{}{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
-    assert_eq!(output.status.code(), Some(1), "{report}");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(1), "{stdout}{stderr}");
     assert!(
-        report.contains("--hand") && report.contains("--empty"),
-        "{report}"
+        stdout.is_empty(),
+        "expected empty stdout on refusal: {stdout}"
+    );
+    assert!(
+        stderr.contains("--hand")
+            && stderr.contains("--empty")
+            && stderr.contains("nothing written"),
+        "{stderr}"
+    );
+    assert_eq!(
+        std::fs::read(dir.join("app.forma")).unwrap(),
+        original.as_bytes()
+    );
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn css_import_refuses_transactionally_and_writes_valid_imports() {
+    let shadcn_css = ":root { --background: #ffffff; --foreground: #111111; }\n\
+                      .dark { --background: #000000; --foreground: #eeeeee; }\n";
+
+    // Absent app.forma: refuses `.dark`, points to `forma import shadcn`, creates no file.
+    let absent = Scratch::new(format!("contract-forma-css-absent-{}", std::process::id()));
+    let css_absent = absent.join("tokens.css");
+    std::fs::write(&css_absent, shadcn_css).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_contract"))
+        .args([
+            "forma",
+            "import",
+            "css",
+            css_absent.to_str().unwrap(),
+            "--app",
+            absent.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{stdout}{stderr}");
+    assert!(
+        stdout.is_empty(),
+        "expected empty stdout on refusal: {stdout}"
+    );
+    assert!(
+        stderr.contains("refused --background:")
+            && stderr.contains("refused --foreground:")
+            && stderr.contains("nothing written")
+            && stderr.contains("forma import shadcn"),
+        "{stderr}"
+    );
+    assert!(
+        !stderr.contains("scheme=fixed") && !stderr.contains("no dark value in the stylesheet"),
+        "{stderr}"
+    );
+    assert!(!absent.join("app.forma").exists());
+    std::fs::remove_dir_all(&absent).unwrap();
+
+    // Existing app.forma: byte-for-byte unchanged on refusal, updated on a valid import.
+    let existing_bytes = b"forma shop\n\ntheme\n  brand = #c8102e  scheme=fixed\n";
+    let dir = app("css-txn", std::str::from_utf8(existing_bytes).unwrap());
+    let at = dir.to_str().unwrap();
+    let css = dir.join("tokens.css");
+    std::fs::write(&css, shadcn_css).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_contract"))
+        .args(["forma", "import", "css", css.to_str().unwrap(), "--app", at])
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{stdout}{stderr}");
+    assert!(
+        stdout.is_empty(),
+        "expected empty stdout on refusal: {stdout}"
+    );
+    assert!(
+        stderr.contains("refused --background:")
+            && stderr.contains("nothing written")
+            && stderr.contains("forma import shadcn"),
+        "{stderr}"
+    );
+    assert_eq!(
+        std::fs::read(dir.join("app.forma")).unwrap(),
+        existing_bytes
+    );
+
+    std::fs::write(
+        &css,
+        ":root { --surface: #ffffff; }\n@media (prefers-color-scheme: dark) { :root { --surface: #111111; } }\n",
+    )
+    .unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_contract"))
+        .args(["forma", "import", "css", css.to_str().unwrap(), "--app", at])
+        .output()
+        .unwrap();
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
     );
     let written = std::fs::read_to_string(dir.join("app.forma")).unwrap();
     assert!(
-        written.contains("ink =") && !written.contains("hand =") && !written.contains("empty ="),
+        written.contains("brand = #c8102e  scheme=fixed")
+            && written.contains("surface = light-dark(#ffffff, #111111)"),
         "{written}"
     );
     exact_forma::check(&written, &contract_lower::forma_vocab()).unwrap();
-    std::fs::remove_dir_all(dir).unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 #[test]
@@ -334,6 +430,38 @@ fn an_icon_alias_reads_without_params() {
     ] {
         let (ok, _, err) = contract(verb);
         assert!(ok, "{verb:?}: {err}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Accepting shadcn Neutral into an app with a prominent button compiles with
+/// no `forma-contrast` error (Neutral's `--primary` is declined as `AccentColor`),
+/// and rebinding an existing `background = white  scheme=fixed` role holds cleanly.
+#[test]
+fn shadcn_neutral_with_prominent_button_and_fixed_background_compiles() {
+    use exact_forma::import::shadcn;
+    let vocab = contract_lower::forma_vocab();
+    let css = std::fs::read_to_string(format!(
+        "{}/../../forma/tests/import/shadcn-neutral.css",
+        env!("CARGO_MANIFEST_DIR")
+    ))
+    .unwrap();
+    let before = "forma app\n\ntheme\n  background = white  scheme=fixed\n";
+    let import =
+        shadcn::import(&css, "shadcn", &exact_forma::parse(before).unwrap(), &vocab).unwrap();
+    let mut ops = import.ops.clone();
+    ops.extend(import.offers.iter().flat_map(|o| o.ops.clone()));
+    let design = exact_forma::apply_all(before, &ops, &vocab).unwrap().text;
+    assert!(!design.contains("scheme=fixed"), "{design}");
+    assert!(!design.contains("AccentColor = "), "{design}");
+    let dir = app("shadcn-neutral-button", &design);
+    std::fs::write(
+        dir.join("app.contract"),
+        "component App\n  action save\n  view\n    button \"Save\" buttonStyle=\"filled\" press=save\n",
+    )
+    .unwrap();
+    if let Err(e) = contract::compile_path(&dir.join("app.contract")) {
+        panic!("shadcn-neutral prominent button: {e:?}\n{design}");
     }
     let _ = std::fs::remove_dir_all(&dir);
 }

@@ -6,7 +6,7 @@ struct TestWork;
 impl exact_runner::HostWork for TestWork {}
 
 #[derive(Default)]
-struct Held {
+pub(in crate::presenter) struct Held {
     ready: bool,
     held: bool,
     settled: usize,

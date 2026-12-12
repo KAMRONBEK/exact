@@ -95,76 +95,228 @@ final class PressFeedbackIOSTests: XCTestCase {
         XCTAssertTrue(spring.isRemovedOnCompletion)
     }
 
+    /// Core Animation's out-of-process render server clamps positive additive
+    /// opacity contributions on an opaque layer, turning a separate hold +
+    /// positive counter-edge into a 1-frame snap even while in-process
+    /// `presentation()?.opacity` eases. Every additive opacity animation on
+    /// `layer` must therefore stay `<= 0`.
+    private func assertNoPositiveAdditiveOpacity(_ layer: CALayer, file: StaticString = #filePath, line: UInt = #line) {
+        func check(_ animation: CAAnimation, key: String) {
+            if let group = animation as? CAAnimationGroup {
+                for child in group.animations ?? [] { check(child, key: key) }
+                return
+            }
+            if let keyframe = animation as? CAKeyframeAnimation, keyframe.keyPath == "opacity", keyframe.isAdditive {
+                for value in keyframe.values ?? [] {
+                    if let number = value as? NSNumber {
+                        XCTAssertLessThanOrEqual(number.floatValue, 0, "additive opacity keyframe \(key) must be <= 0", file: file, line: line)
+                    }
+                }
+                return
+            }
+            guard let basic = animation as? CABasicAnimation, basic.keyPath == "opacity", basic.isAdditive else { return }
+            if let from = basic.fromValue as? NSNumber {
+                XCTAssertLessThanOrEqual(from.floatValue, 0, "additive opacity \(key) fromValue must be <= 0", file: file, line: line)
+            }
+            if let to = basic.toValue as? NSNumber {
+                XCTAssertLessThanOrEqual(to.floatValue, 0, "additive opacity \(key) toValue must be <= 0", file: file, line: line)
+            }
+            if let by = basic.byValue as? NSNumber {
+                XCTAssertLessThanOrEqual(by.floatValue, 0, "additive opacity \(key) byValue must be <= 0", file: file, line: line)
+            }
+        }
+        for key in layer.animationKeys() ?? [] {
+            if let animation = layer.animation(forKey: key) { check(animation, key: key) }
+        }
+    }
+
+    private func freeze(_ layer: CALayer) -> (CFTimeInterval) throws -> Float {
+        let origin = layer.convertTime(CACurrentMediaTime(), from: nil)
+        layer.speed = 0
+        layer.timeOffset = origin
+        return { offset in
+            layer.timeOffset = origin + offset
+            CATransaction.flush()
+            return try XCTUnwrap(layer.presentation()).opacity
+        }
+    }
+
     /// LLP 1115: a node that declares no feedback gets the platform's, a dim
-    /// (UIKit's custom button), never a scale; the dim is additive, so the
-    /// model's alpha stays the engine's. It moves both ways on UIKit's
-    /// default spring, from wherever it shows.
+    /// (UIKit's custom button), never a scale; the dim is additive and stays
+    /// non-positive (never clamped by the render server), so the model's alpha
+    /// stays the engine's. It eases both ways on UIKit's default spring.
     func testANodeWithoutTheRowDimsAsUIKitDoes() throws {
         let (_, v) = try fixture(style: [:])
+        let at = freeze(v.layer)
         v.pressed = true
         XCTAssertTrue(v.press.idle, "no scale")
         XCTAssertTrue(v.transform.isIdentity)
         XCTAssertEqual(v.alpha, 1, "the model is untouched")
-        let hold = try XCTUnwrap(v.layer.animation(forKey: "pressDim") as? CABasicAnimation)
-        XCTAssertTrue(hold.isAdditive)
-        XCTAssertEqual(try XCTUnwrap(hold.toValue as? Float), NodeView.dimmedOpacity - 1, accuracy: 1e-6)
-        let press = try XCTUnwrap(edges(v, "in").first as? CASpringAnimation, "the press moves on UIKit's spring")
-        XCTAssertTrue(press.isAdditive)
-        XCTAssertEqual(try XCTUnwrap(press.fromValue as? Float), 1 - NodeView.dimmedOpacity, accuracy: 1e-6)
-        // Read the first frame, then wait for the landing: a read at a set time mid-spring fails on a stalled machine
-        CATransaction.flush()
-        XCTAssertGreaterThan(try XCTUnwrap(v.layer.presentation()).opacity, NodeView.dimmedOpacity + 0.05, "not landed at once")
-        waitFor("dimmed") { abs((v.layer.presentation()?.opacity ?? 1) - NodeView.dimmedOpacity) < 0.01 }
-        // Released: the hold goes and an edge of its own lifts it.
+        assertNoPositiveAdditiveOpacity(v.layer)
+        XCTAssertGreaterThan(try at(0), NodeView.dimmedOpacity + 0.05, "not landed at once")
+        let midIn = try at(0.08)
+        XCTAssertLessThan(midIn, 0.98, "already moving in")
+        XCTAssertGreaterThan(midIn, NodeView.dimmedOpacity + 0.05, "still mid-ease")
+        XCTAssertEqual(try at(1.5), NodeView.dimmedOpacity, accuracy: 0.01, "settled and held dimmed")
+        // Released: eases smoothly back to 1.
         v.pressed = false
-        XCTAssertNil(v.layer.animation(forKey: "pressDim"))
-        let release = try XCTUnwrap(edges(v, "out").first as? CASpringAnimation)
-        XCTAssertEqual(try XCTUnwrap(release.fromValue as? Float), NodeView.dimmedOpacity - 1, accuracy: 1e-6)
-        XCTAssertEqual(try XCTUnwrap(release.toValue as? Float), 0)
-        CATransaction.flush()
-        XCTAssertLessThan(try XCTUnwrap(v.layer.presentation()).opacity, 0.99, "not lifted at once")
-        waitFor("lifted") { abs((v.layer.presentation()?.opacity ?? 0) - 1) < 1e-3 }
+        assertNoPositiveAdditiveOpacity(v.layer)
+        XCTAssertEqual(try at(1.5), NodeView.dimmedOpacity, accuracy: 0.02, "not lifted at once")
+        let midOut = try at(1.58)
+        XCTAssertGreaterThan(midOut, NodeView.dimmedOpacity + 0.03, "moving back up")
+        XCTAssertLessThan(midOut, 0.98, "still easing out")
+        XCTAssertEqual(try at(3.0), 1, accuracy: 1e-3, "lifted cleanly")
     }
 
-    /// A release mid-press moves back from where the dim shows, with no jump:
-    /// the press's edge keeps running under the release's, as UIKit's
-    /// additive animations do.
+    /// A release mid-press and a re-press mid-release both move from where the
+    /// dim shows, with no jump and never using positive additive opacity.
     func testAReleaseMidPressLiftsFromWhereTheDimShows() throws {
         let (_, v) = try fixture(style: [:])
+        let at = freeze(v.layer)
         v.pressed = true
-        CATransaction.flush()
-        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.08))
-        let before = try XCTUnwrap(v.layer.presentation()).opacity
+        _ = try at(0)
+        let before = try at(0.08)
+        XCTAssertLessThan(before, 0.98, "already moving in")
+        XCTAssertGreaterThan(before, NodeView.dimmedOpacity + 0.05, "still mid-ease")
         v.pressed = false
-        CATransaction.flush()
-        let after = try XCTUnwrap(v.layer.presentation()).opacity
-        XCTAssertEqual(after, before, accuracy: 0.03, "no jump at the release")
-        XCTAssertEqual(edges(v, "in").count, 1, "the press's edge still runs")
-        XCTAssertEqual(edges(v, "out").count, 1)
+        assertNoPositiveAdditiveOpacity(v.layer)
+        let after = try at(0.08)
+        XCTAssertEqual(after, before, accuracy: 0.02, "no jump at the release")
+        // Re-press mid-release: turns back down from wherever it currently shows.
+        let midLift = try at(0.14)
+        XCTAssertGreaterThan(midLift, before, "lifting before re-press")
+        v.pressed = true
+        assertNoPositiveAdditiveOpacity(v.layer)
+        let afterRepress = try at(0.14)
+        XCTAssertEqual(afterRepress, midLift, accuracy: 0.02, "no jump at re-press")
+        XCTAssertEqual(try at(1.6), NodeView.dimmedOpacity, accuracy: 0.01, "dimmed again")
     }
 
     /// LLP 1061 D7 "Timing" item 3: a quick tap in a scroll view arrives
     /// with its down and up in one turn (`delaysContentTouches`): it lands
-    /// dimmed, and the release starts a frame later; a press again before
-    /// that drops the deferred release.
+    /// dimmed for one frame after commit (surviving unrelated style ops), then
+    /// lifts on UIKit's curve; a press again during that frame keeps it dimmed.
     func testAQuickTapLandsDimmedAndLiftsAFrameLater() throws {
-        let (_, v) = try fixture(style: [:])
+        let (p, v) = try fixture(style: [:])
+        let at = freeze(v.layer)
         v.pressed = true
         v.pressed = false
-        XCTAssertTrue(edges(v, "in").isEmpty, "landed, not eased in")
-        let release = try XCTUnwrap(edges(v, "out").first)
-        XCTAssertEqual(release.fillMode, .backwards, "dimmed until it begins")
-        XCTAssertGreaterThan(release.beginTime, v.layer.convertTime(CACurrentMediaTime(), from: nil))
-        CATransaction.flush()
-        XCTAssertEqual(try XCTUnwrap(v.layer.presentation()).opacity, NodeView.dimmedOpacity, accuracy: 0.01)
+        // An unrelated style op from the press handler must not erase the quick tap.
+        p.apply(wireBatch([["op": "style", "id": 1, "style": ["background_color": [0, 255, 0, 255]]]]))
+        assertNoPositiveAdditiveOpacity(v.layer)
+        XCTAssertEqual(try at(0), NodeView.dimmedOpacity, accuracy: 0.01, "lands dimmed at commit")
+        XCTAssertEqual(try at(PressFeedback.unseen * 0.5), NodeView.dimmedOpacity, accuracy: 0.01, "holds dimmed through its frame")
+        let midLift = try at(PressFeedback.unseen + 0.08)
+        XCTAssertGreaterThan(midLift, NodeView.dimmedOpacity + 0.03, "lifts after its frame")
+        XCTAssertLessThan(midLift, 0.98, "eases back rather than snapping")
+        XCTAssertEqual(try at(1.5), 1, accuracy: 1e-3, "quick tap lifts cleanly")
+        // Re-press while the deferred release is still holding dimmed: keeps it dimmed.
         v.pressed = true
-        XCTAssertTrue(edges(v, "out").isEmpty, "the deferred release is dropped")
-        XCTAssertTrue(edges(v, "in").isEmpty, "and the press shows already")
-        XCTAssertNotNil(v.layer.animation(forKey: "pressDim"))
+        v.pressed = false
+        XCTAssertEqual(try at(1.5), NodeView.dimmedOpacity, accuracy: 0.01)
+        v.pressed = true
+        assertNoPositiveAdditiveOpacity(v.layer)
+        XCTAssertEqual(try at(1.5), NodeView.dimmedOpacity, accuracy: 0.01, "stays dimmed without re-easing from 1")
+        XCTAssertEqual(try at(1.58), NodeView.dimmedOpacity, accuracy: 0.01)
     }
 
-    private func edges(_ v: NodeView, _ way: String) -> [CABasicAnimation] {
-        (v.layer.animationKeys() ?? []).filter { $0.hasPrefix("pressDim.\(way).") }.compactMap { v.layer.animation(forKey: $0) as? CABasicAnimation }
+    /// Unrelated per-frame style updates (such as paint motion) must not
+    /// restart or stall an in-flight dim ease.
+    func testAnUnrelatedStyleOpMidEaseLeavesTheDimCurveAlone() throws {
+        let (p, v) = try fixture(style: [:])
+        let at = freeze(v.layer)
+        v.pressed = true
+        assertNoPositiveAdditiveOpacity(v.layer)
+        _ = try at(0)
+        let early = try at(0.08)
+        for i in 1...12 {
+            p.apply(wireBatch([["op": "style", "id": 1, "style": ["background_color": [0, i * 20, 0, 255]]]]))
+            _ = try at(0.08 + Double(i) * 0.01)
+        }
+        assertNoPositiveAdditiveOpacity(v.layer)
+        XCTAssertLessThan(try at(0.20), early - 0.12, "unrelated style ops must not stall the ease")
+    }
+
+    /// Synchronous main-thread work before transaction commit (such as pushing
+    /// a route, or a stall between touch-down and touch-up in one turn) must
+    /// not eat a release's lift or a quick tap's dimmed landing.
+    func testAReleaseAfterPreCommitWorkStartsFromDimmedOpacity() throws {
+        let (_, v) = try fixture(style: [:])
+        v.dimPress(true, instantly: true)
+        CATransaction.flush()
+        XCTAssertEqual(try XCTUnwrap(v.layer.presentation()).opacity, NodeView.dimmedOpacity, accuracy: 0.01)
+        v.dimPress(false)
+        assertNoPositiveAdditiveOpacity(v.layer)
+        Thread.sleep(forTimeInterval: 0.08)
+        CATransaction.flush()
+        XCTAssertLessThanOrEqual(try XCTUnwrap(v.layer.presentation()).opacity, NodeView.dimmedOpacity + 0.02, "release ease starts at commit, not before push work")
+        // A stall between down and up before commit still takes the quick-tap path, and survives pre-commit work.
+        v.dimPress(false, instantly: true)
+        CATransaction.flush()
+        v.pressed = true
+        Thread.sleep(forTimeInterval: 0.03)
+        v.pressed = false
+        assertNoPositiveAdditiveOpacity(v.layer)
+        Thread.sleep(forTimeInterval: 0.04)
+        CATransaction.flush()
+        XCTAssertEqual(try XCTUnwrap(v.layer.presentation()).opacity, NodeView.dimmedOpacity, accuracy: 0.01, "quick tap still lands dimmed after pre-commit stalls")
+    }
+
+    /// Changing opacity mid-dim scales cleanly from the previous base without
+    /// snapping off, flashing back to full dim, or introducing positive additive
+    /// opacity on out-of-range opacity values.
+    func testRefreshDimOpacityRescalesActiveDim() throws {
+        let (p, v) = try fixture(style: [:])
+        let at = freeze(v.layer)
+        v.dimPress(true, instantly: true)
+        XCTAssertEqual(try at(0), NodeView.dimmedOpacity, accuracy: 0.01)
+        // Opacity drop while settled: stays proportionally dimmed without snapping undimmed.
+        p.apply(wireBatch([["op": "present", "id": 1, "property": "opacity", "x": 0.5]]))
+        assertNoPositiveAdditiveOpacity(v.layer)
+        XCTAssertEqual(try at(0), 0.5 * NodeView.dimmedOpacity, accuracy: 0.01, "no snap-off on opacity drop")
+        // Opacity rise while nearly lifted: stays nearly lifted without flashing to full dim.
+        v.dimPress(false)
+        _ = try at(0)
+        let nearlyUp = try at(0.45)
+        XCTAssertGreaterThan(nearlyUp, 0.485)
+        p.apply(wireBatch([["op": "present", "id": 1, "property": "opacity", "x": 1.0]]))
+        assertNoPositiveAdditiveOpacity(v.layer)
+        XCTAssertGreaterThan(try at(0.45), 0.96, "no flash back to full dim on opacity rise")
+        // Out-of-range undershooting and overshooting opacity stay non-positive and clamped.
+        v.dimPress(false, instantly: true)
+        p.apply(wireBatch([["op": "present", "id": 1, "property": "opacity", "x": -0.5]]))
+        v.pressed = true
+        assertNoPositiveAdditiveOpacity(v.layer)
+        v.pressed = false
+        assertNoPositiveAdditiveOpacity(v.layer)
+        p.apply(wireBatch([["op": "present", "id": 1, "property": "opacity", "x": 1.5]]))
+        v.dimPress(true, instantly: true)
+        assertNoPositiveAdditiveOpacity(v.layer)
+        XCTAssertEqual(try at(0.45), v.layer.opacity - (1 - NodeView.dimmedOpacity), accuracy: 0.01, "the dim's depth comes from an opacity clamped to 1")
+    }
+
+    /// A placed canvas child (`drawnElsewhere`) pins `layer.opacity` to 1 while
+    /// keeping `ownOpacity`: its dim eases in and lifts from its shown offset
+    /// with no jump.
+    func testADrawnElsewhereLayerEasesInAndLiftsWithoutJumping() throws {
+        let (p, v) = try fixture(style: [:])
+        let nodeLayer = try XCTUnwrap(v.layer as? NodeLayer)
+        let at = freeze(v.layer)
+        p.apply(wireBatch([["op": "present", "id": 1, "property": "opacity", "x": 0.5]]))
+        nodeLayer.drawnElsewhere = true
+        v.pressed = true
+        assertNoPositiveAdditiveOpacity(v.layer)
+        _ = try at(0)
+        let expectedDim = 1 - 0.5 * (1 - NodeView.dimmedOpacity)
+        let midIn = try at(0.08)
+        XCTAssertLessThan(midIn, 0.99, "moving in")
+        XCTAssertGreaterThan(midIn, expectedDim + 0.03, "mid-ease")
+        v.pressed = false
+        assertNoPositiveAdditiveOpacity(v.layer)
+        XCTAssertEqual(try at(0.08), midIn, accuracy: 0.02, "no jump on mid-ease release")
+        let midOut = try at(0.16)
+        XCTAssertGreaterThan(midOut, midIn, "eases back up")
+        XCTAssertEqual(try at(1.6), 1, accuracy: 1e-3, "lifts cleanly to 1")
     }
 
     /// The finger leaving the box lifts the dim, re-entering dims again; a
@@ -226,16 +378,21 @@ final class PressFeedbackIOSTests: XCTestCase {
         XCTAssertEqual(v.transform, CGAffineTransform(scaleX: 2, y: 2))
     }
 
-    /// D2: a quick tap in a scroll view arrives late, its down and up in one
-    /// turn (`delaysContentTouches`). The release waits until the press has
-    /// eased in, so the tap shows, as a UIButton's highlight does.
-    func testAReleaseBeforeThePressWasSeenWaitsForIt() throws {
+    /// D7 "Timing" item 3: a quick tap in a scroll view arrives late, its
+    /// down and up in one turn (`delaysContentTouches`). The press lands at
+    /// once and is let go a frame later, so the tap shows, as a UIButton's
+    /// highlight does.
+    func testAReleaseBeforeThePressWasSeenLandsItAndLetsGoAFrameLater() throws {
         let (_, v) = try fixture()
         v.pressed = true
         v.pressed = false
         XCTAssertTrue(v.press.releaseHeld)
-        XCTAssertEqual(v.press.to, 0.97, "still pressing in")
-        RunLoop.main.run(until: Date(timeIntervalSinceNow: PressFeedback.duration + 0.05))
+        XCTAssertEqual(v.press.to, 0.97)
+        XCTAssertEqual(v.pressFactor, 0.97, "landed pressed")
+        XCTAssertNil(v.layer.animation(forKey: "press"), "at once")
+        // The release runs on the main queue a frame later: waited for, not slept past.
+        let until = Date(timeIntervalSinceNow: 2)
+        while v.press.releaseHeld, Date() < until { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01)) }
         XCTAssertFalse(v.press.releaseHeld)
         XCTAssertEqual(v.press.to, 1, "then released")
         RunLoop.main.run(until: Date(timeIntervalSinceNow: PressFeedback.duration + 0.1))
@@ -353,7 +510,7 @@ final class PressFeedbackIOSTests: XCTestCase {
         // model, is the model pressed to 0.75.
         let k: CGFloat = 0.75 / 0.5, o = v.transformOriginPoint, d = CGPoint(x: o.x - v.bounds.midX, y: o.y - v.bounds.midY)
         let mid = CATransform3DConcat(CATransform3DMakeAffineTransform(CGAffineTransform(translationX: d.x, y: d.y).scaledBy(x: k, y: k).translatedBy(x: -d.x, y: -d.y)), pressed)
-        let model = CATransform3DConcat(try XCTUnwrap(v.spaceTransform(origin: d, scale: CGPoint(x: 0.75, y: 0.75))), CATransform3DIdentity)
+        let model = CATransform3DConcat(try XCTUnwrap(v.spaceTransform(origin: d, scale: CGPoint(x: 0.75, y: 0.75), list: .identity)), CATransform3DIdentity)
         for (a, b) in zip(entries(mid), entries(model)) { XCTAssertEqual(a, b, accuracy: 1e-9, "inside the rotation part way too") }
     }
 

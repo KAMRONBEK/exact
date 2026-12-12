@@ -12,6 +12,26 @@ enum OwnerUpdateMac {
     enum Kind { static let tab: UInt8 = 1 << 3, split: UInt8 = 1 << 4, column: UInt8 = 1 << 5 }
     enum Relation { static let presenter: UInt8 = 0, session: UInt8 = 1, root: UInt8 = 2, window: UInt8 = 3, windowContent: UInt8 = 5, screen: UInt8 = 6 }
 
+    /// Chain, relational targets, and configuration for `view` without sampling margins, chrome, or
+    /// window map (used by `SessionUpdateMac`).
+    static func sessionContext(_ view: NSView) -> (chain: [(target: OwnerUpdateWire.Target, kinds: UInt8)], relations: [(relation: UInt8, target: OwnerUpdateWire.Target)], configuration: UInt64?) {
+        let c = chain(of: view)
+        guard let window = view.window else { return (c, [], nil) }
+        return (c, relations(of: window, session: view), configuration(of: window))
+    }
+
+    private static func relations(of window: NSWindow, session: NSView?) -> [(relation: UInt8, target: OwnerUpdateWire.Target)] {
+        let related: [(UInt8, OwnerUpdateWire.Target?)] = [
+            (Relation.presenter, window.sheetParent.map { target($0.contentView) }),
+            (Relation.session, session.map { target($0) }),
+            (Relation.root, target(window.contentViewController?.view ?? window.contentView)),
+            (Relation.window, target(window.contentView)),
+            (Relation.windowContent, content(of: window)),
+            (Relation.screen, window.screen.map { screen($0, in: window) }),
+        ]
+        return related.compactMap { r, t in t.map { (relation: r, target: $0) } }
+    }
+
     /// The update of the owner whose container is `view`. Exact's writes to the view are applied first, so the band
     /// and their effects describe the same layout (D11). Out of a window the view has no band, margins, map or
     /// configuration.
@@ -25,15 +45,7 @@ enum OwnerUpdateMac {
         }
         update.chain = chain(of: view)
         guard let window = view.window else { return update }
-        let related: [(UInt8, OwnerUpdateWire.Target?)] = [
-            (Relation.presenter, window.sheetParent.map { target($0.contentView) }),
-            (Relation.session, session.map { target($0) }),
-            (Relation.root, target(window.contentViewController?.view ?? window.contentView)),
-            (Relation.window, target(window.contentView)),
-            (Relation.windowContent, content(of: window)),
-            (Relation.screen, window.screen.map { screen($0, in: window) }),
-        ]
-        update.relations = related.compactMap { r, t in t.map { (relation: r, target: $0) } }
+        update.relations = relations(of: window, session: session)
         update.band = edges(view.safeAreaInsets)
         update.margins = margins(of: view, less: update.contributions)
         update.chrome = chrome(of: view, in: window)
@@ -44,6 +56,12 @@ enum OwnerUpdateMac {
     }
 
     static func edges(_ i: NSEdgeInsets) -> OwnerUpdateWire.Edges { .init(top: i.top, right: i.right, bottom: i.bottom, left: i.left) }
+
+    /// Native insets and guides of one AppKit scroll view in its own coordinates (D6, D14).
+    static func scrollGeometry(of scroll: NSScrollView) -> OwnerUpdateWire.ScrollGeometry {
+        .init(adjustedContentInset: edges(scroll.contentInsets), frameLayoutGuide: scroll.bounds,
+              contentLayoutGuide: scroll.documentView?.frame ?? .zero)
+    }
 
     /// The container's margins (D8) as AppKit gives them, less Exact's contributions as the band is (D11), which AppKit
     /// adds to them as to the safe area, a negative one included. AppKit sets no view's own margins, so a plain view's
@@ -131,15 +149,17 @@ enum OwnerUpdateMac {
         CGRect(x: r.minX, y: window.frame.height - r.maxY, width: r.width, height: r.height)
     }
 
-    /// The view's map from its bounds' origin into its window's space, D6's `"window"` space on AppKit: the window's
-    /// frame with its origin at the top left and y down, as UIKit's window is, through AppKit's own conversion.
+    /// The view's map from its CSS top-left origin into its window's space, D6's `"window"` space on AppKit: the
+    /// window's frame with its origin at the top left and y down, as UIKit's window is, through AppKit's own conversion.
     static func map(of view: NSView, in window: NSWindow) -> CGAffineTransform {
-        let height = window.frame.height, origin = view.bounds.origin
+        let height = window.frame.height, b = view.bounds
+        let origin = view.isFlipped ? b.origin : CGPoint(x: b.minX, y: b.maxY)
+        let dy: CGFloat = view.isFlipped ? 1 : -1
         let point = { (p: CGPoint) -> CGPoint in
             let w = view.convert(p, to: nil)
             return CGPoint(x: w.x, y: height - w.y)
         }
-        let at = point(origin), right = point(CGPoint(x: origin.x + 1, y: origin.y)), below = point(CGPoint(x: origin.x, y: origin.y + 1))
+        let at = point(origin), right = point(CGPoint(x: origin.x + 1, y: origin.y)), below = point(CGPoint(x: origin.x, y: origin.y + dy))
         return CGAffineTransform(a: right.x - at.x, b: right.y - at.y, c: below.x - at.x, d: below.y - at.y, tx: at.x, ty: at.y)
     }
 

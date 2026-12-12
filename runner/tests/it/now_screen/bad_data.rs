@@ -202,10 +202,79 @@ fn an_invalid_value_from_data_unsets_its_row_and_is_journaled() {
     r.act("paint", vec![Value::str("#445566")]).unwrap();
     assert!(has_background(&r));
     assert_eq!(position(&r), Some(exact_kernel::PropValue::Int(1)));
-    r.act("place", vec![Value::Number(1.5)]).unwrap();
-    assert_eq!(position(&r), None);
+    for invalid in [1.5, 0.] {
+        r.act("place", vec![Value::Number(invalid)]).unwrap();
+        assert_eq!(position(&r), None);
+    }
+    assert!(r
+        .journal()
+        .any(|l| l.contains("invalid accessibilityPosInSet value 0; unset")));
     r.act("place", vec![Value::Number(3.)]).unwrap();
     assert_eq!(position(&r), Some(exact_kernel::PropValue::Int(3)));
+}
+
+#[test]
+fn out_of_range_rowcount_and_rowindex_unset_and_recover() {
+    let mut r = Runner::boot(
+        contract::compile(
+            r#"component App
+  state count = 100
+  state idx = 40
+  action setCount(v: number)
+    count = v
+  action setIdx(v: number)
+    idx = v
+  view
+    table aria-rowcount=count testId="t"
+      tr aria-rowindex=idx testId="r"
+        td
+          text "A"
+"#,
+        )
+        .unwrap(),
+        Schedule::default(),
+        Kernel::with_monospace(),
+        Default::default(),
+        "/",
+    )
+    .unwrap();
+    let prop = |r: &Runner<Schedule>, test_id: &str, p: PropId| {
+        let key = r.kernel().find_first_by_test_id(test_id).unwrap();
+        let id = r.kernel().node_by_key(key).unwrap().id;
+        r.kernel().node(id).unwrap().props.get(p).cloned()
+    };
+    assert_eq!(
+        prop(&r, "t", PropId::AccessibilityRowCount),
+        Some(exact_kernel::PropValue::Int(100))
+    );
+    assert_eq!(
+        prop(&r, "r", PropId::AccessibilityRowIndex),
+        Some(exact_kernel::PropValue::Int(40))
+    );
+    for bad in [-1., 1.5] {
+        r.act("setCount", vec![Value::Number(bad)]).unwrap();
+        assert_eq!(prop(&r, "t", PropId::AccessibilityRowCount), None);
+    }
+    assert!(r
+        .journal()
+        .any(|l| l.contains("invalid accessibilityRowCount value -1; unset")));
+    r.act("setCount", vec![Value::Number(0.)]).unwrap();
+    assert_eq!(
+        prop(&r, "t", PropId::AccessibilityRowCount),
+        Some(exact_kernel::PropValue::Int(0))
+    );
+    for bad in [0., -3., 2.5] {
+        r.act("setIdx", vec![Value::Number(bad)]).unwrap();
+        assert_eq!(prop(&r, "r", PropId::AccessibilityRowIndex), None);
+    }
+    assert!(r
+        .journal()
+        .any(|l| l.contains("invalid accessibilityRowIndex value 0; unset")));
+    r.act("setIdx", vec![Value::Number(7.)]).unwrap();
+    assert_eq!(
+        prop(&r, "r", PropId::AccessibilityRowIndex),
+        Some(exact_kernel::PropValue::Int(7))
+    );
 }
 
 /// A prop or style binding that traps is invalid at computed-value time, as

@@ -15,6 +15,9 @@ final class DragAcceptCasesTests: XCTestCase {
         let golden_items: [GoldenItemsCase]
         let budget_ordering: [BudgetCase]
         let negative_wire: [String: [String]]
+        let ending_literals: [DropAcceptLiteralCase]
+        let ending_bound: [DropAcceptBoundCase]
+        let ending_matching: [OfferMatchCase]
     }
 
     private struct CustomTypeCase: Decodable { let input: String; let valid: Bool }
@@ -32,6 +35,8 @@ final class DragAcceptCasesTests: XCTestCase {
         let unknown_file_type: Bool?
         let provisional_uri_list: Bool?
         let provisional_text_link: Bool?
+        let file_name: String?
+        let unknown_file_name: Bool?
         let custom_types: [String]?
         let local_custom_data: [String]?
 
@@ -44,6 +49,8 @@ final class DragAcceptCasesTests: XCTestCase {
                 unknownFileType: unknown_file_type ?? false,
                 provisionalUriList: provisional_uri_list ?? false,
                 provisionalTextLink: provisional_text_link ?? false,
+                fileName: file_name,
+                unknownFileName: unknown_file_name ?? false,
                 customTypes: custom_types ?? [],
                 localCustomData: local_custom_data.flatMap { $0.count == 2 ? ($0[0], $0[1]) : nil }
             )
@@ -111,7 +118,7 @@ final class DragAcceptCasesTests: XCTestCase {
             XCTAssertEqual(DragAccept.isReservedAppleCustomType(c.raw), c.reserved, "apple reserved \(c.raw)")
         }
 
-        for c in cases.drop_accept_literals {
+        for c in cases.drop_accept_literals + cases.ending_literals {
             let parsed = DragAccept.parseDropAcceptLiteral(c.input)
             switch parsed {
             case .success(let rule):
@@ -129,7 +136,7 @@ final class DragAcceptCasesTests: XCTestCase {
             }
         }
 
-        for c in cases.drop_accept_bound {
+        for c in cases.drop_accept_bound + cases.ending_bound {
             let (rule, refusals) = DragAccept.parseDropAcceptBound(c.input)
             XCTAssertEqual(refusals.count, c.refusals, "bound refusals \(String(describing: c.input))")
             switch c.kind {
@@ -174,7 +181,7 @@ final class DragAcceptCasesTests: XCTestCase {
             )
         }
 
-        for c in cases.offer_matching {
+        for c in cases.offer_matching + cases.ending_matching {
             let (rule, _) = DragAccept.parseDropAcceptBound(c.accept)
             let items = c.items.map(\.item)
             let reject = c.reject ?? []
@@ -240,6 +247,33 @@ final class DragAcceptCasesTests: XCTestCase {
             XCTAssertEqual(admitted.map(\.index), c.expected_indices, "budget \(c.name)")
             XCTAssertEqual(skipped, c.expected_skipped_budget, "budget skip \(c.name)")
         }
+    }
+
+    /// The release rule `plan/src/drag_accept.rs`'s `allows_file_decides_release_by_mime_and_name` checks
+    func testAllowsFileDecidesReleaseByMimeAndName() throws {
+        func rule(_ literal: String) throws -> DragAccept.DropAcceptRule { try DragAccept.parseDropAcceptLiteral(literal).get() }
+        let csvOnly = try rule(".csv")
+        XCTAssertTrue(csvOnly.allowsAnyFile)
+        XCTAssertTrue(csvOnly.explicitTakesFilesOrCustom)
+        XCTAssertFalse(csvOnly.allowsFileMime("text/csv"))
+        XCTAssertTrue(csvOnly.allowsFile(mimes: ["application/vnd.ms-excel"], name: "rows.csv"))
+        XCTAssertTrue(csvOnly.allowsFile(mimes: [], name: "ROWS.CSV"))
+        XCTAssertFalse(csvOnly.allowsFile(mimes: ["text/csv"], name: "notes.txt"))
+        XCTAssertFalse(csvOnly.allowsFile(mimes: ["text/csv"], name: nil))
+        XCTAssertFalse(csvOnly.allowsFile(mimes: [], name: "README"))
+
+        let both = try rule("text/csv, .csv")
+        XCTAssertTrue(both.allowsFile(mimes: ["text/csv"], name: "export.dat"))
+        XCTAssertTrue(both.allowsFile(mimes: ["application/vnd.ms-excel"], name: "rows.csv"))
+        XCTAssertFalse(both.allowsFile(mimes: ["text/plain"], name: "notes.txt"))
+
+        let kelvin = try rule(".k")
+        XCTAssertFalse(kelvin.allowsFile(mimes: [], name: "report.\u{212A}"))
+        XCTAssertTrue(kelvin.allowsFile(mimes: [], name: "report.K"))
+
+        XCTAssertTrue(try rule("files").allowsFile(mimes: [], name: nil))
+        XCTAssertTrue(DragAccept.DropAcceptRule.omitted.allowsFile(mimes: [], name: nil))
+        XCTAssertFalse(DragAccept.DropAcceptRule.none.allowsFile(mimes: ["text/csv"], name: "rows.csv"))
     }
 
     func testVerdictRules() {

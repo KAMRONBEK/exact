@@ -54,9 +54,9 @@ final class CoverBootIOSTests: XCTestCase {
         let route = try XCTUnwrap(navigation.activeRoute)
         route.navigationController?.view.layoutIfNeeded()
         route.view.layoutIfNeeded()
-        navigation.reportCovers()
         XCTAssertGreaterThan(route.view.safeAreaInsets.bottom, 0)
-        XCTAssertEqual(route.bottomClearance, route.view.safeAreaInsets.bottom, "under `cover` a route clears its own bottom inset (LLP 1123 D3)")
+        let cleared = try XCTUnwrap(session.presenter.owners.ownerCleared[route.node.id])
+        XCTAssertEqual(cleared.bottom, route.view.safeAreaInsets.bottom, accuracy: 0.5, "under `cover` a route clears its own bottom inset (LLP 1123 D3)")
     }
 
     func testARefusedGenerationUsesTheBakesOwnViewportPolicy() throws {

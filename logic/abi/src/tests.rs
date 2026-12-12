@@ -5,6 +5,40 @@ struct TestWork;
 impl exact_runner::HostWork for TestWork {}
 
 #[test]
+fn fact_observations_cross_answer_and_parse_without_subscribing_to_secrets() {
+    struct Facts;
+    impl DataSource for Facts {
+        fn query(&mut self, _: &str, _: &[Value]) -> Result<Value, DataError> {
+            unreachable!()
+        }
+        fn answer(&mut self, store: &mut Store, _: &str, _: &[Value]) -> Result<Answer, DataError> {
+            store.observe_fact();
+            Ok(Answer::Later(Request::get("https://example.test/")))
+        }
+        fn parse(
+            &mut self,
+            store: &mut Store,
+            _: &str,
+            _: &[Value],
+            _: Outcome,
+        ) -> Result<Answer, DataError> {
+            store.observe_fact_reads(2);
+            Err(DataError::Unavailable("fixture failure".into()))
+        }
+    }
+    let mut module = Session::new(Facts);
+    let mut store = Store::new("secret.keep session", []);
+    for (outcome, landed, facts) in [(None, true, 1), (Some(Outcome::Storage(vec![])), false, 3)] {
+        module
+            .dispatch(&call_request(None, &store, "facts", &[], outcome.as_ref()).unwrap())
+            .unwrap();
+        assert_eq!(call_reply(module.output(), &mut store).is_ok(), landed);
+        assert_eq!(store.fact_reads(), facts);
+        assert_eq!(store.take_secret_reads(), exact_runner::StoreReadSet::None);
+    }
+}
+
+#[test]
 fn a_module_store_obeys_the_hosts_scope_in_answers_and_parses() {
     struct Scoped;
     impl DataSource for Scoped {
@@ -226,6 +260,10 @@ impl DataSource for Fixture {
                 vec![0, 128, 255],
             ))),
             "call-id" => Ok(Answer::Now(Value::str(&format!("{:?}", store.call())))),
+            "web-callback" => Ok(Answer::Now(Value::str(&format!(
+                "{:?}",
+                store.web_callback()
+            )))),
             _ => Ok(Answer::Now(Value::record(vec![
                 Value::str(&old),
                 Value::Number(self.0.into()),
@@ -430,6 +468,72 @@ fn a_long_poll_round_trips_and_bad_terms_are_refused() {
 }
 
 #[test]
+fn a_storage_reply_too_large_for_its_call_crosses_as_its_bytes() {
+    /// Keeps the storage reply its parse was handed.
+    struct Kept(std::sync::Arc<std::sync::Mutex<Option<Vec<u8>>>>);
+    impl DataSource for Kept {
+        fn query(&mut self, _: &str, _: &[Value]) -> Result<Value, DataError> {
+            unreachable!()
+        }
+        fn parse(
+            &mut self,
+            _: &mut Store,
+            _: &str,
+            _: &[Value],
+            outcome: Outcome,
+        ) -> Result<Answer, DataError> {
+            let Outcome::Storage(reply) = outcome else {
+                unreachable!("{outcome:?}")
+            };
+            *self.0.lock().unwrap() = Some(reply);
+            Ok(Answer::Now(Value::Unit))
+        }
+    }
+    let kept = std::sync::Arc::new(std::sync::Mutex::new(None));
+    let mut module = Session::new(Kept(kept.clone()));
+    let store = Store::default();
+    let reply = |length: usize| {
+        let read: Vec<u8> = (0..length).map(|n| (n % 251) as u8).collect();
+        let encoded = exact_runner::agent::base64(&read);
+        [BASE64_OPEN, encoded.as_bytes(), BASE64_CLOSE].concat()
+    };
+    // An 8 MiB read's reply fits its call as JSON (tag 5); the whole 12,582,900 bytes a
+    // read may ask for crosses as its bytes (tag 13), and the module rebuilds the same reply.
+    for (length, as_bytes) in [(8 << 20, false), (12_582_900, true)] {
+        let json = reply(length);
+        let outcome = Outcome::Storage(json.clone());
+        let call = call_request(None, &store, "read", &[], Some(&outcome)).unwrap();
+        assert!(call.len() <= MAX_MESSAGE);
+        assert_eq!(call.len() < json.len(), as_bytes, "{length}");
+        module.dispatch(&call).unwrap();
+        assert_eq!(
+            call_reply(module.output(), &mut Store::default()).unwrap(),
+            Answer::Now(Value::Unit)
+        );
+        assert_eq!(kept.lock().unwrap().take(), Some(json), "{length}");
+    }
+    // A reply the module could not rebuild byte for byte (a nonzero bit past the last
+    // byte) stays JSON, so its call is still refused.
+    let mut loose = reply(12_582_898);
+    let at = loose.len() - BASE64_CLOSE.len() - 3;
+    assert_eq!(&loose[at..at + 3], b"A==");
+    loose[at] = b'B';
+    let text = std::str::from_utf8(&loose[BASE64_OPEN.len()..loose.len() - BASE64_CLOSE.len()]);
+    assert!(exact_runner::agent::unbase64(text.unwrap()).is_some());
+    assert!(base64_reply(&loose).is_none());
+    assert!(call_request(None, &store, "read", &[], Some(&Outcome::Storage(loose))).is_err());
+    // Bytes whose reply would pass the host-work bound are refused, one byte past the last
+    // that fits.
+    for (length, fits) in [(12_582_900, true), (12_582_901, false)] {
+        let mut carried = Writer::default();
+        carried.u8(13);
+        bytes(&mut carried, &vec![0; length]);
+        let outcome = read_outcome(&mut Reader::new(&carried.into_vec()));
+        assert_eq!(outcome.is_ok(), fits, "{length}");
+    }
+}
+
+#[test]
 fn storage_unknown_tags_truncation_and_oversize_are_refused_before_effects() {
     for tag in [8, 255] {
         assert!(read_outcome(&mut Reader::new(&[tag])).is_err());
@@ -473,12 +577,17 @@ fn reserved_store_writes_are_refused_before_any_other_write_is_applied() {
     encoded.u8(1);
     encoded.u32(0);
     encoded.u32(0);
+    encoded.u32(0);
     encoded.u32(2);
     for (name, value) in [("token", "first"), ("exact.kept.hidden", "not allowed")] {
         encoded.string(name);
         encoded.u8(1);
         encoded.string(value);
     }
+    encoded.u8(0); // unkeyed_read
+    encoded.u32(0); // read_keys
+    encoded.u8(0); // unkeyed_write
+    encoded.u32(0); // written_keys
     encode_result(&mut encoded, Ok(Answer::Now(Value::Unit)));
     let mut store = Store::new("secret.keep token\nsecret.keep exact.kept.hidden", []);
     assert!(call_reply(&encoded.into_vec(), &mut store).is_err());
@@ -750,10 +859,15 @@ fn invalid_held_results_are_refused_before_effects() {
         w.u8(1);
         w.u32(0); // topics
         w.u32(0); // draws of randomness
+        w.u32(0); // device facts
         w.u32(1);
         w.string("token");
         w.u8(1);
         w.string("private");
+        w.u8(0); // unkeyed_read
+        w.u32(0); // read_keys
+        w.u8(0); // unkeyed_write
+        w.u32(0); // written_keys
         w.u32(0); // socket operations
         w.u8(0);
         w.string("");
@@ -856,8 +970,8 @@ if (process.argv[2] === 'true') {
   api.encode(w, value, '{s?s[s}'); w.u32(1); w.u64(7); w.str('save'); w.str('save');
   w.u8(6); w.u32(1); api.encode(w, 'a|b', 's'); w.u8(1); api.encode(w, value, '{s?s[s}'); w.u8(1);
 } else {
-  // No target, call id, secret names or store pairs; no socket call or open socket.
-  w.u8(0); w.u8(0); w.u32(0); w.u32(0); w.u8(0); w.u32(0);
+  // No target, call id, web callback, secret names or store pairs; no socket call or open socket.
+  w.u8(0); w.u8(0); w.u8(0); w.u32(0); w.u32(0); w.u8(0); w.u32(0);
 }
 process.stdout.write(w.done());
 "#;
@@ -971,7 +1085,7 @@ fn a_locked_name_crosses_the_seam_as_occupancy_alone() {
 
 #[test]
 fn cache_modes_cross_the_rust_module_seam() {
-    assert_eq!(ABI, 15);
+    assert_eq!(ABI, 20);
     let mut old = header(0).into_vec();
     old[..4].copy_from_slice(&(ABI - 1).to_le_bytes());
     assert!(matches!(reader(&old), Err(e) if e == "logic ABI version differs"));
@@ -1081,6 +1195,12 @@ fn invalid_call_targets_are_refused_before_dispatch() {
         module.dispatch(&w.into_vec()).unwrap_err(),
         "invalid call id tag"
     );
+    let mut w = prefix();
+    w.bytes(&[0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    assert_eq!(
+        module.dispatch(&w.into_vec()).unwrap_err(),
+        "invalid web callback tag"
+    );
     let (mut m, ok) = (Session::new(Fixture(0)), Outcome::Storage(vec![]));
     for (t, c) in [
         (None, None),
@@ -1096,6 +1216,20 @@ fn invalid_call_targets_are_refused_before_dispatch() {
             let got = call_reply(m.output(), &mut s).unwrap();
             assert_eq!(got, Answer::Now(Value::str(&format!("{c:?}"))));
         }
+    }
+}
+
+// The module's mirror had no web callback, so its `authCallback()` picked the app's moved web page natively.
+#[test]
+fn the_apps_web_callback_crosses_the_module_seam() {
+    let mut m = Session::new(Fixture(0));
+    for page in [None, Some("https://app.example/oauth/callback")] {
+        let mut s = Store::new("secret.keep token", []);
+        s.set_web_callback(page.map(str::to_owned));
+        m.dispatch(&call_request(None, &s, "web-callback", &[], None).unwrap())
+            .unwrap();
+        let got = call_reply(m.output(), &mut s).unwrap();
+        assert_eq!(got, Answer::Now(Value::str(&format!("{page:?}"))));
     }
 }
 

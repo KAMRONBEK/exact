@@ -110,25 +110,76 @@ pub struct Login {
     pub hidden: bool,
 }
 
+/// What a hot key's press raises.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HotkeyEvent {
+    /// The package whose event it is.
+    pub extension: &'static str,
+    /// Its event's name.
+    pub event: &'static str,
+    /// The registration whose read installed the chord, where that read
+    /// named one (LLP 1133.002 D14): the press runs under its cause.
+    pub registration: Option<u64>,
+}
+
+/// An outside pointer button edge observed for `globalPointer` (LLP 1133.025 D3a),
+/// in LLP 1178 D2 screen coordinates.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PointerEdge {
+    /// `true` for press (`globalpointerdown`), `false` for release (`globalpointerup`).
+    pub down: bool,
+    /// Horizontal position in LLP 1178 D2 CSS screen coordinates.
+    pub screen_x: f64,
+    /// Vertical position in LLP 1178 D2 CSS screen coordinates.
+    pub screen_y: f64,
+    /// UI Events `MouseEvent.button` (`0` primary, `1` auxiliary/middle, `2` secondary, `3`/`4` X1/X2).
+    pub button: i32,
+    /// Whether Alt / Option was held during the edge.
+    pub alt_key: bool,
+    /// Whether Control was held during the edge.
+    pub ctrl_key: bool,
+    /// Whether Meta / Command / Windows key was held during the edge.
+    pub meta_key: bool,
+    /// Whether Shift was held during the edge.
+    pub shift_key: bool,
+    /// Monotonic timestamp in milliseconds.
+    pub time_stamp: f64,
+}
+
 /// What a desktop host keeps for every session of the process. Called on
 /// the loop's thread.
 pub trait Services {
     /// Register `keys` (an `aria-keyshortcuts` chord) for `session`'s `id`;
-    /// a press raises `extension`'s `event` with `[id, {id, keys}]`. With
-    /// `repeat`, a held chord raises a press per keyboard repeat.
+    /// a press raises `raises` with `[id, {id, keys}]`. With `repeat`, a
+    /// held chord raises a press per keyboard repeat.
     fn register_hotkey(
         &self,
         session: &str,
         id: &str,
         keys: &str,
         repeat: bool,
-        extension: &'static str,
-        event: &'static str,
+        raises: HotkeyEvent,
     ) -> Result<(), Refusal>;
     /// `session` no longer reads `keys` for `id`.
     fn unregister_hotkey(&self, session: &str, id: &str, keys: &str);
     /// Whether `keys` could be registered now, keeping nothing.
     fn check_hotkey(&self, keys: &str) -> Result<(), Refusal>;
+    /// Start listen-only observation of outside pointer button presses and
+    /// releases for `session` (`globalPointer`, LLP 1133.025 D3a). Returns
+    /// `true` if the OS observer is active; `on_edge` may be called from a
+    /// background thread. Replacing `session`'s observer keeps one active hook.
+    fn start_global_pointer(
+        &self,
+        session: &str,
+        on_edge: Box<dyn Fn(PointerEdge) + Send + Sync>,
+    ) -> bool {
+        let _ = (session, on_edge);
+        false
+    }
+    /// Stop outside pointer button observation for `session`.
+    fn stop_global_pointer(&self, session: &str) {
+        let _ = session;
+    }
     /// Ask for the person's attention on the app's taskbar button or tile:
     /// `count` flashes when the author names a number, which takes the
     /// place of a critical request's flashing; `Err` says why nothing was
@@ -227,6 +278,29 @@ pub struct Pointer {
     pub on: usize,
 }
 
+/// The session window's outer frame in [`Screen::rect`]'s CSS-pixel space
+/// (`screenX`, `screenY`, `outerWidth`, `outerHeight`, LLP 1178 D1).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct WindowBounds {
+    /// Outer frame left edge in display-list CSS pixels.
+    pub screen_x: f64,
+    /// Outer frame top edge in display-list CSS pixels.
+    pub screen_y: f64,
+    /// Outer frame width in display-list CSS pixels, title bar and borders included.
+    pub outer_width: f64,
+    /// Outer frame height in display-list CSS pixels, title bar and borders included.
+    pub outer_height: f64,
+}
+
+/// Why [`Displays::window_bounds`] could not return the session window's outer frame.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WindowBoundsError {
+    /// The host supports window bounds, but no session window exists now.
+    InvalidState(&'static str),
+    /// The host or display server (for example Wayland) cannot report global window bounds.
+    NotSupported(&'static str),
+}
+
 /// What a host knows of the displays and the pointer (LLP 1178 D6), which
 /// `@exact/window-management` reads. Called on the loop's thread.
 pub trait Displays {
@@ -234,6 +308,12 @@ pub trait Displays {
     fn screens(&self) -> Screens;
     /// The pointer now, or `None` where the host has none to report.
     fn pointer(&self) -> Option<Pointer>;
+    /// The session window's outer frame in [`Screen::rect`]'s CSS-pixel space.
+    fn window_bounds(&self) -> Result<WindowBounds, WindowBoundsError> {
+        Err(WindowBoundsError::NotSupported(
+            "this host cannot read window bounds",
+        ))
+    }
     /// Call `changed`, from any thread, when the displays or
     /// `currentScreen` change, until `session` is unwatched.
     fn watch_displays(&self, session: &str, changed: Box<dyn Fn() + Send>);
@@ -304,6 +384,30 @@ impl Displays for FullScreen {
         })
     }
 
+    fn window_bounds(&self) -> Result<WindowBounds, WindowBoundsError> {
+        let s = SURFACE.with(Cell::get);
+        if !s.viewport.0.is_finite()
+            || !s.viewport.1.is_finite()
+            || s.viewport.0 <= 0.0
+            || s.viewport.1 <= 0.0
+        {
+            return Err(WindowBoundsError::InvalidState(
+                "getWindowBounds needs a session window",
+            ));
+        }
+        let origin = if is_headless_displays() {
+            HEADLESS_ORIGIN.with(Cell::get)
+        } else {
+            [0.0, 0.0]
+        };
+        Ok(WindowBounds {
+            screen_x: origin[0],
+            screen_y: origin[1],
+            outer_width: f64::from(s.viewport.0),
+            outer_height: f64::from(s.viewport.1),
+        })
+    }
+
     fn watch_displays(&self, session: &str, changed: Box<dyn Fn() + Send>) {
         WATCHERS.with(|w| w.borrow_mut().push((session.to_owned(), changed)));
     }
@@ -330,7 +434,125 @@ pub(crate) fn surface(viewport: (f32, f32), scale: f32, pointer: Option<(f32, f3
 
 /// The host's display service, from now on, for every session on this thread.
 pub fn install_displays(displays: Rc<dyn Displays>) {
+    HEADLESS_DISPLAYS.with(|h| h.set(false));
+    HEADLESS_ORIGIN.with(|o| o.set([0.0, 0.0]));
     DISPLAYS.with(|d| *d.borrow_mut() = Some(displays));
+}
+
+/// Install the painted headless buffer as this thread's one display
+/// (LLP 1178 D6), so both `@exact/window-management` and `@exact/screen-capture`
+/// read and capture the same buffer.
+pub fn install_headless_displays() {
+    HEADLESS_ORIGIN.with(|o| o.set([0.0, 0.0]));
+    DISPLAYS.with(|d| *d.borrow_mut() = Some(Rc::new(FullScreen::headless())));
+    HEADLESS_DISPLAYS.with(|h| h.set(true));
+}
+
+/// Whether this thread's display service is the painted headless buffer.
+pub fn is_headless_displays() -> bool {
+    HEADLESS_DISPLAYS.with(Cell::get)
+}
+
+/// Update the virtual outer-frame origin for headless runs after `setBounds`.
+pub(crate) fn set_headless_origin(origin: [f64; 2]) {
+    HEADLESS_ORIGIN.with(|o| o.set(origin));
+}
+
+/// Remove any installed display service and scoped headless capture on this thread.
+pub fn clear_displays() {
+    HEADLESS_DISPLAYS.with(|h| h.set(false));
+    HEADLESS_ORIGIN.with(|o| o.set([0.0, 0.0]));
+    DISPLAYS.with(|d| *d.borrow_mut() = None);
+    HEADLESS_CAPTURE.with(|c| *c.borrow_mut() = HeadlessCapture::Inactive);
+}
+
+/// Opaque top-down RGBA8 pixels cropped immediately from a painted headless frame.
+pub struct HeadlessCrop {
+    /// Physical crop origin `[x, y]` inside the painted headless frame.
+    pub origin: [u32; 2],
+    /// Cropped width in physical pixels.
+    pub width: u32,
+    /// Cropped height in physical pixels.
+    pub height: u32,
+    /// Tightly cropped opaque RGBA8 bytes (`width * height * 4`).
+    pub rgba: Vec<u8>,
+}
+
+/// Outcome prepared by the presenter for a headless named-screen `captureScreens` call.
+pub enum HeadlessCapture {
+    /// Not a headless display capture; use the host's physical desktop path.
+    Inactive,
+    /// The headless display service owns this `screen` call, and validation,
+    /// matching, or pixel limits failed before painting.
+    NoFrame,
+    /// Painting the headless frame failed (`!last_frame_succeeded()`).
+    PaintFailed,
+    /// Pending capture queue budget is full; skip painting and fail QuotaExceededError.
+    QueueFull,
+    /// Tightly cropped opaque RGBA8 pixels of the requested region.
+    Ready(HeadlessCrop),
+}
+
+/// Crop `[x, y, cw, ch]` out of `pixmap` as opaque top-down RGBA8.
+pub(crate) fn crop_pixmap_rgba(
+    pixmap: &tiny_skia::Pixmap,
+    [x, y, cw, ch]: [u32; 4],
+) -> HeadlessCrop {
+    let (fw, fh) = (pixmap.width() as usize, pixmap.height() as usize);
+    let (x, y, cw_u, ch_u) = (x as usize, y as usize, cw as usize, ch as usize);
+    assert!(cw_u > 0 && ch_u > 0 && x + cw_u <= fw && y + ch_u <= fh);
+    let src = pixmap.data();
+    let mut rgba = vec![0u8; cw_u * ch_u * 4];
+    for row in 0..ch_u {
+        let s = ((y + row) * fw + x) * 4;
+        let d = row * cw_u * 4;
+        let dst = &mut rgba[d..d + cw_u * 4];
+        dst.copy_from_slice(&src[s..s + cw_u * 4]);
+        for pixel in dst.as_chunks_mut::<4>().0 {
+            pixel[3] = 255;
+        }
+    }
+    HeadlessCrop {
+        origin: [x as u32, y as u32],
+        width: cw,
+        height: ch,
+        rgba,
+    }
+}
+
+/// Scopes a prepared headless capture outcome for the duration of one package dispatch.
+pub(crate) struct HeadlessFrame(bool, HeadlessCapture);
+
+impl HeadlessFrame {
+    pub(crate) fn none() -> Self {
+        Self(false, HeadlessCapture::Inactive)
+    }
+
+    pub(crate) fn set(capture: HeadlessCapture) -> Self {
+        let prev =
+            HEADLESS_CAPTURE.with(|slot| std::mem::replace(&mut *slot.borrow_mut(), capture));
+        Self(true, prev)
+    }
+}
+
+impl Drop for HeadlessFrame {
+    fn drop(&mut self) {
+        if self.0 {
+            let prev = std::mem::replace(&mut self.1, HeadlessCapture::Inactive);
+            HEADLESS_CAPTURE.with(|slot| *slot.borrow_mut() = prev);
+        }
+    }
+}
+
+/// Take the prepared headless capture outcome for the active `captureScreens` call.
+pub fn take_headless_capture() -> HeadlessCapture {
+    HEADLESS_CAPTURE.with(|slot| {
+        let mut slot = slot.borrow_mut();
+        match *slot {
+            HeadlessCapture::Inactive => HeadlessCapture::Inactive,
+            _ => std::mem::replace(&mut *slot, HeadlessCapture::NoFrame),
+        }
+    })
 }
 
 /// The host's display service, or `None` where the host keeps none.
@@ -354,6 +576,9 @@ const ACTIVATIONS_MAX: usize = 256;
 thread_local! {
     static SERVICES: RefCell<Option<Rc<dyn Services>>> = const { RefCell::new(None) };
     static DISPLAYS: RefCell<Option<Rc<dyn Displays>>> = const { RefCell::new(None) };
+    static HEADLESS_DISPLAYS: Cell<bool> = const { Cell::new(false) };
+    static HEADLESS_ORIGIN: Cell<[f64; 2]> = const { Cell::new([0.0, 0.0]) };
+    static HEADLESS_CAPTURE: RefCell<HeadlessCapture> = const { RefCell::new(HeadlessCapture::Inactive) };
     static SURFACE: Cell<Surface> = const { Cell::new(Surface { viewport: (0., 0.), scale: 0., pointer: None }) };
     static WATCHERS: RefCell<Vec<Watcher>> = const { RefCell::new(Vec::new()) };
     static ACTIVATIONS: RefCell<std::collections::VecDeque<Activation>> = const { RefCell::new(std::collections::VecDeque::new()) };
@@ -411,19 +636,17 @@ pub(crate) fn purge_activation(registration: u64) {
     });
 }
 
-/// The activations heard since the last turn, raised on `runner`.
+/// The activations heard since the last turn, raised on `runner`, each
+/// under the registration that installed its callback where it names one.
 pub(crate) fn raise<D: exact_runner::DataSource>(runner: &mut exact_runner::Runner<D>) {
     let heard = ACTIVATIONS.with(|a| std::mem::take(&mut *a.borrow_mut()));
     for a in heard {
-        if a.registration.is_some() {
-            runner.log(format!(
-                "{}.{}: the runner cannot receive numbered activations",
-                a.extension, a.event
-            ));
-            continue;
-        }
         let origin = exact_runner::CallOrigin::App;
-        if let Err(e) = runner.raise_module_event(a.extension, a.event, &a.args, origin) {
+        let raised = match a.registration {
+            Some(n) => runner.raise_registered_event(n, a.extension, a.event, &a.args, origin),
+            None => runner.raise_module_event(a.extension, a.event, &a.args, origin),
+        };
+        if let Err(e) = raised {
             runner.log(e);
         }
     }

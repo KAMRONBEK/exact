@@ -2,7 +2,7 @@
 import { ScrollActivity, idleAllowed } from './timer-observations.js';
 export function createWaitObserver({ now, read, release, demand, next, requestFrame, scrollPending = () => false }) {
   const activity = new ScrollActivity(), events = new AbortController(), watched = new WeakMap();
-  let offscreen = document.hidden, generation = 0, timeout, checkSoon, animationProbe, observer, idle, checking = false;
+  let offscreen = document.hidden, generation = 0, timeout, checkSoon, animationProbe, observer, cover, idle, checking = false;
   const listen = (type, callback) => document.addEventListener(type, callback, { passive: true, capture: true, signal: events.signal });
   const schedule = () => {
     clearTimeout(timeout);
@@ -59,8 +59,10 @@ export function createWaitObserver({ now, read, release, demand, next, requestFr
   window.visualViewport?.addEventListener('scroll', () => { activity.moved(window.visualViewport, now()); requestFrame(); }, { passive: true, signal: events.signal });
   window.visualViewport?.addEventListener('scrollend', () => { activity.ended(window.visualViewport); requestFrame(); }, { passive: true, signal: events.signal });
   listen('visibilitychange', () => { offscreen = document.hidden; check(); });
-  const cover = document.createElement('div'); cover.style.cssText = 'position:fixed;inset:0;pointer-events:none'; cover.setAttribute('aria-hidden', 'true'); document.documentElement.append(cover);
   if (typeof IntersectionObserver === 'function') {
+    cover = document.createElement('div'); cover.style.cssText = 'position:fixed;inset:0;pointer-events:none'; cover.setAttribute('aria-hidden', 'true');
+    // Prepend ahead of `<head>` so `head + body` and `<body>:last-child` both hold without invalidating `<body>`.
+    document.documentElement.prepend(cover);
     observer = new IntersectionObserver(entries => { offscreen = document.hidden || !entries.at(-1).isIntersecting; check(); }); observer.observe(cover);
   }
   return {
@@ -73,6 +75,6 @@ export function createWaitObserver({ now, read, release, demand, next, requestFr
         checkSoon = setTimeout(() => { if (token === generation) { check(); } }, 0);
       }
     },
-    dispose() { generation++; events.abort(); clearTimeout(timeout); clearTimeout(checkSoon); clearTimeout(animationProbe); observer?.disconnect(); cover.remove(); },
+    dispose() { generation++; events.abort(); clearTimeout(timeout); clearTimeout(checkSoon); clearTimeout(animationProbe); observer?.disconnect(); cover?.remove(); },
   };
 }

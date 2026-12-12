@@ -7,6 +7,26 @@
 //! the density an Android reader was told, a Windows window's scale factor.
 use super::*;
 
+/// Outcome of a viewport/window update against the runner and layout.
+pub(crate) enum ViewOutcome {
+    /// Nothing changed (no commit and no layout needed).
+    Unchanged,
+    /// Runner accepted the update; carries any post-commit layout error.
+    Committed(Option<String>),
+    /// Refused before commit; runner, basis, scale, and environment are unchanged.
+    Refused(String),
+}
+
+impl ViewOutcome {
+    pub(crate) fn into_error(self) -> Option<String> {
+        match self {
+            Self::Unchanged => None,
+            Self::Committed(err) => err,
+            Self::Refused(err) => Some(err),
+        }
+    }
+}
+
 impl<D: DataSource> Host<D> {
     pub(crate) fn canvas_performance_record(
         &mut self,
@@ -75,6 +95,56 @@ impl<D: DataSource> Host<D> {
         }
     }
 
+    /// The safe-area insets (top, right, bottom, left; points) that
+    /// `env(safe-area-inset-*)` and the session band resolve to, laid out again
+    /// when a node reads them. Whether anything changed.
+    pub fn set_safe_area(&mut self, [top, right, bottom, left]: [f32; 4]) -> Result<bool, String> {
+        let before = self.runner.kernel().env();
+        let before_band = self.runner.kernel().session_band();
+        let band = [top, right, bottom, left];
+        let env = before.with_insets(top, right, bottom, left);
+        let mut restyled = self
+            .runner
+            .kernel_mut()
+            .set_env(env)
+            .map_err(|e| format!("safe area: {e:?}"))?;
+        restyled |= self
+            .runner
+            .kernel_mut()
+            .set_session_band(band)
+            .map_err(|e| {
+                let _ = self.runner.kernel_mut().set_env(before.clone());
+                format!("safe area: {e:?}")
+            })?;
+        if band != [before.top, before.right, before.bottom, before.left] || band != before_band {
+            self.safe_area.owner_snapshot = None;
+            if self.navigation.bars.room.is_some() {
+                restyled |= self.project_bars();
+            }
+        }
+        match self
+            .runner
+            .refresh_geometry()
+            .map_err(|e| format!("safe area: {e:?}"))?
+        {
+            Some(receipt) => {
+                self.presence.unauthored |= restyled;
+                match self.commit(
+                    &[Timed {
+                        at_ms: self.now_ms,
+                        receipt,
+                    }],
+                    None,
+                ) {
+                    Some(error) => Err(error),
+                    None => Ok(true),
+                }
+            }
+            None if restyled => self.layout_unauthored().map(|_| true),
+            None => Ok(false),
+        }
+    }
+
     /// What a window's change brings at once, each part when given: the
     /// viewport, the safe-area insets `env(safe-area-inset-*)` resolves to
     /// and the software keyboard's overlap, answered to `exactViewport()`'s
@@ -90,32 +160,72 @@ impl<D: DataSource> Host<D> {
         insets: Option<[f32; 4]>,
         keyboard: Option<f32>,
     ) -> Result<bool, String> {
-        self.set_window_view(size, insets, None, None, keyboard, None)
+        match self.set_window_view_at(size, None, insets, None, None, keyboard, None, None) {
+            ViewOutcome::Unchanged => Ok(false),
+            ViewOutcome::Committed(None) => Ok(true),
+            ViewOutcome::Committed(Some(e)) | ViewOutcome::Refused(e) => Err(e),
+        }
     }
 
     pub(crate) fn set_window_view(
         &mut self,
         size: Option<(f32, f32)>,
         insets: Option<[f32; 4]>,
-        root_local: Option<[f32; 4]>,
+        session_band: Option<[f32; 4]>,
         bar_safe: Option<([f32; 4], bool)>,
         keyboard: Option<f32>,
         segments: Option<(exact_runner::Fold, Vec<exact_kernel::Rect>)>,
     ) -> Result<bool, String> {
+        match self.set_window_view_at(
+            size,
+            None,
+            insets,
+            session_band,
+            bar_safe,
+            keyboard,
+            segments,
+            None,
+        ) {
+            ViewOutcome::Unchanged => Ok(false),
+            ViewOutcome::Committed(None) => Ok(true),
+            ViewOutcome::Committed(Some(e)) | ViewOutcome::Refused(e) => Err(e),
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn set_window_view_at(
+        &mut self,
+        size: Option<(f32, f32)>,
+        scale: Option<f32>,
+        insets: Option<[f32; 4]>,
+        session_band: Option<[f32; 4]>,
+        bar_safe: Option<([f32; 4], bool)>,
+        keyboard: Option<f32>,
+        segments: Option<(exact_runner::Fold, Vec<exact_kernel::Rect>)>,
+        at_ms: Option<f64>,
+    ) -> ViewOutcome {
+        if let Some(s) = scale {
+            if !s.is_finite() || s <= 0.0 {
+                return ViewOutcome::Refused("display scale must be finite and positive".into());
+            }
+        }
         let before = self.runner.kernel().env();
+        let before_session_band = self.runner.kernel().session_band();
         let mut restyled = false;
         if let Some([top, right, bottom, left]) = insets {
             let env = before.with_insets(top, right, bottom, left);
-            restyled =
-                (self.runner.kernel_mut().set_env(env)).map_err(|e| format!("safe area: {e:?}"))?;
-            restyled |= self
-                .runner
-                .kernel_mut()
-                .set_root_local_insets(root_local)
-                .map_err(|e| {
+            restyled = match self.runner.kernel_mut().set_env(env) {
+                Ok(changed) => changed,
+                Err(e) => return ViewOutcome::Refused(format!("safe area: {e:?}")),
+            };
+            let band = session_band.unwrap_or([top, right, bottom, left]);
+            restyled |= match self.runner.kernel_mut().set_session_band(band) {
+                Ok(changed) => changed,
+                Err(e) => {
                     let _ = self.runner.kernel_mut().set_env(before.clone());
-                    format!("safe area: {e:?}")
-                })?;
+                    return ViewOutcome::Refused(format!("safe area: {e:?}"));
+                }
+            };
         }
         let before_bars = (
             self.navigation.bars.window_safe,
@@ -152,19 +262,20 @@ impl<D: DataSource> Host<D> {
                     self.runner.kernel_mut().set_env(before.clone()).ok();
                     self.runner
                         .kernel_mut()
-                        .set_root_local_insets(before.root_local)
+                        .set_session_band(before_session_band)
                         .ok();
                     (
                         self.navigation.bars.window_safe,
                         self.navigation.bars.whole_auto,
                     ) = before_bars;
-                    return Err(error);
+                    return ViewOutcome::Refused(error);
                 }
             }
         }
         let told = size.map(|(w, h)| (f64::from(w), f64::from(h)));
+        let display = scale.map(|s| (self.runner.viewport().preferences.display_mode, Some(s)));
         let receipt = match self.commit_viewport_basis(size, |r| {
-            r.set_view(told, keyboard.map(f64::from), fold, None, None)
+            r.set_view(told, keyboard.map(f64::from), fold, display, None)
         }) {
             Ok(receipt) => receipt,
             Err(e) => {
@@ -172,7 +283,7 @@ impl<D: DataSource> Host<D> {
                 let _ = self
                     .runner
                     .kernel_mut()
-                    .set_root_local_insets(before.root_local);
+                    .set_session_band(before_session_band);
                 let _ = self.runner.kernel_mut().set_segments(
                     before.cols,
                     before.rows,
@@ -185,7 +296,7 @@ impl<D: DataSource> Host<D> {
                 if restyled {
                     let _ = self.layout_unauthored();
                 }
-                return Err(format!("viewport: {e:?}"));
+                return ViewOutcome::Refused(format!("viewport: {e:?}"));
             }
         };
         if let Some(size) = size {
@@ -193,18 +304,24 @@ impl<D: DataSource> Host<D> {
             self.presence.snap = true;
         }
         if size.is_some()
+            || scale.is_some()
             || insets.is_some()
-            || root_local.is_some()
+            || session_band.is_some()
             || bar_safe.is_some()
             || keyboard.is_some()
             || fold.is_some()
         {
             self.safe_area.owner_snapshot = None;
         }
+        if receipt.is_some() || size.is_some() || scale.is_some() || restyled {
+            if let Some(t) = at_ms.filter(|t| t.is_finite()) {
+                self.now_ms = t.max(self.now_ms);
+            }
+        }
         if let Some(receipt) = receipt {
-            self.presence.unauthored |= restyled;
+            self.presence.unauthored |= restyled || (scale.is_some() && size.is_none());
             let at_ms = self.now_ms;
-            return (self.commit(&[Timed { at_ms, receipt }], None)).map_or(Ok(true), Err);
+            return ViewOutcome::Committed(self.commit(&[Timed { at_ms, receipt }], None));
         }
         // A rotation can swap the cutout's side without changing the viewport
         // or producing a commit. A centered sheet's overlap also follows its width.
@@ -217,7 +334,7 @@ impl<D: DataSource> Host<D> {
         {
             restyled |= self.project_bars();
         }
-        if size.is_some() {
+        if size.is_some() || scale.is_some() {
             let mut laid_out = self.layout().err();
             if laid_out.is_none()
                 && self
@@ -243,56 +360,116 @@ impl<D: DataSource> Host<D> {
             if self.restated_motion {
                 self.present();
             }
-            return laid_out.map_or(Ok(true), Err);
+            return ViewOutcome::Committed(laid_out);
         }
         match restyled {
             true => {
-                let res = self.layout_unauthored().map(|_| true);
+                let res = self.layout_unauthored().err();
                 if let Some((id, frame)) = &mut self.navigation.bars.authored_tablist {
                     if let Some(n) = self.runner.kernel().node(*id) {
                         *frame = n.frame;
                     }
                 }
-                res
+                ViewOutcome::Committed(res)
             }
-            false => Ok(false),
+            false => ViewOutcome::Unchanged,
         }
     }
 
-    /// Publish the size, scale, display mode and title-bar area of one window frame.
+    /// Resize the viewport (and optionally update display scale atomically in one `set_view` call).
+    pub(crate) fn resize_scaled_at(
+        &mut self,
+        width: f32,
+        height: f32,
+        scale: Option<f32>,
+        at_ms: Option<f64>,
+    ) -> ViewOutcome {
+        if let Some(s) = scale {
+            if !s.is_finite() || s <= 0.0 {
+                return ViewOutcome::Refused("display scale must be finite and positive".into());
+            }
+        }
+        let display = scale.map(|s| (self.runner.viewport().preferences.display_mode, Some(s)));
+        let receipt = match self.commit_viewport_basis(Some((width, height)), |r| {
+            r.set_view(
+                Some((f64::from(width), f64::from(height))),
+                None,
+                None,
+                display,
+                None,
+            )
+        }) {
+            Ok(receipt) => receipt,
+            Err(e) => return ViewOutcome::Refused(format!("viewport: {e:?}")),
+        };
+        if let Some(t) = at_ms.filter(|t| t.is_finite()) {
+            self.now_ms = t.max(self.now_ms);
+        }
+        ViewOutcome::Committed(self.fit_viewport_committed(width, height, receipt))
+    }
+
+    /// Publish the size, scale, display mode, full-screen state and title-bar area of one window frame.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn set_window_display(
         &mut self,
         width: f32,
         height: f32,
         scale: f32,
         mode: exact_runner::viewport::DisplayMode,
+        fullscreen: bool,
         area: Option<exact_kernel::Rect>,
     ) -> Option<String> {
+        self.set_window_display_at(width, height, scale, mode, fullscreen, area, None)
+            .into_error()
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn set_window_display_at(
+        &mut self,
+        width: f32,
+        height: f32,
+        scale: f32,
+        mode: exact_runner::viewport::DisplayMode,
+        fullscreen: bool,
+        area: Option<exact_kernel::Rect>,
+        at_ms: Option<f64>,
+    ) -> ViewOutcome {
+        if !scale.is_finite() || scale <= 0.0 {
+            return ViewOutcome::Refused("display scale must be finite and positive".into());
+        }
         let before = self.runner.kernel().env().titlebar_area;
         if before != area {
             let kernel = self.runner.kernel_mut();
             if let Err(error) = kernel.set_env(kernel.env().with_titlebar_area(area)) {
-                return Some(format!("title bar: {error:?}"));
+                return ViewOutcome::Refused(format!("title bar: {error:?}"));
             }
         }
-        let size = (scale.is_finite() && scale > 0.0).then_some((width, height));
-        let receipt = self.commit_viewport_basis(size, |r| {
+        let receipt = self.commit_viewport_basis(Some((width, height)), |r| {
             r.set_view(
                 Some((f64::from(width), f64::from(height))),
                 None,
                 None,
-                Some((mode, scale)),
-                None,
+                Some((mode, Some(scale))),
+                Some(fullscreen),
             )
         });
-        if receipt.is_err() && before != area {
-            let kernel = self.runner.kernel_mut();
-            kernel
-                .set_env(kernel.env().with_titlebar_area(before))
-                .expect("the previous title-bar area was valid");
-            let _ = self.layout_unauthored();
+        let receipt = match receipt {
+            Ok(receipt) => receipt,
+            Err(e) => {
+                if before != area {
+                    let kernel = self.runner.kernel_mut();
+                    kernel
+                        .set_env(kernel.env().with_titlebar_area(before))
+                        .expect("the previous title-bar area was valid");
+                    let _ = self.layout_unauthored();
+                }
+                return ViewOutcome::Refused(format!("viewport: {e:?}"));
+            }
+        };
+        if let Some(t) = at_ms.filter(|t| t.is_finite()) {
+            self.now_ms = t.max(self.now_ms);
         }
-        self.fit_viewport(width, height, receipt)
+        ViewOutcome::Committed(self.fit_viewport_committed(width, height, receipt))
     }
 
     pub(super) fn commit_viewport_basis<R, E>(
@@ -333,11 +510,20 @@ impl<D: DataSource> Host<D> {
         height: f32,
         receipt: Result<Option<exact_kernel::CommitReceipt>, exact_runner::RunnerError>,
     ) -> Option<String> {
-        // @ref LLP 1039 D2 — merge re-answer and relayout, once.
         let receipt = match receipt {
             Ok(receipt) => receipt,
             Err(e) => return Some(format!("viewport: {e:?}")),
         };
+        self.fit_viewport_committed(width, height, receipt)
+    }
+
+    fn fit_viewport_committed(
+        &mut self,
+        width: f32,
+        height: f32,
+        receipt: Option<exact_kernel::CommitReceipt>,
+    ) -> Option<String> {
+        // @ref LLP 1039 D2 — merge re-answer and relayout, once.
         self.viewport = (width, height);
         self.safe_area.owner_snapshot = None;
         self.presence.snap = true;

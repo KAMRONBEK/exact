@@ -23,6 +23,16 @@ pub(crate) fn sheet_full_size(route: &exact_kernel::NodeRef<'_>) -> bool {
     route.props.presentation() == Some(exact_kernel::props::Presentation::Sheet)
         && route.props.str(PropId::NavigationFullSizeContent) == Some("true")
 }
+
+/// Effective detent specification for a sheet route: `navigationSizing="fitted"` resolves to
+/// `"fit-content"` (refusing explicit `navigationDetent` stops, LLP 1123 D7).
+pub(crate) fn sheet_detent<'a>(route: &'a exact_kernel::NodeRef<'_>) -> Option<&'a str> {
+    if route.props.str(PropId::NavigationSizing) == Some("fitted") {
+        Some("fit-content")
+    } else {
+        route.props.str(PropId::NavigationDetent)
+    }
+}
 /// The laid-out height of a sheet's `HostBlock`: its current visible height
 /// (`viewport_h - top`), clamped to `[shortest, tallest]` so pinned footers
 /// and scroll bounds fit at lower detents (matching iOS `UISheetPresentationController`;
@@ -280,6 +290,7 @@ pub(super) struct StagedSheet {
     span: (u32, u32),
     height: u32,
     top: u32,
+    scale: u32,
     sample: u64,
     policy: Option<exact_kernel::KeyboardPolicy>,
 }
@@ -471,7 +482,7 @@ impl<D: DataSource> Presenter<D> {
 
     /// Recompute each sheet's status-bar overlap and resting corner radii, and
     /// push changed sheet top insets into `Host::set_sheet_top_insets` so
-    /// `HostCover::Edges`, `local_insets`, and `OwnerUpdate.band` stay exact.
+    /// `HostCover::Edges` and `OwnerUpdate.band` stay exact.
     pub(super) fn sync_sheet_top_insets(&mut self) {
         let (_, width) = self.sheet_span();
         let h = self.viewport.1;
@@ -536,14 +547,13 @@ impl<D: DataSource> Presenter<D> {
         Some((modal, shown))
     }
 
-    /// Derive status-bar icon polarity (`true` = light icons) from a covering
-    /// full-size sheet's rendered surface when no explicit `status-bar-style`
-    /// overrides it (LLP 1115.001 D10).
-    pub(in crate::presenter) fn sheet_surface_light_icons(
+    /// Resolved opaque surface colour of a sheet showing `shown` inside `modal`
+    /// (falling back to `SurfaceContainerLow` in the sheet's scheme).
+    pub(in crate::presenter) fn sheet_surface_color(
         &self,
         modal: ViewId,
         shown: ViewId,
-    ) -> bool {
+    ) -> [u8; 4] {
         let kernel = self.host.kernel();
         let dark = self
             .scheme_of(shown)
@@ -552,14 +562,15 @@ impl<D: DataSource> Presenter<D> {
         let base = super::super::top::look::Role::SurfaceContainerLow.color(dark);
         let paint_of = |id: ViewId| -> Option<[u8; 4]> {
             let node = kernel.node(id)?;
-            if !node
+            if !(node
                 .style
                 .written
                 .has(exact_kernel::StyleId::BackgroundColor)
+                && node.style.mask.has(exact_kernel::StyleId::BackgroundColor))
             {
                 return None;
             }
-            let _accent = crate::paint::accent_scope(&node);
+            let _accent = crate::paint::tree_accent_scope(kernel, &node);
             let node_dark = self.scheme_of(id).unwrap_or(dark);
             Some(crate::paint::rgba(
                 node.style
@@ -568,21 +579,49 @@ impl<D: DataSource> Presenter<D> {
                     .resolve(node_dark),
             ))
         };
-        let modal_fill = match paint_of(modal) {
+        let modal_wrote_bg = kernel
+            .node(modal)
+            .is_some_and(|n| n.style.written.has(exact_kernel::StyleId::BackgroundColor));
+        let scrimmed = over(
+            [0, 0, 0, (super::SCRIM * 255.0).round() as u8],
+            self.window_background(),
+        );
+        // Matches `stage.rs`: when the modal wrote a background, the sheet
+        // container ground is transparent so only the currently shown route
+        // draws over the 32% scrimmed window (never the hidden opener modal).
+        let container_ground = if modal_wrote_bg { scrimmed } else { base };
+        match paint_of(shown) {
             Some(paint) if paint[3] == 255 => paint,
-            Some(paint) => over(paint, self.window_background()),
-            None => base,
-        };
-        let surface = if shown != modal {
-            match paint_of(shown) {
-                Some(paint) if paint[3] == 255 => paint,
-                Some(paint) => over(paint, modal_fill),
-                None => modal_fill,
-            }
-        } else {
-            modal_fill
-        };
-        crate::paint::look::ink_on(surface)[0] == 255
+            Some(paint) => over(paint, container_ground),
+            None => container_ground,
+        }
+    }
+
+    /// Opaque backdrop colour behind a sheet route's projected top app bar.
+    pub(in crate::presenter) fn sheet_backdrop(&self, route: ViewId) -> [u8; 4] {
+        let kernel = self.host.kernel();
+        let modal = self
+            .stage
+            .sheets
+            .iter()
+            .find_map(|s| {
+                let shown = kernel.node_by_key(s.shown)?.id;
+                let modal = kernel.node_by_key(s.modal)?.id;
+                (shown == route || modal == route || self.is_inside(route, modal)).then_some(modal)
+            })
+            .unwrap_or(route);
+        self.sheet_surface_color(modal, route)
+    }
+
+    /// Derive status-bar icon polarity (`true` = light icons) from a covering
+    /// full-size sheet's rendered surface when no explicit `status-bar-style`
+    /// overrides it (LLP 1115.001 D10).
+    pub(in crate::presenter) fn sheet_surface_light_icons(
+        &self,
+        modal: ViewId,
+        shown: ViewId,
+    ) -> bool {
+        crate::paint::look::ink_on(self.sheet_surface_color(modal, shown))[0] == 255
     }
 
     /// The window's bottom bounds and the no-keyboard maximum height in the sheet's current clearance, used as a
@@ -682,14 +721,7 @@ impl<D: DataSource> Presenter<D> {
         let kernel = self.host.kernel();
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
         let (incarnation, _, _) = kernel.layout_stamp();
-        (
-            incarnation,
-            self.stage.passes.1,
-            route,
-            modal,
-            kernel.owner_layout(),
-        )
-            .hash(&mut hasher);
+        (incarnation, self.stage.passes.1, route, modal).hash(&mut hasher);
         let bars = self.host.bars();
         let env = kernel.arena().env();
         let mut band =
@@ -878,6 +910,7 @@ impl<D: DataSource> Presenter<D> {
                     span,
                     height: self.sheet_allocation_height(s).to_bits(),
                     top: self.sheet_top_at(s, now).to_bits(),
+                    scale: self.sheet_scale(modal).to_bits(),
                     sample: self.sheet_sample(route, modal).key(),
                     policy,
                 })

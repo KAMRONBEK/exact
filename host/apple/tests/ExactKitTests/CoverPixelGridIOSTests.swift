@@ -4,11 +4,11 @@ import XCTest
 @testable import ExactKit
 @testable import ExactNavigation
 
-/// A route's sides are told on the device's pixel grid. A side is measured from the route's box, laid out in the side
-/// last told, so it carries that layout's rounding back: a sidebar 495⅔ points wide at an iPhone Duo's partial fold
-/// told a side an ulp smaller every pass, each a change that laid the route out again, and the app froze.
+/// A route's side of a fraction no binary number holds, as a sidebar 495⅔ points wide at an iPhone Duo's partial fold,
+/// settles: the owner's band is UIKit's safe area, told as UIKit gives it and never measured back from the box laid
+/// out in it (LLP 1123 D2, D3), so laying the route out in it tells no new side.
 final class CoverPixelGridIOSTests: XCTestCase {
-    func testASideLaidOutAnUlpOffIsToldOnThePixelGrid() throws {
+    func testASideOfAFractionalPointSettles() throws {
         guard let scene = hostedWindowScene() else {
             throw missing("scene", "a route's safe area is UIKit's only in a window a scene holds")
         }
@@ -19,31 +19,20 @@ final class CoverPixelGridIOSTests: XCTestCase {
         let nav = try XCTUnwrap(p.navigationHost.primaryNavigation)
         let route = try XCTUnwrap(nav.topViewController as? RouteController)
         let scale = route.view.traitCollection.displayScale
-        func left() -> CGFloat? { if case .edges(let e)? = p.navigationHost.covers[route.node.id] { e.left } else { nil } }
         // A third of a point no binary fraction holds, as a sidebar's width at a partial fold
         let side = (495.67 * scale).rounded(.down) / scale
         let insets = route.additionalSafeAreaInsets
         route.additionalSafeAreaInsets = UIEdgeInsets(top: insets.top, left: side, bottom: insets.bottom, right: insets.right)
         route.view.layoutIfNeeded()
-        waitFor("the route is told its left side") { left().map { abs($0 - side) < 0.5 } == true && p.navigationHost.delivered == p.navigationHost.covers }
-        // The side held as the layout's round trip leaves it, an ulp off: what the box laid out in it measures again
-        let told = try XCTUnwrap(left())
-        guard case .edges(var held)? = p.navigationHost.covers[route.node.id] else { return XCTFail("the route has no sides") }
-        held.left = told.nextDown
-        p.navigationHost.covers[route.node.id] = .edges(held)
-        p.navigationHost.reportCovers()
-        let again = try XCTUnwrap(left())
-        XCTAssertEqual(again, PixelGrid.round(again, scale: scale), "the side is on the pixel grid")
-        XCTAssertEqual(again, told, "the side measured again is the side told")
-        // Settled, it is told no more
-        var reports = 0
-        let tell = p.onCovers
-        p.onCovers = { reports += 1; tell?($0) }
-        waitFor("the covers settle") { p.navigationHost.delivered == p.navigationHost.covers }
-        let settled = reports
-        // Once everything in flight has landed, nothing has reported again
-        XCTAssertEqual(agent.clock(["settle": true])["settled"] as? Bool, true)
-        XCTAssertEqual(reports, settled, "no report follows once the covers settle")
+        waitFor("the route is told its left side") {
+            p.owners.toldUpdates[route.node.id]?.band.map { abs($0.left - route.view.safeAreaInsets.left) < 0.001 } == true
+        }
+        XCTAssertEqual(agent.clock(["settle": true])["settled"] as? Bool, true, "the route settles in the side it was told")
+        // A side told back an ulp off would lay the route out again and again
+        let applied = session.appliedBatches, told = p.owners.toldUpdates[route.node.id]
+        RunLoop.main.run(until: Date().addingTimeInterval(0.5))
+        XCTAssertEqual(session.appliedBatches, applied, "no layout follows once it settles")
+        XCTAssertEqual(p.owners.toldUpdates[route.node.id], told, "nor another band")
     }
 
     private var window: UIWindow?

@@ -199,6 +199,9 @@ internal class HatchReader(activity: ExactActivity, private val hatches: ExactHa
         return try { make(context) } catch (e: Exception) { Log.e(TAG, "hatch host: $e"); null }
     }
 
+    /** The hatch word declared on [node], when it is live. */
+    fun word(node: Int): String? = elements[node]?.hatch?.takeIf { it.isNotEmpty() }
+
     fun host(e: ExactElement, make: ((Context) -> View)?): Boolean {
         if (!current(e)) return false
         if (make == null) { hosted.remove(e.node); return Exact.hatchAct(e.node, 14, null) >= 0 }

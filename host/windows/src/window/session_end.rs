@@ -125,16 +125,17 @@ fn keeps<D: DataSource + Default + 'static>(heard: &Heard<D>, lparam: isize) -> 
 fn end<D: DataSource + Default + 'static>(heard: &Heard<D>, window: HWND) {
     let reason: Vec<u16> = REASON.encode_utf16().chain([0]).collect();
     let blocked = unsafe { ShutdownBlockReasonCreate(window, reason.as_ptr()) } != 0;
-    if let Some(app) = heard.app.upgrade() {
+    let pending = heard.app.upgrade().and_then(|app| {
         // An App busy in a nested loop is not ended here: the loop's end still
         // drains its store writes and exports, if Windows has not ended the
         // process first.
-        if let Ok(mut app) = app.try_borrow_mut() {
-            app.end_session();
-        }
-    }
+        app.try_borrow_mut().ok()?.end_session()
+    });
     if blocked {
         unsafe { ShutdownBlockReasonDestroy(window) };
+    }
+    if let Some(pending) = pending {
+        pending.cancel();
     }
     let _ = heard.proxy.send_event(Event::Exit);
 }
@@ -143,21 +144,20 @@ impl<D: DataSource + Default + 'static> App<D> {
     /// [`App::end`] without its hide, nothing here touching the window, and
     /// an accepted `saveFile` export, whose copy `must_finish` does not count,
     /// joined if it finishes within the same bound: its destination was
-    /// emptied before the copy began.
-    fn end_session(&mut self) {
+    /// emptied before the copy began. Returns any pending reveal for the caller
+    /// to cancel after dropping its `App` borrow and finishing shutdown writes.
+    fn end_session(&mut self) -> Option<super::lifecycle::PendingShow> {
         let deadline = Instant::now() + self.exit_bound();
-        if self.begin_end().is_none() {
-            return;
-        }
+        let (_, pending) = self.begin_end()?;
         self.finish_end();
-        let Some(p) = &mut self.presenter else {
-            return;
-        };
-        if p.file_exports_done_by(deadline) {
-            for failure in p.drain_file_exports() {
-                eprintln!("exact: {failure}");
+        if let Some(p) = &mut self.presenter {
+            if p.file_exports_done_by(deadline) {
+                for failure in p.drain_file_exports() {
+                    eprintln!("exact: {failure}");
+                }
             }
         }
+        pending
     }
 }
 

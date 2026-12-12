@@ -40,8 +40,7 @@ if (import.meta.main && process.argv[2] === 'see') {
 }
 if (import.meta.main && process.argv[2] === 'status' && !process.argv.includes('--help')) {
   const {readStatus, formatStatus} = await import('../game/status.mjs');
-  const {resolve} = await import('node:path');
-  console.log(formatStatus(readStatus(resolve(process.argv[3] ?? '.'))));
+  await writeFd(1, `${formatStatus(readStatus(resolve(process.argv[3] ?? '.')))}\n`);
   process.exit(0);
 }
 if (import.meta.main) launcherRuns();
@@ -52,16 +51,16 @@ import { stableLlvmToolsFault } from './cargo-check.mjs';
 import { basename, delimiter, dirname, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { webCompilesRust } from './app-shells.mjs';
-import { grantAdvice } from './grant-advice.mjs';
-import { checkoutPath, contractLauncherEnv, launcherRuns, linkCheckout, modulesMissing, modulesRefusal, writeStream, writtenPath } from './paths.mjs';
+import { packageGrantAdvice } from './grant-advice.mjs';
+import { checkoutPath, contractLauncherEnv, launcherRuns, linkCheckout, modulesMissing, modulesRefusal, parseManifest, physicalPath, writeFd, writeFdSync, writeStream } from './paths.mjs';
 import { installedFileDependencies } from './file-dependencies.mjs';
-import { addOutside, installIn, outsideSpecifier } from './package-manager.mjs';
+import { addOutside, installIn, oneModulePerCall, outsideSpecifier } from './package-manager.mjs';
 import { builtContract, compilerCargo, contractTool, hostTriple, launch, prebuildCompilerSpawn, prebuiltWebTools, rustMissing, sweepCompilerTarget } from './tools.mjs';
-export { grantAdvice, grantLines } from './grant-advice.mjs';
+export { grantAdvice, grantLines, packageGrantAdvice } from './grant-advice.mjs';
 const { cargoEnvironment, appleExecutableName, HERMES_INSTALLER, hermesBundle, hermesTarget, pathFrom, readManifest, resolveApp, WEB_TOOLCHAIN, webToolchainEnv } = await import('./app.mjs');
 const { applyPattern, createApp, createGame, patternList, rustApp, UNCACHED_CRATES, wireSnapback } = await import('../game/new.mjs');
 const { contractBuildInput, gameDefaults, prepareContractGame, sdkFetch } = await import('../game/app/shells.mjs');
-const { HOST_SDKS, HOST_SWIFT, appleSdkName, developerDir, xcodeRefusal } = await import('../host/apple/devices.mjs');
+const { HOST_SDKS, HOST_SWIFT, appleSdkName, developerDir, xcodeFirstLaunch, xcodeRefusal } = await import('../host/apple/devices.mjs');
 const { appleArtifacts, assertAppleIdentity } = await import('../host/apple/build.mjs');
 const { builtAppMatches, jsTargetBuild } = await import('../host/web/serve.mjs');
 const { signRelease } = await import('../host/apple/assets.mjs');
@@ -70,8 +69,7 @@ const { chromium } = await import('./agent-launch.mjs');
 const { androidLockCommand, usesHermes, crateManifest, androidSdk, androidSdkPackages, androidSdkFix, androidJavaEnv, androidJavaFix, androidJavaRisk, androidToolchainEnv } = await import('./agent-android.mjs');
 const { hermesAndroidBundle } = await import('./hermes-android.mjs');
 const { guardFlags, helpText } = await import('./help.mjs');
-const { checkWarningLine, checkWarnings, contractHelpRequested, lockApp, typeDiagnostics } = await import('./app-cli.mjs');
-const { backendOrigin, literalBackendOrigin } = await import('../js/bake/src/typescript.mjs');
+const { checkWarningLine, checkWarnings, contractHelpRequested, contractSourceDir, dirTargetsWeb, lockApp, targetsWeb, typeDiagnostics } = await import('./app-cli.mjs');
 // Snapback's client (snapback4/) is optional: a checkout without it builds every app that does not mount it.
 const snapbackDevice = existsSync(new URL('../snapback4/web/device-build.mjs', import.meta.url)) ? await import('../snapback4/web/device-build.mjs') : null;
 const { generate: gameVocabulary } = await import('../game/vocab.mjs');
@@ -537,7 +535,7 @@ export function sdkReport(env = process.env, { only = null, device = false, tv =
     const built = inXcode('xcodebuild', ['-version']), version = built.status === 0 ? built.stdout.trim().split('\n')[0] : '';
     const need = HOST_SDKS[platform], refused = !version
       ? (built.stderr?.trim() || built.stdout?.trim() || built.error?.message || null)
-      : swift ? xcodeRefusal(sdkName, inXcode, developer) : null;
+      : xcodeFirstLaunch(inXcode) ?? (swift ? xcodeRefusal(sdkName, inXcode, developer) : null);
     rows.push(row('Xcode', version ? `${version} (${developer})` : developer, swift ? `${platform} SDK ${need}+, Swift ${HOST_SWIFT}+` : 'Xcode.app', !!version && !refused,
       refused ?? `install Xcode${swift ? ` ${need} or later` : ''}, then sudo xcode-select -s /path/to/Xcode.app (or set DEVELOPER_DIR to its Contents/Developer)`, 'macOS and iOS'));
   }
@@ -654,21 +652,21 @@ export async function contract(args, env = process.env, { debug } = {}) {
   if (result.status === 101 && tool.cmd === 'cargo') { const fault = cargoProxyFault(tool.pin, tool.env); if (fault) console.error(`exact contract: ${fault}`); }
   if (tool.cmd === 'cargo' && result.status === 0 && !jsonOutput) sweepCompilerTarget(tool);
   if (result.status === 0 && input) {
-    const source = resolve(input), dir = dirname(source), app = basename(source) === 'app.contract';
-    if (app) refreshTypes(dir, tool.cmd === 'cargo' ? launch(COMPILER) : tool, {quiet: json});
-    // `--errors-only` leaves out the check's warnings in either form: captured, then said without them.
-    const errorsOnly = args.includes('--errors-only'), typed = app && hasTypeScriptApp(dir);
-    // The type check compiles the plan for the JS target itself; a build it does not cover gets that compile alone,
-    // of the file the compiler read: the path as written, where the system follows a link before a later `..`.
-    const built = typed ? source : writtenPath(input);
-    const checked = typed ? checkTypes(dir, {capture: json || errorsOnly}) : jsTargetBuilds(args, built) ? await checkWebTarget(built) : null;
+    const target = contractSourceDir(input), errorsOnly = args.includes('--errors-only');
+    if (target?.app) refreshTypes(target.dir, tool.cmd === 'cargo' ? launch(COMPILER) : tool, {quiet: json});
+    const typed = !!target?.app && hasTypeScriptApp(target.dir);
+    // The type check compiles the plan for the JS target itself; an untyped build gets the target's compile alone. Both
+    // read the file in the directory the system reaches, so a diagnostic names it even past a link and a later `..`.
+    const built = target?.source ?? input;
+    const checked = !target ? { status: 1, report: `error [contract-source-dir]: cannot resolve source directory of ${input}\n` }
+      : typed ? checkTypes(target.dir, {capture: json || errorsOnly, native: !webPlan(args, built)}) : await checkWebTarget(args, built, target);
     if (checked) {
       if (!json && (errorsOnly || !typed)) await writeStream(process.stderr, errorsOnly ? checked.report.split(/(?<=\n)/).filter((line) => !checkWarningLine(line)).join('') : checked.report);
       if (!json) return checked.status;
       const diagnostics = JSON.parse(result.stdout);
       if (checked.status) diagnostics.push(...typeDiagnostics(checked.report, built, {target: !typed}));
       // The type check's warnings, after every refusal as the compiler's are (LLP 1116 D6), unless `--errors-only`.
-      if (typed && !errorsOnly) diagnostics.push(...checkWarnings(checked.report, source));
+      if (typed && !errorsOnly) diagnostics.push(...checkWarnings(checked.report, target.source));
       diagnostics.sort((a, b) => (a.severity === 'warning') - (b.severity === 'warning'));
       await writeStream(process.stdout, `${JSON.stringify(diagnostics)}\n`);
       return checked.status;
@@ -691,19 +689,19 @@ export function hermesRefusal(bundle, env = process.env) {
 
 /** An app's directory alone: the type check is the app build's, which reads its app.json. */
 const hasTypeScriptApp = (dir) => existsSync(resolve(dir, 'app.ts')) && existsSync(resolve(dir, 'app.json'));
-/** Whether the web's JS target builds the plan `contract build <args>` made of `source`. It builds none of: a widget's
- * plan (`--entry`); a terminal's (`--surface terminal`, or an app's terminal entry, `terminal.contract`, LLP 1101); a
- * game's, whose web build is the wasm target. */
-const jsTargetBuilds = (args, source) => !args.includes('--entry') && !args.some((arg, i) => arg === '--surface' && args[i + 1] === 'terminal')
-  && basename(source) !== 'terminal.contract' && !gameDefaults(dirname(source));
+/** Whether the plan `contract build <args>` makes of `source` is one the web builds: not a widget's (`--entry`) or a
+ *  terminal's (`--surface terminal`, or an app's terminal entry, `terminal.contract`, LLP 1101). */
+const webPlan = (args, source) => !args.includes('--entry') && !args.some((arg, i) => arg === '--surface' && args[i + 1] === 'terminal')
+  && basename(source) !== 'terminal.contract';
 
 /** `app.ts` against the plan just built, by the type check every host's build runs (the web JS
  * target's `--check`, which compiles that plan for the target first), so a TypeScript error surfaces at the build an
  * author runs most, not at an iOS build. Its report goes to stderr, or is returned as `report` when `capture`
  * (`--json`). Supervised (scripts/check-supervise.mjs): a check that outlasts its bound, or outlives its caller, is stopped, its process
- * group with it; one this checkout's node_modules is missing for is refused before it starts. `builder`: the check's
+ * group with it; one this checkout's node_modules is missing for is refused before it starts. `native`: the plan built
+ * is one the web does not build, so the check is the native one (build.mjs `--native`). `builder`: the check's
  * script (a test's stand-in); `root`: the checkout whose node_modules it needs. */
-export function checkTypes(dir, {capture = false, builder = resolve(ROOT, 'host/web-js/build.mjs'), root = ROOT} = {}) {
+export function checkTypes(dir, {capture = false, native = false, builder = resolve(ROOT, 'host/web-js/build.mjs'), root = ROOT} = {}) {
   if (!hasTypeScriptApp(dir)) return {status: 0, report: ''};
   if (modulesMissing(root)) {
     const report = `error: ${modulesRefusal(root)}\n`;
@@ -712,28 +710,27 @@ export function checkTypes(dir, {capture = false, builder = resolve(ROOT, 'host/
   }
   const out = mkdtempSync(resolve(tmpdir(), 'exact-check-'));
   try {
-    const r = spawnSync(process.execPath, [resolve(ROOT, 'scripts/check-supervise.mjs'), String(process.pid), builder, basename(dir), '--check', '--out', out], { stdio: ['ignore', capture ? 'pipe' : 2, capture ? 'pipe' : 2], encoding: 'utf8', maxBuffer: 1 << 26, env: { ...process.env, EXACT_APP_DIR: dir } });
+    const r = spawnSync(process.execPath, [resolve(ROOT, 'scripts/check-supervise.mjs'), String(process.pid), builder, basename(dir), '--check', ...(native ? ['--native'] : []), '--out', out], { stdio: ['ignore', capture ? 'pipe' : 2, capture ? 'pipe' : 2], encoding: 'utf8', maxBuffer: 1 << 26, env: { ...process.env, EXACT_APP_DIR: dir } });
     return {status: r.status ?? 1, report: `${r.stdout ?? ''}${r.stderr ?? ''}`};
   } finally { rmSync(out, { recursive: true, force: true }); }
 }
-/** The plan of `source` compiled for the web's JS target, by that target's compiler as its build launches it
- * (host/web-js/build.mjs `compilePlan`), so what the target refuses (`web-target`, LLP 1143 D3) fails the build an
- * author runs most, not only a web build. A refusal's lines are the `report`; a plan the target takes says nothing:
- * this check reports refusals alone. No `--app`: the app's manifest and widgets are not this file's to answer for. */
-async function checkWebTarget(source) {
+/** The plan `contract build <args>` made of `source`, compiled again by the web's compiler, reporting only refusals
+ * (LLP 1143 D3), or null for a plan the web does not build (`webPlan`). An app the web ships gets the JS target's
+ * compile (`js`); a game's web build is the wasm target, so it gets what the web refuses of every plan and not what
+ * the JS target refuses (`declarations --web`); an app the web does not ship, the native bake's checks
+ * (`declarations`). `--app`, for `app.contract`, checks the manifest's entries too; another file is checked alone. */
+async function checkWebTarget(args, source, { app = false, dir = dirname(source) } = {}) {
+  if (!webPlan(args, source)) return null;
+  const real = physicalPath(dir) ?? dir, game = gameDefaults(real), appDir = app && existsSync(resolve(real, 'app.json')) ? real : null;
+  const web = game ? targetsWeb(game, real) : dirTargetsWeb(real), mode = game ? ['declarations', ...(web ? ['--web'] : [])] : [web ? 'js' : 'declarations'];
   const { webCompiler } = await import('../host/web-js/module.mjs');
   let compiler;
   try { compiler = webCompiler({ sayKept() {} }); } catch (error) { if (!error.rustMissing) throw error; return { status: 1, report: `${error.message}\n` }; }
-  const { cmd, pre } = compiler;
-  let { env } = compiler;
-  if (cmd === 'cargo') {
-    console.error('exact contract: building the compiler for the web\'s JS target (about a minute when it is cold)…');
-    // Cargo runs from the checkout's root, and builds into the directory the compiler is then looked for in.
-    if (env.CARGO_TARGET_DIR) env = { ...env, CARGO_TARGET_DIR: resolve(env.CARGO_TARGET_DIR) };
-  }
+  const { cmd, pre, env } = compiler;
+  if (cmd === 'cargo') console.error('exact contract: building the compiler for the web\'s JS target (about a minute when it is cold)…');
   const out = mkdtempSync(resolve(tmpdir(), 'exact-check-'));
   try {
-    const r = spawnSync(cmd, [...pre, 'js', source, '-o', out], { cwd: ROOT, env, stdio: ['ignore', 'ignore', 'pipe'], encoding: 'utf8', maxBuffer: 64 << 20 });
+    const r = spawnSync(cmd, [...pre, ...mode, source, '-o', out, ...(appDir ? ['--app', appDir] : [])], { cwd: ROOT, env, stdio: ['ignore', 'ignore', 'pipe'], encoding: 'utf8', maxBuffer: 64 << 20 });
     if (r.status === 0) { compiler.done(); return { status: 0, report: '' }; }
     return { status: r.status ?? 1, report: r.error ? `${cmd}: ${r.error.message}\n` : r.stderr ?? '' };
   } finally { rmSync(out, { recursive: true, force: true }); }
@@ -896,7 +893,7 @@ export const standardModules = (root = ROOT) => readdirSync(resolve(root, 'packa
  *  this checkout, as an app consumes exact2 by path, so the module never differs from the SDK it compiles against. */
 export function add(args, say = console.log) {
   const [module, name] = args.filter(a => !a.startsWith('--')), short = String(module ?? '').replace(/^@exact\//, '');
-  const standard = standardModules();
+  const standard = standardModules(); oneModulePerCall(args, standard, ROOT, !!process.env.EXACT_APP_DIR);
   if (!standard.includes(short) && !outsideSpecifier(module)) throw new Error(`add: ${module ? `no standard module ${module}` : 'name a module'}; exact2's are ${standard.join(', ')} (bun exact.mjs add geolocation), and another package is a directory or a registry name with its scope or version (bun exact.mjs add ../maplibre-exact)`);
   if (!name && !process.env.EXACT_APP_DIR) throw new Error('add: name the app (bun scripts/exact.mjs add geolocation <app>), or run bun exact.mjs add in it');
   const app = resolveApp(name), at = resolve(app.dir, 'package.json'), manifest = readJsonFile(at);
@@ -907,8 +904,8 @@ export function add(args, say = console.log) {
   if (manifest.dependencies?.[key] !== spec) writeFileSync(at, JSON.stringify({ ...manifest, dependencies: { ...manifest.dependencies, [key]: spec } }, null, 2) + '\n');
   const { manager, installed } = installIn(app.dir, `add: ${key} is in its package.json`, !args.includes('--no-install'));
   if (retargeted && installed) installedFileDependencies(app.dir);
-  const grants = readJsonFile(resolve(ROOT, 'packages', short, 'exact.json'))?.grants ?? [];
-  say(`add: ${key} is ${spec}${installed ? '' : `, not installed: run ${manager} install`}. Name what you use: use … from "${key}" in app.contract, or import from it in app.ts${grants.length ? `; and in app.ts grant ${grantAdvice(grants)} (bun exact.mjs docs a capability that asks permission)` : ''}.`);
+  const advice = packageGrantAdvice(readJsonFile(resolve(ROOT, 'packages', short, 'exact.json')));
+  say(`add: ${key} is ${spec}${installed ? '' : `, not installed: run ${manager} install`}. Name what you use: use … from "${key}" in app.contract, or import from it in app.ts${advice ? `; and in app.ts ${advice}` : ''}.`);
   const maven = readJsonFile(resolve(ROOT, 'packages', short, 'android/exact.json'))?.maven ?? [];
   if (maven.length) say(`For Android, after importing the package, run: ${androidLockCommand(app)}`);
 }
@@ -922,7 +919,7 @@ export function hatch(args, say = console.log) {
   const names = args.filter(a => !a.startsWith('--')), word = scope === 'element' ? names.shift() : null;
   if (scope === 'element' && !/^[a-z][a-z0-9-]*$/.test(word ?? '')) throw new Error('hatch: name a word, a lowercase letter followed by lowercase letters, digits or "-" (exact hatch avatar), or --app, or --window');
   const app = resolveApp(names[0]), dir = app.dir, manifestPath = resolve(dir, 'app.json');
-  const manifest = existsSync(manifestPath) ? app.manifest : {}, raw = existsSync(manifestPath) ? JSON.parse(readFileSync(manifestPath, 'utf8')) : {};
+  const manifest = existsSync(manifestPath) ? app.manifest : {}, raw = existsSync(manifestPath) ? parseManifest(readFileSync(manifestPath, 'utf8')) : {};
   const title = String(manifest.app?.name ?? manifest.name ?? app.name).replace(/[\r\n\u2028\u2029]+/g, ' ');
   const camel = (word ?? scope).replace(/-([a-z])/g, (_, c) => c.toUpperCase()).replaceAll('-', '_'), Camel = camel[0].toUpperCase() + camel.slice(1);
   const wrote = [], todo = [];
@@ -1138,7 +1135,7 @@ pub type ExactHatches = AppHatches;
       const shells = ['linux', 'windows'].map(kind => resolve(dir, '.exact/shells', kind, 'build.rs')).filter(existsSync);
       if (!existsSync(resolve(dir, 'linux'))) for (const file of shells) writeFileSync(file, readFileSync(file));
       else if (/\brust_hatch(es|_entry)\b/.test(text)) writeFileSync(build, text);
-      else todo.push(`${build}: include the hatches in the app's Linux crate, as apps/native-fixture/linux/build.rs does\n    contract::native::rust_hatch_entry(&app_dir, &manifest, &target) gives the entry's text and the run call its main makes`);
+      else todo.push(`${build}: include the hatches in the app's Linux crate, as apps/native-fixture/linux/build.rs does\n    contract::native::rust_hatch_entry(&app_dir, &manifest, &target, host, &compat.inputs) gives the entry's text and the run call its main makes`);
     }
     if (scope === 'element') {
       mark(main, '// exact:functions', `/// The \`${word}\` hatch: built (\`element.is_new()\`) and changed (a \`data-*\` word or the box's size moved).
@@ -1279,14 +1276,14 @@ const TOPICS = {
   svg: 'Recipe: theme: colours, light and dark, icons',
   'safe area': 'Declarations',
   // A module's `func call`; the tools recipe's title says "calls" of tool lines, which `docs tool` finds.
-  call: 'Answer a native call in Swift or Kotlin',
+  call: 'Recipe: answer a native call in Swift or Kotlin',
   // Said densely in passing elsewhere: the declared sources' bullets, a native module's `later(…)`.
   optimistic: 'Optimistic writes: the overlay', later: 'Rust data sources',
   font: 'Recipe: app.json, assets and modules', image: 'Recipe: app.json, assets and modules',
   deploy: 'Recipe: porting an app, a release build, splitting the work',
   accessibility: 'Native views: accessibility', strings: 'Recipe: app.json, assets and modules',
-  list: 'Recipe: list rows: search, swipe, filter and long-press', swipe: 'Recipe: list rows: search, swipe, filter and long-press', midi: 'MIDI: `exactMIDI`, `sendMIDI`, `midimessage`',
-  'sign-in provider': 'Sign-in providers (`@exact/oauth`)', transition: 'Recipe: motion', storage: 'Recipe: files, SQLite and grants', 'text overflow': 'Porting a React Native app',
+  list: 'Recipe: list rows: search, swipe, filter and long-press', swipe: 'Recipe: list rows: search, swipe, filter and long-press', menu: 'Recipe: list rows: search, swipe, filter and long-press', midi: 'MIDI: `exactMIDI`, `sendMIDI`, `midimessage`',
+  'sign-in provider': 'Sign-in providers (`@exact/oauth`)', transition: 'Recipe: motion', 'exit animation': 'Recipe: motion', storage: 'Recipe: files, SQLite and grants', 'text overflow': 'Porting a React Native app',
 };
 
 const STOP = new Set(['a', 'an', 'and', 'by', 'for', 'in', 'it', 'its', 'of', 'on', 'or', 'the', 'to', 'you']);
@@ -1354,9 +1351,8 @@ export function docs(words, say = console.log) {
   units.sort((a, b) => b.score - a.score);
   const at = (f, line) => `${f.shown}:${line + 1}`;
   const [{ f, h, titled }] = units;
-  // The paragraph or list item (outside a fence: from the blank line before it) where a word is first mentioned; none
-  // when only the heading holds them.
-  let from = titled ? -1 : f.lines.findIndex((line, i) => i > h.from && i < h.own && res.some(re => mentions(line, f.kinds[i], re)));
+  // The paragraph or list item (outside a fence: from the blank line before it) where every word, the phrase, or any word is first mentioned; none when only the heading holds them.
+  let from = titled ? -1 : [(l, k) => res.every(re => mentions(l, k, re)), together && ((l, k) => mentions(l, k, together)), (l, k) => res.some(re => mentions(l, k, re))].reduce((a, p) => (a < 0 && p ? f.lines.findIndex((l, i) => i > h.from && i < h.own && p(l, f.kinds[i])) : a), -1);
   const whole = from < 0;
   let end = Math.min(h.to, h.from + SECTION_LINES), where = '';
   if (whole) from = h.from;
@@ -1372,14 +1368,14 @@ export function docs(words, say = console.log) {
 }
 async function main(argv) {
   const [verb, name, ...rest] = argv;
-  if (verb === 'tamber') { console.error('exact: rename the tamber verb to forma: use `exact forma`'); return process.exit(2); }
-  if (!verb || verb === '--help' || verb === '-h' || verb === 'help') return console.log(USAGE);
-  if (verb !== 'contract' && argv.some(arg => arg === '--help' || arg === '-h')) return console.log(helpText(verb, { all: argv.includes('all') }) ?? USAGE);
+  if (verb === 'tamber') { writeFdSync(2, 'exact: rename the tamber verb to forma: use `exact forma`\n'); return process.exit(2); }
+  if (!verb || verb === '--help' || verb === '-h' || verb === 'help') return writeFd(1, `${USAGE}\n`);
+  if (verb !== 'contract' && argv.some(arg => arg === '--help' || arg === '-h')) return writeFd(1, `${helpText(verb, { all: argv.includes('all') }) ?? USAGE}\n`);
   if (verb === 'game' && name === 'vocab') return import('../game/vocab.mjs').then(m => m.main(rest));
   if (verb === 'status' || verb === 'web' && rest.includes('--ready')) {
     const {readStatus, formatStatus, waitReady} = await import('../game/status.mjs');
     const dir = name ? resolve(name) : process.cwd();
-    if (verb === 'status') return console.log(formatStatus(readStatus(dir)));
+    if (verb === 'status') return writeFd(1, `${formatStatus(readStatus(dir))}\n`);
     const row = await waitReady(dir, {timeout:Number(rest.includes('--timeout') ? rest[rest.indexOf('--timeout') + 1] : 600)});
     return console.log(`READY ${row.url}`);
   }
@@ -1438,6 +1434,7 @@ async function main(argv) {
   if (verb === 'backend') {
     const dir = resolve(name), parent = resolve(dir, '..');
     const source = readFileSync(resolve(dir, 'app.ts'), 'utf8');
+    const { backendOrigin, literalBackendOrigin } = await import('../js/bake/src/typescript.mjs');
     const origin = backendOrigin(dir) ?? literalBackendOrigin(source, (await import('rolldown/utils')).parseSync);
     if (!origin) throw new Error('exact backend: app.ts needs a literal const origin (bun exact.mjs snapback --port N writes it)');
     const url = new URL(origin);
@@ -1459,12 +1456,13 @@ async function main(argv) {
     console.log(wireSnapback(dir, { port: port < 0 ? null : args[port + 1] ?? '', online: args.includes('--online') ? true : null, artifactOnly: args.includes('--artifact-only'), rebuild: args.includes('--rebuild') }));
     app.manifest = readManifest(dir, basename(dir));
     const updated = readFileSync(resolve(dir, 'app.ts'), 'utf8');
+    const { backendOrigin, literalBackendOrigin } = await import('../js/bake/src/typescript.mjs');
     const nextOrigin = backendOrigin(dir) ?? literalBackendOrigin(updated, (await import('rolldown/utils')).parseSync);
     await snapbackDevice.devicePreflight(app, nextOrigin ? [nextOrigin] : []);
     return;
   }
   if (verb === 'dev') { if (!name) { console.error('exact dev: name an app (exact list)'); process.exit(2); } const r = spawnSync(process.execPath, [resolve(ROOT, 'host/web/dev.mjs'), '--app', name, ...rest], { stdio: 'inherit' }); process.exit(r.status ?? 1); }
-  if (!['run', 'install', 'uninstall', 'release', 'appstore'].includes(verb)) { console.error(`exact: no verb ${verb}\n\n${USAGE}`); process.exit(2); }
+  if (!['run', 'install', 'uninstall', 'release', 'appstore'].includes(verb)) { writeFdSync(2, `exact: no verb ${verb}\n\n${USAGE}\n`); process.exit(2); }
   if (!name) { console.error(`exact ${verb}: name an app (exact list)`); process.exit(2); }
   // An app outside the repository (EXACT_APP_DIR, or a path): a bare `run` of one that names no native platform runs
   // its web loop, on any OS; otherwise the Mac is named the first time (LLP 1153 D1.2).
@@ -1477,7 +1475,7 @@ async function main(argv) {
     process.exit(web.status ?? 1);
   }
   if (process.platform === 'win32') { console.error(`exact ${verb} is macOS's; on Windows, bun exact.mjs windows --run in the app builds and opens it (--release for the build that ships)`); process.exit(2); }
-  if (process.platform !== 'darwin') { console.error(`exact ${verb} is macOS's; on Linux build the app's own executable (cargo build --profile host-dev -p ${name}-linux to drive it, --release to ship it)`); process.exit(2); }
+  if (process.platform !== 'darwin') { console.error(`exact ${verb} is macOS's; on Linux build the app's own executable (cargo build --profile host-dev -p ${name}-linux to drive it, --release to ship it; an app with an iframe ships libexact_web.so beside it, from cargo build --release -p exact-linux-web in Exact's checkout)`); process.exit(2); }
   if (outsideApp) {
     const { bringPlatform, namesPlatform } = await import('./app-shells.mjs'), manifest = outsideManifest;
     const named = namesPlatform(manifest, 'macos');
@@ -1496,5 +1494,5 @@ async function main(argv) {
 }
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   try { await main(process.argv.slice(2)); }
-  catch (e) { console.error(`exact: ${e.message}`); process.exit(1); }
+  catch (e) { writeFdSync(2, `exact: ${e.message}\n`); process.exit(1); }
 }

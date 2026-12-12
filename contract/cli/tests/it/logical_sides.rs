@@ -9,8 +9,10 @@ fn compiled(body: &str) -> Result<(), (String, String)> {
 }
 
 #[test]
-fn a_family_and_a_target_read_their_start_and_end_and_the_safe_area_by_edge_alone() {
+fn a_family_and_a_target_read_their_start_and_end_including_safe_area() {
     for name in [
+        "safe-area-inset-start",
+        "safe-area-inset-end",
         "keyboard-inset-start",
         "layout-margins-inset-end",
         "native-2-safe-area-inset-start",
@@ -19,8 +21,7 @@ fn a_family_and_a_target_read_their_start_and_end_and_the_safe_area_by_edge_alon
         let body = format!("column padding-top=\"var(--exact-{name}, 4px)\"");
         assert_eq!(compiled(&body), Ok(()), "{name}");
     }
-    // The box's own safe area is the local inset, by edge, until activation
-    for name in ["keyboard-inset-middle", "safe-area-inset-start"] {
+    for name in ["keyboard-inset-middle", "safe-area-inset-middle"] {
         let body = format!("column padding-top=\"var(--exact-{name}, 4px)\"");
         let (id, _) = compiled(&body).expect_err(name);
         assert_eq!(id, "lower-attr-value", "{name}");

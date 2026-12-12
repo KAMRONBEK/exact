@@ -29,7 +29,8 @@ test('each verb of a new app\'s exact.mjs, and no verb, answers help from exact2
     // A fake exact2 whose every script, run, leaves a mark: a help that built or served anything would.
     mkdirSync(resolve(sdk, 'scripts'), { recursive: true });
     mkdirSync(resolve(sdk, 'js/bake/src'), { recursive: true });
-    for (const file of ['scripts/help.mjs', 'scripts/app-cli.mjs', 'scripts/bun.mjs', 'scripts/paths.mjs', 'js/bake/src/__exact_env.mjs']) copyFileSync(resolve(ROOT, file), resolve(sdk, file));
+    mkdirSync(resolve(sdk, 'host/web'), { recursive: true });
+    for (const file of ['scripts/help.mjs', 'scripts/app-cli.mjs', 'scripts/bun.mjs', 'scripts/paths.mjs', 'js/bake/src/__exact_env.mjs', 'host/web/build-lock.mjs']) copyFileSync(resolve(ROOT, file), resolve(sdk, file));
     symlinkSync(resolve(ROOT, 'scripts/file-dependencies.mjs'), resolve(sdk, 'scripts/file-dependencies.mjs'));
     for (const file of ['host/web/dev.mjs', 'host/web/build.mjs', 'host/web/serve.mjs', 'host/apple/build.mjs', 'scripts/agent.mjs', 'scripts/verify.mjs', 'scripts/build-linux.mjs', 'scripts/agent-android.mjs', 'scripts/exact.mjs', 'scripts/feedback.mjs', 'scripts/share.mjs', 'scripts/deploy.mjs', 'scripts/push.mjs']) {
       mkdirSync(resolve(sdk, file, '..'), { recursive: true });
@@ -179,7 +180,8 @@ test('the app wrapper preserves symbols filter values when finding the input fil
     createApp(dir);
     mkdirSync(resolve(sdk, 'scripts'), { recursive: true });
     mkdirSync(resolve(sdk, 'js/bake/src'), { recursive: true });
-    for (const file of ['scripts/app-cli.mjs', 'scripts/help.mjs', 'scripts/paths.mjs', 'scripts/bun.mjs', 'js/bake/src/__exact_env.mjs']) {
+    mkdirSync(resolve(sdk, 'host/web'), { recursive: true });
+    for (const file of ['scripts/app-cli.mjs', 'scripts/help.mjs', 'scripts/paths.mjs', 'scripts/bun.mjs', 'js/bake/src/__exact_env.mjs', 'host/web/build-lock.mjs']) {
       copyFileSync(resolve(ROOT, file), resolve(sdk, file));
     }
     symlinkSync(resolve(ROOT, 'scripts/file-dependencies.mjs'), resolve(sdk, 'scripts/file-dependencies.mjs'));

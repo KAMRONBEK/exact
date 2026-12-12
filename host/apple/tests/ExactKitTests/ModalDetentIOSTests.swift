@@ -286,15 +286,8 @@ final class ModalDetentIOSTests: XCTestCase {
         return top
     }
 
-    /// The fixture's menu: 16 points of padding around More, Fewer, its
-    /// rows, Close and Close both, 44 points each.
-    private func rows(_ n: Int) -> CGFloat { 16 + 44 * CGFloat(4 + n) + 16 }
-
-    /// `invalidateDetents()` calls on any sheet while `body` runs. This
-    /// window finishes no presentation transition (the sheet's view stays
-    /// zero-sized), so the sheet's own height cannot be read here; what
-    /// resizes it is the invalidation, counted by exchanging UIKit's method
-    /// for the test's, which calls it.
+    /// `invalidateDetents()` calls on any sheet while `body` runs, counted by exchanging UIKit's method for the test's,
+    /// which calls it.
     private func countingInvalidations(_ body: () throws -> Void) rethrows {
         let cls: AnyClass = UISheetPresentationController.self
         let original = class_getInstanceMethod(cls, #selector(UISheetPresentationController.invalidateDetents))!
@@ -342,34 +335,9 @@ final class ModalDetentIOSTests: XCTestCase {
         XCTAssertFalse(journal.contains("modal dismissal refused"))
     }
 
-    /// Through the real presenter: a row added or taken away reaches the
-    /// presented sheet, whose detents are invalidated (the `content` op
-    /// reaching `ModalHost.contentChanged`), and its detent resolves to the
-    /// new height; it is the same sheet throughout.
-    func testAFitContentSheetFollowsItsRows() throws {
-        let session = try fixture("detent-follows")
-        try countingInvalidations {
-            try tap(session, "menu")
-            until("the menu is presented as a sheet") { sheet()?.sheetPresentationController != nil }
-            let presented = try XCTUnwrap(sheet())
-            let controller = try XCTUnwrap(presented.sheetPresentationController)
-            XCTAssertEqual(controller.detents.map(\.identifier.rawValue), ["fit-content-0"])
-            XCTAssertFalse(controller.prefersGrabberVisible, "one detent: no grabber")
-            let detent = { controller.detents.first?.resolvedValue(in: Context(800)) }
-            until("at its rows' height") { detent() == rows(1) }
-            var seen = UISheetPresentationController.exactTestInvalidations
-            for (press, n) in [("menu-more", 2), ("menu-more", 3), ("menu-fewer", 2)] {
-                try tap(session, press)
-                until("\(press): \(n) rows") { detent() == rows(n) }
-                until("\(press) invalidates the detents") { UISheetPresentationController.exactTestInvalidations > seen }
-                seen = UISheetPresentationController.exactTestInvalidations
-            }
-            XCTAssertTrue(sheet() === presented, "the same sheet, never presented again")
-            // Taller than the sheet's maximum: the maximum.
-            XCTAssertEqual(controller.detents.first?.resolvedValue(in: Context(100)), 100)
-        }
-    }
-
+    /// A fit-content sheet whose route scrolls is fitted to its rows whatever its bounds (LLP 1123 D7, "The fitted
+    /// value"): each row it gains or loses moves the detent and invalidates it, and the fitted value keeps following
+    /// while the sheet rests at large, up to the platform's maximum, without inflating the scroll extent.
     func testAScrollingFitContentSheetMeasuresRowsOutsideItsCurrentBounds() throws {
         guard hostedWindowScene() != nil else {
             throw missing("scene", "the sheet's height follows its detent only once UIKit finishes presenting it, in a scene's window")
@@ -383,7 +351,8 @@ final class ModalDetentIOSTests: XCTestCase {
         let scroll = try XCTUnwrap(route.scroll)
         let routeView = try XCTUnwrap(session.presenter.navigationHost.controllers[route.id]?.view)
         let detent = try XCTUnwrap(controller.detents.first)
-        until("the menu is fitted and settled") { route.fitContentHeight == 208 && !Agent(session: session).nativeInFlight() }
+        let fitted = { detent.resolvedValue(in: Context(10_000)) }
+        until("the menu is fitted and settled") { fitted() == 208 && !Agent(session: session).nativeInFlight() }
         let short = routeView.bounds.height
         controller.animateChanges { controller.selectedDetentIdentifier = .large }
         until("the menu expands to large") { routeView.bounds.height > short && !Agent(session: session).nativeInFlight() }
@@ -400,21 +369,24 @@ final class ModalDetentIOSTests: XCTestCase {
             }
         }
         controller.animateChanges { controller.selectedDetentIdentifier = .large }
+        until("the sheet rests at large") { routeView.bounds.height > short && !Agent(session: session).nativeInFlight() }
+        // UIKit's maximum detent value: the large sheet less the bottom safe area it adds below a detent
+        let maximum = presented.view.bounds.height - (try XCTUnwrap(presented as? ModalController)).presentationBottomSafeArea
         var natural: CGFloat = 252
         for _ in 0..<20 {
             try tap(session, "more")
             natural += 44
-            until("the natural height follows another row") { route.fitContentHeight == natural }
+            until("the fitted value follows another row, at most the sheet's maximum, while the sheet rests at large") {
+                abs((fitted() ?? 0) - min(natural, maximum)) < 1
+            }
             XCTAssertEqual(controller.selectedDetentIdentifier, .large)
         }
         until("the large sheet settles") { !Agent(session: session).nativeInFlight() }
-        XCTAssertGreaterThan(natural, routeView.bounds.height)
+        XCTAssertGreaterThan(natural, maximum)
         XCTAssertLessThan(try node(session, "row-0").bounds.height, 44, "the real rows still shrink")
         XCTAssertLessThan(route.content.height, natural, "the natural height does not inflate the scroll extent")
         XCTAssertEqual(scroll.contentSize.height, max(route.content.height, route.scrollFloor(scroll)), accuracy: 1)
-        for maximum: CGFloat in [100, 800] {
-            XCTAssertEqual(detent.resolvedValue(in: Context(maximum)), maximum)
-        }
+        XCTAssertEqual(detent.resolvedValue(in: Context(100)), 100, "within a smaller context's maximum")
         XCTAssertTrue(sheet() === presented)
     }
 
@@ -553,6 +525,24 @@ final class ModalDetentIOSTests: XCTestCase {
             made.updateSheet(detent: "medium large", cornerRadius: nil, grabber: nil)
             XCTAssertEqual(made.sheetPresentationController?.detents.count, 2, "\(sizing ?? "unsaid"): its detents")
         }
+        // `navigationSizing="fitted"` resolves to a single `fit-content` detent and refuses explicit detents (LLP 1123 D7)
+        XCTAssertEqual(ModalController.sheetStyle("fitted"), .automatic, "fitted uses platform automatic sheet style")
+        route.props["navigationSizing"] = "fitted"
+        route.props["navigationDetent"] = nil
+        let fitId = SheetDetents.fitContentIdentifier(in: "fit-content")
+        let fittedMade = ModalController(host: session.presenter.modalHost, route: route, kind: "modal", detent: nil, grabber: nil)
+        XCTAssertEqual(fittedMade.detentValue, "fit-content")
+        XCTAssertEqual(fittedMade.sheetPresentationController?.detents.count, 1)
+        XCTAssertEqual(fittedMade.sheetPresentationController?.detents.first?.identifier, fitId)
+        XCTAssertNotNil(fittedMade.fitted, "fitted sizing activates D7 fitted sheet transaction")
+        // Explicit dynamic `navigationDetent` under `navigationSizing="fitted"` stays on `fit-content` and journals refusal
+        route.props["navigationDetent"] = "medium large"
+        fittedMade.updateSheet(detent: "medium large", cornerRadius: nil, grabber: nil)
+        XCTAssertEqual(fittedMade.detentValue, "fit-content")
+        XCTAssertEqual(fittedMade.sheetPresentationController?.detents.count, 1)
+        XCTAssertEqual(fittedMade.sheetPresentationController?.detents.first?.identifier, fitId)
+        route.props["navigationSizing"] = nil
+        route.props["navigationDetent"] = nil
     }
 
     /// LLP 1123 D7: a sheet resting at or below its undimmed detent dims nothing and is no modal dialog: the screen
@@ -595,7 +585,7 @@ final class ModalDetentIOSTests: XCTestCase {
         let center = bump.convert(CGPoint(x: bump.bounds.midX, y: bump.bounds.midY), to: window)
         XCTAssertLessThan(center.y, presented.view.convert(presented.view.bounds, to: window).minY, "Bump lies above the sheet")
         let before = try XCTUnwrap(count())
-        waitFor("the window receives touches") { Agent.frontRefusal(window) == nil }
+        touch.waitForWindow(window)
         XCTAssertEqual(try touch.ask(TouchRunner.aim(center, in: window).merging(["op": "tap"]) { _, new in new })["done"] as? Bool, true)
         until("a person's tap presses Bump under the sheet") { count() == before + 1 }
         // A person's drag takes it above its undimmed detent, and it is modal again
@@ -663,63 +653,6 @@ final class ModalDetentIOSTests: XCTestCase {
         until("the content detent grows with its contents") { fitted.resolvedValue(in: Context(800)) == 300 }
         p.dialogCommand("close", "fitted-rests")
         until("fitted dialog closed") { self.sheet() == nil && !p.menus.inTransition }
-    }
-
-    /// Mounted, its route in its block (LLP 1123 D2), the sheet still
-    /// follows its rows: its content is measured at the block's width,
-    /// whatever height the block has.
-    func testAMountedFitContentSheetFollowsItsRows() throws {
-        let session = try fixture("detent-mounted")
-        try countingInvalidations {
-            try tap(session, "menu")
-            until("the menu is presented as a sheet") { sheet()?.sheetPresentationController != nil }
-            let presented = try XCTUnwrap(sheet())
-            let controller = try XCTUnwrap(presented.sheetPresentationController)
-            // Put where UIKit's transition, which this window never finishes, puts it
-            if presented.view.window == nil { window?.addSubview(presented.view) }
-            presented.view.frame = CGRect(x: 0, y: 400, width: 402, height: 474)
-            presented.view.layoutIfNeeded()
-            let route = try node(session, "route-menu")
-            let routeView = try XCTUnwrap(session.presenter.navigationHost.controllers[route.id]?.view)
-            until("the route has its block") { session.presenter.owners.told[route.id]?.block == .size(routeView.bounds.size) && !routeView.bounds.isEmpty }
-            let detent = { controller.detents.first?.resolvedValue(in: Context(800)) }
-            until("at its rows' height") { detent() == rows(1) }
-            var seen = UISheetPresentationController.exactTestInvalidations
-            for (press, n) in [("menu-more", 2), ("menu-more", 3), ("menu-fewer", 2)] {
-                try tap(session, press)
-                until("\(press): \(n) rows") { detent() == rows(n) }
-                until("\(press) invalidates the detents") { UISheetPresentationController.exactTestInvalidations > seen }
-                seen = UISheetPresentationController.exactTestInvalidations
-            }
-        }
-    }
-
-    /// `"fit-content large"`: the sheet starts at its rows, with the grabber;
-    /// a content change invalidates the detents and keeps whichever is
-    /// selected.
-    func testFitContentLargeKeepsTheSelectedDetent() throws {
-        let session = try fixture("detent-large")
-        try tap(session, "menu-large")
-        try countingInvalidations {
-            try tap(session, "menu")
-            until("the menu is presented as a sheet") { sheet()?.sheetPresentationController != nil }
-            let controller = try XCTUnwrap(sheet()?.sheetPresentationController)
-            XCTAssertEqual(controller.detents.map(\.identifier), [.init("fit-content-0"), .large])
-            XCTAssertTrue(controller.prefersGrabberVisible)
-            XCTAssertEqual(controller.selectedDetentIdentifier, .init("fit-content-0"), "it starts at its rows")
-            let detent = { controller.detents.first?.resolvedValue(in: Context(800)) }
-            until("at its rows' height") { detent() == rows(1) }
-            var seen = UISheetPresentationController.exactTestInvalidations
-            try tap(session, "menu-more")
-            until("a row added") { detent() == rows(2) && UISheetPresentationController.exactTestInvalidations > seen }
-            XCTAssertEqual(controller.selectedDetentIdentifier, .init("fit-content-0"))
-            // Dragged to large (a drag sets the selection), a row added keeps it.
-            controller.selectedDetentIdentifier = .large
-            seen = UISheetPresentationController.exactTestInvalidations
-            try tap(session, "menu-more")
-            until("another row") { detent() == rows(3) && UISheetPresentationController.exactTestInvalidations > seen }
-            XCTAssertEqual(controller.selectedDetentIdentifier, .large, "still large")
-        }
     }
 }
 

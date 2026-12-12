@@ -175,6 +175,10 @@ public final class ScreenCaptureModule: ExactPackage {
                 answers.append(["path":path,"width":screen.width,"height":screen.height,
                                 "type":type.preferredMIMEType ?? "image/png","screen":screen.record])
                 if let frame = screen.windowFrame { answers[index]["frame"] = frame.captureRecord }
+                if let point = screen.mappedPoint {
+                    precondition(point.x.isFinite && point.y.isFinite, "mapped point must be finite")
+                    answers[index]["point"] = ["x": Double(point.x), "y": Double(point.y)]
+                }
             }
         } catch { return reply(failure(error)) }
         var remaining = screens.count

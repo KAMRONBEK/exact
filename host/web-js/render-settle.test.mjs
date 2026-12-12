@@ -7,6 +7,7 @@ import vm from 'node:vm';
 import { open } from '../../scripts/agent.mjs';
 import { CONTRACT, heldApp, holdingServer } from '../../scripts/held-fixture.mjs';
 import { webCompiler } from './module.mjs';
+mkdirSync(resolve(import.meta.dir, '../../target'), { recursive: true });
 
 const root = resolve(import.meta.dir, '../..');
 const scratch = () => {
@@ -219,7 +220,7 @@ export const answer = async (name: string, [route]: string[], _store: unknown, s
     case 'stream': return fetch(API + '/events', { exactStream: (e: any) => e.data } as RequestInit);
     case 'second': void storage.fs.readFile('app:/data/p'); return secondMessage;
     case 'secondPlain': return secondMessage;
-    case 'upload': return fetch(API + '/upload', { method: 'POST', body: 'x', exactUploadProgress: true, exactStream: (e: any) => e.type === 'load' ? 'load ' + e.data : e.type } as RequestInit);
+    case 'upload': return fetch(API + '/upload', { method: 'POST', body: 'x', exactUploadProgress: true, exactStream: (e: any) => e.type === 'load' ? 'load ' + e.data : e.type });
     case 'bodyFrom': return (await fetch(API + '/upload', { method: 'POST', exactBodyFrom: 'app:/data/b' } as RequestInit)).text();
     case 'ignored': void storage.fs.readFile('app:/data/p'); return slow();
     case 'ignoredPlain': return slow();
@@ -317,7 +318,7 @@ export const answer = (): any => {
       mapped.push(e.type === 'progress' ? 'progress ' + e.loaded + '/' + e.total + ' ' + e.lengthComputable
         : e.type === 'load' ? 'load ' + e.status + ' ' + e.data : e.type);
       return mapped.join('; ');
-    } } as RequestInit);
+    } });
 };
 `);
     const dist = await build(dir);
@@ -519,4 +520,374 @@ export const answer = (_source: string, [mode]: string[]): any => fetch('${api.u
       .toEqual({ status: 200, settled: true, pending: ['events', 'poll', 'upload'],
         refused: ['events', 'poll', 'upload'].map(name => [name, 'fetch() with credentials']), seen: [] });
   } finally { api.stop(true); rmSync(dir, { recursive: true, force: true }); }
+}, 120000);
+
+// A render's realm has no Blob or FormData of its own (render.mjs), yet its host's Response makes them: a Request goes
+// with such a body itself, never its name. Bun's Request keeps no `keepalive`; the render's does, so a keepalive
+// Request's body is held to 64 KiB there as on the page, and a body whose size the realm cannot read is refused. So is
+// a buffer that can resize, which Bun's Fetch, unlike a browser's, sends at the size it has when it reads it.
+test('a render sends a response\'s Blob as its bytes and holds a keepalive Request to 64 KiB', async () => {
+  const dir = scratch();
+  const api = Bun.serve({ hostname: '127.0.0.1', port: 0, async fetch(request) {
+    if (new URL(request.url).pathname === '/blob') return new Response('hello');
+    const bytes = new Uint8Array(await request.arrayBuffer());
+    return new Response(`${bytes.length} ${new TextDecoder().decode(bytes)}`);
+  } });
+  try {
+    writeFileSync(resolve(dir, 'app.contract'), `routes nav
+  home "/" render=request
+
+component App
+  resource echoed = echoed() as shape string else empty()
+  resource kept = kept() as shape string else empty()
+  view
+    main
+      text echoed testId="echoed"
+      text kept testId="kept"
+`);
+    writeFileSync(resolve(dir, 'app.ts'), `export const grants = 'net.fetch ${api.url.origin}';
+const API = '${api.url.origin}';
+const said = (sent: Promise<Response>) => sent.then(r => r.text(), (e: Error) => e.name + ': ' + e.message);
+const blob = async () => (await fetch(API + '/blob')).blob();
+// A one-byte body that its init's \`headers\`, read after its body, grows past 64 KiB.
+const grown = (init: any) => {
+  const body = new (ArrayBuffer as any)(1, { maxByteLength: 65537 });
+  return { ...init, body: new Uint8Array(body), get headers() { body.resize(65537); return {}; } };
+};
+export const answer = async (name: string): Promise<any> => {
+  if (name === 'echoed') return said(fetch(new Request(API + '/echo', { method: 'POST', body: await blob() })));
+  const big = 'a'.repeat(65537), request = (body: string) => new Request(API + '/echo', { method: 'POST', body, keepalive: true });
+  return [
+    await said(fetch(request(big))),
+    await said(fetch(request(big).clone())),
+    // A clone is its receiver's, whichever Request's \`clone\` it was.
+    await said(fetch(request('x').clone.call(request(big)))),
+    await said(fetch(API + '/echo', { method: 'POST', body: await blob(), keepalive: true })),
+    await said(fetch(API + '/echo', grown({ method: 'POST', keepalive: true }))),
+    await said(fetch(new Request(API + '/echo', grown({ method: 'POST', keepalive: true })))),
+  ].join(' | ');
+};
+`);
+    const dist = await build(dir);
+    const { renderer } = await import('./render.mjs');
+    const render = renderer(dist); render.ahead = false;
+    const reply = await render('/');
+    const text = id => new RegExp(`data-testid="${id}"[^>]*>([^<]*)<`).exec(reply.html)[1].replace(/&#39;|&#x27;|&apos;/g, "'");
+    const over = 'TypeError: keepalive: request body exceeds 64 KiB';
+    const unknown = "TypeError: keepalive: this body's size is not known before it is sent; send a string, a Blob, FormData, URLSearchParams or bytes of a fixed length";
+    expect([reply.status, text('echoed'), text('kept')]).toEqual([200, '5 hello',
+      `${over} | ${over} | ${over} | ${unknown} | ${unknown} | ${unknown}`]);
+  } finally {
+    api.stop(true);
+    rmSync(dir, { recursive: true, force: true });
+  }
+}, 120000);
+
+test('waitForSettle wakes on settle notifications, respects deadlines, and cleans up timers on completion or error', async () => {
+  const { createInflight, notifySettle, waitForSettle } = await import('./held.js');
+  const hadRender = Object.hasOwn(globalThis, '__exactRender'), prevRender = globalThis.__exactRender;
+  const hadDefer = Object.hasOwn(globalThis, '__exactDefer'), prevDefer = globalThis.__exactDefer;
+  const origSetTimeout = globalThis.setTimeout, origClearTimeout = globalThis.clearTimeout;
+  const perfSpy = spyOn(performance, 'now');
+  let now = 1000, nextId = 1, activeCallback = 'initial';
+  const timers = [], activeTimers = new Map(), defers = [];
+  perfSpy.mockImplementation(() => now);
+  globalThis.__exactRender = true;
+  globalThis.__exactDefer = fn => {
+    const entry = { fn, cancelled: false, ran: false };
+    defers.push(entry);
+    return () => { entry.cancelled = true; };
+  };
+  globalThis.setTimeout = (fn, ms, ...args) => {
+    const entry = { id: nextId++, fn: () => fn(...args), ms, fired: false, cleared: false };
+    timers.push(entry);
+    activeTimers.set(entry.id, entry);
+    return entry.id;
+  };
+  globalThis.clearTimeout = id => {
+    const entry = activeTimers.get(id);
+    if (entry) { entry.cleared = true; activeTimers.delete(id); }
+  };
+  const flushDefers = () => {
+    while (defers.length) {
+      const entry = defers.shift();
+      if (entry.cancelled) continue;
+      entry.ran = true;
+      const prev = activeCallback;
+      activeCallback = 'defer';
+      try { entry.fn(); } finally { activeCallback = prev; }
+    }
+  };
+  const fireTimer = entry => {
+    expect(activeTimers.has(entry.id)).toBe(true);
+    activeTimers.delete(entry.id);
+    entry.fired = true;
+    const prev = activeCallback;
+    activeCallback = 'deadline';
+    try { entry.fn(); } finally { activeCallback = prev; }
+  };
+  const reset = () => { timers.length = 0; defers.length = 0; activeTimers.clear(); };
+  try {
+    // Already-settled work resolves immediately without arming any timer or defer.
+    let completedBy = null;
+    await waitForSettle(() => { completedBy = activeCallback; return true; }, now + 5000);
+    expect({ completedBy, timers: timers.length, defers: defers.length, active: activeTimers.size })
+      .toEqual({ completedBy: 'initial', timers: 0, defers: 0, active: 0 });
+
+    // Wakes on `createInflight()` decrement, coalesces bursts into one deferred check, and clears the deadline timer without firing it.
+    reset();
+    const inflight = createInflight();
+    inflight.n++;
+    let checks = 0, wait1Done = false;
+    completedBy = null;
+    const wait1 = waitForSettle(() => {
+      checks++;
+      if (inflight.n === 0) { completedBy = activeCallback; return true; }
+      return false;
+    }, now + 5000).then(() => { wait1Done = true; });
+    expect(timers).toHaveLength(1);
+    expect(timers[0]).toMatchObject({ ms: 5000, fired: false, cleared: false });
+    notifySettle();
+    notifySettle();
+    inflight.n--;
+    expect(defers).toHaveLength(1);
+    expect(wait1Done).toBe(false);
+    flushDefers();
+    await wait1;
+    expect({ completedBy, checks, fired: timers[0].fired, cleared: timers[0].cleared, active: activeTimers.size })
+      .toEqual({ completedBy: 'defer', checks: 2, fired: false, cleared: true, active: 0 });
+    expect(timers.filter(t => t.ms <= 10)).toEqual([]);
+
+    // Respects the deadline on the controlled clock, re-arming one remainder timer if a wakeup lands early.
+    reset();
+    let wait2Done = false, lastCheckBy = null;
+    const wait2 = waitForSettle(() => { lastCheckBy = activeCallback; return false; }, now + 60).then(() => { wait2Done = true; });
+    expect(timers).toHaveLength(1);
+    expect(timers[0].ms).toBe(60);
+    now += 59;
+    fireTimer(timers[0]);
+    await Promise.resolve();
+    expect(wait2Done).toBe(false);
+    expect(timers).toHaveLength(2);
+    expect(timers[1].ms).toBe(1);
+    lastCheckBy = null;
+    now += 1;
+    fireTimer(timers[1]);
+    await wait2;
+    expect({ wait2Done, lastCheckBy, fired: [timers[0].fired, timers[1].fired], active: activeTimers.size })
+      .toEqual({ wait2Done: true, lastCheckBy: 'deadline', fired: [true, true], active: 0 });
+
+    // Completes in one deadline timer when the clock reaches `end` on time.
+    reset();
+    lastCheckBy = null;
+    const wait3 = waitForSettle(() => { lastCheckBy = activeCallback; return false; }, now + 120);
+    expect(timers).toHaveLength(1);
+    expect(timers[0].ms).toBe(120);
+    now += 120;
+    fireTimer(timers[0]);
+    await wait3;
+    expect({ lastCheckBy, timers: timers.length, active: activeTimers.size })
+      .toEqual({ lastCheckBy: 'deadline', timers: 1, active: 0 });
+
+    // `initialTurn = true` defers the first check and arms no timer when settled on that turn.
+    reset();
+    completedBy = null;
+    const waitTurn = waitForSettle(() => { completedBy = activeCallback; return true; }, now + 5000, true);
+    expect({ timers: timers.length, defers: defers.length }).toEqual({ timers: 0, defers: 1 });
+    flushDefers();
+    await waitTurn;
+    expect({ completedBy, timers: timers.length, active: activeTimers.size })
+      .toEqual({ completedBy: 'defer', timers: 0, active: 0 });
+
+    // Cleans up timers and waiters when `done()` throws, and exits immediately on a NaN deadline.
+    reset();
+    let shouldThrow = false;
+    const waitErr = waitForSettle(() => { if (shouldThrow) throw new Error('boom'); return false; }, now + 5000);
+    expect(activeTimers.size).toBe(1);
+    shouldThrow = true;
+    notifySettle();
+    flushDefers();
+    await expect(waitErr).rejects.toThrow('boom');
+    expect({ cleared: timers[0].cleared, active: activeTimers.size }).toEqual({ cleared: true, active: 0 });
+
+    reset();
+    await waitForSettle(() => false, NaN);
+    expect({ timers: timers.length, active: activeTimers.size }).toEqual({ timers: 0, active: 0 });
+  } finally {
+    perfSpy.mockRestore();
+    globalThis.setTimeout = origSetTimeout;
+    globalThis.clearTimeout = origClearTimeout;
+    if (hadRender) globalThis.__exactRender = prevRender; else delete globalThis.__exactRender;
+    if (hadDefer) globalThis.__exactDefer = prevDefer; else delete globalThis.__exactDefer;
+  }
+});
+
+test('event-driven __pages and __render settle without 1 ms polling timers', async () => {
+  const dir = scratch();
+  let gated = false;
+  const arrivals = new Map(), gates = new Map();
+  const arrivalOf = path => {
+    if (!arrivals.has(path)) arrivals.set(path, Promise.withResolvers());
+    return arrivals.get(path);
+  };
+  const gateOf = path => {
+    if (!gates.has(path)) gates.set(path, Promise.withResolvers());
+    return gates.get(path);
+  };
+  const api = Bun.serve({
+    hostname: '127.0.0.1',
+    port: 0,
+    async fetch(request) {
+      const path = new URL(request.url).pathname;
+      if (gated) {
+        arrivalOf(path).resolve();
+        if (path === '/item/hang') return new Promise(() => {});
+        await gateOf(path).promise;
+      }
+      if (path === '/pages') return Response.json(['a', 'b'], { headers: { 'cache-control': 'no-store' } });
+      if (path === '/item/fail') return new Response('broken', { status: 500, headers: { 'cache-control': 'no-store' } });
+      return new Response('ok-' + path.slice(6), { headers: { 'cache-control': 'no-store' } });
+    },
+  });
+  let realmSpy;
+  try {
+    writeFileSync(resolve(dir, 'app.contract'), `routes nav
+  home "/" render=client
+    item "/item/:id" render=build pages=itemPages()
+
+component App
+  resource note = note(top(nav).params.id) as shape string else empty()
+  view
+    main
+      text note testId="note"
+`);
+    writeFileSync(resolve(dir, 'app.ts'), `export const grants = 'net.fetch ${api.url.origin}';
+export async function answer(name: string, args: any[]): Promise<any> {
+  if (name === 'itemPages') {
+    const res = await fetch('${api.url.origin}/pages');
+    return res.json();
+  }
+  const res = await fetch('${api.url.origin}/item/' + args[0]);
+  if (!res.ok) throw new Error('HTTP ' + res.status);
+  return res.text();
+}
+`);
+    const dist = await build(dir);
+    gated = true;
+    const { renderer } = await import('./render.mjs');
+    const render = renderer(dist); render.ahead = false;
+    const createContext = vm.createContext;
+    const perRealm = [];
+    realmSpy = spyOn(vm, 'createContext').mockImplementation((ctx, options) => {
+      let now = 0, nextTimerId = 1;
+      const timerArmed = Promise.withResolvers();
+      const record = {
+        timers: [], active: new Map(), defers: 0, lastCallback: null, timerArmed: timerArmed.promise,
+        advance(ms) {
+          now += ms;
+          for (const entry of [...record.active.values()]) {
+            if (entry.due > now) continue;
+            record.active.delete(entry.id);
+            entry.fired = true;
+            record.lastCallback = 'timer';
+            entry.fn();
+          }
+        },
+      };
+      perRealm.push(record);
+      ctx.performance = { now: () => now };
+      ctx.setTimeout = (fn, ms, ...a) => {
+        const entry = { id: nextTimerId++, fn: () => fn(...a), ms, due: now + ms, fired: false, cleared: false };
+        record.timers.push(entry);
+        record.active.set(entry.id, entry);
+        timerArmed.resolve();
+        return entry.id;
+      };
+      ctx.clearTimeout = id => {
+        const entry = record.active.get(id);
+        if (entry) { entry.cleared = true; record.active.delete(id); }
+      };
+      const origDefer = ctx.__exactDefer;
+      ctx.__exactDefer = fn => origDefer(() => {
+        record.defers++;
+        record.lastCallback = 'defer';
+        fn();
+      });
+      return createContext(ctx, options);
+    });
+
+    // `__pages`: arms one deadline timer, wakes from the gated response via `__exactDefer`, and clears the timer without firing it.
+    let pagesDone = false;
+    const pagesRun = render.pages({ name: 'item', pattern: '/item/:id', source: 'itemPages', args: [] }, 10000)
+      .then(v => { pagesDone = true; return v; });
+    await Promise.all([arrivalOf('/pages').promise, perRealm[0].timerArmed]);
+    expect(pagesDone).toBe(false);
+    expect(perRealm[0].timers.map(t => t.ms)).toEqual([10000]);
+    gateOf('/pages').resolve();
+    const listed = await pagesRun;
+    expect(listed.map(p => p.location)).toEqual(['/item/a', '/item/b']);
+    expect({
+      polling: perRealm[0].timers.filter(t => t.ms <= 10).length,
+      fired: perRealm[0].timers[0].fired,
+      cleared: perRealm[0].timers[0].cleared,
+      active: perRealm[0].active.size,
+      lastCallback: perRealm[0].lastCallback,
+    }).toEqual({ polling: 0, fired: false, cleared: true, active: 0, lastCallback: 'defer' });
+
+    // `__render`: settles on the gated response via `__exactDefer` and clears its single deadline timer.
+    let okDone = false;
+    const okRun = render('/item/a', 10000).then(v => { okDone = true; return v; });
+    await Promise.all([arrivalOf('/item/a').promise, perRealm[1].timerArmed]);
+    expect(okDone).toBe(false);
+    expect(perRealm[1].timers.map(t => t.ms)).toEqual([10000]);
+    gateOf('/item/a').resolve();
+    const ok = await okRun;
+    expect({ status: ok.status, settled: ok.settled, text: /data-testid="note"[^>]*>([^<]*)</.exec(ok.html)?.[1] })
+      .toEqual({ status: 200, settled: true, text: 'ok-a' });
+    expect({
+      polling: perRealm[1].timers.filter(t => t.ms <= 10).length,
+      fired: perRealm[1].timers[0].fired,
+      cleared: perRealm[1].timers[0].cleared,
+      active: perRealm[1].active.size,
+      lastCallback: perRealm[1].lastCallback,
+    }).toEqual({ polling: 0, fired: false, cleared: true, active: 0, lastCallback: 'defer' });
+
+    // `__render`: settles on resource rejection via `__exactDefer` without firing the deadline timer.
+    let failDone = false;
+    const failRun = render('/item/fail', 10000).then(v => { failDone = true; return v; });
+    await Promise.all([arrivalOf('/item/fail').promise, perRealm[2].timerArmed]);
+    expect(failDone).toBe(false);
+    gateOf('/item/fail').resolve();
+    const failed = await failRun;
+    expect({ status: failed.status, settled: failed.settled, failed: failed.failed.length }).toEqual({ status: 200, settled: true, failed: 1 });
+    expect({
+      polling: perRealm[2].timers.filter(t => t.ms <= 10).length,
+      fired: perRealm[2].timers[0].fired,
+      cleared: perRealm[2].timers[0].cleared,
+      active: perRealm[2].active.size,
+      lastCallback: perRealm[2].lastCallback,
+    }).toEqual({ polling: 0, fired: false, cleared: true, active: 0, lastCallback: 'defer' });
+
+    // `__render`: stays pending on a stalled fetch until the controlled clock fires the single 120 ms deadline timer.
+    let hangDone = false;
+    const hangRun = render('/item/hang', 120).then(v => { hangDone = true; return v; });
+    await Promise.all([arrivalOf('/item/hang').promise, perRealm[3].timerArmed]);
+    await new Promise(resolve => setImmediate(resolve));
+    expect(hangDone).toBe(false);
+    expect(perRealm[3].timers.map(t => t.ms)).toEqual([120]);
+    perRealm[3].advance(120);
+    const expired = await hangRun;
+    expect({ status: expired.status, settled: expired.settled, render: expired.render })
+      .toEqual({ status: 503, settled: false, render: 120 });
+    expect({
+      timers: perRealm[3].timers.length,
+      fired: perRealm[3].timers[0].fired,
+      active: perRealm[3].active.size,
+      lastCallback: perRealm[3].lastCallback,
+    }).toEqual({ timers: 1, fired: true, active: 0, lastCallback: 'timer' });
+  } finally {
+    realmSpy?.mockRestore();
+    api.stop(true);
+    rmSync(dir, { recursive: true, force: true });
+  }
 }, 120000);

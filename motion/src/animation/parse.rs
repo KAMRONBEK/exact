@@ -9,7 +9,10 @@
 //! is `from{r:3;opacity:.5}50%,75%{…}to{…}`, the form Contract's `keyframes`
 //! declaration lowers to and the web host emits.
 
-use super::{Animation, AnimationError, Animations, Direction, FillMode, Keyframe, Keyframes};
+use super::{
+    Animation, AnimationError, Animations, Direction, FillMode, Keyframe, Keyframes, ListValue,
+    MAX_KEYFRAMES,
+};
 use crate::easing::Easing;
 use crate::parse::{easing, split_top_level, time, ParseError};
 use crate::property::{Property, Value};
@@ -107,6 +110,9 @@ impl Animations {
     }
 
     fn grammar(text: &str) -> Result<Animations, ParseError> {
+        if let Some(rest) = text.strip_prefix(COMPOSED_SEP) {
+            return Self::grammar_composed(rest);
+        }
         let text = text.trim();
         if text.is_empty() || text.eq_ignore_ascii_case("none") {
             return Ok(Animations::NONE);
@@ -162,6 +168,27 @@ impl Animations {
             return Err(ParseError::InvalidAnimation(AnimationError::TooMany));
         }
         Ok(Animations(out))
+    }
+
+    /// Parse the eight `\x1f`-separated `animation-*` longhands emitted by
+    /// `contract-lower` (`compose_animation`), validating each evaluated
+    /// longhand strictly against its own grammar so no part can smuggle extra
+    /// commas, names or shorthand slots.
+    fn grammar_composed(rest: &str) -> Result<Animations, ParseError> {
+        let parts: Vec<&str> = rest.split(COMPOSED_SEP).collect();
+        if parts.len() != LONGHANDS.len() {
+            return Err(ParseError::BadShape(
+                "malformed composed animation longhands".into(),
+            ));
+        }
+        let mut a = Animation::default();
+        for (&name, &value) in LONGHANDS.iter().zip(&parts) {
+            a.set_longhand(name, value)?;
+        }
+        if a.name == "none" {
+            return Ok(Animations::NONE);
+        }
+        Ok(Animations(vec![a]))
     }
 
     /// Give each entry the keyframes its name resolves to. An entry whose
@@ -225,6 +252,12 @@ impl Animations {
         out
     }
 }
+
+/// Separator prefixing and delimiting the eight computed `animation-*`
+/// longhands emitted by `contract-lower` (`compose_animation`). No valid CSS
+/// animation longhand contains ASCII unit separator (`\x1f`), so an exact
+/// 8-part split guarantees each longhand is validated against its own grammar.
+pub const COMPOSED_SEP: char = '\x1f';
 
 /// The eight longhands `animation` sets, in CSS's order.
 pub const LONGHANDS: [&str; 8] = [
@@ -294,6 +327,7 @@ impl Keyframes {
             let mut easing_here = None;
             let mut values: Vec<(Property, Value)> = Vec::new();
             let mut dark: Vec<(Property, Value)> = Vec::new();
+            let mut lists: Vec<ListValue> = Vec::new();
             for decl in split_top_level(body, ';')
                 .into_iter()
                 .map(str::trim)
@@ -308,12 +342,21 @@ impl Keyframes {
                     continue;
                 }
                 let property = Property::from_name(name)
-                    .filter(|p| *p != Property::Height)
+                    .filter(|p| p.keyframeable())
                     .ok_or_else(|| {
                         ParseError::BadValue(format!(
                             "`{name}` is not a property keyframes animate"
                         ))
                     })?;
+                if property.is_list() {
+                    // Checked before the selectors below copy it.
+                    let list = keyframe_list(property, value)?;
+                    list.validate_keyframe()
+                        .map_err(ParseError::InvalidAnimation)?;
+                    lists.retain(|l| l.property() != property);
+                    lists.push(list);
+                    continue;
+                }
                 let declared = keyframe_values(property, value)?;
                 // A later declaration replaces the whole value: every axis
                 // of a `font-variation-settings`, both halves of a shadow.
@@ -341,10 +384,15 @@ impl Keyframes {
                             ParseError::BadShape(format!("`{selector}` is not a keyframe selector: `from`, `to` or a percentage from 0% to 100%"))
                         })?,
                 };
-                match frames
-                    .iter_mut()
-                    .find(|f| f.offset == offset && f.easing == easing_here)
-                {
+                let at = frames
+                    .iter()
+                    .position(|f| f.offset == offset && f.easing == easing_here);
+                if at.is_none() && frames.len() == MAX_KEYFRAMES {
+                    return Err(ParseError::InvalidAnimation(
+                        AnimationError::TooManyKeyframes,
+                    ));
+                }
+                match at.map(|i| &mut frames[i]) {
                     Some(frame) => {
                         for (p, _) in &values {
                             frame.values.retain(|(q, _)| q != p);
@@ -352,12 +400,18 @@ impl Keyframes {
                         }
                         frame.values.extend(values.iter().copied());
                         frame.dark.extend(dark.iter().copied());
+                        for l in &lists {
+                            let p = l.property();
+                            frame.lists.retain(|q| q.property() != p);
+                        }
+                        frame.lists.extend(lists.iter().cloned());
                     }
                     None => frames.push(Keyframe {
                         offset,
                         easing: easing_here.clone(),
                         values: values.clone(),
                         dark: dark.clone(),
+                        lists: lists.clone(),
                     }),
                 }
             }
@@ -428,6 +482,9 @@ impl Keyframes {
                 };
                 let _ = write!(out, "{}:{};", p.css_name(), text);
             }
+            for list in &frame.lists {
+                let _ = write!(out, "{}:{};", list.property().css_name(), list.to_css());
+            }
             out.push('}');
         }
         out
@@ -459,6 +516,7 @@ pub fn value_css(property: Property, v: Value) -> String {
         Property::Opacity | Property::StrokeDashoffset | Property::FontWeight => {
             format!("{}", Shortest(v.x))
         }
+        Property::Visibility => crate::property::visibility_css(v).to_string(),
         Property::FontStretch => format!("{}%", Shortest(v.x)),
         Property::FontVariationSettings => {
             let tag: String = v.axis_tag().to_be_bytes().map(char::from).iter().collect();
@@ -508,9 +566,11 @@ pub fn easing_css(e: &Easing) -> String {
     }
 }
 
-fn css_ident(name: &str) -> String {
-    if name.is_empty() || !is_name(name) {
-        format!("\"{}\"", name.replace('"', "\\\""))
+/// Format a keyframes name for CSS `animation` output (after all timing/play
+/// keywords), quoting any name that is not a bare CSS `<custom-ident>`.
+pub fn css_ident(name: &str) -> String {
+    if name.is_empty() || !is_ident(name) {
+        format!("\"{}\"", name.replace('\\', "\\\\").replace('"', "\\\""))
     } else {
         name.to_string()
     }
@@ -608,13 +668,30 @@ pub fn is_easing(part: &str) -> bool {
             .is_some_and(|f| f.eq_ignore_ascii_case("spring("))
 }
 
-/// A name as an animation holds it: without its quotes, and `none` in any
-/// case as `none`.
+/// An `animation-name` list's items in order, each the keyframes name it
+/// holds as the shorthand holds one, or `None` for `none`, which keeps its
+/// place: the other longhands' items pair with the names by place (CSS
+/// Animations 1 §4).
+pub fn longhand_names(text: &str) -> Vec<Option<String>> {
+    split_top_level(text, ',')
+        .into_iter()
+        .map(|item| {
+            let name = held_name(item.trim());
+            (name != "none").then_some(name)
+        })
+        .collect()
+}
+
+/// A name as an animation holds it: without its outer quotes, and `none` in
+/// any case as `none`.
 fn held_name(part: &str) -> String {
     if part.eq_ignore_ascii_case("none") {
         return "none".into();
     }
-    part.trim_matches(|c| c == '"' || c == '\'').to_string()
+    if is_quoted_name(part) {
+        return part[1..part.len() - 1].to_string();
+    }
+    part.to_string()
 }
 
 /// Why `part` fits no part of the animation `decl` still has free; `name`
@@ -687,15 +764,39 @@ fn play_state(part: &str) -> Option<bool> {
     word::keyword(part, &["running", "paused"]).map(|state| state == "paused")
 }
 
-/// A CSS `<custom-ident>` (or a quoted string): not a CSS-wide keyword nor
-/// `default`, which CSS also reserves (CSS Values 4 §4.2).
-fn is_name(part: &str) -> bool {
-    if part.len() >= 2
-        && ((part.starts_with('"') && part.ends_with('"'))
-            || (part.starts_with('\'') && part.ends_with('\'')))
-    {
-        return true;
+/// A single CSS string token (`"..."` or `'...'`) with no unescaped inner
+/// closing quote or raw line break.
+fn is_quoted_name(part: &str) -> bool {
+    let bytes = part.as_bytes();
+    if bytes.len() < 2 {
+        return false;
     }
+    let quote = bytes[0];
+    if (quote != b'"' && quote != b'\'') || *bytes.last().unwrap() != quote {
+        return false;
+    }
+    let mut i = 1;
+    let end = bytes.len() - 1;
+    while i < end {
+        let b = bytes[i];
+        if b == b'\\' {
+            if i + 1 >= end {
+                return false;
+            }
+            i += 2;
+            continue;
+        }
+        if b == quote || matches!(b, b'\n' | b'\r' | b'\x0c') {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+/// A bare CSS `<custom-ident>`: not a CSS-wide keyword nor `default` (CSS
+/// Values 4 §4.2).
+fn is_ident(part: &str) -> bool {
     let mut chars = part.chars();
     let Some(first) = chars.next() else {
         return false;
@@ -721,9 +822,33 @@ fn is_name(part: &str) -> bool {
         .is_none()
 }
 
+/// A CSS `<custom-ident>` (or a single quoted string).
+fn is_name(part: &str) -> bool {
+    is_quoted_name(part) || is_ident(part)
+}
+
 fn length(value: &str) -> Option<f64> {
     let n = word::strip_unit(value, "px").unwrap_or(value);
     exact_num::parse_f64(n.trim()).ok()
+}
+
+/// Parse one list-valued keyframe declaration (`clip-path`, `transform`).
+fn keyframe_list(property: Property, value: &str) -> Result<ListValue, ParseError> {
+    let bad = || {
+        ParseError::BadValue(format!(
+            "`{value}` is not a value `{}` takes",
+            property.name()
+        ))
+    };
+    match property {
+        Property::ClipPath => crate::clip::ClipValue::parse(value)
+            .map(ListValue::Clip)
+            .ok_or_else(bad),
+        Property::Transform => crate::transform::TransformValue::parse(value)
+            .map(ListValue::Transform)
+            .ok_or_else(bad),
+        _ => Err(bad()),
+    }
 }
 
 /// One declaration's values: usually one property's, a `light-dark()`
@@ -851,6 +976,15 @@ fn keyframe_value(property: Property, value: &str) -> Result<Value, ParseError> 
                     .ok_or_else(bad)?,
             };
             Value::scalar(n)
+        }
+        Property::Visibility => {
+            let v = match word::keyword(value, &["visible", "hidden", "collapse"]) {
+                Some("visible") => crate::property::VISIBILITY_VISIBLE,
+                Some("hidden") => crate::property::VISIBILITY_HIDDEN,
+                Some(_) => crate::property::VISIBILITY_COLLAPSE,
+                None => return Err(bad()),
+            };
+            Value::scalar(v)
         }
         _ => return Err(bad()),
     })

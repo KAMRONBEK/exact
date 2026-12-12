@@ -482,8 +482,12 @@ fn an_element_that_read_the_store_is_asked_again_on_a_device_with_its_store_and_
     let source = Receiver::default();
     let mut r = boot(&plan, source.clone(), &checkpoint, &[]);
     assert!(asked(&mut r).is_empty());
-    r.store_changed(vec![("token".into(), b"ada".to_vec())])
-        .unwrap();
+    r.store_changed(
+        vec![("token".into(), b"ada".to_vec())],
+        exact_plan::PersistScope::App,
+        None,
+    )
+    .unwrap();
     assert_eq!(*source.asked.borrow(), ["b"]);
 
     // A persisted state is the runner's own, which no source reads: the
@@ -1243,8 +1247,12 @@ component App
 "#,
     );
     assert_eq!(r.take_requests().len(), 1);
-    r.store_changed(vec![("ids".into(), b"b".to_vec())])
-        .unwrap();
+    r.store_changed(
+        vec![("ids".into(), b"b".to_vec())],
+        exact_plan::PersistScope::App,
+        None,
+    )
+    .unwrap();
     assert_eq!(phases(&r), "b");
     assert_eq!(calls.borrow().looked, ["transient", "b"]);
     assert!(r.pending().is_empty());

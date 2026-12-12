@@ -20,8 +20,9 @@ pub(crate) fn is_row(name: &str) -> bool {
 }
 
 /// Whether `name` is a motion row: a shorthand or a timing longhand, in
-/// either spelling.
+/// either spelling (including inside a `@media` block).
 fn row(name: &str) -> bool {
+    let name = contract_syntax::media::media_of(name).map_or(name, |(_, row)| row);
     matches!(
         name,
         "transition"

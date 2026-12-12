@@ -292,7 +292,7 @@ pub fn snapshot(app_id: &str, grants: &str) -> Vec<(String, Vec<u8>)> {
     let Some((vault, _, capable, _)) = open_vault(app_id, true) else {
         return Vec::new();
     };
-    Backend::preview_snapshot_entries(&*vault, &lines, capable)
+    Backend::preview_snapshot_entries(&*vault, &lines, capable).0
 }
 
 /// The backend for an app with a presence line, else `None` (after tearing down

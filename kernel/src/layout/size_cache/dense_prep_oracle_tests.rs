@@ -323,9 +323,9 @@ fn oracle_host_reports_symbols_choosers_margins_swipe_alert_and_insets() {
     }]);
     o.assert_matches_fresh(1, offer, "alert sibling AlertPart cleared");
 
-    // 6. set_local_insets updates button 51 without breaking unrelated button 53.
-    o.do_step(Step::LocalInsets(50, Some([8.0, 12.0, 8.0, 28.0])));
-    o.assert_matches_fresh(1, offer, "set_local_insets");
+    // 6. set_session_band updates button 51 without breaking unrelated button 53.
+    o.do_step(Step::SessionBand([8.0, 12.0, 8.0, 28.0]));
+    o.assert_matches_fresh(1, offer, "set_session_band");
 
     // 7. Global context mutations: root font size, bold text, language, measure_revision.
     o.do_step(Step::RootFontSize(20.0));

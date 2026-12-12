@@ -191,8 +191,17 @@ pub fn reply(name: &str, outcome: &Outcome) -> Result<Json, ModuleError> {
     };
     match outcome {
         Outcome::Response(r) if r.status == 200 => {
-            let json: Json = serde_json::from_slice(&r.body)
-                .map_err(|e| unsupported(format!("the reply is not JSON: {e}")))?;
+            let exact = (name.starts_with("window-management.")
+                || name.starts_with("screen-capture."))
+                && r.headers.iter().any(|(k, v)| {
+                    (k.as_str(), v.as_str()) == exact_runner::json::EXACT_NUMBERS_HEADER
+                });
+            let json: Json = if exact {
+                exact_runner::json::parse_exact(&r.body)
+            } else {
+                serde_json::from_slice(&r.body).map_err(|e| e.to_string())
+            }
+            .map_err(|e| unsupported(format!("the reply is not JSON: {e}")))?;
             error(&json).map_or(Ok(json), Err)
         }
         Outcome::Response(r) => Err(refusal(r)
@@ -272,5 +281,67 @@ mod tests {
             Json::Object(body),
             serde_json::json!({"value": null, "list": [null, 1], "set": null})
         );
+    }
+
+    #[test]
+    fn reply_preserves_exact_ieee754_doubles_only_for_windows_display_and_capture() {
+        let scale = f64::from(1.04_f32);
+        let x = 90.33333333333333_f64;
+        let body = serde_json::json!({
+            "currentScreen": { "devicePixelRatio": scale },
+            "x": x,
+        })
+        .to_string()
+        .into_bytes();
+        let (hk, hv) = exact_runner::json::EXACT_NUMBERS_HEADER;
+        let marked = Outcome::Response(Response {
+            status: 200,
+            headers: vec![(hk.into(), hv.into())],
+            body: body.clone(),
+        });
+        let plain = Outcome::Response(Response {
+            status: 200,
+            headers: Vec::new(),
+            body,
+        });
+
+        for name in [
+            "window-management.getScreenDetails",
+            "screen-capture.captureScreens",
+        ] {
+            let decoded = reply(name, &marked).unwrap();
+            assert_eq!(
+                decoded["currentScreen"]["devicePixelRatio"]
+                    .as_f64()
+                    .map(f64::to_bits),
+                Some(scale.to_bits()),
+                "{name}"
+            );
+            assert_eq!(
+                decoded["x"].as_f64().map(f64::to_bits),
+                Some(x.to_bits()),
+                "{name}"
+            );
+            // Non-Windows or Route::Agent replies (unmarked) retain serde_json behavior.
+            let base = reply(name, &plain).unwrap();
+            assert_ne!(base["x"].as_f64().map(f64::to_bits), Some(x.to_bits()));
+        }
+
+        // Unrelated Rust module bindings (e.g. macOS geolocation) retain base
+        // serde_json float decoding regardless of headers.
+        let geo_body = serde_json::json!({ "longitude": x })
+            .to_string()
+            .into_bytes();
+        for headers in [Vec::new(), vec![(hk.into(), hv.into())]] {
+            let outcome = Outcome::Response(Response {
+                status: 200,
+                headers,
+                body: geo_body.clone(),
+            });
+            let geo = reply("geolocation.getCurrentPosition", &outcome).unwrap();
+            let lon = geo["longitude"].as_f64().unwrap();
+            assert_eq!(lon.to_bits(), 90.33333333333331_f64.to_bits());
+            assert_eq!((lon * 1.5).round(), 135.0);
+        }
     }
 }

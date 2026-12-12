@@ -83,7 +83,7 @@ fn each_variable_is_a_calculation_by_its_name() {
             panic!("{with}: a calculation");
         };
         let mut out = String::new();
-        env::browser_css(c, &mut out);
+        c.css(&mut out);
         assert_eq!(out, with);
     }
     for text in [

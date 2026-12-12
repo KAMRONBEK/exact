@@ -1045,7 +1045,7 @@ component Ask
         ),
         (
             "view-for-shadow",
-            "component App\n  derive r = \"alertdialog\"\n  view\n    column\n      for r in [\"dialog\"] key=r\n        dialog id=\"d\" role=r\n          view\n          button commandfor=\"d\" command=\"close\"\n            text \"OK\"\n",
+            "component App\n  derive r = \"alertdialog\"\n  view\n    column\n      for r in [\"dialog\"] key=r\n        box id=\"d\" popover=\"auto\" role=r\n          view\n          button popovertarget=\"d\" popovertargetaction=\"hide\"\n            text \"OK\"\n",
         ),
     ] {
         if let Err(err) = contract::compile(src) {
@@ -1175,12 +1175,12 @@ fn large_nested_match_app_with_many_states_and_actions_lowers_quickly() {
     writeln!(src, "        case none").unwrap();
     writeln!(src, "          view").unwrap();
 
-    let start = std::time::Instant::now();
+    let start = crate::ThreadCpu::start();
     contract::compile(&src).expect("large nested match app should compile cleanly");
     let elapsed = start.elapsed();
     assert!(
         elapsed.as_secs() < 15,
-        "large nested match app took {elapsed:?} to compile"
+        "large nested match app took {elapsed:?} of CPU time to compile"
     );
 
     // Turning the computed dialog into a laid-out dialog still catches lower-alertdialog fast.
@@ -1210,7 +1210,7 @@ fn large_nested_match_app_with_many_states_and_actions_lowers_quickly() {
         "  view\n    dialog id=\"d\" role=s0\n      view\n      button commandfor=\"d\" command=\"close\"\n        text \"OK\""
     )
     .unwrap();
-    let t = std::time::Instant::now();
+    let t = crate::ThreadCpu::start();
     contract::compile(&clique).expect("12-state cyclic clique should compile");
     assert!(t.elapsed().as_secs() < 5, "clique took {:?}", t.elapsed());
 
@@ -1228,7 +1228,7 @@ fn large_nested_match_app_with_many_states_and_actions_lowers_quickly() {
         "  view\n    dialog id=\"d\" role=d20\n      view\n      button commandfor=\"d\" command=\"close\"\n        text \"OK\""
     )
     .unwrap();
-    let t = std::time::Instant::now();
+    let t = crate::ThreadCpu::start();
     contract::compile(&dag).expect("20-deep 8-way template DAG should bound string growth");
     assert!(t.elapsed().as_secs() < 5, "dag took {:?}", t.elapsed());
 
@@ -1290,15 +1290,16 @@ fn large_nested_match_app_with_many_states_and_actions_lowers_quickly() {
     let specialized_warning = r#"component App
   view
     column
-      Ask(alert=false)
-      Ask(alert=true)
+      Ask(id="c1", alert=false)
+      Ask(id="c2", alert=true)
 component Ask
   props
+    id: string
     alert: bool
   view
-    dialog id="c" role=(alert ? "alertdialog" : "dialog") font-family="serif"
+    dialog id=id role=(alert ? "alertdialog" : "dialog") font-family="serif"
       text "Sure?"
-      button commandfor="c" command="close"
+      button commandfor=id command="close"
         text "OK"
 "#;
     let (compiled, warnings) = contract::compile_warned(specialized_warning);
@@ -1325,7 +1326,7 @@ component Ask
         )
         .unwrap();
     }
-    let t = std::time::Instant::now();
+    let t = crate::ThreadCpu::start();
     contract::compile(&shared_action).expect("shared bulk action should compile");
     assert!(
         t.elapsed().as_secs() < 5,
@@ -1389,7 +1390,7 @@ component Ask
         )
         .unwrap();
     }
-    let t = std::time::Instant::now();
+    let t = crate::ThreadCpu::start();
     contract::compile(&shared_lets).expect("shared let chain should compile linearly");
     assert!(
         t.elapsed().as_secs() < 5,

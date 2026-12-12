@@ -19,26 +19,48 @@ fn said(name: &str) -> String {
     format!("--exact-said-{name}")
 }
 
-/// `map`, reading a value that names a type token or its size property (a
-/// key of `styles`) as that token's text style.
-pub(super) fn style_map(styles: &[(String, String)], map: &str) -> String {
-    if styles.is_empty() {
+/// `map`, reading a value that names a type token or its size property as its
+/// text style (fixed tokens via `styles.fixed`) or its mode-resolved fill
+/// property (`styles.by_row[row_index]`).
+pub(super) fn style_map(
+    styles: &crate::emit::answers::SizeStyles,
+    row_index: usize,
+    map: &str,
+) -> String {
+    let fixed = &styles.fixed;
+    let varying = &styles.by_row[row_index];
+    if fixed.is_empty() && varying.is_empty() {
         return map.to_string();
     }
-    let pairs: Vec<_> = styles
-        .iter()
-        .map(|(v, s)| {
-            format!(
-                "{}:{}",
-                serde_json::to_string(v).unwrap(),
-                serde_json::to_string(s).unwrap()
-            )
-        })
-        .collect();
-    format!(
-        "(B=>v=>({map})(typeof v===\"string\"&&Object.hasOwn(B,v)?B[v]:v))({{{}}})",
-        pairs.join(",")
-    )
+    let encode = |items: &[(String, String)]| -> String {
+        items
+            .iter()
+            .map(|(v, s)| {
+                format!(
+                    "{}:{}",
+                    serde_json::to_string(v).unwrap(),
+                    serde_json::to_string(s).unwrap()
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(",")
+    };
+    let inner = if fixed.is_empty() {
+        map.to_string()
+    } else {
+        format!(
+            "(B=>v=>({map})(typeof v===\"string\"&&Object.hasOwn(B,v)?B[v]:v))({{{}}})",
+            encode(fixed)
+        )
+    };
+    if varying.is_empty() {
+        inner
+    } else {
+        format!(
+            "(V=>v=>typeof v===\"string\"&&Object.hasOwn(V,v)?V[v]:({inner})(v))({{{}}})",
+            encode(varying)
+        )
+    }
 }
 
 /// Whether the element's leading is its shell's: a `select` that is no list, or a date or time field.
@@ -51,18 +73,20 @@ pub(super) fn font_size(
     plan: &Plan,
     row: &NodesRow,
     parts: &Parts,
-    styles: &[(String, String)],
+    styles: &crate::emit::answers::SizeStyles,
+    control_size: bool,
     share: &mut impl FnMut(String) -> String,
 ) -> Writes {
     let shorthand = parts.props.contains_key("data-fontshorthand");
     let mut writes = vec![(
         "font-size".into(),
-        "px".into(),
-        Some(share(style::TEXT_STYLE_MAP.to_string())),
+        if control_size { "" } else { "px" }.into(),
+        (!control_size).then(|| share(style::TEXT_STYLE_MAP.to_string())),
     )];
-    for ((id, name), map) in exact_web::css::text_style::ROWS
+    for (row_index, ((id, name), map)) in exact_web::css::text_style::ROWS
         .into_iter()
         .zip(&*style::TEXT_STYLE_ROWS)
+        .enumerate()
     {
         let dynamic = binding(plan, row, id);
         if dynamic == Some(false) {
@@ -74,7 +98,7 @@ pub(super) fn font_size(
         {
             continue;
         }
-        let map = share(style_map(styles, map));
+        let map = share(style_map(styles, row_index, map));
         let shell_leading = id == StyleId::LineHeight && shell_leading(parts);
         let fill = if shorthand {
             map.clone()
@@ -155,4 +179,21 @@ pub(super) fn longhand(
             "v=>v==null?{absent}:/^\\s*(unset|inherit)\\s*$/i.test(v)||!{normal}({name:?},String(v))?\"inherit\":\" \""
         )),
     ));
+}
+
+/// Optional module imports driven by `Uses` outside `rt.js` (`budget.js` and
+/// `control-font-size.js`), keeping apps that never use them at zero bytes.
+pub(crate) fn extra_imports(uses: &crate::code::Uses) -> String {
+    let mut out = String::new();
+    if !uses.budget.is_empty() {
+        let names: Vec<_> = uses.budget.iter().map(String::as_str).collect();
+        out.push_str(&format!(
+            "import{{{}}}from\"./budget.js\";",
+            names.join(",")
+        ));
+    }
+    if uses.consts.contains_key("$textStyles") {
+        out.push_str("import{controlFontSize as $controlFontSize}from\"./control-font-size.js\";");
+    }
+    out
 }

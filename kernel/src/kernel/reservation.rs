@@ -49,6 +49,19 @@ pub(crate) fn reserved(arena: &NodeArena, slot: u32) -> Option<Reserved> {
     )
 }
 
+/// What `slot` effectively reserves, substituting UIKit's measured `root_effects` on an owner's
+/// root when its host wrote and measured its additional insets (which a child controller's floor
+/// can hold short of a negative inset, LLP 1123 D11).
+pub(crate) fn effective_reserved(arena: &NodeArena, slot: u32) -> Option<Reserved> {
+    let mut r = reserved(arena, slot)?;
+    if super::owns(arena, slot) {
+        if let Some(effect) = arena.observations.root_effects.get(&slot) {
+            r.added = *effect;
+        }
+    }
+    Some(r)
+}
+
 /// What `style` reserves with its lengths resolved against `env`, or `None`
 /// where it reserves nothing.
 fn resolve(style: &StyleProps, env: &Env) -> Option<Reserved> {

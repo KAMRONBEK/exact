@@ -473,35 +473,36 @@ component Shelf
                       font="-exact-footnote"
                       color="-exact-secondary-label"
                       margin="0 16px"
-                  row role="tablist" aria-label="Filter" testId="filter" margin="8px 16px"
-                    button role="tab"
-                      aria-selected=(filter == "all")
-                      press=show("all")
-                      testId="filter-all"
-                      flex=1
-                      text "All"
-                    button role="tab"
-                      aria-selected=(filter == "reading")
-                      press=show("reading")
-                      testId="filter-reading"
-                      flex=1
-                      text "Reading"
-                    button role="tab"
-                      aria-selected=(filter == "want")
-                      press=show("want")
-                      testId="filter-want"
-                      flex=1
-                      text "Want"
-                    button role="tab"
-                      aria-selected=(filter == "done")
-                      press=show("done")
-                      testId="filter-done"
-                      flex=1
-                      text "Finished"
                   // Each child of the list is a row, with the platform's separator.
                   // What is in the list and is no row says so: an edge written
                   // `none` is the author's, and no separator is drawn there.
                   list id="library-list" testId="library-list" flex=1 min-height=0
+                    column border-top="none" border-bottom="none" padding="8px 16px"
+                      row role="tablist" aria-label="Filter" testId="filter"
+                        button role="tab"
+                          aria-selected=(filter == "all")
+                          press=show("all")
+                          testId="filter-all"
+                          flex=1
+                          text "All"
+                        button role="tab"
+                          aria-selected=(filter == "reading")
+                          press=show("reading")
+                          testId="filter-reading"
+                          flex=1
+                          text "Reading"
+                        button role="tab"
+                          aria-selected=(filter == "want")
+                          press=show("want")
+                          testId="filter-want"
+                          flex=1
+                          text "Want"
+                        button role="tab"
+                          aria-selected=(filter == "done")
+                          press=show("done")
+                          testId="filter-done"
+                          flex=1
+                          text "Finished"
                     for b in visible key = b.id
                       BookRow(book=b, aim=aim, swipeRemove=swipeRemove)
                     if lib.ready and visible.length == 0
@@ -518,6 +519,21 @@ component Shelf
                         text-align="center"
                         padding=16
                         border-bottom="none"
+                  // Shown in the detail pane when the split is expanded and no book is selected.
+                  column navigationSplit="placeholder"
+                    align-items="center"
+                    justify-content="center"
+                    gap=8
+                    padding=32
+                    testId="library-placeholder"
+                    image "symbol:book" aria-hidden=true
+                      font="-exact-large-title"
+                      color="-exact-secondary-label"
+                    text "No Book Selected" role="heading" aria-level=2
+                      text-align="center"
+                    text "Add or choose a book" color="-exact-secondary-label"
+                      text-align="center"
+                      testId="library-placeholder-message"
                   // The long-press menu every row names (`contextPopover`).
                   column id="book-menu" popover="auto" role="menu" aria-label="Book"
                     button press=askRemoveAimed
@@ -910,12 +926,15 @@ component Scan
   action tryAgain
     skipped = skipped.concat([isbn])
   view
+    // The viewfinder's margins are read here, on the route, where its own margin moves nothing that is read
     column navigationKey=`${entry}`
       testId="route-scan"
       position="absolute"
       inset=0
       display="flex"
       flex-direction="column"
+      --viewfinder-left="var(--exact-layout-margins-inset-left, var(--exact-safe-area-inset-left))"
+      --viewfinder-right="var(--exact-layout-margins-inset-right, var(--exact-safe-area-inset-right))"
       header display="flex"
         align-items="center"
         justify-content="space-between"
@@ -931,8 +950,8 @@ component Scan
         object-fit="cover"
         flex=1
         min-height=0
-        margin-left="max(space.md, env(-exact-layout-margins-inset-left))"
-        margin-right="max(space.md, env(-exact-layout-margins-inset-right))"
+        margin-left="max(space.md, var(--viewfinder-left))"
+        margin-right="max(space.md, var(--viewfinder-right))"
         border-radius="radius.lg"
         corner-shape="-exact-continuous"
         overflow="hidden"

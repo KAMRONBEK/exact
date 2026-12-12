@@ -12,12 +12,12 @@ pub struct Scene<'a> {
     /// A node's presentation values.
     pub presented: &'a dyn Fn(ViewId) -> Presented,
     /// Nodes whose played or held scale differs from identity.
-    pub scaled_presented: &'a std::collections::BTreeSet<ViewId>,
+    pub transformed_presented: &'a std::collections::BTreeSet<ViewId>,
     /// A path's `d` while a transition moves it (LLP 1055.000 D15).
     pub paths: &'a dyn Fn(ViewId) -> Option<exact_motion::PathValue>,
     /// A `filter` while a transition moves it (LLP 1003.002 D8).
     pub filters: &'a dyn Fn(ViewId) -> Option<exact_motion::FilterValue>,
-    /// A box's `clip-path` while a transition moves it, for its pixels and hits (LLP 1003.003 D7).
+    /// A box's `clip-path` while a transition or keyframes move it, for its pixels and hits (LLP 1003.003 D7).
     pub clips: &'a dyn Fn(ViewId) -> Option<exact_kernel::clip::ClipPath>,
     /// Scroll offsets of scroll containers (host state, LLP 1010).
     pub scroll: &'a BTreeMap<ViewId, (f32, f32)>,

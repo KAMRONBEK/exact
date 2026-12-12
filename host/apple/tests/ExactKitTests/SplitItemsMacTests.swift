@@ -212,7 +212,8 @@ final class SplitItemsMacTests: XCTestCase {
         session.presenter.press(try node("flip").id)
         XCTAssertTrue(split.active)
         session.presenter.press(try node("flip-text").id)
-        XCTAssertFalse(session.newestApplied?.ops.isEmpty ?? true, "fixed-size text change emits non-empty ops")
+        // Read from the text, since the panes' owner updates follow the commit in a batch of their own (LLP 1123 D2)
+        XCTAssertEqual(try node("note").props["text"], "B", "the commit carries a fixed-size text change: its ops are not empty")
         XCTAssertFalse(split.active, "mixed text + layout-only direction commit still refreshes Batch.split")
 
         // Flip back to column, then verify that a newer batch still carrying retained=0 for the same split list

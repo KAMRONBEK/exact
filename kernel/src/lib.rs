@@ -73,7 +73,8 @@ pub mod wire;
 pub use arena::text_style::bolder;
 pub use bars::{AccessoryRefusal, Bar, HeaderShape, RootTabs};
 pub use control::{
-    ButtonBadge, Choice, ControlKind, PressFace, Progress, Range, RoleStep, RoleStop, TypeAhead,
+    ButtonBadge, Choice, ControlKind, PressFace, Progress, Range, RoleRecovery, RoleStep, RoleStop,
+    TypeAhead,
 };
 pub use control_measurement::{
     ButtonFaceStyle, ButtonFonts, ButtonImagePlacement, ButtonMeasure, ButtonMeasureRequest,
@@ -89,16 +90,16 @@ pub use grouped::{
 };
 pub use handoff::Handoff;
 pub use id::{AxisOffer, Frame, NodeFlags, NodeKey, Offer, ViewId};
-pub use invocation::Invocation;
+pub use invocation::{Invocation, PopoverKind};
 pub use kernel::{
-    credited_edges, decode_registration, encode_registration, BarEdgeEffect, BlockAxis,
-    BlockMeasure, BlockShown, BlockSpace, FitCandidate, FitCarry, FitLimits, FitResult, FitState,
-    FitStep, HostBlock, HostCover, Kernel, Keyboard, KeyboardFacts, KeyboardPolicy, KeyboardReport,
+    decode_registration, encode_registration, BarEdgeEffect, BlockAxis, BlockMeasure, BlockShown,
+    BlockSpace, FitCandidate, FitCarry, FitLimits, FitResult, FitState, FitStep, HostBlock,
+    HostCover, Kernel, Keyboard, KeyboardFacts, KeyboardPolicy, KeyboardReport, KeyboardTracking,
     NodeRef, Overscan, OwnerChrome, OwnerMargins, OwnerUpdate, PairedSearch, PresentedHeight,
-    RegionKind, ReservedRegion, ScrollTerms, SessionUpdate, StickyConstraint, TablePlace,
-    VerticalBarEdge, WindowMap,
+    RegionKind, ReservedRegion, ScrollGeometry, ScrollTerms, SessionUpdate, StickyConstraint,
+    TablePlace, TrialState, VerticalBarEdge, WindowCorners, WindowMap,
 };
-pub use layout::LayoutReceipt;
+pub use layout::{LayoutAnchor, LayoutReceipt};
 pub use motion::{motion_node, MotionSync};
 pub use node::NodeFacts;
 pub use props::{PropList, PropValue};
@@ -109,8 +110,9 @@ pub use style::fixed::FixedContainingBlock;
 pub use style::{
     link_segments, uses_env, BoxShadow, Color, ColorValue, Dimension, Edge, Env, EnvRefusal,
     GridFitContent, GridLine, GridPlacement, GridRepeat, GridRepeatCount, GridTrack,
-    GridTrackComponent, GridTrackMax, GridTrackMin, GridTracks, LineHeight, Rect, Region, RowValue,
-    SegmentVar, SizeKeyword, StyleValue, TitleBarVar, Transitions, Vec2, ViewportUnit,
+    GridTrackComponent, GridTrackMax, GridTrackMin, GridTracks, KeyboardInsetVar, LineHeight, Rect,
+    Region, RowValue, SegmentVar, SizeKeyword, StyleValue, TitleBarVar, Transitions, Vec2,
+    ViewportUnit,
 };
 pub use text::case::link as link_text_transform;
 pub use text::case::{
@@ -127,7 +129,7 @@ pub use transform::{
     TransformDragBounds,
 };
 pub use txn::{CommitReceipt, Exit, MAX_DEPTH};
-pub use wire::{look_rows, FrameBuilder, Op, LOOK_FOCUS_VISIBLE, LOOK_HOVER};
+pub use wire::{look_rows, look_rows_for, FrameBuilder, Op, LOOK_FOCUS_VISIBLE, LOOK_HOVER};
 
 pub use region::{
     ContentRegion, RegionArtifact, RegionFrame, RegionInputs, RegionLayoutReceipt,

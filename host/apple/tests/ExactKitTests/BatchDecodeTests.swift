@@ -52,10 +52,10 @@ final class BatchDecodeTests: XCTestCase {
         XCTAssertEqual(new.pending, old.pending, file: file, line: line)
         XCTAssertEqual(new.clock?.bitPattern, old.clock?.bitPattern, file: file, line: line)
         XCTAssertEqual(new.timerDueMs?.bitPattern, old.timerDueMs?.bitPattern, file: file, line: line)
-        XCTAssertEqual([new.canvas, new.waitContinue, new.frames, new.canvasOwed, new.controls, new.layoutProvisional,
+        XCTAssertEqual([new.canvas, new.waitContinue, new.needsApply, new.frames, new.canvasOwed, new.controls, new.layoutProvisional,
                         new.unchanged, new.storeReadPending, new.storeActivationPending, new.busy, new.requests, new.spatial,
                         new.landing, new.stored, new.unsupported, new.facts, new.presentOnly],
-                       [metadata.canvas, metadata.waitContinue, metadata.frames, metadata.canvasOwed, metadata.controls, metadata.layoutProvisional,
+                       [metadata.canvas, metadata.waitContinue, metadata.needsApply, metadata.frames, metadata.canvasOwed, metadata.controls, metadata.layoutProvisional,
                         metadata.unchanged, metadata.storeReadPending, metadata.storeActivationPending, metadata.busy, metadata.requests, metadata.spatial,
                         metadata.landing, metadata.stored, metadata.unsupported, metadata.facts, metadata.presentOnly].map { $0 ?? false }, file: file, line: line)
         XCTAssertEqual(new.wakelock, metadata.wakelock, file: file, line: line)
@@ -194,7 +194,7 @@ final class BatchDecodeTests: XCTestCase {
     func testEnvelopeSchedulingAndNativeTimerRecords() throws {
         let fields = #"""
         "ops":[],"timers":true,"motion":true,"canvas":true,"waits":[-2,50,-1,100],
-        "waitContinue":true,"frames":true,"presentOnly":true,"canvasOwed":true,"controls":true,"layoutProvisional":true,
+        "waitContinue":true,"needsApply":true,"frames":true,"presentOnly":true,"canvasOwed":true,"controls":true,"layoutProvisional":true,
         "canvasImages":["map"],"unchanged":true,"storeReadPending":true,"storeActivationPending":true,
         "pending":true,"requests":true,"busy":true,"spatial":true,"clock":-0.0,"timer_due_ms":123.25,
         "landing":true,"stored":true,"error":"problem","modes":{"theme":"dark","ignored":false},
@@ -289,6 +289,26 @@ final class BatchDecodeTests: XCTestCase {
                 XCTAssertFalse(run.run(dark: dark).fixedInk, name)
             }
         }
+    }
+
+    func testFixedWideGamutColorDoesNotClearPairedSchemeFlag() throws {
+        let paired = #"[[1,2,3,4],[5,6,7,8]]"#
+        let wideFixed = #"{"cs":[{"s":"display-p3","v":[1,0,0,1]}],"c":[255,0,0,255]}"#
+        let sys = #"{"sys":"exactMissingColor","c":[1,2,3,4]}"#
+        for style in [
+            #"{"text_color":\#(paired),"background_color":\#(wideFixed)}"#,
+            #"{"background_color":\#(wideFixed),"text_color":\#(paired)}"#,
+            #"{"background_color":\#(paired),"text_color":\#(wideFixed)}"#,
+            #"{"text_color":\#(wideFixed),"background_color":\#(paired)}"#,
+            #"{"text_color":\#(sys),"background_color":\#(wideFixed)}"#,
+        ] {
+            let batch = Batch.decode(Data(#"{"ops":[{"op":"paragraph","id":1,"runs":[{"id":2,"parent":1,"style":\#(style)}]}]}"#.utf8))
+            XCTAssertNil(batch.error, style)
+            let run = try XCTUnwrap(batch.ops.first?.runs.first)
+            XCTAssertTrue(run.hasSchemeColor, "fixed wide-gamut colour must not clear paired flag: \(style)")
+        }
+        let fixedOnly = Batch.decode(Data(#"{"ops":[{"op":"paragraph","id":1,"runs":[{"id":2,"parent":1,"style":{"text_color":\#(wideFixed),"background_color":\#(wideFixed)}}]}]}"#.utf8))
+        XCTAssertFalse(try XCTUnwrap(fixedOnly.ops.first?.runs.first).hasSchemeColor)
     }
 
     func testInlineVisibilityInEitherOperationFieldOrder() throws {

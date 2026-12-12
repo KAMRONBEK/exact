@@ -51,7 +51,7 @@ final class ModuleAssetTests: XCTestCase {
 
         let resolver = AssetResolver(root: dir)
         let host = UnsafeMutableRawPointer(bitPattern: 0x1067_0001)!
-        registerHatchAssetResolver(host: host) { name in resolver.url(name, maximumBytes: 1024 * 1024, cacheBytes: false) }
+        registerHatchAssetResolver(host: host) { name, _ in resolver.url(name, maximumBytes: 1024 * 1024, cacheBytes: false) }
         defer { unregisterHatchAssetResolver(host: host) }
 
         XCTAssertEqual(callHatchAsset(host: host, path: "clip.bin")?.resolvingSymlinksInPath(), assetFile.resolvingSymlinksInPath())
@@ -78,7 +78,7 @@ final class ModuleAssetTests: XCTestCase {
         var current: AssetResolver = gen1
         var pinned: [ObjectIdentifier: AssetResolver] = [:]
         let host = UnsafeMutableRawPointer(bitPattern: 0x1067_0002)!
-        registerHatchAssetResolver(host: host) { name in
+        registerHatchAssetResolver(host: host) { name, _ in
             let r = lock.withLock { current }
             guard let url = r.url(name, maximumBytes: 1024 * 1024, cacheBytes: false) else { return nil }
             if r.isComplete { lock.withLock { pinned[ObjectIdentifier(r)] = r } }
@@ -118,9 +118,116 @@ final class ModuleAssetTests: XCTestCase {
         try Data("wav".utf8).write(to: file)
         let resolver = AssetResolver(root: dir)
         let host = UnsafeMutableRawPointer(bitPattern: 0x1067_0003)!
-        registerHatchAssetResolver(host: host) { resolver.url($0, maximumBytes: 1024 * 1024, cacheBytes: false) }
+        registerHatchAssetResolver(host: host) { name, _ in resolver.url(name, maximumBytes: 1024 * 1024, cacheBytes: false) }
         defer { unregisterHatchAssetResolver(host: host) }
 
         XCTAssertEqual(callHatchAsset(host: host, path: "tone.wav", table: hatchHostTableOff)?.resolvingSymlinksInPath(), file.resolvingSymlinksInPath())
+    }
+
+    func testAPackageFollowsAnUpdateAndKeepsWhatItWasHandedUntilTheSessionEnds() throws {
+        typealias Changed = @convention(c) (UnsafeMutableRawPointer?, UnsafePointer<UInt8>?, UInt32) -> Void
+        typealias Now = @convention(c) (UnsafeMutableRawPointer?) -> Double
+        typealias Create = @convention(c) (UnsafePointer<UInt8>?, UInt32, UnsafeMutableRawPointer?, Changed?, Now?, UnsafeMutablePointer<UInt8>?, UInt32) -> UnsafeMutableRawPointer?
+        typealias Destroy = @convention(c) (UnsafeMutableRawPointer?) -> Void
+        typealias Connect = @convention(c) (UnsafeMutableRawPointer?, UnsafeRawPointer?) -> Void
+        typealias Reply = @convention(c) (UnsafeMutableRawPointer?, UInt32, UnsafePointer<UInt8>?, Int) -> Void
+        typealias Later = @convention(c) (UnsafeMutableRawPointer?, UnsafePointer<UInt8>?, Int, UnsafeMutableRawPointer?, Reply?) -> Void
+
+        final class Box {
+            let done = DispatchSemaphore(value: 0)
+            var body: [String: Any]?
+        }
+
+        let app = ExactApp.shared
+        let plan = try fixturePlan("LAYOUT_ONLY_ROW")
+        let previous = app.lastPlan.map { ExactGeneration(plan: $0, assets: app.resolver, token: app.selectedToken, module: app.lastModule) }
+        // From here only the app holds the first generation: after the swap, only the session can keep it.
+        weak var gen1: AssetResolver?
+        do {
+            let installed = try AssetResolver(root: app.assetRoot, verified: [
+                "assets/pin.png": Data("gen1-pin".utf8),
+                "assets/removed.png": Data("only-gen1".utf8),
+                "assets/Pins/a.png": Data("pin-a".utf8),
+                "assets/pins/b.png": Data("pin-b".utf8),
+            ])
+            gen1 = installed
+            app.installInitial(ExactGeneration(plan: plan, assets: installed))
+        }
+        let gen2 = try AssetResolver(root: app.assetRoot, verified: [
+            "assets/pin.png": Data("gen2-pin".utf8),
+        ])
+        defer {
+            if let previous { app.installInitial(previous) } else {
+                app.installInitial(ExactGeneration(plan: plan, assets: gen2, token: 754))
+                _ = app.fallBackFromInitial(reason: "fixture finished")
+            }
+        }
+
+        let path = try XCTUnwrap(ProcessInfo.processInfo.environment["EXACT_PACKAGE_REGISTRATION_MODULE"])
+        guard let library = dlopen(path, RTLD_NOW | RTLD_LOCAL) else {
+            return XCTFail(String(cString: dlerror()))
+        }
+        let symbol = try XCTUnwrap(dlsym(library, "exact_native_abi"))
+        let abi = unsafeBitCast(symbol, to: (@convention(c) () -> UnsafeRawPointer).self)()
+        let create = abi.load(fromByteOffset: 72, as: Create.self)
+        let destroy = abi.load(fromByteOffset: 80, as: Destroy.self)
+        let later = abi.load(fromByteOffset: 88, as: Later.self)
+        let connect = abi.load(fromByteOffset: 120, as: Connect.self)
+
+        // The session's lookup, as `NativeViews` makes it for the session's handle when the module is made.
+        let host = UnsafeMutableRawPointer(bitPattern: 0x1067_0004)!
+        let assets = SessionAssets(app: app, host: host)
+        let config = Array("{}".utf8)
+        let instance = try config.withUnsafeBufferPointer { buf in
+            try XCTUnwrap(create(buf.baseAddress, UInt32(buf.count), host, { _, _, _ in }, { _ in 0 }, nil, 0))
+        }
+        defer {
+            destroy(instance)
+            assets.end()
+        }
+        connect(instance, hatchHostTable)
+
+        func ask(_ assetPath: String, worker: Bool = false) throws -> URL? {
+            let req = try JSONSerialization.data(withJSONObject: [
+                "extension": "registration-probe", "source": "asset", "args": ["path": assetPath, "worker": worker],
+            ])
+            let box = Box()
+            let onReply: Reply = { ctx, _, bytes, count in
+                guard let ctx else { return }
+                let box = Unmanaged<Box>.fromOpaque(ctx).takeRetainedValue()
+                if let bytes { box.body = try? JSONSerialization.jsonObject(with: Data(bytes: bytes, count: count)) as? [String: Any] }
+                box.done.signal()
+            }
+            req.withUnsafeBytes { buf in
+                later(instance, buf.bindMemory(to: UInt8.self).baseAddress, req.count, Unmanaged.passRetained(box).toOpaque(), onReply)
+            }
+            XCTAssertEqual(box.done.wait(timeout: .now() + 5), .success)
+            return (box.body?["path"] as? String).map(URL.init(fileURLWithPath:))
+        }
+
+        let first = try XCTUnwrap(ask("pin.png", worker: true))
+        XCTAssertEqual(try Data(contentsOf: first), Data("gen1-pin".utf8))
+        XCTAssertEqual(try XCTUnwrap(ask("assets/pin.png")), first)
+        XCTAssertEqual(try Data(contentsOf: XCTUnwrap(ask("assets/removed.png"))), Data("only-gen1".utf8))
+        // An update answers by its roster's exact names, even for two whose directories differ only in
+        // letter case and so are one directory on a case-insensitive volume.
+        XCTAssertEqual(try Data(contentsOf: XCTUnwrap(ask("assets/Pins/a.png"))), Data("pin-a".utf8))
+        XCTAssertEqual(try Data(contentsOf: XCTUnwrap(ask("assets/pins/b.png"))), Data("pin-b".utf8))
+        XCTAssertNil(try ask("assets/pins/a.png"))
+        XCTAssertNil(try ask("assets/Pins/b.png"))
+
+        XCTAssertEqual(app.applyGeneration(ExactGeneration(plan: plan, assets: gen2)) { true }, .applied)
+        XCTAssertNotNil(gen1, "the session keeps the generation it handed a file from")
+        XCTAssertEqual(try Data(contentsOf: first), Data("gen1-pin".utf8))
+        let second = try XCTUnwrap(ask("assets/pin.png"))
+        XCTAssertNotEqual(second, first)
+        XCTAssertEqual(try Data(contentsOf: second), Data("gen2-pin".utf8))
+        XCTAssertEqual(try XCTUnwrap(ask("pin.png")), second)
+        XCTAssertNil(try ask("assets/removed.png"))
+
+        assets.end()
+        XCTAssertNil(gen1, "the session's end lets the generation go")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: first.path))
+        XCTAssertNil(try ask("assets/pin.png"), "an ended session's handle resolves nothing")
     }
 }

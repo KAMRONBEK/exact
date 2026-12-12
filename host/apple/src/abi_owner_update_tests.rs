@@ -410,12 +410,11 @@ fn facts(bridge: &Bridge<StorageModule>, view: u32) -> Option<exact_kernel::Keyb
 }
 
 #[test]
-fn the_launch_modes_set_the_owner_layout_for_every_boot_after_them() {
-    // Bit 1 of `exact_launch_modes` lays every boot out under stage 5's owner layout from its first layout: a
-    // scroller's own bar then lies on its scrollport, out of its content's flow, so the row after it starts at the
-    // scroller's padding, not 50 below it, in the boot's own batch, for a boot, a prepared boot and a replacement alike;
-    // bit 0 alone, or a runtime never told, leaves it off (LLP 1123, "stage 5, the switch"). Each boot installs its own
-    // plan, found by its marker, with its own padding, so the row moves at each
+fn every_boot_lays_out_by_content_owners_whatever_its_launch_modes() {
+    // Every boot lays out by content owners from its first layout, whatever `exact_launch_modes` says (its bit 1 is
+    // retired): a scroller's own bar lies on its scrollport, out of its content's flow, so the row after it starts at the
+    // scroller's padding, not 50 below it, in the boot's own batch, for a boot, a prepared boot and a replacement alike
+    // (LLP 1123). Each boot installs its own plan, found by its marker, with its own padding, so the row moves at each
     let plan = |marker: &str, padding: u32| {
         let source = format!(
             "component Page\n  view\n    column\n      box testId=\"{marker}\" width=390 height=844 padding-top={padding} overflow-y=\"scroll\"\n        box -exact-safe-area-bar=\"top\" height=50\n        box testId=\"row\" height=20\n"
@@ -482,10 +481,10 @@ fn the_launch_modes_set_the_owner_layout_for_every_boot_after_them() {
         );
         seen.push((bits, [first, then, row(&bridge, count, "replaced")]));
     }
-    let (off, on) = ([60.0, 70.0, 80.0], [10.0, 20.0, 30.0]);
+    let on = [10.0, 20.0, 30.0];
     assert_eq!(
         seen,
-        [(None, off), (Some(1), off), (Some(2), on), (Some(3), on)]
+        [(None, on), (Some(1), on), (Some(2), on), (Some(3), on)]
     );
 }
 
@@ -529,6 +528,7 @@ fn a_session_update_encodes_to_the_hosts_golden_bytes() {
         }]),
         // Every edge's band is the view's here, so the session's margins are 0 (D13)
         margins: [0.0; 4],
+        ..Default::default()
     };
     let bytes = update.encode();
     let hex: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
@@ -582,14 +582,14 @@ fn one_call_applies_an_owners_update_a_registration_and_the_sessions_update() {
 }
 
 #[test]
-fn under_the_owner_layout_a_batch_carries_the_terms_the_reach_and_the_placement_that_changed() {
-    // A route under the owner layout holds a scroller at its top and a filled box at its bottom:
+fn a_batch_carries_the_terms_the_reach_and_the_placement_that_changed() {
+    // A route holds a scroller at its top and a filled box at its bottom:
     // with a band, the batch carries the scroller's terms, the box's reach and where the route's
     // root lies by its own placement, at its block's edges; the same update again carries none of
     // them; with the band gone the scroller's terms go again, reaching nothing, and the box's reach
     // is taken back, while the route's placement, which no band moves, is not sent again
     let plan = contract::compile(
-        "component Page\n  view\n    column\n      box testId=\"route\" width=390 height=844\n        box testId=\"scroller\" height=400 overflow-y=\"scroll\"\n          box height=900\n        box testId=\"fill\" height=363 background-color=\"#336699\"\n",
+        "component Page\n  view\n    column\n      box testId=\"route\" width=390 height=\"100%\"\n        box testId=\"scroller\" height=400 overflow-y=\"scroll\"\n          box height=900\n        box testId=\"fill\" height=363 background-color=\"#336699\"\n",
     )
     .unwrap()
     .encode();
@@ -770,12 +770,12 @@ fn a_batch_carries_styled_and_holder_reach_separately_until_the_childs_block_is_
 }
 
 #[test]
-fn under_the_owner_layout_a_batch_carries_the_scrollers_each_owner_registers() {
-    // The route's scroller meets its top band and nothing scrolls at its bottom: the batch carries
-    // the scroller on the top and none on the bottom, the same update again carries nothing, and
-    // with the band gone neither edge has one
+fn a_batch_carries_the_scrollers_each_owner_registers() {
+    // A scroller away from both bands registers on the bottom edge alone (leaving top null so a
+    // large title does not collapse), the same update again carries nothing, and with the band
+    // gone neither edge has one.
     let plan = contract::compile(
-        "component Page\n  view\n    column\n      box testId=\"route\" width=390 height=844\n        box testId=\"scroller\" height=400 overflow-y=\"scroll\"\n          box height=900\n        box height=363\n",
+        "component Page\n  view\n    column\n      box testId=\"route\" width=390 height=844\n        box height=120\n        box testId=\"scroller\" height=300 overflow-y=\"scroll\"\n          box height=900\n        box height=300\n",
     )
     .unwrap()
     .encode();
@@ -804,7 +804,7 @@ fn under_the_owner_layout_a_batch_carries_the_scrollers_each_owner_registers() {
     ));
     assert_eq!(
         first,
-        vec![serde_json::json!({"op": "edgeScrollers", "id": route, "edges": [scroller, null]})]
+        vec![serde_json::json!({"op": "edgeScrollers", "id": route, "edges": [null, scroller]})]
     );
     assert_eq!(
         sent(&covers(&mut bridge, &banded)),
@@ -818,7 +818,7 @@ fn under_the_owner_layout_a_batch_carries_the_scrollers_each_owner_registers() {
 }
 
 #[test]
-fn under_the_owner_layout_a_routes_own_placement_goes_out_and_comes_back_with_its_block() {
+fn a_routes_own_placement_goes_out_and_comes_back_with_its_block() {
     // A route set 80 points in from its block's left by its own inset, 310 wide: its offsets go out
     // with its block, the right edge 0 as its width fills the rest, and are taken back with the block
     let plan = contract::compile(
@@ -855,7 +855,7 @@ fn under_the_owner_layout_a_routes_own_placement_goes_out_and_comes_back_with_it
 }
 
 #[test]
-fn under_the_owner_layout_a_presented_route_waits_for_its_block() {
+fn a_presented_route_waits_for_its_block() {
     // A press presents `sheet`: the press's commit lays nothing of it out, its new views placed at zero size, and the
     // block its host gives it in the presentation's setup lays it out (LLP 1123, "a presented owner waits for its block")
     let plan = contract::compile(
@@ -961,7 +961,7 @@ fn decode_fit_step(bytes: &[u8]) -> (f32, f32, u32, u32) {
 }
 
 #[test]
-fn under_the_owner_layout_emit_fitted_emits_no_content_ops() {
+fn emit_fitted_emits_no_content_ops() {
     let plan = contract::compile(
         "routes nav\n  home \"/\"\n  sheet \"/sheet\"\ncomponent App\n  state tall = 120\n  action open\n    nav = push(nav, \"/sheet\")\n  action grow\n    tall = 260\n  view\n    main width=\"100%\" height=\"100%\"\n      button press=open testId=\"open\" width=60 height=20\n      for e in stack(nav) key=e.id\n        column navigationKey=`${e.id}` navigationPresentation=(e.name == \"sheet\" ? \"modal\" : \"\") navigationDetent=(e.name == \"sheet\" ? \"fit-content\" : \"\") testId=`route-${e.name}`\n          button press=grow testId=`grow-${e.name}` height=tall\n",
     )
@@ -974,10 +974,10 @@ fn under_the_owner_layout_emit_fitted_emits_no_content_ops() {
             .flatten()
             .any(|op| op["op"] == "content" && op["id"] == view)
     };
-    for owner_layout in [false, true] {
+    for bits in [None, Some(2)] {
         let mut bridge = Bridge::new();
-        if owner_layout {
-            bridge.set_launch_modes(2);
+        if let Some(bits) = bits {
+            bridge.set_launch_modes(bits);
         }
         bridge.boot(&plan, StorageModule::default(), Hooks::none(), 390.0, 844.0);
         let id = |bridge: &Bridge<StorageModule>, test: &str| {
@@ -998,9 +998,9 @@ fn under_the_owner_layout_emit_fitted_emits_no_content_ops() {
         let any = has_content_op(&opened, route)
             || has_content_op(&given, route)
             || has_content_op(&grown, route);
-        assert_eq!(
-            any, !owner_layout,
-            "owner_layout={owner_layout}: opened={opened}, given={given}, grown={grown}"
+        assert!(
+            !any,
+            "bits={bits:?}: opened={opened}, given={given}, grown={grown}"
         );
     }
 }
@@ -1151,7 +1151,7 @@ fn fitted_adopt_record_applies_after_owner_update_so_readers_spend_zero_extra_ro
 }
 
 #[test]
-fn scrolling_fitted_route_keeps_content_ops_under_owner_layout() {
+fn a_scrolling_fitted_route_keeps_its_content_ops() {
     let plan = contract::compile(
         "routes nav\n  home \"/\"\n  scroll \"/scroll\"\ncomponent App\n  state tall = 900\n  action open\n    nav = push(nav, \"/scroll\")\n  action grow\n    tall = 1200\n  view\n    main width=\"100%\" height=\"100%\"\n      button press=open testId=\"open\" width=60 height=20\n      for e in stack(nav) key=e.id\n        column navigationKey=`${e.id}` navigationPresentation=(e.name == \"scroll\" ? \"modal\" : \"\") navigationDetent=(e.name == \"scroll\" ? \"fit-content\" : \"\") height=(e.name == \"scroll\" ? \"100%\" : \"auto\") overflow-y=(e.name == \"scroll\" ? \"auto\" : \"visible\") testId=`route-${e.name}`\n          button press=grow testId=`grow-${e.name}` height=tall flex-shrink=0\n",
     )
@@ -1193,7 +1193,7 @@ fn scrolling_fitted_route_keeps_content_ops_under_owner_layout() {
     assert!(
         (has_content_op(&opened, route) || has_content_op(&given, route))
             && content_h(&grown, route) == Some(1200.0),
-        "scrolling fitted route must still emit content ops under owner_layout: opened={opened}, given={given}, grown={grown}"
+        "scrolling fitted route must still emit content ops: opened={opened}, given={given}, grown={grown}"
     );
 }
 

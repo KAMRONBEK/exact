@@ -15,7 +15,10 @@ exact-update = { path = "../../update" }
 ibex2 = { path = "../../vendor/ibex/crates/ibex2", default-features = false }
 
 [dev-dependencies]
+# A signed head for a production store (src/store.rs, its package asset test).
+base64 = "0.22"
 caltrain = { path = "../../apps/caltrain" }
 caltrain-data = { path = "../../apps/caltrain/data" }
+ed25519-dalek = { version = "2.1", default-features = false }
 exact-kernel = { path = "../../kernel" }
 serde_json = "1.0"

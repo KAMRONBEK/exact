@@ -6,7 +6,7 @@ use crate::{
     modules::same,
     CompileError, Manifest,
 };
-use contract_syntax::{Attr, Binding, Expr, File, Node, ShapeDecl, Span, TypeExpr};
+use contract_syntax::{scope, Attr, Binding, Expr, File, Node, ShapeDecl, Span, TypeExpr};
 use exact_plan::Plan;
 use serde_json::Value;
 use std::{collections::BTreeMap, path::Path, sync::Arc};
@@ -20,6 +20,12 @@ pub struct Entry {
     pub plan: Plan,
 }
 
+impl std::borrow::Borrow<Plan> for Entry {
+    fn borrow(&self) -> &Plan {
+        &self.plan
+    }
+}
+
 /// The entry kind determines whether a timeline refresh exists.
 #[derive(Debug, Clone)]
 pub enum Declaration {
@@ -29,6 +35,16 @@ pub enum Declaration {
     Activity(Activity),
     /// The app's watch entry: a live plan, not a snapshot (LLP 1126.002 D4).
     Watch(WatchEntry),
+}
+
+impl Declaration {
+    /// The Contract file the entry compiles from, relative to the app's directory.
+    pub fn source(&self) -> &str {
+        match self {
+            Declaration::Widget(_) | Declaration::Activity(_) => "app.contract",
+            Declaration::Watch(w) => &w.source,
+        }
+    }
 }
 
 pub(super) struct RenderEntry<'a> {
@@ -45,6 +61,23 @@ pub(super) struct RenderEntry<'a> {
 pub fn compile_entries(
     app: &Path,
     manifest: &Manifest,
+) -> Result<BTreeMap<String, Entry>, Vec<CompileError>> {
+    compile_entries_loaded(app, manifest, None)
+}
+
+/// Whether `manifest` declares any widget, live activity, or watch entry.
+pub(crate) fn has_entries(manifest: &Manifest) -> bool {
+    !manifest.widgets().unwrap_or_default().is_empty()
+        || !manifest.live_activities().unwrap_or_default().is_empty()
+        || manifest.watch().ok().flatten().is_some()
+}
+
+/// Compile every entry, reusing an already-loaded `(File, Sources)` for
+/// `app.contract` when supplied so the app's source graph is loaded once.
+pub(crate) fn compile_entries_loaded(
+    app: &Path,
+    manifest: &Manifest,
+    loaded: Option<(File, Vec<std::path::PathBuf>)>,
 ) -> Result<BTreeMap<String, Entry>, Vec<CompileError>> {
     let widgets = manifest
         .widgets()
@@ -63,8 +96,25 @@ pub fn compile_entries(
         .map_err(|e| refusal("snapshot-app", e.to_string(), Span::default()))?;
     let app = app.as_path();
     let path = app.join("app.contract");
-    let src = crate::read_source(&path)?;
-    let (file, sources) = crate::sources::load(&path, &src, app)?;
+    let (file, resolve_paths): (File, Vec<std::path::PathBuf>) = match loaded {
+        Some((file, paths)) => (file, paths),
+        None => {
+            let src = crate::read_source(&path)?;
+            let (file, sources) = crate::sources::load(&path, &src, app)?;
+            (file, sources.paths().to_vec())
+        }
+    };
+    let resolve_error = |mut e: CompileError| {
+        if let Some(p) = resolve_paths.get(e.span.source_id as usize) {
+            e.file.get_or_insert_with(|| p.as_path().into());
+        }
+        for related in e.related.iter_mut() {
+            if let Some(p) = resolve_paths.get(related.span.source_id as usize) {
+                related.file = Some(p.clone());
+            }
+        }
+        e
+    };
     let apply_header = |plan: &mut Plan| {
         crate::reach::apply_manifest_header(manifest, plan)
             .map_err(|(_, m)| vec![refusal("snapshot-manifest", m, Span::default())])
@@ -83,7 +133,7 @@ pub fn compile_entries(
                     },
                 );
             }
-            Err(all) => errors.extend(all.into_iter().map(|e| sources.resolve(e))),
+            Err(all) => errors.extend(all.into_iter().map(resolve_error)),
         }
     }
     for activity in activities {
@@ -98,7 +148,7 @@ pub fn compile_entries(
                     },
                 );
             }
-            Err(all) => errors.extend(all.into_iter().map(|e| sources.resolve(e))),
+            Err(all) => errors.extend(all.into_iter().map(resolve_error)),
         }
     }
     if let Some(watch) = watch {
@@ -128,35 +178,88 @@ pub fn compile_entries(
     }
 }
 
-/// Write compiled entries beside the app plan, replacing the prior entry tree.
-pub fn write_entries(entries: &BTreeMap<String, Entry>, out: &Path) -> Result<(), String> {
-    let directory = out.join("plans");
-    if directory.exists() {
-        std::fs::remove_dir_all(&directory).map_err(|e| e.to_string())?;
+/// Whether `entry_files` can produce `rel`: the only names a build may replace or remove as its own.
+pub fn is_entry_file(rel: &str) -> bool {
+    let kind = |name: &str, suffix: &str| {
+        name.strip_suffix(suffix)
+            .is_some_and(exact_plan::entry_identifier)
+    };
+    match rel.split_once('/') {
+        Some(("plans", name)) => {
+            matches!(name, "widgets.json" | "activities.json") || kind(name, ".plan")
+        }
+        Some(("activities", name)) => kind(name, ".schema.json") || kind(name, ".d.ts"),
+        _ => false,
     }
-    if !entries.is_empty() {
-        std::fs::create_dir_all(&directory).map_err(|e| e.to_string())?;
-        let registry: Vec<_> = entries
-            .values()
-            .filter_map(|e| match &e.declaration {
-                Declaration::Widget(w) => Some(
-                    serde_json::json!({"kind":w.kind, "families":w.families, "watchFamilies":w.watch_families, "requiresSecrets":w.requires_secrets, "preview":w.preview, "configuration":w.configuration.as_ref().map(Configuration::json)}),
-                ),
-                Declaration::Activity(_) | Declaration::Watch(_) => None,
-            })
-            .collect();
-        if !registry.is_empty() {
-            std::fs::write(
-                directory.join("widgets.json"),
-                serde_json::to_vec(&registry).unwrap(),
-            )
-            .map_err(|e| e.to_string())?;
+}
+
+/// Refuse in `root`'s `plans/` and `activities/` what `entry_files` cannot have written there: a name
+/// [`is_entry_file`] does not admit, or anything but a regular file.
+pub fn check_entry_trees(root: &Path) -> Result<(), String> {
+    for tree in ["plans", "activities"] {
+        let dir = root.join(tree);
+        let io = |e: std::io::Error| format!("{}: {e}", dir.display());
+        let list = match std::fs::read_dir(&dir) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            other => other.map_err(io)?,
+        };
+        for e in list {
+            let e = e.map_err(io)?;
+            let at = e.path().display().to_string();
+            if !is_entry_file(&format!("{tree}/{}", e.file_name().to_string_lossy())) {
+                return Err(format!("{at}: not an entry file a build writes"));
+            }
+            if !e.file_type().map_err(io)?.is_file() {
+                return Err(format!("{at}: expected a regular file"));
+            }
         }
     }
-    super::activities::write(entries, out)?;
+    Ok(())
+}
+
+/// Encoded entry plans and registries as `(relative_path, bytes)` under `plans/` and `activities/`.
+pub fn entry_files(entries: &BTreeMap<String, Entry>) -> Vec<(String, Vec<u8>)> {
+    if entries.is_empty() {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    let registry: Vec<_> = entries
+        .values()
+        .filter_map(|e| match &e.declaration {
+            Declaration::Widget(w) => Some(
+                serde_json::json!({"kind":w.kind, "families":w.families, "watchFamilies":w.watch_families, "requiresSecrets":w.requires_secrets, "preview":w.preview, "configuration":w.configuration.as_ref().map(Configuration::json)}),
+            ),
+            Declaration::Activity(_) | Declaration::Watch(_) => None,
+        })
+        .collect();
+    if !registry.is_empty() {
+        out.push((
+            "plans/widgets.json".into(),
+            serde_json::to_vec(&registry).unwrap(),
+        ));
+    }
+    out.extend(super::activities::files(entries));
     for (kind, entry) in entries {
-        std::fs::write(directory.join(format!("{kind}.plan")), entry.plan.encode())
-            .map_err(|e| e.to_string())?;
+        out.push((format!("plans/{kind}.plan"), entry.plan.encode()));
+    }
+    debug_assert!(out.iter().all(|(rel, _)| is_entry_file(rel)));
+    out
+}
+
+/// Write compiled entries beside the app plan, replacing the prior entry tree.
+pub fn write_entries(entries: &BTreeMap<String, Entry>, out: &Path) -> Result<(), String> {
+    for sub in ["plans", "activities"] {
+        let dir = out.join(sub);
+        if dir.exists() {
+            std::fs::remove_dir_all(&dir).map_err(|e| e.to_string())?;
+        }
+    }
+    for (rel, bytes) in entry_files(entries) {
+        let path = out.join(&rel);
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        }
+        std::fs::write(&path, bytes).map_err(|e| e.to_string())?;
     }
     Ok(())
 }
@@ -490,6 +593,7 @@ pub(super) fn compile_file(
         errors.extend(refused);
     }
     let mut families = Vec::new();
+    let mut has_external_refs = !file.modules.is_empty();
     let mut font_attrs = |attrs: &[Attr]| {
         for a in attrs.iter().filter(|a| a.name == "font-family") {
             literal_fonts(&a.value, &mut families);
@@ -497,7 +601,10 @@ pub(super) fn compile_file(
     };
     for c in &file.components {
         Node::walk(&c.view).for_each(|n| {
-            if let Node::Element { attrs, .. } = n {
+            if let Node::Element { tag, attrs, .. } = n {
+                if matches!(tag.as_str(), "image" | "video" | "audio" | "canvas" | "svg") {
+                    has_external_refs = true;
+                }
                 font_attrs(attrs);
             }
         });
@@ -535,7 +642,7 @@ pub(super) fn compile_file(
     }
     let functions = std::mem::take(&mut file.fns);
     loop {
-        let calls = contract_syntax::scope::calls(&mut file);
+        let calls = scope::collect(&mut file).called;
         let before = file.fns.len();
         for f in &functions {
             if calls.contains(&f.name) && !file.fns.iter().any(|used| used.name == f.name) {
@@ -548,8 +655,9 @@ pub(super) fn compile_file(
     }
     let shapes = std::mem::take(&mut file.shapes);
     loop {
-        let mut used = contract_syntax::scope::type_names(&mut file);
-        used.extend(contract_syntax::scope::calls(&mut file));
+        let names = scope::collect(&mut file);
+        let mut used = names.typed;
+        used.extend(names.called);
         used.insert(widget.props.to_string());
         let before = file.shapes.len();
         for s in &shapes {
@@ -561,7 +669,7 @@ pub(super) fn compile_file(
             break;
         }
     }
-    if contract_syntax::scope::calls(&mut file).contains("path") {
+    if scope::collect(&mut file).called.contains("path") {
         if routes.as_ref().is_some_and(|r| r.slot == slot_name) {
             return Err(vec![refusal("snapshot-props-name", format!("rename the `{slot_name}` router; the snapshot reader reserves that binding for entry data"), routes.as_ref().unwrap().span)]);
         }
@@ -656,8 +764,7 @@ pub(super) fn compile_file(
         Some(app) => crate::strings::load(app, &app.join("app.contract"))?,
         None => None,
     };
-    let (plan, _) =
-        crate::compile_file_output(&file, app, strings, false, contract_lower::Profile::Web)?;
+    let plan = compile_entry_plan_cached(&file, app, strings, has_external_refs)?;
     let props = plan
         .slots
         .iter()
@@ -715,7 +822,7 @@ pub(super) fn compile_file(
         let ty = builder.record("", &fields);
         plan = builder
             .finish()
-            .map_err(|e| vec![fail(format!("invalid configuration: {e:?}"))])?;
+            .map_err(|e| vec![fail(format!("invalid configuration: {e}"))])?;
         plan.slots[slot].ty = ty;
         configuration_ty = Some(ty);
     }
@@ -732,7 +839,7 @@ pub(super) fn compile_file(
         let refresh = builder.source(refresh, &params, timeline);
         plan = builder
             .finish()
-            .map_err(|e| vec![fail(format!("invalid refresh signature: {e:?}"))])?;
+            .map_err(|e| vec![fail(format!("invalid refresh signature: {e}"))])?;
         plan.snapshot_refresh = Some(refresh);
     } else {
         super::activities::placements(&mut plan)?;
@@ -740,8 +847,9 @@ pub(super) fn compile_file(
     plan.snapshot_entry = widget.kind.to_owned();
     // The snapshot reader exercises the same validating decoder as its host.
     let plan = Plan::decode_snapshot(&plan.encode(), widget.kind)
-        .map_err(|e| vec![fail(format!("invalid snapshot plan: {e:?}"))])?;
+        .map_err(|e| vec![fail(format!("invalid snapshot plan: {e}"))])?;
     super::inline::check(&plan, widget.families, span)?;
+    crate::declaration::origin::check_plan(app.map(|d| d.join("app.contract")).as_deref(), &plan)?;
     Ok(plan)
 }
 
@@ -840,6 +948,69 @@ fn literal_fonts(e: &Expr, fonts: &mut Vec<(String, Span)>) {
         Expr::Let { body, .. } => literal_fonts(body, fonts),
         _ => {}
     }
+}
+
+const MAX_ENTRY_PLANS: usize = 64;
+
+#[derive(PartialEq)]
+struct EntryPlanKey {
+    app: Option<std::path::PathBuf>,
+    file: File,
+    strings: Option<Arc<contract_types::strings::Strings>>,
+}
+
+fn entry_plan_key(
+    file: &File,
+    app: Option<&Path>,
+    strings: &Option<Arc<contract_types::strings::Strings>>,
+) -> EntryPlanKey {
+    let mut key_file = file.clone();
+    key_file.names.names.clear();
+    key_file.names.sources.clear();
+    key_file.names.view_ranges.clear();
+    EntryPlanKey {
+        app: app.map(Path::to_path_buf),
+        file: key_file,
+        strings: strings.clone(),
+    }
+}
+
+fn compile_entry_plan_cached(
+    file: &File,
+    app: Option<&Path>,
+    strings: Option<Arc<contract_types::strings::Strings>>,
+    has_external_refs: bool,
+) -> Result<Plan, Vec<CompileError>> {
+    use std::sync::{Mutex, OnceLock};
+    static CACHE: OnceLock<Mutex<Vec<(EntryPlanKey, Plan)>>> = OnceLock::new();
+
+    if crate::sources::parse_cache::disabled() || has_external_refs {
+        return crate::compile_file_output(file, app, strings, false, contract_lower::Profile::Web)
+            .map(|(plan, _)| plan);
+    }
+
+    let key = entry_plan_key(file, app, &strings);
+    let cache = CACHE.get_or_init(|| Mutex::new(Vec::new()));
+    if let Ok(mut guard) = cache.lock() {
+        if let Some(pos) = guard.iter().position(|(k, _)| k == &key) {
+            let entry = guard.remove(pos);
+            let plan = entry.1.clone();
+            guard.push(entry);
+            return Ok(plan);
+        }
+    }
+
+    let (plan, _) =
+        crate::compile_file_output(file, app, strings, false, contract_lower::Profile::Web)?;
+    if let Ok(mut guard) = cache.lock() {
+        if let Some(pos) = guard.iter().position(|(k, _)| k == &key) {
+            guard.remove(pos);
+        } else if guard.len() >= MAX_ENTRY_PLANS {
+            guard.remove(0);
+        }
+        guard.push((key, plan.clone()));
+    }
+    Ok(plan)
 }
 
 #[cfg(test)]
@@ -994,5 +1165,28 @@ mod tests {
             }
         }
         assert!(failures.is_empty(), "{}", failures.join("\n"));
+    }
+
+    #[test]
+    fn entry_plan_cache_reuses_unchanged_widget_and_invalidates_on_widget_edit() {
+        let widget = crate::snapshot::tests::widget();
+        let make = |app_label: &str, widget_label: &str| {
+            format!(
+                "shape {}\n  title: string\ncomponent App\n  view\n    text \"{app_label}\"\ncomponent {}\n  props\n    title: string\n  view\n    column gap=8\n      text \"{widget_label}\"\n      text title\n",
+                widget.props, widget.component
+            )
+        };
+        let p1 = crate::snapshot::compile(&make("App v1", "Header A"), &widget)
+            .expect("v1")
+            .encode();
+        let p2 = crate::snapshot::compile(&make("App v2", "Header A"), &widget)
+            .expect("v2")
+            .encode();
+        assert_eq!(p1, p2, "unrelated App edit must preserve widget plan bytes");
+
+        let p3 = crate::snapshot::compile(&make("App v2", "Header B"), &widget)
+            .expect("v3")
+            .encode();
+        assert_ne!(p2, p3, "widget edit must invalidate cached widget plan");
     }
 }

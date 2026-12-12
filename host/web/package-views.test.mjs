@@ -15,7 +15,8 @@ test.each([false, true])('two placed views share the configured implementation, 
   const canary = 'swatch-wasm-development-02', previousKey = process.env.EXACT_WASM_SWATCH_KEY;
   let server, browser;
   try {
-    mkdirSync(stage);
+    mkdirSync(join(stage, 'assets'), { recursive: true });
+    writeFileSync(join(stage, 'assets/pin.png'), 'pin');
     cpSync(resolve(import.meta.dir, '../../packages/fixtures/swatch'), pkg, { recursive: true });
     process.env.EXACT_WASM_SWATCH_KEY = 'base';
     writeFileSync(join(dir, 'app.json'), JSON.stringify({
@@ -60,7 +61,7 @@ test.each([false, true])('two placed views share the configured implementation, 
     const page = await browser.newPage();
     await page.goto(server.url.href);
     const result = await page.evaluate(async () => {
-      globalThis.exact = { ready: Promise.resolve(), compat: { inputs: { app: 'test.wasm.views' } } };
+      globalThis.exact = { ready: Promise.resolve(), compat: { inputs: { app: 'test.wasm.views' } }, assetURL: url => url };
       window.instances = [];
       await import('/packages/views.js');
       const host = { incarnation: 1, packageViewOwners: { 'swatch-box': '@fixture/swatch' },
@@ -85,6 +86,7 @@ test.each([false, true])('two placed views share the configured implementation, 
       await context.files.write('app:/tmp/allowed', new Uint8Array([3]));
       const denied = await context.files.write('app:/data/refused', new Uint8Array()).then(() => null, e => e.message);
       const reports = impl.swatchReports();
+      const assets = ['pin.png', 'assets/pin.png', 'missing.png'].map(path => context.asset(path));
       const callbacks = [];
       context.after(7, () => callbacks.push(clock));
       context.after(3, () => callbacks.push('cancelled')).stop();
@@ -104,6 +106,7 @@ test.each([false, true])('two placed views share the configured implementation, 
       host.incarnation++;
       host.packageViews.dispose();
       host.packageViews = null;
+      const retiredAsset = context.asset('pin.png');
       exact.wasmViewHost(session, options);
       const stayedRetired = !host.packageViews;
       await Promise.resolve();
@@ -113,9 +116,12 @@ test.each([false, true])('two placed views share the configured implementation, 
       const el = document.createElement('swatch-box');
       el.exactNative = { id: 1, name: el.localName };
       await next.attach(el);
-      return { count: window.instances.length, writable: Reflect.set(context, "development", !context.development), scoped: [window.instances[0].manifest, window.instances[0].resolved].map(m => Object.keys(m.development.packages)), reports, grants: context.grants, denied, destroyed, hidden, topics, callbacks, stayedRetired, siblingDenied, directoryDenied, finalReports };
+      return { count: window.instances.length, writable: Reflect.set(context, "development", !context.development), scoped: [window.instances[0].manifest, window.instances[0].resolved].map(m => Object.keys(m.development.packages)), reports, grants: context.grants, denied, destroyed, hidden, topics, callbacks, stayedRetired, siblingDenied, directoryDenied, finalReports, assets, retiredAsset };
     });
     expect(result.stayedRetired).toBe(true);
+    // The files staged beside the page, which the build hands the package host.
+    expect(result.assets).toEqual(['/assets/pin.png', '/assets/pin.png', null]);
+    expect(result.retiredAsset).toBeNull();
     expect(result.callbacks).toEqual([17]);
     expect(result.finalReports).toContain('displayed 2 false app');
     expect(result.directoryDenied).toBe('grant-missing');

@@ -8,45 +8,151 @@
 use super::layer::{CLOCK, LAYER_BASE, LAYER_FREE, LAYER_REF, LAYER_SET, TRACKS};
 use super::*;
 use std::collections::VecDeque;
-use std::sync::{Mutex, MutexGuard};
+#[cfg(not(test))]
+use std::sync::Mutex;
 
-/// Earlier frames kept by a driver, or by a stream the definition walker cannot split.
-static STREAMS: Mutex<VecDeque<Vec<u32>>> = Mutex::new(VecDeque::new());
+/// A scroll group's id paired with its `(x, y)` offset in points.
+pub(super) type GroupOffsets = Vec<(ViewId, (f32, f32))>;
+/// Displaced paint group offsets paired with the scale they were recorded at.
+pub(super) type PaintedBasis = (GroupOffsets, f32);
 
-fn streams() -> MutexGuard<'static, VecDeque<Vec<u32>>> {
-    STREAMS.lock().unwrap_or_else(|e| e.into_inner())
+/// A finished recording or move-only stream paired with each scroll group's
+/// logical offset `(x, y)` in points as of that stream, and (for paint recordings)
+/// its displaced paint offsets and recording scale.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Stream {
+    /// Encoded canvas ops for this recording or `SHIFT` frame.
+    pub(super) ops: Vec<u32>,
+    /// Each scroll group's logical `(x, y)` offset in points when this stream was captured.
+    pub(super) groups: GroupOffsets,
+    /// For a paint recording, each scroll group's displaced paint `(x, y)` offset in points
+    /// and the recording's scale; `None` for a `SHIFT` stream, which keeps the last delivered
+    /// paint's row basis.
+    pub(super) painted_basis: Option<PaintedBasis>,
+    /// The canonical location of the visit this stream shows (`""` with no
+    /// router), labelled when it was recorded ([`label`]): a push's tap is
+    /// compared with it once the reader draws it (LLP 1133.004 §9 P5).
+    /// `None` for a recording no paint labelled.
+    pub(super) visit: Option<Arc<str>>,
 }
 
-pub(super) fn keep(ops: Option<Vec<u32>>) {
-    if let Some(ops) = ops {
-        streams().push_back(ops);
+/// Earlier frames kept by a driver, or by a stream the definition walker cannot split.
+/// The process's: the thread that boots the host can queue a frame the host's own thread
+/// takes (`jni_start.rs`).
+#[cfg(not(test))]
+static STREAMS: Mutex<VecDeque<Stream>> = Mutex::new(VecDeque::new());
+
+#[cfg(not(test))]
+fn with_streams<T>(f: impl FnOnce(&mut VecDeque<Stream>) -> T) -> T {
+    f(&mut STREAMS.lock().unwrap_or_else(|e| e.into_inner()))
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Each test's own, as its [`FINISHED`] is: a test that paints twice queues
+    /// a frame no other test running beside it takes.
+    static STREAMS: RefCell<VecDeque<Stream>> = const { RefCell::new(VecDeque::new()) };
+}
+
+#[cfg(test)]
+fn with_streams<T>(f: impl FnOnce(&mut VecDeque<Stream>) -> T) -> T {
+    STREAMS.with(|s| f(&mut s.borrow_mut()))
+}
+
+thread_local! {
+    /// The last finished recording's scroll groups, paired with [`FINISHED`].
+    static FINISHED_GROUPS: RefCell<Option<GroupOffsets>> = const { RefCell::new(None) };
+    /// The last finished paint recording's displaced scroll groups and scale, paired with [`FINISHED`].
+    static FINISHED_DRAWN: RefCell<Option<PaintedBasis>> = const { RefCell::new(None) };
+    /// The visit of the stream this thread finished last ([`label`]): [`FINISHED`]'s, until a newer one replaces it.
+    static VISIT: RefCell<Option<Arc<str>>> = const { RefCell::new(None) };
+}
+
+/// Label the stream this thread finished now with the visit it shows, the
+/// location `url`, and return the label: shared by the streams that follow
+/// while the visit stays the same, so a paint copies no location.
+#[cfg(any(target_os = "android", test))]
+pub(crate) fn label(url: &str) -> Arc<str> {
+    VISIT.with(|v| {
+        let mut v = v.borrow_mut();
+        match v.as_ref() {
+            Some(visit) if **visit == *url => visit.clone(),
+            _ => v.insert(Arc::from(url)).clone(),
+        }
+    })
+}
+
+fn labelled() -> Option<Arc<str>> {
+    VISIT.with(|v| v.borrow().clone())
+}
+
+/// Replace the last finished recording's scroll-group offsets with the exact
+/// logical offsets painted, before any subsequent paint can queue it.
+#[cfg(any(target_os = "android", test))]
+pub(crate) fn set_finished_logical_groups(
+    offsets: &std::collections::BTreeMap<ViewId, (f32, f32)>,
+) {
+    FINISHED_GROUPS.with(|g| {
+        if let Some(groups) = g.borrow_mut().as_mut() {
+            for (id, at) in groups {
+                *at = offsets.get(id).copied().unwrap_or_default();
+            }
+        }
+    });
+}
+
+pub(super) fn keep(stream: Option<Stream>) {
+    if let Some(stream) = stream {
+        with_streams(|q| q.push_back(stream));
     }
+}
+
+/// Take the last finished recording together with the scroll groups captured when it finished.
+#[cfg(any(target_os = "android", test))]
+pub(super) fn take_finished() -> Option<Stream> {
+    let ops = FINISHED.with(|f| f.borrow_mut().take())?;
+    let groups = FINISHED_GROUPS
+        .with(|g| g.borrow_mut().take())
+        .unwrap_or_default();
+    let painted_basis = FINISHED_DRAWN.with(|d| d.borrow_mut().take());
+    Some(Stream {
+        ops,
+        groups,
+        painted_basis,
+        visit: labelled(),
+    })
 }
 
 /// Forget unread streams and pictures before a new reader reuses their IDs.
 #[cfg(any(target_os = "android", test))]
 pub(super) fn reader_replaced() {
     FINISHED.with(|f| *f.borrow_mut() = None);
-    streams().clear();
+    FINISHED_GROUPS.with(|g| *g.borrow_mut() = None);
+    FINISHED_DRAWN.with(|d| *d.borrow_mut() = None);
+    with_streams(VecDeque::clear);
     with_pending(|p| p.clear());
 }
 
-pub(super) fn next_stream() -> Option<Vec<u32>> {
-    streams().pop_front()
+#[cfg(any(target_os = "android", test))]
+pub(super) fn next_stream() -> Option<Stream> {
+    with_streams(VecDeque::pop_front)
 }
 
+#[cfg(any(target_os = "android", test))]
 pub(super) fn waiting() -> bool {
-    !streams().is_empty()
+    !with_streams(|q| q.is_empty())
 }
 
 /// A turn can itself have queued older frames; its result follows them.
-pub(super) fn after_turn(latest: Option<Vec<u32>>) -> Option<Vec<u32>> {
-    let mut pending = streams();
-    if pending.is_empty() {
-        return latest;
-    }
-    pending.extend(latest);
-    pending.pop_front()
+#[cfg(any(target_os = "android", test))]
+pub(super) fn after_turn(latest: Option<Stream>) -> Option<Stream> {
+    with_streams(|pending| {
+        if pending.is_empty() {
+            return latest;
+        }
+        pending.extend(latest);
+        pending.pop_front()
+    })
 }
 
 /// Where the op at `i` ends, or `None` for a malformed stream.
@@ -256,19 +362,33 @@ impl Recorder {
             }
         }
         let mut ops = std::mem::take(&mut self.ops);
+        let groups = GROUPS.with(|g| g.borrow().clone());
+        let scale = self.scale;
         FINISHED.with(|f| {
             let mut pending = f.borrow_mut();
             let old = pending.take();
+            let old_groups = FINISHED_GROUPS
+                .with(|g| g.borrow_mut().take())
+                .unwrap_or_default();
+            let old_basis = FINISHED_DRAWN.with(|d| d.borrow_mut().take());
             #[cfg(target_os = "android")]
             let driven = agent::driven();
             #[cfg(not(target_os = "android"))]
             let driven = false;
             if let Some(old) = old {
                 if driven || !carry_definitions(&old, &mut ops) {
-                    keep(Some(old));
+                    // The label is still the older recording's: the newer one is labelled after this returns.
+                    keep(Some(Stream {
+                        ops: old,
+                        groups: old_groups,
+                        painted_basis: old_basis,
+                        visit: labelled(),
+                    }));
                 }
             }
             *pending = Some(ops);
+            FINISHED_DRAWN.with(|d| *d.borrow_mut() = Some((groups.clone(), scale)));
+            FINISHED_GROUPS.with(|g| *g.borrow_mut() = Some(groups));
         });
         Pixmap::new(1, 1).ok_or_else(|| "placeholder".to_string())
     }
@@ -277,6 +397,10 @@ impl Recorder {
 #[cfg(test)]
 #[path = "bleed_tests.rs"]
 mod bleed_tests;
+
+#[cfg(test)]
+#[path = "color_mix_tests.rs"]
+mod color_mix_tests;
 
 #[cfg(test)]
 #[path = "scroll_stream_tests.rs"]
@@ -1109,7 +1233,7 @@ component App
     #[test]
     fn overwritten_recordings_keep_definitions_and_order_unsplittable_frames() {
         FINISHED.with(|f| *f.borrow_mut() = None);
-        streams().clear();
+        with_streams(VecDeque::clear);
         let mut recorder = Recorder::new();
         let face = vec![FONT, 1, 0, 400, 0];
         let matrix = [MATRIX, 1, 0, 0, 1, 0, 0];
@@ -1155,9 +1279,9 @@ component App
             recorder.ops = latest.clone();
             recorder.finish_stream().unwrap();
             assert!(waiting());
-            let newest = FINISHED.with(|f| f.borrow_mut().take());
-            assert_eq!(after_turn(newest), Some(older));
-            assert_eq!(next_stream(), Some(latest));
+            let newest = take_finished();
+            assert_eq!(after_turn(newest).map(|s| s.ops), Some(older));
+            assert_eq!(next_stream().map(|s| s.ops), Some(latest));
             assert!(!waiting());
         }
 
@@ -1169,26 +1293,26 @@ component App
         recorder.finish_stream().unwrap();
         recorder.ops = vec![ROW_FREE, 7];
         recorder.finish_stream().unwrap();
-        let newest = FINISHED.with(|f| f.borrow_mut().take());
-        assert_eq!(after_turn(newest), Some(deferred));
-        assert_eq!(next_stream(), Some(vec![ROW_FREE, 7]));
+        let newest = take_finished();
+        assert_eq!(after_turn(newest).map(|s| s.ops), Some(deferred));
+        assert_eq!(next_stream().map(|s| s.ops), Some(vec![ROW_FREE, 7]));
         assert!(!waiting());
 
         for op in [99, 98, 97] {
             recorder.ops = vec![op];
             recorder.finish_stream().unwrap();
         }
-        let newest = FINISHED.with(|f| f.borrow_mut().take());
-        assert_eq!(after_turn(newest), Some(vec![99]));
-        assert_eq!(next_stream(), Some(vec![98]));
-        assert_eq!(next_stream(), Some(vec![97]));
+        let newest = take_finished();
+        assert_eq!(after_turn(newest).map(|s| s.ops), Some(vec![99]));
+        assert_eq!(next_stream().map(|s| s.ops), Some(vec![98]));
+        assert_eq!(next_stream().map(|s| s.ops), Some(vec![97]));
         assert!(!waiting());
 
         // Adoption discards both queued and finished old-reader definitions before IDs restart.
         let old = Picture::Canvas(Arc::new(Pixmap::new(1, 1).unwrap()));
         assert_eq!(recorder.image_id(&old), 1);
         recorder.finish_stream().unwrap();
-        keep(FINISHED.with(|f| f.borrow_mut().take()));
+        keep(take_finished());
         recorder.ops = vec![IMAGE, 1, 0, 0, 1, 1];
         recorder.finish_stream().unwrap();
         assert!(waiting());
@@ -1202,10 +1326,55 @@ component App
         let mut recorder = Recorder::new();
         assert_eq!(recorder.image_id(&new), 1);
         recorder.finish_stream().unwrap();
-        let newest = FINISHED.with(|f| f.borrow_mut().take());
-        assert_eq!(after_turn(newest), Some(vec![IMAGE_DEF, 1, 2, 1]));
+        let newest = take_finished();
+        assert_eq!(
+            after_turn(newest).map(|s| s.ops),
+            Some(vec![IMAGE_DEF, 1, 2, 1])
+        );
         assert_eq!(with_pending(|p| p.remove(&1)).unwrap().key(), new.key());
         assert!(next_stream().is_none());
+    }
+
+    /// A recording queued behind a newer one keeps the visit it shows, so the
+    /// reader that takes it later compares a push with that visit, not the
+    /// newer one's (LLP 1133.004 §9 P5).
+    #[test]
+    fn a_queued_recording_keeps_the_visit_it_was_labelled_with() {
+        FINISHED.with(|f| *f.borrow_mut() = None);
+        with_streams(VecDeque::clear);
+        let mut recorder = Recorder::new();
+        recorder.ops = vec![99];
+        recorder.finish_stream().unwrap();
+        label("/conversations/c1");
+        recorder.ops = vec![ROW_DRAW, 2, 0, 0];
+        recorder.finish_stream().unwrap();
+        label("/conversations/c2");
+        let older = after_turn(take_finished()).expect("the unsplittable recording");
+        assert_eq!(older.ops, vec![99]);
+        assert_eq!(older.visit.as_deref(), Some("/conversations/c1"));
+        let newer = next_stream().expect("the newer recording");
+        assert_eq!(newer.visit.as_deref(), Some("/conversations/c2"));
+        assert!(Arc::ptr_eq(
+            &label("/conversations/c2"),
+            newer.visit.as_ref().unwrap()
+        ));
+    }
+
+    #[test]
+    fn reader_replaced_only_clears_the_calling_tests_stream_queue() {
+        let marker = Stream {
+            ops: vec![99],
+            groups: vec![],
+            painted_basis: None,
+            visit: None,
+        };
+        keep(Some(marker.clone()));
+        std::thread::spawn(reader_replaced).join().unwrap();
+        assert_eq!(
+            next_stream(),
+            Some(marker),
+            "another test thread's reader_replaced must not clear this thread's queued streams"
+        );
     }
 }
 #[cfg(test)]

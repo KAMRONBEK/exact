@@ -7,10 +7,11 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { open } from './agent.mjs';
+import { MalformedOperation } from './agent-keys.mjs';
 import { checkMasked, evaluateDragCheckpoints, MAX_DURING_EXPECTS, MAX_MASK_WALK, planDragStep } from './agent-drag-during.mjs';
 import { sessionInput } from './agent-input.mjs';
 import { launchFacts } from './agent-launch.mjs';
-import { formatStatePathError, resolveStatePath, runTests, stateExpectation, textExpectation, treeExpectation } from './agent-test.mjs';
+import { formatStatePathError, layoutExpectation, resolveStatePath, runTests, stateExpectation, textExpectation, treeExpectation } from './agent-test.mjs';
 import { engineTests } from './coverage.mjs';
 import { contractTool } from './tools.mjs';
 
@@ -62,10 +63,19 @@ test('checkpoint drags send the exact same agent operations as plain during drag
 test('planDragStep and evaluateDragCheckpoints enforce bounds and name each failing leg', () => {
   const s = {};
   const exp = { op: 'expect-state', name: 'moves', comparison: 'at-least', value: 1, line: 2 };
+  const layoutExp = { op: 'expect-layout', target: 'row', dimension: 'top', comparison: 'at-least', value: { target: 'row-at', dimension: 'top', offset: 2 }, line: 2 };
   expect(() => planDragStep(s, { op: 'drag', target: 'a', dx: 0, dy: 0, during: [exp] })).toThrow('stationary leg 1');
+  expect(() => planDragStep(s, { op: 'drag', target: 'a', dx: 0, dy: 0, hold: 0, during: [layoutExp] })).toThrow('stationary leg 1');
   expect(() => planDragStep(s, { op: 'drag', target: 'a', dx: 0, dy: -40, path: [{ dx: 0, dy: 0, during: [exp] }] })).toThrow('stationary leg 2');
-  expect(() => planDragStep(s, { op: 'drag', target: 'a', dx: 0, dy: -40, during: [{ op: 'expect-layout' }] })).toThrow('expect layout');
+  expect(() => planDragStep(s, { op: 'drag', target: 'a', dx: 0, dy: -40, path: [{ dx: 0, dy: 0, hold: 0, during: [layoutExp] }] })).toThrow('stationary leg 2');
+  expect(() => planDragStep(s, { op: 'drag', target: 'a', dx: 0, dy: -40, during: [{ op: 'expect-focused', target: 'a', line: 2 }] })).toThrow('expect focused');
+  expect(() => planDragStep(s, { op: 'drag', target: 'a', dx: 0, dy: -40, during: [{ op: 'expect-open', target: 'a', open: true, line: 2 }] })).toThrow('expect open');
+  expect(() => planDragStep(s, { op: 'drag', target: 'a', dx: 0, dy: 0, hold: 300, during: [{ op: 'expect-layout', target: 'label', dimension: 'baseline', comparison: 'at-least', value: 10, line: 2 }] })).toThrow('checkpoint 1: during does not admit expect layout baseline');
+  expect(() => planDragStep(s, { op: 'drag', target: 'a', dx: 0, dy: 0, hold: 300, during: [{ op: 'expect-layout', target: 'label', dimension: 'baseline', comparison: 'equal', value: { target: 'label-at', dimension: 'baseline' }, line: 2 }] })).toThrow('checkpoint 1: during does not admit expect layout baseline');
+  expect(() => planDragStep(s, { op: 'drag', target: 'a', dx: 0, dy: -40, path: [{ dx: 0, dy: 0, hold: 200, during: [{ op: 'expect-layout', target: 'label', dimension: 'top', comparison: 'at-least', value: { target: 'label-at', dimension: 'baseline' }, line: 2 }] }] })).toThrow('checkpoint 2: during does not admit expect layout baseline');
   expect(() => planDragStep(s, { op: 'drag', target: 'a', dx: 0, dy: -40, during: Array(MAX_DURING_EXPECTS + 1).fill(exp) })).toThrow(`more than ${MAX_DURING_EXPECTS}`);
+  expect(planDragStep(s, { op: 'drag', target: 'row', dx: 0, dy: 0, press: 300, hold: 300, during: [layoutExp] }).checkpoints).toHaveLength(1);
+  expect(planDragStep(s, { op: 'drag', target: 'row', dx: 0, dy: -40, path: [{ dx: 0, dy: 0, hold: 200, during: [exp, layoutExp] }] }).checkpoints).toHaveLength(2);
 
   const { checkpoints } = planDragStep(s, {
     op: 'drag', target: 'a', dx: 0, dy: -40,
@@ -974,3 +984,470 @@ test "authored bullet literals and named parts pass checkpoints"
     rmSync(dir, { recursive: true, force: true });
   }
 }, 180_000);
+
+test('expect layout checkpoints resolve targeted reads, preflight post-reveal before down, and match layoutExpectation', async () => {
+  const makeSession = ({ tree, spaces, onDown, onLayoutSnapshot, onLayoutTargets, revealEffect, generation = 1, epoch = 1, incarnation = 1 }) => {
+    const calls = [];
+    let currentTree = tree;
+    let currentSpaces = spaces;
+    let currentGeneration = generation;
+    let currentEpoch = epoch;
+    let currentIncarnation = incarnation;
+    const detailFor = (id, snapSpaces = currentSpaces, snapTree = currentTree, snapTags = { generation: currentGeneration, epoch: currentEpoch, incarnation: currentIncarnation }) => {
+      const sp = snapSpaces[id];
+      if (sp?.error) return { error: sp.error };
+      const n = snapTree.find((node) => node.id === id);
+      return {
+        generation: sp?.generation !== undefined ? sp.generation : snapTags.generation,
+        epoch: sp?.epoch !== undefined ? sp.epoch : snapTags.epoch,
+        incarnation: sp?.incarnation !== undefined ? sp.incarnation : snapTags.incarnation,
+        id: sp?.replyId ?? id,
+        ...(sp?.omitType ? {} : { type: sp?.type !== undefined ? sp.type : (n?.type ?? 'Box') }),
+        props: sp?.props !== undefined ? sp.props : (n?.props ?? {}),
+        space: sp ?? null,
+      };
+    };
+    const resolveTargetIds = (snapTree, targets) => {
+      const ids = [], seenTargets = new Set(), seenIds = new Set();
+      for (const target of targets) {
+        if (seenTargets.has(target)) continue;
+        seenTargets.add(target);
+        const matches = snapTree.filter((n) => n?.props?.testId === target);
+        const active = matches.filter((n) => !n.inactive);
+        const candidates = active.length ? active : matches;
+        if (candidates.length !== 1 || candidates[0].unshown || seenIds.has(candidates[0].id)) continue;
+        seenIds.add(candidates[0].id);
+        ids.push(candidates[0].id);
+      }
+      return ids;
+    };
+    const carrier = {
+      async reveal(id) {
+        calls.push(['reveal', id]);
+        if (revealEffect) {
+          ({ tree: currentTree, spaces: currentSpaces } = revealEffect());
+          return { scrolled: true, from: [50, 850], to: [50, 150] };
+        }
+        return { scrolled: false };
+      },
+      async input(id, kind, opts) {
+        calls.push(['input', id, kind]);
+        if (kind === 'down') {
+          if (onDown) ({ tree: currentTree, spaces: currentSpaces, incarnation: currentIncarnation = currentIncarnation } = onDown());
+          return { at: [opts.x, opts.y], delivery: 'platform', clock: 0 };
+        }
+        if (kind === 'hold' || kind === 'move') return { at: [50, 50], delivery: 'platform', clock: 300 };
+        if (kind === 'up' || kind === 'cancel') return { at: [50, 50], delivery: 'platform', clock: 600 };
+        throw new Error(`unexpected input ${kind}`);
+      },
+    };
+    const s = {
+      host: 'web',
+      now: 0,
+      contact: null,
+      held: null,
+      async op(req) {
+        calls.push(['op', req.op, req.targets ?? req.id ?? null]);
+        if (req.op === 'logs') return { next: 0, lines: [] };
+        if (req.op === 'layout' && Array.isArray(req.targets)) {
+          const override = onLayoutTargets ? onLayoutTargets(req.targets, { tree: currentTree, spaces: currentSpaces, calls }) : null;
+          const snapTree = override?.tree ?? currentTree;
+          const snapSpaces = override?.spaces ?? (onLayoutSnapshot ? onLayoutSnapshot(req.targets, currentSpaces) : currentSpaces);
+          const ids = resolveTargetIds(snapTree, req.targets);
+          for (const id of ids) {
+            if (snapSpaces[id]?.throwError) throw snapSpaces[id].throwError;
+          }
+          const snapTags = {
+            generation: override?.generation ?? currentGeneration,
+            epoch: override?.epoch ?? currentEpoch,
+            incarnation: override?.incarnation ?? currentIncarnation,
+          };
+          return {
+            ...snapTags,
+            tree: snapTree,
+            ids,
+            details: ids.map((id) => detailFor(id, snapSpaces, snapTree, snapTags)),
+          };
+        }
+        throw new Error(`unexpected op ${req.op}`);
+      },
+      async tree() {
+        calls.push(['tree']);
+        return { generation: currentGeneration, epoch: currentEpoch, incarnation: currentIncarnation, nodes: currentTree };
+      },
+      async target(name) {
+        calls.push(['target', name]);
+        const matches = currentTree.filter((n) => n.props?.testId === name);
+        const hit = matches.find((m) => !m.inactive) ?? matches[0];
+        return { id: hit.id };
+      },
+      async find(target) {
+        calls.push(['find', target]);
+        const matches = currentTree.filter((n) => n.props?.testId === target);
+        return matches.find((m) => !m.inactive) ?? matches[0];
+      },
+      async layout(id) {
+        calls.push(['layout', id ?? null]);
+        if (id == null) {
+          return {
+            viewport: { w: 400, h: 600 },
+            nodes: Object.entries(currentSpaces)
+              .filter(([, sp]) => sp?.viewport)
+              .map(([k, sp]) => ({ id: Number(k), ...sp.viewport })),
+          };
+        }
+        const sp = currentSpaces[id];
+        if (sp?.throwError) throw sp.throwError;
+        if (sp?.error) return { error: sp.error };
+        return {
+          incarnation: sp?.incarnation ?? currentIncarnation,
+          node: detailFor(id),
+        };
+      },
+      async tagged(r) { return r; },
+      async landed(r) { return r; },
+      async clock() { return { clock: 300 }; },
+    };
+    Object.assign(s, sessionInput(s, { carrier, host: 'web', timing: 'agent', touch: 'agent', app: {} }));
+    return { s, calls };
+  };
+
+  const baseTree = [
+    { id: 1, type: 'Button', props: { testId: 'row' } },
+    { id: 2, type: 'Box', props: { testId: 'row-at' } },
+    { id: 3, type: 'Text', props: { testId: 'label' } },
+    { id: 4, type: 'Box', props: { testId: 'covered' }, inactive: true },
+    { id: 5, type: 'Box', props: { testId: 'covered' } },
+    { id: 6, type: 'Box', props: { testId: 'dup' } },
+    { id: 7, type: 'Box', props: { testId: 'dup' } },
+    { id: 8, type: 'Box', props: { testId: 'unshown' }, unshown: 'omitted by the navigation bar' },
+    { id: 9, type: 'Box', props: { testId: 'unavail' } },
+    { id: 10, type: 'Box', props: { testId: 'boxless' } },
+    { id: 11, type: 'Box', props: { testId: 'null-rect' } },
+    { id: 12, type: 'Text', props: { testId: 'stale-run' } },
+  ];
+  const baseSpaces = {
+    1: { viewport: { x: 20, y: 20, w: 120, h: 40 } },
+    2: { viewport: { x: 20, y: 20, w: 120, h: 40 } },
+    3: { viewport: { x: 20, y: 80, w: 120, h: 20 }, baseline: 94.5 },
+    4: { viewport: { x: 0, y: 300, w: 100, h: 40 } },
+    5: { viewport: { x: 0, y: 100, w: 100, h: 40 } },
+    6: { viewport: { x: 0, y: 10, w: 40, h: 20 } },
+    7: { viewport: { x: 0, y: 40, w: 40, h: 20 } },
+    9: { unavailable: 'native swipe action is not revealed' },
+    10: {},
+    11: { viewport: { x: null, y: 20, w: 120, h: 40 } },
+    12: { throwError: Object.assign(new Error('layout: stale node #12'), { reply: { error: 'stale node #12' } }) },
+  };
+
+  // Held stationary press: preflight passes, pointerdown translates row by +6, checkpoint passes.
+  const held = makeSession({
+    tree: baseTree,
+    spaces: baseSpaces,
+    onDown: () => ({
+      tree: baseTree,
+      spaces: { ...baseSpaces, 1: { viewport: { x: 20, y: 26, w: 120, h: 40 } }, 3: { viewport: { x: 20, y: 86, w: 120, h: 20 }, baseline: 100.5 } },
+    }),
+  });
+  const step = {
+    op: 'drag', target: 'row', dx: 0, dy: 0, press: 300, hold: 300,
+    during: [
+      { op: 'expect-layout', target: 'row', dimension: 'top', comparison: 'at-least', value: { target: 'row-at', dimension: 'top', offset: 2 }, line: 2 },
+      { op: 'expect-layout', target: 'covered', dimension: 'top', comparison: 'equal', value: 100, line: 2 },
+      // Same target on both sides: targeted layout called once inside that checkpoint sample.
+      { op: 'expect-layout', target: 'row', dimension: 'width', comparison: 'at-least', value: { target: 'row', dimension: 'height' }, line: 2 },
+    ],
+  };
+  const { drag, checkpoints } = planDragStep(held.s, step);
+  const reply = await held.s.tap('row', { drag });
+  expect(evaluateDragCheckpoints(checkpoints, reply, comparators)).toEqual([]);
+  const downIdx = held.calls.findIndex((c) => c[0] === 'input' && c[2] === 'down');
+  const upIdx = held.calls.findIndex((c) => c[0] === 'input' && c[2] === 'up');
+  const layoutSnapshotsDuringHold = held.calls.slice(downIdx, upIdx).filter((c) => c[0] === 'op' && c[1] === 'layout');
+  expect(layoutSnapshotsDuringHold).toEqual([
+    ['op', 'layout', ['row', 'row-at']],
+    ['op', 'layout', ['covered']],
+    ['op', 'layout', ['row']],
+  ]);
+  expect(held.calls.slice(downIdx, upIdx).filter((c) => c[0] === 'tree' || c[0] === 'layout')).toEqual([]);
+
+  // Preflight refuses unlisted, ambiguous, unshown, unavailable, boxless, non-finite, and stale operands before `down`.
+  const preflightCases = [
+    [{ op: 'expect-layout', target: 'row', dimension: 'top', comparison: 'at-least', value: { target: 'missing-marker', dimension: 'top', offset: 2 }, line: 2 }, 'checkpoint 1: top of "missing-marker" is absent'],
+    [{ op: 'expect-layout', target: 'dup', dimension: 'width', comparison: 'equal', value: 40, line: 2 }, 'checkpoint 1: width of "dup" is ambiguous (2 active views carry testId "dup")'],
+    [{ op: 'expect-layout', target: 'unshown', dimension: 'width', comparison: 'equal', value: 40, line: 2 }, 'checkpoint 1: testId "unshown" is in the tree, but omitted by the navigation bar'],
+    [{ op: 'expect-layout', target: 'unavail', dimension: 'width', comparison: 'equal', value: 0, line: 2 }, 'checkpoint 1: width of "unavail" is unknown: native swipe action is not revealed'],
+    [{ op: 'expect-layout', target: 'boxless', dimension: 'width', comparison: 'equal', value: 0, line: 2 }, 'checkpoint 1: width of "boxless" is unknown: the host reports no box for it'],
+    [{ op: 'expect-layout', target: 'null-rect', dimension: 'width', comparison: 'equal', value: 120, line: 2 }, 'checkpoint 1: width of "null-rect" is unknown:'],
+    [{ op: 'expect-layout', target: 'stale-run', dimension: 'width', comparison: 'at-least', value: 10, line: 2 }, 'checkpoint 1: layout read failed: stale node #12'],
+  ];
+  for (const [badLayout, expected] of preflightCases) {
+    const sess = makeSession({ tree: baseTree, spaces: baseSpaces });
+    const plan = planDragStep(sess.s, { op: 'drag', target: 'row', dx: 0, dy: 0, press: 300, hold: 300, during: [badLayout] });
+    await expect(sess.s.tap('row', { drag: plan.drag })).rejects.toThrow(expected);
+    expect(sess.calls.some((c) => c[0] === 'input')).toBe(false);
+  }
+
+  // Zero-travel `drag to` stays refused even when `hold > 0`.
+  const zeroTo = makeSession({ tree: baseTree, spaces: baseSpaces });
+  const zeroToPlan = planDragStep(zeroTo.s, {
+    op: 'drag', target: 'row', to: 'row', hold: 300,
+    during: [{ op: 'expect-layout', target: 'row', dimension: 'top', comparison: 'at-least', value: 0, line: 2 }],
+  });
+  await expect(zeroTo.s.tap('row', { drag: zeroToPlan.drag })).rejects.toThrow('stationary leg');
+  expect(zeroTo.calls.some((c) => c[0] === 'input')).toBe(false);
+
+  // Post-reveal unmount of marker is refused before `down`.
+  const offReveal = makeSession({
+    tree: baseTree,
+    spaces: { ...baseSpaces, 1: { viewport: { x: 20, y: 800, w: 120, h: 40 } } },
+    revealEffect: () => ({
+      tree: baseTree.filter((n) => n.id !== 2),
+      spaces: { ...baseSpaces, 1: { viewport: { x: 20, y: 120, w: 120, h: 40 } } },
+    }),
+  });
+  const revealPlan = planDragStep(offReveal.s, {
+    op: 'drag', target: 'row', dx: 0, dy: 0, press: 300, hold: 300,
+    during: [{ op: 'expect-layout', target: 'row', dimension: 'top', comparison: 'at-least', value: { target: 'row-at', dimension: 'top', offset: 2 }, line: 2 }],
+  });
+  await expect(offReveal.s.tap('row', { drag: revealPlan.drag })).rejects.toThrow('checkpoint 1: top of "row-at" is absent');
+  expect(offReveal.calls.some((c) => c[0] === 'reveal')).toBe(true);
+  expect(offReveal.calls.some((c) => c[0] === 'input')).toBe(false);
+
+  // Mid-hold unmount and incarnation change fail cleanly after lift without aborting the drag.
+  const midGone = makeSession({
+    tree: baseTree,
+    spaces: baseSpaces,
+    onDown: () => ({ tree: baseTree.filter((n) => n.id !== 2), spaces: baseSpaces }),
+  });
+  const midPlan = planDragStep(midGone.s, {
+    op: 'drag', target: 'row', dx: 0, dy: 0, press: 300, hold: 300,
+    during: [{ op: 'expect-layout', target: 'row', dimension: 'top', comparison: 'at-least', value: { target: 'row-at', dimension: 'top', offset: 2 }, line: 2 }],
+  });
+  const midReply = await midGone.s.tap('row', { drag: midPlan.drag });
+  expect(midGone.calls.some((c) => c[0] === 'input' && c[2] === 'up')).toBe(true);
+  expect(evaluateDragCheckpoints(midPlan.checkpoints, midReply, comparators)).toEqual([
+    'checkpoint 1: top of "row-at" is absent (no view carries that testId)',
+  ]);
+
+  // Differential against ordinary `layoutExpectation`: identical pass/failure messages across dimensions, offsets, rounding, and errors.
+  const diffTree = [
+    { id: 1, type: 'Box', props: { testId: 'a' } },
+    { id: 2, type: 'Box', props: { testId: 'b' } },
+    { id: 3, type: 'Text', props: { testId: 't' } },
+    { id: 4, type: 'Box', props: { testId: 'u' }, unshown: 'hidden by bar' },
+    { id: 5, type: 'Box', props: { testId: 'na' } },
+  ];
+  const diffSpaces = {
+    1: { viewport: { x: 20.125, y: 26.0, w: 120.125, h: 40 } },
+    2: { viewport: { x: 20.0, y: 20.0, w: 120.0, h: 40 } },
+    3: { viewport: { x: 10, y: 50, w: 80, h: 18 }, baseline: 63.25 },
+    5: { unavailable: 'window toolbar' },
+  };
+  const diffSteps = [
+    { op: 'expect-layout', target: 'a', dimension: 'top', comparison: 'at-least', value: { target: 'b', dimension: 'top', offset: 2 }, line: 2 },
+    { op: 'expect-layout', target: 'a', dimension: 'top', comparison: 'at-least', value: { target: 'b', dimension: 'top', offset: 8 }, line: 2 },
+    { op: 'expect-layout', target: 'a', dimension: 'right', comparison: 'equal', value: 140.25, line: 2 },
+    { op: 'expect-layout', target: 'a', dimension: 'centerX', comparison: 'equal', value: 80.19, line: 2 },
+    { op: 'expect-layout', target: 'u', dimension: 'width', comparison: 'equal', value: 10, line: 2 },
+    { op: 'expect-layout', target: 'na', dimension: 'width', comparison: 'equal', value: 10, line: 2 },
+    { op: 'expect-layout', target: 'absent', dimension: 'width', comparison: 'equal', value: 10, line: 2 },
+  ];
+  const diffSess = makeSession({ tree: diffTree, spaces: diffSpaces });
+  for (const ds of diffSteps) {
+    const ordinary = await layoutExpectation(diffSess.s, diffTree, ds);
+    const { drag: d, checkpoints: cps } = planDragStep(diffSess.s, { op: 'drag', target: 'a', dx: 0, dy: 0, hold: 100, during: [ds] });
+    const sampled = await d.during[0]();
+    const checkpointMsgs = evaluateDragCheckpoints(cps, { during: [sampled] }, comparators);
+    expect(checkpointMsgs).toEqual(ordinary ? [`checkpoint 1: ${ordinary.message}`] : []);
+  }
+  // Ordinary `expect layout` keeps supporting `baseline` outside `during`.
+  expect(await layoutExpectation(diffSess.s, diffTree, { op: 'expect-layout', target: 't', dimension: 'baseline', comparison: 'equal', value: 63.25, line: 2 })).toBeNull();
+  expect((await layoutExpectation(diffSess.s, diffTree, { op: 'expect-layout', target: 't', dimension: 'baseline', comparison: 'equal', value: 70, line: 2 }))?.message).toBe(
+    'baseline of "t" is 63.25, expected 70 (its box is 80×18)',
+  );
+
+  // Round 6 Finding 1: moving common parent shifts upward on every host layout read
+  // while epoch/incarnation stay constant; held checkpoints measure both operands in one snapshot so equal tops fail.
+  let frameTop = 192;
+  const movingParent = makeSession({
+    tree: baseTree.slice(0, 2),
+    spaces: {
+      1: { viewport: { x: 20, y: 192, w: 120, h: 40 } },
+      2: { viewport: { x: 20, y: 192, w: 120, h: 40 } },
+    },
+    onLayoutSnapshot: () => {
+      frameTop -= 8;
+      return {
+        1: { viewport: { x: 20, y: frameTop, w: 120, h: 40 } },
+        2: { viewport: { x: 20, y: frameTop, w: 120, h: 40 } },
+      };
+    },
+  });
+  const cmpStep = { op: 'expect-layout', target: 'row', dimension: 'top', comparison: 'at-least', value: { target: 'row-at', dimension: 'top', offset: 2 }, line: 2 };
+  const movingPlan = planDragStep(movingParent.s, {
+    op: 'drag', target: 'row', dx: 0, dy: 0, press: 300, hold: 300, during: [cmpStep],
+  });
+  const movingReply = await movingParent.s.tap('row', { drag: movingPlan.drag });
+  // Preflight consumes 184; held checkpoint reads one snapshot at 176 for both nodes.
+  expect(evaluateDragCheckpoints(movingPlan.checkpoints, movingReply, comparators)).toEqual([
+    'checkpoint 1: top of "row" is 176, expected >= top of "row-at" + 2 (176 + 2 = 178) (its box is 120×40)',
+  ]);
+
+  // A detail whose testId, node id or type contradicts its tree entry aborts a held drag:
+  // in preflight before pointer down, and mid-hold (cancelling the contact).
+  const identityTree = [
+    { id: 1, type: 'Button', props: { testId: 'row' } },
+    { id: 7, type: 'Box', props: { testId: 'row-at' } },
+  ];
+  const identityMutations = [
+    [{ props: { testId: 'other' } }, 'node #7 now carries testId "other"'],
+    [{ props: {} }, 'node #7 has no testId'],
+    [{ replyId: 99 }, 'expected node #7, got #99'],
+    [{ type: 'Text' }, 'expected Box, got Text'],
+  ];
+  for (const [override, expectedDetail] of identityMutations) {
+    const spaces = {
+      1: { viewport: { x: 20, y: 20, w: 120, h: 40 } },
+      7: { viewport: { x: 20, y: 10, w: 120, h: 40 }, ...override },
+    };
+    const preflightSess = makeSession({ tree: identityTree, spaces });
+    const plan = planDragStep(preflightSess.s, {
+      op: 'drag', target: 'row', dx: 0, dy: 0, press: 300, hold: 300, during: [cmpStep],
+    });
+    await expect(preflightSess.s.tap('row', { drag: plan.drag })).rejects.toThrow(
+      `layout: target "row-at" changed during inspection (${expectedDetail})`,
+    );
+    expect(preflightSess.calls.some((c) => c[0] === 'input')).toBe(false);
+
+    // Mid-hold mutation: preflight passes with matching identity, then node 7's detail contradicts the tree of
+    // its own reply after down. The drag aborts and cancels the contact rather than deferring a checkpoint.
+    const midHoldSess = makeSession({
+      tree: identityTree,
+      spaces: {
+        1: { viewport: { x: 20, y: 20, w: 120, h: 40 } },
+        7: { viewport: { x: 20, y: 20, w: 120, h: 40 } },
+      },
+      onDown: () => ({ tree: identityTree, spaces }),
+    });
+    const midHoldPlan = planDragStep(midHoldSess.s, {
+      op: 'drag', target: 'row', dx: 0, dy: 0, press: 300, hold: 300, during: [cmpStep],
+    });
+    await expect(midHoldSess.s.tap('row', { drag: midHoldPlan.drag })).rejects.toThrow(
+      `layout: target "row-at" changed during inspection (${expectedDetail})`,
+    );
+    expect(midHoldSess.calls.filter((c) => c[0] === 'input').map((c) => c[2])).toEqual(['down', 'hold', 'cancel']);
+  }
+
+  // A layout detail omitting `type` must throw before using its geometry in held preflight (with zero pointer input).
+  const noTypeTree = [
+    { id: 1, type: 'View', props: { testId: 'row' } },
+    { id: 2, type: 'View', props: { testId: 'row-at' } },
+  ];
+  const noTypeStep = { op: 'expect-layout', target: 'row', dimension: 'width', comparison: 'equal', value: 40, line: 2 };
+  const noTypeSess = makeSession({
+    tree: noTypeTree,
+    spaces: {
+      1: { viewport: { x: 0, y: 0, w: 40, h: 40 }, omitType: true },
+      2: { viewport: { x: 0, y: 0, w: 40, h: 40 } },
+    },
+  });
+  const noTypePlan = planDragStep(noTypeSess.s, {
+    op: 'drag', target: 'row', dx: 0, dy: 0, press: 300, hold: 300, during: [noTypeStep],
+  });
+  await expect(noTypeSess.s.tap('row', { drag: noTypePlan.drag })).rejects.toThrow(
+    'layout: target "row" changed during inspection (expected View, got no type)',
+  );
+  expect(noTypeSess.calls.some((c) => c[0] === 'input')).toBe(false);
+
+  // Round 7 Finding 2: ordinary `layoutExpectation` throws on stale-node host refusals while keeping numerical mismatches as assertion failures.
+  const staleDetailSess = makeSession({
+    tree: [{ id: 1, type: 'Button', props: { testId: 'row' } }],
+    spaces: { 1: { error: 'stale node #1' } },
+  });
+  await expect(layoutExpectation(
+    staleDetailSess.s,
+    [{ id: 1, type: 'Button', props: { testId: 'row' } }],
+    { op: 'expect-layout', target: 'row', dimension: 'width', comparison: 'equal', value: 40, line: 2 },
+  )).rejects.toThrow('layout: stale node #1');
+  const staleThrowSess = makeSession({
+    tree: [{ id: 12, type: 'Text', props: { testId: 'stale-run' } }],
+    spaces: baseSpaces,
+  });
+  await expect(layoutExpectation(
+    staleThrowSess.s,
+    [{ id: 12, type: 'Text', props: { testId: 'stale-run' } }],
+    { op: 'expect-layout', target: 'stale-run', dimension: 'width', comparison: 'equal', value: 40, line: 2 },
+  )).rejects.toThrow('stale node #12');
+
+  // Round 7 Finding 3: a host read refusal (such as UIKit's moving-target error) on leg 2 is captured
+  // as that leg's sample and reported after lift without discarding leg 1; transport/malformed errors stay fatal.
+  let targetRead = 0;
+  const movingTargets = makeSession({
+    tree: baseTree.slice(0, 2),
+    spaces: {
+      1: { viewport: { x: 20, y: 20, w: 120, h: 40 } },
+      2: { viewport: { x: 20, y: 20, w: 120, h: 40 } },
+    },
+    onLayoutTargets: () => {
+      targetRead++;
+      if (targetRead === 3) {
+        throw Object.assign(
+          new Error('layout: The UIKit targets are moving. Run clock settle first.'),
+          { reply: { error: 'The UIKit targets are moving. Run clock settle first.' } },
+        );
+      }
+      return null;
+    },
+  });
+  const twoLegPlan = planDragStep(movingTargets.s, {
+    op: 'drag', target: 'row', dx: 0, dy: 20, over: 100, hold: 100,
+    during: [cmpStep],
+    path: [{ dx: 0, dy: 20, over: 100, hold: 100, during: [cmpStep] }],
+  });
+  const twoLegReply = await movingTargets.s.tap('row', { drag: twoLegPlan.drag });
+  expect(movingTargets.calls.some((c) => c[0] === 'input' && c[2] === 'up')).toBe(true);
+  expect(evaluateDragCheckpoints(twoLegPlan.checkpoints, twoLegReply, comparators)).toEqual([
+    'checkpoint 1: top of "row" is 20, expected >= top of "row-at" + 2 (20 + 2 = 22) (its box is 120×40)',
+    'checkpoint 2: layout read failed: The UIKit targets are moving. Run clock settle first.',
+  ]);
+
+  // Preflight host read refusal stops before pointer down naming the checkpoint.
+  const preflightMoving = makeSession({
+    tree: baseTree.slice(0, 2),
+    spaces: baseSpaces,
+    onLayoutTargets: () => {
+      throw Object.assign(
+        new Error('layout: The UIKit targets are moving. Run clock settle first.'),
+        { reply: { error: 'The UIKit targets are moving. Run clock settle first.' } },
+      );
+    },
+  });
+  const preflightMovingPlan = planDragStep(preflightMoving.s, {
+    op: 'drag', target: 'row', dx: 0, dy: 0, press: 300, hold: 300, during: [cmpStep],
+  });
+  await expect(preflightMoving.s.tap('row', { drag: preflightMovingPlan.drag })).rejects.toThrow(
+    'checkpoint 1: layout read failed: The UIKit targets are moving. Run clock settle first.',
+  );
+  expect(preflightMoving.calls.some((c) => c[0] === 'input')).toBe(false);
+
+  // Transport failures and malformed protocol errors on leg 2 remain fatal.
+  for (const fatal of [
+    new Error('socket closed'),
+    Object.assign(new Error('touch runner died'), { transport: true, reply: { error: 'died' } }),
+    Object.assign(new MalformedOperation('layout: bad targets'), { reply: { malformed: true, error: 'bad targets' } }),
+  ]) {
+    let n = 0;
+    const broken = makeSession({
+      tree: baseTree.slice(0, 2),
+      spaces: baseSpaces,
+      onLayoutTargets: () => { if (++n === 3) throw fatal; return null; },
+    });
+    const brokenPlan = planDragStep(broken.s, {
+      op: 'drag', target: 'row', dx: 0, dy: 20, over: 100, hold: 100,
+      during: [cmpStep],
+      path: [{ dx: 0, dy: 20, over: 100, hold: 100, during: [cmpStep] }],
+    });
+    await expect(broken.s.tap('row', { drag: brokenPlan.drag })).rejects.toThrow(fatal.message);
+  }
+});

@@ -126,6 +126,12 @@ pub enum Event {
     FieldSelectionChange(String, super::FieldSelection),
     /// The proposed edit, before the host changes its buffer.
     BeforeInput(String, super::FieldSelection, super::InputDetails),
+    /// An input method's composition session opened on a plain text field,
+    /// carrying the field's full value (LLP 1005).
+    Compositionstart(String),
+    /// An input method's composition session ended on commit or cancellation,
+    /// carrying the field's full value after any committing `input` (LLP 1005).
+    Compositionend(String),
     /// Markdown toolbar facts. Selection offsets remain local to the editor.
     Select {
         /// Space-separated active format names.
@@ -152,6 +158,9 @@ pub enum Event {
         target: String,
         /// The previously focused element's id, if any.
         related_target: Option<String>,
+        /// Whether the previously focused element is the listening node or
+        /// inside it on the event path (LLP 1013.002 D1); false without one.
+        within: bool,
     },
     /// A focus transition heard at the target or an ancestor.
     Focusout {
@@ -159,6 +168,9 @@ pub enum Event {
         target: String,
         /// The newly focused element's id, if any.
         related_target: Option<String>,
+        /// Whether the newly focused element is the listening node or inside
+        /// it on the event path (LLP 1013.002 D1); false without one.
+        within: bool,
     },
     /// A key went down while the view had the focus (DOM's `keydown`): the
     /// key's name as the web spells it (`"Enter"`, `"ArrowDown"`, `"a"`),
@@ -173,8 +185,11 @@ pub enum Event {
     /// Enter in an input with a `submit` handler — the web's implicit
     /// submission (HTML forms §4.10.21.2), without a form.
     Submit,
-    /// An iframe finished loading (including an error document on the web).
-    Load,
+    /// An image's source, a module's or an iframe's document finished
+    /// loading (an iframe's error document on the web included). An image's
+    /// hands its action an `ImageLoadEvent` (`Runner::image_load_record`):
+    /// the size it carries where the host reports none to the kernel.
+    Load(Option<super::NaturalSize>),
     /// An iframe guest posted a string to its parent (@ref LLP 1020 D2).
     Message(String),
     /// The platform requested a context menu (secondary click or long press).
@@ -193,7 +208,7 @@ pub enum Event {
     /// a pinch arrives as one with Control held, as on the web.
     Wheel(super::WheelEvent),
     /// Files dropped on the view from outside the app (DOM's `drop`), each
-    /// a `doc:` handle the host minted (LLP 1069.010 D1).
+    /// a `Picked` whose `path` is a `doc:` handle the host minted (LLP 1094.001 D1).
     Drop(super::DropEvent),
     /// A drag of files from outside the app came over the view's box from
     /// outside it (DOM's `dragenter` as a handler that ignores moves between
@@ -334,6 +349,13 @@ pub enum Event {
     /// 1123 D6): the event it carries, whose commit and the work that commit
     /// starts keep that act's lineage. [`Runner::dispatch`] takes it apart.
     Act(Box<Event>),
+    /// An event that answers a Back or Forward of the web's session history
+    /// (LLP 1038 §3, D7): the event's own action takes the traversal, so a
+    /// `go` there to the entry's location returns to the entry's visit. It
+    /// waits in the queue with the event; work due before it runs without
+    /// it, and so does any action its commit causes. [`Runner::dispatch`]
+    /// takes it apart.
+    Traversal(Box<(Event, exact_route::Traversal)>),
     /// A person's act the host marked has ended, its own work landed: the
     /// session's budget of geometry corrections renews (LLP 1123 D6). It
     /// reaches no handler and commits nothing, so only [`Runner::dispatch_at`]
@@ -434,6 +456,7 @@ impl Event {
     pub fn bare(&self) -> &Event {
         match self {
             Event::Act(event) => event.bare(),
+            Event::Traversal(traversed) => traversed.0.bare(),
             event => event,
         }
     }
@@ -453,29 +476,6 @@ impl Event {
             (true, event) if event != Event::ActEnd => Event::Act(Box::new(event)),
             (_, event) => event,
         }
-    }
-
-    /// Decode a DOM focus event's target id and optional related id. The
-    /// byte length keeps arbitrary UTF-8 ids, including newlines, unambiguous.
-    pub fn focus_payload(entering: bool, payload: &str) -> Option<Self> {
-        let (len, rest) = payload.split_once(':')?;
-        let len = len.parse::<usize>().ok()?;
-        let target = rest.get(..len)?.to_owned();
-        let related_target = match rest.get(len..)? {
-            "0" => None,
-            rest => Some(rest.strip_prefix('1')?.to_owned()),
-        };
-        Some(if entering {
-            Self::Focusin {
-                target,
-                related_target,
-            }
-        } else {
-            Self::Focusout {
-                target,
-                related_target,
-            }
-        })
     }
 
     /// A press as a host writes it ([`super::MouseEvent::parse`]): the
@@ -564,7 +564,7 @@ impl Event {
             Event::Scroll(s) => Some(s.value(None)),
             Event::Clipboard(_, text, files) => Some(Value::record(vec![
                 Value::str(text),
-                Value::list(files.iter().map(|f| Value::str(&f.path)).collect()),
+                Value::list(files.iter().map(super::Picked::value).collect()),
             ])),
             Event::SelectionChange {
                 text,
@@ -583,16 +583,25 @@ impl Event {
             Event::Focusin {
                 target,
                 related_target,
+                within,
             }
             | Event::Focusout {
                 target,
                 related_target,
-            } => Some(Value::record(vec![
-                Value::str(target),
-                related_target
-                    .as_ref()
-                    .map_or(Value::NONE, |id| Value::some(Value::str(id))),
-            ])),
+                within,
+            } => {
+                debug_assert!(
+                    !*within || related_target.is_some(),
+                    "within names a related element"
+                );
+                Some(Value::record(vec![
+                    Value::str(target),
+                    related_target
+                        .as_ref()
+                        .map_or(Value::NONE, |id| Value::some(Value::str(id))),
+                    Value::Bool(*within),
+                ]))
+            }
             _ => None,
         }
     }
@@ -689,6 +698,23 @@ impl Event {
             {
                 Some("transformrelease")
             }
+            Self::Load(Some(size)) if !size.valid() => Some("load"),
+            Self::Drop(ref d) if d.files.iter().any(|f| !f.valid_document()) => Some("drop"),
+            Self::Dragenter(ref d)
+            | Self::Dragover(ref d)
+            | Self::Dragleave(ref d)
+            | Self::Dragstart(ref d)
+            | Self::Dragend(ref d)
+                if !d.files.is_empty() =>
+            {
+                Some("drag")
+            }
+            Self::Clipboard(kind, _, ref files)
+                if (kind != EventKind::Paste && !files.is_empty())
+                    || files.iter().any(|f| !f.valid_document()) =>
+            {
+                Some("clipboard")
+            }
             _ => None,
         }
     }
@@ -737,6 +763,14 @@ impl<D: DataSource> Runner<D> {
     /// Deliver a host event to `view`: find its handler, evaluate the curried
     /// arguments in the instance's scope now, run the action, update.
     pub fn dispatch(&mut self, view: ViewId, event: Event) -> Result<CommitReceipt, RunnerError> {
+        if let Event::Traversal(traversed) = event {
+            let (event, traversal) = *traversed;
+            self.clock.delivery = Some(traversal.delivery);
+            self.clock.traversal = Some(traversal);
+            let result = self.dispatch(view, event);
+            (self.clock.traversal, self.clock.delivery) = (None, None);
+            return result;
+        }
         // A person's act the host marked runs with that act's lineage (LLP
         // 1123 D6), the authority the same as any input's.
         let (event, act) = event.unacted();
@@ -830,10 +864,11 @@ impl<D: DataSource> Runner<D> {
             Event::Keycapture(..) => "keycapture",
             Event::Keyup(..) => "keyup",
             Event::Submit => "submit",
-            Event::Load => "load",
+            Event::Load(_) => "load",
             Event::Message(_) => "message",
             // (taken apart by `dispatch`, so never here)
             Event::Act(_) => "act",
+            Event::Traversal(_) => "traversal",
             Event::ActEnd => "actend",
             Event::Contextmenu | Event::ContextmenuAt(_) => "contextmenu",
             Event::Beforeunload => "beforeunload",
@@ -868,6 +903,8 @@ impl<D: DataSource> Runner<D> {
             Event::Media(kind, _) | Event::Clipboard(kind, ..) => kind.name(),
             Event::SelectionChange { .. } | Event::FieldSelectionChange(..) => "selectionchange",
             Event::BeforeInput(..) => "beforeinput",
+            Event::Compositionstart(_) => "compositionstart",
+            Event::Compositionend(_) => "compositionend",
             Event::Navigate(_) => "navigate",
             Event::HeightRelease { .. } => "heightrelease",
             Event::TransformGeometry { .. } => "transformgeometry",
@@ -883,8 +920,11 @@ impl<D: DataSource> Runner<D> {
             .flatten();
         let commands = self.commands.len();
         // A control's `change` straight after its own `input` reports what
-        // the control shows (`control_payload`).
-        let reports = self.own_input.take() == Some(view) && matches!(event, Event::Change(_));
+        // the control shows (`control_payload`). Focus loss (`blur`/`focusout`)
+        // from an `input` that disabled the control does not spend the pairing.
+        let reports = !self.keeps_own_input(view, &event)
+            && self.own_input.take() == Some(view)
+            && matches!(event, Event::Change(_));
         let input = matches!(event, Event::Input(_));
         let result = self.dispatch_inner(view, event, &mut what, reports);
         if input && result.is_ok() {
@@ -958,6 +998,13 @@ impl<D: DataSource> Runner<D> {
                 return Ok(CommitReceipt::default());
             }
         }
+        // @ref LLP 1011 §2 — a natural size is an image's `load`'s alone.
+        if matches!(event, Event::Load(Some(_)))
+            && !(self.kernel.node(view))
+                .is_some_and(|n| n.node_type == exact_kernel::NodeType::Image)
+        {
+            return Err(RunnerError::InvalidEvent { event: "load" });
+        }
         // @ref LLP 1069.001 D4, LLP 1069.002 D3 — each control's payload is
         // its own kind's, held to HTML's rules (`control.rs`).
         let control = match &event {
@@ -998,7 +1045,7 @@ impl<D: DataSource> Runner<D> {
             _ => (None, None),
         };
         let (kind, payload, name) = match &event {
-            Event::Act(_) | Event::ActEnd => {
+            Event::Act(_) | Event::Traversal(_) | Event::ActEnd => {
                 return Err(RunnerError::NoHandler { view, event: "act" })
             }
             Event::ReorderDrop { .. } => (EventKind::Reorderdrop, None, "reorderdrop"),
@@ -1007,6 +1054,16 @@ impl<D: DataSource> Runner<D> {
                 (EventKind::Selectionchange, None, "selectionchange")
             }
             Event::BeforeInput(..) => (EventKind::Beforeinput, None, "beforeinput"),
+            Event::Compositionstart(value) => (
+                EventKind::Compositionstart,
+                Some(Value::str(value)),
+                "compositionstart",
+            ),
+            Event::Compositionend(value) => (
+                EventKind::Compositionend,
+                Some(Value::str(value)),
+                "compositionend",
+            ),
             Event::Press | Event::PressWith(_) => (EventKind::Press, None, "press"),
             Event::Input(_) => (EventKind::Input, control, "input"),
             Event::Change(_) => (EventKind::Change, control, "change"),
@@ -1057,7 +1114,7 @@ impl<D: DataSource> Runner<D> {
             ),
             Event::Keyup(k) => (EventKind::Keyup, Some(Value::str(&k.key)), "keyup"),
             Event::Submit => (EventKind::Submit, None, "submit"),
-            Event::Load => (EventKind::Load, None, "load"),
+            Event::Load(_) => (EventKind::Load, None, "load"),
             Event::Message(message) => (EventKind::Message, Some(Value::str(message)), "message"),
             Event::Contextmenu | Event::ContextmenuAt(_) => {
                 (EventKind::Contextmenu, None, "contextmenu")
@@ -1160,6 +1217,7 @@ impl<D: DataSource> Runner<D> {
         // A drop's `ReorderEvent` names its lists (LLP 1094 D2).
         let record = match &event {
             Event::ReorderDrop { .. } => Some(self.reorder_record(view)),
+            Event::Load(carried) => self.image_load_record(view, *carried),
             Event::Input(_)
             | Event::Change(_)
             | Event::FieldSelectionChange(..)
@@ -1290,7 +1348,7 @@ fn observed(event: &Event) -> bool {
     match event {
         // A media session's action is the person's, on the platform's controls.
         Event::Media(kind, _) => !super::media_session::ACTIONS.contains(kind),
-        Event::Load
+        Event::Load(_)
         | Event::Resize(..)
         | Event::Intersect { .. }
         | Event::Beforeunload
@@ -1362,5 +1420,57 @@ mod scroll_anchor_and_idle_action_tests {
         assert!(receipt.created.is_empty() && receipt.touched.is_empty());
         let receipt2 = r.act("noop", vec![Value::Number(42.0)]).unwrap();
         assert!(receipt2.epoch > epoch0);
+    }
+
+    #[test]
+    fn compositionstart_and_compositionend_deliver_field_value_with_captured_args() {
+        let plan = contract::compile(
+            r#"component App
+  state log = ""
+  action note(tag: string, value: string)
+    log = `${log}[${tag}:${value}]`
+  view
+    column
+      input testId="field" value="" compositionstart=note("s") compositionend=note("e")
+      input testId="plain" value=""
+      text log testId="log"
+"#,
+        )
+        .unwrap();
+        let mut r =
+            Runner::boot(plan, (), Kernel::with_monospace(), Default::default(), "/").unwrap();
+        let id = |tid: &str| {
+            let k = r.kernel();
+            k.node_by_key(k.find_by_test_id(tid)[0]).unwrap().id
+        };
+        let (field, plain, log) = (id("field"), id("plain"), id("log"));
+        assert!(!observed(&Event::Compositionstart(String::new())));
+        assert!(!observed(&Event::Compositionend(String::new())));
+        r.dispatch(field, Event::Compositionstart("seed".into()))
+            .unwrap();
+        r.dispatch(field, Event::Compositionend("seed日".into()))
+            .unwrap();
+        assert_eq!(
+            r.kernel()
+                .node(log)
+                .unwrap()
+                .props
+                .str(exact_kernel::PropId::Text),
+            Some("[s:seed][e:seed日]")
+        );
+        assert!(matches!(
+            r.dispatch(plain, Event::Compositionstart(String::new())),
+            Err(RunnerError::NoHandler {
+                event: "compositionstart",
+                ..
+            })
+        ));
+        assert!(matches!(
+            r.dispatch(plain, Event::Compositionend(String::new())),
+            Err(RunnerError::NoHandler {
+                event: "compositionend",
+                ..
+            })
+        ));
     }
 }

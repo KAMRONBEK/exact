@@ -171,12 +171,12 @@ component App
           column navigationKey=`${e.id}` class=Cuts testId="scanner" position="absolute" top=0 bottom=0 left=0 right=0 display="flex" flex-direction="column" background-color="light-dark(#f8e2c8, #3a2a18)"
             RouteBody(title="Scanner", note="Comes and goes with a cut: both parts are `none`.", back=back, go=go)
         else if e.name == "watch"
-          column navigationKey=`${e.id}` navigationPresentation="fullscreen" navigationSource="card-player" testId="watch" position="absolute" top=0 bottom=0 left=0 right=0 display="flex" flex-direction="column" gap=12 padding=12 padding-top="env(safe-area-inset-top)" background-color="-exact-grouped-background"
+          column navigationKey=`${e.id}` navigationPresentation="fullscreen" navigationSource="card-player" testId="watch" position="absolute" top=0 bottom=0 left=0 right=0 display="flex" flex-direction="column" gap=12 padding=12 padding-top="calc(var(--exact-safe-area-inset-top) + 12px)" background-color="-exact-grouped-background"
             button press=back testId="watch-back" aria-label="Back" class=Bar align-self="flex-start"
               text "Back"
             column id="detail-player" testId="detail-player" width="100%" height=320
         else if e.name == "flight"
-          column navigationKey=`${e.id}` class=Cuts testId="flight" position="absolute" top=0 bottom=0 left=0 right=0 display="flex" flex-direction="column" gap=12 padding=12 padding-top="env(safe-area-inset-top)" background-color="-exact-grouped-background"
+          column navigationKey=`${e.id}` class=Cuts testId="flight" position="absolute" top=0 bottom=0 left=0 right=0 display="flex" flex-direction="column" gap=12 padding=12 padding-top="calc(var(--exact-safe-area-inset-top) + 12px)" background-color="-exact-grouped-background"
             button press=back testId="flight-back" aria-label="Back" class=Bar align-self="flex-start"
               text "Back"
             if current.name == "flight"
@@ -189,7 +189,7 @@ component App
             if e.name == "photo"
               ZoomViewer(id=params(nav, "photo").join(""), photos=photos, back=back)
             else
-              column flex=1 min-height=0 position="relative" padding-top="env(safe-area-inset-top)"
+              column flex=1 min-height=0 position="relative" padding-top="var(--exact-safe-area-inset-top)"
                 row gap=6 padding=12 overflow-x="scroll" scrollbar-width="none" flex-shrink=0 role="tablist"
                   TabButton(name="grid", label="Grid", tab=tab, choose=choose)
                   TabButton(name="list", label="List", tab=tab, choose=choose)
@@ -309,13 +309,13 @@ component Viewer
     close: action
     jump: number
   view
-    column testId="viewer" position="absolute" top=0 left=0 right=0 bottom=0 color-scheme="dark" background-color="-exact-background" color="-exact-label" display="flex" flex-direction="column"
-      row padding=12 margin-top="env(safe-area-inset-top)" justify-content="space-between" align-items="center" flex-shrink=0
+    column testId="viewer" position="absolute" top=0 left=0 right=0 bottom=0 color-scheme="dark" background-color="-exact-background" color="-exact-label" display="flex" flex-direction="column" padding-top="var(--exact-safe-area-inset-top)" padding-bottom="var(--exact-safe-area-inset-bottom)" box-sizing="border-box"
+      row padding=12 justify-content="space-between" align-items="center" flex-shrink=0
         text photo.title font-size=16 font-weight=600
         button press=close testId="close" aria-label="Close" class=Bar color="-exact-label"
           text "Close"
       image photo.asset sharedElement=name class=Fly testId="large" flex=1 min-height=0 width="100%" object-fit="contain"
-      row padding=12 margin-bottom="env(safe-area-inset-bottom)" gap=10 justify-content="center" flex-shrink=0
+      row padding=12 gap=10 justify-content="center" flex-shrink=0
         button press=step(0 - jump) testId="back-n" aria-label=`Back ${jump}` class=Bar color="-exact-label"
           text `−${jump}`
         button press=step(-1) testId="prev" aria-label="Previous" class=Bar color="-exact-label"
@@ -341,8 +341,8 @@ component ZoomViewer
     photos: Photo[]
     back: action
   view
-    column flex=1 min-height=0 color-scheme="dark" background-color="-exact-background" color="-exact-label"
-      row padding=12 margin-top="env(safe-area-inset-top)" justify-content="flex-end" flex-shrink=0
+    column flex=1 min-height=0 color-scheme="dark" background-color="-exact-background" color="-exact-label" padding-top="var(--exact-safe-area-inset-top)" box-sizing="border-box"
+      row padding=12 justify-content="flex-end" flex-shrink=0
         button press=back testId="zoom-close" aria-label="Close" class=Bar color="-exact-label"
           text "Close"
       match first(photos.filter(p => p.id == id))
@@ -372,7 +372,7 @@ component RouteBody
     back: action
     go: action
   view
-    column flex=1 min-height=0 padding-top="env(safe-area-inset-top)"
+    column flex=1 min-height=0 padding-top="var(--exact-safe-area-inset-top)"
       row padding=12 gap=12 align-items="center" flex-shrink=0
         button press=back testId="route-back" aria-label="Back" class=Bar
           text "Back"

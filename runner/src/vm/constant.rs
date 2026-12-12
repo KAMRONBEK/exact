@@ -21,8 +21,11 @@ pub fn eval_constant(
         plan,
         strings: &strings,
         router: None,
+        traversal: None,
         lists: None,
         format: Some(crate::formatting),
+        #[cfg(not(target_arch = "wasm32"))]
+        fold_accents: Some(crate::fold_accents_bounded),
         geometry: None,
         slots: &[],
         derives: &[],
@@ -38,6 +41,7 @@ pub fn eval_constant(
         failed_mutations: &[],
         store_dependent_derives: &[],
         store_dependent_resources: (&[]).into(),
+        child_derives: None,
     };
     let (result, (read, accounting)) = eval_machine_main(
         true,

@@ -243,6 +243,7 @@ impl<D: DataSource> Runner<D> {
         option: &str,
         args: &Json,
     ) -> Result<(), Refused> {
+        let on = self.host_target();
         let unsupported = |why: String| ("NotSupportedError", why);
         let request = &args[option];
         let mode = request["mode"].as_str().unwrap_or("passive");
@@ -261,7 +262,7 @@ impl<D: DataSource> Runner<D> {
                 format!("{option}.mode is \"active\" or \"passive\", not {mode:?}"),
             ));
         }
-        if target() == "android"
+        if on == "android"
             && !request["context"].is_null()
             && !matches!(
                 request["context"].as_str(),
@@ -291,8 +292,7 @@ impl<D: DataSource> Runner<D> {
         let status = self.member_status(member, sub);
         if status["available"] == false {
             return Err(unsupported(format!(
-                "no {option} provider is offered on {}",
-                target()
+                "no {option} provider is offered on {on}"
             )));
         }
         let grants = self.module_grants();
@@ -319,11 +319,10 @@ impl<D: DataSource> Runner<D> {
                     format!("grant-missing ({name}'s clientId={client} needs `{line} {client}`)"),
                 ));
             }
-            if known["audience"][target()] == "apple.clientId" {
+            if known["audience"][on] == "apple.clientId" {
                 let Some(ios) = provider["apple"]["clientId"].as_str() else {
                     return Err(unsupported(format!(
-                        "{name} on {} needs apple.clientId, the iOS client's id",
-                        target()
+                        "{name} on {on} needs apple.clientId, the iOS client's id"
                     )));
                 };
                 if !granted(line, ios) {
@@ -335,7 +334,7 @@ impl<D: DataSource> Runner<D> {
                     ));
                 }
             }
-            if target() == "web" {
+            if on == "web" {
                 let Some(back) = provider["web"]["redirectURI"].as_str() else {
                     return Err(unsupported(format!(
                         "{name} on the web needs web.redirectURI, the app server's return route"
@@ -355,15 +354,14 @@ impl<D: DataSource> Runner<D> {
             let shares = !with_key || can["withPublicKey"] == true;
             match (mode, can[mode] == true && shares) {
                 (_, true) => {
-                    if target() == "android" {
+                    if on == "android" {
                         android_identity_words(&provider["android"], mode, &request["context"])?;
                     }
                     kept += 1;
                 }
                 ("active", false) => {
                     return Err(unsupported(format!(
-                        "{name} offers no active request on {}",
-                        target()
+                        "{name} offers no active request on {on}"
                     )));
                 }
                 // A passive request leaves out what this target cannot offer (D3).
@@ -372,17 +370,13 @@ impl<D: DataSource> Runner<D> {
         }
         if kept == 0 && with_key {
             return Err(unsupported(format!(
-                "no provider of this {option} request shares one sheet with a passkey on {}",
-                target()
+                "no provider of this {option} request shares one sheet with a passkey on {on}"
             )));
         }
         if kept == 0 {
             return Err((
                 "NetworkError",
-                format!(
-                    "no provider of this passive {option} request is offered on {}",
-                    target()
-                ),
+                format!("no provider of this passive {option} request is offered on {on}"),
             ));
         }
         Ok(())

@@ -4,7 +4,7 @@
 // `verify.accept` takes them as it takes check's: by kind and the testId of the view the element joined. The report's
 // group is verify-findings.mjs `axGroup`.
 import { accepts } from './agent-check.mjs';
-import { axClean, axCoverageTruncated } from './agent-ax.mjs';
+import { axClean, axCoverageGaps, axCoverageTruncated } from './agent-ax.mjs';
 import { AX_HOSTS } from './verify-findings.mjs';
 
 const KINDS = new Set(['unnamed', 'exposed-hidden', 'outside-modal']);
@@ -34,13 +34,13 @@ export function axLine(f, { hint = true } = {}) {
 /** The entry of `verify.accept` that takes a finding: check's rule (agent-check.mjs `accepts`) on the joined view's testId. */
 const acceptOf = (accept, f) => accepts(accept, { kind: f.kind, id: 0 }, new Map([[0, { props: { testId: f.testId } }]]));
 
-/** Why a read cannot say "no findings" (`axClean`): the screen changed during it, its reply was cut, or part of the screen
- * was out of its reach (a frame; on iOS what the host names, as the native tab bar); null when it can. */
+/** Why a read cannot say "no findings" (`axClean`): spanned, cut, `axCoverageGaps` (front-window-only, unjoined modal
+ * or views), or excluded parts (a frame; on iOS what the host names, as the native tab bar); null when it can. */
 function incompleteness(reply) {
   if (axClean(reply)) return null;
   const ax = reply.ax, cut = axCoverageTruncated(ax) ? 'the reply was cut short' : null;
   const excluded = (ax.coverage?.excluded ?? []).map((x) => (x.frame != null ? 'a frame is not read' : String(x.reason ?? x.root).split(/[;:]/)[0]));
-  return [reply.spanned && 'the screen changed during the read', cut, ...new Set(excluded)].filter(Boolean).join('; ') || 'its coverage is incomplete';
+  return [reply.spanned && 'the screen changed during the read', cut, ...axCoverageGaps(ax, reply.spanned), ...new Set(excluded)].filter(Boolean).join('; ') || 'its coverage is incomplete';
 }
 
 /** What verify reports of one `tree --ax` reply at `screen`, in check's shape: `{ screen, source, findings, accepted,
@@ -52,7 +52,7 @@ function incompleteness(reply) {
 export function axRead(reply, screen, accept = []) {
   const ax = reply?.ax;
   if (!ax || ax.unavailable) return { screen, note: `unavailable: ${ax?.reason ?? 'no reply'}` };
-  const runtime = ax.coverage?.excluded?.find((x) => x.root === 'process');
+  const runtime = ax.source === 'uikit' && ax.coverage?.excluded?.find((x) => x.root === 'process');
   if (runtime) return { screen, note: runtime.reason };
   const found = (ax.findings ?? []).filter((f) => KINDS.has(f.kind)).map((f) => ({ ...f, node: who(f), line: axLine(f) }));
   const taken = found.map((f) => acceptOf(accept, f)), incomplete = incompleteness(reply);

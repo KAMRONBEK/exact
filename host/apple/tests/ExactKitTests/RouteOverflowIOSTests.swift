@@ -5,7 +5,9 @@ import XCTest
 @testable import ExactNavigation
 
 final class RouteOverflowIOSTests: XCTestCase {
-    func testScaledRouteKeepsItsOriginalBorderAndExtendsEachAxis() throws {
+    /// A scaled route counts where it is drawn on each axis, its laid-out box
+    /// no more, as Chromium's document counts a transformed root.
+    func testAScaledRouteCountsWhereItIsDrawnOnEachAxis() throws {
         #if os(macOS)
         _ = NSApplication.shared
         #endif
@@ -22,8 +24,8 @@ final class RouteOverflowIOSTests: XCTestCase {
         let reach = route.documentOverflow(in: p.root)
         XCTAssertEqual(reach.minX, -100, accuracy: 0.01)
         XCTAssertEqual(reach.maxX, 200, accuracy: 0.01)
-        XCTAssertEqual(reach.minY, 0, accuracy: 0.01)
-        XCTAssertEqual(reach.maxY, 100, accuracy: 0.01)
+        XCTAssertEqual(reach.minY, 25, accuracy: 0.01)
+        XCTAssertEqual(reach.maxY, 75, accuracy: 0.01)
     }
 
     private var window: UIWindow?
@@ -99,9 +101,10 @@ final class RouteOverflowIOSTests: XCTestCase {
         waitFor("keyboard avoidance reaches the route") { p.keyboardInset > 100 }
         settle(session)
         let home = try named("route-home")
-        if case .size(let height) = p.owners.told[home.id]?.block.height {
-            XCTAssertLessThan(height, view.bounds.height - 100)
-        } else { XCTFail("the route has a keyboard-sized native block") }
+        // The route's owner is told the keys, and its content root ends at their top (LLP 1123 D3, D7)
+        waitFor("the route's owner is told the keys") { p.owners.toldUpdates[home.id]?.keyboard.shown != nil }
+        settle(session)
+        XCTAssertLessThan(home.bounds.height, view.bounds.height - 100, "the route ends at the keys' top")
         let body = try named("body-home")
         XCTAssertGreaterThan(body.convert(body.bounds, to: home).maxY, home.bounds.height)
         XCTAssertEqual(warnings(session), 1, "the keyboard must not journal overflow")

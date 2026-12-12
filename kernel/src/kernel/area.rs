@@ -1,18 +1,59 @@
-//! The area a box observes and takes (LLP 1123 D9): the space it lies in,
+//! The area a box observes and takes (LLP 1123 D9, D13): the space it lies in,
 //! the band its holder gives that space, and what of the band and of its
-//! ancestors' reservations reaches it past the scrollers above it. A
-//! scroller that passes the area on an edge carries what reaches its
+//! ancestors' reservations reaches it past the scrollers above it. A scroller
+//! that passes the area on an edge by D4 ignore carries what reaches its
 //! scrollport there to its content's edge, where its scrollable overflow
 //! reaches at offset zero (`scroll_extent::scroll_ranges`): so a box at the
 //! content's end observes it, as UIKit gives the views in a scroll view's one
 //! content view, and a box at the port's end with content after it does not.
-//! The readers' solve (`observe.rs`), what boxes that ignore take
-//! (`ignore.rs`) and native targets (`targets.rs`) measure in it.
+//! For reach, extension, and nested scroller terms (`Pass::Drawable`), a
+//! reached scroller also passes the incoming area across an axis it does not
+//! scroll on up to its reached scrollport edge (D13). The readers' solve
+//! (`observe.rs`), what boxes that ignore take (`ignore.rs`), native targets
+//! (`targets.rs`), and scroll terms (`scroll_terms.rs`) all share this walk.
 use super::block::reservation;
 use super::ignore;
 use super::Kernel;
 use crate::arena::NodeArena;
+use crate::generated::StyleProps;
 use crate::{Overflow, StyleId};
+
+/// Which area [`walk`] computes for a box: the area it observes for layout
+/// (D9: a scroller passes an edge only by D4 ignore), or the area it may draw
+/// into for reach, extension, and nested scroller terms (D13: a reached
+/// scroller also passes a non-scrolling axis up to its reached scrollport).
+#[derive(Clone, Copy)]
+pub(super) enum Pass<'a> {
+    Observed,
+    Drawable(&'a Kernel),
+}
+
+/// The area reaching a box on each edge, top right bottom left (D9, D13, D14).
+pub(super) struct Reached {
+    /// Outer and inner sides of the incoming area from the space's edges.
+    pub(super) sides: [[f32; 2]; 4],
+    /// Whether an ancestor's reservations or bars lie in the area on each edge.
+    pub(super) reserving: [bool; 4],
+    /// Whether the space's band reaches the box past the scrollers above it.
+    pub(super) band_reaches: [bool; 4],
+    /// Whether a scroller above passed the edge by D4 ignore (carrying a depth that replaces live
+    /// `band` in D14's `occupied`, an explicit 0 included).
+    pub(super) carried: [bool; 4],
+    /// Whether every reservation on each edge stacked non-negatively onto the incoming band without
+    /// detaching, reducing it, using a `region` bar, or adding to the owner root's own controller
+    /// writes, so the host can evaluate `live_band + extra` across live native bar animations.
+    pub(super) band_relative: [bool; 4],
+    /// Whether the queried bar slot's reservation lies in the area (D12).
+    pub(super) held: bool,
+    /// Whether, on each edge, an ancestor laid out since the area's inner side was set there lies
+    /// across that side ([`Track::span`]): a box at that side lies below what the ancestor lays
+    /// out in the area, not against the area, so it does not meet the area there (D13).
+    pub(super) spanned: [bool; 4],
+    /// Ancestor reach stops computed along the same walk when `Pass::Drawable`
+    /// crossed at least one ancestor scroller; `None` lets reach compute stops
+    /// lazily only where an edge would reach past the box.
+    pub(super) stops: Option<([f32; 4], [bool; 4])>,
+}
 
 /// The depth an edge `at` in from the space's edge observes of an area
 /// whose sides lie `outer` and `inner` in: at least 0, at most the area's
@@ -46,8 +87,8 @@ pub(super) fn area_reserving(
     space: &Space,
     band: [f32; 4],
 ) -> ([[f32; 2]; 4], [bool; 4]) {
-    let (sides, reserved, _) = area_holding(arena, slot, space, band, None);
-    (sides, reserved)
+    let r = walk(arena, slot, space, band, None, Pass::Observed);
+    (r.sides, r.reserving)
 }
 
 /// A bar's slot whose reservation D12 asks after: its parent, its edge, its depth, and how far in
@@ -60,148 +101,439 @@ pub(super) struct BarSlot {
     pub(super) inner: f32,
 }
 
-/// [`area_reserving`], with whether the reservation of the bar's slot `bar` lies in the area on
-/// its edge: it has depth, no scroller between its parent and `slot` takes the area there, and
-/// each nearer reservation joins the area without ending it short of the slot's inner side (D12).
-pub(super) fn area_holding(
-    arena: &NodeArena,
-    slot: u32,
-    space: &Space,
-    band: [f32; 4],
-    bar: Option<BarSlot>,
-) -> ([[f32; 2]; 4], [bool; 4], bool) {
-    let from = |open: [bool; 4]| -> [[f32; 2]; 4] {
-        std::array::from_fn(|e| [0.0, if open[e] { band[e] } else { 0.0 }])
-    };
-    if arena.reserving.is_empty() && arena.observations.bars.styled.is_empty() {
-        return (open_area(arena, slot, space, band), [false; 4], false);
+/// Per-pass safe-area state carried down the ancestor walk: which incoming band edges remain open,
+/// the unsafe-area interval on each edge, whether an ancestor reservation sits on each edge,
+/// whether a D4-passing scroller above carried each edge, whether reservations on each edge
+/// remain purely additive on top of the live band, and whether an ancestor lies across the
+/// area's inner side on each edge.
+#[derive(Clone, Copy)]
+struct Track {
+    open: [bool; 4],
+    sides: [[f32; 2]; 4],
+    reserving: [bool; 4],
+    carried: [bool; 4],
+    band_relative: [bool; 4],
+    spanned: [bool; 4],
+}
+
+impl Track {
+    fn new(band: [f32; 4]) -> Self {
+        Self {
+            open: [true; 4],
+            sides: std::array::from_fn(|e| [0.0, band[e]]),
+            reserving: [false; 4],
+            carried: [false; 4],
+            band_relative: [true; 4],
+            spanned: [false; 4],
+        }
     }
-    let mut steps = Vec::new();
-    let mut open = [true; 4];
-    let mut above = (space.root != Some(slot))
-        .then(|| arena.parent(slot))
-        .flatten();
-    // What each box reserves this round, which `check_reservations` resolved
-    let (observations, tolerance) = (&arena.observations, tolerance(arena));
-    let mut via = slot;
-    while let Some(s) = above {
-        let r =
-            (observations.held_reservation(s)).unwrap_or_else(|| reservation::reserved(arena, s));
-        // On its bars' edges a scroller's inset clears all that lies outside its innermost slot,
-        // its bars and its own reservations included, so its content observes none of it there;
-        // one of its bars lies on the incoming side of its cutoff, observing the earlier ones
-        // (D12, D9)
-        let cuts = takes_from(arena, s, via);
-        let barred = match cuts {
-            true => super::bar::edges(arena, s),
-            false => [false; 4],
-        };
-        let bars = super::bar::reserved(arena, s, Some(via));
-        let at: [bool; 4] = std::array::from_fn(|e| open[e] && !barred[e]);
-        via = s;
-        // Push its carry before its own reservations, which lie inside its cutoff: the steps are
-        // taken in reverse, so they join the area before it carries the area to its content
-        if cuts {
-            open = scrolled(arena, s, space, band, open);
-            if open.contains(&true) {
-                steps.push(Step::Carry(s, open));
-            }
-        }
-        if r.is_some() || bars != [0.0; 4] {
-            steps.push(Step::Reserve(s, r.unwrap_or_default(), bars, at));
-        }
-        if cuts && !open.contains(&true) {
-            break;
-        }
-        above = (space.root != Some(s)).then(|| arena.parent(s)).flatten();
+
+    fn cut(&mut self, e: usize) {
+        self.open[e] = false;
+        self.sides[e] = [0.0, 0.0];
+        self.reserving[e] = false;
+        self.carried[e] = false;
+        self.band_relative[e] = false;
+        self.spanned[e] = false;
     }
-    let (mut sides, mut reserved, mut held) = (from(open), [false; 4], false);
-    for step in steps.into_iter().rev() {
-        let (s, r, bars, open) = match step {
-            Step::Carry(s, at) => {
-                carry(arena, s, space, &mut sides, at);
-                continue;
-            }
-            Step::Reserve(s, r, bars, at) => (s, r, bars, at),
-        };
-        let edges = match space.owner == Some(s) {
+
+    fn copy_edge(&mut self, e: usize, other: &Self) {
+        self.open[e] = other.open[e];
+        self.sides[e] = other.sides[e];
+        self.reserving[e] = other.reserving[e];
+        self.carried[e] = other.carried[e];
+        self.band_relative[e] = other.band_relative[e];
+        self.spanned[e] = other.spanned[e];
+    }
+
+    /// Note an ancestor whose border box lies `edges` in from the edges of a space `size` wide
+    /// and high, on each edge where the area has depth but those it set itself (`set`: its own
+    /// reservation, carry or cut, which hold nothing it lays out). It lies across the area's inner
+    /// side where its near edge is more than `tolerance` outside that side and its far edge
+    /// reaches it within `tolerance`: what it lays out in the area puts a box at that side, as a
+    /// page that covers a title bar holds its header in the bar and its list below it. An
+    /// ancestor whose near edge is the inner side, as an owner's root the host lays out in its
+    /// content root, lies against the area instead, and one that ends short of it lies inside it.
+    fn span(&mut self, edges: [f32; 4], size: (f32, f32), tolerance: f32, set: [bool; 4]) {
+        for e in (0..4).filter(|&e| !set[e] && self.sides[e][1] > self.sides[e][0]) {
+            let extent = if e % 2 == 0 { size.1 } else { size.0 };
+            let inner = self.sides[e][1] - tolerance;
+            self.spanned[e] |= edges[e] < inner && extent - edges[(e + 2) % 4] >= inner;
+        }
+    }
+
+    /// Apply ancestor `ctx.slot`'s reservations and bar slots to this track (D9, D11, D12),
+    /// returning the edges whose area they set.
+    fn apply_reservation(
+        &mut self,
+        ctx: &ReservationCtx<'_>,
+        bar: Option<BarSlot>,
+        held: &mut bool,
+    ) -> [bool; 4] {
+        let mut set = [false; 4];
+        let is_owner = ctx.space.owner == Some(ctx.slot);
+        let edges = match is_owner {
             true => [0.0; 4],
-            false => space.padding_edges(arena, s),
+            false => ctx.space.padding_edges(ctx.arena, ctx.slot),
         };
-        let observed: [f32; 4] = std::array::from_fn(|e| depth(sides[e], edges[e]));
+        let observed: [f32; 4] = std::array::from_fn(|e| depth(self.sides[e], edges[e]));
         // The keyboard an owner's root clears is no part of the container
         // region, so only the padding stacked on it reaches past it (D9)
-        let cover = match space.owner == Some(s) {
-            true => super::keyboard::cover(arena, s),
+        let cover = match is_owner {
+            true => super::keyboard::cover(ctx.arena, ctx.slot),
             false => [0.0; 4],
         };
-        let cover = std::array::from_fn(|e| if r.padding[e] > 0.0 { cover[e] } else { 0.0 });
-        let inside = r.inside_covered(observed, cover);
+        let cover = std::array::from_fn(|e| {
+            if ctx.reserved.padding[e] > 0.0 {
+                cover[e]
+            } else {
+                0.0
+            }
+        });
+        let inside = ctx.reserved.inside_covered(observed, cover);
         // The slots begin where the engine places them, inside the box's border:
         // at an owner's root's border edge, past what its host clears and where its
         // own placement puts it (D3), and on an edge it takes past what it would
         // clear there; past another box's unsafe area there (`bar::lay_out`)
-        let slots = match space.owner == Some(s) {
+        let slots = match is_owner {
             true => {
-                let (edge, border) = (space.edges(arena, s), border(arena, s));
-                let past = arena.blocks.bar_slots(s);
+                let (edge, border) = (
+                    ctx.space.edges(ctx.arena, ctx.slot),
+                    border(ctx.arena, ctx.slot),
+                );
+                let past = ctx.arena.blocks.bar_slots(ctx.slot);
                 std::array::from_fn(|e| edge[e] + border[e].max(past[e]))
             }
             false => inside,
         };
         for e in 0..4 {
-            if open[e] && (r.added[e] != 0.0 || r.padding[e] != 0.0 || bars[e] != 0.0) {
-                // A padding edge at or past the area's inner side joins it, and one short of
-                // it starts an area apart, which holds nothing of what lay outside
-                let joins = edges[e] <= sides[e][1] + tolerance;
+            let has_own = ctx.reserved.added[e] != 0.0 || ctx.reserved.padding[e] != 0.0;
+            let has_bar = ctx.bars[e] != 0.0;
+            if ctx.open[e] && (has_own || has_bar) {
+                // A padding edge that meets the area joins it, and one short of it, or below
+                // what an ancestor lays out in it, starts an area apart, which holds nothing of
+                // what lay outside
+                let joins = meets(self.sides[e], self.spanned[e], edges[e], ctx.tolerance);
                 let outer = match joins {
-                    true => sides[e][0].min(edges[e]),
+                    true => self.sides[e][0].min(edges[e]),
                     false => edges[e],
                 };
-                let inner = match bars[e] != 0.0 {
-                    true => inside[e].max(slots[e] + bars[e]),
+                let inner = match has_bar {
+                    true => inside[e].max(slots[e] + ctx.bars[e]),
                     false => inside[e],
                 };
-                sides[e] = [outer, edges[e] + inner];
-                reserved[e] = true;
+                self.sides[e] = [outer, edges[e] + inner];
+                self.reserving[e] = true;
+                self.spanned[e] = false;
+                set[e] = true;
+                if !joins {
+                    self.carried[e] = false;
+                }
+                if !joins
+                    || ctx.reserved.added[e] < 0.0
+                    || (is_owner && has_own)
+                    || (has_bar
+                        && super::bar::has_region_bar(ctx.arena, ctx.slot, e, Some(ctx.via)))
+                {
+                    self.band_relative[e] = false;
+                }
                 if let Some(b) = bar.filter(|b| b.edge == e) {
-                    let kept = match s == b.parent {
+                    let kept = match ctx.slot == b.parent {
                         true => b.depth > 0.0,
-                        false => held && joins,
+                        false => *held && joins,
                     };
-                    held = kept && sides[e][1] >= b.inner - tolerance;
+                    *held = kept && self.sides[e][1] >= b.inner - ctx.tolerance;
                 }
             }
         }
+        set
     }
-    (sides, reserved, held)
 }
 
-/// A step of the area on the way down to a box: an ancestor's reservations and bars, on the edges
-/// they reach it, or a scroller carrying the area to its content on the edges it passes.
-enum Step {
-    Reserve(u32, reservation::Reserved, [f32; 4], [bool; 4]),
-    Carry(u32, [bool; 4]),
+/// Shared ancestor reservation inputs for [`Track::apply_reservation`].
+struct ReservationCtx<'a> {
+    arena: &'a NodeArena,
+    slot: u32,
+    via: u32,
+    space: &'a Space,
+    reserved: reservation::Reserved,
+    bars: [f32; 4],
+    open: [bool; 4],
+    tolerance: f32,
 }
 
-/// The area that reaches `slot` past the scrollers above it with no reservation or bar among its
-/// ancestors: the band, carried by each scroller that passes it to its content's edge.
-fn open_area(arena: &NodeArena, slot: u32, space: &Space, band: [f32; 4]) -> [[f32; 2]; 4] {
-    let (open, carriers) = passing_above(arena, slot, space, band);
-    let mut sides = std::array::from_fn(|e| [0.0, if open[e] { band[e] } else { 0.0 }]);
-    for (s, at) in carriers.into_iter().rev() {
-        carry(arena, s, space, &mut sides, at);
+/// Walk `slot`'s ancestors once to compute the incoming area, `band_reaches`,
+/// reservation provenance (`bar`), and, under [`Pass::Drawable`], reach stops
+/// across ancestor scrollers (D9, D11, D12, D13).
+pub(super) fn walk(
+    arena: &NodeArena,
+    slot: u32,
+    space: &Space,
+    band: [f32; 4],
+    bar: Option<BarSlot>,
+    pass: Pass<'_>,
+) -> Reached {
+    let may_reserve = !arena.reserving.is_empty() || !arena.observations.bars.styled.is_empty();
+    let mut has_scroller = false;
+    let mut has_reserving = false;
+    let mut inline = [(0u32, 0u32); 16];
+    let mut inline_len = 0usize;
+    let mut overflow = Vec::new();
+    if space.root != Some(slot) {
+        let (mut at, mut via) = (arena.parent(slot), slot);
+        while let Some(s) = at {
+            if inline_len < inline.len() {
+                inline[inline_len] = (s, via);
+                inline_len += 1;
+            } else {
+                overflow.push((s, via));
+            }
+            if takes_from(arena, s, via) {
+                has_scroller = true;
+            }
+            if may_reserve
+                && (arena.reserving.contains(s)
+                    || arena
+                        .observations
+                        .held_reservation(s)
+                        .is_some_and(|r| r.is_some())
+                    || (!arena.observations.bars.styled.is_empty()
+                        && super::bar::has_bars(arena, s)))
+            {
+                has_reserving = true;
+            }
+            if space.root == Some(s) {
+                break;
+            }
+            (at, via) = (arena.parent(s), s);
+        }
     }
-    sides
+    let tolerance = tolerance(arena);
+    if !has_scroller && !has_reserving {
+        let mut track = Track::new(band);
+        for &(s, _) in inline[..inline_len].iter().chain(&overflow) {
+            track.span(space.edges(arena, s), space.size, tolerance, [false; 4]);
+        }
+        return Reached {
+            sides: track.sides,
+            reserving: [false; 4],
+            band_reaches: [true; 4],
+            carried: [false; 4],
+            band_relative: [true; 4],
+            held: false,
+            spanned: track.spanned,
+            stops: None,
+        };
+    }
+
+    let drawable = match pass {
+        Pass::Drawable(kernel) if has_scroller => Some(kernel),
+        _ => None,
+    };
+    let track_stops = drawable.is_some();
+    let mut draw = Track::new(band);
+    let mut held = false;
+    // Under `Pass::Drawable`, keep D9's observed incoming state separate from drawable reach so a
+    // cross-axis pass from an outer scroller can never make a deeper scroller's D4 pass succeed on
+    // an edge D9 closed (D9, D13).
+    let mut obs = draw;
+    let mut limit = if track_stops {
+        space
+            .owner
+            .map_or([0.0; 4], |root| super::block::root_offset(arena, root))
+    } else {
+        [0.0; 4]
+    };
+    let mut stopped = [false; 4];
+
+    let ancestors = overflow
+        .into_iter()
+        .rev()
+        .chain(inline[..inline_len].iter().copied().rev());
+    for (s, via) in ancestors {
+        let r = if has_reserving {
+            arena
+                .observations
+                .held_reservation(s)
+                .unwrap_or_else(|| reservation::effective_reserved(arena, s))
+        } else {
+            None
+        };
+        let bars = if has_reserving && !arena.observations.bars.styled.is_empty() {
+            super::bar::reserved(arena, s, Some(via))
+        } else {
+            [0.0; 4]
+        };
+
+        if takes_from(arena, s, via) {
+            let barred = super::bar::edges(arena, s);
+            let d4 = if track_stops {
+                passed_from(arena, s, space, &obs.sides, obs.reserving)
+            } else {
+                passed_from(arena, s, space, &draw.sides, draw.reserving)
+            };
+            let padding = if track_stops {
+                space.padding_edges(arena, s)
+            } else {
+                [0.0; 4]
+            };
+            let (cross, s_reach, s_past) = if let Some(kernel) = drawable {
+                cross_pass(
+                    kernel,
+                    s,
+                    space,
+                    band,
+                    &draw,
+                    &obs.sides,
+                    barred,
+                    d4,
+                    padding,
+                    (limit, stopped),
+                )
+            } else {
+                ([false; 4], [0.0; 4], [0.0; 4])
+            };
+            for e in 0..4 {
+                if cross[e] {
+                    limit[e] = limit[e].max((padding[e] - s_reach[e]).max(0.0));
+                    if s_past[e] == 0.0 {
+                        stopped[e] = true;
+                    }
+                } else if d4[e] {
+                    if track_stops {
+                        draw.copy_edge(e, &obs);
+                        limit[e] = limit[e].max(padding[e]);
+                        stopped[e] = true;
+                    }
+                    draw.carried[e] = true;
+                    draw.band_relative[e] = false;
+                } else {
+                    draw.cut(e);
+                    if bar.is_some_and(|b| b.edge == e) {
+                        held = false;
+                    }
+                    if track_stops {
+                        limit[e] = limit[e].max(padding[e]);
+                        stopped[e] = true;
+                    }
+                }
+                if track_stops {
+                    if d4[e] {
+                        obs.carried[e] = true;
+                        obs.band_relative[e] = false;
+                    } else {
+                        obs.cut(e);
+                    }
+                }
+            }
+            let mut set = [false; 4];
+            if r.is_some() || bars != [0.0; 4] {
+                let ctx = ReservationCtx {
+                    arena,
+                    slot: s,
+                    via,
+                    space,
+                    reserved: r.unwrap_or_default(),
+                    bars,
+                    open: barred.map(|b| !b),
+                    tolerance,
+                };
+                set = draw.apply_reservation(&ctx, bar, &mut held);
+                if track_stops {
+                    let mut ignored_held = false;
+                    obs.apply_reservation(&ctx, None, &mut ignored_held);
+                }
+            }
+            let carry_drawable = std::array::from_fn(|e| d4[e] && !cross[e]);
+            if carry_drawable.contains(&true) {
+                carry(arena, s, space, &mut draw, carry_drawable);
+            }
+            if track_stops && d4.contains(&true) {
+                carry(arena, s, space, &mut obs, d4);
+            }
+            // The area `s` passes across an axis it does not scroll is the one `s` may lie across;
+            // on every other edge it cut or carried the area, and `obs` passes nothing across
+            let set = std::array::from_fn(|e| set[e] || !cross[e]);
+            draw.span(space.edges(arena, s), space.size, tolerance, set);
+        } else {
+            let (mut set, mut obs_set) = ([false; 4], [false; 4]);
+            if r.is_some() || bars != [0.0; 4] {
+                let ctx = ReservationCtx {
+                    arena,
+                    slot: s,
+                    via,
+                    space,
+                    reserved: r.unwrap_or_default(),
+                    bars,
+                    open: [true; 4],
+                    tolerance,
+                };
+                set = draw.apply_reservation(&ctx, bar, &mut held);
+                if track_stops {
+                    let mut ignored_held = false;
+                    obs_set = obs.apply_reservation(&ctx, None, &mut ignored_held);
+                }
+            }
+            let edges = space.edges(arena, s);
+            draw.span(edges, space.size, tolerance, set);
+            obs.span(edges, space.size, tolerance, obs_set);
+            if track_stops {
+                apply_stop(arena, s, space, &mut limit, &mut stopped);
+            }
+        }
+    }
+
+    Reached {
+        sides: draw.sides,
+        reserving: draw.reserving,
+        band_reaches: draw.open,
+        carried: draw.carried,
+        band_relative: draw.band_relative,
+        held,
+        spanned: draw.spanned,
+        stops: track_stops.then_some((limit, stopped)),
+    }
 }
 
-/// Carry the area `sides` that reaches the scroller `slot` to its content on the edges `at` it
-/// passes (D9): as deep as its scrollport's edge observes it there, from its content's edge.
-fn carry(arena: &NodeArena, slot: u32, space: &Space, sides: &mut [[f32; 2]; 4], at: [bool; 4]) {
+/// Whether a box whose edge lies `edge` in from the space's edge meets the area whose sides lie
+/// `sides` in on that edge (D13): its edge lies inside the area, or at its inner side where no
+/// ancestor lies across that side (`spanned`, [`Track::span`]), within half a device pixel.
+pub(super) fn meets(sides: [f32; 2], spanned: bool, edge: f32, tolerance: f32) -> bool {
+    edge <= sides[1] + tolerance && !(spanned && edge >= sides[1] - tolerance)
+}
+
+/// Apply an owner's scrolling root's own reservations to `sides` and `reserving`:
+/// a controller's view lies under its own additional insets and safe-area padding,
+/// so a scrolling root reaches past them. Returns which edges were marked.
+pub(super) fn owner_root_reserving(
+    arena: &NodeArena,
+    slot: u32,
+    space: &Space,
+    sides: &mut [[f32; 2]; 4],
+    reserving: &mut [bool; 4],
+) -> [bool; 4] {
+    let mut roots = [false; 4];
+    if space.owner == Some(slot) && scroll_view(arena, slot) {
+        let offset = super::block::root_offset(arena, slot);
+        let cleared = arena.blocks.cleared(slot);
+        let clear: [f32; 4] = std::array::from_fn(|e| offset[e] + cleared[e]);
+        if let Some(r) = reservation::effective_reserved(arena, slot) {
+            for e in (0..4).filter(|&e| r.added[e] != 0.0 || r.padding[e] != 0.0) {
+                (sides[e], reserving[e], roots[e]) = ([0.0, clear[e]], true, true);
+            }
+        }
+    }
+    roots
+}
+
+/// Carry the area that reaches the scroller `slot` to its content on the edges `at` it passes
+/// (D9): as deep as its scrollport's edge observes it there, from its content's edge.
+fn carry(arena: &NodeArena, slot: u32, space: &Space, track: &mut Track, at: [bool; 4]) {
     let carried = carried(arena, slot, space);
     for e in (0..4).filter(|&e| at[e]) {
         let [edge, content] = carried[e];
-        sides[e] = [content, content + depth(sides[e], edge)];
+        track.sides[e] = [content, content + depth(track.sides[e], edge)];
+        track.spanned[e] = false;
     }
 }
 
@@ -266,6 +598,17 @@ impl Space {
         let ((width, height), f) = (self.size, arena.frame(slot));
         let (x, y) = (f.x + self.origin.0, f.y + self.origin.1);
         [y, width - x - f.width, height - y - f.height, x]
+    }
+
+    /// [`Self::edges`] where `slot`'s parent placed it, subtracting any D4 ignore outset already
+    /// applied to its frame (`ignore::Taken::frame`).
+    pub(super) fn placed_edges(&self, arena: &NodeArena, slot: u32) -> [f32; 4] {
+        let [top, right, bottom, left] = self.edges(arena, slot);
+        let [x, y, width, height] = arena
+            .observations
+            .taken(slot)
+            .map_or([0.0; 4], |t| t.frame());
+        [top - y, right + x + width, bottom + y + height, left - x]
     }
 
     /// How far in from this space's edge `e` the inner side of a bar's slot lies, its rectangle
@@ -391,74 +734,27 @@ pub(crate) fn holds(arena: &NodeArena, slot: u32) -> Option<Holder> {
     arena.blocks.holds(slot).then_some(Holder::TopLayer(slot))
 }
 
-/// The edges, top right bottom left, on which the band reaches `slot` past
-/// every scroller between it and its layout's root: a scroller takes the
-/// band that reaches it on each edge it does not ignore (D14, D4).
-pub(super) fn open_edges(arena: &NodeArena, slot: u32, space: &Space, band: [f32; 4]) -> [bool; 4] {
-    passing_above(arena, slot, space, band).0
-}
-
-/// [`open_edges`], with the scrollers that pass the band to `slot`, nearest first, and the edges
-/// each passes it on.
-fn passing_above(
-    arena: &NodeArena,
-    slot: u32,
-    space: &Space,
-    band: [f32; 4],
-) -> ([bool; 4], Vec<(u32, [bool; 4])>) {
-    let (mut open, mut carriers) = ([true; 4], Vec::new());
-    if space.root == Some(slot) {
-        return (open, carriers);
-    }
-    let (mut at, mut via) = (arena.parent(slot), slot);
-    while let Some(s) = at {
-        if takes_from(arena, s, via) {
-            open = scrolled(arena, s, space, band, open);
-            if !open.contains(&true) {
-                break;
-            }
-            carriers.push((s, open));
-        }
-        if space.root == Some(s) {
-            break;
-        }
-        (at, via) = (arena.parent(s), s);
-    }
-    (open, carriers)
-}
-
 /// Whether `slot` is a scroller that takes the area from its child `via`: `via` is in its
 /// scrolling content, not one of its bars, which lie on its scrollport (D12).
 pub(super) fn takes_from(arena: &NodeArena, slot: u32, via: u32) -> bool {
     scroll_view(arena, slot) && super::bar::edge(arena, via).is_none()
 }
 
-/// `open` less the edges the scroller `slot` takes the area on (D9).
-pub(super) fn scrolled(
+/// The D4 edges on which the scroller `slot` passes the incoming observed area (`sides`,
+/// `reserving`) to its content: edges it ignores (or a transparent navigation bar's own unreserved
+/// top band), with no own bar on that edge, where its border edge meets or lies inside the
+/// incoming area within half a device pixel (D4, D9, D12).
+fn passed_from(
     arena: &NodeArena,
     slot: u32,
     space: &Space,
-    band: [f32; 4],
-    open: [bool; 4],
+    sides: &[[f32; 2]; 4],
+    reserving: [bool; 4],
 ) -> [bool; 4] {
-    let passes = passed(arena, slot, space, band);
-    std::array::from_fn(|e| open[e] && passes[e])
-}
-
-/// The edges on which the scroller `slot` passes the area to its content:
-/// those it ignores where its box reaches the area that reaches it, so that
-/// what scrolls past an edge clear of the area does not reach it, and that
-/// it has no bars on, since its inset clears all that lies outside its
-/// innermost slot there (D12).
-pub(super) fn passed(arena: &NodeArena, slot: u32, space: &Space, band: [f32; 4]) -> [bool; 4] {
     let mut ignored = ignore::edges(arena, slot, crate::generated::SafeAreaIgnore::Container);
     let transparent = space
         .owner
         .is_some_and(|o| super::block::transparent_bar(arena, o));
-    if !ignored.contains(&true) && !transparent {
-        return [false; 4];
-    }
-    let (sides, reserving) = area_reserving(arena, slot, space, band);
     // Only pass the transparent bar's own unreserved top band through to scrolling content, never
     // an ancestor bar or safe-area reservation that the scroller must clear itself.
     if transparent && !reserving[0] {
@@ -473,6 +769,303 @@ pub(super) fn passed(arena: &NodeArena, slot: u32, space: &Space, band: [f32; 4]
         super::bar::edges(arena, slot),
     );
     std::array::from_fn(|e| ignored[e] && !barred[e] && edges[e] <= sides[e][1] + tolerance)
+}
+
+/// The edges on which the scroller `slot` passes its observed incoming area to its content by D4
+/// ignore (D9, `observe::check_scrollers`).
+pub(super) fn passed(arena: &NodeArena, slot: u32, space: &Space, band: [f32; 4]) -> [bool; 4] {
+    let ignored = ignore::edges(arena, slot, crate::generated::SafeAreaIgnore::Container);
+    let transparent = space
+        .owner
+        .is_some_and(|o| super::block::transparent_bar(arena, o));
+    if !ignored.contains(&true) && !transparent {
+        return [false; 4];
+    }
+    let r = walk(arena, slot, space, band, None, Pass::Observed);
+    passed_from(arena, slot, space, &r.sides, r.reserving)
+}
+
+/// The D13 cross-axis edges on which reached scroller `slot` passes the incoming area unchanged
+/// up to its reached scrollport (`padding - reach`), together with `slot`'s own reach and session
+/// margin reach. An edge passes when not already passed by a non-empty D4 carry (an empty D4
+/// interval coexists with a session-margin reach), `slot` has no own bar, border, or classic
+/// scrollbar gutter there, is not drawn through a transform/filter/clip-path/mask, reaches into
+/// the area there, and its settled D14 insets along that axis keep resting content aligned with
+/// layout without introducing travel (or authored `-exact-scroll-content-inset`). Ineligible edges
+/// reject before measuring overflow.
+#[allow(clippy::too_many_arguments)]
+fn cross_pass(
+    kernel: &Kernel,
+    slot: u32,
+    space: &Space,
+    band: [f32; 4],
+    draw: &Track,
+    obs_sides: &[[f32; 2]; 4],
+    barred: [bool; 4],
+    d4: [bool; 4],
+    padding: [f32; 4],
+    stops: ([f32; 4], [bool; 4]),
+) -> ([bool; 4], [f32; 4], [f32; 4]) {
+    let arena = &kernel.arena;
+    let (terms, s_past) = super::scroll_terms::build_terms(
+        kernel,
+        slot,
+        space,
+        band,
+        draw.sides,
+        draw.reserving,
+        draw.open,
+        draw.carried,
+        draw.band_relative,
+        draw.spanned,
+        Some(stops),
+    );
+    let s_reach = terms.reach;
+    if drawn_through(arena.style(slot)) {
+        return ([false; 4], s_reach, s_past);
+    }
+    let border = border(arena, slot);
+    let port = space.port_edges(arena, slot);
+    let tolerance = tolerance(arena);
+    let [v_gutter, h_gutter] = arena.inset(slot).map_or([0.0; 2], |i| i.scrollbar);
+    // Stop on any edge a classic scrollbar gutter can occupy: the scrollport's own gutter edge
+    // (right in LTR, left in RTL, bottom for horizontal), plus right whenever a vertical gutter
+    // exists because AppKit keeps its vertical scroller on the right even in RTL.
+    let eligible: [bool; 4] = std::array::from_fn(|e| {
+        let d4_blocks = d4[e] && obs_sides[e][1] > obs_sides[e][0];
+        let gutter = port[e] > padding[e] + tolerance
+            || match e {
+                1 => v_gutter > tolerance,
+                2 => h_gutter > tolerance,
+                _ => false,
+            };
+        !d4_blocks && !barred[e] && border[e] == 0.0 && !gutter && s_reach[e] > 0.0
+    });
+    if !eligible.contains(&true) {
+        return ([false; 4], s_reach, s_past);
+    }
+    let authored = authored_scroll_insets(arena, slot);
+    let pass_x = (eligible[1] || eligible[3])
+        && axis_allows_cross_pass(
+            kernel, slot, space, band, true, &terms, &authored, tolerance,
+        );
+    let pass_y = (eligible[0] || eligible[2])
+        && axis_allows_cross_pass(
+            kernel, slot, space, band, false, &terms, &authored, tolerance,
+        );
+    let cross = std::array::from_fn(|e| eligible[e] && if e % 2 == 1 { pass_x } else { pass_y });
+    (cross, s_reach, s_past)
+}
+
+/// Whether vertical scroller `slot` clears horizontal side bands in its content's layout
+/// (`ScrollTerms::cross_axis_x`) instead of via horizontal `contentInset` and
+/// `contentOffset.x = -L`, so hosts let UIKit propagate side safe areas straight through to
+/// nested horizontal strips. Judged whether or not a side band is present (`s_reach[e] > 0`), so a
+/// scroller whose reach covers the bands over it keeps the mode as a fold or a turn adds or
+/// removes them; one a band covers past its reach takes it only while no band covers it. Content
+/// that flows from the right keeps the insets: an iOS strip in it would take the left band as its
+/// safe area and read its place from it, so a fold that takes the band away before the host lays
+/// the strip out would move the strip off its start (`QUEUE.md`).
+pub(super) fn cross_axis_x_eligible(
+    kernel: &Kernel,
+    slot: u32,
+    space: &Space,
+    band: [f32; 4],
+    terms: &super::scroll_terms::ScrollTerms,
+    own: &[Option<f32>; 4],
+) -> bool {
+    let arena = &kernel.arena;
+    let s = arena.style(slot);
+    if drawn_through(s)
+        || !scroll_axes(arena, slot).1
+        || arena.content_reversed(slot)[0]
+        || s.rare.scroll_inset_adjustment == crate::generated::ScrollInsetAdjustment::Always
+        || s.mask.has(StyleId::MinZoom)
+        || s.mask.has(StyleId::MaxZoom)
+        || arena.observations.scroll_max(kernel, slot, true) > 0.5
+    {
+        return false;
+    }
+    let border = border(arena, slot);
+    if border[1] != 0.0 || border[3] != 0.0 {
+        return false;
+    }
+    let barred = super::bar::edges(arena, slot);
+    if barred[1] || barred[3] || own[1].is_some() || own[3].is_some() {
+        return false;
+    }
+    let port = space.port_edges(arena, slot);
+    let padding = space.padding_edges(arena, slot);
+    let tolerance = tolerance(arena);
+    let [v_gutter, _] = arena.inset(slot).map_or([0.0; 2], |i| i.scrollbar);
+    if port[1] > padding[1] + tolerance || port[3] > padding[3] + tolerance || v_gutter > tolerance
+    {
+        return false;
+    }
+    let authored = authored_scroll_insets(arena, slot);
+    if !axis_allows_cross_pass(kernel, slot, space, band, true, terms, &authored, tolerance) {
+        return false;
+    }
+    // Reject if the trailing side's settled inset exceeds its reach (`e = 3` is already checked by
+    // `diff_lead` in `axis_allows_cross_pass`), which would clip content laid out wider than the port.
+    let edges = space.edges(arena, slot);
+    settled_container_inset(terms, band, edges, 1).max(terms.keyboard[1])
+        <= terms.reach[1] + tolerance
+}
+
+/// Settled container inset on edge `e` (top/right/bottom/left): explicit reservation or carried
+/// band, else the live band clipped past `edges[e] - terms.reach[e]`.
+fn settled_container_inset(
+    terms: &super::scroll_terms::ScrollTerms,
+    band: [f32; 4],
+    edges: [f32; 4],
+    e: usize,
+) -> f32 {
+    if !terms.container[e] {
+        return 0.0;
+    }
+    let live = if terms.band_reaches[e] {
+        depth([0.0, band[e]], edges[e] - terms.reach[e])
+    } else {
+        0.0
+    };
+    terms.reserved[e]
+        .or(terms.carried[e])
+        .unwrap_or(live)
+        .max(0.0)
+}
+
+/// Update reach stop limits for non-scrolling ancestor `slot`: clips on an edge's axis, has a
+/// border on that edge, or is drawn through a transform, filter, clip path, or mask (D13).
+pub(super) fn apply_stop(
+    arena: &NodeArena,
+    slot: u32,
+    space: &Space,
+    limit: &mut [f32; 4],
+    stopped: &mut [bool; 4],
+) {
+    let whole = drawn_through(arena.style(slot));
+    let (x, y) = overflow(arena, slot);
+    let (clips_x, clips_y) = (x != Overflow::Visible, y != Overflow::Visible);
+    let border = border(arena, slot);
+    let stop: [bool; 4] = std::array::from_fn(|e| {
+        whole || border[e] > 0.0 || if e % 2 == 0 { clips_y } else { clips_x }
+    });
+    if stop.contains(&true) {
+        let padding = space.padding_edges(arena, slot);
+        for e in (0..4).filter(|&e| stop[e]) {
+            limit[e] = limit[e].max(padding[e]);
+            stopped[e] = true;
+        }
+    }
+}
+
+/// Whether `style` draws its box through a transform, a translation, a scale, a rotation, a press
+/// scale or translation, a perspective, a filter, a backdrop filter, a clip path or a mask (D13).
+pub(super) fn drawn_through(style: &StyleProps) -> bool {
+    let m = &style.mask;
+    (m.has(StyleId::Transform) && !style.transform.0.is_empty())
+        || m.has(StyleId::Translate)
+        || m.has(StyleId::Scale)
+        || m.has(StyleId::Rotate)
+        || (m.has(StyleId::PressScale) && style.press_scale != 1.0)
+        || m.has(StyleId::PressTranslate)
+        || (m.has(StyleId::Perspective) && style.perspective > 0.0)
+        || (m.has(StyleId::Filter) && !style.filter.is_none())
+        || (m.has(StyleId::BackdropFilter) && !style.backdrop_filter.is_none())
+        || (m.has(StyleId::ClipPath) && style.rare.clip_path != crate::clip::ClipPath::default())
+        || (m.has(StyleId::MaskImage)
+            && style.rare.mask_image != crate::gradient::BackgroundImage::default())
+}
+
+/// Whether scroller `slot` may cross-pass along axis `x` (`true` = horizontal, `false` =
+/// vertical): its authored overflow on that axis is neither `scroll` nor `auto` (counting a
+/// default-scrolling box's unset block axis as authored `auto`), neither edge on that axis has a
+/// non-zero authored `-exact-scroll-content-inset`, its settled D14 inset on the resting origin
+/// edge equals its reach (keeping resting content aligned with layout on both `hidden` and paired
+/// `auto` axes), and if CSS Overflow 3 §3.1 pairs the axis to effective `auto`, total settled
+/// travel (`scroll_max` plus any net inset excess over reach) stays at zero.
+#[allow(clippy::too_many_arguments)]
+fn axis_allows_cross_pass(
+    kernel: &Kernel,
+    slot: u32,
+    space: &Space,
+    band: [f32; 4],
+    x: bool,
+    terms: &super::scroll_terms::ScrollTerms,
+    authored: &[f32; 4],
+    tolerance: f32,
+) -> bool {
+    let arena = &kernel.arena;
+    let s = arena.style(slot);
+    let authored_scrolls = if x {
+        s.mask.has(StyleId::OverflowX) && matches!(s.overflow_x, Overflow::Auto | Overflow::Scroll)
+    } else {
+        (s.mask.has(StyleId::OverflowY)
+            && matches!(s.overflow_y, Overflow::Auto | Overflow::Scroll))
+            || (!s.mask.has(StyleId::OverflowY) && arena.node_type(slot).scrolls_by_default())
+    };
+    if authored_scrolls {
+        return false;
+    }
+    let (lead, trail) = if x { (3, 1) } else { (0, 2) };
+    if authored[lead] != 0.0 || authored[trail] != 0.0 {
+        return false;
+    }
+    let edges = space.edges(arena, slot);
+    let settled_inset = |e: usize| -> f32 {
+        authored[e] + settled_container_inset(terms, band, edges, e).max(terms.keyboard[e])
+    };
+    let diff_lead = settled_inset(lead) - terms.reach[lead];
+    let diff_trail = settled_inset(trail) - terms.reach[trail];
+    if diff_lead.abs() > tolerance {
+        return false;
+    }
+    if arena.content_reversed(slot)[usize::from(!x)] && diff_trail.abs() > tolerance {
+        return false;
+    }
+    let (sx, sy) = scroll_axes(arena, slot);
+    if if x { sx } else { sy } {
+        let overflow = arena.observations.scroll_max(kernel, slot, x);
+        if overflow > 0.5 || overflow + f64::from(diff_lead) + f64::from(diff_trail) > 0.5 {
+            return false;
+        }
+    }
+    true
+}
+
+/// `slot`'s authored `-exact-scroll-content-inset` lengths, top right bottom left (0 where unset).
+fn authored_scroll_insets(arena: &NodeArena, slot: u32) -> [f32; 4] {
+    let s = arena.style(slot);
+    let rows = [
+        (
+            StyleId::ScrollContentInsetTop,
+            &s.rare.scroll_content_inset_top,
+        ),
+        (
+            StyleId::ScrollContentInsetRight,
+            &s.rare.scroll_content_inset_right,
+        ),
+        (
+            StyleId::ScrollContentInsetBottom,
+            &s.rare.scroll_content_inset_bottom,
+        ),
+        (
+            StyleId::ScrollContentInsetLeft,
+            &s.rare.scroll_content_inset_left,
+        ),
+    ];
+    if !rows.iter().any(|(id, _)| s.mask.has(*id)) {
+        return [0.0; 4];
+    }
+    let env = super::owner::env_for(arena, slot, s);
+    rows.map(|(id, dim)| {
+        if s.mask.has(id) {
+            dim.at_basis(&env, 0.0)
+        } else {
+            0.0
+        }
+    })
 }
 
 /// D9's tolerance: half a device pixel at the display scale, within which an edge meets the area,

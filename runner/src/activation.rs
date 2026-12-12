@@ -10,7 +10,9 @@ use exact_plan::{BindingKind, EventKind, Opcode, Plan, Stdlib};
 /// The handlers the capture script replays once the runtime has adopted
 /// the page (`host/web-js/capture.js`): a press, a change, typing, and a
 /// link, which navigates natively. A page with any other handler runs its
-/// runtime at once.
+/// runtime at once. That includes `focus`: the script replays the focus's
+/// last arrival, but a field the reader focuses and leaves untouched wakes
+/// no runtime, so its handler would wait for the reader's next act.
 pub const REPLAYED: [EventKind; 4] = [
     EventKind::Press,
     EventKind::Change,
@@ -62,9 +64,9 @@ pub fn runtime_kept(plan: &Plan) -> bool {
         source.starts_with("exact") && !WAITS.contains(&source)
     });
     let mut shortcut_cap = false;
-    plan.each_code(&mut |body| {
+    plan.each_shared(&mut |body| {
         shortcut_cap = shortcut_cap
-            || crate::vm::instructions(plan.read_code(plan.code(body)).0)
+            || crate::vm::instructions(plan.read_code(plan.shared(body)).0)
                 .flatten()
                 .any(|i| i.op == Opcode::Call && i.args[0] == Stdlib::FormatShortcut as u64);
     });

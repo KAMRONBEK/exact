@@ -59,9 +59,12 @@ fn a_template_names_only_the_hosts_names_and_an_inset_override_reads_no_segment(
         "{}",
         e.message
     );
-    // An inset override reads none, since no report of the owner's segments reaches it
+    // `--exact-*` host names cannot be declared by an app (LLP 1123 D10)
     let body = "column --exact-safe-area-inset-top=\"var(--exact-viewport-segment-left-1-0, 4px)\"";
-    let (id, message) = refused("", body).expect("an override");
-    assert_eq!(id, "lower-attr-value");
-    assert!(message.contains("reads no owner segment"), "{message}");
+    let (id, message) = refused("", body).expect("a host name");
+    assert_eq!(id, "lower-host-name-declared");
+    assert!(
+        message.contains("var(--exact-safe-area-inset-top)"),
+        "{message}"
+    );
 }

@@ -97,7 +97,7 @@ extension NodeView {
         while let view = next {
             if let node = view as? NodeView,
                node.hasOwnContextMenu || point.map({ node.inlineContextTarget(at: node.convert($0, from: self)) != nil }) == true { return node }
-            next = presenter.listenerParent(of: view)
+            next = presenter.groupedLists?.logicalParent(of: view) ?? presenter.listenerParent(of: view)
         }
         return nil
     }
@@ -145,7 +145,7 @@ extension NodeView {
         return url
     }
 
-    func deliverContext(at point: CGPoint, inline inlineID: UInt32? = nil) {
+    package func deliverContext(at point: CGPoint, inline inlineID: UInt32? = nil) {
         guard let presenter else { return }
         if let inlineID {
             guard presenter.textHost(inlineID) === self, !presenter.inlineInert(inlineID) else { return }
@@ -157,7 +157,7 @@ extension NodeView {
         let box = run.flatMap { inlineRects($0).first } ?? contentBox()
         let client = presenter.client(convert(point, to: nil))
         let sample = PointerSample(x: Double(point.x - box.minX), y: Double(point.y - box.minY), buttons: 1, pressure: 0.5, type: "touch", id: 2,
-                                   clientX: Double(client.x), clientY: Double(client.y))
+                                   clientX: Double(client.x), clientY: Double(client.y), isPrimary: false)
         presenter.contextmenu(target, line: sample.line)
     }
 }

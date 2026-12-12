@@ -40,7 +40,7 @@ pub(super) fn shorthand_changed(
         return;
     }
     let rows = StyleMask::of(StyleId::FontWeight).union(StyleMask::of(StyleId::LineHeight));
-    style_changed(arena, layout, slot, rows, receipt);
+    style_changed(arena, layout, slot, rows, touched, receipt);
     propagate_inherited(arena, layout, slot, rows, touched, receipt);
 }
 

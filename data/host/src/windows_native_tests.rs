@@ -116,6 +116,34 @@ fn quoted_native_requests_use_the_existing_worker_without_app_storage() {
         .unwrap(),
         json!({"base64":"b25lIHR3bw=="})
     );
+    assert_eq!(
+        run(
+            &mut host,
+            storage::request("fs.readRange", json!({"path":path,"position":4,"length":3}))
+        )
+        .unwrap(),
+        json!({"base64":"dHdv"})
+    );
+    assert_eq!(
+        run(
+            &mut host,
+            storage::request(
+                "fs.readRange",
+                json!({"path":files.path("admitted/missing-dir/file"),"position":0,"length":12_582_901})
+            )
+        )
+        .unwrap_err(),
+        "storage result exceeds its byte limit"
+    );
+    let dir_err = run(
+        &mut host,
+        storage::request(
+            "fs.readRange",
+            json!({"path":files.path("admitted"),"position":0,"length":0}),
+        ),
+    )
+    .unwrap_err();
+    assert!(dir_err.ends_with("(filesystem code EISDIR)"), "{dir_err}");
     let copy = files.path("admitted/copied");
     run(
         &mut host,

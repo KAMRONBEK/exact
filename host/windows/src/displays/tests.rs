@@ -60,8 +60,9 @@ fn capture_pairs_physical_rectangles_with_the_display_lists_geometry() {
                 captures.iter().map(|(s, _)| s.clone()).collect::<Vec<_>>(),
                 screens(&monitors, None, client).screens
             );
-            for (screen, physical) in captures {
-                let monitor = monitors.iter().find(|m| m.rect == physical).unwrap();
+            for (screen, monitor) in captures {
+                assert!(monitors.contains(&monitor));
+                let physical = monitor.rect;
                 assert_eq!(screen.scale, f64::from(monitor.scale));
                 if let Some(client) = client {
                     let rect = screen.client.unwrap();
@@ -261,11 +262,19 @@ fn call(p: &mut exact_painted::Presenter<()>, body: Json) -> Json {
     rx.try_recv().unwrap_or_default()
 }
 
+struct ClearDisplays;
+impl Drop for ClearDisplays {
+    fn drop(&mut self) {
+        exact_painted::desktop::clear_displays();
+    }
+}
+
 /// LLP 1178 D6, expo/exact#726: a run with no window (an agent's session, a
 /// screenshot) that binds the package reports the buffer it paints as its
 /// one display, as the Linux host's does, and never the agent's fixture.
 #[test]
 fn a_run_with_no_window_reports_its_buffer_as_the_one_display() {
+    let _clear = ClearDisplays;
     install_headless();
     let plan = contract::compile("component App\n  view\n    text \"Hi\"\n")
         .unwrap()
@@ -309,6 +318,482 @@ fn a_run_with_no_window_reports_its_buffer_as_the_one_display() {
     // No pointer is drawn until the drive places one.
     let at = call(&mut p, ask("send", "getPointerPosition"));
     assert_eq!(at["error"], "NotSupportedError", "{at}");
+}
+
+/// In a headless run with both `@exact/window-management` and
+/// `@exact/screen-capture` bound, `captureScreens` resolves `screen` against
+/// the same painted buffer that supplied `currentScreen` and reads its pixels.
+#[test]
+fn headless_bound_capture_matches_get_screen_details_and_reads_painted_pixels() {
+    let _clear = ClearDisplays;
+    install_headless();
+    let plan = contract::compile(
+        "component App\n  view\n    box background-color=\"#0000ff\" width=800 height=600\n      box background-color=\"#ff0000\" margin-left=10 margin-top=20 width=100 height=50\n",
+    )
+    .unwrap()
+    .encode();
+    let (mut p, _) = exact_painted::Presenter::boot_with(
+        &plan,
+        (),
+        (800., 600.),
+        1.25,
+        Default::default(),
+        exact_painted::presenter::PainterChoice::Cpu,
+    )
+    .unwrap();
+    p.serve_packages(vec![
+        Entry::of::<window_management::WindowManagement>("window-management"),
+        Entry::of::<crate::screen_capture::ScreenCapture>("screen-capture"),
+    ]);
+    let send = |p: &mut exact_painted::Presenter<()>, body: Json| -> Json {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let reply = exact_runner::Reply::new(move |outcome| {
+            if let exact_runner::Outcome::Response(r) = outcome {
+                let _ = tx.send(serde_json::from_slice(&r.body).unwrap_or_default());
+            }
+        });
+        let handler = p.host().runner().native_slot().handler().unwrap();
+        handler(body.to_string().into_bytes(), reply);
+        p.run_commands(|| ());
+        rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap()
+    };
+    assert_eq!(
+        send(
+            &mut p,
+            json!({"extension": "screen-capture", "source": "screenRecordingStatus", "args": {}}),
+        ),
+        json!({"available": true, "state": "granted"})
+    );
+    let details = send(
+        &mut p,
+        json!({"extension": "window-management", "source": "getScreenDetails", "args": {}}),
+    );
+    let current = details["currentScreen"].clone();
+    let folder = format!("exact-win-headless-{}", std::process::id());
+    let root = exact_painted::picker::roots()[2].clone();
+    struct Clean(std::path::PathBuf);
+    impl Drop for Clean {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+    let _clean = Clean(root.join(&folder));
+    let decode = |capture: &Json| -> (u32, u32, Vec<u8>) {
+        let rel = capture["path"]
+            .as_str()
+            .unwrap()
+            .strip_prefix("app:/tmp/")
+            .unwrap();
+        let file = std::fs::File::open(root.join(rel)).unwrap();
+        let mut reader = png::Decoder::new(std::io::BufReader::new(file))
+            .read_info()
+            .unwrap();
+        let mut buf = vec![0; reader.output_buffer_size().unwrap()];
+        let info = reader.next_frame(&mut buf).unwrap();
+        buf.truncate(info.buffer_size());
+        (info.width, info.height, buf)
+    };
+    let pixel = |img: &(u32, u32, Vec<u8>), x: u32, y: u32| -> [u8; 3] {
+        let i = ((y * img.0 + x) * 4) as usize;
+        [img.2[i], img.2[i + 1], img.2[i + 2]]
+    };
+    let physical_calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let stub_calls = physical_calls.clone();
+    let _physical = crate::screen_capture::with_test_physical_capture(move |_| {
+        stub_calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Ok(vec![exact_painted::screen_capture::Display {
+            screen: json!({
+                "left": 0., "top": 0., "width": 16., "height": 12.,
+                "availLeft": 0., "availTop": 0., "availWidth": 16., "availHeight": 12.,
+                "devicePixelRatio": 1., "isPrimary": true, "isInternal": false,
+                "label": "PhysicalStub", "clientRect": null
+            }),
+            frame: None,
+            point: None,
+            width: 16,
+            height: 12,
+            read: Box::new(|| Ok([0u8, 255, 0, 255].repeat(16 * 12))),
+        }])
+    });
+
+    // Full named capture matches `currentScreen` (800x600 @ 1.25 -> 1000x750)
+    // and carries the painted blue background and red inner box.
+    let full = send(
+        &mut p,
+        json!({
+            "extension": "screen-capture",
+            "send": "captureScreens",
+            "args": {"directory": format!("app:/tmp/{folder}"), "screen": current}
+        }),
+    );
+    assert!(full.get("error").is_none(), "{full}");
+    let shot = &full["captures"][0];
+    assert_eq!(
+        (shot["width"].as_u64(), shot["height"].as_u64()),
+        (Some(1000), Some(750))
+    );
+    let png = decode(shot);
+    assert_eq!((png.0, png.1), (1000, 750));
+    assert_eq!(pixel(&png, 2, 2), [0, 0, 255]);
+    assert_eq!(pixel(&png, 30, 40), [255, 0, 0]);
+
+    // Cropped region in CSS pixels selects the red box (100x50 @ 1.25 -> 125x63)
+    // and maps an optional desktop point into crop-relative physical pixels.
+    let cropped = send(
+        &mut p,
+        json!({
+            "extension": "screen-capture",
+            "send": "captureScreens",
+            "args": {
+                "directory": format!("app:/tmp/{folder}"),
+                "screen": current,
+                "rect": {"x": 10, "y": 20, "width": 100, "height": 50},
+                "point": {"x": 20, "y": 30}
+            }
+        }),
+    );
+    assert!(cropped.get("error").is_none(), "{cropped}");
+    let region = &cropped["captures"][0];
+    assert_eq!(
+        (region["width"].as_u64(), region["height"].as_u64()),
+        (Some(125), Some(63))
+    );
+    assert_eq!(
+        region["point"],
+        json!({"x": 12.0, "y": 12.5}),
+        "crop origin is (13, 25), point (20, 30) @ 1.25 is (25, 37.5)"
+    );
+    let crop_png = decode(region);
+    assert_eq!((crop_png.0, crop_png.1), (125, 63));
+    assert_eq!(pixel(&crop_png, 12, 12), [255, 0, 0]);
+
+    // Placing the headless pointer on the box draws the pointer arrow only with `cursor: "always"`.
+    p.set_pointer(Some((20., 30.)));
+    let with_cursor = send(
+        &mut p,
+        json!({
+            "extension": "screen-capture",
+            "send": "captureScreens",
+            "args": {
+                "directory": format!("app:/tmp/{folder}"),
+                "screen": current,
+                "rect": {"x": 10, "y": 20, "width": 100, "height": 50},
+                "cursor": "always"
+            }
+        }),
+    );
+    let cursor_png = decode(&with_cursor["captures"][0]);
+    // Interior of the painted pointer arrow near (20, 30) @ 1.25x relative to crop (13, 25):
+    // tip is at (12, 13); (14, 21) lies inside its white fill.
+    assert_eq!(pixel(&cursor_png, 14, 21), [255, 255, 255]);
+
+    // Without `cursor: "always"`, the pointer is omitted even while present.
+    let without_cursor = send(
+        &mut p,
+        json!({
+            "extension": "screen-capture",
+            "send": "captureScreens",
+            "args": {
+                "directory": format!("app:/tmp/{folder}"),
+                "screen": current,
+                "rect": {"x": 10, "y": 20, "width": 100, "height": 50},
+                "cursor": "never"
+            }
+        }),
+    );
+    let no_cursor_png = decode(&without_cursor["captures"][0]);
+    assert_eq!(pixel(&no_cursor_png, 14, 21), [255, 0, 0]);
+    // `cursor: "never"` restores the presenter's pointer for subsequent reads.
+    let at = send(
+        &mut p,
+        json!({"extension": "window-management", "send": "getPointerPosition", "args": {}}),
+    );
+    assert_eq!(
+        (at["screenX"].as_f64(), at["screenY"].as_f64()),
+        (Some(20.), Some(30.))
+    );
+
+    // A screen from a mismatched desktop size returns NotFoundError.
+    let mut wrong = current.clone();
+    wrong["width"] = json!(1920.);
+    let missing = send(
+        &mut p,
+        json!({
+            "extension": "screen-capture",
+            "send": "captureScreens",
+            "args": {"directory": format!("app:/tmp/{folder}"), "screen": wrong}
+        }),
+    );
+    assert_eq!(missing["error"], "NotFoundError", "{missing}");
+
+    // Overflowing finite `point` on a scaled headless display fails TypeError without publishing.
+    let overflow_dir = format!("{folder}-overflow");
+    let _clean_overflow = Clean(root.join(&overflow_dir));
+    let overflow = send(
+        &mut p,
+        json!({
+            "extension": "screen-capture",
+            "send": "captureScreens",
+            "args": {
+                "directory": format!("app:/tmp/{overflow_dir}"),
+                "screen": current,
+                "point": {"x": 1.5e308, "y": 0}
+            }
+        }),
+    );
+    assert_eq!(overflow["error"], "TypeError", "{overflow}");
+    assert!(!root.join(&overflow_dir).exists());
+
+    // Named headless captures never touch the physical desktop path.
+    assert_eq!(physical_calls.load(std::sync::atomic::Ordering::SeqCst), 0);
+
+    // Default all-display capture selects the physical-desktop path and returns its image.
+    let all = send(
+        &mut p,
+        json!({
+            "extension": "screen-capture",
+            "send": "captureScreens",
+            "args": {"directory": format!("app:/tmp/{folder}")}
+        }),
+    );
+    assert!(all.get("error").is_none(), "{all}");
+    assert_eq!(physical_calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+    assert_eq!(all["captures"][0]["screen"]["label"], "PhysicalStub");
+    let phys_png = decode(&all["captures"][0]);
+    assert_eq!((phys_png.0, phys_png.1), (16, 12));
+    assert_eq!(pixel(&phys_png, 0, 0), [0, 255, 0]);
+
+    // Invalid `getWindowAtPoint` arguments fail with TypeError through package dispatch.
+    let bad_pt = send(
+        &mut p,
+        json!({
+            "extension": "screen-capture",
+            "send": "getWindowAtPoint",
+            "args": {"x": "bad", "y": 0}
+        }),
+    );
+    assert_eq!(bad_pt["error"], "TypeError", "{bad_pt}");
+}
+
+#[test]
+fn headless_capture_rejects_failed_paint_and_preserves_unbound_desktop_path() {
+    let _clear = ClearDisplays;
+    install_headless();
+    let plan = contract::compile(
+        "component App\n  view\n    box background-color=\"#ff0000\" width=16385 height=2\n",
+    )
+    .unwrap()
+    .encode();
+    let folder = format!("exact-win-headless-fail-{}", std::process::id());
+    let root = exact_painted::picker::roots()[2].clone();
+    struct Clean(std::path::PathBuf);
+    impl Drop for Clean {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+    let _clean = Clean(root.join(&folder));
+    let send = |p: &mut exact_painted::Presenter<()>, body: Json| -> Json {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let reply = exact_runner::Reply::new(move |outcome| {
+            if let exact_runner::Outcome::Response(r) = outcome {
+                let _ = tx.send(serde_json::from_slice(&r.body).unwrap_or_default());
+            }
+        });
+        let handler = p.host().runner().native_slot().handler().unwrap();
+        handler(body.to_string().into_bytes(), reply);
+        p.run_commands(|| ());
+        rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap()
+    };
+
+    // 16385x2 headless viewport fails paint; capture returns EncodingError and writes no PNG.
+    let (mut p_fail, _) = exact_painted::Presenter::boot_with(
+        &plan,
+        (),
+        (16385., 2.),
+        1.,
+        Default::default(),
+        exact_painted::presenter::PainterChoice::Cpu,
+    )
+    .unwrap();
+    p_fail.serve_packages(vec![
+        Entry::of::<window_management::WindowManagement>("window-management"),
+        Entry::of::<crate::screen_capture::ScreenCapture>("screen-capture"),
+    ]);
+    let details = send(
+        &mut p_fail,
+        json!({"extension": "window-management", "source": "getScreenDetails", "args": {}}),
+    );
+    let failed = send(
+        &mut p_fail,
+        json!({
+            "extension": "screen-capture",
+            "send": "captureScreens",
+            "args": {
+                "directory": format!("app:/tmp/{folder}"),
+                "screen": details["currentScreen"],
+                "rect": {"x": 0, "y": 0, "width": 8, "height": 2}
+            }
+        }),
+    );
+    assert_eq!(failed["error"], "EncodingError", "{failed}");
+    assert!(!root.join(&folder).exists());
+
+    // Selection and pixel limits are validated before painting: an out-of-bounds
+    // rect returns TypeError, and crops exceeding 8192^2 pixels return
+    // QuotaExceededError without invoking the painter or writing a PNG.
+    let bad_rect = send(
+        &mut p_fail,
+        json!({
+            "extension": "screen-capture",
+            "send": "captureScreens",
+            "args": {
+                "directory": format!("app:/tmp/{folder}"),
+                "screen": details["currentScreen"],
+                "rect": {"x": -1, "y": 0, "width": 8, "height": 2}
+            }
+        }),
+    );
+    assert_eq!(bad_rect["error"], "TypeError", "{bad_rect}");
+
+    // 9000x9000 exceeds the 8192^2 pixel cap and is rejected before painting.
+    // 17000x4000 also exceeds tiny-skia's 16384-px width limit, proving the
+    // pre-paint pixel-limit check runs ahead of painting (otherwise painting
+    // would fail first with EncodingError).
+    for (w, h) in [(9000., 9000.), (17000., 4000.)] {
+        let (mut p_quota, _) = exact_painted::Presenter::boot_with(
+            &plan,
+            (),
+            (w, h),
+            1.,
+            Default::default(),
+            exact_painted::presenter::PainterChoice::Cpu,
+        )
+        .unwrap();
+        p_quota.serve_packages(vec![
+            Entry::of::<window_management::WindowManagement>("window-management"),
+            Entry::of::<crate::screen_capture::ScreenCapture>("screen-capture"),
+        ]);
+        let q_details = send(
+            &mut p_quota,
+            json!({"extension": "window-management", "source": "getScreenDetails", "args": {}}),
+        );
+        let quota = send(
+            &mut p_quota,
+            json!({
+                "extension": "screen-capture",
+                "send": "captureScreens",
+                "args": {
+                    "directory": format!("app:/tmp/{folder}"),
+                    "screen": q_details["currentScreen"]
+                }
+            }),
+        );
+        assert_eq!(quota["error"], "QuotaExceededError", "{w}x{h}: {quota}");
+        assert!(!root.join(&folder).exists());
+    }
+
+    // A 1x1 crop from a 12,000x12,000 headless display (576 MB > 512 MiB capture
+    // budget) fails QuotaExceededError before invoking the painter, at both 1x and 2x.
+    for (vw, vh, scale) in [(12000., 12000., 1.), (6000., 6000., 2.)] {
+        let (mut p_big, _) = exact_painted::Presenter::boot_with(
+            &plan,
+            (),
+            (vw, vh),
+            scale,
+            Default::default(),
+            exact_painted::presenter::PainterChoice::Cpu,
+        )
+        .unwrap();
+        p_big.serve_packages(vec![
+            Entry::of::<window_management::WindowManagement>("window-management"),
+            Entry::of::<crate::screen_capture::ScreenCapture>("screen-capture"),
+        ]);
+        let b_details = send(
+            &mut p_big,
+            json!({"extension": "window-management", "source": "getScreenDetails", "args": {}}),
+        );
+        let b_quota = send(
+            &mut p_big,
+            json!({
+                "extension": "screen-capture",
+                "send": "captureScreens",
+                "args": {
+                    "directory": format!("app:/tmp/{folder}"),
+                    "screen": b_details["currentScreen"],
+                    "rect": {"x": 0, "y": 0, "width": 1, "height": 1}
+                }
+            }),
+        );
+        assert_eq!(
+            b_quota["error"], "QuotaExceededError",
+            "{vw}x{vh}@{scale}: {b_quota}"
+        );
+        assert!(!root.join(&folder).exists());
+    }
+
+    // With only `screen-capture` bound (no `window-management`), default `captureScreens`
+    // selects the physical-desktop path and returns its pixels rather than the headless buffer.
+    let plan2 = contract::compile("component App\n  view\n    text \"Hi\"\n")
+        .unwrap()
+        .encode();
+    let (mut p_only, _) = exact_painted::Presenter::boot_with(
+        &plan2,
+        (),
+        (400., 300.),
+        1.,
+        Default::default(),
+        exact_painted::presenter::PainterChoice::Cpu,
+    )
+    .unwrap();
+    p_only.serve_packages(vec![Entry::of::<crate::screen_capture::ScreenCapture>(
+        "screen-capture",
+    )]);
+    let unbound_calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let stub_calls = unbound_calls.clone();
+    let _physical = crate::screen_capture::with_test_physical_capture(move |_| {
+        stub_calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Ok(vec![exact_painted::screen_capture::Display {
+            screen: json!({
+                "left": 0., "top": 0., "width": 16., "height": 12.,
+                "availLeft": 0., "availTop": 0., "availWidth": 16., "availHeight": 12.,
+                "devicePixelRatio": 1., "isPrimary": true, "isInternal": false,
+                "label": "PhysicalStub", "clientRect": null
+            }),
+            frame: None,
+            point: None,
+            width: 16,
+            height: 12,
+            read: Box::new(|| Ok([0u8, 255, 0, 255].repeat(16 * 12))),
+        }])
+    });
+    let default_call = send(
+        &mut p_only,
+        json!({
+            "extension": "screen-capture",
+            "send": "captureScreens",
+            "args": {"directory": format!("app:/tmp/{folder}")}
+        }),
+    );
+    assert!(default_call.get("error").is_none(), "{default_call}");
+    assert_eq!(unbound_calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+    assert_eq!(
+        default_call["captures"][0]["screen"]["label"],
+        "PhysicalStub"
+    );
+    let rel = default_call["captures"][0]["path"]
+        .as_str()
+        .unwrap()
+        .strip_prefix("app:/tmp/")
+        .unwrap();
+    let file = std::fs::File::open(root.join(rel)).unwrap();
+    let mut reader = png::Decoder::new(std::io::BufReader::new(file))
+        .read_info()
+        .unwrap();
+    let mut buf = vec![0; reader.output_buffer_size().unwrap()];
+    let info = reader.next_frame(&mut buf).unwrap();
+    assert_eq!((info.width, info.height), (16, 12));
+    assert_eq!(&buf[0..4], &[0, 255, 0, 255]);
 }
 
 /// `ScreenWinTestTwoDisplays1_5x1x`'s `ScreenToDIPPoints`.

@@ -81,7 +81,7 @@ pub(crate) struct IncomingLinks {
 }
 
 fn compat_inputs(compat: &str) -> serde_json::Value {
-    serde_json::from_str::<serde_json::Value>(compat)
+    crate::compat_json(compat)
         .ok()
         .and_then(|value| value.get("inputs").cloned())
         .unwrap_or_default()
@@ -214,11 +214,12 @@ fn has_explicit_locator(plan: Option<&str>, dev_plan: Option<&str>) -> bool {
     plan.is_some() || dev_plan.is_some()
 }
 
-/// Native services the shell links for its data modules and pictures.
+/// Native services the shell links for its data modules, pictures and capabilities.
 #[derive(Clone, Copy)]
 pub struct Services {
     pub(crate) start_executor: crate::executor::Start,
     pub(crate) open_images: fn(crate::image::Assets) -> crate::image::Images,
+    pub(crate) fold_accents: Option<exact_runner::AccentFold>,
     /// The shell marks the person's acts in its window ([`Presenter::person`]), so the session
     /// keeps the budget of geometry corrections from its boot (LLP 1123 D6).
     pub(crate) marked: bool,
@@ -231,6 +232,7 @@ impl Services {
         Self {
             start_executor,
             open_images: crate::image::Images::with_assets,
+            fold_accents: None,
             marked: false,
             shell: false,
         }
@@ -242,6 +244,19 @@ impl Services {
             open_images: crate::image::Images::local,
             ..Self::with_image_downloads(start_executor)
         }
+    }
+
+    /// Link `foldAccents` when this binary's compatibility inputs include it.
+    pub const fn with_fold_accents(mut self) -> Self {
+        self.fold_accents = Some(crate::fold_accents_bounded);
+        self
+    }
+
+    pub(crate) fn for_compat(mut self, compat: &str) -> Self {
+        if !crate::delivery::compat_links_fold_accents(compat) {
+            self.fold_accents = None;
+        }
+        self
     }
 
     /// These services, for a shell that runs each input the person makes in its window as their
@@ -323,8 +338,10 @@ pub struct Config {
     pub entry: Option<String>,
     /// The selected generation's complete, lazily verified asset roster.
     pub selected_assets: Option<AssetResolver>,
-    /// The selected generation's verified asset directory.
-    pub selected_dir: Option<std::path::PathBuf>,
+    /// Every name in the selected generation's signed asset index.
+    pub selected_names: Vec<String>,
+    /// The selected generation's verified asset directory ([`crate::delivery::Selection::dir`]).
+    pub selected_dir: Option<(std::path::PathBuf, crate::delivery::CopyAsset)>,
     /// Explicit development logic paired with the selected plan.
     pub module: Result<Option<crate::delivery::Module>, String>,
     /// The update store, opened before the boot it selects (`run`); the
@@ -453,8 +470,8 @@ impl Config {
     /// [`Config::from_env`] of a plan linked into the binary: booting it
     /// copies none of it (its data pool, a baked app's largest part, is
     /// read in place).
-    pub fn from_env_static(baked: &'static [u8], compat: &str) -> Config {
-        Self::from_env_lent::<true>(baked, Some(baked), compat, Services::default())
+    pub fn from_env_static(baked: &'static [u8], compat: &str, services: Services) -> Config {
+        Self::from_env_lent::<true>(baked, Some(baked), compat, services)
     }
 
     fn from_env_lent<const DEVELOPMENT: bool>(
@@ -578,6 +595,7 @@ impl Config {
             explicit,
             entry: None,
             selected_assets: None,
+            selected_names: Vec::new(),
             selected_dir: None,
             module: exact_plan
                 .as_deref()
@@ -609,6 +627,7 @@ impl Config {
                     &self.compat,
                 );
                 self.selected_assets = Some(prepared.assets);
+                self.selected_names = prepared.names;
                 self.selected_dir = prepared.dir;
             }
         }
@@ -756,7 +775,11 @@ pub(crate) fn boot_presenter_with_painter<D: DataSource + Default>(
     viewport: (f32, f32),
     painter: PainterBoot,
 ) -> Result<(Presenter<D>, Option<String>), String> {
-    boot_presenter_with_roster(config, viewport, painter, None)
+    #[cfg_attr(not(target_os = "linux"), allow(unused_mut))]
+    let (mut p, warning) = boot_presenter_with_roster(config, viewport, painter, None)?;
+    #[cfg(target_os = "linux")]
+    crate::web_engine::serve(&mut p, config);
+    Ok((p, warning))
 }
 
 pub(crate) fn boot_presenter_with_roster<D: DataSource + Default>(
@@ -789,7 +812,9 @@ pub(crate) fn boot_presenter_with_roster<D: DataSource + Default>(
     let (epoch_at_zero, utc_offset) = agent_time.unwrap_or_else(|| {
         let wall = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
         (
-            wall.map_or(0.0, |d| d.as_secs_f64() * 1000.0) - clock().unwrap_or(0.0),
+            (wall.map_or(0.0, |d| d.as_secs_f64() * 1000.0) - clock().unwrap_or(0.0))
+                .floor()
+                .max(0.0),
             crate::zone::local_offset_minutes(),
         )
     });
@@ -830,7 +855,12 @@ pub(crate) fn boot_presenter_with_roster<D: DataSource + Default>(
         }),
         place: Some(place.clone()),
         external_launch: config.launch_external && cold_share.is_none(),
-        module_target,
+        // No argument, intent or document named a location (LLP 1038 D5).
+        start: !config.launch_external
+            && config.launch_documents.is_empty()
+            && cold_share.is_none(),
+        module_target: Some(module_target),
+        boot_roster: true,
         bound_extensions,
         agent_extensions,
         ..cold_share.map_or(exact_runner::time::Launch::NONE, |(_, launch)| launch)
@@ -877,6 +907,10 @@ pub(crate) fn boot_presenter_with_roster<D: DataSource + Default>(
         (Some(_), Ok(module)) => crate::delivery::within_linked(
             &config.plan,
             module.as_ref().map(|m| m.receipt.as_str()),
+            config
+                .selected_assets
+                .as_ref()
+                .map(|assets| (assets, config.selected_names.as_slice())),
             &compat,
         )
         .map_err(crate::host::HostError::Unlinked),
@@ -958,6 +992,7 @@ pub(crate) fn boot_presenter_with_roster<D: DataSource + Default>(
             }
             config.entry = None;
             config.selected_assets = None;
+            config.selected_names.clear();
             config.selected_dir = None;
             let launch = exact_runner::time::Launch {
                 clock: clock(),
@@ -1131,6 +1166,12 @@ pub fn run_headless<D: DataSource + Default>(
     if config.agent {
         return crate::agent::serve(&mut p, boot_ms, error.as_deref());
     }
+    // A one-shot picture waits for its frames' pages, as for its pictures;
+    // where no engine shows them, their handlers hear why first.
+    #[cfg(target_os = "linux")]
+    p.wait_web_frames(Duration::from_secs(5));
+    #[cfg(not(target_os = "linux"))]
+    p.refuse_web_frames();
     let t_paint = Instant::now();
     let frame = p.frame();
     let paint_ms = t_paint.elapsed().as_secs_f64() * 1000.0;
@@ -1233,101 +1274,7 @@ pub fn run_headless<D: DataSource + Default>(
 mod boot_hold_tests;
 
 #[cfg(test)]
-mod scale_tests {
-    use super::{scale, window_mode, window_mode_from};
-
-    #[test]
-    fn production_ignores_unsigned_plans_and_development_servers() {
-        const CHILD: &str = "EXACT_PRODUCTION_ENV_TEST";
-        if std::env::var_os(CHILD).is_none() {
-            let output = std::process::Command::new(std::env::current_exe().unwrap())
-                .args([
-                    "--exact",
-                    "app::scale_tests::production_ignores_unsigned_plans_and_development_servers",
-                ])
-                .env(CHILD, "1")
-                .env("EXACT_PLAN", "/must-not-open")
-                .env("EXACT_DEV_PLAN", "https://127.0.0.1/must-not-fetch")
-                .env("EXACT_VNC", "1")
-                .env("EXACT_AGENT", "1")
-                .env("EXACT_AGENT_SHARE", "untrusted")
-                .env("EXACT_UPDATE_ORIGIN", "https://127.0.0.1/must-not-check")
-                .env("EXACT_UPDATE_DIR", "/must-not-open")
-                .output()
-                .unwrap();
-            assert!(
-                output.status.success(),
-                "{}",
-                String::from_utf8_lossy(&output.stderr)
-            );
-            return;
-        }
-        super::prepare_environment(r#"{"embedded":{"trust":"development"}}"#);
-        assert!(std::env::var_os("EXACT_PLAN").is_some());
-        super::prepare_environment(r#"{"embedded":{"trust":"production"}}"#);
-        for name in [
-            "EXACT_PLAN",
-            "EXACT_DEV_PLAN",
-            "EXACT_VNC",
-            "EXACT_AGENT",
-            "EXACT_AGENT_SHARE",
-            "EXACT_UPDATE_ORIGIN",
-            "EXACT_UPDATE_DIR",
-        ] {
-            assert!(std::env::var_os(name).is_none(), "{name}");
-        }
-
-        let path =
-            std::env::temp_dir().join(format!("exact-baked-plan-{}.plan", std::process::id()));
-        std::fs::write(&path, b"local").unwrap();
-        std::env::set_var("EXACT_PLAN", &path);
-        let development = r#"{"embedded":{"trust":"development"}}"#;
-        let baked = super::Config::from_bake::<false>(b"baked", development, Default::default());
-        let editable = super::Config::from_bake::<true>(b"baked", development, Default::default());
-        let production = super::Config::from_bake::<true>(
-            b"baked",
-            r#"{"embedded":{"trust":"production"}}"#,
-            Default::default(),
-        );
-        std::fs::remove_file(path).unwrap();
-        assert_eq!(baked.plan.as_ref(), b"baked");
-        assert_eq!(editable.plan.as_ref(), b"local");
-        assert_eq!(production.plan.as_ref(), b"baked");
-    }
-
-    #[test]
-    fn device_preparation_and_config_use_the_same_window_mode() {
-        for (key, value, expected) in [
-            ("", "", true),
-            ("EXACT_AGENT", "1", false),
-            ("EXACT_SMOKE", "1", false),
-            ("EXACT_SHOT", "out.png", false),
-            ("EXACT_DISPLAY", "headless", false),
-            ("EXACT_SHOT", "", true),
-            ("EXACT_AGENT", "0", true),
-            ("EXACT_SMOKE", "0", true),
-            ("EXACT_DISPLAY", "window", true),
-        ] {
-            assert_eq!(
-                window_mode_from(|k| (k == key).then(|| value.to_owned())),
-                expected,
-                "{key}={value}"
-            );
-        }
-        assert!(!window_mode(false, false, Some("out.png"), None));
-        assert!(window_mode(false, false, None, None));
-    }
-
-    #[test]
-    fn a_scale_no_frame_can_take_is_refused_for_one() {
-        assert_eq!(scale(None, (420., 860.)), 1.0);
-        assert_eq!(scale(Some("2".into()), (420., 860.)), 2.0);
-        assert_eq!(scale(Some("19".into()), (420., 860.)), 19.0);
-        for refused in ["1000", "20", "0", "-1", "abc", "NaN", "inf"] {
-            assert_eq!(scale(Some(refused.into()), (420., 860.)), 1.0, "{refused}");
-        }
-    }
-}
+mod scale_tests;
 
 #[cfg(test)]
 mod tests {

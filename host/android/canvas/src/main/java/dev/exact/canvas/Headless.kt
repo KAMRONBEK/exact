@@ -22,15 +22,26 @@ internal object Headless {
     fun session(context: Context, active: () -> Boolean = { true }, ready: (Boolean) -> Unit) {
         main.post {
             if (!active()) return@post ready(false)
-            if (!Exact.live) start(context.applicationContext)
+            val app = context.applicationContext
+            val wasLive = Exact.live
+            if (!wasLive) start(app)
             val owner = Exact.owner
             // owner=0: the host is an activity's, on the main thread.
             if (owner == null) ready(false)
             // Behind the boot, this one's or an activity's, and the data module's activation.
-            else owner.active { ok ->
-                val available = ok && active()
-                if (available) Extensions.firstFrame()
-                ready(available)
+            else {
+                if (wasLive) {
+                    val current = Exact.reader?.get()?.takeIf { it.nativeStarted } ?: app
+                    val device = Device.read(current)
+                    val pointer = Device.reportsFinePointer(current, device.tv)
+                    if (!PointerWatch.isCurrent(device)) owner.configure(device, pointer)
+                    else if (!agentCarried()) owner.finePointer(pointer)
+                }
+                owner.active { ok ->
+                    val available = ok && active()
+                    if (available) Extensions.firstFrame()
+                    ready(available)
+                }
             }
         }
     }
@@ -54,7 +65,9 @@ internal object Headless {
         HttpNetworkWatch.start(app)
         Extensions.bind(app)
         Setup.assets(app)
-        owner.configure(Device.read(app))
+        PointerWatch.start(app)
+        val device = Device.read(app)
+        owner.configure(device, Device.reportsFinePointer(app, device.tv))
         owner.colors(Palette.read(app))
         // The display's size stands for a window's: the activity that adopts the host tells its own.
         val metrics = app.resources.displayMetrics
@@ -70,6 +83,9 @@ internal object Headless {
 internal object Setup {
     var development: Boolean = false
         private set
+    /** Whether the app opted into `quiet_push_when_shown` (LLP 1133.004 §9 P5): its readers then learn the visit of
+     * each frame ([Native.visit]), and a push in front is not posted over the visit its tap opens ([PushLocation]). */
+    @Volatile var quietPush: Boolean = false
 
     /** Write exact2's environment as the application alone decides it. */
     fun environment(app: Context, intent: android.content.Intent? = null) {
@@ -80,6 +96,7 @@ internal object Setup {
         android.system.Os.setenv("TMPDIR", app.cacheDir.absolutePath, false)
         val meta = app.packageManager.getApplicationInfo(app.packageName, android.content.pm.PackageManager.GET_META_DATA).metaData
         development = meta?.getBoolean("dev.exact.development", false) == true
+        quietPush = meta?.getBoolean("dev.exact.quiet_push_when_shown", false) == true
         if (development) {
             DevLoop.atLaunch(app, intent)?.let { android.system.Os.setenv("EXACT_DEV_PLAN", it, true) }
         }

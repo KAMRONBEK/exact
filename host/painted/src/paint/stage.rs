@@ -543,7 +543,7 @@ impl Painter {
     }
 
     /// The crossing clip/ground rectangle for `node` in its border box's space: its full owner
-    /// block when `node` is a content owner under the owner layout so rounded crossings include
+    /// block when `node` is a content owner so rounded crossings include
     /// its D3 canvas bands, else `(0, 0, rect.2, rect.3)`.
     fn owner_extent(
         &self,
@@ -961,6 +961,8 @@ impl Painter {
                     pointer_hit: true,
                     visible: true,
                     masked: false,
+                    hit_slop: None,
+                    is_svg: false,
                     projective: None,
                     affine: Some((Transform::identity(), *rect)),
                     unpress: None,
@@ -1076,7 +1078,7 @@ impl Painter {
             .filter(|_| self.backend.name() == "tape")
     }
 
-    pub(super) fn record_layer(&mut self, draw: impl FnOnce(&mut Self)) -> Tape {
+    pub(crate) fn record_layer(&mut self, draw: impl FnOnce(&mut Self)) -> Tape {
         let recorder = Recorder::portable(&*self.backend);
         let real = std::mem::replace(&mut self.backend, Box::new(recorder.clone()));
         let boxless_native = self.boxless_native.take();
@@ -1291,7 +1293,7 @@ mod tests {
             roots: &kernel.roots(),
             hidden: &|_| false,
             presented: &|_| Presented::IDENTITY,
-            scaled_presented: &Default::default(),
+            transformed_presented: &Default::default(),
             paths: &|_| None,
             filters: &|_| None,
             clips: &|_| None,
@@ -1378,7 +1380,7 @@ mod tests {
             };
             let scene = Scene {
                 presented: &presented,
-                scaled_presented: &Default::default(),
+                transformed_presented: &Default::default(),
                 ..scene
             };
             painter.stage = Stage {

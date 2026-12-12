@@ -3,10 +3,10 @@ import UIKit
 import XCTest
 @testable import ExactKit
 
-/// LLP 1008 §9.1: under `interactive-widget="overlays-content"` a keyboard
-/// toolbar rides the keyboard by a transform, and the scroller that ends at
-/// its top keeps its content clear by a content inset, staying at its end;
-/// nothing is laid out again, and both come back when the keyboard goes.
+/// LLP 1008 §9.1, LLP 1123 D7: under `interactive-widget="overlays-content"` a keyboard toolbar rides the keyboard by a
+/// transform, never a relayout, by how far the keys' top lies above its laid-out bottom less its own bottom padding. The
+/// scroller ending on it takes the lift as the kernel's keyboard term, which D14's writer applies
+/// (`KeyboardToolbarOwnerIOSTests`, the kernel's `a_keyboard_toolbar_rides_the_keys_and_the_scroller_on_it_takes_its_lift`).
 final class KeyboardToolbarIOSTests: XCTestCase {
     private func fixture() -> (ExactSession, UIWindow) {
         let session = ExactApp.shared.makeSession(label: "keyboard-toolbar")
@@ -39,150 +39,37 @@ final class KeyboardToolbarIOSTests: XCTestCase {
         return (session, window)
     }
 
-    func testChangingPolicyReleasesTheToolbarLiftAndItsOwnedScrollInset() throws {
+    func testChangingPolicyReleasesTheToolbarLift() throws {
         let (session, window) = fixture()
         defer { window.isHidden = true; session.destroy() }
-        let p = session.presenter
-        let scroll = try XCTUnwrap(p.views[2]?.scroll), bar = try XCTUnwrap(p.views[3])
+        let p = session.presenter, bar = try XCTUnwrap(p.views[3])
         setKeyboard(p, top: 460)
         XCTAssertGreaterThan(bar.keyboardLift, 0)
-        XCTAssertGreaterThan(scroll.contentInset.bottom, 0)
         for policy in ["resizes-content", "resizes-visual"] {
             p.apply(wireBatch([["op": "props", "id": 1, "set": ["interactiveWidget": policy]]]))
             p.keyboardToolbars.ride(overlap: p.keyboardInset)
-            XCTAssertEqual(bar.keyboardLift, 0)
-            XCTAssertEqual(scroll.contentInset.bottom, 0)
-            XCTAssertEqual(scroll.verticalScrollIndicatorInsets.bottom, 0)
+            XCTAssertEqual(bar.keyboardLift, 0, policy)
+            XCTAssertEqual(bar.transform, .identity, policy)
         }
     }
 
-    func testAKeyboardToolbarRidesTheKeyboardAndItsScrollerInsetsInsteadOfARelayout() throws {
+    func testAKeyboardToolbarRidesTheKeyboardByATransformInsteadOfARelayout() throws {
         let (session, window) = fixture()
         defer { window.isHidden = true; session.destroy() }
         let p = session.presenter
         XCTAssertEqual(p.interactiveWidget, "overlays-content")
-        let transcript = try XCTUnwrap(p.views[2]?.scroll), bar = try XCTUnwrap(p.views[3])
-        let end = transcript.contentSize.height - transcript.bounds.height
-        transcript.contentOffset.y = end
+        let bar = try XCTUnwrap(p.views[3])
         let frames = (p.views[2]!.frame, bar.frame)
         // A keyboard whose top is 340 points above the window's bottom.
         setKeyboard(p, top: 460)
         XCTAssertEqual(p.keyboardInset, 340)
         XCTAssertEqual(bar.keyboardLift, 306, "the keyboard's overlap less the bar's own bottom padding")
         XCTAssertEqual(bar.transform.ty, -306, accuracy: 0.01, "a transform, not a frame")
-        XCTAssertEqual(transcript.contentInset.bottom, 306)
-        XCTAssertEqual(transcript.verticalScrollIndicatorInsets.bottom, 306)
-        XCTAssertEqual(transcript.contentOffset.y, end + 306, accuracy: 0.5, "at its end, it stays at its end")
         XCTAssertEqual(p.views[2]!.frame, frames.0, "nothing laid out again")
         XCTAssertEqual(bar.bounds.size, frames.1.size)
-        // Replacing the backend while the keyboard stays visible transfers
-        // the owned inset, rather than treating the old value as already set.
-        let owner = try XCTUnwrap(p.views[2])
-        owner.groupedOwner = true
-        owner.syncScroll()
-        let replacement = UIScrollView(frame: owner.bounds)
-        replacement.contentSize = CGSize(width: 400, height: 2000)
-        replacement.contentOffset.y = end
-        owner.addSubview(replacement)
-        owner.mountNativeScrollView(replacement)
-        XCTAssertEqual(replacement.contentInset.bottom, 306)
-        XCTAssertEqual(replacement.verticalScrollIndicatorInsets.bottom, 306)
-        XCTAssertEqual(replacement.contentOffset.y, end + 306, accuracy: 0.5)
-        XCTAssertEqual(transcript.contentInset.bottom, 0, "the old backend releases the owned inset")
-        XCTAssertEqual(transcript.verticalScrollIndicatorInsets.bottom, 0)
-        XCTAssertEqual(transcript.contentOffset.y, end, accuracy: 0.5)
-        // A backend replaced as the keyboard hides releases the old inset
-        // once, even though the new backend needs no inset at all.
-        replacement.removeFromSuperview()
-        let finalBackend = UIScrollView(frame: owner.bounds)
-        finalBackend.contentSize = replacement.contentSize
-        owner.addSubview(finalBackend)
-        owner.mountNativeScrollView(finalBackend)
         setKeyboard(p, top: nil)
-        XCTAssertEqual(finalBackend.contentInset.bottom, 0)
-        XCTAssertEqual(replacement.contentInset.bottom, 0)
-        XCTAssertEqual(replacement.contentOffset.y, end, accuracy: 0.5)
         XCTAssertEqual(bar.keyboardLift, 0)
         XCTAssertEqual(bar.transform, .identity)
-        XCTAssertEqual(transcript.contentInset.bottom, 0)
-        XCTAssertEqual(transcript.contentOffset.y, end, accuracy: 0.5)
-    }
-    func testABatchedReplacementKeepsAReadingPositionInsideKeyboardRoom() throws {
-        let (session, window) = fixture()
-        defer { window.isHidden = true; session.destroy() }
-        let p = session.presenter
-        let owner = try XCTUnwrap(p.views[2])
-        let previous = try XCTUnwrap(owner.scrollView)
-        setKeyboard(p, top: 460)
-        previous.contentOffset.y = 1500
-        let replacement = UIScrollView(frame: owner.bounds)
-        replacement.contentSize = previous.contentSize
-        p.onCommand = { _, _, _ in
-            owner.groupedOwner = true
-            owner.syncScroll()
-            owner.addSubview(replacement)
-            owner.mountNativeScrollView(replacement)
-        }
-        p.apply(wireBatch([["op": "command", "name": "replace-scroll", "args": []]]))
-        XCTAssertEqual(replacement.contentInset.bottom, 306)
-        XCTAssertEqual(replacement.contentOffset.y, 1500, accuracy: 0.5,
-                       "transfer after keyboard insets, without clamping to the uninset end")
-        XCTAssertEqual(previous.contentInset.bottom, 0)
-        p.onCommand = nil
-        p.apply(wireBatch([["op": "style", "id": 2, "style": ["overflow_y": "scroll", "display": "none"]]]))
-        XCTAssertEqual(replacement.contentInset.bottom, 0, "a hidden backend releases keyboard room")
-        p.apply(wireBatch([["op": "style", "id": 2, "style": ["overflow_y": "scroll"]]]))
-        XCTAssertEqual(replacement.contentInset.bottom, 306, "showing it adopts the still-visible keyboard")
-        XCTAssertEqual(replacement.contentOffset.y, 1500, accuracy: 0.5)
-        p.apply(wireBatch([]))
-        XCTAssertEqual(replacement.contentOffset.y, 1500, accuracy: 0.5)
-    }
-
-    func testAShortTranscriptRisesOnlyByWhatTheKeyboardCoversOfItsRows() throws {
-        let (session, window) = fixture()
-        defer { window.isHidden = true; session.destroy() }
-        let p = session.presenter
-        // a few messages: 500 points of rows in a 710-point port, shown from the start.
-        p.apply(wireBatch([
-            ["op": "content", "id": 2, "w": 400.0, "h": 500.0],
-            ["op": "frame", "id": 4, "x": 0.0, "y": 0.0, "w": 400.0, "h": 500.0]
-        ]))
-        let transcript = try XCTUnwrap(p.views[2]?.scroll)
-        XCTAssertEqual(transcript.contentSize.height, 710, "with no keyboard the content still fills the port")
-        XCTAssertEqual(transcript.contentOffset.y, 0)
-        setKeyboard(p, top: 460)
-        XCTAssertEqual(transcript.contentInset.bottom, 306)
-        XCTAssertEqual(transcript.contentSize.height, 500, accuracy: 0.5, "the keyboard's inset leaves the port")
-        XCTAssertEqual(transcript.contentOffset.y, 96, accuracy: 0.5,
-                       "the last row rests on the bar: 500 + 306 - 710, not the whole 306 that put the first rows under the top")
-        setKeyboard(p, top: nil)
-        XCTAssertEqual(transcript.contentInset.bottom, 0)
-        XCTAssertEqual(transcript.contentSize.height, 710)
-        XCTAssertEqual(transcript.contentOffset.y, 0, accuracy: 0.5)
-    }
-
-    func testAKeyboardThatMovesNoOffsetStillSendsTheNewPortInAScrollEvent() throws {
-        let (session, window) = fixture()
-        defer { window.isHidden = true; session.destroy() }
-        let p = session.presenter
-        // rows short enough that neither the keyboard nor its leaving moves the offset.
-        p.apply(wireBatch([
-            ["op": "content", "id": 2, "w": 400.0, "h": 300.0],
-            ["op": "frame", "id": 4, "x": 0.0, "y": 0.0, "w": 400.0, "h": 300.0]
-        ]))
-        let owner = try XCTUnwrap(p.views[2]), transcript = try XCTUnwrap(owner.scroll)
-        owner.handlers.insert("scroll")
-        var events: [[Double]] = []
-        p.onScroll = { _, values in events.append(values) }
-        setKeyboard(p, top: 460)
-        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
-        XCTAssertEqual(transcript.contentOffset.y, 0, accuracy: 0.5)
-        XCTAssertEqual(try XCTUnwrap(events.last)[5], 404, accuracy: 0.5, "the port above the bar: 710 - 306")
-        setKeyboard(p, top: nil)
-        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
-        XCTAssertEqual(transcript.contentOffset.y, 0, accuracy: 0.5)
-        XCTAssertEqual(try XCTUnwrap(events.last)[5], 710, accuracy: 0.5,
-                       "the whole port again, though the offset never moved: a stale port read the end as far away")
     }
 
     func testAToolbarInAnotherMountUsesTheWindowKeyboardEvenWhenTheDocumentHasNoOverlap() throws {
@@ -195,11 +82,8 @@ final class KeyboardToolbarIOSTests: XCTestCase {
         setKeyboard(p, top: 460)
         XCTAssertEqual(p.keyboardInset, 0)
         XCTAssertEqual(bar.keyboardLift, 306)
-        XCTAssertEqual(p.views[2]?.scrollView?.contentInset.bottom, 306)
         setKeyboard(p, top: nil)
         XCTAssertEqual(bar.keyboardLift, 0)
-        XCTAssertEqual(p.views[2]?.scrollView?.contentInset.bottom, 0)
     }
-
 }
 #endif

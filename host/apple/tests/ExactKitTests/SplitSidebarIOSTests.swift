@@ -127,7 +127,7 @@ extension SplitIOSTests {
         XCTAssertTrue(list.sidebar, "beside the detail, UIKit's sidebar list")
         let route = try XCTUnwrap(split.list.stackRoutes.first as? RouteController)
         let painted = { (color: UIColor?) in (color?.resolvedColor(with: route.traitCollection).cgColor.alpha ?? 0) > 0 }
-        let bare = { list.owner.layer.backgroundColor == nil && !painted(route.surface.backgroundColor) }
+        let bare = { list.owner.ownFill == nil && !painted(route.surface.backgroundColor) }
         until("beside the detail, no ground of its own") { bare() }
         let cell = { list.source.indexPath(for: rowA).flatMap { list.collection.cellForItem(at: $0) as? UICollectionViewListCell } }
         XCTAssertEqual(try XCTUnwrap(cell()).accessories.count, 0, "a sidebar's row draws no chevron")
@@ -137,7 +137,7 @@ extension SplitIOSTests {
         until("book a is the detail, its row selected") { has(session, "book-a") && selected() == [rowA] && !agent.nativeInFlight() }
         window?.traitOverrides.horizontalSizeClass = .compact
         until("collapsed, the authored list") { split.controller.isCollapsed && !list.sidebar && !agent.nativeInFlight() }
-        until("collapsed, the list's and the route's grounds") { list.owner.layer.backgroundColor != nil && painted(route.surface.backgroundColor) }
+        until("collapsed, the list's and the route's grounds") { list.owner.ownFill != nil && painted(route.surface.backgroundColor) }
         window?.traitOverrides.horizontalSizeClass = .regular
         until("expanded again, its row selected again") { !split.controller.isCollapsed && list.sidebar && selected() == [rowA] && !agent.nativeInFlight() }
         XCTAssertTrue(bare(), "and no ground of its own again")
@@ -207,10 +207,10 @@ extension SplitIOSTests {
     /// controller backdrop and its own box, then each list's own box and its collection view.
     private func grounds(_ root: RouteController, _ lists: [NodeView]) -> [CGFloat] {
         let traits = root.traitCollection, alpha = { (color: CGColor?) -> CGFloat in color?.alpha ?? 0 }
-        return [alpha(root.surface.backgroundColor?.resolvedColor(with: traits).cgColor), alpha(root.node.layer.backgroundColor)]
+        return [alpha(root.surface.backgroundColor?.resolvedColor(with: traits).cgColor), alpha(root.node.ownFill)]
             + lists.flatMap { list in
                 let collection = list.subviews.compactMap { $0 as? UICollectionView }.first
-                return [alpha(list.layer.backgroundColor), alpha(collection?.backgroundColor?.resolvedColor(with: traits).cgColor)]
+                return [alpha(list.ownFill), alpha(collection?.backgroundColor?.resolvedColor(with: traits).cgColor)]
             }
     }
 

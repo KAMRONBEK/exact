@@ -19,7 +19,7 @@ use serde_json::{json, Value};
 
 /// The press rows a held `active` shows, by wire name (LLP 1061 D7, which
 /// `:active` lowers to).
-const PRESS_ROWS: [exact_kernel::StyleId; 7] = {
+const PRESS_ROWS: [exact_kernel::StyleId; 8] = {
     use exact_kernel::StyleId::*;
     [
         PressTranslate,
@@ -29,6 +29,7 @@ const PRESS_ROWS: [exact_kernel::StyleId; 7] = {
         PressOpacityTo,
         PressBackgroundColor,
         PressColor,
+        PressTransition,
     ]
 };
 
@@ -363,19 +364,13 @@ impl<D: DataSource> Presenter<D> {
         }
     }
 
-    /// The agent's `layout` (`layout_json`), its node answer carrying
-    /// `held {state, rows}` when a state is held on it (LLP 1122 D8): the
-    /// press rows the node has for `active`, else its look's rows for that
-    /// state, by wire name.
-    pub(crate) fn layout_held(&mut self, node: Option<u32>, include_plan: bool) -> String {
-        let mut layout = self.layout_json(node, include_plan);
+    /// The `held` record for a node detail when a state is held on it (or on
+    /// the press enclosing an asked child node), shared across `layout <id>`
+    /// and `layout targets` (LLP 1122 D8): the press rows the
+    /// node has for `active`, else its look's rows for that state, by wire name.
+    pub(crate) fn held_detail_json(&self, node: u32) -> Option<Value> {
         // (Named on a node inside the press, it answers for that node too.)
-        let held = self
-            .held()
-            .filter(|h| Some(h.view) == node || Some(h.asked) == node);
-        let Some(held) = held.filter(|_| layout.ends_with("}}")) else {
-            return layout;
-        };
+        let held = self.held().filter(|h| h.view == node || h.asked == node)?;
         // The runner's `node` answer for the node it is held on: its own D7 rows (`:active` lowered to them) or its
         // look's, each with the token it read (stage 9 E), and its site and instance path.
         let id = held.view;
@@ -403,10 +398,13 @@ impl<D: DataSource> Presenter<D> {
                 out
             })
             .collect();
-        let held = json!({"state": held.state.name(), "node": id, "site": answer["site"], "instance": answer.get("instance").cloned().unwrap_or(json!([])), "rows": rows});
-        layout.truncate(layout.len() - 2);
-        layout.push_str(&format!(",\"held\":{held}}}}}"));
-        layout
+        Some(json!({
+            "state": held.state.name(),
+            "node": id,
+            "site": answer["site"],
+            "instance": answer.get("instance").cloned().unwrap_or(json!([])),
+            "rows": rows,
+        }))
     }
 }
 

@@ -24,9 +24,24 @@ macro_rules! canvas_jni_start {
             _class: jclass,
         ) -> jstring {
             match $crate::delivery::reader_root() {
-                Some(dir) => $crate::canvas::field::java(env, &dir.to_string_lossy()),
+                Some((dir, _)) => $crate::canvas::field::java(env, &dir.to_string_lossy()),
                 None => std::ptr::null_mut(),
             }
+        }
+
+        /// A package's asset from the running signed update (`delivery::package_asset`), or null.
+        #[no_mangle]
+        pub unsafe extern "system" fn Java_dev_exact_canvas_Native_packageAsset(
+            env: *mut JNIEnv,
+            _class: jclass,
+            name: jstring,
+        ) -> jstring {
+            match $crate::delivery::package_asset(&string(env, name)) {
+                Ok(Some(file)) => return $crate::canvas::field::java(env, &file.to_string_lossy()),
+                Ok(None) => {}
+                Err(why) => $crate::android::log(&format!("exact: package asset: {why}")),
+            }
+            std::ptr::null_mut()
         }
 
         /// The process environment the host reads, from the reader's files
@@ -63,6 +78,7 @@ macro_rules! canvas_jni_start {
                 scale,
                 hatches(),
                 updates,
+                FOLD_ACCENTS,
             )?;
             FRAME_MEDIA_GRANTS.store(
                 host.frame_media_grants(),
@@ -126,16 +142,12 @@ macro_rules! canvas_jni_start {
         /// host and its first frame. The
         /// host's `Rc`s move with it whole; nothing on the booting thread
         /// keeps one (its image and executor threads hold only `Send` state).
-        struct Booted(Host, Option<Vec<u32>>);
+        struct Booted(Host, Option<$crate::canvas::Stream>);
         // SAFETY: see above: the booting thread lets go of all of it.
         unsafe impl Send for Booted {}
         static BOOTED: std::sync::Mutex<Option<Result<Booted, String>>> =
             std::sync::Mutex::new(None);
         static READY: std::sync::Condvar = std::sync::Condvar::new();
-        thread_local! {
-            /// The first frame a booting thread painted, returned by the next `frame`.
-            static PRIMED: RefCell<Option<Vec<u32>>> = const { RefCell::new(None) };
-        }
 
         /// `start`, on a thread of its own: the host boots and paints its first
         /// frame while the reader sets up; `adopt` takes it.
@@ -209,9 +221,9 @@ macro_rules! canvas_jni_start {
                 Ok(Booted(mut h, first)) => {
                     h.set_borrowed(false);
                     h.roles_here(true);
+                    h.set_primed(first);
                     HOST.with(|s| *s.borrow_mut() = Some(h));
                     RUNNING.store(true, std::sync::atomic::Ordering::Release);
-                    PRIMED.with(|p| *p.borrow_mut() = first);
                     $crate::android::release_library_pages_after(RELEASE_AFTER);
                     JNI_TRUE
                 }

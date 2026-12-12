@@ -402,20 +402,21 @@ fn an_image_can_appear_disappear_and_reappear_after_image_free_commits() {
 }
 
 /// Each source is read off the commit and heard as HTML's `<img>` hears it:
-/// a file, a `data:` URL and a source with no file the app names load; what
-/// the terminal does not read errs with the reason, and a FIFO or a device
-/// is refused rather than waited on or read without end.
+/// a file, a `data:` URL and a source with no file the app names load, with
+/// the picture's size in pixels as their `ImageLoadEvent`; what the terminal
+/// does not read errs with the reason, and a FIFO or a device is refused
+/// rather than waited on or read without end.
 #[cfg(unix)]
 #[test]
 fn an_images_source_is_resolved_bounded_and_heard() {
     let dir = std::env::temp_dir().join(format!("terminal-image-sources-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let png = dir.join("one.png");
-    let mut encoder = png::Encoder::new(std::fs::File::create(&png).unwrap(), 1, 1);
+    let mut encoder = png::Encoder::new(std::fs::File::create(&png).unwrap(), 2, 1);
     encoder.set_color(png::ColorType::Rgb);
     encoder.set_depth(png::BitDepth::Eight);
     let mut writer = encoder.write_header().unwrap();
-    writer.write_image_data(&[20, 40, 60]).unwrap();
+    writer.write_image_data(&[20, 40, 60, 20, 40, 60]).unwrap();
     writer.finish().unwrap();
     let fifo = dir.join("fifo.png");
     let _ = std::fs::remove_file(&fifo);
@@ -433,7 +434,7 @@ fn an_images_source_is_resolved_bounded_and_heard() {
         ("text", dir.join("missing.png").display().to_string()),
     ];
     let mut source = String::from(
-        "component App\n  state said = \"\"\n  state n = 0\n  action bump\n    n = n + 1\n  action heard(name: string)\n    said = `${said}${name} loaded\\n`\n  action erred(name: string, message: string)\n    said = `${said}${name}: ${message}\\n`\n  view\n    column\n      text said white-space=\"pre-line\"\n",
+        "component App\n  state said = \"\"\n  state n = 0\n  action bump\n    n = n + 1\n  action heard(name: string, e: ImageLoadEvent)\n    said = `${said}${name} loaded ${e.naturalWidth}x${e.naturalHeight}\\n`\n  action erred(name: string, message: string)\n    said = `${said}${name}: ${message}\\n`\n  view\n    column\n      text said white-space=\"pre-line\"\n",
     );
     for (name, src) in &sources {
         source.push_str(&format!(
@@ -454,10 +455,10 @@ fn an_images_source_is_resolved_bounded_and_heard() {
         said,
         [
             "app: the terminal host has no app directories",
-            "data loaded",
+            "data loaded 1x1",
             "device: not a regular file",
             "fifo: not a regular file",
-            "file loaded",
+            "file loaded 2x1",
             "relative: no app directory to resolve a relative source against",
             "remote: the terminal host does not download images",
             "text: No such file or directory (os error 2)",
@@ -1485,11 +1486,11 @@ fn dashed_and_dotted_borders_draw_their_own_lines() {
     }
 }
 
-/// A corner rounds by its own box's radius, which may read the safe area
-/// where the box is (LLP 1123 D9): here an inset its parent declares.
+/// A corner rounds by its own box's radius, which may read a runtime custom
+/// property its parent declares (LLP 1123 D5).
 #[test]
-fn a_corner_reads_its_boxs_own_inset() {
-    let source = "component App\n  view\n    column --exact-safe-area-inset-top=\"8px\"\n      column width=\"6ch\" height=\"3lh\" border=\"thin solid\" border-radius=\"var(--exact-safe-area-inset-top)\"\n";
+fn a_corner_reads_a_property_its_parent_declares() {
+    let source = "component App\n  view\n    column --corner=\"8px\"\n      column width=\"6ch\" height=\"3lh\" border=\"thin solid\" border-radius=\"var(--corner)\"\n";
     let plan = contract::compile(source).unwrap();
     let mut host = Host::boot(plan, (), Mode::Fullscreen, 20, 6).unwrap();
     let mut vt = Vt::new(&mut host);

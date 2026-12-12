@@ -62,6 +62,11 @@ pub(crate) fn document(
         || leaf.ok_or_else(|| io::Error::new(io::ErrorKind::IsADirectory, "EISDIR"));
     match op {
         FsOp::ReadFile => parent.document_read(leaf_required()?).map(FsResult::Bytes),
+        FsOp::ReadRange => {
+            let spec = crate::stdlib::fs::parse_read_range(data.unwrap_or(&[]))?;
+            let file = parent.document_file(leaf_required()?)?;
+            crate::stdlib::fs::read_range_parsed(file, spec).map(FsResult::Bytes)
+        }
         FsOp::ReadDir => {
             let dir = match leaf {
                 Some(leaf) => parent.child(leaf, false)?,
@@ -85,12 +90,7 @@ pub(crate) fn document(
                 size: meta.len(),
                 is_file: meta.is_file(),
                 is_directory: meta.is_dir(),
-                modified_ms: meta
-                    .modified()
-                    .ok()
-                    .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-                    .map(|d| d.as_millis() as u64)
-                    .unwrap_or(0),
+                modified_ms: crate::stdlib::fs::modified_ms(&meta),
             }))
         }
         FsOp::WriteFile | FsOp::AppendFile => {
@@ -127,6 +127,29 @@ pub struct AppDirectories {
 fn text(path: &Path) -> Result<&str, HostError> {
     path.to_str().ok_or_else(|| error("non-Unicode path"))
 }
+/// Lexical validation of an `app:/` path without touching the filesystem.
+pub fn parse_app_path(path: &str) -> Result<(usize, Vec<&str>), HostError> {
+    let tail = path
+        .strip_prefix("app:/")
+        .ok_or_else(|| error("cannot mix app and native paths"))?;
+    let mut components = tail.split('/').filter(|part| !part.is_empty());
+    let index = match components.next() {
+        Some("data") => 0,
+        Some("cache") => 1,
+        Some("tmp") => 2,
+        _ => return Err(error("unknown app directory")),
+    };
+    let parts: Vec<_> = components.collect();
+    // Pure lexical validation; no filesystem access precedes grant admission.
+    for part in &parts {
+        windows_directory::validate_name(part).map_err(error)?;
+    }
+    if parts.first().is_some_and(|part| staging::reserved(part)) {
+        return Err(error("app path names the host's staging directory"));
+    }
+    Ok((index, parts))
+}
+
 impl AppDirectories {
     pub fn new(
         data: impl AsRef<Path>,
@@ -149,25 +172,7 @@ impl AppDirectories {
         })
     }
     fn parse<'a>(&self, path: &'a str) -> Result<(usize, Vec<&'a str>), HostError> {
-        let tail = path
-            .strip_prefix("app:/")
-            .ok_or_else(|| error("cannot mix app and native paths"))?;
-        let mut components = tail.split('/').filter(|part| !part.is_empty());
-        let index = match components.next() {
-            Some("data") => 0,
-            Some("cache") => 1,
-            Some("tmp") => 2,
-            _ => return Err(error("unknown app directory")),
-        };
-        let parts: Vec<_> = components.collect();
-        // Pure lexical validation; no filesystem access precedes grant admission.
-        for part in &parts {
-            windows_directory::validate_name(part).map_err(error)?;
-        }
-        if parts.first().is_some_and(|part| staging::reserved(part)) {
-            return Err(error("app path names the host's staging directory"));
-        }
-        Ok((index, parts))
+        parse_app_path(path)
     }
     fn parent(&self, path: &str) -> Result<(Directory, String), HostError> {
         let (index, parts) = self.parse(path)?;
@@ -298,6 +303,9 @@ impl AppDirectories {
             }
         } else if write {
             check(true, path)?;
+        }
+        if op == FsOp::ReadRange {
+            crate::stdlib::fs::parse_read_range(data.unwrap_or(&[])).map_err(error)?;
         }
         if op == FsOp::Realpath {
             self.open(path)?;

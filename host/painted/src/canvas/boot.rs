@@ -2,7 +2,7 @@
 //! store, before the first frame.
 
 use super::reader::monotonic_ns;
-use super::{agent, colors, device, surface, CanvasHost, MOVES};
+use super::{agent, colors, device, present, surface, CanvasHost, MOVES};
 use crate::delivery::Opener;
 use exact_runner::DataSource;
 use std::path::Path;
@@ -22,6 +22,7 @@ impl<D: DataSource + Default> CanvasHost<D> {
         scale: f32,
         hatches: Option<crate::hatches::Install>,
         updates: Option<(Opener, &Path)>,
+        fold_accents: Option<exact_runner::AccentFold>,
     ) -> Result<CanvasHost<D>, String> {
         let started = std::time::Instant::now();
         let mut launch = crate::launch_marks::LaunchMarks::new();
@@ -55,17 +56,14 @@ impl<D: DataSource + Default> CanvasHost<D> {
         if let Some(colors) = &palette {
             colors.roles.tell();
         }
-        let mut config = crate::app::Config::from_env_static(plan, compat);
-        config.preferences = device::configured().map(|d| exact_runner::Preferences {
-            orientation: d.orientation,
-            screen_reader: if config.agent {
-                exact_runner::ScreenReader::Unknown
-            } else {
-                d.screen_reader
-            },
-            accessibility_text_size: d.accessibility_text_size(),
+        let services = crate::app::Services {
+            fold_accents,
             ..Default::default()
-        });
+        };
+        let mut config = crate::app::Config::from_env_static(plan, compat, services);
+        config.mark_the_persons_acts();
+        let (configured, fine_pointer) = device::configured();
+        config.preferences = configured.map(|d| d.launch_preferences(fine_pointer, config.agent));
         if exact_runner::Delivery::default().with_compat(compat).store != '0' {
             let (open, base) = updates.ok_or(
                 "the baked store level requires the delivery adapter; regenerate the app entry",
@@ -127,9 +125,27 @@ impl<D: DataSource + Default> CanvasHost<D> {
         // The reader's `GestureDetector` recognizes the double tap (LLP 1057.001.000 §5).
         p.set_shell_taps();
         crate::surfaces::acquire_fd();
-        // What the reader read of the device, before the first frame (D3.1).
-        if let Some(e) = device::configured().and_then(|d| p.set_device(&d)) {
-            eprintln!("exact: device: {e}");
+        // Sync the presenter's cached pointer and device state with what was
+        // read before or during boot (LLP 1069.000 D1, LLP 1115.001 D3.1).
+        debug_assert!(
+            p.host().runner().viewport().preferences.pointer != exact_runner::Pointer::None
+                || p.host().runner().viewport().preferences.extra_input
+                    & (exact_runner::Preferences::EXTRA_FINE
+                        | exact_runner::Preferences::EXTRA_HOVER)
+                    == 0
+        );
+        let (configured, fine_pointer) = device::configured();
+        match configured {
+            Some(d) => {
+                if let (_, Some(e)) = p.set_device_with_pointer(&d, fine_pointer) {
+                    eprintln!("exact: device: {e}");
+                }
+            }
+            None => {
+                if let (_, Some(e)) = p.set_fine_pointer(fine_pointer) {
+                    eprintln!("exact: pointer: {e}");
+                }
+            }
         }
         // The reader takes what the presenter asks of the platform (D5),
         // and makes the top layer's windows (D10) and the bars (D11).
@@ -151,6 +167,7 @@ impl<D: DataSource + Default> CanvasHost<D> {
             scale,
             viewport,
             painted: None,
+            delivered: Default::default(),
             moved: 0,
             moved_at: 0.0,
             scrolled_at: 0.0,
@@ -180,19 +197,47 @@ impl<D: DataSource + Default> CanvasHost<D> {
             tracks: Default::default(),
             feed: None,
             told: None,
+            told_visit: None,
             presents: Default::default(),
+            primed: Default::default(),
             launch,
             lead: false,
             painted_once: false,
             gpu_waiting: false,
             responding: false,
             shell: Default::default(),
+            hovering: Default::default(),
         };
         // The page's place in the window, once its root is known (D3.3).
         if let Some(told) = told {
             host.set_window(told);
         }
         Ok(host)
+    }
+
+    /// Whether this host runs, for now, on a thread that only boots it: its
+    /// GPU canvases wait (see `canvas_jni!`'s `startAsync`). Clearing it
+    /// owes a frame.
+    pub fn set_borrowed(&mut self, borrowed: bool) {
+        if self.borrowed && !borrowed {
+            self.force = true;
+            self.owed_surfaces = true;
+        }
+        self.borrowed = borrowed;
+    }
+
+    /// Its session's roles as this thread's, or (`false`) no longer: a host
+    /// handed between threads (`startAsync`'s boot thread to the one that
+    /// runs it) leaves one and takes the other (LLP 1121 stage 5).
+    pub fn roles_here(&mut self, here: bool) {
+        let runner = self.p.host_mut().runner_mut();
+        if here {
+            // A reload on this thread boots a runner that awaits its present too.
+            present::await_present();
+            runner.install_roles();
+        } else {
+            runner.uninstall_roles();
+        }
     }
 }
 

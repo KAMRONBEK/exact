@@ -38,8 +38,9 @@ package final class WindowToolbarHost: NSObject, NSToolbarItemValidation {
     /// In a window that shows a list beside its detail (LLP 1115.002 D4,
     /// §5 Q10), the header of the route beside the one that owns the
     /// window: its heading stays the first line of its pane, and its
-    /// buttons are the bar's items over its own column. What the bar took
-    /// of it is hidden in the page, each with what VoiceOver was told of it.
+    /// buttons are the bar's items, over its own column as far as the bar
+    /// has room. What the bar took of it is hidden in the page, each with
+    /// what VoiceOver was told of it.
     private(set) var beside: WindowHeader?
     private(set) var besideParts: [(node: NodeView, accessibilityHidden: Bool)] = []
     private(set) var besideDecision: String?
@@ -69,13 +70,22 @@ package final class WindowToolbarHost: NSObject, NSToolbarItemValidation {
     func adopts(_ tablist: NodeView) -> Bool { toolbar != nil && segments.tablist == tablist.id && headers.contains { $0.segments === tablist } }
     /// The header's search input as the bar's search item, holding the
     /// input's own field (HeaderMac.swift).
-    let search = HeaderSearch()
+    private(set) lazy var search: HeaderSearch = {
+        let search = HeaderSearch()
+        search.resized = { [weak self] in self?.fitListSeparator() }
+        return search
+    }()
     /// The caret to the bar's field for `node`, the search input it hosts
     /// (an action's `focus()`, an `autofocus`, the driver's `tap`).
     func focusSearch(_ node: NodeView) -> Bool {
         search.node === node && headers.contains { $0.search === node } && usable(node) && search.focus()
     }
-    private var order: [NSToolbarItem.Identifier] = []
+    var order: [NSToolbarItem.Identifier] = []
+    /// The list's separator while the bar has one (ToolbarListSeparatorMac.swift).
+    var listSeparator: ListSeparator?
+    var listSeparatorFitPending = false
+    /// The pending fit reads the bar again, its accessibility children having lagged its items.
+    var listSeparatorRereading = false
     /// What a customizable bar has offered since it was made: an item not
     /// among these joins the bar; one among these the person may have taken out.
     private var offered: Set<NSToolbarItem.Identifier> = []
@@ -158,6 +168,9 @@ package final class WindowToolbarHost: NSObject, NSToolbarItemValidation {
     /// holds the app's.
     private var hatched = false
     private(set) var appItems: [NSToolbarItem] = []
+    var appItemWatches: [AppItemWatch] = []
+    private var windowObservations: [NSKeyValueObservation] = []
+    private var toolbarObservations: [NSKeyValueObservation] = []
     private(set) var delegateProxy: ToolbarDelegateProxy?
 
     init(_ presenter: Presenter) { self.presenter = presenter }
@@ -169,6 +182,12 @@ package final class WindowToolbarHost: NSObject, NSToolbarItemValidation {
         guard window.toolbar == nil else { return false }
         detach()
         self.window = window
+        windowObservations = [
+            window.observe(\.titleVisibility) { [weak self] _, _ in self?.fitListSeparator() },
+            window.observe(\.toolbarStyle) { [weak self] _, _ in self?.fitListSeparator() },
+            window.observe(\.title) { [weak self] _, _ in self?.fitListSeparator() },
+            window.observe(\.subtitle) { [weak self] _, _ in self?.fitListSeparator() },
+        ]
         sync()
         if headTitle != nil { applyTitle() }
         if headEdited { window.isDocumentEdited = true }
@@ -197,6 +216,16 @@ package final class WindowToolbarHost: NSObject, NSToolbarItemValidation {
         savedTitle = base
         appliedTitle = title(over: base)
         if window.title != appliedTitle { window.title = appliedTitle }
+        let spoken = spokenTitle(over: base)
+        if window.accessibilityTitle() != spoken { window.setAccessibilityTitle(spoken) }
+    }
+
+    /// Spoken label of a toolbar button: authored label, else its spoken title/content
+    /// without `aria-hidden` runs (empty when every word is `aria-hidden`).
+    static func spokenLabel(of node: NodeView, face: ButtonFace?) -> String {
+        if let authored = node.authoredLabel { return authored }
+        if let face { return face.accessibleTitle ?? "" }
+        return node.spokenContent
     }
 
     /// The window's title while the toolbar is its own: a declared
@@ -210,10 +239,19 @@ package final class WindowToolbarHost: NSObject, NSToolbarItemValidation {
         return base
     }
 
+    private func spokenTitle(over base: String) -> String {
+        if let heading { return heading.accessibleName }
+        if headTitle == nil, let heading = header?.heading, let title = header?.title, !title.isEmpty {
+            return heading.accessibleName
+        }
+        return base
+    }
+
     func detach() {
         let adopted = header?.segments
         syncing = true
         reset(keepingDocument: true)
+        windowObservations.removeAll()
         window = nil
         syncing = false
         settle(adopted)
@@ -267,14 +305,17 @@ package final class WindowToolbarHost: NSObject, NSToolbarItemValidation {
         prepare()
         let hadToolbar = toolbar != nil
         let old = toolbar
+        toolbarObservations.removeAll()
         toolbar = nil
         let content = contentSize
         if let window, let old, window.toolbar === old {
             window.toolbar = nil
             if window.title == appliedTitle { window.title = savedTitle }
+            window.setAccessibilityTitle(nil)
             if window.subtitle == appliedSubtitle { window.subtitle = savedSubtitle }
         }
         items.removeAll(); symbols.removeAll(); order.removeAll(); owner = nil; heading = nil
+        listSeparator = nil
         header = nil; decide(nil); beside = nil; decideBeside(nil)
         _ = segments.update(nil, enabled: false)
         search.release()
@@ -282,7 +323,7 @@ package final class WindowToolbarHost: NSObject, NSToolbarItemValidation {
         heldForBack = false
         // The app's items and delegate were for that toolbar; the next one's
         // hatch says its own.
-        hatched = false; appItems.removeAll()
+        hatched = false; appItems.removeAll(); appItemWatches.removeAll()
         delegateProxy?.retire()
         delegateProxy = nil
         if !keepingDocument {
@@ -324,6 +365,9 @@ package final class WindowToolbarHost: NSObject, NSToolbarItemValidation {
     func addAppItem(_ item: NSToolbarItem) {
         guard toolbar != nil, !appItems.contains(where: { $0 === item || $0.itemIdentifier == item.itemIdentifier }) else { return }
         appItems.append(item)
+        // An item that leads the bar or stops leading it changes what borders the list's separator.
+        appItemWatches.append(AppItemWatch(item, resized: { [weak self] in self?.fitListSeparator() },
+                                           moved: { [weak self] in DispatchQueue.main.async { self?.sync() } }))
         presenter.session?.log("hatch toolbar: the app added \(item.itemIdentifier.rawValue)")
         // From the hatch, inside a sync: the next turn inserts it.
         if syncing { DispatchQueue.main.async { [weak self] in self?.sync() } } else { sync() }
@@ -495,6 +539,41 @@ package final class WindowToolbarHost: NSObject, NSToolbarItemValidation {
     /// menu has one of these too (ShortcutsMac.swift). A button the bar
     /// shows as a menu item is not one: its menu is the item's to show.
     var commands: Set<UInt32> { Set(items.filter { !($0.value is NSMenuToolbarItem) }.keys) }
+    /// Whether `commands` holds `id`, without making the set.
+    func hasCommand(_ id: UInt32) -> Bool { items[id].map { !($0 is NSMenuToolbarItem) } ?? false }
+
+    /// Whether `hit` at `locationInWindow` belongs to the window toolbar item
+    /// presenting `node`: its custom `item.view` when set, or the AppKit
+    /// control wired to the item's target, action, and tag (whether hit
+    /// directly, via a descendant, or via an enclosing item container).
+    func hits(_ node: NodeView, view hit: NSView, at locationInWindow: NSPoint) -> Bool {
+        guard let window, hit.window === window, let toolbar, window.toolbar === toolbar,
+              let item = items[node.id], toolbar.items.contains(where: { $0 === item }) else { return false }
+        if let itemView = item.view {
+            guard !itemView.isHiddenOrHasHiddenAncestor,
+                  hit === itemView || hit.isDescendant(of: itemView) || itemView.isDescendant(of: hit) else { return false }
+            return itemView.bounds.contains(itemView.convert(locationInWindow, from: nil))
+        }
+        guard let action = item.action else { return false }
+        let matches: (NSView) -> Bool = { view in
+            guard let control = view as? NSControl, !control.isHiddenOrHasHiddenAncestor else { return false }
+            return control.tag == item.tag && control.action == action && control.target === item.target
+        }
+        var ancestor: NSView? = hit
+        while let current = ancestor {
+            if matches(current) { return true }
+            ancestor = current.superview
+        }
+        var stack = hit.subviews
+        while let current = stack.popLast() {
+            if matches(current) {
+                if current.bounds.contains(current.convert(locationInWindow, from: nil)) { return true }
+            } else {
+                stack.append(contentsOf: current.subviews)
+            }
+        }
+        return false
+    }
 
     /// Where a popover opened from one of the bar's buttons is placed. Such
     /// a button has no box in the page and AppKit gives an item no frame,
@@ -570,7 +649,7 @@ package final class WindowToolbarHost: NSObject, NSToolbarItemValidation {
     private func readHeader(in window: NSWindow) -> WindowHeader? {
         guard !ExactEnv.authoredChrome, !declares(in: window),
               let (root, route, pushed) = presenter.navigation.headerRoute, route.window === window, visible(route) else { decide(nil); return nil }
-        let back = root.props["navigationBack"].flatMap { $0.isEmpty ? nil : $0 }
+        let back = NavigationBack.name(root.props["navigationBack"])
         switch WindowHeader.read(route: route, back: back, pushed: pushed, shown: visible) {
         case .none:
             decide(nil)
@@ -593,7 +672,7 @@ package final class WindowToolbarHost: NSObject, NSToolbarItemValidation {
             decideBeside(nil)
             return nil
         }
-        let back = routes.root.props["navigationBack"].flatMap { $0.isEmpty ? nil : $0 }
+        let back = NavigationBack.name(routes.root.props["navigationBack"])
         // The bar's own Back stands for its stack's Back control where the route is pushed (`splitPushed`).
         switch WindowHeader.read(route: route, back: back, pushed: presenter.navigation.splitPushed(route), shown: visible) {
         case .none:
@@ -603,7 +682,7 @@ package final class WindowToolbarHost: NSObject, NSToolbarItemValidation {
             decideBeside("route #\(route.id)'s header, beside the window's, is kept as authored: \(why)")
             return nil
         case .shown(let header):
-            decideBeside("route #\(route.id)'s header #\(header.header.id) keeps its heading in its pane, and its \(header.buttons.count) buttons are the bar's, over its column")
+            decideBeside("route #\(route.id)'s header #\(header.header.id) keeps its heading in its pane, and its \(header.buttons.count) buttons are the bar's")
             return header
         }
     }
@@ -645,10 +724,11 @@ package final class WindowToolbarHost: NSObject, NSToolbarItemValidation {
         let navigation = presenter.navigation
         let held = navigation.hasStack && (heldForBack || navigation.barRoute && (navigation.backPossible || navigation.forwardPossible))
         // Under a cover the bar is the page's beneath it, and its Back slot
-        // stays: the cover's push leaves nothing ahead, which alone would
-        // take a group that Forward held.
+        // stays while the root still offers history: the cover's push leaves
+        // nothing ahead, which alone would take a group that Forward held.
         let slotted = order.contains(Self.historyIdentifier) || order.contains(Self.backIdentifier)
-        let back = held && (navigation.backInToolbar || navigation.covered && slotted)
+        let offersHistory = navigation.offers(back: true) || navigation.offers(back: false)
+        let back = held && (navigation.backInToolbar || navigation.covered && slotted && offersHistory)
         // A window whose sidebar is the app's root tab bar (LLP 1115.002 D3)
         // has a toolbar for it: the sidebar's button, then the separator
         // that follows its divider, ahead of Back and the rest, which so
@@ -670,9 +750,10 @@ package final class WindowToolbarHost: NSObject, NSToolbarItemValidation {
         let declarations = declared?.shown ?? [], buttons = declared?.buttons ?? (header?.buttons ?? []) + (beside?.buttons ?? [])
         // A list beside its detail (LLP 1115.002 D4): the bar's items stop
         // at the divider between them and begin again after it, so each
-        // header's buttons are over its own column.
+        // header's buttons stay over its own column as far as the bar has room.
         let split = presenter.navigation.stackSplit, columns = declared == nil && split.active && split.window === window
-        let listIsOwner = header == nil || header?.route === split.shownSplit?.list
+        let listRoute = split.shownSplit?.middle ?? split.shownSplit?.list
+        let listIsOwner = header == nil || header?.route === listRoute
         let (over, after): (WindowHeader?, WindowHeader?) = !columns ? (header, nil) : listIsOwner ? (header, beside) : (beside, header)
         let installing = toolbar == nil
         if installing {
@@ -694,6 +775,10 @@ package final class WindowToolbarHost: NSObject, NSToolbarItemValidation {
             value.displayMode = .iconOnly
             value.allowsUserCustomization = customizing != nil
             value.autosavesConfiguration = customizing != nil
+            toolbarObservations = [
+                value.observe(\.displayMode) { [weak self] _, _ in self?.fitListSeparator() },
+                value.observe(\.isVisible) { [weak self] _, _ in self?.fitListSeparator() },
+            ]
             toolbar = value
         }
         guard let toolbar else { return }
@@ -708,12 +793,19 @@ package final class WindowToolbarHost: NSObject, NSToolbarItemValidation {
                 view.image = face.image
                 view.imageScaling = .scaleNone
                 view.setFrameSize(view.image!.size)
-                view.setAccessibilityElement(true)
-                view.setAccessibilityRole(.group)
-                view.setAccessibilitySubrole(.init(rawValue: "AXApplicationStatus"))
-                view.setAccessibilityIdentifier(node.props["testId"])
-                view.setAccessibilityLabel(node.authoredLabel ?? node.spokenContent)
-                item.label = node.authoredLabel ?? text(node)
+                let spoken = (node.authoredLabel ?? node.spokenContent).trimmingCharacters(in: .whitespacesAndNewlines)
+                let exposed = !node.accessibilityHiddenByProp && !spoken.isEmpty
+                view.setAccessibilityElement(exposed)
+                view.setAccessibilityHidden(!exposed)
+                if exposed {
+                    view.setAccessibilityRole(.group)
+                    view.setAccessibilitySubrole(.init(rawValue: "AXApplicationStatus"))
+                    view.setAccessibilityIdentifier(node.props["testId"])
+                    view.setAccessibilityLabel(spoken)
+                } else {
+                    view.setAccessibilityLabel(nil)
+                }
+                item.label = spoken
                 item.view = view; item.target = nil; item.action = nil; item.autovalidates = false
                 items[node.id] = item
                 continue
@@ -742,7 +834,7 @@ package final class WindowToolbarHost: NSObject, NSToolbarItemValidation {
             }
             // A native button's children are its face, not views (LLP 1069.011.000 D1, D2).
             let face = node.isNativeButton ? node.face : nil
-            let label = node.props["accessibilityLabel"] ?? face?.title ?? text(node)
+            let label = Self.spokenLabel(of: node, face: face)
             if item.label != label { item.label = label; item.paletteLabel = label; item.toolTip = label }
             let image = children(node).first { $0.kind == "image" }
             // Standard toolbar items own their image sizing, tint and glass.
@@ -800,8 +892,12 @@ package final class WindowToolbarHost: NSObject, NSToolbarItemValidation {
         if toolbar.centeredItemIdentifiers != centered { toolbar.centeredItemIdentifiers = centered }
         let field = search.update(searched, enabled: window.attachedSheet == nil)
         let identifiers = { (nodes: [NodeView]) in nodes.compactMap { self.items[$0.id]?.itemIdentifier } }
+        // A trailing button AppKit leads the bar with, as it does the leading ones, is listed
+        // first: the rest stay together, against the list's separator after them.
+        let trailing = over?.trailing ?? [], navigational = { (node: NodeView) in self.items[node.id]?.isNavigational == true }
         let nextOrder = header != nil || beside != nil
-            ? identifiers(over?.leading ?? []) + (group.map { [$0.itemIdentifier, .flexibleSpace] } ?? []) + identifiers(over?.trailing ?? [])
+            ? identifiers(over?.leading ?? []) + (group.map { [$0.itemIdentifier, .flexibleSpace] } ?? [])
+                + identifiers(trailing.filter(navigational) + trailing.filter { !navigational($0) })
                 + (columns ? [Self.listSeparatorIdentifier] : []) + identifiers(after?.buttons ?? [])
                 + (field.map { [.flexibleSpace, $0.itemIdentifier] } ?? [])
             : (customizing != nil ? declared.map { children($0.owner) } ?? [] : declarations).compactMap { node -> NSToolbarItem.Identifier? in
@@ -815,6 +911,7 @@ package final class WindowToolbarHost: NSObject, NSToolbarItemValidation {
             if order.last != .flexibleSpace { order.append(.flexibleSpace) }
             order.append(.toggleInspector)
         }
+        slotListSeparator()
         if customizing != nil {
             // The arrangement is the person's, which AppKit makes from the
             // default order or their saved one as the bar is attached: an
@@ -837,37 +934,35 @@ package final class WindowToolbarHost: NSObject, NSToolbarItemValidation {
                 }
             }
         } else {
-            // Keep both toolbar and command objects stable through route changes.
-            for index in stride(from: toolbar.items.count - 1, through: 0, by: -1) {
-                if !order.contains(toolbar.items[index].itemIdentifier) { toolbar.removeItem(at: index) }
-            }
-            // Each place in turn: an item of that identifier further along
-            // moves here, never one already placed (a bar can hold two
-            // flexible spaces); what is left past the last place goes.
-            for (index, identifier) in order.enumerated() {
-                if index < toolbar.items.count && toolbar.items[index].itemIdentifier == identifier { continue }
-                if let old = toolbar.items.indices.dropFirst(index).first(where: { toolbar.items[$0].itemIdentifier == identifier }) { toolbar.removeItem(at: old) }
-                toolbar.insertItem(withItemIdentifier: identifier, at: index)
-            }
-            while toolbar.items.count > order.count { toolbar.removeItem(at: toolbar.items.count - 1) }
+            applyOrder(to: toolbar)
         }
         // Shown as it will answer, without waiting for AppKit's next validation.
         if back, backItem.isEnabled != navigation.canGoBack { backItem.isEnabled = navigation.canGoBack }
         if back, showsHistory { historyItem.isEnabled = syncHistory(installing: true) }
         appliedSubtitle = header?.subtitle?.drawnContent ?? ""
-        if window.subtitle != appliedSubtitle { window.subtitle = appliedSubtitle }
+        let subtitleChanged = window.subtitle != appliedSubtitle
+        if subtitleChanged { window.subtitle = appliedSubtitle }
         appliedTitle = title(over: savedTitle)
         if window.title != appliedTitle { window.title = appliedTitle }
+        let spokenWindowTitle = spokenTitle(over: savedTitle)
+        if window.accessibilityTitle() != spokenWindowTitle { window.setAccessibilityTitle(spokenWindowTitle) }
         let content = contentSize, attaching = window.toolbar !== toolbar
         if attaching { window.toolbar = toolbar }
-        if installing { onChange?() }
+        if installing || attaching || subtitleChanged { onChange?() }
         // After the window's owner has styled the toolbar (`onChange`).
         if attaching { keepContent(content) }
+        // AppKit sets a toolbar search item's `controlSize` when the item joins
+        // a window's toolbar (`.extraLarge` on macOS 26+): apply authored
+        // `-exact-control-size` afterwards so AppKit's real toolbar size is
+        // captured as pristine and restored on clear (LLP 1069.011.001 D8).
+        search.node?.applyLentFieldControlSize()
         hatchToolbar()
         // AppKit creates the new items' accessibility elements during layout.
         // Not for the shadow guard's present (ToolbarReadsMac.swift): a layout
         // forced inside a batch the bar would have skipped is not this one's.
         if !shadowing { window.contentView?.superview?.layoutSubtreeIfNeeded() }
+        if search.node?.style["control_size"] != nil { search.node?.applyLentFieldControlSize() }
+        if !shadowing { fitListSeparator() }
         syncAccessibility()
         // Of the header beside the window's, what the bar shows or stands
         // for leaves the page; its heading and the rest stay in its pane.
@@ -947,16 +1042,27 @@ package final class WindowToolbarHost: NSObject, NSToolbarItemValidation {
     }
 
     /// Standard items have no `view`. AppKit exposes their objects in item order,
-    /// omitting spaces and separators. Join by the projection's membership, never by a label.
-    var accessibilityItems: [(object: AnyObject, id: UInt32)] {
-        guard let toolbar, let bar = accessibilityRoot else { return [] }
+    /// omitting spaces and separators, and appends its overflow indicator as an
+    /// `NSPopUpButtonCell` (never an item viewer `NSView`) when overflowed items
+    /// contribute to the overflow menu, and sometimes retains it while
+    /// `visibleItems` still names every item (macOS 27): each shown item with its
+    /// element, or nil when the elements are not the items.
+    var accessibilityElements: [(item: NSToolbarItem, element: Any)]? {
+        guard let toolbar, let bar = accessibilityRoot else { return nil }
         let spaces: Set<NSToolbarItem.Identifier> = [.space, .flexibleSpace, .sidebarTrackingSeparator, Self.listSeparatorIdentifier]
         let visible = (toolbar.visibleItems ?? toolbar.items).filter { !spaces.contains($0.itemIdentifier) }
-        let children = bar.accessibilityChildren() ?? []
-        guard children.count == visible.count else { return [] }
+        var children = bar.accessibilityChildren() ?? []
+        if children.last is NSPopUpButtonCell { children.removeLast() }
+        guard children.count == visible.count else { return nil }
+        return Array(zip(visible, children))
+    }
+
+    /// Join by the projection's membership, never by a label.
+    var accessibilityItems: [(object: AnyObject, id: UInt32)] {
+        guard let bar = accessibilityRoot, let elements = accessibilityElements else { return [] }
         var joined: [(AnyObject, UInt32)] = []
         if projected, let owner { joined.append((bar, owner.id)) }
-        for (item, child) in zip(visible, children) {
+        for (item, child) in elements {
             let object = child as AnyObject
             if item === segments.item, let list = segments.tablist {
                 joined.append((object, list))
@@ -984,14 +1090,87 @@ package final class WindowToolbarHost: NSObject, NSToolbarItemValidation {
         return joined
     }
 
-    private func syncAccessibility() {
+    /// Keeps both toolbar and command objects stable through route changes.
+    func applyOrder(to toolbar: NSToolbar) {
+        // In a right-to-left bar AppKit (macOS 27) leaves the items of the list's
+        // section where they stood through every later move of its separator once
+        // an item of that section was put in or taken out: they are all put in again.
+        // The section ends at the list's separator or the space standing in for it.
+        func listSection(_ ids: [NSToolbarItem.Identifier]) -> Range<Int>? {
+            let start = ids.firstIndex(of: .sidebarTrackingSeparator).map { $0 + 1 } ?? 0
+            guard let end = ids[start...].firstIndex(where: { $0 == Self.listSeparatorIdentifier || $0 == .space }) else { return nil }
+            return start ..< end
+        }
+        if let divider = presenter.navigation.stackSplit.listDivider,
+           let index = toolbar.items.firstIndex(where: { $0.itemIdentifier == Self.listSeparatorIdentifier }),
+           let existing = toolbar.items[index] as? NSTrackingSeparatorToolbarItem,
+           existing.splitView !== divider.view || existing.dividerIndex != divider.index {
+            toolbar.removeItem(at: index)
+        }
+        let shown = toolbar.items.map(\.itemIdentifier)
+        if listSeparator != nil, window?.windowTitlebarLayoutDirection == .rightToLeft, let old = listSection(shown), let new = listSection(order),
+           shown[old] != order[new] {
+            for _ in old.lowerBound ... old.upperBound { toolbar.removeItem(at: old.lowerBound) }
+        }
+        for index in stride(from: toolbar.items.count - 1, through: 0, by: -1) {
+            if !order.contains(toolbar.items[index].itemIdentifier) { toolbar.removeItem(at: index) }
+        }
+        // Each place in turn: an item of that identifier further along
+        // moves here, never one already placed (a bar can hold two
+        // flexible spaces); what is left past the last place goes.
+        for (index, identifier) in order.enumerated() {
+            if index < toolbar.items.count && toolbar.items[index].itemIdentifier == identifier { continue }
+            if let old = toolbar.items.indices.dropFirst(index).first(where: { toolbar.items[$0].itemIdentifier == identifier }) { toolbar.removeItem(at: old) }
+            toolbar.insertItem(withItemIdentifier: identifier, at: index)
+        }
+        while toolbar.items.count > order.count { toolbar.removeItem(at: toolbar.items.count - 1) }
+    }
+
+    func syncAccessibility() {
         for (object, id) in accessibilityItems {
             guard let node = presenter.views[id] else { continue }
             let identifier = node.props["testId"]
-            if let element = object as? NSAccessibilityProtocol { element.setAccessibilityIdentifier(identifier) }
-            guard let item = items[id], let child = object as? NSAccessibilityProtocol else { continue }
-            let enabled = item.isEnabled && !node.ariaUnavailable
-            if child.isAccessibilityEnabled() != enabled { child.setAccessibilityEnabled(enabled) }
+            if let element = object as? NSAccessibilityProtocol {
+                element.setAccessibilityIdentifier(identifier)
+            } else if let element = object as? NSAccessibilityElement {
+                element.setAccessibilityIdentifier(identifier)
+            }
+            if let item = items[id], let child = object as? NSAccessibilityProtocol {
+                let enabled = item.isEnabled && !node.ariaUnavailable
+                if child.isAccessibilityEnabled() != enabled { child.setAccessibilityEnabled(enabled) }
+                if item.view == nil {
+                    let spoken = Self.spokenLabel(of: node, face: node.isNativeButton ? node.face : nil)
+                    if child.accessibilityLabel() != spoken { child.setAccessibilityLabel(spoken) }
+                    if spoken != item.title, child.accessibilityTitle() != spoken { child.setAccessibilityTitle(spoken) }
+                }
+            } else if segments.tabs.contains(id) {
+                let spoken = node.segmentName
+                if let element = object as? NSAccessibilityProtocol {
+                    if element.accessibilityLabel() != spoken { element.setAccessibilityLabel(spoken) }
+                    if spoken != node.drawnContent, element.accessibilityTitle() != spoken { element.setAccessibilityTitle(spoken) }
+                } else if let element = object as? NSAccessibilityElement {
+                    if element.accessibilityLabel() != spoken { element.setAccessibilityLabel(spoken) }
+                    if spoken != node.drawnContent, element.accessibilityTitle() != spoken { element.setAccessibilityTitle(spoken) }
+                }
+            }
+        }
+        guard let window else { return }
+        let spokenTitle = spokenTitle(over: savedTitle)
+        if let titleElement = window.accessibilityTitleUIElement() as? NSAccessibilityProtocol {
+            let label: String? = spokenTitle != appliedTitle ? spokenTitle : nil
+            if titleElement.accessibilityLabel() != label { titleElement.setAccessibilityLabel(label) }
+        }
+        if let subtitleNode = header?.subtitle, !appliedSubtitle.isEmpty {
+            let spokenSub = subtitleNode.accessibleName
+            if spokenSub != appliedSubtitle,
+               let titleElement = window.accessibilityTitleUIElement() as AnyObject? {
+                for case let element as NSAccessibilityProtocol in window.accessibilityChildren() ?? []
+                    where (element as AnyObject) !== titleElement
+                        && element.accessibilityRole() == .staticText
+                        && (element.accessibilityValue() as? String) == appliedSubtitle {
+                    if element.accessibilityLabel() != spokenSub { element.setAccessibilityLabel(spokenSub) }
+                }
+            }
         }
     }
     @objc private func performBack(_ item: NSToolbarItem) {

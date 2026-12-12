@@ -52,10 +52,35 @@ extension Agent {
             if let presented = current as? UIAlertController { alert = presented }
             controller = current.presentedViewController
         }
-        // While a sheet is up, it is what is presented; the screen under it is not.
-        let scope: UIView = presenter.modals.coordinateView ?? win
-        // A dialog's sheet, and a popover over it, can be above a route's sheet and outside it.
-        let roots = [scope] + presenter.presentations().filter { !$0.isDescendant(of: scope) && !presenter.modals.inertBehind($0) }
+        // While a modal route or modal <dialog> (showModal()) is open, everything beneath it is inert
+        // (HTML §6.3 "Modal dialogs and inert subtrees"): judge only the topmost modal presentation
+        // and any popover lifted above it.
+        let topDialog = presenter.dialogs.top
+        let dialogPresented = topDialog.map { $0.navigationController ?? $0 }
+        let dialogView = dialogPresented?.viewIfLoaded.flatMap { $0.window === win ? $0 : nil }
+        let routeController = presenter.modals.owner
+        let routeView = presenter.modals.coordinateView.flatMap { $0.window === win ? $0 : nil }
+        let dialogOnTop: Bool
+        if let dialogPresented, dialogView != nil {
+            dialogOnTop = routeController.map { !ViewPresentation.isPresented($0, above: dialogPresented) } ?? true
+        } else {
+            dialogOnTop = false
+        }
+        let scope: UIView = dialogOnTop ? dialogView! : (routeView ?? win)
+        let roots: [UIView]
+        if dialogOnTop, let topDialog {
+            roots = [scope] + presenter.menus.sheetLayers.filter {
+                !$0.isDescendant(of: scope) && ($0 as? PopoverLayer)?.sheet === topDialog
+            }
+        } else if let routeController, routeView != nil {
+            roots = [scope] + presenter.presentations().filter { view in
+                guard !view.isDescendant(of: scope), !presenter.modals.inertBehind(view) else { return false }
+                let owner = ViewPresentation.controller(for: view, layout: true).map { $0.navigationController ?? $0 }
+                return owner.map { !ViewPresentation.isPresented(routeController, above: $0) } ?? true
+            }
+        } else {
+            roots = [scope] + presenter.presentations().filter { !$0.isDescendant(of: scope) && !presenter.modals.inertBehind($0) }
+        }
         let keyboard = keyboardTopForCheck()
         let r2 = { (v: CGFloat) in Agent.r2(v) }
         // The bars drawn over the content: what lies under one, scrolled there, is covered, not presented (LLP 1116.007 D3.8).
@@ -269,7 +294,7 @@ extension Agent {
         func paints(_ s: UIView, at p: CGPoint) -> Bool {
             guard !s.isHidden, s.alpha > 0.01, (s as? NodeView)?.drawnBySurface != true, s.convert(s.bounds, to: nil).contains(p) else { return false }
             if let n = s as? NodeView {
-                if n.kind == "image" || n.symbolView != nil || n.style["background_image"] != nil || (n.channels("background_color")?[3] ?? 0) > 0 { return true }
+                if n.kind == "image" || n.hasSymbol || n.style["background_image"] != nil || (n.channels("background_color")?[3] ?? 0) > 0 { return true }
             } else if s.layer.contents != nil || s is UIVisualEffectView || s is UIImageView || (s.backgroundColor.flatMap { rgba($0, traits: s.traitCollection) } != nil) {
                 return true
             }
@@ -430,7 +455,7 @@ extension Agent {
         /// it is in flow and untransformed. The web's `spill` (host/web-js/check.js) is the same rule.
         func spill(_ n: NodeView, _ b: CGRect, in p: NodeView) -> [String: Any]? {
             guard ["flex", "inline-flex", "grid", "inline-grid"].contains(p.style["display"]?.string ?? ""),
-                  !p.clipsToBounds, p.clipBox == nil, !(p.scroll?.scrollsX == true && p.style["written"]?.array?.contains(.string("overflow_x")) == true),
+                  !p.clipsToBounds, p.clipBox == nil, !p.materialClipsContent, !(p.scroll?.scrollsX == true && p.style["written"]?.array?.contains(.string("overflow_x")) == true),
                   !["absolute", "fixed"].contains(n.layoutPosition),
                   n.transform.isIdentity, CATransform3DIsIdentity(n.layer.transform), !pinned(n, upTo: scope) else { return nil }
             let pb = p.convert(p.bounds, to: nil), uniform = p.number("border_width")
@@ -636,7 +661,7 @@ extension Agent {
             let baseFg: [Double]? = rgba(spec.color).map { var c = $0; c[3] = Double(r2(CGFloat(c[3]) * alpha)); return c }
             let paraSize = Double(n.number("font_size", PageFacts.defaultRootFontSize))
             let paraWeight = Double(n.number("font_weight", 400))
-            let paintedInlines = (n.props["markup"] != "markdown" && n.props["text"] == nil) ? n.inlineText.filter(\.paints) : []
+            let paintedInlines = (!n.usesAtomMarkup && n.props["text"] == nil) ? n.inlineText.filter(\.paints) : []
             let under = backing(n, b)
             func composite(_ over: [Double], onto under: [Double]?) -> [Double] {
                 let oa = over[3]
@@ -693,7 +718,7 @@ extension Agent {
                 runFg[3] = Double(r2(CGFloat(runFg[3]) * fgLocalAlpha))
                 guard runFg[3] * Double(sharedGroupAlpha) > 0.005 else { continue }
                 let runRole: String? = {
-                    if n.props["markup"] == "markdown" {
+                    if n.usesAtomMarkup {
                         return (run.color == nil || run.color == spec.color) ? baseRole : nil
                     }
                     if n.props["text"] != nil {
@@ -805,7 +830,7 @@ extension Agent {
             var above = n.superview
             while let cur = above {
                 if cur is UIScrollView { break }
-                if let c = cur as? NodeView, c.scroll == nil, c.clipsToBounds || c.clipBox != nil {
+                if let c = cur as? NodeView, c.scroll == nil, c.clipsToBounds || c.clipBox != nil || c.materialClipsContent {
                     let clip = c.convert(c.bounds, to: nil)
                     if !clip.intersects(b) { break }
                     let dx = max(0, clip.minX - b.minX) + max(0, b.maxX - clip.maxX), dy = max(0, clip.minY - b.minY) + max(0, b.maxY - clip.maxY)
@@ -821,7 +846,8 @@ extension Agent {
         }
 
         func control(_ n: NodeView, _ b: CGRect, withBacking: Bool = true, into item: inout [String: Any]) {
-            let native = n.subviews.first { $0 is UIControl && !($0 is UITextField) }
+            // `InvokerButton` (including `MenuButton`) is Exact's transparent hit overlay, not a platform-sized control.
+            let native = n.subviews.first { $0 is UIControl && !($0 is UITextField) && !($0 is InvokerButton) }
             guard n.takesPress || n.actsAsButton || n.field != nil || n.textArea != nil || native != nil else { return }
             item["control"] = n.field != nil || n.textArea != nil ? "field" : native.map { String(describing: Swift.type(of: $0)) } ?? (n.kind == "button" ? "button" : "press")
             // UIKit's control at its own size, or a native field, is the platform's; one squeezed under its own size is the author's.
@@ -852,7 +878,7 @@ extension Agent {
         /// text or control (an illustration's, a map's), whether it shows or not. host/web-js/check.js's is the web's.
         /// `faded`: an ancestor's opacity composites it with what lies behind that ancestor, which the capture cannot separate.
         func fill(_ n: NodeView, _ b: CGRect, alpha: CGFloat, faded: Bool, into item: inout [String: Any]) {
-            guard n.kind != "image", n.kind != "list", n.symbolView == nil, n.style["background_image"] == nil, b.width >= 16, b.height >= 16,
+            guard n.kind != "image", n.kind != "list", !n.hasSymbol, n.style["background_image"] == nil, b.width >= 16, b.height >= 16,
                   var fill = rgba(n.channels("background_color")) else { return }
             let radius = n.cornerRadii(in: n.bounds).max() ?? 0
             let page = vp.convert(vp.bounds.inset(by: vp.safeAreaInsets), to: nil).intersection(port)
@@ -1028,7 +1054,8 @@ extension Agent {
             }
             guard !b.isEmpty, b.intersects(win.bounds) else { continue }
             edges.append(b)
-            if let control = owner(n) {
+            // Its box joins its nearest control's and that of the button its touch activates (`pressReach`), which a portal moves off that path.
+            for control in [owner(n), presenter.activationButton(from: n).flatMap { controlViews[$0] }].compactMap({ $0 }) {
                 bounds[control.id] = (bounds[control.id] ?? control.convert(control.bounds, to: win)).union(b)
             }
             let corner = n.convert(local.origin, to: win)
@@ -1065,7 +1092,7 @@ extension Agent {
                 }
             }
             let reach = witness.map { [$0] } ?? Self.hitStrips(in: r, edges: edges, curved: curved, takes: takes)
-            var dx: CGFloat = 0, dy: CGFloat = 0, revealable = box
+            var dx: CGFloat = 0, dy: CGFloat = 0, revealable = n.convert(n.hitBounds, to: win)
             // Whether a scroller's port cuts it, and each that does and moves it can show it whole
             var cut = false, whole = true, stuck = pinned.contains(n)
             Self.scrollClips(of: n, clipped: { ancestor in
@@ -1155,18 +1182,120 @@ extension Agent {
 
 extension Agent {
     /// `boxes` (the test runner's comparison with a fresh build, `rebuild`): each shown node's box in the content of
-    /// the nearest scroller around it, so how far a page or a list is scrolled does not count, else in the window.
-    /// The box is the view's whole bounds, a reach past its laid-out box included: a reach kept from before is
-    /// what the comparison is for.
+    /// the nearest scroller around it, so how far a page or a list is scrolled does not count, else in the window;
+    /// the display's pixel scale (`scale`); the unsnapped layout origins and sizes so the comparison snaps
+    /// both edges after a spacer shift; an integer per distinct coordinate space (`spaces`)
+    /// and its owning node id or `null` (`spaceOwners`) so a moving nested scroller's own displacement is subtracted;
+    /// each shown virtualized list spacer's main axis and unsnapped layout extent (`spacers`); the kernel's
+    /// containing-block anchors (`anchors`) for out-of-flow nodes; the sticky rules and their expected
+    /// translation in each box's coordinate space; and, for each node whose animations follow a scroll or view
+    /// timeline, the offset its scroller stands at on the timeline's axis (`timelines`), since that offset places
+    /// the node and a fresh build starts every scroller at its start. The box includes any reach past its laid-out
+    /// bounds.
     func boxes() -> [String: Any] {
-        var boxes: [String: [Double]] = [:]
-        for (id, v) in presenter.views where v.window != nil {
-            let chain = sequence(first: v as UIView, next: { $0.superview })
-            guard !chain.contains(where: { $0.isHidden || $0.alpha == 0 }) else { continue }
-            let f = v.convert(v.bounds, to: chain.dropFirst().first { $0 is UIScrollView })
-            boxes[String(id)] = [f.minX, f.minY, f.width, f.height].map(Agent.r2)
+        guard let data = session.agent(#"{"op":"boxLayout"}"#).data(using: .utf8),
+              let parsed = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            return ["error": "boxes: unreadable comparison layout from the runner"]
         }
-        return ["boxes": boxes]
+        if let error = parsed["error"] as? String { return ["error": error] }
+        guard let anchors = parsed["anchors"] as? [String: Any],
+              let spacers = parsed["spacers"] as? [String: Any],
+              let constraints = parsed["stickies"] as? [String: [String: Any]],
+              let timelines = parsed["timelines"] as? [String: Any] else {
+            return ["error": "boxes: missing comparison layout from the runner"]
+        }
+        var stickyRules: [String: [Any]] = [:]
+        for (id, constraint) in constraints {
+            guard let scroller = constraint["scroller"], let insets = constraint["insets"] as? [Any] else {
+                return ["error": "boxes: unreadable sticky rule for #\(id)"]
+            }
+            stickyRules[id] = [scroller] + insets
+        }
+        let stickyOffsets = presenter.stickies.expectedOffsets(constraints)
+        let scale = PixelGrid.scale(presenter.gridScale)
+        var boxes: [String: [Double]] = [:]
+        var origins: [String: [Double]] = [:]
+        var sizes: [String: [Double]] = [:]
+        var spaces: [String: Int] = [:]
+        var spaceIds: [ObjectIdentifier: Int] = [:]
+        var spaceOwners: [String: Any] = [:]
+        var stickies: [String: [String: Any]] = [:]
+        let nodeIds = Dictionary(uniqueKeysWithValues: presenter.views.map { (ObjectIdentifier($0.value), $0.key) })
+        for (id, v) in presenter.views {
+            guard let window = v.window else { continue }
+            var space: UIView?
+            var owner: UInt32?
+            var stickyAncestors: [(node: NodeView, parent: UIView, move: CGPoint)] = []
+            var shown = true
+            let chain = sequence(state: v as UIView?) { (next: inout UIView?) -> (UIView, UIView?)? in
+                guard let ancestor = next else { return nil }
+                next = ancestor.superview
+                return (ancestor, next)
+            }
+            for (ancestor, parent) in chain {
+                if ancestor.isHidden || ancestor.alpha == 0 {
+                    shown = false
+                    break
+                }
+                let ancestorId = nodeIds[ObjectIdentifier(ancestor)]
+                if ancestor !== v {
+                    if space == nil, ancestor is UIScrollView { space = ancestor }
+                    if space != nil, owner == nil { owner = ancestorId }
+                }
+                if space == nil, let ancestorId, let move = stickyOffsets[ancestorId],
+                   let node = presenter.views[ancestorId], let parent {
+                    stickyAncestors.append((node, parent, move))
+                }
+            }
+            guard shown else { continue }
+            let f = v.convert(v.bounds, to: space)
+            let key = String(id)
+            boxes[key] = [f.minX, f.minY, f.width, f.height].map(Agent.r2)
+            if let grid = v.grid {
+                origins[key] = [Double(grid.origin.layoutX), Double(grid.origin.layoutY)]
+                sizes[key] = [Double(grid.layout.width), Double(grid.layout.height)]
+            }
+            if !stickyAncestors.isEmpty {
+                var offset = CGPoint.zero
+                for (node, parent, move) in stickyAncestors {
+                    guard move != .zero else { continue }
+                    // The sticky translation is applied outside the node's authored transform.
+                    let t = node.hostPlacement
+                    let start = parent.convert(node.center, to: space)
+                    let end = parent.convert(CGPoint(x: node.center.x + t.a * move.x + t.c * move.y,
+                                                     y: node.center.y + t.b * move.x + t.d * move.y), to: space)
+                    offset.x += end.x - start.x
+                    offset.y += end.y - start.y
+                }
+                if offset.x.isFinite, offset.y.isFinite {
+                    stickies[key] = ["offset": [Double(offset.x), Double(offset.y)], "sources": stickyAncestors.map { $0.node.id }]
+                }
+            }
+            let oid = ObjectIdentifier(space ?? (window as UIView))
+            if let sid = spaceIds[oid] {
+                spaces[key] = sid
+            } else {
+                let sid = spaceIds.count + 1
+                spaceIds[oid] = sid
+                spaces[key] = sid
+                spaceOwners[String(sid)] = owner.map { Int($0) as Any } ?? NSNull()
+            }
+        }
+        assert(boxes.count == spaces.count)
+        assert(spaceIds.count == spaceOwners.count)
+        return [
+            "scale": scale,
+            "boxes": boxes,
+            "origins": origins,
+            "sizes": sizes,
+            "spaces": spaces,
+            "spaceOwners": spaceOwners,
+            "spacers": spacers,
+            "anchors": anchors,
+            "stickies": stickies,
+            "stickyRules": stickyRules,
+            "timelines": timelines,
+        ]
     }
 }
 #endif

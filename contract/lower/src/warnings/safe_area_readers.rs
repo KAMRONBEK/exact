@@ -11,6 +11,8 @@
 //!   incoming safe-area/region read inside a vertical scroller's content
 //!   under a route whose navigation bar has a collapsing large title
 //!   (`aria-level=1`), suggesting `-exact-safe-area-track="observed-max"`.
+//! - `lower-web-unavailable-read` (D17, [`web`]): a read with no fallback of a
+//!   name the web leaves unavailable, in an app that ships the web.
 //!
 //! Only what is certain is named: raw targets (`--exact-window-*`,
 //! `--exact-owner-*`, `--exact-native-*`, `--exact-system-minimum-*`,
@@ -23,6 +25,8 @@
 mod layout;
 #[path = "safe_area_vars.rs"]
 mod vars;
+#[path = "web_unavailable.rs"]
+mod web;
 
 use self::layout::{
     alignment_on_axis, bar_edge, child_layout, effective_position, is_vertical_scroller,
@@ -119,10 +123,12 @@ impl<'a> State<'a> {
 /// Emit `lower-value-moves-reader` and `lower-safe-area-observed-max` over `checking`.
 pub(super) fn check(checking: &Checking<'_>, file: &File, targets: u16, out: &mut Vec<LowerError>) {
     let guards = PlatformGuards::from_authored(checking, &file.components);
-    let root = State::root(VarReach {
+    let reach = VarReach {
         reach: targets,
         guards: &guards,
-    });
+    };
+    web::check(&checking.expanded(), &file.styles, reach, out);
+    let root = State::root(reach);
     let (mut seen_moves, mut seen_max) = (BTreeSet::new(), BTreeSet::new());
     for _ in checking
         .expanded()
@@ -968,9 +974,9 @@ struct RowRead<'a> {
 
 #[derive(Clone, Copy)]
 enum PropKind {
-    /// A margin on a side, a logical one included.
+    /// A margin or inset on a side, a logical one included.
     Margin(Side),
-    Inset(Edge),
+    Inset(Side),
     Size(Axis),
     PaddingLike(Axis),
     Gap(Axis),
@@ -1001,8 +1007,8 @@ enum SlotSpec {
     One(SlotKey, PropKind),
     FourSide(SlotGroup, fn(Edge) -> PropKind),
     FourAxis(SlotGroup, fn(Axis) -> PropKind),
-    /// `padding-inline` or `margin-inline`: the start and the end, in the
-    /// left and right slots that hold them (LLP 1001 §1).
+    /// `padding-inline`, `margin-inline` or `inset-inline`: start and end in
+    /// the left and right slots that hold them (LLP 1001 §1).
     Inline(SlotGroup, fn(Side) -> PropKind),
     AllBorders,
     Flex,
@@ -1023,11 +1029,14 @@ fn prop_spec(prop: &str) -> Option<SlotSpec> {
         "margin-inline" => Inline(Margin, PropKind::Margin),
         "margin-inline-start" => side(Margin, Left, PropKind::Margin(Side::Start)),
         "margin-inline-end" => side(Margin, Right, PropKind::Margin(Side::End)),
-        "inset" => FourSide(Inset, PropKind::Inset),
-        "top" => side(Inset, Top, PropKind::Inset(Top)),
-        "right" => side(Inset, Right, PropKind::Inset(Right)),
-        "bottom" => side(Inset, Bottom, PropKind::Inset(Bottom)),
-        "left" => side(Inset, Left, PropKind::Inset(Left)),
+        "inset" => FourSide(Inset, |e| PropKind::Inset(e.into())),
+        "top" => side(Inset, Top, PropKind::Inset(Side::Top)),
+        "right" => side(Inset, Right, PropKind::Inset(Side::Right)),
+        "bottom" => side(Inset, Bottom, PropKind::Inset(Side::Bottom)),
+        "left" => side(Inset, Left, PropKind::Inset(Side::Left)),
+        "inset-inline" => Inline(Inset, PropKind::Inset),
+        "inset-inline-start" => side(Inset, Left, PropKind::Inset(Side::Start)),
+        "inset-inline-end" => side(Inset, Right, PropKind::Inset(Side::End)),
         "padding" => FourAxis(Padding, PropKind::PaddingLike),
         "padding-top" => side(Padding, Top, PropKind::PaddingLike(Axis::Y)),
         "padding-bottom" => side(Padding, Bottom, PropKind::PaddingLike(Axis::Y)),
@@ -1077,9 +1086,12 @@ fn collect_reads<'a>(
     // Beside a logical margin, `margin` gives the left and right one value
     // (`logical_sides`), so its slots there hold the start and end, as the
     // logical sides' do.
-    let logical_margin = (rows.iter()).any(|a| {
-        crate::logical_sides::pair(&a.name) == Some(exact_kernel::style::sides::Pair::Margin)
-    });
+    let has_logical = |pair| {
+        rows.iter()
+            .any(|a| crate::logical_sides::pair(&a.name) == Some(pair))
+    };
+    let logical_margin = has_logical(exact_kernel::style::sides::Pair::Margin);
+    let logical_inset = has_logical(exact_kernel::style::sides::Pair::Inset);
 
     for &attr in rows {
         let prop = attr.name.as_str();
@@ -1107,6 +1119,12 @@ fn collect_reads<'a>(
                         }
                         (PropKind::Margin(_), Edge::Right) if logical_margin => {
                             PropKind::Margin(Side::End)
+                        }
+                        (PropKind::Inset(_), Edge::Left) if logical_inset => {
+                            PropKind::Inset(Side::Start)
+                        }
+                        (PropKind::Inset(_), Edge::Right) if logical_inset => {
+                            PropKind::Inset(Side::End)
                         }
                         (kind, _) => kind,
                     };
@@ -1220,10 +1238,6 @@ fn record_length_row(
     ctx: VarReach<'_>,
     out: &mut BTreeMap<u16, Vec<VarCall>>,
 ) {
-    // Retired `--exact-safe-area-inset-*` overrides are not calc readers (`owner.rs`).
-    if prop.starts_with("--exact-safe-area-inset-") {
-        return;
-    }
     match tags::attr_valued(prop, &attr.value) {
         Some(AttrTarget::Styles(ids)) => {
             let dim_ids: Vec<u16> = ids
@@ -1244,7 +1258,10 @@ fn record_length_row(
                     out.insert(id, calls);
                 }
             } else if dim_ids.len() == 2
-                && matches!(prop, "gap" | "padding-inline" | "margin-inline")
+                && matches!(
+                    prop,
+                    "gap" | "padding-inline" | "margin-inline" | "inset-inline"
+                )
             {
                 for (id, calls) in dim_ids.into_iter().zip(split_two_calls(&attr.value, ctx)) {
                     out.insert(id, calls);
@@ -1341,8 +1358,10 @@ fn check_moves_reader(
                     read.prop
                 ));
             }
-            PropKind::Inset(edge)
-                if info.position.inset_moves_layout() && read_edge == Some(edge) =>
+            PropKind::Inset(inset)
+                if info.position.inset_moves_layout()
+                    && (inset == read.side
+                        || read_edge.is_some() && side_to_edge(inset, rtl) == read_edge) =>
             {
                 return warn(format!(
                     "`{}` on this `{tag}` reads its own `{side}` observation, which moves that same edge and can oscillate {SOLVED_HOSTS_CLAUSE}: pad an outer container instead of insetting this box, capture the observation on a fixed ancestor (`--inset=\"…\"`), or read a raw target such as `var(--exact-owner-safe-area-inset-{side})` (LLP 1123 D9)",

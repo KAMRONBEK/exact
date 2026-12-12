@@ -429,8 +429,12 @@ fn a_launch_ask_ending_now_or_failed_does_not_mark_a_later_store_refresh() {
         r.data_ready().unwrap();
         assert!(r.take_requests().is_empty());
         assert_eq!(r.data().asks, 1);
-        r.store_changed(vec![("peer".into(), b"changed".to_vec())])
-            .unwrap();
+        r.store_changed(
+            vec![("peer".into(), b"changed".to_vec())],
+            exact_plan::PersistScope::App,
+            None,
+        )
+        .unwrap();
         let requests = r.take_requests();
         assert_eq!(requests.len(), 1, "{requests:?}");
         if !requests[0].forced {

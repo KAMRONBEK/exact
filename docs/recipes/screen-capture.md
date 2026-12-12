@@ -1,4 +1,4 @@
-# Capture a macOS guide step
+# Recipe: capture a desktop guide step
 
 Declare `device.screen-recording shot.purpose` and `fs.write app:/tmp`.
 Localize the usage string. Drawing a file also needs `fs.read app:/tmp`.
@@ -12,10 +12,13 @@ import { getPointerPosition, getScreenDetails } from '@exact/window-management';
 const directory = 'app:/tmp/steps';
 const { screenX: x, screenY: y } = await getPointerPosition();
 const window = await getWindowAtPoint({ x, y });
-const { captures: [step] } = await captureScreens({ directory, window: window.handle, cursor: 'always' });
-const frame = step.frame!;
-const imageX = (x - frame.x) * step.width / frame.width;
-const imageY = (y - frame.y) * step.height / frame.height;
+const { captures: [step] } = await captureScreens({
+  directory,
+  window: window.handle,
+  point: { x, y },
+  cursor: 'always',
+});
+const { x: imageX, y: imageY } = step.point!;
 
 const front = await getFrontmostWindow();
 const { currentScreen: screen } = await getScreenDetails();
@@ -28,6 +31,10 @@ lookups need only the recording grant. Each returns a session handle,
 title, desktop frame and owning app. Capture includes the app's own
 windows. A covered window yields its own pixels. The default cursor is
 `never`. Window frames and pointer positions use desktop CSS pixels.
+Pass `point: { x, y }` to map a desktop click into the saved image's physical
+pixels (`step.point`); on Windows this maps the click through its own display
+before subtracting the captured origin, so clicks stay accurate even when a
+window spans displays at different scales.
 A display region starts at its top left. Subtract the display's `left`
 and `top` from a pointer position to place a region there.
 
@@ -39,14 +46,14 @@ in window CSS pixels (null without a window). Each call writes fresh
 files. Remove them after use.
 
 An agent drive needs `--storage <name>`. It uses the display-list fixture
-or `prefer extension screen-capture.screens=[…]` to include a
-`clientRect`. Its window covers the primary display and its pointer sits
-at the centre. On macOS, `prefer permission.screen-recording granted`
-grants the fixture ticket. `--bind screen-capture` uses the OS and
-requires a person present. Web and Linux support fixture captures only. Windows takes all-display stills.
-Its native window lookups and explicit selectors or cursor settings return
-`NotSupportedError`. No Windows executable was run for this change.
+or `prefer extension screen-capture.screens=[…]` for a `clientRect`. Its
+window covers the primary display, pointer at the centre. On macOS,
+`prefer permission.screen-recording granted` grants the fixture ticket.
+`--bind screen-capture` uses the OS (person present). Web and Linux support
+fixture captures only. Windows captures all displays via GDI `BitBlt` and
+single-display, region, window, and cursor stills via Windows.Graphics.Capture,
+plus `getWindowAtPoint` and `getFrontmostWindow`.
 
-For encoding, image limits, errors and platform differences, see the
-[package README](../../packages/screen-capture/README.md) and
+For a control's name and frame, call `elementAtPoint({ x, y })` (`@exact/desktop-accessibility`).
+See the [README](../../packages/screen-capture/README.md) and
 [reference](../reference.md#still-desktop-capture-exactscreen-capture).

@@ -871,6 +871,7 @@ dependencies = [
  "exact-apple-update",
  "exact-bake",
  "exact-logic",
+ "exact-update-trust-gate",
  "ibex2-sqlite",
 ]
 
@@ -904,6 +905,7 @@ dependencies = [
  "exact-logic",
  "exact-painted",
  "exact-render",
+ "exact-update-trust-gate",
  "ibex2-sqlite",
 ]
 
@@ -1269,11 +1271,13 @@ dependencies = [
  "exact-color",
  "exact-forma",
  "exact-kernel",
+ "exact-markdown",
  "exact-motion",
  "exact-num",
  "exact-plan",
  "exact-runner",
  "exact-svg-file",
+ "exact-woff2",
  "icu_locale",
  "serde_json",
  "sha2 0.10.9",
@@ -1283,6 +1287,7 @@ dependencies = [
 name = "contract-syntax"
 version = "0.1.0"
 dependencies = [
+ "exact-grants",
  "exact-motion",
  "serde_json",
  "sha2 0.10.9",
@@ -1861,6 +1866,7 @@ dependencies = [
  "exact-runner",
  "exact-svg-file",
  "exact-textflow",
+ "exact-woff2",
  "foldhash 0.2.0",
  "group",
  "ibex2",
@@ -1930,11 +1936,13 @@ dependencies = [
  "exact-runner",
  "exact-svg-file",
  "exact-update",
+ "exact-update-trust",
  "ibex2",
  "libc",
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "url",
 ]
 
 [[package]]
@@ -1989,10 +1997,12 @@ name = "exact-data-host"
 version = "0.1.0"
 dependencies = [
  "exact-data",
+ "exact-js-value",
  "exact-plan",
  "exact-runner",
  "ibex2",
  "ibex2-sqlite",
+ "libc",
  "serde_json",
 ]
 
@@ -2245,6 +2255,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "exact-linux-web"
+version = "0.1.0"
+dependencies = [
+ "getrandom 0.3.4",
+ "libloading",
+ "serde_json",
+ "url",
+]
+
+[[package]]
 name = "exact-listen"
 version = "0.1.0"
 dependencies = [
@@ -2336,6 +2356,7 @@ name = "exact-logic-bake"
 version = "0.1.0"
 dependencies = [
  "contract",
+ "exact-data",
  "exact-logic",
  "exact-runner",
  "libc",
@@ -2399,6 +2420,7 @@ dependencies = [
  "exact-svg-raster",
  "exact-textflow",
  "exact-update",
+ "exact-woff2",
  "fontconfig-parser",
  "fontique",
  "getrandom 0.3.4",
@@ -2442,8 +2464,10 @@ dependencies = [
 name = "exact-painted-update"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "caltrain",
  "caltrain-data",
+ "ed25519-dalek",
  "exact-kernel",
  "exact-painted",
  "exact-runner",
@@ -2517,6 +2541,8 @@ dependencies = [
  "exact-num",
  "exact-plan",
  "exact-route",
+ "icu_normalizer",
+ "icu_properties",
  "serde_json",
  "sha2 0.10.9",
 ]
@@ -2594,6 +2620,14 @@ dependencies = [
  "sha2 0.10.9",
  "url",
 ]
+
+[[package]]
+name = "exact-update-trust"
+version = "0.1.0"
+
+[[package]]
+name = "exact-update-trust-gate"
+version = "0.1.0"
 
 [[package]]
 name = "exact-ureq"
@@ -2676,6 +2710,7 @@ name = "exact-web-js"
 version = "0.1.0"
 dependencies = [
  "contract",
+ "exact-color",
  "exact-kernel",
  "exact-motion",
  "exact-plan",
@@ -2717,6 +2752,24 @@ dependencies = [
  "windows-core",
  "windows-sys 0.61.2",
  "winit",
+]
+
+[[package]]
+name = "exact-windows-web"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "url",
+ "webview2-com",
+ "windows",
+ "windows-core",
+]
+
+[[package]]
+name = "exact-woff2"
+version = "0.1.0"
+dependencies = [
+ "brotli-decompressor",
 ]
 
 [[package]]
@@ -6268,9 +6321,9 @@ dependencies = [
 
 [[package]]
 name = "serde_json"
-version = "1.0.151"
+version = "1.0.157"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c841b55ecdae098c80dcae9cf767f6f8a0c2cdb3416bbef72181df4d0fe73f14"
+checksum = "debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc"
 dependencies = [
  "itoa",
  "memchr",
@@ -8110,6 +8163,40 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7265c9301c16a8711c992c2d8da90ee77ef54b1ed51482d6dfeb00dc756b1297"
 dependencies = [
  "rustls-pki-types",
+]
+
+[[package]]
+name = "webview2-com"
+version = "0.39.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3f89fca7a704cee10dcb3654c1dbb8941d1783132f1917358af75bec37a7d7e6"
+dependencies = [
+ "webview2-com-macros",
+ "webview2-com-sys",
+ "windows",
+ "windows-core",
+]
+
+[[package]]
+name = "webview2-com-macros"
+version = "0.8.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "67a921c1b6914c367b2b823cd4cde6f96beec77d30a939c8199bb377cf9b9b54"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
+
+[[package]]
+name = "webview2-com-sys"
+version = "0.39.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b3a07132775117d6065853d9d1178157b8c90e228de47129d6bce2c7edebedfb"
+dependencies = [
+ "thiserror 2.0.20",
+ "windows",
+ "windows-core",
 ]
 
 [[package]]

@@ -5,10 +5,12 @@
 //! JSON's (non-finite ones as `"NaN"`, `"Infinity"`, `"-Infinity"`), a
 //! string, a bool, an option as `null` or its value, a list as an array.
 //! At boot a stored value that decodes to the slot's type replaces the
-//! initializer's; anything else keeps it and is journaled. After every
-//! commit that stands — the boot's too — changed values within the limit
-//! are kept. An oversized value leaves the store intact and is journaled
-//! only when it changes.
+//! initializer's; anything else keeps it and is journaled. A slot with nothing
+//! stored rests (LLP 1018 D2) until a standing commit leaves it at another
+//! storable value; from then on every standing value is kept, a return to
+//! the initial value included. `forget <slot>` removes the stored value and
+//! puts the slot back at rest at its initial value. An oversized value
+//! leaves the store intact and is journaled only when it changes.
 
 use super::*;
 use exact_plan::{PersistScope, TypeKind, TypesId};
@@ -16,12 +18,40 @@ use exact_plan::{PersistScope, TypeKind, TypesId};
 /// The most a persisted value's text may hold.
 pub const PERSIST_LIMIT: usize = 16 * 1024;
 
-fn state_prefix(scope: PersistScope) -> Option<&'static str> {
-    match scope {
-        PersistScope::None => None,
-        PersistScope::App => Some(Store::STATE),
-        PersistScope::Window => Some(Store::WINDOW_STATE),
-    }
+/// Persisted slot `i`'s name in the store; `None` when it is not persisted.
+fn persist_key(plan: &Plan, i: usize) -> Option<String> {
+    let row = &plan.slots[i];
+    let prefix = match row.persist {
+        PersistScope::None => return None,
+        PersistScope::App => Store::STATE,
+        PersistScope::Window => Store::WINDOW_STATE,
+    };
+    Some(format!("{prefix}{}", plan.str(row.name)))
+}
+
+/// The persisted root slot `name`, as `forget <name>` (`@forget(name)`) names it.
+pub(crate) fn persisted_slot(plan: &Plan, name: &str) -> Option<usize> {
+    plan.slots
+        .iter()
+        .position(|row| row.owner.is_none() && row.is_persisted() && plan.str(row.name) == name)
+}
+
+/// Resolve `@forget`'s target slot during VM evaluation, holding it to the
+/// action's write allowlist.
+pub(crate) fn vm_forget(
+    plan: &Plan,
+    args: &[Value],
+    may_write: impl Fn(u64) -> bool,
+    pc: usize,
+) -> Result<u32, crate::vm::Trap> {
+    let slot = match args {
+        [target] => target.as_str().and_then(|name| persisted_slot(plan, name)),
+        _ => None,
+    };
+    let slot = (slot.and_then(|slot| u32::try_from(slot).ok()))
+        .ok_or(crate::vm::Trap::Malformed { pc })?;
+    (may_write(u64::from(slot)).then_some(slot))
+        .ok_or(crate::vm::Trap::WriteNotDeclared { pc, slot })
 }
 
 impl<D: DataSource> Runner<D> {
@@ -30,44 +60,153 @@ impl<D: DataSource> Runner<D> {
         self.store.read_only(names);
     }
 
-    /// Slot `i`'s boot value: the store's, when slot `i` is persisted and the
-    /// stored text decodes to its type; else `v`, the initializer's.
-    pub(super) fn restore_persisted(&mut self, i: usize, v: Value) -> Value {
-        let row = &self.plan.slots[i];
-        let Some(prefix) = state_prefix(row.persist) else {
-            return v;
-        };
-        let name = self.plan.str(row.name);
-        let key = format!("{prefix}{name}");
-        let Some(text) = self.store.kept(&key) else {
-            return v;
-        };
-        let stored = (text.len() <= PERSIST_LIMIT)
-            .then(|| decode(&self.plan, row.ty, text))
-            .flatten()
-            .filter(|stored| stored.conforms(&self.plan, row.ty));
-        match stored {
-            Some(stored) => stored,
-            None => {
+    /// Each `forget`'s write in `outcome` filled with the slot's initial value,
+    /// and `outcome.forgets` the slots whose last write in the action is one.
+    pub(super) fn resolve_forgets(&self, mut outcome: crate::vm::Outcome) -> crate::vm::Outcome {
+        let mut forgotten = Vec::new();
+        for &idx in &outcome.forgets {
+            let (slot, value) = &mut outcome.writes[idx as usize];
+            let slot = *slot;
+            *value = self.persist_initial[&(slot as usize)].clone();
+            if outcome.writes.iter().rposition(|(s, _)| *s == slot) == Some(idx as usize) {
+                forgotten.push(slot);
+            }
+        }
+        outcome.forgets = forgotten;
+        outcome
+    }
+
+    /// What the store holds for persisted slot `i`: `None` when nothing,
+    /// `Some(None)` when bytes that do not fit its type.
+    fn stored(&self, i: usize) -> Option<Option<Value>> {
+        let ty = self.plan.slots[i].ty;
+        let text = self.store.kept(&persist_key(&self.plan, i)?)?;
+        let decoded = (text.len() <= PERSIST_LIMIT).then(|| decode(&self.plan, ty, text));
+        Some(decoded.flatten().filter(|v| v.conforms(&self.plan, ty)))
+    }
+
+    /// Persisted slot `i`'s value from the store: the stored one where it
+    /// fits its type; with nothing stored, `initial`, at rest. Bytes that do
+    /// not fit, which a release with another type wrote, leave `initial` at
+    /// `boot`, to replace them; after a peer's change, the slot as it is, at
+    /// rest, so two such releases never answer each other's writes.
+    fn restore_persisted(&mut self, i: usize, initial: Value, boot: bool) -> Value {
+        let (value, rests) = match self.stored(i) {
+            None => (initial, true),
+            Some(Some(stored)) => (stored, false),
+            Some(None) => {
+                let row = &self.plan.slots[i];
+                let stands = if boot { "the initial" } else { "this window's" };
                 let line = format!(
-                    "persisted state {name}: the stored value does not fit {}: the initial value stands",
+                    "persisted state {}: the stored value does not fit {}: {stands} value stands",
+                    self.plan.str(row.name),
                     type_name(&self.plan, row.ty)
                 );
                 self.log(line);
-                v
+                (if boot { initial } else { self.slots[i].clone() }, !boot)
             }
-        }
+        };
+        match rests {
+            true => self.persist_rest.insert(i, value.clone()),
+            false => self.persist_rest.remove(&i),
+        };
+        value
     }
 
-    /// After a commit stands, keep changed persisted values and report
-    /// oversized ones once until they change.
-    pub(super) fn persist_slots(&mut self) {
+    /// Persisted slot `i`'s first value: `kept`, a replacement's, else the
+    /// store's or `initial`. With nothing readable stored, the slot rests
+    /// where it rested before the replacement, else at `kept`.
+    pub(super) fn init_persisted(
+        &mut self,
+        i: usize,
+        initial: Value,
+        kept: Option<Value>,
+        carried: Option<&Carried>,
+    ) -> Value {
+        self.persist_initial.insert(i, initial.clone());
+        let Some(v) = kept else {
+            return self.restore_persisted(i, initial, true);
+        };
+        if self.stored(i).flatten().is_none() {
+            let rest = carried.and_then(|c| self.carried_value(i, &c.persist_rest));
+            self.persist_rest
+                .insert(i, rest.unwrap_or_else(|| v.clone()));
+        }
+        v
+    }
+
+    /// Persisted slot `i`'s among a replacement's `values`, while it fits.
+    pub(super) fn carried_value(
+        &self,
+        i: usize,
+        values: &[(PersistScope, String, Value)],
+    ) -> Option<Value> {
+        let row = &self.plan.slots[i];
+        let name = self.plan.str(row.name);
+        let fits = |v: &Value| v.conforms(&self.plan, row.ty);
+        (values.iter())
+            .find(|(scope, n, v)| *scope == row.persist && n == name && fits(v))
+            .map(|(.., v)| v.clone())
+    }
+
+    /// The key and bytes in `snapshot` of each persisted slot of `scope` that
+    /// a peer's notification `named`, whose bytes differ from the store's, or
+    /// whose bytes a commit refused before, even when they match the store's.
+    pub(super) fn persisted_changes(
+        &self,
+        snapshot: &[(String, Vec<u8>)],
+        scope: PersistScope,
+        named: Option<&str>,
+    ) -> Vec<(String, Option<Vec<u8>>)> {
+        debug_assert!(scope != PersistScope::None);
+        (0..self.plan.slots.len())
+            .filter(|&i| self.plan.slots[i].persist == scope)
+            .filter_map(|i| {
+                let key = persist_key(&self.plan, i)?;
+                let theirs = snapshot.iter().find(|(name, _)| *name == key);
+                let change = (key, theirs.map(|(_, bytes)| bytes.clone()));
+                let changed = named == Some(&change.0)
+                    || change.1.as_deref() != self.store.kept(&change.0)
+                    || self.peer_refused.contains(&change);
+                changed.then_some(change)
+            })
+            .collect()
+    }
+
+    /// After a peer changed the store, each slot `changed` names takes what
+    /// it holds now; every other keeps its value, so a draft too large to
+    /// store stays on screen. Whether any slot's value changed.
+    pub(super) fn refresh_persisted(&mut self, changed: &[(String, Option<Vec<u8>>)]) -> bool {
+        let mut any = false;
+        for i in 0..self.slots.len() {
+            let key = persist_key(&self.plan, i);
+            if key.is_some_and(|key| changed.iter().any(|(k, _)| *k == key)) {
+                let value = self.restore_persisted(i, self.persist_initial[&i].clone(), false);
+                any |= !crate::compare::equivalent(&value, &self.slots[i]);
+                self.slots[i] = value;
+                self.replace_settled(None);
+            }
+        }
+        any
+    }
+
+    /// After a commit stands, remove what it forgot, keep changed values that
+    /// have left rest, and report oversized ones once until they change. A
+    /// new oversized value supersedes a peer's value refused for its slot.
+    pub(super) fn persist_slots(&mut self, forgotten: &[u32]) {
+        for &slot in forgotten {
+            let i = slot as usize;
+            let key = persist_key(&self.plan, i).expect("`forget` names a persisted slot");
+            self.store.forget_state(&key);
+            if self.store.kept(&key).is_none() {
+                self.persist_rest.insert(i, self.slots[i].clone());
+            }
+        }
         for i in 0..self.plan.slots.len() {
-            let row = &self.plan.slots[i];
-            let Some(prefix) = state_prefix(row.persist) else {
+            let Some(key) = persist_key(&self.plan, i) else {
                 continue;
             };
-            let name = self.plan.str(row.name);
+            let name = self.plan.str(self.plan.slots[i].name);
             let mut text = String::new();
             encode(&self.slots[i], &mut text);
             if text.len() > PERSIST_LIMIT {
@@ -80,11 +219,17 @@ impl<D: DataSource> Runner<D> {
                     text.len()
                 );
                 self.persist_oversized.insert(i, text);
+                self.peer_refused.retain(|(name, _)| *name != key);
                 self.log(line);
                 continue;
             }
             self.persist_oversized.remove(&i);
-            let key = format!("{prefix}{name}");
+            let rest = self.persist_rest.get(&i);
+            debug_assert!(rest.is_none() || self.stored(i).flatten().is_none());
+            if rest.is_some_and(|rest| crate::compare::equivalent(rest, &self.slots[i])) {
+                continue;
+            }
+            self.persist_rest.remove(&i);
             if self.store.kept(&key) == Some(text.as_bytes()) {
                 continue;
             }
@@ -92,25 +237,34 @@ impl<D: DataSource> Runner<D> {
         }
     }
 
+    /// `value` of each persisted slot that has one, as a replacement carries it.
+    pub(super) fn carried_persisted<'a>(
+        &'a self,
+        value: impl Fn(usize) -> Option<&'a Value>,
+    ) -> Vec<(PersistScope, String, Value)> {
+        (self.plan.slots.iter().enumerate())
+            .filter_map(|(i, row)| {
+                let v = value(i)?.clone();
+                Some((row.persist, self.plan.str(row.name).to_string(), v))
+            })
+            .collect()
+    }
+
     /// [`Runner::persist_slots`] at boot, journaled.
     pub(super) fn persist_boot(&mut self) {
         let since = self.store.writes().len();
-        self.persist_slots();
+        self.persist_slots(&[]);
         self.log_store_writes(since);
     }
 
     /// The archive a host may give the window system. A removed declaration
     /// may still have a store entry, but no longer belongs in the archive.
     pub fn window_state(&self) -> std::collections::BTreeMap<&str, &str> {
-        self.plan
-            .slots
-            .iter()
-            .filter(|row| row.persist == PersistScope::Window)
-            .filter_map(|row| {
-                let name = self.plan.str(row.name);
-                let key = format!("{}{name}", Store::WINDOW_STATE);
-                let text = std::str::from_utf8(self.store.kept(&key)?).ok()?;
-                Some((name, text))
+        (0..self.plan.slots.len())
+            .filter(|&i| self.plan.slots[i].persist == PersistScope::Window)
+            .filter_map(|i| {
+                let text = std::str::from_utf8(self.store.kept(&persist_key(&self.plan, i)?)?);
+                Some((self.plan.str(self.plan.slots[i].name), text.ok()?))
             })
             .collect()
     }
@@ -118,17 +272,19 @@ impl<D: DataSource> Runner<D> {
     /// What the store keeps for persisted state `name`, decoded: `None` when
     /// `name` is not a persisted root slot, or nothing decodable is kept.
     pub fn persisted(&self, name: &str) -> Option<Value> {
-        let row = self
-            .plan
-            .slots
-            .iter()
-            .find(|s| s.is_persisted() && self.plan.str(s.name) == name)?;
-        let prefix = state_prefix(row.persist)?;
-        decode(
-            &self.plan,
-            row.ty,
-            self.store.kept(&format!("{prefix}{name}"))?,
-        )
+        let i = persisted_slot(&self.plan, name)?;
+        self.persisted_at(i)
+    }
+
+    /// What the store keeps for the plan's `i`th slot, decoded: `None` when
+    /// slot `i` is not a persisted root slot or nothing decodable is kept.
+    pub fn persisted_at(&self, i: usize) -> Option<Value> {
+        let row = self.plan.slots.get(i)?;
+        if row.owner.is_some() || !row.is_persisted() {
+            return None;
+        }
+        let text = self.store.kept(&persist_key(&self.plan, i)?)?;
+        decode(&self.plan, row.ty, text)
     }
 }
 

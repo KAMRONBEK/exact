@@ -118,7 +118,7 @@ impl Painter {
         self.damage.unsupported = true;
     }
 
-    /// Whether `node` is a content owner under the owner layout whose computed background colour is
+    /// Whether `node` is a content owner whose computed background colour is
     /// painted by its block's D3 canvas rather than by the root box itself (LLP 1123 D3, "The
     /// canvas"). A bare sheet route keeps the sheet's ground, a material or CSS `backdrop-filter`
     /// keeps its tint over its backdrop blur, and `background-clip: text` paints on text.
@@ -134,7 +134,7 @@ impl Painter {
             && effective.background_clip != exact_kernel::BackgroundClip::Text
     }
 
-    /// Under the owner layout, paint a content owner root's computed background colour across its
+    /// Paint a content owner root's computed background colour across its
     /// whole allocation outside the root's own effects (transform, opacity, filter, clip-path,
     /// mask, border-radius; LLP 1123 D3, "The canvas").
     pub(super) fn owner_canvas(
@@ -147,7 +147,12 @@ impl Painter {
     ) {
         if self.flatten == Some(node.id)
             || !self.suppresses_owner_background(walk.scene.kernel, node)
-            || !paints(walk.scene.kernel, node.id, walk.reveal)
+            || !super::visibility::paints_with(
+                walk.scene.kernel,
+                walk.scene.presented,
+                node.id,
+                walk.reveal,
+            )
         {
             return;
         }
@@ -160,7 +165,7 @@ impl Painter {
         let dark = shown.dark.unwrap_or(self.dark);
         let color = BoxPaint::capture(node, walk.scene.kernel, dark)
             .presented(&shown.colors)
-            .states(node, shown, dark)
+            .states_in(walk, node, shown, dark)
             .background;
         if color[3] == 0 {
             return;
@@ -174,24 +179,13 @@ impl Painter {
     }
 }
 
-/// Whether `node` may extend (LLP 1123 D13): its paint is its own plain picture, so it clips no overflow, scrolls not,
-/// and has no clip path, mask or filter, nor a filtered ancestor, whose filter the strip would escape.
+/// Whether `node` may extend (LLP 1123 D13): its paint is its own plain picture, so it is a view
+/// or image box that clips no overflow, scrolls not, and has no clip path, mask, filter, material,
+/// or filtered ancestor whose filter the strip would escape.
 fn extends(kernel: &Kernel, node: &NodeRef<'_>) -> bool {
-    let plain = |n: &NodeRef<'_>| n.style.filter.is_none();
-    if effective_overflow(node) != (Overflow::Visible, Overflow::Visible)
-        || node.style.rare.clip_path.has_path()
-        || node.style.rare.mask_image.gradient().is_some()
-        || !plain(node)
-    {
-        return false;
-    }
-    let mut at = node.parent;
-    while let Some(id) = at {
-        let Some(n) = kernel.node(id) else { break };
-        if !plain(&n) {
-            return false;
-        }
-        at = n.parent;
-    }
-    true
+    kernel.can_extend(node.key)
+        && node
+            .props
+            .str(exact_kernel::PropId::BackgroundMaterial)
+            .is_none()
 }

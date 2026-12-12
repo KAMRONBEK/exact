@@ -12,11 +12,17 @@
 //! Any other pair is not interpolable, so a `transition` starts nothing and
 //! the path changes at once (CSS Transitions 1 §3), as Chrome shows it.
 //!
-//! The engine never parses or draws a path: the kernel normalises the
-//! authored `d` into a [`PathValue`], and a host draws the presented one back
-//! through the kernel's own parser ([`PathValue::to_d`]).
+//! The engine never draws a path: [`parse`] normalises authored path data
+//! into a [`PathValue`], and a host draws the presented one through
+//! [`parse::flatten`].
 
 use std::fmt::Write as _;
+
+pub mod parse;
+pub use parse::{flatten, parse_points, parse_svg, PathSeg};
+
+/// Most path commands one animated `path()` or `d` keyframe may carry.
+pub const MAX_PATH_COMMANDS: usize = 2048;
 
 /// One absolute path command.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -89,6 +95,13 @@ impl PathValue {
     /// from them (a smooth command's reflection, an arc's cubics) and every
     /// span a rasterizer measures stays finite.
     pub const LIMIT: f64 = 16_777_216.0;
+
+    /// Parse complete, error-free SVG path data into normalized absolute
+    /// commands (`None` when empty or malformed).
+    pub fn parse_whole(d: &str) -> Option<PathValue> {
+        let (segs, _, whole, commands) = parse::parse_svg(d);
+        (whole && !segs.is_empty()).then_some(PathValue(commands))
+    }
 
     /// Whether every number is finite.
     pub fn is_finite(&self) -> bool {

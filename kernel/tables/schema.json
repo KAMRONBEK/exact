@@ -451,7 +451,8 @@
     {
       "id": 24,
       "name": "accessibilityChecked",
-      "kind": "bool"
+      "kind": "str",
+      "_comment": "ARIA `aria-checked`: `true`, `false` or `mixed` (`mixed` is refused on `radio`, `menuitemradio` and `switch`; a bool expression is written as `true`/`false`). AppKit exposes `AXValue` `0`/`1`/`2` (and `-` or `NSMenuItem.state = .mixed` on `menuitemcheckbox`), UIKit `accessibilityValue` `\"0\"`/`\"1\"`/`\"2\"` (and `UIAction.State.mixed` on `menuitemcheckbox`), AccessKit `Toggled`, and Android `CHECKED_STATE_PARTIAL` on API 36+ (`stateDescription` before)."
     },
     {
       "id": 25,
@@ -826,12 +827,14 @@
     {
       "id": 81,
       "name": "accessibilityPosInSet",
-      "kind": "int"
+      "kind": "int",
+      "_comment": "@ref LLP 1166.001 D3: ARIA `aria-posinset` (1..=2147483647) on a set-item role (outside a virtualized list's numbered row). Web (`aria-posinset`), Linux (AccessKit AT-SPI `posinset`), Windows (AccessKit UIA `PositionInSet`), Android (`CollectionItemInfo`); macOS/iOS/tvOS have no public AppKit/UIKit counterpart and expose none; terminal, watchOS and snapshot entries refuse it."
     },
     {
       "id": 82,
       "name": "accessibilitySetSize",
-      "kind": "int"
+      "kind": "int",
+      "_comment": "@ref LLP 1166.001 D3: ARIA `aria-setsize` (0..=2147483647, or -1 for unknown size) on a set-item role (outside a virtualized list's numbered row). Web (`aria-setsize`), Linux (AccessKit AT-SPI `setsize` via container), Windows (AccessKit UIA `SizeOfSet`), Android (`CollectionInfo`); macOS/iOS/tvOS have no public AppKit/UIKit counterpart and expose none; terminal, watchOS and snapshot entries refuse it."
     },
     {
       "id": 83,
@@ -1970,7 +1973,7 @@
       "name": "atoms",
       "kind": "str",
       "measure": true,
-      "_comment": "@ref LLP 1045.000 D1, D3: the inline atom kinds a `markup=\"markdown\"` text or textarea recognizes, the compiler's table of the `atom` declarations its `atoms` names, as JSON `[{name, link | prefix, role}]` (`link` a scheme with its colon, or `relative`). Not an authored value."
+      "_comment": "@ref LLP 1045.000 D1, D3: the inline atom kinds a `text` or `textarea` with `atoms` recognizes. The compiler encodes its declarations as JSON `[{name, link | prefix, role}]`, with `link` either a scheme with its colon or `relative`. Not an authored value."
     },
     {
       "id": 287,
@@ -2073,7 +2076,7 @@
       "id": 350,
       "name": "keepsMenuPresented",
       "kind": "bool",
-      "_comment": "@ref LLP 1115 §2 (what the author writes wins): on a menu's popover column (a menu or a submenu) or on one of its rows, whether a pick on the row leaves the menu open. The row's own value wins over its popover's, which reaches no submenu. Unset, a pick closes the menu, the platform's. A row that follows a link, opens something, or hides a menu it is in closes it anyway. iOS sets UIKit's `keepsMenuPresented` on the row and updates the open menu after each pick, except in the edit menu a keyboard's menu key opens; the web keeps a menu open until a row hides it, as before; macOS, tvOS, Android, Linux and Windows close it at every pick and ignore it."
+      "_comment": "@ref LLP 1115 §2 (what the author writes wins): on a menu's popover column (a menu or a submenu) or on one of its rows, whether a pick on the row leaves the menu open. The row's own value wins over its popover's, which reaches no submenu. Unset, a pick closes the menu, the platform's. A row that follows a link, opens something, or hides a menu it is in closes it anyway. iOS sets UIKit's `keepsMenuPresented` on the row and updates the open menu after each pick, except in the edit menu a keyboard's menu key opens; Android and Linux keep it open and redraw it after each pick, except at a row whose `commandfor` or `popovertarget` invokes a popover or dialog, and in a Linux status item's menu, which the desktop draws; the web keeps a menu open until a row hides it, as before; macOS, tvOS and Windows close it at every pick and ignore it."
     },
     {
       "id": 351,
@@ -2372,6 +2375,137 @@
       "name": "groupedPlainLabel",
       "kind": "bool",
       "_comment": "Contract marks an aligned grouped row whose inner box carries a standard cell's labels. The kernel reads the live title and value for UIKit's accessibility element (LLP 1084 D4). Never authored."
+    },
+    {
+      "id": 373,
+      "name": "navigationVisit",
+      "kind": "int",
+      "_comment": "@ref LLP 1038 D7: the router visit id of a route element rendered from a router Entry, set by lowering and never authored."
+    },
+    {
+      "id": 374,
+      "name": "navigationPrimaryColumnWidth",
+      "kind": "str",
+      "_comment": "@ref LLP 1123 D15: iOS/iPadOS split primary column preferred width (<length> | <percentage> | auto)."
+    },
+    {
+      "id": 375,
+      "name": "navigationSupplementaryColumnWidth",
+      "kind": "str",
+      "_comment": "@ref LLP 1123 D15: iOS/iPadOS split supplementary column preferred width (<length> | <percentage> | auto)."
+    },
+    {
+      "id": 376,
+      "name": "navigationInspectorWidth",
+      "kind": "str",
+      "_comment": "@ref LLP 1123 D15: iOS/iPadOS split inspector column preferred width (<length> | <percentage> | auto, iOS 26)."
+    },
+    {
+      "id": 377,
+      "name": "navigationPrimaryColumnMinWidth",
+      "kind": "str",
+      "_comment": "@ref LLP 1123 D15: iOS/iPadOS split primary column minimum width (<length> | auto)."
+    },
+    {
+      "id": 378,
+      "name": "navigationPrimaryColumnMaxWidth",
+      "kind": "str",
+      "_comment": "@ref LLP 1123 D15: iOS/iPadOS split primary column maximum width (<length> | auto)."
+    },
+    {
+      "id": 379,
+      "name": "navigationSupplementaryColumnMinWidth",
+      "kind": "str",
+      "_comment": "@ref LLP 1123 D15: iOS/iPadOS split supplementary column minimum width (<length> | auto)."
+    },
+    {
+      "id": 380,
+      "name": "navigationSupplementaryColumnMaxWidth",
+      "kind": "str",
+      "_comment": "@ref LLP 1123 D15: iOS/iPadOS split supplementary column maximum width (<length> | auto)."
+    },
+    {
+      "id": 381,
+      "name": "navigationInspectorMinWidth",
+      "kind": "str",
+      "_comment": "@ref LLP 1123 D15: iOS/iPadOS split inspector column minimum width (<length> | auto, iOS 26)."
+    },
+    {
+      "id": 382,
+      "name": "navigationInspectorMaxWidth",
+      "kind": "str",
+      "_comment": "@ref LLP 1123 D15: iOS/iPadOS split inspector column maximum width (<length> | auto, iOS 26)."
+    },
+    {
+      "id": 383,
+      "name": "navigationSplitDisplayMode",
+      "kind": "str",
+      "_comment": "@ref LLP 1123 D15: iOS/iPadOS split preferred display mode (automatic | secondary-only | one-beside-secondary | one-over-secondary | two-beside-secondary | two-over-secondary | two-displace-secondary)."
+    },
+    {
+      "id": 384,
+      "name": "navigationSplitBehavior",
+      "kind": "str",
+      "_comment": "@ref LLP 1123 D15: iOS/iPadOS split preferred split behavior (automatic | tile | overlay | displace)."
+    },
+    {
+      "id": 385,
+      "name": "navigationSidebarHidden",
+      "kind": "str",
+      "_comment": "@ref LLP 1123 D15: iOS/iPadOS tab bar controller sidebar hidden state (true | false)."
+    },
+    {
+      "id": 386,
+      "name": "navigationSidebarPlacement",
+      "kind": "str",
+      "_comment": "@ref LLP 1123 D15: iOS/iPadOS tab bar controller sidebar preferred placement (automatic | sidebar | tab-bar, iOS 27)."
+    },
+    {
+      "id": 387,
+      "name": "navigationSidebarLayout",
+      "kind": "str",
+      "_comment": "@ref LLP 1123 D15: iOS/iPadOS tab bar controller sidebar preferred layout (automatic | overlap | tile)."
+    },
+    {
+      "id": 388,
+      "name": "accessibilityRowCount",
+      "kind": "int",
+      "_comment": "@ref LLP 1166.001 D3: ARIA `aria-rowcount` (0..=2147483647), the whole table's row count on a `table` or a literal `role` of `table`, `grid` or `treegrid`. On a real `table`: web (`aria-rowcount`), Linux/Windows (AccessKit `row_count`, Windows UIA `AriaProperties`), Android (`CollectionInfo`), macOS (`NSAccessibilityTable.accessibilityRowCount`), iOS/tvOS (`UIAccessibilityContainerDataTable.accessibilityRowCount`). On a grid built from boxes: web only, refused by name on native builds; terminal, watchOS and snapshot entries refuse it."
+    },
+    {
+      "id": 389,
+      "name": "accessibilityRowIndex",
+      "kind": "int",
+      "_comment": "@ref LLP 1166.001 D3: ARIA `aria-rowindex` (1..=2147483647), a row's one-based place in the whole table, on a `tr` or a literal `role=\"row\"`. On a real `tr`: web (`aria-rowindex`), Linux/Windows (AccessKit `row_index`, Windows UIA `AriaProperties`), Android (`CollectionItemInfo` on cells), macOS (`AXIndex` on rows, `AXRowIndexRange` and row lookup on cells), iOS/tvOS (`UIAccessibilityContainerDataTableCell.accessibilityRowRange` and row lookup). On a box-built `role=\"row\"`: web only, refused by name on native builds; terminal, watchOS and snapshot entries refuse it."
+    },
+    {
+      "id": 390,
+      "name": "keyboardDoneButton",
+      "kind": "bool"
+    },
+    {
+      "id": 391,
+      "name": "accessibilityMultiselectable",
+      "kind": "bool",
+      "_comment": "ARIA `aria-multiselectable` on `listbox`, `tree`, `grid`, `treegrid` and `tablist`: whether the user can select more than one item. The web writes `aria-multiselectable`, AccessKit sets `multiselectable`, and Android sets `CollectionInfo.SELECTION_MODE_MULTIPLE`. AppKit and UIKit have no public counterpart, so Apple hosts expose none."
+    },
+    {
+      "id": 392,
+      "name": "accessibilityReadOnly",
+      "kind": "bool",
+      "_comment": "ARIA `aria-readonly` on the WAI-ARIA 1.3 roles that take it (`checkbox`, `columnheader`, `combobox`, `grid`, `gridcell`, `listbox`, `radiogroup`, `rowheader`, `searchbox`, `slider`, `spinbutton`, `switch`, `textbox`, `treegrid`; `input` and `textarea` keep HTML's `readonly`). The web writes `aria-readonly`, AccessKit sets `read_only`, and drawn `slider`/`spinbutton` widgets withhold increment and decrement actions on every native host while true. AppKit, UIKit and Android have no general public read-only attribute for other ARIA widgets, so they expose none."
+    },
+    {
+      "id": 393,
+      "name": "accessibilityRoleDescription",
+      "kind": "str",
+      "_comment": "ARIA `aria-roledescription`: a non-empty custom role name on an element that has an explicit concrete role (other than `none`, `presentation` or `generic`) or an implicit HTML-AAM role. The web writes `aria-roledescription`, AppKit sets `AXRoleDescription`, AccessKit sets `role_description`, and Android sets `AccessibilityNodeInfo.roleDescription`. UIKit has no public counterpart, so iOS and tvOS expose none."
+    },
+    {
+      "id": 394,
+      "name": "selectedImage",
+      "kind": "str",
+      "_comment": "The picture an `image` in a tab's face draws while its tab is selected (UIKit's `UITabBarItem.selectedImage`, `UITab.selectedImage`), where the tab's unselected picture is the image's own source. A bundled raster (`assets/…` or an `app:/` file); without it the one picture draws in both states. UIKit cross-fades between the two as the person selects, drags or hovers over a tab, so an outline and a filled form morph instead of tinting one picture."
     }
   ],
   "_enums": "Wire discriminant is the 0-based index. An unknown discriminant is a typed decode rejection, never a fallback. refused: keywords the wire carries and the compiler refuses an author, because no presenter builds them (LLP 1043.000 §3 D1); `contract vocab` lists the others. No wire reads it, so it is outside the digest.",
@@ -2785,15 +2919,6 @@
       ],
       "default": "none"
     },
-    "ScrollEdgeEffect": {
-      "values": [
-        "automatic",
-        "soft",
-        "hard",
-        "none"
-      ],
-      "default": "automatic"
-    },
     "HoverEffect": {
       "values": [
         "auto",
@@ -2985,7 +3110,7 @@
       "default": "live"
     },
     "InlineSides": {
-      "_comment": "@ref LLP 1001 §1: how a padding or margin pair's left and right rows were written: `physical`, as `left` and `right`, or `logical`, as the inline start and end.",
+      "_comment": "@ref LLP 1001 §1: how a padding, margin or inset pair's left and right rows were written: `physical`, as `left` and `right`, or `logical`, as the inline start and end.",
       "values": [
         "physical",
         "logical"
@@ -3047,18 +3172,6 @@
         "bottom-trailing"
       ],
       "default": "none"
-    },
-    "SafeArea": {
-      "_comment": "@ref LLP 1123 D4: `-exact-safe-area`, the keywords of the safe_area row, not a wire enum. auto is 0 (every edge cleared); each edge is one bit in this order (top bit 0, left bit 3); none is every edge.",
-      "values": [
-        "auto",
-        "none",
-        "top",
-        "right",
-        "bottom",
-        "left"
-      ],
-      "default": "auto"
     },
     "FontVariantLigatures": {
       "_comment": "CSS Fonts 4 `font-variant-ligatures`, the keywords of the font_variant_ligatures row, not a wire enum. normal is 0; each later value is one bit in this order (common-ligatures is bit 0, no-contextual bit 7), and none, which has no bit of its own, is every no- value (CSS: all four kinds disabled). A value and its no- form are refused together, as CSS takes one of each pair. Each kind is OpenType features of the chosen face: common liga and clig, discretionary dlig, historical hlig, contextual calt.",
@@ -3495,9 +3608,10 @@
       "default": "baseline"
     },
     "OutlineStyle": {
-      "_comment": "@ref LLP 1104 D6: CSS `outline-style`, bounded to `none`, CSS's initial value, which an author writes to take the focus ring off an element that takes the focus. The other line styles are refused by name.",
+      "_comment": "@ref LLP 1104 D6: CSS `outline-style`: `none` suppresses the platform focus ring on any focusable element; `solid` draws an authored ring in `:focus-visible` (bare-node `solid` is refused by the compiler). Other line styles are refused by name.",
       "values": [
-        "none"
+        "none",
+        "solid"
       ],
       "default": "none"
     }
@@ -3859,7 +3973,13 @@
       "watch": "admit",
       "terminal": "admit",
       "codec": "enum:Overflow",
-      "layout": true
+      "layout": true,
+      "appleInline": {
+        "read": "keyword",
+        "member": "clipsOverflowX",
+        "word": "visible",
+        "negated": true
+      }
     },
     {
       "bit": 34,
@@ -3868,7 +3988,13 @@
       "watch": "admit",
       "terminal": "admit",
       "codec": "enum:Overflow",
-      "layout": true
+      "layout": true,
+      "appleInline": {
+        "read": "keyword",
+        "member": "clipsOverflowY",
+        "word": "visible",
+        "negated": true
+      }
     },
     {
       "bit": 35,
@@ -3999,6 +4125,7 @@
       "watch": "admit",
       "terminal": "quantize",
       "codec": "current-color",
+      "look": "all",
       "default": 0,
       "appleInline": {
         "read": "color",
@@ -4011,6 +4138,7 @@
       "snapshot": "admit",
       "watch": "admit",
       "codec": "f32",
+      "look": "all",
       "default": 1
     },
     {
@@ -4072,6 +4200,7 @@
       "watch": "admit",
       "terminal": "quantize",
       "codec": "current-color",
+      "look": "all",
       "default": "currentcolor",
       "cold": true,
       "appleInline": {
@@ -4086,6 +4215,7 @@
       "watch": "admit",
       "terminal": "quantize",
       "codec": "current-color",
+      "look": "all",
       "default": "currentcolor",
       "cold": true,
       "appleInline": {
@@ -4100,6 +4230,7 @@
       "watch": "admit",
       "terminal": "quantize",
       "codec": "current-color",
+      "look": "all",
       "default": "currentcolor",
       "cold": true,
       "appleInline": {
@@ -4114,6 +4245,7 @@
       "watch": "admit",
       "terminal": "quantize",
       "codec": "current-color",
+      "look": "all",
       "default": "currentcolor",
       "cold": true,
       "appleInline": {
@@ -4126,6 +4258,7 @@
       "field": "box_shadow",
       "capability": "shadows",
       "codec": "box-shadow",
+      "look": "all",
       "_comment": "@ref LLP 1077 D4: CSS `box-shadow`, `none` or a list (at most 8) of shadows, each `inset? <length>{2,4} <color>` in any order, painted as CSS paints outer and inset shadows; it replaced LLP 1064's four shadow rows. A missing colour is refused (LLP 1064 D1).",
       "cold": true
     },
@@ -4142,7 +4275,7 @@
       "codec": "backdrop-filter",
       "hosts": [
         { "host": "macos", "fidelity": "best-effort", "why": "it samples only the parent's subtree; make the glass a sibling of what it covers (LLP 1053.000 §3)" },
-        { "host": "ios", "fidelity": "best-effort", "why": "it draws the system's light blur, whatever radius or saturation is asked, and does not follow the appearance (LLP 1053.000)" }
+        { "host": "ios", "fidelity": "best-effort", "why": "it draws the system's light blur, or its dark blur in the dark appearance, whatever radius or saturation is asked (LLP 1053.000)" }
       ],
       "cold": true
     },
@@ -4160,6 +4293,7 @@
       "bit": 61,
       "field": "scale",
       "codec": "vec2",
+      "look": "all",
       "default": [1, 1],
       "cold": true
     },
@@ -4288,6 +4422,7 @@
       "watch": "admit",
       "terminal": "admit",
       "codec": "enum:TextDecorationLine",
+      "look": "all",
       "appleInline": {
         "read": "string",
         "member": "run.decoration"
@@ -4337,6 +4472,7 @@
       "watch": "admit",
       "terminal": "quantize",
       "codec": "color",
+      "look": "all",
       "inherited": true,
       "default": "CanvasText",
       "_comment": "@ref LLP 1095 stage 2: CSS `color`, initially CSS's `CanvasText` (a browser's own initial): `labelColor` on iOS, `textColor` on macOS, resolved by the platform for appearance and contrast; its fallback pair everywhere else.",
@@ -4665,9 +4801,8 @@
       "codec": "transform",
       "_comment": "@ref LLP 1055.000 D5: CSS `transform` on SVG elements (SVG's attribute grammar as its presentation attribute) and boxes (CSS's 2D function list, composed after `translate`, `rotate` and `scale`).",
       "hosts": [
-        { "host": "ios", "on": "box", "fidelity": "none", "why": "a box's `transform` list draws on the web only; native hosts do not draw it yet (expo/exact#3322, LLP 1055.000 D5)" },
-        { "host": "macos", "on": "box", "fidelity": "none", "why": "a box's `transform` list draws on the web only; native hosts do not draw it yet (expo/exact#3322, LLP 1055.000 D5)" },
-        { "host": "painted", "on": "box", "fidelity": "none", "why": "a box's `transform` list draws on the web only; native hosts do not draw it yet (expo/exact#3322, LLP 1055.000 D5)" }
+        { "host": "macos", "on": "box", "fidelity": "best-effort", "why": "an `iframe`, and a glass in a `glassGroup`, keep the list's translation, rotation and scale and draw upright: AppKit places the web view and the glass by view geometry, which cannot shear (a glass the list turns or mirrors stays where layout put it, as with `rotate`; LLP 1055.000 D5)" },
+        { "host": "android", "on": "box", "fidelity": "best-effort", "why": "a text field draws with its box and takes touches where it is drawn, and its view, which places its selection handles, its magnifier, the keyboard's cursor anchor and the bounds TalkBack reports for it, takes the box's translation, rotation and scale; under a shear the view stays upright and unscaled at its box's corner, because an Android view can be turned and scaled, never sheared (LLP 1055.000 D5)" }
       ],
       "cold": true
     },
@@ -4753,7 +4888,11 @@
       "terminal": "admit",
       "codec": "enum:PointerEvents",
       "inherited": true,
-      "_comment": "@ref LLP 1055.000 D17: SVG 2 pointer-events on SVG elements (auto is visiblePainted)."
+      "_comment": "@ref LLP 1055.000 D17: SVG 2 pointer-events on SVG elements (auto is visiblePainted).",
+      "appleInline": {
+        "read": "string",
+        "member": "pointerEvents"
+      }
     },
     {
       "bit": 128,
@@ -4794,9 +4933,6 @@
       "capability": "effects",
       "codec": "filter",
       "_comment": "@ref LLP 1055.000 D14: CSS `filter` on SVG elements: none, url(#id) and the filter functions, in order.",
-      "hosts": [
-        { "host": "painted", "on": "box", "fidelity": "best-effort", "why": "on a box rotated or skewed in the plane, a `drop-shadow()` falls along the screen's axes, not the box's" }
-      ],
       "cold": true
     },
     {
@@ -4887,7 +5023,7 @@
       "field": "press_scale",
       "codec": "f32",
       "default": 1,
-      "_comment": "@ref LLP 1061 D1: the uniform scale a node shows while a pointer holds it pressed, about `transform-origin`; 1 is none. Not CSS: the host owns the feedback without a runner round trip and keeps it under reduced motion. Custom nodes ease in 120 ms; native controls retain unwritten native feedback and add no Exact curve. It composes with, never replaces, the `scale` row.",
+      "_comment": "@ref LLP 1061 D1: the uniform scale a node shows while a pointer holds it pressed, about `transform-origin`; 1 is none. Not CSS: the host owns the feedback without a runner round trip and keeps it under reduced motion. Custom nodes move on the press's timing (LLP 1061 D7 \"Timing\"): a written `transition`, else the platform's; native controls retain unwritten native feedback and, with no `transition` written, add no Exact curve. It composes with, never replaces, the `scale` row.",
       "cold": true
     },
     {
@@ -5074,47 +5210,40 @@
     },
     {
       "bit": 168,
-      "field": "scroll_edge_effect",
-      "codec": "enum:ScrollEdgeEffect",
-      "_comment": "@ref LLP 1077 D16: not CSS. A scroll container's edge effect where content meets a bar (iOS 26): automatic, soft, hard or none, on every edge. LLP 1123 replaces it at activation with D14's `-exact-scroll-edge-effect-style` and `-exact-scroll-edge-effect-hidden` (§\"What it replaces\"); until then a scroller takes its styles and its hidden edges from those forms where it sets them, and from this row where it does not.",
-      "cold": true
-    },
-    {
-      "bit": 169,
       "field": "hover_effect",
       "codec": "enum:HoverEffect",
       "_comment": "@ref LLP 1077 D17: not CSS. The iPad pointer's effect over the node: highlight, lift or hover; auto is the platform's.",
       "cold": true
     },
     {
-      "bit": 170,
+      "bit": 169,
       "field": "smart_invert",
       "codec": "enum:SmartInvert",
       "_comment": "@ref LLP 1077 D18: not CSS. Whether Smart Invert leaves the node's pixels alone: auto ignores images, video and canvases; ignore leaves any node's.",
       "cold": true
     },
     {
-      "bit": 171,
+      "bit": 170,
       "field": "background_attachment",
       "codec": "enum:BackgroundAttachment",
       "_comment": "@ref LLP 1066 D7: CSS `background-attachment`. `fixed` sizes and places the gradient box on the viewport, not the node's padding box: one gradient across every node that has it, staying still as they scroll (a messenger's outgoing bubbles). `local` is not admitted.",
       "cold": true
     },
     {
-      "bit": 172,
+      "bit": 171,
       "field": "cursor",
       "codec": "enum:Cursor",
       "inherited": true,
-      "_comment": "CSS cursor (inherited), every keyword but image cursors: the web writes it, Windows (LLP 1015.000) and macOS map it to a system cursor."
+      "_comment": "CSS cursor (inherited), every keyword but image cursors: the web writes it, Linux, Windows (LLP 1015.000), Android and macOS map it to a system cursor."
     },
     {
-      "bit": 173,
+      "bit": 172,
       "field": "resize",
       "codec": "enum:Resize",
       "cold": true
     },
     {
-      "bit": 174,
+      "bit": 173,
       "field": "user_select",
       "codec": "enum:UserSelect",
       "cold": true,
@@ -5126,7 +5255,7 @@
       }
     },
     {
-      "bit": 175,
+      "bit": 174,
       "field": "order",
       "snapshot": "admit",
       "watch": "admit",
@@ -5137,7 +5266,7 @@
       "_comment": "CSS `order` (feed F19): a flex or grid item's place in its container's order-modified document order, which the kernel gives the layout engine as its child order. Painting and focus stay in document order; LLP 1001 declares the paint half."
     },
     {
-      "bit": 176,
+      "bit": 175,
       "field": "position_area",
       "terminal": "admit",
       "codec": "enum:PositionArea",
@@ -5145,7 +5274,7 @@
       "cold": true
     },
     {
-      "bit": 177,
+      "bit": 176,
       "field": "text_indent",
       "snapshot": "admit",
       "watch": "admit",
@@ -5158,7 +5287,7 @@
       "_comment": "CSS `text-indent` as a length in points (the reader diary): the first line of a paragraph starts this far in from its start edge, and has that much less room; negative hangs it out. A percentage and the `hanging`/`each-line` keywords are refused by the compiler."
     },
     {
-      "bit": 178,
+      "bit": 177,
       "field": "hyphens",
       "snapshot": "admit",
       "watch": "admit",
@@ -5168,7 +5297,7 @@
       "layout": true
     },
     {
-      "bit": 179,
+      "bit": 178,
       "field": "translate_percent",
       "codec": "vec2",
       "default": [
@@ -5179,7 +5308,7 @@
       "cold": true
     },
     {
-      "bit": 180,
+      "bit": 179,
       "field": "column_count",
       "codec": "u16",
       "layout": true,
@@ -5187,7 +5316,7 @@
       "_comment": "@ref LLP 1093 D1: CSS `column-count`; 0 is `auto`. A block container whose `column-count` or `column-width` is not auto is a multi-column container."
     },
     {
-      "bit": 181,
+      "bit": 180,
       "field": "column_width",
       "rare": true,
       "codec": "dimension",
@@ -5198,13 +5327,13 @@
       "_comment": "@ref LLP 1093 D1: CSS `column-width`, a length or auto (no percentage, as CSS). The used count and width are Multi-column Layout 1 §3.4's, over the content-box width and the gap. The gap is `column-gap` when set, else the element's own font size (CSS's `normal`, 1em)."
     },
     {
-      "bit": 182,
+      "bit": 181,
       "field": "column_fill",
       "codec": "enum:ColumnFill",
       "layout": true
     },
     {
-      "bit": 183,
+      "bit": 182,
       "field": "column_rule_width",
       "codec": "f32",
       "default": 3,
@@ -5212,21 +5341,21 @@
       "cold": true
     },
     {
-      "bit": 184,
+      "bit": 183,
       "field": "column_rule_style",
       "codec": "enum:ColumnRuleStyle",
       "_comment": "@ref LLP 1093 §1, D7: CSS `column-rule-style`; only none, hidden and solid are painted by every host, including bound values.",
       "cold": true
     },
     {
-      "bit": 185,
+      "bit": 184,
       "field": "column_rule_color",
       "codec": "current-color",
       "default": "currentcolor",
       "cold": true
     },
     {
-      "bit": 186,
+      "bit": 185,
       "field": "widows",
       "codec": "u16",
       "inherited": true,
@@ -5235,7 +5364,7 @@
       "_comment": "@ref LLP 1093 D4: CSS `widows`, a positive integer: the fewest lines of a paragraph a break may leave for the next column. Chrome applies the initial 2 to every paragraph in a multi-column flow, so the kernel does too."
     },
     {
-      "bit": 187,
+      "bit": 186,
       "field": "orphans",
       "codec": "u16",
       "inherited": true,
@@ -5244,32 +5373,32 @@
       "_comment": "@ref LLP 1093 D4: CSS `orphans`, a positive integer: the fewest lines of a paragraph a break may leave in its column."
     },
     {
-      "bit": 188,
+      "bit": 187,
       "field": "break_before",
       "codec": "enum:BreakBetween",
       "layout": true
     },
     {
-      "bit": 189,
+      "bit": 188,
       "field": "break_after",
       "codec": "enum:BreakBetween",
       "layout": true
     },
     {
-      "bit": 190,
+      "bit": 189,
       "field": "break_inside",
       "codec": "enum:BreakInside",
       "layout": true
     },
     {
-      "bit": 191,
+      "bit": 190,
       "field": "dynamic_range_limit",
       "codec": "enum:DynamicRangeLimit",
       "inherited": true,
       "_comment": "CSS Color HDR's `dynamic-range-limit` (LLP 1100 D8): how bright HDR images and video may draw."
     },
     {
-      "bit": 192,
+      "bit": 191,
       "field": "color_scheme",
       "terminal": "admit",
       "codec": "enum:ColorScheme",
@@ -5277,14 +5406,14 @@
       "_comment": "@ref LLP 1034 §8: CSS `color-scheme` on a subtree, `light` or `dark`: `light-dark()`, platform colours and native materials below resolve in that scheme. Initial `normal`, the surrounding scheme (the app's, or an ancestor's)."
     },
     {
-      "bit": 193,
+      "bit": 192,
       "field": "animation_trigger",
       "rare": true,
       "codec": "enum:AnimationTrigger",
       "_comment": "@ref LLP 1055 D13: `-exact-animation-trigger`, the name of CSS's scroll-triggered animations with two values of our own, `view | none`: whether the node's animations start when its list row first shows or at insertion."
     },
     {
-      "bit": 194,
+      "bit": 193,
       "field": "scroll_padding_top",
       "rare": true,
       "codec": "dimension",
@@ -5292,42 +5421,42 @@
       "_comment": "@ref LLP 1010 §6.9: CSS `scroll-padding-*`, the scrollport inset that `scrollIntoView` aligns within. Read by element and virtualized-list `scrollIntoView` on every GUI host."
     },
     {
-      "bit": 195,
+      "bit": 194,
       "field": "scroll_padding_right",
       "rare": true,
       "codec": "dimension",
       "default": 0
     },
     {
-      "bit": 196,
+      "bit": 195,
       "field": "scroll_padding_bottom",
       "rare": true,
       "codec": "dimension",
       "default": 0
     },
     {
-      "bit": 197,
+      "bit": 196,
       "field": "scroll_padding_left",
       "rare": true,
       "codec": "dimension",
       "default": 0
     },
     {
-      "bit": 198,
+      "bit": 197,
       "field": "control_size",
       "codec": "enum:ControlSize",
       "layout": true,
       "_comment": "@ref LLP 1069.011.001 D8: -exact-control-size, a native button's named platform size. An unset mask means leave the platform's size alone."
     },
     {
-      "bit": 199,
+      "bit": 198,
       "field": "control_corner_style",
       "codec": "enum:ControlCornerStyle",
       "_comment": "@ref LLP 1069.011.001 D9, D15: -exact-corner-style, a native button's named corners; an authored border-radius wins. An unset mask leaves the platform's corners alone.",
       "cold": true
     },
     {
-      "bit": 200,
+      "bit": 199,
       "field": "fit",
       "rare": true,
       "terminal": "admit",
@@ -5337,7 +5466,7 @@
       "_comment": "@ref LLP 1116.001 D1.4: not CSS. -exact-fit: shrink is UIKit's adjustsFontSizeToFitWidth with a minimumScaleFactor on a text: when its longest unbreakable run (its whole line under white-space: nowrap) is wider than its content box, the kernel measures it at the scale that fits, down to half its size (display text bigger than twice the root font size: down to the root size), and publishes that scale (Kernel::fit_scale), at which every host draws it. Opt-in; a terminal draws whole cells."
     },
     {
-      "bit": 201,
+      "bit": 200,
       "field": "text_box_trim",
       "snapshot": "admit",
       "watch": "admit",
@@ -5346,7 +5475,7 @@
       "layout": true
     },
     {
-      "bit": 202,
+      "bit": 201,
       "field": "text_box_edge",
       "snapshot": "admit",
       "watch": "admit",
@@ -5356,11 +5485,12 @@
       "layout": true
     },
     {
-      "bit": 203,
+      "bit": 202,
       "field": "outline_style",
       "terminal": "admit",
       "codec": "enum:OutlineStyle",
-      "_comment": "@ref LLP 1104 D6: CSS `outline-style` on any element that takes the focus (amended 2026-11-05: a field, a button, a link, a pressable or `tabindex` box, a native control). An unset mask is the platform's focus ring, as the UA sheet's `:focus-visible` outline is the browser's: the ring the OS draws for a native control, the one Exact draws for a bare one. `none` takes it off on every host but tvOS, whose focus effect is how a remote moves, and Tab order and accessibility stay. A terminal draws no ring. Not inherited, as in CSS.",
+      "look": "focus-visible",
+      "_comment": "@ref LLP 1104 D6, LLP 1121 D8: CSS `outline-style` on any element that takes focus. An unset mask is the platform's focus ring. `none` takes it off on every host but tvOS, whose focus effect is how a remote moves; Tab order and accessibility stay. `solid` is admitted in `:focus-visible` to restyle the ring with `outline_width`, `outline_color` and `outline_offset`. A terminal draws no ring. Not inherited, as in CSS.",
       "appleInline": {
         "read": "keyword",
         "member": "outlineNone",
@@ -5369,7 +5499,7 @@
       }
     },
     {
-      "bit": 204,
+      "bit": 203,
       "field": "text_wrap_style",
       "snapshot": "admit",
       "watch": "admit",
@@ -5380,7 +5510,7 @@
       "_comment": "@ref LLP 1001 §6: CSS text-wrap-style: balance, also the admitted text-wrap shorthand. Every host balances the lines before the first forced break, up to six, as Chromium does: the web's browser, Apple's and Linux's breakers over their own opportunities (exact_textflow::balanced_breaks, balanced_width)."
     },
     {
-      "bit": 205,
+      "bit": 204,
       "field": "placeholder_color",
       "rare": true,
       "codec": "color",
@@ -5388,7 +5518,7 @@
       "_comment": "@ref LLP 1104 D3: CSS `::placeholder { color }`, written as Contract's `::placeholder` part block on a text field (`input` of a text type, `textarea`). An unset mask (the default, 0, is never read) is the platform's own placeholder colour: UIKit's placeholderText, AppKit's placeholderTextColor, the browser's UA `::placeholder`. Its own alpha is the only opacity. Not inherited (it is the field's own part)."
     },
     {
-      "bit": 206,
+      "bit": 205,
       "field": "position_try_fallbacks",
       "terminal": "admit",
       "codec": "position-try-fallbacks",
@@ -5396,7 +5526,7 @@
       "_comment": "@ref LLP 1021 D2: ordered comma-separated attempts of flip-block, flip-inline and flip-start on invoker popovers; none by default. Each attempt transforms the base area and margins by its flips in the order written. flip-x, flip-y and named rules are refused."
     },
     {
-      "bit": 207,
+      "bit": 206,
       "field": "scroll_margin_top",
       "rare": true,
       "refusesPercent": true,
@@ -5404,7 +5534,7 @@
       "default": 0
     },
     {
-      "bit": 208,
+      "bit": 207,
       "field": "scroll_margin_right",
       "rare": true,
       "refusesPercent": true,
@@ -5412,7 +5542,7 @@
       "default": 0
     },
     {
-      "bit": 209,
+      "bit": 208,
       "field": "scroll_margin_bottom",
       "rare": true,
       "refusesPercent": true,
@@ -5420,7 +5550,7 @@
       "default": 0
     },
     {
-      "bit": 210,
+      "bit": 209,
       "field": "scroll_margin_left",
       "rare": true,
       "refusesPercent": true,
@@ -5428,7 +5558,7 @@
       "default": 0
     },
     {
-      "bit": 211,
+      "bit": 210,
       "field": "mode",
       "terminal": "admit",
       "codec": "u32",
@@ -5437,15 +5567,15 @@
       "_comment": "@ref LLP 1121 D5, D7: not CSS. `-exact-mode`, the app tuple of a subtree: the author writes `axis=value` pins (`dark-style=black`), which the runner resolves against the plan's axes over the tuple around the node, and the row holds that full tuple plus one (0, the initial, is the window's, `setMode`'s). Inherited, so a host reads any node's tuple; a node holding it is a mode boundary."
     },
     {
-      "bit": 212,
+      "bit": 211,
       "field": "press_opacity",
       "codec": "f32",
       "default": 1,
-      "_comment": "@ref LLP 1061 D7: not CSS. The opacity a node shows, as a fraction of its own, while a pointer holds it pressed; 1 is none. Host-owned without a runner round trip. Custom nodes ease in 120 ms and replace the platform's unsaid press; native controls replace only opacity and add no Exact curve. The agent applies the target at once. Not a motion target; paint only.",
+      "_comment": "@ref LLP 1061 D7: not CSS. The opacity a node shows, as a fraction of its own, while a pointer holds it pressed; 1 is none. Host-owned without a runner round trip. Custom nodes move on the press's timing (LLP 1061 D7 \"Timing\") and replace the platform's unsaid press; native controls replace only opacity and, with no `transition` written, add no Exact curve. The agent applies the target at once. Not a motion target; paint only.",
       "cold": true
     },
     {
-      "bit": 213,
+      "bit": 212,
       "field": "press_background_color",
       "codec": "color",
       "default": 0,
@@ -5453,7 +5583,7 @@
       "cold": true
     },
     {
-      "bit": 214,
+      "bit": 213,
       "field": "press_color",
       "codec": "color",
       "default": 0,
@@ -5461,15 +5591,15 @@
       "cold": true
     },
     {
-      "bit": 215,
+      "bit": 214,
       "field": "press_opacity_to",
       "codec": "f32",
       "default": 1,
-      "_comment": "@ref LLP 1121 D8 (stage 8 B): not CSS, and lowering's alone (an author's is refused): an `:active` part's `opacity`, the absolute opacity a node shows while a pointer holds it pressed. Custom nodes ease from the shown opacity (a hover or focus look's included) and replace the platform's unsaid press. Native controls replace only opacity and add no Exact curve. Replaces `-exact-press-opacity`'s share for the node. Not a motion target; paint only.",
+      "_comment": "@ref LLP 1121 D8 (stage 8 B): not CSS, and lowering's alone (an author's is refused): an `:active` part's `opacity`, the absolute opacity a node shows while a pointer holds it pressed. Custom nodes move from the shown opacity (a hover or focus look's included) on the press's timing (LLP 1061 D7 \"Timing\") and replace the platform's unsaid press. Native controls replace only opacity and, with no `transition` written, add no Exact curve. Replaces `-exact-press-opacity`'s share for the node. Not a motion target; paint only.",
       "cold": true
     },
     {
-      "bit": 216,
+      "bit": 215,
       "field": "font_stretch",
       "snapshot": "admit",
       "watch": "admit",
@@ -5485,7 +5615,7 @@
       }
     },
     {
-      "bit": 217,
+      "bit": 216,
       "field": "font_variation_settings",
       "snapshot": "admit",
       "watch": "admit",
@@ -5499,7 +5629,7 @@
       }
     },
     {
-      "bit": 218,
+      "bit": 217,
       "field": "font_optical_sizing",
       "snapshot": "admit",
       "codec": "enum:FontOpticalSizing",
@@ -5512,7 +5642,7 @@
       }
     },
     {
-      "bit": 219,
+      "bit": 218,
       "field": "zoom",
       "codec": "f32",
       "rare": true,
@@ -5521,7 +5651,7 @@
       "_comment": "@ref LLP 1020.002 D6: CSS `zoom` (CSS Viewport 1 §5), admitted on an `iframe` alone: the kernel multiplies the element's own absolute lengths (sizes, margins, padding, borders, insets and its default object size; never a percentage) and the host zooms the guest's page by it (`pageZoom` on Apple; the property itself on the web), as Chrome applies `zoom` to a frame."
     },
     {
-      "bit": 220,
+      "bit": 219,
       "field": "vertical_align",
       "codec": "enum:VerticalAlign",
       "rare": true,
@@ -5530,7 +5660,7 @@
       "_comment": "@ref LLP 1011.002 D3: CSS `vertical-align`'s keywords (CSS Inline 3 §4: its `alignment-baseline`) on an `image` in a paragraph's text, where the compiler admits it: which of the line's baselines or edges the image's margin box aligns to. A length is `baseline_shift`."
     },
     {
-      "bit": 221,
+      "bit": 220,
       "field": "baseline_shift",
       "codec": "dimension",
       "rare": true,
@@ -5542,7 +5672,7 @@
       "_comment": "@ref LLP 1011.002 D3: CSS `vertical-align: <length>` (CSS Inline 3 §4.3, `baseline-shift`) on an `image` in a paragraph's text: how far its box is raised above the place `vertical_align` puts it; negative lowers it. The web writes it as `vertical-align`."
     },
     {
-      "bit": 222,
+      "bit": 221,
       "field": "font_smoothing",
       "snapshot": "admit",
       "watch": "admit",
@@ -5552,7 +5682,7 @@
       "_comment": "@ref LLP 1019 D12: `-webkit-font-smoothing`, a property WebKit and Chromium define and no CSS specification does: `auto` or `antialiased`. AppKit draws an `antialiased` paragraph with Core Graphics font smoothing off, as Chrome and Safari do on macOS: grayscale coverage without the stem darkening smoothing adds; UIKit sets the same flag, expected to change nothing on iOS (not measured), as in iOS Safari. The web writes it with Firefox's `-moz-osx-font-smoothing`. Linux, Windows, a terminal and the widget and watch drivers admit it and draw as before. Paint only: a change neither measures nor lays out. Inherited, as in WebKit."
     },
     {
-      "bit": 223,
+      "bit": 222,
       "field": "border_spacing",
       "rare": true,
       "snapshot": "admit",
@@ -5564,7 +5694,7 @@
       "_comment": "CSS 2.1 \u00a717.6.1 `border-spacing` as one length, both axes: the space between a table's neighbouring cells, and between its outer cells and its padding edge. Only a `table` reads it, where the kernel lays tables out (style/table.rs); a table that says none has HTML's UA 2px, which the UA sheet sets on every table, so not inheriting it changes nothing. Two lengths, one per axis, are refused by the compiler; `border-collapse` is not implemented."
     },
     {
-      "bit": 224,
+      "bit": 223,
       "field": "font_variant_ligatures",
       "terminal": "admit",
       "codec": "u8",
@@ -5580,74 +5710,93 @@
       }
     },
     {
-      "bit": 225,
+      "bit": 224,
       "field": "outline_width",
       "rare": true,
       "codec": "f32",
+      "look": "focus-visible",
       "default": 0,
-      "_comment": "@ref LLP 1045.000 D4: CSS `outline-width` in px, admitted only on an inline atom's paint (`atomStyles`), where the compiler writes it from `outline`: 0 draws no ring. Paint only: an outline takes no room."
+      "_comment": "@ref LLP 1045.000 D4, LLP 1104 D6, LLP 1121 D8: CSS `outline-width` in px, written from `outline` in `:focus-visible` or on an inline atom's paint (`atomStyles`): 0 draws no ring. Paint only: an outline takes no room."
     },
     {
-      "bit": 226,
+      "bit": 225,
       "field": "outline_color",
       "rare": true,
       "codec": "current-color",
+      "look": "focus-visible",
       "default": "currentcolor",
-      "_comment": "@ref LLP 1045.000 D4: CSS `outline-color`, admitted only on an inline atom's paint (`atomStyles`); unset is the atom's ink, as `currentcolor` is."
+      "_comment": "@ref LLP 1045.000 D4, LLP 1104 D6, LLP 1121 D8: CSS `outline-color`, written from `outline` in `:focus-visible` or on an inline atom's paint (`atomStyles`); unset is the node's ink, as `currentcolor` is."
     },
     {
-      "bit": 227,
+      "bit": 226,
       "field": "outline_offset",
       "rare": true,
       "codec": "f32",
+      "look": "focus-visible",
       "default": 0,
-      "_comment": "@ref LLP 1045.000 D4: CSS `outline-offset` in px, admitted only on an inline atom's paint (`atomStyles`): the ring's gap outside the pill's edge, negative inside it."
+      "_comment": "@ref LLP 1045.000 D4, LLP 1104 D6, LLP 1121 D8: CSS `outline-offset` in px, admitted in `:focus-visible` and on an inline atom's paint (`atomStyles`): the ring's gap outside the edge, negative inside it."
     },
     {
-      "bit": 228,
+      "bit": 227,
       "field": "tint_adjustment",
       "rare": true,
       "codec": "enum:TintAdjustment",
       "_comment": "@ref LLP 1077 D19: not CSS. UIKit's `tintAdjustmentMode` on the node's views: `auto` (`.automatic`, its superview's), `normal` (the tint as it is behind a sheet or an alert) or `dimmed`. Not inherited here: UIKit's views carry it down. A list row's is its cell's (on a standard row's image it does nothing); a bar, its items and a tab bar keep the mode of the views UIKit holds them in. Hosts with no dimmed tint draw nothing for it."
     },
     {
-      "bit": 229,
+      "bit": 228,
       "field": "hit_slop_top",
       "rare": true,
       "refusesPercent": true,
       "codec": "dimension",
       "default": 0,
-      "_comment": "Not CSS (Charlie, 2026-11-10; issues/20261021-scroll-drag-events-and-hit-slop.md): how far past its top border edge the node takes a pointer, as React Native's `hitSlop` and a UIKit `point(inside:with:)` override do. A nonnegative length; no percentage. Layout, paint and accessibility never see it. A box that clips its overflow clips its own slop, as an `overflow` ancestor does, and where boxes overlap the front one still takes the pointer, slop and all."
+      "_comment": "Not CSS (Charlie, 2026-11-10; issues/20261021-scroll-drag-events-and-hit-slop.md): how far past its top border edge the node takes a pointer, as React Native's `hitSlop` and a UIKit `point(inside:with:)` override do. A nonnegative length; no percentage. Layout, paint and accessibility never see it. A box that clips its overflow clips its own slop, as an `overflow` ancestor does, and where boxes overlap the front one still takes the pointer, slop and all.",
+      "appleInline": {
+        "read": "slop",
+        "index": 0
+      }
     },
     {
-      "bit": 230,
+      "bit": 229,
       "field": "hit_slop_right",
       "rare": true,
       "refusesPercent": true,
       "codec": "dimension",
       "default": 0,
-      "_comment": "The right side of `hit_slop_top`'s slop."
+      "_comment": "The right side of `hit_slop_top`'s slop.",
+      "appleInline": {
+        "read": "slop",
+        "index": 1
+      }
     },
     {
-      "bit": 231,
+      "bit": 230,
       "field": "hit_slop_bottom",
       "rare": true,
       "refusesPercent": true,
       "codec": "dimension",
       "default": 0,
-      "_comment": "The bottom side of `hit_slop_top`'s slop."
+      "_comment": "The bottom side of `hit_slop_top`'s slop.",
+      "appleInline": {
+        "read": "slop",
+        "index": 2
+      }
     },
     {
-      "bit": 232,
+      "bit": 231,
       "field": "hit_slop_left",
       "rare": true,
       "refusesPercent": true,
       "codec": "dimension",
       "default": 0,
-      "_comment": "The left side of `hit_slop_top`'s slop."
+      "_comment": "The left side of `hit_slop_top`'s slop.",
+      "appleInline": {
+        "read": "slop",
+        "index": 3
+      }
     },
     {
-      "bit": 233,
+      "bit": 232,
       "field": "font_feature_settings",
       "terminal": "admit",
       "codec": "font-features",
@@ -5660,7 +5809,7 @@
       }
     },
     {
-      "bit": 234,
+      "bit": 233,
       "field": "glass_tint",
       "rare": true,
       "codec": "color",
@@ -5668,7 +5817,7 @@
       "_comment": "Not CSS: `-exact-glass-tint`, the colour that tints the glass of a box whose `backgroundMaterial` is glass or glass-clear, resolved in the box's colour scheme: `UIGlassEffect.tintColor` on iOS and tvOS 26, `NSGlassEffectView.tintColor` on macOS 26, and on the web and Linux the material's background colour in place of the table's tint. An unset mask (the default, 0, is never read) is untinted glass. Not inherited."
     },
     {
-      "bit": 235,
+      "bit": 234,
       "field": "translate_velocity",
       "codec": "vec2",
       "default": [0, 0],
@@ -5676,106 +5825,56 @@
       "_comment": "Not CSS: -exact-translate-velocity supplies the x/y initial velocity in CSS pixels per second when a translate target changes under a spring or a spring is enabled after dragging without a transition. Omitted, the engine preserves the running spring's velocity. An explicit zero pair stops inherited velocity. Changing this row alone never restarts a transition; while set, it applies to each subsequent translate target change or newly enabled spring."
     },
     {
-      "bit": 236,
+      "bit": 235,
       "field": "scroll_timeline_name",
       "rare": true,
       "codec": "timeline-name",
       "_comment": "@ref LLP 1057.003 D5: CSS `scroll-timeline-name`, `none | <dashed-ident>` (one name; a list is refused): a scroll progress timeline whose position is this node's scroll offset on its `scroll-timeline-axis`, 0% at the start of its scroll range and 100% at its end. On a node that is no scroll container, or has no scrollable overflow on the axis, the timeline is inactive. Not inherited."
     },
     {
-      "bit": 237,
+      "bit": 236,
       "field": "scroll_timeline_axis",
       "rare": true,
       "codec": "enum:TimelineAxis",
       "_comment": "@ref LLP 1057.003 D5: CSS `scroll-timeline-axis`: the axis `scroll-timeline-name`'s timeline reads. Not inherited."
     },
     {
-      "bit": 238,
+      "bit": 237,
       "field": "view_timeline_name",
       "rare": true,
       "codec": "timeline-name",
       "_comment": "@ref LLP 1057.003 D5: CSS `view-timeline-name`, `none | <dashed-ident>` (one name; a list is refused): a view progress timeline, this node's border box crossing the scrollport of its nearest ancestor scroll container (the page's when none) on its `view-timeline-axis`: 0% where its start edge meets the scrollport's end edge, 100% where its end edge leaves the scrollport's start edge (the `cover` range). Not inherited."
     },
     {
-      "bit": 239,
+      "bit": 238,
       "field": "view_timeline_axis",
       "rare": true,
       "codec": "enum:TimelineAxis",
       "_comment": "@ref LLP 1057.003 D5: CSS `view-timeline-axis`: the axis `view-timeline-name`'s timeline reads. Not inherited."
     },
     {
-      "bit": 240,
+      "bit": 239,
       "field": "view_timeline_inset",
       "rare": true,
       "codec": "view-timeline-inset",
       "_comment": "@ref LLP 1057.003 D5: CSS `view-timeline-inset`, `[auto | <length-percentage>]{1,2}` (one pair; a list is refused): how far the view timeline's scrollport edges move in, start then end (one value is both). `auto` is the scroller's `scroll-padding` on that side; a percentage is of the scrollport's size on the axis. Not inherited."
     },
     {
-      "bit": 241,
+      "bit": 240,
       "field": "scroll_snap_stop",
       "codec": "enum:ScrollSnapStop",
       "cold": true,
       "_comment": "CSS Scroll Snap 1 §6.2 `scroll-snap-stop` on a snap area: `always` keeps a snap from passing over the area's snap position, so one fling moves one card or one page."
     },
     {
-      "bit": 242,
-      "field": "safe_area",
-      "codec": "u8",
-      "keywords": "SafeArea",
-      "rare": true,
-      "layout": true,
-      "default": 0,
-      "_comment": "Main's model (expo/exact#36), which LLP 1123 replaces at activation with D4's `-exact-safe-area-ignore` (§\"What it replaces\"): `-exact-safe-area`, on a content owner's authored root (a route, a tab panel): the edges whose automatic clearance of the owner's chrome is off, as SwiftUI's `ignoresSafeArea(.container, edges:)`, as SafeArea's bits. `auto` (0) clears every edge, `none` none. Authored padding and the owner's allocation are unchanged; `var(--exact-safe-area-inset-*)` still reads the inset. Not inherited."
-    },
-    {
-      "bit": 243,
-      "field": "local_inset_top",
-      "refusesPercent": true,
-      "codec": "dimension",
-      "inherited": true,
-      "layout": true,
-      "default": 0,
-      "_comment": "Main's model, which LLP 1123 replaces at activation with D5's captures (§\"What it replaces\"): an author's `--exact-safe-area-inset-top`, a length with no percentage, which this node's subtree reads through `var(--exact-safe-area-inset-top)` in place of the content owner's local inset. Inherited as its computed length (an `em` resolved where it is declared); one invalid at computed-value time (a `var()` cycle) is unset. The host's own value stands on each owner's root, below any authored one."
-    },
-    {
-      "bit": 244,
-      "field": "local_inset_right",
-      "refusesPercent": true,
-      "codec": "dimension",
-      "inherited": true,
-      "layout": true,
-      "default": 0,
-      "_comment": "The right side of `local_inset_top`'s override."
-    },
-    {
-      "bit": 245,
-      "field": "local_inset_bottom",
-      "refusesPercent": true,
-      "codec": "dimension",
-      "inherited": true,
-      "layout": true,
-      "default": 0,
-      "_comment": "The bottom side of `local_inset_top`'s override."
-    },
-    {
-      "bit": 246,
-      "field": "local_inset_left",
-      "refusesPercent": true,
-      "codec": "dimension",
-      "inherited": true,
-      "layout": true,
-      "default": 0,
-      "_comment": "The left side of `local_inset_top`'s override."
-    },
-    {
-      "bit": 247,
+      "bit": 241,
       "field": "image_rendering",
       "codec": "enum:ImageRendering",
       "inherited": true,
       "_comment": "CSS Images 3 §5.3: auto smooths; crisp-edges uses nearest-neighbour sampling; pixelated uses nearest-neighbour at the nearest integer scale, then smooths to the requested size."
     },
     {
-      "bit": 248,
+      "bit": 242,
       "field": "backdrop_color",
       "rare": true,
       "codec": "color",
@@ -5783,7 +5882,7 @@
       "_comment": "@ref LLP 1035.001 D11: CSS `::backdrop { background-color }`, written as Contract's `::backdrop` part block on a `dialog`: what is laid over the page beneath the modal dialog. An unset mask (the default, 0, is never read) is the platform's own dim: UIKit's sheet dimming, the painted hosts' scrim, the web's `--exact-scrim`. Its own alpha is the only opacity; it fades in and out with the dialog's presentation. Not inherited (it is the dialog's own part)."
     },
     {
-      "bit": 249,
+      "bit": 243,
       "field": "view_transition_new",
       "capability": "animations",
       "rare": true,
@@ -5792,7 +5891,7 @@
       "_comment": "@ref LLP 1013.001 D1: a route's `::view-transition-new { animation }`, its entrance when a push or a full-screen presentation adds it; the host plays it on the route's picture in place of the platform's transition, so every one must end. Set, even to `none`, it replaces the platform's motion; unset, the platform's runs. Grammar: `_animations`."
     },
     {
-      "bit": 250,
+      "bit": 244,
       "field": "view_transition_old",
       "capability": "animations",
       "rare": true,
@@ -5801,7 +5900,7 @@
       "_comment": "@ref LLP 1013.001 D1: a route's `::view-transition-old { animation }`, its exit when a pop or a dismissal removes it, played on a still of the route as `view_transition_new` is."
     },
     {
-      "bit": 251,
+      "bit": 245,
       "field": "min_zoom",
       "rare": true,
       "codec": "f32",
@@ -5813,7 +5912,7 @@
       ]
     },
     {
-      "bit": 252,
+      "bit": 246,
       "field": "max_zoom",
       "rare": true,
       "codec": "f32",
@@ -5825,7 +5924,7 @@
       ]
     },
     {
-      "bit": 253,
+      "bit": 247,
       "field": "press_translate",
       "codec": "vec2",
       "default": [
@@ -5836,7 +5935,7 @@
       "_comment": "LLP 1061 D7: :active translate, added to the authored translation on the host press clock; percentages resolve against the border box. No layout or motion-engine target."
     },
     {
-      "bit": 254,
+      "bit": 248,
       "field": "press_translate_percent",
       "codec": "vec2",
       "default": [
@@ -5847,7 +5946,7 @@
       "_comment": "LLP 1061 D7: :active translate, added to the authored translation on the host press clock; percentages resolve against the border box. No layout or motion-engine target."
     },
     {
-      "bit": 255,
+      "bit": 249,
       "field": "safe_area_properties",
       "rare": true,
       "codec": "safe-area-properties",
@@ -5855,7 +5954,7 @@
       "_comment": "@ref LLP 1123 D5: an author's custom properties, the `--name=\"<length>\"` attributes a node declares, as CSS text `--a: <length>; --b: <length>`. CSS Variables 1's unregistered semantics, held typed: each value is a length, since only a length reads one, and its `var()`s are substituted where it is declared, so a capture (`var(--exact-safe-area-inset-top)`) holds the declaring node's inset. A length reads one through `var(--name, fallback)`, resolved at the nearest node that declares it. The row is the node's own; a change restyles the subtree's readers."
     },
     {
-      "bit": 256,
+      "bit": 250,
       "field": "safe_area_ignore",
       "codec": "u8",
       "keywords": "SafeAreaIgnore",
@@ -5865,7 +5964,7 @@
       "_comment": "@ref LLP 1123 D4: `-exact-safe-area-ignore: <regions>? <edges>?`, SwiftUI's `ignoresSafeArea(_:edges:)`: the regions whose depth a box takes, on the edges named, as SafeAreaIgnore's bits. Naming no region takes both, and naming no edge takes every edge; `start` and `end` resolve against the box's `direction`. On a content owner's authored root, the host does not clear an edge whose container region the root takes (D3). Inside the root, a box that ignores the container region is laid out as `display: flow-root` and gives its parent no baseline, and one whose margin box touches the area its parent passes it takes that area to its outer side, the band filling its padding there first, its place otherwise as though it did not touch. `none`, the initial value, takes nothing. Not inherited."
     },
     {
-      "bit": 257,
+      "bit": 251,
       "field": "additional_safe_area_top",
       "rare": true,
       "codec": "dimension",
@@ -5875,7 +5974,7 @@
       "_comment": "@ref LLP 1123 D11: `-exact-additional-safe-area: <length>{1,4}`, UIKit's `additionalSafeAreaInsets`, one row per edge: it adds to the unsafe area inside the box, lying inside its border and outside its padding, so its in-flow children are laid out as with that much more padding and its descendants observe it (D9). A negative value lays nothing out and reduces what the descendants observe, clamped at 0. On a content owner's authored root it is part of what the host clears instead (D3). Not inherited."
     },
     {
-      "bit": 258,
+      "bit": 252,
       "field": "additional_safe_area_right",
       "rare": true,
       "codec": "dimension",
@@ -5884,7 +5983,7 @@
       "default": 0
     },
     {
-      "bit": 259,
+      "bit": 253,
       "field": "additional_safe_area_bottom",
       "rare": true,
       "codec": "dimension",
@@ -5893,7 +5992,7 @@
       "default": 0
     },
     {
-      "bit": 260,
+      "bit": 254,
       "field": "additional_safe_area_left",
       "rare": true,
       "codec": "dimension",
@@ -5902,7 +6001,7 @@
       "default": 0
     },
     {
-      "bit": 261,
+      "bit": 255,
       "field": "safe_area_padding_top",
       "rare": true,
       "codec": "dimension",
@@ -5913,7 +6012,7 @@
       "_comment": "@ref LLP 1123 D11: `-exact-safe-area-padding: [<length> | auto]{1,4}`, SwiftUI's `safeAreaPadding`, one row per edge: it adds to the unsafe area inside the box as the additional inset does, after it. `auto` is the platform's default padding, which the host reports in the session's environment, and nothing where it reports none. Its lengths are not negative. Not inherited."
     },
     {
-      "bit": 262,
+      "bit": 256,
       "field": "safe_area_padding_right",
       "rare": true,
       "codec": "dimension",
@@ -5923,7 +6022,7 @@
       "default": 0
     },
     {
-      "bit": 263,
+      "bit": 257,
       "field": "safe_area_padding_bottom",
       "rare": true,
       "codec": "dimension",
@@ -5933,7 +6032,7 @@
       "default": 0
     },
     {
-      "bit": 264,
+      "bit": 258,
       "field": "safe_area_padding_left",
       "rare": true,
       "codec": "dimension",
@@ -5943,7 +6042,7 @@
       "default": 0
     },
     {
-      "bit": 265,
+      "bit": 259,
       "field": "safe_area_ignore_align",
       "rare": true,
       "codec": "enum:SafeAreaIgnoreAlign",
@@ -5951,7 +6050,7 @@
       "_comment": "@ref LLP 1123 D4: `-exact-safe-area-ignore`'s `align <alignment>`, SwiftUI's `ignoresSafeArea(_:edges:alignment:)`: a box that touches the area it ignores keeps the size it is laid out at and is placed by the alignment within what its margin box reaches. `none`, the initial value, extends the box instead. Not inherited."
     },
     {
-      "bit": 266,
+      "bit": 260,
       "field": "safe_area_bar",
       "codec": "u8",
       "keywords": "SafeAreaBar",
@@ -5961,7 +6060,7 @@
       "_comment": "@ref LLP 1123 D12: `-exact-safe-area-bar: none | <edge> [edge-effect] [region]`, SwiftUI's `safeAreaInset(edge:)` and `safeAreaBar(edge:)`: an in-flow child that names an edge is a bar of its parent, out of its flow and laid out in a slot on that edge past the parent's unsafe area and the earlier bars, as the slot's only flex item, placed along the edge by `align-self`. The parent lays its in-flow children out clear of it as with that much more padding, counts it toward its intrinsic size along the edge, and its descendants observe it (D9). `start` and `end` resolve against the parent's `direction`. `edge-effect` registers the bar with the scrollers beneath it and `region` places an owner's root's bar on UIKit's bar layout region, both the host's. An owner's authored root, an absolutely positioned or fixed box, and a box with `display: none` or `contents` are no bars. Not inherited."
     },
     {
-      "bit": 267,
+      "bit": 261,
       "field": "layout_margin_top",
       "rare": true,
       "codec": "dimension",
@@ -5972,7 +6071,7 @@
       "_comment": "@ref LLP 1123 D8: `-exact-layout-margins` and `-exact-directional-layout-margins`, their first value, UIKit's `layoutMargins`: the box's own margin on its top edge, before its safe area adds to it. `auto` is a plain view's default margin, which the host reports from UIKit (the kernel holds no margin value of its own). A length with no percentage; a negative one counts as 0. Not inherited."
     },
     {
-      "bit": 268,
+      "bit": 262,
       "field": "layout_margin_right",
       "rare": true,
       "codec": "dimension",
@@ -5983,7 +6082,7 @@
       "_comment": "@ref LLP 1123 D8: `-exact-layout-margins`, its second value, UIKit's `layoutMargins`: the box's own margin on its right edge, before its safe area adds to it. `auto` is a plain view's default margin, which the host reports from UIKit (the kernel holds no margin value of its own). A length with no percentage; a negative one counts as 0. Not inherited."
     },
     {
-      "bit": 269,
+      "bit": 263,
       "field": "layout_margin_bottom",
       "rare": true,
       "codec": "dimension",
@@ -5994,7 +6093,7 @@
       "_comment": "@ref LLP 1123 D8: `-exact-layout-margins` and `-exact-directional-layout-margins`, their third value, UIKit's `layoutMargins`: the box's own margin on its bottom edge, before its safe area adds to it. `auto` is a plain view's default margin, which the host reports from UIKit (the kernel holds no margin value of its own). A length with no percentage; a negative one counts as 0. Not inherited."
     },
     {
-      "bit": 270,
+      "bit": 264,
       "field": "layout_margin_left",
       "rare": true,
       "codec": "dimension",
@@ -6005,7 +6104,7 @@
       "_comment": "@ref LLP 1123 D8: `-exact-layout-margins`, its fourth value, UIKit's `layoutMargins`: the box's own margin on its left edge, before its safe area adds to it. `auto` is a plain view's default margin, which the host reports from UIKit (the kernel holds no margin value of its own). A length with no percentage; a negative one counts as 0. Not inherited."
     },
     {
-      "bit": 271,
+      "bit": 265,
       "field": "layout_margin_leading",
       "rare": true,
       "codec": "dimension",
@@ -6016,7 +6115,7 @@
       "_comment": "@ref LLP 1123 D8: `-exact-directional-layout-margins`, its second value, UIKit's `directionalLayoutMargins`: the box's own margin on its leading edge, before its safe area adds to it. `auto` is a plain view's default margin, which the host reports from UIKit (the kernel holds no margin value of its own). A length with no percentage; a negative one counts as 0. Not inherited. A set leading or trailing margin takes the side it maps to by the box's `direction`, over the physical one."
     },
     {
-      "bit": 272,
+      "bit": 266,
       "field": "layout_margin_trailing",
       "rare": true,
       "codec": "dimension",
@@ -6027,7 +6126,7 @@
       "_comment": "@ref LLP 1123 D8: `-exact-directional-layout-margins`, its fourth value, UIKit's `directionalLayoutMargins`: the box's own margin on its trailing edge, before its safe area adds to it. `auto` is a plain view's default margin, which the host reports from UIKit (the kernel holds no margin value of its own). A length with no percentage; a negative one counts as 0. Not inherited. A set leading or trailing margin takes the side it maps to by the box's `direction`, over the physical one."
     },
     {
-      "bit": 273,
+      "bit": 267,
       "field": "layout_margins_preserved",
       "codec": "u8",
       "keywords": "LayoutMarginsPreserved",
@@ -6037,7 +6136,7 @@
       "_comment": "@ref LLP 1123 D8: `-exact-preserves-superview-layout-margins: false | true`, UIKit's `preservesSuperviewLayoutMargins`: each edge of the box's margins rises to its superview's margin boundary projected into the box, which constrains and is never added. Not inherited."
     },
     {
-      "bit": 274,
+      "bit": 268,
       "field": "layout_margins_from_safe_area",
       "codec": "u8",
       "keywords": "LayoutMarginsFromSafeArea",
@@ -6047,7 +6146,7 @@
       "_comment": "@ref LLP 1123 D8: `-exact-insets-layout-margins-from-safe-area: true | false`, UIKit's `insetsLayoutMarginsFromSafeArea`: whether each edge's safe area adds to the box's own margin there. Not inherited."
     },
     {
-      "bit": 275,
+      "bit": 269,
       "field": "layout_margins_minimum",
       "codec": "u8",
       "keywords": "LayoutMarginsMinimum",
@@ -6057,7 +6156,7 @@
       "_comment": "@ref LLP 1123 D8: `-exact-respects-system-minimum-layout-margins: true | false` on an owner's root, UIKit's `viewRespectsSystemMinimumLayoutMargins`, which the host sets on the owner's controller; the root view's margins the host reports follow it. Not inherited."
     },
     {
-      "bit": 276,
+      "bit": 270,
       "field": "object_position",
       "codec": "object-position",
       "snapshot": "admit",
@@ -6065,7 +6164,7 @@
       "cold": true
     },
     {
-      "bit": 277,
+      "bit": 271,
       "field": "scroll_content_inset_top",
       "rare": true,
       "codec": "dimension",
@@ -6074,7 +6173,7 @@
       "_comment": "@ref LLP 1123 D14: `-exact-scroll-content-inset: <length>{1,4}`, one row per edge: a scroller's authored content inset, the `authored` term its host's one writer adds to UIKit's `contentInset` on that edge, beyond the depth of what occupies the edge. A length may be negative, as UIKit's `UIEdgeInsets` are. Not layout: the CSS padding and content boxes stay as laid out. Not inherited."
     },
     {
-      "bit": 278,
+      "bit": 272,
       "field": "scroll_content_inset_right",
       "rare": true,
       "codec": "dimension",
@@ -6082,7 +6181,7 @@
       "default": 0
     },
     {
-      "bit": 279,
+      "bit": 273,
       "field": "scroll_content_inset_bottom",
       "rare": true,
       "codec": "dimension",
@@ -6090,7 +6189,7 @@
       "default": 0
     },
     {
-      "bit": 280,
+      "bit": 274,
       "field": "scroll_content_inset_left",
       "rare": true,
       "codec": "dimension",
@@ -6098,14 +6197,14 @@
       "default": 0
     },
     {
-      "bit": 281,
+      "bit": 275,
       "field": "scroll_inset_adjustment",
       "rare": true,
       "codec": "enum:ScrollInsetAdjustment",
       "_comment": "@ref LLP 1123 D14: `-exact-scroll-inset-adjustment: automatic | scrollable-axes | always | never`, UIKit's `contentInsetAdjustmentBehavior` for the scroller, the platform's term *P* of D14's equation; under `never` *P* is 0 and Exact's terms cover the whole occupied region. `automatic`, the initial value, is UIKit's default. Not inherited."
     },
     {
-      "bit": 282,
+      "bit": 276,
       "field": "scroll_vertical_indicator_insets_top",
       "rare": true,
       "codec": "dimension",
@@ -6114,7 +6213,7 @@
       "_comment": "@ref LLP 1123 D14: `-exact-scroll-vertical-indicator-insets: <length>{1,4}`, one row per edge: the authored term of the vertical scroll indicator's inset there, which the host writes with UIKit's automatic indicator adjustment off. A length may be negative, as UIKit's `UIEdgeInsets` are. Not inherited."
     },
     {
-      "bit": 283,
+      "bit": 277,
       "field": "scroll_vertical_indicator_insets_right",
       "rare": true,
       "codec": "dimension",
@@ -6122,7 +6221,7 @@
       "default": 0
     },
     {
-      "bit": 284,
+      "bit": 278,
       "field": "scroll_vertical_indicator_insets_bottom",
       "rare": true,
       "codec": "dimension",
@@ -6130,7 +6229,7 @@
       "default": 0
     },
     {
-      "bit": 285,
+      "bit": 279,
       "field": "scroll_vertical_indicator_insets_left",
       "rare": true,
       "codec": "dimension",
@@ -6138,7 +6237,7 @@
       "default": 0
     },
     {
-      "bit": 286,
+      "bit": 280,
       "field": "scroll_horizontal_indicator_insets_top",
       "rare": true,
       "codec": "dimension",
@@ -6147,7 +6246,7 @@
       "_comment": "@ref LLP 1123 D14: `-exact-scroll-horizontal-indicator-insets: <length>{1,4}`, one row per edge: the authored term of the horizontal scroll indicator's inset there, as the vertical indicator's. Not inherited."
     },
     {
-      "bit": 287,
+      "bit": 281,
       "field": "scroll_horizontal_indicator_insets_right",
       "rare": true,
       "codec": "dimension",
@@ -6155,7 +6254,7 @@
       "default": 0
     },
     {
-      "bit": 288,
+      "bit": 282,
       "field": "scroll_horizontal_indicator_insets_bottom",
       "rare": true,
       "codec": "dimension",
@@ -6163,7 +6262,7 @@
       "default": 0
     },
     {
-      "bit": 289,
+      "bit": 283,
       "field": "scroll_horizontal_indicator_insets_left",
       "rare": true,
       "codec": "dimension",
@@ -6171,23 +6270,23 @@
       "default": 0
     },
     {
-      "bit": 290,
+      "bit": 284,
       "field": "scroll_indicator_adjustment",
       "rare": true,
       "codec": "enum:ScrollIndicatorAdjustment",
-      "_comment": "@ref LLP 1123 D14: `-exact-scroll-indicator-adjustment: auto | none`: under `auto`, the initial value, each indicator inset is its authored term plus the edge's occupied depth; under `none`, the authored terms alone. Not inherited."
+      "_comment": "@ref LLP 1123 D14: `-exact-scroll-indicator-adjustment: auto | none`: under `auto`, the initial value, UIKit places the indicators unless authored insets or Exact's own clearance require an override. AppKit adds the occupied depth to the authored insets. Under `none` the authored insets apply alone. Not inherited."
     },
     {
-      "bit": 291,
+      "bit": 285,
       "field": "scroll_edge_effect_soft",
       "codec": "u8",
       "keywords": "SafeAreaEdges",
       "rare": true,
       "default": 0,
-      "_comment": "@ref LLP 1123 D14: `-exact-scroll-edge-effect-style: [<edges> [automatic | soft | hard]]#`, one of its two rows: the edges on which UIKit's scroll edge effect (iOS 26) is soft, as SafeAreaEdges' bits. UIKit holds a style for each edge, so the form is held as two edge sets, this row's soft edges and scroll_edge_effect_hard's hard ones; an edge in neither is automatic, and an edge in both, which Contract never writes, is hard. Where one set names an edge by `start` or `end` and the other names the same edge by `left` or `right`, the edge takes the first set's style; a list that gives `start` or `end` `automatic` beside `left` or `right` `soft` or `hard` is refused, as an automatic edge is held in neither set. `start` and `end` resolve against the box's `direction`. Until activation retires `-exact-scroll-edge-effect`, a scroller's styles come from this form and its hidden edges from `-exact-scroll-edge-effect-hidden`, each where it is set, and the old row gives the one that is not: its `none` hides every edge and its other words style every edge. Not inherited."
+      "_comment": "@ref LLP 1123 D14: `-exact-scroll-edge-effect-style: [<edges> [automatic | soft | hard]]#`, one of its two rows: the edges on which UIKit's scroll edge effect (iOS 26) is soft, as SafeAreaEdges' bits. UIKit holds a style for each edge, so the form is held as two edge sets, this row's soft edges and scroll_edge_effect_hard's hard ones; an edge in neither is automatic, and an edge in both, which Contract never writes, is hard. Where one set names an edge by `start` or `end` and the other names the same edge by `left` or `right`, the edge takes the first set's style; a list that gives `start` or `end` `automatic` beside `left` or `right` `soft` or `hard` is refused, as an automatic edge is held in neither set. `start` and `end` resolve against the box's `direction`. Not inherited."
     },
     {
-      "bit": 292,
+      "bit": 286,
       "field": "scroll_edge_effect_hard",
       "codec": "u8",
       "keywords": "SafeAreaEdges",
@@ -6196,7 +6295,7 @@
       "_comment": "@ref LLP 1123 D14: the edges on which the scroller's edge effect is hard (`-exact-scroll-edge-effect-style`, with scroll_edge_effect_soft). Not inherited."
     },
     {
-      "bit": 293,
+      "bit": 287,
       "field": "scroll_edge_effect_hidden",
       "codec": "u8",
       "keywords": "SafeAreaEdges",
@@ -6205,14 +6304,14 @@
       "_comment": "@ref LLP 1123 D14: `-exact-scroll-edge-effect-hidden: none | <edges>`: the edges on which the scroller's edge effect is hidden, as SafeAreaEdges' bits; `start` and `end` resolve against the box's `direction`. `none`, the initial value, hides none. Not inherited."
     },
     {
-      "bit": 294,
+      "bit": 288,
       "field": "safe_area_reach",
       "rare": true,
       "codec": "enum:SafeAreaReach",
       "_comment": "@ref LLP 1123 D13: `-exact-safe-area-reach: auto | none | <edges>`, SwiftUI's `background(_:ignoresSafeAreaEdges:)` and `overlay(_:ignoresSafeAreaEdges:)`, one of its two rows: `auto`, the initial value, reaches for a scroller, for a box with a plain background colour, and for a box its host mounts a content owner's native container in (`Kernel::holder_reach`, which the host applies), on the edges where Exact reserves nothing for it; `edges` reaches on the edges safe_area_reach_edges names, none for `none`. On a reached edge where the box's border edge meets or lies inside the area that reaches it, its native view reaches the outer side of that area, outset with its bounds origin shifted so its subviews stay where layout put them, no further than the padding edge of an ancestor that stops reach (D13). It changes where the box paints and takes touches, never its layout or its incoming observations. Not inherited."
     },
     {
-      "bit": 295,
+      "bit": 289,
       "field": "safe_area_reach_edges",
       "codec": "u8",
       "keywords": "SafeAreaEdges",
@@ -6221,7 +6320,7 @@
       "_comment": "@ref LLP 1123 D13: the edges `-exact-safe-area-reach` names, as SafeAreaEdges' bits, read where safe_area_reach is `edges`; `start` and `end` resolve against the box's `direction`. Not inherited."
     },
     {
-      "bit": 296,
+      "bit": 290,
       "field": "safe_area_extend",
       "codec": "u8",
       "keywords": "SafeAreaExtend",
@@ -6230,7 +6329,7 @@
       "_comment": "@ref LLP 1123 D13: `-exact-safe-area-extend: none | <edges>`: the box's picture, what it paints inside its border box below its children, is mirrored past its border box on those edges with `UIBackgroundExtensionView` (iOS 26) or `NSBackgroundExtensionView` (macOS 26), placed by hand at the border box; `start` and `end` resolve against the box's `direction`. Where no extension view exists, only the background colour extends. `none`, the initial value, extends nothing. Not inherited."
     },
     {
-      "bit": 297,
+      "bit": 291,
       "field": "safe_area_extend_bounds_top",
       "rare": true,
       "codec": "dimension",
@@ -6240,7 +6339,7 @@
       "_comment": "@ref LLP 1123 D13: `-exact-safe-area-extend-bounds: [<length> | auto]{1,4}`, one row per edge: how far the extension reaches past the box's border box on an edge it extends on. `auto`, the initial value, is the distance reach would have on that edge were the box to reach it, and 0 where it does not touch or while the band is unavailable (`Kernel::extension`). A negative length is refused, and a calculation below 0 counts as 0. It does nothing on an edge the box does not extend on. Not inherited."
     },
     {
-      "bit": 298,
+      "bit": 292,
       "field": "safe_area_extend_bounds_right",
       "rare": true,
       "codec": "dimension",
@@ -6249,7 +6348,7 @@
       "default": "auto"
     },
     {
-      "bit": 299,
+      "bit": 293,
       "field": "safe_area_extend_bounds_bottom",
       "rare": true,
       "codec": "dimension",
@@ -6258,7 +6357,7 @@
       "default": "auto"
     },
     {
-      "bit": 300,
+      "bit": 294,
       "field": "safe_area_extend_bounds_left",
       "rare": true,
       "codec": "dimension",
@@ -6267,7 +6366,7 @@
       "default": "auto"
     },
     {
-      "bit": 301,
+      "bit": 295,
       "field": "list_style_type",
       "terminal": "admit",
       "codec": "enum:ListMarkerType",
@@ -6275,35 +6374,35 @@
       "_comment": "CSS Lists 3 §3.4. Supplies the marker for an HTML list item."
     },
     {
-      "bit": 302,
+      "bit": 296,
       "field": "app_region",
       "codec": "enum:AppRegion",
       "cold": true,
       "_comment": "LLP 1039 D8. A drag region moves its Mac window. The nearest authored region decides whether a descendant takes mouse input."
     },
     {
-      "bit": 303,
+      "bit": 297,
       "field": "list_insets_reference",
       "rare": true,
       "codec": "enum:ListInsetsReference",
       "_comment": "@ref LLP 1123 D15: `-exact-list-insets-reference: automatic | none | content-inset | safe-area | layout-margins | readable-content`, the region a compositional list's layout insets its content from (`UICollectionViewCompositionalLayoutConfiguration.contentInsetsReference`). `automatic`, the initial value, is UIKit's default, and a list that says nothing keeps UIKit's choice; `content-inset`, a flow layout's `.fromContentInset`, is `none` on a compositional layout. Not layout. Not inherited."
     },
     {
-      "bit": 304,
+      "bit": 298,
       "field": "list_section_insets_reference",
       "rare": true,
       "codec": "enum:ListInsetsReference",
       "_comment": "@ref LLP 1123 D15: `-exact-list-section-insets-reference: automatic | none | content-inset | safe-area | layout-margins | readable-content`, the region a list's sections are inset from (`NSCollectionLayoutSection.contentInsetsReference`, a flow layout's `sectionInsetReference`). `automatic`, the initial value, is UIKit's default, and a list that says nothing keeps UIKit's choice; `content-inset`, a flow layout's `.fromContentInset`, is `none` on a compositional layout. Not layout. Not inherited."
     },
     {
-      "bit": 305,
+      "bit": 299,
       "field": "list_supplementary_insets_reference",
       "rare": true,
       "codec": "enum:ListInsetsReference",
       "_comment": "@ref LLP 1123 D15: `-exact-list-supplementary-insets-reference: automatic | none | content-inset | safe-area | layout-margins | readable-content`, the region a list section's headers and footers are inset from (`NSCollectionLayoutSection.supplementaryContentInsetsReference`). `automatic`, the initial value, is UIKit's default, and a list that says nothing keeps UIKit's choice; `content-inset`, a flow layout's `.fromContentInset`, is `none` on a compositional layout. Not layout. Not inherited."
     },
     {
-      "bit": 306,
+      "bit": 300,
       "field": "list_cell_margins_top",
       "rare": true,
       "codec": "dimension",
@@ -6312,7 +6411,7 @@
       "_comment": "@ref LLP 1123 D15: `-exact-list-cell-margins: <length>{1,4}`, one row per edge: a list row's content margins, its cell's `UIListContentConfiguration.directionalLayoutMargins`, the start and end edges resolved against the list's `direction`. A row with none of them keeps UIKit's. Not layout. Not inherited."
     },
     {
-      "bit": 307,
+      "bit": 301,
       "field": "list_cell_margins_right",
       "rare": true,
       "codec": "dimension",
@@ -6321,7 +6420,7 @@
       "_comment": "@ref LLP 1123 D15: the right edge of `-exact-list-cell-margins` (list_cell_margins_top)."
     },
     {
-      "bit": 308,
+      "bit": 302,
       "field": "list_cell_margins_bottom",
       "rare": true,
       "codec": "dimension",
@@ -6330,7 +6429,7 @@
       "_comment": "@ref LLP 1123 D15: the bottom edge of `-exact-list-cell-margins` (list_cell_margins_top)."
     },
     {
-      "bit": 309,
+      "bit": 303,
       "field": "list_cell_margins_left",
       "rare": true,
       "codec": "dimension",
@@ -6339,7 +6438,7 @@
       "_comment": "@ref LLP 1123 D15: the left edge of `-exact-list-cell-margins` (list_cell_margins_top)."
     },
     {
-      "bit": 310,
+      "bit": 304,
       "field": "list_background_insets_top",
       "rare": true,
       "codec": "dimension",
@@ -6348,7 +6447,7 @@
       "_comment": "@ref LLP 1123 D15: `-exact-list-background-insets: <length>{1,4}`, one row per edge: a list row's background insets, its cell's `UIBackgroundConfiguration.backgroundInsets`, the start and end edges resolved against the list's `direction`. A row with none of them keeps UIKit's. Not layout. Not inherited."
     },
     {
-      "bit": 311,
+      "bit": 305,
       "field": "list_background_insets_right",
       "rare": true,
       "codec": "dimension",
@@ -6357,7 +6456,7 @@
       "_comment": "@ref LLP 1123 D15: the right edge of `-exact-list-background-insets` (list_background_insets_top)."
     },
     {
-      "bit": 312,
+      "bit": 306,
       "field": "list_background_insets_bottom",
       "rare": true,
       "codec": "dimension",
@@ -6366,7 +6465,7 @@
       "_comment": "@ref LLP 1123 D15: the bottom edge of `-exact-list-background-insets` (list_background_insets_top)."
     },
     {
-      "bit": 313,
+      "bit": 307,
       "field": "list_background_insets_left",
       "rare": true,
       "codec": "dimension",
@@ -6375,7 +6474,7 @@
       "_comment": "@ref LLP 1123 D15: the left edge of `-exact-list-background-insets` (list_background_insets_top)."
     },
     {
-      "bit": 314,
+      "bit": 308,
       "field": "keyboard_dismiss_padding",
       "rare": true,
       "codec": "dimension",
@@ -6384,14 +6483,14 @@
       "_comment": "@ref LLP 1123 D7: `-exact-keyboard-dismiss-padding: <length>`, on a scroller: how far above the keyboard a finger dragging it in an interactive dismiss mode starts the keyboard following, UIKit's `keyboardDismissPadding`. A negative length is 0. Not layout. Not inherited."
     },
     {
-      "bit": 315,
+      "bit": 309,
       "field": "safe_area_track",
       "rare": true,
       "codec": "enum:SafeAreaTrack",
       "_comment": "@ref LLP 1123 D9 (\"Moving edges\"): `-exact-safe-area-track: live | observed-max`, on a reader: under `live`, the initial value, its lengths read the band as it is; under `observed-max`, they read the largest band its owner's host has reported for the owner's current configuration, while its readouts stay live. For a capture, the declaring node's. Not inherited."
     },
     {
-      "bit": 316,
+      "bit": 310,
       "field": "list_insets_content_to_safe_area",
       "codec": "u8",
       "keywords": "ListInsetsContentToSafeArea",
@@ -6400,7 +6499,7 @@
       "_comment": "@ref LLP 1123 D15: `-exact-list-insets-content-to-safe-area: true | false`, a native table's `insetsContentViewsToSafeArea`: whether its cells' and headers' content views are inset from its safe area. For a table a native view lends the host, read from the box whose scroll policy it takes; a box that says nothing leaves the table's own choice. Not layout. Not inherited."
     },
     {
-      "bit": 317,
+      "bit": 311,
       "field": "list_cell_margins_follow_readable_width",
       "codec": "u8",
       "keywords": "ListCellMarginsFollowReadableWidth",
@@ -6409,14 +6508,14 @@
       "_comment": "@ref LLP 1123 D15: `-exact-list-cell-margins-follow-readable-width: false | true`, a native table's `cellLayoutMarginsFollowReadableWidth`: whether its cells' margins keep their content within the readable width. For a table a native view lends the host, read from the box whose scroll policy it takes; a box that says nothing leaves the table's own choice. Not layout. Not inherited."
     },
     {
-      "bit": 318,
+      "bit": 312,
       "field": "safe_area_aspect_fit",
       "codec": "aspect-fit",
       "rare": true,
       "_comment": "@ref LLP 1123 D16: `-exact-safe-area-aspect-fit: none | <ratio>`, on the first authored root of a standalone `cover` session with no native primary container: the window's `safeAreaAspectFitLayoutGuide` at that ratio, width over height, gives the root's border box its origin and size, the document viewport unchanged. `none`, the initial value, claims no guide. Not inherited."
     },
     {
-      "bit": 319,
+      "bit": 313,
       "field": "lift_shape",
       "capability": "effects",
       "rare": true,
@@ -6424,7 +6523,7 @@
       "_comment": "@ref LLP 1077 D20, LLP 1094.000 D4: not CSS. `-exact-lift-shape: auto | <basic-shape>`, the outline UIKit lifts the node in for its drag and its context menu, by `clip-path`'s basic shapes on the border box and not cut to it, so a platter can reach past the node without moving its layout. `auto`, the initial value, is the node's own outline. Only the lift reads it. Not inherited."
     },
     {
-      "bit": 320,
+      "bit": 314,
       "field": "lift_background",
       "codec": "auto-color",
       "rare": true,
@@ -6432,38 +6531,41 @@
       "_comment": "@ref LLP 1077 D20, LLP 1094.000 D4: not CSS. `-exact-lift-background: auto | <color>`, the ground UIKit lifts the node on for its drag and its context menu, in place of the node's own fill; `transparent` is no ground. `auto`, the initial value, is D4's order: the node's fill, UIKit's under an authored shape, else clear in the drag and UIKit's in the menu. Only the lift reads it. Not inherited."
     },
     {
-      "bit": 321,
+      "bit": 315,
       "field": "text_decoration_style",
       "snapshot": "admit",
       "watch": "admit",
       "codec": "enum:TextDecorationStyle",
+      "look": "all",
       "rare": true,
       "appleRunPaint": "decorationStyle",
       "_comment": "@ref LLP 1001 (#2903): CSS Text Decoration 3 `text-decoration-style` (`solid | double | dotted | dashed | wavy`). Not inherited; propagates from the decorating box."
     },
     {
-      "bit": 322,
+      "bit": 316,
       "field": "text_decoration_color",
       "snapshot": "admit",
       "watch": "admit",
       "codec": "current-color",
+      "look": "all",
       "rare": true,
       "default": "currentcolor",
       "appleRunPaint": "decorationColor",
       "_comment": "@ref LLP 1001 (#2903): CSS Text Decoration 3 `text-decoration-color` (`currentcolor | <color>`). Not inherited; propagates from the decorating box."
     },
     {
-      "bit": 323,
+      "bit": 317,
       "field": "text_decoration_thickness",
       "snapshot": "admit",
       "watch": "admit",
       "codec": "text-decoration-thickness",
+      "look": "all",
       "rare": true,
       "appleRunPaint": "decorationThickness",
       "_comment": "@ref LLP 1001 (#2903): CSS Text Decoration 4 `text-decoration-thickness` (`auto | from-font | <length> | <percentage>`). Not inherited; propagates from the decorating box."
     },
     {
-      "bit": 324,
+      "bit": 318,
       "field": "text_underline_offset",
       "snapshot": "admit",
       "watch": "admit",
@@ -6475,7 +6577,7 @@
       "_comment": "@ref LLP 1001 (#2903): CSS Text Decoration 4 `text-underline-offset` (`auto | <length> | <percentage>`). Inherited; applies to underlines."
     },
     {
-      "bit": 325,
+      "bit": 319,
       "field": "box_decoration_break",
       "snapshot": "admit",
       "watch": "admit",
@@ -6490,33 +6592,37 @@
       "_comment": "@ref LLP 1093 §5 (#2904): CSS Fragmentation 3 `box-decoration-break` (`slice | clone`) for wrapped inline runs. Not inherited."
     },
     {
-      "bit": 326,
+      "bit": 320,
       "field": "anchor_top",
       "codec": "anchor-inset",
       "layout": true,
       "cold": true,
       "hosts": [
-        { "host": "ios", "fidelity": "none", "why": "anchor() popover insets are placed on the web only; native hosts do not place them yet (LLP 1021 D2)" },
-        { "host": "macos", "fidelity": "none", "why": "anchor() popover insets are placed on the web only; native hosts do not place them yet (LLP 1021 D2)" },
-        { "host": "painted", "fidelity": "none", "why": "anchor() popover insets are placed on the web only; native hosts do not place them yet (LLP 1021 D2)" }
+        { "host": "ios", "fidelity": "best-effort", "why": "places a non-menu card with literal block anchor() insets against a box or inline-run source; menu-shaped popovers, alertdialog confirmations, and subpixel edge rounding differ from Chromium (LLP 1021 D2)" },
+        { "host": "macos", "fidelity": "best-effort", "why": "places a non-menu card with literal block anchor() insets against a box or inline-run source; menu-shaped popovers, alertdialog confirmations, and subpixel edge rounding differ from Chromium (LLP 1021 D2)" },
+        { "host": "android", "fidelity": "best-effort", "why": "places an author-painted (background-color or background-image) non-menu card with literal block anchor() insets against a box or inline-run source; unpainted non-menu popovers, menu-shaped popovers, and subpixel edge rounding differ from Chromium (LLP 1021 D2, LLP 1035.001 D11)" },
+        { "host": "linux", "fidelity": "best-effort", "why": "places a non-menu card with literal block anchor() insets against a box or inline-run source; menu-shaped popovers and subpixel edge rounding differ from Chromium (LLP 1021 D2)" },
+        { "host": "windows", "fidelity": "best-effort", "why": "places a non-menu card with literal block anchor() insets against a box or inline-run source; menu-shaped popovers and subpixel edge rounding differ from Chromium (LLP 1021 D2)" }
       ],
       "_comment": "@ref LLP 1021 D2: a literal `top` inset that queries a popover's implicit anchor (`anchor(top | center | bottom)`)."
     },
     {
-      "bit": 327,
+      "bit": 321,
       "field": "anchor_bottom",
       "codec": "anchor-inset",
       "layout": true,
       "cold": true,
       "hosts": [
-        { "host": "ios", "fidelity": "none", "why": "anchor() popover insets are placed on the web only; native hosts do not place them yet (LLP 1021 D2)" },
-        { "host": "macos", "fidelity": "none", "why": "anchor() popover insets are placed on the web only; native hosts do not place them yet (LLP 1021 D2)" },
-        { "host": "painted", "fidelity": "none", "why": "anchor() popover insets are placed on the web only; native hosts do not place them yet (LLP 1021 D2)" }
+        { "host": "ios", "fidelity": "best-effort", "why": "places a non-menu card with literal block anchor() insets against a box or inline-run source; menu-shaped popovers, alertdialog confirmations, and subpixel edge rounding differ from Chromium (LLP 1021 D2)" },
+        { "host": "macos", "fidelity": "best-effort", "why": "places a non-menu card with literal block anchor() insets against a box or inline-run source; menu-shaped popovers, alertdialog confirmations, and subpixel edge rounding differ from Chromium (LLP 1021 D2)" },
+        { "host": "android", "fidelity": "best-effort", "why": "places an author-painted (background-color or background-image) non-menu card with literal block anchor() insets against a box or inline-run source; unpainted non-menu popovers, menu-shaped popovers, and subpixel edge rounding differ from Chromium (LLP 1021 D2, LLP 1035.001 D11)" },
+        { "host": "linux", "fidelity": "best-effort", "why": "places a non-menu card with literal block anchor() insets against a box or inline-run source; menu-shaped popovers and subpixel edge rounding differ from Chromium (LLP 1021 D2)" },
+        { "host": "windows", "fidelity": "best-effort", "why": "places a non-menu card with literal block anchor() insets against a box or inline-run source; menu-shaped popovers and subpixel edge rounding differ from Chromium (LLP 1021 D2)" }
       ],
       "_comment": "@ref LLP 1021 D2: a literal `bottom` inset that queries a popover's implicit anchor (`anchor(top | center | bottom)`)."
     },
     {
-      "bit": 328,
+      "bit": 322,
       "field": "press_transition",
       "capability": "transitions",
       "codec": "transitions",
@@ -6524,7 +6630,7 @@
       "_comment": "@ref LLP 1061 D7 (expo/exact#3306): compiler representation of `:active transition`, never an author's name. Times a press going in, by CSS Transitions 1 §3; the node's own `transition` times the release. Paint only; never lays out."
     },
     {
-      "bit": 329,
+      "bit": 323,
       "field": "padding_inline_sides",
       "terminal": "admit",
       "codec": "enum:InlineSides",
@@ -6533,17 +6639,38 @@
       "_comment": "@ref LLP 1001 §1 (\"Logical inline sides\"): not a CSS property. `logical` where the node's author wrote its padding's inline sides as CSS's logical properties (`padding-inline-start`, `padding-inline-end`, `padding-inline`): then `padding_left` holds the inline start and `padding_right` the end, and `style::sides` resolves them by the node's own `direction`. Not inherited."
     },
     {
-      "bit": 330,
+      "bit": 324,
       "field": "margin_inline_sides",
       "terminal": "admit",
       "codec": "enum:InlineSides",
       "rare": true,
       "layout": true,
       "_comment": "@ref LLP 1001 §1 (\"Logical inline sides\"): `padding_inline_sides`, for the margin pair (`margin-inline-start`, `margin-inline-end`, `margin-inline`): `margin_left` holds the inline start and `margin_right` the end. Not inherited."
+    },
+    {
+      "bit": 325,
+      "field": "inset_inline_sides",
+      "terminal": "admit",
+      "codec": "enum:InlineSides",
+      "rare": true,
+      "layout": true,
+      "_comment": "@ref LLP 1001 §1 (\"Logical inline sides\"): `padding_inline_sides`, for the inset pair (`inset-inline-start`, `inset-inline-end`, `inset-inline`): `left` holds the inline start and `right` the end. Not inherited."
+    },
+    {
+      "bit": 326,
+      "field": "backdrop_part_filter",
+      "rare": true,
+      "codec": "backdrop-filter",
+      "hosts": [
+        { "host": "ios", "fidelity": "best-effort", "why": "it draws the system's light blur, or its dark blur in the dark appearance, whatever radius or saturation is asked (LLP 1053.000 §3); under Reduce Transparency UIKit draws its opaque fill instead; a confirmation UIKit presents as its alert keeps UIKit's dim (LLP 1035.001 D11)" },
+        { "host": "macos", "fidelity": "best-effort", "why": "it filters the window's content view, not its title bar or toolbar, and its radius does not follow page zoom; a confirmation AppKit presents as its alert keeps AppKit's (LLP 1035.001 D11)" },
+        { "host": "android", "fidelity": "best-effort", "why": "before Android 12 nothing is filtered, as a box's `backdrop-filter`; a confirmation in Android's alert window keeps its scrim (LLP 1035.001 D11)" }
+      ],
+      "_comment": "@ref LLP 1035.001 D11: CSS `::backdrop { backdrop-filter }`, written as Contract's `::backdrop` part block on a `dialog`: what lies beneath the modal dialog is filtered, beneath the backdrop's colour (`backdrop_color`, or the platform's dim where that is unset), over what the dim covers. LLP 1053.000 D1's grammar. It fades in and out with the dialog's presentation. Not inherited (it is the dialog's own part)."
     }
   ],
-  "_transitions": "The `transition` row is CSS `transition` (LLP 1002): count u8 (≤8), then per declaration property u8 (0 all, then 1 + `Property`: 1 translate, 2 scale, 3 rotate, 4 opacity, 5 height, 6 stroke-dashoffset, 7 r, 8 color, 9 background-color, 10 fill, 11 stroke, 12 cx, 13 cy, 14 x, 15 y, 16 rx, 17 ry, 18 border-top-color, 19 border-right-color, 20 border-bottom-color, 21 border-left-color, 22 -exact-tint-color, 23 box-shadow — LLP 1062; 24, box-shadow's colour alone, is refused; 25 font-weight, 26 font-stretch, 27 font-variation-settings — LLP 1019 §13 D10; 28 is CSS's `border-color` shorthand; 29 is a path's `d`, LLP 1055.000 D15; 30 is `filter`, LLP 1003.002; 31 is a box's `clip-path`, LLP 1003.003), duration f32 s, delay f32 s, easing u8 (0 linear, 1 ease, 2 ease-in, 3 ease-out, 4 ease-in-out, 5 cubic-bezier + 4×f32, 6 steps + u16 count + u8 position, 7 spring + f32 stiffness/damping/mass, 8 linear() + u8 count + count×(f32 input, f32 output)). Its Rust type lives in exact-motion; the kernel owns the bytes.",
-  "_animations": "The `animation` row is CSS `animation` (LLP 1055 D5): count u8 (≤8), then per animation name (str), duration f32 s, delay f32 s, easing (as `_transitions`, never a spring), iteration count f32 (+inf is `infinite`), direction u8 (0 normal, 1 reverse, 2 alternate, 3 alternate-reverse), fill u8 (0 none, 1 forwards, 2 backwards, 3 both), paused u8, then its keyframes: count u8 (≤32), per keyframe offset f32 in [0,1], easing flag u8 (0 the animation's, 1 followed by an easing), count u8, per value property u8 (as `Property`), then its components as f32: one, two for `scale` (x and y factors), four for `translate` (x and y lengths in points, then x and y percentages of the box), three for `box-shadow` (offset x, y and blur, in points; its colour is the next value, `box-shadow`'s colour half), three for a `font-variation-settings` axis (its number, then its tag's high and low 16 bits; a keyframe carries one value per axis, LLP 1019 §13 D10), four for a colour (premultiplied sRGB red, green, blue, alpha; LLP 1055.000 D6), a colour then u8 1 and four more for the dark half of a `light-dark()` pair, else u8 0 (LLP 1062 D9). Its Rust type lives in exact-motion; the kernel owns the bytes.",
+  "_transitions": "The `transition` row is CSS `transition` (LLP 1002): count u8 (≤8), then per declaration property u8 (0 all, then 1 + `Property`: 1 translate, 2 scale, 3 rotate, 4 opacity, 5 height, 6 stroke-dashoffset, 7 r, 8 color, 9 background-color, 10 fill, 11 stroke, 12 cx, 13 cy, 14 x, 15 y, 16 rx, 17 ry, 18 border-top-color, 19 border-right-color, 20 border-bottom-color, 21 border-left-color, 22 -exact-tint-color, 23 box-shadow — LLP 1062; 24, box-shadow's colour alone, is refused; 25 font-weight, 26 font-stretch, 27 font-variation-settings — LLP 1019 §13 D10; 28 visibility; 29 is CSS's `border-color` shorthand; 30 is a path's `d`, LLP 1055.000 D15; 31 is `filter`, LLP 1003.002; 32 is a box's `clip-path`, LLP 1003.003; 33 is `transform`, LLP 1055.000 D5), duration f32 s, delay f32 s, easing u8 (0 linear, 1 ease, 2 ease-in, 3 ease-out, 4 ease-in-out, 5 cubic-bezier + 4×f32, 6 steps + u16 count + u8 position, 7 spring + f32 stiffness/damping/mass, 8 linear() + u8 count + count×(f32 input, f32 output)). Its Rust type lives in exact-motion; the kernel owns the bytes.",
+  "_animations": "The `animation` row is CSS `animation` (LLP 1055 D5): count u8 (≤8), then per animation name (str), duration f32 s, delay f32 s, easing (as `_transitions`, never a spring), iteration count f32 (+inf is `infinite`), direction u8 (0 normal, 1 reverse, 2 alternate, 3 alternate-reverse), fill u8 (0 none, 1 forwards, 2 backwards, 3 both), paused u8, then its keyframes: count u8 (≤32), per keyframe offset f32 in [0,1], easing flag u8 (0 the animation's, 1 followed by an easing), count u8, per value property u8 (0..=27 as `Property`, 31 for `clip-path`, or 32 for `transform`). For 0..=27, its components as f32: one (for 27 `visibility`: 0 visible, 1 hidden, 2 collapse), two for `scale` (x and y factors), four for `translate` (x and y lengths in points, then x and y percentages of the box), three for `box-shadow` (offset x, y and blur, in points; its colour is the next value, `box-shadow`'s colour half), three for a `font-variation-settings` axis (its number, then its tag's high and low 16 bits; a keyframe carries one value per axis, LLP 1019 §13 D10), four for a colour (premultiplied sRGB red, green, blue, alpha; LLP 1055.000 D6), a colour then u8 1 and four more for the dark half of a `light-dark()` pair, else u8 0 (LLP 1062 D9). For tag 31 (`clip-path`, LLP 1003.003 D4) a kind u8 and its payload, where a length is f32 px then f32 percent and a fill rule is u8 (0 nonzero, 1 evenodd): 0 `none`; 1 `path()`: fill rule, count u16 (1..=2048), per command its absolute SVG verb u8 and its arguments, each f32 but an arc's two flags, u8 0 or 1; 2 `polygon()`: fill rule, count u16 (1..=1024), per vertex two lengths; 3 `inset()`: twelve lengths (the four edges, then the four horizontal radii, then the four vertical); 4 `circle()`: the centre's two lengths and a radius; 5 `ellipse()`: the centre's two lengths and two radii. A radius is u8 0 `closest-side`, 1 `farthest-side`, or 2 and a length. For tag 32 (`transform`, LLP 1055.000 D5) a count u8 (0..=32; 0 is `none`), then per function a kind u8 and its finite f32 arguments: 0 `matrix()` (6), 1 `translate()` (2, px), 2 `scale()` (2), 3 `rotate()` (1, deg), 4 `skewX()` (1, deg), 5 `skewY()` (1, deg), 6 `skew()` (2, deg). Its Rust type lives in exact-motion; the kernel owns the bytes.",
   "_opcodes": "The closed wire-visible op list for EXWF frame revision 1. There is no op count on the wire; consumers iterate by validated lengths.",
   "opcodes": [
     {
@@ -6963,6 +7090,10 @@
         },
         "waitContinue": {
           "member": "waitContinue",
+          "codec": "bool"
+        },
+        "needsApply": {
+          "member": "needsApply",
           "codec": "bool"
         },
         "frames": {
@@ -9723,8 +9854,8 @@
   "lengths": [
     "hairline"
   ],
-  "_lengthRamps": "@ref LLP 1137: the length ramps, written `-exact-<name>` on any length row but a font's size and line height, as a named length is. Each is a length at every `textStyleBodies` body size, read at the root font size as a text style's size is (UIKit's Dynamic Type): `accessory-checkmark-width` and `-height` are the checkmark accessory of UIKit's list cell, measured on the iOS 27 simulator at each content size category (`~/audits/exact2-no-tells-2026-10-11/grouped-symbol-probe/ramp.txt`; the 13 body, which iOS has no category for, is the 14's scaled), which grows with the text to AX2, steps back at AX3 and grows again. The `list-symbol-` ramps are a list cell's leading symbol, measured the same way on iOS 27.0 under the system's text size (`UIListContentView`'s layout guides and the drawn symbol, a `star` and a `gear`; a window's trait override lays the cell out otherwise): through the standard sizes `-width` and `-height` scale the sheet's 24 by 20 slot as UIKit's drawn symbol grows and `-inset` is where the text starts (UIKit's `textLayoutGuide`); at the accessibility sizes they are UIKit's image box (`imageLayoutGuide`, which steps back at AX3 as the checkmark does) and the text's first line, 16 past it. `-pull` and `-gap` keep the symbol at the cell's 16-point margin and the text at that inset. UIKit wraps the text's later lines back under the symbol to the margin, which a slot beside the text does not. `accessibility-stack-gap` is 8 through the largest standard size and wider than any line at the accessibility sizes (from the 28 body, AX1): as the gap between items of a wrapping row, it stacks them there, as UIKit's value cell and a hand-built cell's stack of labels turn vertical (`prefersSideBySideTextAndSecondaryText` off).",
-  "lengthRamps": [["accessory-checkmark-width", [14.55, 15.67, 17.33, 18.33, 19, 21.67, 24, 26.33, 31.33, 37.33, 36, 42.33, 48]], ["accessory-checkmark-height", [13.62, 14.67, 15.67, 16.67, 17.33, 19.67, 21.33, 24, 28.67, 34.33, 32.67, 38.67, 43.33]], ["accessibility-stack-gap", [8, 8, 8, 8, 8, 8, 8, 8, 2000, 2000, 2000, 2000, 2000]], ["list-symbol-width", [18.83, 20.28, 21.63, 22.64, 24.0, 27.38, 30.08, 32.11, 36.33, 41.67, 41.0, 47.67, 54.33]], ["list-symbol-height", [15.29, 16.47, 17.64, 18.82, 20.0, 22.35, 24.41, 26.76, 33.33, 38.67, 47.67, 56.0, 63.0]], ["list-symbol-lead", [35.67, 36.67, 37.67, 39, 40, 42.33, 44.33, 47.67, 52.33, 57.67, 57, 63.67, 70.33]], ["list-symbol-gap", [8.84, 8.39, 8.04, 8.36, 8.0, 6.95, 6.25, 7.56, 8.0, 8.0, 8.0, 8.0, 8.0]]],
+  "_lengthRamps": "@ref LLP 1137: the length ramps, written `-exact-<name>` on any length row but a font's size and line height, as a named length is. Each is a length at every `textStyleBodies` body size, read at the root font size as a text style's size is (UIKit's Dynamic Type): `accessory-checkmark-width` and `-height` are the checkmark accessory of UIKit's list cell, measured on the iOS 27 simulator at each content size category (`~/audits/exact2-no-tells-2026-10-11/grouped-symbol-probe/ramp.txt`; the 13 body, which iOS has no category for, is the 14's scaled), which grows with the text to AX2, steps back at AX3 and grows again. The `list-symbol-` ramps are a list cell's leading symbol, measured the same way on iOS 27.0 under the system's text size (`UIListContentView`'s layout guides and the drawn symbol, a `star` and a `gear`; a window's trait override lays the cell out otherwise): through the standard sizes `-width` and `-height` scale the sheet's 24 by 20 slot as UIKit's drawn symbol grows and `-inset` is where the text starts (UIKit's `textLayoutGuide`); at the accessibility sizes they are UIKit's image box (`imageLayoutGuide`, which steps back at AX3 as the checkmark does) and the text's first line, 16 past it. `-pull` and `-gap` keep the symbol at the cell's 16-point margin and the text at that inset. UIKit wraps the text's later lines back under the symbol to the margin, which a slot beside the text does not. `accessibility-stack-gap` is 8 through the largest standard size and wider than any line at the accessibility sizes (from the 28 body, AX1): as the gap between items of a wrapping row, it stacks them there, as UIKit's value cell and a hand-built cell's stack of labels turn vertical (`prefersSideBySideTextAndSecondaryText` off). `list-row-min-height` is UIKit's list cell minimum height across Dynamic Type (LLP 1084 §2: 49, 50, 51, 52, 54, 56, 59 from xSmall to xxxLarge, and 59 at every accessibility size).",
+  "lengthRamps": [["accessory-checkmark-width", [14.55, 15.67, 17.33, 18.33, 19, 21.67, 24, 26.33, 31.33, 37.33, 36, 42.33, 48]], ["accessory-checkmark-height", [13.62, 14.67, 15.67, 16.67, 17.33, 19.67, 21.33, 24, 28.67, 34.33, 32.67, 38.67, 43.33]], ["accessibility-stack-gap", [8, 8, 8, 8, 8, 8, 8, 8, 2000, 2000, 2000, 2000, 2000]], ["list-symbol-width", [18.83, 20.28, 21.63, 22.64, 24.0, 27.38, 30.08, 32.11, 36.33, 41.67, 41.0, 47.67, 54.33]], ["list-symbol-height", [15.29, 16.47, 17.64, 18.82, 20.0, 22.35, 24.41, 26.76, 33.33, 38.67, 47.67, 56.0, 63.0]], ["list-symbol-lead", [35.67, 36.67, 37.67, 39, 40, 42.33, 44.33, 47.67, 52.33, 57.67, 57, 63.67, 70.33]], ["list-symbol-gap", [8.84, 8.39, 8.04, 8.36, 8.0, 6.95, 6.25, 7.56, 8.0, 8.0, 8.0, 8.0, 8.0]], ["list-row-min-height", [49, 49, 50, 51, 52, 54, 56, 59, 59, 59, 59, 59, 59]]],
   "_metrics": "@ref LLP 1115.002 D6, D8.4; LLP 1115.000 D17: the looks Exact draws itself, as data. Each row: a name, its kind, then its value in each column: iOS, the Mac, the web's first look (LLP 1116 D1) and the neutral look (LLP 1115.000 D4 part B). A row of three cells (a name, a kind, a value) is the neutral look's own and has no value in the other columns. A seventh cell is Android's Material look's (LLP 1115.001.001 D2.4): Compose Material 3's value at the pinned version, which `host/android/reference/rows.json` traces to its symbol and `tokens.mjs` checks against the pinned source; a row without one reads the web's first look's there. The `field-` and `state-` rows at the end are the Material look's own. A process reads one column (`style::metrics::column`): its platform's where an Apple host said it (`set_column`); the neutral look's where the process shows that look's colours (`style::roles::set_column`, the one switch for the look's colours and its metrics), which the web does and a host that paints its own controls with no platform toolkit under it, the Linux desktop and Windows (D17); Android's Material look's where Android's reader says it; else the web's first look. The kinds say what reads a row. `style`: the CSS value of the style row it is written on: a number of px (or a row's bare number: a weight, a flex factor), a keyword (`auto`, `right`, `mini`, `flex-start`), a percentage, a text style or a colour role by its own name, a `light-dark()` pair, or `unset` for no row at all in that column. `style length` (LLP 1121 stage 11 B, theme2's unit flag): a `style` row written on a length property (a gap, an inset, a corner, a width or height, a padding, a margin, an offset), whose number is px; the build holds the marker to the row's name both ways, and a base scale cell may name only such a row or a `length` one. A sheet the compiler writes names it as `-exact-<name>` and holds no number of its own; an author never writes one (lowering refuses the name, and the runner refuses it on a row its author wrote). The kernel reads the name as its value in the process's column when the row is set, so every reader and the wire see the value; the web's JS target, which keeps no kernel, reads a bound name in its build's column when it compiles (`host/web-js/src/style.rs`, `metric_map`). `length`: px as a number, or text in `em` (of the control's font size) or `rem` (of the root's). `number`: a ratio, a weight or an opacity. Code reads these two (`style::metrics::length`, `number`, by the row's place in `generated::metric`): the kernel's size for a control no host measured (`ControlKind::default_size`), and the Linux painter's shapes (`host/painted/src/paint/look.rs`). `unset` in any kind is no value in that column. A state is a row of its own, named for it: `-coarse` on a touch device (the web's `any-pointer: coarse`: any coarse input, normally a touch screen), `-hover`, `-pressed`. The `grouped-` rows are the grouped list's (`list appearance=\"auto\"`, `contract/lower/src/grouped.rs`): iOS's and the web's first look's are the sheet's values as they were (UIKit's measured list, LLP 1084 §2; the three surfaces still its literal pairs), the Mac's are SwiftUI's grouped `Form` measured on macOS 27.0.1 (LLP 1115.002 §1 and stage 4's as-built; `~/audits/exact2-no-tells-2026-10-11/mac-structure/` and `mac-grouped/`; a section is at most 744 wide there: the form's 704 and the card's 20 either side; a row is `border-box` with its insets as padding, LLP 1084 D7, so its minimum heights count its padding: the Mac's 36-point row is 36 here, and `grouped-button-` rows keep a destructive row the Mac's content-box push button), and the neutral look's are the first look's on the neutral grounds with a surface's corners. `popover-radius` is the corner of the default surface a host that paints a popover draws under one whose author wrote none (the `defaultSurface` prop): iOS's is UIKit's popover, Liquid Glass (`backgroundMaterial`'s `glass`) with 30-point continuous corners, measured against a presented `UIPopoverPresentationController` on the iOS 27 simulator (the edge profile of a `UIGlassEffect` view matched it best at 30 of 16 to 40); `popover-shadow-y`, `-blur` (CSS's blur radius) and `-alpha` (black's) are the faint shadow UIKit's popover casts beyond its glass's own, fitted the same way below and above it on a white page, in the light appearance only (over a red page UIKit's dark popover casts none); the web's first look holds iOS's values as every row does, and the web, the Mac and the neutral look draw their own (the UA's style, the system popover). The rows after them are the neutral look's metrics, which the web's sheet (`host/web/neutral.css`, and the shell's where the look keeps it) writes as CSS and `host/web/tests/neutral-look.test.mjs` holds to this table: a control is `control-height` tall with `control-radius` corners and a `control-line` edge; a surface that floats or groups has `surface-radius` corners; a mark (a checkbox, a radio, a switch's and a range's height) is `mark-size`; elevation is flat, `raised-` or `modal-`; what a sheet or a dialog covers is dimmed by black at `scrim-alpha`, UIKit's dim under a sheet and under an alert (0.2, read from UIKit's dimming view and the pixels over white on the iOS 27 simulator), and a sheet another covers by `sheet-covered-shade` of that (UIKit's 0.12). The wide sheet's `sheet-wide-step-inset` and `sheet-wide-radius` come from UIKit form sheets measured on an iPad Pro 13-inch (M5), iPadOS 27.0: a card presented over another is 20 points shorter about its centre than it is alone, which for one with a preferred content size is exactly that size (alone it is 20 points taller), and it keeps those bounds when a third card covers it. The web's dialog is such a card, its content's height the preferred one: alone it is as tall as its content and those 20. A covered card steps back only under a card of its own width and height, each as it is alone, compared exactly (half a point apart is another size): it loses 16 points per side and rises by `sheet-stack-offset` (10 points), or as far as the 32 points a card keeps from its window's top let it, under a dim of 0.12 where the page's is 0.2. The top of a card over another, of its size or not, is no higher than 20 points below that margin, so two cards that fill the window's height stand at 32 and 52 points on one foot. Under a card of another size it keeps its frame, and the page's dim is laid again over it and all beneath it: a full-window dimming view of 0.2 stands under each such card. Both keep 32-point continuous corners before the transform. At widths 580 and 560, the covered scales are 548/580 and 528/560. Four of them have a value in every column, because the kernel sizes a control by them in every look: `mark-size`, `switch-width`, `switch-height` and `range-height` are Chrome's bare controls outside the neutral look (the switch WebKit's box), what an Apple host shows before it reports its own and Android's reader paints. `menu-padding` has the Mac's value too: an `NSMenu` leaves 5 points above its first item and below its last, and insets its highlight 5 points from the panel's sides (read from a popped-up menu's window, macOS 27.0.1), and the kernel pads a `role=\"menu\"` popover by it on the Mac where its author wrote no padding (LLP 1021 D4). Three more rows hold the Mac's value for a row of such a menu, read from the same popped-up `NSMenu` on macOS 27.0.1: `menu-row-height` is an item's 24 points and `menu-separator-height` a separator item's 11 (the items' accessibility frames), and `menu-row-padding-inline` is the 11 points between the panel's 5 and a title's text at either end (the title's ink in the item's view, drawn in process, starts 16 points from the window's edge). A separator's line stands as far in and 5 points below its item's top. The kernel gives them to a native button row and an `hr` of a `role=\"menu\"` popover on the Mac, on each side its author wrote nothing for. An `NSMenu` is as wide as its widest title, rounded up to a whole point, and 32 points; it has no minimum (a menu of \"I\" is 36 wide), so the Mac's `menu-min-width` stays unset. `tabbar-clearance` is the bottom inset past which the root's bar along the bottom pads half the excess above its content rather than below, its top and bottom padding still adding up to the inset, so its content box sits centred between the inside edge of its top border and this far above the window's edge. UIKit's tab bar on an iPhone Duo opened flat (iOS 27.1, a bottom inset of 34) centres its items in a capsule that ends 20.3 points above the display's edge. `menu-radius` is the Mac's alone: the corner of the glass panel an `NSMenu`'s window holds, read from the same window, which the Mac host draws under a menu it paints whose author wrote no surface (the `defaultSurface` prop).",
   "metrics": [
     ["heading-title-weight", "style", "unset", "unset", 700, 700, "unset"],
@@ -9777,7 +9908,7 @@
     ["grouped-edge-width", "style length", 1, 0, 1, 1, 0],
     ["grouped-separator-gap", "style length", "unset", 1, "unset", "unset"],
     ["grouped-separator-end", "style length", 0, 10, 0, 0],
-    ["grouped-row-min-height", "style length", 52, 36, 52, 52, 56],
+    ["grouped-row-min-height", "style length", "-exact-list-row-min-height", 36, 52, 52, 56],
     ["grouped-row-padding-block", "style length", 15, 10, 15, 15, 8],
     ["grouped-row-inset", "style length", 16, 10, 16, 16, 16],
     ["grouped-row-padding-end", "style length", 16, 10, 16, 16, 16],
@@ -9787,7 +9918,7 @@
     ["grouped-row-gap", "style length", 8, 8, 8, 8],
     ["grouped-row-inline-gap", "style length", 8, 8, 8, 8, 16],
     ["grouped-value-gap", "style length", "-exact-accessibility-stack-gap", 8, "-exact-accessibility-stack-gap", "-exact-accessibility-stack-gap"],
-    ["grouped-stack-min-height", "style length", 52, 36, 52, 52, 72],
+    ["grouped-stack-min-height", "style length", "-exact-list-row-min-height", 36, 52, 52, 72],
     ["grouped-stack-padding-block", "style length", 15, 10, 15, 15, 8],
     ["grouped-lines-padding-block", "style length", 0, 0, 0, 0, 0],
     ["grouped-stack-gap", "style length", 0, 3, 0, 0],

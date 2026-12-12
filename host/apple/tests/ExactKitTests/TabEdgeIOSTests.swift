@@ -25,10 +25,10 @@ final class TabEdgeIOSTests: XCTestCase {
 
     private func spin(_ seconds: Double) { RunLoop.main.run(until: Date().addingTimeInterval(seconds)) }
 
-    func fixture(wholeScreen: Bool = false, ownerLayout: Bool = false) throws -> ExactSession {
+    func fixture(wholeScreen: Bool = false) throws -> ExactSession {
         let path = try XCTUnwrap(ProcessInfo.processInfo.environment["EXACT_TAB_EDGE_PLAN"], "build.mjs --test --ios compiles the tab-edge fixture")
         ExactGroupedLists.install()
-        let session = ExactApp.shared.makeSession(label: "tab-edge", ownerLayout: ownerLayout)
+        let session = ExactApp.shared.makeSession(label: "tab-edge")
         self.session = session
         let view = ExactView(session: session)
         let host = UIViewController()
@@ -78,6 +78,13 @@ final class TabEdgeIOSTests: XCTestCase {
     }
 
     func box(_ v: UIView) -> CGRect { v.convert(v.bounds, to: nil) }
+
+    /// The top of what covers a tab's content from below: the tab bar's top, or the bottom of the window's safe area where
+    /// the bar stands beside the content, as an iPhone Duo's vertical bar does (LLP 1123 D9)
+    func coverTop(_ tabs: UITabBarController) -> CGFloat {
+        guard !tabs.barStandsBelow, let window = tabs.tabBar.window else { return box(tabs.tabBar).minY }
+        return window.bounds.maxY - window.safeAreaInsets.bottom
+    }
 
     /// The node a view is under in the authored tree, wherever UIKit holds it.
     private func nodeParent(_ v: UIView) -> NodeView? {
@@ -129,16 +136,16 @@ final class TabEdgeIOSTests: XCTestCase {
 
     private func assertClear(_ name: String, _ tabs: UITabBarController, file: StaticString = #filePath, line: UInt = #line) throws {
         let (sv, last) = try end(of: name)
-        let bar = box(tabs.tabBar)
+        let top = coverTop(tabs), bottom = try XCTUnwrap(sv.window, file: file, line: line).bounds.maxY
         XCTAssertFalse(tabs.tabBar.isHidden, file: file, line: line)
-        XCTAssertLessThanOrEqual(last.maxY, bar.minY + 0.5, "\(name)'s last row ends above the tab bar's top \(bar.minY): \(last), inset \(sv.adjustedContentInset.bottom)", file: file, line: line)
-        XCTAssertGreaterThan(last.maxY, bar.minY - 60, "\(name)'s last row rests near the bar, not short of it: \(last)", file: file, line: line)
-        XCTAssertGreaterThanOrEqual(box(sv).maxY, bar.maxY - 0.5, "\(name)'s content runs under the glass to the screen's bottom: \(box(sv))", file: file, line: line)
+        XCTAssertLessThanOrEqual(last.maxY, top + 0.5, "\(name)'s last row ends above what covers it from below, at \(top): \(last), inset \(sv.adjustedContentInset.bottom)", file: file, line: line)
+        XCTAssertGreaterThan(last.maxY, top - 60, "\(name)'s last row rests near that cover, not short of it: \(last)", file: file, line: line)
+        XCTAssertGreaterThanOrEqual(box(sv).maxY, bottom - 0.5, "\(name)'s content runs under the glass to the screen's bottom: \(box(sv))", file: file, line: line)
     }
 
     func testATabsLastRowScrollsClearOfTheTabBar() throws {
         guard hostedWindowScene() != nil else { throw missing("scene", "on iOS 26.5 UIKit finishes an animated tab selection only in a connected scene's window") }
-        let session = try fixture()
+        let session = try fixture(wholeScreen: true)
         let tabs = try XCTUnwrap(session.presenter.navigationHost.tabController, "the tabs are a UITabBarController")
         for (tab, root, pushed) in [("scrolls", "scrolls", "scrollsPushed"), ("plain", "plain", "plainPushed"), ("grouped", "grouped", "groupedPushed")] {
             try tap("tab-\(tab)", route: root)
@@ -299,7 +306,8 @@ final class TabEdgeIOSTests: XCTestCase {
         try press("set-off-sidebar", route: "grid")
         let side = try node("side"), owner = try XCTUnwrap(navigation.primaryOwner)
         waitFor("the sidebar is lifted over the container") { side.window != nil && side.bounds.width > 0 && navigation.siblings.holds(side) }
-        let area = try XCTUnwrap(owner.view), box = side.convert(side.bounds, to: area)
+        // Its laid-out box: its background reaches past it into a band it meets (LLP 1123 D13)
+        let area = try XCTUnwrap(owner.view), box = side.convert(side.laidOutBox, to: area)
         XCTAssertGreaterThan(box.minX, 0.5, "the sidebar is set off from the leading edge")
         XCTAssertGreaterThan(box.minY, 0.5, "and from the top")
         let start = try node("panels-holder").convert(try node("panels-holder").bounds, to: area).minX
@@ -747,11 +755,17 @@ final class TabEdgeIOSTests: XCTestCase {
             XCTAssertTrue(root.hitTest(rootPoint, with: nil) === native, "the root's hit test reaches the row")
             XCTAssertNil(context.contextMenuInteraction(rootInteraction, configurationForMenuAtLocation: rootPoint),
                          "the root's own interaction leaves the press")
-            XCTAssertNotNil(interaction.delegate?.contextMenuInteraction(interaction, configurationForMenuAtLocation: point))
-            XCTAssertTrue(context.open?.source === root, "the mount's opens the root's menu")
+            // Keep each configuration until its menu is read: UIKit keeps it while the press can still show the menu,
+            // and one freed before its menu shows ends that menu
+            withExtendedLifetime(interaction.delegate?.contextMenuInteraction(interaction, configurationForMenuAtLocation: point)) { configuration in
+                XCTAssertNotNil(configuration)
+                XCTAssertTrue(context.open?.source === root, "the mount's opens the root's menu")
+            }
             area.props["contextPopover"] = areaMenu
-            XCTAssertNotNil(interaction.delegate?.contextMenuInteraction(interaction, configurationForMenuAtLocation: point))
-            XCTAssertTrue(context.open?.source === area, "a nearer menu takes the press")
+            withExtendedLifetime(interaction.delegate?.contextMenuInteraction(interaction, configurationForMenuAtLocation: point)) { configuration in
+                XCTAssertNotNil(configuration)
+                XCTAssertTrue(context.open?.source === area, "a nearer menu takes the press")
+            }
             // The root's own long press, where it only listens, leaves the press to that nearer menu
             let rootHandlers = root.handlers
             root.props["contextPopover"] = rootMenu
@@ -1018,15 +1032,6 @@ final class TabEdgeIOSTests: XCTestCase {
         XCTAssertEqual(Array(order.prefix(2)), ["mini-player", "area-after"], "before the button that came after it while it was held")
     }
 
-    /// A route offset in its block clears the part of each edge's inset its own box reaches: one below a row above the
-    /// panels, past a sidebar, is covered at the top for the bar alone and at its leading edge for nothing (LLP
-    /// 1083.000 D4).
-    func testARouteOffsetPastARowAndASidebarIsCoveredOnlyForWhatItsBoxDoesNotClear() {
-        let safe = NavigationHost.routeSafe(UIEdgeInsets(top: 160, left: 80, bottom: 34, right: 0),
-                                            box: CGRect(x: 80, y: 106, width: 322, height: 768), in: CGRect(x: 0, y: 0, width: 402, height: 874))
-        XCTAssertEqual(safe, UIEdgeInsets(top: 54, left: 0, bottom: 34, right: 0))
-    }
-
     /// A drawer nested after the panels and positioned over the routes, which its column paints after the
     /// panels' holder: it paints over the container that stands for them, takes its touches, and the agent taps
     /// it; an overlay over the routes, it insets nothing (LLP 1083.000 D4).
@@ -1250,8 +1255,6 @@ final class TabEdgeIOSTests: XCTestCase {
         XCTAssertEqual(box(scroll), originalFrame, "the grid keeps its whole-view allocation")
         XCTAssertEqual(scroll.contentOffset.y - originalOffset, native.contentOffset.y - originalOffset, accuracy: 0.5,
                        "a grid at its end follows the same inset change as an ordinary UIKit scroller")
-        XCTAssertLessThanOrEqual(box(try node("\(name)-30")).maxY, box(bar).minY + 0.5,
-                                 "the final row is visible above the replacement bar")
         // In the panels' column too, the row is over the container that stands for the panels (LLP 1083.000 D4)
         let middle = bar.convert(CGPoint(x: bar.bounds.midX, y: bar.bounds.midY), to: nil)
         XCTAssertTrue(try XCTUnwrap(window).hitTest(middle, with: nil)?.isDescendant(of: bar) == true,
@@ -1272,7 +1275,7 @@ final class TabEdgeIOSTests: XCTestCase {
         XCTAssertEqual(scroll.contentOffset.y - selectedOffset, native.contentOffset.y - nativeSelectedOffset, accuracy: 0.5,
                        "restoring the bar leaves scroll adjustment to UIKit too")
         scrollToEnd(scroll)
-        XCTAssertLessThanOrEqual(box(try node("\(name)-30")).maxY, box(tabs.tabBar).minY + 0.5)
+        XCTAssertLessThanOrEqual(box(try node("\(name)-30")).maxY, coverTop(tabs) + 0.5)
     }
 
     func testAnAuthoredTablistClearsTheGridAndRestoresTheNativeInset() throws {
@@ -1360,30 +1363,35 @@ final class TabEdgeIOSTests: XCTestCase {
             field.resignFirstResponder()
             search.isActive = false
         }
-        waitFor("the keyboard extends the inherited row's safe area") {
-            abs(route.view.safeAreaInsets.bottom - 300) < 0.5 && abs(scroll.adjustedContentInset.bottom - 300) < 0.5
+        // The keys end the route's content root, and its scroller reaches under them to the window's bottom, taking
+        // them as its inset (LLP 1123 D7, D13); they are no part of the route's safe area
+        waitFor("the keys end the route's content root and its scroller's inset takes them") {
+            abs(scroll.adjustedContentInset.bottom - 300) < 0.5
         }
+        XCTAssertEqual(route.additionalSafeAreaInsets.bottom, 7, accuracy: 0.5, "the app's own inset stays, the keys adding none")
         XCTAssertEqual(tabs.additionalSafeAreaInsets.bottom, added, accuracy: 0.5)
         setKeyboard(p, top: nil)
         field.resignFirstResponder()
-        waitFor("the search's part goes, the app's staying") { abs(route.additionalSafeAreaInsets.bottom - 7) < 0.5 }
         route.additionalSafeAreaInsets.bottom -= 7
         waitFor("dismissing the keyboard restores the row's inset") { abs(scroll.adjustedContentInset.bottom - obstruction) < 0.5 }
     }
 
-    /// A route that ignores the keyboard (`-exact-safe-area-ignore="keyboard"`) takes none of it as safe area under a
-    /// search in its bar, open or closing: UIKit's insets for its scroller stay as they were (LLP 1123 D7). Taken as the
-    /// route's safe area, the keys moved its list as the search closed while UIKit moved the bar.
+    /// A route that ignores the keyboard (`-exact-safe-area-ignore="keyboard"`) under a search in its bar, open or closing:
+    /// the keys are no part of its safe area and its content root does not end at them, while its scroller, laid out in
+    /// the keyboard's layer, still takes them as its inset, the route's ignore not removing that term (LLP 1123 D4, D7,
+    /// D14's `keyboard`).
     func testARouteThatIgnoresTheKeyboardTakesNoneOfItUnderItsSearch() throws {
         guard #available(iOS 18.0, *) else { throw XCTSkip("setTabBarHidden is iOS 18") }
         guard hostedWindowScene() != nil else { throw missing("scene", "native search editing needs the hosted app responder lifecycle") }
         let session = try fixture(wholeScreen: true), p = session.presenter
         try tap("tab-grid", route: "grid")
         try press("select-grid", route: "grid")
+        try press("ignore-keys", route: "grid")
         let route = try XCTUnwrap(p.navigationHost.activeRoute)
         let scroll = try XCTUnwrap(try node("content-grid").scrollView)
-        route.node.style["safe_area_ignore"] = .number(2)
-        let inset = route.additionalSafeAreaInsets.bottom, adjusted = scroll.adjustedContentInset.bottom
+        waitForMainQueue("the route ignores the keys")
+        let inset = route.additionalSafeAreaInsets.bottom
+        let foot = route.node.convert(route.node.laidOutBox, to: nil).maxY
         let search = try XCTUnwrap(route.navigationItem.searchController)
         search.isActive = true
         let field = search.searchBar.searchTextField
@@ -1394,7 +1402,8 @@ final class TabEdgeIOSTests: XCTestCase {
         route.view.setNeedsLayout(); route.view.layoutIfNeeded()
         waitForMainQueue("the route's fit after the keyboard")
         XCTAssertEqual(route.additionalSafeAreaInsets.bottom, inset, accuracy: 0.5, "the keys are not the route's safe area")
-        XCTAssertEqual(scroll.adjustedContentInset.bottom, adjusted, accuracy: 0.5, "nor its scroller's inset")
+        XCTAssertEqual(route.node.convert(route.node.laidOutBox, to: nil).maxY, foot, accuracy: 0.5, "nor do they end its content root")
+        XCTAssertEqual(scroll.adjustedContentInset.bottom, 300, accuracy: 0.5, "its scroller's inset takes the keys")
         // Closing, the search is no longer active while the keys are still up
         search.isActive = false
         route.view.setNeedsLayout(); route.view.layoutIfNeeded()
@@ -1403,19 +1412,19 @@ final class TabEdgeIOSTests: XCTestCase {
     }
 
     /// A route's reactions to its safe area's change and to its layout are held apart through a change in steps: one laid
-    /// out within the steps still reports its covers once they end (LLP 1123 D11).
-    func testARouteLaidOutWithinAChangeInStepsStillReportsItsCovers() throws {
-        let navigation = try fixture().presenter.navigationHost
-        let route = try XCTUnwrap(navigation.activeRoute)
+    /// out within the steps still lays its view out as they end, and tells its owner the new band (LLP 1123 D2, D11).
+    func testARouteLaidOutWithinAChangeInStepsStillTellsItsBand() throws {
+        let presenter = try fixture().presenter
+        let route = try XCTUnwrap(presenter.navigationHost.activeRoute)
+        let band = { presenter.owners.toldUpdates[route.node.id]?.band?.bottom ?? 0 }
         for laidOut in [false, true] {
-            let reported = navigation.coversReported, cover = navigation.covers[route.node.id]
+            let before = band()
             SafeAreaSteps.stepping {
                 route.additionalSafeAreaInsets.bottom += 30
                 if laidOut { route.view.setNeedsLayout(); route.view.layoutIfNeeded() }
             }
-            XCTAssertGreaterThan(navigation.coversReported, reported, "laid out \(laidOut): the change is reported at the end of the steps")
-            XCTAssertNotEqual(navigation.covers[route.node.id], cover)
-            waitForMainQueue()
+            XCTAssertFalse(route.safeAreaNeedsLayout, "laid out \(laidOut): the change is laid out at the end of the steps")
+            waitFor("laid out \(laidOut): the owner is told the band 30 points deeper") { abs(band() - before - 30) < 0.5 }
         }
     }
 

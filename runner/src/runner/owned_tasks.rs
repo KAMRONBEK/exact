@@ -108,18 +108,36 @@ impl<D: DataSource> Runner<D> {
         }
     }
 
-    pub(super) fn arm_task(&mut self, i: usize, on: bool, key: Option<String>) {
+    /// This timer's interval in milliseconds: for a computed `after`, the delay
+    /// it was armed with (LLP 1092 D8); for a literal timer, `row.interval_ms`.
+    pub(super) fn timer_interval_ms(&self, i: usize) -> u32 {
+        let (row, t) = (self.timer_row(i), &self.timers[i]);
+        if row.computed_delay {
+            debug_assert!(!t.armed || t.interval_ms >= 1);
+            t.interval_ms
+        } else {
+            debug_assert!(!t.armed || row.frame || row.change || t.interval_ms == row.interval_ms);
+            row.interval_ms
+        }
+    }
+
+    pub(super) fn arm_task(&mut self, i: usize, on: bool, key: Option<String>, delay: Option<u32>) {
         let row = self.timer_row(i);
-        let (frame, interval) = (row.frame, row.interval_ms);
+        let (frame, change, once, computed) = (row.frame, row.change, row.once, row.computed_delay);
         let cause = self.cause().scheduled();
         let t = &mut self.timers[i];
         if !on {
             t.armed = false;
+            t.interval_ms = 0;
             t.next_ms = f64::INFINITY;
             t.key = None;
             t.completion = Default::default();
         } else if !t.armed || t.key != key {
+            let interval = delay.expect("arming row must supply its interval");
+            debug_assert!(frame || change || interval >= 1);
+            debug_assert!(!computed || (once && !frame && !change));
             t.armed = true;
+            t.interval_ms = interval;
             t.cause = cause;
             t.generation = t.generation.wrapping_add(1);
             t.completion = Default::default();
@@ -138,21 +156,44 @@ impl<D: DataSource> Runner<D> {
         &self,
         i: usize,
         frames: &[Frame],
-    ) -> Result<(bool, Option<String>), RunnerError> {
+    ) -> Result<(bool, Option<String>, Option<u32>), RunnerError> {
         let row = self.timer_row(i);
-        let on = !row.gated || self.eval(row.gate, &[], frames)? == Value::Bool(true);
+        let name = || self.plan.str(row.name);
+        let eval = |code, what| {
+            self.eval(code, &[], frames)
+                .map_err(|e| e.evaluated(|| format!("task {:?} {what}", name())))
+        };
+        let on = !row.gated || eval(row.gate, "gate")? == Value::Bool(true);
         let key = if row.keyed && on {
             Some(
-                crate::instance::key_text(&self.eval(row.key, &[], frames)?).ok_or_else(|| {
+                crate::instance::key_text(&eval(row.key, "key")?).ok_or_else(|| {
                     RunnerError::TaskKey {
-                        task: self.plan.str(row.name).to_string(),
+                        task: name().to_string(),
                     }
                 })?,
             )
         } else {
             None
         };
-        Ok((on, key))
+        let arming = on && (!self.timers[i].armed || self.timers[i].key != key);
+        let delay = if !arming {
+            None
+        } else if !row.computed_delay {
+            Some(row.interval_ms)
+        } else {
+            let valid = |ms: f64| {
+                ms.is_finite() && ms.fract() == 0.0 && (1.0..=f64::from(u32::MAX)).contains(&ms)
+            };
+            match eval(row.delay, "delay")? {
+                Value::Number(ms) if valid(ms) => Some(ms as u32),
+                _ => {
+                    return Err(RunnerError::TaskInterval {
+                        task: name().to_string(),
+                    })
+                }
+            }
+        };
+        Ok((on, key, delay))
     }
 
     pub(super) fn reconcile_tasks(
@@ -160,52 +201,75 @@ impl<D: DataSource> Runner<D> {
         owners: &[crate::instance::OwnerInst],
     ) -> Result<(), RunnerError> {
         let first = self.plan.timers.len();
+        let live_owners: std::collections::HashSet<*const std::cell::RefCell<vm::Owned>> =
+            owners.iter().map(|o| Rc::as_ptr(&o.storage)).collect();
+        let mut held_map: std::collections::HashMap<
+            (*const std::cell::RefCell<vm::Owned>, usize),
+            usize,
+        > = std::collections::HashMap::new();
+        let mut free_slots: Vec<usize> = Vec::new();
+        let mut max_instance = self.timers[..first]
+            .iter()
+            .map(|t| t.instance)
+            .max()
+            .unwrap_or(0);
         for i in first..self.timers.len() {
-            let alive = self.timers[i]
+            max_instance = max_instance.max(self.timers[i].instance);
+            let owner_ptr = self.timers[i]
                 .owner
                 .as_ref()
                 .and_then(|w| w.upgrade())
-                .is_some_and(|s| owners.iter().any(|o| Rc::ptr_eq(&s, &o.storage)));
-            if !alive {
-                self.arm_task(i, false, None);
-                self.timers[i].owner = None;
+                .map(|s| Rc::as_ptr(&s))
+                .filter(|p| live_owners.contains(p));
+            match owner_ptr {
+                Some(ptr) => {
+                    held_map.insert((ptr, self.timers[i].site), i);
+                }
+                None => {
+                    if self.timers[i].owner.is_some() || self.timers[i].armed {
+                        self.arm_task(i, false, None, None);
+                        self.timers[i].owner = None;
+                    }
+                    free_slots.push(i);
+                }
             }
         }
+        // Pop from the back so recycled slots still match the lowest-index order.
+        free_slots.reverse();
         let mut seen = Vec::new();
         for owner in owners {
-            for &site in &owner.storage.borrow().tasks {
-                let held = (first..self.timers.len()).find(|&i| {
-                    self.timers[i].site == site as usize
-                        && self.timers[i]
-                            .owner
-                            .as_ref()
-                            .and_then(|w| w.upgrade())
-                            .is_some_and(|s| Rc::ptr_eq(&s, &owner.storage))
-                });
-                let i = held.unwrap_or_else(|| {
-                    let free = (first..self.timers.len()).find(|&i| self.timers[i].owner.is_none());
-                    let mut timer = self.timers[site as usize].clone();
-                    timer.instance = self.timers.iter().map(|t| t.instance).max().unwrap_or(0) + 1;
-                    timer.owner = Some(Rc::downgrade(&owner.storage));
-                    timer.path = owner.path.clone();
-                    match free {
-                        Some(i) => {
-                            timer.generation = self.timers[i].generation.wrapping_add(1);
-                            self.timers[i] = timer;
-                            i
-                        }
-                        None => {
-                            self.timers.push(timer);
-                            self.timers.len() - 1
-                        }
-                    }
-                });
-                let (on, key) = self.task_gate(i, &owner.frames)?;
-                seen.push((i, on, key));
+            let tasks: Vec<u32> = owner.storage.borrow().tasks.clone();
+            let owner_ptr = Rc::as_ptr(&owner.storage);
+            for site in tasks {
+                let i = held_map
+                    .get(&(owner_ptr, site as usize))
+                    .copied()
+                    .unwrap_or_else(|| {
+                        let mut timer = self.timers[site as usize].clone();
+                        max_instance += 1;
+                        timer.instance = max_instance;
+                        timer.owner = Some(Rc::downgrade(&owner.storage));
+                        timer.path = owner.path.clone();
+                        let slot = match free_slots.pop() {
+                            Some(i) => {
+                                timer.generation = self.timers[i].generation.wrapping_add(1);
+                                self.timers[i] = timer;
+                                i
+                            }
+                            None => {
+                                self.timers.push(timer);
+                                self.timers.len() - 1
+                            }
+                        };
+                        held_map.insert((owner_ptr, site as usize), slot);
+                        slot
+                    });
+                let (on, key, delay) = self.task_gate(i, &owner.frames)?;
+                seen.push((i, on, key, delay));
             }
         }
-        for (i, on, key) in seen {
-            self.arm_task(i, on, key);
+        for (i, on, key, delay) in seen {
+            self.arm_task(i, on, key, delay);
         }
         Ok(())
     }

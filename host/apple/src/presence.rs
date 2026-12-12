@@ -53,6 +53,14 @@ pub(crate) struct Presence {
     held: IdSet<ViewId>,
     /// Nodes whose `Layout` the engine holds.
     layout: LayoutMotion,
+    /// The boot batch is presented: a restated `translate` moves from here on.
+    pub(super) boot_presented: bool,
+    /// Geometry `present` ops withheld when field chrome stayed provisional,
+    /// replayed once a later layout settles (`layout.rs`).
+    pub(super) withheld_presents: Vec<(ViewId, &'static str)>,
+    /// A view or viewport change waiting for a yielded `needs_apply` step to
+    /// finish before applying (`fold.rs`, `resize.rs`).
+    pub(super) pending_view: Option<super::fold::PendingView>,
     /// A resize lays out next: positions are taken, not animated.
     pub(super) snap: bool,
     /// The layout under way follows a runner commit (`Host::commit_tree`),
@@ -248,7 +256,8 @@ impl<D: DataSource> Host<D> {
             let a = self.runner.advance_until_request(to);
             return self.advanced(a);
         }
-        let (mut batch, mut error) = (Batch::new(), None);
+        let (mut batch, mut error, mut needs_apply, mut stopped_on_request) =
+            (Batch::new(), None, false, false);
         for _ in 0..LAYOUT_STOPS {
             let step = layout_step(&self.runner, to);
             let a = self.runner.advance_until_request(step);
@@ -258,6 +267,8 @@ impl<D: DataSource> Host<D> {
             }
             // A commit that sent stops the jump: the next send would drop
             // its reply (LLP 1016 D5).
+            needs_apply = a.needs_apply;
+            stopped_on_request = a.stopped_on_request;
             let stopped = a.error.is_some() || a.stopped_on_request || a.needs_apply || step >= to;
             let failed = error.or(a.error.map(|e| format!("{e:?}")));
             (batch, error) = self.commit_tree(&a.receipts, failed, batch);
@@ -267,6 +278,23 @@ impl<D: DataSource> Host<D> {
             self.group_after_commit(&mut batch);
             if stopped || self.presence.layout.is_empty() {
                 break;
+            }
+        }
+        batch.needs_apply = needs_apply;
+        if !needs_apply && !stopped_on_request {
+            if let Some(pending) = self.take_ready_pending_view() {
+                let owned = self.runner.enter_fire_budget();
+                self.persist();
+                self.emit_language(&mut batch);
+                if let Some(drag) = self.turn.drag {
+                    (drag.emit_transforms)(self, &mut batch);
+                }
+                self.present(&mut batch, false);
+                let out = self.apply_pending_view(pending, batch, error).0;
+                if owned {
+                    self.runner.clear_fire_budget();
+                }
+                return out;
             }
         }
         self.commit_finish(batch, error)
@@ -408,6 +436,11 @@ impl<D: DataSource> Host<D> {
         }
     }
 
+    pub(super) fn before_first_frame(&self) -> bool {
+        !self.presence.boot_presented
+            || (self.engine.starts_on_frame() && !self.runner.presented().seen)
+    }
+
     /// Every presentation value the engine changed, as `present` ops, and the
     /// exits that ended. At boot, and for a view the batch creates, only
     /// values that are not the property's identity: the presenter starts
@@ -415,12 +448,17 @@ impl<D: DataSource> Host<D> {
     /// motion rows are never in the style dictionary. A list row's views were
     /// four identity ops each, about half of what a fill batch carried.
     pub(super) fn present(&mut self, batch: &mut Batch, boot: bool) {
+        let _roles = self.runner.bind_roles(); // Its own (LLP 1121 stage 5).
+        debug_assert!(self.runner.kernel().restated_is_empty());
+        debug_assert_eq!(boot, !self.presence.boot_presented);
+        self.presence.boot_presented = true;
         self.start_frame();
         if let Some(motion) = self.turn.motion {
             (motion.end_exits)(self, batch);
         }
         self.holds.retain(|_, token| self.engine.has_hold(*token));
-        let mut colored: Vec<(ViewId, bool)> = Vec::new();
+        let mut colored: Vec<(u64, ViewId, bool)> = Vec::new();
+        let mut vis_changed: Vec<ViewId> = Vec::new();
         // Before sampling: a transition handed over presents its target.
         // Under the agent's clock (no first-frame rule) motion is sampled:
         // nothing new is handed over, and what was comes back.
@@ -444,7 +482,10 @@ impl<D: DataSource> Host<D> {
                 continue;
             };
             if Property::PAINT.contains(&p.property)
-                || matches!(p.property, Property::Filter | Property::ClipPath)
+                || matches!(
+                    p.property,
+                    Property::Filter | Property::ClipPath | Property::Transform
+                )
             {
                 // @ref LLP 1055.000 D6 — an `svg`'s scene shows its colours;
                 // a box's are its style, re-sent with the presented values,
@@ -452,10 +493,37 @@ impl<D: DataSource> Host<D> {
                 // 1003.003 D7).
                 if !self.svg.touch(self.runner.kernel(), view) {
                     let inherits = p.property == Property::Color;
-                    if let Some((_, changed)) = colored.iter_mut().find(|(id, _)| *id == view) {
-                        *changed |= inherits;
+                    if let Some(e) = colored.iter_mut().find(|e| e.1 == view) {
+                        e.2 |= inherits;
                     } else {
-                        colored.push((view, inherits));
+                        colored.push((p.node, view, inherits));
+                    }
+                }
+                continue;
+            }
+            if p.property == Property::Visibility {
+                let next = self.engine.presented_visibility(p.node).map(|x| {
+                    exact_kernel::motion::visibility_from_value(exact_motion::Value::scalar(x))
+                });
+                let was = if next.is_some() {
+                    self.paint.visibilities.insert(view);
+                    true
+                } else {
+                    self.paint.visibilities.remove(&view)
+                };
+                if next.is_some() || was {
+                    if !self.svg.touch(self.runner.kernel(), view) {
+                        if let Some((owner, _)) = self.inline_runs.get(&view) {
+                            let prev = match next {
+                                Some(v) => self.paint.run_visibilities.insert(view, v),
+                                None => self.paint.run_visibilities.remove(&view),
+                            };
+                            if prev != next {
+                                self.dirty_paragraphs.insert(*owner);
+                            }
+                        } else if !vis_changed.contains(&view) {
+                            vis_changed.push(view);
+                        }
                     }
                 }
                 continue;
@@ -472,8 +540,11 @@ impl<D: DataSource> Host<D> {
             }
             self.present_value(view, p.property, p.node, p.value, boot, batch);
         }
-        for (view, inherits) in colored {
+        for (_, view, inherits) in colored {
             self.present_colors(view, batch, inherits);
+        }
+        for view in vis_changed {
+            self.present_visibility(view, batch);
         }
         if !self.dirty_paragraphs.is_empty() {
             self.emit_paragraphs(batch);
@@ -522,15 +593,55 @@ impl<D: DataSource> Host<D> {
         if self.native_protected_id(view) && !self.native_current() {
             return;
         }
-        if matches!(property, Property::Layout | Property::Rotate) {
-            batch.present4(view, property.name(), values);
-        } else if property == Property::Translate && (values[2] != 0.0 || values[3] != 0.0) {
-            // Its percentages ride as `w` and `h`; the presenter
-            // resolves them against the box (chess diary #4).
-            batch.present4(view, "translate", values);
-        } else {
-            batch.present(view, property.name(), values[0], values[1]);
+        emit_present_op(batch, view, property, values);
+    }
+
+    /// Re-emit geometry `present` ops that were stripped during an earlier
+    /// provisional layout failure once layout succeeds.
+    pub(super) fn emit_withheld_presents(&mut self, batch: &mut Batch) {
+        for (view, name) in std::mem::take(&mut self.presence.withheld_presents) {
+            let property = match name {
+                "translate" => Property::Translate,
+                "scale" => Property::Scale,
+                "rotate" => Property::Rotate,
+                "layout" => Property::Layout,
+                _ => continue,
+            };
+            let Some(key) = self.runner.kernel().node(view).map(|n| n.key).or_else(|| {
+                self.presence
+                    .leaving
+                    .iter()
+                    .find(|l| l.view == view)
+                    .map(|l| l.key)
+            }) else {
+                continue;
+            };
+            let node = motion_node(key);
+            let value = self
+                .engine
+                .sampled_value(node, property)
+                .unwrap_or_else(|| property.identity().unwrap_or(exact_motion::Value::ZERO));
+            self.present_value(view, property, node, value, false, batch);
         }
+    }
+}
+
+/// Emit one motion `present` op, keeping four-component `layout`, `rotate`, and
+/// percentage-bearing `translate` values.
+pub(super) fn emit_present_op(
+    batch: &mut Batch,
+    view: ViewId,
+    property: Property,
+    values: [f64; 4],
+) {
+    if matches!(property, Property::Layout | Property::Rotate) {
+        batch.present4(view, property.name(), values);
+    } else if property == Property::Translate && (values[2] != 0.0 || values[3] != 0.0) {
+        // Its percentages ride as `w` and `h`; the presenter
+        // resolves them against the box (chess diary #4).
+        batch.present4(view, "translate", values);
+    } else {
+        batch.present(view, property.name(), values[0], values[1]);
     }
 }
 

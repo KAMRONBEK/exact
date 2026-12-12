@@ -42,7 +42,8 @@ impl<D: DataSource> Presenter<D> {
             let p = self.host.presented(child.id);
             if p.scale != (1., 1.)
                 || p.rotate != 0.
-                || [Property::Scale, Property::Rotate]
+                || p.transform.is_some()
+                || [Property::Scale, Property::Rotate, Property::Transform]
                     .into_iter()
                     .any(|prop| self.host.engine().is_active(motion_node(child.key), prop))
                 || (child.key != b.wrapper
@@ -116,9 +117,15 @@ impl<D: DataSource> Presenter<D> {
             if (p.translate != (0., 0.) || p.translate_percent != (0., 0.))
                 || p.scale != (1., 1.)
                 || p.rotate != 0.
-                || [Property::Translate, Property::Scale, Property::Rotate]
-                    .into_iter()
-                    .any(|prop| self.host.engine().is_active(motion_node(node.key), prop))
+                || p.transform.is_some()
+                || [
+                    Property::Translate,
+                    Property::Scale,
+                    Property::Rotate,
+                    Property::Transform,
+                ]
+                .into_iter()
+                .any(|prop| self.host.engine().is_active(motion_node(node.key), prop))
             {
                 return None;
             }
@@ -157,4 +164,105 @@ pub(super) fn intersect(a: Rect4, b: Rect4) -> Rect4 {
         (a.0 + a.2).min(b.0 + b.2).max(x) - x,
         (a.1 + a.3).min(b.1 + b.3).max(y) - y,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn box_transform_on_list_ancestor_or_handle_refuses_arrange_mapping() {
+        let cases = [
+            (
+                "list",
+                r#"component App
+  state count = 0
+  action drop(item: string, before: option<string>)
+    count = count + 1
+  view
+    box width=300 height=200
+      list testId="list" id="items" width=240 height=160 virtualized=true reorderdrop=drop transform="skewX(20deg)"
+        for item in ["a", "b"] key=item
+          box height=40
+            box height=40 width="100%" reorderFor="items" testId=`grip-${item}`
+"#,
+            ),
+            (
+                "ancestor",
+                r#"component App
+  state count = 0
+  action drop(item: string, before: option<string>)
+    count = count + 1
+  view
+    box width=300 height=200 transform="skewX(20deg)"
+      list testId="list" id="items" width=240 height=160 virtualized=true reorderdrop=drop
+        for item in ["a", "b"] key=item
+          box height=40
+            box height=40 width="100%" reorderFor="items" testId=`grip-${item}`
+"#,
+            ),
+            (
+                "row",
+                r#"component App
+  state count = 0
+  action drop(item: string, before: option<string>)
+    count = count + 1
+  view
+    box width=300 height=200
+      list testId="list" id="items" width=240 height=160 virtualized=true reorderdrop=drop
+        for item in ["a", "b"] key=item
+          box height=40 transform="skewX(20deg)"
+            box height=40 width="100%" reorderFor="items" testId=`grip-${item}`
+"#,
+            ),
+        ];
+        for (name, source) in cases {
+            let (mut p, e) = Presenter::boot_with(
+                &crate::test_plan(source),
+                (),
+                (300., 200.),
+                1.,
+                std::path::PathBuf::new(),
+                PainterChoice::Cpu,
+            )
+            .unwrap();
+            assert!(e.is_none(), "{name}: {e:?}");
+            p.frame();
+            let list = p.host.kernel().find_by_test_id("list")[0];
+            let grip = p.host.kernel().find_by_test_id("grip-a")[0];
+            let root = p
+                .host
+                .kernel()
+                .node_by_key(grip)
+                .and_then(|n| n.parent)
+                .and_then(|id| p.host.kernel().node(id))
+                .expect(name)
+                .key;
+            let wrapper = p
+                .host
+                .kernel()
+                .node_by_key(root)
+                .and_then(|n| n.parent)
+                .and_then(|id| p.host.kernel().node(id))
+                .expect(name)
+                .key;
+            let binding = ReorderBinding {
+                handle: grip,
+                list,
+                wrapper,
+                root,
+                row_epoch: 0,
+            };
+            assert!(
+                p.arrange_mapping(binding).is_none(),
+                "{name}: arrange_mapping must be None under box transform"
+            );
+            if name != "row" {
+                assert!(
+                    p.list_port(list).is_none(),
+                    "{name}: list_port must be None under box transform"
+                );
+            }
+        }
+    }
 }

@@ -1,40 +1,57 @@
 // Formatting, clippy and unit tests for an app's own Rust crates (such as `data/` and `gpu/`),
 // run automatically by `verify` and strictly on demand by `bun exact.mjs test rust` (#2696).
+import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { basename, relative, resolve } from 'node:path';
+import { basename, dirname, relative, resolve } from 'node:path';
 import process from 'node:process';
-import { HOST_CRATES, appCrates, cargoDiagnosticFilter, cargoEnvironment, cargoOnPath, gpuShellsDir, shellsDir } from './cargo-check.mjs';
-import { ensureGpuShells, ensureShells } from './app-shells.mjs';
+import { HOST_CRATES, appCrates, cargoDiagnosticFilter, cargoEnvironment, cargoOnPath, gpuShellsDir, notAMember, shellsDir } from './cargo-check.mjs';
+import { GPU_LOCK, ensureGpuShells, ensureShells, settleLock } from './app-shells.mjs';
 import { OFFLINE_MISSING } from './filesystem.mjs';
+import { useShellCheckout, writeFd } from './paths.mjs';
 
 /** The app's own authored Rust crates (such as `data/` or `gpu/`), excluding generated/host shell crates. */
 export function ownRustCrates(appDir) {
   return appCrates(appDir).filter((crate) => crate.name && !HOST_CRATES.includes(basename(crate.dir)));
 }
 
-/** Group an app's own Rust crates by the Cargo workspace manifest that builds them, ensuring generated workspaces exist. */
+/** Group an app's own Rust crates by the Cargo workspace manifest that builds them. */
 export function rustWorkspaces(app, crates = ownRustCrates(app.dir)) {
   const groups = new Map();
-  let ensuredHost = false, ensuredGpu = false;
   for (const crate of crates) {
     let manifest;
-    if (crate.joins === 'host') {
-      if (!ensuredHost) { ensureShells(app.dir, app.manifest, app.name); ensuredHost = true; }
-      manifest = resolve(shellsDir(app.dir), 'Cargo.toml');
-    } else if (crate.joins === 'gpu') {
-      if (!ensuredGpu) { ensureGpuShells(app.dir, app.name); ensuredGpu = true; }
-      manifest = resolve(gpuShellsDir(app.dir), 'Cargo.toml');
-    } else if (app.workspace && existsSync(resolve(app.workspace, 'Cargo.toml'))) {
-      manifest = resolve(app.workspace, 'Cargo.toml');
+    if (crate.joins) {
+      const workspace = crate.joins === 'host' ? shellsDir(app.dir) : gpuShellsDir(app.dir);
+      manifest = resolve(workspace, 'Cargo.toml');
+    } else if (!app.generated && existsSync(resolve(app.workspaceDir, 'Cargo.toml'))) {
+      manifest = resolve(app.workspaceDir, 'Cargo.toml');
     } else {
       manifest = crate.manifest;
     }
-    const list = groups.get(manifest) ?? [];
-    list.push(crate);
-    groups.set(manifest, list);
+    const group = groups.get(manifest) ?? { manifest, cwd: dirname(manifest), crates: [], joins: crate.joins };
+    group.crates.push(crate);
+    groups.set(manifest, group);
   }
-  return [...groups.entries()].map(([manifest, list]) => ({ manifest, cwd: resolve(manifest, '..'), crates: list }));
+  return [...groups.values()];
+}
+
+function prepareRustWorkspace(app, group, useCheckout) {
+  if (!group.joins) {
+    if (app.generated) throw new Error(notAMember(group.crates[0]));
+    if (group.cwd === app.workspaceDir) app.rust();
+    return;
+  }
+  useCheckout();
+  const workspace = group.joins === 'host'
+    ? ensureShells(app.dir, app.manifest, app.name).workspace : ensureGpuShells(app.dir, app.name);
+  assert.equal(workspace, group.cwd);
+}
+
+function prepareRustLock(app, group) {
+  if (!group.joins) return;
+  // The scoped Cargo commands can use a captured lock even if other members' sources are absent.
+  const captured = resolve(app.dir, group.joins === 'host' ? 'Cargo.lock' : GPU_LOCK);
+  if (!existsSync(captured)) settleLock(app.dir, group.cwd, captured, { metadata: false });
 }
 
 function cargoEnv() {
@@ -46,7 +63,9 @@ function cargoEnv() {
 const pkgFlags = (crates) => crates.flatMap((c) => ['-p', c.name]);
 const clipLines = (text, max = 16) => {
   const lines = String(text ?? '').trim().split(/\r?\n/).filter((l) => l.trim());
-  return lines.length > max ? [...lines.slice(0, max), `… (${lines.length - max} more lines)`] : lines;
+  if (lines.length <= max) return lines;
+  const head = Math.floor(max / 2);
+  return [...lines.slice(0, head), `… (${lines.length - max} lines omitted)`, ...lines.slice(head - max)];
 };
 
 function spawnAsync(command, args, { cwd, env, active }) {
@@ -85,17 +104,36 @@ export function rustVerify(app, { strict = false } = {}) {
   if (!crates.length) return { done: Promise.resolve(null), stop() {} };
   const active = new Set();
   let stopped = false;
+  let release;
+  const useCheckout = () => { release ??= useShellCheckout(app.dir); };
   const done = (async () => {
     const env = cargoEnv();
-    const groups = rustWorkspaces(app, crates);
     const names = crates.map((c) => c.name);
     const fmt = { ok: true, output: '', fix: [] };
     const clippy = { ok: true, output: '' };
     const test = { ok: true, output: '' };
-    for (const group of groups) {
+    const fmtBlocked = [], clippyBlocked = [];
+    const lines = [];
+    const failTest = (crates, output) => {
+      test.ok = false;
+      test.output += `${test.output ? '\n' : ''}${output}`;
+      lines.push(`rust test (${crates.map((c) => c.name).join(', ')}): FAIL`, ...clipLines(output).map((l) => `  ${l}`));
+    };
+    const blockChecks = (crates, error, blockFormat) => {
+      const names = crates.map((c) => c.name);
+      if (blockFormat) fmtBlocked.push(...names);
+      clippyBlocked.push(...names);
+      failTest(crates, error);
+    };
+    for (const group of rustWorkspaces(app, crates)) {
       if (stopped) break;
       const pkgs = pkgFlags(group.crates);
       const rel = relative(app.dir, group.manifest);
+      try { prepareRustWorkspace(app, group, useCheckout); }
+      catch (error) {
+        blockChecks(group.crates, `${rel}: ${error.message}`, true);
+        continue;
+      }
       const manifestArg = ['--manifest-path', group.manifest];
       const f = await runCargoAsync(['fmt', ...manifestArg, ...pkgs, '--', '--check'], { cwd: group.cwd, env, active, offline: false });
       if (f.status !== 0) {
@@ -105,6 +143,11 @@ export function rustVerify(app, { strict = false } = {}) {
         if (!missingComponent('fmt', f.stderr)) fmt.fix.push(`cargo fmt --manifest-path ${rel} ${pkgs.join(' ')}`);
       }
       if (stopped) break;
+      try { prepareRustLock(app, group); }
+      catch (error) {
+        blockChecks(group.crates, `${rel}: ${error.message}`, false);
+        continue;
+      }
       const c = await runCargoAsync(['clippy', '--offline', '--locked', '--all-targets', ...manifestArg, ...pkgs, '--', '-D', 'warnings'], { cwd: group.cwd, env, active });
       if (c.status !== 0) {
         clippy.ok = false;
@@ -114,27 +157,30 @@ export function rustVerify(app, { strict = false } = {}) {
       }
       if (stopped) break;
       const t = await runCargoAsync(['test', '--offline', '--locked', '--no-fail-fast', ...manifestArg, ...pkgs], { cwd: group.cwd, env, active });
-      if (t.status !== 0) {
-        test.ok = false;
-        test.output += `${test.output ? '\n' : ''}${t.stdout}${filterCargo(t.stderr)}`.trim();
-      }
+      if (t.status !== 0) failTest(group.crates, `${t.stdout}${filterCargo(t.stderr)}`.trim());
     }
-    const problems = Number(!fmt.ok) + Number(!clippy.ok) + Number(!test.ok);
-    const lines = [];
-    if (!test.ok) lines.push(`rust test (${names.join(', ')}): FAIL`, ...clipLines(test.output).map((l) => `  ${l}`));
     if (!clippy.ok) lines.push(`rust clippy (${names.join(', ')}): warnings`, ...clipLines(clippy.output).map((l) => `  ${l}`));
     if (!fmt.ok) {
       lines.push(`rust fmt (${names.join(', ')}): unformatted${fmt.fix.length ? ` (fix: ${fmt.fix.join(' && ')})` : ''}`,
         ...clipLines(fmt.output, 10).map((l) => `  ${l}`));
     }
     const bad = [!test.ok && 'tests failed', !clippy.ok && 'clippy warnings', !fmt.ok && 'unformatted'].filter(Boolean);
+    for (const [label, check, blocked] of [['fmt', fmt, fmtBlocked], ['clippy', clippy, clippyBlocked]]) {
+      if (!blocked.length) continue;
+      const reason = `blocked for ${blocked.join(', ')} (see workspace error above)`;
+      check.ok = false;
+      check.output = [check.output, reason].filter(Boolean).join('\n');
+      lines.push(`rust ${label}: ${reason}`);
+      bad.push(`${label} blocked`);
+    }
+    const problems = Number(!fmt.ok) + Number(!clippy.ok) + Number(!test.ok);
     const summary = bad.length ? `rust (${names.join(', ')}): ${bad.join(', ')}` : `rust (${names.join(', ')}): clean`;
     const exit = !test.ok || (strict && problems > 0) ? 1 : 0;
     return {
       crates: names, fmt, clippy, test, problems, exit, lines, summary,
       json: { crates: names, fmt: { ok: fmt.ok, output: fmt.output }, clippy: { ok: clippy.ok, output: clippy.output }, test: { ok: test.ok, output: test.output }, problems, exit },
     };
-  })();
+  })().finally(() => release?.());
   return {
     done,
     stop() {
@@ -152,17 +198,17 @@ function filterCargo(text) {
   return out;
 }
 
-function runCargoSync(args, { cwd, env, offline = true }) {
+async function runCargoChecked(args, { cwd, env, offline = true }) {
   let result = spawnSync('cargo', args, { cwd, env, stdio: ['ignore', 'inherit', 'pipe'], encoding: 'utf8' });
   const stderr = filterCargo(result.stderr);
-  if (stderr) process.stderr.write(stderr);
+  if (stderr) await writeFd(2, stderr);
   if (offline && result.status !== 0 && OFFLINE_MISSING.test(result.stderr ?? '')) {
-    console.error('test rust: fetching missing locked Cargo sources (cargo fetch --locked)');
+    await writeFd(2, 'test rust: fetching missing locked Cargo sources (cargo fetch --locked)\n');
     const fetched = spawnSync('cargo', ['fetch', '--locked'], { cwd, env, stdio: ['ignore', 'inherit', 'inherit'] });
     if (fetched.status === 0) {
       result = spawnSync('cargo', args, { cwd, env, stdio: ['ignore', 'inherit', 'pipe'], encoding: 'utf8' });
       const retryErr = filterCargo(result.stderr);
-      if (retryErr) process.stderr.write(retryErr);
+      if (retryErr) await writeFd(2, retryErr);
     }
   }
   return result;
@@ -174,9 +220,16 @@ export async function runTestRust(appDir, extraArgs = []) {
   const app = resolveApp(appDir);
   const crates = ownRustCrates(app.dir);
   if (!crates.length) {
-    console.error(`test rust: no authored Rust crates found under ${app.dir}`);
+    await writeFd(2, `test rust: no authored Rust crates found under ${app.dir}\n`);
     return 2;
   }
+  let release;
+  const useCheckout = () => { release ??= useShellCheckout(app.dir); };
+  try { return await checkRust(app, crates, extraArgs, useCheckout); }
+  finally { release?.(); }
+}
+
+async function checkRust(app, crates, extraArgs, useCheckout) {
   const env = cargoEnv();
   const groups = rustWorkspaces(app, crates);
   let exit = 0;
@@ -184,24 +237,36 @@ export async function runTestRust(appDir, extraArgs = []) {
     const pkgs = pkgFlags(group.crates);
     const names = group.crates.map((c) => c.name).join(', ');
     const rel = relative(app.dir, group.manifest);
+    try { prepareRustWorkspace(app, group, useCheckout); }
+    catch (error) {
+      await writeFd(2, `test rust (${names}): ${rel}: ${error.message}\n`);
+      exit = 1;
+      continue;
+    }
     const manifestArg = ['--manifest-path', group.manifest];
-    console.error(`test rust (${names}): cargo fmt --check`);
+    await writeFd(2, `test rust (${names}): cargo fmt --check\n`);
     const fmt = spawnSync('cargo', ['fmt', ...manifestArg, ...pkgs, '--', '--check'], { cwd: group.cwd, env, stdio: 'inherit' });
     if (fmt.status !== 0) {
-      console.error(`test rust (${names}): formatting differs; run \`cargo fmt --manifest-path ${rel} ${pkgs.join(' ')}\``);
+      await writeFd(2, `test rust (${names}): formatting differs; run \`cargo fmt --manifest-path ${rel} ${pkgs.join(' ')}\`\n`);
       exit = 1;
     }
-    console.error(`test rust (${names}): cargo clippy --all-targets -- -D warnings`);
-    const clippy = runCargoSync(['clippy', '--offline', '--locked', '--all-targets', ...manifestArg, ...pkgs, '--', '-D', 'warnings'], { cwd: group.cwd, env });
+    try { prepareRustLock(app, group); }
+    catch (error) {
+      await writeFd(2, `test rust (${names}): clippy and tests blocked by ${rel}: ${error.message}\n`);
+      exit = 1;
+      continue;
+    }
+    await writeFd(2, `test rust (${names}): cargo clippy --all-targets -- -D warnings\n`);
+    const clippy = await runCargoChecked(['clippy', '--offline', '--locked', '--all-targets', ...manifestArg, ...pkgs, '--', '-D', 'warnings'], { cwd: group.cwd, env });
     if (clippy.status !== 0) exit = 1;
-    console.error(`test rust (${names}): cargo test --no-fail-fast`);
-    const test = runCargoSync(['test', '--offline', '--locked', '--no-fail-fast', ...manifestArg, ...pkgs, ...extraArgs], { cwd: group.cwd, env });
+    await writeFd(2, `test rust (${names}): cargo test --no-fail-fast\n`);
+    const test = await runCargoChecked(['test', '--offline', '--locked', '--no-fail-fast', ...manifestArg, ...pkgs, ...extraArgs], { cwd: group.cwd, env });
     if (test.status !== 0) exit = 1;
   }
   return exit;
 }
 
 if (import.meta.main) {
-  const code = await runTestRust(process.env.EXACT_APP_DIR ?? process.cwd(), process.argv.slice(2));
-  process.exit(code);
+  try { process.exit(await runTestRust(process.env.EXACT_APP_DIR ?? process.cwd(), process.argv.slice(2))); }
+  catch (error) { await writeFd(2, `test rust: ${error.message}\n`); process.exit(1); }
 }

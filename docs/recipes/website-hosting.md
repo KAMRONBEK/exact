@@ -36,11 +36,10 @@ paths receive the mount before they are made absolute against `app.origin`; expl
 absolute URLs are kept. `host.web.head` remains literal HTML: use `./assets/…` for
 bundled files there, and absolute URLs for destinations outside the site.
 
-The JS renderer supports build, request and cached pages under the base, including
-install pages and the web manifest. An explicit manifest `scope` is mounted too;
-without one, its scope is the directory of the mounted `start_url`. Use `--render js`
-if the app has a Rust renderer. A one-off `render.mjs dist /item` and a driver's
-`--url /item` also take app-relative locations.
+The JS renderer, the default under a base, supports build, request and cached pages,
+including install pages and the web manifest. An explicit manifest `scope` is mounted too;
+without one, its scope is the directory of the mounted `start_url`. A one-off
+`render.mjs dist /item` and a driver's `--url /item` also take app-relative locations.
 Preferred native claims use the mounted scope, excluding mounted `/.exact/` where
 supported. Links on `app.origin` lose the base at a segment boundary on cold and
 warm delivery, keeping query and fragment. Reloads retain the mount; agent URL

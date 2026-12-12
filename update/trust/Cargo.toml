@@ -1,0 +1,10 @@
+# Production update-trust input admission (LLP 1030 D3a, LLP 1030.000):
+# zero-dependency leaf shared by exact-bake and exact-update-trust-gate so
+# Cargo refuses missing production inputs with one rule and one wording.
+[package]
+name = "exact-update-trust"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Shared production update-trust input admission rule"
+publish = false

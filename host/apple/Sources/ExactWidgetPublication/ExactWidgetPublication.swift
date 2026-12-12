@@ -20,6 +20,7 @@ private struct Publication: WidgetPublishing {
                       needsRefresh: @escaping () -> Bool, changed: @escaping (Bool, @escaping (Bool) -> Void) -> Void) -> AnyObject? {
         WidgetContainer.observeStore(root: root, appID: appID, kinds: kinds, foreground: foreground, needsRefresh: needsRefresh, changed: changed)
     }
+    func checkStore(_ observer: AnyObject) { (observer as? WidgetStoreObserver)?.check() }
     @MainActor func reloadAfterStoreChange(kinds: [String]?) { WidgetContainer.reloadAfterStoreChange(kinds: kinds) }
     var publicationFailure: String? { WidgetContainer.publicationFailure }
 }

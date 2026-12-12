@@ -51,6 +51,7 @@ const withCli = (sdk) => {
   // A bare `test` lists the app's authored tests through scripts/app.mjs.
   link('scripts/app.mjs');
   link('scripts/web-build.mjs');
+  link('host/web/build-lock.mjs');
   // The settings module an app's build imports for `import.meta.env` (LLP 1153 D4).
   mkdirSync(resolve(sdk, 'js/bake/src'), { recursive: true });
   copyFileSync(resolve(root, 'js/bake/src/__exact_env.mjs'), resolve(sdk, 'js/bake/src/__exact_env.mjs'));
@@ -740,7 +741,7 @@ test('a sibling app\'s generated workspace resolves every host dependency from e
     if (result.status !== 0) return assert.deepEqual(readFileSync(resolve(workspace, 'Cargo.lock')), readFileSync(resolve(root, 'Cargo.lock')));
     const packages = JSON.parse(result.stdout).packages;
     assert.deepEqual(packages.map(p => p.name).sort(), [`${basename(dir)}-apple`, `${basename(dir)}-linux`, `${basename(dir)}-web`]);
-    const paths = { 'ibex2-sqlite': 'vendor/ibex/crates/ibex2-sqlite', 'exact-logic': 'logic', 'exact-apple': 'host/apple', 'exact-apple-update': 'host/apple-update', 'exact-linux': 'host/linux', 'exact-linux-update': 'host/linux-update', 'exact-painted': 'host/painted', 'exact-web': 'host/web', 'exact-web-capabilities': 'host/web-capabilities', 'exact-js': 'js', 'exact-js-web': 'js/web', 'exact-js-bake': 'js/bake' };
+    const paths = { 'ibex2-sqlite': 'vendor/ibex/crates/ibex2-sqlite', 'exact-logic': 'logic', 'exact-apple': 'host/apple', 'exact-apple-update': 'host/apple-update', 'exact-linux': 'host/linux', 'exact-linux-update': 'host/linux-update', 'exact-painted': 'host/painted', 'exact-update-trust-gate': 'tools/update-trust-gate', 'exact-web': 'host/web', 'exact-web-capabilities': 'host/web-capabilities', 'exact-js': 'js', 'exact-js-web': 'js/web', 'exact-js-bake': 'js/bake' };
     for (const pkg of packages) for (const dep of pkg.dependencies) {
       assert.equal(realpathSync(dep.path), realpathSync(resolve(root, paths[dep.name])), `${pkg.name}: ${dep.name}`);
     }
@@ -881,12 +882,14 @@ test('a native verb names its platform, and the generated workspace follows app.
     // resolveApp takes the generated workspace, with the target at the app, when nothing authored one (and no
     // CARGO_TARGET_DIR names another, as a run with its own target directory does).
     const was = process.env.EXACT_APP_DIR, target = process.env.CARGO_TARGET_DIR;
+    let app;
     process.env.EXACT_APP_DIR = dir;
     delete process.env.CARGO_TARGET_DIR;
     try {
-      const app = resolveApp();
+      app = resolveApp();
       assert.deepEqual([app.generated, app.workspace, app.target, app.crate('linux'), app.cargoPackage('linux')?.name], [true, realpathSync(first.workspace), resolve(realpathSync(dir), 'target'), 'field-log-linux', 'field-log-linux']);
     } finally {
+      app?.releaseRust();
       if (was === undefined) delete process.env.EXACT_APP_DIR; else process.env.EXACT_APP_DIR = was;
       if (target !== undefined) process.env.CARGO_TARGET_DIR = target;
     }
@@ -1048,23 +1051,19 @@ test('update preserves authored and generated crate names after a directory rena
 test('a generated workspace shares the app\'s crate identity with its launcher', () => {
   const parent = mkdtempSync(resolve(tmpdir(), 'exact-new-')), root = resolve(import.meta.dir, '..');
   try {
-    const made = resolve(parent, 'note-list'), other = resolve(parent, 'note-list-feature'), sdk = resolve(parent, 'sdk');
+    const made = resolve(parent, 'note-list'), other = resolve(parent, 'note-list-feature');
     createApp(made, { with: ['ios'] });
     cpSync(made, other, { recursive: true });
-    withCli(sdk);
-    symlinkSync(resolve(root, 'scripts/app-shells.mjs'), resolve(sdk, 'scripts/app-shells.mjs'));
-    // The build reads the crate the native verb's hook generated, then the one resolveApp builds.
-    mkdirSync(resolve(sdk, 'host/apple'), { recursive: true });
-    writeFileSync(resolve(sdk, 'host/apple/build.mjs'), `import { readFileSync } from 'node:fs';
-import { resolveApp } from ${JSON.stringify(resolve(root, 'scripts/app.mjs'))};
-const crate = () => /^name = "(.+)"$/m.exec(readFileSync(process.env.EXACT_APP_DIR + '/.exact/shells/apple/Cargo.toml', 'utf8'))[1];
-const hooked = crate();
-resolveApp(process.argv.at(-1)).workspace;
-console.log(JSON.stringify({ args: process.argv.slice(2), crates: [hooked, crate()] }));
-`);
-    const built = spawnSync(process.execPath, [resolve(other, 'exact.mjs'), 'ios'], { cwd: other, env: { ...process.env, EXACT: sdk }, encoding: 'utf8' });
-    assert.equal(built.status, 0, built.stderr);
-    assert.deepEqual(JSON.parse(built.stdout.trim().split('\n').at(-1)), { args: ['--ios', 'note-list-apple'], crates: ['note-list-apple', 'note-list-apple'] });
+    const built = spawnSync(process.execPath, [resolve(other, 'exact.mjs'), 'ios', '--device', '--archive', 'out.ipa', '--unsigned'], {
+      cwd: other, env: { ...process.env, EXACT: root }, encoding: 'utf8',
+    });
+    assert.match(built.stderr, /the native workspace \(web, apple\), generated from app\.json/);
+    const expected = process.platform === 'win32' ? /iOS builds run on Linux through WSL/ : /distribution bundle requires an AppIcon/;
+    assert.match(built.stderr, expected);
+    assert.equal(built.status, process.platform === 'win32' ? 2 : 1, built.stdout + built.stderr);
+    const host = Bun.TOML.parse(readFileSync(resolve(other, '.exact/shells/apple/Cargo.toml'), 'utf8'));
+    assert.equal(host.package.name, resolveApp(other).crate('apple'));
+    assert.equal(host.package.name, 'note-list-apple');
   } finally {
     rmSync(parent, { recursive: true, force: true });
   }

@@ -11,13 +11,16 @@ final class MultiTouchPointerIOSTests: XCTestCase {
         let target: UIView
         var point: CGPoint
         var mockPhase: UITouch.Phase = .began
-        init(_ target: UIView, at point: CGPoint) {
+        var mockType: UITouch.TouchType
+        init(_ target: UIView, at point: CGPoint, type: UITouch.TouchType = .direct) {
             self.target = target
             self.point = point
+            self.mockType = type
             super.init()
         }
         override var view: UIView? { target }
         override var phase: UITouch.Phase { mockPhase }
+        override var type: UITouch.TouchType { mockType }
         override func location(in view: UIView?) -> CGPoint {
             target.convert(point, to: view)
         }
@@ -306,6 +309,92 @@ final class MultiTouchPointerIOSTests: XCTestCase {
             "2:up:3",
             "2:up:2",
         ])
+    }
+
+    func testPrimaryStatusAcrossSiblingTouchesThirdTouchAndContextMenu() throws {
+        let (p, _, a, b) = fixture()
+        a.handlers.insert("contextmenu")
+        var events: [String] = []
+        p.onPointer = { id, kind, sample in events.append("\(id):\(kind):\(sample.type):\(sample.isPrimary)") }
+        p.onClipboard = { id, kind, line in
+            if kind == 10 { events.append("\(id):contextmenu:\(line.split(separator: ",").last ?? "")") }
+        }
+        let recA = try XCTUnwrap(a.gestureRecognizers?.first { $0 is PointerRecognizer } as? PointerRecognizer)
+        let recB = try XCTUnwrap(b.gestureRecognizers?.first { $0 is PointerRecognizer } as? PointerRecognizer)
+
+        // Two touches on sibling nodes: first is primary, second is secondary.
+        // UIKit's event lists every touch down, a held one as stationary.
+        let t1 = MockTouch(a, at: CGPoint(x: 20, y: 20))
+        let t2 = MockTouch(b, at: CGPoint(x: 20, y: 20))
+        recA.touchesBegan([t1], with: MockEvent([t1]))
+        t1.mockPhase = .stationary
+        recB.touchesBegan([t2], with: MockEvent([t1, t2]))
+        t2.mockPhase = .stationary
+
+        // Lifting the primary leaves the second non-primary; a third touch down is also non-primary.
+        t1.mockPhase = .ended
+        recA.touchesEnded([t1], with: MockEvent([t1, t2]))
+        let t3 = MockTouch(a, at: CGPoint(x: 30, y: 20))
+        recA.touchesBegan([t3], with: MockEvent([t2, t3]))
+        t3.mockPhase = .stationary
+
+        // A pencil is primary of its own type even while touches are held; a second pencil is not; indirect pointer is always primary.
+        let pen1 = MockTouch(a, at: CGPoint(x: 40, y: 20), type: .pencil)
+        let pen2 = MockTouch(b, at: CGPoint(x: 40, y: 20), type: .pencil)
+        let mouse = MockTouch(a, at: CGPoint(x: 50, y: 20), type: .indirectPointer)
+        recA.touchesBegan([pen1], with: MockEvent([t2, t3, pen1]))
+        pen1.mockPhase = .stationary
+        recB.touchesBegan([pen2], with: MockEvent([t2, t3, pen1, pen2]))
+        pen2.mockPhase = .stationary
+        recA.touchesBegan([mouse], with: MockEvent([t2, t3, pen1, pen2, mouse]))
+
+        // Lift all held contacts, then a new touch becomes primary again.
+        for (touch, rec) in [(t2, recB), (t3, recA), (pen1, recA), (pen2, recB), (mouse, recA)] {
+            touch.mockPhase = .ended
+            rec.touchesEnded([touch], with: MockEvent([touch]))
+        }
+        let t4 = MockTouch(b, at: CGPoint(x: 25, y: 25))
+        recB.touchesBegan([t4], with: MockEvent([t4]))
+        t4.mockPhase = .ended
+        recB.touchesEnded([t4], with: MockEvent([t4]))
+
+        // Context menu always reports isPrimary=false.
+        a.deliverContext(at: CGPoint(x: 20, y: 20))
+
+        XCTAssertEqual(events, [
+            "2:down:touch:true",
+            "3:down:touch:false",
+            "2:up:touch:true",
+            "2:down:touch:false",
+            "2:down:pen:true",
+            "3:down:pen:false",
+            "2:down:mouse:true",
+            "3:up:touch:false",
+            "2:up:touch:false",
+            "2:up:pen:true",
+            "3:up:pen:false",
+            "2:up:mouse:true",
+            "3:down:touch:true",
+            "3:up:touch:true",
+            "2:contextmenu:false",
+        ])
+    }
+
+    func testOneOfTwoTouchesLandingInOneEventIsPrimary() throws {
+        let (p, _, a, b) = fixture()
+        var downs: [UInt32: Bool] = [:]
+        p.onPointer = { id, kind, sample in if kind == .down { downs[id] = sample.isPrimary } }
+        let recA = try XCTUnwrap(a.gestureRecognizers?.first { $0 is PointerRecognizer } as? PointerRecognizer)
+        let recB = try XCTUnwrap(b.gestureRecognizers?.first { $0 is PointerRecognizer } as? PointerRecognizer)
+        let t1 = MockTouch(a, at: CGPoint(x: 20, y: 20)), t2 = MockTouch(b, at: CGPoint(x: 20, y: 20))
+        let both = MockEvent([t1, t2])
+        recB.touchesBegan([t2], with: both)
+        recA.touchesBegan([t1], with: both)
+        XCTAssertEqual(downs.count, 2)
+        XCTAssertEqual(downs.values.filter { $0 }.count, 1, "\(downs)")
+        // Each delivery of a touch decides alike, whichever recognizer hears it first.
+        XCTAssertEqual(t1.isPrimary(in: both), downs[2])
+        XCTAssertEqual(t2.isPrimary(in: both), downs[3])
     }
 }
 #endif

@@ -4,6 +4,7 @@ use subscribePush, pushSubscription, pushPermissionState, PushSubscription, Push
 
 routes nav
   home "/"
+  thread "/thread/:id"
   notfound
 
 component App
@@ -15,6 +16,7 @@ component App
     nav = back(nav)
   action follow(location: string)
     got = location
+    nav = go(nav, location)
   action subscribe
     send subscribed = subscribePush()
   view
@@ -28,8 +30,14 @@ component App
             match s.apple
               case some(a)
                 text testId="token" a.deviceToken
+                match a.environment
+                  case some(env)
+                    text testId="environment" env
+                  case none
+                    text testId="environment" "none"
               case none
                 text testId="token" "none"
+                text testId="environment" "none"
             match s.android
               case some(a)
                 text testId="androidInstallationId" a.installationId
@@ -37,6 +45,7 @@ component App
                 text testId="androidInstallationId" "none"
           case none
             text testId="token" "none"
+            text testId="environment" "none"
             text testId="androidInstallationId" "none"
         match subscribed
           case some(s)

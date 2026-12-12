@@ -37,17 +37,10 @@ impl Reports {
     /// `update`, which changed the last report of `view`'s owner, accepted; `owed`: whether it
     /// owes a layout.
     pub(super) fn owner(&mut self, view: ViewId, update: OwnerUpdate, owed: bool) {
-        // What a fact reads as the host gave it
-        let given = |u: &OwnerUpdate| OwnerUpdate {
-            window_map: None,
-            regions: None,
-            chrome: None,
-            ..u.clone()
-        };
         let measured = self
             .owners
             .get(&view)
-            .is_none_or(|last| given(last) != given(&update));
+            .is_none_or(|last| !owner_measured_eq(last, &update));
         self.owners.insert(view, update);
         self.changed(owed || measured);
     }
@@ -59,15 +52,10 @@ impl Reports {
 
     /// `update`, which changed the session's last report, accepted.
     pub(super) fn session(&mut self, update: SessionUpdate, owed: bool) {
-        let given = |u: &SessionUpdate| SessionUpdate {
-            window_map: None,
-            regions: None,
-            ..u.clone()
-        };
         let measured = self
             .session
             .as_ref()
-            .is_none_or(|last| given(last) != given(&update));
+            .is_none_or(|last| !session_measured_eq(last, &update));
         self.session = Some(update);
         self.changed(owed || measured);
     }
@@ -88,8 +76,38 @@ impl Kernel {
     }
 
     /// Whether an accepted report changed what a layout measures and no layout has stood since:
-    /// the facts wait for one, and a host lays out after such a report though no style owes it.
+    /// the facts wait for one, and a host lays out for it, though no style owes it, while a
+    /// geometry resource is awake to read them (`Runner::facts_owe_layout`).
     pub fn facts_await_layout(&self) -> bool {
         self.reports.awaiting
     }
+}
+
+/// Whether `a` and `b` agree on every field that a layout measures (all fields except `window_map`,
+/// `regions`, and `chrome`), compared directly without cloning either update.
+fn owner_measured_eq(a: &OwnerUpdate, b: &OwnerUpdate) -> bool {
+    a.band == b.band
+        && a.contributions == b.contributions
+        && a.targets == b.targets
+        && a.margins == b.margins
+        && a.keyboard == b.keyboard
+        && a.segments == b.segments
+        && a.bar_regions == b.bar_regions
+        && a.configuration == b.configuration
+        && a.paired == b.paired
+        && a.holds_editor == b.holds_editor
+        && a.bounds == b.bounds
+}
+
+/// Whether `a` and `b` agree on every field that a layout measures (all fields except `window_map`,
+/// `regions`, `chrome`, `keyboard_tracking`, and `scroll_facts`), compared directly without cloning
+/// either update.
+fn session_measured_eq(a: &SessionUpdate, b: &SessionUpdate) -> bool {
+    a.band == b.band
+        && a.targets == b.targets
+        && a.keyboard == b.keyboard
+        && a.keyboard_policy == b.keyboard_policy
+        && a.configuration == b.configuration
+        && a.margins == b.margins
+        && a.owner_margins == b.owner_margins
 }

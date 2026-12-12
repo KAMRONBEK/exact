@@ -30,22 +30,47 @@ impl<D: DataSource + Default> CanvasHost<D> {
 
     /// A field took the drop at pixels (`x`, `y`).
     pub fn drag_dropped(&mut self, x: f32, y: f32) {
-        let held = self.p.modifiers();
-        self.p.drag_dropped((x / self.scale, y / self.scale), held);
+        let (now, scale) = (self.now(), self.scale);
+        self.p.person(now, |p| {
+            let held = p.modifiers();
+            p.drag_dropped((x / scale, y / scale), held);
+        });
     }
 
     /// The drag was released at pixels (`x`, `y`) before its items are
     /// copied: the drop's number, or 0 when nothing takes it there. `lift`
     /// is the app's own lift the drag is, 0 for another app's drag.
-    pub fn drop_released(&mut self, x: f32, y: f32, lift: u32) -> u32 {
+    pub fn claim_drop(&mut self, x: f32, y: f32, lift: u32) -> u32 {
         let held = self.p.modifiers();
         self.p
-            .drop_released_lift(
+            .claim_drop(
                 (x / self.scale, y / self.scale),
                 held,
                 (lift != 0).then_some(lift),
             )
             .unwrap_or(0)
+    }
+
+    /// Run release handlers after Android requests the grant and queues the copy.
+    pub fn finish_drop_release(&mut self) {
+        let now = self.now();
+        self.p.person(now, |p| p.finish_drop_release());
+    }
+
+    /// Deliver an in-hand payload in the same act as its release.
+    pub fn drop_ready(&mut self, x: f32, y: f32, lift: u32, items: &str) -> bool {
+        let dropped = self.drop_items(items);
+        let (now, scale) = (self.now(), self.scale);
+        self.p.person(now, |p| {
+            let held = p.modifiers();
+            p.dropped_lift(
+                (x / scale, y / scale),
+                held,
+                &dropped,
+                (lift != 0).then_some(lift),
+            )
+            .is_some()
+        })
     }
 
     /// The platform began lift `lift`: `startDragAndDrop` returned true
@@ -71,13 +96,19 @@ impl<D: DataSource + Default> CanvasHost<D> {
     /// Drop `id`'s items arrived, as the reader's JSON
     /// `{"paths": […], "text": "…", "url": "…"}`.
     pub fn drop_landed(&mut self, id: u32, items: &str) {
-        let dropped = parse(items);
-        if dropped.is_none() {
-            self.p
-                .host_mut()
-                .log(format!("drop: the reader's items were not JSON: {items}"));
+        let dropped = self.drop_items(items);
+        let now = self.now();
+        self.p.person(now, |p| p.drop_landed(id, &dropped));
+    }
+
+    fn drop_items(&mut self, items: &str) -> Dropped {
+        if let Some(dropped) = parse(items) {
+            return dropped;
         }
-        self.p.drop_landed(id, &dropped.unwrap_or_default());
+        self.p
+            .host_mut()
+            .log(format!("drop: the reader's items were not JSON: {items}"));
+        Dropped::default()
     }
 }
 

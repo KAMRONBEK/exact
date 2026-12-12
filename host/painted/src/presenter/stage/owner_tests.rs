@@ -1,4 +1,4 @@
-//! The stage under the owner layout (LLP 1123, stage 5): a sheet's routes
+//! The stage (LLP 1123): a sheet's routes
 //! are owners in blocks of their own, which the sheet's handle bands.
 use super::*;
 
@@ -16,7 +16,7 @@ fn color(frame: &Pixmap, y: f32) -> [u8; 3] {
 }
 
 #[test]
-fn under_the_owner_layout_a_sheets_route_lies_below_its_handle_shown_and_leaving() {
+fn a_sheets_route_lies_below_its_handle_shown_and_leaving() {
     const GREEN: [u8; 3] = [0, 255, 0];
     let source = APP.replace(
         r#"text "Top of the modal" testId="form-body""#,
@@ -24,7 +24,6 @@ fn under_the_owner_layout_a_sheets_route_lies_below_its_handle_shown_and_leaving
             column testId="form-mark" height=20 background-color="#00ff00""##,
     );
     let mut p = phone_source(&source);
-    p.host.runner_mut().kernel_mut().set_owner_layout(true);
     tap(&mut p, "open-form");
     let rest = p.stage_settles_at().unwrap() - p.host().now();
     let shown = sample(&mut p, rest);
@@ -85,10 +84,9 @@ fn scales_source() -> String {
 /// about its settled border box's centre, and its bar keeps its place above
 /// that border box, posed with it.
 #[test]
-fn under_the_owner_layout_a_scaled_route_in_a_sheet_keeps_its_bar() {
+fn a_scaled_route_in_a_sheet_keeps_its_bar() {
     let source = scales_source();
     let mut p = phone_source(&source);
-    p.host.runner_mut().kernel_mut().set_owner_layout(true);
     tap(&mut p, "open-info");
     after(&mut p, 1000.0);
     tap(&mut p, "open-settings");
@@ -169,7 +167,7 @@ fn under_the_owner_layout_a_scaled_route_in_a_sheet_keeps_its_bar() {
 /// A route pushed into a sheet and popped before it is drawn has no bar of
 /// its own to leave with, and takes none of the route beneath it.
 #[test]
-fn under_the_owner_layout_a_route_popped_before_it_is_drawn_takes_no_other_routes_bar() {
+fn a_route_popped_before_it_is_drawn_takes_no_other_routes_bar() {
     let parts = "keyframes shrink\n  to scale=0.5\nstyle Shrinks\n  ::view-transition-old\n    animation=\"shrink 400ms linear both\"\ncomponent App";
     let source = APP
         .replace("component App", parts)
@@ -190,7 +188,6 @@ fn under_the_owner_layout_a_route_popped_before_it_is_drawn_takes_no_other_route
             text "Settings, inside the sheet""#,
         );
     let mut p = phone_source(&source);
-    p.host.runner_mut().kernel_mut().set_owner_layout(true);
     tap(&mut p, "open-info");
     after(&mut p, 1000.0);
     assert!(
@@ -207,7 +204,7 @@ fn under_the_owner_layout_a_route_popped_before_it_is_drawn_takes_no_other_route
 /// A sheet that closes right after a pop inside it, with no frame between,
 /// slides out with no bar: its last bar picture is of the route the pop took.
 #[test]
-fn under_the_owner_layout_a_sheet_closing_after_a_pop_takes_no_other_routes_bar() {
+fn a_sheet_closing_after_a_pop_takes_no_other_routes_bar() {
     let source = APP
         .replace(
             r#"testId="route-info" position="absolute" inset=0
@@ -226,7 +223,6 @@ fn under_the_owner_layout_a_sheet_closing_after_a_pop_takes_no_other_routes_bar(
             text "Settings, inside the sheet""#,
         );
     let mut p = phone_source(&source);
-    p.host.runner_mut().kernel_mut().set_owner_layout(true);
     tap(&mut p, "open-info");
     after(&mut p, 1000.0);
     // A frame during the push, which keeps both routes' drawings and pictures the pushed route's bar
@@ -244,9 +240,8 @@ fn under_the_owner_layout_a_sheet_closing_after_a_pop_takes_no_other_routes_bar(
 /// as it is laid out now: begun before the first frame at a new detent, which
 /// reads the part before it lays the route out taller.
 #[test]
-fn under_the_owner_layout_a_previewed_exit_in_a_sheet_turns_about_the_route_as_laid_out() {
+fn a_previewed_exit_in_a_sheet_turns_about_the_route_as_laid_out() {
     let mut p = phone_source(&scales_source());
-    p.host.runner_mut().kernel_mut().set_owner_layout(true);
     tap(&mut p, "open-info");
     after(&mut p, 1000.0);
     tap(&mut p, "open-settings");
@@ -318,7 +313,6 @@ component App
     );
     let mut p = phone_source(&source);
     let kernel = p.host.runner_mut().kernel_mut();
-    kernel.set_owner_layout(true);
     let (w, h) = (WINDOW.size.0, WINDOW.size.1);
     let rows = vec![
         exact_kernel::Rect {
@@ -495,7 +489,6 @@ component App
             column testId="fitted-body" flex-shrink=0 height=(tall ? 400 : 200)
 "##,
     );
-    p.host.runner_mut().kernel_mut().set_owner_layout(true);
     p.frame();
     tap(&mut p, "open");
     let rest = p.stage_settles_at().unwrap() - p.host().now();
@@ -628,7 +621,6 @@ component App
 "##;
     let mut p = phone_source(source);
     let kernel = p.host.runner_mut().kernel_mut();
-    kernel.set_owner_layout(true);
     let (w, h) = (WINDOW.size.0, WINDOW.size.1);
     let rows = vec![
         exact_kernel::Rect {
@@ -700,7 +692,6 @@ component App
             text "Inside" testId="inner-body"
 "##;
     let mut p = boot_source(source);
-    p.host.runner_mut().kernel_mut().set_owner_layout(true);
     p.frame();
     assert!(!p.stage_presents());
     tap(&mut p, "open");
@@ -754,7 +745,6 @@ component App
             column testId="full-body" flex-shrink=0 height=(tall ? 810 : 780)
 "##;
     let mut p = phone_source(source);
-    p.host.runner_mut().kernel_mut().set_owner_layout(true);
     p.frame();
     tap(&mut p, "open");
     let rest = p.stage_settles_at().unwrap() - p.host().now();
@@ -819,7 +809,6 @@ component App
             column testId="fitted-body" height=120 flex-shrink=0
 "##;
     let mut p = phone_source(source);
-    p.host.runner_mut().kernel_mut().set_owner_layout(true);
     p.frame();
     tap(&mut p, "open");
     let rest = p.stage_settles_at().unwrap() - p.host().now();
@@ -874,7 +863,6 @@ component App
               column height=20 width=60 flex-shrink=0
 "##;
     let mut p = phone_source(source);
-    p.host.runner_mut().kernel_mut().set_owner_layout(true);
     p.frame();
     p.stage.adopted_rounds = usize::MAX;
     p.stage.adopted_measured = 0;
@@ -922,7 +910,6 @@ component App
             column testId="taker" -exact-safe-area-ignore="container top" padding-top="var(--exact-layout-margins-inset-top)" height=(tall ? 300 : 180) flex-shrink=0
 "##;
     let mut p = phone_source(source);
-    p.host.runner_mut().kernel_mut().set_owner_layout(true);
     p.frame();
     tap(&mut p, "open");
     let rest = p.stage_settles_at().unwrap() - p.host().now();
@@ -991,7 +978,6 @@ component App
     let max_content = H - STATUS - SHEET_HANDLE - FOOT; // 792
                                                         // 50% (396) fits above the 300-point keyboard (tallest 564, content room 516)
     let mut p = phone_source(&pct_source("50%"));
-    p.host.runner_mut().kernel_mut().set_owner_layout(true);
     p.frame();
     tap(&mut p, "open");
     let rest = p.stage_settles_at().unwrap() - p.host().now();
@@ -1009,7 +995,6 @@ component App
     assert!(near(occ, 0.0), "lifted sheet has zero occupancy: {occ}");
     // 80% (633.6) exceeds the 516-point room above the 300-point keys, caps at 516, and restores on dismissal
     let mut p = phone_source(&pct_source("80%"));
-    p.host.runner_mut().kernel_mut().set_owner_layout(true);
     p.frame();
     tap(&mut p, "open");
     let rest = p.stage_settles_at().unwrap() - p.host().now();
@@ -1082,7 +1067,6 @@ component App
             column -exact-safe-area-ignore="container top" padding-top="var(--exact-layout-margins-inset-top)" height=320 flex-shrink=0
 "##;
     let mut p = phone_source(source);
-    p.host.runner_mut().kernel_mut().set_owner_layout(true);
     p.frame();
     tap(&mut p, "open-outer");
     let rest = p.stage_settles_at().unwrap() - p.host().now();
@@ -1235,11 +1219,11 @@ fn a_fitted_sheet_over_a_vertical_hinge_updates_on_window_resize() {
     assert!(p.host().kernel().safe_area_unsettled().is_empty());
 }
 
-/// Under the owner layout, toggling a non-fitted, non-full-size sheet's grabber applies its
+/// Toggling a non-fitted, non-full-size sheet's grabber applies its
 /// updated band in `project_bars` before commit layout so the toggle settles in a single layout
 /// pass while keeping `sync_reach` scroll claims and pushed/barred sheet routes coherent.
 #[test]
-fn under_the_owner_layout_a_sheet_grabber_toggle_lays_out_once() {
+fn a_sheet_grabber_toggle_lays_out_once() {
     let source = APP
         .replace(
             "  action back",
@@ -1258,7 +1242,6 @@ fn under_the_owner_layout_a_sheet_grabber_toggle_lays_out_once() {
             "header display=\"flex\" flex-direction=\"row\" align-items=\"center\"\n              h1\n                text \"Prefs\"\n              text \"Sub\"\n            button press=toggle testId=\"toggle-pushed\" width=70 height=44\n              text \"Toggle\"",
         );
     let mut p = phone_source(&source);
-    p.host.runner_mut().kernel_mut().set_owner_layout(true);
     tap(&mut p, "open-info");
     after(&mut p, 1000.0);
     let top = p.top_sheet().unwrap().1 .1;
@@ -1322,7 +1305,7 @@ fn under_the_owner_layout_a_sheet_grabber_toggle_lays_out_once() {
 /// poison `observed-max` with a stale `sheet_top_insets` sum, and window changes / fitted sheets /
 /// full-size sheets must bypass the pre-apply snapshot cleanly.
 #[test]
-fn under_the_owner_layout_sheet_band_preapply_skips_stale_full_size_window_and_fitted() {
+fn sheet_band_preapply_skips_stale_full_size_window_and_fitted() {
     let source = r##"routes nav
   home "/"
     info "/info"
@@ -1366,7 +1349,6 @@ component App
                 text "MakeFitted"
 "##;
     let mut p = phone_source(source);
-    p.host.runner_mut().kernel_mut().set_owner_layout(true);
     tap(&mut p, "open-info");
     after(&mut p, 1000.0);
     // Start full-size with hidden grabber; verify top overlap is recorded on the modal.
@@ -1437,4 +1419,67 @@ component App
         0.0
     ));
     assert!(p.host().kernel().safe_area_unsettled().is_empty());
+}
+
+#[test]
+fn predictive_back_sheet_scale_reaches_owner_window_map() {
+    let mut p = folded_at("200px", "fit-content large");
+    tap(&mut p, "open");
+    let rest = p.stage_settles_at().unwrap();
+    p.tick(rest);
+    p.frame();
+    let route = id(&p, "route-fitted");
+    assert!(p.back_progress(0, 0.0, 0, rest));
+    assert!(p.back_progress(1, 0.5, 0, rest));
+    p.frame();
+    let update = (p.owner_updates().into_iter())
+        .find(|(v, _)| *v == route)
+        .map(|(_, u)| u)
+        .expect("sheet owner update");
+    let wm = update.window_map.expect("sheet window map").0;
+    assert!(
+        wm[0] < 0.99 && near(wm[0], wm[3]),
+        "expected predictive scale in window_map: {wm:?}"
+    );
+    let frame = p.host().kernel().node(route).unwrap().frame;
+    let (_, (_, top, _, _)) = p.top_sheet().unwrap();
+    let expected_tx = (1.0 - wm[0]) * (frame.width / 2.0);
+    let expected_ty = top + (1.0 - wm[0]) * (p.viewport.1 - top);
+    assert!(
+        near(wm[4], expected_tx) && near(wm[5], expected_ty),
+        "wm={wm:?} expected=({expected_tx}, {expected_ty})"
+    );
+}
+
+#[test]
+fn background_height_motion_does_not_refit_open_fitted_sheet_while_inner_motion_does() {
+    let mut p = folded_at("200px", "fit-content");
+    tap(&mut p, "open");
+    let rest = p.stage_settles_at().unwrap();
+    p.tick(rest);
+    p.frame();
+    let outside = p.host().kernel().node(id(&p, "open")).unwrap().key;
+    let inside = p.host().kernel().node(id(&p, "fitted-body")).unwrap().key;
+    assert!(!p.height_owner_affects_fitted_sheet(outside));
+    assert!(p.height_owner_affects_fitted_sheet(inside));
+    let pass0 = p.host().kernel().layout_stamp().2;
+    assert_eq!(p.stage.passes.0, pass0);
+    // An outside height-animation layout advances `passes.0` so `sync_stage` skips refitting
+    p.host.layout_unauthored().unwrap();
+    let pass1 = p.host().kernel().layout_stamp().2;
+    assert!(pass1 > pass0);
+    p.note_motion_layout(pass0, Some(outside));
+    assert_eq!(
+        p.stage.passes.0, pass1,
+        "outside motion advances stage pass to skip refit"
+    );
+    // An inside height-animation layout leaves `passes.0` behind so `sync_stage` refits the sheet
+    p.host.layout_unauthored().unwrap();
+    let pass2 = p.host().kernel().layout_stamp().2;
+    assert!(pass2 > pass1);
+    p.note_motion_layout(pass1, Some(inside));
+    assert_eq!(
+        p.stage.passes.0, pass1,
+        "inside motion leaves stage pass stale to trigger refit"
+    );
 }

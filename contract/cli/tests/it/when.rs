@@ -3,6 +3,7 @@
 
 use crate::source::{boxed, Read, Source};
 use exact_kernel::Kernel;
+use exact_plan::PersistScope;
 use exact_runner::{
     Answer, DataError, DataSource, Outcome, Request, Response, Runner, Store, Value,
 };
@@ -245,12 +246,14 @@ fn a_store_write_settles_while_a_store_reader_sleeps() {
     let peer = |token: &str| vec![("token".to_string(), token.as_bytes().to_vec())];
     r.act("hide", vec![]).unwrap();
     r.act("signIn", vec![]).unwrap();
-    r.store_changed(peer("bob")).unwrap();
+    r.store_changed(peer("bob"), PersistScope::App, None)
+        .unwrap();
     assert_eq!(r.resource("me"), Some(&Value::str("guest")));
     r.act("show", vec![]).unwrap();
     assert_eq!(r.resource("me"), Some(&Value::str("bob")));
     r.act("hide", vec![]).unwrap();
-    r.store_changed(peer("bad")).unwrap();
+    r.store_changed(peer("bad"), PersistScope::App, None)
+        .unwrap();
     assert!(r.failed_resources().is_empty(), "asleep, it read nothing");
     r.act("show", vec![]).unwrap();
     assert_eq!(

@@ -17,13 +17,13 @@ test('grid values admit supported tokens and refuse unsupported forms', async ()
     .replace(/^import \{ normal, say \} from "\.\/rt\.js";$/m, 'const normal = (_p, v) => v, say = line => globalThis.__gridSaid.push(line);');
   expect(text).not.toContain('from "./rt.js"');
   const { gridValue } = await import(`data:text/javascript;base64,${Buffer.from(text).toString('base64')}`);
-  for (const v of ['var(--exact-space-md)', 'var(--exact-radius-full)', ' var(--exact-space-xl) ', 'var(--x-card-pad)', 'calc(50% - 10px)', 'repeat(auto-fill, minmax(min(100%, 200px), 1fr))', 'clamp(20px, 25%, 80px) max(10px, 20%)', 'min(1vw, 20px)', 'clamp(160px, 20vw, 280px) 1fr', '10vw 2rem']) {
+  for (const v of ['var(--exact-space-md)', 'var(--exact-radius-full)', ' var(--exact-space-xl) ', 'var(--x-card-pad)', 'calc(50% - 10px)', 'repeat(auto-fill, minmax(min(100%, 200px), 1fr))', 'clamp(20px, 25%, 80px) max(10px, 20%)', 'min(1vw, 20px)', 'clamp(160px, 20vw, 280px) 1fr', '10vw 2rem', '1in 1fr', '2.54cm 25.4mm', 'minmax(12pt, 1fr) 6pc', 'repeat(2, 1IN)', 'calc(101.6Q + 10%)', 'min(1cm, 20px)', 'fit-content(1in)', 'fit-content(2.54cm) 1fr']) {
     expect(gridValue('tracks', v)).toBe(v);
   }
-  for (const v of ['var(--exact-accent)', 'var(--exact-space-huge)', 'var(--exact-space-md) 1fr', 'fit-content(min(100%, 200px))', 'min(1cqw, 20px)', 'calc(env(safe-area-inset-top) + 10px)']) {
+  for (const v of ['var(--exact-accent)', 'var(--exact-space-huge)', 'var(--exact-space-md) 1fr', 'fit-content(min(100%, 200px))', 'min(1cqw, 20px)', 'calc(env(safe-area-inset-top) + 10px)', '2em 1fr', 'min(1ch, 20px)', '1lh']) {
     expect(gridValue('tracks', v)).toBe('unset');
   }
-  expect(said.length).toBe(6);
+  expect(said.length).toBe(9);
   const accepted = placements.map(v => gridValue('placement', v));
   const refused = [
     ...largePlacements.map(v => ['placement', v]),
@@ -49,9 +49,9 @@ test('the grid filter checks browser tokens and unsupported calculations', async
       .replace(/^import \{ normal, say \} from "\.\/rt\.js";$/m, `const said = [], say = line => said.push(line), normal = (p, v) => { const s = document.createElement('i').style; s.setProperty(p, v); return s.getPropertyValue(p); };`)
       .replace('export function gridValue', 'function gridValue');
     const result = await page.evaluate(source + `; [
-      'min(1cm, 20px /* [ */)', 'calc(sin(1) * 20px)', 'fit-content(calc(10px + 20px))',
+      'min(1ch, 20px /* [ */)', 'calc(sin(1) * 20px)', 'fit-content(calc(10px + 20px))',
       'calc(1e-1px + 50%)', 'MIN(100%, 200PX)', 'min(100%, 200px /* card */)',
-      String.raw\`m\\69 n(100%, 200px)\`, String.raw\`min(1c\\6d , 20px)\`
+      String.raw\`m\\69 n(100%, 200px)\`, String.raw\`min(1c\\68 , 20px)\`
     ].map(v => gridValue('tracks', v));`);
     expect(result.slice(0, 3)).toEqual(['unset', 'unset', 'unset']);
     expect(result.slice(3, 7)).not.toContain('unset');
@@ -66,9 +66,46 @@ test('the grid filter checks browser tokens and unsupported calculations', async
       expect(filtered).toBe(normalized);
     }
     const unsupported = await page.evaluate(source + `; [
-      '1e-1em', 'min(1e-1cm, 20px)', 'calc(1e+1 * 2cqw)'
+      '1e-1em', 'min(1e-1ch, 20px)', 'calc(1e+1 * 2cqw)'
     ].map(v => gridValue('tracks', v));`);
     expect(unsupported).toEqual(['unset', 'unset', 'unset']);
+    // The kernel resolves absolute lengths to px (1in = 96px), so a bound value keeps them and lays out alike.
+    const absolute = await page.evaluate(source + `; [
+      '1in 1fr', '2.54cm 1fr', '72pt 1fr', '6pc 1fr', '25.4mm 1fr', '101.6Q 1fr', 'calc(1in) 1fr',
+      'minmax(1in, 1px) 1fr', '1IN 1fr', 'min(1cm, 20px) 1fr', String.raw\`1i\\6e  1fr\`, '1e0in 1fr'
+    ].map(v => {
+      const filtered = gridValue('tracks', v), box = document.createElement('div');
+      box.style.cssText = 'display:grid;width:400px';
+      box.style.setProperty('grid-template-columns', filtered);
+      document.body.append(box);
+      const used = getComputedStyle(box).gridTemplateColumns;
+      box.remove();
+      return [normal('grid-template-columns', v), filtered, used];
+    });`);
+    // `fit-content()` takes a bare absolute length, which the kernel turns into px (CSS Grid 2 §7.2.1).
+    const fit = await page.evaluate(source + `; [
+      'fit-content(1in)', 'fit-content(2.54CM) 1fr', 'repeat(2, fit-content(72pt))', 'calc(-1in) 1fr', 'fit-content(0in)', 'fit-content(-0in)'
+    ].map(v => [normal('grid-template-columns', v), gridValue('tracks', v)]);`);
+    for (const [normalized, filtered] of fit) {
+      expect(normalized).not.toBe('');
+      expect(filtered).toBe(normalized);
+    }
+    // A bare negative track length is refused by the browser and the filter alike; `calc(-1in)` above is not.
+    const negative = await page.evaluate(source + `; [
+      '-1in', '-1in 1fr', 'minmax(-1in, 1fr)', 'repeat(2, -1in)', 'fit-content(-1in)'
+    ].map(v => [normal('grid-template-columns', v), gridValue('tracks', v)]);`);
+    for (const [normalized, filtered] of negative) {
+      expect(normalized).toBe('');
+      expect(filtered).toBe('unset');
+    }
+    // The kernel refuses these too (tiny negative, f32 px overflow) whatever the browser accepts, so the filter must.
+    const edges = await page.evaluate(source + `; ['fit-content(1e38in)', 'fit-content(-1e-46in)', 'fit-content(-1e-46cm) 1fr'].map(v => gridValue('tracks', v));`);
+    for (const filtered of edges) expect(filtered).toBe('unset');
+    for (const [i, [normalized, filtered, used]] of absolute.entries()) {
+      expect(normalized).not.toBe('');
+      expect(filtered).toBe(normalized);
+      expect(used).toBe(i === 9 ? '20px 380px' : '96px 304px');
+    }
     const cases = [
       ...['placement', 'flow', 'justify'].flatMap(kind => functions.map(v => [kind, v, false])),
       ...['placement', 'flow', 'justify'].flatMap(kind => calculations.map(v => [kind, v, false])),

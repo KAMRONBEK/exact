@@ -225,6 +225,7 @@ fn every_independent_refusal_is_reported() {
         path: Some(file.into()),
         stored: false,
         prerendered: false,
+        web_host: false,
         launch: Default::default(),
         answers: Vec::new(),
     };
@@ -250,6 +251,7 @@ fn the_plan_verify_shares_is_the_plan_a_case_compiles_to() {
         path: Some(file),
         stored: false,
         prerendered: false,
+        web_host: false,
         launch: Default::default(),
         answers: Vec::new(),
     };
@@ -298,4 +300,15 @@ fn an_app_runs_every_test_file_beside_it_and_another_program_its_own() {
         ["other.contract", "other.test.contract"]
     );
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn lean_loaded_file_matches_lean_path_embedding() {
+    let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../corpus/persist/settings.contract");
+    let (program, _) = contract::property_program(&file).unwrap();
+    assert_eq!(
+        contract::lean::lean_loaded_file(&file, &program, "app").unwrap(),
+        contract::lean::lean_path(&file, "app").unwrap()
+    );
 }

@@ -1,6 +1,6 @@
 import { test, expect } from 'bun:test';
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { basename, resolve } from 'node:path';
 import { createServer } from 'node:http';
 import { withoutBase, withBase, mountedHref } from './route-pattern.js';
 import { readManifest, webAppManifest } from '../../scripts/app.mjs';
@@ -11,6 +11,7 @@ import { builtFile } from './content-names.mjs';
 import { renderer, sitePages } from './render.mjs';
 import { suiteBrowser } from '../../scripts/agent-launch.mjs';
 import { engineTests } from '../../scripts/coverage.mjs';
+mkdirSync(resolve(import.meta.dir, '../../target'), { recursive: true });
 
 const engineTest = await engineTests();
 
@@ -19,7 +20,9 @@ const manifest = base => ({ name: 'Mounted', app: { id: 'test.mounted', name: 'M
 const workspace = () => mkdtempSync(resolve(root, 'target/base-path-'));
 const save = (dir, name, text) => writeFileSync(resolve(dir, name), text);
 async function build(dir, args = []) {
-  const child = Bun.spawn([process.execPath, 'host/web-js/build.mjs', dir, '--out', resolve(dir, 'dist'), ...(args.includes('--render') ? [] : ['--render', 'js']), ...args], { cwd: root, stdout: 'pipe', stderr: 'pipe' });
+  const env = { ...process.env };
+  if (args.includes('--production')) delete env.EXACT_UPDATE_TRUST;
+  const child = Bun.spawn([process.execPath, 'host/web-js/build.mjs', dir, '--out', resolve(dir, 'dist'), ...(args.includes('--render') ? [] : ['--render', 'js']), ...args], { cwd: root, env, stdout: 'pipe', stderr: 'pipe' });
   const [status, out, err] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]);
   return { status, output: out + err };
 }
@@ -290,7 +293,7 @@ test('unsupported renderers, update bakes and authentication refuse a non-root b
       const made = await build(dir, args); expect(made.status).not.toBe(0); expect(made.output).toContain(message);
     }
     for (const [script, args, message] of [
-      ['host/web/build.mjs', [dir, '--wasm', '--out', resolve(dir, 'wasm')], 'wasm target and native update store require /'],
+      ['host/web/build.mjs', [dir, '--wasm', '--out', resolve(dir, 'dist/wasm')], 'wasm target and native update store require /'],
       ['scripts/deploy.mjs', [dir], 'signed update store require /'],
       ['host/web/dev.mjs', ['--app', dir], 'web/native development loop requires /'],
     ]) {
@@ -300,6 +303,20 @@ test('unsupported renderers, update bakes and authentication refuse a non-root b
     }
     save(dir, 'app.ts', "export const grants = 'auth.session https://login.invalid\\nauth.callback test.mounted:/oauth';\nexport function answer(): string { return ''; }\n");
     const made = await build(dir); expect(made.status).not.toBe(0); expect(made.output).toContain('auth callbacks currently require /');
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+}, 120000);
+
+test('a non-root base renders with JS by default even beside a Rust render entry', async () => {
+  const dir = workspace();
+  try {
+    save(dir, 'app.json', JSON.stringify(manifest('/settings/')));
+    save(dir, 'app.contract', 'routes nav\n  home "/" render=build\n\ncomponent Settings\n  state theme = "light" persist\n  action reset\n    forget theme\n  view\n    button theme press=reset\n');
+    mkdirSync(resolve(dir, 'web/src/bin'), { recursive: true });
+    save(dir, `web/src/bin/${basename(dir)}-render.rs`, 'fn main() {}\n');
+    const child = Bun.spawn([process.execPath, 'host/web-js/build.mjs', dir, '--out', resolve(dir, 'dist')], { cwd: root, stdout: 'pipe', stderr: 'pipe' });
+    const [status, out, err] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]);
+    expect(status, out + err).toBe(0);
+    expect(out).toContain('renders only a site at /, so its pages under /settings/ render under Bun');
   } finally { rmSync(dir, { recursive: true, force: true }); }
 }, 120000);
 

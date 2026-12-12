@@ -178,7 +178,8 @@ final class LayoutHits {
         var entries: [(z: CGFloat, slot: Int, order: Int, layer: CALayer?, box: CGRect?, token: LayoutHit?)] = layers.enumerated().map {
             ($0.element.zPosition, $0.offset * 2, 0, $0.element, nil, nil)
         }
-        let origin = owner.grid?.origin ?? .zero
+        let origin = owner.contentGridOrigin
+        let shift = holder === owner ? owner.laidOutOrigin : .zero
         // A merged run owns the layers of all its logical leaves.
         var anchors: [UInt32: CALayer] = [:]
         if let presenter = owner.presenter {
@@ -195,7 +196,8 @@ final class LayoutHits {
         for (order, box) in boxes.enumerated() {
             let (before, rect, token) = box
             let scale = owner.presenter?.gridScale(under: origin) ?? holder.traitCollection.displayScale
-            let frame = PixelGrid.place(rect, in: origin, scale: scale).drawn
+            let placed = PixelGrid.place(rect, in: origin, scale: scale).drawn
+            let frame = shift == .zero ? placed : placed.offsetBy(dx: shift.x, dy: shift.y)
             let start = slot(before)
             entries.append((0, start, order, nil, frame, token))
             spans.append((start, order < ends.count ? slot(ends[order]) : start, order, token))

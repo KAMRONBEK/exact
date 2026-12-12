@@ -14,24 +14,33 @@ final class ArrangementPaneController: UIViewController {
         view = MeasuredPaneView(node: node, room: room)
         view.clipsToBounds = true
     }
-    func contentChanged() {
-        guard let pane = viewIfLoaded as? MeasuredPaneView, pane.refresh() else { return }
+    @discardableResult
+    func contentChanged() -> Bool {
+        guard let pane = viewIfLoaded as? MeasuredPaneView, pane.refresh() else { return false }
         pane.invalidateIntrinsicContentSize()
         parent?.view.setNeedsLayout()
+        return true
+    }
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        _ = contentChanged()
     }
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
-        // Tell the pane's inset and block in this layout, as a route's block is, so that its content moves in the animation
+        // Tell the pane's block and update in this layout, as a route's block is, so that its content moves in the animation
         // UIKit lays it out in
         Presenter.inPaneLayout { [presenter = node.presenter] in
-            if #available(iOS 27.1, *) { presenter?.arrangements.reportInsets() }
             presenter?.owners.publish()
         }
         changed()
     }
     override func viewSafeAreaInsetsDidChange() {
         super.viewSafeAreaInsetsDidChange()
-        SafeAreaSteps.react(self) { [weak self] in self?.changed() }
+        SafeAreaSteps.react(self) { [weak self] in
+            guard let self else { return }
+            view.setNeedsLayout()
+            changed()
+        }
     }
     /// UIKit hides a pane by taking its controller out of the arrangement and shows it by putting it back, either of which
     /// can leave its sibling's layout, and so the calls above, untouched
@@ -158,33 +167,6 @@ package final class MeasuredPaneView: UIView {
     }
 }
 
-/// Whether an arranged pane, laid out with zero clearance, ends at the bottom of its block (LLP 1123 D3), as last
-/// measured: the block it was measured in and the layout stamp it was measured at.
-struct BottomReach {
-    let block: HostBlock, stamp: UInt64, reaches: Bool
-
-    /// `end` is the pane's bottom in the block it was last told, `told`, and `slack` is what the route pads below the
-    /// arrangement now. While the route pads, the pane is told `slack` less than it would be told without the padding,
-    /// so its layout cannot answer: a pane that fills the shorter block and stops short of the longer one would take
-    /// the edge, the route would stop padding, the pane would give the edge back, and so on until the stack overflows.
-    /// It is measured in the unpadded block instead, with the whole slack added to its height, as a side-by-side split
-    /// gives it. A stacked split may give it less; misjudging that block can keep the route padding, never alternate.
-    /// Unmeasured (the runtime busy), it keeps the answer it holds for that block, else gives the edge up.
-    static func reaches(_ pane: NodeView, end: CGFloat, told: HostBlock, slack: CGFloat, held: inout BottomReach?) -> Bool {
-        guard case .size(let height) = told.height, abs(height - end) < 1 else { return false }
-        if slack < 1 { return true }
-        let block = HostBlock(width: told.width, height: .size(height + slack))
-        guard let presenter = pane.presenter, presenter.views[pane.id] === pane, let runtime = presenter.session?.runtime,
-              !Owner.shared.isServingMain else { return held?.block == block && held?.reaches == true }
-        let stamp = runtime.layoutStamp()
-        if let held, held.block == block, held.stamp == stamp, stamp != 0 { return held.reaches }
-        guard let measured = runtime.measureBlock(pane.id, in: block) else { return held?.block == block && held?.reaches == true }
-        let reaches = abs(height + slack - measured.box.margins.top - measured.box.size.height) < 1
-        held = BottomReach(block: block, stamp: stamp, reaches: reaches)
-        return reaches
-    }
-}
-
 /// UIKit containment for two retained authored panes
 @available(iOS 27.1, *)
 package final class ArrangementHost {
@@ -195,7 +177,6 @@ package final class ArrangementHost {
     private var authored: [UInt32: (controller: UIArrangementViewController, word: String)] = [:]
     /// The boxes whose author's arrangement cannot stand, and why, as the journal was last told.
     private var refusals: [UInt32: String] = [:]
-    private var insetScrollers: [UInt32: UIScrollView] = [:]
     private var syncingInsets = false
     /// A sync asked for while one runs, by a UIKit callback inside its writes: the running one queues a pass as it ends.
     private var syncOwed = false
@@ -205,11 +186,8 @@ package final class ArrangementHost {
     package private(set) var hidden: Set<UInt32> = []
     /// Panes observed hidden synchronously in `layoutChanged()`, independent of the deferred-published `hidden` cover set.
     private var liveHidden: Set<UInt32> = []
-    /// Each pane's own safe area, which its content reads (LLP 1123 D9), as UIKit gives its controller's view
-    private(set) var insets = LocalInsetsReport()
     /// Those the kernel is told are covered whole
     package var covered: Set<UInt32> { hidden.filter { presenter.views[$0] != nil && !presenter.menus.ownsCover($0) } }
-    private var reaches: [UInt32: BottomReach] = [:]
     private var children: [UInt32: [UInt32]] = [:]
     private(set) var entries: [UInt32: Entry] = [:]
     /// Pane nodes currently held by an arrangement, for O(1) visibility checks from `NodeView.hasLayoutBox`.
@@ -240,12 +218,6 @@ package final class ArrangementHost {
     }
 
     package init(_ presenter: Presenter) { self.presenter = presenter }
-
-    /// The policy last applied to this backend, until the next inset sync.
-    package func insets(_ node: NodeView) -> Bool {
-        guard let scroll = node.scrollView else { return false }
-        return insetScrollers[node.id] === scroll
-    }
 
     func set(_ node: UInt32, controller: UIArrangementViewController?) -> Bool {
         guard let root = presenter.views[node] else { return false }
@@ -335,18 +307,19 @@ package final class ArrangementHost {
     /// arrangement in its content: its reach is its scroll view's.
     func fitReachedBox(_ node: NodeView) {
         guard node.scrollView == nil, let entry = entries[node.id], entry.node === node, let holder = entry.controller.view.superview else { return }
-        entry.controller.view.frame = node.convert(node.bounds, to: holder)
+        entry.controller.view.frame = node.convert(node.ownBox, to: holder)
     }
 
     func sync() {
         readAuthored()
         let wanted = authored.mapValues(\.controller).merging(requests) { _, given in given }
-        guard !wanted.isEmpty || !entries.isEmpty || !insetScrollers.isEmpty else { return }
-        let ownerLayout = presenter.session?.ownerLayout == true
+        guard !wanted.isEmpty || !entries.isEmpty else { return }
+        var structureChanged = false
         for (id, entry) in entries where wanted[id] !== entry.controller || presenter.views[id] !== entry.node || entry.panes.contains(where: { presenter.views[$0.id] !== $0 }) || (children[id] != nil && children[id] != entry.panes.map(\.id)) {
+            structureChanged = true
             retire(entry); entries[id] = nil
             if presenter.views[id] === entry.node {
-                if ownerLayout, entry.node.scrollView == nil { presenter.owners.applyBoxReach(id) }
+                if entry.node.scrollView == nil { presenter.owners.applyBoxReach(id) }
                 presenter.placeChildren(entry.node, children[id] ?? entry.panes.map(\.id))
             }
             // Its panes are no longer hidden by UIKit: their covers go with the next layout pass.
@@ -355,34 +328,47 @@ package final class ArrangementHost {
         for (id, controller) in wanted where entries[id] == nil {
             guard let node = presenter.views[id], let owner = ViewPresentation.controllers(for: node, layout: true).first,
                   let ids = paneIDs(of: node) else { continue }
+            structureChanged = true
             let panes = ids.compactMap { presenter.views[$0] }
             let entry = Entry(node: node, controller: controller, panes: panes) { [weak self] in self?.layoutChanged() }
             entries[id] = entry
             for holder in entry.holders { paneHolders[holder.node.id] = (entry, holder) }
             give(id, to: controller, animated: false)
             owner.addChild(controller)
-            controller.view.frame = node.container.bounds
+            controller.view.frame = node.scrollView == nil ? node.ownBox : node.container.bounds
             controller.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
             node.container.addSubview(controller.view)
-            if ownerLayout, node.reach != .zero { fitReachedBox(node) }
+            if node.reach != .zero { fitReachedBox(node) }
             controller.didMove(toParent: owner)
             controller.view.layoutIfNeeded()
             // Keep visible content in its window while changing containment
-            for holder in entry.holders { holder.view.addSubview(holder.node) }
-            if ownerLayout, node.scrollView == nil { presenter.owners.applyBoxReach(id) }
+            for holder in entry.holders {
+                holder.view.addSubview(holder.node)
+                writeScrollers(in: holder.node)
+            }
+            if node.scrollView == nil { presenter.owners.applyBoxReach(id) }
         }
-        syncInsets()
-        refreshContentSizes()
-        presenter.owners.publish()
+        let insetsChanged = syncInsets()
+        let sizesChanged = refreshContentSizes()
+        if structureChanged || insetsChanged || sizesChanged {
+            presenter.owners.publish()
+        }
     }
 
-    private func refreshContentSizes() {
+    @discardableResult
+    private func refreshContentSizes() -> Bool {
+        let hosted = presenter.viewport.window != nil
+        var changed = false
         for entry in entries.values {
+            if hosted && entry.controller.view.window == nil { continue }
             for holder in entry.holders {
+                let respected = holder.viewRespectsSystemMinimumLayoutMargins
                 holder.followMinimumMargins(of: holder.node)
-                holder.contentChanged()
+                if holder.viewRespectsSystemMinimumLayoutMargins != respected { changed = true }
+                if holder.contentChanged() { changed = true }
             }
         }
+        return changed
     }
 
     /// The box's authored children, which an arrangement's panes are while UIKit holds them.
@@ -402,19 +388,23 @@ package final class ArrangementHost {
         ViewPresentation.controllers(for: node, layout: true).compactMap { $0 as? any RouteSurface }.first
     }
 
+    /// Writes each scroller in `pane` from the terms it keeps, in the owner view the pane has moved to: D14's writer
+    /// measured it in the one the pane left, and unchanged terms bring no other write (LLP 1123 D14).
+    private func writeScrollers(in pane: NodeView) {
+        for view in presenter.views.values where view.isDescendant(of: pane) { view.writeKeptTerms() }
+    }
+
     private func retire(_ entry: Entry) {
         // Before the panes move, whose callbacks a pass may be running under
-        for pane in entry.panes { reaches[pane.id] = nil }
         for holder in entry.holders where paneHolders[holder.node.id]?.holder === holder { paneHolders[holder.node.id] = nil }
-        // Exact's part on each pane goes with it, what an app set there staying (LLP 1123 D11)
-        for holder in entry.holders {
-            ContributionsIOS.existing(on: holder)?.write(ContributionsIOS.Identity(node: holder.node.id, operation: .containerClearance), .zero)
-        }
         let ids = children[entry.node.id] ?? entry.panes.map(\.id)
         let held = entry.holders.filter { $0.node.superview === $0.view }.map(\.node)
         for pane in held where presenter.views[pane.id] !== pane || !ids.contains(pane.id) { pane.removeFromSuperview() }
         for id in ids {
-            if let pane = held.first(where: { $0.id == id }), presenter.views[id] === pane { entry.node.container.addSubview(pane) }
+            if let pane = held.first(where: { $0.id == id }), presenter.views[id] === pane {
+                entry.node.container.addSubview(pane)
+                writeScrollers(in: pane)
+            }
         }
         entry.controller.willMove(toParent: nil)
         entry.controller.view.removeFromSuperview()
@@ -429,9 +419,17 @@ package final class ArrangementHost {
         return entry.holders.filter { !entry.isHidden($0) && presenter.views[$0.node.id] === $0.node }.map(\.node)
     }
 
-    /// A joined pane's adjusted inset moved outside a layout of it (`NodeView.scrollInsetMoved`): a pass publishes the
-    /// owners' values and the route's covers under it.
-    func scrollInsetMoved(_ id: UInt32) { if insetScrollers[id] != nil { layoutChanged() } }
+    /// Authored panes held by UIKit for `node`, preserving box text when its children sit in pane controllers.
+    /// The authored panes currently held in this arrangement box's pane controllers, in pane order.
+    func authoredPanes(in node: NodeView) -> [NodeView]? {
+        guard let entry = entries[node.id] else { return nil }
+        return entry.holders.compactMap {
+            $0.node.superview === $0.view && presenter.views[$0.node.id] === $0.node ? $0.node : nil
+        }
+    }
+
+    /// A pane's scroll inset changed; notify layout when arrangements are active.
+    func scrollInsetMoved(_ id: UInt32) { if paneHolders[id] != nil { layoutChanged() } }
 
     private func syncLiveHidden() {
         let nowHidden = Set(hiddenPanes)
@@ -441,11 +439,24 @@ package final class ArrangementHost {
         NodeView.scrollLayoutEpoch &+= 1
         presenter.menus.kept.syncOwed = true
         liveHidden = nowHidden
+        for id in newlyHidden { presenter.views[id].map(keepPlace) }
         guard let rasters = presenter.session?.rasters else { return }
         for id in newlyHidden {
             if let pane = presenter.views[id] { rasters.destinationsChanged(under: pane) }
         }
         if !newlyShown.isEmpty { rasters.destinationsChanged() }
+    }
+
+    /// Saves the place of a pane UIKit has just hidden, as CSS `scrollLeft` and `scrollTop`, while its scroll view
+    /// still holds it, for `NodeView.applyPendingScroll` to restore when the pane has a port again. The batch that
+    /// takes the pane's box saves only what was captured before it, and a list's scroller is not captured
+    /// (`captureScrollPosition`), so a virtualized list would come back at its top.
+    private func keepPlace(of pane: NodeView) {
+        guard pane.hiddenScroll == nil, let scroll = pane.scrollView, !scroll.bounds.isEmpty else { return }
+        // A position carried from another scroll view gives way to a scroll under way, as `applyPendingScroll` has it
+        let carried = pane.extras?.pendingScrollTransfer == true && pane.scrollUnderWay(scroll) ? nil : pane.pendingScrollTop
+        let top = carried.map { CGFloat($0) } ?? (scroll.contentOffset.y + pane.scrollTopInset(scroll))
+        pane.hiddenScroll = CGPoint(x: scroll.contentOffset.x + pane.scrollLeftInset(scroll), y: top)
     }
 
     private func layoutChanged() {
@@ -467,197 +478,59 @@ package final class ArrangementHost {
             hidden = Set(hiddenPanes)
             // A pane hidden or shown hides its pictures without laying them out (LLP 1145 D5)
             if hidden != shown { presenter.session?.rasters?.destinationsChanged() }
-            let arranging = !entries.isEmpty || !insetScrollers.isEmpty
+            let arranging = !entries.isEmpty
             if arranging {
                 syncInsets()
                 refreshContentSizes()
+                presenter.owners.publish()
             }
-            reportInsets()
-            if arranging { presenter.owners.publish() }
             presenter.navigation.coversChanged()
         }
     }
 
-    /// Tell each pane's own safe area where it changed. One out of a window keeps its last.
-    func reportInsets() {
-        var wanted: [UInt32?: [CGFloat]] = [:]
-        for holder in entries.values.flatMap(\.holders) {
-            let id = holder.node.id, safe = holder.view.safeAreaInsets
-            wanted[id] = holder.view.window == nil ? insets.wanted[id] : [safe.top, safe.right, safe.bottom, safe.left].map { max(0, $0) }
-        }
-        insets.wanted = wanted
-        presenter.session?.localInsets(insets.take { presenter.draws($0) })
-    }
-
-    /// Panes touching a route edge own its inset; interior panes must already clear that edge. None under the owner
-    /// layout, where each pane is an owner and the kernel registers its scrollers (`syncInsets`).
-    package func scrollers(in route: NodeView, top: Bool) -> [NodeView] {
-        guard presenter.session?.ownerLayout != true else { return [] }
-        return entries.values.flatMap { entry -> [NodeView] in
-            let node = entry.node, room = node.contentBox()
-            guard node.isDescendant(of: route), node.transform.isIdentity, node.clipPath == nil,
-                  top ? room.minY <= 0.5 : node.bounds.maxY - room.maxY <= 0.5,
-                  let slack = reachesEdge(node, in: route, top: top) else { return [] }
-            // Leave out a pane laid out with no size, so that it neither owns an edge nor keeps its sibling from one: one
-            // UIKit shows again is 0×0 until its covers follow
-            let holders = entry.holders.filter { !entry.isHidden($0) && !$0.node.isHidden && !$0.view.bounds.isEmpty && !$0.node.bounds.isEmpty }
-            let touching = holders.filter { holder in
-                let allocation = holder.view.convert(holder.view.bounds, to: node)
-                return abs(top ? allocation.minY : node.bounds.maxY - allocation.maxY) < 1
-            }
-            guard !touching.isEmpty, holders.allSatisfy({ holder in
-                touching.contains { $0 === holder } || (top ? holder.view.safeAreaInsets.top : holder.view.safeAreaInsets.bottom) < 1
-            }), touching.allSatisfy({ holder in
-                // Compare the pane with the block it was last told, not with UIKit's allocation: when a cover's answer
-                // resizes the arrangement, UIKit resizes the allocation a layout before the pane follows, and a pane
-                // measured against it then gives up the edge, which pads the route and resizes the allocation back.
-                // The top compares only the pane's origin, where it sits whatever block it was told.
-                let pane = holder.node, frame = pane.convert(pane.bounds, to: holder.view)
-                guard let told = presenter.owners.told[pane.id]?.block, case .size = told.height,
-                      pane.scrollView != nil, pane.scrollsVertically, pane.transform.isIdentity, pane.clipPath == nil, RouteGeometry.inFlow(pane) else { return false }
-                if top { return abs(frame.minY) < 1 }
-                return BottomReach.reaches(pane, end: frame.maxY, told: told, slack: slack, held: &reaches[pane.id])
-            }) else { return [] }
-            return touching.map(\.node)
-        }
-    }
-
-    /// Whether `node` reaches the route's edge through every box between them, and if so the clearance the route
-    /// pads between them on that edge now: zero, or the route's cover where it still reserves the edge.
-    private func reachesEdge(_ node: NodeView, in route: NodeView, top: Bool) -> CGFloat? {
-        var child = node, slack: CGFloat = 0
-        while child !== route {
-            guard !child.isHidden, RouteGeometry.inFlow(child) else { return nil }
-            var up = child.superview
-            while let view = up, !(view is NodeView) {
-                guard !(view is UIScrollView), view.transform.isIdentity, view.layer.mask == nil else { return nil }
-                up = view.superview
-            }
-            guard let parent = up as? NodeView, parent.transform.isIdentity, parent.clipPath == nil, !parent.isHidden else { return nil }
-            let room = parent.contentBox()
-            let rect = child.convert(child.bounds, to: parent)
-            let distance = top ? rect.minY - room.minY : room.maxY - rect.maxY
-            if parent === route {
-                var cover: CGFloat = 0
-                if case .edges(let edges)? = presenter.navigation.covers[parent.id] { cover = top ? edges.top : edges.bottom }
-                // The route may still reserve this edge, or its scrollers may already own it
-                if abs(distance) < 1 { break }
-                guard abs(distance - cover) < 1 else { return nil }
-                slack = cover
-            } else {
-                guard abs(distance) < 1, top ? room.minY <= 0.5 : parent.bounds.maxY - room.maxY <= 0.5 else { return nil }
-            }
-            child = parent
-        }
-        return slack
-    }
-
-    private func syncInsets() {
-        NodeView.scrollLayoutEpoch &+= 1
-        guard !syncingInsets else { syncOwed = true; return }
+    @discardableResult
+    private func syncInsets() -> Bool {
+        guard !syncingInsets else { syncOwed = true; return false }
         syncingInsets = true
         defer {
             syncingInsets = false
             if syncOwed { syncOwed = false; layoutChanged() }
         }
-        adoptOwners()
-        // Under the owner layout each pane is an owner: its edges follow the scrollers the kernel registers on them
-        // (LLP 1123, the insets model's rule 4), UIKit hands it its band where its box reaches (D13), and the writer
-        // holds its scrollers' insets and policy, so nothing is selected or forwarded here
-        if presenter.session?.ownerLayout == true {
-            for entry in entries.values {
-                for holder in entry.holders {
-                    let edges = presenter.owners.edgeScrollers[holder.node.id]
-                    for (edge, id) in [(NSDirectionalRectEdge.top, edges?.top), (.bottom, edges?.bottom)] {
-                        let scroll = id.flatMap { presenter.views[$0]?.scrollView }
-                        if holder.contentScrollView(for: edge) !== scroll { holder.setContentScrollView(scroll, for: edge) }
+        var changed = adoptOwners()
+        // Each pane is an owner: its edges follow the scrollers the kernel registers on them
+        // (LLP 1123, the insets model's rule 4), UIKit hands it its band where its box reaches (D13),
+        // and the writer holds its scrollers' insets and policy.
+        for entry in entries.values {
+            for holder in entry.holders {
+                let edges = presenter.owners.edgeScrollers[holder.node.id]
+                for (edge, id) in [(NSDirectionalRectEdge.top, edges?.top), (.bottom, edges?.bottom)] {
+                    let scroll = id.flatMap { presenter.views[$0]?.scrollView }
+                    if holder.contentScrollView(for: edge) !== scroll {
+                        holder.setContentScrollView(scroll, for: edge)
+                        changed = true
                     }
                 }
             }
-            return
         }
-        syncSafeAreas()
-        var now: [UInt32: UIScrollView] = [:]
-        for route in presenter.navigation.routeSurfaces.values where !RouteGeometry.insetsNoTop(route.node) {
-            for node in scrollers(in: route.node, top: true) + scrollers(in: route.node, top: false) {
-                now[node.id] = node.scrollView
-            }
-        }
-        let previous = insetScrollers
-        insetScrollers = now
-        for (id, scroll) in previous where now[id] !== scroll {
-            let node = presenter.views[id]
-            if hiddenPanes.contains(id), let node {
-                // A position carried from another scroll view gives way to a scroll under way, as `applyPendingScroll` has it
-                let carried = node.extras?.pendingScrollTransfer == true && node.scrollUnderWay(scroll) ? nil : node.pendingScrollTop
-                let top = carried.map { CGFloat($0) } ?? (scroll.contentOffset.y + node.scrollTopInset(scroll))
-                node.hiddenScroll = CGPoint(x: scroll.contentOffset.x + node.scrollLeftInset(scroll), y: top)
-            }
-            if scroll.writerHolds { continue }
-            if let node, presenter.navigation.routeSurfaces.values.contains(where: { $0.collapseScroll === node || $0.edgeScroll === node }) { continue }
-            if let node {
-                node.keepingScrollTop(of: scroll) { scroll.contentInsetAdjustmentBehavior = .never; node.scrollOrigin = 0 }
-            } else {
-                let top = scroll.contentOffset.y + scroll.adjustedContentInset.top
-                scroll.contentInsetAdjustmentBehavior = .never
-                scroll.contentOffset.y = top
-            }
-        }
-        for (id, scroll) in now where !scroll.writerHolds {
-            guard let node = presenter.views[id] else { continue }
-            // UIKit keeps CSS `scrollTop` across the inset changes measured under its adjustment, but keeps the offset across
-            // a change of the behavior itself: Exact keeps what D14 keeps across that one, as on leaving
-            if scroll.contentInsetAdjustmentBehavior != .automatic {
-                node.keepingScrollTop(of: scroll) { scroll.contentInsetAdjustmentBehavior = .automatic }
-            }
-        }
-        for entry in entries.values {
-            for holder in entry.holders {
-                let scroll = now[holder.node.id]
-                if holder.contentScrollView(for: .top) !== scroll || holder.contentScrollView(for: .bottom) !== scroll {
-                    holder.setContentScrollView(scroll, for: .all)
-                }
-            }
-        }
+        if changed { NodeView.scrollLayoutEpoch &+= 1 }
+        return changed
     }
 
     /// Move each arrangement under the controller that holds its node now. A route adopts its
     /// content after the arrangement is made, and UIKit gives a child controller's view the safe
     /// area of its parent's, so an arrangement left under the root misses the route's bars.
-    private func adoptOwners() {
+    @discardableResult
+    private func adoptOwners() -> Bool {
+        var moved = false
         for entry in entries.values {
             guard let owner = ViewPresentation.controllers(for: entry.node, layout: true).first, entry.controller.parent !== owner else { continue }
             entry.controller.willMove(toParent: nil)
             entry.controller.removeFromParent()
             owner.addChild(entry.controller)
             entry.controller.didMove(toParent: owner)
+            moved = true
         }
-    }
-
-    /// Forward the enclosing bars where nested UIKit containment omits their safe area. UIKit
-    /// hands a route's own child its bars, a layout after the route gains them, so forwarding
-    /// them there would give its panes the bars twice for that frame.
-    private func syncSafeAreas() {
-        for entry in entries.values {
-            guard let route = route(of: entry.node), let window = route.surface.window else { continue }
-            // Exact's part, on each pane's ledger, what an app set there staying (LLP 1123 D11)
-            let id = { (holder: ArrangementPaneController) in ContributionsIOS.Identity(node: holder.node.id, operation: .containerClearance) }
-            if entry.controller.parent === route {
-                for holder in entry.holders { ContributionsIOS.existing(on: holder)?.write(id(holder), .zero) }
-                continue
-            }
-            for holder in entry.holders where holder.view.window === window {
-                let frame = holder.view.convert(holder.view.bounds, to: route.surface)
-                let room = route.surface.bounds.inset(by: route.surface.safeAreaInsets)
-                let expected = UIEdgeInsets(top: max(0, min(frame.height, room.minY - frame.minY)), left: 0,
-                                           bottom: max(0, min(frame.height, frame.maxY - room.maxY)), right: 0)
-                // What Exact's part did to the pane's safe area, as measured, which UIKit's floor can hold
-                let actual = holder.view.safeAreaInsets, extra = ContributionsIOS.existing(on: holder)?.effect(of: id(holder)) ?? .zero
-                let needed = UIEdgeInsets(top: max(0, expected.top - max(0, actual.top - extra.top)), left: 0,
-                                         bottom: max(0, expected.bottom - max(0, actual.bottom - extra.bottom)), right: 0)
-                ContributionsIOS.of(holder).write(id(holder), needed)
-            }
-        }
+        return moved
     }
 
     /// Native-hidden panes take no room in the authored edge chain.
@@ -685,17 +558,16 @@ package final class ArrangementHost {
 
     package var blocks: [UInt32: (block: HostBlock, placement: BlockPlacement?)] {
         var out: [UInt32: (block: HostBlock, placement: BlockPlacement?)] = [:]
-        let ownerLayout = presenter.session?.ownerLayout == true
         for entry in entries.values {
             for holder in entry.holders {
                 // UIKit can lay a holder out before its pane moves into it (`sync`). Its block is told once the pane is
                 // in it, so that D14's writer finds the holder, the owner the kernel lays the pane out in, above the
                 // pane's scrollers: told earlier, it measured them in the route's view, and nothing wrote them again
-                guard !ownerLayout || holder.node.superview === holder.view else { continue }
+                guard holder.node.superview === holder.view else { continue }
                 let bounds = entry.isHidden(holder) ? CGRect.zero : holder.view.bounds
                 // In the coordinates of a reached box, whose origin is its border box's, so a pane can start above
                 // or left of it; else in its container's, which carry the offset of a box that scrolls
-                let rect = bounds.isEmpty ? CGRect.zero : holder.view.convert(bounds, to: ownerLayout && entry.node.scrollView == nil && entry.node.reach != .zero ? entry.node : entry.node.container)
+                let rect = bounds.isEmpty ? CGRect.zero : holder.view.convert(bounds, to: entry.node.scrollView == nil && entry.node.reach != .zero ? entry.node : entry.node.container)
                 out[holder.node.id] = (.size(bounds.size), BlockPlacement(rect: rect, within: entry.node.id, contentOffset: nil))
             }
         }
@@ -715,7 +587,7 @@ package final class ArrangementHost {
     func reset() {
         let hadHidden = !hidden.isEmpty || !liveHidden.isEmpty
         for entry in entries.values { retire(entry) }
-        entries = [:]; paneHolders = [:]; requests = [:]; authored = [:]; refusals = [:]; children = [:]; hidden = []; liveHidden = []; reaches = [:]; insets = LocalInsetsReport()
+        entries = [:]; paneHolders = [:]; requests = [:]; authored = [:]; refusals = [:]; children = [:]; hidden = []; liveHidden = []
         if hadHidden { NodeView.scrollLayoutEpoch &+= 1 }
         syncInsets()
         if hadHidden { presenter.session?.rasters?.destinationsChanged() }

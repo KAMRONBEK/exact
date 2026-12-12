@@ -65,7 +65,6 @@ final class StickyBarIOSTests: XCTestCase {
         let list = try node("list")
         let sv = try XCTUnwrap(list.scrollView, "the list is a UIScrollView")
         let nav = try XCTUnwrap(session.presenter.navigationHost.primaryNavigation)
-        XCTAssertTrue(session.presenter.navigationHost.insetByUIKit(list), "UIKit insets the scroller under its bar")
         sv.contentOffset.y = y - list.scrollTopInset(sv)
         RunLoop.main.run(until: Date().addingTimeInterval(0.5))
         XCTAssertEqual(sv.contentOffset.y + list.scrollTopInset(sv), y, accuracy: 0.5, "scrollTop")

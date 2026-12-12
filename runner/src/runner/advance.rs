@@ -16,6 +16,19 @@ pub(in crate::runner) mod stream_fixtures;
 pub enum NativeNavigation {
     /// Forward to the nearest location Back left.
     Forward(ViewId),
+    /// System Back from a visit (or current top when `from` is `None`) to the
+    /// visit beneath it (or `to` when jumping back through history), delivered
+    /// to `root`'s `navigate` handler or committed directly when `root` has none.
+    Back {
+        /// The navigation root that can receive `navigate`.
+        root: ViewId,
+        /// The visit being popped from (or sheet being dismissed); `None` uses the selected top.
+        from: Option<u64>,
+        /// The destination visit on the same stack; `None` uses the visit beneath `from`.
+        to: Option<u64>,
+        /// Whether this delivery belongs to a person's act.
+        acted: bool,
+    },
     /// Android Back from another declared tab's root to the first declared tab.
     BackToFirstTab {
         /// The navigation root that can receive `navigate`.
@@ -34,6 +47,8 @@ pub enum DueMode {
     /// Only due queue `next` turns and the `then` actions required to unblock
     /// a waiting queue send — no unrelated actions, timers or announced sources.
     Queues,
+    /// Also release live answer timers due at the current clock.
+    Data,
 }
 
 /// A timer or collection-feedback commit and the runner clock it happened at.
@@ -64,8 +79,39 @@ pub struct Advanced {
     /// before it advances again.
     pub stopped_on_request: bool,
     /// Apply this batch before continuing: a keyed change action needs
-    /// the preceding host layout and commands to be visible.
+    /// the preceding host layout and commands to be visible, or a commit
+    /// removed the watched focused role member.
     pub needs_apply: bool,
+}
+
+impl Advanced {
+    fn yielded(receipts: Vec<Timed>, now_ms: f64, stopped_on_request: bool) -> Self {
+        Self {
+            receipts,
+            now_ms,
+            error: None,
+            stopped_on_request,
+            needs_apply: true,
+        }
+    }
+
+    fn stopped(receipts: Vec<Timed>, now_ms: f64, error: Option<RunnerError>) -> Self {
+        Self {
+            receipts,
+            now_ms,
+            error,
+            stopped_on_request: false,
+            needs_apply: false,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct FocusMark {
+    removed: bool,
+    autofocus: bool,
+    fragment: bool,
+    commands: usize,
 }
 
 /// How the runner's clock moves: whether the host presents frames, and the
@@ -106,10 +152,19 @@ pub(super) struct Clock {
     stream_fixture_failures: Vec<(String, Option<String>, String, bool, bool)>,
     /// Inputs waiting on the work due by their arrival (`inputs.rs`)
     held: std::collections::VecDeque<inputs::Held>,
-    /// Monotonic id for held inputs so an arriving `contextmenu` knows its own dispatch.
+    fire_budget: Option<usize>,
+    /// Monotonic id for held inputs so an arriving event knows its own dispatch.
     pub(super) next_held_seq: u64,
-    /// Whether the arriving `contextmenu` dispatch prevented its default (`None` when queued or not `contextmenu`).
-    pub(super) contextmenu_prevented: std::cell::Cell<Option<bool>>,
+    /// Whether the arriving `contextmenu` or `cancel` dispatch prevented its default (`None` when
+    /// queued, refused or another event).
+    pub(super) arrival_prevented: std::cell::Cell<Option<bool>>,
+    /// The Back or Forward the event being dispatched answers
+    /// (`Event::Traversal`), which its own action takes (LLP 1038 §3, a
+    /// traversal's `go`)
+    pub(super) traversal: Option<exact_route::Traversal>,
+    /// The Back or Forward delivery whose event is being dispatched, whose
+    /// commits' router changes say so (`RouterChange::delivery`)
+    pub(super) delivery: Option<u64>,
     /// Work that fell due is running, not an input's own action
     /// (`RouterChange::due`)
     pub(super) due: bool,
@@ -186,6 +241,7 @@ impl<D: DataSource> Runner<D> {
         self.clock.admission = None;
         self.clock.frame_turn = None;
         self.clock.sample = sample;
+        self.announced.read_live(None);
     }
 
     /// Whether a host's live clock owns the runner's (none is a seek clock).
@@ -194,12 +250,26 @@ impl<D: DataSource> Runner<D> {
     }
 
     /// On a live clock, move the clock to a fresh sample; a sample that is no
-    /// clock time (not finite, or past [`MAX_CLOCK_MS`]) moves nothing.
+    /// clock time (not finite, or past [`MAX_CLOCK_MS`]) moves nothing. What
+    /// waits announced arrived by then (`AnnouncedQueue::receive`). The
+    /// host's clock is read on this thread only, so an arrival on another is
+    /// dated from this reading (`AnnouncedQueue::read_live`).
     pub(super) fn sample(&mut self) {
         if let Some(t) = self.clock.sample.as_mut().map(|sample| sample()) {
             if t.is_finite() && t <= MAX_CLOCK_MS {
                 self.now_ms = self.now_ms.max(t);
             }
+            self.announced.receive(self.now_ms);
+            self.announced.read_live(Some(self.now_ms));
+        }
+    }
+
+    /// Before a seek clock moves: what waits announced was received now
+    /// (`AnnouncedQueue::receive`). A live clock dates it at its next
+    /// sample.
+    pub(super) fn receive_announced(&self) {
+        if !self.clock_live() {
+            self.announced.receive(self.now_ms);
         }
     }
 
@@ -224,11 +294,19 @@ impl<D: DataSource> Runner<D> {
     /// Run an input or a reply that arrives now: what its commits arm takes
     /// its arrival's place (D2), and its handler's arguments observe it.
     pub(super) fn arrived<T>(&mut self, run: impl FnOnce(&mut Self) -> T) -> T {
-        self.start_commit();
-        let arrived = std::mem::replace(&mut self.clock.arrived, true);
+        let prev = self.begin_arrived();
         let result = run(self);
-        self.clock.arrived = arrived;
+        self.end_arrived(prev);
         result
+    }
+
+    pub(super) fn begin_arrived(&mut self) -> bool {
+        self.start_commit();
+        std::mem::replace(&mut self.clock.arrived, true)
+    }
+
+    pub(super) fn end_arrived(&mut self, prev: bool) {
+        self.clock.arrived = prev;
     }
 
     /// Whether the host presents frames (LLP 1073 D4): while it does, frame
@@ -257,9 +335,14 @@ impl<D: DataSource> Runner<D> {
         let mut a = self.advance_timed(cutoff);
         self.clock.presenting = presenting;
         // After a refused `next`, the frame still fires its tasks and
-        // reports the refusal. A stalled `next` waits for a later wake
-        // (LLP 1092 D3).
+        // reports the refusal unless receipts already made a change action due
+        // (which must see those receipts applied first). A stalled `next`
+        // waits for a later wake (LLP 1092 D3).
         let next_refused = std::mem::take(&mut self.queues.stopped_on_next);
+        if next_refused && !a.receipts.is_empty() && self.change_due_by(cutoff) {
+            a.needs_apply = true;
+            return a;
+        }
         if a.needs_apply || (a.error.is_some() && !next_refused) || !self.wants_frames() {
             return a;
         }
@@ -268,11 +351,12 @@ impl<D: DataSource> Runner<D> {
         a.receipts.extend(tail.receipts);
         a.error = a.error.or(tail.error);
         a.now_ms = tail.now_ms;
+        a.needs_apply = tail.needs_apply;
         a
     }
 
     /// Run only the frame tasks, after a host has applied an admission turn.
-    pub fn frame_tasks(&mut self, now_ms: f64) -> Advanced {
+    pub(super) fn frame_tasks(&mut self, now_ms: f64) -> Advanced {
         self.frame_tasks_with_limit(now_ms, TIMER_FIRE_LIMIT)
     }
 
@@ -281,6 +365,8 @@ impl<D: DataSource> Runner<D> {
     pub fn complete_frame_tasks(&mut self, now_ms: f64) -> Advanced {
         let mut result = self.frame_tasks(now_ms);
         while self.clock.frame_turn.is_some()
+            && !result.needs_apply
+            && !matches!(result.error, Some(RunnerError::TimerFireLimit { .. }))
             && !self.poisoned
             && now_ms.is_finite()
             && now_ms <= MAX_CLOCK_MS
@@ -289,11 +375,13 @@ impl<D: DataSource> Runner<D> {
             result.receipts.extend(tail.receipts);
             result.now_ms = tail.now_ms;
             result.error = result.error.or(tail.error);
+            result.needs_apply = tail.needs_apply;
         }
         result
     }
 
     fn frame_tasks_with_limit(&mut self, now_ms: f64, limit: usize) -> Advanced {
+        self.receive_announced();
         let mut a = Advanced {
             receipts: Vec::new(),
             now_ms: self.now_ms,
@@ -331,30 +419,28 @@ impl<D: DataSource> Runner<D> {
             armed.sort_by_key(|(i, _)| (self.timers[*i].site, self.timers[*i].instance));
             self.clock.frame_turn = Some((now_ms, armed.into()));
         }
-        while self
+        let mark = self.focus_yield_mark();
+        let mut fires = 0;
+        while let Some((i, owner)) = self
             .clock
             .frame_turn
             .as_ref()
-            .is_some_and(|(_, pending)| !pending.is_empty())
+            .and_then(|(_, pending)| pending.front())
         {
-            if a.receipts.len() == limit {
-                a.error = Some(RunnerError::TimerFireLimit {
-                    limit: TIMER_FIRE_LIMIT,
-                });
-                a.now_ms = self.now_ms;
-                return a;
+            if self.focus_yield(mark) {
+                return Advanced::yielded(a.receipts, self.now_ms, false);
             }
-            let (i, owner) = self
-                .clock
-                .frame_turn
-                .as_mut()
-                .unwrap()
-                .1
-                .pop_front()
-                .unwrap();
-            if !self.timers[i].armed || !owned_tasks::same_owner(&self.timers[i].owner, &owner) {
+            let i = *i;
+            let armed =
+                self.timers[i].armed && owned_tasks::same_owner(&self.timers[i].owner, owner);
+            if armed && (fires >= limit || !self.allow_fire(fires)) {
+                return self.fire_limit(a.receipts);
+            }
+            self.clock.frame_turn.as_mut().unwrap().1.pop_front();
+            if !armed {
                 continue;
             }
+            fires += 1;
             self.timers[i].base = at;
             self.timers[i].k = 1;
             self.timers[i].next_ms = super::virtual_frame(at, 1);
@@ -404,27 +490,7 @@ impl<D: DataSource> Runner<D> {
     /// a wall-clock host runs them at once by itself (`timer_due_ms`).
     /// trivia F3, kanban F19.
     pub fn land_then(&mut self) -> Advanced {
-        let (applied, error) = self.apply_announced_sources();
-        let at_ms = self.now_ms;
-        let mut receipts: Vec<Timed> = applied
-            .into_iter()
-            .map(|receipt| Timed { at_ms, receipt })
-            .collect();
-        if let Some(error) = error {
-            return Advanced {
-                receipts,
-                now_ms: self.now_ms,
-                error: Some(error),
-                stopped_on_request: false,
-                needs_apply: false,
-            };
-        }
-        let mut a = self.advance_within(self.now_ms, false, false);
-        if !receipts.is_empty() {
-            receipts.append(&mut a.receipts);
-            a.receipts = receipts;
-        }
-        a
+        self.advance_within(self.now_ms, false, false)
     }
 
     /// Run due work selected by `mode` with the clock unmoved.
@@ -436,15 +502,25 @@ impl<D: DataSource> Runner<D> {
     /// - [`DueMode::Queues`]: only due queue `next` turns and the `then` actions
     ///   required to unblock a waiting queue send (LLP 1092 D3), even on a
     ///   frozen clock, without running unrelated actions or timers.
+    /// - [`DueMode::Data`]: [`Runner::land_then`] and any answer timers already due.
+    ///   Land the released continuations before calling again.
     pub fn land_due(&mut self, mode: DueMode) -> Advanced {
         match mode {
             DueMode::First => self.land_due_first(),
             DueMode::Queues => self.land_due_queues(),
+            DueMode::Data => {
+                let mut a = self.land_then();
+                if a.error.is_none() && !a.needs_apply && self.answer_timer_due_now() {
+                    a.stopped_on_request = self.release_data_timers(self.now_ms);
+                }
+                a
+            }
         }
     }
 
     fn land_due_first(&mut self) -> Advanced {
         let answer_due = self.audio_due()[2];
+        // A change action runs no earlier than the clock, as `timer_due_ms` counts it
         let then = self
             .then_due
             .iter()
@@ -453,35 +529,21 @@ impl<D: DataSource> Runner<D> {
             .chain(self.queues.next_due.iter().copied())
             .chain([answer_due])
             .chain(
-                self.timers
-                    .iter()
-                    .enumerate()
-                    .filter(|(i, _)| self.timer_row(*i).change)
-                    .map(|(_, t)| t.next_ms),
+                (0..self.timers.len())
+                    .filter(|&i| self.timer_row(i).change)
+                    .map(|i| self.timer_execution(i)),
             )
             .filter(|ms| ms.is_finite())
             .reduce(f64::min);
         if then.is_none() || then != self.timer_due_ms() {
-            return Advanced {
-                receipts: Vec::new(),
-                now_ms: self.now_ms,
-                error: None,
-                stopped_on_request: false,
-                needs_apply: false,
-            };
+            return Advanced::stopped(Vec::new(), self.now_ms, None);
         }
         self.land_then()
     }
 
     fn land_due_queues(&mut self) -> Advanced {
         if self.poisoned {
-            return Advanced {
-                receipts: Vec::new(),
-                now_ms: self.now_ms,
-                error: Some(RunnerError::Poisoned),
-                stopped_on_request: false,
-                needs_apply: false,
-            };
+            return Advanced::stopped(Vec::new(), self.now_ms, Some(RunnerError::Poisoned));
         }
         let outer = std::mem::replace(&mut self.clock.due, true);
         let result = self.run_due_queues();
@@ -490,6 +552,7 @@ impl<D: DataSource> Runner<D> {
     }
 
     fn run_due_queues(&mut self) -> Advanced {
+        self.receive_announced();
         let mut receipts = Vec::new();
         self.queues.stopped_on_next = false;
         loop {
@@ -516,15 +579,7 @@ impl<D: DataSource> Runner<D> {
             let then = then.filter(|_| next.is_none());
             if let Some((m, at)) = next {
                 if receipts.len() == TIMER_FIRE_LIMIT {
-                    return Advanced {
-                        receipts,
-                        now_ms: self.now_ms,
-                        error: Some(RunnerError::TimerFireLimit {
-                            limit: TIMER_FIRE_LIMIT,
-                        }),
-                        stopped_on_request: false,
-                        needs_apply: false,
-                    };
+                    return self.fire_limit(receipts);
                 }
                 if let Some(stopped) = self.advance_next(m, at, &mut receipts) {
                     return stopped;
@@ -533,15 +588,7 @@ impl<D: DataSource> Runner<D> {
             }
             if let Some((m, at)) = then {
                 if receipts.len() == TIMER_FIRE_LIMIT {
-                    return Advanced {
-                        receipts,
-                        now_ms: self.now_ms,
-                        error: Some(RunnerError::TimerFireLimit {
-                            limit: TIMER_FIRE_LIMIT,
-                        }),
-                        stopped_on_request: false,
-                        needs_apply: false,
-                    };
+                    return self.fire_limit(receipts);
                 }
                 self.now_ms = self.now_ms.max(at);
                 let armed = self.then_due[m].take().expect("a due then is armed");
@@ -571,13 +618,7 @@ impl<D: DataSource> Runner<D> {
                         );
                         let failed = Err(e);
                         self.log_outcome(&what, &failed, was_poisoned);
-                        return Advanced {
-                            receipts,
-                            now_ms: self.now_ms,
-                            error: failed.err(),
-                            stopped_on_request: false,
-                            needs_apply: false,
-                        };
+                        return Advanced::stopped(receipts, self.now_ms, failed.err());
                     }
                 }
                 continue;
@@ -591,13 +632,7 @@ impl<D: DataSource> Runner<D> {
             );
             self.log(line);
         }
-        Advanced {
-            receipts,
-            now_ms: self.now_ms,
-            error: None,
-            stopped_on_request: false,
-            needs_apply: false,
-        }
+        Advanced::stopped(receipts, self.now_ms, None)
     }
 
     /// Run `m`'s `next` due at `at`. Add its receipt to `receipts`, or add
@@ -615,13 +650,11 @@ impl<D: DataSource> Runner<D> {
         }
         let error = result.err()?;
         self.queues.stopped_on_next = true;
-        Some(Advanced {
-            receipts: std::mem::take(receipts),
-            now_ms: self.now_ms,
-            error: Some(error),
-            stopped_on_request: false,
-            needs_apply: false,
-        })
+        Some(Advanced::stopped(
+            std::mem::take(receipts),
+            self.now_ms,
+            Some(error),
+        ))
     }
 
     fn seek_cutoff(&self, now_ms: f64) -> f64 {
@@ -637,30 +670,84 @@ impl<D: DataSource> Runner<D> {
     /// before it, and what the wakes can deliver is delivered after. No
     /// timer fires while a wake runs unseen.
     fn advance_within(&mut self, now_ms: f64, until_request: bool, timers: bool) -> Advanced {
-        self.clock.contextmenu_prevented.set(None);
-        if self.clock.held.is_empty() {
-            return self.advance_due(now_ms, until_request, timers, true);
+        self.advance_within_with(now_ms, until_request, timers, false)
+    }
+
+    fn advance_within_with(
+        &mut self,
+        now_ms: f64,
+        until_request: bool,
+        timers: bool,
+        had_receipts: bool,
+    ) -> Advanced {
+        self.clock.arrival_prevented.set(None);
+        let mut sources = Vec::new();
+        if !self.poisoned
+            && self.announced.has_source()
+            && now_ms.is_finite()
+            && (now_ms >= self.now_ms || self.clock.sample.is_some())
+            && now_ms <= MAX_CLOCK_MS
+        {
+            let mark = self.focus_yield_mark();
+            let (applied, error, stopped_on_request) =
+                self.apply_announced_sources_within(until_request);
+            let at_ms = self.now_ms;
+            sources = applied
+                .into_iter()
+                .map(|receipt| Timed { at_ms, receipt })
+                .collect();
+            let needs_apply = error.is_none()
+                && (((had_receipts || !sources.is_empty()) && self.change_due_by(now_ms))
+                    || self.focus_yield(mark));
+            if error.is_some() || stopped_on_request || needs_apply {
+                return Advanced {
+                    receipts: sources,
+                    now_ms: self.now_ms,
+                    error,
+                    stopped_on_request,
+                    needs_apply,
+                };
+            }
         }
-        let mut a = self.run_held(now_ms, until_request, timers, None);
-        if a.error.is_some() || a.stopped_on_request || a.needs_apply {
-            return a;
+        let prior = had_receipts || !sources.is_empty();
+        let mut a = if self.clock.held.is_empty() {
+            self.advance_due(now_ms, until_request, timers, true, prior)
+        } else {
+            let mark = self.focus_yield_mark();
+            let mut a = self.run_held(now_ms, until_request, timers, None, prior);
+            if a.error.is_none() && !a.stopped_on_request && !a.needs_apply {
+                // An input's receipt is applied before a change action it made due
+                // or when it removed watched focus or issued a focus command.
+                if ((prior || !a.receipts.is_empty()) && self.change_due_by(now_ms))
+                    || self.focus_yield(mark)
+                {
+                    a.needs_apply = true;
+                } else {
+                    let rest = self.advance_due(
+                        now_ms,
+                        until_request,
+                        timers,
+                        true,
+                        prior || !a.receipts.is_empty(),
+                    );
+                    a.receipts.extend(rest.receipts);
+                    a.now_ms = rest.now_ms;
+                    a.error = rest.error;
+                    a.stopped_on_request = rest.stopped_on_request;
+                    a.needs_apply = rest.needs_apply;
+                }
+            }
+            a
+        };
+        if !sources.is_empty() {
+            sources.append(&mut a.receipts);
+            a.receipts = sources;
         }
-        // An input's receipt is applied before a change action it made due.
-        if !a.receipts.is_empty() && self.change_due_by(now_ms) {
-            a.needs_apply = true;
-            return a;
-        }
-        let rest = self.advance_due(now_ms, until_request, timers, true);
-        a.receipts.extend(rest.receipts);
-        a.now_ms = rest.now_ms;
-        a.error = rest.error;
-        a.stopped_on_request = rest.stopped_on_request;
-        a.needs_apply = rest.needs_apply;
         a
     }
 
     /// Whether a change action is due by `now_ms`.
-    fn change_due_by(&self, now_ms: f64) -> bool {
+    pub(super) fn change_due_by(&self, now_ms: f64) -> bool {
         (self.timers.iter().enumerate())
             .any(|(i, t)| self.timer_row(i).change && t.next_ms <= now_ms)
     }
@@ -675,9 +762,10 @@ impl<D: DataSource> Runner<D> {
         until_request: bool,
         timers: bool,
         inputs: bool,
+        had_receipts: bool,
     ) -> Advanced {
         let outer = std::mem::replace(&mut self.clock.due, true);
-        let a = self.run_due(now_ms, until_request, timers, inputs);
+        let a = self.run_due(now_ms, until_request, timers, inputs, had_receipts);
         self.clock.due = outer;
         a
     }
@@ -688,53 +776,60 @@ impl<D: DataSource> Runner<D> {
         until_request: bool,
         timers: bool,
         inputs: bool,
+        had_receipts: bool,
     ) -> Advanced {
         if self.poisoned {
-            return Advanced {
-                receipts: Vec::new(),
-                now_ms: self.now_ms,
-                error: Some(RunnerError::Poisoned),
-                stopped_on_request: false,
-                needs_apply: false,
-            };
+            return Advanced::stopped(Vec::new(), self.now_ms, Some(RunnerError::Poisoned));
         }
         let unseen = self.invocation_stops_timers();
         let deadline = self
             .wake_deadline()
             .filter(|d| now_ms.is_finite() && *d <= now_ms);
         let Some(deadline) = deadline else {
-            let mut a = self.advance_steps(now_ms, until_request, timers && !unseen);
+            let mut a = self.advance_steps(now_ms, until_request, timers && !unseen, had_receipts);
             if a.error.is_none() && !a.stopped_on_request && !a.needs_apply {
                 let at_ms = self.now_ms;
+                let mark = self.focus_yield_mark();
                 let (woke, error) = self.step_invocations();
+                a.needs_apply = self.focus_yield(mark);
                 a.receipts
                     .extend(woke.into_iter().map(|receipt| Timed { at_ms, receipt }));
+                // The wakes and calls read a live clock again: report where they left it.
+                a.now_ms = self.now_ms;
                 a.error = error;
             }
             return a;
         };
-        let mut a = self.advance_steps(deadline.max(self.now_ms), until_request, timers && !unseen);
+        let mut a = self.advance_steps(
+            deadline.max(self.now_ms),
+            until_request,
+            timers && !unseen,
+            had_receipts,
+        );
         if a.error.is_some() || a.stopped_on_request || a.needs_apply {
             return a;
         }
+        let mark = self.focus_yield_mark();
         let at_ms = self.now_ms;
         let (expired, error) = self.expire_wake();
         a.receipts
             .extend(expired.into_iter().map(|receipt| Timed { at_ms, receipt }));
+        a.now_ms = self.now_ms;
         if error.is_some() {
             a.error = error;
             return a;
         }
-        if !a.receipts.is_empty() && self.change_due_by(now_ms) {
+        let carried = had_receipts || !a.receipts.is_empty();
+        if (carried && self.change_due_by(now_ms)) || self.focus_yield(mark) {
             a.needs_apply = true;
             return a;
         }
         // Run what falls due after the expiry, and the held inputs only when
         // they are this call's: the loop servicing one runs them after it
         let rest = if inputs {
-            self.advance_within(now_ms, until_request, timers)
+            self.advance_within_with(now_ms, until_request, timers, carried)
         } else {
-            self.run_due(now_ms, until_request, timers, false)
+            self.run_due(now_ms, until_request, timers, false, carried)
         };
         a.receipts.extend(rest.receipts);
         a.now_ms = rest.now_ms;
@@ -744,7 +839,14 @@ impl<D: DataSource> Runner<D> {
         a
     }
 
-    fn advance_steps(&mut self, now_ms: f64, until_request: bool, timers: bool) -> Advanced {
+    fn advance_steps(
+        &mut self,
+        now_ms: f64,
+        until_request: bool,
+        timers: bool,
+        had_receipts: bool,
+    ) -> Advanced {
+        self.receive_announced();
         let live = self.clock.sample.is_some();
         // A host that presents frames fires frame tasks at `frame`; else
         // their virtual frames are timers (LLP 1073 D3).
@@ -753,33 +855,15 @@ impl<D: DataSource> Runner<D> {
         // Timer firings that committed nothing: they count toward the limit.
         let mut idle = 0;
         if !now_ms.is_finite() {
-            return Advanced {
-                receipts,
-                now_ms: self.now_ms,
-                error: Some(RunnerError::NonFiniteClock),
-                stopped_on_request: false,
-                needs_apply: false,
-            };
+            return Advanced::stopped(receipts, self.now_ms, Some(RunnerError::NonFiniteClock));
         }
         // A live clock's cutoff may be behind what its last callback
         // observed: the work due by the cutoff still runs (D2).
         if now_ms < self.now_ms && !live {
-            return Advanced {
-                receipts,
-                now_ms: self.now_ms,
-                error: None,
-                stopped_on_request: false,
-                needs_apply: false,
-            };
+            return Advanced::stopped(receipts, self.now_ms, None);
         }
         if now_ms > MAX_CLOCK_MS {
-            return Advanced {
-                receipts,
-                now_ms: self.now_ms,
-                error: Some(RunnerError::ClockOutOfRange),
-                stopped_on_request: false,
-                needs_apply: false,
-            };
+            return Advanced::stopped(receipts, self.now_ms, Some(RunnerError::ClockOutOfRange));
         }
         let mut landed = now_ms;
         let mut stopped_on_request = false;
@@ -793,8 +877,30 @@ impl<D: DataSource> Runner<D> {
         if before.is_some() && before != self.trace_configuration() {
             self.clock.untraced_change = true;
         }
+        // The settlement a refused commit's kept writes owe their readers,
+        // before anything else: a browser commits after a write it makes
+        // outside every commit (`module_work.rs`).
+        let ticket = self.next_ticket;
+        match self.ask_owed_readers() {
+            Some(Ok(receipt)) => {
+                receipts.push(Timed {
+                    at_ms: self.now_ms,
+                    receipt,
+                });
+                if until_request && self.next_ticket != ticket {
+                    landed = self.now_ms;
+                    stopped_on_request = true;
+                }
+            }
+            Some(Err(e)) => return Advanced::stopped(receipts, self.now_ms, Some(e)),
+            None => {}
+        }
         let mut work_spent = None;
-        loop {
+        let mark = self.focus_yield_mark();
+        while !stopped_on_request {
+            if self.focus_yield(mark) {
+                return Advanced::yielded(receipts, self.now_ms, false);
+            }
             let modules = self.seams.modules;
             let show = modules.next_list_show(self).filter(|at| *at <= now_ms);
             // Finish what is already due through the presentation instant before its handler runs.
@@ -829,9 +935,8 @@ impl<D: DataSource> Runner<D> {
             let wake =
                 Some(self.seek_cutoff(self.audio_due()[0])).filter(|at| timers && *at <= now_ms);
             let before_wake = |at: f64| wake.is_none_or(|w| at <= w);
-            // An answer's own timer (`data_timers.rs`) and parked stream fixture rows
-            // (`stream_fixtures.rs`): what is due before them goes first, and so does
-            // what is due with them; nothing later does, so the clock never goes back.
+            // Answer timers and parked fixture rows follow earlier work and
+            // ties. A live clock may have sampled past their deadlines.
             let data_at = self
                 .data_timer_due_ms()
                 .map(|at| self.seek_cutoff(at))
@@ -924,16 +1029,8 @@ impl<D: DataSource> Runner<D> {
                 continue;
             }
             if let Some(at) = answer {
-                if receipts.len() == TIMER_FIRE_LIMIT {
-                    return Advanced {
-                        receipts,
-                        now_ms: self.now_ms,
-                        error: Some(RunnerError::TimerFireLimit {
-                            limit: TIMER_FIRE_LIMIT,
-                        }),
-                        stopped_on_request: false,
-                        needs_apply: false,
-                    };
+                if !self.allow_fire(receipts.len() + idle) {
+                    return self.fire_limit(receipts);
                 }
                 self.now_ms = self.now_ms.max(at);
                 let ticket = self.next_ticket;
@@ -945,15 +1042,7 @@ impl<D: DataSource> Runner<D> {
                         at_ms: self.now_ms,
                         receipt,
                     }),
-                    Err(e) => {
-                        return Advanced {
-                            receipts,
-                            now_ms: self.now_ms,
-                            error: Some(e),
-                            stopped_on_request: false,
-                            needs_apply: false,
-                        }
-                    }
+                    Err(e) => return Advanced::stopped(receipts, self.now_ms, Some(e)),
                 }
                 if until_request && self.next_ticket != ticket {
                     landed = self.now_ms;
@@ -963,16 +1052,8 @@ impl<D: DataSource> Runner<D> {
                 continue;
             }
             if let Some((m, at)) = next {
-                if receipts.len() == TIMER_FIRE_LIMIT {
-                    return Advanced {
-                        receipts,
-                        now_ms: self.now_ms,
-                        error: Some(RunnerError::TimerFireLimit {
-                            limit: TIMER_FIRE_LIMIT,
-                        }),
-                        stopped_on_request: false,
-                        needs_apply: false,
-                    };
+                if !self.allow_fire(receipts.len() + idle) {
+                    return self.fire_limit(receipts);
                 }
                 let ticket = self.next_ticket;
                 let refused = self.advance_next(m, at, &mut receipts);
@@ -989,16 +1070,8 @@ impl<D: DataSource> Runner<D> {
                 continue;
             }
             if let Some((m, at)) = then {
-                if receipts.len() == TIMER_FIRE_LIMIT {
-                    return Advanced {
-                        receipts,
-                        now_ms: self.now_ms,
-                        error: Some(RunnerError::TimerFireLimit {
-                            limit: TIMER_FIRE_LIMIT,
-                        }),
-                        stopped_on_request: false,
-                        needs_apply: false,
-                    };
+                if !self.allow_fire(receipts.len() + idle) {
+                    return self.fire_limit(receipts);
                 }
                 self.now_ms = self.now_ms.max(at);
                 let armed = self.then_due[m].take().expect("a due then is armed");
@@ -1033,13 +1106,7 @@ impl<D: DataSource> Runner<D> {
                         );
                         let failed = Err(e);
                         self.log_outcome(&what, &failed, was_poisoned);
-                        return Advanced {
-                            receipts,
-                            now_ms: self.now_ms,
-                            error: failed.err(),
-                            stopped_on_request: false,
-                            needs_apply: false,
-                        };
+                        return Advanced::stopped(receipts, self.now_ms, failed.err());
                     }
                 }
                 if until_request && self.next_ticket != ticket {
@@ -1065,31 +1132,15 @@ impl<D: DataSource> Runner<D> {
                         at_ms: self.now_ms,
                         receipt,
                     }),
-                    Err(e) => {
-                        return Advanced {
-                            receipts,
-                            now_ms: self.now_ms,
-                            error: Some(e),
-                            stopped_on_request: false,
-                            needs_apply: false,
-                        }
-                    }
+                    Err(e) => return Advanced::stopped(receipts, self.now_ms, Some(e)),
                 }
                 continue;
             }
             // A resource a turn over its budget refused is asked again at its
             // time (`overrun.rs`), before a timer due then: its ask came first.
             if let Some((t, at)) = reask {
-                if receipts.len() == TIMER_FIRE_LIMIT {
-                    return Advanced {
-                        receipts,
-                        now_ms: self.now_ms,
-                        error: Some(RunnerError::TimerFireLimit {
-                            limit: TIMER_FIRE_LIMIT,
-                        }),
-                        stopped_on_request: false,
-                        needs_apply: false,
-                    };
+                if !self.allow_fire(receipts.len() + idle) {
+                    return self.fire_limit(receipts);
                 }
                 self.now_ms = self.now_ms.max(at);
                 let ticket = self.next_ticket;
@@ -1098,15 +1149,7 @@ impl<D: DataSource> Runner<D> {
                         at_ms: self.now_ms,
                         receipt,
                     }),
-                    Err(e) => {
-                        return Advanced {
-                            receipts,
-                            now_ms: self.now_ms,
-                            error: Some(e),
-                            stopped_on_request: false,
-                            needs_apply: false,
-                        }
-                    }
+                    Err(e) => return Advanced::stopped(receipts, self.now_ms, Some(e)),
                 }
                 if until_request && self.next_ticket != ticket {
                     landed = self.now_ms;
@@ -1118,16 +1161,10 @@ impl<D: DataSource> Runner<D> {
             if let Some(at) = ended {
                 // An end that runs `ended=` is a timer's commit: past the limit it
                 // stays due, as a task's timer does.
-                if self.seams.audio.ends_with_action(self) && receipts.len() == TIMER_FIRE_LIMIT {
-                    return Advanced {
-                        receipts,
-                        now_ms: self.now_ms,
-                        error: Some(RunnerError::TimerFireLimit {
-                            limit: TIMER_FIRE_LIMIT,
-                        }),
-                        stopped_on_request: false,
-                        needs_apply: false,
-                    };
+                if self.seams.audio.ends_with_action(self)
+                    && !self.allow_fire(receipts.len() + idle)
+                {
+                    return self.fire_limit(receipts);
                 }
                 self.now_ms = if live {
                     self.now_ms.max(at)
@@ -1153,13 +1190,7 @@ impl<D: DataSource> Runner<D> {
                             format!("ended ({})", self.plan.str(self.plan.action(action).name));
                         let failed = Err(e);
                         self.log_outcome(&what, &failed, was_poisoned);
-                        return Advanced {
-                            receipts,
-                            now_ms: self.now_ms,
-                            error: failed.err(),
-                            stopped_on_request: false,
-                            needs_apply: false,
-                        };
+                        return Advanced::stopped(receipts, self.now_ms, failed.err());
                     }
                 }
                 if until_request && self.next_ticket != ticket {
@@ -1172,50 +1203,24 @@ impl<D: DataSource> Runner<D> {
             if let Some(at) =
                 next_data.filter(|at| before_wake(*at) && due.is_none_or(|(_, timer)| *at < timer))
             {
-                if receipts.len() == TIMER_FIRE_LIMIT {
-                    return Advanced {
-                        receipts,
-                        now_ms: self.now_ms,
-                        error: Some(RunnerError::TimerFireLimit {
-                            limit: TIMER_FIRE_LIMIT,
-                        }),
-                        stopped_on_request: false,
-                        needs_apply: false,
-                    };
+                if !self.allow_fire(receipts.len() + idle) {
+                    return self.fire_limit(receipts);
                 }
-                self.now_ms = if live { self.now_ms.max(at) } else { at };
+                self.now_ms = self.now_ms.max(at);
                 let ticket = self.next_ticket;
                 if let Err(error) = self.release_fixture_replies(at, &mut receipts) {
-                    return Advanced {
-                        receipts,
-                        now_ms: self.now_ms,
-                        error: Some(error),
-                        stopped_on_request: false,
-                        needs_apply: false,
-                    };
+                    return Advanced::stopped(receipts, self.now_ms, Some(error));
                 }
                 let held_fired = match self.fire_held_fetch_timeouts(at, &mut receipts) {
                     Ok(fired) => fired,
                     Err(error) => {
-                        return Advanced {
-                            receipts,
-                            now_ms: self.now_ms,
-                            error: Some(error),
-                            stopped_on_request: false,
-                            needs_apply: false,
-                        };
+                        return Advanced::stopped(receipts, self.now_ms, Some(error));
                     }
                 };
                 let stream_fired = match self.release_stream_fixtures(at, &mut receipts) {
                     Ok(fired) => fired,
                     Err(error) => {
-                        return Advanced {
-                            receipts,
-                            now_ms: self.now_ms,
-                            error: Some(error),
-                            stopped_on_request: false,
-                            needs_apply: false,
-                        };
+                        return Advanced::stopped(receipts, self.now_ms, Some(error));
                     }
                 };
                 if !stream_fired && !held_fired {
@@ -1247,16 +1252,8 @@ impl<D: DataSource> Runner<D> {
                     continue;
                 }
                 if let Some(at) = show {
-                    if receipts.len() == TIMER_FIRE_LIMIT {
-                        return Advanced {
-                            receipts,
-                            now_ms: self.now_ms,
-                            error: Some(RunnerError::TimerFireLimit {
-                                limit: TIMER_FIRE_LIMIT,
-                            }),
-                            stopped_on_request: false,
-                            needs_apply: false,
-                        };
+                    if !self.allow_fire(receipts.len() + idle) {
+                        return self.fire_limit(receipts);
                     }
                     self.now_ms = self.now_ms.max(at);
                     let ticket = self.next_ticket;
@@ -1266,15 +1263,7 @@ impl<D: DataSource> Runner<D> {
                             receipt,
                         }),
                         Ok(None) => (),
-                        Err(error) => {
-                            return Advanced {
-                                receipts,
-                                now_ms: self.now_ms,
-                                error: Some(error),
-                                stopped_on_request: false,
-                                needs_apply: false,
-                            }
-                        }
+                        Err(error) => return Advanced::stopped(receipts, self.now_ms, Some(error)),
                     }
                     if until_request && self.next_ticket != ticket {
                         landed = self.now_ms;
@@ -1289,31 +1278,26 @@ impl<D: DataSource> Runner<D> {
             // Return the preceding receipts before running it, and its own
             // receipt before any following change action.
             let change = self.timer_row(i).change;
-            if change && !receipts.is_empty() {
-                return Advanced {
-                    receipts,
-                    now_ms: self.now_ms,
-                    error: None,
-                    stopped_on_request: false,
-                    needs_apply: true,
-                };
+            if change && (had_receipts || !receipts.is_empty()) {
+                return Advanced::yielded(receipts, self.now_ms, false);
             }
-            if receipts.len() + idle >= TIMER_FIRE_LIMIT {
-                return Advanced {
-                    receipts,
-                    now_ms: self.now_ms,
-                    error: Some(RunnerError::TimerFireLimit {
-                        limit: TIMER_FIRE_LIMIT,
-                    }),
-                    stopped_on_request: false,
-                    needs_apply: false,
-                };
+            if !self.allow_fire(receipts.len() + idle) {
+                return self.fire_limit(receipts);
             }
             let nominal = self.timers[i].next_ms;
             let was_poisoned = self.poisoned;
             let ticket = self.next_ticket;
             let action = self.timer_row(i).action;
             let result = self.fire_timer(i, nominal, at, if live { now_ms } else { at }, false);
+            // A list whose edges waited for this action asks for its report
+            // whatever the action did: one refused commits nothing that
+            // would release it
+            if change {
+                if let Err(error) = self.release_held_edges() {
+                    self.poison();
+                    return Advanced::stopped(receipts, self.now_ms, Some(error));
+                }
+            }
             match result {
                 Ok(Some(receipt)) => receipts.push(Timed {
                     at_ms: self.now_ms,
@@ -1328,23 +1312,15 @@ impl<D: DataSource> Runner<D> {
                     );
                     let failed = Err(e);
                     self.log_outcome(&what, &failed, was_poisoned);
-                    return Advanced {
-                        receipts,
-                        now_ms: self.now_ms,
-                        error: failed.err(),
-                        stopped_on_request: false,
-                        needs_apply: false,
-                    };
+                    return Advanced::stopped(receipts, self.now_ms, failed.err());
                 }
             }
             if change {
-                return Advanced {
+                return Advanced::yielded(
                     receipts,
-                    now_ms: self.now_ms,
-                    error: None,
-                    stopped_on_request: until_request && self.next_ticket != ticket,
-                    needs_apply: true,
-                };
+                    self.now_ms,
+                    until_request && self.next_ticket != ticket,
+                );
             }
             if until_request && self.next_ticket != ticket {
                 landed = self.now_ms;
@@ -1365,53 +1341,29 @@ impl<D: DataSource> Runner<D> {
                     at_ms: self.now_ms,
                     receipt,
                 }),
-                Err(error) => {
-                    return Advanced {
-                        receipts,
-                        now_ms: self.now_ms,
-                        error: Some(error),
-                        stopped_on_request: false,
-                        needs_apply: false,
-                    }
-                }
+                Err(error) => return Advanced::stopped(receipts, self.now_ms, Some(error)),
             }
         }
-        if !stopped_on_request {
+        if !stopped_on_request && !self.focus_yield(mark) {
             let ticket = self.next_ticket;
             match self.tick_presence() {
                 Ok(receipt) => receipts.extend(receipt.map(|receipt| Timed {
                     at_ms: self.now_ms,
                     receipt,
                 })),
-                Err(error) => {
-                    return Advanced {
-                        receipts,
-                        now_ms: self.now_ms,
-                        error: Some(error),
-                        stopped_on_request: false,
-                        needs_apply: false,
-                    }
-                }
+                Err(error) => return Advanced::stopped(receipts, self.now_ms, Some(error)),
             }
             stopped_on_request = until_request && self.next_ticket != ticket;
         }
         // A polled module source whose period passed (LLP 1133.009 D10 item
         // 7): asked once, at the clock the advance landed on.
-        if !stopped_on_request {
+        if !stopped_on_request && !self.focus_yield(mark) {
             match self.poll() {
                 Ok(polled) => receipts.extend(polled.into_iter().map(|receipt| Timed {
                     at_ms: self.now_ms,
                     receipt,
                 })),
-                Err(error) => {
-                    return Advanced {
-                        receipts,
-                        now_ms: self.now_ms,
-                        error: Some(error),
-                        stopped_on_request: false,
-                        needs_apply: false,
-                    }
-                }
+                Err(error) => return Advanced::stopped(receipts, self.now_ms, Some(error)),
             }
         }
         if !receipts.is_empty() {
@@ -1423,6 +1375,9 @@ impl<D: DataSource> Runner<D> {
         }
         // A font axis's frame, after the log: a presented frame each, which
         // the journal does not count.
+        if !stopped_on_request && self.focus_yield(mark) {
+            return Advanced::yielded(receipts, self.now_ms, false);
+        }
         let error = match self.tick_text_axes() {
             Ok(receipt) => {
                 receipts.extend(receipt.map(|receipt| Timed {
@@ -1438,7 +1393,7 @@ impl<D: DataSource> Runner<D> {
             now_ms: self.now_ms,
             error,
             stopped_on_request,
-            needs_apply: false,
+            needs_apply: self.focus_yield(mark),
         }
     }
 

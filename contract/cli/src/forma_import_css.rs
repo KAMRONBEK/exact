@@ -12,15 +12,17 @@
 //! is what that query means, and a colour without one is marked
 //! `scheme=fixed`, one colour in both schemes as CSS has it; `--a: var(--b)`
 //! is a reference to the token `b`. Each scheme's value is the declaration that wins it, as CSS's cascade
-//! picks one. Everything else is refused by name, and nothing is written for
-//! it: a scope the page switches (`.dark`, `[data-theme="dark"]`), which is
-//! an app axis the author declares; a value composed around a `var()`; a
-//! value the evaluator, or the compiler after it, refuses. The import exits 1
-//! when it refused anything, having written the rest. When any declaration is
-//! refused by scope, one fixed sentence after the refusals names the
-//! scoped-theme importers. When the design it
-//! would write is refused outside the markers (a token of the author's
-//! naming one the stylesheet no longer declares), it writes nothing.
+//! picks one. Everything else is refused by name: a scope the page switches
+//! (`.dark`, `[data-theme="dark"]`), which is an app axis the author declares;
+//! a value composed around a `var()`; a value the evaluator, or the compiler
+//! after it, refuses; a token already declared outside the markers. Every
+//! declaration and the resulting design are checked before touching disk: if
+//! any declaration is refused, or the design is refused outside the markers (a
+//! token of the author's naming one the stylesheet no longer declares), nothing
+//! is written—leaving an existing design file unchanged and creating none if
+//! absent—and the import exits 1 after naming every refusal. When any
+//! declaration is refused by scope, one fixed sentence after the refusals names
+//! the scoped-theme importers.
 
 use exact_forma::import::css_read;
 use std::path::{Path, PathBuf};
@@ -42,6 +44,10 @@ struct Token {
 }
 
 pub fn run(args: &[String]) -> ExitCode {
+    ExitCode::from(run_code(args))
+}
+
+fn run_code(args: &[String]) -> u8 {
     let (mut source, mut app) = (None, None);
     let mut i = 0;
     while i < args.len() {
@@ -56,24 +62,24 @@ pub fn run(args: &[String]) -> ExitCode {
             }
             _ => {
                 eprintln!("{USAGE}");
-                return ExitCode::from(2);
+                return 2;
             }
         }
     }
     let Some(source) = source else {
         eprintln!("{USAGE}");
-        return ExitCode::from(2);
+        return 2;
     };
     let css = match std::fs::read_to_string(&source) {
         Ok(css) => css,
         Err(e) => {
             eprintln!("contract forma import css: {}: {e}", source.display());
-            return ExitCode::from(2);
+            return 2;
         }
     };
     let app = app.unwrap_or_else(|| PathBuf::from("."));
     if crate::forma::refuse_input(&app) {
-        return ExitCode::from(2);
+        return 2;
     }
     let dir = if app.is_dir() {
         app.clone()
@@ -90,7 +96,7 @@ pub fn run(args: &[String]) -> ExitCode {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
         Err(e) => {
             eprintln!("contract forma import css: {}: {e}", path.display());
-            return ExitCode::from(2);
+            return 2;
         }
     };
     let key = marker_key(&source, &dir);
@@ -99,7 +105,7 @@ pub fn run(args: &[String]) -> ExitCode {
         Ok(found) => found,
         Err(why) => {
             eprintln!("contract forma import css: {}: {why}", path.display());
-            return ExitCode::from(2);
+            return 2;
         }
     };
     let own = match exact_forma::parse(&base) {
@@ -109,7 +115,7 @@ pub fn run(args: &[String]) -> ExitCode {
                 eprintln!("{}:{d}", path.display());
             }
             eprintln!("contract forma import css: the design does not parse; nothing written");
-            return ExitCode::from(1);
+            return 1;
         }
     };
     let taken: Vec<String> = own
@@ -140,14 +146,20 @@ pub fn run(args: &[String]) -> ExitCode {
         true => contract::forma_params::params_of(&built),
         false => contract::forma_params::AppParams::default(),
     };
+    // Each non-final pass either drops a token or clears one `fixed` mark, so
+    // checking finishes in at most `2 * tokens.len() + 1` passes.
+    let max_passes = tokens.len().saturating_mul(2).saturating_add(1);
+    let mut passes = 0;
     let (text, folded, outside) = loop {
+        passes += 1;
+        assert!(passes <= max_passes, "css import check did not converge");
         let (text, first) = render(&base, at, &start, &tokens);
         let block = first..first + tokens.len();
         let (said, folded) = match checked(&text, &path, &built, &dir, &app) {
             Ok(checked) => checked,
             Err(why) => {
                 eprintln!("contract forma import css: {why}; nothing written");
-                return ExitCode::from(2);
+                return 2;
             }
         };
         let (mut dropped, mut outside) = (vec![false; tokens.len()], Vec::new());
@@ -184,10 +196,10 @@ pub fn run(args: &[String]) -> ExitCode {
     };
     let say_refused = || {
         for (name, why) in &refused {
-            println!("  refused {name}: {why}");
+            eprintln!("  refused {name}: {why}");
         }
         if scope_refused {
-            println!("{}", scope_hint());
+            eprintln!("{}", scope_hint());
         }
     };
     if !outside.is_empty() {
@@ -199,22 +211,28 @@ pub fn run(args: &[String]) -> ExitCode {
             eprintln!("  {shown}");
         }
         say_refused();
-        return ExitCode::from(1);
+        return 1;
     }
+    if !refused.is_empty() {
+        eprintln!(
+            "contract forma import css: {}: {} refused; nothing written:",
+            source.display(),
+            refused.len(),
+        );
+        say_refused();
+        return 1;
+    }
+    debug_assert!(outside.is_empty() && refused.is_empty());
     if let Err(e) = std::fs::write(&path, &text) {
         eprintln!("contract forma import css: {}: {e}", path.display());
-        return ExitCode::from(2);
+        return 2;
     }
     println!(
-        "{} → {}: {} token{} between `{start}` and `{END}`{}",
+        "{} → {}: {} token{} between `{start}` and `{END}`",
         source.display(),
         path.display(),
         tokens.len(),
         if tokens.len() == 1 { "" } else { "s" },
-        match refused.len() {
-            0 => String::new(),
-            n => format!(", {n} refused"),
-        }
     );
     for t in &tokens {
         let checked = folded
@@ -238,12 +256,7 @@ pub fn run(args: &[String]) -> ExitCode {
             if fixed == 1 { "it" } else { "them" },
         );
     }
-    say_refused();
-    if refused.is_empty() {
-        ExitCode::SUCCESS
-    } else {
-        ExitCode::from(1)
-    }
+    0
 }
 
 /// One refusal of a candidate design: the design's line it is on (`None`
@@ -658,6 +671,58 @@ mod tests {
         assert!(
             hint.contains("docs/contract-for-agents.md#importing-a-shadcn-or-tailwind-theme"),
             "missing guide section: {hint}"
+        );
+    }
+
+    #[test]
+    fn transactional_refusal_leaves_disk_untouched_and_valid_import_writes() {
+        struct TempDir(PathBuf);
+        impl Drop for TempDir {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+        let dir = TempDir(
+            std::env::temp_dir().join(format!("forma-import-css-unit-{}", std::process::id())),
+        );
+        let _ = std::fs::remove_dir_all(&dir.0);
+        std::fs::create_dir_all(&dir.0).unwrap();
+        let css = dir.0.join("tokens.css");
+        let forma = dir.0.join("app.forma");
+        let args = vec![
+            css.to_str().unwrap().to_string(),
+            "--app".to_string(),
+            dir.0.to_str().unwrap().to_string(),
+        ];
+
+        // Absent design + `.dark` refusal: exits 1 and creates no file.
+        std::fs::write(&css, ":root { --bg: #ffffff; }\n.dark { --bg: #000000; }\n").unwrap();
+        assert_eq!(run_code(&args), 1);
+        assert!(!forma.exists());
+
+        // Existing design + `.dark` refusal: exits 1 and stays byte-identical.
+        let existing = b"forma app\n\ntheme\n  brand = #c8102e  scheme=fixed\n";
+        std::fs::write(&forma, existing).unwrap();
+        assert_eq!(run_code(&args), 1);
+        assert_eq!(std::fs::read(&forma).unwrap(), existing);
+
+        // Existing design + evaluator refusal alongside valid token: exits 1 and stays byte-identical.
+        std::fs::write(&css, ":root { --ink: #111111; --grid: 1fr 2fr; }\n").unwrap();
+        assert_eq!(run_code(&args), 1);
+        assert_eq!(std::fs::read(&forma).unwrap(), existing);
+
+        // Valid stylesheet: exits 0 and writes the marker block while keeping author tokens.
+        std::fs::write(
+            &css,
+            ":root { --bg: #ffffff; }\n@media (prefers-color-scheme: dark) { :root { --bg: #000000; } }\n",
+        )
+        .unwrap();
+        assert_eq!(run_code(&args), 0);
+        let written = std::fs::read_to_string(&forma).unwrap();
+        assert!(
+            written.contains("brand = #c8102e  scheme=fixed")
+                && written.contains("bg = light-dark(#ffffff, #000000)"),
+            "{written}"
         );
     }
 }

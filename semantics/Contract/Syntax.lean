@@ -188,7 +188,7 @@ structure ResourceDecl where
   placeholder : Option Value := .none
   /-- A child's resource (LLP 1035.005.004 D1): the region arm whose every
   instance owns a request of its own, asked in the render that makes or
-  updates the instance (`Runtime.settleOwned`); `none` for the root's. -/
+  updates the instance (`settleOwned` in `Render.lean`); `none` for the root's. -/
   owner : Option (Nat × Nat) := .none
   /-- A child's resource used outside every region: a root resource, asked
   once the late slots are initialized (D2). -/
@@ -243,7 +243,32 @@ structure TaskDecl where
   gate : Option Expr := .none
   /-- `key=expr`: a new key restarts the timer, as a new `each` key a row. -/
   key : Option Expr := .none
+  /-- Preserved across expansion when a computed delay substitutes to a literal (LLP 1092 D8). -/
+  computedDelay : Bool := false
   deriving Repr, Inhabited
+
+/-- Upper bound for a task's delay in milliseconds (`u32::MAX`, LLP 1092 D8). -/
+def maxDelayMs : F64 := F64.ofBits 0x41efffffffe00000
+
+#guard maxDelayMs == F64.ofNat 4294967295
+
+/-- Whether `ms` is a valid task delay: a finite whole number of milliseconds in `[1, 4294967295]`. -/
+def validDelayMs (ms : F64) : Bool :=
+  ms.isFinite && F64.le 1 ms && F64.le ms maxDelayMs && ms.floor == ms
+
+/-- The numeric value of an authored unsigned or negated number literal (e.g. `500` or `-1`). -/
+def Expr.numLiteral? : Expr → Option F64
+  | .num b => .some (F64.ofBits b)
+  | .unary .neg (.num b) => .some (-(F64.ofBits b))
+  | _ => .none
+
+/-- Whether a task may take a computed `after(expr, action)` delay (LLP 1092 D8). -/
+def TaskDecl.allowsComputedDelay (t : TaskDecl) : Bool :=
+  t.kind == .after && (t.gate.isSome || t.key.isSome)
+
+/-- Whether a task carries a computed delay rather than an authored number literal. -/
+def TaskDecl.hasComputedDelay (t : TaskDecl) : Bool :=
+  t.allowsComputedDelay && (t.computedDelay || t.ms.numLiteral?.isNone)
 
 /-- A row of the `routes` table (LLP 1038 D2), in declaration order: the
 table the compiler checked (`exact_route::Table`). A notfound row has an
@@ -269,6 +294,10 @@ structure Program where
   view : List Node := []
   /-- The route table, when the program declares `routes`. -/
   routes : List RouteDecl := []
+  /-- Whether `go` follows web link semantics (`Route.follow`), pushing a
+  fresh visit instead of popping to an earlier visit on the selected stack
+  (LLP 1115.000 D4.3). -/
+  web : Bool := false
   /-- The router's slot: the root state `routes <slot>` names (the
   expander puts it first), of type `Router`. -/
   router : Option String := .none
@@ -283,6 +312,10 @@ structure Program where
   parameter types and its answer's, unified across every use. A source
   the runner answers itself has none (each reader has its own shape). -/
   sources : List (String × List Ty × Ty) := []
+  /-- Sends declared by imported native modules that answer nothing
+  (LLP 1133.004 D5): taken off host `commands` and run as module effects
+  once a commit stands. -/
+  moduleEffects : List String := []
   deriving Repr, Inhabited
 
 namespace Expr

@@ -38,6 +38,8 @@ package struct GridPlace: Equatable {
     package var drawn: CGRect
     /// The box's own absolute origin, which its children are placed from.
     package var origin: GridOrigin
+
+    var baselineDrop: CGFloat { origin.scale > 0 ? origin.layoutY - CGFloat(origin.pixelY) / origin.scale : 0 }
 }
 
 package enum PixelGrid {
@@ -94,6 +96,15 @@ package enum PixelGrid {
     }
 }
 
+extension NodeView {
+    /// The absolute origin children in `container` are placed from. A scroll view's
+    /// content scrolls in its own coordinate space, independent of where the scroller's
+    /// laid-out box sits under moving bars or split dividers.
+    package var contentGridOrigin: GridOrigin {
+        scroll != nil ? GridOrigin(scale: grid?.origin.scale ?? 0) : (grid?.origin ?? .zero)
+    }
+}
+
 extension Presenter {
     /// Device pixels a point of the page: the window's backing scale times
     /// the page zoom (`ExactSession.devicePixelScale`, which text line boxes
@@ -110,8 +121,9 @@ extension Presenter {
         if let fixed = fixedOverlay.gridOrigin(above: holder) { return fixed }
         var ancestor: NSView? = holder
         while let a = ancestor, !(a is NodeView) { ancestor = a.superview }
-        guard let node = ancestor as? NodeView, node.container === holder else { return .zero }
-        return node.grid?.origin ?? .zero
+        guard let node = ancestor as? NodeView,
+              node.container === holder || holder === ScrollportBars.holders.object(forKey: node) else { return .zero }
+        return holder === ScrollportBars.holders.object(forKey: node) ? (node.grid?.origin ?? .zero) : node.contentGridOrigin
     }
 
     /// Where `v` is drawn for a layout frame `rect`. A box a host places
@@ -128,73 +140,159 @@ extension Presenter {
         dialogs.owns(v) || menus.owns(v) || v.superview is TableRowCell || v.superview is DataTableCell
     }
 
+    /// Whether `next` shifts `previous` by an exact whole number of device pixels
+    /// at the same scale, leaving every descendant's subpixel phase and drawn frame
+    /// invariant.
+    private static func wholePixelShift(from previous: GridOrigin, to next: GridOrigin) -> Bool {
+        let scale = next.scale
+        guard scale > 0, previous.scale == scale else { return false }
+        let dux = PixelGrid.units(next.layoutX) - PixelGrid.units(previous.layoutX)
+        let duy = PixelGrid.units(next.layoutY) - PixelGrid.units(previous.layoutY)
+        return abs(CGFloat(dux) * scale - CGFloat(next.pixelX - previous.pixelX) * 64) < 1e-6
+            && abs(CGFloat(duy) * scale - CGFloat(next.pixelY - previous.pixelY) * 64) < 1e-6
+    }
+
+    /// Advance descendant `grid.origin` in place after an exact whole-pixel
+    /// shift of `parent`, avoiding `PixelGrid.place` and `subviews` bridging
+    /// across plain row subtrees. Returns `false` if any descendant needs the
+    /// full `regridChildren` pass (falling back is idempotent because each
+    /// child's `grid.layout` is unchanged).
+    private func shiftWholePixel(of parent: NodeView, dx: CGFloat, dy: CGFloat, dpx: Int, dpy: Int, scale: CGFloat) -> Bool {
+        guard parent.scroll == nil,
+              ScrollportBars.holders.object(forKey: parent) == nil,
+              fixedOverlay.gridOrigin(above: parent.container) == nil else { return false }
+        let ids = chrome.childIDs(of: parent.id)
+        for id in ids {
+            guard let child = views[id], child.nodeSuperview === parent else { continue }
+            guard var old = child.grid else { return false }
+            guard old.origin.scale == scale, !child.hasFrameOutset, child.arrangeShift == .zero,
+                  !hostPlaces(child), flightHost.slot(of: child) == nil else { return false }
+            old.origin.layoutX += dx
+            old.origin.layoutY += dy
+            old.origin.pixelX += dpx
+            old.origin.pixelY += dpy
+            child.grid = old
+            if child.scroll != nil {
+                if isApplying { scrollFitOwed.insert(child.id) } else { child.fitScroll() }
+                continue
+            }
+            if !shiftWholePixel(of: child, dx: dx, dy: dy, dpx: dpx, dpy: dpy, scale: scale) {
+                return false
+            }
+        }
+        return true
+    }
+
     /// A frame layout sent for `v`, drawn on the grid; a box whose origin
     /// moves moves its children's edges with it.
     func applyFrame(_ v: NodeView, _ rect: CGRect) {
         let place = gridPlace(v, rect)
-        let moved = place.origin != v.grid?.origin
+        let old = v.grid
+        let moved = place.origin != old?.origin
+        let labelClip = v.isParagraph ? v.prepareLabelMove(to: place) : nil
+        var skipRegrid = false
         v.grid = place
-        defer { if moved { if isApplying { gridMoved.append(v) } else { regridChildren(of: v) } } }
+        if moved, let prev = old, stickies.isEmpty, !v.hasFrameOutset, v.arrangeShift == .zero,
+           Self.wholePixelShift(from: prev.origin, to: place.origin) {
+            let dx = place.origin.layoutX - prev.origin.layoutX
+            let dy = place.origin.layoutY - prev.origin.layoutY
+            let dpx = place.origin.pixelX - prev.origin.pixelX
+            let dpy = place.origin.pixelY - prev.origin.pixelY
+            if v.scroll != nil || shiftWholePixel(of: v, dx: dx, dy: dy, dpx: dpx, dpy: dpy, scale: place.origin.scale) {
+                skipRegrid = true
+            }
+        }
+        defer { if moved && !skipRegrid { if isApplying { gridMoved.append(v) } else { regridChildren(of: v) } } }
         let frame = v.frameInScrollDocument(place.drawn)
         if flightHost.frame(v.id, frame) { return }
         // A host that places the box is given layout's frame, as before the grid.
         let laid = v.frameInScrollDocument(rect)
+        var deferCover = false
         if let cell = v.superview as? DataTableCell { cell.place() }
         else if !dialogs.frame(v, laid) && !menus.frame(v, laid) && !tables.frame(v, laid) {
-            // A box that does not scroll is drawn past its frame by its reach, its children where layout put them (LLP 1123 D13)
-            let reached = v.reached(place)
-            v.frame = reached.map { v.frameInScrollDocument($0.frame) } ?? frame
-            if let origin = reached?.origin ?? (v.bounds.origin == .zero ? nil : .zero) { v.setBoundsOrigin(origin) }
+            deferCover = isApplying && v.surface == nil && v.field == nil && v.textArea == nil
+                && (v.hasFrameOutset || (v.scroll != nil && ownerTerms.terms[v.id] != nil))
+            if deferCover {
+                ownerTerms.noteCoverDirty(v.id)
+            } else {
+                // A box is drawn past its frame by its reach and ancestor cover, its children where layout put them (LLP 1123 D13)
+                let reached = v.reached(place)
+                let wantOrigin = reached?.origin ?? .zero
+                v.frame = reached.map { v.frameInScrollDocument($0.frame) } ?? frame
+                if let labelClip { v.finishLabelMove(previousClip: labelClip) }
+                if v.bounds.origin != wantOrigin {
+                    v.setBoundsOrigin(wantOrigin)
+                    if v.hasBoxPaint || v.clipsToBounds || v.clipBox != nil || v.scroll != nil || v.boxExtension != nil { v.applyClipRadius() }
+                }
+                if v.hasFrameOutset || v.parentNode.map({ !NSEdgeInsetsEqual($0.cover, NSEdgeInsetsZero) }) == true {
+                    if isApplying { ownerTerms.noteCoverDirty(v.id) } else { v.syncAncestorsCover() }
+                }
+            }
         }
-        v.arrangeShift = .zero
-        v.textRasterGeometryChanged()
-        v.scroll?.frame = v.scrollFrame
-        ScrollportBars.raise(in: v); fixedOverlay.raise(in: v)
-        v.layoutField()
-        v.layoutTextArea()
-        v.metal?.frame = v.bounds
-        v.overlay?.frame = v.bounds
-        v.placeWeb()
-        v.applyShadow()
-        v.fitScroll()
-        v.applyTransform()
-        if v.surface != nil { v.applySurface() } // its size is the laid-out one plus `layoutResize`
+        if !deferCover {
+            v.arrangeShift = .zero
+            v.textRasterGeometryChanged()
+            if !(isApplying && ownerTerms.terms[v.id] != nil), let sv = v.scroll {
+                let sf = v.scrollFrame
+                if sv.frame != sf { sv.frame = sf }
+            }
+            ScrollportBars.raise(in: v); fixedOverlay.raise(in: v)
+            v.layoutField()
+            v.layoutTextArea()
+            v.metal?.frame = v.laidOutBox
+            v.overlay?.frame = v.laidOutBox
+            v.placeExtension()
+            v.placeWeb()
+            v.applyShadow()
+            if v.scroll != nil { if isApplying { scrollFitOwed.insert(v.id) } else { v.fitScroll() } }
+            v.applyTransform()
+            if v.surface != nil { v.applySurface() } // its size is the laid-out one plus `layoutResize`
+            v.layoutContent()
+            if v.columnRulesLayer != nil { v.layoutColumnRules() }
+            stickies.regridded(v.id)
+        } else if v.scroll != nil {
+            scrollFitOwed.insert(v.id)
+        }
         if v.kind == "image" {
             v.hasPresenterFrame = true
-            if v.hasLayoutBox, v.bounds.width <= 0 || v.bounds.height <= 0, v.flightLook == nil { session?.rasters?.resized(v) }
+            if v.hasLayoutBox, v.laidOutBox.width <= 0 || v.laidOutBox.height <= 0, v.flightLook == nil { session?.rasters?.resized(v) }
         }
-        v.layoutContent()
-        stickies.regridded(v.id)
     }
 
     /// `parent`'s children drawn again from its origin: those whose drawn
     /// frame changes, and theirs in turn.
     func regridChildren(of parent: NodeView) {
-        let origin = fixedOverlay.gridOrigin(above: parent.container) ?? parent.grid?.origin ?? .zero
-        let scale = gridScale(under: origin)
-        for case let child as NodeView in parent.container.subviews {
-            guard let old = child.grid else { continue }
-            let direct = !hostPlaces(child) && flightHost.slot(of: child) == nil
-            let place = direct
-                ? PixelGrid.place(old.layout, in: origin, scale: scale)
-                : gridPlace(child, old.layout)
-            guard place != old else { continue }
-            // Drawn where it was in its parent (which moved by whole pixels) at the same scale,
-            // with no reach outset or arrange shift: keep the view's frame and only advance its
-            // grid origin for descendants.
-            let dx = place.origin.layoutX - old.origin.layoutX
-            let dy = place.origin.layoutY - old.origin.layoutY
-            let wholeShift = abs(dx * scale - CGFloat(place.origin.pixelX - old.origin.pixelX)) < 1e-6
-                && abs(dy * scale - CGFloat(place.origin.pixelY - old.origin.pixelY)) < 1e-6
-            if direct && wholeShift && place.drawn == old.drawn && place.origin.scale == old.origin.scale
-                && NSEdgeInsetsEqual(child.reach, NSEdgeInsetsZero) && child.arrangeShift == .zero {
-                child.grid = place
-                if child.scroll != nil { child.fitScroll() }
-                stickies.regridded(child.id)
-                regridChildren(of: child)
-                continue
+        func regrid(_ children: [NSView], origin: GridOrigin) {
+            let scale = gridScale(under: origin)
+            for case let child as NodeView in children {
+                guard let old = child.grid else { continue }
+                let direct = !hostPlaces(child) && flightHost.slot(of: child) == nil
+                let place = direct
+                    ? PixelGrid.place(old.layout, in: origin, scale: scale)
+                    : gridPlace(child, old.layout)
+                guard place != old else { continue }
+                // Drawn where it was in its parent (which moved by whole pixels) at the same scale,
+                // with no reach/cover outset or arrange shift: keep the view's frame and only advance its
+                // grid origin for descendants.
+                let dx = place.origin.layoutX - old.origin.layoutX
+                let dy = place.origin.layoutY - old.origin.layoutY
+                let wholeShift = abs(dx * scale - CGFloat(place.origin.pixelX - old.origin.pixelX)) < 1e-6
+                    && abs(dy * scale - CGFloat(place.origin.pixelY - old.origin.pixelY)) < 1e-6
+                if direct && wholeShift && place.drawn == old.drawn && place.origin.scale == old.origin.scale
+                    && !child.hasFrameOutset && child.arrangeShift == .zero && !child.gradientFixed {
+                    child.grid = place
+                    if child.isParagraph { child.labelMovedByAncestor() }
+                    if child.scroll != nil { if isApplying { scrollFitOwed.insert(child.id) } else { child.fitScroll() } }
+                    stickies.regridded(child.id)
+                    regridChildren(of: child)
+                    continue
+                }
+                applyFrame(child, old.layout)
             }
-            applyFrame(child, old.layout)
+        }
+        regrid(parent.container.subviews, origin: fixedOverlay.gridOrigin(above: parent.container) ?? parent.contentGridOrigin)
+        if let holder = ScrollportBars.holders.object(forKey: parent) {
+            regrid(holder.subviews, origin: parent.grid?.origin ?? .zero)
         }
     }
 
@@ -218,6 +316,7 @@ extension Presenter {
     /// another page zoom), parents first; a flying view is placed from its
     /// slot, and a scroller's extent follows its frame (`fitScroll`).
     func regridAll() {
+        textWorkNeedsScan = true
         func depth(_ v: NSView) -> Int { var d = 0, s = v.superview; while let x = s { d += 1; s = x.superview }; return d }
         for (v, _) in views.values.map({ ($0, depth($0)) }).sorted(by: { $0.1 < $1.1 }) {
             if v.layerBoxEligible && v.hasBoxPaint { v.layerPaintCache = nil; v.needsDisplay = true }
@@ -239,8 +338,7 @@ extension NodeView {
     /// at its place on the page (`TextEngine.paintedLine`), as Chromium
     /// rounds it, not at its place in a box the grid moved.
     var gridDrop: CGFloat {
-        guard let o = grid?.origin, o.scale > 0 else { return 0 }
-        return o.layoutY - CGFloat(o.pixelY) / o.scale
+        grid?.baselineDrop ?? 0
     }
 }
 #endif

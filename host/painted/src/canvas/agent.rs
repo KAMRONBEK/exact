@@ -34,7 +34,7 @@
 //! drops that variable before anything reads it (LLP 1069.007 D2), so it
 //! answers no request whatever its shell attaches.
 
-use super::{CanvasHost, FINISHED};
+use super::CanvasHost;
 use crate::agent::{handle, handle_for_window};
 use exact_runner::agent::carried;
 use exact_runner::json::{error, field_bool, field_str};
@@ -139,17 +139,17 @@ pub(super) fn clock<D: DataSource>(p: &crate::presenter::Presenter<D>) -> Option
 /// A recording finished over `older`, which the reader never took. With a
 /// driver it is queued for the reader; otherwise it is dropped. Unread
 /// recordings carry their definitions in [`super::Recorder::finish_stream`].
-pub(super) fn kept(older: Option<Vec<u32>>) {
+pub(super) fn kept(older: Option<super::stream::Stream>) {
     super::stream::keep(older.filter(|_| driven()));
 }
 
 /// The oldest stream the reader has not taken, before the host's own turn.
-pub fn next_stream() -> Option<Vec<u32>> {
+pub fn next_stream() -> Option<super::stream::Stream> {
     super::stream::next_stream()
 }
 
 /// A turn's latest stream follows any older stream it could not split.
-pub fn after_turn(latest: Option<Vec<u32>>) -> Option<Vec<u32>> {
+pub fn after_turn(latest: Option<super::stream::Stream>) -> Option<super::stream::Stream> {
     super::stream::after_turn(latest)
 }
 
@@ -178,7 +178,9 @@ impl<D: DataSource + Default> CanvasHost<D> {
         if !live && !DRIVEN.swap(true, Ordering::Relaxed) {
             self.p.set_live_clock(None);
         }
-        match field_str(line, "op").as_deref() {
+        let source_hold = exact_runner::agent::source_hold_refusal(line).is_some();
+        let op = (!source_hold).then(|| field_str(line, "op")).flatten();
+        match op.as_deref() {
             Some("ready") => {
                 return format!(
                     "{{\"ready\":true,\"boot\":null,\"views\":{},\"error\":null}}",
@@ -204,7 +206,11 @@ impl<D: DataSource + Default> CanvasHost<D> {
             }
             _ => {}
         }
-        let request = serde_json::from_str::<serde_json::Value>(line).unwrap_or_default();
+        let request = if source_hold {
+            serde_json::Value::Null
+        } else {
+            serde_json::from_str::<serde_json::Value>(line).unwrap_or_default()
+        };
         if let Some(aim) = self.p.reader_agent_tap(&request, self.scale) {
             return aim.map_or_else(|e| error(&e), |contact| contact.to_string());
         }
@@ -230,7 +236,7 @@ impl<D: DataSource + Default> CanvasHost<D> {
         let now = self.now();
         let turn = self.frame_held(now, false);
         // The handler's last stream, when the turn painted nothing over it.
-        kept(FINISHED.with(|f| f.borrow_mut().take()));
+        kept(super::stream::take_finished());
         kept(turn);
         reply
     }

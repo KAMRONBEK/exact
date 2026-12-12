@@ -287,6 +287,52 @@ fn a_finger_that_scrolls_across_a_range_sets_nothing_and_a_tap_sets_it() {
     assert_eq!(log(&p), "i7 c7 ", "a tap sets the value under it, once");
 }
 
+/// A range turned a quarter by its `transform`: its track runs down the screen.
+const TURNED: &str = r#"component App
+  state level = 50
+  state log = ""
+  action slide(v: number)
+    level = v
+    log = `${log}i${v} `
+  action settle(v: number)
+    log = `${log}c${v} `
+  view
+    column width=400
+      input type="range" min=0 max=100 step=1 value=level input=slide change=settle testId="r" width=200 height=20 transform="matrix(0, 1, -1, 0, 0, 0)"
+      box height=300
+"#;
+
+/// A finger is told from the page by the track's own axes: along a turned
+/// track it drags the thumb as a mouse does, and across it it is the page's.
+#[test]
+fn a_finger_along_a_turned_ranges_track_drags_it() {
+    let mut dragged = Vec::new();
+    for pointer in [PointerKind::Mouse, PointerKind::Touch] {
+        let mut p = boot(TURNED);
+        p.set_pointer_kind(pointer);
+        let (x, y, w, h) = p.box_of(named(&p, "r")).unwrap().rect;
+        let (x, y) = (x + w / 2.0, y + h / 2.0);
+        drag(&mut p, (x, y), &[(x, y + 20.0), (x, y + 40.0)]);
+        dragged.push(level(&p));
+    }
+    assert!(
+        dragged[0] > 50.0,
+        "the mouse drag moves the thumb: {dragged:?}"
+    );
+    assert_eq!(dragged[0], dragged[1], "a finger drags as the mouse does");
+
+    let mut p = boot(TURNED);
+    p.set_pointer_kind(PointerKind::Touch);
+    let (x, y, w, h) = p.box_of(named(&p, "r")).unwrap().rect;
+    let (x, y) = (x + w / 2.0, y + h / 2.0);
+    drag(&mut p, (x, y), &[(x + 40.0, y + 3.0), (x + 80.0, y + 6.0)]);
+    assert_eq!(
+        log(&p),
+        "",
+        "a finger across the turned track is the page's"
+    );
+}
+
 const KEYED: &str = r#"component App
   state level = 50
   state log = ""
@@ -362,4 +408,62 @@ fn a_key_at_a_range_fires_input_then_change_and_nothing_at_a_bound() {
     p.key_down("ArrowRight", p.host.now());
     p.key_down("ArrowRight", p.host.now());
     assert_eq!(log(&p), "i100 c100 ");
+}
+
+/// A select whose `input` action clears its bound value to `""` (with no
+/// such option) or also disables the focused select (triggering `blur` and
+/// bubbling `focusout` before `change`) still runs its `change` action.
+#[test]
+fn a_selects_change_runs_when_input_clears_to_empty_or_disables_focused_select() {
+    let mut cleared = boot(
+        r#"component App
+  state pick = "a"
+  state log = ""
+  action on_input(v: string)
+    pick = ""
+    log = `${log}i:${v} `
+  action on_change(v: string)
+    log = `${log}c:${v} `
+  view
+    column width=300
+      select value=pick input=on_input change=on_change testId="pick"
+        option "A" value="a"
+        option "B" value="b"
+"#,
+    );
+    let pick = named(&cleared, "pick");
+    let reply = cleared.set_control_value(pick, "b").unwrap();
+    assert_eq!(log(&cleared), "i:b c: ");
+    assert!(reply.contains(r#""value":"""#), "{reply}");
+
+    let mut disabled = boot(
+        r#"component App
+  state pick = "none"
+  state off = false
+  state log = ""
+  action on_input(v: string)
+    pick = "none"
+    off = true
+    log = `${log}i:${v} `
+  action on_change(v: string)
+    log = `${log}c:${v} `
+  action on_blur
+    log = `${log}blur `
+  action on_out
+    log = `${log}out `
+  view
+    column width=300 focusout=on_out
+      select value=pick disabled=off input=on_input change=on_change blur=on_blur testId="pick"
+        option "Choose…" value="none" disabled=true
+        option "B" value="b"
+"#,
+    );
+    let pick = named(&disabled, "pick");
+    assert!(disabled
+        .set_focus(Some(pick), disabled.host.now())
+        .is_none());
+    let reply = disabled.set_control_value(pick, "b").unwrap();
+    assert_eq!(log(&disabled), "i:b blur out c:none ");
+    assert_eq!(disabled.focus, None);
+    assert!(reply.contains(r#""value":"none""#), "{reply}");
 }

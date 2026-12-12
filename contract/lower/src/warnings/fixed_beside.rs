@@ -173,7 +173,11 @@ fn facts(route: Visit<'_>) -> BTreeMap<Site, Facts> {
                     .is_ok_and(|w| w <= 48.0),
                 _ => false,
             };
+            // A bar of the route (LLP 1123 D12) is what the list reaches under, its inset clearing it
+            let bar = literal(attrs, "-exact-safe-area-bar").is_some_and(|v| v.trim() != "none")
+                || computed(attrs, "-exact-safe-area-bar");
             let fixed = !out_of_flow
+                && !bar
                 && !crate::routes::bottom_toolbar::bottom(attrs)
                 && !has(attrs, "navigationSplit")
                 && tag != "header"

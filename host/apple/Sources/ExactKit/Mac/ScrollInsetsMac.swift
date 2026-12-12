@@ -3,9 +3,10 @@ import AppKit
 import ExactCore
 
 /// D14's writer on AppKit (LLP 1123): a scroller's content and scroller insets from the kernel's
-/// terms (`ScrollTerms`), its authored rows and its held terms, with its owner's band. AppKit makes
-/// no adjustment of its own once the writer turns `automaticallyAdjustsContentInsets` off, so *P* is
-/// 0: the content inset on each edge is the authored and held terms and the occupied depth, the
+/// terms (`ScrollTerms`), its authored rows and its held terms, with its owner's band. A box scroller
+/// whose own AppKit safe area supplies its entire clearance leaves the content inset to AppKit.
+/// For other scrollers the writer turns `automaticallyAdjustsContentInsets` off, so *P* is 0:
+/// the content inset on each edge is the authored and held terms and the occupied depth, the
 /// larger of the container and keyboard terms, less what a native layout clears itself there. AppKit
 /// insets both scrollers by the content inset and one `scrollerInsets` beyond it, so the writer writes
 /// there what puts each scroller where the indicator rule does: on each edge the indicator insets of
@@ -15,8 +16,7 @@ import ExactCore
 /// rulers and headers is AppKit's, neither written nor counted. A write claims the scroll view
 /// (`Claim`): from then until its release the writer alone writes its adjustment and insets, the
 /// host's other writers leave them, and a zoomed child's placement is one of its held terms.
-/// Activation (stage 5)
-/// writes every scroller through it; until then only its tests do.
+/// Every box scroller is written through it from the kernel's terms (`OwnerTermsMac`).
 package struct ScrollInsetsMac: Equatable {
     /// `contentInsets` and `scrollerInsets`, each top right bottom left.
     package var content: [CGFloat]
@@ -53,7 +53,7 @@ package struct ScrollInsetsMac: Equatable {
                                mask: [CGFloat] = [0, 0, 0, 0]) -> ScrollInsetsMac {
         let containers = terms.container(band: band)
         let occupied = (0..<4).map { e in max(containers[e], terms.keyboard[e], 0) }
-        let content = (0..<4).map { e in rows.authored[e] + held[e] + occupied[e] - (terms.container[e] ? consumed[e] : 0) }
+        let content = (0..<4).map { e in rows.authored[e] + held[e] + occupied[e] - (terms.container[e] ? min(occupied[e], max(0, consumed[e])) : 0) }
         let scrollers = (0..<4).map { e in
             let authored = (e == 0 || e == verticalSide ? rows.verticalIndicator : rows.horizontalIndicator)[e]
             let indicator = authored + (rows.indicatorsFollow ? occupied[e] : 0)
@@ -70,11 +70,28 @@ package struct ScrollInsetsMac: Equatable {
         fileprivate let zoomed: Bool
         package fileprivate(set) weak var owner: NSView?
         fileprivate var terms = ScrollTerms(), rows = Rows(), held: [CGFloat] = [0, 0, 0, 0], consumed: [CGFloat] = [0, 0, 0, 0]
+        fileprivate var writeDeferred = false
+        /// Live-scroll state for non-Exact `NSScrollView`s (e.g. `LentScrollMac`).
+        fileprivate(set) var liveScrolling = false
+        private var liveObservers: [NSObjectProtocol] = []
 
         fileprivate init(_ scroll: NSScrollView) {
             (adjusts, content, scrollers) = (scroll.automaticallyAdjustsContentInsets, scroll.contentInsets, scroll.scrollerInsets)
             zoomed = (scroll as? ChainingScrollView)?.zoom != nil
+            if !(scroll is ChainingScrollView) && !(scroll is PageScrollView) {
+                let center = NotificationCenter.default
+                liveObservers = [
+                    center.addObserver(forName: NSScrollView.willStartLiveScrollNotification, object: scroll, queue: nil) { [weak self] _ in
+                        self?.liveScrolling = true
+                    },
+                    center.addObserver(forName: NSScrollView.didEndLiveScrollNotification, object: scroll, queue: nil) { [weak self, weak scroll] _ in
+                        self?.liveScrolling = false
+                        if let scroll { ScrollInsetsMac.flushDeferred(scroll) }
+                    },
+                ]
+            }
         }
+        deinit { liveObservers.forEach(NotificationCenter.default.removeObserver) }
     }
 
     nonisolated(unsafe) private static var claimKey: UInt8 = 0
@@ -84,32 +101,71 @@ package struct ScrollInsetsMac: Equatable {
         objc_getAssociatedObject(scroll, &claimKey) as? Claim
     }
 
+    /// Detect a native safe-area change even when the owner's projected band did not move.
+    package static func matchesPlatformBand(_ scroll: NSScrollView, _ band: [CGFloat]) -> Bool {
+        let half = 0.5 / max(scroll.pixelScale ?? scroll.window?.backingScaleFactor ?? 1, 1)
+        return near(scroll.safeAreaInsets, band, half) && near(scroll.contentInsets, band, half)
+    }
+
     /// Write D14's insets to `scroll`, a scroller of the owner whose view is `owner`, claiming it at the
-    /// first: AppKit's adjustment off, then its content and scroller insets, each skipped within half a
-    /// device pixel. It keeps CSS `scrollTop` and `scrollLeft` as they were before the writes, or the
-    /// end of a list that keeps its end (`scrollStart="end"`, `scrollFollowEnd`) and rested there. Out
+    /// first. It uses AppKit's adjustment where that supplies the whole inset, otherwise it writes the
+    /// content and scroller insets, each skipped within half a device pixel. It keeps CSS `scrollTop`
+    /// and `scrollLeft` as they were before the writes, or the end of a list that keeps its end
+    /// (`scrollStart="end"`, `scrollFollowEnd`) and rested there. Out
     /// of a window, or out of `owner`, the band is unavailable (D9) and nothing is written.
     package static func write(_ scroll: NSScrollView, in owner: NSView, terms: ScrollTerms, rows: Rows,
-                              held: [CGFloat] = [0, 0, 0, 0], consumed: [CGFloat] = [0, 0, 0, 0]) {
-        guard scroll.window != nil, scroll.isDescendant(of: owner) else { return }
+                              held: [CGFloat] = [0, 0, 0, 0], consumed: [CGFloat] = [0, 0, 0, 0],
+                              band precomputed: [CGFloat]? = nil) {
+        guard let window = scroll.window, scroll.isDescendant(of: owner) else { return }
         let claim = claim(of: scroll) ?? {
             let made = Claim(scroll)
             objc_setAssociatedObject(scroll, &claimKey, made, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
             return made
         }()
         (claim.owner, claim.terms, claim.rows, claim.held, claim.consumed) = (owner, terms, rows, held, consumed)
-        let side = (scroll.verticalScroller?.frame.midX ?? .infinity) < scroll.bounds.midX ? 3 : 1
+        // Defer non-zoom inset writes while AppKit owns a live scroll so `tile()` never clamps elastic overscroll
+        if scroll.liveScrollingNow && (scroll as? ChainingScrollView)?.zoom?.magnifying != true {
+            claim.writeDeferred = true
+            return
+        }
+        claim.writeDeferred = false
+        let side = scroll.verticalScroller.flatMap { !$0.frame.isEmpty ? ($0.frame.midX < scroll.bounds.midX ? 3 : 1) : nil }
+            ?? (scroll.userInterfaceLayoutDirection == .rightToLeft ? 3 : 1)
         let zoom = (scroll as? ChainingScrollView)?.zoom?.placement ?? NSEdgeInsetsZero
         let placed = [zoom.top, zoom.right, zoom.bottom, zoom.left]
         let clip = (scroll as? ChainingScrollView)?.clipInsets ?? NSEdgeInsetsZero
         let mask = [clip.top, clip.right, clip.bottom, clip.left]
-        let next = insets(terms: terms, rows: rows, held: (0..<4).map { held[$0] + placed[$0] }, band: band(of: scroll, in: owner),
+        let band = precomputed ?? band(of: scroll, in: owner)
+        let held = (0..<4).map { held[$0] + placed[$0] }
+        let next = insets(terms: terms, rows: rows, held: held, band: band,
                           consumed: consumed, verticalSide: side, mask: mask)
         keepingOffset(scroll) {
+            // AppKit applies its safe area to both content and tracks. Keep scoped terms manual even at zero,
+            // since a change to AppKit's safe area can precede an owner update.
+            if window.styleMask.contains(.fullSizeContentView), let box = scroll as? ChainingScrollView,
+               box.zoom == nil, !box.allowsMagnification, rows == Rows(),
+               terms.container.allSatisfy({ $0 }), terms.bandReaches.allSatisfy({ $0 }),
+               terms.reserved.allSatisfy({ $0 == nil }), terms.carried.allSatisfy({ $0 == nil }),
+               terms.bandExtra.allSatisfy({ $0 == nil }), terms.keyboard.allSatisfy({ $0 == 0 }),
+               [held, consumed, mask].allSatisfy({ $0.allSatisfy { $0 == 0 } }),
+               near(scroll.safeAreaInsets, band, $0) {
+                if !scroll.automaticallyAdjustsContentInsets { scroll.automaticallyAdjustsContentInsets = true }
+                if near(scroll.contentInsets, next.content, $0) {
+                    if !NSEdgeInsetsEqual(scroll.scrollerInsets, NSEdgeInsetsZero) { scroll.scrollerInsets = NSEdgeInsetsZero }
+                    return
+                }
+            }
             if scroll.automaticallyAdjustsContentInsets { scroll.automaticallyAdjustsContentInsets = false }
             if !near(scroll.contentInsets, next.content, $0) { scroll.contentInsets = edgeInsets(next.content) }
             if !near(scroll.scrollerInsets, next.scrollers, $0) { scroll.scrollerInsets = edgeInsets(next.scrollers) }
         }
+    }
+
+    /// Flush an inset write deferred during an active live scroll once the scroll ends.
+    package static func flushDeferred(_ scroll: NSScrollView) {
+        guard let claim = claim(of: scroll), claim.writeDeferred, !scroll.liveScrollingNow, let owner = claim.owner else { return }
+        claim.writeDeferred = false
+        write(scroll, in: owner, terms: claim.terms, rows: claim.rows, held: claim.held, consumed: claim.consumed)
     }
 
     /// Write a claimed `scroll`'s insets again from its last write's inputs, as its zoomed child's
@@ -149,20 +205,24 @@ package struct ScrollInsetsMac: Equatable {
     /// the reach, keeps the offset from before `move`, clamped to the range those insets give (D14).
     package static func moving(_ scroll: NSScrollView, _ move: () -> Void) {
         let clip = scroll.contentView, inset = scroll.contentInsets, origin = clip.bounds.origin, z = max(scroll.magnification, 0.01)
+        let live = scroll.scrollsItself
         // A record no write has taken up yet, still valid, holds the offset from before an earlier move: it is kept
         let pending = (objc_getAssociatedObject(scroll, &movedKey) as? Moved).flatMap { $0.at == origin ? $0 : nil }
         let top = pending?.top ?? origin.y * z + inset.top, left = pending?.left ?? origin.x * z + inset.left
-        let atEnd = pending?.atEnd ?? (keepsEnd(scroll) && origin.y >= end(of: scroll, under: inset) - 1)
+        let atEnd = pending?.atEnd ?? (!live && keepsEnd(scroll) && origin.y >= end(of: scroll, under: inset) - 1)
         move()
         objc_setAssociatedObject(scroll, &movedKey, nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+        guard !live else { return }
         let wanted = NSPoint(x: (left - inset.left) / z, y: (top - inset.top) / z)
         let kept = clip.constrainBoundsRect(NSRect(origin: wanted, size: clip.bounds.size)).origin
-        if kept != clip.bounds.origin {
+        let at = clip.bounds.origin, half = scroll.scrollReadBackHalfPixel
+        if abs(kept.x - at.x) > half || abs(kept.y - at.y) > half {
             clip.scroll(to: kept)
             scroll.reflectScrolledClipView(clip)
         }
-        if clip.bounds.origin != wanted {
-            let moved = Moved(top: top, left: left, atEnd: atEnd, at: clip.bounds.origin)
+        let settled = clip.bounds.origin
+        if abs(settled.x - wanted.x) > half || abs(settled.y - wanted.y) > half {
+            let moved = Moved(top: top, left: left, atEnd: atEnd, at: settled)
             objc_setAssociatedObject(scroll, &movedKey, moved, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
         }
     }
@@ -178,17 +238,20 @@ package struct ScrollInsetsMac: Equatable {
     /// clip's origin, in the document's, times the magnification.
     private static func keepingOffset(_ scroll: NSScrollView, _ writes: (CGFloat) -> Void) {
         let clip = scroll.contentView, before = scroll.contentInsets, origin = clip.bounds.origin, z = max(scroll.magnification, 0.01)
+        let live = scroll.scrollsItself
         let moved = (objc_getAssociatedObject(scroll, &movedKey) as? Moved).flatMap { $0.at == origin ? $0 : nil }
         objc_setAssociatedObject(scroll, &movedKey, nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
         let top = moved?.top ?? origin.y * z + before.top, left = moved?.left ?? origin.x * z + before.left
-        let atEnd = moved?.atEnd ?? (keepsEnd(scroll) && origin.y >= end(of: scroll, under: before) - 1)
-        let half = 0.5 / max(scroll.window?.backingScaleFactor ?? 1, 1)
-        writes(half)
+        let atEnd = moved?.atEnd ?? (!live && keepsEnd(scroll) && origin.y >= end(of: scroll, under: before) - 1)
+        let scale = max(scroll.pixelScale ?? scroll.window?.backingScaleFactor ?? 1, 1)
+        let halfPoints = 0.5 / scale
+        writes(halfPoints)
         let now = scroll.contentInsets
-        if moved == nil && NSEdgeInsetsEqual(before, now) { return }
+        if live || (moved == nil && NSEdgeInsetsEqual(before, now)) { return }
         let target = NSPoint(x: (left - now.left) / z, y: atEnd ? end(of: scroll, under: now) : (top - now.top) / z)
         let kept = clip.constrainBoundsRect(NSRect(origin: target, size: clip.bounds.size)).origin, at = clip.bounds.origin
-        if abs(at.x - kept.x) > half || abs(at.y - kept.y) > half {
+        let halfDoc = halfPoints / z
+        if abs(at.x - kept.x) > halfDoc || abs(at.y - kept.y) > halfDoc {
             clip.scroll(to: kept)
             scroll.reflectScrolledClipView(clip)
         }
@@ -199,7 +262,22 @@ package struct ScrollInsetsMac: Equatable {
     /// area (`NSView.safeAreaRect`), at most that area's depth on each edge (D9), whether or not
     /// either is flipped.
     package static func band(of scroll: NSView, in owner: NSView) -> [CGFloat] {
-        let whole = scroll.convert(owner.bounds, from: owner), safe = scroll.convert(owner.safeAreaRect, from: owner)
+        let safeInOwner: NSRect
+        if let ledger = ContributionsMac.existing(on: owner), !ledger.entries.isEmpty {
+            let raw = owner.safeAreaInsets
+            let added = ledger.entries.reduce(NSEdgeInsetsZero) {
+                NSEdgeInsets(top: $0.top + $1.insets.top, left: $0.left + $1.insets.left,
+                             bottom: $0.bottom + $1.insets.bottom, right: $0.right + $1.insets.right)
+            }
+            let top = max(0, raw.top - added.top), bottom = max(0, raw.bottom - added.bottom)
+            let left = max(0, raw.left - added.left), right = max(0, raw.right - added.right)
+            let b = owner.bounds
+            let y = owner.isFlipped ? b.minY + top : b.minY + bottom
+            safeInOwner = NSRect(x: b.minX + left, y: y, width: max(0, b.width - left - right), height: max(0, b.height - top - bottom))
+        } else {
+            safeInOwner = owner.safeAreaRect
+        }
+        let whole = scroll.convert(owner.bounds, from: owner), safe = scroll.convert(safeInOwner, from: owner)
         let frame = scroll.bounds, flipped = scroll.isFlipped
         let depth = { (value: CGFloat, most: CGFloat) in min(max(0, value), max(0, most)) }
         let above = flipped ? depth(safe.minY - frame.minY, safe.minY - whole.minY) : depth(frame.maxY - safe.maxY, whole.maxY - safe.maxY)
@@ -231,17 +309,17 @@ package struct ScrollInsetsMac: Equatable {
 
 extension NSScrollView {
     /// Whether D14's writer holds the scroll view: from its first write (`ScrollInsetsMac.claim`) the writer alone
-    /// writes its adjustment and insets, and the host's other writers leave it (LLP 1123 D14). Under the owner layout
-    /// the writer holds a box's scroll view (`ChainingScrollView`) from its creation and after it lets it go, so that
-    /// no other writer changes what the writer's claim finds or gives back; the document's viewport (`PageScrollView`)
-    /// only from its first write.
+    /// writes its adjustment and insets, and the host's other writers leave it (LLP 1123 D14). The writer holds a
+    /// box's scroll view (`ChainingScrollView`) from its creation and after it lets it go, so that no other writer
+    /// changes what the writer's claim finds or gives back; the document's viewport (`PageScrollView`) only from its
+    /// first write.
     package var writerHolds: Bool {
-        ScrollInsetsMac.claim(of: self) != nil || ownerLayoutScroller
+        ScrollInsetsMac.claim(of: self) != nil || boxScroller
     }
 
-    /// Whether it is a box's scroll view in a session under the owner layout.
-    private var ownerLayoutScroller: Bool {
-        (self as? ChainingScrollView)?.pointerOwner?.presenter?.session?.ownerLayout == true
+    /// Whether it is a box's scroll view in a live session.
+    private var boxScroller: Bool {
+        (self as? ChainingScrollView)?.pointerOwner?.presenter?.session != nil
     }
 }
 #endif

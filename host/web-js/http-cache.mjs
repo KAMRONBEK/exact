@@ -47,11 +47,24 @@ export function cachingFetch(outbound, { entries = 256, bytes = 64 << 20, entryB
   let held = 0, pending = 0;
   const drop = url => { const e = cache.get(url); if (e) { held -= e.body.byteLength; cache.delete(url); } };
   const age = e => e.initialAge + (now() - e.stored) / 1000;
-  // A constructed Response has no URL; the answer keeps the one it was fetched from, as a browser's cache gives it.
+  // A constructed Response has no URL; the answer and every clone keep the one it was fetched from, as a browser's cache gives it.
+  const markCached = (response, url, ms) => Object.defineProperties(response, {
+    url: { value: url, configurable: true },
+    [FRESH]: { value: Math.max(0, ms), configurable: true },
+    clone: {
+      configurable: true,
+      writable: true,
+      value() { return markCached(Response.prototype.clone.call(this), url, ms); },
+    },
+  });
   const answer = (url, e) => {
     const headers = new Headers(e.headers);
     headers.set('age', String(Math.floor(age(e))));
-    return fresh(Object.defineProperty(new Response(e.status === 204 ? null : e.body, { status: e.status, statusText: e.statusText, headers }), 'url', { value: url }), (e.lifetime - age(e)) * 1000);
+    return markCached(
+      new Response(e.status === 204 ? null : new Blob([e.body]), { status: e.status, statusText: e.statusText, headers }),
+      url,
+      (e.lifetime - age(e)) * 1000,
+    );
   };
 
   // Stores `response` once its body has been read, beside the caller's own read.

@@ -49,8 +49,9 @@
 //!   outside the border box `b…` (`canvas/shadow.rs`)
 //! - `43 SHADER len …` — the next RRECT, PATH or STROKE paints with a gradient shader (`canvas/gradient.rs`)
 //! - `44 BLUR sigma` — the next GLYPHS draws through a blur of `sigma`, local units (`canvas/glyphs.rs`)
-//! - `53 FILTER len x y w h n (kind args…)×n` … `54 FILTER_END` — what is drawn between them goes
-//!   through a box's CSS `filter`, run by the reader over that region (`canvas/filter.rs`)
+//! - `53 FILTER len x y w h k n (kind args…)×n` … `54 FILTER_END` — what is drawn between them goes
+//!   through a box's CSS `filter`, run by the reader over that region, in device pixels (`k` 0)
+//!   or in the box's space at `k` pixels a unit (`canvas/filter.rs`)
 //! - `45 CLIP_UNION len n (rule path)×n` — save and clip to the union of independently filled paths
 //! - `46 MASK_LAYER` — save a layer composited through destination-in at its RESTORE
 //! - `47 IMAGE_TINT color` — the next IMAGE or IMAGE_RRECT uses this colour through the image's alpha
@@ -223,13 +224,18 @@ pub mod time;
 #[path = "canvas/timers.rs"]
 mod timers;
 #[cfg(target_os = "android")]
-pub use device::{configure, window, Told};
+pub use device::{configure, set_fine_pointer, window, Told};
+#[cfg(target_os = "android")]
+pub use input::ICON_UNCHANGED;
 #[cfg(target_os = "android")]
 #[path = "canvas/http_engine.rs"]
 pub(crate) mod http_engine;
 #[cfg(target_os = "android")]
 #[path = "canvas/jni.rs"]
 pub mod jni;
+#[cfg(target_os = "android")]
+#[path = "canvas/jni_pointer.rs"]
+mod jni_pointer;
 #[cfg(target_os = "android")]
 #[path = "canvas/journal.rs"]
 mod journal;
@@ -291,6 +297,8 @@ pub(crate) use picture::SURFACE_IMAGE_BASE;
 #[cfg(target_os = "android")]
 use reader::{monotonic_ns, Section};
 pub use stream::drawing;
+#[cfg(target_os = "android")]
+pub use stream::Stream;
 
 thread_local! {
     /// The last finished recording and the pictures it introduced.
@@ -403,6 +411,7 @@ type FontKey = (Arc<str>, u32, u16, [(u32, u32); 12]);
 struct RowRecording {
     clips: Vec<clip::Clip>,
     matrix: Option<[f32; 6]>,
+    layers: usize,
     at: usize,
     id: u32,
     previous: Option<u32>,
@@ -850,6 +859,10 @@ impl Backend for Recorder {
     fn rows(&self) -> bool {
         self.planes.is_empty()
     }
+    fn sideways_rows(&self) -> bool {
+        // The reader places a group's node on both axes (`Scrolling.place`).
+        true
+    }
     fn pixel_grid(&self) -> bool {
         true
     }
@@ -862,6 +875,7 @@ impl Backend for Recorder {
         self.row = Some(RowRecording {
             clips: std::mem::take(&mut self.clips),
             matrix: self.matrix.take(),
+            layers: self.layers.open_len(),
             at: self.ops.len(),
             id,
             previous,
@@ -879,6 +893,7 @@ impl Backend for Recorder {
         let Some(RowRecording {
             clips,
             matrix,
+            layers: _,
             at,
             id,
             previous,
@@ -900,7 +915,9 @@ impl Backend for Recorder {
         };
         self.ops[at + 3] = (w.max(1.0) * s).to_bits();
         self.ops[at + 4] = (h.max(1.0) * s).to_bits();
-        if filtered && (bounds.0 < -ROW_PAD || bounds.1 < -ROW_PAD) {
+        if (filtered && (bounds.0 < -ROW_PAD || bounds.1 < -ROW_PAD))
+            || self.layers.row_has_layers()
+        {
             self.ops[at + 2] |= UNCLIPPED;
         }
         self.ops.push(ROW_END);
@@ -945,6 +962,10 @@ impl Backend for Recorder {
 
     fn slot_again(&mut self, row: u32, id: ViewId) -> bool {
         self.slot_reopen(row, id)
+    }
+
+    fn supports_layers(&self) -> bool {
+        true
     }
 
     fn layer_begin(
@@ -1000,9 +1021,15 @@ impl Backend for Recorder {
     }
 
     fn row_names_native(&self, row: u32, id: ViewId) -> bool {
+        self.row_has_native(row, &|nid, _, _, _| nid == id)
+    }
+    fn row_has_native(&self, row: u32, pred: &dyn Fn(ViewId, u32, &[u32], usize) -> bool) -> bool {
         self.kept
             .get(&row)
-            .is_some_and(|(ops, _)| self.layers.names_native(&ops[3..], id))
+            .is_some_and(|(ops, _)| self.layers.any_native(&ops[3..], pred))
+    }
+    fn clipped_out(&self) -> bool {
+        Recorder::clipped_out(self)
     }
 
     fn row_culled(&self, bounds: Rect4) -> bool {
@@ -1100,6 +1127,8 @@ pub struct CanvasHost<D: DataSource> {
     /// The last paint: what it showed besides scroll offsets, the offsets,
     /// and its scrollers with the offsets their rows were drawn at.
     painted: Option<scroll::Painted>,
+    /// Scroll group logical offsets, displaced paint offsets, and scale paired with the last delivered stream.
+    delivered: present::Delivered,
     /// Frames since the last paint that moved it instead, and when the
     /// last of them was (ms).
     moved: u32,
@@ -1171,10 +1200,16 @@ pub struct CanvasHost<D: DataSource> {
     /// The kernel's layout stamp when the reader was last told where its
     /// scrollers are: `None` from a paint or a new reader until it is told.
     told: Option<(u64, u64, u64)>,
+    /// The visit's location the reader was last told: `None` from a new
+    /// reader until it is told ([`CanvasHost::visit`]).
+    told_visit: Option<Arc<str>>,
     /// The reader's window and what it was last told to draw around the page.
     shell: device::Shell,
+    /// The mouse or pen over the reader's view, and the icon it shows.
+    hovering: input::Hovering,
     /// Pictures the reader will report presented (LLP 1003.001 D9), by token.
     presents: present::Pictures,
+    primed: present::Primed,
     launch: crate::launch_marks::LaunchMarks,
 }
 
@@ -1195,8 +1230,8 @@ impl<D: DataSource + Default> CanvasHost<D> {
     }
 
     /// One turn: the presenter's work, then a recording when anything
-    /// changed. `Some` is the new op stream (valid until the next call).
-    pub fn frame(&mut self, vsync: bool) -> Option<Vec<u32>> {
+    /// changed. `Some` is the new op stream with its scroll groups' logical offsets.
+    pub fn frame(&mut self, vsync: bool) -> Option<stream::Stream> {
         self.p.timer_visibility(false);
         // After the first frame: the windows' lead, realized off the frame.
         if self.painted_once && !self.lead && !self.responding {
@@ -1213,10 +1248,14 @@ impl<D: DataSource + Default> CanvasHost<D> {
         if std::mem::take(&mut self.responding) {
             self.p.slice_collections(self.feed, None, 0.0);
         }
+        // A paint, not a move of the last one (`follow_hover`).
+        if frame.is_some() && self.moved == 0 {
+            self.follow_hover();
+        }
         frame
     }
 
-    fn frame_held(&mut self, now: f64, vsync: bool) -> Option<Vec<u32>> {
+    fn frame_held(&mut self, now: f64, vsync: bool) -> Option<stream::Stream> {
         // A frame a scroll step asks for: replies and pictures arrive through
         // [`CanvasHost::poll`] when their fds wake, so this one skips them.
         let quick = self.scroll_hold.quick();
@@ -1281,13 +1320,21 @@ impl<D: DataSource + Default> CanvasHost<D> {
         }
 
         if let Some(mut shift) = self.shift(now, false) {
+            let groups = self.shifted_groups();
             // A play that changed since the last stream (a row that came
             // into view starts its animations): its layer's tracks go with
             // the move, where the reader takes them there.
             if self.move_tracks && self.p.host().lowered_epoch() != self.tracks.epoch {
-                self.tracks.send(&self.p, self.origin_ns, &mut shift);
+                self.tracks
+                    .send(&self.p, self.origin_ns, &groups, &mut shift);
             }
-            return Some(shift);
+            let visit = self.p.host().router_op().map_or("", |op| op.url.as_str());
+            return Some(stream::Stream {
+                ops: shift,
+                groups,
+                painted_basis: None,
+                visit: Some(stream::label(visit)),
+            });
         }
         if !self.p.dirty() && !self.owed_at(now) {
             return None;
@@ -1319,9 +1366,10 @@ impl<D: DataSource + Default> CanvasHost<D> {
         self.paint_by = None;
         self.force = false;
         self.quiet = None;
-        let mut ops = FINISHED.with(|f| f.borrow_mut().take())?;
-        self.tracks.send(&self.p, self.origin_ns, &mut ops);
-        Some(ops)
+        let mut stream = stream::take_finished()?;
+        self.tracks
+            .send(&self.p, self.origin_ns, &stream.groups, &mut stream.ops);
+        Some(stream)
     }
 
     /// Drain the wakes (executor replies, decoded images, the update store's
@@ -1391,36 +1439,11 @@ impl<D: DataSource + Default> CanvasHost<D> {
         }
         let ops = self
             .painted
-            .as_ref()?
+            .as_mut()?
             .shift(&mut self.p, self.quiet, self.scale, reader_only)?;
         self.moved += 1;
         self.moved_at = at;
         Some(ops)
-    }
-
-    /// Whether this host runs, for now, on a thread that only boots it: its
-    /// GPU canvases wait (see `canvas_jni!`'s `startAsync`). Clearing it
-    /// owes a frame.
-    pub fn set_borrowed(&mut self, borrowed: bool) {
-        if self.borrowed && !borrowed {
-            self.force = true;
-            self.owed_surfaces = true;
-        }
-        self.borrowed = borrowed;
-    }
-
-    /// Its session's roles as this thread's, or (`false`) no longer: a host
-    /// handed between threads (`startAsync`'s boot thread to the one that
-    /// runs it) leaves one and takes the other (LLP 1121 stage 5).
-    pub fn roles_here(&mut self, here: bool) {
-        let runner = self.p.host_mut().runner_mut();
-        if here {
-            // A reload on this thread boots a runner that awaits its present too.
-            present::await_present();
-            runner.install_roles();
-        } else {
-            runner.uninstall_roles();
-        }
     }
 
     /// Milliseconds until the next timer or sampled motion edge, if any.

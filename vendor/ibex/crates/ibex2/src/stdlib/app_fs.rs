@@ -26,6 +26,9 @@ mod implementation {
     fn unsupported() -> HostError {
         HostError::Failed("app filesystem requires Unix directory capabilities".into())
     }
+    pub fn parse_app_path(_path: &str) -> Result<(usize, Vec<&str>), HostError> {
+        Err(unsupported())
+    }
     #[derive(Clone, Debug)]
     pub struct AppDirectories;
     impl AppDirectories {

@@ -27,8 +27,9 @@ enum DropItems {
     /// What an item offers to a written `dropAccept` (LLP 1094.002 D4): its file
     /// candidates, each once and best first (the files it offers to open in place,
     /// an Exact node's file, then its declared and then its dynamic types outside
-    /// `public.url`, `public.text` and `UTType.flatRTFD`), their MIME types,
-    /// whether it carries text or a link, and its valid custom types.
+    /// `public.url`, `public.text` and `UTType.flatRTFD`; for an item of words, its
+    /// types that name a file format of plain text), their MIME types, whether it
+    /// carries text or a link, and its valid custom types.
     struct ExplicitInfo: Equatable {
         var fileCandidates: [String]
         var fileMimes: [String]
@@ -129,6 +130,10 @@ enum DropItems {
             if rawUrl || rawText {
                 hasUrl = rawUrl
                 hasText = rawText
+                // Another app's copy-only `rows.csv` is a file as well as text: the iOS 27 SDK puts
+                // `public.comma-separated-values-text` in plain text's tree, while a dragged string
+                // registers plain text alone (`public.utf8-plain-text`)
+                for id in nonMarker where isTextFileFormat(id) { appendCandidate(id) }
             } else {
                 hasUrl = false
                 hasText = false
@@ -164,6 +169,13 @@ enum DropItems {
             hasUrl: hasUrl,
             customTypes: custom
         )
+    }
+
+    /// Whether `typeIdentifier` names a file format of plain text: in `public.plain-text`'s tree, not plain
+    /// text itself, with a filename extension of its own (`.csv`, `.md`); `public.utf8-plain-text` has none
+    private static func isTextFileFormat(_ typeIdentifier: String) -> Bool {
+        guard let ut = UTType(typeIdentifier), ut != .plainText, ut.conforms(to: .plainText) else { return false }
+        return ut.preferredFilenameExtension != nil
     }
 
     private static func appendFallbackCandidates(from nonMarker: [String], into candidates: inout [String]) {
@@ -221,44 +233,113 @@ enum DropItems {
                 unknownFileType: false,
                 provisionalUriList: false,
                 provisionalTextLink: false,
+                // UIKit gives a file's name only with the file, at the drop; `suggestedName` is optional
+                unknownFileName: info.fileCandidates.contains(where: mayBeRegularFile),
                 customTypes: info.customTypes,
                 localCustomData: local
             )
         }
     }
 
-    /// The first of `info.fileCandidates` that `rule` accepts
-    static func chosenFileIdentifier(from info: ExplicitInfo, rule: DragAccept.DropAcceptRule) -> String? {
-        guard rule.allowsAnyFile else { return nil }
-        for id in info.fileCandidates {
-            if case .tokens(let tokens) = rule, tokens.contains(.files) { return id }
-            if mimes(for: id).contains(where: { rule.allowsFileMime($0) }) { return id }
-        }
-        return nil
+    /// Whether a file candidate may load as a regular file, the only kind whose name an ending matches:
+    /// not a folder or a package (LLP 1094.002 D2)
+    private static func mayBeRegularFile(_ typeIdentifier: String) -> Bool {
+        UTType(typeIdentifier)?.conforms(to: .directory) != true
     }
 
-    /// Whether the file `loadFileRepresentation` gave matches `rule`, the `dropAccept`
-    /// as it stood at release, by its content type and its extension: checked before
-    /// the file is copied and minted (LLP 1094.002 D4)
-    static func resolvedFileMatchesRule(_ url: URL, advertisedType: String, rule: DragAccept.DropAcceptRule) -> Bool {
+    /// One representation of an item to load at release (LLP 1094.002 D4). One that only an ending may
+    /// take (`byName`) opens in place where the item offers it so, and keeps its own name; one that `files`
+    /// or a listed MIME type takes loads as UIKit's copy, which carries the type's extension, so adding an
+    /// ending never cancels a MIME match on an extensionless file.
+    struct FileCandidate: Equatable {
+        let typeIdentifier: String
+        let byName: Bool
+    }
+
+    /// The most representations of one item loaded under a rule that names an ending, all started in
+    /// UIKit's release callback
+    private static let maxFileCandidatesPerItem = 32
+
+    /// The representations of `info` to load for `rule`, in provider order (LLP 1094.002 D4). Under `files`,
+    /// or a rule without an ending, the first the rule takes. Under a rule with an ending, whose name UIKit
+    /// gives only with the file, each the rule may take, up to `maxFileCandidatesPerItem`: one a listed MIME
+    /// type matches, and any other that may load as a regular file (`byName`). The first in provider order
+    /// that loads and is taken is the item's file.
+    static func fileCandidates(from info: ExplicitInfo, rule: DragAccept.DropAcceptRule) -> [FileCandidate] {
+        guard rule.allowsAnyFile else { return [] }
         switch rule {
-        case .omitted: return true
-        case .none: return false
+        case .omitted:
+            return info.fileCandidates.first.map { [FileCandidate(typeIdentifier: $0, byName: false)] } ?? []
+        case .none:
+            return []
         case .tokens(let tokens):
-            if tokens.contains(.files) { return true }
-            var resolvedMimes: [String] = []
-            if let ut = (try? url.resourceValues(forKeys: [.contentTypeKey]))?.contentType {
-                for m in mimes(for: ut.identifier) where !resolvedMimes.contains(where: { DragAccept.utf8Equal($0, m) }) {
-                    resolvedMimes.append(m)
+            if tokens.contains(.files) {
+                return info.fileCandidates.first.map { [FileCandidate(typeIdentifier: $0, byName: false)] } ?? []
+            }
+            if !rule.hasEndings {
+                for id in info.fileCandidates {
+                    if mimes(for: id).contains(where: { rule.allowsFileMime($0) }) {
+                        return [FileCandidate(typeIdentifier: id, byName: false)]
+                    }
+                }
+                return []
+            }
+            var out: [FileCandidate] = []
+            for id in info.fileCandidates where out.count < maxFileCandidatesPerItem {
+                if mimes(for: id).contains(where: { rule.allowsFileMime($0) }) {
+                    out.append(FileCandidate(typeIdentifier: id, byName: false))
+                } else if mayBeRegularFile(id) {
+                    out.append(FileCandidate(typeIdentifier: id, byName: true))
                 }
             }
-            let ext = url.pathExtension
-            if !ext.isEmpty, let ut = UTType(filenameExtension: ext) {
-                for m in mimes(for: ut.identifier) where !resolvedMimes.contains(where: { DragAccept.utf8Equal($0, m) }) {
-                    resolvedMimes.append(m)
-                }
+            return out
+        }
+    }
+
+    /// The first candidate identifier `rule` would try for `info`.
+    static func chosenFileIdentifier(from info: ExplicitInfo, rule: DragAccept.DropAcceptRule) -> String? {
+        fileCandidates(from: info, rule: rule).first?.typeIdentifier
+    }
+
+    private static func resolvedMimes(for url: URL) -> [String] {
+        var out: [String] = []
+        if let ut = (try? url.resourceValues(forKeys: [.contentTypeKey]))?.contentType {
+            for m in mimes(for: ut.identifier) where !out.contains(where: { DragAccept.utf8Equal($0, m) }) {
+                out.append(m)
             }
-            return resolvedMimes.contains { rule.allowsFileMime($0) }
+        }
+        let ext = url.pathExtension
+        if !ext.isEmpty, let ut = UTType(filenameExtension: ext) {
+            for m in mimes(for: ut.identifier) where !out.contains(where: { DragAccept.utf8Equal($0, m) }) {
+                out.append(m)
+            }
+        }
+        return out
+    }
+
+    /// The file to copy and mint for the loaded `url` when `rule`, the `dropAccept` as it stood at release,
+    /// takes it; none when it does not (LLP 1094.002 D4). `files` takes what loaded. A file type or an ending
+    /// decides by the regular file `url` is or links to, its content type, extension and name, so a link
+    /// `link.csv` to `notes.txt` is no CSV, and a folder, a dangling link or a missing file is refused.
+    static func acceptedFile(_ url: URL, rule: DragAccept.DropAcceptRule) -> URL? {
+        switch rule {
+        case .omitted: return url
+        case .none: return nil
+        case .tokens(let tokens):
+            if tokens.contains(.files) { return url }
+            guard let regular = DragAccept.regularFile(of: url) else { return nil }
+            return rule.allowsFile(mimes: resolvedMimes(for: regular), name: regular.lastPathComponent) ? regular : nil
+        }
+    }
+
+    /// What one file candidate of an item gave: the copy of a file the rule takes, or why there is none
+    private struct FileOutcome {
+        let copy: URL?
+        let refusal: String?
+
+        init(copy: URL?, refusal: String?) {
+            assert(copy == nil || refusal == nil, "a candidate gives a copy or a refusal, not both")
+            (self.copy, self.refusal) = (copy, refusal)
         }
     }
 
@@ -268,10 +349,14 @@ enum DropItems {
     /// item's plain text, joined by line breaks; the first link; and the custom items.
     /// Custom data comes from the first 256 items only, each at most 64 KiB of valid
     /// UTF-8, and a value `reject` holds goes before the 1 MiB budget is charged in
-    /// index order; files, text and links come from every item. `done` runs on the
-    /// main queue once every load has finished; a failed item, and a folder, are
-    /// journaled (`log`) and left out. Nothing is minted here: the copies become the
-    /// session's only when the drop is delivered.
+    /// index order; files, text and links come from every item. An item's file is the
+    /// first of its candidates in provider order that loads and is taken, settled once
+    /// it and every candidate before it have reported: a later candidate still loading
+    /// cannot change it, so its load is cancelled and its copy removed. `done` runs on
+    /// the main queue once every item has settled and every other load has finished;
+    /// an item none of whose candidates is taken, and a folder, are journaled (`log`)
+    /// and left out. Nothing is minted here: the copies become the session's only when
+    /// the drop is delivered.
     static func read(
         _ providers: [NSItemProvider],
         rule: DragAccept.DropAcceptRule = .omitted,
@@ -279,20 +364,62 @@ enum DropItems {
         log: @escaping (String) -> Void,
         done: @escaping (_ files: [URL], _ text: String, _ url: String, _ items: [DragAccept.DecodedCustomItem], _ folder: URL) -> Void
     ) {
+        dispatchPrecondition(condition: .onQueue(.main))
         let say = { (line: String) in DispatchQueue.main.async { log(line) } }
         var files = [URL?](repeating: nil, count: providers.count)
         var texts = [String?](repeating: nil, count: providers.count)
         var urls = [String?](repeating: nil, count: providers.count)
         let customLimit = min(providers.count, DragAccept.maxDropCustomItems)
         var decodedCustom = [DragAccept.DecodedCustomItem?](repeating: nil, count: customLimit)
+        // Each item's file candidates in provider order, on the main queue: what each gave (`nil` until it
+        // reports), its load, and whether the item's file is settled
+        var outcomes = [[FileOutcome?]](repeating: [], count: providers.count)
+        var loads = [[Progress]](repeating: [], count: providers.count)
+        var settled = [Bool](repeating: false, count: providers.count)
 
         let group = DispatchGroup()
         let folder = FileManager.default.temporaryDirectory
             .appendingPathComponent("exact-dropped", isDirectory: true)
             .appendingPathComponent(UUID().uuidString, isDirectory: true)
+        // Made once, before any file loads: a copy that arrives after the drop removed it finds no folder to go in
+        var madeFolder = false
 
         if rule.acceptsCustom && providers.count > DragAccept.maxDropCustomItems {
             say("drop: skipped \(providers.count - DragAccept.maxDropCustomItems) custom items past the \(DragAccept.maxDropCustomItems)-item limit")
+        }
+
+        /// Removes `copy`, which no item delivers, with the folder of its own that `copied` made
+        func discard(_ copy: URL) {
+            do { try FileManager.default.removeItem(at: copy.deletingLastPathComponent()) } catch {
+                log("drop: an unused copy of \(copy.lastPathComponent) could not be removed: \(error.localizedDescription)")
+            }
+        }
+
+        /// Records what candidate `slot` of item `index` gave, and settles the item's file once the first
+        /// candidate with a copy and every one before it have reported, or once all have
+        func report(_ index: Int, _ slot: Int, _ outcome: FileOutcome) {
+            dispatchPrecondition(condition: .onQueue(.main))
+            guard !settled[index] else {
+                if let copy = outcome.copy { discard(copy) }
+                return
+            }
+            assert(outcomes[index][slot] == nil, "a candidate reports once")
+            outcomes[index][slot] = outcome
+            let known = outcomes[index].prefix { $0 != nil }
+            let winner = known.firstIndex { $0?.copy != nil }
+            guard winner != nil || known.count == outcomes[index].count else { return }
+            settled[index] = true
+            if let winner {
+                files[index] = outcomes[index][winner]?.copy
+                for (other, outcome) in outcomes[index].enumerated() where other != winner {
+                    assert(other > winner || outcome?.copy == nil, "no candidate before the winner gave a copy")
+                    if let copy = outcome?.copy { discard(copy) }
+                    if outcome == nil { loads[index][other].cancel() }
+                }
+            } else {
+                for refusal in outcomes[index].compactMap({ $0?.refusal }) { log(refusal) }
+            }
+            group.leave()
         }
 
         // Start every load before returning, as UIKit requires
@@ -323,20 +450,61 @@ enum DropItems {
                 }
             }
 
-            let loadFile = { (type: String) in
-                group.enter()
-                _ = provider.loadFileRepresentation(forTypeIdentifier: type) { url, error in
-                    // UIKit removes its file once this returns, so it is checked against `rule` and copied here
-                    let copy: URL? = url.flatMap { resolved in
-                        guard Self.resolvedFileMatchesRule(resolved, advertisedType: type, rule: rule) else {
-                            say("drop: \(resolved.lastPathComponent) did not match dropAccept after resolution")
-                            return nil
-                        }
-                        return copied(resolved, into: folder, say: say)
+            let openInPlace = rule.hasEndings ? Set(provider.registeredTypeIdentifiers(fileOptions: [.openInPlace])) : []
+            let loadCandidates = { (candidates: [FileCandidate]) in
+                guard !candidates.isEmpty else { return }
+                assert(outcomes[index].isEmpty, "an item's candidates load once")
+                if !madeFolder {
+                    madeFolder = true
+                    do { try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true) } catch {
+                        say("drop: the folder for its files could not be made: \(error.localizedDescription)")
                     }
-                    if url == nil { say("drop: an item's file did not arrive: \(error?.localizedDescription ?? "UIKit gave none")") }
-                    DispatchQueue.main.async { files[index] = copy; group.leave() }
                 }
+                group.enter()
+                outcomes[index] = Array(repeating: nil, count: candidates.count)
+                for (slot, candidate) in candidates.enumerated() {
+                    let finish = { (copy: URL?, refusal: String?) in
+                        DispatchQueue.main.async { report(index, slot, FileOutcome(copy: copy, refusal: refusal)) }
+                    }
+                    let take = { (loaded: URL) -> (URL?, String?) in
+                        guard let file = Self.acceptedFile(loaded, rule: rule) else {
+                            return (nil, "drop: \(loaded.lastPathComponent) did not match dropAccept after resolution")
+                        }
+                        var copyError: String?
+                        let copy = copied(file, into: folder) { copyError = $0 }
+                        return (copy, copyError)
+                    }
+                    if candidate.byName && openInPlace.contains(candidate.typeIdentifier) {
+                        // The file opened in place and the copy made in its stead are both read through a coordinator,
+                        // which keeps a copy until it relinquishes its read (`NSItemProvider.h`)
+                        loads[index].append(provider.loadInPlaceFileRepresentation(forTypeIdentifier: candidate.typeIdentifier) { url, _, error in
+                            guard let url else {
+                                return finish(nil, "drop: an item's file did not arrive: \(error?.localizedDescription ?? "UIKit gave none")")
+                            }
+                            let scoped = url.startAccessingSecurityScopedResource()
+                            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+                            var coordError: NSError?
+                            var outcome: (URL?, String?) = (nil, nil)
+                            NSFileCoordinator().coordinate(readingItemAt: url, options: [], error: &coordError) { accessURL in
+                                outcome = take(accessURL)
+                            }
+                            if let coordError {
+                                outcome.1 = outcome.1 ?? "drop: \(url.lastPathComponent) could not be read: \(coordError.localizedDescription)"
+                            }
+                            finish(outcome.0, outcome.1)
+                        })
+                    } else {
+                        loads[index].append(provider.loadFileRepresentation(forTypeIdentifier: candidate.typeIdentifier) { url, error in
+                            // UIKit removes its file once this returns, so it is checked against `rule` and copied here
+                            guard let url else {
+                                return finish(nil, "drop: an item's file did not arrive: \(error?.localizedDescription ?? "UIKit gave none")")
+                            }
+                            let outcome = take(url)
+                            finish(outcome.0, outcome.1)
+                        })
+                    }
+                }
+                assert(loads[index].count == candidates.count, "every candidate's load started")
             }
 
             let loadWords = { (wantUrl: Bool, wantText: Bool) in
@@ -358,9 +526,9 @@ enum DropItems {
             switch rule {
             case .omitted:
                 switch kind(of: provider) {
-                case .file(let type): loadFile(type)
+                case .file(let type): loadCandidates([FileCandidate(typeIdentifier: type, byName: false)])
                 case .words(let url, let text): loadWords(url, text)
-                case .fileAndWords(let type, let url, let text): loadFile(type); loadWords(url, text)
+                case .fileAndWords(let type, let url, let text): loadCandidates([FileCandidate(typeIdentifier: type, byName: false)]); loadWords(url, text)
                 case .none:
                     say("drop: an item offers nothing to take (\(provider.registeredTypeIdentifiers.joined(separator: ", ")))")
                 }
@@ -368,14 +536,13 @@ enum DropItems {
                 break
             case .tokens:
                 let info = explicitInfo(of: provider, includeCustom: false)
-                if let fileId = chosenFileIdentifier(from: info, rule: rule) {
-                    loadFile(fileId)
-                }
+                loadCandidates(fileCandidates(from: info, rule: rule))
                 loadWords(info.hasUrl && rule.allowsUrl, info.hasText && rule.allowsText)
             }
         }
 
         group.notify(queue: .main) {
+            assert(outcomes.indices.allSatisfy { settled[$0] || outcomes[$0].isEmpty }, "every item with a file candidate settled")
             let (admitted, skippedBudget) = DragAccept.filterAndBudgetCustomItems(
                 decodedCustom.compactMap { $0 },
                 reject: reject
@@ -394,7 +561,8 @@ enum DropItems {
     }
 
     /// A copy of the file `url` in a folder of its own under `folder`, so two
-    /// items of one name both arrive; none for a folder (D4) or a failed copy.
+    /// items of one name both arrive; none for a folder (D4), a failed copy, or a
+    /// `folder` the drop has already removed.
     private static func copied(_ url: URL, into folder: URL, say: (String) -> Void) -> URL? {
         if (try? url.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true {
             say("drop: \(url.lastPathComponent) is a folder; iOS drops files, not folders")
@@ -403,7 +571,7 @@ enum DropItems {
         let place = folder.appendingPathComponent(UUID().uuidString, isDirectory: true)
         let copy = place.appendingPathComponent(url.lastPathComponent)
         do {
-            try FileManager.default.createDirectory(at: place, withIntermediateDirectories: true)
+            try FileManager.default.createDirectory(at: place, withIntermediateDirectories: false)
             try FileManager.default.copyItem(at: url, to: copy)
             return copy
         } catch {

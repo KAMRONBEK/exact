@@ -1,14 +1,18 @@
 import { test } from 'bun:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { chmodSync, cpSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
 import { dirname, resolve } from 'node:path';
 import { applyPattern, createApp } from './new.mjs';
-import { dependencyTables, editManifest, updateManifests, updateScaffold } from './update-manifests.mjs';
-import { ensureShells } from '../scripts/app-shells.mjs';
-import { pathFrom, resolveApp } from '../scripts/app.mjs';
+import { dependencyTables, editManifest, reconcileAuthoredHosts, replaceFileAtomically, updateManifests, updateScaffold } from './update-manifests.mjs';
+import { copiedBuildScripts, ensureShells, settleLock } from '../scripts/app-shells.mjs';
+import { linkCheckout, pathWithin, useShellCheckout } from '../scripts/paths.mjs';
+import { APPLE_BUILD_SCRIPT, EARLIER_APPLE_BUILD_SCRIPT, androidLinkable } from '../scripts/linked-plan.mjs';
+import { ANDROID_TARGET } from '../scripts/android-abi.mjs';
+import { PINNED_RUST, pathFrom, resolveApp } from '../scripts/app.mjs';
 import { APP_ANDROID_LOCK_COMMAND } from '../scripts/android-maven.mjs';
+import { takeLock } from '../host/web/build-lock.mjs';
 
 const root = resolve(import.meta.dir, '..');
 const sqlite = 'vendor/ibex/crates/ibex2-sqlite';
@@ -349,6 +353,320 @@ test('update adds Linux and Android hosts for the data sources the app declares'
       }
     }
   } finally { rmSync(scratch, { recursive: true, force: true }); }
+}, 60_000);
+
+function withIsolatedCargoEnv(scratch, fn) {
+  const realHome = process.env.CARGO_HOME || resolve(homedir(), '.cargo');
+  const cargoHome = resolve(scratch, 'cargo-home');
+  mkdirSync(cargoHome, { recursive: true });
+  for (const entry of ['registry', 'git', 'bin', 'hermes-lean-sys']) {
+    const src = resolve(realHome, entry);
+    if (existsSync(src)) symlinkSync(realpathSync(src), resolve(cargoHome, entry), 'junction');
+  }
+  const env = { ...process.env, CARGO_HOME: cargoHome };
+  delete env.CARGO_RESOLVER_LOCKFILE_PATH;
+  return withEnv(env, fn);
+}
+
+test('update --with linux on an authored web-only workspace sets deploy.store.linux = "0" while keeping the stock shell gate-eligible', () => {
+  const scratch = mkdtempSync(resolve(tmpdir(), 'exact-update-with-linux-'));
+  try {
+    withIsolatedCargoEnv(scratch, () => {
+      const dir = resolve(scratch, 'web-only');
+      createApp(dir);
+      const { workspace, crates } = ensureShells(dir);
+      for (const entry of ['Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', '.cargo', ...crates]) {
+        cpSync(resolve(workspace, entry), resolve(dir, entry), { recursive: true });
+      }
+      rmSync(workspace, { recursive: true, force: true });
+
+      createApp(dir, { update: true, with: ['linux'] });
+      const manifest = JSON.parse(readFileSync(resolve(dir, 'app.json'), 'utf8'));
+      assert.equal(manifest.deploy?.store?.linux, '0');
+      const linuxDoc = Bun.TOML.parse(readFileSync(resolve(dir, 'linux/Cargo.toml'), 'utf8'));
+      assert.ok(linuxDoc['build-dependencies']?.['exact-update-trust-gate']?.path);
+      assert.equal(linuxDoc.dependencies?.['exact-update-trust-gate'], undefined);
+      assert.equal(linuxDoc.target?.['cfg(unix)']?.dependencies?.['exact-update-trust-gate'], undefined);
+      assert.equal(linuxDoc.features?.['update-trust-gate'], undefined);
+      assert.match(readFileSync(resolve(dir, 'linux/build.rs'), 'utf8'), /extern crate exact_update_trust_gate as _;/);
+      assert.doesNotMatch(readFileSync(resolve(dir, 'linux/src/main.rs'), 'utf8'), /exact_update_trust_gate/);
+    });
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
+}, 60_000);
+
+test('update reconciles exact-update-trust-gate in [build-dependencies] on stock authored TypeScript shells, honors Rust 2015, workspace-inherited exact-js-bake, read-only build.rs, and skips custom/build_beside/rust.data scripts', () => {
+  const scratch = mkdtempSync(resolve(tmpdir(), 'exact-update-reconcile-gate-'));
+  const jsBakePath = resolve(root, 'js/bake');
+  const stripGate = text => text
+    .replace(/^\[build-dependencies\.exact-update-trust-gate\]\n(?:[^\n[]+\n)*/gm, '')
+    .replace(/^exact-update-trust-gate = [^\n]+\n/gm, '');
+  const stripGateExtern = text => text
+    .replace(/^extern crate exact_update_trust_gate as _;\n+/gm, '')
+    .replace(/\n+extern crate exact_update_trust_gate as _;\n*$/m, '\n');
+  const stripJsBake = text => text.replace(/^exact-js-bake = [^\n]+\n/gm, '');
+  const copyAuthored = (dir, opts, store) => {
+    createApp(dir, opts);
+    const manifestPath = resolve(dir, 'app.json');
+    const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
+    manifest.deploy = { ...manifest.deploy, store };
+    writeFileSync(manifestPath, JSON.stringify(manifest, null, 2) + '\n');
+    const { workspace, crates } = ensureShells(dir);
+    for (const entry of ['Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', '.cargo', ...crates]) {
+      cpSync(resolve(workspace, entry), resolve(dir, entry), { recursive: true });
+    }
+    rmSync(workspace, { recursive: true, force: true });
+    return { manifestPath, manifest };
+  };
+  try {
+    withIsolatedCargoEnv(scratch, () => {
+      // 1. Existing stock authored TypeScript shells gain [build-dependencies] exact-update-trust-gate
+      // and `extern crate exact_update_trust_gate as _;` in build.rs (never editing src/lib.rs or src/main.rs),
+      // even while deploy.store is "0", so toggling "0" -> "A" enforces early admission without another update.
+      const stock = resolve(scratch, 'stock');
+      copyAuthored(stock, { with: ['ios', 'macos', 'linux', 'android'] }, { web: '0', android: '0', linux: '0', ios: '0', macos: '0' });
+      const origRoots = {};
+      for (const [kind, srcRel] of [['android', 'src/lib.rs'], ['linux', 'src/main.rs'], ['apple', 'src/lib.rs']]) {
+        const file = resolve(stock, kind, 'Cargo.toml');
+        writeFileSync(file, stripGate(readFileSync(file, 'utf8')));
+        const buildRs = resolve(stock, kind, 'build.rs');
+        writeFileSync(buildRs, stripGateExtern(readFileSync(buildRs, 'utf8')));
+        origRoots[kind] = readFileSync(resolve(stock, kind, srcRel), 'utf8');
+        assert.doesNotMatch(readFileSync(file, 'utf8'), /exact-update-trust-gate/, `pre-upgrade ${kind}`);
+        assert.doesNotMatch(readFileSync(buildRs, 'utf8'), /exact_update_trust_gate/, `pre-upgrade ${kind} build.rs`);
+        assert.doesNotMatch(origRoots[kind], /exact_update_trust_gate/, `pre-upgrade ${kind} crate root`);
+      }
+
+      createApp(stock, { update: true });
+      const parse = kind => Bun.TOML.parse(readFileSync(resolve(stock, kind, 'Cargo.toml'), 'utf8'));
+      for (const [kind, srcRel] of [['android', 'src/lib.rs'], ['linux', 'src/main.rs'], ['apple', 'src/lib.rs']]) {
+        const doc = parse(kind);
+        assert.equal(doc.features?.['update-trust-gate'], undefined, `${kind} feature`);
+        assert.ok(doc['build-dependencies']?.['exact-update-trust-gate']?.path, `${kind} build-dep`);
+        assert.equal(doc.dependencies?.['exact-update-trust-gate'], undefined, `${kind} runtime dep`);
+        assert.equal(Object.values(doc.target ?? {}).some(t => t?.dependencies?.['exact-update-trust-gate']), false, `${kind} target runtime dep`);
+        assert.match(readFileSync(resolve(stock, kind, 'build.rs'), 'utf8'), /extern crate exact_update_trust_gate as _;/, `${kind} build.rs extern`);
+        assert.equal(readFileSync(resolve(stock, kind, srcRel), 'utf8'), origRoots[kind], `${kind} crate root must stay untouched`);
+      }
+      assert.equal(parse('android').lints, undefined);
+
+      // Reconciled Android shell remains Android-linkable.
+      const stockMeta = JSON.parse(spawnSync('cargo', ['metadata', '--no-deps', '--offline', '--format-version', '1'], { cwd: stock, encoding: 'utf8' }).stdout);
+      const androidPkg = stockMeta.packages.find(p => p.name.endsWith('-android'));
+      assert.equal(androidLinkable(androidPkg, false), true);
+
+      // Repeating update is idempotent on both Cargo.toml and build.rs.
+      const trackedFiles = [
+        'android/Cargo.toml', 'android/build.rs', 'android/src/lib.rs',
+        'linux/Cargo.toml', 'linux/build.rs', 'linux/src/main.rs',
+        'apple/Cargo.toml', 'apple/build.rs', 'apple/src/lib.rs',
+      ];
+      const beforeSecond = trackedFiles.map(rel => readFileSync(resolve(stock, rel), 'utf8'));
+      createApp(stock, { update: true });
+      assert.deepEqual(trackedFiles.map(rel => readFileSync(resolve(stock, rel), 'utf8')), beforeSecond);
+
+      // 1b. Rust 2015 authored Android + Linux shells inheriting `unused_crate_dependencies = "deny"`
+      // and `unused_extern_crates = "deny"` keep runtime crate roots untouched and pass `cargo check` (no E0432).
+      const strictDir = resolve(scratch, 'strict-2015-unused-deps');
+      const stockAndroidNoExtern = stripGateExtern(copiedBuildScripts().android[1]);
+      const stockLinuxNoExtern = stripGateExtern(copiedBuildScripts().linux[1]);
+      write(resolve(strictDir, 'rust-toolchain.toml'), readFileSync(resolve(root, 'rust-toolchain.toml'), 'utf8'));
+      write(resolve(strictDir, 'Cargo.toml'), '[workspace]\nmembers = ["android", "linux"]\nresolver = "2"\n\n[workspace.lints.rust]\nunused_crate_dependencies = "deny"\nunused_extern_crates = "deny"\n');
+      write(resolve(strictDir, 'android/Cargo.toml'), `[package]\nname = "strict-android"\nversion = "0.1.0"\nedition = "2015"\nbuild = "build.rs"\n\n[lib]\ncrate-type = ["cdylib"]\n\n[build-dependencies]\nexact-js-bake = { path = ${JSON.stringify(jsBakePath)} }\n\n[lints]\nworkspace = true\n`);
+      write(resolve(strictDir, 'android/build.rs'), stockAndroidNoExtern);
+      write(resolve(strictDir, 'android/src/lib.rs'), 'pub fn ready() -> bool { true }\n');
+      write(resolve(strictDir, 'linux/Cargo.toml'), `[package]\nname = "strict-linux"\nversion = "0.1.0"\nedition = "2021"\nbuild = "build.rs"\n\n[[bin]]\nname = "strict-linux"\npath = "src/main.rs"\n\n[build-dependencies]\nexact-js-bake = { path = ${JSON.stringify(jsBakePath)} }\n\n[lints]\nworkspace = true\n`);
+      write(resolve(strictDir, 'linux/build.rs'), stockLinuxNoExtern);
+      write(resolve(strictDir, 'linux/src/main.rs'), 'fn main() {}\n');
+      reconcileAuthoredHosts(strictDir, { deploy: { store: { android: '0', linux: '0' } } });
+      assert.deepEqual(Bun.TOML.parse(readFileSync(resolve(strictDir, 'android/Cargo.toml'), 'utf8')).lints, { workspace: true });
+      assert.deepEqual(Bun.TOML.parse(readFileSync(resolve(strictDir, 'linux/Cargo.toml'), 'utf8')).lints, { workspace: true });
+      assert.equal(readFileSync(resolve(strictDir, 'android/src/lib.rs'), 'utf8'), 'pub fn ready() -> bool { true }\n', 'Rust 2015 crate root untouched');
+      assert.equal(readFileSync(resolve(strictDir, 'linux/src/main.rs'), 'utf8'), 'fn main() {}\n', 'Linux crate root untouched');
+      assert.match(readFileSync(resolve(strictDir, 'android/build.rs'), 'utf8'), /extern crate exact_update_trust_gate as _;/);
+      assert.match(readFileSync(resolve(strictDir, 'linux/build.rs'), 'utf8'), /extern crate exact_update_trust_gate as _;/);
+      // Drop exact-js-bake and stub main() while keeping `extern crate exact_update_trust_gate as _;`
+      // so `cargo check` verifies both edition = "2015" and unused_crate_dependencies/unused_extern_crates = "deny".
+      write(resolve(strictDir, 'android/Cargo.toml'), stripJsBake(readFileSync(resolve(strictDir, 'android/Cargo.toml'), 'utf8')));
+      write(resolve(strictDir, 'linux/Cargo.toml'), stripJsBake(readFileSync(resolve(strictDir, 'linux/Cargo.toml'), 'utf8')));
+      write(resolve(strictDir, 'android/build.rs'), 'fn main() {}\n\nextern crate exact_update_trust_gate as _;\n');
+      write(resolve(strictDir, 'linux/build.rs'), 'fn main() {}\n\nextern crate exact_update_trust_gate as _;\n');
+      const strictEnv = {
+        ...process.env,
+        CARGO_TARGET_DIR: resolve(strictDir, 'target'),
+        CARGO_RESOLVER_LOCKFILE_PATH: resolve(strictDir, 'Cargo.lock'),
+      };
+      const strictLock = spawnSync('cargo', ['generate-lockfile', '--offline'], { cwd: strictDir, env: strictEnv, encoding: 'utf8' });
+      assert.equal(strictLock.status, 0, strictLock.stderr);
+      const strictLinuxCheck = spawnSync('cargo', ['check', '--locked', '--offline', '-p', 'strict-linux'], { cwd: strictDir, env: strictEnv, encoding: 'utf8' });
+      assert.equal(strictLinuxCheck.status, 0, strictLinuxCheck.stderr);
+      const installedTargets = spawnSync('rustup', ['target', 'list', '--installed', '--toolchain', PINNED_RUST], { encoding: 'utf8' });
+      const hasAndroidTarget = installedTargets.status === 0 && installedTargets.stdout.split('\n').includes(ANDROID_TARGET);
+      if (hasAndroidTarget) {
+        const strictAndroidCheck = spawnSync('cargo', ['check', '--locked', '--offline', '-p', 'strict-android', '--target', ANDROID_TARGET], { cwd: strictDir, env: strictEnv, encoding: 'utf8' });
+        assert.equal(strictAndroidCheck.status, 0, strictAndroidCheck.stderr);
+      }
+
+      // 1c. Workspace-inherited renamed exact-js-bake (`baker.workspace = true` where
+      // `[workspace.dependencies] baker = { package = "exact-js-bake", ... }`) is resolved through Cargo metadata.
+      const inheritedDir = resolve(scratch, 'workspace-inherited-baker');
+      write(resolve(inheritedDir, 'rust-toolchain.toml'), readFileSync(resolve(root, 'rust-toolchain.toml'), 'utf8'));
+      write(resolve(inheritedDir, 'Cargo.toml'), `[workspace]\nmembers = ["android"]\nresolver = "2"\n\n[workspace.dependencies]\nbaker = { package = "exact-js-bake", path = ${JSON.stringify(jsBakePath)} }\n`);
+      write(resolve(inheritedDir, 'android/Cargo.toml'), '[package]\nname = "inherited-android"\nversion = "0.1.0"\nedition = "2021"\nbuild = "build.rs"\n\n[lib]\ncrate-type = ["cdylib"]\n\n[build-dependencies]\nbaker.workspace = true\n');
+      write(resolve(inheritedDir, 'android/build.rs'), stockAndroidNoExtern.replaceAll('exact_js_bake', 'baker'));
+      write(resolve(inheritedDir, 'android/src/lib.rs'), '');
+      reconcileAuthoredHosts(inheritedDir, { deploy: { store: { android: 'A' } } });
+      assert.ok(Bun.TOML.parse(readFileSync(resolve(inheritedDir, 'android/Cargo.toml'), 'utf8'))['build-dependencies']?.['exact-update-trust-gate']?.path, 'workspace-inherited baker must reconcile');
+      assert.match(readFileSync(resolve(inheritedDir, 'android/build.rs'), 'utf8'), /extern crate exact_update_trust_gate as _;/);
+
+      // 1d. Symlinked host crate directories, manifests, and build scripts outside the app are never modified.
+      const symApp = resolve(scratch, 'symlink-app');
+      const siblingCrate = resolve(scratch, 'sibling-android');
+      mkdirSync(symApp, { recursive: true });
+      const sibCargo = `[package]\nname = "sib-android"\nversion = "0.1.0"\nedition = "2021"\nbuild = "build.rs"\n\n[lib]\ncrate-type = ["cdylib"]\n\n[build-dependencies]\nexact-js-bake = { path = ${JSON.stringify(jsBakePath)} }\n`;
+      write(resolve(siblingCrate, 'Cargo.toml'), sibCargo);
+      write(resolve(siblingCrate, 'build.rs'), stockAndroidNoExtern);
+      write(resolve(siblingCrate, 'src/lib.rs'), '// untouched sibling crate\n');
+      symlinkSync(siblingCrate, resolve(symApp, 'android'), 'dir');
+      const outsideCargo = resolve(scratch, 'outside-linux-Cargo.toml');
+      const outsideBuild = resolve(scratch, 'outside-apple-build.rs');
+      const outCargoText = `[package]\nname = "out-linux"\nversion = "0.1.0"\nedition = "2021"\nbuild = "build.rs"\n\n[[bin]]\nname = "out-linux"\npath = "src/main.rs"\n\n[build-dependencies]\nexact-js-bake = { path = ${JSON.stringify(jsBakePath)} }\n`;
+      write(outsideCargo, outCargoText);
+      write(resolve(symApp, 'linux/build.rs'), stockLinuxNoExtern);
+      write(resolve(symApp, 'linux/src/main.rs'), 'fn main() {}\n');
+      symlinkSync(outsideCargo, resolve(symApp, 'linux/Cargo.toml'));
+      write(outsideBuild, APPLE_BUILD_SCRIPT);
+      const appleSymCargo = `[package]\nname = "sym-apple"\nversion = "0.1.0"\nedition = "2021"\nbuild = "build.rs"\n\n[lib]\ncrate-type = ["rlib"]\n\n[build-dependencies]\nexact-js-bake = { path = ${JSON.stringify(jsBakePath)} }\n`;
+      write(resolve(symApp, 'apple/Cargo.toml'), appleSymCargo);
+      symlinkSync(outsideBuild, resolve(symApp, 'apple/build.rs'));
+      write(resolve(symApp, 'apple/src/lib.rs'), '');
+      reconcileAuthoredHosts(symApp, { deploy: { store: { android: '0', linux: '0', ios: '0', macos: '0' } } });
+      assert.equal(readFileSync(resolve(siblingCrate, 'Cargo.toml'), 'utf8'), sibCargo, 'symlinked android/ Cargo.toml untouched');
+      assert.equal(readFileSync(resolve(siblingCrate, 'build.rs'), 'utf8'), stockAndroidNoExtern, 'symlinked android/ build.rs untouched');
+      assert.equal(readFileSync(outsideCargo, 'utf8'), outCargoText, 'symlinked Cargo.toml untouched');
+      assert.equal(readFileSync(resolve(symApp, 'apple/Cargo.toml'), 'utf8'), appleSymCargo, 'apple with symlinked build.rs left unchanged');
+      assert.equal(readFileSync(outsideBuild, 'utf8'), APPLE_BUILD_SCRIPT, 'symlinked build.rs untouched');
+
+      // 1e. Hard-linked manifests and build scripts are replaced via same-directory atomic rename
+      // preserving mode, so a sibling app sharing an inode is never mutated.
+      const hardApp = resolve(scratch, 'hardlink-app');
+      const hardSibling = resolve(scratch, 'hardlink-sibling');
+      const hardCargoText = `[package]\nname = "hard-android"\nversion = "0.1.0"\nedition = "2021"\nbuild = "build.rs"\n\n[lib]\ncrate-type = ["cdylib"]\n\n[build-dependencies]\nexact-js-bake = { path = ${JSON.stringify(jsBakePath)} }\n`;
+      write(resolve(hardSibling, 'android/Cargo.toml'), hardCargoText);
+      write(resolve(hardSibling, 'android/build.rs'), stockAndroidNoExtern);
+      if (process.platform !== 'win32') {
+        chmodSync(resolve(hardSibling, 'android/Cargo.toml'), 0o640);
+        chmodSync(resolve(hardSibling, 'android/build.rs'), 0o640);
+      }
+      mkdirSync(resolve(hardApp, 'android/src'), { recursive: true });
+      write(resolve(hardApp, 'android/src/lib.rs'), '');
+      linkSync(resolve(hardSibling, 'android/Cargo.toml'), resolve(hardApp, 'android/Cargo.toml'));
+      linkSync(resolve(hardSibling, 'android/build.rs'), resolve(hardApp, 'android/build.rs'));
+      const sibBuildIno = lstatSync(resolve(hardSibling, 'android/build.rs')).ino;
+      const sibCargoIno = lstatSync(resolve(hardSibling, 'android/Cargo.toml')).ino;
+      reconcileAuthoredHosts(hardApp, { deploy: { store: { android: '0' } } });
+      assert.equal(readFileSync(resolve(hardSibling, 'android/build.rs'), 'utf8'), stockAndroidNoExtern, 'hard-linked sibling build.rs untouched');
+      assert.equal(readFileSync(resolve(hardSibling, 'android/Cargo.toml'), 'utf8'), hardCargoText, 'hard-linked sibling Cargo.toml untouched');
+      assert.match(readFileSync(resolve(hardApp, 'android/build.rs'), 'utf8'), /extern crate exact_update_trust_gate as _;/);
+      assert.match(readFileSync(resolve(hardApp, 'android/Cargo.toml'), 'utf8'), /exact-update-trust-gate/);
+      if (process.platform !== 'win32') {
+        assert.notEqual(lstatSync(resolve(hardApp, 'android/build.rs')).ino, sibBuildIno, 'edited build.rs must replace via rename');
+        assert.notEqual(lstatSync(resolve(hardApp, 'android/Cargo.toml')).ino, sibCargoIno, 'edited Cargo.toml must replace via rename');
+        assert.equal(lstatSync(resolve(hardApp, 'android/build.rs')).mode & 0o777, 0o640, 'mode preserved on build.rs');
+        assert.equal(lstatSync(resolve(hardApp, 'android/Cargo.toml')).mode & 0o777, 0o640, 'mode preserved on Cargo.toml');
+      }
+
+      // 1f. Read-only files (including Apple EARLIER_APPLE_BUILD_SCRIPT in a writable directory, and
+      // read-only android/build.rs) throw EACCES inside replaceFileAtomically instead of unlinking/replacing
+      // or leaving a half-edited manifest; retry repairs partial writes.
+      const roDir = resolve(scratch, 'readonly-retry');
+      write(resolve(roDir, 'apple/Cargo.toml'), `[package]\nname = "ro-apple"\nversion = "0.1.0"\nedition = "2021"\nbuild = "build.rs"\n\n[lib]\ncrate-type = ["rlib"]\n\n[build-dependencies]\nexact-js-bake = { path = ${JSON.stringify(jsBakePath)} }\n`);
+      write(resolve(roDir, 'apple/build.rs'), EARLIER_APPLE_BUILD_SCRIPT);
+      write(resolve(roDir, 'apple/src/lib.rs'), '');
+      write(resolve(roDir, 'android/Cargo.toml'), `[package]\nname = "ro-android"\nversion = "0.1.0"\nedition = "2021"\nbuild = "build.rs"\n\n[lib]\ncrate-type = ["cdylib"]\n\n[build-dependencies]\nexact-js-bake = { path = ${JSON.stringify(jsBakePath)} }\n`);
+      write(resolve(roDir, 'android/build.rs'), stockAndroidNoExtern);
+      write(resolve(roDir, 'android/src/lib.rs'), '');
+      if (process.getuid?.() !== 0) {
+        chmodSync(resolve(roDir, 'apple/build.rs'), 0o444);
+        assert.throws(() => reconcileAuthoredHosts(roDir, { deploy: { store: { ios: '0', android: '0' } } }), { code: 'EACCES' }, 'read-only apple/build.rs in writable dir must return EACCES');
+        assert.equal(readFileSync(resolve(roDir, 'apple/build.rs'), 'utf8'), EARLIER_APPLE_BUILD_SCRIPT, 'read-only apple/build.rs must remain untouched');
+        chmodSync(resolve(roDir, 'apple/build.rs'), 0o644);
+        chmodSync(resolve(roDir, 'android/build.rs'), 0o444);
+        assert.throws(() => reconcileAuthoredHosts(roDir, { deploy: { store: { ios: '0', android: '0' } } }), { code: 'EACCES' }, 'read-only android/build.rs must return EACCES');
+        assert.doesNotMatch(readFileSync(resolve(roDir, 'android/Cargo.toml'), 'utf8'), /exact-update-trust-gate/, 'read-only android/build.rs must not partially mutate Cargo.toml');
+        chmodSync(resolve(roDir, 'android/build.rs'), 0o644);
+      }
+      reconcileAuthoredHosts(roDir, { deploy: { store: { ios: '0', android: '0' } } });
+      assert.match(readFileSync(resolve(roDir, 'apple/build.rs'), 'utf8'), /Ok\("ios" \| "tvos" \| "watchos"\)/);
+      assert.match(readFileSync(resolve(roDir, 'apple/build.rs'), 'utf8'), /extern crate exact_update_trust_gate as _;/);
+      assert.match(readFileSync(resolve(roDir, 'android/build.rs'), 'utf8'), /extern crate exact_update_trust_gate as _;/);
+      // Retry after partial write (dependency present, extern crate absent in build.rs) repairs build.rs.
+      write(resolve(roDir, 'android/build.rs'), stockAndroidNoExtern);
+      reconcileAuthoredHosts(roDir, { deploy: { store: { ios: '0', android: '0' } } });
+      assert.match(readFileSync(resolve(roDir, 'android/build.rs'), 'utf8'), /extern crate exact_update_trust_gate as _;/);
+
+      // 2. `[package] build = true`, unknown `autobuild = false`, and commented `// App shell` / nested `/* */`
+      // stock build.rs files all reconcile cleanly.
+      for (const [label, setting, prefix] of [
+        ['build-true', 'build = true', ''],
+        ['autobuild-false', 'autobuild = false', ''],
+        ['commented-build-rs', 'build = "build.rs"', '// App shell\n/* outer /* nested */ */\n'],
+      ]) {
+        const dir = resolve(scratch, label);
+        copyAuthored(dir, { with: ['android'] }, { web: '0', android: 'A', linux: '0' });
+        const manifestPath = resolve(dir, 'android/Cargo.toml');
+        writeFileSync(manifestPath, stripGate(readFileSync(manifestPath, 'utf8')).replace(/^build = "build\.rs"\n/m, `${setting}\n`));
+        const buildRs = resolve(dir, 'android/build.rs');
+        writeFileSync(buildRs, prefix + stripGateExtern(readFileSync(buildRs, 'utf8')));
+        createApp(dir, { update: true });
+        assert.ok(Bun.TOML.parse(readFileSync(manifestPath, 'utf8'))['build-dependencies']?.['exact-update-trust-gate']?.path, label);
+        assert.match(readFileSync(buildRs, 'utf8'), /extern crate exact_update_trust_gate as _;/, label);
+      }
+
+      // 3. Custom authored build.rs (e.g. setting EXACT_UPDATE_GENESIS=1 before exact_js_bake::build_android),
+      // authored build_beside shells, disabled build (`build = false`), non-exact-js-bake crates, and
+      // authored rust.data shells are NEVER modified by reconciliation.
+      for (const [label, customScript] of [
+        ['custom-genesis-build-rs', `fn main() {\n    std::env::set_var("EXACT_UPDATE_GENESIS", "1");\n    exact_js_bake::build_android(std::path::Path::new("..")).unwrap_or_else(|error| {\n        eprintln!("{error}");\n        std::process::exit(1);\n    });\n}\n`],
+        ['custom-build-beside', `fn main() {\n    exact_js_bake::build_beside(std::path::Path::new(".."), "android", &(), false, &[], |j, _, _| Box::new(j)).unwrap();\n}\n`],
+      ]) {
+        const customDir = resolve(scratch, label);
+        copyAuthored(customDir, { with: ['android'] }, { web: '0', android: 'A', linux: '0' });
+        const customManifest = resolve(customDir, 'android/Cargo.toml');
+        writeFileSync(customManifest, stripGate(readFileSync(customManifest, 'utf8')));
+        writeFileSync(resolve(customDir, 'android/build.rs'), customScript);
+        createApp(customDir, { update: true });
+        assert.doesNotMatch(readFileSync(customManifest, 'utf8'), /exact-update-trust-gate/, `${label}: manifest untouched`);
+        assert.equal(readFileSync(resolve(customDir, 'android/build.rs'), 'utf8'), customScript, `${label}: build.rs untouched`);
+      }
+
+      const disabledDir = resolve(scratch, 'build-false');
+      copyAuthored(disabledDir, { with: ['android'] }, { web: '0', android: 'A', linux: '0' });
+      const disabledManifest = resolve(disabledDir, 'android/Cargo.toml');
+      writeFileSync(disabledManifest, stripGate(readFileSync(disabledManifest, 'utf8')).replace(/^build = "build\.rs"\n/m, 'build = false\n'));
+      createApp(disabledDir, { update: true });
+      assert.doesNotMatch(readFileSync(disabledManifest, 'utf8'), /exact-update-trust-gate/, 'build = false');
+
+      const nonBakeDir = resolve(scratch, 'non-js-bake');
+      write(resolve(nonBakeDir, 'android/Cargo.toml'), '[package]\nname = "custom-android"\nversion = "0.1.0"\nedition = "2021"\nbuild = "build.rs"\n\n[lib]\ncrate-type = ["cdylib"]\n');
+      write(resolve(nonBakeDir, 'android/build.rs'), 'fn main() {}\n');
+      write(resolve(nonBakeDir, 'android/src/lib.rs'), '');
+      reconcileAuthoredHosts(nonBakeDir, { deploy: { store: { android: 'A' } } });
+      assert.doesNotMatch(readFileSync(resolve(nonBakeDir, 'android/Cargo.toml'), 'utf8'), /exact-update-trust-gate/, 'non-exact-js-bake crate');
+
+      const rustDir = resolve(scratch, 'rust-authored');
+      const { manifestPath: rustManifestPath, manifest: rustManifest } = copyAuthored(rustDir, { with: ['android'] }, { web: '0', android: 'A', linux: '0' });
+      writeFileSync(resolve(rustDir, 'android/Cargo.toml'), stripGate(readFileSync(resolve(rustDir, 'android/Cargo.toml'), 'utf8')));
+      write(resolve(rustDir, 'data/Cargo.toml'), '[package]\nname = "rust-authored-data"\nversion = "0.1.0"\nedition = "2021"\nworkspace = ".."\n');
+      write(resolve(rustDir, 'data/src/lib.rs'), 'pub struct Data;\n');
+      writeFileSync(rustManifestPath, JSON.stringify({ ...rustManifest, rust: { data: { crate: 'rust-authored-data', type: 'rust_authored_data::Data' } } }, null, 2) + '\n');
+      createApp(rustDir, { update: true });
+      assert.doesNotMatch(readFileSync(resolve(rustDir, 'android/Cargo.toml'), 'utf8'), /exact-update-trust-gate/);
+    });
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
 }, 60_000);
 
 function declaration(key, form, scope, path) {
@@ -703,3 +1021,331 @@ test('update preserves a game name from logic/Cargo.toml or Game::ID inside a di
     assert.match(readFileSync(resolve(fallbackDir, 'AGENTS.md'), 'utf8'), /^# plain-game: an Exact game$/m);
   } finally { rmSync(parent, { recursive: true, force: true }); }
 });
+
+test('an iOS archive repairs manifests overwritten under a matching stamp (#3684)', () => {
+  const parent = realpathSync(mkdtempSync(resolve(tmpdir(), 'exact-update-shells-')));
+  const env = updateTestEnv(parent);
+  try {
+    withEnv(env, () => {
+      const checkout = realpathSync(root), oldCheckout = resolve(parent, 'old-exact');
+      write(resolve(oldCheckout, 'scripts/app-cli.mjs'), '');
+      const head = spawnSync('git', ['-C', checkout, 'rev-parse', 'HEAD'], { env, encoding: 'utf8' });
+      assert.equal(head.status, 0, head.stderr);
+      const app = resolve(parent, 'photo-report');
+      createApp(app, { with: ['ios'] });
+      const run = (args, environment = env) => spawnSync(process.execPath, ['exact.mjs', ...args], {
+        cwd: app, env: environment, encoding: 'utf8',
+      });
+      const { workspace } = ensureShells(app);
+      const shellLock = resolve(workspace, 'Cargo.lock');
+      // Resolve the workspace lock from the index, even when the crate sources are absent.
+      const locked = spawnSync('cargo', ['update', '--workspace', '--offline'], { cwd: workspace, env, encoding: 'utf8' });
+      assert.equal(locked.status, 0, locked.stderr || locked.error?.message);
+      const captured = readFileSync(shellLock, 'utf8') + '\n# captured by the app\n';
+      write(resolve(app, 'Cargo.lock'), captured);
+      const stampPath = resolve(workspace, '.stamp.json');
+      const stamp = () => JSON.parse(readFileSync(stampPath, 'utf8'));
+      linkCheckout(app, undefined, oldCheckout);
+      // An older generator can rewrite the manifests and then fail before replacing the stamp.
+      const manifests = ['Cargo.toml', 'apple/Cargo.toml'].map(file => {
+        const path = resolve(workspace, file), current = readFileSync(path, 'utf8');
+        const from = dirname(path);
+        const stale = current.replaceAll(pathWithin(from, checkout) + '/', pathWithin(from, oldCheckout) + '/');
+        assert.notEqual(stale, current, file);
+        writeFileSync(path, stale);
+        return { path, current, stale };
+      });
+      const update = run(['update'], { ...env, EXACT: checkout });
+      assert.equal(update.status, 0, update.stdout + update.stderr);
+      assert.equal(realpathSync(resolve(app, '.exact/checkout')), checkout);
+      assert.equal(stamp().exact2, checkout);
+      for (const { path, stale } of manifests) assert.equal(readFileSync(path, 'utf8'), stale);
+
+      const archive = run(['ios', '--device', '--archive', 'out.ipa', '--unsigned']);
+      if (process.platform === 'win32') {
+        assert.equal(archive.status, 2, archive.stdout + archive.stderr);
+        assert.match(archive.stderr, /iOS builds run on Linux through WSL/);
+      } else {
+        assert.equal(archive.status, 1, archive.stdout + archive.stderr);
+        assert.match(archive.stderr, /distribution bundle requires an AppIcon/);
+      }
+      assert.equal(stamp().exact2, checkout);
+      assert.equal(stamp().commit, head.stdout.trim());
+      for (const { path, current } of manifests) assert.equal(readFileSync(path, 'utf8'), current);
+      assert.equal(readFileSync(shellLock, 'utf8'), captured);
+      const metadata = spawnSync('cargo', ['metadata', '--no-deps', '--offline', '--format-version', '1'], {
+        cwd: workspace, env, encoding: 'utf8',
+      });
+      assert.equal(metadata.status, 0, metadata.stderr || metadata.error?.message);
+      const apple = JSON.parse(metadata.stdout).packages.find(pkg => pkg.name === 'photo-report-apple');
+      assert.equal(realpathSync(apple.dependencies.find(dep => dep.name === 'exact-apple').path), realpathSync(resolve(checkout, 'host/apple')));
+    });
+  } finally { rmSync(parent, { recursive: true, force: true }); }
+}, 60_000);
+
+test('a process from the previous checkout cannot rewrite the app workspace (#3684)', () => {
+  const parent = realpathSync(mkdtempSync(resolve(tmpdir(), 'exact-shells-checkout-')));
+  try {
+    const app = resolve(parent, 'photo-report'), next = resolve(parent, 'next-exact');
+    createApp(app, { with: ['ios'] });
+    write(resolve(next, 'scripts/app-cli.mjs'), '');
+    write(resolve(app, 'Cargo.lock'), 'version = 4\n');
+    linkCheckout(app, undefined, next);
+    assert.throws(() => ensureShells(app), error => {
+      assert.match(error.message, /From the app, run `EXACT=.* bun exact.mjs <verb>` to select this checkout/);
+      assert.ok(error.message.includes(realpathSync(root)), error.message);
+      assert.ok(error.message.includes(next), error.message);
+      return true;
+    });
+    assert.equal(existsSync(resolve(app, '.exact/shells/Cargo.toml')), false);
+  } finally { rmSync(parent, { recursive: true, force: true }); }
+});
+
+test('a checkout switch cannot replace a native workspace in use (#3684)', () => {
+  const parent = realpathSync(mkdtempSync(resolve(tmpdir(), 'exact-shells-in-use-')));
+  try {
+    const app = resolve(parent, 'photo-report'), oldCheckout = resolve(parent, 'old-exact');
+    createApp(app);
+    write(resolve(app, 'Cargo.lock'), 'version = 4\n');
+    const { workspace } = ensureShells(app);
+    const stampPath = resolve(workspace, '.stamp.json');
+    const stamp = readFileSync(stampPath, 'utf8');
+    const manifestPath = resolve(workspace, 'Cargo.toml'), original = readFileSync(manifestPath, 'utf8');
+    write(resolve(oldCheckout, 'scripts/app-cli.mjs'), '');
+    const release = useShellCheckout(app);
+    try {
+      assert.throws(() => linkCheckout(app, undefined, oldCheckout), /Stop that build or dev loop/);
+      assert.equal(readFileSync(stampPath, 'utf8'), stamp);
+      assert.equal(readFileSync(manifestPath, 'utf8'), original);
+      assert.equal(realpathSync(resolve(app, '.exact/checkout')), realpathSync(root));
+    } finally { release(); }
+    assert.equal(linkCheckout(app, undefined, oldCheckout).retargeted, true);
+    assert.equal(realpathSync(resolve(app, '.exact/checkout')), oldCheckout);
+  } finally { rmSync(parent, { recursive: true, force: true }); }
+});
+
+test('a failed refresh cannot leave a stamp that accepts the rewritten manifests (#3684)', () => {
+  const parent = realpathSync(mkdtempSync(resolve(tmpdir(), 'exact-shells-interrupted-')));
+  try {
+    const app = resolve(parent, 'interrupted');
+    createApp(app);
+    const manifest = JSON.parse(readFileSync(resolve(app, 'app.json'), 'utf8'));
+    const captured = resolve(app, 'Cargo.lock'), lock = 'version = 4\n';
+    writeFileSync(captured, lock);
+    const emptyPath = resolve(parent, 'empty-bin');
+    mkdirSync(emptyPath);
+    const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => key.toLowerCase() !== 'path'));
+    withEnv({ ...env, PATH: emptyPath }, () => {
+      const { workspace } = ensureShells(app, manifest);
+      const workspaceManifest = resolve(workspace, 'Cargo.toml'), stampPath = resolve(workspace, '.stamp.json');
+      const original = readFileSync(workspaceManifest, 'utf8');
+      rmSync(captured);
+      rmSync(resolve(workspace, 'Cargo.lock'));
+      const ios = { ...manifest, host: { ...manifest.host, ios: {} } };
+      assert.throws(() => ensureShells(app, ios), /cargo was not found on PATH/);
+      assert.match(readFileSync(workspaceManifest, 'utf8'), /members = \["web", "apple"\]/);
+      const stampedAfterFailure = existsSync(stampPath);
+
+      const release = takeLock(resolve(app, '.exact/shells.use.lock'), { shared: true });
+      try {
+        writeFileSync(captured, lock);
+        ensureShells(app, manifest);
+      } finally { release(); }
+      assert.equal(readFileSync(workspaceManifest, 'utf8'), original);
+      assert.equal(stampedAfterFailure, false);
+    });
+  } finally { rmSync(parent, { recursive: true, force: true }); }
+});
+
+test.skipIf(process.platform === 'win32')('adding iOS refreshes the derived lock before the archive hook (#3684)', () => {
+  const parent = realpathSync(mkdtempSync(resolve(tmpdir(), 'exact-update-shell-lock-')));
+  try {
+    const env = updateTestEnv(parent), app = resolve(parent, 'photo-report');
+    withEnv(env, () => createApp(app));
+    const { workspace } = withEnv(env, () => ensureShells(app));
+    const check = (...flags) => spawnSync('cargo', ['update', '--workspace', '--offline', ...flags], { cwd: workspace, env, encoding: 'utf8' });
+    const initial = check();
+    assert.equal(initial.status, 0, initial.stderr || initial.error?.message);
+    const shellLock = resolve(workspace, 'Cargo.lock'), oldLock = readFileSync(shellLock, 'utf8');
+    assert.doesNotMatch(oldLock, /name = "photo-report-apple"/);
+
+    const manifestPath = resolve(app, 'app.json');
+    const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
+    manifest.host.ios = {};
+    manifest.before_build = ['cargo', 'update', '--manifest-path', '.exact/shells/Cargo.toml', '--workspace', '--locked', '--offline'];
+    writeFileSync(manifestPath, JSON.stringify(manifest));
+    const archive = spawnSync(process.execPath, ['exact.mjs', 'ios', '--device', '--archive', 'out.ipa', '--unsigned'], {
+      cwd: app, env, encoding: 'utf8',
+    });
+    assert.equal(archive.status, 1, archive.stdout + archive.stderr);
+    assert.match(archive.stderr, /distribution bundle requires an AppIcon/);
+    assert.match(readFileSync(shellLock, 'utf8'), /name = "photo-report-apple"/);
+  } finally { rmSync(parent, { recursive: true, force: true }); }
+}, 120_000);
+
+test('a stale generated workspace recovers a truncated derived lock (#3684)', () => {
+  const parent = realpathSync(mkdtempSync(resolve(tmpdir(), 'exact-shells-damaged-lock-')));
+  try {
+    const env = updateTestEnv(parent), app = resolve(parent, 'photo-report');
+    withEnv(env, () => {
+      const workspace = resolve(app, '.exact/shells'), shellLock = resolve(workspace, 'Cargo.lock');
+      const truncated = 'version = 4\n[[package';
+      write(shellLock, truncated);
+      if (process.platform !== 'win32') chmodSync(shellLock, 0o000);
+      writeFileSync(resolve(workspace, '.stamp.json'), '{}');
+      ensureShells(app);
+      assert.match(readFileSync(shellLock, 'utf8'), /name = "photo-report-web"/);
+
+      const captured = resolve(app, 'Cargo.lock');
+      writeFileSync(captured, truncated);
+      assert.throws(() => settleLock(app, workspace, captured, { metadata: false }), /failed to parse lock file/);
+      assert.equal(readFileSync(captured, 'utf8'), truncated);
+    });
+  } finally { rmSync(parent, { recursive: true, force: true }); }
+}, 120_000);
+
+test.skipIf(process.platform === 'win32')('an iOS before_build can create a local Cargo dependency while holding the checkout (#3684)', () => {
+  const parent = realpathSync(mkdtempSync(resolve(tmpdir(), 'exact-shells-before-build-')));
+  try {
+    const env = updateTestEnv(parent), app = resolve(parent, 'photo-report');
+    withEnv(env, () => createApp(app, { rust: true, with: ['ios'] }));
+    const next = resolve(parent, 'next-exact');
+    write(resolve(next, 'scripts/app-cli.mjs'), '');
+    const manifestPath = resolve(app, 'app.json'), manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
+    const dependency = 'data/generated/Cargo.toml';
+    const hook = `import assert from 'node:assert/strict';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { linkCheckout } from ${JSON.stringify(import.meta.resolve('../scripts/paths.mjs'))};
+assert.throws(() => linkCheckout(process.cwd(), undefined, ${JSON.stringify(next)}), /Stop that build or dev loop/);
+mkdirSync('data/generated', { recursive: true });
+writeFileSync(${JSON.stringify(dependency)}, ${JSON.stringify(packageText('generated'))});
+writeFileSync('data/generated/lib.rs', '');`;
+    writeFileSync(manifestPath, JSON.stringify({ ...manifest, before_build: ['bun', '-e', hook] }));
+    const data = resolve(app, 'data/Cargo.toml');
+    writeFileSync(data, `${readFileSync(data, 'utf8')}generated = { path = "generated" }\n`);
+    const archive = spawnSync(process.execPath, ['exact.mjs', 'ios', '--device', '--archive', 'out.ipa', '--unsigned'], {
+      cwd: app, env, encoding: 'utf8',
+    });
+    assert.equal(archive.status, 1, archive.stdout + archive.stderr);
+    assert.match(archive.stderr, /distribution bundle requires an AppIcon/);
+    assert.equal(readFileSync(resolve(app, dependency), 'utf8'), packageText('generated'));
+    assert.equal(linkCheckout(app, undefined, next).retargeted, true);
+  } finally { rmSync(parent, { recursive: true, force: true }); }
+}, 60_000);
+
+test('update preserves app-owned exact-update-trust-gate, normalizes commented older Apple build.rs, and creates atomic temps exclusively', () => {
+  const scratch = mkdtempSync(resolve(tmpdir(), 'exact-trust-gate-r16-'));
+  try {
+    // 1. App-owned dependency named `exact-update-trust-gate` pointing at `../local-helper` must
+    // never be relocated to Exact's tools/update-trust-gate or mistaken for Exact's gate, while a
+    // genuine old-checkout path IS relocated.
+    const aliasApp = resolve(scratch, 'alias-helper');
+    createApp(aliasApp, { with: ['android'] });
+    const { workspace, crates } = ensureShells(aliasApp);
+    for (const entry of ['Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', '.cargo', ...crates]) {
+      cpSync(resolve(workspace, entry), resolve(aliasApp, entry), { recursive: true });
+    }
+    rmSync(workspace, { recursive: true, force: true });
+    write(resolve(aliasApp, 'local-helper/Cargo.toml'), '[package]\nname = "exact-update-trust-gate"\nversion = "0.1.0"\nedition = "2021"\n');
+    write(resolve(aliasApp, 'local-helper/src/lib.rs'), 'pub fn helper_fn() -> u32 { 42 }\n');
+    const rootToml = readFileSync(resolve(aliasApp, 'Cargo.toml'), 'utf8');
+    writeFileSync(resolve(aliasApp, 'Cargo.toml'), rootToml.replace(/^members\s*=\s*\[/m, 'members = ["local-helper", '));
+    const androidTomlPath = resolve(aliasApp, 'android/Cargo.toml');
+    const androidToml = readFileSync(androidTomlPath, 'utf8')
+      .replace(/^exact-update-trust-gate\s*=\s*\{[^\n]*\}\n/m, '')
+      .replace(/\[build-dependencies\]\n/, '[build-dependencies]\nmy-helper = { package = "exact-update-trust-gate", path = "../local-helper" }\n')
+      + '\n[dependencies]\nmy-helper = { package = "exact-update-trust-gate", path = "../local-helper" }\n';
+    writeFileSync(androidTomlPath, androidToml);
+    const customAndroidBuild = 'fn main() {\n    let _ = my_helper::helper_fn();\n    exact_js_bake::build_android(std::path::Path::new("..")).unwrap();\n}\n';
+    writeFileSync(resolve(aliasApp, 'android/build.rs'), customAndroidBuild);
+    createApp(aliasApp, { update: true });
+    const updatedDoc = Bun.TOML.parse(readFileSync(androidTomlPath, 'utf8'));
+    assert.equal(updatedDoc.dependencies?.['my-helper']?.path, '../local-helper', 'runtime aliased local helper preserved');
+    assert.equal(updatedDoc['build-dependencies']?.['my-helper']?.path, '../local-helper', 'build aliased local helper preserved');
+    assert.equal(updatedDoc['build-dependencies']?.['exact-update-trust-gate'], undefined, 'must not install Exact gate beside custom build.rs');
+    assert.equal(readFileSync(resolve(aliasApp, 'android/build.rs'), 'utf8'), customAndroidBuild);
+
+    const movedCrates = new Map([['exact-update-trust-gate', resolve(root, 'tools/update-trust-gate')]]);
+    const localOwn = '[build-dependencies]\nmy-helper = { package = "exact-update-trust-gate", path = "../local-helper" }\n';
+    assert.equal(editManifest(localOwn, resolve(aliasApp, 'android'), movedCrates).text, localOwn, 'local-helper stays put');
+    const relocated = editManifest('[build-dependencies]\nexact-update-trust-gate = { path = "/nowhere/old-exact/tools/update-trust-gate" }\n', resolve(aliasApp, 'android'), movedCrates).text;
+    assert.equal(Bun.TOML.parse(relocated)['build-dependencies']['exact-update-trust-gate'].path, pathFrom(resolve(aliasApp, 'android'), resolve(root, 'tools/update-trust-gate')));
+
+    // 2. Commented older Apple `build.rs` (both plain and with workspace-renamed `baker`) is
+    // normalized by tokens to `Ok("ios" | "tvos" | "watchos")` before enabling the gate, preserving
+    // comments and respecting read-only permissions atomically.
+    const jsBakePath = pathFrom(resolve(scratch, 'apple-commented/apple'), resolve(root, 'js/bake'));
+    const commentedApple = resolve(scratch, 'apple-commented');
+    const commentedOlder = `// App shell\n${EARLIER_APPLE_BUILD_SCRIPT}`;
+    write(resolve(commentedApple, 'apple/Cargo.toml'), `[package]\nname = "commented-apple"\nversion = "0.1.0"\nedition = "2021"\nbuild = "build.rs"\n\n[lib]\ncrate-type = ["rlib"]\n\n[build-dependencies]\nexact-js-bake = { path = ${JSON.stringify(jsBakePath)} }\n`);
+    write(resolve(commentedApple, 'apple/build.rs'), commentedOlder);
+    write(resolve(commentedApple, 'apple/src/lib.rs'), '');
+    if (process.getuid?.() !== 0) {
+      chmodSync(resolve(commentedApple, 'apple/build.rs'), 0o444);
+      assert.throws(() => reconcileAuthoredHosts(commentedApple, { deploy: { store: { macos: '0', ios: 'A' } } }), { code: 'EACCES' });
+      assert.doesNotMatch(readFileSync(resolve(commentedApple, 'apple/Cargo.toml'), 'utf8'), /exact-update-trust-gate/, 'read-only commented older Apple build.rs leaves Cargo.toml untouched');
+      chmodSync(resolve(commentedApple, 'apple/build.rs'), 0o644);
+    }
+    reconcileAuthoredHosts(commentedApple, { deploy: { store: { macos: '0', ios: 'A' } } });
+    const upgradedAppleText = readFileSync(resolve(commentedApple, 'apple/build.rs'), 'utf8');
+    assert.ok(upgradedAppleText.startsWith('// App shell\n'), 'leading comment preserved');
+    assert.match(upgradedAppleText, /Ok\("ios" \| "tvos" \| "watchos"\)/, 'tvos/watchos arm added');
+    assert.match(upgradedAppleText, /extern crate exact_update_trust_gate as _;/);
+    assert.ok(Bun.TOML.parse(readFileSync(resolve(commentedApple, 'apple/Cargo.toml'), 'utf8'))['build-dependencies']?.['exact-update-trust-gate']?.path);
+    const notesSecond = reconcileAuthoredHosts(commentedApple, { deploy: { store: { macos: '0', ios: 'A' } } });
+    assert.deepEqual(notesSecond, [], 'second reconciliation is idempotent');
+
+    // Workspace-inherited renamed `baker` with commented older Apple build.rs.
+    const renamedApple = resolve(scratch, 'apple-renamed-older');
+    write(resolve(renamedApple, 'Cargo.toml'), `[workspace]\nmembers = ["apple"]\nresolver = "2"\n\n[workspace.dependencies]\nbaker = { package = "exact-js-bake", path = ${JSON.stringify(pathFrom(renamedApple, resolve(root, 'js/bake')))} }\n`);
+    write(resolve(renamedApple, 'apple/Cargo.toml'), '[package]\nname = "renamed-apple"\nversion = "0.1.0"\nedition = "2021"\nbuild = "build.rs"\n\n[lib]\ncrate-type = ["rlib"]\n\n[build-dependencies]\nbaker.workspace = true\n');
+    write(resolve(renamedApple, 'apple/build.rs'), `// Custom header\n${EARLIER_APPLE_BUILD_SCRIPT.replace('exact_js_bake::build', 'baker::build')}`);
+    write(resolve(renamedApple, 'apple/src/lib.rs'), '');
+    reconcileAuthoredHosts(renamedApple, { deploy: { store: { macos: '0', ios: 'A' } } });
+    const renamedUpgraded = readFileSync(resolve(renamedApple, 'apple/build.rs'), 'utf8');
+    assert.ok(renamedUpgraded.startsWith('// Custom header\n'));
+    assert.match(renamedUpgraded, /Ok\("ios" \| "tvos" \| "watchos"\)/);
+    assert.match(renamedUpgraded, /baker::build\(/);
+    assert.match(renamedUpgraded, /extern crate exact_update_trust_gate as _;/);
+
+    // 3. `replaceFileAtomically` creates temporary files exclusively (O_CREAT|O_EXCL), retries past
+    // collisions without touching pre-existing hard-linked siblings, and removes nothing on exhaustion.
+    const atomDir = resolve(scratch, 'atomic-excl');
+    const targetFile = resolve(atomDir, 'build.rs');
+    const siblingFile = resolve(atomDir, 'sibling.rs');
+    write(targetFile, 'original\n');
+    write(siblingFile, 'sibling-contents\n');
+    if (process.platform !== 'win32') chmodSync(targetFile, 0o640);
+    const exclScript = `
+      import assert from 'node:assert/strict';
+      import { existsSync, linkSync, readFileSync } from 'node:fs';
+      import { resolve } from 'node:path';
+      import { replaceFileAtomically } from ${JSON.stringify(resolve(import.meta.dir, 'update-manifests.mjs'))};
+      const dir = ${JSON.stringify(atomDir)};
+      const target = resolve(dir, 'build.rs');
+      const sibling = resolve(dir, 'sibling.rs');
+      for (let seq = 1; seq <= 3; seq++) {
+        linkSync(sibling, resolve(dir, \`.build.rs.exact-update.\${process.pid}.\${seq}.tmp\`));
+      }
+      replaceFileAtomically(target, 'updated\\n');
+      assert.equal(readFileSync(target, 'utf8'), 'updated\\n');
+      assert.equal(readFileSync(sibling, 'utf8'), 'sibling-contents\\n', 'hard-linked sibling untouched');
+      for (let seq = 1; seq <= 3; seq++) {
+        const colliding = resolve(dir, \`.build.rs.exact-update.\${process.pid}.\${seq}.tmp\`);
+        assert.ok(existsSync(colliding), \`colliding file \${seq} must not be deleted\`);
+        assert.equal(readFileSync(colliding, 'utf8'), 'sibling-contents\\n');
+      }
+      for (let seq = 5; seq <= 68; seq++) {
+        linkSync(sibling, resolve(dir, \`.build.rs.exact-update.\${process.pid}.\${seq}.tmp\`));
+      }
+      assert.throws(() => replaceFileAtomically(target, 'third\\n'), /could not create unique temporary file/);
+      assert.equal(readFileSync(target, 'utf8'), 'updated\\n');
+      assert.equal(readFileSync(sibling, 'utf8'), 'sibling-contents\\n');
+      for (let seq = 5; seq <= 68; seq++) {
+        assert.ok(existsSync(resolve(dir, \`.build.rs.exact-update.\${process.pid}.\${seq}.tmp\`)));
+      }
+    `;
+    const exclRun = spawnSync(process.execPath, ['-e', exclScript], { cwd: root, encoding: 'utf8' });
+    assert.equal(exclRun.status, 0, exclRun.stderr || exclRun.stdout);
+  } finally { rmSync(scratch, { recursive: true, force: true }); }
+}, 60_000);

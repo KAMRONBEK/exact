@@ -86,8 +86,13 @@ open class ExactActivity : Activity() {
     final override fun onRetainNonConfigurationInstance(): Any? = moduleOwners?.viewModelStore ?: retainedModules
 
     private var nativeState: Bundle? = null
-    private var nativeStarted = false
+    internal var nativeStarted = false
+        private set
     internal var nativeResumed = false
+        private set
+    /** Whether this is Android's top resumed activity: another app's window, a permission prompt or the other side of
+     * a split screen takes that, and this activity's own dialogs, pickers and menus do not. Main thread. */
+    internal var topResumed = false
         private set
     /** The app's text fields, each the platform's own ([Fields], LLP 1115.001 D8). */
     private var fields: Fields? = null
@@ -146,7 +151,8 @@ open class ExactActivity : Activity() {
             root.access.touched()
             requests.surfaces?.answers?.touched()
         }
-        return super.dispatchTouchEvent(event)
+        return if (::view.isInitialized) view.fingers.inWindow(event) { super.dispatchTouchEvent(event) }
+        else super.dispatchTouchEvent(event)
     }
 
     override fun onCreate(state: Bundle?) {
@@ -236,9 +242,10 @@ open class ExactActivity : Activity() {
             }
         })
         syncKeyboardGeometryCallback()
-        // A freeform window can move without laying out its children again.
+        // A freeform or multi-window activity can move without laying out its children again
         val location = IntArray(2)
         root.viewTreeObserver.addOnPreDrawListener {
+            if (!isInMultiWindowMode) return@addOnPreDrawListener true
             val x = location[0]
             val y = location[1]
             root.getLocationOnScreen(location)
@@ -246,6 +253,7 @@ open class ExactActivity : Activity() {
             true
         }
         setContentView(root)
+        applyCallLockScreen(CallsPush.ringing)
         accessibility.addAccessibilityStateChangeListener(accessWatch)
         // A restored share keeps its route; an auth callback can recreate a destroyed activity with saved state.
         if (!launching && (arrived || intent.data?.let { Auth.claims(this, it) } == true)) received(intent)
@@ -254,8 +262,14 @@ open class ExactActivity : Activity() {
             if (again) Shares.request(this, intent)?.let { Exact.launchShare(it) } ?: launchUrl()?.let { Exact.launch(it) }
             // A notification's tap that started the app: held until the first frame ([Activations]); a control's
             // press until the app is ready in front ([Controls]).
-            if (!Controls.receive(this, intent)) Activations.receive(this, intent)
+            if (!CallsPush.receiveIntent(this, intent) && !Controls.receive(this, intent)) Activations.receive(this, intent)
         }
+    }
+
+    /** Show over the lock screen and turn the screen on only while an incoming call rings (LLP 1133.033 D11). */
+    internal fun applyCallLockScreen(ringing: Boolean) {
+        setShowWhenLocked(ringing)
+        setTurnScreenOn(ringing)
     }
 
     /** The launching intent's URL (LLP 1133.023 D15 item 3): the activity is exported, so any app may start it with
@@ -272,6 +286,7 @@ open class ExactActivity : Activity() {
     }
 
     private fun received(intent: android.content.Intent) {
+        if (CallsPush.receiveIntent(this, intent)) return
         if (Auth.receive(this, intent)) return
         if (Controls.receive(this, intent)) return
         if (Activations.receive(this, intent)) return
@@ -304,20 +319,15 @@ open class ExactActivity : Activity() {
     /** A driver's `tree --ax`, once exact2 has answered: what Android has for the window that is in front, the open
      * surface's or the page's, as the driver's reply (LLP 1080.002; `scripts/agent-ax.mjs` has the form). Read from
      * each node's own [android.view.accessibility.AccessibilityNodeInfo] ([Access.ax]). */
-    internal fun ax(limit: Int): org.json.JSONObject {
+    internal fun ax(limit: Int, scope: AxTargetScope? = null): org.json.JSONObject {
         val surface = requests.surfaces?.answers
-        val elements = org.json.JSONArray()
-        val more = access.ax(elements, limit)
-        val ax = org.json.JSONObject().put("source", "android")
-            .put("platform", "Android ${android.os.Build.VERSION.RELEASE} (API ${android.os.Build.VERSION.SDK_INT})").put("order", "tree")
-            .put("observes", org.json.JSONArray(listOf("checked", "disabled", "expanded")))
-            .put("coverage", org.json.JSONObject().put("roots", org.json.JSONArray(listOf(if (surface != null) "surface window" else "window")))
-                .put("complete", more == 0).put("visited", elements.length() + more))
-            .put("modal", org.json.JSONObject().put("present", surface != null).also { if (surface != null) it.put("by", "window") })
-            .put("elements", elements)
-        if (more > 0) ax.put("truncated", org.json.JSONObject().put("elements", more).put("fields", 0))
-        return ax
+        val hosted = if (surface != null) emptyList() else natives?.hostedForAx().orEmpty()
+        return axReply(surface ?: root.access, limit, surface != null, hosted, { id -> hatchReader?.word(id) }, scope = scope)
     }
+
+    /** Whether the tree [ax] reads is older than what exact2 last published: a stream the reader holds back for a
+     * native view's copy ([Natives.prepare]) holds the statements of the tree and its fields that came with it. */
+    internal fun axBehind(): Boolean = view.owner?.queue?.any { it.access != null || it.fields != null } == true
 
     /** The accessibility tree in front: the open surface's, or the page's. */
     internal val access: Access get() = requests.surfaces?.answers ?: root.access
@@ -363,16 +373,16 @@ open class ExactActivity : Activity() {
     private fun commitBack(kind: Int, id: Int): Int {
         if (kind == 5 && requests.surfaces?.dismissBack(id) == true) return 1
         return Exact.back(kind, id).also {
-            if (it == 1) view.invalidate() else if (it == 0) finish()
+            if (it == 1) view.refresh() else if (it == 0) finish()
         }
     }
-    private fun back() { commitBack(0, 0) }
+    internal fun back() { commitBack(0, 0) }
     @Suppress("DEPRECATION")
     private fun leave() { if (Build.VERSION.SDK_INT < 33) super.onBackPressed() else finish() }
     /** Predictive Back's gesture as it goes ([Native.backProgress]): exact2 previews the pop or the sheet's close. */
     private fun backProgress(kind: Int, id: Int, phase: Int, progress: Float, edge: Int) {
         Exact.backProgress(kind, id, phase, progress, edge)
-        view.invalidate()
+        view.refresh()
     }
 
     /** Before Android 13 Back arrives here, and the app's routes take it while they have somewhere to go. */
@@ -527,7 +537,9 @@ open class ExactActivity : Activity() {
         // The device's settings, told before the host boots: its first frame is laid out and painted with them. Its
         // colours too (D4): read again by each reader, since a wallpaper changed while the last one was stopped is
         // another palette.
-        val device = Device.read(this).also { told = it }
+        PointerWatch.start(this)
+        val device = Device.read(this)
+        val finePointer = Device.reportsFinePointer(this, device.tv)
         val colors = Palette.read(this).also { toldColors = it }
         // The window as it is now, with the system's raw insets (D3.3): told before the host boots too, so the page is
         // laid out where it will be shown. The view's own size is never told: the presenter places the page.
@@ -536,9 +548,9 @@ open class ExactActivity : Activity() {
         val density = Device.scale(this)
         val edges = geometry(root.rootWindowInsets, placement)
         toldWindow = Triple(size, density, edges.toList())
-        // asyncboot=0: boot when the view is laid out, on the main thread, to compare. Otherwise now, on a thread that
-        // also loads the library: exact2 loads, boots and paints its first frame while Android sets the activity up,
-        // and the view takes it when it is laid out.
+        // asyncboot=0: boot when the view is laid out, on the main thread, to compare. Otherwise now, on a thread of
+        // its own: exact2 boots and paints its first frame while Android sets the activity up, and the view takes it
+        // when it is laid out.
         var booting = false
         lateinit var reader: ExactView
         val live = intent.getStringExtra("live").let { it == "1" || it == "true" }
@@ -548,18 +560,22 @@ open class ExactActivity : Activity() {
             owner.rates = { r -> natives?.frameRates(r) }
             owner.displays(this)
             frameIdentity(owner)
-            owner.configure(device)
+            owner.configure(device, finePointer)
             owner.colors(colors)
             owner.window(size.first, size.second, density, edges)
             booting = owner.boot(size.first, size.second, density, storage.absolutePath, noBackupFilesDir.absolutePath, live) { ok -> reader.ownerStarted(ok) }
-        } else if (intent.getStringExtra("asyncboot") != "0") {
-            try { Native.hardwarePictures(intent.getStringExtra("hwbuf") != "0") } catch (e: UnsatisfiedLinkError) { }
-            Thread({
-                device.tell(); Native.colors(colors); Native.window(size.first, size.second, density, edges)
-                Native.startAsync(size.first, size.second, density, storage.absolutePath, noBackupFilesDir.absolutePath, live)
-            }, "exact-load").apply { priority = Thread.MAX_PRIORITY }.start()
-            booting = true
-        } else { device.tell(); Native.colors(colors); Native.window(size.first, size.second, density, edges) }
+        } else {
+            // Publish the initial snapshot before starting `exact-load`, so a later `PointerWatch` callback on the
+            // main looper cannot be overwritten by it.
+            device.tell(finePointer); Native.colors(colors); Native.window(size.first, size.second, density, edges)
+            if (intent.getStringExtra("asyncboot") != "0") {
+                try { Native.hardwarePictures(intent.getStringExtra("hwbuf") != "0") } catch (e: UnsatisfiedLinkError) { }
+                Thread({
+                    Native.startAsync(size.first, size.second, density, storage.absolutePath, noBackupFilesDir.absolutePath, live)
+                }, "exact-load").apply { priority = Thread.MAX_PRIORITY }.start()
+                booting = true
+            }
+        }
         if (!driven) { driven = true; driver = drive { dy -> view.scrollBy(dy) } }
         val start = stops
         reader = ExactView(this, live) {
@@ -583,9 +599,11 @@ open class ExactActivity : Activity() {
         view.chrome = { c -> chrome(c) }
         view.asked = { r -> requests.perform(r) }
         view.owner = owner
+        view.hover.panes = { icon -> requests.surfaces?.pointerIcon(icon); view.bars?.pointerIcon(icon) }
+        owner?.pointerIcon = view.hover::show
         requests.view = view
         Exact.answered = { view.onPublished() }
-        Exact.turned = { view.turned() }
+        Exact.turned = { pumpReader() }
         if (input) view.keys = Keys(view)
         natives = elements
         nativeState?.let { elements.lifecycle.restore(it) }
@@ -611,6 +629,7 @@ open class ExactActivity : Activity() {
         root.access.fields = hosted
         root.access.others = { listOfNotNull(elements.takeIf { it.childCount > 0 }, loopNotice?.label?.takeIf { it.isShown }) }
         root.access.controller = { elements.controller(it) }
+        root.access.webView = { elements.webView(it) }
         root.addView(hosted, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         root.addView(view, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         root.drags.page = view
@@ -640,16 +659,6 @@ open class ExactActivity : Activity() {
     private var keyboardGeometry: KeyboardGeometryTracker? = null
     private var api30KeyboardProgress = false
 
-    /** Tell the host the keyboard as its inset animation moves it, which the inset dispatch gives only at its ends (LLP
-     * 1123 D7), while this reader reads. On API 31+ LLP 1039 D11 manages the `WindowInsetsAnimation.Callback` lazily:
-     * installed only while the app hears `keyboardgeometrychange`, a drive runs (from its start), or an owner follows
-     * the keys, and removed when nothing does; API 30 installs [KeyboardProgress] on the same condition. */
-    internal fun followKeyboard() {
-        if (Build.VERSION.SDK_INT < 30) return
-        hostWantsKeyboardResting = true
-        syncKeyboardGeometryCallback()
-    }
-
     internal fun keyboardGeometryDragStart() {
         keyboardGeometry?.onControlledDragStart()
     }
@@ -663,6 +672,10 @@ open class ExactActivity : Activity() {
         view.owner?.keyboardProgress(depth) ?: Native.keyboardProgress(depth)
     }
 
+    /** Install the keyboard's progress callback while something follows the keys, and remove it when nothing does: on
+     * API 31+ the `WindowInsetsAnimation.Callback` (LLP 1039 D11) while the app hears `keyboardgeometrychange`, a drive
+     * runs, or the host's chrome asks for the keyboard's resting samples, as every owner does (LLP 1123 D7); on API 30
+     * [KeyboardProgress] on the same condition. */
     private fun syncKeyboardGeometryCallback() {
         if (Build.VERSION.SDK_INT < 30 || !::root.isInitialized) return
         val want = hostWantsKeyboardResting || agentCarried() || driver is AgentDrive
@@ -803,7 +816,7 @@ open class ExactActivity : Activity() {
             view.deviceScale = density
             val owner = view.owner
             if (owner != null) owner.window(size.first, size.second, density, edges)
-            else { Native.window(size.first, size.second, density, edges); view.invalidate() }
+            else { Native.window(size.first, size.second, density, edges); view.refresh() }
         }
         keyboardGeometry?.onWindowInsetsApplied(imeBottom)
     }
@@ -820,35 +833,47 @@ open class ExactActivity : Activity() {
             syncKeyboardGeometryCallback()
             bootChromeSeen = true
         }
+        val g = android.view.Gravity.TOP or android.view.Gravity.LEFT
         for (child in listOfNotNull<View>(view, natives ?: return, fields)) {
-            child.layoutParams = FrameLayout.LayoutParams(c[2], c[3]).apply {
-                gravity = android.view.Gravity.TOP or android.view.Gravity.LEFT
-                leftMargin = c[0]; topMargin = c[1]
+            val lp = child.layoutParams as? FrameLayout.LayoutParams
+            if (lp == null || lp.width != c[2] || lp.height != c[3] || lp.leftMargin != c[0] || lp.topMargin != c[1] || lp.gravity != g) {
+                child.layoutParams = FrameLayout.LayoutParams(c[2], c[3]).apply {
+                    gravity = g
+                    leftMargin = c[0]; topMargin = c[1]
+                }
             }
         }
-        window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(c[4]))
+        if (lastChromeBg != c[4]) {
+            lastChromeBg = c[4]
+            window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(c[4]))
+        }
         val next = barAppearance(c[5])
-        val hide = next.hidden.takeIf { it != bars?.hidden }
-        bars = next
-        applyBarAppearance(window, next, hide)
-        requests.surfaces?.barAppearance(next)
+        if (next != bars) {
+            val hide = next.hidden.takeIf { it != bars?.hidden }
+            bars = next
+            applyBarAppearance(window, next, hide)
+            requests.surfaces?.barAppearance(next)
+        }
     }
+
+    private var lastChromeBg: Int? = null
 
     /** The page's last resolved bar appearance from [chrome]; null before the first chrome update. */
     internal var bars: BarAppearance? = null
         private set
 
-    /** The device's settings as the host was last told them. */
-    private var told: Device? = null
     private val displayChanges = object : android.hardware.display.DisplayManager.DisplayListener {
         override fun onDisplayAdded(id: Int) {}
         override fun onDisplayRemoved(id: Int) {}
         override fun onDisplayChanged(id: Int) {
             @Suppress("DEPRECATION")
-            if (id == windowManager.defaultDisplay.displayId && Device.orientation(this@ExactActivity) != told?.orientation) configure()
+            if (id == windowManager.defaultDisplay.displayId && Device.orientation(this@ExactActivity) != PointerWatch.currentDevice()?.orientation) configure()
         }
     }
+    private fun pumpReader() { if (::view.isInitialized && view.started) view.pump() }
+    internal fun refreshView() { if (::view.isInitialized) view.refresh() }
     private var stopContrastUpdates: (() -> Unit)? = null
+    private var stopDurationScaleUpdates: (() -> Unit)? = null
     private val screenReaderChanged = android.view.accessibility.AccessibilityManager.TouchExplorationStateChangeListener { configure() }
 
     /** The device's colours as the host was last told them ([Palette]). */
@@ -860,14 +885,15 @@ open class ExactActivity : Activity() {
         if (!reads()) return
         val owner = view.owner
         val now = Device.read(this)
-        if (now != told) {
-            told = now
-            if (owner != null) owner.configure(now) else { now.tell(); view.invalidate() }
+        if (!PointerWatch.isCurrent(now)) {
+            val pointer = Device.reportsFinePointer(this, now.tv)
+            if (owner != null) owner.configure(now, pointer)
+            else { now.tell(pointer); if (stopped) Exact.mainThreadTurned() else view.refresh() }
         }
         val colors = Palette.read(this)
         if (!colors.contentEquals(toldColors)) {
             toldColors = colors
-            if (owner != null) owner.colors(colors) else { Native.colors(colors); view.invalidate() }
+            if (owner != null) owner.colors(colors) else { Native.colors(colors); view.refresh() }
         }
     }
 
@@ -923,6 +949,14 @@ open class ExactActivity : Activity() {
             val ui = stopContrastUpdates
             stopContrastUpdates = { ui?.invoke(); a.removeHighContrastTextStateChangeListener(outline) }
         }
+        if (Build.VERSION.SDK_INT >= 33) {
+            val scaleListener = android.animation.ValueAnimator.DurationScaleChangeListener {
+                if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) configure()
+                else root.post { if (nativeStarted) configure() }
+            }
+            android.animation.ValueAnimator.registerDurationScaleChangeListener(scaleListener)
+            stopDurationScaleUpdates = { android.animation.ValueAnimator.unregisterDurationScaleChangeListener(scaleListener) }
+        }
         contentResolver.registerContentObserver(android.provider.Settings.Global.getUriFor(android.provider.Settings.Global.ANIMATOR_DURATION_SCALE), false, settings)
         contentResolver.registerContentObserver(android.provider.Settings.System.getUriFor(android.provider.Settings.System.TIME_12_24), false, settings)
         getSystemService(android.hardware.display.DisplayManager::class.java)?.registerDisplayListener(displayChanges, null)
@@ -934,12 +968,13 @@ open class ExactActivity : Activity() {
         if (fresh && !foldsOn) root.post { if (nativeStarted) { foldsOn = true; folds.start(); configure(); window() } }
         else { foldsOn = true; folds.start(); configure() }
         natives?.lifecycle?.event(ViewLifecycle.START)
+        Extensions.started()
         // Retire stale HTTP pools and unhide before `view.running(true)` pumps the first resumed frame.
         Exact.hidden(false)
         view.running(true)
         requests.foreground(true)
         if (measured) Exact.owner?.windowFrames?.attach(window)
-        Extensions.started()
+        applyCallLockScreen(CallsPush.ringing)
     }
 
     /** A driver's launch: the window's frames are measured for `perf frames` while it shows (LLP 1079.000 §6.2). */
@@ -957,8 +992,14 @@ open class ExactActivity : Activity() {
         owner.tell { try { Native.frameIdentity(identity.toString().toByteArray()) } catch (e: UnsatisfiedLinkError) {} }
     }
 
+    override fun onTopResumedActivityChanged(isTopResumedActivity: Boolean) {
+        super.onTopResumedActivityChanged(isTopResumedActivity)
+        topResumed = isTopResumedActivity
+    }
+
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
+        if (reads()) Extensions.windowFocusChanged(hasFocus)
         if (!hasFocus && reads()) pads.background()
         if (hasFocus) {
             Activities.resumed()
@@ -977,7 +1018,7 @@ open class ExactActivity : Activity() {
         nativeStarted = false
         modulePhase = 1; moduleOwners?.move(modulePhase)
         requests.foreground(false)
-        if (reads()) Auth.stopped()
+        if (reads()) Auth.stopped(isInMultiWindowMode)
         // A replaced activity's stop can come after its successor's start: the page is the successor's to hide.
         if (reads()) Exact.hidden(true)
         if (reads()) pads.background()
@@ -994,6 +1035,8 @@ open class ExactActivity : Activity() {
         if (reads() && !isChangingConfigurations) updateWidgets()
         stopContrastUpdates?.invoke()
         stopContrastUpdates = null
+        stopDurationScaleUpdates?.invoke()
+        stopDurationScaleUpdates = null
         contentResolver.unregisterContentObserver(settings)
         getSystemService(android.hardware.display.DisplayManager::class.java)?.unregisterDisplayListener(displayChanges)
         getSystemService(android.view.accessibility.AccessibilityManager::class.java)?.removeTouchExplorationStateChangeListener(screenReaderChanged)
@@ -1002,8 +1045,8 @@ open class ExactActivity : Activity() {
 
     /** Ask the app's own home-screen widgets to refresh, now that what it wrote is on disk (LLP 1126.003 D5): an
      * explicit request to each placed provider of this package, by name, so the reader links nothing of the widgets
-     * module. Its action (the widgets' `Provider.ACTION_APP_REFRESH`) drops the kept timeline first, so a sign-out
-     * whose refresh then fails shows no account. An app without widgets has no providers. */
+     * module. Its action (the widgets' `Provider.ACTION_APP_REFRESH`) drops a kept timeline when the store revision
+     * moved, so a sign-out whose refresh then fails shows no account while an unchanged offline visit keeps its copy. */
     private fun updateWidgets() {
         if (Build.VERSION.SDK_INT < 31) return
         val manager = getSystemService(android.appwidget.AppWidgetManager::class.java) ?: return
@@ -1024,9 +1067,10 @@ open class ExactActivity : Activity() {
         picture.pageReady()
         modulePhase = 3; moduleOwners?.move(modulePhase)
         natives?.lifecycle?.event(ViewLifecycle.RESUME)
-        Auth.resumed()
+        Auth.resumed(isInMultiWindowMode)
         requests.resumed()
         Extensions.resumed()
+        CallsPush.onActivityResumed(applicationContext)
         Activities.resumed()
         Controls.ready(this)
     }
@@ -1114,7 +1158,7 @@ open class ExactActivity : Activity() {
         moduleOwners?.unsubscribe()
         if (::view.isInitialized) view.stopMainWakes()
         Exact.reader = null
-        Exact.owner?.let { it.published = {}; it.asked = null; it.chrome = {} }
+        Exact.owner?.let { it.published = {}; it.asked = null; it.chrome = {}; it.pointerIcon = {} }
         Exact.answered = {}
         Exact.turned = {}
     }
@@ -1147,7 +1191,7 @@ open class ExactActivity : Activity() {
         listOf("mi_purge_delay", "mi_eager_commit", "mi_arena_eager_commit").forEach { k ->
             intent.getStringExtra(k)?.let { android.system.Os.setenv("MIMALLOC_" + k.removePrefix("mi_").uppercase(), it, true) }
         }
-        listOf("x_agent", "x_auth_fixture", "x_hatches", "x_agent_storage", "x_agent_storage_fresh", "x_agent_stored", "x_agent_stored_file", "x_plan", "x_store",
+        listOf("x_agent", "x_auth_fixture", "x_hatches", "x_agent_storage", "x_agent_storage_fresh", "x_agent_stored", "x_agent_stored_file", "x_agent_restore_window", "x_plan", "x_store",
             "x_agent_epoch", "x_agent_seed", "x_agent_locale", "x_agent_format_locale", "x_agent_time_zone", "x_agent_platform",
             "x_agent_substitutes", "x_agent_fail_fetch", "x_agent_process", "x_agent_home", "x_agent_login_env",
             "x_agent_share", "x_agent_bind", "x_agent_pads", "x_agent_timing", "x_agent_presentation", "x_agent_chrome",

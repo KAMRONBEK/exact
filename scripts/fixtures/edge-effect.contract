@@ -3,7 +3,9 @@
 // The large and inline tabs have scrollers with pull to refresh and rows
 // holding native buttons. The large tab also has a sticky child with a
 // `z-index`; the inline tab has `position: relative` cards. The mixed tab
-// scrolls beyond a smaller nested scroller (EdgeEffectIOSTests).
+// scrolls beyond a smaller nested scroller (EdgeEffectIOSTests). The panes tab's
+// box holds the two panes an arrangement takes, with no clipping ancestor, so it
+// reaches the route's edges (LLP 1123 D13; ContentOwnersIOSTests).
 routes nav
   tab large "/"
   tab inline "/inline"
@@ -27,7 +29,7 @@ component EdgeEffect
                 header
                   text (e.name == "large" ? "Large" : (e.name == "mixed" ? "Mixed" : "Inline")) role="heading" aria-level=(e.name == "inline" ? 2 : 1)
                 if e.name == "mixed"
-                  scroll id="document-mixed" testId="document-mixed" -exact-scroll-edge-effect="soft" flex=1 min-height=0
+                  scroll id="document-mixed" testId="document-mixed" -exact-scroll-edge-effect-style="top right bottom left soft" flex=1 min-height=0
                     scroll id="content-mixed" testId="content-mixed" height=200 max-height=200
                       text "An inner scroller"
                       text "More inner content" margin-top=500
@@ -35,15 +37,14 @@ component EdgeEffect
                       text "The document also scrolls"
                     input type="text" value="" testId="mixed-field" height=44
                 else if e.name == "panes"
-                  column flex=1 min-height=0 overflow="hidden"
-                    column id="arrangement" testId="arrangement" display="flex" flex-direction="row" flex=1 min-height=0
-                      for pane in ["first", "second"] key = pane
-                        scroll id=`pane-${pane}` testId=`pane-${pane}` flex=1 min-width=0 min-height=0 box-sizing="border-box" height="100%" overflow-x="hidden"
-                          for r in rows key = r
-                            row padding=16
-                              text `${pane} row ${r}` margin-left="var(--exact-safe-area-inset-right)" testId=`${pane}-row-${r}`
+                  column id="arrangement" testId="arrangement" display="flex" flex-direction="row" flex=1 min-height=0
+                    for pane in ["first", "second"] key = pane
+                      scroll id=`pane-${pane}` testId=`pane-${pane}` flex=1 min-width=0 min-height=0 box-sizing="border-box" height="100%" overflow-x="hidden"
+                        for r in rows key = r
+                          row padding=16
+                            text `${pane} row ${r}` testId=`${pane}-row-${r}`
                 else
-                  scroll id=`content-${e.name}` testId=`content-${e.name}` -exact-scroll-edge-effect=(e.name == "large" ? "soft" : none) flex=1 min-height=0 refresh=reload refreshing=false
+                  scroll id=`content-${e.name}` testId=`content-${e.name}` -exact-scroll-edge-effect-style=(e.name == "large" ? "top right bottom left soft" : none) flex=1 min-height=0 refresh=reload refreshing=false
                     if e.name == "large"
                       column position="sticky" top=0 z-index=1 padding="8px 16px"
                         text "Pinned"

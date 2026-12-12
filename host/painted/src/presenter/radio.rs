@@ -42,10 +42,17 @@ impl<D: DataSource> Presenter<D> {
     /// disabled; else its group's unbound radios show it alone checked, and
     /// its `input` then `change` carry its value.
     pub(crate) fn check_radio(&mut self, id: ViewId, now_ms: f64) {
-        self.activate_radio(id, now_ms, None);
+        self.activate_radio(id, now_ms, None, false);
     }
 
-    pub(super) fn activate_radio(&mut self, id: ViewId, now_ms: f64, press: Option<ViewId>) {
+    pub(super) fn activate_radio(
+        &mut self,
+        id: ViewId,
+        now_ms: f64,
+        press: Option<ViewId>,
+        pointed: bool,
+    ) {
+        self.advance_overdue(now_ms);
         let disabled = self
             .host
             .kernel()
@@ -66,29 +73,31 @@ impl<D: DataSource> Presenter<D> {
         }
         let value = kernel.radio_value(id);
         self.dirty |= changed;
-        let mut dispatched = self.dispatch_control_press(press, now_ms, true);
-        for (event, kind) in [
-            (Event::Input(value.as_str().into()), EventKind::Input),
-            (Event::Change(value.as_str().into()), EventKind::Change),
-        ]
-        .into_iter()
-        .filter(|_| changed)
-        {
-            if let Some(e) = dispatched.then(|| self.blur_disabled_now()).flatten() {
-                eprintln!("exact: {e}");
-            }
-            if self.host.runner().handlers_of(id).contains(&kind) {
-                if let Some(e) = self.host.dispatch_at(id, event, now_ms) {
+        self.defer_role_recovery(|p| {
+            let mut dispatched = p.dispatch_control_press(press, now_ms, pointed);
+            for (event, kind) in [
+                (Event::Input(value.as_str().into()), EventKind::Input),
+                (Event::Change(value.as_str().into()), EventKind::Change),
+            ]
+            .into_iter()
+            .filter(|_| changed)
+            {
+                if let Some(e) = dispatched.then(|| p.blur_disabled_now()).flatten() {
                     eprintln!("exact: {e}");
                 }
-                dispatched = true;
+                if p.host.runner().handlers_of(id).contains(&kind) {
+                    if let Some(e) = p.host.dispatch_at(id, event, now_ms) {
+                        eprintln!("exact: {e}");
+                    }
+                    dispatched = true;
+                }
             }
-        }
-        if dispatched {
-            if let Some(e) = self.after_commit() {
-                eprintln!("exact: {e}");
+            if dispatched {
+                if let Some(e) = p.after_commit() {
+                    eprintln!("exact: {e}");
+                }
             }
-        }
+        });
     }
 
     /// A key's default action at a focused radio: an arrow moves the focus

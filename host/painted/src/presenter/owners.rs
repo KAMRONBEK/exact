@@ -14,8 +14,8 @@ use super::Presenter;
 use crate::navigation::{sheet_of, Presented};
 use exact_kernel::style::env::SegmentGrid;
 use exact_kernel::{
-    BlockAxis, BlockSpace, HostBlock, Keyboard, KeyboardReport, OwnerUpdate, PropId, Rect, ViewId,
-    WindowMap,
+    BlockAxis, BlockSpace, HostBlock, HostCover, Keyboard, KeyboardReport, OwnerUpdate, PropId,
+    Rect, ViewId, WindowMap,
 };
 use exact_runner::DataSource;
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -107,7 +107,6 @@ impl<D: DataSource> Presenter<D> {
             // never mid-dismissal progress over a sheet already resting at its no-keyboard stop.
             keyboard: (self.window()).map(|w| (w.size, w.keyboard[2])),
             configuration: self.configuration(barred, subtitled, Placed::Sheet),
-            owner_layout: kernel.owner_layout(),
             env,
         }
     }
@@ -146,12 +145,13 @@ impl<D: DataSource> Presenter<D> {
                 h = allocated;
             }
             let sample = self.sheet_sample(route, modal);
+            let scale = self.sheet_scale(modal);
             // A presented sheet's foot is the page's; a shell with no bars places the author's box where it lies
             let y = match self.stage_presents() {
                 true => sample.viewport - h,
                 false => at.1,
             };
-            return Some(sample.update((at.0, y, w, h), at));
+            return Some(sample.update((at.0, y, w, h), at, scale));
         }
         let (x, y, w, h) = match (shown, column) {
             (Some(_), _) => unreachable!("a sheet's route is sampled above"),
@@ -248,16 +248,13 @@ impl<D: DataSource> Presenter<D> {
         })
     }
 
-    /// Under the owner layout (LLP 1123, stage 5): each route of the first navigation root's stacks that the shell shows
+    /// Each route of the first navigation root's stacks that the shell shows
     /// in the page, neither in a sheet nor in a split's column, which give it theirs, takes a block of its parent's
     /// size, the page's area it fills, as a route a UIKit stack holds is laid out in its controller's view; so every
     /// route is an owner, and the kernel takes each one's update, whose band its content root clears (D2, D3). Whether a
     /// block or an update changed, which a layout follows here; each box's reach and each scroller's claim follow the
     /// layout (`sync_reach`).
     pub(crate) fn sync_owners(&mut self) -> bool {
-        if !self.host.kernel().owner_layout() {
-            return false;
-        }
         self.window.owner_syncs = self.window.owner_syncs.wrapping_add(1);
         let split = self.host.navigation.split.active.clone();
         let preplaced = preplace_page_routes(self, split.as_ref());
@@ -306,13 +303,10 @@ impl<D: DataSource> Presenter<D> {
         None
     }
 
-    /// Under the owner layout, each route's block and update as the shell shows the routes now (`sync_owners`), given
+    /// Each route's block and update as the shell shows the routes now (`sync_owners`), given
     /// without a layout, so a pass that lays out after staging them, a split's included, lays each route out in its
     /// allocation. Whether a layout is owed.
     pub(crate) fn stage_owners(&mut self) -> bool {
-        if !self.host.kernel().owner_layout() {
-            return false;
-        }
         let routes = page_routes(
             self.host.kernel(),
             &self.host.roots(),
@@ -322,9 +316,26 @@ impl<D: DataSource> Presenter<D> {
             .into_iter()
             .filter_map(|id| self.page_block(id).map(|block| (id, block)))
             .collect();
-        let policy = self.window_keyboard_policy();
+        let page = self.page_origin();
+        let band = self.host.kernel().session_band();
+        let margins = std::array::from_fn(|i| {
+            if band[i] > 0.0 {
+                0.0
+            } else {
+                self.brush.bands[i]
+            }
+        });
+        let session = exact_kernel::SessionUpdate {
+            band,
+            keyboard: self.owner_keyboard(page),
+            keyboard_policy: self.window_keyboard_policy(),
+            window_map: Some(WindowMap([1.0, 0.0, 0.0, 1.0, page.0, page.1])),
+            configuration: Some(self.configuration(false, false, Placed::Page)),
+            margins,
+            ..Default::default()
+        };
         let kernel = self.host.runner_mut().kernel_mut();
-        let mut changed = kernel.set_keyboard_policy(policy);
+        let mut changed = kernel.update_session(session).unwrap_or(false);
         // The painted hosts draw one canvas: a route's block shows where the route lies in it
         for (id, block) in blocks {
             if kernel.host_block(id) != Some(block) {
@@ -338,8 +349,8 @@ impl<D: DataSource> Presenter<D> {
         changed | self.apply_owner_updates(updates)
     }
 
-    /// `updates` applied; whether a layout is owed, as one is for an update whose change the geometry facts may read
-    /// only once a layout stands (`Kernel::facts_await_layout`). The boxes their allocations lie in, a route's parent
+    /// `updates` applied; whether a layout is owed, as one is while a geometry resource waits to read a report's change
+    /// against a layout after it (`Runner::facts_owe_layout`). The boxes their allocations lie in, a route's parent
     /// or its split's holder, are kept with how far scrolling moved them (`SafeArea::owner_anchors`).
     fn apply_owner_updates(&mut self, updates: Vec<(ViewId, OwnerUpdate)>) -> bool {
         let kernel = self.host.kernel();
@@ -404,7 +415,6 @@ impl<D: DataSource> Presenter<D> {
                 }
             }
         }
-        let await_layout = kernel.facts_await_layout();
         self.host.safe_area.owner_snapshot = Some(crate::safe_area::OwnerSnapshot {
             rooms,
             tabs_shown,
@@ -413,16 +423,13 @@ impl<D: DataSource> Presenter<D> {
             viewport,
             routes,
         });
-        owed || await_layout
+        owed || self.host.runner().facts_owe_layout()
     }
 
-    /// Under the owner layout, after a scroll: the split decided again and each owner's update sent again where the
+    /// After a scroll: the split decided again and each owner's update sent again where the
     /// scroll moved a box an allocation lies in (`SafeArea::owner_anchors`), as it moves what the shell shows there; a
     /// layout where one is owed, with the reach and claims it moves. Whether one was.
     pub(crate) fn refresh_owner_updates(&mut self) -> bool {
-        if !self.host.kernel().owner_layout() {
-            return false;
-        }
         // A refresh asked for while the owners settle runs when the settlement ends, so no older snapshot of the
         // claims writes after a newer one
         if self.host.safe_area.settling {
@@ -539,7 +546,15 @@ impl<D: DataSource> Presenter<D> {
         ] {
             v.to_bits().hash(&mut h);
         }
-        (barred, bars.tabs.is_some()).hash(&mut h);
+        let tablist_room = bars
+            .tabs
+            .as_ref()
+            .and_then(|tabs| bars.covers.get(&tabs.tablist))
+            .and_then(|cover| match cover {
+                HostCover::Room(room) => Some(room.to_bits()),
+                _ => None,
+            });
+        (barred, bars.tabs.is_some(), tablist_room).hash(&mut h);
         // Where the shell lays it out: a move into or out of a pane or a sheet starts a fresh measurement
         match placed {
             Placed::Page => 0u8.hash(&mut h),
@@ -578,7 +593,6 @@ pub(super) struct SheetSample {
     /// The window's size and the keyboard's depth in it, where a shell told a window.
     keyboard: Option<((f32, f32), f32)>,
     configuration: u64,
-    owner_layout: bool,
     env: exact_kernel::Env,
 }
 
@@ -599,7 +613,6 @@ impl SheetSample {
             .map(|((w, ht), d)| (w.to_bits(), ht.to_bits(), d.to_bits()))
             .hash(&mut h);
         self.configuration.hash(&mut h);
-        self.owner_layout.hash(&mut h);
         self.env.cols.hash(&mut h);
         self.env.rows.hash(&mut h);
         for r in &self.env.segments {
@@ -630,12 +643,13 @@ impl SheetSample {
         band
     }
 
-    /// The update of the route in the allocation `(x, y, w, h)` of the page, drawn at `drawn`: its band, keyboard
-    /// and segments the allocation's, its window map where it is drawn (LLP 1123 D16).
+    /// The update of the route in the allocation `(x, y, w, h)` of the page, drawn at `drawn` with `scale`:
+    /// its band, keyboard and segments the allocation's, its window map where it is drawn (LLP 1123 D16).
     pub(super) fn update(
         &self,
         (x, y, w, h): (f32, f32, f32, f32),
         drawn: (f32, f32),
+        scale: f32,
     ) -> OwnerUpdate {
         let (px, py) = self.page;
         let keyboard = match self.keyboard {
@@ -646,11 +660,14 @@ impl SheetSample {
             }),
             Some(_) => KeyboardReport::Dismissed,
         };
+        // Match `stage_sheets`'s predictive-Back scale about `(w / 2, viewport - drawn.1)`
+        let tx = px + drawn.0 + (1.0 - scale) * (w / 2.0);
+        let ty = py + drawn.1 + (1.0 - scale) * (self.viewport - drawn.1);
         OwnerUpdate {
             band: Some(self.band_at(y)),
             keyboard,
             segments: owner_segments(&self.env, (x, y, w, h)),
-            window_map: Some(WindowMap([1.0, 0.0, 0.0, 1.0, px + drawn.0, py + drawn.1])),
+            window_map: Some(WindowMap([scale, 0.0, 0.0, scale, tx, ty])),
             configuration: Some(self.configuration),
             bounds: Some((w, h)),
             ..Default::default()
@@ -660,7 +677,7 @@ impl SheetSample {
     /// A fit's candidate `value` tall plus the `room` shown below it (the foot's inset, or a keyboard's lift where
     /// the page overlays the keys), within `most`, at the page's foot, `x` across and `width` wide, the detent leaving
     /// out the foot's inset, `below`, and `basis` the no-keyboard maximum height in the sheet's current clearance
-    /// (LLP 1123 D7): its block at most `basis`, as a fitted stop's is, and under the owner layout its band in its
+    /// (LLP 1123 D7): its block at most `basis`, as a fitted stop's is, and its band in its
     /// update, else in its cover.
     pub(super) fn candidate(
         &self,
@@ -687,19 +704,13 @@ impl SheetSample {
                 Some(_) => KeyboardReport::Dismissed,
                 None => KeyboardReport::Unreported,
             },
-            ..self.update((x, y, width, height), (x, y))
+            ..self.update((x, y, width, height), (x, y), 1.0)
         };
-        let (update, covers) = match self.owner_layout {
-            true => (update, Vec::new()),
-            false => {
-                let cover = exact_kernel::HostCover::Edges(self.band_at(y));
-                (OwnerUpdate::default(), vec![(route, Some(cover))])
-            }
-        };
+        let _ = route;
         exact_kernel::FitCandidate {
             block,
             update,
-            covers,
+            covers: Vec::new(),
             below,
         }
     }
@@ -949,9 +960,6 @@ pub(super) fn preplace_page_routes<D: exact_runner::DataSource>(
     p: &mut Presenter<D>,
     split: Option<&super::split::Split>,
 ) -> bool {
-    if !p.host.kernel().owner_layout() {
-        return false;
-    }
     let routes = page_routes(p.host.kernel(), &p.host.roots(), split);
     let newly_in_flow: Vec<(ViewId, HostBlock)> = {
         let kernel = p.host.kernel();

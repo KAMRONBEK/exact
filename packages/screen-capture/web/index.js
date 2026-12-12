@@ -57,9 +57,11 @@ export function implementation({ agent, files }) {
         try {
           if (!turn.held || ended) return { error: 'AbortError' };
           let total = 0;
-          const { screen: selected, rect, window, cursor = 'never' } = args;
+          const { screen: selected, rect, window, cursor = 'never', point } = args;
           if ((rect != null && selected == null) || (window != null && selected != null) ||
-              (cursor != null && !['always', 'never'].includes(cursor))) return { error: 'TypeError' };
+              (cursor != null && !['always', 'never'].includes(cursor)) ||
+              (point != null && (typeof point !== 'object' || !Number.isFinite(point.x) || !Number.isFinite(point.y))))
+            return { error: 'TypeError' };
           const home = primary(snapshot);
           let list = snapshot;
           if (window != null) {
@@ -88,8 +90,14 @@ export function implementation({ agent, files }) {
             const pointer = cursor === 'always' && screen === home && contains(region, screen.width / 2, screen.height / 2)
               ? { x: Math.floor((screen.width / 2 - region.x) * captureWidth / region.width),
                   y: Math.floor((screen.height / 2 - region.y) * captureHeight / region.height) } : null;
+            const mappedPoint = point != null
+              ? { x: (point.x - (screen.left + region.x)) * screen.devicePixelRatio,
+                  y: (point.y - (screen.top + region.y)) * screen.devicePixelRatio } : null;
+            if (mappedPoint && (!Number.isFinite(mappedPoint.x) || !Number.isFinite(mappedPoint.y)))
+              throw new DOMException('mapped point is not finite', 'TypeError');
             return { index: snapshot.indexOf(screen), pointer, answer: { screen: { ...screen, clientRect: screen.clientRect ?? null },
-              width: captureWidth, height: captureHeight, ...(window != null ? { frame: frameOf(screen) } : {}) } };
+              width: captureWidth, height: captureHeight, ...(window != null ? { frame: frameOf(screen) } : {}),
+              ...(mappedPoint != null ? { point: mappedPoint } : {}) } };
           });
           if (!displays.length) return { error: 'EncodingError', message: 'no display' };
           const directory = args.directory.replace(/\/+$/, '');

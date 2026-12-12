@@ -155,7 +155,8 @@ final class BoxOpacityIOSTests: XCTestCase {
     func testPlatformDimAndPressedSharesFollowFilterChanges() throws {
         let (p, box, window) = try fixture()
         defer { window.isHidden = true; window.rootViewController = nil }
-        NativeButtonState(box).present(on: box, down: true)
+        var motion = ActiveMotion()
+        NativeButtonState(box).present(on: box, down: true, motion: &motion)
         XCTAssertEqual(try delta(box, "nativeActiveOpacity"), -0.2, accuracy: 1e-6)
         ActivePresentation.restore(box.layer)
         func update(_ factor: Double, share: Double? = nil) {
@@ -164,22 +165,36 @@ final class BoxOpacityIOSTests: XCTestCase {
             p.apply(wireBatch([["op": "style", "id": 1, "style": s]]))
         }
         update(0.5)
-        box.dimPress(true)
-        for factor in [0.25, 0, 0.5] {
+        let origin = box.layer.convertTime(CACurrentMediaTime(), from: nil)
+        box.layer.speed = 0
+        box.layer.timeOffset = origin
+        func at(_ offset: CFTimeInterval) throws -> Float {
+            box.layer.timeOffset = origin + offset
+            CATransaction.flush()
+            return try XCTUnwrap(box.layer.presentation()).opacity
+        }
+        box.dimPress(true, instantly: true)
+        XCTAssertEqual(try at(0), Float(0.8 * 0.5) * NodeView.dimmedOpacity, accuracy: 1e-4)
+        for (step, factor) in [0.25, 0.0, 0.5].enumerated() {
+            let base = Double(step) * 2.0
             update(factor)
-            XCTAssertEqual(try delta(box, "pressDim"), -0.8 * Float(factor) * (1 - NodeView.dimmedOpacity), accuracy: 1e-6)
+            _ = try at(base)
+            XCTAssertEqual(try at(base + 1.5), Float(0.8 * factor) * NodeView.dimmedOpacity, accuracy: 1e-3, "factor \(factor)")
         }
         box.dimPress(false)
-        func release() throws -> CABasicAnimation {
-            let key = try XCTUnwrap(box.layer.animationKeys()?.first { $0.hasPrefix("pressDim.out.") })
-            return try XCTUnwrap(box.layer.animation(forKey: key) as? CABasicAnimation)
-        }
-        let before = try release()
+        _ = try at(6.0)
+        let midLift = try at(6.0 + 0.08)
+        XCTAssertGreaterThan(midLift, Float(0.8 * 0.5) * NodeView.dimmedOpacity + 0.01)
+        XCTAssertLessThan(midLift, Float(0.8 * 0.5) - 0.01)
+        let liftedFraction = (Float(0.8 * 0.5) - midLift) / (Float(0.8 * 0.5) * (1 - NodeView.dimmedOpacity))
         update(0.25)
-        let changed = try release()
-        XCTAssertEqual(changed.beginTime, before.beginTime, "a new factor keeps the release's clock")
-        XCTAssertEqual(try XCTUnwrap(changed.fromValue as? Float), -0.2 * (1 - NodeView.dimmedOpacity), accuracy: 1e-6)
+        let rescaled = try at(6.0 + 0.08)
+        let expected = Float(0.8 * 0.25) * (1 - liftedFraction * (1 - NodeView.dimmedOpacity))
+        XCTAssertEqual(rescaled, expected, accuracy: 1e-3, "filter change mid-lift keeps the dim fraction")
+        XCTAssertEqual(try at(8.0), Float(0.8 * 0.25), accuracy: 1e-3, "lift still finishes at the new opacity")
         box.dimPress(false, instantly: true)
+        box.layer.speed = 1
+        box.layer.timeOffset = 0
         update(0.5, share: 0.5)
         box.paintPress(true, instantly: true)
         XCTAssertEqual(try delta(box, "pressOpacity"), -0.2, accuracy: 1e-6)

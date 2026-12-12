@@ -80,6 +80,7 @@ pub(crate) fn request_refusal(request: &exact_runner::Request) -> Option<&'stati
         .or(request.preload_refusal())
         .or(request.ceiling_refusal())
         .or(request.timeout_refusal())
+        .or(request.keepalive_refusal())
         .or(request.protocols_refusal())
         .or(request.body_from_refusal())
         .or(request.body_to_refusal())
@@ -269,6 +270,13 @@ impl Batch {
             quote(url, &mut s);
             s.push(']');
         }
+        // The visit shown before the change, at its whole location
+        if let Some((id, location)) = &change.previous {
+            s.push_str("],\"previous\":[");
+            id.push_to(&mut s);
+            s.push(',');
+            quote(location, &mut s);
+        }
         s.push_str("],\"roots\":[");
         for (i, id) in change.roots.iter().enumerate() {
             if i > 0 {
@@ -289,8 +297,73 @@ impl Batch {
             quote(tab, &mut s);
             s.push(']');
         }
-        s.push_str("]}");
+        s.push(']');
+        // The receipt of the Back or Forward it answers (LLP 1038 D7)
+        if let Some(t) = &change.traversed {
+            s.push_str(&text!(
+                ",\"traversed\":{{\"delivery\":{},\"top\":{},\"rebound\":[",
+                t.delivery,
+                t.top
+            ));
+            for (i, (stamped, fresh)) in t.rebound.iter().enumerate() {
+                s.push_str(&text!(
+                    "{}[{},{}]",
+                    if i > 0 { "," } else { "" },
+                    stamped,
+                    fresh
+                ));
+            }
+            s.push_str("]}");
+        }
+        // The delivery whose own input made it, which alone settles that traversal
+        if let Some(delivery) = change.delivery {
+            s.push_str(&text!(",\"delivery\":{}", delivery));
+        }
+        // Earlier same-document entries replayed at launch, oldest first (LLP 1038 D7)
+        if !change.launched.is_empty() {
+            s.push_str(",\"launched\":[");
+            for (i, entry) in change.launched.iter().enumerate() {
+                if i > 0 {
+                    s.push(',');
+                }
+                match entry {
+                    None => s.push_str("null"),
+                    Some(e) => {
+                        s.push_str("{\"id\":");
+                        e.id.push_to(&mut s);
+                        s.push_str(",\"url\":");
+                        quote(&e.url, &mut s);
+                        s.push_str(",\"tab\":");
+                        quote(&e.tab, &mut s);
+                        s.push_str(",\"beneath\":[");
+                        for (j, id) in e.beneath.iter().enumerate() {
+                            if j > 0 {
+                                s.push(',');
+                            }
+                            id.push_to(&mut s);
+                        }
+                        s.push_str("],\"under\":[");
+                        for (j, url) in e.under.iter().enumerate() {
+                            if j > 0 {
+                                s.push(',');
+                            }
+                            quote(url, &mut s);
+                        }
+                        s.push_str("]}");
+                    }
+                }
+            }
+            s.push(']');
+        }
+        s.push('}');
         self.ops.push(s);
+    }
+
+    /// A Back or Forward's delivered input ran: its `router` op, if it made
+    /// one, is in this batch or an earlier one (LLP 1038 D7).
+    pub(crate) fn traversal_ran(&mut self, delivery: u64) {
+        self.ops
+            .push(text!("{{\"op\":\"traversal\",\"delivery\":{}}}", delivery));
     }
 
     /// Full live collection metadata, serialized by the common runner seam.
@@ -848,6 +921,9 @@ impl Batch {
         if r.request.is_held() {
             s.push_str(",\"held\":true");
         }
+        if r.request.keepalive {
+            s.push_str(",\"keepalive\":true");
+        }
         s.push_str(",\"method\":");
         quote(&r.request.method, &mut s);
         s.push_str(",\"url\":");
@@ -1378,9 +1454,10 @@ mod store_tests {
             "{out}"
         );
         // An older build's hex is kept empty: never used, and still forgettable
-        let page = "exact.kept.answer\0AP98gAA=\0token\0s3cret\0exact.kept.hex\0!!";
+        let page =
+            r#"[["exact.kept.answer","AP98gAA="],["token","s3cret"],["exact.kept.hex","!!"]]"#;
         assert_eq!(
-            crate::abi::page_snapshot(page.as_bytes()),
+            crate::abi::page_snapshot(page.as_bytes()).unwrap(),
             [
                 ("exact.kept.answer".to_string(), bytes),
                 ("token".to_string(), b"s3cret".to_vec()),

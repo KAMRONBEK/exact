@@ -45,6 +45,8 @@ fn controls_a_conditional_box_a_side_or_no_bar_is_not_named() {
         format!("if shown\n  text \"Offline\"\n{LIST}\nbutton press=go position=\"absolute\" bottom=8 right=8\n  text \"Up\""),
         // A list sized by its author, not taking the room.
         "text \"Recent\"\nlist height=200\n  text \"row\"".to_string(),
+        // Bars of the route, which the list reaches under, its inset clearing them (LLP 1123 D12).
+        format!("row -exact-safe-area-bar=\"top edge-effect\" background-color=\"-exact-secondary-fill\"\n  text \"Filters\"\n{LIST}\nrow -exact-safe-area-bar=\"bottom\"\n  text \"320 messages\""),
     ] {
         assert_eq!(warnings(&route(&body)), [], "{body}");
     }

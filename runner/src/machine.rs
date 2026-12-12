@@ -103,6 +103,21 @@ pub enum Trap {
     },
 }
 
+impl Trap {
+    /// The bound in diagnostic text, after the unchanged trap token.
+    pub fn bound(&self) -> &'static str {
+        match self {
+            Self::IterationLimit { .. } => ": past the 65,536 list steps one evaluation may take",
+            Self::CallLimit { .. } => ": past the 65,536 derive calls one evaluation may take",
+            Self::CallDepth { .. } => ": past 64 derive call levels",
+            Self::StringTooLong { .. } => ": past the 64 MiB a string may hold",
+            Self::ValueTooLarge { .. } => ": past the 16,777,216 nodes or 64 MiB a value may hold",
+            Self::ValueTooDeep { .. } => ": past 64 levels",
+            _ => "",
+        }
+    }
+}
+
 /// One decoded instruction: its opcode and operands in declared order,
 /// integers widened, an `f64` operand in `number`.
 #[derive(Debug, Clone, Copy)]
@@ -265,12 +280,14 @@ pub trait Host<V> {
     fn arity(&self, f: u64, pc: usize) -> Result<usize, Trap>;
     /// Roster entry `f` on `stack[at..]`.
     fn call(&mut self, f: u64, stack: &[V], at: usize, pc: usize) -> Result<V, Trap>;
+    /// Shared function body `f` (`fns` table) with locals window at `base`.
+    fn call_fn(&mut self, f: u64, base: u64, locals: &[V], pc: usize) -> Result<V, Trap>;
     /// Whether this body may write slot `slot`.
     fn may_write(&self, slot: u64) -> bool;
     /// Write `v` to slot `slot`.
     fn store(&mut self, slot: u64, v: V, pc: usize) -> Result<(), Trap>;
     /// Issue command `name` (a pool string).
-    fn command(&mut self, name: u64, args: Vec<V>);
+    fn command(&mut self, name: u64, args: Vec<V>, pc: usize) -> Result<(), Trap>;
     /// The slot mutation `m` writes.
     fn mutation_slot(&self, m: u64, pc: usize) -> Result<u64, Trap>;
     /// Send to mutation `m` from `source` (a pool string).
@@ -743,7 +760,7 @@ pub fn exec<V: Val, H: Host<V>>(
                 ins.args[1] as usize,
                 Trap::StackUnderflow { pc },
             )?;
-            host.command(a0, args);
+            host.command(a0, args, pc)?;
         }
         Opcode::Send => {
             let slot = host.mutation_slot(a0, pc)?;
@@ -812,7 +829,10 @@ pub fn exec<V: Val, H: Host<V>>(
                 None => V::unit(),
             }));
         }
-        Opcode::CallFn => return Err(Trap::Malformed { pc }),
+        Opcode::CallFn => {
+            let v = host.call_fn(a0, ins.args[1], &m.locals, pc)?;
+            m.stack.push(v);
+        }
     }
     Ok(None)
 }

@@ -1,0 +1,19 @@
+// ContentOwnersIOSTests: a route whose box holds the two panes an arrangement takes, the second a virtualized list
+// long enough to scroll, which UIKit hides and shows again as the arrangement changes.
+routes nav
+  start "/"
+
+component ArrangedList
+  view
+    main navigationKey=`${top(nav).id}` testId="app" width="100%" height="100%"
+      for e in stack(nav) key=e.id
+        column navigationKey=`${e.id}` testId="route" position="absolute" inset=0 display="flex" flex-direction="column"
+          header
+            text "Panes" role="heading" aria-level=2
+          column id="arrangement" testId="arrangement" display="flex" flex-direction="row" flex=1 min-height=0
+            scroll id="pane-first" testId="pane-first" flex=1 min-width=0 min-height=0 height="100%"
+              text "First"
+            list id="pane-list" testId="pane-list" virtualized=true appearance="none" estimated-item-height=50 flex=1 min-width=0 min-height=0 height="100%"
+              for n in range(200) key=n
+                row height=50 testId=`row-${n}`
+                  text `Row ${n}`

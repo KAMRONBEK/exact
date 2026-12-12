@@ -16,14 +16,12 @@ pub(crate) mod refusal {
     pub(crate) const RELATIVE: &str =
         "em is not supported inside calc(), min(), max() or clamp(); write rem or px";
     pub(crate) const UNITLESS: &str = "a number where a length goes inside calc(), min(), max() or clamp() takes a unit, as CSS requires, zero too: 0px, 15px";
-    pub(crate) const NOT_A_LENGTH: &str = "calc(), min(), max() and clamp() take px (or rem, in, cm, mm, q, pt, pc, ch, lh) lengths, percentages, env(safe-area-inset-*), env(viewport-segment-* x y), env(titlebar-area-*), var(--name) of a custom property a node declares, var(--exact-<family>-inset-<edge>) of a box's observation (the edge top, right, bottom or left, or start or end for any family but safe-area; the family safe-area, keyboard, keyboard-undocked, safe-area-corners, layout-margins, layout-margins-corners, readable-content, readable-content-corners, readable-content-guide or system-minimum-layout-margins), var(--exact-<target>-safe-area-inset-<edge>) of a native target's raw safe area, start and end included, var(--exact-viewport-segment-<field>-<x>-<y>) of the owner's segment, viewport lengths (vw, vh, vmin, vmax, svh, lvh, dvh, …), numbers and e, pi, infinity and NaN";
+    pub(crate) const NOT_A_LENGTH: &str = "calc(), min(), max() and clamp() take px (or rem, in, cm, mm, q, pt, pc, ch, lh) lengths, percentages, env(safe-area-inset-*), env(viewport-segment-* x y), env(titlebar-area-*), var(--name) of a custom property a node declares, var(--exact-<family>-inset-<edge>) of a box's observation (the edge top, right, bottom, left, start or end, or start or end for bar; the family safe-area, keyboard, keyboard-undocked, safe-area-corners, layout-margins, layout-margins-corners, readable-content, readable-content-corners, readable-content-guide, system-minimum-layout-margins or bar), var(--exact-<target>-safe-area-inset-<edge>) of a native target's raw safe area, start and end included, var(--exact-viewport-segment-<field>-<x>-<y>) of the owner's segment, viewport lengths (vw, vh, vmin, vmax, svh, lvh, dvh, …), numbers and e, pi, infinity and NaN";
     pub(crate) const FUNCTION: &str =
         "inside a length the functions are calc(), min(), max(), clamp(), env() and var()";
-    pub(crate) const VAR: &str = "a length's var() reads a custom property a node declares (var(--name)), the content owner's safe-area inset (var(--exact-safe-area-inset-top), -right, -bottom or -left), another of the box's observations (var(--exact-<family>-inset-<edge>), the edge top, right, bottom, left, start or end, the family keyboard, keyboard-undocked, safe-area-corners, layout-margins, layout-margins-corners, readable-content, readable-content-corners, readable-content-guide or system-minimum-layout-margins), a native target's raw safe area (var(--exact-<target>-safe-area-inset-<edge>), the target native-<n> for the nth chain entry, from 1 to 255, owner, parent, navigation, tab, split, column, presenter, session, root, window, tab-content, window-content, screen, or target-<name> for one native code registered, a name of lowercase letters, digits and inner hyphens), or a field of the owner's segment (var(--exact-viewport-segment-<field>-<x>-<y>), the field width, height, top, left, bottom or right, each index 0 to 15); other --exact- names are the host's and none is defined";
+    pub(crate) const VAR: &str = "a length's var() reads a custom property a node declares (var(--name)), a box's observation (var(--exact-<family>-inset-<edge>), the edge top, right, bottom, left, start or end, or start or end for bar; the family safe-area, keyboard, keyboard-undocked, safe-area-corners, layout-margins, layout-margins-corners, readable-content, readable-content-corners, readable-content-guide, system-minimum-layout-margins or bar), a native target's raw safe area (var(--exact-<target>-safe-area-inset-<edge>), the target native-<n> for the nth chain entry, from 1 to 255, owner, parent, navigation, tab, split, column, presenter, session, root, window, tab-content, window-content, screen, or target-<name> for one native code registered, a name of lowercase letters, digits and inner hyphens), or a field of the owner's segment (var(--exact-viewport-segment-<field>-<x>-<y>), the field width, height, top, left, bottom or right, each index 0 to 15); other --exact- names are the host's and none is defined";
     pub(crate) const VAR_LENGTH: &str =
         "a custom property here is a length, so its fallback is a length too";
-    pub(crate) const VAR_FALLBACK: &str =
-        "var(--exact-safe-area-inset-*) takes no fallback: every host defines it";
     pub(crate) const NONE: &str =
         "`none` is clamp()'s first or third argument only: clamp(none, 20px, 50px)";
     pub(crate) const CLAMP_ARITY: &str =
@@ -72,6 +70,22 @@ impl From<EnvRefusal> for Fail {
 enum Ty {
     Number,
     Length,
+}
+
+/// The CSS absolute lengths besides px, which a calculation turns into px.
+pub(crate) const ABSOLUTE: [&str; 6] = ["in", "cm", "mm", "q", "pt", "pc"];
+
+/// Pixels in one of the `ABSOLUTE` units (CSS Values 4 section 6.2: 96px to the inch).
+pub(crate) fn absolute_px(unit: &str) -> Option<f64> {
+    Some(match unit.to_ascii_lowercase().as_str() {
+        "in" => 96.0,
+        "cm" => 96.0 / 2.54,
+        "mm" => 96.0 / 25.4,
+        "q" => 96.0 / 101.6,
+        "pt" => 96.0 / 72.0,
+        "pc" => 16.0,
+        _ => return None,
+    })
 }
 
 /// The math functions a length may open with.
@@ -337,11 +351,14 @@ impl Calc {
             && matches!(&token, Token::Dimension { unit, .. }
                 if !unit.eq_ignore_ascii_case("px")
                     && !unit.eq_ignore_ascii_case("rem")
+                    && !ABSOLUTE.iter().any(|a| a.eq_ignore_ascii_case(unit))
                     && !ViewportUnit::ALL
                         .into_iter()
                         .any(|u| !u.is_container() && u.name().eq_ignore_ascii_case(unit)))
         {
-            return why("grid calculations take only px, rem, viewport units and %");
+            return why(
+                "grid calculations take only px, in, cm, mm, q, pt, pc, rem, viewport units and %",
+            );
         }
         match token {
             Token::Function(name) => {
@@ -380,18 +397,12 @@ impl Calc {
                 self.count()?;
                 let n = number_of(text);
                 let lower = unit.to_ascii_lowercase();
-                let px_per = match lower.as_str() {
+                let px_per = absolute_px(&lower).or_else(|| match lower.as_str() {
                     "px" => Some(1.0),
-                    "in" => Some(96.0),
-                    "cm" => Some(96.0 / 2.54),
-                    "mm" => Some(96.0 / 25.4),
-                    "q" => Some(96.0 / 101.6),
-                    "pt" => Some(96.0 / 72.0),
-                    "pc" => Some(16.0),
                     "ch" => Some(f64::from(super::super::cells::COLUMN)),
                     "lh" => Some(f64::from(super::super::cells::ROW)),
                     _ => None,
-                };
+                });
                 if let Some(scale) = px_per {
                     Ok((Node::Value(n * scale, Unit::Px), Ty::Length))
                 } else if let Some(unit) = ViewportUnit::ALL.into_iter().find(|u| u.name() == lower)
@@ -484,12 +495,11 @@ impl Calc {
         Ok((node, ty))
     }
 
-    /// `var(--exact-safe-area-inset-<edge>)`, the local inset (LLP 1123 D9),
-    /// without a fallback; or with an optional fallback, a length, another
-    /// family's reading, `var(--exact-<family>-inset-<edge>)`: the keyboard's
-    /// (D7) and the layout regions' (D8, D10); a native target's raw safe
-    /// area, `var(--exact-<target>-safe-area-inset-<edge>)` (D9); a field of
-    /// the owner's segment, `var(--exact-viewport-segment-<field>-<x>-<y>)`
+    /// `var()` with an optional length fallback: a box's observation,
+    /// `var(--exact-<family>-inset-<edge>)` (LLP 1123 D7, D8, D9, D10); a
+    /// native target's raw safe area,
+    /// `var(--exact-<target>-safe-area-inset-<edge>)` (D9); a field of the
+    /// owner's segment, `var(--exact-viewport-segment-<field>-<x>-<y>)`
     /// (D16); or `var(--name)`, an author's custom property (D5). A name is
     /// matched as written, as a custom property's is.
     fn var(&mut self, p: &mut Parser<'_>, depth: usize) -> Parsed<(Node, Ty)> {
@@ -498,18 +508,6 @@ impl Calc {
             Ok(name) => name,
             Err(_) => return why(refusal::VAR),
         };
-        if let Some(edge) = name
-            .strip_prefix(env::LOCAL_PREFIX)
-            .and_then(env::Edge::from_name)
-        {
-            if !p.is_exhausted() {
-                return why(refusal::VAR_FALLBACK);
-            }
-            return Ok((Node::Env(EnvTerm::Local(edge)), Ty::Length));
-        }
-        // The safe area's name is the local inset above until activation
-        // retires it, so only the other families' readings and the native
-        // targets' are observations here
         let observed = super::Family::observed(&name);
         let segment = super::SegmentRead::named(&name);
         let author = crate::style::safe_area_properties::is_author_name(&name);
@@ -560,9 +558,15 @@ impl Calc {
     fn env(&mut self, p: &mut Parser<'_>, depth: usize) -> Parsed<(Node, Ty)> {
         self.count()?;
         let (term, fallback) = env_parts(p, depth).map_err(|fail| match fail {
-            // Inside a comparison, or unlinked, as the comparison's refusal
-            Fail::Env(e) if self.comparisons > 0 && e != EnvRefusal::Unlinked => {
-                ParseError::custom(Fail::Why(e.reason()))
+            // Inside a comparison, as the comparison's refusal (keeping unlinked and retired-region refusals typed)
+            Fail::Env(e)
+                if self.comparisons > 0
+                    && !matches!(e, EnvRefusal::Unlinked | EnvRefusal::RetiredRegion(..)) =>
+            {
+                match e.reason() {
+                    std::borrow::Cow::Borrowed(why) => ParseError::custom(Fail::Why(why)),
+                    std::borrow::Cow::Owned(_) => ParseError::custom(Fail::Env(e)),
+                }
             }
             fail => ParseError::custom(fail),
         })?;
@@ -615,9 +619,11 @@ pub(crate) fn substitutes(text: &str) -> Result<bool, Refused> {
     let mut found = false;
     match walk(&mut Parser::new(text), 0, true, &mut found) {
         Ok(()) => Ok(found),
-        // A fallback's `rem` or `em` is refused as itself; syntax nothing
-        // substitutes is the parse's to refuse, with its reason
+        // A fallback's `rem` or `em` is refused as itself, and a retired region
+        // `env()` names its replacement even when no fallback was seen first;
+        // syntax nothing substitutes is the parse's to refuse, with its reason
         Err(Fail::Why(why)) if why == refusal::RELATIVE_FALLBACK => Err(Refused::Comparison(why)),
+        Err(Fail::Env(e @ EnvRefusal::RetiredRegion(..))) => Err(Refused::Env(e)),
         Err(_) if !found => Ok(false),
         Err(Fail::Env(e)) => Err(Refused::Env(e)),
         Err(Fail::Why(why)) => Err(Refused::Comparison(why)),
@@ -666,14 +672,18 @@ pub(super) fn env_parts(
         .map_err(|_| Fail::Why(refusal::SYNTAX))?;
     let name = name.ok_or(EnvRefusal::UnknownVariable)?;
     let indices: Vec<&str> = indices.iter().map(String::as_str).collect();
-    let term = match env::TitleBarVar::from_name(&name) {
-        Some(var) if indices.is_empty() => EnvTerm::TitleBar(var),
-        _ => match env::named(&name, &indices)? {
+    let term = if let Some(var) = env::TitleBarVar::from_name(&name).filter(|_| indices.is_empty())
+    {
+        EnvTerm::TitleBar(var)
+    } else if let Some(var) = env::KeyboardInsetVar::from_name(&name).filter(|_| indices.is_empty())
+    {
+        EnvTerm::KeyboardInset(var)
+    } else {
+        match env::named(&name, &indices)? {
             Dimension::Env(edge, _) => EnvTerm::Inset(edge),
             Dimension::Segment(var, x, y, _) => EnvTerm::Segment(var, x, y),
-            Dimension::Region(region, edge, _) => EnvTerm::Region(region, edge),
             _ => return Err(Fail::Why(refusal::NOT_A_LENGTH)),
-        },
+        }
     };
     let fallback = match p.next() {
         Err(_) => None,
@@ -765,7 +775,7 @@ fn one_or(mut items: Vec<Node>, many: impl FnOnce(Vec<Node>) -> Node) -> Node {
 }
 
 /// A numeric token's value from its source text, as an `f64`.
-fn number_of(text: &str) -> f64 {
+pub(crate) fn number_of(text: &str) -> f64 {
     number(text.trim_start_matches(['\t', '\n', '\u{c}', '\r', ' '])).map_or(f64::NAN, |(n, _)| n)
 }
 
@@ -858,6 +868,7 @@ pub fn nonnegative_row(style: crate::StyleId) -> bool {
             | ShapeMargin
             | StrokeWidth
             | TextDecorationThickness
+            | OutlineWidth
             | HitSlopTop
             | HitSlopRight
             | HitSlopBottom

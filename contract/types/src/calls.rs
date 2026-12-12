@@ -4,8 +4,10 @@
 
 use super::{checks, err, infer, routes, ComponentTypes, Ref, Scope, Shapes, Ty, TypeError, Types};
 use contract_syntax::inline::calls::{shown, MARK};
-use contract_syntax::{one_spelling_edit, Action, Component, Expr, Span, Stmt, UnOp};
-use std::collections::HashMap;
+use contract_syntax::{
+    one_spelling_edit, Action, Component, Expr, Owner, PrunedCaptures, Span, Stmt, UnOp,
+};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 /// The prefix of a lifted action's capture parameters.
 pub(crate) const CAPTURE: &str = "@capture:";
@@ -96,13 +98,9 @@ pub(super) fn called_for_value(stmt: &Stmt, scope: &Scope, shapes: &Shapes) -> O
     };
     exprs.into_iter().find_map(|e| {
         let (name, span) = inside(e, scope, shapes)?;
-        Some(TypeError {
-            id: "type-call-value",
-            message: format!(
+        Some(TypeError::rejected("type-call-value", format!(
                 "`{name}(…)` is a call of an action: a call is a statement and returns nothing; compute values with `fn`"
-            ),
-            span,
-        })
+            ), span))
     })
 }
 
@@ -304,11 +302,12 @@ pub(super) fn check(
         if lifted_own {
             return Ok(());
         }
-        return err(
+        return Err(TypeError::rejected(
             "syntax-call-target",
             format!("`{}` is not an action", shown(action)),
             *span,
-        );
+        )
+        .provisional_if_absent(action));
     };
     let types = &ct.actions[ci];
     let captures = scope.action_captures(Ref::Action(ci as u32));
@@ -357,22 +356,39 @@ pub(super) fn check(
     Ok(())
 }
 
-/// Whether this action can refine a callee, following the same statement
-/// positions as `each_call`, never a call's body (the callee's own).
-fn has_call(body: &[Stmt]) -> bool {
-    body.iter().any(|stmt| match stmt {
-        Stmt::Call { .. } => true,
-        Stmt::If {
-            then, otherwise, ..
-        } => has_call(then) || has_call(otherwise),
-        Stmt::Match { some, none, .. } => has_call(&some.1) || has_call(none),
-        Stmt::Let { .. }
-        | Stmt::Assign { .. }
-        | Stmt::Forget { .. }
-        | Stmt::Command { .. }
-        | Stmt::Send { .. }
-        | Stmt::Refresh { .. } => false,
-    })
+/// Search an action's own statements, skipping inlined call bodies. Each
+/// callee is checked separately with its own parameters in scope.
+pub(super) fn any_statement(body: &[Stmt], test: impl Fn(&Stmt) -> bool) -> bool {
+    let mut stack = vec![body];
+    while let Some(stmts) = stack.pop() {
+        for stmt in stmts {
+            if test(stmt) {
+                return true;
+            }
+            match stmt {
+                Stmt::If {
+                    then, otherwise, ..
+                } => {
+                    if !otherwise.is_empty() {
+                        stack.push(otherwise);
+                    }
+                    if !then.is_empty() {
+                        stack.push(then);
+                    }
+                }
+                Stmt::Match { some, none, .. } => {
+                    if !none.is_empty() {
+                        stack.push(none);
+                    }
+                    if !some.1.is_empty() {
+                        stack.push(&some.1);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    false
 }
 
 /// Each call in `body` (not in a call's body: that is its callee's own),
@@ -393,8 +409,22 @@ fn each_call<'b>(
             Stmt::If {
                 then, otherwise, ..
             } => {
-                each_call(then, &scope, shapes, out);
-                each_call(otherwise, &scope, shapes, out);
+                let (mut then, mut otherwise) = (then.as_slice(), otherwise.as_slice());
+                loop {
+                    each_call(then, &scope, shapes, out);
+                    if let [Stmt::If {
+                        then: next_then,
+                        otherwise: next_otherwise,
+                        ..
+                    }] = otherwise
+                    {
+                        then = next_then.as_slice();
+                        otherwise = next_otherwise.as_slice();
+                    } else {
+                        each_call(otherwise, &scope, shapes, out);
+                        break;
+                    }
+                }
             }
             Stmt::Match {
                 subject,
@@ -421,16 +451,20 @@ fn each_call<'b>(
 /// callee its type, as a handler's arguments do (D8): `action move(dr, dc)`
 /// called only as `move(1, 0)`. Once, in declaration order; a type learned
 /// later does not flow back (LLP 1088 §9.2).
-pub(super) fn refine(c: &Component, ct: &mut ComponentTypes, types: &Types) {
+pub(super) fn refine(
+    c: &Component,
+    ct: &mut ComponentTypes,
+    types: &Types,
+    names: &crate::actions::Names<'_>,
+) {
     let shapes = &types.shapes;
-    let names = crate::actions::Names::new(c);
     // One declarations scope for every caller, its callees' types refreshed
     // as calls refine them: building it again for each caller is quadratic
     // in a large root.
     let mut declarations = types.component_scope(c, ct);
     let first_action = declarations.frames[0].names.len() - c.actions.len();
     for ai in 0..c.actions.len() {
-        if !has_call(&c.actions[ai].body) {
+        if !any_statement(&c.actions[ai].body, |s| matches!(s, Stmt::Call { .. })) {
             continue;
         }
         #[cfg(test)]
@@ -510,6 +544,112 @@ pub(super) fn refine(c: &Component, ct: &mut ComponentTypes, types: &Types) {
     }
 }
 
+/// Refine untyped curried action-prop captures on every instance's actions
+/// whenever at least one action of the instance is bound or called (LLP 1089 D7).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn refine_pruned_captures(
+    c: &Component,
+    action_instances: &[u32],
+    pruned_captures: &PrunedCaptures,
+    bound_view_actions: &BTreeSet<usize>,
+    scope: &Scope,
+    names: &crate::actions::Names<'_>,
+    ct: &mut ComponentTypes,
+    types: &Types,
+) {
+    if pruned_captures.is_empty() {
+        return;
+    }
+    let mut reachable = bound_view_actions.clone();
+    for t in &c.tasks {
+        if let Some(&ai) = names.actions.get(t.timer.1.as_str()) {
+            reachable.insert(ai);
+        }
+    }
+    for m in &c.mutations {
+        if let Some((a, _)) = &m.then {
+            if let Some(&ai) = names.actions.get(a.as_str()) {
+                reachable.insert(ai);
+            }
+        }
+    }
+    for q in &c.sequences {
+        if let Some((a, _)) = &q.ended {
+            if let Some(&ai) = names.actions.get(a.as_str()) {
+                reachable.insert(ai);
+            }
+        }
+    }
+    fn collect_calls<'a>(body: &'a [Stmt], out: &mut Vec<&'a str>) {
+        for s in Stmt::walk(body) {
+            if let Stmt::Call { action, .. } = s {
+                out.push(action.as_str());
+            }
+        }
+    }
+    let mut queue: Vec<usize> = reachable.iter().copied().collect();
+    while let Some(ai) = queue.pop() {
+        let mut called = Vec::new();
+        collect_calls(&c.actions[ai].body, &mut called);
+        for callee in called {
+            if let Some(&ci) = names.actions.get(callee) {
+                if reachable.insert(ci) {
+                    queue.push(ci);
+                }
+            }
+        }
+    }
+    let active: BTreeSet<u32> = reachable
+        .iter()
+        .filter_map(|&ai| action_instances.get(ai).copied())
+        .filter(|inst| pruned_captures.contains_key(inst))
+        .collect();
+    if active.is_empty() {
+        return;
+    }
+    let owners: Vec<Owner> = active
+        .iter()
+        .flat_map(|inst| pruned_captures[inst].iter().map(|(_, _, o)| *o))
+        .collect();
+    let arms = crate::checks::owned_scopes(c, ct, types, &owners);
+    let mut known: BTreeMap<&str, Ty> = BTreeMap::new();
+    for inst in &active {
+        for (name, arg, owner) in &pruned_captures[inst] {
+            if known.contains_key(name.as_str()) {
+                continue;
+            }
+            let arg_scope = match *owner {
+                Owner::Root | Owner::Instance => Some(scope),
+                Owner::Arm { tag, arm } => arms.get(&(tag, arm)),
+            };
+            let Some(arg_scope) = arg_scope else { continue };
+            if let Ok(t) = infer(arg, arg_scope, &types.shapes) {
+                if !contains_action(&t) {
+                    known.insert(name.as_str(), t);
+                }
+            }
+        }
+    }
+    for (ai, a) in c.actions.iter().enumerate() {
+        let Some(inst) = action_instances.get(ai) else {
+            continue;
+        };
+        if !active.contains(inst) {
+            continue;
+        }
+        for (j, p) in a.params.iter().enumerate() {
+            if j >= ct.actions[ai].len() || ct.actions[ai][j].is_complete() {
+                continue;
+            }
+            if let Some(t) = known.get(p.name.as_str()) {
+                if let Some(u) = ct.actions[ai][j].unify(t) {
+                    ct.actions[ai][j] = u;
+                }
+            }
+        }
+    }
+}
+
 /// `-exact-label` unquoted, which reads as a minus and an unknown name: a
 /// platform token is a string. Not when a name in scope ends at a later
 /// hyphen (`-exact-a-exact-b`): that reads as a subtraction missing its
@@ -537,11 +677,7 @@ pub(super) fn unquoted_token(
         },
         false => *at,
     };
-    Some(TypeError {
-        id: "type-unknown-name",
-        message: format!("unknown name `{name}`: `-{name}` reads as a minus and a name; if it is a platform token, it is a string: write `\"-{name}\"`"),
-        span,
-    })
+    Some(TypeError::rejected("type-unknown-name", format!("unknown name `{name}`: `-{name}` reads as a minus and a name; if it is a platform token, it is a string: write `\"-{name}\"`"), span))
 }
 
 // Suggestions change only a refusal's text. Global functions have authored
@@ -553,31 +689,31 @@ pub(super) fn unknown_function(
     span: Span,
 ) -> TypeError {
     if name == "color" {
-        return TypeError { id: "type-surface-color", message: "color() belongs in a surface argument and takes one literal design colour token name".into(), span };
+        return TypeError::rejected(
+            "type-surface-color",
+            "color() belongs in a surface argument and takes one literal design colour token name",
+            span,
+        );
     }
     if name == "now" {
-        return TypeError {
-            id: "type-now-renamed",
-            message: contract_syntax::idioms::NOW_REFUSED.into(),
+        return TypeError::rejected(
+            "type-now-renamed",
+            contract_syntax::idioms::NOW_REFUSED,
             span,
-        };
+        );
     }
     // The web's list operations and number formatters Contract refuses
     // (LLP 1017.003 §Diagnostics) say what to do instead.
     if let Some(why) = contract_syntax::idioms::refusal(name) {
-        return TypeError {
-            id: "type-refused-idiom",
-            message: why,
-            span,
-        };
+        return TypeError::rejected("type-refused-idiom", why, span);
     }
     // @ref LLP 1116.014 D1 — an `empty()` outside a resource's `else` is a list's `[]`.
     if name == crate::placeholder::EMPTY {
-        return TypeError {
-            id: "type-unknown-function",
-            message: "write `[]` for an empty list; `empty()` is only a resource's `else`".into(),
+        return TypeError::rejected(
+            "type-unknown-function",
+            "write `[]` for an empty list; `empty()` is only a resource's `else`",
             span,
-        };
+        );
     }
     let mut message = format!(
         "`{name}` is not in the stdlib roster and is not an action; data comes from a `resource`"
@@ -622,11 +758,7 @@ pub(super) fn unknown_function(
         };
         message.push_str(&format!("; did you mean `{candidate}`?"));
     }
-    TypeError {
-        id: "type-unknown-function",
-        message,
-        span,
-    }
+    TypeError::rejected("type-unknown-function", message, span).provisional_if_absent(name)
 }
 
 fn similar_function<'a>(name: &str, scope: &'a Scope, shapes: &'a Shapes) -> Option<&'a str> {

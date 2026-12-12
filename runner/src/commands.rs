@@ -26,6 +26,8 @@ pub struct Command {
     /// dispatches in running it carries a person's act's mark, so the work it starts keeps that
     /// lineage; nothing else does.
     pub lineage: bool,
+    /// Commit batch that issued this command (0 for synthetic runner-owned commands).
+    pub batch: u64,
 }
 
 impl Command {
@@ -39,6 +41,7 @@ impl Command {
             args,
             source,
             lineage,
+            batch: 0,
         }
     }
 
@@ -49,6 +52,15 @@ impl Command {
         match self.name.as_str() {
             "focus" | "reload" => self.args.is_empty(),
             "panel" | "relaunch" | "openDevTools" => true,
+            _ => false,
+        }
+    }
+    /// Whether this command can move, drop, or layer-trap element focus.
+    pub fn affects_focus(&self) -> bool {
+        match self.name.as_str() {
+            "focus" | "close" => !self.args.is_empty(),
+            "blur" | "selectText" | "scrollToFragment" | "showModal" | "showPopover"
+            | "hidePopover" | "togglePopover" => true,
             _ => false,
         }
     }

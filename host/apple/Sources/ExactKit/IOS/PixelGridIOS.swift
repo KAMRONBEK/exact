@@ -146,6 +146,15 @@ extension PixelGrid {
     }
 }
 
+extension NodeView {
+    /// The absolute origin children in `container` are placed from. A scroll view's
+    /// content scrolls in its own pixel-snapped coordinate space (`PixelGrid.offset`),
+    /// independent of where the scroller's laid-out box sits under moving bars.
+    package var contentGridOrigin: GridOrigin {
+        scrollView != nil ? GridOrigin(scale: grid?.origin.scale ?? 0) : (grid?.origin ?? .zero)
+    }
+}
+
 extension Presenter {
     /// Device pixels a point, of the display the page is drawn on. Before
     /// the page has one, whole points, which are on every display's grid.
@@ -164,7 +173,7 @@ extension Presenter {
             var ancestor: UIView? = holder
             while let a = ancestor, !(a is NodeView) { ancestor = a.superview }
             guard let node = ancestor as? NodeView, node.container === holder || node.scrollportHolder === holder else { return nil }
-            return node.grid?.origin ?? .zero
+            return holder === node.scrollportHolder ? (node.grid?.origin ?? .zero) : node.contentGridOrigin
         }
         guard let holder = view.superview else { return .zero }
         if let fixed = fixedOverlay.gridOrigin(above: holder) { return fixed }
@@ -178,51 +187,73 @@ extension Presenter {
     /// A frame layout sent for `v`, drawn on the grid; a box whose origin
     /// moves moves its children's edges with it. Inside an animation UIKit
     /// has open, it moves only if the last frame showed it (`moveOrPlace`).
-    func applyFrame(_ v: NodeView, _ rect: CGRect) { moveOrPlace(v) { frame(v, rect) } }
+    package func applyFrame(_ v: NodeView, _ rect: CGRect) { moveOrPlace(v) { frame(v, rect) } }
     private func frame(_ v: NodeView, _ rect: CGRect) {
         let origin = gridOrigin(above: v)
         let place = PixelGrid.place(rect, in: origin, scale: gridScale(under: origin))
         let moved = place.origin != v.grid?.origin
         v.grid = place
-        // A frame is set untransformed (UIKit's `frame` is undefined
-        // under a transform); the presentation goes back on after.
-        if v.transform != .identity { v.transform = .identity }
-        // A box that does not scroll is drawn past its frame by its reach (LLP 1123 D13)
-        let reached = v.reached(place)
-        let framed = reached?.frame ?? v.unreachedFrame(at: place)
-        if v.kind == "native", framed.size != v.frame.size, UIView.inheritedAnimationDuration > 0, let natives = session?.natives {
-            natives.resize(v) { v.frame = framed }
-        } else if v.frame != framed {
-            v.frame = framed
+        // Defer frame updates for views holding outsets or managed scroller terms so reach and cover settle once in `owners.writeScrollers()` (LLP 1123 D13)
+        let deferCover = applying && v.field == nil && v.textArea == nil && v.surface == nil && v.kind != "native"
+            && (v.hasFrameOutset || (v.scrollView != nil && v.extras?.scrollTerms != nil))
+        var reached: (frame: CGRect, origin: CGPoint)?
+        if deferCover {
+            owners.noteCoverDirty(v.id)
+        } else {
+            // A frame is set untransformed (UIKit's `frame` is undefined
+            // under a transform); the presentation goes back on after.
+            if v.transform != .identity { v.transform = .identity }
+            // A box is drawn past its frame by its reach and ancestor cover (LLP 1123 D13)
+            reached = v.reached(place)
+            let framed = reached?.frame ?? v.unreachedFrameInParent(at: place)
+            let frameChanged = v.frame != framed
+            if v.kind == "native", framed.size != v.frame.size, Presenter.animationMayBeOpen, let natives = session?.natives {
+                natives.resize(v) { v.frame = framed }
+            } else if frameChanged {
+                v.frame = framed
+            }
+            if v.bounds.origin != .zero { v.bounds.origin = .zero }
+            let nextOrigin = reached?.origin ?? .zero
+            let originChanged = v.laidOutOrigin != nextOrigin
+            if originChanged, nextOrigin != .zero || v.extras != nil { v.more.laidOutOrigin = nextOrigin }
+            let nextParentOrigin = v.parentLaidOutOrigin
+            if nextParentOrigin != v.appliedParentOrigin, nextParentOrigin != .zero || v.extras != nil {
+                v.more.appliedParentOrigin = nextParentOrigin
+            }
+            if originChanged { v.repositionChildrenForOriginChange() }
+            if frameChanged || originChanged, v === navigation.container { navigation.fitOwner() }
+            if let parent = v.parentNode, v.hasFrameOutset || parent.cover != .zero {
+                if applying { owners.noteCoverDirty(parent.id) } else { v.syncAncestorsCover() }
+            }
         }
         if v.kind == "image" {
             v.hasPresenterFrame = true
-            if v.hasLayoutBox, v.bounds.width <= 0 || v.bounds.height <= 0, v.flightLook == nil { session?.rasters?.resized(v) }
+            if v.hasLayoutBox, v.laidOutBox.width <= 0 || v.laidOutBox.height <= 0, v.flightLook == nil { session?.rasters?.resized(v) }
         }
-        if let origin = reached?.origin ?? (v.reach != .zero && v.scrollView == nil ? .zero : nil), v.bounds.origin != origin { v.bounds.origin = origin }
         if v.isParagraph { v.textRasterGeometryChanged() }
         // A scroller the kernel gives terms is placed with its reach as the batch writes it (`OwnerBlocks.write`), so a
-        // box and a reach that move in one batch place its scroll view once
-        #if os(iOS)
-        if applying, v.extras?.scrollTerms != nil, v.scroll != nil { owners.write(v.id) }
-        else if let sv = v.scroll { let f = v.scrollFrame; if sv.frame != f { sv.frame = f } }
-        #else
-        if let sv = v.scroll { let f = v.scrollFrame; if sv.frame != f { sv.frame = f } }
-        #endif
+        // box and a reach that move in one batch place its scroll view once. A native scroll view (a grouped list's) is
+        // placed by its list once the batch's ops stand (`GroupedListView.mount`), and at once outside a batch.
+        let native = applying ? nil : v.scrollView
+        if applying, v.extras?.scrollTerms != nil, v.scrollView != nil { owners.write(v.id) }
+        else if let sv = v.scroll ?? native { v.placeScrollFrame(sv, v.scrollFrame) }
         if v.fieldWaits, rect.width > 0 || rect.height > 0 { v.makeWaitingField() } // its box laid out (MenuHost.waitingFields)
         if v.field != nil { v.layoutField() }
         if v.textArea != nil { v.layoutTextArea() }
-        if let m = v.metal, m.frame != v.bounds { m.frame = v.bounds }
-        if let o = v.overlay, o.frame != v.bounds { o.frame = v.bounds }
-        if v.boxExtension != nil { v.placeExtension() }
-        if let w = v.web, w.frame != v.bounds { w.frame = v.bounds }
-        if v.reach != .zero || reached != nil { v.fitArrangement() }
-        if v.scroll != nil || v.extras?.nativeScrollView != nil { v.fitScroll() }
-        v.applyTransform()
+        if !deferCover {
+            if let m = v.metal, m.frame != v.laidOutBox { m.frame = v.laidOutBox }
+            if let o = v.overlay, o.frame != v.laidOutBox { o.frame = v.laidOutBox }
+            if v.scrollportHolder != nil { ScrollportBars.raise(in: v) }
+            if v.boxExtension != nil { v.placeExtension() }
+            if let w = v.web, w.frame != v.ownBox { w.frame = v.ownBox }
+            if v.reach != .zero || reached != nil { v.fitArrangement() }
+            v.applyTransform()
+            menus.framed(v)
+            fixedOverlay.raise(in: v)
+            stickies.regridded(v.id)
+        }
+        if v.scroll != nil { if applying { scrollFitOwed.insert(v.id) } else { v.fitScroll() } }
         if v.surface != nil { v.applySurface() } // its size is the laid-out one plus `layoutResize`
-        menus.framed(v)
-        fixedOverlay.raise(in: v)
-        stickies.regridded(v.id)
         if moved, v.hasChildNodes || v.scrollportHolder != nil || flats.hasChildren(of: v.id) {
             if applying { gridMoved.append(v) } else { regridChildren(of: v) }
         }
@@ -231,10 +262,11 @@ extension Presenter {
     /// `parent`'s children drawn again from its origin: those whose drawn
     /// frame changes, and theirs in turn.
     func regridChildren(of parent: NodeView) {
-        let origin = parent.grid?.origin ?? .zero
-        let scale = gridScale(under: origin)
+        let parentOrigin = parent.grid?.origin ?? .zero
+        let scale = gridScale(under: parentOrigin)
         let targetScale = PixelGrid.scale(scale)
-        func regrid(_ child: NodeView) {
+        let contentOrigin = parent.scrollView != nil ? GridOrigin(scale: targetScale) : parentOrigin
+        func regrid(_ child: NodeView, in origin: GridOrigin) {
             guard let old = child.grid else { return }
             if old.parentOrigin == origin && old.origin.scale == targetScale { return }
             let place = PixelGrid.place(old.layout, in: origin, scale: scale)
@@ -246,17 +278,18 @@ extension Presenter {
                 if child.isParagraph && child.textRaster != nil {
                     moveOrPlace(child) { child.placeTextRaster() } // its text's box is placed from its absolute origin
                 }
+                if child.extras?.scrollTerms != nil, child.scrollView != nil { owners.write(child.id) }
                 menus.framed(child); stickies.regridded(child.id)
                 regridChildren(of: child)
                 return
             }
             applyFrame(child, old.layout)
         }
-        for case let child as NodeView in parent.container.subviews { regrid(child) }
-        parent.scrollportHolder?.bars.compactMap(\.view).forEach(regrid) // a scroller's bars on its scrollport
-        navigation.lifted?.lifted(from: parent).forEach(regrid)
+        for case let child as NodeView in parent.container.subviews { regrid(child, in: contentOrigin) }
+        parent.scrollportHolder?.bars.compactMap(\.view).forEach { regrid($0, in: parentOrigin) } // a scroller's bars on its scrollport
+        navigation.lifted?.lifted(from: parent).forEach { regrid($0, in: parentOrigin) }
         // A grouped list's carried rows are its children too, in their cells.
-        if groupedLists?.carriesRows == true { groupedLists?.carried(from: parent.container).forEach(regrid) }
+        if groupedLists?.carriesRows == true { groupedLists?.carried(from: parent.container).forEach { regrid($0, in: contentOrigin) } }
         flats.regrid(parent: parent)
     }
 
@@ -315,10 +348,11 @@ extension Presenter {
         for id in scrollers {
             guard let v = views[id], let sv = v.scrollView, !flying(v) else { continue }
             v.fitScroll()
+            guard !sv.scrollsItself else { continue }
             let i = sv.adjustedContentInset
             let offset = CGPoint(x: PixelGrid.clamp(sv.contentOffset.x, -i.left, sv.contentSize.width + i.right - sv.bounds.width, scale: s),
                                  y: PixelGrid.clamp(sv.contentOffset.y, -i.top, sv.contentSize.height + i.bottom - sv.bounds.height, scale: s))
-            if sv.contentOffset != offset { ScrollView.writingOffset { sv.contentOffset = offset } }
+            if !PixelGrid.same(sv.contentOffset, offset, in: sv) { ScrollView.writingOffset { sv.contentOffset = offset } }
         }
         flats.flush()
         // Carry the rows into their cells again in the same work, as a
@@ -332,8 +366,9 @@ extension Presenter {
     /// `view`, newly among its parent's children (or the roots), drawn from there.
     package func regrid(_ view: NodeView) {
         let origin = gridOrigin(above: view)
-        guard let old = view.grid, PixelGrid.place(old.layout, in: origin, scale: gridScale(under: origin)) != old else { return }
-        applyFrame(view, old.layout)
+        guard let old = view.grid else { return }
+        let placed = PixelGrid.place(old.layout, in: origin, scale: gridScale(under: origin))
+        if placed != old || view.parentLaidOutOrigin != view.appliedParentOrigin { applyFrame(view, old.layout) }
     }
 }
 #endif

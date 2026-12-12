@@ -134,6 +134,8 @@ enum SpringLoadMac {
                 highlightedNode = node
             }
         case .node(let node, _):
+            // Draw no highlight on a node that hears `dragenter` or `dragover`, as the app paints its hover from them
+            guard !node.handlers.contains("dragenter"), !node.handlers.contains("dragover") else { return }
             node.springLoadingHighlight = level
             highlightedNode = node
         }

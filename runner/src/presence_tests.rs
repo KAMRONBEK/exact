@@ -335,7 +335,8 @@ fn preview_snapshot_matches_reconcile_without_mutating_vault() {
         seed(&mut vault);
         vault.0.lock().unwrap().calls.clear();
         let lines = vec![("a".into(), Some(policy.clone()))];
-        let preview = Backend::preview_snapshot_entries(&vault, &lines, true);
+        let (preview, complete) = Backend::preview_snapshot_entries(&vault, &lines, true);
+        assert!(complete, "{label}");
         assert!(
             vault.memory().calls.is_empty(),
             "{label}: preview mutated vault: {:?}",
@@ -343,6 +344,26 @@ fn preview_snapshot_matches_reconcile_without_mutating_vault() {
         );
         let reconciled = Backend::new(Box::new(vault), lines).snapshot_entries(true);
         assert_eq!(preview, reconciled, "{label}");
+    }
+}
+
+#[test]
+fn a_preview_whose_vault_read_failed_is_incomplete_and_reports_the_name_pending() {
+    for operation in ["record", "generations", "plain"] {
+        let memory = MemoryVault::default();
+        memory.clone().put_plain("a", Some(b"open")).unwrap();
+        let vault = UnavailableVault {
+            memory,
+            failure: std::sync::Arc::new(std::sync::Mutex::new(Some(operation))),
+        };
+        let lines = vec![("a".into(), Some(optional()))];
+        let (preview, complete) = Backend::preview_snapshot_entries(&vault, &lines, true);
+        assert!(!complete, "{operation}");
+        let word = Occupancy::Pending.word().as_bytes().to_vec();
+        assert!(
+            preview.contains(&(format!("{}a", crate::Store::PRESENCE), word)),
+            "{operation}: {preview:?}"
+        );
     }
 }
 

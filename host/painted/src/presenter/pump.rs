@@ -9,7 +9,7 @@ mod abort_tests;
 
 #[cfg(test)]
 #[path = "held_work_tests.rs"]
-mod held_work_tests;
+pub(in crate::presenter) mod held_work_tests;
 
 impl<D: DataSource> Presenter<D> {
     /// The executor's replies into the runner (LLP 1016 D2), each a
@@ -36,7 +36,7 @@ impl<D: DataSource> Presenter<D> {
         // when there is no request reply to deliver.
         self.agent_reader_turn();
         self.poll_surfaces();
-        self.executor.begin_pump();
+        let _pump = self.executor.pump_scope();
         self.host.runner_mut().take_fault_logs();
         if retry_activation {
             if self.unshown {
@@ -48,6 +48,7 @@ impl<D: DataSource> Presenter<D> {
         let performance_error = self.poll_canvas_performance();
         let region_error = self.poll_content_region().or(performance_error);
         self.finish_portal_picks();
+        self.finish_url_opens();
         self.finish_file_imports();
         self.finish_file_exports();
         // Waiting admission can refuse without a completion to commit (LLP 1162 D1).
@@ -60,43 +61,108 @@ impl<D: DataSource> Presenter<D> {
         let region_error = region_error.or(self.dispatch_authored_scroll());
         // An abort a source heard off this thread (a worker's let-go).
         self.host.runner_mut().collect_aborts();
+        if let Some(p) = self.focus_state.pending.as_mut() {
+            p.next_turn = false;
+        }
         let mut pump = Pump::new(clock);
-        let executor = &self.executor;
-        let turn = &mut self.refusal_turn;
-        let mut next = |runner: &mut exact_runner::Runner<D>| {
+        let mut first = if self.host.has_announced() || self.host.runner().has_deferred_replies() {
+            None
+        } else {
+            let (ex, turn) = (&self.executor, &mut self.refusal_turn);
             pump.ready(
-                runner,
+                self.host.runner_mut(),
                 turn,
-                || executor.ordered_idle(),
-                || executor.drain(),
+                || ex.ordered_idle(),
+                || ex.drain(),
             )
         };
-        let first = next(self.host.runner_mut());
-        if first.is_none() && !self.host.has_announced() {
+        if first.is_none()
+            && !self.host.has_announced()
+            && !self.host.runner().has_deferred_replies()
+        {
             // A cancel with no answer to give (its request was retired) still goes.
             let aborted = self.host.runner_mut().take_explicit_aborts();
             self.executor.cancel(&aborted);
             self.release_held_work();
             let refined = self.refine_collections();
+            let (_, recovery_error) = self.flush_pending_recovery();
             self.settle_wheel_snaps();
             self.settle_wheel_zooms();
             return region_error
                 .or(refined)
+                .or(recovery_error)
                 .or(self.refresh_transform_geometry())
                 .or(self.deliver_scroll_ends());
         }
-        let mut first = first;
-        let e = self
-            .host
-            .fulfill_ready(|runner| first.take().or_else(|| next(runner)), now_ms);
-        if self.host.has_request_refusals(self.executor.ordered_idle()) {
-            self.executor.notify();
-        }
-        let after = self.after_commit();
+        let e = self.fulfill_loop(
+            now_ms,
+            true,
+            exact_runner::TIMER_FIRE_LIMIT,
+            |r, ex, turn| {
+                first
+                    .take()
+                    .or_else(|| pump.ready(r, turn, || ex.ordered_idle(), || ex.drain()))
+            },
+        );
+        let (_, recovery_error) = self.flush_pending_recovery();
         self.settle_wheel_snaps();
         self.settle_wheel_zooms();
-        let ends = self.deliver_scroll_ends();
-        region_error.or(e).or(after).or(ends)
+        region_error
+            .or(e)
+            .or(recovery_error)
+            .or(self.deliver_scroll_ends())
+    }
+
+    fn fulfill_loop(
+        &mut self,
+        now_ms: f64,
+        notify: bool,
+        bound: usize,
+        mut next: impl FnMut(
+            &mut exact_runner::Runner<D>,
+            &crate::executor::Executor,
+            &mut bool,
+        ) -> Option<crate::executor::pump::Completion>,
+    ) -> Option<String> {
+        let mut error = None;
+        for _ in 0..=bound {
+            let (ex, turn) = (&self.executor, &mut self.refusal_turn);
+            let step = self.host.fulfill_ready(|r| next(r, ex, turn), now_ms, true);
+            let focus_step = self.host.has_focus_yield();
+            error = error.or(step);
+            if notify
+                && (self.host.has_request_refusals(self.executor.ordered_idle())
+                    || self.host.runner().has_deferred_replies())
+            {
+                self.executor.notify();
+            }
+            error = error.or(self.after_commit());
+            if focus_step || self.focus_state.pending.is_some() {
+                self.finish_removed_commit();
+            }
+            if !focus_step || error.is_some() || self.host.runner().is_poisoned() {
+                return error;
+            }
+        }
+        Some(format!("focus service exceeded {bound} reply turns"))
+    }
+
+    pub(crate) fn fulfill_outcomes(
+        &mut self,
+        outcomes: Vec<crate::executor::pump::Completion>,
+        now_ms: f64,
+    ) -> Option<String> {
+        if outcomes.is_empty()
+            && !self.host.has_announced()
+            && !self.host.runner().has_deferred_replies()
+        {
+            return None;
+        }
+        let bound = outcomes
+            .len()
+            .saturating_add(exact_runner::TIMER_FIRE_LIMIT);
+        let mut outcomes = outcomes.into_iter();
+        self.fulfill_loop(now_ms, false, bound, |_, _, _| outcomes.next())
     }
 
     pub(super) fn release_held_work(&mut self) {

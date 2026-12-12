@@ -122,3 +122,98 @@ fn a_bare_renewed_node_at_rest_is_not_forgotten_and_one_with_a_transition_is() {
     engine.advance(0.1).unwrap();
     assert_eq!(engine.value(2, Property::Opacity), Some(Value::scalar(1.0)));
 }
+
+#[test]
+fn joining_a_running_clock_in_the_same_commit_as_a_row_change_reads_joined_phase() {
+    use exact_motion::{
+        Change, Easing, Property, TimingFunction, Transition, TransitionProperty, Transitions,
+        Value,
+    };
+    let (member, joiner) = (10, 11);
+    let mut e = Engine::new();
+    let linear = Transitions(vec![Transition::new(
+        TransitionProperty::All,
+        1.0,
+        TimingFunction::Easing(Easing::Linear),
+    )]);
+    MotionSync {
+        clocks: vec![(member, Some("Sync".into()))],
+        animations: vec![(member, row("pulse 1s linear infinite"))],
+        transitions: vec![(joiner, linear.clone())],
+        changes: vec![Change {
+            node: joiner,
+            property: Property::Opacity,
+            value: Value::scalar(0.1),
+            velocity: None,
+        }],
+        ..Default::default()
+    }
+    .apply(&mut e)
+    .unwrap();
+    e.frame();
+    // At t = 0.6s, `pulse 1s 0.5s` joined to origin 0.0 has local time 0.6s
+    // (past its 0.5s delay, so it applies!), whereas unjoined at t = 0.6s its
+    // local time would be 0.0s (in its 0.5s delay, not applying).
+    e.advance(0.6).unwrap();
+    MotionSync {
+        clocks: vec![(joiner, Some("Sync".into()))],
+        animations: vec![(joiner, row("pulse 1s linear 0.5s"))],
+        transitions: vec![(joiner, linear)],
+        changes: vec![Change {
+            node: joiner,
+            property: Property::Opacity,
+            value: Value::scalar(0.9),
+            velocity: None,
+        }],
+        ..Default::default()
+    }
+    .apply(&mut e)
+    .unwrap();
+    assert!(
+        !e.is_active(joiner, Property::Opacity),
+        "joined clock phase is past the delay, so the animation applies and no transition starts"
+    );
+}
+
+#[test]
+fn a_bare_renewal_clears_replaced_animation_records_at_the_same_time() {
+    use exact_motion::{ClipValue, Property, Transitions};
+    let node = 42;
+    exact_motion::link_transitions();
+    exact_motion::link_animations();
+    let rule = Keyframes::parse("from{clip-path:inset(40px)}to{clip-path:inset(40px)}").unwrap();
+    let mut playing = Animations::parse("hold 1s linear").unwrap();
+    playing.resolve(|_| Some(&rule));
+    let mut e = Engine::new();
+    // Start and immediately stop the clip animation at t = 0.0, leaving a
+    // replaced-animation record on `node` with nothing else active.
+    MotionSync {
+        animations: vec![(node, playing)],
+        ..Default::default()
+    }
+    .apply(&mut e)
+    .unwrap();
+    MotionSync {
+        animations: vec![(node, Animations::NONE)],
+        ..Default::default()
+    }
+    .apply(&mut e)
+    .unwrap();
+    // Renew `node` bare at the same sample time (renewal fast path candidate),
+    // then run a fresh 0 -> 100px clip transition on it at the same sample time.
+    MotionSync {
+        removed: vec![node],
+        renewed: vec![node],
+        ..Default::default()
+    }
+    .apply(&mut e)
+    .unwrap();
+    let t = Transitions::parse("clip-path 1s linear").unwrap();
+    e.set_transitions(node, t).unwrap();
+    e.observe_clip(node, Some(ClipValue::parse("inset(0px)").unwrap()), true);
+    e.observe_clip(node, Some(ClipValue::parse("inset(100px)").unwrap()), false);
+    assert!(
+        e.is_active(node, Property::ClipPath),
+        "renewal must clear replaced-animation records so a fresh clip transition starts"
+    );
+}

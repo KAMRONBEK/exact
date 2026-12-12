@@ -98,5 +98,12 @@ final class DateValueTests: XCTestCase {
             XCTAssertEqual(DateValue.initial(kind, now: instant, timeZone: zone, minimum: minimum), minimum)
             XCTAssertEqual(DateValue.initial(kind, now: instant, timeZone: zone, maximum: maximum), maximum)
         }
+        // A time's range wraps at midnight where `max` is before `min`: the wall clock in it, else the nearer bound.
+        for (local, expected) in [("23:30", "23:30"), ("01:00", "01:00"), ("03:00", "02:00"), ("21:00", "22:00")] {
+            let now = try XCTUnwrap(DateValue.parse("datetime-local", "2026-11-10T\(local)"))
+            let opened = DateValue.initial("time", now: now, timeZone: DateValue.utc,
+                                           minimum: DateValue.parse("time", "22:00"), maximum: DateValue.parse("time", "02:00"))
+            XCTAssertEqual(DateValue.format("time", opened), expected, local)
+        }
     }
 }

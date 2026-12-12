@@ -65,24 +65,47 @@ impl Told {
     }
 }
 
-/// What the reader last said, for a host that boots after it said so.
+/// The device settings and secondary-pointer reading the reader last told,
+/// kept together so boot and adoption never observe a torn pair.
 #[cfg(target_os = "android")]
-static DEVICE: std::sync::Mutex<Option<Device>> = std::sync::Mutex::new(None);
+struct Configured {
+    device: Option<Device>,
+    fine_pointer: u8,
+}
+
+#[cfg(target_os = "android")]
+static CONFIGURED: std::sync::Mutex<Configured> = std::sync::Mutex::new(Configured {
+    device: None,
+    fine_pointer: 0,
+});
 #[cfg(target_os = "android")]
 static WINDOW: std::sync::Mutex<Option<Told>> = std::sync::Mutex::new(None);
 
-/// Keep `device` for the host that boots next (the reader's `configure`,
-/// from any thread; a running host is told on its own, by
-/// [`CanvasHost::configure`]).
+/// Keep `device` and `fine_pointer` together for the host that boots or adopts
+/// next (the reader's `configure`, from any thread; a running host is told on
+/// its own by [`CanvasHost::configure`]).
 #[cfg(target_os = "android")]
-pub fn configure(device: &Device) {
-    *DEVICE.lock().unwrap_or_else(|e| e.into_inner()) = Some(device.clone());
+pub fn configure(device: &Device, fine_pointer: u8) {
+    let mut state = CONFIGURED.lock().unwrap_or_else(|e| e.into_inner());
+    state.device = Some(device.clone());
+    state.fine_pointer = fine_pointer;
 }
 
-/// What the reader last said of the device, if it has said anything.
+/// Keep the latest secondary pointer capability bits for the host that boots or
+/// adopts next (`Native.finePointer`, from any thread).
 #[cfg(target_os = "android")]
-pub(super) fn configured() -> Option<Device> {
-    DEVICE.lock().unwrap_or_else(|e| e.into_inner()).clone()
+pub fn set_fine_pointer(extra: u8) {
+    CONFIGURED
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .fine_pointer = extra;
+}
+
+/// What the reader last said of the device and secondary pointer, atomically.
+#[cfg(target_os = "android")]
+pub(super) fn configured() -> (Option<Device>, u8) {
+    let state = CONFIGURED.lock().unwrap_or_else(|e| e.into_inner());
+    (state.device.clone(), state.fine_pointer)
 }
 
 /// Keep the window for the host that boots next (the reader's `window`,
@@ -114,16 +137,57 @@ pub(super) struct Shell {
 
 #[cfg(target_os = "android")]
 impl<D: DataSource + Default> CanvasHost<D> {
-    /// The device's settings changed, or are told for the first time: the
-    /// presenter takes them through its doors
-    /// ([`crate::presenter::Presenter::set_device`]) and the next frame is
-    /// a paint.
+    /// The device's settings and secondary-pointer reading changed, or are told
+    /// for the first time: the presenter applies both in one preferences update
+    /// ([`crate::presenter::Presenter::set_device_with_pointer`]). Discards an
+    /// undelivered primed first frame when the device changed or a reader
+    /// committed so the first draw paints with the current facts. Returns
+    /// whether the report committed without refusal.
     #[cfg(target_os = "android")]
-    pub fn configure(&mut self, device: &Device) {
-        if let Some(e) = self.p.set_device(device) {
+    pub fn configure(&mut self, device: &Device, fine_pointer: u8) -> bool {
+        let (changed, error) = self.primed.configure(
+            &mut self.p,
+            &mut self.tracks,
+            &mut self.presents,
+            device,
+            fine_pointer,
+            || {
+                self.painted = None;
+                self.moved = 0;
+                self.painted_once = false;
+            },
+        );
+        let accepted = error.is_none();
+        if let Some(e) = error {
             eprintln!("exact: device: {e}");
         }
-        self.force = true;
+        if changed {
+            self.force = true;
+        }
+        accepted
+    }
+
+    /// Secondary pointer capability bits (`EXTRA_FINE`, `EXTRA_HOVER`; LLP
+    /// 1069.000 D1); whether a reader committed
+    /// ([`crate::presenter::Presenter::set_fine_pointer`]). Discards an
+    /// undelivered primed first frame if a reader committed.
+    pub fn set_fine_pointer(&mut self, extra: u8) -> bool {
+        let (committed, error) = self.primed.set_fine_pointer(
+            &mut self.p,
+            &mut self.tracks,
+            &mut self.presents,
+            extra,
+            || {
+                self.painted = None;
+                self.moved = 0;
+                self.painted_once = false;
+                self.force = true;
+            },
+        );
+        if let Some(e) = error {
+            eprintln!("exact: pointer: {e}");
+        }
+        committed
     }
 
     /// The window is `told`: its size, the display's density or an inset
@@ -136,19 +200,15 @@ impl<D: DataSource + Default> CanvasHost<D> {
             return;
         }
         self.shell.told = true;
-        if told.scale != self.scale {
-            self.scale = told.scale;
-            self.force = true;
-            crate::fields::rescale(told.scale);
-            let (w, h) = self.viewport;
-            if let Some(e) = self.p.resize_scaled(w, h, told.scale) {
-                eprintln!("exact: scale: {e}");
-            }
-        }
+        let scale_changed = told.scale != self.scale;
         let [.., state, axis, start, end] = told.geometry;
-        self.p
-            .folding_feature(state, axis, [start, end].map(|px| px as f32 / told.scale));
-        if let Some(e) = self.p.set_window(told.window()) {
+        let now = self.now();
+        if let Some(e) = self.p.person_window(
+            now,
+            scale_changed.then_some(told.scale),
+            (state, axis, [start, end].map(|px| px as f32 / told.scale)),
+            told.window(),
+        ) {
             eprintln!("exact: window: {e}");
         }
         self.fitted();
@@ -184,10 +244,13 @@ impl<D: DataSource + Default> CanvasHost<D> {
             return;
         }
         let pts = ime_bottom_px.max(0) as f32 / self.scale;
-        self.p
-            .android_keyboard_resting(window_token, generation, pts, seed_silent);
-        self.fitted();
-        self.force = true;
+        if self
+            .p
+            .android_keyboard_resting(window_token, generation, pts, seed_silent)
+        {
+            self.fitted();
+            self.force = true;
+        }
     }
 
     /// LLP 1039 D11: snapshot for Android `AgentDrive` `await keyboard` waiters.
@@ -196,19 +259,25 @@ impl<D: DataSource + Default> CanvasHost<D> {
     }
 
     /// Before a paint: a commit may have changed what the root says of the
-    /// window (`viewport-fit`, `interactive-widget`).
+    /// window (`viewport-fit`, `interactive-widget`), or unblocked a refused window.
     pub(super) fn fit(&mut self) {
         if !self.shell.told {
             return;
         }
-        if let Some(e) = self.p.fit_window() {
+        let now = self.now();
+        if let Some(e) = self.p.fit_window_at(Some(now)).1 {
             eprintln!("exact: window: {e}");
         }
         self.fitted();
     }
 
-    /// The presenter placed the page: this host's viewport is its.
+    /// The presenter placed the page: this host's scale and viewport are its.
     fn fitted(&mut self) {
+        if self.p.brush.scale != self.scale {
+            self.scale = self.p.brush.scale;
+            self.force = true;
+            crate::fields::rescale(self.scale);
+        }
         let [_, _, w, h] = self.p.chrome().frame;
         if (w, h) != self.viewport {
             self.viewport = (w, h);

@@ -36,7 +36,7 @@ final class NavigationBootIOSTests: XCTestCase {
         super.tearDown()
     }
 
-    private func fixture(_ key: String, mounted: Bool = true, rotatable: Bool = false, ownsWindow: Bool = true, ownerLayout: Bool = false,
+    private func fixture(_ key: String, mounted: Bool = true, rotatable: Bool = false, ownsWindow: Bool = true,
                          batchEdit: ((inout Batch) -> Void)? = nil, beforeBoot: (ExactView) -> Void = { _ in }) throws -> ExactSession {
         let scene = try XCTUnwrap(hostedWindowScene())
         waitFor("the test scene is active") { scene.activationState == .foregroundActive }
@@ -44,7 +44,7 @@ final class NavigationBootIOSTests: XCTestCase {
         if #available(iOS 26.0, *), scene.effectiveGeometry.interfaceOrientation != .portrait {
             throw XCTSkip("a launch holder is a portrait scene's; an open iPhone Duo's scene is landscape")
         }
-        let session = ExactApp.shared.makeSession(label: "boot-owner-\(UUID().uuidString)", ownerLayout: ownerLayout)
+        let session = ExactApp.shared.makeSession(label: "boot-owner-\(UUID().uuidString)")
         self.session = session
         session.hatchesOwnWindow = ownsWindow
         let view = ExactView(session: session), host = BootWindowController()
@@ -76,7 +76,7 @@ final class NavigationBootIOSTests: XCTestCase {
             var values = [f.minX, f.minY, f.width, f.height] + inset(node.safeAreaInsets)
             if let scroll = node.scrollView {
                 let frame = scroll.convert(scroll.bounds, to: view)
-                values += [frame.minX, frame.minY, frame.width, frame.height] + inset(scroll.safeAreaInsets) + inset(node.pageBand)
+                values += [frame.minX, frame.minY, frame.width, frame.height] + inset(scroll.safeAreaInsets) + inset(node.reach)
                 values += inset(scroll.contentInset) + inset(scroll.adjustedContentInset)
                 values += [scroll.contentOffset.x, scroll.contentOffset.y, scroll.contentSize.width, scroll.contentSize.height]
             }
@@ -97,21 +97,22 @@ final class NavigationBootIOSTests: XCTestCase {
         return (object as? UIView)?.subviews.flatMap(accessibilityOrder) ?? []
     }
 
-    /// A command arriving during the temporary owner's layout requires the
-    /// real owner as soon as the held sync runs.
-    /// Under the owner layout a route's root lies at its content root, its block less the band its host clears (LLP 1123
+    /// A route's root lies at its content root, its block less the band its host clears (LLP 1123
     /// D3): the launch holder keeps a route whose block fills the root, as it keeps one whose frame does.
-    func testUnderTheOwnerLayoutTheLaunchHolderKeepsARouteWhoseBlockFillsTheRoot() throws {
+    func testTheLaunchHolderKeepsARouteWhoseBlockFillsTheRoot() throws {
         guard hostedWindowScene() != nil else { throw missing("scene", "the boot owner needs a visible scene") }
-        let session = try fixture("BARLESS_ROUTE", ownerLayout: true), presenter = session.presenter
+        let session = try fixture("BARLESS_ROUTE"), presenter = session.presenter
         let holder = try XCTUnwrap(presenter.navigationHost.bootOwner, "the launch holder holds the route")
         let route = try XCTUnwrap(holder.route?.node), band = session.view?.safeAreaInsets ?? .zero
         try XCTSkipIf(band == .zero, "no band to clear on this device")
-        XCTAssertLessThan(route.frame.width * route.frame.height, presenter.root.bounds.width * presenter.root.bounds.height,
+        let placed = route.placedFrame
+        XCTAssertLessThan(placed.width * placed.height, presenter.root.bounds.width * presenter.root.bounds.height,
                           "the route's root lies at its content root, inside its block")
         XCTAssertNil(session.firstDrawMs)
     }
 
+    /// A command arriving during the temporary owner's layout requires the
+    /// real owner as soon as the held sync runs.
     func testACommandDuringBootLayoutInstallsTheNavigationOwner() throws {
         guard hostedWindowScene() != nil else { throw missing("scene", "the boot owner needs a visible scene") }
         let session = try fixture("BARLESS_ROUTE"), presenter = session.presenter
@@ -158,8 +159,10 @@ final class NavigationBootIOSTests: XCTestCase {
                 committed = true
                 self.commitTransaction()
             }
-            link.addAction(to: .afterUpdateComplete) { [unowned self] _, _ in
-                guard committed, !event, let session = self.session else { return }
+            link.addAction(to: .afterUpdateComplete) { [unowned self] link, _ in
+                guard committed, let session = self.session else { return }
+                // Ask once: work asked after the hand-off runs at once, and would end the test before the held work runs
+                link.isEnabled = false
                 XCTAssertNotNil(session.firstDrawMs, "the commit drew the content")
                 session.afterBootOwner {
                     XCTAssertNotNil(session.presenter.navigationHost.primaryOwner)
@@ -173,6 +176,24 @@ final class NavigationBootIOSTests: XCTestCase {
         })
         XCTAssertNil(session.presenter.navigationHost.primaryOwner, "no navigation controller in the boot apply")
         waitFor("the first commit and following event") { event }
+    }
+
+    /// Work asked while the holder holds waits through the hand-off for the main queue's next turn. It and work asked
+    /// after the hand-off, before that turn, each run once with the navigation owner.
+    func testWorkAskedAroundTheHandoffRunsWithTheOwner() throws {
+        guard hostedWindowScene() != nil else { throw missing("scene", "the boot owner needs a visible scene") }
+        let session = try fixture("BARLESS_ROUTE"), nav = session.presenter.navigationHost
+        XCTAssertNotNil(nav.bootOwner)
+        var held: [Bool] = [], later: [Bool] = []
+        session.afterBootOwner { held.append(nav.primaryOwner != nil) }
+        nav.finishBootOwner()
+        XCTAssertEqual(held, [], "the hand-off queues held work on the main queue")
+        XCTAssertNil(nav.bootOwner)
+        session.afterBootOwner { later.append(nav.primaryOwner != nil) }
+        waitFor("both pieces of work") { !held.isEmpty && !later.isEmpty }
+        waitForMainQueue()
+        XCTAssertEqual(held, [true], "the held work runs once, with the owner")
+        XCTAssertEqual(later, [true], "the later work runs once, with the owner")
     }
 
     func testRunLoopFlushReturnsBeforeHandoffInTheSameTurn() throws {
@@ -762,6 +783,11 @@ final class NavigationBootIOSTests: XCTestCase {
             XCTAssertNotNil(nav.primaryOwner)
             XCTAssertTrue(nav.bootOwnerNotifications.isEmpty)
             session.destroy()
+            // Put the foreground back for the next case and later tests: `AppBackground` keeps the edge posted here
+            if name == UIScene.didEnterBackgroundNotification {
+                NotificationCenter.default.post(name: UIScene.willEnterForegroundNotification, object: window?.windowScene)
+                AppBackground.invalidate()
+            }
         }
     }
 
@@ -816,7 +842,7 @@ final class NavigationBootIOSTests: XCTestCase {
         XCTAssertEqual(deferred, ["viewWillAppear:", "viewIsAppearing:", "viewDidAppear:"])
     }
 
-    func testControlBandsAndTabScrollerMatchTheSynchronousFirstCommit() throws {
+    func testControlRowsAndTabScrollerMatchTheSynchronousFirstCommit() throws {
         guard hostedWindowScene() != nil else { throw missing("scene", "the boot owner needs a visible scene") }
         for key in ["BOOT_CONTROL_TOP", "BOOT_CONTROL_BOTTOM", "BOOT_CONTROL_TAB"] {
             var snapshots: [([UInt32: [CGFloat]], Data, [String], [String])] = []
@@ -834,12 +860,6 @@ final class NavigationBootIOSTests: XCTestCase {
                 XCTAssertTrue(LiftTarget.container(of: list) === route.surface)
                 XCTAssertTrue(nav.contentScrollView(of: route) === list.scrollView)
                 if let holder {
-                    route.ridingBars = [list]
-                    route.rideBars()
-                    XCTAssertEqual(list.controlRide, node.convert(CGPoint(x: 0, y: route.surface.safeAreaInsets.top), from: route.surface).y)
-                    route.ridingBars = []
-                    list.controlRide = 0
-                    list.applyTransform()
                     for edge in [NSDirectionalRectEdge.top, .bottom] {
                         XCTAssertTrue(holder.contentScrollView(for: edge) === route.contentScrollView(for: edge), key + " physical owner edge selection")
                     }
@@ -869,7 +889,6 @@ final class NavigationBootIOSTests: XCTestCase {
                 attachment.lifetime = .keepAlways
                 add(attachment)
                 if !synchronous {
-                    XCTAssertTrue(list.pageBand.top > 0 || list.pageBand.bottom > 0, "the ordinary controls must band the scroller")
                     nav.finishBootOwner()
                     XCTAssertTrue(nav.activeRoute?.node === node)
                     XCTAssertEqual(geometry, self.geometry(session), key)
@@ -1105,16 +1124,18 @@ final class NavigationBootIOSTests: XCTestCase {
 
     func testPaddedFirstScrollerMatchesTheSynchronousFirstCommit() throws {
         guard hostedWindowScene() != nil else { throw missing("scene", "the regression needs the mounted first tree") }
-        var snapshots: [([UInt32: [CGFloat]], Data, [CGFloat]?)] = []
+        var snapshots: [([UInt32: [CGFloat]], Data, UIEdgeInsets?)] = []
         for synchronous in [false, true] {
             beginTransaction()
             let session = try fixture("BOOT_PADDED", rotatable: synchronous), nav = session.presenter.navigationHost
             XCTAssertEqual(nav.bootOwner != nil, !synchronous)
-            let route = try XCTUnwrap(nav.activeRoute), list = try XCTUnwrap(route.collapseScroll?.scrollView)
+            let route = try XCTUnwrap(nav.activeRoute)
+            let list = try XCTUnwrap(session.presenter.views.values.first { $0.props["testId"] == "list" }?.scrollView)
             let safe = route.surface.safeAreaInsets
-            XCTAssertEqual(list.contentInset.top > 0, safe.top > 0, "authored padding adds clearance below the status bar")
-            let values = geometry(session), local = nav.localInsets.wanted[route.node.id]
-            XCTAssertEqual(local, [safe.top, safe.right, safe.bottom, safe.left])
+            // The route's padding holds the list clear of the band, so it reaches none and is inset by none (LLP 1123 D13)
+            XCTAssertEqual(list.contentInset.top, 0, "the list starts below the route's padding")
+            let values = geometry(session), local = session.presenter.owners.toldUpdates[route.node.id]?.band
+            XCTAssertEqual(local, safe, "the route's band is its safe area")
             commitTransaction()
             CATransaction.flush()
             XCTAssertNotNil(session.firstDrawMs)
@@ -1173,7 +1194,9 @@ final class NavigationBootIOSTests: XCTestCase {
                 ["op": "children", "id": 90005, "ids": old.container.subviews.compactMap { ($0 as? NodeView)?.id }],
                 ["op": "children", "id": parent.id, "ids": children],
                 ["op": "frame", "id": 90005, "x": f.minX, "y": f.minY, "w": f.width, "h": f.height],
-                ["op": "props", "id": route.node.id, "set": ["navigationScroll": "replacement"]]
+                ["op": "props", "id": route.node.id, "set": ["navigationScroll": "replacement"]],
+                // The registration the kernel's solve gives the route that names it (LLP 1123, the insets model's rule 4)
+                ["op": "edgeScrollers", "id": route.node.id, "edges": [90005, 90005]]
             ]))
             let replacement = try XCTUnwrap(p.views[90005])
             XCTAssertTrue(route.collapseScroll === replacement)

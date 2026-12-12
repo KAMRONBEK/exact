@@ -83,7 +83,7 @@ style NativeGlass
   width=40 height=40 flex-shrink=0
 style Screen
   position="absolute" top=0 right=0 bottom=0 left=0 box-sizing="border-box"
-  padding-top="env(safe-area-inset-top)" padding-left="env(safe-area-inset-left)" padding-right="env(safe-area-inset-right)"
+  padding-top="var(--exact-safe-area-inset-top)" padding-left="var(--exact-safe-area-inset-left)" padding-right="var(--exact-safe-area-inset-right)"
   background-color="-exact-background"
 
 keyframes received

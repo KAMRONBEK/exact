@@ -8,7 +8,7 @@ use ibex2::stdlib::{app_fs::AppDirectories, fs};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 
-mod selection;
+pub mod selection;
 
 /// A capture refusal, by DOMException name.
 pub type Failure = (&'static str, String);
@@ -23,8 +23,17 @@ pub struct Display {
     pub height: u32,
     /// Desktop CSS rectangle for an independent window still.
     pub frame: Option<Json>,
-    /// Read one opaque, top-down RGBA8 frame, without showing a window.
+    /// Requested desktop CSS `point` mapped into this still's physical pixels.
+    pub point: Option<[f64; 2]>,
+    /// Read one top-down premultiplied RGBA8 frame, without showing a window.
     pub read: Box<dyn FnOnce() -> Result<Vec<u8>, Failure> + Send>,
+}
+
+/// Generate a 128-bit opaque hex session handle for a window capture source.
+pub fn random_handle() -> Result<String, Failure> {
+    let mut nonce = [0u8; 16];
+    getrandom::fill(&mut nonce).map_err(failed)?;
+    Ok(format!("{:032x}", u128::from_le_bytes(nonce)))
 }
 
 /// Validate all sizes before allocating any bitmap (LLP 1178 D3).
@@ -57,6 +66,98 @@ fn file_error(error: ibex2::boundary::HostError) -> Failure {
 type Job = Box<dyn FnOnce() + Send>;
 type Pending = (u64, Weak<Mutex<bool>>);
 
+/// Explicit upper bounds on pending capture jobs and pixel bytes awaiting encoding.
+pub const MAX_QUEUED_CAPTURES: usize = 64;
+/// Matches LLP 1178 D3's 2^27 RGBA pixel budget across all queued jobs.
+pub const MAX_QUEUED_BYTES: usize = 512 * 1024 * 1024;
+
+#[derive(Default)]
+struct QueueBudget {
+    state: Mutex<(usize, usize)>,
+}
+
+struct QueueGuard<'a> {
+    budget: &'a QueueBudget,
+    bytes: usize,
+}
+
+impl QueueBudget {
+    fn reserve(&self, bytes: usize) -> Result<QueueGuard<'_>, Failure> {
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let next_jobs = state.0.saturating_add(1);
+        let next_bytes = state.1.saturating_add(bytes);
+        if next_jobs > MAX_QUEUED_CAPTURES || next_bytes > MAX_QUEUED_BYTES {
+            return Err((
+                "QuotaExceededError",
+                "too many captures queued for encoding".into(),
+            ));
+        }
+        state.0 = next_jobs;
+        state.1 = next_bytes;
+        debug_assert!(state.0 <= MAX_QUEUED_CAPTURES && state.1 <= MAX_QUEUED_BYTES);
+        Ok(QueueGuard {
+            budget: self,
+            bytes,
+        })
+    }
+}
+
+impl Drop for QueueGuard<'_> {
+    fn drop(&mut self) {
+        let mut state = self.budget.state.lock().unwrap_or_else(|e| e.into_inner());
+        debug_assert!(state.0 > 0 && state.1 >= self.bytes);
+        state.0 = state.0.saturating_sub(1);
+        state.1 = state.1.saturating_sub(self.bytes);
+    }
+}
+
+static CAPTURE_BUDGET: OnceLock<QueueBudget> = OnceLock::new();
+
+fn capture_budget() -> &'static QueueBudget {
+    CAPTURE_BUDGET.get_or_init(QueueBudget::default)
+}
+
+/// Whether a single RGBA8 frame fits inside the capture memory budget.
+pub fn frame_within_budget(width: u32, height: u32) -> bool {
+    u64::from(width)
+        .checked_mul(u64::from(height))
+        .and_then(|p| p.checked_mul(4))
+        .is_some_and(|bytes| bytes <= MAX_QUEUED_BYTES as u64)
+}
+
+/// Fast pre-check before painting a headless frame when the encode queue is already full.
+pub(crate) fn has_queue_room(width: u32, height: u32) -> bool {
+    let Some(bytes) = u64::from(width)
+        .checked_mul(u64::from(height))
+        .and_then(|p| p.checked_mul(4))
+        .and_then(|b| usize::try_from(b).ok())
+    else {
+        return false;
+    };
+    let state = capture_budget()
+        .state
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    state.0.saturating_add(1) <= MAX_QUEUED_CAPTURES
+        && state.1.saturating_add(bytes) <= MAX_QUEUED_BYTES
+}
+
+fn capture_bytes(displays: &[Display]) -> Result<usize, Failure> {
+    displays
+        .iter()
+        .try_fold(0usize, |acc, d| {
+            let pixels = (d.width as usize).checked_mul(d.height as usize)?;
+            let bytes = pixels.checked_mul(4)?;
+            acc.checked_add(bytes)
+        })
+        .ok_or_else(|| {
+            (
+                "QuotaExceededError",
+                "capture exceeds the pixel limit".into(),
+            )
+        })
+}
+
 /// The session's pending captures. Work is queued in call order; each job
 /// captures and encodes its displays together, off the presentation thread.
 #[derive(Default)]
@@ -70,6 +171,13 @@ impl Captures {
         if displays.is_empty() {
             return reply.error("EncodingError", Some("no display"));
         }
+        if displays
+            .iter()
+            .any(|d| d.point.is_some_and(|p| selection::finite_point(p).is_err()))
+        {
+            let (code, why) = selection::invalid();
+            return reply.error(code, Some(&why));
+        }
         if let Err((code, why)) = sizes(displays.iter().map(|d| (d.width, d.height))) {
             return reply.error(code, Some(&why));
         }
@@ -81,6 +189,14 @@ impl Captures {
         if !directory.starts_with("app:/") || directory.contains(['\n', '\r', '\0']) {
             return reply.error("NotAllowedError", Some("capture needs an app:/ directory"));
         }
+        let bytes = match capture_bytes(&displays) {
+            Ok(bytes) => bytes,
+            Err((code, why)) => return reply.error(code, Some(&why)),
+        };
+        let reservation = match capture_budget().reserve(bytes) {
+            Ok(guard) => guard,
+            Err((code, why)) => return reply.error(code, Some(&why)),
+        };
         let encoding = Encoding::new(
             args["type"].as_str().unwrap_or_default(),
             args["quality"].as_f64(),
@@ -102,6 +218,7 @@ impl Captures {
         });
         let notifier = context.notifier();
         let job = Box::new(move || {
+            let _reservation = reservation;
             let result = write(
                 &roots,
                 &directory,
@@ -242,6 +359,10 @@ fn encode_file(
     if let Some(frame) = display.frame {
         answer["frame"] = frame;
     }
+    if let Some([x, y]) = display.point {
+        debug_assert!(x.is_finite() && y.is_finite());
+        answer["point"] = json!({"x": x, "y": y});
+    }
     // A JPEG decoder returns the lossy file's pixels.
     let image = if media_type == "image/png" {
         PublishedImage::new(&bytes, pixels)
@@ -258,7 +379,7 @@ fn encode(
     if encoding.media_type == "image/jpeg" {
         return crate::canvas2d::capture::encode(pixels, encoding).map_err(failed);
     }
-    crate::canvas2d::capture::png(pixels.width(), pixels.height(), pixels.data())
+    crate::canvas2d::capture::canvas_png(pixels)
         .map(|out| (out, "image/png"))
         .map_err(failed)
 }
@@ -322,12 +443,20 @@ fn fixture_targets(
                 i64::from(full_height / 2) - i64::from(top),
             )
         });
+        let mapped_point = selection::point(&args["point"])?
+            .map(|css| {
+                let sl = screen["left"].as_f64().unwrap_or(0.);
+                let st = screen["top"].as_f64().unwrap_or(0.);
+                selection::map_point(css, [sl, st], scale, [left, top])
+            })
+            .transpose()?;
         let mut screen = screen.clone();
         if screen.get("clientRect").is_none() {
             screen["clientRect"] = Json::Null;
         }
         targets.push(Display {
             frame: (!args["window"].is_null()).then(|| fixture_frame(&screen)),
+            point: mapped_point,
             screen,
             width,
             height,
@@ -455,11 +584,10 @@ impl Package for FixtureCapture {
                     }
                 }
                 if self.handle.is_none() {
-                    let mut nonce = [0u8; 16];
-                    if let Err(e) = getrandom::fill(&mut nonce) {
-                        return reply.error("EncodingError", Some(&e.to_string()));
+                    match random_handle() {
+                        Ok(handle) => self.handle = Some(handle),
+                        Err((code, why)) => return reply.error(code, Some(&why)),
                     }
-                    self.handle = Some(format!("{:032x}", u128::from_le_bytes(nonce)));
                 }
                 reply.send(
                     json!({"handle":self.handle,"title":"Agent window","frame":frame,
@@ -478,6 +606,9 @@ impl Package for FixtureCapture {
     }
     fn cancel(&mut self, request: u64) {
         self.captures.cancel(request);
+    }
+    fn exact_numbers(&self) -> bool {
+        true
     }
     fn destroy(&mut self) {
         self.handle = None;

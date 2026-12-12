@@ -61,7 +61,7 @@ class OwnerBackgroundTest {
             var scrollStatement: IntArray? = null
             val samples = ArrayList<Float>()
             val touches = ArrayList<Triple<Int, Float, Long>>()
-            @JvmStatic @Implementation fun touch(action: Int, x: Float, y: Float, tool: Int, at: Long): IntArray? {
+            @JvmStatic @Implementation fun touch(action: Int, x: Float, y: Float, tool: Int, at: Long, crossing: Int): IntArray? {
                 touches.add(Triple(action, y, at))
                 return null
             }
@@ -82,7 +82,14 @@ class OwnerBackgroundTest {
             @JvmStatic @Implementation fun pendingPictures(): IntArray? = null
             @JvmStatic @Implementation fun requests(): IntArray? = request.also { request = null }
             @JvmStatic @Implementation fun scrollers(): IntArray? = scrollStatement.also { scrollStatement = null }
+            /** The scrolls and windows exact2 took, in order. */
+            val taken = ArrayList<String>()
+            @JvmStatic @Implementation fun scroll(dy: Float) { taken.add("scroll $dy") }
+            @JvmStatic @Implementation fun window(width: Int, height: Int, scale: Float, insets: IntArray) {
+                taken.add("window $scale")
+            }
             @JvmStatic @Implementation fun scrolled(id: Int, dx: Float, dy: Float, rev: Int) {
+                taken.add("scrolled $dy")
                 samples.add(dy)
                 logicalY = (logicalY + dy / scrollScale).coerceIn(0f, 500f)
                 scrollStatement = statement()
@@ -99,6 +106,11 @@ class OwnerBackgroundTest {
             @JvmStatic @Implementation fun nextDue() = (due - SystemClock.uptimeMillis()).toDouble()
             var moves = false
             @JvmStatic @Implementation fun moved() = moves
+            var drivenFeed: IntArray? = null
+            @JvmStatic @Implementation fun driven(): IntArray? = drivenFeed
+            @JvmStatic @Implementation fun painted(): IntArray? = null
+            var streamScale = 1f
+            @JvmStatic @Implementation fun streamScale(): Float = streamScale
             @JvmStatic @Implementation fun storeDrain(ms: Int) = true
         }
     }
@@ -197,7 +209,10 @@ class OwnerBackgroundTest {
         val owner = Owner(false, false, 0) { "0" }
         val thread = Owner::class.java.getDeclaredField("thread").apply { isAccessible = true }.get(owner) as LooperThread
         try { work(owner) } finally {
-            owner.ask { Host.paint = null; Host.chromeStatement = null; Host.request = null; Host.scrollStatement = null }
+            owner.ask {
+                Host.paint = null; Host.chromeStatement = null; Host.request = null; Host.scrollStatement = null
+                Host.streamScale = 1f
+            }
             thread.quitSafely(); thread.join(5000)
             assertFalse(thread.isAlive)
         }
@@ -224,6 +239,134 @@ class OwnerBackgroundTest {
         )
     }
 
+    @Test fun aDriversScrollThatMovesNothingIsStillPublished() = withOwner { owner ->
+        // A driver's scroll up from the top: exact2 draws nothing and states no scroller the reader is told of. It
+        // publishes where the feed stopped, which takes the scroll from what the reader has yet to hear of.
+        val feed = intArrayOf(1, 0, 0, 0, 400f.toBits(), 0)
+        owner.ask { owner.queue.clear(); Host.drivenFeed = feed }
+        try {
+            owner.scroll(-40f, 1)
+            owner.ask { }
+            val p = owner.queue.single()
+            assertNull(p.ops)
+            assertEquals(1, p.seq)
+            assertSame(feed, p.driven)
+        } finally {
+            owner.ask { Host.drivenFeed = null }
+        }
+    }
+
+    @Test fun aScrollSentAfterAWindowChangeIsTakenAfterIt() = withOwner { owner ->
+        // A driver's and a finger's 20 px at 2x, the window to 3x, then 60 px of each, before the exact thread takes any:
+        // exact2 takes the first two in the 2x window and the rest in the 3x one, as the reader sent them.
+        owner.ask { Host.taken.clear() }
+        val drain = CountDownLatch(1)
+        owner.tell { check(drain.await(5, TimeUnit.SECONDS)) }
+        val before: Int
+        val after: Int
+        try {
+            before = owner.scroll(20f, 1)
+            assertEquals(before, owner.scrolled(1, 0f, 20f, 0, 2))
+            owner.window(300, 600, 3f, IntArray(16))
+            after = owner.scroll(60f, 3)
+            assertEquals(after, owner.scrolled(1, 0f, 60f, 0, 4))
+        } finally {
+            drain.countDown()
+        }
+        assertEquals(listOf("scrolled 20.0", "scroll 20.0", "window 3.0", "scrolled 60.0", "scroll 60.0"),
+            owner.ask { Host.taken.toList() })
+        assertEquals(before + 1, after)
+    }
+
+    @Test fun anAdoptingReaderTakesNoScrollOfTheLastOne() = withOwner { owner ->
+        // The last reader's moves and driver scrolls, owed when the new one's boot runs, on both sides of a window
+        // change: exact2 takes none of them, and emptied steps make no JNI call or publication.
+        assertTrue(owner.boot(64, 64, 1f, "", "", false) {})
+        owner.ask { }
+        shadowOf(Looper.getMainLooper()).idle()
+        owner.endColdDraw()
+        owner.ask { Host.taken.clear(); owner.queue.clear() }
+        val drain = CountDownLatch(1)
+        owner.tell { check(drain.await(5, TimeUnit.SECONDS)) }
+        try {
+            assertFalse(owner.boot(64, 64, 1f, "", "", false) {})
+            owner.scrolled(1, 0f, 20f, 0, 1)
+            owner.scroll(10f, 2)
+            owner.window(300, 600, 3f, IntArray(16))
+            owner.scrolled(1, 0f, 60f, 0, 3)
+            owner.scroll(30f, 4)
+        } finally {
+            drain.countDown()
+        }
+        assertEquals(listOf("window 3.0"), owner.ask { Host.taken.toList() })
+        assertTrue(owner.queue.isEmpty())
+        shadowOf(Looper.getMainLooper()).idle()
+    }
+
+    @Test fun cancellingDriverScrollsWithAFingerMoveStillDriveAndPublish() = withOwner { owner ->
+        // Cancelling driver scrolls batched with a finger move in one step (open, or closed by a window change) still
+        // call Native.scroll(0f) and publish seq + driven even when Native.moved() is true.
+        val feed = intArrayOf(2, 50f.toBits(), 0, 0, 400f.toBits(), 0)
+        owner.ask {
+            owner.queue.clear()
+            Host.taken.clear()
+            Host.moves = true
+            Host.drivenFeed = feed
+        }
+        try {
+            val openDrain = CountDownLatch(1)
+            owner.tell { check(openDrain.await(5, TimeUnit.SECONDS)) }
+            try {
+                val s1 = owner.scroll(20f, 1)
+                assertEquals(s1, owner.scrolled(2, 0f, 100f, 0, 2))
+                assertEquals(s1, owner.scroll(-20f, 3))
+            } finally {
+                openDrain.countDown()
+            }
+            assertEquals(listOf("scrolled 100.0", "scroll 0.0"), owner.ask { Host.taken.toList() })
+            val p1 = owner.queue.single()
+            assertNull(p1.ops)
+            assertEquals(3, p1.seq)
+            assertSame(feed, p1.driven)
+
+            owner.ask { owner.queue.clear(); Host.taken.clear() }
+            val closedDrain = CountDownLatch(1)
+            owner.tell { check(closedDrain.await(5, TimeUnit.SECONDS)) }
+            try {
+                val s2 = owner.scroll(20f, 4)
+                assertEquals(s2, owner.scrolled(2, 0f, 100f, 0, 5))
+                assertEquals(s2, owner.scroll(-20f, 6))
+                owner.window(300, 600, 2f, IntArray(16))
+            } finally {
+                closedDrain.countDown()
+            }
+            assertEquals(listOf("scrolled 100.0", "scroll 0.0", "window 2.0"), owner.ask { Host.taken.toList() })
+            val p2 = owner.queue.single()
+            assertNull(p2.ops)
+            assertEquals(6, p2.seq)
+            assertSame(feed, p2.driven)
+        } finally {
+            owner.ask {
+                Host.moves = false
+                Host.drivenFeed = null
+                Host.scrollStatement = null
+                Host.logicalY = 0f
+            }
+        }
+    }
+
+    @Test fun aQueuedStreamIsPublishedAtTheScaleItWasRecordedAt() = withOwner { owner ->
+        // A driver's move recorded at 2x, delivered after the window went to 3x with no statement of its scale: its
+        // translations are 2x pixels.
+        owner.window(300, 600, 3f, IntArray(16))
+        val move = intArrayOf(22, 1, 1, 0, (-200f).toBits())
+        owner.sync { owner.queue.clear(); Host.paint = move; Host.streamScale = 2f }
+        owner.ask { }
+        val p = owner.queue.single()
+        assertSame(move, p.ops!!.array())
+        assertEquals(2f, p.scale, 0f)
+    }
+
     private fun turn(word: Int) {
         Host.paint = IntArray(0)
         Host.chromeStatement = intArrayOf(word)
@@ -237,10 +380,12 @@ class OwnerBackgroundTest {
         private var time = 0L
 
         init {
+            view.deviceScale = scale
             view.owner = owner
             view.ownerStarted(true)
             getField<HashMap<Int, RenderNode>>(view, "groups")[1] = group
             owner.sync {
+                Host.streamScale = scale
                 Host.samples.clear()
                 Host.scrollScale = scale
                 Host.logicalY = start
@@ -283,7 +428,7 @@ class OwnerBackgroundTest {
             return search + rect(outside) + intArrayOf(20, 7) + rect(inside) + intArrayOf(17, 42, 0, 0, 21)
         }
         fun queue(words: IntArray) {
-            owner.queue.add(Owner.Pub(0, java.nio.IntBuffer.wrap(words), words[0] == 22, 0, 7, null, null, null, null))
+            owner.queue.add(Owner.Pub(0, java.nio.IntBuffer.wrap(words), words[0] == 22, 0, 7, 1f, null, null, null, null))
         }
         val move = intArrayOf(22, 1, 7, 0, (-10f).toBits())
         queue(paint(-1, -1))
@@ -331,14 +476,29 @@ class OwnerBackgroundTest {
         try {
             reader.move(5f)
             reader.move(10f)
-            assertEquals(-10f, reader.group.translationY, 0f)
+            assertEquals(-11f, reader.group.translationY, 0f)
         } finally {
             drain.countDown()
         }
         owner.ask { }
         assertTrue(reader.view.publish())
-        assertEquals("placement after acknowledgement", -10f, reader.group.translationY, 0f)
-        assertEquals(listOf(5f, 5f), owner.ask { Host.samples.toList() })
+        assertEquals("placement after acknowledgement", -11f, reader.group.translationY, 0f)
+        assertEquals(listOf(10f), owner.ask { Host.samples.toList() })
+
+        // PendingScrolls mirrors Owner.step: same-step runs merge, while separate steps, turns, or other scrollers do not.
+        val merged = PendingScrolls()
+        merged.finger(1, 1, 1, 0f, 5f, 2.625f, rev = 0)
+        merged.finger(2, 1, 1, 0f, 5f, 2.625f, rev = 0)
+        assertEquals(11f, paintedPixel(merged.replay(1, false, 0.1875f, 0f, 500f) * 2.625f), 0f)
+        val split = PendingScrolls()
+        split.finger(1, 1, 1, 0f, 5f, 2.625f, rev = 0)
+        split.finger(2, 2, 1, 0f, 5f, 2.625f, rev = 0)
+        assertEquals(10f, paintedPixel(split.replay(1, false, 0.1875f, 0f, 500f) * 2.625f), 0f)
+        val interleaved = PendingScrolls()
+        interleaved.finger(1, 1, 1, 0f, 5f, 2.625f, rev = 0)
+        interleaved.finger(2, 1, 2, 0f, 1f, 2.625f, rev = 0)
+        interleaved.finger(3, 1, 1, 0f, 5f, 2.625f, rev = 0)
+        assertEquals(10f, paintedPixel(interleaved.replay(1, false, 0.1875f, 0f, 500f) * 2.625f), 0f)
     }
 
     @Test
@@ -535,7 +695,7 @@ class OwnerBackgroundTest {
                 reports.replace(reader)
                 reports.report(reader, false, false, 0)
                 val publication = reports.publish()
-                owner.queue.add(Owner.Pub(publication, null, false, 0, 0, null, null, null, null))
+                owner.queue.add(Owner.Pub(publication, null, false, 0, 0, 1f, null, null, null, null))
                 assertEquals(0, reports.mainWork)
             }
             owner.running(false)

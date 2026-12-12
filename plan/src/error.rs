@@ -45,7 +45,12 @@ pub enum PlanError {
         expected: u64,
         actual: u64,
     },
-    BadCount(u32),
+    /// A pool, table, or wire count exceeds [`crate::bytes::MAX_COUNT`] or
+    /// exceeds the bytes remaining in the input.
+    BadCount {
+        table: &'static str,
+        count: usize,
+    },
     BadUtf8,
     TrailingBytes(usize),
     UnknownEnum {
@@ -88,6 +93,11 @@ pub enum PlanError {
     },
     /// A frame timer (LLP 1073) carries no interval and repeats.
     FrameTimer {
+        timer: u32,
+    },
+    /// A computed delay (LLP 1092 D8) is admitted only on a gated or keyed
+    /// one-shot millisecond timer with `interval_ms == 0`.
+    TimerDelay {
         timer: u32,
     },
     /// A mutation's result slot is owned otherwise than the mutation: a
@@ -141,6 +151,9 @@ pub enum PlanError {
     SiteTooDeep {
         table: &'static str,
         row: u32,
+        /// The measured nesting depth when acyclic and over [`crate::MAX_SITE_DEPTH`],
+        /// or `None` when parent/arm links form a cycle.
+        depth: Option<usize>,
     },
     /// A type contains itself; every type-directed walk must end.
     TypeCycle {
@@ -218,10 +231,299 @@ impl CodeError {
     }
 }
 
+fn write_grouped(f: &mut std::fmt::Formatter<'_>, mut n: u64) -> std::fmt::Result {
+    // At most 20 decimal digits plus 6 commas for u64::MAX.
+    let mut buf = [0u8; 27];
+    let mut i = buf.len();
+    let mut digits = 0usize;
+    loop {
+        if digits > 0 && digits.is_multiple_of(3) {
+            i -= 1;
+            buf[i] = b',';
+        }
+        i -= 1;
+        buf[i] = b'0' + (n % 10) as u8;
+        n /= 10;
+        digits += 1;
+        if n == 0 {
+            break;
+        }
+    }
+    debug_assert!(i < buf.len());
+    let text = std::str::from_utf8(&buf[i..]).expect("ASCII decimal digits and commas");
+    f.write_str(text)
+}
+
+fn fmt_bad_count(
+    f: &mut std::fmt::Formatter<'_>,
+    table: &'static str,
+    count: usize,
+) -> std::fmt::Result {
+    let limit = crate::bytes::MAX_COUNT;
+    let over = count > limit;
+    if table == "count" {
+        f.write_str("count ")?;
+        write_grouped(f, count as u64)?;
+        return if over {
+            f.write_str(" is over the plan format's limit of ")?;
+            write_grouped(f, limit as u64)?;
+            f.write_str(" (MAX_COUNT)")
+        } else {
+            f.write_str(" exceeds the remaining input bytes")
+        };
+    }
+    let (verb_over, verb_short, unit) = match table {
+        "member_names" => {
+            f.write_str("the plan's expanded member names")?;
+            ("come to", "announce", "bytes")
+        }
+        "member_name" => {
+            f.write_str("a generated member name in the plan's string pool")?;
+            ("comes to", "announces", "bytes")
+        }
+        "declaration_name" => {
+            f.write_str("a declaration name in the plan's string pool")?;
+            ("comes to", "announces", "bytes")
+        }
+        "code" => {
+            f.write_str("the plan's code pool")?;
+            ("comes to", "announces", "bytes")
+        }
+        "data" => {
+            f.write_str("the plan's data pool")?;
+            ("comes to", "announces", "bytes")
+        }
+        "strings" => {
+            f.write_str("the plan's string pool")?;
+            ("comes to", "announces", "entries")
+        }
+        "string" => {
+            f.write_str("a string in the plan's string pool")?;
+            ("comes to", "announces", "bytes")
+        }
+        "value_string" => {
+            f.write_str("a value string")?;
+            ("comes to", "announces", "bytes")
+        }
+        "value_items" => {
+            f.write_str("a value list or record")?;
+            ("comes to", "announces", "items")
+        }
+        _ => {
+            if let Some(field) = table.strip_prefix("header.") {
+                write!(f, "the plan header's `{field}` field")?;
+                ("comes to", "announces", "bytes")
+            } else {
+                write!(f, "the plan's `{table}` table")?;
+                ("comes to", "announces", "rows")
+            }
+        }
+    };
+    if over {
+        write!(f, " {verb_over} ")?;
+        write_grouped(f, count as u64)?;
+        write!(f, " {unit}, over the plan format's limit of ")?;
+        write_grouped(f, limit as u64)?;
+        write!(f, " {unit} (MAX_COUNT)")
+    } else {
+        write!(f, " {verb_short} ")?;
+        write_grouped(f, count as u64)?;
+        write!(f, " {unit}, exceeding the remaining input bytes")
+    }
+}
+
+fn fmt_site_too_deep(
+    f: &mut std::fmt::Formatter<'_>,
+    table: &'static str,
+    row: u32,
+    depth: Option<usize>,
+) -> std::fmt::Result {
+    match depth {
+        Some(depth) => {
+            f.write_str("view sites nest ")?;
+            write_grouped(f, depth as u64)?;
+            write!(
+                f,
+                " levels deep (at `{table}` row {row}), over the limit of "
+            )?;
+            write_grouped(f, crate::MAX_SITE_DEPTH as u64)?;
+            f.write_str(" (MAX_SITE_DEPTH)")
+        }
+        None => write!(f, "site parent links form a cycle at `{table}` row {row}"),
+    }
+}
+
 impl std::fmt::Display for PlanError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{self:?}")
+        match self {
+            Self::BadCount { table, count } => fmt_bad_count(f, table, *count),
+            Self::SiteTooDeep { table, row, depth } => fmt_site_too_deep(f, table, *row, *depth),
+            _ => write!(f, "{self:?}"),
+        }
     }
 }
 
 impl std::error::Error for PlanError {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::bytes::MAX_COUNT;
+
+    struct Grouped(u64);
+    impl std::fmt::Display for Grouped {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            write_grouped(f, self.0)
+        }
+    }
+
+    #[test]
+    fn grouped_decimal_formats_boundaries() {
+        assert_eq!(Grouped(0).to_string(), "0");
+        assert_eq!(Grouped(999).to_string(), "999");
+        assert_eq!(Grouped(1_000).to_string(), "1,000");
+        assert_eq!(Grouped(67_108_864).to_string(), "67,108,864");
+        assert_eq!(Grouped(u64::MAX).to_string(), "18,446,744,073,709,551,615");
+    }
+
+    #[test]
+    fn bad_count_display_names_table_and_reason() {
+        assert_eq!(
+            PlanError::BadCount {
+                table: "member_names",
+                count: MAX_COUNT + 37,
+            }
+            .to_string(),
+            "the plan's expanded member names come to 67,108,901 bytes, over the plan format's limit of 67,108,864 bytes (MAX_COUNT)"
+        );
+        assert_eq!(
+            PlanError::BadCount {
+                table: "code",
+                count: MAX_COUNT + 1,
+            }
+            .to_string(),
+            "the plan's code pool comes to 67,108,865 bytes, over the plan format's limit of 67,108,864 bytes (MAX_COUNT)"
+        );
+        assert_eq!(
+            PlanError::BadCount {
+                table: "data",
+                count: MAX_COUNT + 1,
+            }
+            .to_string(),
+            "the plan's data pool comes to 67,108,865 bytes, over the plan format's limit of 67,108,864 bytes (MAX_COUNT)"
+        );
+        assert_eq!(
+            PlanError::BadCount {
+                table: "strings",
+                count: MAX_COUNT + 1,
+            }
+            .to_string(),
+            "the plan's string pool comes to 67,108,865 entries, over the plan format's limit of 67,108,864 entries (MAX_COUNT)"
+        );
+        assert_eq!(
+            PlanError::BadCount {
+                table: "member_name",
+                count: MAX_COUNT + 1,
+            }
+            .to_string(),
+            "a generated member name in the plan's string pool comes to 67,108,865 bytes, over the plan format's limit of 67,108,864 bytes (MAX_COUNT)"
+        );
+        assert_eq!(
+            PlanError::BadCount {
+                table: "declaration_name",
+                count: MAX_COUNT + 1,
+            }
+            .to_string(),
+            "a declaration name in the plan's string pool comes to 67,108,865 bytes, over the plan format's limit of 67,108,864 bytes (MAX_COUNT)"
+        );
+        assert_eq!(
+            PlanError::BadCount {
+                table: "string",
+                count: MAX_COUNT + 1,
+            }
+            .to_string(),
+            "a string in the plan's string pool comes to 67,108,865 bytes, over the plan format's limit of 67,108,864 bytes (MAX_COUNT)"
+        );
+        assert_eq!(
+            PlanError::BadCount {
+                table: "header.app_id",
+                count: MAX_COUNT + 1,
+            }
+            .to_string(),
+            "the plan header's `app_id` field comes to 67,108,865 bytes, over the plan format's limit of 67,108,864 bytes (MAX_COUNT)"
+        );
+        assert_eq!(
+            PlanError::BadCount {
+                table: "nodes",
+                count: MAX_COUNT + 1,
+            }
+            .to_string(),
+            "the plan's `nodes` table comes to 67,108,865 rows, over the plan format's limit of 67,108,864 rows (MAX_COUNT)"
+        );
+        assert_eq!(
+            PlanError::BadCount {
+                table: "value_string",
+                count: MAX_COUNT + 1,
+            }
+            .to_string(),
+            "a value string comes to 67,108,865 bytes, over the plan format's limit of 67,108,864 bytes (MAX_COUNT)"
+        );
+        assert_eq!(
+            PlanError::BadCount {
+                table: "value_items",
+                count: MAX_COUNT + 1,
+            }
+            .to_string(),
+            "a value list or record comes to 67,108,865 items, over the plan format's limit of 67,108,864 items (MAX_COUNT)"
+        );
+        assert_eq!(
+            PlanError::BadCount {
+                table: "count",
+                count: MAX_COUNT + 1,
+            }
+            .to_string(),
+            "count 67,108,865 is over the plan format's limit of 67,108,864 (MAX_COUNT)"
+        );
+        assert_eq!(
+            PlanError::BadCount {
+                table: "strings",
+                count: 1 << 24,
+            }
+            .to_string(),
+            "the plan's string pool announces 16,777,216 entries, exceeding the remaining input bytes"
+        );
+        assert_eq!(
+            PlanError::BadCount {
+                table: "count",
+                count: 500,
+            }
+            .to_string(),
+            "count 500 exceeds the remaining input bytes"
+        );
+        assert_eq!(
+            PlanError::SiteTooDeep {
+                table: "nodes",
+                row: 256,
+                depth: Some(257),
+            }
+            .to_string(),
+            "view sites nest 257 levels deep (at `nodes` row 256), over the limit of 256 (MAX_SITE_DEPTH)"
+        );
+        assert_eq!(
+            PlanError::SiteTooDeep {
+                table: "regions",
+                row: 4,
+                depth: None,
+            }
+            .to_string(),
+            "site parent links form a cycle at `regions` row 4"
+        );
+        // Other variants keep their Debug display (host CLIs and tests match variant names).
+        assert!(PlanError::WrongSurface {
+            plan: "gui".into(),
+            host: "terminal",
+        }
+        .to_string()
+        .contains("WrongSurface"));
+    }
+}

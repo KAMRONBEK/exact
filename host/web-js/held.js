@@ -28,9 +28,87 @@ export function answersAtWork(discarded = false) {
 }
 /** A fetch tied to no answer is out (one in a plain `.then`): a render waits for it, as for an answer's. */
 export const looseOut = () => loose.n > 0;
+// Server-render settle notifications (LLP 1048.000 D9); guarded by `__exactRender` so browser bundles drop them.
+const SettleWaiters = new Set();
+export function notifySettle() {
+  if (!globalThis.__exactRender || !SettleWaiters.size) return;
+  for (const wake of [...SettleWaiters]) wake();
+}
+/** Inflight counter that notifies render settle waiters whenever the count drops. */
+export function createInflight() {
+  if (!globalThis.__exactRender) return { n: 0 };
+  let n = 0;
+  return {
+    get n() { return n; },
+    set n(value) {
+      const prev = n;
+      n = value;
+      if (value < prev) notifySettle();
+    },
+  };
+}
+/** Wait until `done()` returns true or `performance.now()` reaches `end`, waking on
+ * `notifySettle()` (coalesced onto the next turn so pending microtasks drain first)
+ * or on a single deadline timer. With `initialTurn`, yields one turn before the first
+ * check so microtask chains started at boot settle before `done()` is sampled. */
+export function waitForSettle(done, end, initialTurn = false) {
+  const nextTurn = globalThis.__exactDefer ?? (fn => {
+    const id = setTimeout(fn, 0);
+    return () => clearTimeout(id);
+  });
+  return new Promise((resolve, reject) => {
+    let settled = false, deadlineTimer = null, cancelTurn = null;
+    const cleanup = () => {
+      SettleWaiters.delete(scheduleCheck);
+      if (deadlineTimer !== null) { clearTimeout(deadlineTimer); deadlineTimer = null; }
+      if (cancelTurn) { cancelTurn(); cancelTurn = null; }
+    };
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      resolve();
+    };
+    const fail = error => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(error);
+    };
+    const armDeadline = () => {
+      if (deadlineTimer !== null) { clearTimeout(deadlineTimer); deadlineTimer = null; }
+      const remaining = end - performance.now();
+      if (!(remaining > 0)) { finish(); return; }
+      if (!Number.isFinite(remaining)) return;
+      // Clamp to the 32-bit signed timer limit (HTML timer initialization steps).
+      const delay = Math.min(Math.max(1, Math.ceil(remaining)), 2147483647);
+      deadlineTimer = setTimeout(() => {
+        deadlineTimer = null;
+        if (!settled) check();
+      }, delay);
+    };
+    const check = () => {
+      if (settled) return;
+      let ready;
+      try { ready = done(); } catch (error) { fail(error); return; }
+      if (ready || !(performance.now() < end)) { finish(); return; }
+      if (deadlineTimer === null) armDeadline();
+    };
+    const scheduleCheck = () => {
+      if (settled || cancelTurn) return;
+      cancelTurn = nextTurn(() => {
+        cancelTurn = null;
+        check();
+      });
+    };
+    SettleWaiters.add(scheduleCheck);
+    if (initialTurn) scheduleCheck();
+    else check();
+  });
+}
 export function trackAnswer(ticket) {
   Answers.add(ticket);
-  const ended = () => Answers.delete(ticket);
+  const ended = () => { Answers.delete(ticket); notifySettle(); };
   ticket.promise.then(ended, ended);
 }
 // Every ticket that waits on an answer's call is in `Waiting`. Whether it counts reads its call (I/O, timers), which
@@ -46,7 +124,7 @@ export const heldAsks = () => [...HeldAsks].filter(current).map(t => ({ name: t.
 export const heldTickets = () => [...HeldAsks].filter(current);
 /** Replies landed for held fetches, by target: `clock held`'s evidence (the runner's `held_replies`). */
 export const heldReplies = () => Object.fromEntries(Replies);
-export function heldReply(call) { if (current(call.ticket)) Replies.set(call.ticket.name, (Replies.get(call.ticket.name) ?? 0) + 1); }
+export function heldReply(call) { if (current(call.ticket)) Replies.set(call.ticket.name, (Replies.get(call.ticket.name) ?? 0) + 1); if (globalThis.__exactRender) notifySettle(); }
 /** A long poll's reply (LLP 1016.000 D8): from its first the stream is held and named, and each is a reply. */
 export function longPollReplied(t) { if (current(t)) { HeldAsks.add(t); Replies.set(t.name, (Replies.get(t.name) ?? 0) + 1); } }
 /** A long poll's end, or its letting go: no longer held. */
@@ -58,12 +136,14 @@ export function closeLetGo(inflight, say) {
   for (const t of Open) if (!t.held() || t.r?.gone) {
     Open.delete(t); longPollEnded(t); t.closed = true; t.ctl.abort();
     if (t.waiting) { t.waiting = false; counted(t, inflight); }
+    else if (globalThis.__exactRender) notifySettle();
     say(`close stream ${t.id}: its ticket was let go`);
   }
 }
 export function counted(t, inflight) {
-  if (t.call) { t.call.recount ??= () => counted(t, inflight); t.call.ticket ??= t; } // a fetch's start and end (ts-fetch.js)
-  const waits = !!t.waiting && !t.closed, candidate = waits && t.call?.held > 0;
+  const c = t.call;
+  if (c) { c.recount ??= () => counted(t, inflight); c.ticket ??= t; } // a fetch's start and end (ts-fetch.js)
+  const w = !t.closed && !!t.waiting, waits = w || (!t.closed && !!c?.settled && !c.abandoned && c.m > 0), candidate = w && c?.held > 0;
   // An answer with only its own timers or held fetches out waits on the clock or `release fetch`, not on I/O.
   const held = candidate && !t.call.plain && !loose.n, timed = waits && !held && (t.call?.timers > 0 || t.call?.parked > 0) && !t.call.plain && !t.call.firing && !loose.n;
   // In a render an answer's ticket counts nothing (`answersAtWork` says what holds the page), and nor does a stream's
@@ -73,9 +153,11 @@ export function counted(t, inflight) {
   if (counts) Counting.add(t); else Counting.delete(t);
   if (held) HeldAsks.add(t); else HeldAsks.delete(t);
   if (waits && t.call) Waiting.add(t); else Waiting.delete(t);
+  if (globalThis.__exactRender) notifySettle();
 }
 /** A fetch tied to no answer starts (+1) or ends (-1): every waiting answer is counted again. */
 export function looseFetch(delta) {
   loose.n += delta;
   for (const t of [...Waiting]) t.call.recount();
+  if (globalThis.__exactRender && delta < 0) notifySettle();
 }

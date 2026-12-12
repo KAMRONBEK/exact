@@ -15,15 +15,15 @@ const REFUSAL = {
   chain: 'the text, or a box between it and the wrapping context, is absolutely positioned, flex or grid, a button, sets align-content, or has a percentage top or bottom; keep ordinary in-flow blocks between them, or give the text a height',
 };
 
-/** `el`'s class rule's `height`, by its class attribute in `rules` (the build nests every class rule,
- * `#exact-root#exact-root { & .cN { … } }`, emit.rs). A lowered node's class is its static class and its arm's
- * (lower.js); an arm never sets a height (lower.rs R4), so the static class's stands. */
+/** `el`'s class rule's `height`, by its class attribute in `rules` (the build nests class rules under
+ * `#exact-root#exact-root { & .cN { … } }` or `:where([data-exact-use]):not(#_#a) { &.cN { … } }`, emit.rs / svg_use.rs).
+ * A lowered node's class is its static class and its arm's (lower.js); an arm never sets a height (lower.rs R4), so the static class's stands. */
 export function classHeightOf(el, rules) {
   const c = el.getAttribute('class');
   if (!c) return '';
   if (!rules.has(c)) {
     let h = '';
-    const own = new Set(c.split(/\s+/).map(n => '.' + n)), walk = list => { for (const r of list ?? []) { if (r.style && own.has(r.selectorText?.replace(/^&\s+/, ''))) h = r.style.height || h; walk(r.cssRules); } };
+    const own = new Set(c.split(/\s+/).map(n => '.' + n)), walk = list => { for (const r of list ?? []) { if (r.style && own.has(r.selectorText?.replace(/^&\s*/, ''))) h = r.style.height || h; walk(r.cssRules); } };
     for (const sheet of document.styleSheets) walk(sheet.cssRules);
     rules.set(c, h);
   }
@@ -89,9 +89,16 @@ export async function flow({ views, viewId, wraps, clock, wall, say }) {
       const c = contexts(), text = JSON.stringify(c), ops = [{ op: 'children' }];
       // Each paragraph's own text and children, before fragments replace
       // them: the tree the agent reads (the runner's, not the fragments).
+      const liveText = n => n.nodeType === Node.TEXT_NODE ? n.data : n.nodeType !== 1 || n.hasAttribute('data-exiting') ? '' : [...n.childNodes].map(liveText).join('');
+      const hiddenOf = root => {
+        const hidden = new Set();
+        const scan = n => { for (const child of n.childNodes ?? []) if (child.nodeType === 1) { if (cs(child).display === 'none') hidden.add(child); else scan(child); } };
+        scan(root);
+        return hidden;
+      };
       for (const p of c.flatMap(x => x.paragraphs)) {
         const el = views.get(p.id);
-        if (el && !el.querySelector(':scope > [data-flow-fragment]')) el.$flow = { text: el.textContent, kids: [...el.children] };
+        if (el && !el.querySelector(':scope > [data-flow-fragment]')) el.$flow = { text: el.querySelector('[data-exiting]') ? liveText(el) : el.textContent, kids: [...el.children], nodes: [...el.childNodes], hidden: hiddenOf(el) };
       }
       if (text !== last) { last = text; ops.push({ op: 'textflow', contexts: c }); }
       controller.afterBatch({ ops });

@@ -65,26 +65,41 @@ extension NodeView {
     /// the extension at zero, as far as the box allows (`applyExtension`).
     package func setExtension(_ outsets: UIEdgeInsets) {
         if outsets != .zero || extras != nil { more.extensionAsked = outsets }
-        if outsets != .zero { Self.askedToExtend.add(self) } else { Self.askedToExtend.remove(self) }
+        if outsets != .zero {
+            Self.askedToExtend.add(self)
+            Self.askedToExtendIDs.insert(ObjectIdentifier(self))
+        } else {
+            untrackExtension()
+        }
         applyExtension()
+    }
+
+    /// Removes this node from the live extension table on reset, `forget()`, or `deinit`.
+    func untrackExtension() {
+        let id = ObjectIdentifier(self)
+        if Self.askedToExtendIDs.remove(id) != nil { Self.askedToExtend.remove(self) }
     }
 
     /// The boxes asked to extend. Each checks again whether it may, with no new outsets and no paint of its own, as it or
     /// an ancestor moves or an ancestor's filter comes or goes (`extensionsUnder`), and, for the colour strip, as an agent
     /// moves the clock, which can start or end an animation of the background colour (`animatesBackground`).
     nonisolated(unsafe) static let askedToExtend = NSHashTable<NodeView>.weakObjects()
-    /// The boxes that name edges to mirror their picture on (`boxExtendEdges`), which the host sizes while the kernel
-    /// gives them no extension (`Presenter.sideExtension`).
-    nonisolated(unsafe) static let namesExtension = NSHashTable<NodeView>.weakObjects()
+    nonisolated(unsafe) static var askedToExtendIDs = Set<ObjectIdentifier>()
+    static var hasAskedToExtend: Bool { !askedToExtendIDs.isEmpty }
     static func extensionsLookAgain() {
+        guard hasAskedToExtend else { return }
         for view in askedToExtend.allObjects { view.applyExtension() }
     }
 
     /// `view` moved or changed how it shows its subtree, which can put a box asked to extend in it under a capture
     /// (`shownThroughCapture`) or take it out: each paints again, and looks then, once the batch has settled what holds
     /// it (a canvas records the clip box its overlay moves into after the move).
-    static func extensionsUnder(_ view: UIView) {
-        guard askedToExtend.count > 0 else { return }
+    static func extensionsUnder(_ view: UIView, in presenter: Presenter? = nil) {
+        guard hasAskedToExtend else { return }
+        if let presenter, presenter.applying {
+            presenter.scheduleExtensionsRefresh()
+            return
+        }
         for box in askedToExtend.allObjects where box.isDescendant(of: view) { box.layer.setNeedsDisplay() }
     }
 
@@ -129,7 +144,7 @@ extension NodeView {
             // where the box shows now, reaching nowhere, with no animation, so that the animation grows it from the box's
             // edges as the box moves. Placed by the animation alone it grew from a zero frame at the box's corner, the
             // picture with it, which the mirror draws.
-            if UIView.inheritedAnimationDuration > 0, let shown = layer.presentation()?.bounds.size {
+            if Presenter.animationMayBeOpen, let shown = layer.presentation()?.bounds.size {
                 let outsets = made.outsets
                 made.outsets = .zero
                 UIView.performWithoutAnimation {
@@ -237,7 +252,7 @@ extension NodeView {
     /// with `shown`, for a box of that size, as it shows before an animation moves it.
     func placeExtension(shown: CGSize? = nil) {
         guard let e = boxExtension, var frame = extensionFrame else { return }
-        let laid = shown.map { CGRect(origin: .zero, size: $0) } ?? laidOutBox
+        let laid = shown.map { CGRect(origin: laidOutBox.origin, size: $0) } ?? laidOutBox
         if shown != nil {
             let o = e.outsets
             frame = laid.inset(by: UIEdgeInsets(top: -o.top, left: -o.left, bottom: -o.bottom, right: -o.right))
@@ -299,15 +314,35 @@ extension UIView {
         return subviews.filter { $0 !== mirror }
     }
 
-    /// The fill its own picture paints: its layer's, or, while it extends, its extension picture's (LLP 1123 D13), as
-    /// a lifted copy that leaves out the view's own fill takes it for its ground.
+    /// The fill its own picture paints: its layer's, its cover-confined `boxFill`'s, or, while it
+    /// extends, its extension picture's (LLP 1123 D13), as a lifted copy that leaves out the view's
+    /// own fill takes it for its ground.
     package var ownFill: CGColor? {
-        NodeView.extensions.object(forKey: self)?.picture?.layer.backgroundColor ?? layer.backgroundColor
+        NodeView.extensions.object(forKey: self)?.picture?.layer.backgroundColor
+            ?? layer.backgroundColor
+            ?? (self as? NodeView)?.boxFill?.backgroundColor
     }
 
     /// Whether it is a box's extension view, which paints its own frame and holds UIKit's own views.
     package var isBoxExtension: Bool {
         superview.map { NodeView.extensions.object(forKey: $0)?.view === self } ?? false
+    }
+}
+
+extension Presenter {
+    /// Coalesces `extensionsUnder` invalidations across a batch so mounting many
+    /// boxes marks each live extended box once at batch end instead of per move.
+    func scheduleExtensionsRefresh() {
+        guard !extensionsRefreshPending else { return }
+        extensionsRefreshPending = true
+        afterBatch { [weak self] in
+            guard let self else { return }
+            self.extensionsRefreshPending = false
+            guard NodeView.hasAskedToExtend else { return }
+            for box in NodeView.askedToExtend.allObjects where box.presenter === self {
+                box.layer.setNeedsDisplay()
+            }
+        }
     }
 }
 #endif

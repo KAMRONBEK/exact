@@ -1,0 +1,27 @@
+# Early Cargo build-script gate for production update-store inputs
+# (LLP 1030 D3a, LLP 1030.000): standalone zero-dependency workspace so Exact
+# runs one shared gate from an app's workspace (honoring `.cargo/config.toml`
+# `[env]` and `[patch.crates-io]` without resolving the root workspace or
+# touching its `Cargo.lock`). Stays idle during ordinary Cargo builds
+# (including `--all-features`) so store-"0" builds, custom build scripts and
+# host-crate reuse never watch trust/receipt variables.
+[workspace]
+resolver = "2"
+
+[package]
+name = "exact-update-trust-gate"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Early Cargo build-script gate for production update-store inputs"
+publish = false
+build = "build.rs"
+
+[lib]
+doctest = false
+
+[[bin]]
+name = "exact-update-trust-gate-check"
+path = "src/bin/check.rs"
+test = false
+bench = false

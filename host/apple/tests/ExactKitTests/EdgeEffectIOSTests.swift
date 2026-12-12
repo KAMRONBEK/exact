@@ -51,6 +51,16 @@ final class EdgeEffectIOSTests: XCTestCase {
         try XCTUnwrap(session?.presenter.views.values.first { $0.props["testId"] == testId && $0.window != nil }, "no \(testId)")
     }
 
+    /// `style` with every edge's effect set as `effect` says, by LLP 1123 D14's rows: `soft` or `hard` on all four
+    /// edges, `none` hiding them, and `automatic` setting neither form.
+    private func edgeEffect(_ effect: String, on style: NodeStyle) -> NodeStyle {
+        var style = style
+        for row in ["scroll_edge_effect_soft", "scroll_edge_effect_hard", "scroll_edge_effect_hidden"] { style[row] = nil }
+        let row = ["soft": "scroll_edge_effect_soft", "hard": "scroll_edge_effect_hard", "none": "scroll_edge_effect_hidden"][effect]
+        if let row { style[row] = .number(15) } // top, right, bottom and left
+        return style
+    }
+
     private func waitForRoute(_ name: String) throws {
         let session = try XCTUnwrap(session), agent = Agent(session: session)
         waitFor("route \(name) is shown and settled") {
@@ -112,9 +122,7 @@ final class EdgeEffectIOSTests: XCTestCase {
         let route = try XCTUnwrap(p.navigationHost.primaryNavigation?.topViewController as? RouteController)
         let node = try node("content-large"), scroll = try XCTUnwrap(p.navigationHost.shownScroll(node))
         for style in ["hard", "none", "soft", "automatic"] {
-            var changed = node.style
-            changed["scroll_edge_effect"] = .string(style)
-            node.applyStyle(changed)
+            node.applyStyle(edgeEffect(style, on: node.style))
             p.reachPageEdges()
             XCTAssertNil(route.contentViewport)
             XCTAssertTrue(route.contentScrollView(for: .top) === scroll)
@@ -138,10 +146,9 @@ final class EdgeEffectIOSTests: XCTestCase {
 
     /// A route whose page scrolls in a viewport (`resizes-visual`) shows the
     /// viewport's top effect only while its list is scrolled from its top. A
-    /// route node that sets any aspect of its edge effect, by LLP 1123 D14's
-    /// forms or by the retired one, stops the follow from the reach pass after
-    /// the restyle: the top shows again, or stays as it stands where the node
-    /// hides its top.
+    /// route node that sets any aspect of its edge effect by LLP 1123 D14's
+    /// forms stops the follow from the reach pass after the restyle: the top
+    /// shows again, or stays as it stands where the node hides its top.
     func testARouteThatSetsItsEdgeEffectStopsItsViewportFollowingTheList() throws {
         guard #available(iOS 26.0, *) else { throw XCTSkip("scroll edge effects require iOS 26") }
         guard let scene = hostedWindowScene() else { throw missing("scene", "the bar and its edge effect are shown in a scene's window") }
@@ -163,10 +170,6 @@ final class EdgeEffectIOSTests: XCTestCase {
         p.reachPageEdges()
         XCTAssertFalse(page.topEdgeEffect.isHidden, "and one hiding only its bottom shows it again")
         list.contentOffset.y = rest
-        route.node.style = style
-        route.node.style["scroll_edge_effect"] = .string("none")
-        p.reachPageEdges()
-        XCTAssertFalse(page.topEdgeEffect.isHidden, "the retired `none` leaves it as it stands, shown, the list at rest")
         route.node.style = style
         p.reachPageEdges()
         XCTAssertTrue(page.topEdgeEffect.isHidden, "and one that sets no form has it follow the list again, at rest")
@@ -196,16 +199,12 @@ final class EdgeEffectIOSTests: XCTestCase {
         XCTAssertEqual(page.topEdgeEffect.style, .automatic, "a list that says nothing leaves UIKit's")
         let unsaid = content.style
         for (style, hidden) in [("soft", false), ("hard", false), ("none", true)] {
-            var restyled = unsaid
-            restyled["scroll_edge_effect"] = .string(style)
-            content.applyStyle(restyled)
+            content.applyStyle(edgeEffect(style, on: unsaid))
             p.reachPageEdges()
             XCTAssertEqual(page.topEdgeEffect.isHidden, hidden, style)
             if !hidden { XCTAssertEqual(page.topEdgeEffect.style, style == "hard" ? .hard : .soft, style) }
         }
-        var soft = unsaid
-        soft["scroll_edge_effect"] = .string("soft")
-        content.applyStyle(soft)
+        content.applyStyle(edgeEffect("soft", on: unsaid))
         let own = route.node.style
         route.node.style["scroll_edge_effect_hidden"] = .number(4)
         p.reachPageEdges()

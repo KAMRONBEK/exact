@@ -16,7 +16,7 @@ import { inertAncestor, reportPlace, liveById } from './navigation.js';
 import { appGrantSet, coversPath } from './admission.js';
 import { httpUrlRefusal } from './url.js';
 import { installPreGlueDropGuard, receive, takes } from '../web/drag-in.js';
-import { loadOnce } from '../web/load-once.js';
+import { loadOnce, pasteFiles } from '../web/load-once.js';
 
 const loads = {};
 
@@ -39,6 +39,9 @@ const glue = () => loadOnce(loads, "Glue", () => import(new URL('./picker-glue.j
   },
 })));
 const counted = p => { inflight.n++; return Promise.resolve(p).finally(() => inflight.n--); };
+// A glue that failed to load (offline, or a chunk an older page names that a deploy removed) answers as a refusal: the
+// journal says why and the element hears what its caller waits for, so a save or a pick does not wait forever.
+const failed = (name, el, event = new Event('cancel')) => e => { say(`${name}: refused: ${e?.name ?? e}`); if (el?.isConnected) el.dispatchEvent(event); };
 const extension = name => { const e = /\.([^.]*)$/.exec(name)?.[1]?.toLowerCase() ?? ''; return e && e.length <= 8 && /^[a-z0-9]+$/.test(e) ? e : 'bin'; };
 const byId = id => { const el = liveById(id); return el ? { el, view: viewId(el) } : null; };
 OnHooks.loading = painted().then(() => clock.agent && pressFeedback());
@@ -62,7 +65,7 @@ function records(payload) {
 // `Picked` records; the element's own `cancel` is the DOM's.
 OnHooks.file = (e, kind, f) => {
   if (kind !== 'change') return false;
-  e.addEventListener('change', ev => { if (ev.isTrusted) counted(glue().then(m => m.change(e, viewId(e)))); });
+  e.addEventListener('change', ev => { if (ev.isTrusted) counted(glue().then(m => m.change(e, viewId(e)), failed('picker', e))); });
   e.addEventListener('exact-picked', ev => {
     const files = records(ev.detail);
     if (!files) return say('picker: refused: a malformed payload');
@@ -126,7 +129,7 @@ Hosts.showPicker = id => {
   const el = found?.el.localName === 'input' && found.el.type === 'file' ? found.el : null;
   if (!el) return say(`picker: refused: no file input with id "${id}"`);
   if (!clock.agent) {
-    try { el.showPicker(); } catch (e) { say(`picker: refused: ${e.name}`); counted(glue().then(m => m.cancel(viewId(el)))); }
+    try { el.showPicker(); } catch (e) { say(`picker: refused: ${e.name}`); counted(glue().then(m => m.cancel(viewId(el)), failed('picker', el))); }
     return;
   }
   holdPicker(el, String(id));
@@ -134,7 +137,7 @@ Hosts.showPicker = id => {
 function holdPicker(el, id) {
   if (Holds.some(h => h.capability === 'pick' && h.el === el)) return say(`picker: "${id}" is already open`);
   const accept = tokens(el), multiple = el.hasAttribute('multiple');
-  hold('pick', el, { id: String(id), accept, multiple }, (value, req) => counted(glue().then(m => m.answer(viewId(el), value == null ? null : req.files ?? []))));
+  hold('pick', el, { id: String(id), accept, multiple }, (value, req) => counted(glue().then(m => m.answer(viewId(el), value == null ? null : req.files ?? []), failed('picker', el))));
   x().pickerOpened?.();
   const h = Holds.at(-1);
   // What the real picker would have let the person choose (`check_pick`), with iOS Safari's HEIC rule (D6).
@@ -165,13 +168,13 @@ Hosts.saveFile = (...args) => {
   const [id, from, suggestedName] = text !== undefined ? [args[0], '', args[2]] : args, found = byId(id);
   if (!found) return refuse(`no element with id "${id}"`);
   const rest = from.startsWith('app:/') ? from.slice(5).split('/') : [];
-  if (text === undefined && (rest.length < 2 || rest.some(p => !p || p === '.' || p === '..' || p.includes('\0')))) return refuse(`${from} is not an app:/ file`, found.el);
+  if (text === undefined && (rest.length < 2 || !['data', 'cache', 'tmp'].includes(rest[0]) || rest.some(p => !p || p === '.' || p === '..' || p.includes('\0')))) return refuse(`${from} is not an app:/ file`, found.el);
   if (text === undefined && !coversPath(appGrantSet(), 'fs.read', from)) return refuse(`${from} is outside the app's fs.read grants`, found.el);
   if (!suggestedName || suggestedName.length > 255 || suggestedName === '.' || suggestedName === '..' || /[/\\\x00-\x1f\x7f]/.test(suggestedName)) return refuse('suggestedName is not a file name', found.el);
   startIn = ruledStartIn('saveFile', startIn);
   const r = text !== undefined ? { present: true, view: found.view, text, suggestedName } : { present: true, view: found.view, from, suggestedName };
   if (clock.agent) {
-    hold('export', found.el, { ...(text !== undefined ? { id, text, suggestedName } : { id, from, suggestedName }), ...(startIn != null && { startIn }) }, (value, req) => counted(glue().then(m => m.answerSave({ node: found.view, answered: value == null ? 'cancel' : 'value', request: r }, req.text))));
+    hold('export', found.el, { ...(text !== undefined ? { id, text, suggestedName } : { id, from, suggestedName }), ...(startIn != null && { startIn }) }, (value, req) => counted(glue().then(m => m.answerSave({ node: found.view, answered: value == null ? 'cancel' : 'value', request: r }, req.text), failed('saveFile', found.el))));
     Holds.at(-1).check = v => { v = v.trim(); return isAbsolutePath(v) && !/[\\/]$/.test(v) ? null : 'type an absolute file path to save to'; };
     return;
   }
@@ -180,7 +183,7 @@ Hosts.saveFile = (...args) => {
     ? docs().then(m => m.startIn(startIn, 'saveFile')).then(at => showSaveFilePicker({ suggestedName, ...(at && { startIn: at }) }))
     : showSaveFilePicker({ suggestedName, ...(startIn != null && { startIn: startIn === 'screenshots' ? 'pictures' : startIn }) });
   chosen?.catch(() => {});
-  counted(glue().then(m => m.save(r, chosen)));
+  counted(glue().then(m => m.save(r, chosen), failed('saveFile', found.el)));
 };
 
 // ---------------------------------------------------------------- share (share.rs)
@@ -195,7 +198,7 @@ Hosts.share = (title, text, url, files) => {
   for (const f of files) {
     if (f.startsWith('#')) return refuse('a picture of an element is not available on the web');
     const rest = f.startsWith('app:/') ? f.slice(5).split('/') : [];
-    if (rest.length < 2 || rest.some(p => !p || p === '.' || p === '..' || p.includes('\0'))) return refuse(`${f} is neither an app:/ file nor an element's #id`);
+    if (rest.length < 2 || !['data', 'cache', 'tmp'].includes(rest[0]) || rest.some(p => !p || p === '.' || p === '..' || p.includes('\0'))) return refuse(`${f} is neither an app:/ file nor an element's #id`);
     if (!coversPath(appGrantSet(), 'fs.read', f)) return refuse(`${f} is outside the app's fs.read grants`);
   }
   // The pressed node anchors the sheet (the press's own event, in whose commit commands run).
@@ -309,6 +312,7 @@ const logDropRefusal = (el, line) => {
   seen.add(line);
   say(line);
 };
+const dropPicked = f => [f[0], f[1], f[2], f[3], null, null, null];
 OnHooks.drop = (e, f) => {
   retireWithView(e);
   const live = () => e.isConnected && !e.closest('[data-exiting]');
@@ -329,7 +333,7 @@ OnHooks.drop = (e, f) => {
     ev.preventDefault(); ev.stopPropagation(); ev.exactTaken = true;
     const [offsetX, offsetY] = ev.exactDropAt?.line ?? record(e, ev), held = [ev.shiftKey, ev.ctrlKey, ev.altKey, ev.metaKey];
     // The claim already checked eligibility. Delivery still needs the original node.
-    receive(ev, docs, (found, text, url, types, items) => live() && (f([offsetX, offsetY, found, text, url, 'copy', ...held, ev.clientX, ev.clientY, types, items]), true), say, e, counted);
+    receive(ev, docs, (found, text, url, types, items) => live() && (f([offsetX, offsetY, found.map(dropPicked), text, url, 'copy', ...held, ev.clientX, ev.clientY, types, items]), true), say, e, counted);
   });
 };
 // A drag's `dragenter`, `dragover` and `dragleave` (documents-glue.js `hearDrags`): the point and offer `types` (the DOM
@@ -341,7 +345,10 @@ OnHooks.drag = (e, kind, f) => {
   // Register on `exactEarlyDrags` synchronously so startup drags run `dragenter`/`dragleave` before glue loads.
   const allow = allowed(e);
   const offsets = ev => record(e, ev).slice(0, 2);
-  const fire = ev => f([...(ev.exactLine ?? offsets(ev)), [], '', '', kind === 'dragover' ? ev.exactAnswer : 'none', ev.shiftKey, ev.ctrlKey, ev.altKey, ev.metaKey, ev.clientX, ev.clientY, ev.exactTypes ?? [], []]);
+  const fire = ev => {
+    const r = f([...(ev.exactLine ?? offsets(ev)), [], '', '', kind === 'dragover' ? ev.exactAnswer : 'none', ev.shiftKey, ev.ctrlKey, ev.altKey, ev.metaKey, ev.clientX, ev.clientY, ev.exactTypes ?? [], []]);
+    return r === false || typeof r === 'number' ? false : r;
+  };
   if (x().documents?.hearDrags) x().documents.hearDrags(e, kind, allow, fire, offsets);
   else {
     (e.exactEarlyDrags ??= { kinds: new Map(), allowed: allow, capture: offsets }).kinds.set(kind, fire);
@@ -352,14 +359,14 @@ OnHooks.drag = (e, kind, f) => {
     warm(() => x().documents.hearDrags(e, kind, allow, fire, offsets));
   }
 };
-// A paste's files (`clipboardData.files`), minted in the paste's own event; none before the glue has loaded.
+// A paste's files (`clipboardData.files`), minted synchronously in the paste's own event;
+// before `documents-glue.js` loads, `pasteFiles` mints handles that `documents-glue.js` adopts.
 OnHooks.pasteWarm = () => warm();
-OnHooks.pasted = ev => {
+OnHooks.pasted = (ev, text = '') => {
   const driver = clock.agent ? x().agentPaste : null;
   x().agentPaste = null;
-  if (!ev.clipboardData?.files?.length && !driver) return [];
-  if (!x().documents?.pasted) { say('paste: its files came before the page could hold them'); return []; }
-  return x().documents.pasted(ev.clipboardData, driver);
+  const raw = pasteFiles(ev.clipboardData, driver, text, x().documents, say, appGrantSet());
+  return raw ? raw.map(dropPicked) : false;
 };
 // `startIn` (LLP 1173 D2): a well-known folder's name or a `doc:/` path
 // passes on to the picker (documents-glue.js resolves a handle); anything
@@ -391,7 +398,7 @@ for (const [name, [capability, usage]] of Object.entries(PICKERS)) Hosts[name] =
   const r = { present: true, view: found.view, id, multiple, suggestedName, startIn };
   if (clock.agent) {
     hold(capability, found.el, { ...(capability === 'open-file' ? { id, multiple } : capability === 'save-file' ? { id, suggestedName } : { id }), ...(startIn != null && { startIn }) },
-      (value, req) => counted(docs().then(m => m.answer({ node: found.view, answered: value == null ? 'cancel' : 'value' }, name, req.files))));
+      (value, req) => counted(docs().then(m => m.answer({ node: found.view, answered: value == null ? 'cancel' : 'value' }, name, req.files), failed(name, found.el))));
     Holds.at(-1).check = v => { const list = documentPaths(v); return !list.length || list.some(p => !isAbsolutePath(p)) ? 'type an absolute path' : list.length > 1 && !multiple ? `one path, not ${list.length}` : null; };
     return;
   }
@@ -399,7 +406,7 @@ for (const [name, [capability, usage]] of Object.entries(PICKERS)) Hosts[name] =
   if (typeof globalThis[name] !== 'function' && capability !== 'save-file') return refuse('unavailable', found.el);
   // The browser's picker is called in the glue, after it loads: a picker
   // needs the activation, which a page that has loaded it already keeps.
-  counted(docs().then(m => m.show(r, name)));
+  counted(docs().then(m => m.show(r, name), failed(name, found.el)));
 };
 // `requestPermission(id, path, mode)` (LLP 1069.010.000 D7): the browser's
 // own prompt for a kept document after a reload, asked inside the press's
@@ -413,5 +420,5 @@ Hosts.requestPermission = (id, path, mode) => {
   const answer = value => { if (found.el.isConnected) found.el.dispatchEvent(new CustomEvent('change', { detail: value })); };
   // Loaded already on a page whose storage read its kept documents back, so the activation is still live.
   const ask = () => x().documents.permission(path, mode, answer);
-  counted(x().documents?.permission ? Promise.resolve(ask()) : docs().then(ask));
+  counted(x().documents?.permission ? Promise.resolve(ask()) : docs().then(ask, failed('requestPermission', found.el, new CustomEvent('change', { detail: 'denied' }))));
 };

@@ -7,6 +7,13 @@
 import ExactKit
 import UIKit
 
+/// The spring-loading effect of a node that hears `dragenter` or `dragover`: none, as the app paints the node's hover
+/// from them; UIKit's default effect would darken the node's whole view over that hover (LLP 1094.002 D5)
+final class OwnHoverSpringLoadEffect: NSObject, UISpringLoadedInteractionEffect {
+    static let shared = OwnHoverSpringLoadEffect()
+    func interaction(_ interaction: UISpringLoadedInteraction, didChangeWith context: UISpringLoadedInteractionContext) {}
+}
+
 final class SpringLoadIOS: NSObject, UISpringLoadedInteractionBehavior {
     private weak var presenter: Presenter?
     private weak var target: DropTarget?
@@ -23,10 +30,13 @@ final class SpringLoadIOS: NSObject, UISpringLoadedInteractionBehavior {
 
     func sync() {
         guard let presenter else { return }
+        let springIDs = presenter.chrome.ids("springload")
+        if springIDs.isEmpty && interactions.isEmpty && parkedViews.count == 0 { return }
         var wanted: [UInt32: NodeView] = [:]
-        for v in presenter.views.values where v.props["springload"] == "true" {
+        for id in springIDs {
+            guard let v = presenter.views[id], v.props["springload"] == "true" else { continue }
             if Self.ownedByProjection(v, in: presenter) { continue }
-            wanted[v.id] = v
+            wanted[id] = v
         }
 
         for (id, interaction) in interactions where wanted[id] == nil || interaction.view !== wanted[id] {
@@ -44,7 +54,10 @@ final class SpringLoadIOS: NSObject, UISpringLoadedInteractionBehavior {
         }
 
         for (id, v) in wanted {
-            if let existing = interactions[id], let bound = owners[ObjectIdentifier(existing)], bound.incarnation != v.incarnation {
+            // Make the interaction again for another incarnation, or for a node that took up or gave up painting its hover
+            let paintsHover = Self.paintsHover(v)
+            if let existing = interactions[id], let bound = owners[ObjectIdentifier(existing)],
+               bound.incarnation != v.incarnation || Self.quiet(existing) != paintsHover {
                 if let view = existing.view { detach(existing, from: view) }
                 interactions[id] = nil
             }
@@ -103,8 +116,12 @@ final class SpringLoadIOS: NSObject, UISpringLoadedInteractionBehavior {
         view.interactions.compactMap { $0 as? UISpringLoadedInteraction }.filter { owners[ObjectIdentifier($0)] != nil }
     }
 
+    private static func quiet(_ interaction: UISpringLoadedInteraction) -> Bool { interaction.interactionEffect is OwnHoverSpringLoadEffect }
+    private static func paintsHover(_ node: NodeView) -> Bool { node.handlers.contains("dragenter") || node.handlers.contains("dragover") }
+
     private func attach(to view: NodeView) -> UISpringLoadedInteraction {
-        let interaction = UISpringLoadedInteraction(interactionBehavior: self, interactionEffect: nil) { [weak self] interaction, context in
+        let effect = Self.paintsHover(view) ? OwnHoverSpringLoadEffect.shared : nil
+        let interaction = UISpringLoadedInteraction(interactionBehavior: self, interactionEffect: effect) { [weak self] interaction, context in
             self?.activate(interaction, context: context)
         }
         let before = Self.companions(of: view)

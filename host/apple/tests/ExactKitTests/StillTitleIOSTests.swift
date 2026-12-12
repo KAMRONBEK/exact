@@ -94,17 +94,18 @@ final class StillTitleIOSTests: XCTestCase {
         XCTAssertTrue(list is GroupedScroller, "the title collapses with the list")
         XCTAssertGreaterThan(try titleInk(nav), 100, "'Rooms' is drawn large under the bar")
 
-        // A failed load's reason between the header and the list: nothing
-        // collapses the title, and it stays where it was, drawn.
+        // A failed load's reason between the header and the list: the route still registers the list its
+        // `navigationScroll` names (LLP 1123, rule 4), as UIKit follows a scroll view an app names wherever it lies, and
+        // the title stays drawn.
         try tap("fail")
         XCTAssertNotNil(find("rooms-error"), "the reason shows")
-        XCTAssertNil(route.contentScrollView(for: .top), "the list no longer follows the header, so nothing collapses the title")
-        // A selection the app gives back with nil returns the edge to Exact's, which names no scroller here
+        XCTAssertTrue(route.contentScrollView(for: .top) === list, "the named list keeps the edge")
+        // A selection the app gives back with nil returns the edge to Exact's, the named list
         route.setContentScrollView(list, for: .top)
         route.view.layoutIfNeeded()
         route.setContentScrollView(nil, for: .top)
         route.view.layoutIfNeeded()
-        XCTAssertNil(route.contentScrollView(for: .top), "a selection given back with nil leaves the title still")
+        XCTAssertTrue(route.contentScrollView(for: .top) === list, "a selection given back with nil returns to the named list")
         XCTAssertEqual(route.navigationItem.largeTitleDisplayMode, .always)
         XCTAssertGreaterThan(try titleInk(nav), 100, "'Rooms' is still drawn with the reason above the list")
 

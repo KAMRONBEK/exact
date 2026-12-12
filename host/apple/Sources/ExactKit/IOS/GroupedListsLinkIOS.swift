@@ -23,8 +23,9 @@ package protocol GroupedLists: AnyObject {
     /// Where a row a list carries is drawn in its cell when layout places
     /// it at `place` in its parent; nil for a view no list carries.
     func cellFrame(of view: NodeView, at place: GridPlace) -> CGRect?
-    /// After a batch; `changed` is the touched views and their ancestors.
-    func sync(changed: Set<UInt32>?)
+    /// After a batch; `changed` is the touched views and their ancestors, and `reshaped` is those
+    /// touched by structural, prop, style, or text ops (excluding pure frame updates).
+    func sync(changed: Set<UInt32>?, reshaped: Set<UInt32>?)
     /// The list `id`'s owner changed its frame outside a batch (`setReach`): the list's geometry follows.
     func geometryChanged(_ id: UInt32)
     /// `route` moved into or out of a split's column, where its lists' grounds are the column's: each list under it
@@ -87,6 +88,7 @@ package protocol GroupedLists: AnyObject {
     // LLP 1080.001 D3: what the inspection walk accounts for.
     func inspectionOwns(_ view: UIView) -> Bool
     func hides(_ node: NodeView) -> Bool
+    func ownsCover(_ id: UInt32) -> Bool
     func hidSection(_ node: NodeView) -> Bool
     func projects(_ view: UIView) -> Bool
     /// The authored parent of a row carried into a cell.
@@ -102,6 +104,10 @@ package protocol GroupedLists: AnyObject {
     /// Close the swipe actions revealed in the list that draws row `id`.
     func closeSwipe(row id: UInt32)
     #endif
+}
+
+extension GroupedLists {
+    package func sync(changed: Set<UInt32>?) { sync(changed: changed, reshaped: changed) }
 }
 
 extension NodeView {
@@ -126,9 +132,6 @@ package protocol GroupedScroller: UIScrollView {
     /// The list's node while this collection view is its `scrollView`: nil before the list
     /// mounts and after it is removed.
     var scrollingNode: NodeView? { get }
-    /// The sides it lies over past its list's box by the list's own rule, until the kernel gives a reach
-    /// (`NodeView.scrollFrame(for:)`).
-    var ownSides: UIEdgeInsets { get }
 }
 
 /// The grouped lists module's hooks, installed by the composition.
@@ -138,6 +141,27 @@ package enum GroupedListsLink {
     /// The row and part of a grouped list's cell that a view is in.
     package static var part: ((UIView?) -> [String: Any]?)?
 }
+extension Presenter {
+    /// Lays out any grouped list inside `route` that still needs layout for `nodes`, so a custom
+    /// row created or re-homed while its route was covered sits in its cell before geometry is read.
+    package func materializeGrouped(_ nodes: some Sequence<NodeView>, in route: UIView) {
+        for node in nodes {
+            guard let scroller = groupedLists?.scroller(for: node.id),
+                  scroller.layer.needsLayout(), scroller.isDescendant(of: route) else { continue }
+            scroller.layoutIfNeeded()
+        }
+    }
+
+    /// The zoom source or landing node named `name` inside `route`, laying out any grouped list
+    /// holding it that still needs layout before reading its frame.
+    package func zoomNode(named name: String, in route: NodeView, includeRoot: Bool) -> NodeView? {
+        let matching = views.values.filter { $0.props["id"] == name }
+        materializeGrouped(matching, in: route)
+        return matching.filter {
+            $0.window != nil && ((includeRoot && $0 === route) || $0.isDescendant(of: route))
+        }.min(by: { $0.id < $1.id })
+    }
+}
 #endif
 
 #if os(iOS)
@@ -145,12 +169,6 @@ package enum GroupedListsLink {
 /// node's context popover: a grouped list's cell, or a navigation bar's title.
 package protocol GroupedMenuSurface: AnyObject {
     var menuSource: NodeView? { get }
-    /// The outline its lift takes in place of its bounds' rounded rectangle: a plain list's cell whose ground runs on
-    /// past its frame (`GroupedCell.groundPath`); nil for none
-    var liftOutline: UIBezierPath? { get }
-}
-extension GroupedMenuSurface {
-    package var liftOutline: UIBezierPath? { nil }
 }
 
 /// A navigation bar's title that stands for its header's pressable group,

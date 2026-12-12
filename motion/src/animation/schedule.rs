@@ -1,8 +1,8 @@
 //! Deadlines for the sampled executor. Values still come from `sample_in`.
 //! @ref LLP 1149.001 M2b — a step's held value needs no display callbacks.
 
-use super::{Animation, Direction, Phase};
-use crate::{Easing, Property, StepPosition, Value};
+use super::{Animation, Direction, ListValue, Phase};
+use crate::{ClipValue, Easing, Property, StepPosition, TransformValue, Value};
 
 impl Animation {
     /// Next local time at which this property needs sampling. `Some(t)` means
@@ -15,6 +15,48 @@ impl Animation {
         property: Property,
         underlying: Value,
         dark: bool,
+    ) -> Option<f64> {
+        self.next_change_over(t, property, underlying, underlying, dark)
+    }
+
+    /// [`Self::next_change`] over `underlying`, the value below this
+    /// animation, on a node whose own value is `declared`, as
+    /// [`Animation::sample_over`] samples it.
+    pub(crate) fn next_change_over(
+        &self,
+        t: f64,
+        property: Property,
+        underlying: Value,
+        declared: Value,
+        dark: bool,
+    ) -> Option<f64> {
+        let track = self
+            .keyframes
+            .track_over(property, underlying, declared, dark, &self.easing);
+        self.next_change_on_track(t, &track, |a, b| a == b)
+    }
+
+    /// [`Self::next_change`] for a `clip-path` keyframe animation.
+    pub fn next_change_clip(&self, t: f64, underlying: &ClipValue) -> Option<f64> {
+        let track = self
+            .keyframes
+            .list_track(underlying, &self.easing, ListValue::as_clip);
+        self.next_change_on_track(t, &track, |a, b| *a == *b)
+    }
+
+    /// [`Self::next_change`] for a 2D `transform` keyframe animation.
+    pub fn next_change_transform(&self, t: f64, underlying: &TransformValue) -> Option<f64> {
+        let track = self
+            .keyframes
+            .list_track(underlying, &self.easing, ListValue::as_transform);
+        self.next_change_on_track(t, &track, |a, b| *a == *b)
+    }
+
+    fn next_change_on_track<T>(
+        &self,
+        t: f64,
+        track: &[(f64, &Easing, T)],
+        same: impl Fn(&T, &T) -> bool,
     ) -> Option<f64> {
         if self.paused || !t.is_finite() || self.keyframes.0.is_empty() {
             return None;
@@ -34,9 +76,6 @@ impl Animation {
             Direction::AlternateReverse => odd,
         };
         let progress = self.directed_progress(t)?;
-        let track = self
-            .keyframes
-            .track(property, underlying, dark, &self.easing);
         let mut interval = track.len().saturating_sub(2);
         for (i, pair) in track.windows(2).enumerate() {
             if pair[0].0 <= progress && progress < pair[1].0 {
@@ -46,7 +85,7 @@ impl Animation {
         }
         let (a, b) = (&track[interval], &track[interval + 1]);
         let span = b.0 - a.0;
-        let edge = if a.2 == b.2 || span <= 0.0 {
+        let edge = if same(&a.2, &b.2) || span <= 0.0 {
             if forwards {
                 b.0
             } else {

@@ -2,7 +2,8 @@
 // module.mjs, rust-host.js, and host/web/rust-glue.js (LLP 1069.005 D5, expo/exact#2840).
 import { test, expect } from 'bun:test';
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -12,9 +13,13 @@ import { builtFile } from './content-names.mjs';
 import { checkWasmModuleImports, givenModule, moduleGrants, moduleHostImports, webCompiler } from './module.mjs';
 import { usesWasmGetrandom } from '../../scripts/cargo-dep-info.mjs';
 import { rustRuntime } from '../web/rust-glue.js';
+import { sealEnvelope } from '../../scripts/deploy-signing.mjs';
+import { rustCards } from '../../scripts/rust.mjs';
+import { webEnvelope } from '../web/serve.mjs';
+mkdirSync(resolve(import.meta.dir, '../../target'), { recursive: true });
 
 const ROOT = resolve(import.meta.dir, '../..');
-const ABI = 15;
+const ABI = 20;
 const chromeTest = need('chrome', chromium().unavailable);
 
 // Minimal Wasm binary encoder for focused import-table tests (no external wat binary required).
@@ -43,17 +48,17 @@ function encodeUnit() {
   return [...buf];
 }
 function encodeNumberReply(val = 0) {
-  // op 2 reply: abi(4) + kind=2(1) + obs=0(1) + topics=0(4) + draws=0(4) + writes=0(4) + ops=0(4) + over=0(1) + why=""(4) + tag=0(1) + numTag=0(1) + f64(8)
-  const buf = new Uint8Array(37), d = new DataView(buf.buffer);
-  d.setUint32(0, ABI, true); buf[4] = 2; buf[27] = 0; buf[28] = 0;
-  d.setFloat64(29, val, true);
+  // op 2 reply: abi(4) + kind=2(1) + obs=0(1) + topics=0(4) + draws=0(4) + facts=0(4) + writes=0(4) + readKeys=(1+4) + writtenKeys=(1+4) + ops=0(4) + over=0(1) + why=""(4) + tag=0(1) + numTag=0(1) + f64(8)
+  const buf = new Uint8Array(51), d = new DataView(buf.buffer);
+  d.setUint32(0, ABI, true); buf[4] = 2; buf[41] = 0; buf[42] = 0;
+  d.setFloat64(43, val, true);
   return [...buf];
 }
 
 // The closed table, in the order `abiModuleWithImports` imports it (function indices 0..3).
 const HOST_TABLE = [['exact_data', 'random'], ['exact_data', 'agent_seed'], ['exact_clock', 'now'], ['exact_clock', 'epoch']];
 
-// Build a valid ABI 12 Wasm module that imports all 4 closed host functions (or only the first `imported`, defining
+// Build a Wasm module that imports all 4 closed host functions (or only the first `imported`, defining
 // the rest in their places, each answering 0) and:
 // - op 0 -> meta("test.imports", "secret.keep k")
 // - op 1/2 -> unit
@@ -278,6 +283,108 @@ chromeTest('an entry links the seed and the launch epoch where its Rust module i
   }
 }, 120_000);
 
+test('production --plan build stages exact.json.rust cards for both linking and publication against tampering and TOCTOU swaps', () => {
+  if (webCompiler().cmd === 'cargo') throw new Error('build the compiler first: cargo build -p exact-web-js');
+  const dir = mkdtempSync(resolve(ROOT, 'target/rust-stage-'));
+  const sha = (b) => createHash('sha256').update(b).digest('hex');
+  try {
+    const app = resolve(dir, 'app'), bake = resolve(dir, 'bake'), dist = resolve(dir, 'dist');
+    mkdirSync(app, { recursive: true });
+    writeFileSync(resolve(app, 'app.json'), JSON.stringify({ name: 'Link', app: { id: 'test.imports', name: 'Link' }, rust: { data: { crate: 'link-data', type: 'link_data::Link', source: 'link_data::Link' } } }));
+    writeFileSync(resolve(app, 'app.contract'), 'component App\n  resource grow = grow() as shape number\n  view\n    text `${grow}`\n');
+    const wasm1 = Buffer.from(abiModuleWithImports(4)), wasm2 = Buffer.from(abiModuleWithImports(1));
+    const native1 = Buffer.from('native-v1'), native2 = Buffer.from('native-v2-swapped');
+    const mkReceipt = (executor, file, bytes, extra = {}) => Buffer.from(JSON.stringify({ executor, module: { file, bytes: bytes.length, sha256: sha(bytes) }, ...extra }));
+    const rWasm1 = mkReceipt('wasm', 'app.module.wasm', wasm1);
+    const rWasm2 = mkReceipt('wasm', 'app.module.wasm', wasm2, { note: 'swapped-longer-receipt' });
+    const rNat1 = mkReceipt('native', 'app.module.dylib', native1, { target: 'aarch64-apple-darwin' });
+    const rNat2 = mkReceipt('native', 'app.module.dylib', native2, { target: 'aarch64-apple-darwin', note: 'swapped' });
+    const set1 = new Map([
+      ['rust/wasm/app.module.wasm', wasm1], ['rust/wasm/app.module.json', rWasm1],
+      ['rust/native/aarch64-apple-darwin/app.module.dylib', native1], ['rust/native/aarch64-apple-darwin/app.module.json', rNat1],
+    ]);
+    const set2 = new Map([
+      ['rust/wasm/app.module.wasm', wasm2], ['rust/wasm/app.module.json', rWasm2],
+      ['rust/native/aarch64-apple-darwin/app.module.dylib', native2], ['rust/native/aarch64-apple-darwin/app.module.json', rNat2],
+    ]);
+    // Compile app.plan once via a dev build, then populate bake with rust1 + exact.json.
+    mkdirSync(resolve(dir, 'seed/rust/wasm'), { recursive: true });
+    writeFileSync(resolve(dir, 'seed/rust/wasm/app.module.wasm'), wasm1);
+    const seed = spawnSync(process.execPath, ['host/web-js/build.mjs', 'rust-stage', '--data', resolve(dir, 'seed'), '--out', bake, '--render', 'none'], { cwd: ROOT, env: { ...process.env, EXACT_APP_DIR: app }, encoding: 'utf8' });
+    expect(seed.status, seed.stdout + seed.stderr).toBe(0);
+    const planBytes = readFileSync(resolve(bake, 'app.plan'));
+    const writeSet = (rootDir, files) => { for (const [k, v] of files) { mkdirSync(dirname(resolve(rootDir, k)), { recursive: true }); writeFileSync(resolve(rootDir, k), v); } };
+    const meta = { id: 'test.imports', displayName: 'Link' };
+    const env1 = sealEnvelope({ ...webEnvelope(meta, planBytes, []), rust: rustCards(set1) }).bytes;
+    const env2 = sealEnvelope({ ...webEnvelope(meta, planBytes, []), rust: rustCards(set2) }).bytes;
+    writeSet(bake, set1);
+    writeFileSync(resolve(bake, 'exact.json'), env1);
+    const runProd = (out) => spawnSync(process.execPath, ['host/web-js/build.mjs', 'rust-stage', '--plan', resolve(bake, 'app.plan'), '--out', out, '--production', '--render', 'none'], { cwd: ROOT, env: { ...process.env, EXACT_APP_DIR: app, EXACT_UPDATE_TRUST: 'production' }, encoding: 'utf8' });
+
+    // Pre-staging receipt or module tampering and symlinks are refused without publishing.
+    writeFileSync(resolve(bake, 'rust/wasm/app.module.json'), rWasm2);
+    const badReceipt = runProd(resolve(dir, 'bad-receipt'));
+    expect(badReceipt.status).toBe(1);
+    expect(badReceipt.stderr).toContain('staged rust rust/wasm/app.module.json does not match exact.json');
+    expect(existsSync(resolve(dir, 'bad-receipt/index.html'))).toBe(false);
+    writeFileSync(resolve(bake, 'rust/wasm/app.module.json'), rWasm1);
+
+    writeFileSync(resolve(bake, 'rust/wasm/app.module.wasm'), wasm2);
+    const badWasm = runProd(resolve(dir, 'bad-wasm'));
+    expect(badWasm.status).toBe(1);
+    expect(badWasm.stderr).toContain('staged rust rust/wasm/app.module.wasm does not match exact.json');
+    expect(existsSync(resolve(dir, 'bad-wasm/index.html'))).toBe(false);
+    writeFileSync(resolve(bake, 'rust/wasm/app.module.wasm'), wasm1);
+
+    if (process.platform !== 'win32') {
+      rmSync(resolve(bake, 'rust/wasm/app.module.json'));
+      const outside = resolve(dir, 'outside.json');
+      writeFileSync(outside, rWasm1);
+      symlinkSync(outside, resolve(bake, 'rust/wasm/app.module.json'));
+      const sym = runProd(resolve(dir, 'bad-sym'));
+      expect(sym.status).toBe(1);
+      expect(existsSync(resolve(dir, 'bad-sym/index.html'))).toBe(false);
+      rmSync(resolve(bake, 'rust/wasm/app.module.json'));
+      writeFileSync(resolve(bake, 'rust/wasm/app.module.json'), rWasm1);
+    }
+
+    // Post-staging swap of rust receipt, rust wasm, native artifact, and exact.json cannot reach linking or dist.
+    const swapDir = resolve(dir, 'swap');
+    writeSet(swapDir, set2);
+    writeFileSync(resolve(swapDir, 'exact.json'), env2);
+    const toctou = `
+      import { mock } from 'bun:test';
+      import { readFileSync, writeFileSync } from 'node:fs';
+      const modPath = ${JSON.stringify(resolve(ROOT, 'host/web-js/module.mjs'))};
+      const actual = await import(modPath), orig = actual.stageBakePlans;
+      mock.module(modPath, () => ({ ...actual, stageBakePlans(...args) {
+        const res = orig(...args);
+        for (const f of ['exact.json', 'rust/wasm/app.module.json', 'rust/wasm/app.module.wasm', 'rust/native/aarch64-apple-darwin/app.module.json', 'rust/native/aarch64-apple-darwin/app.module.dylib'])
+          writeFileSync(${JSON.stringify(bake)} + '/' + f, readFileSync(${JSON.stringify(swapDir)} + '/' + f));
+        return res;
+      } }));
+      process.argv = [process.execPath, ${JSON.stringify(resolve(ROOT, 'host/web-js/build.mjs'))}, 'rust-stage', '--plan', ${JSON.stringify(resolve(bake, 'app.plan'))}, '--out', ${JSON.stringify(dist)}, '--production', '--render', 'none'];
+      await import(${JSON.stringify(resolve(ROOT, 'host/web-js/build.mjs'))});
+    `;
+    const ok = spawnSync(process.execPath, ['-e', toctou], { cwd: ROOT, env: { ...process.env, EXACT_APP_DIR: app, EXACT_UPDATE_TRUST: 'production' }, encoding: 'utf8' });
+    expect(ok.status, ok.stdout + ok.stderr).toBe(0);
+    // Linked entry reflects staged wasm1 (clock/epoch import), not swapped wasm2 (entropy only).
+    expect(readFileSync(resolve(dist, builtFile(dist, 'app.js')), 'utf8')).toContain('epochAtZero');
+    const shippedEnv = JSON.parse(readFileSync(resolve(dist, 'exact.json'), 'utf8'));
+    for (const [rel, expected] of set1) {
+      const published = readFileSync(resolve(dist, rel));
+      expect(published.equals(expected)).toBe(true);
+    }
+    expect(shippedEnv.rust.wasm.receipt.bytes).toBe(rWasm1.length);
+    expect(shippedEnv.rust.wasm.receipt.sha256).toBe(sha(rWasm1));
+    expect(shippedEnv.rust.wasm.module.bytes).toBe(wasm1.length);
+    expect(shippedEnv.rust.wasm.module.sha256).toBe(sha(wasm1));
+    expect(shippedEnv.rust.native.module.bytes).toBe(native1.length);
+    expect(shippedEnv.rust.native.module.sha256).toBe(sha(native1));
+    expect(readFileSync(resolve(bake, 'rust/wasm/app.module.json')).equals(rWasm2)).toBe(true);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+}, 120_000);
+
 test('rust-host.js wires closed 4-import table across initial load, memory.grow, tainting, overlay refusal and trap recovery, and rust-data.js alone refuses a module that imports any of it', async () => {
   const dir = mkdtempSync(resolve(tmpdir(), 'exact-rust-data-imports-'));
   const prevEntropy = globalThis.__exactAmbientEntropy;
@@ -361,9 +468,9 @@ test('host/web/rust-glue.js wires closed 4-import table and refuses overlay ambi
   };
   const callReq = req(3, 'valid');
   const replyLen = runtime.call(id, 0, write(callReq));
-  expect(replyLen).toBe(37);
+  expect(replyLen).toBe(51);
   expect(runtime.read(id, 1024, replyLen)).toBe(0);
-  expect(new DataView(mem.buffer, 1024, replyLen).getFloat64(29, true)).toBe(1250);
+  expect(new DataView(mem.buffer, 1024, replyLen).getFloat64(43, true)).toBe(1250);
 
   // Overlay op 5 calling exact_clock.now fails (returns 0xffffffff).
   const overlayReq = req(5, 'valid');

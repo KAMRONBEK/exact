@@ -10,7 +10,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { encodePng } from './png.mjs';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
-import { failureMark, backendFetchPrefixes, churnLines, disabledExpectation, focusedExpectation, layoutExpectation, nativeFetchOrigins, NO_FAILURES, perfExpectation, pickHint, testMutationClock, refusalExpectation, refuseDisabled, reloadWeb, runTests, serverRequest, testScope, textExpectation, treeExpectation, unarranged } from './agent-test.mjs';
+import { failureMark, backendFetchPrefixes, churnLines, disabledExpectation, focusedExpectation, nativeFetchOrigins, NO_FAILURES, perfExpectation, pickHint, testMutationClock, refusalExpectation, refuseDisabled, reloadWeb, runTests, serverRequest, testScope, textExpectation, treeExpectation, unarranged } from './agent-test.mjs';
 import { axFindings } from './agent-ax.mjs';
 import { cargoEnvironment } from './cargo-check.mjs';
 import { withEpoch } from './agent-launch.mjs';
@@ -18,6 +18,7 @@ import { serveBuildTree } from '../host/web/serve.mjs';
 import { sitePages } from '../host/web-js/render.mjs';
 import { fileURLToPath } from 'node:url';
 import { engineTests } from './coverage.mjs';
+mkdirSync(resolve(import.meta.dir, '../target'), { recursive: true });
 
 const engineTest = await engineTests();
 // A fixture's build can fail before the `try` that removes its directory.
@@ -302,7 +303,7 @@ test "unrelated fault preserves the rendered answer"
   } finally { await new Promise(resolve => server.close(resolve)); }
 }, 180_000);
 
-test.each(['declared', 'promise'])('%s rendered sources use HTTP fixtures at launch and reload', async kind => {
+test.each(['declared', 'declared-unnormalized', 'promise'])('%s rendered sources use HTTP fixtures at launch and reload', async kind => {
   const root = fileURLToPath(new URL('..', import.meta.url)), dir = scratch('exact-rendered-fixture-');
   const dist = join(dir, 'dist'), file = join(dir, 'app.test.contract');
   let requests = 0;
@@ -311,15 +312,17 @@ test.each(['declared', 'promise'])('%s rendered sources use HTTP fixtures at lau
     else serveBuildTree(dist, req, res);
   });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
-  const origin = `http://127.0.0.1:${server.address().port}`, url = `${origin}/greeting/hello%20world`;
+  const port = server.address().port, origin = `http://127.0.0.1:${port}`;
+  const declaredOrigin = kind === 'declared-unnormalized' ? `http://LOCALHOST:${port}` : origin;
+  const url = `${kind === 'declared-unnormalized' ? `http://localhost:${port}` : origin}/greeting/hello%20world`;
   try {
     writeFileSync(join(dir, 'app.json'), JSON.stringify({ name: 'Rendered Fixture', app: {id: 'test.rendered-fixture', name: 'Rendered Fixture'}, host: {web: {}}, rust: false }));
     writeFileSync(join(dir, 'app.contract'), `routes nav
   home "/" render=build
 shape Greeting
   text: string
-${kind === 'declared' ? `source greeting(name: string) as shape Greeting
-  url "${origin}/greeting/{name}"
+${kind.startsWith('declared') ? `source greeting(name: string) as shape Greeting
+  url "${declaredOrigin}${kind === 'declared-unnormalized' ? '/v1/..' : ''}/greeting/{name}"
 ` : ''}component Rest
   resource greeting = greeting("hello world") as shape Greeting
   view
@@ -337,7 +340,9 @@ export function answer() { return Promise.resolve().then(() => fetch('${url}')).
     const build = Bun.spawn([process.execPath, 'host/web-js/build.mjs', 'rendered-fixture', '--out', dist, '--render', 'js'], {cwd: root, env: {...process.env, EXACT_APP_DIR: dir}, stdout: 'pipe', stderr: 'pipe'});
     const [status, stdout, stderr] = await Promise.all([build.exited, new Response(build.stdout).text(), new Response(build.stderr).text()]);
     expect(status, stdout + stderr).toBe(0);
-    expect(readFileSync(join(dist, 'index.html'), 'utf8')).toContain('Live greeting');
+    const html = readFileSync(join(dist, 'index.html'), 'utf8');
+    expect(html).toContain('Live greeting');
+    expect(html).toContain(url);
     expect(requests).toBe(1);
     const result = await runTests({host: 'web', app: dir, file, webDist: dist, url: `${origin}/`, env: {XDG_CACHE_HOME: join(dir, 'cache')}});
     expect(result.results.map(t => t.failures)).toEqual([[]]);
@@ -561,30 +566,6 @@ test('expect focused reads the node every host\'s tree marks focused, and names 
   expect(focusedExpectation(tree, 'gone').message).toBe('expected "gone" focused, no view carries that testId');
   expect(focusedExpectation([tree[0], { ...tree[3], focused: true }], 'picker').message).toBe('expected "picker" focused, View#4 has it');
   expect(focusedExpectation([tree[0]], 'picker').message).toBe('expected "picker" focused, nothing has the focus');
-});
-
-test('expect layout bounds the width or height `layout <target>` prints, and says the size it found', async () => {
-  const tree = [{ id: 2, type: 'Image', props: { testId: 'status-mark' } }, { id: 6, type: 'Image', props: { testId: 'fixed-mark' } }, { id: 7, type: 'Text', props: { testId: 'tagline' }, unshown: why }];
-  const boxes = { 2: { x: 0, y: 0, w: 420, h: 309.778 }, 6: { x: 0, y: 0, w: 47, h: 19 } }, asked = [];
-  const s = { layout: async (id) => { asked.push(id); return { node: { space: boxes[id] ? { viewport: boxes[id] } : id === 8 ? { unavailable: 'native swipe action is not revealed' } : {} } }; } };
-  const step = (target, dimension, comparison, value) => layoutExpectation(s, tree, { target, dimension, comparison, value });
-  expect(await step('fixed-mark', 'height', 'at-most', 24)).toBeNull();
-  expect(await step('fixed-mark', 'width', 'at-least', 47)).toBeNull();
-  expect(await step('fixed-mark', 'height', 'equal', 19)).toBeNull();
-  expect(await step('status-mark', 'height', 'equal', 309.78)).toBeNull(); // the two decimals a layout reply carries
-  expect((await step('status-mark', 'height', 'at-most', 24)).message).toBe('height of "status-mark" is 309.78, expected <= 24 (its box is 420×309.78)');
-  expect((await step('status-mark', 'width', 'equal', 47)).message).toBe('width of "status-mark" is 420, expected 47 (its box is 420×309.78)');
-  expect((await step('fixed-mark', 'width', 'at-least', 64)).message).toBe('width of "fixed-mark" is 47, expected >= 64 (its box is 47×19)');
-  expect(asked).toEqual([6, 6, 6, 2, 2, 2, 6]);
-  expect((await step('gone', 'height', 'at-most', 24)).message).toBe('height of "gone" is absent (no view carries that testId)');
-  expect(await step('tagline', 'height', 'at-most', 24)).toEqual({ message: `testId "tagline" is in the tree, but ${why}`, unshown: true });
-  const relative = { target: 'status-mark', dimension: 'centerY', comparison: 'equal',
-    value: { target: 'fixed-mark', dimension: 'bottom' }, tolerance: 136 };
-  expect(await layoutExpectation(s, tree, relative)).toBeNull();
-  expect((await layoutExpectation(s, tree, { ...relative, tolerance: 135 })).message).toContain('bottom of "fixed-mark" (19) within 135 pt');
-  const boxless = (id) => layoutExpectation(s, [{ id, type: 'View', props: { testId: 'boxless' } }], { target: 'boxless', dimension: 'width', comparison: 'at-most', value: 1 });
-  expect((await boxless(8)).message).toBe('width of "boxless" is unknown: native swipe action is not revealed');
-  expect((await boxless(9)).message).toBe('width of "boxless" is unknown: the host reports no box for it');
 });
 
 // LLP 1116.010 D3 (chat-rooms and password-generator, round 12): a disabled control is asserted, and pressing one fails the step.
@@ -1227,7 +1208,20 @@ test('expect perf reads a resource\'s asks and a component\'s or a view\'s work'
   // A read past `perf`'s bounds (LLP 1079 D2) lists some sites only: asks still count, a count over its sites is refused.
   measured.whole = { ...measured.whole, truncated: true, walked: 513 };
   expect([at('query', 'channelList', '==', 6), at('built', 'member-sheet', '==', 5)]).toEqual([null, null]);
-  expect(at('built', 'Rail', '==', 3)).toBe('`expect perf built "Rail"` cannot be counted: the `perf` block at line 3 read the whole page past a `perf` read\'s bounds (500 sites, 20000 views; 513 walked), which leaves sites out; name the `testId` of a view that holds fewer');
+  expect(at('built', 'Rail', '==', 3)).toBe('`expect perf built "Rail"` cannot be counted: the `perf` block at line 3 read the whole page, which was partial (513 walked), so sites are left out; name the `testId` of a view that holds fewer');
+  // The refusal names the bound the block's reads reached; a walk that stopped leaves every site with work listed.
+  measured.whole.bounds = { sites: 499, views: false, unknown: false, gaps: false };
+  expect(at('built', 'Rail', '==', 3)).toContain('read the whole page, which listed 500 sites, a read\'s most, so sites are left out');
+  measured.whole.bounds = { sites: null, views: true, unknown: false, gaps: false };
+  expect(at('built', 'Rail', '==', 3)).toBeNull();
+  delete measured.whole.bounds;
+  // A view's read whose walk stopped can miss a portaled or moved site past it: refused, where the page's counts.
+  measured.under.set('member-sheet', { ...measured.under.get('member-sheet'), target: 'member-sheet', truncated: true, walked: 20000 });
+  expect(at('built', 'member-sheet', '==', 5)).toContain('read that view, which walked 20000 views, a read\'s most, so sites may be left out');
+  measured.under.set('gone-panel', { sites: [], removed: true, truncated: false, walked: 12 });
+  expect(at('built', 'gone-panel', '==', 0)).toBe('`expect perf built "gone-panel"` cannot be counted: "gone-panel" left the screen during the `perf` block at line 3');
+  measured.under.set('gone-big', { sites: [], removed: true, truncated: true, walked: 600 });
+  expect(at('built', 'gone-big', '==', 0)).toContain('600 walked');
 });
 
 test('a test scoped on macos runs under the mac alias and the sample host too', () => {

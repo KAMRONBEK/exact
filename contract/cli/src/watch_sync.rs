@@ -63,6 +63,15 @@ pub fn plans(sync: &WatchSync, phone: &Plan, watch: &Plan) -> Result<(), String>
         slots.push(w);
     }
     for action in watch.actions.iter() {
+        for w in action.writes.iter() {
+            let v = watch.write(w).slot.0 as usize;
+            if slots.contains(&v) {
+                return Err(format!(
+                    "watch.sync.state `{}` is phone-owned; remove the watch assignment or forget",
+                    watch.str(watch.slots[v].name)
+                ));
+            }
+        }
         let code = watch.code(action.body);
         let mut r = exact_plan::bytes::Reader::new(watch.read_code(code).0);
         while !r.is_empty() {
@@ -128,6 +137,12 @@ mod tests {
             &sync,
             &phone,
             &plan("false", "  action toggle\n    liked = !liked\n")
+        )
+        .is_err());
+        assert!(plans(
+            &sync,
+            &phone,
+            &plan("false", "  action reset\n    forget liked\n")
         )
         .is_err());
         let missing = crate::compile("component A\n  view\n    text \"hi\"\n").unwrap();

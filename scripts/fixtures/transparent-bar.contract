@@ -1,7 +1,10 @@
 // A route whose scroller opens with a full-bleed picture, under a
 // transparent bar (`navigationBar="transparent"`): the content starts at
 // the top edge, under the bar, and the bar insets nothing of the scroller
-// (NavigationCollapseIOSTests).
+// (NavigationCollapseIOSTests). The hero captures the band it lies under,
+// the bar's included, and its control stands below the bar by that capture
+// (LLP 1123 D5, D9; LocalInsetsIOSTests): a box that read its own top while
+// placed by it would settle part way in.
 routes nav
   home "/"
 
@@ -13,8 +16,8 @@ component TransparentBar
           header testId="header-home" display="flex" align-items="center" padding="8px 16px"
             text "Product" role="heading" aria-level=2
           scroll testId="home-scroll" flex=1 min-height=0 overflow-x="hidden"
-            view testId="hero" height=320 position="relative" background-color="-exact-fill"
-              text "Hero control" testId="hero-control" position="absolute" top="var(--exact-safe-area-inset-top)"
+            view testId="hero" height=320 position="relative" background-color="-exact-fill" --hero-band="var(--exact-safe-area-inset-top)"
+              text "Hero control" testId="hero-control" position="absolute" top="var(--hero-band)"
               box testId="document-inset" position="absolute" top=0 width=1 height="env(safe-area-inset-top)"
             text "Below the picture" testId="home-top"
             column height=1600 width=300

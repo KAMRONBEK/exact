@@ -426,7 +426,7 @@ final class SplitMacTests: XCTestCase {
         let field = try XCTUnwrap(path[0].field)
         var heard: [String] = [], stop: UInt32?, outgoing: XCTestExpectation?
         let names = Dictionary(uniqueKeysWithValues: path.map { ($0.id, $0.props["testId"]!) })
-        p.onFocusEvent = { id, kind, target, related in
+        p.onFocusEvent = { id, kind, target, related, _ in
             heard.append("\(names[id] ?? "unexpected"):\(kind)")
             XCTAssertEqual(target, "field-b")
             XCTAssertNil(related)
@@ -587,9 +587,8 @@ final class SplitMacTests: XCTestCase {
         XCTAssertFalse(has("route-notes"))
         XCTAssertFalse(other.isHidden)
 
-        // The divider moves: the detail is laid out at its pane's new size.
-        columns.splitView.setPosition(columns.sidebarWidth + 400, ofDividerAt: columns.listDivider)
-        window.layoutIfNeeded()
+        // The divider moves by a person's drag: the detail is laid out at its pane's new size and the width holds across tabs.
+        try dragDivider(columns, at: columns.listDivider, by: 400 - columns.listColumnWidth)
         XCTAssertEqual(columns.listColumnWidth, 400, accuracy: 1)
         XCTAssertEqual(other.frame.size, pane.bounds.size)
         XCTAssertEqual(try node("half-c").frame.width, pane.bounds.width / 2, accuracy: 0.5)
@@ -774,7 +773,7 @@ final class SplitMacTests: XCTestCase {
         let divider = columns.splitView.dividerThickness
         func widths() -> [CGFloat] { [columns.sidebarWidth, columns.listColumnWidth, columns.detailWidth].map { $0.rounded() } }
         XCTAssertEqual(widths(), [144, 320, 1300 - 144 - 320 - divider])
-        // The detail gives first, down to the page's minimum.
+        // The detail gives first, down to detailMinimum (320).
         width(window, 900)
         XCTAssertEqual(widths(), [144, 320, 900 - 144 - 320 - divider])
         width(window, 144 + 320 + 320 + divider)

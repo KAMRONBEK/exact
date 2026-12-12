@@ -88,10 +88,7 @@ impl Painter {
                 ground: None,
             };
             // A list in its column's block lies at its frame in the column, as a detail in its pane
-            let at = match s.list_block {
-                true => (-f64::from(list.rect.0), -f64::from(list.rect.1)),
-                false => offset,
-            };
+            let at = (-f64::from(list.rect.0), -f64::from(list.rect.1));
             self.route_node(walk, id, ts, at, clip, Some(list));
             self.backend.fill(
                 &Shape::rect((pane.0 - DIVIDER, pane.1, DIVIDER, pane.3)),

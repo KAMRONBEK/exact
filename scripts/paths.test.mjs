@@ -1,7 +1,7 @@
 import { test } from 'bun:test';
 import assert from 'node:assert/strict';
 import { posix, win32 } from 'node:path';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, parse, relative, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
@@ -36,6 +36,42 @@ test('a written path from the filesystem root has one leading separator', () => 
   const result = spawnSync(process.execPath, ['-e', script], { cwd, encoding: 'utf8' });
   assert.equal(result.status, 0, result.stderr);
   assert.equal(result.stdout.trim(), resolve(cwd, 'tools'));
+});
+
+test('a direct build selects the checkout before sharing a fresh workspace (#3684)', () => {
+  const dir = realpathSync(mkdtempSync(resolve(tmpdir(), 'exact-first-lease-')));
+  const app = resolve(dir, 'app'), first = resolve(dir, 'first'), second = resolve(dir, 'second');
+  try {
+    for (const path of [app, first, second]) mkdirSync(path);
+    const release = paths.useShellCheckout(app, first);
+    try {
+      assert.throws(() => paths.useShellCheckout(app, second)(), /From the app, run `EXACT=/);
+      assert.equal(realpathSync(resolve(app, '.exact/checkout')), first);
+      const another = paths.useShellCheckout(app, first);
+      another();
+    } finally { release(); }
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('bootstrap replaces an indirect checkout link with the physical path (#3684)', () => {
+  const dir = realpathSync(mkdtempSync(resolve(tmpdir(), 'exact-indirect-checkout-')));
+  const app = resolve(dir, 'app'), first = resolve(dir, 'first'), second = resolve(dir, 'second');
+  const alias = resolve(dir, 'current'), link = resolve(app, '.exact/checkout');
+  const type = process.platform === 'win32' ? 'junction' : 'dir';
+  try {
+    for (const path of [dirname(link), first, second]) mkdirSync(path, { recursive: true });
+    symlinkSync(first, alias, type);
+    symlinkSync(alias, link, type);
+    assert.throws(() => paths.useShellCheckout(app, first)(), /must point directly/);
+    paths.selectCheckout(app, alias);
+    const release = paths.useShellCheckout(app, first);
+    try {
+      rmSync(alias);
+      symlinkSync(second, alias, type);
+      assert.equal(realpathSync(link), first);
+      assert.equal(readlinkSync(link), first);
+    } finally { release(); }
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
 test('the process command recovers the invoked checkout entry on each platform', () => {
@@ -104,4 +140,72 @@ test('a missing pinned browser names the Chrome installed here', () => {
   assert.equal(systemChrome({ environment: { PATH: dirname(onPath) }, platform: 'linux', executable: () => false }), undefined);
   assert.equal(systemChrome({ environment: {}, platform: 'darwin', executable: (path) => path.endsWith('/Chromium') }), '/Applications/Chromium.app/Contents/MacOS/Chromium');
   assert.equal(systemChrome({ environment: { PATH: resolve('/x') }, platform: 'win32', executable: () => true }), undefined);
+});
+
+test.skipIf(process.platform === 'win32')('physicalPath resolves POSIX paths with literal backslashes and returns null on loops or non-directories', () => {
+  const dir = realpathSync(mkdtempSync(resolve(tmpdir(), 'exact-phys-')));
+  try {
+    mkdirSync(resolve(dir, 'real/nested'), { recursive: true });
+    mkdirSync(resolve(dir, 'dir\\literal'), { recursive: true });
+    writeFileSync(resolve(dir, 'real/notes.contract'), '');
+    writeFileSync(resolve(dir, 'dir\\literal/file.txt'), '');
+    symlinkSync(resolve(dir, 'real/nested'), resolve(dir, 'link\\dir'));
+    symlinkSync(resolve(dir, 'loop-b'), resolve(dir, 'loop-a'));
+    symlinkSync(resolve(dir, 'loop-a'), resolve(dir, 'loop-b'));
+    symlinkSync('real/notes.contract/', resolve(dir, 'file-dir-link'));
+    assert.equal(paths.physicalPath(`${dir}/link\\dir/../notes.contract`), resolve(dir, 'real/notes.contract'));
+    assert.equal(paths.physicalPath(`${dir}/dir\\literal/file.txt`), resolve(dir, 'dir\\literal/file.txt'));
+    assert.equal(paths.physicalPath(`${dir}/loop-a`), null);
+    assert.equal(paths.physicalPath(`${dir}/file-dir-link`), null);
+    assert.equal(paths.physicalPath(`${dir}/real/notes.contract/..`), null);
+    assert.equal(paths.physicalPath(''), null);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('checkout Git lookups ignore ambient repository-selection env while keeping Git config controls (#3152)', async () => {
+  const { checkoutLine, commitMismatchWarning } = await import('./app-cli.mjs');
+  const parent = realpathSync(mkdtempSync(resolve(tmpdir(), 'exact-git-iso-')));
+  const checkoutRepo = resolve(parent, 'checkout'), appRepo = resolve(parent, 'app');
+  const initRepo = (dir, msg) => {
+    mkdirSync(dir, { recursive: true });
+    const run = (...args) => {
+      const r = spawnSync('git', ['-C', dir, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', '-c', 'commit.gpgsign=false', ...args], { encoding: 'utf8' });
+      assert.equal(r.status, 0, r.stderr);
+      return r.stdout.trim();
+    };
+    run('init', '-q');
+    run('commit', '--allow-empty', '-qm', msg);
+    return run('rev-parse', 'HEAD');
+  };
+  const saved = Object.fromEntries(
+    ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_COMMON_DIR', 'GIT_OBJECT_DIRECTORY', 'GIT_CONFIG_PARAMETERS'].map(k => [k, process.env[k]]),
+  );
+  try {
+    const checkoutSha = initRepo(checkoutRepo, 'checkout');
+    const appSha = initRepo(appRepo, 'app');
+    assert.notEqual(checkoutSha, appSha);
+    process.env.GIT_DIR = resolve(appRepo, '.git');
+    process.env.GIT_WORK_TREE = appRepo;
+    process.env.GIT_COMMON_DIR = resolve(appRepo, '.git');
+    process.env.GIT_OBJECT_DIRECTORY = resolve(appRepo, '.git/objects');
+    process.env.GIT_CONFIG_PARAMETERS = "'core.abbrev=9'";
+
+    const cleaned = paths.checkoutGitEnv(process.env);
+    assert.equal(cleaned.GIT_DIR, undefined);
+    assert.equal(cleaned.GIT_WORK_TREE, undefined);
+    assert.equal(cleaned.GIT_COMMON_DIR, undefined);
+    assert.equal(cleaned.GIT_OBJECT_DIRECTORY, undefined);
+    assert.equal(cleaned.GIT_CONFIG_PARAMETERS, "'core.abbrev=9'");
+
+    assert.equal(paths.checkoutHead(checkoutRepo), checkoutSha);
+    assert.equal(checkoutLine(checkoutRepo), `Exact checkout: ${checkoutRepo} at ${checkoutSha.slice(0, 9)}`);
+    assert.equal(commitMismatchWarning(checkoutSha, checkoutRepo), null);
+    assert.match(commitMismatchWarning(appSha, checkoutRepo) ?? '', new RegExp(`at ${checkoutSha.slice(0, 9)}`));
+  } finally {
+    for (const [k, v] of Object.entries(saved)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+    rmSync(parent, { recursive: true, force: true });
+  }
 });

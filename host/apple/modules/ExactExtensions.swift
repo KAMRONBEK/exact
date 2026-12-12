@@ -137,6 +137,22 @@ open class ExactExtensionAdapter {
         ask(status, [:], answer: probe.send)
     }
 
+    /// Non-prompting permission states accepted by preflight admission, including
+    /// package-specific access values such as Contacts' `full` and Calendar's `write-only`.
+    private static let admittedStatuses: Set<String> = [
+        "granted", "denied", "limited", "full", "write-only", "restricted",
+    ]
+
+    private static func statusField(_ answer: [String: Any], path: String) -> String? {
+        if !path.contains(".") { return answer[path] as? String }
+        var cur: Any = answer
+        for part in path.split(separator: ".") {
+            guard let dict = cur as? [String: Any], let next = dict[String(part)] else { return nil }
+            cur = next
+        }
+        return cur as? String
+    }
+
     private func finishAdmit(_ ticket: UInt64, answer: [String: Any]?) {
         precondition(Thread.isMainThread)
         guard let entry = pendingAdmits.removeValue(forKey: ticket) else { return }
@@ -144,7 +160,9 @@ open class ExactExtensionAdapter {
         if let registration = entry.registration, !registrations.contains(registration) {
             return entry.reply.send(["error": "AbortError", "message": "registration closed"])
         }
-        guard answer[entry.field] as? String != "prompt" else {
+        guard answer["error"] == nil,
+              let state = Self.statusField(answer, path: entry.field),
+              Self.admittedStatuses.contains(state) else {
             return entry.reply.send(["error": entry.denied, "message": "person-required"])
         }
         later(entry.name, entry.args, preferred: entry.preferred, origin: entry.origin,
@@ -662,6 +680,7 @@ extension ExactExtensions {
             file: { [weak module] path in module.flatMap { file(path, $0) } },
             directory: { [weak module] path in module.flatMap { directory(path, $0) } },
             replaceDirectory: { [weak module] path in module.flatMap { replaceDirectory(path, $0) } },
+            asset: { [weak module] path in module?.resolveAsset(path, strict: true) },
             audioSession: ExactAudioSession(defersActivation: AudioClaims.defersActivation) { [weak m] mode, options, background, events in
                 m?.hatches.flatMap { AudioClaims.claim($0, mode: mode, options: options, background: background, events: events) }
             },

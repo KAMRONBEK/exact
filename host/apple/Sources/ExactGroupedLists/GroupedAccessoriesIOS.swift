@@ -67,7 +67,7 @@ extension GroupedListHost {
             list.slots = slots
         }
         var covers = wanted.filter { covered[$0.key] != $0.value }.map { ($0.key, Optional($0.value)) }
-        covers += covered.keys.filter { wanted[$0] == nil && presenter.views[$0] != nil }.map { ($0, nil) }
+        covers += covered.keys.filter { wanted[$0] == nil && presenter.views[$0] != nil && presenter.navigation.covers[$0] == nil }.map { ($0, nil) }
         covered = wanted
         if !covers.isEmpty { session.apply(session.runtime.covers(covers)) }
     }

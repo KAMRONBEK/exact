@@ -62,7 +62,7 @@ pub(super) struct Seen {
 pub(crate) enum Refusal {
     /// R1: it hears an event, or is a control or link.
     Pressable,
-    /// R2: `display` (the grouped separator's `[style*="display:none"]`).
+    /// R2: `display` (sets `data-exact-hidden` and is read inline by navigation.js).
     Display,
     /// R3: a custom property a selector or reader finds in the inline text.
     CustomProperty,
@@ -206,7 +206,8 @@ impl Em<'_> {
         let svg =
             exact_kernel::NodeType::from_wire(self.plan.node(exact_plan::NodesId(i)).node_type)
                 .is_none_or(|t| t == exact_kernel::NodeType::Svg || t.is_svg_element());
-        (svg || self.is_motion_node(i) || self.in_symbol(i)).then_some(Refusal::SidePath)
+        (svg || self.is_motion_node(i) || self.use_scope(i) == crate::svg_use::Scope::Symbol)
+            .then_some(Refusal::SidePath)
     }
 
     /// After node `i`'s binding loop: its style rows `seen` become one `Pc`

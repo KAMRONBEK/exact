@@ -14,9 +14,12 @@ impl<D: DataSource> Presenter<D> {
         let rows: Vec<_> = (shown.plan.rows().zip(shown.targets))
             .map(|(row, target)| {
                 let (x, y, w, h) = target.rect;
+                let visible = shown.clip.is_none_or(|clip| {
+                    crate::presenter::access::intersect(target.rect, clip).is_some()
+                });
                 serde_json::json!({"id": row.node, "title": row.title, "enabled": row.enabled,
                     "destructive": row.destructive, "cancel": row.cancel,
-                    "x": r2(x), "y": r2(y), "w": r2(w), "h": r2(h)})
+                    "x": r2(x), "y": r2(y), "w": r2(w), "h": r2(h), "visible": visible})
             })
             .collect();
         let (title, message) = match shown.plan {
@@ -35,6 +38,7 @@ impl<D: DataSource> Presenter<D> {
         };
         serde_json::json!({
             "serial": shown.serial,
+            "revision": shown.revision,
             "kind": match shown.kind { SurfaceKind::Alert => "alert", SurfaceKind::Menu => "menu" },
             "node": shown.node, "title": title, "message": message,
             "w": r2(shown.size.0), "h": r2(shown.size.1), "rows": rows, "headers": headers,

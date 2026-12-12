@@ -65,8 +65,6 @@ impl<D: DataSource> Host<D> {
 #[derive(Clone, Default)]
 pub(crate) struct LaunchLayout {
     pub flat_nodes: bool,
-    /// Stage 5's owner layout (LLP 1123, "stage 5, the switch"), on from the first layout.
-    pub owner_layout: bool,
     /// The host marks the person's acts, so the session keeps D6's budget of geometry corrections
     /// from its boot (LLP 1123 D6, `Runner::mark_inputs`).
     pub mark_inputs: bool,
@@ -84,12 +82,12 @@ pub(crate) struct LaunchGeometry {
     pub insets: Option<[f32; 4]>,
     pub screen: Option<(f32, f32)>,
     pub regions: Option<[[f32; 4]; 5]>,
+    pub titlebar_area: Option<exact_kernel::Rect>,
     pub fold: Option<(exact_runner::Fold, Vec<exact_kernel::Rect>)>,
 }
 impl LaunchLayout {
     pub const NONE: Self = Self {
         flat_nodes: false,
-        owner_layout: false,
         mark_inputs: false,
         root_font_size: None,
         display_scale: None,
@@ -98,6 +96,7 @@ impl LaunchLayout {
             insets: None,
             screen: None,
             regions: None,
+            titlebar_area: None,
             fold: None,
         },
     };
@@ -105,10 +104,23 @@ impl LaunchLayout {
         self.geometry = LaunchGeometry::default();
     }
 
+    /// The runner's initial viewport given the layout viewport: the window's
+    /// span supplies the width when one is known, matching `Host::read_size`.
+    pub fn runner_viewport(
+        &self,
+        viewport: exact_runner::Viewport,
+    ) -> Result<exact_runner::Viewport, HostError> {
+        viewport.validate().map_err(HostError::Runner)?;
+        Ok(match self.geometry.screen {
+            Some((w, _)) if w > 0.0 => exact_runner::Viewport {
+                width: f64::from(w),
+                ..viewport
+            },
+            _ => viewport,
+        })
+    }
+
     pub fn prepare(&self, kernel: &mut Kernel) -> Result<(), HostError> {
-        if self.owner_layout {
-            kernel.set_owner_layout(true);
-        }
         if let Some(size) = self.root_font_size {
             kernel
                 .set_root_font_size(size)
@@ -120,13 +132,18 @@ impl LaunchLayout {
                 .map_err(|e| HostError::Runner(RunnerError::Kernel(e)))?;
         }
         let geometry = &self.geometry;
-        if geometry.insets.is_some() || geometry.screen.is_some() || geometry.regions.is_some() {
+        if geometry.insets.is_some()
+            || geometry.screen.is_some()
+            || geometry.regions.is_some()
+            || geometry.titlebar_area.is_some()
+        {
             let [top, right, bottom, left] = geometry.insets.unwrap_or_default();
             let env = kernel
                 .env()
                 .with_insets(top, right, bottom, left)
                 .with_screen(geometry.screen)
-                .with_regions(geometry.regions);
+                .with_regions(geometry.regions)
+                .with_titlebar_area(geometry.titlebar_area);
             kernel
                 .set_env(env)
                 .map_err(|e| HostError::Runner(RunnerError::Kernel(e)))?;

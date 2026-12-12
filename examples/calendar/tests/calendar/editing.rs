@@ -16,21 +16,51 @@ fn calendar_artwork_and_controls_clear_the_screen_insets_once() {
         .unwrap()
         .parent
         .unwrap();
+    // The route's owner block and band, as its host reports them (LLP 1123 D2)
+    let fill = |w, h| exact_kernel::HostBlock {
+        tactic: Default::default(),
+        width: exact_kernel::BlockAxis::Fill(w),
+        height: exact_kernel::BlockAxis::Fill(h),
+    };
     app.runner
         .kernel_mut()
-        .set_host_cover(
-            route,
-            Some(exact_kernel::HostCover::Edges([62.0, 0.0, 34.0, 0.0])),
-        )
+        .set_host_block(route, Some(fill(402.0, 874.0)))
+        .unwrap();
+    app.runner
+        .kernel_mut()
+        .set_owner_band(route, Some([62.0, 0.0, 34.0, 0.0]), &[])
         .unwrap();
     app.layout();
     assert_eq!(app.frame("calendar-header").y, 62.0);
     let add = app.frame("new-item");
     assert_eq!(add.y + add.height, 874.0 - 34.0 - 24.0);
+    assert_eq!(add.x + add.width, 402.0 - 20.0);
+    // Side bands, as on an unfolded Duo or a sideways phone, inset the foreground and FAB once while keeping the wallpaper edge to edge
+    app.runner
+        .kernel_mut()
+        .set_owner_band(route, Some([62.0, 84.0, 34.0, 20.0]), &[])
+        .unwrap();
+    app.layout();
+    assert_eq!(app.frame("calendar-header").x, 20.0);
+    assert_eq!(
+        app.frame("calendar-header").x + app.frame("calendar-header").width,
+        402.0 - 84.0
+    );
+    let add = app.frame("new-item");
+    assert_eq!(add.x + add.width, 402.0 - 84.0 - 20.0);
+    app.runner
+        .kernel_mut()
+        .set_owner_band(route, Some([62.0, 0.0, 34.0, 0.0]), &[])
+        .unwrap();
+    app.layout();
     app.press("theme-button");
     app.press("theme-1");
     app.finish_motion();
     assert_eq!(app.frame("theme-wallpaper").y, 0.0);
+    app.runner
+        .kernel_mut()
+        .set_host_block(route, Some(fill(1180.0, 800.0)))
+        .unwrap();
     app.resize(1180.0, 800.0);
     assert_eq!(app.frame("calendar-header").y, 62.0);
     assert_eq!(app.frame("inspector").y, 0.0);

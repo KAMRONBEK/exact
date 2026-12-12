@@ -1372,3 +1372,120 @@ fn exact_dev_delivers_all_refusals_on_a_nonblocking_stderr_pipe() {
         nonblocking_output::Stream::Stderr,
     );
 }
+
+#[test]
+fn resident_wasm_compiler_refuses_listed_input_and_keeps_previous_plan() {
+    let dir = super::TestDir::new("exact-dev-listed-refusal");
+    let pkg = dir.join("node_modules/@scratch/listed");
+    std::fs::create_dir_all(&pkg).unwrap();
+    std::fs::write(
+        pkg.join("package.json"),
+        r#"{"name":"@scratch/listed","version":"1.0.0","exports":{".":"./exact.json"}}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("app.json"),
+        r#"{"app":{"id":"com.example.devlisted","name":"DevListed"}}"#,
+    )
+    .unwrap();
+    let src = dir.join("app.contract");
+    let out = dir.join("app.plan");
+    let receipt = dir.join("bake.json");
+    std::fs::write(
+        &src,
+        "use peek from \"@scratch/listed\"\ncomponent App\n  resource r = peek() as shape string\n  view\n    text r\n",
+    )
+    .unwrap();
+    std::fs::write(
+        &receipt,
+        r#"{"trust":"development","compat":{"inputs":{"app":"com.example.devlisted","platform":"web"}},"graph":{"artifacts":[{"name":"app.plan","requires":{}}]}}"#,
+    )
+    .unwrap();
+
+    // 1. Scalar `"origin": "input"` builds cleanly and writes app.plan + bake.json.
+    std::fs::write(
+        pkg.join("exact.json"),
+        r#"{"kind":"interface","name":"@scratch/listed","names":[{"source":"peek","answers":"string","origin":"input"}]}"#,
+    )
+    .unwrap();
+    let first = std::process::Command::new(env!("CARGO_BIN_EXE_exact-dev"))
+        .args([src.to_str().unwrap(), out.to_str().unwrap(), "--once"])
+        .env("EXACT_DEV_BAKE", &receipt)
+        .env_remove("EXACT_BAKE_SNAPSHOT")
+        .output()
+        .unwrap();
+    assert!(
+        first.status.success(),
+        "scalar origin should build:\n{}",
+        String::from_utf8_lossy(&first.stderr)
+    );
+    let prev_plan = std::fs::read(&out).unwrap();
+    let prev_receipt = std::fs::read_to_string(&receipt).unwrap();
+
+    // 2. Editing to listed `"origin": {"input": ["window"]}` is refused with web-listed-input,
+    //    leaving app.plan and bake.json unchanged so the previous plan stays active.
+    std::fs::write(
+        pkg.join("exact.json"),
+        r#"{"kind":"interface","name":"@scratch/listed","names":[{"source":"peek","answers":"string","origin":{"input":["window"]}}]}"#,
+    )
+    .unwrap();
+    let refused = std::process::Command::new(env!("CARGO_BIN_EXE_exact-dev"))
+        .args([src.to_str().unwrap(), out.to_str().unwrap(), "--once"])
+        .env("EXACT_DEV_BAKE", &receipt)
+        .env_remove("EXACT_BAKE_SNAPSHOT")
+        .output()
+        .unwrap();
+    assert!(
+        !refused.status.success(),
+        "resident wasm compiler must refuse listed input"
+    );
+    let stderr = String::from_utf8_lossy(&refused.stderr);
+    assert!(
+        stderr.contains("web-listed-input") && stderr.contains("@scratch/listed.peek"),
+        "expected web-listed-input on stderr:\n{stderr}"
+    );
+    assert_eq!(
+        std::fs::read(&out).unwrap(),
+        prev_plan,
+        "previous app.plan must stay active"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&receipt).unwrap(),
+        prev_receipt,
+        "bake.json must not record requires.listedInput after refusal"
+    );
+
+    // 3. Standalone exact-dev without EXACT_DEV_BAKE still refuses listed input unless
+    //    EXACT_BAKE_SNAPSHOT=1 is set.
+    let standalone = std::process::Command::new(env!("CARGO_BIN_EXE_exact-dev"))
+        .args([src.to_str().unwrap(), out.to_str().unwrap(), "--once"])
+        .env_remove("EXACT_DEV_BAKE")
+        .env_remove("EXACT_BAKE_SNAPSHOT")
+        .output()
+        .unwrap();
+    assert!(
+        !standalone.status.success(),
+        "standalone exact-dev without EXACT_DEV_BAKE must refuse listed input"
+    );
+    let standalone_err = String::from_utf8_lossy(&standalone.stderr);
+    assert!(
+        standalone_err.contains("web-listed-input")
+            && standalone_err.contains("@scratch/listed.peek"),
+        "expected web-listed-input on stderr:\n{standalone_err}"
+    );
+    assert_eq!(std::fs::read(&out).unwrap(), prev_plan);
+
+    let snapshot = std::process::Command::new(env!("CARGO_BIN_EXE_exact-dev"))
+        .args([src.to_str().unwrap(), out.to_str().unwrap(), "--once"])
+        .env_remove("EXACT_DEV_BAKE")
+        .env("EXACT_BAKE_SNAPSHOT", "1")
+        .output()
+        .unwrap();
+    assert!(
+        snapshot.status.success(),
+        "snapshot exact-dev must admit listed input:\n{}",
+        String::from_utf8_lossy(&snapshot.stderr)
+    );
+}
+
+mod inputs;

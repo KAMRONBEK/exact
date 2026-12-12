@@ -52,10 +52,9 @@ impl Default for State {
 
 impl<D: DataSource> Presenter<D> {
     /// Whether the session currently needs Android's `WindowInsetsAnimation.Callback`
-    /// for resting samples: the root `main` hears `keyboardgeometrychange` or an
-    /// LLP 1123 owner follows the keys. (A drive holds the callback on its own from start.)
+    /// for resting samples: LLP 1123 owners always follow the keys.
     pub fn wants_keyboard_resting(&self) -> bool {
-        self.host.kernel().owner_layout() || self.keyboard_geometry_root().is_some()
+        true
     }
 
     pub(super) fn keyboard_geometry_root(&self) -> Option<ViewId> {
@@ -262,22 +261,23 @@ impl<D: DataSource> Presenter<D> {
 
     /// Android API 31+: a dedicated resting sample carrying `(window_token, generation)`
     /// queued FIFO behind `owner.window` and never dropped by `now == toldWindow`.
+    /// Returns whether layout, frame, or a dispatched event changed the presenter state.
     pub fn android_keyboard_resting(
         &mut self,
         window_token: u64,
         generation: u64,
         ime_bottom_pts: f32,
         seed_silent: bool,
-    ) {
+    ) -> bool {
         if !ime_bottom_pts.is_finite() || ime_bottom_pts < 0.0 {
-            return;
+            return false;
         }
         {
             let d11 = &self.window.d11;
             if window_token < d11.window_token
                 || (window_token == d11.window_token && generation < d11.android_gen)
             {
-                return;
+                return false;
             }
         }
         let overlap = self.overlap_for_ime_bottom(ime_bottom_pts);
@@ -290,8 +290,11 @@ impl<D: DataSource> Presenter<D> {
             d11.synthetic_overlap.is_some()
         };
         if synthetic_active {
-            return;
+            return false;
         }
+        let before_dirty = self.dirty;
+        let before_epoch = self.host.kernel().epoch();
+        let before_frame = self.window.frame;
         // Ensure D9 holds this generation's overlap before reconciling (even if `now == toldWindow`
         // skipped a window call or an animation finished at a changed inset).
         if let Some(w) = self.window.window.as_mut() {
@@ -313,6 +316,9 @@ impl<D: DataSource> Presenter<D> {
             seed_silent: silent,
         });
         self.reconcile_keyboard_geometry();
+        (self.dirty && !before_dirty)
+            || self.host.kernel().epoch() != before_epoch
+            || self.window.frame != before_frame
     }
 
     /// Snapshot for Android's `AgentDrive` `await keyboard [no] overlap` waiter check:
@@ -464,9 +470,9 @@ mod tests {
     }
 
     #[test]
-    fn wants_keyboard_resting_reflects_root_handler() {
+    fn wants_keyboard_resting_is_always_true_for_owners() {
         let p_without = boot_keyboard_app(false);
-        assert!(!p_without.wants_keyboard_resting());
+        assert!(p_without.wants_keyboard_resting());
         let p_with = boot_keyboard_app(true);
         assert!(p_with.wants_keyboard_resting());
     }

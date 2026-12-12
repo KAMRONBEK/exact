@@ -13,7 +13,6 @@ import { retainDevGeneration, readDevGeneration, readDevGenerationAsync, serveBu
 import { placeReporter, timeReporter, pageReporter } from './navigation/environment.js';
 import { appRootFontSize } from './navigation/type.js';
 import { grantOrigins } from './navigation/grant-origins.js';
-import { WINDOW_STATE } from './navigation/store.js';
 import { storageKey } from './storage-environment.js';
 import { open } from '../../scripts/agent.mjs';
 import { suiteBrowser, launchFacts, launchEnvironment, parseFlags } from '../../scripts/agent-launch.mjs';
@@ -494,6 +493,10 @@ test('launch setup supplies fixed defaults and carries CLI overrides to every ho
   const spring = timeReporter(new URLSearchParams({agent:'1', timeZone:'America/Los_Angeles', epoch:String(Date.UTC(2026, 2, 8, 9))}));
   expect(spring(1800000)).toEqual([Date.UTC(2026, 2, 8, 9), -480]);
   expect(spring(7200000)).toEqual([Date.UTC(2026, 2, 8, 9), -420]);
+  // On the live clock, fractional elapsed time still yields whole Unix milliseconds (#3888).
+  const live = timeReporter(new URLSearchParams(), { Date: class extends Date { static now() { return 1796802509626; } getTimezoneOffset() { return 480; } } });
+  expect(live(150.37966665)).toEqual([1796802509475, -480]);
+  expect(Number.isInteger(live(150.37966665)[0])).toBe(true);
   for (const epoch of ['-1', 'yesterday', 'NOW', 'now ']) expect(() => launchFacts({epoch})).toThrow('epoch:');
   expect(launchFacts({env:launchEnvironment(facts)})).toEqual(facts);
   const params = new URLSearchParams({agent:'1', ...facts});
@@ -920,13 +923,8 @@ test('a pressable that is no button activates by Enter or Space', () => {
 
 // @ref LLP 1043.000 §3 D7/D8 — optional host code cannot gate data readiness.
 const checkpoint = () => new Promise(resolve => setImmediate(resolve));
-async function startupFixture(rustOnly = false, served = null, timerFirst = false, refuseWindowRead = false, launchFaults) {
-  const windowKey = WINDOW_STATE + 'selection', stored = [];
-  const sessionStorage = { length: 1, key: () => windowKey, getItem(key) {
-    if (refuseWindowRead) throw new Error('storage unavailable');
-    expect(key).toBe(windowKey);
-    return 'second';
-  } };
+async function startupFixture(rustOnly = false, served = null, timerFirst = false, launchFaults) {
+  const stored = [], listened = [];
   const data = deferred(), input = deferred(), timer = deferred();
   const frames = [], timeouts = [], loads = [], errors = [], warnings = [], events = [];
   const exports = { memory: {}, exact_store: record => stored.push(record), exact_compat: () => '{"inputs":{}}',
@@ -939,7 +937,7 @@ async function startupFixture(rustOnly = false, served = null, timerFirst = fals
     inputReady: false, inputHandlers: null, wasm: null, memory: null, logicInfo: null,
     moduleLoader: null, activeModule: null, timerFactory: null, agentMode: launchFaults !== undefined, agentKeepsStore: true, // glue.js: !agentMode || ?storage
     launchURL: () => new URL('https://fixture.invalid/?agent=1&failFetch=1'),
-    performance: { now: () => 1 }, t0: 0, URL, localStorage: { length: 0 }, WINDOW_STATE, sessionStorage, writeIn: value => value, AbortController,
+    performance: { now: () => 1 }, t0: 0, URL, writeIn: value => value, AbortController, addEventListener: type => listened.push(type),
     document: { querySelectorAll: () => [] }, // no preload: the glue fetches ./app.wasm
     fetch: async () => ({}), WebAssembly: { instantiateStreaming: async () => ({ instance: { exports } }), Module: { customSections: () => [], imports: () => [] } },
     moduleCall() {}, rustImports: {}, dataImports: {}, grantOrigins, readOut: value => value,
@@ -964,8 +962,10 @@ async function startupFixture(rustOnly = false, served = null, timerFirst = fals
   vm.runInContext([source.match(/^const AGENT_ADMITTED = .*$/m)[0], "const navigation = { activate: () => events.push('navigation') };", ...['ModuleStopped', 'StageNotLoaded', 'withPlaceholders', 'guardedExports', 'stopModule', 'setInputReady', 'activateData', 'main'].map(declaration)].join('\n')
     .replaceAll('import.meta.url', '"https://fixture.invalid/glue.js"'), f);
   await f.main();
-  expect(warnings).toEqual(refuseWindowRead ? [['exact: window state', 'Error: storage unavailable']] : []);
-  expect(stored).toEqual(refuseWindowRead ? [] : [windowKey + '\0second']);
+  expect(warnings).toEqual([]);
+  // The boot reads the store (`restoreStore`); the page listens for other tabs' and frames' writes.
+  expect(stored).toEqual([]);
+  expect(listened).toEqual(['storage']);
   if (served) return { f }; // a served document's first pixel is painted: activation is not a frame away
   expect(events).toEqual(['boot', 'navigation']); // Adoption activates navigation before optional modules or data.
   expect(loads).toEqual([]); // Neither optional nor app modules run before paint.
@@ -977,11 +977,7 @@ async function startupFixture(rustOnly = false, served = null, timerFirst = fals
 
 test('wasm startup refuses an unknown launch fault before boot', async () => {
   const table = '/feed\t-\t-\t0\t1\t{"sourceHold":true}\t0';
-  await expect(startupFixture(true, null, false, false, table)).rejects.toThrow('fault entry kind `sourceHold` is unavailable');
-});
-
-test('a window storage read failure warns and boot reaches the first frame', async () => {
-  await startupFixture(true, null, false, true);
+  await expect(startupFixture(true, null, false, table)).rejects.toThrow('fault entry kind `sourceHold` is unavailable');
 });
 
 test('pending, failed and invalid optional modules leave Rust and JS apps ready after paint', async () => {
@@ -1133,7 +1129,7 @@ test('a targeted wasm tree reads logical runs with browser activity inherited fr
 
 // Uncontrolled fields live in the presenter; inspection must read what the
 // person typed without writing it into Contract state.
-test('wasm tree and node detail report live text field values without mutating runner props', () => {
+test('wasm tree and node detail report live text field values without mutating runner props', async () => {
   const f = fixture();
   vm.runInContext(declaration('tree'), f);
   for (const C of [f.HTMLInputElement, f.HTMLTextAreaElement]) {
@@ -1149,6 +1145,15 @@ test('wasm tree and node detail report live text field values without mutating r
     field.value = '';
     expect(f.exact.agent({ op: 'tree' }).nodes[0].props.value).toBe('');
   }
+  const byTarget = f.exact.agent({ op: 'layout', targets: ['field', 'missing'] });
+  expect(byTarget.nodes).toBeUndefined();
+  expect(byTarget.ids).toEqual([1]);
+  expect(byTarget.tree[0].props.testId).toBe('field');
+  expect(byTarget.details[0].id).toBe(1);
+  const bad = [{ targets: [] }, { id: 1, targets: ['field'], world: true }, { targets: ['field'], entity: 'hero' }, { targets: ['field'], agree: false }, { targets: ['field'], native: false }, { targets: [1] }, { targets: Array(65).fill('field') }, { agree: true, world: true }, { id: 1, native: {}, world: true }];
+  for (const req of bad) expect(f.exact.agent({ op: 'layout', ...req }).malformed).toBe(true);
+  f.exact.gpu = { settled: async () => [], handle() { throw new Error('world reached'); } };
+  for (const req of bad) expect((await f.exact.agent({ op: 'layout', ...req })).malformed).toBe(true);
 });
 
 function listFixture() {

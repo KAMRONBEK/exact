@@ -244,10 +244,10 @@ mod tests {
     /// the wire and back (LLP 1123 D10).
     #[test]
     fn a_style_row_past_255_round_trips() {
-        let id = crate::StyleId::SafeAreaIgnore;
+        let id = crate::StyleId::SafeAreaBar;
         assert!(id.bit() > 255);
         let mut patch = crate::generated::StyleProps::default();
-        let value = crate::StyleValue::Text("container top".into());
+        let value = crate::StyleValue::Text("top".into());
         patch.set_dynamic(id, &value).unwrap();
         let ops = vec![Op::SetStyle {
             id: 2,

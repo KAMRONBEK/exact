@@ -411,12 +411,12 @@ final class NavigationMoreIOSTests: XCTestCase {
         XCTAssertTrue(more.navigationBar.backItem === more.viewControllers.first?.navigationItem)
         XCTAssertTrue(more.navigationBar.topItem === six.navigationItem)
         XCTAssertNil(six.navigationItem.backButtonTitle, "the wrapper keeps UIKit's projection")
-        // A route's cover is its safe area past the document's own insets (`routeEdges`)
+        // The route's content root clears its band, More's bar in it (LLP 1123 D3)
         let route = try XCTUnwrap(six.route)
         let barBottom = more.navigationBar.convert(more.navigationBar.bounds, to: nil).maxY
-        waitFor("Six's route clears More's bar", facts: { "cover \(String(describing: navigation.covers[route.node.id])), safe area \(route.view.safeAreaInsets)" }) {
-            guard case .edges(let edges)? = navigation.covers[route.node.id] else { return false }
-            return edges.top + session.presenter.insets.top >= barBottom - 0.5
+        let cleared = { session.presenter.owners.ownerCleared[route.node.id] }
+        waitFor("Six's route clears More's bar", facts: { "cleared \(String(describing: cleared())), safe area \(route.view.safeAreaInsets)" }) {
+            (cleared()?.top ?? 0) + route.view.convert(CGPoint.zero, to: nil).y >= barBottom - 0.5
         }
         let swipe = try XCTUnwrap(more.interactivePopGestureRecognizer)
         XCTAssertTrue(navigation.popMayBegin(swipe, from: nil, in: nil, velocity: .zero), "More's swipe to its list is UIKit's")
@@ -439,10 +439,9 @@ final class NavigationMoreIOSTests: XCTestCase {
         XCTAssertEqual(root.navigationItem.title, "four")
     }
 
-    /// A plain tab on the bar has no navigation bar: its route's cover is its
-    /// own safe area past the document's insets, as a route under a hidden
-    /// bar has (`routeEdges`).
-    func testAPlainTabOnTheBarIsCoveredForItsSafeArea() throws {
+    /// A plain tab on the bar has no navigation bar: its route's content root clears its own safe area, as a route under
+    /// a hidden bar does (LLP 1123 D3).
+    func testAPlainTabOnTheBarClearsItsSafeArea() throws {
         let session = try fixture("more-plain-bar")
         let navigation = session.presenter.navigationHost
         let tabs = try XCTUnwrap(navigation.tabController)
@@ -452,10 +451,11 @@ final class NavigationMoreIOSTests: XCTestCase {
         tapTab(tabs, 5)
         waitFor("the router follows Six") { navigation.routerTab == 5 && six.route?.view.window != nil }
         let route = try XCTUnwrap(six.route)
-        let document = session.presenter.insets
-        waitFor("Six's route is covered for its safe area", facts: { "cover \(String(describing: navigation.covers[route.node.id])), safe area \(route.view.safeAreaInsets), document \(document)" }) {
-            guard case .edges(let edges)? = navigation.covers[route.node.id] else { return false }
-            return abs(edges.top - max(0, route.view.safeAreaInsets.top - document.top)) < 0.5 && (edges.top > 0 || edges.bottom > 0)
+        let cleared = { session.presenter.owners.ownerCleared[route.node.id] }
+        waitFor("Six's route clears its safe area", facts: { "cleared \(String(describing: cleared())), safe area \(route.view.safeAreaInsets)" }) {
+            guard let cleared = cleared() else { return false }
+            let safe = route.view.safeAreaInsets
+            return abs(cleared.top - safe.top) < 0.5 && abs(cleared.bottom - safe.bottom) < 0.5 && (safe.top > 0 || safe.bottom > 0)
         }
     }
 

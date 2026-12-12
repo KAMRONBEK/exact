@@ -9,7 +9,7 @@ row role="tablist"
   display=(top(nav).name == "day" ? "none" : "flex")
 ```
 
-An app-drawn bar overlays routes: pad by bar height + safe inset; label badges for VoiceOver. Unfolded on Duo, the bar moves to the trailing edge; add `-exact-safe-area="left right"` on full-bleed routes.
+An app-drawn bar overlays routes: pad by its height + safe inset; label badges for VoiceOver. On an open Duo it goes to the trailing edge; full-bleed routes add `-exact-safe-area-ignore="container left right"`.
 
 ```contract
 routes nav

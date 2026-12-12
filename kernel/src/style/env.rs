@@ -353,6 +353,84 @@ impl TitleBarVar {
     }
 }
 
+/// A document virtual-keyboard inset variable (W3C VirtualKeyboard API §4.3,
+/// <https://www.w3.org/TR/virtual-keyboard/>; LLP 1123 Q2, LLP 1008 §9): one
+/// inset or extent of the keyboard's intersection rectangle with the layout
+/// viewport, which `env(keyboard-inset-<var>)` names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[repr(u8)]
+pub enum KeyboardInsetVar {
+    /// `keyboard-inset-top`: distance from the viewport's top edge to the keyboard's top.
+    Top = 0,
+    /// `keyboard-inset-right`: distance from the viewport's right edge to the keyboard's right.
+    Right = 1,
+    /// `keyboard-inset-bottom`: distance from the viewport's bottom edge to the keyboard's bottom.
+    Bottom = 2,
+    /// `keyboard-inset-left`: distance from the viewport's left edge to the keyboard's left.
+    Left = 3,
+    /// `keyboard-inset-width`: width of the keyboard's viewport intersection.
+    Width = 4,
+    /// `keyboard-inset-height`: height of the keyboard's viewport intersection.
+    Height = 5,
+}
+
+impl KeyboardInsetVar {
+    /// Every variable, in wire order.
+    pub const ALL: [KeyboardInsetVar; 6] = [
+        KeyboardInsetVar::Top,
+        KeyboardInsetVar::Right,
+        KeyboardInsetVar::Bottom,
+        KeyboardInsetVar::Left,
+        KeyboardInsetVar::Width,
+        KeyboardInsetVar::Height,
+    ];
+    /// The names' common start.
+    pub const PREFIX: &'static str = "keyboard-inset-";
+
+    /// The name's tail: `top`, `right`, `bottom`, `left`, `width`, `height`.
+    pub fn name(self) -> &'static str {
+        match self {
+            KeyboardInsetVar::Top => "top",
+            KeyboardInsetVar::Right => "right",
+            KeyboardInsetVar::Bottom => "bottom",
+            KeyboardInsetVar::Left => "left",
+            KeyboardInsetVar::Width => "width",
+            KeyboardInsetVar::Height => "height",
+        }
+    }
+
+    /// The variable by its whole name, `keyboard-inset-height`.
+    pub fn from_name(name: &str) -> Option<KeyboardInsetVar> {
+        let tail = name.strip_prefix(Self::PREFIX)?;
+        KeyboardInsetVar::ALL
+            .iter()
+            .copied()
+            .find(|v| v.name() == tail)
+    }
+
+    /// The variable by wire index (0–5).
+    pub fn from_index(i: u8) -> Option<KeyboardInsetVar> {
+        KeyboardInsetVar::ALL.get(i as usize).copied()
+    }
+
+    /// The inset or extent of `rect` in a viewport of `(vw, vh)`, in `f64`
+    /// points; all zero when `rect` is empty (W3C VirtualKeyboard API §4.3).
+    pub fn of(self, rect: &Rect, (vw, vh): (f32, f32)) -> f64 {
+        if rect.width <= 0.0 || rect.height <= 0.0 {
+            return 0.0;
+        }
+        let [x, y, w, h] = [rect.x, rect.y, rect.width, rect.height].map(f64::from);
+        match self {
+            KeyboardInsetVar::Top => y.max(0.0),
+            KeyboardInsetVar::Right => (f64::from(vw) - (x + w)).max(0.0),
+            KeyboardInsetVar::Bottom => (f64::from(vh) - (y + h)).max(0.0),
+            KeyboardInsetVar::Left => x.max(0.0),
+            KeyboardInsetVar::Width => w,
+            KeyboardInsetVar::Height => h,
+        }
+    }
+}
+
 /// The page's environment: what CSS's `env()` lengths resolve to, in points,
 /// set by the host with the viewport. The four safe-area insets (a phone's
 /// status bar and home indicator under `viewport-fit=cover`; zero everywhere
@@ -396,6 +474,10 @@ pub struct Env {
     /// Optional per-size button fonts. Separate from `ControlTextStyles` so
     /// existing hosts' control-font struct literals remain source compatible.
     pub button_fonts: Option<crate::ButtonFonts>,
+    /// Optional per-size single-line field fonts (LLP 1069.011.001 D8).
+    /// `None` keeps `ControlTextStyles::field` for every size (e.g. iOS
+    /// `UITextField` stays at Dynamic Type `.body`).
+    pub field_fonts: Option<crate::ButtonFonts>,
     /// The font of a plain text bar item's title, which a readout the bar
     /// hosts takes for what it leaves unsaid (LLP 1141.004 D3). None, on a
     /// host that hosts no readout: page inheritance.
@@ -429,29 +511,19 @@ pub struct Env {
     /// is hidden (a window in full screen, or one whose toolbar fills the
     /// title bar).
     pub titlebar_area: Option<Rect>,
+    /// The document's virtual-keyboard intersection rectangle in the layout
+    /// viewport's points (W3C VirtualKeyboard API §4.3; LLP 1123 Q2, LLP 1008
+    /// §9): all zero while dismissed or outside the viewport.
+    pub keyboard_inset: Rect,
     /// The root font size a `rem` in a calculation multiplies: the kernel's
     /// own ([`crate::Kernel::set_root_font_size`]), which the next commit
     /// writes here; [`crate::Kernel::set_env`] keeps it.
     pub root_font_size: f32,
     /// The node's computed font size, for object-position lengths in em.
     pub font_size: f32,
-    /// The session root's `--exact-safe-area-inset-*` (LLP 1123 D9), top
-    /// right bottom left: the insets of the area the document covers, set
-    /// apart from `env()` by a host whose document covers its view while
-    /// `env()` is 0 (iOS under `viewport-fit=auto` with a native primary
-    /// container, D1); [`crate::Kernel::set_root_local_insets`]. `None`: the
-    /// safe-area insets. [`crate::Kernel::set_env`] keeps it.
-    pub root_local: Option<[f32; 4]>,
-    /// What `var(--exact-safe-area-inset-<edge>)` reads at one node, top
-    /// right bottom left: set only in an environment made for that node
-    /// (`NodeArena::env_of`, [`crate::Kernel::env_of`]), since the value
-    /// differs from box to box (an owner's, an author's override). The
-    /// document's environment has none, and a local inset resolved against
-    /// it is a caller's mistake ([`Env::local_inset`]).
-    pub local: Option<[f32; 4]>,
     /// The values of the custom properties one node's lengths read (LLP
-    /// 1123 D5), set, as `local` is, only in an environment made for that
-    /// node.
+    /// 1123 D5), set only in an environment made for that node
+    /// (`NodeArena::env_of`, [`crate::Kernel::env_of`]).
     pub properties: Option<crate::style::safe_area_properties::Resolved>,
     /// Whether the node this environment was made for lays out right to
     /// left, which an observation's `start` and `end` resolve against (LLP
@@ -459,14 +531,13 @@ pub struct Env {
     pub rtl: bool,
     /// What one node's observations are, each family top right bottom left,
     /// `None` where one is unavailable (LLP 1123 D7, D9): the solve's inputs,
-    /// set, as `local` is, only in an environment made for that node.
+    /// set only in an environment made for that node.
     pub observed: Option<[Option<f32>; crate::style::calc::COMPONENTS]>,
     /// The native targets one node reads raw insets from (LLP 1123 D9),
-    /// set, as `local` is, only in an environment made for a node that reads
-    /// one.
+    /// set only in an environment made for a node that reads one.
     pub targets: Option<crate::style::targets::Scope>,
-    /// The owner segments one node reads (LLP 1123 D16), set, as `local` is,
-    /// only in an environment made for a node.
+    /// The owner segments one node reads (LLP 1123 D16), set only in an
+    /// environment made for a node.
     pub segments_held: Option<HeldSegments>,
 }
 
@@ -489,16 +560,16 @@ impl Env {
             cell_spaces,
             control_text_styles,
             button_fonts,
+            field_fonts,
             bar_item_font,
             screen,
             container,
             regions,
             default_padding,
             titlebar_area,
+            keyboard_inset,
             root_font_size,
             font_size,
-            root_local,
-            local,
             properties,
             rtl,
             observed,
@@ -517,16 +588,16 @@ impl Env {
             && *cell_spaces == other.cell_spaces
             && *control_text_styles == other.control_text_styles
             && *button_fonts == other.button_fonts
+            && *field_fonts == other.field_fonts
             && *bar_item_font == other.bar_item_font
             && *screen == other.screen
             && *container == other.container
             && *regions == other.regions
             && *default_padding == other.default_padding
             && *titlebar_area == other.titlebar_area
+            && *keyboard_inset == other.keyboard_inset
             && *root_font_size == other.root_font_size
             && *font_size == other.font_size
-            && *root_local == other.root_local
-            && *local == other.local
             && *properties == other.properties
             && *rtl == other.rtl
             && *observed == other.observed
@@ -619,16 +690,16 @@ impl Env {
             cell_spaces: false,
             control_text_styles: None,
             button_fonts: None,
+            field_fonts: None,
             bar_item_font: None,
             screen: None,
             container: None,
             regions: None,
             default_padding: None,
             titlebar_area: None,
+            keyboard_inset: Rect::new(0.0, 0.0, 0.0, 0.0),
             root_font_size: crate::style::relative::MEDIUM,
             font_size: crate::style::relative::MEDIUM,
-            root_local: None,
-            local: None,
             properties: None,
             observed: None,
             targets: None,
@@ -637,30 +708,21 @@ impl Env {
         }
     }
 
-    /// `var(--exact-safe-area-inset-<edge>)`'s value (LLP 1123 D9): the
-    /// node's this environment was made for. One with none is the
-    /// document's, whose length reads the session root's inset where a
-    /// route's bar is: a reader that took it is a mistake, which a test
-    /// stops at and a development build reports once ([`misread`]).
-    pub fn local_inset(&self, edge: Edge) -> f32 {
-        match self.local {
-            Some(local) => local[edge as usize],
-            None => {
-                misread(edge);
-                self.root_inset(edge)
-            }
-        }
-    }
-
-    /// What `leaf` observes at the node (LLP 1123 D7, D9): its own safe area
-    /// or keyboard as the solve gives it, or its target's raw insets; `None`
-    /// where that is unavailable, or the environment was made for no node.
+    /// What `leaf` observes at the node (LLP 1123 D7, D9): its own safe area,
+    /// keyboard or layout region as the solve gives it, or its target's raw
+    /// insets; `None` where that is unavailable. An environment made for no
+    /// node has no observations, and reading a box's own observation against
+    /// it is a caller's mistake ([`misread_observation`]).
     pub fn observation(&self, leaf: &crate::style::calc::Observe) -> Option<f32> {
         let edge = leaf.side.edge(self.rtl) as usize;
         match &leaf.target {
-            crate::style::targets::Target::Box => {
-                self.observed.and_then(|o| o[leaf.component(self.rtl)])
-            }
+            crate::style::targets::Target::Box => match self.observed {
+                Some(o) => o[leaf.component(self.rtl)],
+                None => {
+                    misread_observation(leaf);
+                    None
+                }
+            },
             // A native target reports its safe area alone
             _ if leaf.family != crate::style::calc::Family::SafeArea => None,
             target => self.targets.as_ref()?.insets(target).map(|i| i[edge]),
@@ -697,7 +759,7 @@ impl Env {
     /// An author's custom property's value at the node this environment was
     /// made for (LLP 1123 D5); `None` where it is undeclared or invalid. One
     /// with no node is the document's, and reading it is a caller's mistake,
-    /// as for a local inset ([`misread`]).
+    /// as for an observation ([`misread_observation`]).
     pub fn property(&self, name: &str) -> Option<&crate::style::calc::Node> {
         match &self.properties {
             Some(properties) => properties.get(name),
@@ -706,13 +768,6 @@ impl Env {
                 None
             }
         }
-    }
-
-    /// The session root's local inset at `edge` (LLP 1123 D9): the host's,
-    /// else the safe-area inset.
-    pub fn root_inset(&self, edge: Edge) -> f32 {
-        self.root_local
-            .map_or_else(|| self.inset(edge), |l| l[edge as usize])
     }
 
     /// The inset at an edge.
@@ -725,29 +780,25 @@ impl Env {
         }
     }
 
-    /// A layout region's inset at an edge: the host's, else the safe area's
-    /// (LLP 1123 D10).
-    pub fn region_inset(&self, region: Region, edge: Edge) -> f32 {
-        self.regions
-            .map_or_else(|| self.inset(edge), |r| r[region as usize][edge as usize])
-    }
-
     /// Whether every inset and every segment side is a finite number, and
     /// the screen and the default padding are not negative.
     pub fn is_finite(&self) -> bool {
         self.button_fonts
             .as_ref()
             .is_none_or(crate::ButtonFonts::is_valid)
-            && Edge::ALL.iter().all(|e| self.inset(*e).is_finite())
-            && self.local.is_none_or(|l| l.iter().all(|v| v.is_finite()))
             && self
-                .root_local
-                .is_none_or(|l| l.iter().all(|v| v.is_finite()))
+                .field_fonts
+                .as_ref()
+                .is_none_or(crate::ButtonFonts::is_valid)
+            && Edge::ALL.iter().all(|e| self.inset(*e).is_finite())
             && self
                 .regions
                 .is_none_or(|r| r.iter().flatten().all(|v| v.is_finite()))
             && self.segments.iter().all(Rect::is_finite)
             && self.titlebar_area.as_ref().is_none_or(Rect::is_finite)
+            && self.keyboard_inset.is_finite()
+            && self.keyboard_inset.width >= 0.0
+            && self.keyboard_inset.height >= 0.0
             && self
                 .screen
                 .is_none_or(|(w, h)| w.is_finite() && h.is_finite() && w >= 0.0 && h >= 0.0)
@@ -854,6 +905,23 @@ impl Env {
         self.titlebar_area.as_ref().map(|r| var.of(r))
     }
 
+    /// This environment with its document virtual-keyboard rectangle replaced.
+    pub fn with_keyboard_inset(&self, rect: Rect) -> Env {
+        Env {
+            keyboard_inset: rect,
+            ..self.clone()
+        }
+    }
+
+    /// A document virtual-keyboard inset variable's points under this
+    /// environment's layout viewport (all zero while dismissed).
+    pub fn keyboard_inset(&self, var: KeyboardInsetVar) -> f64 {
+        var.of(
+            &self.keyboard_inset,
+            (self.viewport_width, self.viewport_height),
+        )
+    }
+
     /// This environment with its insets replaced, the grid kept.
     pub fn with_insets(&self, top: f32, right: f32, bottom: f32, left: f32) -> Env {
         Env {
@@ -878,6 +946,9 @@ pub enum EnvRefusal {
     IndexRange,
     /// Not one of the kernel's variables.
     UnknownVariable,
+    /// A retired layout-region `env(-exact-<region>-inset-<edge>)` (LLP 1123
+    /// D10): replaced by `var(--exact-<region>-inset-<edge>)`.
+    RetiredRegion(Region, Edge),
     /// `viewport-segment-*` is linked by use (LLP 1047 D2): this artifact's
     /// plan never names a segment, so its grammar was not linked.
     Unlinked,
@@ -885,13 +956,21 @@ pub enum EnvRefusal {
 
 impl EnvRefusal {
     /// The reason, as the bake prints it.
-    pub fn reason(self) -> &'static str {
+    pub fn reason(self) -> std::borrow::Cow<'static, str> {
+        use std::borrow::Cow;
         match self {
-            EnvRefusal::IndexCount => "env(viewport-segment-*) takes exactly two indices, x then y: env(viewport-segment-width 0 0)",
-            EnvRefusal::IndexForm => "a viewport segment index is a non-negative integer",
-            EnvRefusal::IndexRange => "a viewport segment index is at most 15",
-            EnvRefusal::UnknownVariable => "env() names safe-area-inset-top/right/bottom/left, viewport-segment-width/height/top/left/bottom/right x y, titlebar-area-x/y/width/height, or a layout region's inset, -exact-<region>-inset-top/right/bottom/left for safe-area-corners, layout-margins, layout-margins-corners, readable-content or readable-content-corners",
-            EnvRefusal::Unlinked => "env(viewport-segment-*) is not linked into this artifact (LLP 1078 D3; linked by use, LLP 1047 D2)",
+            EnvRefusal::IndexCount => Cow::Borrowed("env(viewport-segment-*) takes exactly two indices, x then y: env(viewport-segment-width 0 0)"),
+            EnvRefusal::IndexForm => Cow::Borrowed("a viewport segment index is a non-negative integer"),
+            EnvRefusal::IndexRange => Cow::Borrowed("a viewport segment index is at most 15"),
+            EnvRefusal::UnknownVariable => Cow::Borrowed("env() names safe-area-inset-top/right/bottom/left, viewport-segment-width/height/top/left/bottom/right x y, titlebar-area-x/y/width/height, or keyboard-inset-top/right/bottom/left/width/height"),
+            EnvRefusal::RetiredRegion(region, edge) => Cow::Owned(format!(
+                "env({}{}) was retired; write var(-{}{}) instead (LLP 1123 D10)",
+                region.prefix(),
+                edge.name(),
+                region.prefix(),
+                edge.name(),
+            )),
+            EnvRefusal::Unlinked => Cow::Borrowed("env(viewport-segment-*) is not linked into this artifact (LLP 1078 D3; linked by use, LLP 1047 D2)"),
         }
     }
 }
@@ -929,12 +1008,10 @@ pub fn linked() -> bool {
     LINKED.get().is_some()
 }
 
-/// An inset length's points under `env`: a safe-area inset's, or a layout
-/// region's (the safe area's on a host that reports none), plus its own.
+/// An inset length's points under `env`: a safe-area inset's plus its own.
 pub(crate) fn resolve_inset(d: Dimension, env: &Env) -> Dimension {
     let (base, plus) = match d {
         Dimension::Env(edge, plus) => (env.inset(edge), plus),
-        Dimension::Region(region, edge, plus) => (env.region_inset(region, edge), plus),
         other => return other,
     };
     Dimension::Points(super::calc::narrow(f64::from(base) + f64::from(plus)))
@@ -1019,32 +1096,24 @@ fn segment_term(tail: &str, indices: &[&str]) -> Result<Dimension, EnvRefusal> {
 }
 
 /// The `env()` variable families `term` reads, each with its kind (LLP 1081
-/// D8): CSS Environment Variables 1's, Window Controls Overlay's, and
-/// Exact's layout regions (LLP 1123 D10), whose names begin `-exact-`.
-pub const ENV_NAMES: [(&str, &str); 8] = [
+/// D8): CSS Environment Variables 1's, Window Controls Overlay's and the
+/// VirtualKeyboard API's.
+pub const ENV_NAMES: [(&str, &str); 4] = [
     ("safe-area-inset-", "css CSS Environment Variables 1"),
     ("viewport-segment-", "css CSS Environment Variables 1"),
-    ("-exact-safe-area-corners-inset-", "exact LLP 1123 D10"),
-    ("-exact-layout-margins-inset-", "exact LLP 1123 D10"),
-    ("-exact-layout-margins-corners-inset-", "exact LLP 1123 D10"),
-    ("-exact-readable-content-inset-", "exact LLP 1123 D10"),
-    (
-        "-exact-readable-content-corners-inset-",
-        "exact LLP 1123 D10",
-    ),
     (TitleBarVar::PREFIX, "css Window Controls Overlay"),
+    (KeyboardInsetVar::PREFIX, "css VirtualKeyboard API"),
 ];
 
-/// The custom property a local inset is read through, before its edge:
+/// The custom property a box reads its own safe-area inset through, before its edge:
 /// `var(--exact-safe-area-inset-<edge>)` (LLP 1123 D9).
 pub const LOCAL_PREFIX: &str = "--exact-safe-area-inset-";
 
 /// The custom property through which a box in a content owner reads its own
 /// value of what `env(<name>)` reads of the window (LLP 1123 D9), where every
 /// host defines one: a safe-area inset's. An owner's layout regions and
-/// segments (D10, D16) are unavailable on the web (D17) and, without
-/// `Kernel::set_owner_layout`, on a native host, so a declaration that reads
-/// one is dropped or takes its fallback.
+/// segments (D10, D16) are unavailable on the web (D17), so a declaration
+/// there that reads one is dropped or takes its fallback.
 pub fn owner_name(name: &str) -> Option<String> {
     let edge = Edge::from_name(name.strip_prefix(ENV_NAMES[0].0)?)?;
     Some(format!("{LOCAL_PREFIX}{}", edge.name()))
@@ -1215,12 +1284,17 @@ pub(super) fn named(name: &str, indices: &[&str]) -> Result<Dimension, EnvRefusa
             Err(EnvRefusal::UnknownVariable)
         };
     }
-    if let Some((region, edge)) = Region::from_name(name) {
+    if let Some(var) = KeyboardInsetVar::from_name(name) {
         return if indices.is_empty() {
-            Ok(Dimension::Region(region, edge, 0.0))
+            Ok(super::calc::lone_env(super::calc::EnvTerm::KeyboardInset(
+                var,
+            )))
         } else {
             Err(EnvRefusal::UnknownVariable)
         };
+    }
+    if let Some((region, edge)) = Region::from_name(name) {
+        return Err(EnvRefusal::RetiredRegion(region, edge));
     }
     let tail = name
         .strip_prefix(ENV_NAMES[1].0)
@@ -1230,12 +1304,10 @@ pub(super) fn named(name: &str, indices: &[&str]) -> Result<Dimension, EnvRefusa
 }
 
 /// A bare `env()` length by CSS's grammar: `env(safe-area-inset-<edge>)`,
-/// `env(viewport-segment-<var> <x> <y>)`, `env(titlebar-area-<var>)` (a
-/// calculation, since it may be undefined) or a layout region's
-/// `env(-exact-<region>-inset-<edge>)` (LLP 1123 D10). `Ok(None)` when the text is not
+/// `env(viewport-segment-<var> <x> <y>)`, or `env(titlebar-area-<var>)` (a
+/// calculation, since it may be undefined). `Ok(None)` when the text is not
 /// one (a math function, or one with a fallback, is [`super::calc`]'s); `Err`
-/// when it names one of the
-/// kernel's variables wrongly (LLP 1078 D10).
+/// when it names one of the kernel's variables wrongly (LLP 1078 D10).
 pub fn parse(text: &str) -> Result<Option<Dimension>, EnvRefusal> {
     let t = text.trim();
     if t.starts_with("env(") {
@@ -1244,69 +1316,24 @@ pub fn parse(text: &str) -> Result<Option<Dimension>, EnvRefusal> {
     Ok(None)
 }
 
-/// A calculation's CSS text for a browser, which has no layout regions (LLP
-/// 1123 D10): each region's name is the safe area's, which is what the
-/// region resolves to on a host that reports none. Names are matched as CSS
-/// identifiers, escapes decoded, and the rest of the text is kept as written.
-pub fn browser_css(c: super::Comparison, out: &mut String) {
-    let mut text = String::new();
-    c.css(&mut text);
-    browser_text(&text, out);
-}
-
-/// Translate region names in a CSS value, including fallbacks inside functions.
-pub fn browser_text(text: &str, out: &mut String) {
-    if !text.contains("-exact-") && !text.contains('\\') {
-        out.push_str(text);
-        return;
-    }
-    rename_regions(&mut cssparser::Parser::new(text), out);
-}
-
-fn rename_regions(p: &mut cssparser::Parser<'_>, out: &mut String) {
-    use cssparser::Token;
-    loop {
-        let start = p.position();
-        let Ok(token) = p.next_including_whitespace_and_comments().cloned() else {
-            return;
-        };
-        let close = match token {
-            Token::Ident(ref name) if Region::from_name(name).is_some() => {
-                let (_, edge) = Region::from_name(name).expect("matched");
-                out.push_str(ENV_NAMES[0].0);
-                out.push_str(edge.name());
-                continue;
-            }
-            Token::Function(_) | Token::ParenthesisBlock => ')',
-            Token::SquareBracketBlock => ']',
-            Token::CurlyBracketBlock => '}',
-            _ => {
-                out.push_str(p.slice_from(start));
-                continue;
-            }
-        };
-        out.push_str(p.slice_from(start));
-        let _ = p.parse_nested_block(|p| {
-            rename_regions(p, out);
-            Ok::<(), cssparser::ParseError<()>>(())
-        });
-        out.push(close);
-    }
-}
-
 /// Whether a style reads a viewport or environment length.
 pub fn uses_env(style: &crate::StyleProps) -> bool {
     let reads = |d: &Dimension| {
         matches!(
             d,
             Dimension::Env(..)
-                | Dimension::Region(..)
                 | Dimension::Segment(..)
                 | Dimension::Viewport(..)
                 | Dimension::Compare(..)
         )
     };
-    style.mask.iter().any(|id| match style.get(id) {
+    style.relative.iter_specs().any(|(_, spec)| match spec {
+        super::relative::LengthSpec::Scaled(super::relative::Unit::Viewport(u), _) => {
+            !u.is_container()
+        }
+        super::relative::LengthSpec::Math(c) => c.reads_viewport(),
+        _ => false,
+    }) || style.mask.iter().any(|id| match style.get(id) {
         crate::RowValue::Dimension(d) => reads(&d),
         crate::RowValue::ObjectPosition(p) => {
             reads(&p.x)
@@ -1323,6 +1350,23 @@ pub fn uses_env(style: &crate::StyleProps) -> bool {
             crate::StyleId::GridTemplateRows => style.rare.grid_template_rows.reads_viewport(),
             _ => false,
         },
+    })
+}
+
+/// Whether a style reads `env(keyboard-inset-*)` directly.
+pub(crate) fn reads_keyboard_inset(style: &crate::StyleProps) -> bool {
+    let reads = |d: &Dimension| matches!(d, Dimension::Compare(c) if c.reads_keyboard_inset());
+    style.mask.iter().any(|id| match style.get(id) {
+        crate::RowValue::Dimension(d) => reads(&d),
+        crate::RowValue::ObjectPosition(p) => {
+            reads(&p.x)
+                || reads(&p.y)
+                || p.calculations()
+                    .into_iter()
+                    .flatten()
+                    .any(|c| reads(&Dimension::Compare(c)))
+        }
+        _ => false,
     })
 }
 
@@ -1388,17 +1432,18 @@ impl Env {
 static STRICT: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
 static WARNED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// A box's local inset read against the document's environment (LLP 1123
-/// D9): the reader should have taken the box's own (`NodeArena::env_of`,
+/// A box's own observation read against the document's environment (LLP
+/// 1123 D9): the reader should have taken the box's own (`NodeArena::env_of`,
 /// `Kernel::env_of`). A test stops there ([`STRICT`], and the kernel's own
-/// tests always); otherwise the read takes the session root's inset, which
-/// a development build says once on the console.
-fn misread(edge: Edge) {
+/// tests always); otherwise the read is unavailable, which a development
+/// build says once on the console.
+fn misread_observation(leaf: &crate::style::calc::Observe) {
     report(&format!(
-        "var(--exact-safe-area-inset-{}) resolved against the document's environment: \
+        "var(--exact-{}{}) resolved against the document's environment: \
          resolve a box's lengths with NodeArena::env_of or Kernel::env_of (LLP 1123 D9); \
-         the session root's inset stands in",
-        edge.name()
+         unavailable stands in",
+        leaf.family.infix(),
+        leaf.side.name()
     ));
 }
 

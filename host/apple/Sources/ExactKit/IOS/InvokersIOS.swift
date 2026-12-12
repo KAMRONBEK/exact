@@ -59,6 +59,15 @@ class InvokerButton: UIButton {
         pressing = nil
         if !node.hasPressContact { node.pressed = false }
     }
+    /// Click count and device for this touch lift (`MenuHost.openConfirmation`); none for VoiceOver or programmatic actions.
+    private(set) var liftedInput: PressInput?
+    func takeLiftedInput() -> PressInput? { defer { liftedInput = nil }; return liftedInput }
+    #if os(iOS)
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+        liftedInput = touches.first?.pressInput; defer { liftedInput = nil }
+        super.touchesEnded(touches, with: event)
+    }
+    #endif
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
         super.touchesCancelled(touches, with: event)
         releasePress()
@@ -119,11 +128,11 @@ extension MenuHost {
     /// opens something: the caller presents that. The press itself invokes
     /// nothing, as `source`, the innermost button, owns activation; so a
     /// handler that retargets it to hide or close an open popover hides it.
-    func pressAsTouched(_ source: NodeView) {
+    func pressAsTouched(_ source: NodeView, input: PressInput? = nil) {
         guard let (node, bubbled) = pressTarget(of: source) else { return }
         let token = source.incarnation
         presenting(source) {
-            withoutInvocation(of: node) { presenter?.press(node.id, bubbled: bubbled) }
+            withoutInvocation(of: node) { presenter?.press(node.id, input: input, bubbled: bubbled) }
             guard source.incarnation == token, presenter?.views[source.id] === source else { return }
             invoke(source, bubbled: presenter?.pressBox(of: source, from: source) !== source)
         }

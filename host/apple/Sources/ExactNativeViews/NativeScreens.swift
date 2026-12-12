@@ -21,14 +21,18 @@ extension NativeViews {
             entry.made = made
             entry.screen = made
         } else {
-            return owner.addSubview(view)
+            owner.addSubview(view)
+            if let terms = owner.presenter?.owners.nativeTerms[entry.id] { syncSafeArea(owner, terms: terms) }
+            return
         }
         screens.setObject(entry, forKey: owner)
         contain(entry)
+        if let terms = owner.presenter?.owners.nativeTerms[entry.id] { syncSafeArea(owner, terms: terms) }
         if waitingScreens.contains(entry.id) {
             owner.presenter?.afterBatch { [weak self, weak entry] in
                 guard let self, let entry, entries[entry.id] === entry, waitingScreens.contains(entry.id) else { return }
                 contain(entry)
+                if let owner = entry.owner, let terms = owner.presenter?.owners.nativeTerms[entry.id] { syncSafeArea(owner, terms: terms) }
             }
         }
     }
@@ -149,6 +153,14 @@ extension NativeViews {
     func moved(_ subtree: NodeView) {
         for entry in screens(in: subtree) where entries[entry.id] === entry {
             contain(entry)
+            if let owner = entry.owner, let terms = owner.presenter?.owners.nativeTerms[entry.id] {
+                syncSafeArea(owner, terms: terms)
+            }
+        }
+        for entry in entries.values where entry.screen == nil {
+            guard let owner = entry.owner, owner.isDescendant(of: subtree),
+                  let terms = owner.presenter?.owners.nativeTerms[entry.id] else { continue }
+            syncSafeArea(owner, terms: terms)
         }
     }
 

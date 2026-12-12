@@ -90,6 +90,7 @@ impl<D: DataSource> Runner<D> {
     /// The grants `row` matches by an argument's value: the code and why a
     /// call with `args` is refused, if it is.
     pub(super) fn value_grants(&self, row: &ModulesRow, args: &Json) -> Result<(), (Json, String)> {
+        let on = self.host_target();
         let sub = self.substitute(row);
         // A computed colour that is none fails the call (LLP 1133.022 D10 item 2).
         for option in sub["colorOptions"].as_array().into_iter().flatten() {
@@ -121,7 +122,12 @@ impl<D: DataSource> Runner<D> {
                         (spec["when"].as_object())
                             .is_none_or(|w| w.iter().all(|(k, v)| e.get(k) == Some(v)))
                     };
-                    let elements = args[list].as_array().into_iter().flatten();
+                    let resolved = within(args, list);
+                    let elements = resolved
+                        .as_ref()
+                        .and_then(Json::as_array)
+                        .into_iter()
+                        .flatten();
                     elements
                         .filter(|e| matches(e))
                         .map(|e| within(e, rest).and_then(|v| v.as_str().map(str::to_owned)))
@@ -130,14 +136,20 @@ impl<D: DataSource> Runner<D> {
                 None => vec![at(args, path).and_then(Json::as_str).map(str::to_owned)],
             };
             for value in values {
-                let Some(value) = value else {
-                    if spec["omitted"] == "page" && target() == "web" {
-                        continue;
+                let value = match value {
+                    Some(v) => v,
+                    None if spec["omitted"] == "page" && on == "web" => {
+                        match self.page_host.as_deref() {
+                            Some(host) if !host.is_empty() => host.to_owned(),
+                            _ => continue,
+                        }
                     }
-                    return Err((
-                        code,
-                        format!("{path} is omitted, and here no page's host stands for it"),
-                    ));
+                    None => {
+                        return Err((
+                            code,
+                            format!("{path} is omitted, and here no page's host stands for it"),
+                        ));
+                    }
                 };
                 let granted = self.module_grants().lines().any(|l| {
                     let mut words = l.split_whitespace();
@@ -149,15 +161,40 @@ impl<D: DataSource> Runner<D> {
                         format!("grant-missing ({path}={value} needs `{line} {value}`)"),
                     ));
                 }
-                if value == "localhost" && target() != "web" {
+                if value == "localhost" && on != "web" {
                     return Err((
                         code,
-                        format!("{path}=localhost: no association names it on {}", target()),
+                        format!("{path}=localhost: no association names it on {on}"),
                     ));
                 }
             }
         }
         Ok(())
+    }
+
+    /// Whether an object value-grant path in `nameGrants` applies to `args` on
+    /// `self.host_target()`.
+    pub(super) fn value_grant_active(&self, args: &Json, path: &str, spec: &Json) -> bool {
+        if spec["omitted"] == "page" && self.host_target() == "web" {
+            return true;
+        }
+        let root = path.split(['.', '[']).next().unwrap_or(path);
+        if path.contains('.') && args.get(root).is_none_or(Json::is_null) {
+            return false;
+        }
+        match path.split_once("[].") {
+            Some((list, _)) => {
+                let matches = |e: &Json| {
+                    (spec["when"].as_object())
+                        .is_none_or(|w| w.iter().all(|(k, v)| e.get(k) == Some(v)))
+                };
+                within(args, list)
+                    .as_ref()
+                    .and_then(Json::as_array)
+                    .is_some_and(|items| items.iter().any(matches))
+            }
+            None => at(args, path).is_some(),
+        }
     }
 
     /// The RP ID a call of `row` with `args` names: the argument its grant
@@ -421,7 +458,7 @@ impl<D: DataSource> Runner<D> {
             .filter_map(|(path, _)| at(&answer, path)?.as_str().map(str::to_owned))
             .collect();
         if let (Some(ticket), false) = (held.request, ids.is_empty()) {
-            match self.pending.iter().any(|p| p.ticket == ticket) {
+            match self.pending.contains_ticket(ticket) {
                 true => self.arrive(ticket, extension, ids),
                 // The call ends: whatever still awaits it never has the response.
                 false => {

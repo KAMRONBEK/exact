@@ -9,9 +9,9 @@
 //! last. Everything reactive is lazy, so declaration order is free.
 
 use crate::code::{self, Scope, Uses};
-use crate::style;
+use crate::{style, svg_lengths};
 use exact_kernel::{NodeType, PropId};
-use exact_plan::{BindingKind, EventKind, NodesId, Plan, Value};
+use exact_plan::{BindingKind, EventKind, NodesId, Plan};
 use exact_web::host::template::{omits_empty, Parts};
 use std::collections::HashMap;
 use std::fmt::Write as _;
@@ -44,8 +44,13 @@ mod mutations;
 mod named_records;
 #[path = "navigation.rs"]
 mod navigation;
+#[path = "svg_refs.rs"]
+pub(crate) mod svg_refs;
 #[path = "templates.rs"]
 mod templates;
+#[cfg(test)]
+#[path = "templates_tests.rs"]
+mod templates_tests;
 #[cfg(test)]
 pub(crate) use input::ALL as INPUT;
 #[cfg(test)]
@@ -59,7 +64,7 @@ mod resources;
 #[path = "rows.rs"]
 mod rows;
 #[path = "said.rs"]
-mod said;
+pub(crate) mod said;
 #[path = "sides.rs"]
 mod sides;
 #[path = "sites.rs"]
@@ -77,6 +82,7 @@ mod viewport;
 use regions::root_slot;
 pub use sites::{Site, Sites};
 use type_descriptors::type_code;
+pub use type_descriptors::value_js;
 pub(crate) use type_descriptors::{
     surface_type_json, type_code_numeric, type_code_wire, type_json,
 };
@@ -95,16 +101,14 @@ pub struct Output {
     /// Build routes as JSON: locations (including the not-found page), or
     /// enumeration records with the route's name, pattern, source and arguments.
     pub pages: String,
-    /// The plan needs the web JS executor for its persisted-state resets.
-    pub forget: bool,
-    /// Whether a node renders Markdown (the page fetches `markdown.wasm`).
+    /// Whether a reader needs `markdown.wasm` for Markdown or atoms.
     pub markdown: bool,
     /// The Canvas 2D surfaces nodes name (the page loads their engine,
     /// `canvas2d.js`, and the data module draws them).
     pub canvas2d: std::collections::BTreeSet<String>,
     /// Whether the plan uses motion (the page fetches `motion.wasm`).
     pub motion: bool,
-    /// Whether a text field is a Markdown editor (`markup-editor.wasm`).
+    /// Whether a textarea needs `markup-editor.wasm`.
     pub editor: bool,
     /// Whether a node has a `wrap-flow` row (`textflow.wasm`).
     pub flow: bool,
@@ -114,25 +118,6 @@ pub struct Output {
     pub nodes: String,
     pub viewport: Option<String>,
     pub warnings: Vec<String>,
-}
-
-/// A plan value as a JavaScript literal (records and lists are arrays,
-/// `none` is `null`, `some(x)` is `x`).
-pub fn value_js(v: &Value) -> String {
-    match v {
-        Value::Number(n) => code::number(*n),
-        Value::Bool(b) => if *b { "!0" } else { "!1" }.into(),
-        text @ exact_plan::str_value!() => serde_json::to_string(text.text()).unwrap(),
-        Value::Unit => "null".into(),
-        Value::Option(None) => "null".into(),
-        Value::Option(Some(x)) => value_js(x),
-        Value::List(items) | Value::Record(items) => {
-            format!(
-                "[{}]",
-                items.iter().map(value_js).collect::<Vec<_>>().join(",")
-            )
-        }
-    }
 }
 
 struct Em<'a> {
@@ -146,11 +131,14 @@ struct Em<'a> {
     mount_templates: templates::Templates,
     next_local_element: Option<u32>,
     repeated_nodes: Vec<sites::MountShape>,
+    slice_nodes: Vec<bool>,
     classes: Vec<String>,
     /// Each distinct set of state looks (LLP 1121 D8), `data-exact-looks` index plus one.
     looks: Vec<Vec<(u8, String)>>,
     /// Deduplicated width media rule sets (LLP 1048.003 D3), `data-exact-media` index plus one.
     media_rules: crate::media::Table,
+    /// Per-node active `@media` paint-fact overrides for `paint.js` (`Pm`).
+    media_paint: crate::paint::MediaPaintMap,
     nodes: crate::node_table::Table,
     /// Whether a node's own style holds a pressed paint (`input::unused`).
     press_paint: bool,
@@ -163,6 +151,13 @@ struct Em<'a> {
     paint: bool,
     warnings: Vec<String>,
     row_actions: std::collections::BTreeSet<usize>,
+    /// A release build's actions whose body can trap, labelled by `namedActions` (actions.rs).
+    labelled_actions: std::collections::BTreeSet<usize>,
+    /// A release build's action declarations, by row, until `drop_unused_actions` drops the unnamed.
+    action_units: Vec<String>,
+    /// A release build's actions by row, whether `drop_unused_actions` kept it.
+    live_actions: Option<Vec<bool>>,
+    action_owned_derives: std::collections::BTreeSet<usize>,
     markdown: bool,
     dialogs: bool,
     canvas2d: std::collections::BTreeSet<String>,
@@ -190,9 +185,10 @@ struct Em<'a> {
     drag_timelines: bool,
     /// The `@keyframes` that animate `scale` (a pressed node plays their `-exact-press` copies).
     press_keyframes: Vec<String>,
-    /// Whether a dynamic row can reference an element (`url(#…)`): nodes
-    /// with an `id` then name it (`data-exact-id`, rt.js `Sr`).
+    /// Whether a dynamic row or SVG href can reference a rewritten id (`data-exact-id`, `Sr`/`Pr`).
     refs: bool,
+    repeated_svg: svg_refs::RepeatedSvg,
+    use_targets: crate::svg_use::UseTargets,
     /// A development build's `data-site`, each element's plan node (LLP 1012.001.000 D6).
     site_attrs: bool,
     /// The JS dev loop's state checkpoint. Ordinary builds emit none of it.
@@ -206,47 +202,36 @@ struct Em<'a> {
     path_arms: Vec<bool>,
     /// Per-node and per-arm `sharedElement` arrival summaries (`motion.rs`).
     shared: motion::SharedPlan,
+    baked: Option<&'a contract::web_bake::BakedAnswers>,
+    aria_numbers: Vec<(PropId, Option<String>)>,
 }
 
-/// The runner's reserved sources the JS runtime answers itself: the page's
-/// facts, never the build's (`exactTime` in the entry, by its readers'
-/// fields from facts.js; the rest in facts.js). `exactDelivery` answers
-/// what the build baked (facts.js).
-const HOST_FACTS: &[&str] = &[
-    "exactViewport",
-    "exactTime",
-    "exactPage",
-    "exactSurface",
-    "exactCanvasPerformance",
-    "exactTransport",
-    "exactMIDI",
-    "exactActivities",
-    "exactGeometry",
-    "exactNativeChain",
-    "exactSafeAreaUnsettled",
-];
-
+#[cfg(test)]
 pub fn emit(plan: &Plan, site_attrs: bool, dev_reload: bool) -> Result<Output, String> {
-    // Emitting parses the plan's CSS, and a plan decoded from a file has
-    // not passed the compiler, which links every grammar.
+    emit_with_answers(plan, site_attrs, dev_reload, None)
+}
+pub fn emit_with_answers(
+    plan: &Plan,
+    site_attrs: bool,
+    dev_reload: bool,
+    baked: Option<&contract::web_bake::BakedAnswers>,
+) -> Result<Output, String> {
+    // Emitting parses the plan's CSS; decoded plans bypass the compiler, which links every grammar.
     exact_kernel::style::link_all();
-    // @ref LLP 1013.002 §8 — placement comes to the JS target as its own piece.
-    // A development build makes every token a property (LLP 1121 stage 4).
-    let _every = crate::modes::every_for(plan, dev_reload);
-    // And every overridden role its sheet's property (stage 5).
-    let _live = exact_kernel::style::roles::live_properties(dev_reload);
-    // @ref LLP 1095 D4 — the roles the theme replaces, as the runner sets them.
-    let _roles = exact_runner::bridge::set_role_overrides(plan);
+    let _every = crate::modes::every_for(plan, dev_reload); // LLP 1013.002 §8; LLP 1121 stage 4
+    let _live = exact_kernel::style::roles::live_properties(dev_reload); // stage 5
+    let _roles = exact_runner::bridge::set_role_overrides(plan); // LLP 1095 D4
     let fonts = crate::faces::fonts(plan)?;
     let sites = Sites::new(plan)?;
     let mut warnings = Vec::new();
     let mut modes = crate::modes::Modes::new(plan);
-    let mut parts = match modes.as_mut() {
+    let (mut parts, media_paint, repeated_svg) = match modes.as_mut() {
         Some(m) => m.project(plan, &sites, &mut warnings)?,
-        None => style::project(plan, &sites, &mut warnings)?,
+        None => style::project_with_media(plan, &sites, &mut warnings)?,
     };
     crate::media::mark(plan, &mut parts);
     let paint = crate::paint::needed(plan, &parts);
+    debug_assert!(paint || media_paint.is_empty());
     // A look's colour needs rules for the boundaries below only where one
     // takes a colour (`data-x-b` without its colour bit; an accent-only part
     // sets every bit).
@@ -274,20 +259,23 @@ pub fn emit(plan: &Plan, site_attrs: bool, dev_reload: bool) -> Result<Output, S
     // scroller: a `scroll document`, or a root, whose projection offers a
     // route's scroller (LLP 1047.002 D1).
     let document_scroll = roots || commands::has_prop(plan, PropId::ScrollDocument);
-    let shared = motion::SharedPlan::new(plan, &sites, &parts);
+    let use_targets = crate::svg_use::UseTargets::new(plan);
     let mut em = Em {
         plan,
         sites: &sites,
         answers: answers::Answers::new(plan, &sites),
+        shared: motion::SharedPlan::new(plan, &sites, &parts),
         parts,
         uses: Uses::default(),
         out: String::new(),
         mount_templates: Default::default(),
         next_local_element: None,
         repeated_nodes: sites::repeated_nodes(plan, &sites),
+        slice_nodes: Vec::new(),
         classes: Vec::new(),
         looks: Vec::new(),
         media_rules: Default::default(),
+        media_paint,
         nodes: Default::default(),
         press_paint: false,
         class_at: HashMap::new(),
@@ -296,6 +284,10 @@ pub fn emit(plan: &Plan, site_attrs: bool, dev_reload: bool) -> Result<Output, S
         paint,
         warnings,
         row_actions: Default::default(),
+        labelled_actions: Default::default(),
+        action_units: Vec::new(),
+        live_actions: None,
+        action_owned_derives: regions::action_owned_derives(plan),
         markdown: false,
         dialogs: false,
         canvas2d: Default::default(),
@@ -313,16 +305,20 @@ pub fn emit(plan: &Plan, site_attrs: bool, dev_reload: bool) -> Result<Output, S
         transforms: Default::default(),
         drag_timelines: crate::timelines::drag_timelines(plan),
         press_keyframes: rows::press_keyframes(plan),
-        refs: rows::can_refer(plan),
+        refs: use_targets.can_refer(plan),
+        repeated_svg,
+        use_targets,
         site_attrs,
         dev_reload,
         panels: exact_runner::instance::tabs::panel_sites(plan),
         routes: navigation::deferred_route_sites(plan),
         path_arms: sites::instance_paths(plan),
-        shared,
+        baked,
+        aria_numbers: said::plan_aria_numbers(plan),
     };
     em.heights = em.drag_targets(PropId::HeightDragFor);
     em.transforms = em.drag_targets(PropId::TransformDragFor);
+    em.init_slice_nodes();
     let top = Scope::default();
     let mut body = String::new();
     let viewport_ahead = viewport::fit(&mut em, sites.root as usize, &mut body);
@@ -437,6 +433,7 @@ pub fn emit(plan: &Plan, site_attrs: bool, dev_reload: bool) -> Result<Output, S
             i,
             &top,
             dev_reload,
+            em.baked,
             &mut em.uses,
         )?);
     }
@@ -463,6 +460,7 @@ pub fn emit(plan: &Plan, site_attrs: bool, dev_reload: bool) -> Result<Output, S
             i,
             &top,
             dev_reload,
+            em.baked,
             &mut em.uses,
         )?);
     }
@@ -514,7 +512,7 @@ pub fn emit(plan: &Plan, site_attrs: bool, dev_reload: bool) -> Result<Output, S
         body.push_str("$installDocumentScroll();");
     }
     let mount = em.uses.rt("mount");
-    let _ = write!(body, "{mount}($R=>{{{view}}});");
+    let mut after = String::new();
     // A plan whose actions read geometry fetches the page's reader after
     // first paint, as the wasm host does for an artifact that imports it.
     if [
@@ -529,11 +527,11 @@ pub fn emit(plan: &Plan, site_attrs: bool, dev_reload: bool) -> Result<Output, S
     .any(|name| em.uses.names.contains(*name))
     {
         let geo = em.uses.rt("geo");
-        let _ = write!(body, "{geo}();");
+        let _ = write!(after, "{geo}();");
     }
     if let Some(slot) = plan.locale {
         let language = em.uses.rt("language");
-        let _ = write!(body, "{language}(s_{});", slot.0);
+        let _ = write!(after, "{language}(s_{});", slot.0);
     }
     // @ref LLP 1013.001 D2 — a route's own entrance or exit plays through
     // shared.js, which loads with the presence piece after first paint: a
@@ -543,14 +541,14 @@ pub fn emit(plan: &Plan, site_attrs: bool, dev_reload: bool) -> Result<Output, S
     // names it does the same.
     if em.route_parts || commands.iter().any(|c| c == "startViewTransition") {
         let (shared, load) = (em.uses.rt("useShared"), em.uses.rt("pr"));
-        let _ = write!(body, "{shared}();{load}();");
+        let _ = write!(after, "{shared}();{load}();");
     }
     if let Some(slot) = plan.router {
         let router = em.uses.rt("router");
-        let _ = write!(body, "{router}(s_{},$navigation);", slot.0);
+        let _ = write!(after, "{router}(s_{},$navigation);", slot.0);
     } else if roots {
         let project = em.uses.rt("navigationRoots");
-        let _ = write!(body, "{project}($navigation);");
+        let _ = write!(after, "{project}($navigation);");
     }
     let list = |p: &str, n: usize| {
         (0..n)
@@ -559,7 +557,7 @@ pub fn emit(plan: &Plan, site_attrs: bool, dev_reload: bool) -> Result<Output, S
             .join(",")
     };
     let _ = write!(
-        body,
+        after,
         "const $state=[[{}],[{}],[{}]];",
         plan.slots
             .iter()
@@ -579,17 +577,30 @@ pub fn emit(plan: &Plan, site_attrs: bool, dev_reload: bool) -> Result<Output, S
     );
     if (plan.mutations.iter()).any(|m| m.mode == exact_plan::MutationMode::Queue) {
         let queues = em.uses.rt("queues");
-        let _ = write!(body, "{queues}($state);");
+        let _ = write!(after, "{queues}($state);");
     }
-    timers::timers(&mut em, &mut body)?;
-    timers::sequences(&mut em, &mut body)?;
+    timers::timers(&mut em, &mut after)?;
+    timers::sequences(&mut em, &mut after)?;
     let root_canvas = em
         .root_class
         .map(|at| crate::canvas::rule(&em.classes[at]))
         .unwrap_or_default();
     if !root_canvas.is_empty() {
-        let _ = write!(body, "{}();", em.uses.rt("syncThemeColor"));
+        let _ = write!(after, "{}();", em.uses.rt("syncThemeColor"));
     }
+    if motion::has_clip_keyframes(plan) {
+        let _ = write!(after, "{}();", em.uses.rt("clipPrecedence"));
+    }
+    let defer_boot = resources::baked_has_else(plan, em.baked);
+    if defer_boot {
+        let _ = write!(
+            body,
+            "return {mount}($R=>{{{view}}},()=>{{{after}return $state}},$defer);"
+        );
+    } else {
+        let _ = write!(body, "{mount}($R=>{{{view}}});{after}return $state");
+    }
+    em.drop_unused_actions(&mut body);
     let root = em.parts[sites.root as usize].as_ref();
     let viewport = root.and_then(viewport::meta);
     viewport::bound(plan, sites.root)?;
@@ -658,46 +669,87 @@ pub fn emit(plan: &Plan, site_attrs: bool, dev_reload: bool) -> Result<Output, S
         types(plan.resources.iter().map(|r| r.ty).collect())
     );
     // Each source's parameter and result types, by field name, for a
-    // TypeScript module (records are objects there).
+    // TypeScript module (records are objects there). An `answersWidget` module
+    // source (LLP 1126.005 D4) carries a third element mapping each reader's
+    // resource name to its single-request answer type.
     let source_types: Vec<String> = plan
         .sources
         .iter()
         .map(|r| {
+            let source_name = plan.str(r.name);
             let params: Vec<String> = r
                 .params
                 .iter()
                 .map(|p| type_json(plan, plan.source_params[p.0 as usize].ty))
                 .collect();
+            let readers = plan
+                .module_named(source_name)
+                .and_then(|m| {
+                    serde_json::from_str::<serde_json::Value>(plan.str(m.substitute))
+                        .ok()
+                        .and_then(|sub| exact_runner::runner::source_answer_readers(plan, m, &sub))
+                })
+                .map(|iter| {
+                    iter.map(|(name, answer_ty)| {
+                        format!(
+                            "[{}]:{}",
+                            serde_json::to_string(name).unwrap(),
+                            type_descriptors::surface_type_json(plan, answer_ty),
+                        )
+                    })
+                    .collect::<Vec<_>>()
+                })
+                .filter(|entries| !entries.is_empty())
+                .map(|entries| format!(",{{{}}}", entries.join(",")))
+                .unwrap_or_default();
             format!(
-                "{}:[[{}],{}]",
-                serde_json::to_string(plan.str(r.name)).unwrap(),
+                "{}:[[{}],{}{readers}]",
+                serde_json::to_string(source_name).unwrap(),
                 params.join(","),
                 type_json(plan, r.ty)
             )
         })
         .collect();
+    let persisted: [Vec<&str>; 2] = [
+        plan.slots
+            .iter()
+            .filter(|s| s.persist == exact_plan::PersistScope::App)
+            .map(|s| plan.str(s.name))
+            .collect(),
+        plan.slots
+            .iter()
+            .filter(|s| s.persist == exact_plan::PersistScope::Window)
+            .map(|s| plan.str(s.name))
+            .collect(),
+    ];
     let names_js = format!(
-        "{names_js}export const sourceTypes={{{}}};export const pages=[{}];export const viewportMedia={};export const activation={};export const markdownPaths={};export const choosesScheme={};export const commitTraps={};\n",
+        "{names_js}export const sourceTypes={{{}}};export const pages=[{}];export const viewportMedia={};export const activation={};export const markdownPaths={};export const choosesScheme={};export const persisted={};export const commitTraps={};export const offersTools={};\n",
         source_types.join(","),
         pages::route_policies(plan),
         crate::facts::viewport_media(plan),
         crate::facts::activation(plan),
         markdown::paths_json(&em.uses.markdown_paths),
         commands.iter().any(|name| name == "setScheme"),
-        em.uses.commit_trap
+        serde_json::to_string(&persisted).unwrap(),
+        em.uses.commit_trap,
+        exact_runner::activation::offers_tools(plan)
     );
     let action_names = em.action_names();
+    let baked_reader = resources::baked_has_reader(plan, em.baked);
+    debug_assert!(!baked_reader || each::readers(plan));
+    let baked_fn = resources::baked_helper(plan, em.baked, &mut em.uses);
     let imports: Vec<String> = em.uses.names.iter().cloned().collect();
     let commands_import = commands::import(&commands);
-    let budget: Vec<String> = em.uses.budget.iter().cloned().collect();
     // What many sites share, built once (LLP 1071 §7, generated code at
     // scale): after `sources`, which build.mjs reads as the first match.
-    let consts: String = em
-        .uses
-        .consts
-        .iter()
-        .map(|(n, v)| format!("const {n}={v};\n"))
-        .collect();
+    let consts = format!(
+        "{baked_fn}{}",
+        em.uses
+            .consts
+            .iter()
+            .map(|(n, v)| format!("const {n}={v};\n"))
+            .collect::<String>()
+    );
     // What data can give its elements (`style::bound_tokens`), which
     // writers.mjs counts.
     let bound = crate::style::bound_tokens(plan);
@@ -710,14 +762,11 @@ pub fn emit(plan: &Plan, site_attrs: bool, dev_reload: bool) -> Result<Output, S
         )
     };
     let (fetch_import, prepare, prepared) = crate::facts::prepared_sources(plan);
+    let fns_js = crate::fns::declarations(&em.uses);
     let js = format!(
-        "// Generated by exact-web-js from the app's plan. Do not edit.\nimport{{{}}}from\"./rt.js\";{}{}{}{}{fetch_import}\nexport const sources={{{}}};export const wait={};{consts}{prepare}export default function(){{{prepared}{action_names}{body}return $state}}\n",
+        "// Generated by exact-web-js from the app's plan. Do not edit.\nimport{{{}}}from\"./rt.js\";{}{}{}{}{fetch_import}\nexport const sources={{{}}};export const wait={};{consts}{prepare}export default function({}){{{prepared}{fns_js}{action_names}{body}}}\n",
         imports.join(","),
-        if budget.is_empty() {
-            String::new()
-        } else {
-            format!("import{{{}}}from\"./budget.js\";", budget.join(","))
-        },
+        rows::text_style::extra_imports(&em.uses),
         if roots { "import{navigation as $navigation}from\"./navigation.js\";" } else { "" },
         if dev_reload { "import{devResource as $devRes,devSignal as $devSig,devLate as $devLate}from\"./checkpoint.js\";" } else { "" },
         // Loaded pieces, imported only where the plan uses them.
@@ -725,11 +774,18 @@ pub fn emit(plan: &Plan, site_attrs: bool, dev_reload: bool) -> Result<Output, S
             (!commands.is_empty(), commands_import.as_str()),
             (paint, "import{paintUse as $paint}from\"./paint.js\";"),
             (em.list, "import{vl as $vl,load as $loadLists}from\"./list.js\";"),
-            (each::readers(plan), "import{reader as $reader}from\"./store-reader.js\";"),
+            (
+                each::readers(plan),
+                if baked_reader {
+                    "import{reader as $reader,secretsOpened as $opened}from\"./store-reader.js\";"
+                } else {
+                    "import{reader as $reader}from\"./store-reader.js\";"
+                },
+            ),
             (em.follow, "import\"./follow.js\";"),
             (em.zoom, "import{zoom as $zoom}from\"./zoom.js\";"),
             (em.media, "import{mediaUse as $media}from\"./media.js\";"),
-            (em.portals, "import{portal as $portal}from\"./portal.js\";"),
+            (em.portals, "import{portal as $portal,claim as $claim}from\"./portal.js\";"),
             (links, "import{linkUse as $links}from\"./links.js\";"),
             (document_scroll, "import{installDocumentScroll as $installDocumentScroll}from\"./document-scroll.js\";"),
             (iframes, "import\"./iframes.js\";"),
@@ -750,8 +806,10 @@ pub fn emit(plan: &Plan, site_attrs: bool, dev_reload: bool) -> Result<Output, S
         .map(|(_, i)| *i)
         .collect::<String>(),
         sources.join(","),
-        // A resource with no compiled value: the page waits for its source.
-        false
+        // A resource with no compiled value (or a web-baked `else` row whose
+        // arguments vary outside baked static routes and locales): wait for Wasm.
+        resources::else_wait_js(plan, em.baked),
+        if defer_boot { "$defer" } else { "" }
     );
     // Canvas text names a declared family by its declared name (LLP 1056 D8).
     let js = if !em.canvas2d.is_empty() && !fonts.aliases.is_empty() {
@@ -768,11 +826,14 @@ pub fn emit(plan: &Plan, site_attrs: bool, dev_reload: bool) -> Result<Output, S
     css.push_str(&(exact_kernel::style::roles::theme_css() + &crate::base_scale::css(plan)));
     css.push_str("#exact-root#exact-root{");
     for (i, c) in em.classes.iter().enumerate() {
-        let _ = write!(css, ".c{}{{{c}}}", i + 1);
+        if !em.use_targets.is_inline_class(i) {
+            let _ = write!(css, ".c{}{{{c}}}", i + 1);
+        }
     }
     css.push('}');
+    em.use_targets.write_classes(&mut css, &em.classes);
     css.push_str(&root_canvas);
-    css.push_str(&em.media_rules.css());
+    css.push_str(&em.media_rules.css(&em.use_targets));
     for (i, looks) in em.looks.iter().enumerate() {
         let at = format!("[data-exact-looks=\"{}\"]", i + 1);
         css.push_str(&exact_web::host::template::look_rules(&at, looks));
@@ -790,23 +851,7 @@ pub fn emit(plan: &Plan, site_attrs: bool, dev_reload: bool) -> Result<Output, S
     css.push_str(&modes.as_ref().map_or(String::new(), |m| m.css(plan)));
     // The plan's `@keyframes` (LLP 1055 D5, D7), as the document's head
     // carries them: the browser runs `animation` rows.
-    for row in &plan.keyframes {
-        if let Ok(frames) = exact_motion::Keyframes::parse(plan.str(row.css)) {
-            let text = exact_web::css::rotation_keyframes_css(&frames);
-            let name = exact_web::css::keyframes_rule_name(plan.str(row.name));
-            let _ = write!(css, "@keyframes {name}{{{text}}}");
-            // A pressable node plays the copy that also animates
-            // `--exact-scale` (exact_web::css::keyframes_name).
-            if text.contains("scale:") || text.contains("translate:") {
-                let press = exact_web::css::press_keyframes_css(&text);
-                let _ = write!(
-                    css,
-                    "@keyframes {}-exact-press{{{press}}}",
-                    plan.str(row.name)
-                );
-            }
-        }
-    }
+    motion::keyframes_css(plan, &mut css);
     Ok(Output {
         js,
         paint: crate::paint::runtime(plan),
@@ -816,7 +861,6 @@ pub fn emit(plan: &Plan, site_attrs: bool, dev_reload: bool) -> Result<Output, S
             .json(plan, em.media_rules.node_ids(), em.site_attrs),
         names: names_js,
         pages: pages::build_pages(plan),
-        forget: em.uses.commands.contains("@forget"),
         markdown: em.markdown,
         dialogs: em.dialogs,
         navigation: navigation::unused(&em, roots),
@@ -833,15 +877,13 @@ pub fn emit(plan: &Plan, site_attrs: bool, dev_reload: bool) -> Result<Output, S
 
 impl Em<'_> {
     fn class(&mut self, css: &str) -> usize {
-        match self.class_at.get(css) {
-            Some(i) => *i,
-            None => {
-                self.classes.push(css.to_string());
-                self.class_at
-                    .insert(css.to_string(), self.classes.len() - 1);
-                self.classes.len() - 1
-            }
+        if let Some(&i) = self.class_at.get(css) {
+            return i;
         }
+        let i = self.classes.len();
+        self.classes.push(css.to_string());
+        self.class_at.insert(css.to_string(), i);
+        i
     }
 
     fn children(&mut self, list: &[Site], parent: &str, scope: &Scope) -> Result<(), String> {
@@ -883,7 +925,7 @@ impl Em<'_> {
             let _ = write!(self.out, "{hd}({parent},{{{}}});", fields.join(","));
             return Ok(None);
         }
-        let parts = self.parts[i as usize].clone().ok_or("no parts")?;
+        let parts = self.take_parts(i)?;
         // The events whose action a field or control checks against its `value` (events.js `filterInput`).
         let mut filtered: &[EventKind] = &[];
         // `filterInput`'s third argument, which says the node is such a control.
@@ -897,7 +939,15 @@ impl Em<'_> {
         if element == "img" {
             self.symbols.image(self.image_piece(i, &parts));
         }
-        let (mut attrs, content, extra) = rows::attributes(element, &parts.props);
+        let keep_role = if element == "button" && exact_web::host::is_authored_link_node(plan, row)
+        {
+            Some("button")
+        } else if commands::keeps_link_role(plan, row, &parts) {
+            Some("link")
+        } else {
+            None
+        };
+        let (mut attrs, content, extra) = rows::attributes(element, &parts.props, keep_role);
         attrs.retain(|(k, _)| k != "data-portal");
         if self.portals && matches!(node_type, NodeType::View | NodeType::SvgForeignObject) {
             attrs.push(("data-exact-view".into(), String::new()));
@@ -913,7 +963,7 @@ impl Em<'_> {
         // properties the web host's presence-glue.js reads from the element's
         // own declaration: inline, as the live host writes every row, not
         // the class (a class's custom property would be inherited).
-        let presence = rows::presence_decls(&mut css);
+        let presence = rows::presence_decls(&mut css, &parts.media);
         // Press feedback, a press haptic, or a native button's highlight: the input piece shows it,
         // and gives a radio group its arrow keys and one Tab stop (LLP 1116.004 D5.2), and a
         // tablist and a menu theirs (LLP 1115.000 D4.5).
@@ -961,10 +1011,10 @@ impl Em<'_> {
             };
             attrs.push(("data-exact-looks".into(), (at + 1).to_string()));
         }
-        if let Some(id) = self
+        let media_id = self
             .media_rules
-            .intern(i, &parts.media, i == self.sites.root)
-        {
+            .intern(i, &parts.media, i == self.sites.root);
+        if let Some(id) = media_id {
             attrs.push(("data-exact-media".into(), id.to_string()));
         }
         if let Some(id) = self.exact_id(i) {
@@ -993,26 +1043,11 @@ impl Em<'_> {
         } else if default_tab_stop && !attrs.iter().any(|(k, _)| k == "tabindex") {
             attrs.push(("tabindex".into(), "0".into()));
         }
-        // A `symbol`'s content is drawn as `use`'s clones, which Chrome styles from their own attributes, not the page's
-        // class rules: its static rows go inline too (the live host writes every row inline).
-        if !css.is_empty() && self.in_symbol(i) {
-            attrs.push(("style".into(), format!("{css}{presence}")));
-        } else if !presence.is_empty() {
-            attrs.push(("style".into(), presence.clone()));
-        }
+        let class = self.static_style(i, &css, &presence, media_id, &mut attrs);
         if parts.tag == "canvas" {
             attrs.extend(style::canvas_bitmap(plan, row)?);
         }
-        let class = if css.is_empty() {
-            "0".to_string()
-        } else {
-            let at = self.class(&css);
-            if i == self.sites.root {
-                self.root_class = Some(at);
-            }
-            format!("{}", at + 1)
-        };
-        self.nodes.record(i, &class, &attrs);
+        self.nodes.record(i, &class, &attrs, &parts.svg_refs);
         let attrs_js = self.attrs_js(i, &attrs, scope);
         let text = content
             .map(|t| scope.operand(serde_json::to_string(&t).unwrap()))
@@ -1059,6 +1094,12 @@ impl Em<'_> {
                 heading[slot] = Some((k, read));
             }
         }
+        // @ref LLP 1013.002 D7 — adopting, a mover's declaration claims its served element first.
+        let bears = regions::bears_portal(plan, exact_plan::NodesId(i));
+        let parent = &match bears {
+            true => format!("$claim({parent},{})", self.site_number(scope, i)),
+            false => parent.to_owned(),
+        };
         if heading.iter().any(Option::is_some) {
             let [role, level] = heading
                 .each_ref()
@@ -1069,18 +1110,21 @@ impl Em<'_> {
                 "const {e}={make}({parent},{style_class},{attrs_js},{text},{role},{level});"
             );
         } else {
-            let h = self
-                .uses
-                .rt(if format!("{node_type:?}").starts_with("Svg") {
+            let h = self.uses.rt(
+                if node_type == NodeType::Svg || node_type.is_svg_element() {
                     "hs"
                 } else {
                     "h"
-                });
+                },
+            );
             let _ = write!(
                 self.out,
                 "const {e}={h}({parent},\"{element}\",{style_class},{attrs_js},{text});"
             );
         }
+        self.emit_repeated_svg_id(i, &e);
+        self.control_site(scope, i, &e);
+        self.mark_split(i, &e, scope);
         // Its children go in the zoom's layer.
         let zoomable = exact_runner::uses::zoomable(plan, NodesId(i));
         let parent_of_children = if zoomable {
@@ -1098,6 +1142,12 @@ impl Em<'_> {
             let _ = write!(self.out, "{register}({e});");
         }
         self.element_extras(i, node_type, &parts.tag, &e, &attrs, &parts.props);
+        if self.paint {
+            if let Some(mp) = self.media_paint.get(&i) {
+                let pm = self.uses.rt("Pm");
+                self.out.push_str(&mp.emit_js(&pm, &e));
+            }
+        }
         if !virtualized {
             self.end_follow(i, &e, parts.props.get("scrollFollowEnd"));
         }
@@ -1114,13 +1164,14 @@ impl Em<'_> {
             let v = if v == "true" { "!0" } else { "!1" };
             let _ = write!(self.out, "{e}.checked={e}.$checked={v};");
         }
-        // A `markup="markdown"` text builds its pieces (LLP 1045 D3).
+        // A text with Markdown or atoms builds its pieces (LLP 1045 D3).
         let markdown = node_type == NodeType::Text
             && row.bindings.iter().any(|b| {
                 let b = plan.binding(b);
                 b.kind == BindingKind::Prop
-                    && b.id == PropId::Markup as u16
-                    && matches!(style::literal(plan, plan.code(b.expr)), Some(v) if v.as_str() == Some("markdown"))
+                    && (b.id == PropId::Atoms as u16
+                        || b.id == PropId::Markup as u16
+                            && matches!(style::literal(plan, plan.code(b.expr)), Some(v) if v.as_str() == Some("markdown")))
             });
         if markdown {
             self.markdown = true;
@@ -1137,15 +1188,24 @@ impl Em<'_> {
             }
             // @ref LLP 1013.002 D6 — placement is portal.js's, after each flush.
             if b.kind == BindingKind::Prop && b.id == PropId::Portal as u16 {
-                let f = self.bound(i, &e, &b, scope)?;
-                let _ = write!(self.out, "$portal({e},{f});");
+                let (f, site) = (self.bound(i, &e, &b, scope)?, self.site_number(scope, i));
+                let _ = write!(self.out, "$portal({e},{f},{site});");
                 continue;
             }
-            // tvOS's focus guide has no DOM property, whether literal or bound.
-            if b.kind == BindingKind::Prop && b.id == PropId::FocusGuide as u16 {
+            // tvOS's focus guide and a panel link's URL have no DOM property,
+            // whether literal or bound (`PanelHref` only supplies the static
+            // default `tabindex="0"` when unauthored, and its panel command
+            // owns activation).
+            if b.kind == BindingKind::Prop
+                && matches!(
+                    PropId::from_wire(b.id),
+                    Some(PropId::FocusGuide | PropId::PanelHref)
+                )
+            {
                 continue;
             }
-            // Nor have the system bars (LLP 1105 D7), UIKit's glass and menu props or a tip (LLP 1035.006.000 D4).
+            // Nor have the system bars (LLP 1105 D7), UIKit's glass and menu props, a tip (LLP 1035.006.000 D4)
+            // or the iOS pad's Done button (LLP 1116.003 D7).
             // A zoomable scroller's zoom is zoom.js's; no other scroller has one.
             if b.kind == BindingKind::Prop && b.id == PropId::ScrollZoom as u16 {
                 if zoomable {
@@ -1161,24 +1221,10 @@ impl Em<'_> {
                 continue;
             }
             let admitted = b.kind == BindingKind::Prop && admitted_on_the_page(b.id);
+            let repeated_style =
+                b.kind == BindingKind::Style && self.repeated_svg.has_style_ref(i, b.id);
             if let Some(v) = style::binding_literal(plan, &b).filter(|_| !admitted) {
-                let defer_img_src =
-                    defer_src && b.kind == BindingKind::Prop && b.id == PropId::ImageSource as u16;
-                if markdown && b.kind == BindingKind::Prop && b.id == PropId::Text as u16 {
-                    let source = serde_json::to_string(v.as_str().unwrap_or_default()).unwrap();
-                    self.markdown(i, &e, &format!("()=>{source}"), plan.code(b.expr));
-                }
-                // Refused SVG literals still run their binding to journal the refusal.
-                let svg_animation = self.needs_svg_animation_guard(node_type, b.kind, b.id);
-                if !defer_img_src
-                    && !svg_animation
-                    && !(b.kind == BindingKind::Prop
-                        && b.id == PropId::AccessibilityKeyShortcuts as u16
-                        && v.as_str().is_some_and(exact_plan::shortcut::portable))
-                    && (b.kind != BindingKind::Prop
-                        || !exact_runner::bridge::prop_value(b.id, &v)
-                            .is_err_and(|e| crate::svg_lengths::refused(&e)))
-                {
+                if self.skip_literal_binding(i, &b, &v, &e, markdown, defer_src) {
                     continue;
                 }
             }
@@ -1192,7 +1238,9 @@ impl Em<'_> {
                     .map_err(|x| format!("node {i}: {x}"))?;
                 self.counted(i, &e, k, scope, f)
             };
-            self.paint_binding(i, node_type, &b, &e, &f);
+            if !repeated_style {
+                self.paint_binding(i, node_type, &b, &e, &f);
+            }
             match b.kind {
                 BindingKind::Prop if markdown && b.id == PropId::Text as u16 => {
                     self.markdown(i, &e, &f, plan.code(b.expr))
@@ -1218,14 +1266,14 @@ impl Em<'_> {
                     // The plan stores editable; HTML exposes the inverse, readonly.
                     // `glassGroup`'s reserved `-1` is `auto` (LLP 1053.000.000.000 D3).
                     let f = if prop == PropId::AccessibilityKeyShortcuts {
-                        format!("()=>{}(({f})())", self.uses.rt("resolveShortcuts"))
+                        format!("()=>{}({e},({f})())", self.uses.rt("shortcutProp"))
+                    } else if prop == PropId::AccessibilityRoleDescription {
+                        format!("()=>{{const v=({f})();return typeof v===\"string\"&&v.trim()===\"\"?null:v}}")
                     } else if prop == PropId::Editable {
                         format!("()=>{{const v=({f})();return v==null?v:!v}}")
                     } else if prop == PropId::GlassGroup {
                         format!("()=>{{const v=({f})();return v===-1?\"auto\":v}}")
-                    } else if let Some(value) =
-                        crate::svg_lengths::binding(&mut self.uses, prop, &f, &e)
-                    {
+                    } else if let Some(value) = svg_lengths::binding(&mut self.uses, prop, &f, &e) {
                         value
                     } else if matches!(prop, PropId::Wakelock | PropId::Orientationlock) {
                         // The value as computed, which wakelock.js and orientationlock.js journal.
@@ -1234,18 +1282,21 @@ impl Em<'_> {
                     } else {
                         f.clone()
                     };
-                    let p = self.uses.rt("P");
+                    let is_link = prop == PropId::Href && commands::link_role(plan, row, &parts);
+                    let p = self
+                        .uses
+                        .rt(self.use_targets.prop_helper(node_type, prop, is_link));
                     self.nodes.prop(i, prop);
-                    let fallback = if default_tab_stop && prop == PropId::TabIndex {
-                        ",\"0\""
-                    } else if prop == PropId::Decoding && repeated_img {
-                        ",\"lazy\""
-                    } else if prop == PropId::Href && commands::link_role(plan, row, &parts) {
-                        ",\"link\""
-                    } else if omits_empty(prop, &name) {
-                        ",1"
-                    } else {
-                        ""
+                    let fallback = match prop {
+                        PropId::TabIndex if default_tab_stop => ",\"0\"",
+                        PropId::Decoding if repeated_img => ",\"lazy\"",
+                        _ => commands::role_fallback(plan, row, &parts, prop).unwrap_or(
+                            if omits_empty(prop, node_type) {
+                                ",1"
+                            } else {
+                                ""
+                            },
+                        ),
                     };
                     let _ = write!(
                         self.out,
@@ -1278,192 +1329,16 @@ impl Em<'_> {
             let _ = write!(self.out, "{on}({e});");
         }
         self.wrap_flow(i, &e, scope)?;
-        let mut edges = ["0".to_string(), "0".to_string()];
-        for h in row.handlers.iter() {
-            let h = plan.handler(h);
-            if let Some((name, types)) = crate::events::declared(plan, h) {
-                let (on, ve) = (self.uses.rt("on"), self.uses.rt("viewEvent"));
-                let message = self.uses.rt("onMessage");
-                let name = serde_json::to_string(&name).unwrap_or_default();
-                let types = types.join(",");
-                let a = h.action.0;
-                let _ = write!(
-                    self.out,
-                    "{on}({e},\"message\",{ve}({name},[{types}],a_{a}),{message});"
-                );
-                continue;
-            }
-            if matches!(h.event, EventKind::Pinch | EventKind::Pinchrelease) {
-                continue;
-            }
-            let mut args = Vec::new();
-            for (k, a) in h.args.iter().enumerate() {
-                let f = code::expression(
-                    plan,
-                    plan.code(plan.arg(a).expr),
-                    &self.site_evaluation(
-                        scope,
-                        i,
-                        format!("{} argument {}", h.event.name(), k + 1),
-                        false,
-                    ),
-                    &mut self.uses,
-                )?;
-                args.push(f);
-            }
-            match h.event {
-                EventKind::Navigate
-                | EventKind::Press
-                | EventKind::Change
-                | EventKind::Input
-                | EventKind::Hover
-                | EventKind::Focus
-                | EventKind::Blur
-                | EventKind::Focusin
-                | EventKind::Focusout
-                | EventKind::Key
-                | EventKind::Keycapture
-                | EventKind::Keyup
-                | EventKind::Submit
-                | EventKind::Load
-                | EventKind::Message
-                | EventKind::Contextmenu
-                | EventKind::Dblclick
-                | EventKind::Pointerdown
-                | EventKind::Pointercancel | EventKind::Pointerup
-                | EventKind::Pointermove
-                | EventKind::Copy
-                | EventKind::Cut
-                | EventKind::Paste
-                | EventKind::Selectionchange
-                | EventKind::Beforeinput
-                | EventKind::Compositionstart
-                | EventKind::Compositionend
-                | EventKind::Beforeunload
-                // @ref LLP 1125 D8 — midi.js's listeners, through `onMIDI`.
-                | EventKind::Midimessage
-                | EventKind::Wheel
-                | EventKind::Drop
-                | EventKind::Dragenter
-                | EventKind::Dragover // @ref LLP 1094.000 D18: documents-glue.js's hover.
-                | EventKind::Dragleave
-                | EventKind::Dragstart // @ref LLP 1094.000 D16: drag-out.js tells the node.
-                | EventKind::Dragend
-                | EventKind::Atompress // LLP 1045.000 D7: the Markdown editor's and reader's.
-                | EventKind::Play
-                | EventKind::Playing
-                | EventKind::Pause
-                | EventKind::Ended
-                | EventKind::Error
-                | EventKind::Timeupdate
-                | EventKind::Durationchange
-                | EventKind::Loadedmetadata
-                | EventKind::Canplay
-                | EventKind::Waiting
-                | EventKind::Seeking
-                | EventKind::Seeked
-                | EventKind::Ratechange
-                | EventKind::Volumechange
-                | EventKind::Fullscreenchange // @ref LLP 1042: through `media.js`, a bool payload
-                // @ref LLP 1042 §9 — an image's, which picture-in-picture.js dispatches on it.
-                | EventKind::Enterpictureinpicture
-                | EventKind::Leavepictureinpicture
-                | EventKind::Pictureinpictureerror
-                // @ref LLP 1098 D6 — the media session's, through `media.js`.
-                | EventKind::Seekbackward
-                | EventKind::Seekforward
-                | EventKind::Seekto
-                | EventKind::Previoustrack
-                | EventKind::Nexttrack
-                | EventKind::Stop
-                | EventKind::Scroll
-                | EventKind::Refresh
-                | EventKind::Pan
-                | EventKind::Toggle
-                | EventKind::Cancel
-                | EventKind::Close
-                | EventKind::Scrollend
-                | EventKind::Scrolldragstart
-                | EventKind::Scrolldragend
-                | EventKind::Resize
-                | EventKind::Intersect
-                | EventKind::Currententrychange
-                | EventKind::Navigatesuccess
-                | EventKind::Navigateerror
-                | EventKind::Newwindow // @ref LLP 1020.002 D5, D7: nothing fires them,
-                | EventKind::Download // the browser opening its own and downloading,
-                | EventKind::Capture // and the runtime refusing a capture (`onFrameCapture`)
-                | EventKind::Userpromptopened // @ref LLP 1020.002 D9: the browser's own dialogs
-                | EventKind::Historyswipe // @ref LLP 1115.000 D5.5: the browser shows its own arrow
-                | EventKind::Swipe | EventKind::Select | EventKind::Keyboardgeometrychange => {} // @ref LLP 1057.001 §8.1 (swipe), LLP 1039 D11
-                // The motion piece's: the swipe's holds, a pan's velocity.
-                EventKind::Swiperight
-                | EventKind::Swipeleft
-                | EventKind::Panrelease
-                | EventKind::Heightrelease
-                | EventKind::Transformgeometry
-                | EventKind::Transformrelease => self.motion = true,
-                EventKind::Reachstart | EventKind::Reachend if virtualized => {}
-                EventKind::Reachstart | EventKind::Reachend => {
-                    return Err(contract::collection_edge_refusal(h.event.name()))
-                }
-                EventKind::Reorderdrop if !virtualized => {
-                    self.list = true;
-                    self.motion = true;
-                    self.out.push_str("$loadLists();");
-                }
-                EventKind::Reorderdrop | EventKind::Reordertargetchange if virtualized => {
-                    self.motion = true
-                }
-                k => {
-                    return Err(format!(
-                        "node {i}: the `{}` event is not in the JS target",
-                        k.name()
-                    ))
-                }
-            }
-            let on = self.uses.rt("on");
-            if self.row_actions.contains(&(h.action.0 as usize)) {
-                args.insert(0, scope.rows.clone().unwrap_or_else(|| "{}".into()));
-            }
-            // Evaluated in the action's commit (`.t`) so a trap refuses it (LLP 1090 D1).
-            let action = scope.operand(format!("a_{}", h.action.0));
-            let handler = if args.is_empty() {
-                action
-            } else {
-                format!("{action}.t(()=>[{}])", args.join(","))
-            };
-            // The motion and input pieces' events (rt.js), only where used.
-            let piece = crate::events::piece(h.event);
-            if let Some(piece) = piece {
-                let f = self.uses.rt(piece);
-                let _ = write!(self.out, "{f}({e},{handler});");
-                continue;
-            }
-            if h.event == EventKind::Navigate && node_type != NodeType::WebView {
-                let nav = self.uses.rt("navigateTo");
-                let _ = write!(self.out, "{nav}({handler});");
-                continue;
-            }
-            // A list's edges are the runner's, from its window (list.js).
-            if matches!(h.event, EventKind::Reachstart | EventKind::Reachend) {
-                edges[(h.event == EventKind::Reachend) as usize] = handler;
-                continue;
-            }
-            // The event family's binder (rt.js), imported only where a plan binds it.
-            let bind = crate::events::binder(h.event).map(|b| format!(",{}", self.uses.rt(b)));
-            let handler = if filtered.contains(&h.event) && plan.action(h.action).writes.len != 0 {
-                format!("{}({e},{handler}{control})", self.uses.rt("filterInput"))
-            } else {
-                handler
-            };
-            let (bind, name) = (bind.unwrap_or_default(), h.event.name());
-            let prefix = plan
-                .event_record_prefix(h)
-                .map(|len| format!(",{len}"))
-                .unwrap_or_default();
-            let _ = write!(self.out, "{on}({e},\"{name}\",{handler}{bind}{prefix});");
-        }
+        let edges = self.node_handlers(
+            i,
+            &row,
+            node_type,
+            &e,
+            virtualized,
+            filtered,
+            control,
+            scope,
+        )?;
         if panel || route {
             let wrap = self.uses.rt(if panel { "tp" } else { "rc" });
             let _ = write!(self.out, "{wrap}({e},{e}=>{{");

@@ -19,7 +19,7 @@ public enum ExactNavigation {
         NavigationLink.makeBackSwipe = { BackSwipe($0) }
         NavigationLink.makeWindowSplit = { view, options in
             ExactSidebarController(view: view, autosaveName: options.autosaveName, minimumPageWidth: options.minimumPageWidth,
-                                   sidebar: options.sidebar, minimumDetailWidth: options.minimumDetailWidth)
+                                   sidebar: options.sidebar)
         }
         #endif
     }

@@ -2,6 +2,73 @@
 use super::*;
 
 impl Parser {
+    /// A `state` reply record's path (`state.badge`, `state.extensions.in`,
+    /// `state.failed["fetch(\"a.b\")"]`): a record name, then `.field` (any
+    /// identifier, reserved words included), `.index`, or `["key"]` segments.
+    pub(super) fn state_record_path(&mut self) -> R<String> {
+        let mut out = match self.peek_kind().clone() {
+            TokenKind::Ident(w) => {
+                self.next();
+                w
+            }
+            other => {
+                return self.err(
+                    "syntax-expected-name",
+                    format!("expected a name, found {}", describe(&other)),
+                );
+            }
+        };
+        loop {
+            if self.eat_punct(".") {
+                out.push('.');
+                match self.peek_kind().clone() {
+                    TokenKind::Number(n)
+                        if n.fract() == 0.0 && (0.0..=u32::MAX as f64).contains(&n) =>
+                    {
+                        self.next();
+                        out.push_str(&format!("{}", n as u64));
+                    }
+                    TokenKind::Ident(w) => {
+                        self.next();
+                        out.push_str(&w);
+                    }
+                    other => {
+                        return self.err(
+                            "syntax-expected-name",
+                            format!(
+                                "expected a field or a list index after `.`, found {}",
+                                describe(&other)
+                            ),
+                        );
+                    }
+                }
+            } else if self.eat_punct("[") {
+                let key = match self.peek_kind().clone() {
+                    TokenKind::Str(s) => {
+                        self.next();
+                        s
+                    }
+                    other => {
+                        return self.err(
+                            "syntax-expected-name",
+                            format!(
+                                "expected a quoted key inside `[...]`, found {}",
+                                describe(&other)
+                            ),
+                        );
+                    }
+                };
+                self.expect_punct("]")?;
+                out.push('[');
+                out.push_str(&steps::json_string(&key));
+                out.push(']');
+            } else {
+                break;
+            }
+        }
+        Ok(out)
+    }
+
     /// A state's name, then fields and list indexes at any depth, joined by
     /// `.` (`gateway.state`, `rows.0`: feed F10, drums R7).
     pub(super) fn state_path(&mut self) -> R<String> {
@@ -95,7 +162,11 @@ impl Parser {
 
     pub(super) fn expect_state(&mut self, span: Span) -> R<Step> {
         let dotted = self.eat_punct(".");
-        let path = self.state_path()?;
+        let path = if dotted {
+            self.state_record_path()?
+        } else {
+            self.state_path()?
+        };
         let name = if dotted { format!(".{path}") } else { path };
         let (comparison, value) = self.state_comparison("expect state", span)?;
         if let (true, StateOperand::State(other)) = (dotted, &value) {
@@ -104,8 +175,7 @@ impl Parser {
                 message: format!(
                     "`expect state{name}`: `expect state.<record>` compares with a literal, not `state {other}`"
                 ),
-                span,
-            });
+                span, related: Vec::new() });
         }
         Ok(Step::ExpectState {
             name,
@@ -116,31 +186,31 @@ impl Parser {
     }
 
     pub(super) fn expect_sent(&mut self, span: Span) -> R<Step> {
-        let (mut source, quoted) = match self.peek_kind().clone() {
-            TokenKind::Str(s) => {
-                let tok = self.next();
-                if s.is_empty() || s.contains(['\t', '\r', '\n']) {
-                    return Err(SyntaxError {
+        let (mut source, quoted) =
+            match self.peek_kind().clone() {
+                TokenKind::Str(s) => {
+                    let tok = self.next();
+                    if s.is_empty() || s.contains(['\t', '\r', '\n']) {
+                        return Err(SyntaxError {
                         id: "syntax-expected-step",
                         message:
                             "`expect sent` takes a non-empty source name without tabs or newlines"
                                 .into(),
-                        span: tok.span,
-                    });
+                        span: tok.span, related: Vec::new() });
+                    }
+                    (s, true)
                 }
-                (s, true)
-            }
-            TokenKind::Ident(_) => (self.ident()?.0, false),
-            other => {
-                return self.err(
-                    "syntax-expected-step",
-                    format!(
-                        "`expect sent` takes a source name, found {}",
-                        describe(&other)
-                    ),
-                );
-            }
-        };
+                TokenKind::Ident(_) => (self.ident()?.0, false),
+                other => {
+                    return self.err(
+                        "syntax-expected-step",
+                        format!(
+                            "`expect sent` takes a source name, found {}",
+                            describe(&other)
+                        ),
+                    );
+                }
+            };
         let mut path = String::new();
         while self.eat_punct(".") {
             match self.peek_kind().clone() {
@@ -224,6 +294,7 @@ impl Parser {
                     id: "syntax-expected-step",
                     message: "expect fetch: method must be an HTTP token".into(),
                     span: mspan,
+                    related: Vec::new(),
                 });
             }
             Some(name.to_ascii_uppercase())
@@ -309,8 +380,7 @@ impl Parser {
                         message: format!(
                             "`expect fetch … header \"{name}\"`: credential headers (`authorization`, `proxy-authorization`, `cookie`) allow presence checks only (`has header \"{name}\"` or `missing header \"{name}\"`)"
                         ),
-                        span,
-                    });
+                        span, related: Vec::new() });
                 }
                 let (comparison, values) = self.fetch_strings("header", "a header value")?;
                 FetchCheck::HeaderValue {
@@ -325,8 +395,7 @@ impl Parser {
                     message: format!(
                         "`expect fetch` takes `times`, `method`, `body`, `has header`, `missing header`, or `header`, not `{clause}`"
                     ),
-                    span: cspan,
-                });
+                    span: cspan, related: Vec::new() });
             }
         };
         if !self.at_step_end() {
@@ -397,6 +466,7 @@ impl Parser {
                         id: "syntax-json-depth",
                         message: format!("JSON values nest more than {MAX_JSON_DEPTH} levels deep"),
                         span: token.span,
+                        related: Vec::new(),
                     });
                 }
                 let close = if open == "{" { "}" } else { "]" };
@@ -433,8 +503,7 @@ impl Parser {
                         "expected a JSON object, list, string, number, true, false or null, found {}",
                         describe(&other)
                     ),
-                    span: token.span,
-                });
+                    span: token.span, related: Vec::new() });
             }
         }
         Ok(())
@@ -461,29 +530,40 @@ pub(super) fn check_expect_fetches(file: &File, errors: &mut Vec<SyntaxError>) {
             }
         }
     }
-    let fmt_key = |p: &str, m: Option<&str>| match m {
-        Some(m) => format!("\"{p}\" method {m}"),
-        None => format!("\"{p}\""),
-    };
-    let record = |step: &Step,
-                  answers: &mut Vec<String>,
-                  others: &mut Vec<(String, &'static str)>| match step {
-        Step::AnswerFetch { prefix, method, .. } => {
-            let key = fmt_key(
-                prefix,
-                method.as_deref().map(str::to_ascii_uppercase).as_deref(),
-            );
-            if !answers.contains(&key) {
-                answers.push(key);
+    type FetchKey<'a> = (&'a str, Option<&'a str>);
+    fn same_key(a: FetchKey<'_>, b: FetchKey<'_>) -> bool {
+        match (a.1, b.1) {
+            (Some(a), Some(b)) if a.eq_ignore_ascii_case(b) => {}
+            (None, None) => {}
+            _ => return false,
+        }
+        exact_grants::same_fault_prefix(a.0, b.0)
+    }
+    fn fmt_key((prefix, method): FetchKey<'_>) -> String {
+        match method {
+            Some(m) => format!("{prefix:?} method {}", m.to_ascii_uppercase()),
+            None => format!("{prefix:?}"),
+        }
+    }
+    fn record<'a>(
+        step: &'a Step,
+        answers: &mut Vec<FetchKey<'a>>,
+        others: &mut Vec<(FetchKey<'a>, &'static str)>,
+    ) {
+        match step {
+            Step::AnswerFetch { prefix, method, .. } => {
+                let key = (prefix.as_str(), method.as_deref());
+                if !answers.iter().any(|other| same_key(key, *other)) {
+                    answers.push(key);
+                }
             }
+            Step::HoldFetch { prefix, method, .. } => {
+                others.push(((prefix, method.as_deref()), "hold fetch"));
+            }
+            Step::FailFetch { prefix, .. } => others.push(((prefix, None), "fail fetch")),
+            _ => {}
         }
-        Step::HoldFetch { prefix, method, .. } => {
-            let m = method.as_deref().map(str::to_ascii_uppercase);
-            others.push((fmt_key(prefix, m.as_deref()), "hold fetch"));
-        }
-        Step::FailFetch { prefix, .. } => others.push((fmt_key(prefix, None), "fail fetch")),
-        _ => {}
-    };
+    }
     for test in &file.tests {
         let mut expects = Vec::new();
         walk(&test.steps, &mut |step| {
@@ -494,8 +574,7 @@ pub(super) fn check_expect_fetches(file: &File, errors: &mut Vec<SyntaxError>) {
                 ..
             } = step
             {
-                let m = method.as_deref().map(str::to_ascii_uppercase);
-                expects.push((fmt_key(prefix, m.as_deref()), *span));
+                expects.push(((prefix.as_str(), method.as_deref()), *span));
             }
         });
         if expects.is_empty() {
@@ -509,20 +588,23 @@ pub(super) fn check_expect_fetches(file: &File, errors: &mut Vec<SyntaxError>) {
             record(step, &mut answers, &mut others)
         });
         for (target, span) in expects {
-            if answers.contains(&target) {
+            if answers.iter().any(|answer| same_key(*answer, target)) {
                 continue;
             }
-            let message = if let Some((_, kind)) = others.iter().find(|(k, _)| *k == target) {
+            let other = others.iter().find(|(k, _)| same_key(*k, target));
+            let target = fmt_key(target);
+            let message = if let Some((_, kind)) = other {
                 format!("`expect fetch {target}`: no `answer fetch` fixture at this prefix (only `{kind}` is declared; `expect fetch` inspects `answer fetch` fixtures only)")
             } else if answers.is_empty() {
                 format!("`expect fetch {target}`: no `answer fetch` fixture at this prefix")
             } else {
-                format!("`expect fetch {target}`: no `answer fetch` fixture at this prefix; declared `answer fetch` fixtures: {}", answers.join(", "))
+                format!("`expect fetch {target}`: no `answer fetch` fixture at this prefix; declared `answer fetch` fixtures: {}", answers.iter().copied().map(fmt_key).collect::<Vec<_>>().join(", "))
             };
             errors.push(SyntaxError {
                 id: "syntax-expected-step",
                 message,
                 span,
+                related: Vec::new(),
             });
         }
     }

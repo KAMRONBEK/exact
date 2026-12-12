@@ -33,6 +33,147 @@ export function axCoverageTruncated(ax) {
   return Boolean(t && (t.elements || t.excluded || t.ancestors));
 }
 
+/** Cycle-bounded ancestor chain `[id, ...]`, stopping when `ok(c)` fails. */
+function chainOf(id, ok, next) {
+  const out = [], seen = new Set();
+  for (let c = id; c != null && !seen.has(c) && ok(c); c = next(c)) {
+    seen.add(c);
+    out.push(c);
+  }
+  return out;
+}
+const intentChain = (intent, id) => chainOf(id, c => intent && Object.hasOwn(intent, c), c => intent[c].parent);
+const chainComplete = (intent, chain) => chain.length > 0 && intent[chain.at(-1)].parent == null;
+/** Memoized ancestor walk from `start` (inclusive), returning the first non-null `hit(c)` or `miss(end, path, cyclic)`. */
+function memoWalk(next, hit, ok, miss = () => null) {
+  const cache = new Map();
+  return start => {
+    if (!ok(start)) return miss(start, [], false);
+    if (cache.has(start)) return cache.get(start);
+    let ans = hit(start);
+    if (ans != null) return cache.set(start, ans).get(start);
+    let cur = next(start);
+    if (!ok(cur)) { ans = miss(cur, [start], false); return cache.set(start, ans).get(start); }
+    if (cache.has(cur)) return cache.set(start, cache.get(cur)).get(start);
+    const path = [start], seen = new Set([start]);
+    let cyclic = false, hitCache = false;
+    for (; ok(cur); cur = next(cur)) {
+      if (cache.has(cur)) { ans = cache.get(cur); hitCache = true; break; }
+      if (seen.has(cur)) { cyclic = true; break; }
+      seen.add(cur);
+      path.push(cur);
+      if ((ans = hit(cur)) != null) break;
+    }
+    if (!hitCache && ans == null) ans = miss(cur, path, cyclic);
+    if (!cyclic) for (const x of path) cache.set(x, ans);
+    return ans;
+  };
+}
+const memoNearest = (next, hit, ok) => {
+  const walk = memoWalk(next, hit, ok);
+  return start => { const p = next(start); return ok(p) ? walk(p) : null; };
+};
+
+const sameStamp = (a, b) => a.generation === b.generation && a.epoch === b.epoch && a.incarnation === b.incarnation;
+const sameSurfaceEntry = (a, b) => a === b || (a != null && b != null && ['kind', 'modal', 'node', 'serial', 'revision'].every(k => a[k] === b[k]));
+const sameSurface = (a, b) => sameSurfaceEntry(a, b) && (a == null
+  || (Array.isArray(a.open) === Array.isArray(b.open)
+    && (!Array.isArray(a.open) || (a.open.length === b.open.length && a.open.every((x, i) => sameSurfaceEntry(x, b.open[i]))))));
+const stateSheet = st => (st?.bars && !st.bars.unavailable && Object.hasOwn(st.bars, 'sheet') ? st.bars.sheet : undefined);
+const isSurfaceWindow = s => s?.serial != null;
+const BARE_ARIA_MODAL = 'aria-modal is declared without platform modality, so outside-modal cannot be judged';
+const androidFrontOnly = ax => (Array.isArray(ax?.coverage?.roots) && ax.coverage.roots.includes('surface window') && !ax.coverage.roots.includes('window'))
+  || Boolean(ax?.modal?.present && ax.modal.by === 'window' && ax.modal.element == null);
+function axExclude(ax, key, label, reason) {
+  const cov = (ax.coverage ??= {}), cur = (cov.excluded ??= []), t = { fields: 0 };
+  cov.complete = false;
+  if (cur.length >= EXCLUDED) return void (cov.excludedMore = (cov.excludedMore ?? 0) + 1);
+  cur.push({ [key]: cut(label, t), reason });
+  if (t.fields) ax.truncated = { ...(ax.truncated ?? { elements: 0 }), fields: (ax.truncated?.fields ?? 0) + t.fields };
+}
+/** Why the Android read is not of the surface `state` reports (`s`), or null. A surface window (an alert, a menu, a
+ * select) is a window of its own, opened and closed apart from the tree's statements, so the window walked is checked
+ * against it, and an alert's or menu's rows against those the window shows. */
+function androidSurfaceMismatch(ax, s) {
+  if (s === undefined || s?.unavailable) return null;
+  const front = androidFrontOnly(ax);
+  if (!isSurfaceWindow(s)) return front ? 'surface window did not match state.surface' : null;
+  const kind = s.kind === 'alert' || s.kind === 'menu' ? s.kind : 'surface';
+  if (!front) return `open ${kind} window was not walked by tree --ax`;
+  const live = ax.elements?.filter(e => !e.excluded?.length) ?? [];
+  if (s.kind === 'alert' && s.node != null && !live.some(e => e.parent == null && e.id === s.node)) return 'open alert window did not match state.surface';
+  if ((s.kind === 'menu' || s.kind === 'alert') && Array.isArray(s.rows) && s.rows.length) {
+    // A row the presenter does not say shows is not expected, so a walk that exposes it is a mismatch.
+    const visIds = new Set(s.rows.filter(r => r?.visible === true && r.id != null).map(r => r.id));
+    const isContainer = e => e.role === 'listbox' || /^android\.widget\.(Horizontal)?ScrollView$/.test(e.native?.class ?? '')
+      || (s.kind === 'alert' && e.parent == null && e.id === s.node);
+    if (s.node != null && live.some(e => isContainer(e) && e.id != null && e.id !== s.node)) return `open ${s.kind} window did not match state.surface`;
+    const rowIds = new Set(live.filter(e => e.id != null && e.role !== 'heading' && !isContainer(e)).map(e => e.id));
+    const cut = axCoverageTruncated(ax);
+    if ([...rowIds].some(id => !visIds.has(id)) || (!cut && [...visIds].some(id => !rowIds.has(id)))) return `open ${s.kind} window did not match state.surface`;
+  }
+  return null;
+}
+function hasBareAriaModal(ax) {
+  if (ax?.source !== 'android' || ax.modal?.present || !Array.isArray(ax.elements)) return false;
+  const intent = ax.intent ?? {}, has = c => c != null && Object.hasOwn(intent, c), next = c => intent[c].parent;
+  const hidden = memoWalk(next, c => (intent[c].inert || intent[c].ariaHidden ? true : null), has, () => false);
+  const modal = memoWalk(next, c => (intent[c].modal ? true : null), has, () => false);
+  return ax.elements.some(e => !e.excluded?.length && e.id != null && !hidden(e.id) && modal(e.id));
+}
+function androidSheetState(ax) {
+  const m = ax?.modal;
+  if (ax?.source !== 'android' || !m?.present || m.by !== 'sheet') return null;
+  if (m.id == null || m.joined === false) return { joined: false, reason: m.reason ?? null };
+  if (m.joined === true) return { joined: true, reason: null };
+  const intent = ax.intent ?? {}, has = c => c != null && Object.hasOwn(intent, c);
+  const under = memoWalk(c => intent[c].parent, c => (c === m.id ? true : null), has, () => false);
+  if (m.element == null && !ax.elements?.some(e => !e.excluded?.length && under(e.id))) return { joined: false, reason: null };
+  return chainComplete(ax.intent, intentChain(ax.intent, m.id)) ? { joined: true, reason: null }
+    : { joined: false, reason: 'the open sheet ancestor chain is incomplete, so outside-modal cannot be judged' };
+}
+
+/** Coverage gaps beyond `coverage.complete` and `truncated` (front-window-only, unjoined modal/views, bare `aria-modal`). */
+export function axCoverageGaps(ax, spanned = false) {
+  const gaps = [], frontOnly = androidFrontOnly(ax), sheet = androidSheetState(ax);
+  if (frontOnly) gaps.push('only the front surface window is read, so outside-modal cannot be judged');
+  else if (sheet ? !sheet.joined : (ax?.modal?.present && ax.modal.element == null && ax.source !== 'uikit'))
+    gaps.push(sheet?.reason ?? ax.modal.reason ?? 'the open modal could not be joined, so outside-modal cannot be judged');
+  if (ax?.source !== 'android' || !Array.isArray(ax.elements)) return gaps;
+  const live = ax.elements.filter(e => !e.excluded?.length);
+  if (!spanned && hasBareAriaModal(ax) && !ax.coverage?.excluded?.some(x => x.root === 'modal')) gaps.push(BARE_ARIA_MODAL);
+  // Synthetic `view == 0` nodes (`host/painted/src/presenter/access*.rs`): Up arrow, page scroller, select listbox, alert text.
+  const chrome = e => e.id == null && ((e.parent == null && (/^android\.widget\.(Horizontal)?ScrollView$/.test(e.native?.class ?? '') || (e.native?.class === 'android.widget.ImageButton' && Boolean(e.name?.trim()))))
+    || (e.native?.class === 'android.widget.ListView' && e.role === 'listbox')
+    || (frontOnly && e.parent != null && e.native?.class === 'android.widget.TextView' && !e.interactive));
+  const intent = ax.intent ?? {}, has = c => c != null && Object.hasOwn(intent, c);
+  const completeOf = memoWalk(c => intent[c].parent, () => null, has, (end, path, cyclic) => !cyclic && path.length > 0 && end == null);
+  if (live.some(e => (e.id == null || e.via === 'none' ? !chrome(e) : !(spanned && ax.intent == null) && !completeOf(e.id))))
+    gaps.push('some elements could not be joined to views');
+  return gaps;
+}
+
+/** Record Android surface mismatches and the in-page modality the reader does not report: an open modal dialog
+ * (`surface.modal`), else the presenter's top sheet (`state.bars.sheet`), above which the non-modal surfaces open
+ * (`surface.open`) are presented. */
+function applyAndroidAx(reply, surface, sheet) {
+  const ax = reply?.ax;
+  if (ax?.source !== 'android' || !Array.isArray(ax.elements) || surface === undefined) return;
+  const frontOnly = androidFrontOnly(ax);
+  if (surface?.unavailable) return axExclude(ax, 'root', frontOnly ? 'surface' : 'modal', frontOnly ? 'surface state could not be read' : 'modal state could not be read, so outside-modal cannot be judged');
+  const mismatch = androidSurfaceMismatch(ax, surface);
+  if (mismatch) return axExclude(ax, 'root', 'surface', mismatch);
+  if (ax.modal?.present || isSurfaceWindow(surface)) return;
+  const by = surface?.modal === true ? 'surface' : 'sheet';
+  if (by === 'sheet' && sheet === undefined) return axExclude(ax, 'root', 'modal', 'sheet state could not be read, so outside-modal cannot be judged');
+  const node = by === 'surface' ? surface.node : sheet;
+  if (node == null) return;
+  const hit = ax.elements.find(e => !e.excluded?.length && e.id === node && (e.via === 'self' || e.via === 'owner'));
+  const presented = by === 'sheet' && surface?.modal === false ? [...new Set((Array.isArray(surface.open) && surface.open.length
+    ? surface.open.filter(o => !o.modal).map(o => o.node) : [surface.node]).filter(v => v != null))] : [];
+  ax.modal = { present: true, ...(hit ? { element: hit.i, id: hit.id } : { id: node }), by, ...(presented.length ? { presented } : {}) };
+}
+
 /** The views' own intent, from the plain `tree` the host already answers:
  * ids to `{inert, ariaHidden, handlers}` and each view's parent. */
 export function axIntent(tree) {
@@ -67,7 +208,7 @@ export async function webAx(carrier, opts = {}, readPlain = async () => null) {
     const { nodes } = await carrier.call('Accessibility.getFullAXTree');
     const snapshot = await carrier.call('DOMSnapshot.captureSnapshot', { computedStyles: [], includeDOMRects: true });
     const after = await carrier.ask({ op: 'axStamp' });
-    last = { reply: collectWeb(nodes, snapshot, limit), before, plain };
+    last = { reply: collectWeb(nodes, snapshot, limit), before, after, snapshot, plain };
     // Every part the page stamped, as exposed or not: whether an element of the tree joined it.
     if (before.parts?.length) {
       const joined = new Set(last.reply.ax.elements.map(e => e.part).filter(Boolean));
@@ -77,9 +218,96 @@ export async function webAx(carrier, opts = {}, readPlain = async () => null) {
     if (same) break;
     last.spanned = true;
   }
-  const { reply, before, spanned, plain } = last;
+  const { reply, before, after, snapshot, spanned, plain } = last;
   reply.ax.platform = carrier.axEnabled;
-  return { reply: { generation: before.generation, epoch: before.epoch, incarnation: before.incarnation, clock: before.clock, ...(spanned ? { spanned: true } : {}), ...reply }, plain };
+  return { reply: { generation: before.generation, epoch: before.epoch, incarnation: before.incarnation, clock: before.clock, ...(spanned ? { spanned: true } : {}), ...reply },
+    plain: spanned ? corroboratedWebPlain(plain, snapshot, before, after, reply.ax.elements) : plain };
+}
+
+function domReader(snapshot) {
+  const doc = snapshot?.documents?.[0], str = i => (i < 0 ? null : snapshot.strings[i]);
+  const attrs = i => {
+    const a = doc.nodes.attributes[i] ?? [], o = {};
+    for (let k = 0; k < a.length; k += 2) o[str(a[k])] = str(a[k + 1]);
+    return o;
+  };
+  return doc && { doc, str, parentOf: i => doc.nodes.parentIndex[i], isElement: i => doc.nodes.nodeType[i] === 1, attrs };
+}
+/** Nearest strict ancestor of each node in `ids` common to `pOf` and `qOf` (matching `keep`, O(N log N)). */
+function commonParents(ids, pOf, qOf, keep = () => true) {
+  const walk = (next, enter, exit) => {
+    const kids = new Map(), roots = [];
+    for (const id of ids.keys()) {
+      const p = next(id);
+      if (p != null && p !== id && ids.has(p)) (kids.get(p) ?? kids.set(p, []).get(p)).push(id);
+      else roots.push(id);
+    }
+    for (const r of roots) {
+      for (const stack = [[r, 0]]; stack.length;) {
+        const top = stack.at(-1), [id, idx] = top, ks = kids.get(id);
+        if (!idx) enter(id, stack.length, ks);
+        if (ks && top[1] < ks.length) stack.push([ks[top[1]++], 0]);
+        else {
+          exit(id, ks);
+          stack.pop();
+        }
+      }
+    }
+  };
+  const tin = new Map(), tout = new Map(), out = new Map();
+  walk(qOf, id => tin.set(id, tin.size), id => tout.set(id, tin.size - 1));
+  const n = tin.size, seg = Array.from({ length: 2 * n }, () => []);
+  const span = (id, fn) => {
+    for (let a = tin.get(id) + n, b = tout.get(id) + n + 1; a < b; a >>= 1, b >>= 1) {
+      if (a & 1) fn(seg[a++]);
+      if (b & 1) fn(seg[--b]);
+    }
+  };
+  const active = (id, ks) => tin.has(id) && Boolean(ks?.length) && keep(id);
+  walk(pOf, (id, d, ks) => {
+    let best = null;
+    for (let k = tin.has(id) ? tin.get(id) + n : 0; k > 0; k >>= 1) {
+      const b = seg[k].at(-1);
+      if (b && (!best || b[0] > best[0])) best = b;
+    }
+    out.set(id, best ? best[1] : null);
+    if (active(id, ks)) span(id, st => st.push([d, id]));
+  }, (id, ks) => active(id, ks) && span(id, st => st.pop()));
+  return out;
+}
+
+/** On a spanned Chrome read within one document, corroborate only the returned elements and their needed ancestors. */
+function corroboratedWebPlain(plain, snapshot, before, after, elements) {
+  const dom = plain && before.nonce === after.nonce && sameStamp(plain, before) && elements?.some(e => e.id != null) ? domReader(snapshot) : null;
+  if (!dom) return null;
+  const { parent: plainParent, facts: plainFacts } = axIntent(plain), need = new Set();
+  for (const e of elements) {
+    for (let c = e.id; c != null && !need.has(c); c = plainParent.get(c)) need.add(c);
+  }
+  const snap = new Map(), dup = new Set();
+  for (let i = 0; i < (dom.doc.nodes.nodeType?.length ?? 0); i++) {
+    const a = dom.isElement(i) ? dom.attrs(i) : null, id = a?.['data-agent-view'] == null ? NaN : Number(a['data-agent-view']);
+    if (!need.has(id)) continue;
+    if (dup.has(id) || snap.has(id)) {
+      dup.add(id);
+      snap.delete(id);
+      continue;
+    }
+    snap.set(id, { domIndex: i, testId: a['data-testid'] || undefined, inert: Object.hasOwn(a, 'inert'), ariaHidden: a['aria-hidden'] === 'true' });
+  }
+  if (!snap.size) return null;
+  const domToId = new Map([...snap].map(([id, s]) => [s.domIndex, id]));
+  const nearSnap = memoNearest(dom.parentOf, p => domToId.get(p), p => p >= 0);
+  const nearPlain = memoNearest(c => plainParent.get(c), p => (snap.has(p) ? p : null), p => p != null);
+  const snapPar = new Map([...snap].map(([id, s]) => [id, nearSnap(s.domIndex)]));
+  const isHidden = (f, s) => Boolean((f?.inert && s?.inert) || (f?.ariaHidden && s?.ariaHidden));
+  const parents = [...snap.keys()].every(id => nearPlain(id) === snapPar.get(id)) ? snapPar
+    : commonParents(snap, nearPlain, id => snapPar.get(id), id => isHidden(plainFacts.get(id), snap.get(id)));
+  return { nodes: [...snap].map(([id, s]) => {
+    const f = plainFacts.get(id) ?? {}, props = { ...(f.testId != null && s.testId === f.testId ? { testId: f.testId } : {}),
+      ...(f.inert && s.inert ? { inert: true } : {}), ...(f.ariaHidden && s.ariaHidden ? { accessibilityElementsHidden: true } : {}) };
+    return { id, parent: parents.get(id) ?? null, props };
+  }) };
 }
 
 /** CDP boolean and tristate AX values arrive as booleans, strings, or numeric flags (`busy: 1`). */
@@ -87,12 +315,9 @@ const axBool = v => v === true || v === 'true' || (typeof v === 'number' && Numb
 
 function collectWeb(nodes, snapshot, limit) {
   const truncated = { fields: 0 };
-  const doc = snapshot.documents[0], str = i => (i < 0 ? null : snapshot.strings[i]);
+  const { doc, str, attrs, parentOf, isElement } = domReader(snapshot);
   const dom = new Map(); // backendNodeId → {index}
   doc.nodes.backendNodeId.forEach((b, i) => dom.set(b, i));
-  const attrs = i => { const a = doc.nodes.attributes[i] ?? [], o = {}; for (let k = 0; k < a.length; k += 2) o[str(a[k])] = str(a[k + 1]); return o; };
-  const parentOf = i => doc.nodes.parentIndex[i];
-  const isElement = i => doc.nodes.nodeType[i] === 1;
   const stamp = i => { const v = isElement(i) ? attrs(i)['data-agent-view'] : null; return v == null ? null : Number(v); };
   const bounds = new Map();
   doc.layout.nodeIndex.forEach((n, k) => { if (!bounds.has(n)) bounds.set(n, doc.layout.bounds[k]); });
@@ -185,24 +410,31 @@ const round = x => Math.round(x * 100) / 100;
  * reply. Findings are computed over everything collected (so a target inside
  * a modal is judged against the whole modal); a target then keeps its
  * subtree's elements and the chain above; the reply then fits its bytes. */
-export function axFinish(reply, tree, target) {
+export function axFinish(reply, tree, target, { surface, sheet: obsSheet } = {}) {
   const ax = reply.ax;
   if (!ax || ax.unavailable) return reply;
-  const { parent, facts } = axIntent(tree);
-  // The whole logical chain, however deep (a cycle, which a tree cannot have, ends it).
-  const ancestorsOf = id => { const out = [], seen = new Set([id]); for (let p = parent.get(id); p != null && !seen.has(p); p = parent.get(p)) { seen.add(p); out.push(p); } return out; };
-  for (const e of ax.elements) if (e.id != null && e.testId == null && facts.get(e.id)?.testId != null) e.testId = facts.get(e.id).testId;
+  const { parent, facts } = tree ? axIntent(tree) : { parent: new Map(), facts: new Map() };
+  if (tree) for (const e of ax.elements) if (e.id != null && e.testId == null && facts.get(e.id)?.testId != null) e.testId = facts.get(e.id).testId;
   const intentFor = elements => {
     const intent = {};
     for (const e of elements) {
       if (e.id == null) continue;
-      for (const id of [e.id, ...ancestorsOf(e.id)]) if (!(id in intent)) { const f = facts.get(id); if (f) intent[id] = { ...f, ...(parent.has(id) ? { parent: parent.get(id) } : {}) }; }
+      for (const id of chainOf(e.id, c => !(c in intent), c => parent.get(c))) {
+        const f = facts.get(id);
+        if (f) intent[id] = { ...f, ...(parent.has(id) ? { parent: parent.get(id) } : {}) };
+      }
     }
     return intent;
   };
-  ax.intent = intentFor(ax.elements);
+  if (tree) {
+    ax.intent = intentFor(ax.elements);
+    applyAndroidAx(reply, surface, obsSheet);
+    if (!reply.spanned && hasBareAriaModal(ax) && !ax.coverage?.excluded?.some(x => x.root === 'modal')) axExclude(ax, 'root', 'modal', BARE_ARIA_MODAL);
+  }
+  const sheet = androidSheetState(ax);
+  if (sheet?.reason) ax.modal = { ...ax.modal, joined: false, reason: sheet.reason };
   const all = axFindings(reply);
-  if (target != null) {
+  if (tree && target != null) {
     // `target` is the id the host resolved (its own selection: the active
     // route's view first); the subtree is every descendant, however deep.
     const hit = tree.nodes.find(n => n.id === target);
@@ -211,18 +443,28 @@ export function axFinish(reply, tree, target) {
     for (const [id, p] of parent) if (!kids.get(p)?.includes(id)) kids.set(p, [...(kids.get(p) ?? []), id]);
     const inside = new Set([hit.id]);
     for (const queue = [hit.id]; queue.length;) for (const c of kids.get(queue.pop()) ?? []) if (!inside.has(c)) { inside.add(c); queue.push(c); }
-    const every = ax.elements, keep = every.filter(e => e.id != null && inside.has(e.id));
-    const chain = [];
-    for (let p = keep[0]?.parent; p != null; p = every[p].parent) chain.unshift({ id: every[p].id, role: every[p].role, name: every[p].name });
+    const every = ax.elements, byIndex = new Map(every.map(e => [e.i, e]));
+    const joined = e => e?.id != null && e.via !== 'none' && facts.has(e.id);
+    const axInTarget = ax.source === 'android' ? memoNearest(i => byIndex.get(i)?.parent, i => (joined(byIndex.get(i)) ? inside.has(byIndex.get(i).id) : null), i => byIndex.has(i)) : null;
+    const keep = every.filter(e => inside.has(e.id) || (axInTarget != null && !joined(e) && axInTarget(e.i) === true));
+    const chain = chainOf(keep[0]?.parent, i => byIndex.has(i), i => byIndex.get(i).parent)
+      .reverse().map(p => ({ id: byIndex.get(p).id, role: byIndex.get(p).role, name: byIndex.get(p).name }));
+    if (sheet && ax.modal.joined == null) ax.modal = { ...ax.modal, joined: sheet.joined };
     ax.elements = keep;
     ax.ancestors = chain;
     ax.target = hit.id;
   }
-  // Rebuilt from the elements kept, so intent and findings never outrun them.
+  // Rebuilt from the elements kept, so intent and findings never outrun them. The findings judged every popover
+  // open above the sheet; the reply names only those a kept element lies under, so the open set cannot outgrow its bytes.
+  const presented = tree && ax.source === 'android' ? ax.modal?.presented : undefined;
   const settle = () => {
     const kept = new Set(ax.elements.map(e => e.i));
-    ax.intent = intentFor(ax.elements);
+    if (tree) ax.intent = intentFor(ax.elements);
     ax.findings = all.filter(f => kept.has(f.i));
+    if (!presented) return;
+    const named = presented.filter(id => Object.hasOwn(ax.intent, id));
+    if (named.length) ax.modal.presented = named;
+    else delete ax.modal.presented;
   };
   settle();
   // The serialized UTF-8 budget (D7), measured with every field the reply
@@ -258,32 +500,40 @@ export function axFinish(reply, tree, target) {
 export function axFindings(reply) {
   const ax = reply.ax, out = [];
   if (!ax?.elements) return out;
-  const intent = ax.intent ?? {};
-  const hiddenBy = e => {
-    if (e.id == null) return null;
-    for (let id = e.id, seen = new Set(); id != null && !seen.has(id);) {
-      seen.add(id);
-      const f = intent[id];
-      if (f?.inert || f?.ariaHidden) return { id, why: f.inert ? 'inert' : 'aria-hidden' };
-      id = intent[id]?.parent ?? null;
-    }
-    return null;
-  };
+  const intent = ax.intent ?? {}, hasIntent = c => c != null && Object.hasOwn(intent, c);
+  const hiddenBy = memoWalk(c => intent[c].parent, c => {
+    const f = intent[c];
+    return f.inert || f.ariaHidden ? { id: c, why: f.inert ? 'inert' : 'aria-hidden' } : null;
+  }, hasIntent);
   const byIndex = new Map(ax.elements.map(e => [e.i, e])), flagged = new Map();
-  const inside = (e, root) => { for (let p = e; p; p = byIndex.get(p.parent)) if (p.i === root) return true; return false; };
+  const axParent = i => byIndex.get(i).parent, hasAx = i => byIndex.has(i);
+  const modalEl = ax.modal?.element;
+  const modalAxAnc = modalEl != null ? new Set(chainOf(modalEl, hasAx, axParent)) : null;
+  const inModalAx = modalEl != null ? memoWalk(axParent, i => (i === modalEl ? true : null), hasAx, () => false) : null;
+  const appKitPres = ax.source === 'appkit' && ax.modal?.presented?.length ? new Set(ax.modal.presented) : null;
+  const inAppKitPres = appKitPres ? memoWalk(axParent, i => (appKitPres.has(i) ? true : null), hasAx, () => false) : null;
+  const sheet = androidSheetState(ax), sheetJoined = Boolean(sheet?.joined);
+  const modalChain = sheetJoined ? intentChain(intent, ax.modal.id) : [];
+  const modalSet = sheetJoined ? new Set(modalChain) : null;
+  const sheetSet = sheetJoined ? new Set([ax.modal.id, ...(ax.modal.presented ?? [])]) : null;
+  const sheetOk = sheetJoined && chainComplete(intent, modalChain);
+  const inSheet = sheetJoined ? memoWalk(c => intent[c].parent, c => (sheetSet.has(c) ? true : null), hasIntent,
+    (end, path, cyclic) => cyclic || !path.length || end != null) : null;
+  const sheetCovers = e => !sheetOk || modalSet.has(e.id) || inSheet(e.id);
+  const inModal = e => (modalEl != null && (inModalAx(e.i) || modalAxAnc.has(e.i))) || (sheetJoined && sheetCovers(e));
   for (const e of ax.elements) {
     if (e.excluded?.length) continue;
     // Platform chrome (`via: none`) is named by the platform's own rules (a scroller part by its subrole); only Exact's views are held to a name.
     if (e.via !== 'none' && (e.interactive || ROLES_INTERACTIVE.has(e.role)) && !(e.name ?? '').trim()) out.push({ kind: 'unnamed', i: e.i, id: e.id, testId: e.testId, detail: e.role });
     // One finding per exposed subtree: an element whose parent was flagged under the same view is that finding's.
-    const h = hiddenBy(e);
+    const h = hiddenBy(e.id);
     if (h) flagged.set(e.i, h.id);
     if (h && flagged.get(e.parent) !== h.id) out.push({ kind: 'exposed-hidden', i: e.i, id: e.id, testId: e.testId, detail: `${e.role} "${e.name}" under #${h.id} (${h.why})`, under: h.id });
     // UIKit applies its own rule. Elsewhere, the modal's ancestor chain is structural; siblings can leak.
-    const leaks = ax.source === 'uikit' ? e.outsideModal === true : ax.modal?.present && ax.modal.element != null && e.via !== 'none'
-      && !inside(e, ax.modal.element) && !inside(byIndex.get(ax.modal.element), e.i)
-      && !(ax.source === 'appkit' && ax.modal.presented?.some(i => inside(e, i)));
-    if (leaks) out.push({ kind: 'outside-modal', i: e.i, id: e.id, testId: e.testId, detail: `${e.role} "${e.name}"`, basis: ax.source === 'uikit' ? 'documented-rule' : ax.source === 'appkit' ? 'sheet' : 'platform' });
+    const leaks = ax.source === 'uikit' ? e.outsideModal === true
+      : ax.modal?.present && (sheet ? sheetJoined : modalEl != null) && e.via !== 'none'
+        && !inModal(e) && !(inAppKitPres && inAppKitPres(e.i));
+    if (leaks) out.push({ kind: 'outside-modal', i: e.i, id: e.id, testId: e.testId, detail: `${e.role} "${e.name}"`, basis: ax.source === 'uikit' ? 'documented-rule' : (ax.source === 'appkit' || ax.modal.by === 'sheet') ? 'sheet' : 'platform' });
   }
   return out;
 }
@@ -423,7 +673,7 @@ export function axParity(web, other, testIds) {
  * make single-host coverage incomplete (`axParity` still refuses it). */
 export function axClean(reply, expected = []) {
   const ax = reply.ax;
-  if (!ax || ax.unavailable || reply.spanned || axCoverageTruncated(ax) || !ax.coverage?.complete) return false;
+  if (!ax || ax.unavailable || reply.spanned || axCoverageTruncated(ax) || !ax.coverage?.complete || axCoverageGaps(ax, reply.spanned).length) return false;
   return expected.every(t => ax.elements.some(e => e.testId === t && (e.via === 'self' || e.via === 'owner')));
 }
 
@@ -456,7 +706,9 @@ export function renderAx(r) {
   return lines.join('\n');
 }
 
-async function readAx(s, { limit, excluded, scoped }, resolve = () => null) {
+/** `targetOf(resolved)`, when given, is the view id a native reader is sent as `target`: Android's scopes only its
+ * hosted-view exclusions to it, Apple's its elements. */
+async function readAx(s, { limit, excluded, targetOf, surface }, resolve = () => null) {
   if (s.carrier.host === 'web') {
     let resolved = null;
     const { reply, plain } = await webAx(s.carrier, { limit }, async () => {
@@ -465,12 +717,16 @@ async function readAx(s, { limit, excluded, scoped }, resolve = () => null) {
       return tree;
     });
     if (reply.error) throw new Error(`tree: ${reply.error}`);
-    return { reply, plain, resolved };
+    return { reply, plain, resolved: !reply.spanned && plain && (!resolved?.roots || sameStamp(resolved, plain)) ? resolved : null };
   }
+  let surfaceRetried = false;
   for (let retries = 2; ; retries--) {
     const plain = await s.op({ op: 'tree' });
     const resolved = await resolve(plain);
-    const target = scoped ? resolved?.id : undefined;
+    const readState = () => s.op({ op: 'state' }).catch(() => ({ error: 'state failed' }));
+    // Presenter-local dialogs/popovers can open or dismiss without bumping runner stamps; bracket the walk.
+    const preState = surface && s.carrier.host === 'android' ? await readState() : null;
+    const target = targetOf?.(resolved);
     const request = { op: 'tree', ax: true,
       ...(limit != null ? { limit } : {}), ...(excluded ? { excluded: true } : {}), ...(target != null ? { target } : {}) };
     let refusal;
@@ -481,14 +737,36 @@ async function readAx(s, { limit, excluded, scoped }, resolve = () => null) {
       return error.reply;
     });
     if (!refusal && (!reply.ax || reply.ax.unavailable)) return { reply, plain, resolved };
+    const needState = Boolean(surface && !refusal && reply.ax?.source === 'android');
+    const state = needState ? await readState() : null;
     const after = await s.op({ op: 'tags' });
-    const sameTree = r => r.generation === plain.generation && r.epoch === plain.epoch && r.incarnation === plain.incarnation;
-    if (!sameTree(after) || (!refusal && !sameTree(reply))) {
-      if (retries > 0) continue;
-      return { reply: { ...reply, spanned: true }, plain, resolved };
+    const targetOk = !resolved?.roots || sameStamp(resolved, plain);
+    const preSheet = preState ? stateSheet(preState) : undefined;
+    const postSheet = state ? stateSheet(state) : undefined;
+    const sameSheet = !preState || preSheet === postSheet;
+    const gotState = !needState ? null
+      : preState?.error || state.error ? { unavailable: true }
+      : !((!preState || sameStamp(preState, plain)) && sameStamp(state, plain)) ? undefined
+      : preState?.surface?.unavailable || state.surface?.unavailable ? { unavailable: true }
+      : (!preState || sameSurface(preState.surface ?? null, state.surface ?? null)) && sameSheet ? (state.surface ?? null) : undefined;
+    // A host's own `spanned`: its tree is older than its stamp (Android's reader holding a stream back), so the views
+    // and state read at that stamp are not its tree's.
+    const behind = !refusal && Boolean(reply.spanned);
+    const joinable = !refusal && !behind && sameStamp(reply, plain);
+    const keepSurface = needState && joinable && gotState !== undefined && !gotState?.unavailable;
+    const keepSheet = keepSurface ? postSheet : undefined;
+    const drifted = !sameStamp(after, plain) || (!refusal && (!sameStamp(reply, plain) || behind)) || !targetOk || gotState === undefined;
+    const surfaceMismatch = keepSurface && Boolean(androidSurfaceMismatch(reply.ax, gotState));
+    if (drifted || surfaceMismatch) {
+      if (!surfaceRetried && retries > 0) {
+        if (surfaceMismatch) surfaceRetried = true;
+        continue;
+      }
+      return { reply: drifted ? { ...reply, spanned: true } : reply, plain: joinable ? plain : null,
+        resolved: joinable && targetOk ? resolved : null, surface: keepSurface ? gotState : undefined, sheet: keepSheet };
     }
     if (refusal) throw refusal;
-    return { reply, plain, resolved };
+    return { reply, plain, resolved, surface: needState ? gotState : undefined, sheet: keepSheet };
   }
 }
 
@@ -498,26 +776,42 @@ export async function axTree(s, target, { limit, excluded, shallow } = {}) {
   axLimit(limit);
   if (excluded != null && typeof excluded !== 'boolean') throw new Error('tree --ax: excluded is a boolean');
   const wanted = target == null ? null : typeof target === 'number' || /^\d+$/.test(String(target)) ? Number(target) : target;
-  const resolve = async () => wanted == null ? null : (await s.op({ op: 'tree', target: wanted, shallow: true })).roots?.[0] ?? null;
-  const { reply, plain, resolved } = await readAx(s, { limit, excluded }, resolve);
-  return plain ? axFinish(reply, plain, resolved) : reply;
+  const resolve = async () => wanted == null ? null : s.op({ op: 'tree', target: wanted, shallow: true });
+  // Android's reader walks the whole tree whatever it is sent: the target scopes only its exclusions, before their cap.
+  const targetOf = s.carrier.host === 'android' ? r => r?.roots?.[0] : null;
+  const { reply, plain, resolved, surface, sheet } = await readAx(s, { limit, excluded, targetOf, surface: true }, resolve);
+  // The reader's refusal of a target that the retries did not outlast: the view was replaced during the read.
+  if (reply.error) throw new Error(`tree --ax: target ${wanted} changed during the read`);
+  if (!reply.ax || reply.ax.unavailable) return reply;
+  const id = wanted == null ? null : resolved?.roots?.[0] ?? null;
+  if (wanted != null && (!plain || id == null)) throw new Error(`tree --ax: ${reply.spanned ? `target ${wanted} changed during the read` : `no view matches ${wanted}`}`);
+  return axFinish(reply, plain, id, { surface, sheet });
 }
 
-/** Coverage gaps in `ax` that could change the accessibility answer for one authored view.
- * Returns null when no gap affects that view, else a reason string (possibly empty). */
-function targetCoverageGap(ax) {
+/** Coverage gaps in `ax` that could change the accessibility answer for `node`.
+ * Returns null when no gap affects `node`, else a reason string (possibly empty). */
+function targetCoverageGap(ax, node, plain) {
   if (ax.coverage?.complete === true) return null;
   const excluded = ax.coverage?.excluded;
   if (!Array.isArray(excluded) || !excluded.length) return '';
-  // Guest iframe documents carry no authored Exact views (`documents[0]` only),
-  // and an iframe element's own name comes from its attributes in the main document.
-  const affecting = excluded.filter(x => x.frame == null);
-  return affecting.length ? affecting.map(x => `${x.root ?? 'unknown'}: ${x.reason}`).join(', ') : null;
+  const { parent, facts } = plain ? axIntent(plain) : { parent: new Map(), facts: new Map() };
+  const has = c => c != null && facts.has(c);
+  const rawAnc = has(node?.id) ? chainOf(node.id, has, c => parent.get(c)) : [];
+  const nodeAnc = rawAnc.length && parent.get(rawAnc.at(-1)) == null ? new Set(rawAnc) : null;
+  const reachesNode = memoWalk(c => parent.get(c), c => (c === node?.id ? true : null), has,
+    (end, path, cyclic) => cyclic || !path.length || end != null);
+  const affecting = excluded.filter(x => (x.id == null ? x.frame == null
+    : x.id === node?.id || !nodeAnc || nodeAnc.has(x.id) || reachesNode(x.id)));
+  if (affecting.length) return affecting.map(x => `${x.root ?? x.frame ?? 'unknown'}: ${x.reason}`).join(', ');
+  const extra = ax.coverage?.excludedMore > 0 && (excluded.at(-1)?.frame == null
+    || (ax.source === 'android' && (!nodeAnc || (plain.nodes ?? []).some(n => n.type === 'WebView' && reachesNode(n.id)))));
+  if (extra) return `${ax.coverage.excludedMore} more excluded views`;
+  return null;
 }
 
 export async function nameExpectation(s, { target, value }, selectTarget) {
-  const scoped = ['ios', 'host-ios', 'macos', 'host'].includes(s.carrier.host);
-  const { reply, resolved: node } = await readAx(s, { limit: 2000, scoped },
+  const targetOf = ['ios', 'host-ios', 'macos', 'host', 'android'].includes(s.carrier.host) ? n => n?.id : null;
+  const { reply, plain, resolved: node } = await readAx(s, { limit: 2000, targetOf },
     plain => selectTarget(plain.nodes, target));
   const { ax } = reply;
   const subject = `accessible name of ${JSON.stringify(target)}`;
@@ -526,7 +820,7 @@ export async function nameExpectation(s, { target, value }, selectTarget) {
   if (!node) return `${subject} is absent (no view carries that testId)`;
   if (node.unshown) return `${subject} is unavailable (${node.unshown})`;
   if (axCoverageTruncated(ax)) return `${subject} is unavailable (the accessibility read was truncated)`;
-  const gap = targetCoverageGap(ax);
+  const gap = targetCoverageGap(ax, node, plain);
   if (gap !== null) return `${subject} is unavailable (incomplete coverage${gap ? `: ${gap}` : ''})`;
   const matches = ax.elements.filter(e => e.id === node.id && !e.excluded?.length);
   const direct = matches.filter(e => e.via === 'self');

@@ -2,7 +2,7 @@
 // Calls run to completion on the window thread, in the host's dispatch order.
 // PNG sanitization finishes before opening or emptying the clipboard.
 use exact_painted::package::{json, Context, Json, Package, Reply};
-use exact_windows::clipboard::{Image, Item};
+use exact_windows::clipboard::{self, Image, Item};
 use std::io::Read;
 
 pub struct Clipboard {
@@ -122,24 +122,94 @@ fn open(path: &str) -> Result<std::fs::File, Refusal> {
     })
 }
 
+fn probe_refusal(error: clipboard::ProbeError) -> Refusal {
+    match error {
+        clipboard::ProbeError::NotForeground => {
+            refused("NotAllowedError", "not in the foreground")
+        }
+        clipboard::ProbeError::Denied => refused("NotAllowedError", "clipboard access was denied"),
+    }
+}
+
+fn answer_probe(
+    context: &Context,
+    mime: Option<Option<&str>>,
+    agent: bool,
+    reply: Reply,
+    outcome: clipboard::ProbeHold,
+) {
+    let result = match outcome {
+        clipboard::ProbeHold::Aborted => return reply.error("AbortError", None),
+        clipboard::ProbeHold::Full => Err(refused(
+            "NotReadableError",
+            "too many pending clipboard probes",
+        )),
+        clipboard::ProbeHold::Denied => Err(refused("NotAllowedError", "not in the foreground")),
+        clipboard::ProbeHold::Settled => {
+            if !(context.foreground() && context.window_active()) {
+                Err(refused("NotAllowedError", "not in the foreground"))
+            } else {
+                match mime {
+                    None => clipboard::probe(None, agent).map_err(probe_refusal),
+                    Some(Some(mime)) => clipboard::probe(Some(mime), agent).map_err(probe_refusal),
+                    Some(None) => {
+                        if !clipboard::probe_allowed(agent) {
+                            Err(refused("NotAllowedError", "not in the foreground"))
+                        } else {
+                            Err(refused("TypeError", "has takes a MIME type string"))
+                        }
+                    }
+                }
+            }
+        }
+    };
+    match result {
+        Ok(answer) => reply.send(answer),
+        Err((code, message)) => {
+            context.log(format!("probe refused: {code} ({message})"));
+            reply.error(code, Some(&message));
+        }
+    }
+}
+
 impl Package for Clipboard {
     fn new(context: Context) -> Self {
+        clipboard::reset_probe_token();
         Self { context, writes: 0 }
     }
 
     fn later(&mut self, name: &str, args: &Json, _preferred: Option<&Json>, reply: Reply) {
-        let result = if self.context.origin() != "app" {
-            Err(refused("NotAllowedError", "person-required"))
-        } else {
-            prepare(name, args, open)
-        };
-        let result = result.and_then(|item| {
+        let agent = self.context.agent() && std::env::var("EXACT_DEVICE").as_deref() != Ok("real");
+        let is_probe = matches!(name, "has" | "changeCount");
+        if self.context.origin() != "app" {
+            let kind = if is_probe { "probe" } else { "write" };
+            self.context
+                .log(format!("{kind} refused: NotAllowedError (person-required)"));
+            return reply.error("NotAllowedError", Some("person-required"));
+        }
+        if is_probe {
+            let mime = (name == "has").then(|| args["type"].as_str().map(str::to_owned));
+            if self.context.foreground() && !self.context.window_active() {
+                let context = self.context.clone();
+                clipboard::hold_probe(self.context.request(), move |outcome| {
+                    answer_probe(&context, mime.as_ref().map(|m| m.as_deref()), agent, reply, outcome);
+                });
+            } else {
+                answer_probe(
+                    &self.context,
+                    mime.as_ref().map(|m| m.as_deref()),
+                    agent,
+                    reply,
+                    clipboard::ProbeHold::Settled,
+                );
+            }
+            return;
+        }
+        let result = prepare(name, args, open).and_then(|item| {
             let text = item.text.is_some();
             let size = item.image.as_ref().map(Image::dimensions);
-            let agent = self.context.agent() && std::env::var("EXACT_DEVICE").as_deref() != Ok("real");
             let shown = item.description(agent);
-            exact_windows::clipboard::write(item, agent)
-                .map_err(|e| ("UnknownError", e))?;
+            clipboard::write(item, agent).map_err(|e| ("UnknownError", e))?;
             if text || size.is_some() {
                 self.writes += 1;
                 self.context.changed(&format!("exact-state:{}", json!({
@@ -151,15 +221,30 @@ impl Package for Clipboard {
                     self.context.log("wrote text/plain");
                 }
             }
-            Ok(())
+            Ok(json!({}))
         });
         match result {
-            Ok(()) => reply.send(json!({})),
+            Ok(answer) => reply.send(answer),
             Err((code, message)) => {
                 self.context
                     .log(format!("write refused: {code} ({message})"));
                 reply.error(code, Some(&message));
             }
         }
+    }
+
+    fn cancel(&mut self, request: u64) {
+        clipboard::finish_held_probes(Some(request), clipboard::ProbeHold::Aborted);
+    }
+
+    fn foreground(&mut self, shown: bool) {
+        if !shown {
+            clipboard::finish_held_probes(None, clipboard::ProbeHold::Denied);
+        }
+    }
+
+    fn destroy(&mut self) {
+        clipboard::finish_held_probes(None, clipboard::ProbeHold::Aborted);
+        clipboard::reset_probe_token();
     }
 }

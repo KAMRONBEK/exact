@@ -77,7 +77,8 @@ final class OwnerSnapshotIOSTests: XCTestCase {
         window?.layoutIfNeeded()
         XCTAssertEqual(home.value.view.safeAreaInsets.top, top + 20)
         p.owners.publish()
-        until("the band's move is an update") { p.owners.pending[home.key]?.band?.top == top + 20 }
+        // The update goes to the runtime with the blocks it is taken with (LLP 1123 D2)
+        until("the band's move is an update") { p.owners.toldUpdates[home.key]?.band?.top == top + 20 }
         XCTAssertEqual(p.owners.told[home.key]?.block, block, "at the size it had")
         home.value.additionalSafeAreaInsets.top -= 20
 

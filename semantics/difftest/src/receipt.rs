@@ -17,7 +17,12 @@ pub(crate) struct Identity {
     commit: String,
 }
 impl Identity {
-    pub fn new(file: &Path, source: &str, files: &[PathBuf]) -> Result<Self, String> {
+    pub fn new(
+        file: &Path,
+        source: &str,
+        files: &[PathBuf],
+        program: &contract_syntax::File,
+    ) -> Result<Self, String> {
         let hash = |bytes: &[u8]| format!("{:x}", Sha256::digest(bytes));
         let mut tests = Vec::new();
         let mut files: Vec<_> = files.iter().filter(|p| *p != file && p.is_file()).collect();
@@ -25,10 +30,12 @@ impl Identity {
         for path in files {
             tests.extend(std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?);
         }
-        let embedding = contract::lean::lean_path(file, "app")
+        let embedding = contract::lean::lean_loaded_file(file, program, "app")
             .map(|s| hash(s.as_bytes()))
             .unwrap_or_else(|e| format!("unavailable ({e})"));
         let commit = Command::new("git")
+            .arg("--git-dir")
+            .arg(contract::root::sdk_root().join(".git"))
             .args(["rev-parse", "HEAD"])
             .output()
             .ok()

@@ -4,7 +4,7 @@
 // (wakelock-glue.js); a computed word outside the two is journaled as the
 // runner's bridge journals it, and holds nothing. `state.wakelock` reads it.
 import { After, journal, clock, viewId } from './rt.js';
-import { hold, holders } from './wakelock-glue.js';
+import { hold, holders, projected, watchFold } from './wakelock-glue.js';
 
 const say = line => journal.push(`t=${clock.now} ${line}`);
 const root = () => document.getElementById('exact-root');
@@ -14,9 +14,11 @@ const root = () => document.getElementById('exact-root');
 const last = new WeakMap();
 
 export function install() {
+  let watching = false;
   After.push(() => {
     const r = root();
     if (!r) return;
+    if (!watching) { watching = true; watchFold(() => { const cur = root(); if (cur) projected(cur); }); }
     for (const el of r.querySelectorAll('[data-exact-wakelock]')) {
       const v = '$wake' in el ? el.$wake : el.getAttribute('data-exact-wakelock'), shown = JSON.stringify(v);
       if (last.get(el) === shown) continue;

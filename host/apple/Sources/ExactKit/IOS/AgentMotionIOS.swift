@@ -99,6 +99,7 @@ extension Agent {
         #if os(iOS)
         if KeyboardSampleIOS.existing(in: win)?.isProbe(hit) == true { return false }
         #endif
+        if WindowCornersIOS.isReader(hit) { return false }
         var at: UIView? = hit
         while let v = at, v !== win {
             // UIKit's own containers (a menu's, a transition's) are not the app's.

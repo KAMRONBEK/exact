@@ -104,7 +104,7 @@ component TypeTour
       for e in stack(nav) key=e.id
         // ---------------------------------------------------------------- lock
         if e.name == "lock"
-          column navigationKey=`${e.id}` navigationBar="none" position="absolute" inset=0 testId="lock-screen" color-scheme="dark" flex=1 min-height=0 box-sizing="border-box" background-color="-exact-background" color="-exact-label" padding-top="env(safe-area-inset-top)" padding-bottom="env(safe-area-inset-bottom)"
+          column navigationKey=`${e.id}` navigationBar="none" position="absolute" inset=0 testId="lock-screen" color-scheme="dark" flex=1 min-height=0 box-sizing="border-box" background-color="-exact-background" color="-exact-label" padding-top="var(--exact-safe-area-inset-top)" padding-bottom="var(--exact-safe-area-inset-bottom)"
             button press=unlock testId="lock-clock" width="100%" display="flex" flex-direction="column" align-items="center" padding-top=28 padding-bottom=8
               text "Sunday, September 14" font-size=22 font-weight=500 color="-exact-label"
               text "9:41" font-family="Exciting Lilt" font-weight=600 font-size=112 line-height="120px" letter-spacing=-3 color="-exact-label"
@@ -125,7 +125,7 @@ component TypeTour
 
         // ---------------------------------------------------------------- home
         if e.name == "home"
-          column navigationKey=`${e.id}` navigationBar="none" position="absolute" inset=0 testId="home-screen" color-scheme="dark" flex=1 min-height=0 box-sizing="border-box" background-color="-exact-background" color="-exact-label" padding-top="env(safe-area-inset-top)"
+          column navigationKey=`${e.id}` navigationBar="none" position="absolute" inset=0 testId="home-screen" color-scheme="dark" flex=1 min-height=0 box-sizing="border-box" background-color="-exact-background" color="-exact-label" padding-top="var(--exact-safe-area-inset-top)"
             scroll flex=1 min-height=0
               column padding-left=20 padding-right=20 padding-top=14 gap=24
                 button press=lock testId="home-lock" width="100%" display="flex" flex-direction="row" justify-content="space-between" align-items="center"
@@ -180,7 +180,7 @@ component TypeTour
 
         // ------------------------------------------------------------ settings
         if e.name == "settings"
-          column navigationKey=`${e.id}` navigationBar="none" position="absolute" inset=0 testId="settings-screen" flex=1 min-height=0 box-sizing="border-box" padding-top="env(safe-area-inset-top)" background-color="-exact-grouped-background"
+          column navigationKey=`${e.id}` navigationBar="none" position="absolute" inset=0 testId="settings-screen" flex=1 min-height=0 box-sizing="border-box" padding-top="var(--exact-safe-area-inset-top)" background-color="-exact-grouped-background"
             scroll flex=1 min-height=0
               column padding-left=16 padding-right=16 padding-bottom=24
                 text "Settings" font-family="Exciting Lilt" font-weight=700 font-size=34 line-height="41px" margin-top=10 margin-bottom=12
@@ -234,7 +234,7 @@ component TypeTour
 
         // ------------------------------------------------- display & text size
         if e.name == "display"
-          column navigationKey=`${e.id}` navigationBar="none" position="absolute" inset=0 testId="display-screen" flex=1 min-height=0 box-sizing="border-box" padding-top="env(safe-area-inset-top)" background-color="-exact-grouped-background"
+          column navigationKey=`${e.id}` navigationBar="none" position="absolute" inset=0 testId="display-screen" flex=1 min-height=0 box-sizing="border-box" padding-top="var(--exact-safe-area-inset-top)" background-color="-exact-grouped-background"
             row height=44 align-items="center" padding-left=8 padding-right=8 flex-shrink=0
               button id="back" press=closePage testId="back-settings" min-width=88 height=44 display="flex" flex-direction="row" align-items="center" gap=2
                 text "‹" font-size=32 line-height="32px" font-weight=400 color="-exact-label"
@@ -292,7 +292,7 @@ component TypeTour
 
         // ------------------------------------------------------------ messages
         if e.name == "messages"
-          column navigationKey=`${e.id}` navigationBar="none" position="absolute" inset=0 testId="messages-list" flex=1 min-height=0 box-sizing="border-box" padding-top="env(safe-area-inset-top)" background-color="-exact-background"
+          column navigationKey=`${e.id}` navigationBar="none" position="absolute" inset=0 testId="messages-list" flex=1 min-height=0 box-sizing="border-box" padding-top="var(--exact-safe-area-inset-top)" background-color="-exact-background"
             row height=44 align-items="center" justify-content="space-between" padding-left=16 padding-right=16 flex-shrink=0
               button appearance="none" press=go(path("home")) testId="messages-edit" height=44 display="flex" flex-direction="row" align-items="center"
                 text "Edit" font-size=17 color="-exact-label"
@@ -312,7 +312,7 @@ component TypeTour
                 Conversation(id="ortega", initials="O", name="Dr. Ortega's Office", preview="Reminder: your appointment is Tuesday at 10:30 AM. Reply C to confirm.", time="Friday", unread=false, scale=scale, press=openThread)
             HomeBar(tone="-exact-label", press=go(path("home")))
         if e.name == "thread"
-          column navigationKey=`${e.id}` navigationBar="none" position="absolute" inset=0 testId="thread-screen" flex=1 min-height=0 box-sizing="border-box" padding-top="env(safe-area-inset-top)" background-color="-exact-background"
+          column navigationKey=`${e.id}` navigationBar="none" position="absolute" inset=0 testId="thread-screen" flex=1 min-height=0 box-sizing="border-box" padding-top="var(--exact-safe-area-inset-top)" background-color="-exact-background"
             row height=64 align-items="center" padding-left=8 padding-right=8 flex-shrink=0 border-bottom-style="solid" border-bottom-width=0.5 border-color="-exact-separator"
               button id="back" press=closeThread testId="thread-back" width=72 height=44 display="flex" flex-direction="row" align-items="center" gap=6
                 text "‹" font-size=32 line-height="32px" color="-exact-label"
@@ -423,7 +423,7 @@ component HomeBar
     tone: string
     press: action
   view
-    button press=press testId="home-bar" aria-label="Home" width="100%" height="calc(env(safe-area-inset-bottom) + 12px)" min-height=30 display="flex" flex-direction="column" align-items="center" justify-content="flex-end" padding-bottom=8 box-sizing="border-box" flex-shrink=0
+    button press=press testId="home-bar" aria-label="Home" width="100%" height="calc(var(--exact-safe-area-inset-bottom) + 12px)" min-height=30 display="flex" flex-direction="column" align-items="center" justify-content="flex-end" padding-bottom=8 box-sizing="border-box" flex-shrink=0
       box width=134 height=5 border-radius=3 background-color=tone
 
 // A Settings row: a grey mark, a title, an optional value, a chevron.

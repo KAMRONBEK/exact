@@ -12,14 +12,14 @@ import XCTest
 /// fling's fills, many a second) skips the route projection; anything the
 /// projection reads, or anything outside such rows, runs it.
 final class ListRowsIOSTests: XCTestCase {
-    private func snapshot(_ view: Int, revision: Int) -> [String: Any] {
+    func snapshot(_ view: Int, revision: Int) -> [String: Any] {
         ["view": view, "revision": revision, "scrollSequence": 0, "count": 50, "totalExtent": 2000,
          "rows": [["view": view * 10, "root": view * 10, "epoch": 1]]]
     }
     /// 30 holds a header 50, which holds a virtualized list 4 (row 40 > 42),
     /// a virtualized list 1 (row 10 > 11), a tab 70 whose face is 71, and a
     /// virtualized list 5 whose row 80 holds a tablist 81.
-    private func presenter() -> Presenter {
+    func presenter() -> Presenter {
         let p = Presenter()
         p.apply(wireBatch([
             ["op": "collections", "items": [snapshot(1, revision: 1), snapshot(4, revision: 1), snapshot(5, revision: 1)]],
@@ -213,7 +213,7 @@ final class ListRowsIOSTests: XCTestCase {
         ]))
         let syncs = p.navigationHost.syncCalls, builds = p.listRowDependencyBuilds
         // Supply the projection's resolved name without a UIKit scene.
-        p.listRowDependencies = ListRowDependencies(p, scrolls: ["content-3"])
+        p.listRowDependencies = ListRowDependencies(p, routeTargets: ["content-3"])
         var rows: [[String: Any]] = [["view": 10, "root": 10, "epoch": 1, "index": 0, "size": 40, "measured": true]]
         var wrappers = [10], previousRoot = 10
         // The benchmark's first fill: ten creates, five child lists, four
@@ -408,7 +408,7 @@ final class ListRowsIOSTests: XCTestCase {
 
     func testFlatShopRowsDoNotSyncNavigationDuringCollectionScroll() throws {
         let session = ExactApp.shared.makeSession(label: "flat-fill-navigation")
-        session.runtime.setLaunchModes(flatNodes: true, ownerLayout: false)
+        session.runtime.setLaunchModes(flatNodes: true)
         session.clock = 0
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 400, height: 240))
         let host = UIViewController(), view = ExactView(session: session)
@@ -592,8 +592,8 @@ final class ListRowsIOSTests: XCTestCase {
         XCTAssertEqual(p.menus.kept.syncCount, menusBefore, "plain row fill skips MenuHost.sync")
         XCTAssertEqual(segHost?.syncCount ?? 0, segmentsBefore, "plain row fill skips SegmentHost.sync")
 
-        // 2. Adding a row carrying a `contextPopover` runs `menus.sync()`, and a
-        //    subsequent update in that list still runs `menus.sync()` until the node leaves.
+        // 2. Adding a row carrying a `contextPopover` runs `menus.sync()`; editing a plain
+        //    sibling row skips it, while editing or removing the menu row itself runs it (#3287).
         p.apply(wireBatch([
             ["op": "create", "id": 22, "kind": "view", "props": ["contextPopover": "ctx-1"]],
             ["op": "children", "id": 1, "ids": [10, 20, 22]],
@@ -601,21 +601,20 @@ final class ListRowsIOSTests: XCTestCase {
         XCTAssertEqual(p.menus.kept.syncCount, menusBefore + 1, "new contextPopover row triggers MenuHost.sync")
         XCTAssertEqual(segHost?.syncCount ?? 0, segmentsBefore, "segments still skipped on row fill")
 
-        p.apply(wireBatch([
-            ["op": "props", "id": 11, "props": ["text": "Row 0 edited"]],
-        ]))
-        XCTAssertEqual(p.menus.kept.syncCount, menusBefore + 2, "list holding a menu node keeps running MenuHost.sync")
+        p.apply(wireBatch([["op": "props", "id": 11, "props": ["text": "Row 0 edited"]]]))
+        XCTAssertEqual(p.menus.kept.syncCount, menusBefore + 1, "plain sibling row skips MenuHost.sync")
 
-        // Removing the contextPopover row restores the fast path on the following batch.
+        p.apply(wireBatch([["op": "props", "id": 22, "set": ["accessibilityLabel": "Menu row"]]]))
+        XCTAssertEqual(p.menus.kept.syncCount, menusBefore + 2, "editing menu row itself runs MenuHost.sync")
+
         p.apply(wireBatch([
             ["op": "children", "id": 1, "ids": [10, 20]],
             ["op": "destroy", "id": 22],
         ]))
         let afterRemove = p.menus.kept.syncCount
-        p.apply(wireBatch([
-            ["op": "props", "id": 11, "props": ["text": "Row 0 clean again"]],
-        ]))
-        XCTAssertEqual(p.menus.kept.syncCount, afterRemove, "removing row menu node restores skip")
+        XCTAssertEqual(afterRemove, menusBefore + 3, "removing menu row runs MenuHost.sync")
+        p.apply(wireBatch([["op": "props", "id": 11, "props": ["text": "Row 0 clean again"]]]))
+        XCTAssertEqual(p.menus.kept.syncCount, afterRemove, "plain row stays skipped after removal")
 
         // 3. A row carrying a `commandfor` invoker or shadowing an invoked dialog id runs `menus.sync()`.
         p.apply(wireBatch([
@@ -865,20 +864,21 @@ final class ListRowsIOSTests: XCTestCase {
         p.apply(wireBatch([["op": "children", "id": 20, "ids": (0..<150).map { 3000 + $0 } + plainKids]]))
         XCTAssertEqual(p.menus.kept.syncCount, beforeMoves, "bulk plain moves into a menu-free scroll view must skip MenuHost.sync")
 
-        // 3. Plain row-fill updates inside `popover=auto` and under `aria-labelledby`, and 20 sibling row edits beside a referenced label, run 0 menu syncs.
+        // 3. Plain row-fill updates inside `popover=auto` and 20 sibling row edits beside a referenced label run 0 menu syncs.
         p.apply(wireBatch([["op": "props", "id": 5003, "set": ["text": "PopRow2"]]]))
-        p.apply(wireBatch([["op": "props", "id": 5103, "set": ["text": "SecRow2"]]]))
         for i in 1...20 {
             p.apply(wireBatch([["op": "props", "id": 5302, "set": ["text": "Sib-\(i)"]]]))
         }
-        XCTAssertEqual(p.menus.kept.syncCount, beforeMoves, "row fills under popover=auto, aria-labelledby section, or beside a referenced label must skip MenuHost.sync")
-
-        // 4. First empty batch reconciles the row edits once; the next 20 empty batches skip (including with 150 aria-labelledby children).
-        p.apply(wireBatch([]))
-        XCTAssertEqual(p.menus.kept.syncCount, beforeMoves + 1, "first empty batch after row fills reconciles once")
+        XCTAssertEqual(p.menus.kept.syncCount, beforeMoves, "row fills under popover=auto or beside a referenced label must skip MenuHost.sync")
+        // A row of a list inside an invoker's `aria-labelledby` target is part of its title (#3287).
+        p.apply(wireBatch([["op": "props", "id": 5103, "set": ["text": "SecRow2"]]]))
+        XCTAssertEqual(p.menus.kept.syncCount, beforeMoves + 1, "a row under a menu label target runs MenuHost.sync")
         if !ExactEnv.agentPaints {
             XCTAssertEqual(p.views[5105]?.subviews.compactMap { $0 as? MenuButton }.first?.accessibilityLabel, "SecRow2")
         }
+        // 4. First empty batch reconciles the row edits once; the next 20 empty batches skip (including with 150 aria-labelledby children).
+        p.apply(wireBatch([]))
+        XCTAssertEqual(p.menus.kept.syncCount, beforeMoves + 2, "first empty batch after row fills reconciles once")
         let settled = p.menus.kept.syncCount
         ApplyProfile.begin()
         for _ in 0..<20 { p.apply(wireBatch([])) }

@@ -16,6 +16,8 @@ struct Case {
     axis: Option<String>,
     expected: Option<Expected>,
     stop: Option<String>,
+    remove: Option<Vec<String>>,
+    recovered: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -112,6 +114,9 @@ fn tree(element: &Element) -> (Kernel, BTreeMap<String, ViewId>) {
                 _ => panic!("unknown case attribute {name}"),
             };
             let value = match value {
+                serde_json::Value::Bool(v) if p.kind() == exact_kernel::PropKind::Str => {
+                    PropValue::Str(if *v { "true" } else { "false" }.into())
+                }
                 serde_json::Value::Bool(v) => PropValue::Bool(*v),
                 serde_json::Value::Number(v) => PropValue::Int(v.as_i64().unwrap()),
                 serde_json::Value::String(v) => PropValue::Str(v.as_str().into()),
@@ -177,7 +182,7 @@ fn shared_role_key_cases() {
                 scope.spawn(move || {
                     let mut failures = Vec::new();
                     for case in chunk {
-                        let (kernel, ids) = tree(&case.tree);
+                        let (mut kernel, ids) = tree(&case.tree);
                         let focused = case.focus.as_ref().map(|id| ids[id]);
                         let mismatch = if let Some(key) = &case.key {
                             let axis = case.axis.as_ref().map(|a| match a.as_str() {
@@ -187,6 +192,20 @@ fn shared_role_key_cases() {
                             let answer = kernel.role_step(focused.unwrap(), key, axis, |_| true);
                             let want = case.expected.as_ref().unwrap();
                             let expected = want.target.as_ref().map(|id| (ids[id], want.press));
+                            (answer != expected).then(|| {
+                                format!("{}: got {answer:?}, expected {expected:?}", case.name)
+                            })
+                        } else if let Some(remove) = &case.remove {
+                            let recovery = kernel.role_recovery_order(focused.unwrap());
+                            let ops: Vec<Op> = remove
+                                .iter()
+                                .map(|id| Op::DestroyView { id: ids[id] })
+                                .collect();
+                            kernel.apply(1, 2, &ops).unwrap();
+                            let answer = recovery
+                                .as_ref()
+                                .and_then(|r| kernel.role_recover(r, |_| true));
+                            let expected = case.recovered.as_ref().map(|id| ids[id]);
                             (answer != expected).then(|| {
                                 format!("{}: got {answer:?}, expected {expected:?}", case.name)
                             })
@@ -441,9 +460,367 @@ fn native_radios_in_a_radiogroup_are_no_painted_members() {
             assert_eq!(kernel.role_tab_stop(id, focused, |_| true), None, "{id}");
             assert_eq!(kernel.role_tab_order(id, focused), None, "{id}");
         }
+        assert_eq!(kernel.role_recovery_order(id), None, "{id}");
     }
     assert_eq!(kernel.radio_group(3), vec![2, 3, 4]);
     assert_eq!(kernel.radio_step(3, true), Some(4));
+}
+
+#[test]
+fn role_recover_respects_post_commit_eligibility_group_role_and_host_focusability() {
+    let case = cases()
+        .into_iter()
+        .find(|c| c.name == "tablist remove middle focuses next")
+        .unwrap();
+    // Host focusability filters candidates in recovery order.
+    let (mut kernel, ids) = tree(&case.tree);
+    let (group, a, b, c) = (ids["group"], ids["a"], ids["b"], ids["c"]);
+    let group_key = kernel.node(group).unwrap().key;
+    let a_key = kernel.node(a).unwrap().key;
+    let c_key = kernel.node(c).unwrap().key;
+    assert_eq!(kernel.role_recovery_order(group), None);
+    let recovery = kernel.role_recovery_order(b).unwrap();
+    assert_eq!(
+        recovery,
+        RoleRecovery {
+            group,
+            group_key,
+            role: "tablist",
+            order: vec![(c, c_key), (a, a_key)],
+        }
+    );
+    kernel.apply(1, 2, &[Op::DestroyView { id: b }]).unwrap();
+    assert_eq!(kernel.role_recover(&recovery, |id| id != c), Some(a));
+    assert_eq!(kernel.role_recover(&recovery, |_| false), None);
+
+    // Same commit disabling or hiding the next candidate skips it for the surviving previous one.
+    for (name, op) in [
+        (
+            "disabled",
+            Op::SetProp {
+                id: c,
+                prop: PropId::Disabled,
+                value: PropValue::Bool(true),
+            },
+        ),
+        (
+            "aria-disabled",
+            Op::SetProp {
+                id: c,
+                prop: PropId::AccessibilityDisabled,
+                value: PropValue::Bool(true),
+            },
+        ),
+        (
+            "inert",
+            Op::SetProp {
+                id: c,
+                prop: PropId::Inert,
+                value: PropValue::Bool(true),
+            },
+        ),
+        (
+            "visibility-hidden",
+            Op::SetStyle {
+                id: c,
+                patch: Box::new({
+                    let mut s = StyleProps::default();
+                    s.set_dynamic(StyleId::Visibility, &StyleValue::Text("hidden".into()))
+                        .unwrap();
+                    s
+                }),
+            },
+        ),
+        (
+            "display-none",
+            Op::SetStyle {
+                id: c,
+                patch: Box::new({
+                    let mut s = StyleProps::default();
+                    s.set_dynamic(StyleId::Display, &StyleValue::Text("none".into()))
+                        .unwrap();
+                    s
+                }),
+            },
+        ),
+    ] {
+        let (mut k, _) = tree(&case.tree);
+        let rec = k.role_recovery_order(b).unwrap();
+        k.apply(1, 2, &[Op::DestroyView { id: b }, op]).unwrap();
+        assert_eq!(k.role_recover(&rec, |_| true), Some(a), "{name}");
+    }
+
+    // Changing the group's role in the same commit disqualifies recovery.
+    let (mut k, _) = tree(&case.tree);
+    let rec = k.role_recovery_order(b).unwrap();
+    k.apply(
+        1,
+        2,
+        &[
+            Op::DestroyView { id: b },
+            Op::SetProp {
+                id: group,
+                prop: PropId::AccessibilityRole,
+                value: PropValue::Str("group".into()),
+            },
+        ],
+    )
+    .unwrap();
+    assert_eq!(k.role_recover(&rec, |_| true), None);
+
+    // Replacing the group with a new allocation reusing its ViewId disqualifies recovery.
+    let (mut k, _) = tree(&case.tree);
+    let rec = k.role_recovery_order(b).unwrap();
+    k.apply(
+        1,
+        2,
+        &[
+            Op::DestroyView { id: group },
+            Op::CreateView {
+                id: group,
+                node_type: NodeType::View,
+            },
+            Op::SetProp {
+                id: group,
+                prop: PropId::AccessibilityRole,
+                value: PropValue::Str("tablist".into()),
+            },
+            Op::CreateView {
+                id: c,
+                node_type: NodeType::Control,
+            },
+            Op::SetProp {
+                id: c,
+                prop: PropId::AccessibilityRole,
+                value: PropValue::Str("tab".into()),
+            },
+            Op::SetChildren {
+                id: group,
+                children: vec![c],
+            },
+            Op::AttachRoot { id: group },
+        ],
+    )
+    .unwrap();
+    assert_eq!(k.role_recover(&rec, |_| true), None);
+
+    // Destroying B and C then creating a new tab reusing C's ViewId in the same group skips the replacement.
+    let (mut k, _) = tree(&case.tree);
+    let rec = k.role_recovery_order(b).unwrap();
+    k.apply(
+        1,
+        2,
+        &[
+            Op::DestroyView { id: b },
+            Op::DestroyView { id: c },
+            Op::CreateView {
+                id: c,
+                node_type: NodeType::Control,
+            },
+            Op::SetProp {
+                id: c,
+                prop: PropId::AccessibilityRole,
+                value: PropValue::Str("tab".into()),
+            },
+            Op::SetChildren {
+                id: group,
+                children: vec![a, c],
+            },
+        ],
+    )
+    .unwrap();
+    assert_eq!(k.role_recover(&rec, |_| true), Some(a));
+}
+
+#[test]
+fn watch_focus_captures_reordered_order_at_removal_commit_boundary() {
+    let tablist_json = serde_json::json!({
+        "id": "group", "role": "tablist",
+        "children": [
+            { "id": "a", "tag": "button", "role": "tab" },
+            { "id": "b", "tag": "button", "role": "tab" },
+            { "id": "c", "tag": "button", "role": "tab" },
+            { "id": "d", "tag": "button", "role": "tab" }
+        ]
+    });
+    let tablist: Element = serde_json::from_value(tablist_json.clone()).unwrap();
+    let (mut k, ids) = tree(&tablist);
+    let (group, a, b, c, d) = (ids["group"], ids["a"], ids["b"], ids["c"], ids["d"]);
+    k.watch_focus(Some(b), false, None);
+    // First commit reorders [a, b, c, d] -> [a, b, d, c] and sets b's id without removing b.
+    k.apply(
+        1,
+        2,
+        &[
+            Op::SetChildren {
+                id: group,
+                children: vec![a, b, d, c],
+            },
+            Op::SetProp {
+                id: b,
+                prop: PropId::Id,
+                value: PropValue::Str("b".into()),
+            },
+        ],
+    )
+    .unwrap();
+    assert_eq!(k.take_removed_focus(), None);
+    // Second commit removes b: recovery must reflect the post-reorder neighbor d.
+    k.apply(
+        1,
+        3,
+        &[
+            Op::SetChildren {
+                id: group,
+                children: vec![a, d, c],
+            },
+            Op::DestroyView { id: b },
+        ],
+    )
+    .unwrap();
+    let (rec, id_prop, batch) = k
+        .take_removed_focus()
+        .expect("captured at removal boundary");
+    assert_eq!(id_prop.as_deref(), Some("b"));
+    assert_eq!(batch, 3);
+    assert_eq!(k.role_recover(&rec, |_| true), Some(d));
+
+    // Multi-phase document commit captures the order from before its first phase.
+    let (mut k, ids) = tree(&tablist);
+    let (group, a, b, c, d) = (ids["group"], ids["a"], ids["b"], ids["c"], ids["d"]);
+    k.watch_focus(Some(b), false, None);
+    k.begin_document_commit(
+        1,
+        7,
+        &[Op::SetChildren {
+            id: group,
+            children: vec![a, b, d, c],
+        }],
+        None,
+    )
+    .unwrap();
+    k.continue_document_commit(&[
+        Op::SetChildren {
+            id: group,
+            children: vec![a, d, c],
+        },
+        Op::DestroyView { id: b },
+    ])
+    .unwrap();
+    k.finish_document_commit().unwrap();
+    let (rec, _, batch) = k
+        .take_removed_focus()
+        .expect("captured in multi-phase commit");
+    assert_eq!(batch, 7);
+    assert_eq!(k.role_recover(&rec, |_| true), Some(c));
+
+    // Disabling or CSS-hiding b in an earlier commit drops the watch before a later removal.
+    for keep_disabled in [false, true] {
+        let (mut k, ids) = tree(&tablist);
+        let (group, a, b, c, d) = (ids["group"], ids["a"], ids["b"], ids["c"], ids["d"]);
+        k.watch_focus(Some(b), keep_disabled, None);
+        k.apply(
+            1,
+            2,
+            &[Op::SetProp {
+                id: b,
+                prop: PropId::Disabled,
+                value: PropValue::Bool(true),
+            }],
+        )
+        .unwrap();
+        k.apply(
+            1,
+            3,
+            &[
+                Op::SetChildren {
+                    id: group,
+                    children: vec![a, c, d],
+                },
+                Op::DestroyView { id: b },
+            ],
+        )
+        .unwrap();
+        let got = k
+            .take_removed_focus()
+            .and_then(|(r, _, _)| k.role_recover(&r, |_| true));
+        assert_eq!(
+            got,
+            keep_disabled.then_some(c),
+            "keep_disabled={keep_disabled}"
+        );
+    }
+
+    // CSS display:none on an ancestor stops at an open alert root (`stop_at`), not below it.
+    let nested: Element = serde_json::from_value(serde_json::json!({
+        "id": "outer",
+        "children": [{
+            "id": "dlg",
+            "children": [tablist_json]
+        }]
+    }))
+    .unwrap();
+    for hide_outer in [true, false] {
+        let (mut k, ids) = tree(&nested);
+        let (outer, dlg, group, a, b, c, d) = (
+            ids["outer"],
+            ids["dlg"],
+            ids["group"],
+            ids["a"],
+            ids["b"],
+            ids["c"],
+            ids["d"],
+        );
+        k.watch_focus(Some(b), false, Some(dlg));
+        let hide_id = if hide_outer { outer } else { dlg };
+        let mut hidden = StyleProps::default();
+        hidden
+            .set_dynamic(StyleId::Display, &StyleValue::Text("none".into()))
+            .unwrap();
+        k.apply(
+            1,
+            2,
+            &[Op::SetStyle {
+                id: hide_id,
+                patch: Box::new(hidden),
+            }],
+        )
+        .unwrap();
+        k.apply(
+            1,
+            3,
+            &[
+                Op::SetChildren {
+                    id: group,
+                    children: vec![a, c, d],
+                },
+                Op::DestroyView { id: b },
+            ],
+        )
+        .unwrap();
+        let removed = k.take_removed_focus();
+        assert_eq!(removed.is_some(), hide_outer, "hide_outer={hide_outer}");
+        if hide_outer {
+            let (recovery, _, _) = removed.unwrap();
+            let ids: Vec<ViewId> = recovery.order.iter().map(|&(id, _)| id).collect();
+            assert_eq!(
+                ids,
+                vec![c, d, a],
+                "open alert boundary must keep sibling recovery order"
+            );
+            assert_eq!(
+                k.role_recover_in(&recovery, &[dlg], |_| true),
+                Some(c),
+                "open alert boundary must recover to C"
+            );
+        }
+    }
+
+    // Reset and watch_focus(None) clear any pending watch.
+    k.watch_focus(Some(d), false, None);
+    k.watch_focus(None, false, None);
+    k.apply(1, 8, &[Op::DestroyView { id: d }]).unwrap();
+    assert_eq!(k.take_removed_focus(), None);
 }
 
 /// A menu's type-ahead (#550, as `host/web/tests/role-keys.test.mjs` has the web's): a letter
@@ -568,4 +945,65 @@ fn is_reachable_checks_computed_visibility_and_ancestor_display_and_inert() {
         assert_eq!(kernel.is_reachable(ids[name]), reachable, "{name}");
     }
     assert!(!kernel.is_reachable(99_999));
+}
+
+#[test]
+fn watch_focus_drops_when_member_or_ancestor_becomes_inert_respecting_top_layer() {
+    // Round 6 A5: an intermediate commit making the watched focused member or an ancestor
+    // inside its open top-layer root `inert` drops the watch before a later removal commit.
+    let page: Element = serde_json::from_value(serde_json::json!({
+        "id": "outer",
+        "children": [
+            {
+                "id": "dlg",
+                "tag": "dialog",
+                "children": [
+                    {
+                        "id": "group",
+                        "role": "tablist",
+                        "children": [
+                            { "id": "a", "tag": "button", "role": "tab" },
+                            { "id": "b", "tag": "button", "role": "tab" },
+                            { "id": "c", "tag": "button", "role": "tab" }
+                        ]
+                    }
+                ]
+            }
+        ]
+    }))
+    .unwrap();
+    for (label, target, stop_at_dlg, expect_removed) in [
+        ("member inert", "b", false, false),
+        ("group ancestor inert", "group", false, false),
+        ("outer inert without top layer", "outer", false, false),
+        ("outer inert above open dialog", "outer", true, true),
+        ("open dialog itself inert", "dlg", true, false),
+        ("group inside open dialog inert", "group", true, false),
+    ] {
+        let (mut k, ids) = tree(&page);
+        let (b, c, dlg, t) = (ids["b"], ids["c"], ids["dlg"], ids[target]);
+        k.watch_focus(Some(b), false, stop_at_dlg.then_some(dlg));
+        k.apply(
+            1,
+            2,
+            &[Op::SetProp {
+                id: t,
+                prop: PropId::Inert,
+                value: PropValue::Bool(true),
+            }],
+        )
+        .unwrap();
+        assert!(!k.has_removed_focus(), "{label}");
+        k.apply(1, 3, &[Op::DestroyView { id: b }]).unwrap();
+        let removed = k.take_removed_focus();
+        assert_eq!(removed.is_some(), expect_removed, "{label}");
+        if let Some((rec, _, batch)) = removed {
+            assert_eq!(batch, 3, "{label}");
+            assert_eq!(
+                k.role_recover_in(&rec, &[dlg], |_| true),
+                Some(c),
+                "{label}"
+            );
+        }
+    }
 }

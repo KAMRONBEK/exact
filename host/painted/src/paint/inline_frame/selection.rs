@@ -147,7 +147,7 @@ impl PaintedInline {
     pub(crate) fn selection_hit(&self, x: f32, y: f32, character: bool) -> Option<u32> {
         let (_, shaped) = self.selectable()?;
         let mut point = Point::from_xy(x, y);
-        self.transform.invert()?.map_point(&mut point);
+        super::super::space::inverse_affine(self.transform)?.map_point(&mut point);
         let bottoms = self.captured.paragraph.line_bottoms();
         let mut nearest = None;
         for (lines, rel) in self.placements.iter() {

@@ -302,121 +302,6 @@ final class GroupedPressIOSTests: GroupedListFixture {
         XCTAssertTrue(field.isFirstResponder, "the field stays first responder")
     }
 
-    /// A plain list's cell under a side safe area UIKit does not give the list (the folded iPhone Duo's strip) paints
-    /// its pressed ground across that band to the screen's edge, and nothing there at rest (LLP 1123 D13, D15).
-    /// A strip made inside the animation that narrows its cell, as a fold brings a list's side band in while UIKit
-    /// resizes its column, starts where the last frame showed the cell's edge and moves with it, so it meets the cell's
-    /// ground at every frame the display draws. Placed at the cell's new edge at once, it stood over the cell by as much
-    /// as the cell narrowed until the animation ended.
-    func testAStripMadeInAnAnimationMeetsItsCellAtEveryFrame() throws {
-        guard let scene = hostedWindowScene() else { throw missing("scene", "the presentation tree is the render server's, which needs a scene's window") }
-        window = UIWindow(windowScene: scene)
-        window.frame = CGRect(x: 0, y: 0, width: 400, height: 100)
-        window.makeKeyAndVisible()
-        defer { window.isHidden = true }
-        let cell = GroupedCell(frame: CGRect(x: 0, y: 0, width: 300, height: 60))
-        window.addSubview(cell)
-        defer { cell.removeFromSuperview() }
-        var ground = UIBackgroundConfiguration.listPlainCell()
-        ground.backgroundColor = .red
-        cell.ground = ground
-        waitFor("a frame shows the cell") { cell.layer.presentation()?.bounds.width == 300 }
-        UIView.animate(withDuration: 0.6, delay: 0, options: [.curveEaseInOut]) {
-            cell.frame = CGRect(x: 0, y: 0, width: 250, height: 60)
-            cell.sideReach = (0, 100)
-            cell.layoutIfNeeded()
-        }
-        let strip = try XCTUnwrap(cell.subviews.first { type(of: $0) == UIView.self && $0.frame.minX >= cell.bounds.maxX - 0.5 }, "a strip past the cell's right edge")
-        func shown(_ view: UIView) -> CGRect? { view.layer.presentation().map { $0.convert($0.bounds, to: nil) } }
-        // Each frame the display draws, from the animation's first; a tick before the commit that makes the strip has
-        // no copy of it, and draws none
-        final class Frames: NSObject { var each: () -> Void = {}; @objc func tick() { each() } }
-        let frames = Frames(), link = CADisplayLink(target: frames, selector: #selector(Frames.tick))
-        var seen: [CGFloat] = []
-        frames.each = {
-            guard let edge = shown(cell)?.maxX, let drawn = shown(strip) else { return }
-            seen.append(edge)
-            XCTAssertEqual(drawn.minX, edge, accuracy: 0.5, "the strip meets the cell's edge at \(edge)")
-        }
-        link.add(to: .main, forMode: .common)
-        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.7))
-        link.invalidate()
-        XCTAssertTrue(seen.contains { $0 > 251 && $0 < 299 }, "the cell was seen between its two widths: \(seen)")
-    }
-
-    func testAPlainCellPaintsItsPressedGroundAcrossTheSideBand() throws {
-        guard let scene = hostedWindowScene() else { throw missing("scene", "a window draws only in a scene") }
-        window = UIWindow(windowScene: scene)
-        window.frame = CGRect(x: 0, y: 0, width: 400, height: 100)
-        window.backgroundColor = .white
-        window.makeKeyAndVisible()
-        defer { window.isHidden = true }
-        let cell = GroupedCell(frame: CGRect(x: 0, y: 0, width: 300, height: 60))
-        window.addSubview(cell)
-        defer { cell.removeFromSuperview() }
-        cell.sideReach = (0, 100)
-        // As a card-less row's press is drawn (`GroupedListView.configure`): UIKit's ground for the state, else none
-        cell.configurationUpdateHandler = { cell, state in
-            var ground = state.isHighlighted ? cell.defaultBackgroundConfiguration().updated(for: state) : .clear()
-            if let insets = (cell as? GroupedCell)?.listInsets.background { ground.backgroundInsets = insets }
-            (cell as? GroupedCell)?.ground = ground
-        }
-        // The color the window draws at (x, 30): 399 is the band's last pixel, 290 inside the cell
-        func color(_ x: CGFloat) throws -> [Int] {
-            let format = UIGraphicsImageRendererFormat()
-            format.scale = 1
-            let image = UIGraphicsImageRenderer(bounds: window.bounds, format: format).image { _ in
-                window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
-            }
-            var rgba = [UInt8](repeating: 0, count: 4)
-            let context = try XCTUnwrap(CGContext(data: &rgba, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
-                                                  space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
-            let picture = try XCTUnwrap(image.cgImage)
-            context.draw(picture, in: CGRect(x: -x, y: -(CGFloat(picture.height) - 31), width: CGFloat(picture.width), height: CGFloat(picture.height)))
-            return rgba.prefix(3).map(Int.init)
-        }
-        // How far from white the band's last pixel is
-        func shade() throws -> Int { 255 - (try color(399)).min()! }
-        // Whether the band's last pixel is the cell's own ground, channel by channel
-        func continues() throws -> Bool { zip(try color(399), try color(290)).allSatisfy { abs($0 - $1) <= 2 } }
-        cell.layoutIfNeeded()
-        XCTAssertLessThan(try shade(), 4, "at rest the band shows what is behind")
-        cell.forcedPressed = true
-        waitFor("the pressed configuration", late: 1, cap: 2) { cell.configurationState.isHighlighted }
-        waitForMainQueue()
-        cell.layoutIfNeeded()
-        XCTAssertGreaterThan(try shade(), 8, "pressed, the cell's ground reaches across the band")
-        XCTAssertTrue(try continues(), "to the band's last pixel, in the cell's own color")
-        cell.listInsets = (nil, NSDirectionalEdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 12))
-        waitForMainQueue()
-        cell.layoutIfNeeded()
-        XCTAssertLessThan(try shade(), 4, "a ground inset from the cell's trailing edge does not meet it, so nothing continues it")
-        cell.listInsets = (nil, nil)
-        waitForMainQueue()
-        cell.layoutIfNeeded()
-        XCTAssertGreaterThan(try shade(), 8, "the ground meets the edge again")
-        XCTAssertTrue(try continues(), "in the cell's own color")
-        cell.sideReach = (0, 0)
-        waitForMainQueue()
-        cell.layoutIfNeeded()
-        XCTAssertLessThan(try shade(), 4, "with no band to reach, the ground stays in the cell")
-        // A row of a section with a ground of its own (`GroupedListView.configure`'s card): no handler, and UIKit
-        // updates the ground for the state itself
-        cell.forcedPressed = false
-        cell.configurationUpdateHandler = nil
-        cell.ground = cell.defaultBackgroundConfiguration()
-        cell.sideReach = (0, 100)
-        waitForMainQueue()
-        cell.layoutIfNeeded()
-        XCTAssertLessThan(try shade(), 4, "at rest the ground UIKit gives a plain row is the window's white")
-        cell.forcedPressed = true
-        waitFor("the pressed configuration", late: 1, cap: 2) { cell.configurationState.isHighlighted }
-        waitForMainQueue()
-        cell.layoutIfNeeded()
-        XCTAssertGreaterThan(try shade(), 8, "pressed, the ground UIKit updated for the state reaches across the band")
-        XCTAssertTrue(try continues(), "to the band's last pixel, in the cell's own color")
-    }
-
     func testHighlightedTranslationFollowsBoundsIncludingAnInitiallyEmptyCell() throws {
         window = UIWindow(frame: CGRect(x: 0, y: 0, width: 400, height: 800))
         window.makeKeyAndVisible()
@@ -558,6 +443,35 @@ final class GroupedPressIOSTests: GroupedListFixture {
         native.isHighlighted = false
     }
 
+    /// A class change that changes only `:active`'s `transition` configures
+    /// the row again, so its next press goes in on the new timing.
+    func testAChangedPressTimingReachesAMountedStandardRow() throws {
+        let p = presenter { self.model() }
+        let native = try XCTUnwrap(try cell(p, 10) as? GroupedCell)
+        func timed(_ seconds: Double) -> [String: Any] {
+            let item: [Any] = [seconds, 0, 0, 0, 0, 0.58, 1]
+            return ["press_translate": [0, 5], "press_timing": [[0, 0, 0, item, 0], [0, 0, 0, item, 0]]]
+        }
+        func press(_ down: Bool) {
+            native.isHighlighted = down
+            native.setNeedsUpdateConfiguration()
+        }
+        let going = { (native.layer.animation(forKey: "pressTranslation") as? CABasicAnimation)?.duration }
+        p.apply(wireBatch([["op": "style", "id": 10, "style": timed(0.06)]]))
+        waitForMainQueue()
+        press(true)
+        waitFor("the first press", late: 1, cap: 2) { going() == 0.06 }
+        press(false)
+        // Settled, so the next press starts afresh rather than reversing it.
+        waitFor("its release", late: 1, cap: 2) { !native.activeMotion.down && native.activeMotion.translate.settled(at: CACurrentMediaTime()) }
+        p.apply(wireBatch([["op": "style", "id": 10, "style": timed(0.5)]]))
+        waitForMainQueue()
+        press(true)
+        waitFor("the second press", late: 1, cap: 2) { going() != nil && going() != 0.06 }
+        XCTAssertEqual(try XCTUnwrap(going()), 0.5, accuracy: 1e-9)
+        press(false)
+    }
+
     func testAHeldStateUsesTheStandardCellsHighlight() throws {
         let p = presenter { self.model() }
         let row = try XCTUnwrap(p.views[10]), native = try cell(p, 10)
@@ -592,6 +506,113 @@ final class GroupedPressIOSTests: GroupedListFixture {
         }
         XCTAssertEqual((native.contentConfiguration as? UIListContentConfiguration)?.textProperties.font, font)
         native.isHighlighted = false
+    }
+
+    func testHoldingACustomPlainRowHidesAdjacentSeparatorsUntilReleased() throws {
+        let p = presenter {
+            GroupedListModel(style: "plain", sections: [
+                .init(view: 2, header: nil, footer: nil, rows: [
+                    Row(view: 20, custom: true, pressable: true),
+                    Row(view: 21, custom: true, pressable: true),
+                    Row(view: 22, custom: true, pressable: true),
+                ]),
+            ])
+        }
+        p.apply(wireBatch([
+            ["op": "create", "id": 22, "kind": "view", "handlers": ["press"]],
+            ["op": "children", "id": 2, "ids": [20, 21, 22]],
+            ["op": "frame", "id": 20, "x": 0.0, "y": 0.0, "w": 380.0, "h": 69.0],
+            ["op": "frame", "id": 21, "x": 0.0, "y": 69.0, "w": 380.0, "h": 69.0],
+            ["op": "frame", "id": 22, "x": 0.0, "y": 138.0, "w": 380.0, "h": 69.0],
+        ]))
+        let l = try list(p)
+        l.collection.layoutIfNeeded()
+        func separators() -> [UIView] {
+            l.collection.subviews.filter { String(describing: type(of: $0)).contains("Separator") }
+        }
+        let middle = try cell(p, 21)
+        let row = try XCTUnwrap(p.views[21])
+        let adjacent = { () -> [UIView] in
+            let frame = middle.frame
+            return separators().filter { abs($0.frame.maxY - frame.minY) < 2 || abs($0.frame.maxY - frame.maxY) < 2 }
+        }
+        XCTAssertEqual(adjacent().count, 2, "separators above and below the middle row")
+        XCTAssertTrue(adjacent().allSatisfy { !$0.isHidden && $0.alpha > 0.5 }, "separators visible at rest")
+        row.pressed = true
+        l.collection.layoutIfNeeded()
+        XCTAssertTrue(adjacent().allSatisfy { $0.isHidden || $0.alpha < 0.01 }, "separators hide while pressed")
+        row.pressed = false
+        l.collection.layoutIfNeeded()
+        XCTAssertTrue(adjacent().allSatisfy { !$0.isHidden && $0.alpha > 0.5 }, "separators reappear on release")
+    }
+
+    func testStandaloneSidebarListDoesNotSelectOnPress() throws {
+        let p = presenter {
+            GroupedListModel(style: "sidebar", sections: [
+                .init(view: 2, header: nil, footer: nil, rows: [Row(view: 20, custom: true, pressable: true)]),
+            ])
+        }
+        let l = try list(p)
+        l.collection.layoutIfNeeded()
+        let row = try XCTUnwrap(p.views[20])
+        row.pressed = true
+        XCTAssertNil(l.pressedRow, "standalone sidebar list must not mirror press into selection")
+        XCTAssertTrue((l.collection.indexPathsForSelectedItems ?? []).isEmpty)
+        row.pressed = false
+    }
+
+    func testPressedSelectionClearsWhenRowLosesCellPressOrEntersSidebar() throws {
+        var style = "plain"
+        let p = presenter {
+            GroupedListModel(style: style, sections: [
+                .init(view: 2, header: nil, footer: nil, rows: [Row(view: 20, custom: true, pressable: true)]),
+            ])
+        }
+        let l = try list(p)
+        l.collection.layoutIfNeeded()
+        let row = try XCTUnwrap(p.views[20])
+        row.pressed = true
+        XCTAssertEqual(l.pressedRow, 20)
+        XCTAssertEqual(l.collection.indexPathsForSelectedItems?.count, 1)
+        // Row gains its own background while held: loses pressIsCells and clears selection.
+        p.apply(wireBatch([["op": "style", "id": 20, "style": ["background_color": [255, 0, 0, 255], "written": ["background_color"]]]]))
+        XCTAssertNil(l.pressedRow)
+        XCTAssertTrue((l.collection.indexPathsForSelectedItems ?? []).isEmpty)
+        // Restore plain cell press, hold again, then switch listStyle to sidebar while held.
+        row.pressed = false
+        p.apply(wireBatch([["op": "style", "id": 20, "style": [:]]]))
+        row.pressed = true
+        XCTAssertEqual(l.pressedRow, 20)
+        style = "sidebar"
+        p.apply(wireBatch([["op": "props", "id": 1, "set": ["listStyle": "sidebar"]]]))
+        XCTAssertNil(l.pressedRow)
+        XCTAssertTrue((l.collection.indexPathsForSelectedItems ?? []).isEmpty)
+        row.pressed = false
+    }
+
+    func testPressSelectedHandsOffHeldSelectionCleanly() throws {
+        let p = presenter {
+            GroupedListModel(style: "plain", sections: [
+                .init(view: 2, header: nil, footer: nil, rows: [Row(view: 20, custom: true, pressable: true)]),
+            ])
+        }
+        let l = try list(p)
+        l.collection.layoutIfNeeded()
+        let row = try XCTUnwrap(p.views[20])
+        row.pressed = true
+        XCTAssertEqual(l.pressedRow, 20)
+        var selectedDuringPress = false
+        var pressedDuringPress = true
+        let handled = p.groupedLists?.pressSelected(row) {
+            row.pressed = false
+            pressedDuringPress = row.pressed
+            selectedDuringPress = l.collection.indexPathsForSelectedItems?.count == 1
+        }
+        XCTAssertEqual(handled, true)
+        XCTAssertFalse(pressedDuringPress, "row.pressed cleared before press action runs")
+        XCTAssertTrue(selectedDuringPress, "held selection stayed selected without deselecting first")
+        XCTAssertNil(l.pressedRow)
+        XCTAssertTrue((l.collection.indexPathsForSelectedItems ?? []).isEmpty, "selection clears once non-pushing press completes")
     }
 }
 #endif

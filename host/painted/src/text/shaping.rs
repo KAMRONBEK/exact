@@ -10,8 +10,7 @@ use super::clone_edges::{run_edges, Edges, HardCloneSpan};
 use super::lines::{self, LayoutGlyph, LayoutLine, Lines, Room};
 use super::*;
 use parley::{
-    Alignment, AlignmentOptions, BaseDirection, IndentOptions, LineBreakContext, RangedBuilder,
-    StyleProperty,
+    Alignment, AlignmentOptions, BaseDirection, IndentOptions, RangedBuilder, StyleProperty,
 };
 use std::ops::Range;
 use std::sync::Mutex;
@@ -59,14 +58,6 @@ pub(super) struct RawFontMetrics {
     pub(super) strikeout_offset: f32,
     pub(super) stroke_size: f32,
 }
-
-/// Chrome's line-break choices for ordinary paragraphs (LLP 1085.000 G6):
-/// the table and rules the text-flow walker uses, so the two paths break
-/// alike (`exact_textflow::chrome_break`).
-fn chrome(cx: LineBreakContext) -> Option<bool> {
-    exact_textflow::chrome_break(cx.before_before, cx.before, cx.after)
-}
-static CHROME: &parley::LineBreakOverrideFn = &(chrome as fn(LineBreakContext) -> Option<bool>);
 
 /// One run's style over `range` of the text being built.
 /// Callers must not set non-empty `FontVariations` or `FontFeatures` via
@@ -333,10 +324,9 @@ impl ShapedSource {
         old: Option<&ShapedSource>,
     ) -> Self {
         let mut catalog = lease.borrow_mut();
-        let minimum = catalog.line_height(&spec.strut);
-        let (ascent, descent, leading) = catalog.font_metrics(&spec.strut);
-        let half = (minimum - ascent - descent - leading) / 2.0;
-        let strut = (ascent + half, descent + leading + half);
+        let strut_metrics = catalog.font_metrics(&spec.strut);
+        let strut = inline_box_extents(strut_metrics, spec.strut.line_height);
+        let (ascent, descent, _) = strut_metrics;
         let run_metrics: Vec<_> = spec.runs.iter().map(|r| catalog.font_metrics(r)).collect();
         let wrap = if spec.white_space.model().wraps() {
             parley::TextWrapMode::Wrap
@@ -479,8 +469,12 @@ impl ShapedSource {
             } else {
                 BaseDirection::Ltr
             });
-            builder.set_line_break_override(Some(CHROME));
+            let preserves = spec.white_space.model().preserves();
+            builder.set_line_break_override(Some(hard_lines::chrome_break_override(preserves)));
             let mut layout = builder.build(&text);
+            if preserves {
+                layout.zero_preserved_controls();
+            }
             let Edges {
                 rooms,
                 box_leads,
@@ -617,7 +611,12 @@ impl ShapedSource {
             .iter()
             .map(|line| {
                 let broken = line.layout.lock().expect("layout lock");
-                broken.layout.calculate_content_widths().min + line.inset.1
+                let empty = if line.text.is_empty() {
+                    line.rooms.iter().map(|r| r.w).sum::<f32>()
+                } else {
+                    0.0
+                };
+                broken.layout.calculate_content_widths().min + empty + line.inset.1
             })
             .fold(0.0, f32::max)
     }
@@ -742,20 +741,32 @@ impl ShapedSource {
             out.glyphs.reserve(clusters);
             for (i, line) in layout.lines().enumerate() {
                 let start = out.glyphs.len() as u32;
-                let content = lines::extract(
-                    &line,
-                    styles,
-                    shift,
-                    lines::Rooms {
+                let indent = if i == 0 { hard.indent } else { 0.0 };
+                let (content, line_x) = if hard.text.is_empty() && !hard.rooms.is_empty() {
+                    let avail = width.map(|w| (w - rest).max(0.0));
+                    lines::extract_empty_rooms(
+                        &hard.rooms,
+                        avail,
+                        shift,
+                        indent,
+                        align,
+                        rtl,
+                        &mut out,
+                    )
+                } else {
+                    let rooms = lines::Rooms {
                         rooms: &hard.rooms,
                         boxes: &hard.box_leads,
                         clone_spans: &hard.clone_spans,
                         text: &hard.text,
                         preserves,
                         rtl,
-                    },
-                    &mut out,
-                );
+                    };
+                    (
+                        lines::extract(&line, styles, shift, rooms, &mut out),
+                        lines::line_left(line.metrics(), shift),
+                    )
+                };
                 let m = line.metrics();
                 // A collapsible space that ends a line hangs; a preserved
                 // one counts where the hard line ends (`pre`, `pre-wrap`).
@@ -765,12 +776,12 @@ impl ShapedSource {
                 } else {
                     m.trailing_whitespace
                 };
-                let indent = if i == 0 { hard.indent } else { 0.0 };
                 out.lines.push(LayoutLine {
                     hard: h as u32,
                     run_base: hard.run_base,
                     glyphs: (start, out.glyphs.len() as u32),
                     w: (content - trailing + indent).max(0.0) + rest,
+                    x: line_x,
                     ..LayoutLine::default()
                 });
                 if ellipsis {
@@ -880,9 +891,7 @@ impl ShapedSource {
             let ends = breaks.iter().map(|&at| opportunities[at]);
             Some(ends.chain(opportunities.last().copied()).collect())
         };
-        // The lines to balance end at the hard line's first U+2028.
-        let before = hard.text.split('\u{2028}').next().unwrap_or("");
-        let tab = before.contains('\t');
+        let tab = hard.text.contains('\t');
         let cloned = !hard.clone_spans.is_empty();
         let balanced = if overflows || !(2..=exact_textflow::BALANCE_MAX_LINES).contains(&count) {
             None
@@ -1230,6 +1239,49 @@ pub(super) fn box_extent(spec: &Spec, catalog: &mut catalog::Catalog, run: usize
     (above, b.height - above)
 }
 
+/// Inline-box extents above and below the baseline (CSS 2.1 §10.8.1).
+fn inline_box_extents(
+    (ascent, descent, leading): FontMetrics,
+    line_height: Option<f32>,
+) -> (f32, f32) {
+    debug_assert!(!ascent.is_nan() && !descent.is_nan() && leading >= 0.0);
+    let content = ascent + descent;
+    let height = line_height.unwrap_or(content + leading);
+    // A finite font size or line-height multiplier can overflow in points.
+    if !content.is_finite() || !height.is_finite() || height < 0.0 {
+        return (ascent, descent);
+    }
+    let above = ascent
+        + match line_height {
+            Some(_) => (height - content) / 2.0,
+            // Chrome assigns an odd pixel of normal leading below the baseline.
+            None => (leading.round() / 2.0).floor(),
+        };
+    let below = height - above;
+    if !above.is_finite() || !below.is_finite() {
+        return (ascent, descent);
+    }
+    // A short line can cancel two large, opposite-signed extents.
+    let scale = height.abs().max(above.abs()).max(below.abs());
+    debug_assert!(
+        (f64::from(above) + f64::from(below) - f64::from(height)).abs()
+            <= f64::from(f32::EPSILON) * f64::from(scale)
+    );
+    (above, below)
+}
+
+#[cfg(test)]
+#[test]
+fn line_box_handles_overflowing_font_metrics() {
+    let size = 3e38_f32;
+    let metrics = (size / 2048.0 * 1901.0, size / 2048.0 * 483.0, 0.0);
+    assert!((metrics.0 + metrics.1).is_infinite());
+    assert_eq!(inline_box_extents(metrics, None), (metrics.0, metrics.1));
+
+    let metrics = (f32::INFINITY, metrics.1, 0.0);
+    assert_eq!(inline_box_extents(metrics, None), (metrics.0, metrics.1));
+}
+
 /// A line's box (CSS 2 §10.8): the strut, grown by each glyph's own face
 /// where its run's `line-height` is normal, or by its run's authored box.
 /// Returns the space above and below the baseline, and whether an explicit
@@ -1252,29 +1304,26 @@ pub(super) fn line_box<'a>(
             continue;
         }
         last = Some(key);
-        let Some(face) = faces.get(glyph.face as usize) else {
-            continue;
-        };
-        let Some(m) = catalog.raw_metrics(&face.font) else {
-            continue;
-        };
-        if m.units_per_em == 0 {
-            continue;
-        }
-        let scale = glyph.font_size / m.units_per_em as f32;
+        let run_line_height = spec.runs[run].line_height;
+        let run_explicit = run_line_height.is_some();
         // Explicit lengths size the authored inline box; only normal
         // expands to the actual fallback glyph font.
-        let (ascent, descent, leading) = if spec.runs[run].line_height.is_some() {
+        let metrics = if run_explicit {
             run_metrics[run]
         } else {
+            let Some(face) = faces.get(glyph.face as usize) else {
+                continue;
+            };
+            let Some(m) = catalog.raw_metrics(&face.font) else {
+                continue;
+            };
+            if m.units_per_em == 0 {
+                continue;
+            }
+            let scale = glyph.font_size / m.units_per_em as f32;
             (m.ascent * scale, m.descent.abs() * scale, m.leading * scale)
         };
-        let height = spec.runs[run]
-            .line_height
-            .unwrap_or(ascent + descent + leading);
-        let half = (height - ascent - descent - leading) / 2.0;
-        let run_explicit = spec.runs[run].line_height.is_some();
-        let (a, b) = (ascent + half, descent + leading + half);
+        let (a, b) = inline_box_extents(metrics, run_line_height);
         if a > above {
             above = a;
             above_explicit = run_explicit;
@@ -1313,6 +1362,8 @@ pub struct LayoutRun<'a> {
     pub line_height: f32,
     /// Its width.
     pub line_w: f32,
+    /// Its left edge as alignment placed it ([`LayoutLine::x`]).
+    pub line_x: f32,
     /// Its inline boxes' room beside their text, as it draws them.
     pub rooms: &'a [lines::LayoutRoom],
 }
@@ -1359,6 +1410,7 @@ impl<'a> Iterator for Runs<'a> {
             line_top,
             line_height,
             line_w: line.w,
+            line_x: line.x,
             rooms: {
                 let from = record.rooms.partition_point(|r| (r.line as usize) < i);
                 let to = record.rooms.partition_point(|r| (r.line as usize) <= i);

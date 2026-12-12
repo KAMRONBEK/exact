@@ -111,8 +111,8 @@ fn aria_keyshortcuts_press_their_button_before_the_key_handlers() {
     }
     let radio = p.host().kernel().node(named(&p, "s")).unwrap();
     assert_eq!(
-        radio.props.bool(exact_kernel::PropId::AccessibilityChecked),
-        Some(true)
+        radio.props.str(exact_kernel::PropId::AccessibilityChecked),
+        Some("true")
     );
     let focused = named(&p, "focused");
     for (chord, name) in [("Enter", "Enter"), ("Space", " ")] {

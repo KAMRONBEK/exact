@@ -10,6 +10,7 @@ import Contract.Sort
 import Contract.SortFacts
 import Contract.Eval
 import Contract.Settle
+import Contract.Render
 import Contract.Runtime
 import Contract.Observe
 import Contract.Big

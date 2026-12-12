@@ -9,6 +9,18 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
+/** Offsets in points and the opacity exact2's engine gives there, for `scroll-bound-tracks.ops`
+ * (lower_timeline_tests.rs's `SAMPLES`). */
+private val SCROLL_BOUND_SAMPLES = listOf(
+    0f to 0.2f, 150f to 0.2f, 200f to 0.30333f, 250f to 0.76578f, 300f to 1f, 420f to 1f,
+)
+
+/** [x] as op 31's two words for a double, low word first. */
+internal fun doubleWords(x: Double): IntArray {
+    val bits = x.toRawBits()
+    return intArrayOf(bits.toInt(), (bits ushr 32).toInt())
+}
+
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [31], manifest = Config.NONE)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -202,6 +214,43 @@ class LayersTest {
         layers.free(4); layers.flush { }
         assertNull(layers.drawn(4))
         assertEquals(0, recorded)
+    }
+
+    @Test fun aRowDrawingALayerRefillsDiscardedLayerNestedLayerAndSlots() {
+        val recorded = ArrayList<Int>()
+        val refilledSlots = ArrayList<Int>()
+        var child: RenderNode? = null
+        val layers = Layers({ node, _, _, _, _, _ ->
+            recorded.add(if (node === child) 2 else 1)
+            node.beginRecording(); node.endRecording()
+        })
+        val parent = layers.node(1); child = layers.node(2)
+        // Outer layer draws child layer 2 via op 29.
+        val parentWords = identityLayer() + intArrayOf(29, 2)
+        layers.set(1, IntBuffer.wrap(parentWords), 0, parentWords.size)
+        layers.set(2, IntBuffer.wrap(layerWords), 0, layerWords.size)
+        parent.beginRecording(); parent.endRecording()
+        child!!.beginRecording(); child!!.endRecording()
+        layers.inRow(1, 10)
+        layers.inRow(1, 20)
+        // Row 10 frees and HWUI discards both layers before row 20 (already recorded) is drawn.
+        layers.rowGone(10)
+        parent.discardDisplayList(); child!!.discardDisplayList()
+        assertFalse(parent.hasDisplayList()); assertFalse(child!!.hasDisplayList())
+        layers.refill(20) { refilledSlots.add(it) }
+        assertTrue(parent.hasDisplayList()); assertTrue(child!!.hasDisplayList())
+        assertEquals(listOf(1, 2), recorded)
+        assertEquals(listOf(1, 2), refilledSlots)
+        // A second draw when display lists are live does not re-record layers, while still checking layer slots.
+        refilledSlots.clear()
+        layers.refill(20) { refilledSlots.add(it) }
+        assertEquals(listOf(1, 2), recorded)
+        assertEquals(listOf(1, 2), refilledSlots)
+        // Once row 20 is also freed, refilling it does nothing.
+        layers.rowGone(20)
+        parent.discardDisplayList()
+        layers.refill(20) { refilledSlots.add(it) }
+        assertFalse(parent.hasDisplayList())
     }
 
     private fun identityLayer(
@@ -414,6 +463,19 @@ class LayersTest {
         assertFalse(layers.sample(2_500_000_000L))
         assertEquals(0.4f, layers.node(7).alpha, 1e-3f)
         assertFalse(layers.playing())
+    }
+
+    @Test fun aTrackAtItsEndShowsTheLastOfItsKeyframesThere() {
+        // `from` 0, `to` 0.2 eased in, then a last `to` 0.9, held at its end: exact2's engine shows 0.9 there.
+        val layers = Layers({ _, _, _, _, _, _ -> })
+        layers.set(7, IntBuffer.wrap(layerWords), 0, layerWords.size)
+        layers.clock(0, 0)
+        val easeIn = intArrayOf(1, 0.42f.toRawBits(), 0, 1f.toRawBits(), 1f.toRawBits())
+        val track = intArrayOf(0, 0, 1, 1f.toRawBits(), 0, 1f.toRawBits(), 1f.toRawBits(), 0, 1, 0, 3, 0, 0, 0) +
+            intArrayOf(1f.toRawBits(), 0.2f.toRawBits()) + easeIn + intArrayOf(1f.toRawBits(), 0.9f.toRawBits(), 0)
+        layers.tracks(7, IntBuffer.wrap(track), 0, track.size)
+        assertFalse(layers.sample(0L))
+        assertEquals(0.9f, layers.node(7).alpha, 1e-3f)
     }
 
     @Test fun loweredColorTracksApplyWholeTrackEasing() {
@@ -642,5 +704,734 @@ class LayersTest {
         assertTrue("deferred LAYER_SET kept when waiting row is freed", node.hasDisplayList())
         assertEquals(25f, node.translationX, 1e-3f)
         assertEquals(0.75f, node.alpha, 1e-3f)
+    }
+
+    private fun scrollTrack(
+        code: Int,
+        scroller: Int,
+        axis: Int,
+        rangeA: Number,
+        rangeB: Number,
+        initialOffset: Float,
+        from: Float,
+        to: Float,
+        delay: Float = 0f,
+        duration: Float = 1f,
+        iterations: Float = 1f,
+        fill: Int = 3,
+        direction: Int = 0,
+        start: Float = 0f,
+    ) = intArrayOf(
+        code, start.toRawBits(), Layers.MODE_SCROLL, 0,
+        delay.toRawBits(), duration.toRawBits(), iterations.toRawBits(), direction, fill,
+        scroller, axis, *doubleWords(rangeA.toDouble()), *doubleWords(rangeB.toDouble()), initialOffset.toRawBits(),
+        0, 2,
+        0, from.toRawBits(), 0,
+        1f.toRawBits(), to.toRawBits(), 0,
+    )
+
+    @Test fun scrollBoundTracksEvaluateAxesInitialOffsetAndZeroChoreographerSpin() {
+        val layers = Layers({ _, _, _, _, _, _ -> })
+        val words = identityLayer()
+        layers.set(7, IntBuffer.wrap(words), 0, words.size)
+        layers.set(8, IntBuffer.wrap(words), 0, words.size)
+        layers.clock(0, 0)
+
+        // Vertical (axis = 0) opacity + translateX, with future start time that must never trigger startsAfter.
+        val vertical = scrollTrack(0, scroller = 10, axis = 0, rangeA = 0f, rangeB = 200f, initialOffset = 50f,
+            from = 0f, to = 1f, start = 999f) +
+            scrollTrack(1, scroller = 10, axis = 0, rangeA = 0f, rangeB = 200f, initialOffset = 50f,
+                from = 0f, to = 100f, start = 999f)
+        // Horizontal (axis = 1) opacity on scroller 11.
+        val horizontal = scrollTrack(0, scroller = 11, axis = 1, rangeA = 0f, rangeB = 200f, initialOffset = 40f,
+            from = 0f, to = 1f)
+        layers.tracks(7, IntBuffer.wrap(vertical), 0, vertical.size)
+        layers.tracks(8, IntBuffer.wrap(horizontal), 0, horizontal.size)
+        assertTrue(layers.hasScrollTracks())
+        assertFalse("scroll tracks never report startsAfter", layers.startsAfter(0L))
+
+        // First sample applies initialOffset and settles immediately with zero frame loop.
+        assertFalse(layers.sample(0L))
+        assertFalse(layers.playing())
+        assertFalse(layers.startsAfter(0L))
+        assertEquals(0.25f, layers.node(7).alpha, 1e-4f)
+        assertEquals(25f, layers.node(7).translationX, 1e-3f)
+        assertEquals(0.2f, layers.node(8).alpha, 1e-4f)
+
+        // Vertical scroll updates axis=0 layer (ignoring X) without marking playing.
+        assertTrue(layers.scroll(10, 999f, 100f, 16_000_000L))
+        assertEquals(0.5f, layers.node(7).alpha, 1e-4f)
+        assertEquals(50f, layers.node(7).translationX, 1e-3f)
+        assertFalse(layers.playing())
+        assertFalse(layers.sample(32_000_000L))
+        assertFalse(layers.startsAfter(32_000_000L))
+        assertFalse("unchanged offset is a no-op", layers.scroll(10, 999f, 100f, 48_000_000L))
+
+        // Horizontal scroll updates axis=1 layer (ignoring Y).
+        assertTrue(layers.scroll(11, 150f, 999f, 48_000_000L))
+        assertEquals(0.75f, layers.node(8).alpha, 1e-4f)
+        assertFalse(layers.playing())
+    }
+
+    @Test fun scrollBoundTracksMatchTimelineRangeEdgeCases() {
+        val layers = Layers({ _, _, _, _, _, _ -> })
+        val words = identityLayer(alpha = 0.8f)
+        for (id in 1..4) layers.set(id, IntBuffer.wrap(words), 0, words.size)
+        layers.clock(0, 0)
+
+        // 1. Negative / view() range [-200, 600] with fill: none (returns base 0.8 outside range).
+        val viewTrack = scrollTrack(0, scroller = 10, axis = 0, rangeA = -200f, rangeB = 600f, initialOffset = 0f,
+            from = 0f, to = 1f, fill = 0)
+        // 2. Zero-length step range [100, 100] with fill: both and fill: none.
+        val stepBoth = scrollTrack(0, scroller = 11, axis = 0, rangeA = 100f, rangeB = 100f, initialOffset = 0f,
+            from = 0.2f, to = 0.9f, fill = 3)
+        // 3. Delay > 0 (delay 0.25, duration 0.75 -> end 1.0) with fill: none.
+        val delayed = scrollTrack(0, scroller = 12, axis = 0, rangeA = 0f, rangeB = 100f, initialOffset = 0f,
+            from = 0f, to = 1f, delay = 0.25f, duration = 0.75f, fill = 0)
+        // 4. Infinite iterations hold start (max(delay, 0)).
+        val endless = scrollTrack(0, scroller = 13, axis = 0, rangeA = 0f, rangeB = 100f, initialOffset = 0f,
+            from = 0.3f, to = 0.9f, iterations = Float.POSITIVE_INFINITY, fill = 3)
+
+        layers.tracks(1, IntBuffer.wrap(viewTrack), 0, viewTrack.size)
+        layers.tracks(2, IntBuffer.wrap(stepBoth), 0, stepBoth.size)
+        layers.tracks(3, IntBuffer.wrap(delayed), 0, delayed.size)
+        layers.tracks(4, IntBuffer.wrap(endless), 0, endless.size)
+        assertFalse(layers.sample(0L))
+        assertFalse(layers.playing())
+
+        // Negative / view() range: at 0 -> (0 - (-200)) / 800 = 0.25; overscroll returns base 0.8.
+        assertEquals(0.25f, layers.node(1).alpha, 1e-4f)
+        layers.scroll(10, 0f, -200f, 0L)
+        assertEquals(0f, layers.node(1).alpha, 1e-4f)
+        layers.scroll(10, 0f, -250f, 0L)
+        assertEquals("before negative range with fill:none returns base", 0.8f, layers.node(1).alpha, 1e-4f)
+        layers.scroll(10, 0f, 600f, 0L)
+        assertEquals("at end of range with fill:none returns base", 0.8f, layers.node(1).alpha, 1e-4f)
+        layers.scroll(10, 0f, 200f, 0L)
+        assertEquals(0.5f, layers.node(1).alpha, 1e-4f)
+
+        // Zero-length step: < 100 -> before (0.2), >= 100 -> after (0.9).
+        assertEquals(0.2f, layers.node(2).alpha, 1e-4f)
+        layers.scroll(11, 0f, 99.9f, 0L)
+        assertEquals(0.2f, layers.node(2).alpha, 1e-4f)
+        layers.scroll(11, 0f, 100f, 0L)
+        assertEquals(0.9f, layers.node(2).alpha, 1e-4f)
+        layers.scroll(11, 0f, 200f, 0L)
+        assertEquals(0.9f, layers.node(2).alpha, 1e-4f)
+        val stepNone = scrollTrack(0, scroller = 11, axis = 0, rangeA = 100f, rangeB = 100f, initialOffset = 100f,
+            from = 0.2f, to = 0.9f, fill = 0)
+        layers.tracks(2, IntBuffer.wrap(stepNone), 0, stepNone.size)
+        layers.sample(0L)
+        assertEquals("zero-length step with fill:none returns base", 0.8f, layers.node(2).alpha, 1e-4f)
+
+        // Delay > 0: before 25% returns base (0.8), 25% starts active (0), 62.5% is midpoint (0.5), 100% returns base.
+        assertEquals(0.8f, layers.node(3).alpha, 1e-4f)
+        layers.scroll(12, 0f, 10f, 0L)
+        assertEquals(0.8f, layers.node(3).alpha, 1e-4f)
+        layers.scroll(12, 0f, 25f, 0L)
+        assertEquals(0f, layers.node(3).alpha, 1e-4f)
+        layers.scroll(12, 0f, 62.5f, 0L)
+        assertEquals(0.5f, layers.node(3).alpha, 1e-4f)
+        layers.scroll(12, 0f, 100f, 0L)
+        assertEquals(0.8f, layers.node(3).alpha, 1e-4f)
+
+        // Infinite iterations stay at start value across scroll offsets and never spin.
+        assertEquals(0.3f, layers.node(4).alpha, 1e-4f)
+        layers.scroll(13, 0f, 50f, 0L)
+        assertEquals(0.3f, layers.node(4).alpha, 1e-4f)
+        layers.scroll(13, 0f, 500f, 0L)
+        assertEquals(0.3f, layers.node(4).alpha, 1e-4f)
+        assertFalse(layers.playing())
+    }
+
+    @Test fun mixedClockAndScrollTracksShareOneLayerWithoutSpinningAfterClockEnds() {
+        val layers = Layers({ _, _, _, _, _, _ -> })
+        val words = identityLayer()
+        layers.set(7, IntBuffer.wrap(words), 0, words.size)
+        layers.clock(0, 0)
+        val mixed = simpleTrack(0, 0f, 1f, fill = 3) +
+            scrollTrack(1, scroller = 10, axis = 0, rangeA = 0f, rangeB = 100f, initialOffset = 0f, from = 0f, to = 200f)
+        layers.tracks(7, IntBuffer.wrap(mixed), 0, mixed.size)
+
+        // While clock track is live, sample() keeps playing() true.
+        assertTrue(layers.sample(250_000_000L))
+        assertTrue(layers.playing())
+        assertEquals(0.25f, layers.node(7).alpha, 1e-3f)
+        assertEquals(0f, layers.node(7).translationX, 1e-3f)
+
+        // Scroll mid-clock updates both the scroll property and the clock property at the given timestamp.
+        assertTrue(layers.scroll(10, 0f, 50f, 500_000_000L))
+        assertTrue(layers.playing())
+        assertEquals(0.5f, layers.node(7).alpha, 1e-3f)
+        assertEquals(100f, layers.node(7).translationX, 1e-3f)
+
+        // Once the clock track ends, playing() becomes false while keeping the live scroll offset.
+        assertFalse(layers.sample(1_000_000_000L))
+        assertFalse(layers.playing())
+        assertEquals(1f, layers.node(7).alpha, 1e-3f)
+        assertEquals(100f, layers.node(7).translationX, 1e-3f)
+
+        // Subsequent scrolls keep updating the layer with zero frame loop.
+        assertTrue(layers.scroll(10, 0f, 75f, 2_000_000_000L))
+        assertFalse(layers.playing())
+        assertEquals(1f, layers.node(7).alpha, 1e-3f)
+        assertEquals(150f, layers.node(7).translationX, 1e-3f)
+    }
+
+    @Test fun scrollBoundDashSkipsOffscreenRowsAndGroupShiftAndCleanupWork() {
+        val seenDash = ArrayList<Float>()
+        val layers = Layers({ _, words, _, _, _, _ -> seenDash.add(Float.fromBits(words[2])) })
+        var visible = false
+        layers.rowShows = Layers.RowShows { visible }
+
+        // Scroll-bound dash in row 5 skips re-recording while offscreen, then records once visible.
+        val dashDrawing = background.copyOf().also { it[2] = 0f.toRawBits() }
+        val dashWords = identityLayer(dashWord = 2, drawing = dashDrawing)
+        layers.set(9, IntBuffer.wrap(dashWords), 0, dashWords.size)
+        layers.inRow(9, 5)
+        val dashTrack = scrollTrack(6, scroller = 10, axis = 0, rangeA = 0f, rangeB = 100f, initialOffset = 0f,
+            from = 0f, to = 40f)
+        layers.tracks(9, IntBuffer.wrap(dashTrack), 0, dashTrack.size)
+        layers.sample(0L)
+        assertTrue(seenDash.isEmpty())
+        layers.scroll(10, 0f, 50f, 0L)
+        assertTrue("offscreen row skips dash re-recording", seenDash.isEmpty())
+        assertFalse(layers.playing())
+        // Its row comes into view with the scroller at rest (another scroller moved it): the phase it skipped records.
+        visible = true
+        assertTrue(layers.scroll(10, 0f, 50f, 0L))
+        assertEquals(listOf(20f), seenDash)
+        assertFalse(layers.scroll(10, 0f, 50f, 0L))
+        visible = false
+        layers.scroll(10, 0f, 75f, 0L)
+        visible = true
+        assertTrue(layers.scroll(10, 0f, 75f, 0L))
+        assertEquals(listOf(20f, 30f), seenDash)
+        assertFalse(layers.playing())
+
+        // Where its group shows it, then where Scrolling has it, then its group again once Scrolling lets it go.
+        val words = identityLayer()
+        layers.set(7, IntBuffer.wrap(words), 0, words.size)
+        val alphaTrack = scrollTrack(0, scroller = 20, axis = 0, rangeA = 0f, rangeB = 100f, initialOffset = 10f,
+            from = 0f, to = 1f)
+        layers.tracks(7, IntBuffer.wrap(alphaTrack), 0, alphaTrack.size)
+        layers.sample(0L)
+        assertEquals(0.1f, layers.node(7).alpha, 1e-4f)
+        val at = TestSource().apply { live[10] = 75f }
+        // -80 px at scale 2 = +40 pts -> 10 + 40 = 50 pts (0.5).
+        at.shown[20] = -80f
+        assertTrue(layers.sampleScrolls(2f, at.source, 0L))
+        assertEquals(0.5f, layers.node(7).alpha, 1e-4f)
+        at.live[20] = 80f
+        assertTrue(layers.sampleScrolls(2f, at.source, 0L))
+        assertEquals(0.8f, layers.node(7).alpha, 1e-4f)
+        at.shown[20] = -40f
+        assertFalse("the group does not move a scroller Scrolling has", layers.sampleScrolls(2f, at.source, 0L))
+        at.live.remove(20); at.shown[20] = -80f
+        assertTrue(layers.sampleScrolls(2f, at.source, 0L))
+        assertEquals(0.5f, layers.node(7).alpha, 1e-4f)
+        // A paint that sends the same track again draws the scroller at 10.
+        layers.repainted(null)
+        layers.tracks(7, IntBuffer.wrap(alphaTrack), 0, alphaTrack.size)
+        at.shown[20] = 0f
+        layers.sampleScrolls(2f, at.source, 0L)
+        assertEquals(0.1f, layers.node(7).alpha, 1e-4f)
+        // Replacing tracks with another scroller unlinks old scroller 20.
+        val movedTrack = scrollTrack(0, scroller = 21, axis = 0, rangeA = 0f, rangeB = 100f, initialOffset = 0f,
+            from = 0f, to = 1f)
+        layers.tracks(7, IntBuffer.wrap(movedTrack), 0, movedTrack.size)
+        assertFalse(layers.scroll(20, 0f, 90f, 0L))
+        assertTrue(layers.scroll(21, 0f, 60f, 0L))
+        assertEquals(0.6f, layers.node(7).alpha, 1e-4f)
+        // Freeing & flushing both scroll-bound layers cleans up scrollLayers completely.
+        layers.free(7); layers.free(9)
+        layers.flush {}
+        assertFalse(layers.hasScrollTracks())
+        assertFalse(layers.scroll(21, 0f, 100f, 0L))
+        assertFalse(layers.playing())
+
+        // Invalid wire encodings fail loudly.
+        val badMode = alphaTrack.copyOf().also { it[2] = 3 }
+        val badAxis = alphaTrack.copyOf().also { it[10] = 2 }
+        val badRange = scrollTrack(0, scroller = 20, axis = 0, rangeA = 50f, rangeB = 10f, initialOffset = 0f,
+            from = 0f, to = 1f)
+        layers.set(10, IntBuffer.wrap(words), 0, words.size)
+        assertThrows(IllegalArgumentException::class.java) { layers.tracks(10, IntBuffer.wrap(badMode), 0, badMode.size) }
+        assertThrows(IllegalArgumentException::class.java) { layers.tracks(10, IntBuffer.wrap(badAxis), 0, badAxis.size) }
+        assertThrows(IllegalArgumentException::class.java) { layers.tracks(10, IntBuffer.wrap(badRange), 0, badRange.size) }
+    }
+
+    /** Where a test's scrollers are, as [Layers.ScrollSource] says, down: [live], in points, where Scrolling has one
+     * ([stream]: where the last stream had it, else the same; [drawn]: where the last paint drew it, in device pixels);
+     * else its group's translation in the last stream, in device pixels ([shown]), and the reader's own scrolls of it
+     * since, in points ([own]). */
+    private class TestSource {
+        val live = HashMap<Int, Float>()
+        val stream = HashMap<Int, Float>()
+        val drawn = HashMap<Int, Float>()
+        val shown = HashMap<Int, Float>()
+        val own = HashMap<Int, Float>()
+        val source = Layers.ScrollSource { id, at ->
+            val y = live[id]
+            if (y == null) { at.group(0f, shown[id] ?: 0f, 0f, own[id] ?: 0f); return@ScrollSource }
+            at.live = true; at.shown[0] = y; at.own[0] = stream[id] ?: y; at.drawn[0] = drawn[id] ?: Float.NaN
+            at.shown[1] = 0f; at.own[1] = 0f; at.drawn[1] = Float.NaN
+        }
+    }
+
+    /** A move (op 22) of [scroller] by [ty] device pixels down. */
+    private fun moveOf(scroller: Int, ty: Float) = IntBuffer.wrap(intArrayOf(22, 1, scroller, 0, ty.toRawBits()))
+
+    @Test fun aScrollRangeNarrowerThanAFloatsStepKeepsItsSlope() {
+        // `animation-range: entry 49.999% entry 50.001%` for a subject entering from 1000 to 1001 points, as
+        // motion's `Offset::along` places it: both ends are 1000.5 as floats, which would make the range a step there.
+        val layers = Layers({ _, _, _, _, _, _ -> })
+        val words = identityLayer()
+        layers.set(7, IntBuffer.wrap(words), 0, words.size)
+        fun entry(percent: Float) = 1000.0 + (1001.0 - 1000.0) * percent.toDouble() / 100.0
+        assertEquals(entry(49.999f).toFloat(), entry(50.001f).toFloat(), 0f)
+        val track = scrollTrack(0, scroller = 10, axis = 0, rangeA = entry(49.999f), rangeB = entry(50.001f),
+            initialOffset = 1000.5f, from = 0f, to = 1f)
+        layers.tracks(7, IntBuffer.wrap(track), 0, track.size)
+        layers.sample(0L)
+        assertEquals(0.5f, layers.node(7).alpha, 1e-3f)
+    }
+
+    @Test fun rustScrollBoundTracksSampleAsTheEngine() {
+        // exact2's tracks for a bar `progress 1s ease-in-out 0.5s both` fades from 0.2 to 1 over its scroller's offsets
+        // 100 to 300 points down, sent with a stream that has the scroller at 150. lower_timeline_tests.rs writes them
+        // and checks the engine gives these opacities at these offsets.
+        val bytes = javaClass.getResourceAsStream("/scroll-bound-tracks.ops")!!.use { it.readBytes() }
+        val buffer = java.nio.ByteBuffer.wrap(bytes).order(java.nio.ByteOrder.LITTLE_ENDIAN).asIntBuffer()
+        val tracks = IntArray(buffer.remaining()).also { buffer.get(it) }
+        val layers = Layers({ _, _, _, _, _, _ -> })
+        val words = identityLayer()
+        layers.set(7, IntBuffer.wrap(words), 0, words.size)
+        layers.clock(0, 0)
+        layers.tracks(7, IntBuffer.wrap(tracks), 0, tracks.size)
+        assertFalse(layers.sample(0L))
+        assertEquals("where the stream has the scroller", 0.2f, layers.node(7).alpha, 1e-3f)
+        val scroller = tracks[9]
+        for ((at, opacity) in SCROLL_BOUND_SAMPLES) {
+            layers.scroll(scroller, 0f, at, 0L)
+            assertEquals("at $at", opacity, layers.node(7).alpha, 1e-3f)
+        }
+        assertFalse(layers.playing())
+    }
+
+    @Test fun aMoveLeavesAScrollerItDoesNotMoveUnsampled() {
+        // A move names every group the last paint drew. Scroller 11, where it was, has nothing to sample again.
+        val layers = Layers({ _, _, _, _, _, _ -> })
+        val words = identityLayer()
+        for (id in 7..8) layers.set(id, IntBuffer.wrap(words), 0, words.size)
+        val at = TestSource()
+        for ((layer, scroller) in listOf(7 to 10, 8 to 11)) {
+            val t = scrollTrack(0, scroller = scroller, axis = 0, rangeA = 0f, rangeB = 200f, initialOffset = 0f,
+                from = 0f, to = 1f)
+            layers.tracks(layer, IntBuffer.wrap(t), 0, t.size)
+        }
+        layers.sampleScrolls(2f, at.source, 0L)
+        val move = IntBuffer.wrap(intArrayOf(22, 2, 10, 0, (-200f).toRawBits(), 11, 0, 0))
+        layers.moved(move, 2f, intArrayOf(10, 0, 100f.toRawBits(), 11, 0, 0))
+        val scrollers = Layers::class.java.getDeclaredField("scrollers").apply { isAccessible = true }
+            .get(layers) as android.util.SparseArray<*>
+        val unmoved = scrollers.get(11)!!
+        assertFalse(unmoved.javaClass.getDeclaredField("stale").apply { isAccessible = true }.getBoolean(unmoved))
+        at.shown[10] = -200f
+        assertTrue(layers.sampleScrolls(2f, at.source, 0L))
+        assertEquals(0.5f, layers.node(7).alpha, 1e-4f)
+        assertEquals(0f, layers.node(8).alpha, 1e-4f)
+    }
+
+    @Test fun aScrollOfOneScrollerLeavesAnothersClockToTheFrameLoop() {
+        // Layer 8 follows scroller 11 and plays an endless clock fade. A scroll of scroller 10 samples 10's layers: 8's
+        // fade advances at its display callback, not at the scroll's input time.
+        val layers = Layers({ _, _, _, _, _, _ -> })
+        val words = identityLayer()
+        for (id in 7..8) layers.set(id, IntBuffer.wrap(words), 0, words.size)
+        layers.clock(0, 0)
+        val a = scrollTrack(0, scroller = 10, axis = 0, rangeA = 0f, rangeB = 200f, initialOffset = 0f, from = 0f, to = 1f)
+        val b = scrollTrack(1, scroller = 11, axis = 0, rangeA = 0f, rangeB = 200f, initialOffset = 0f, from = 0f, to = 100f) +
+            simpleTrack(0, 0f, 1f, iterations = Float.POSITIVE_INFINITY)
+        layers.tracks(7, IntBuffer.wrap(a), 0, a.size)
+        layers.tracks(8, IntBuffer.wrap(b), 0, b.size)
+        val at = TestSource()
+        assertTrue(layers.sampleScrolls(2f, at.source, 250_000_000L))
+        assertEquals(0.25f, layers.node(8).alpha, 1e-4f)
+        at.shown[10] = -200f
+        assertTrue(layers.sampleScrolls(2f, at.source, 500_000_000L))
+        assertEquals(0.5f, layers.node(7).alpha, 1e-4f)
+        assertEquals(0.25f, layers.node(8).alpha, 1e-4f)
+        assertTrue(layers.playing())
+        assertTrue(layers.sample(500_000_000L))
+        assertEquals(0.5f, layers.node(8).alpha, 1e-4f)
+    }
+
+    @Test fun aLayerUnboundTwiceThenFreedIsSampledNoMore() {
+        // Before a scroll sample, op 31 takes the layer's scroll track, gives it back and takes it again, and op 32 frees
+        // the layer: the next sample leaves the freed layer's node alone.
+        val layers = Layers({ _, _, _, _, _, _ -> })
+        val words = identityLayer()
+        layers.set(7, IntBuffer.wrap(words), 0, words.size)
+        layers.clock(0, 0)
+        val track = scrollTrack(0, scroller = 10, axis = 0, rangeA = 0f, rangeB = 200f, initialOffset = 100f,
+            from = 0f, to = 1f)
+        fun take(t: IntArray) = layers.tracks(7, IntBuffer.wrap(t), 0, t.size)
+        val at = TestSource()
+        take(track)
+        assertTrue(layers.sampleScrolls(2f, at.source, 0L))
+        val node = layers.node(7)
+        assertEquals(0.5f, node.alpha, 1e-4f)
+        take(IntArray(0))
+        take(track)
+        take(IntArray(0))
+        layers.free(7)
+        layers.flush { }
+        assertFalse(layers.sampleScrolls(2f, at.source, 0L))
+        assertEquals(0.5f, node.alpha, 1e-4f)
+    }
+
+    @Test fun aScrollerIsWhereItsStreamsSaidItIsAndItsGroupMovedItSince() {
+        val layers = Layers({ _, _, _, _, _, _ -> })
+        val words = identityLayer()
+        for (id in 7..20) layers.set(id, IntBuffer.wrap(words), 0, words.size)
+        layers.clock(0, 0)
+        val at = TestSource()
+        fun track(scroller: Int, initialOffset: Float, step: Boolean = false) = scrollTrack(0, scroller = scroller, axis = 0,
+            rangeA = if (step) 100f else 0f, rangeB = if (step) 100f else 200f, initialOffset = initialOffset, from = 0f, to = 1f)
+        fun take(id: Int, t: IntArray, replayed: Boolean = false) = layers.tracks(id, IntBuffer.wrap(t), 0, t.size, replayed)
+        fun sample() = layers.sampleScrolls(2f, at.source, 0L)
+        fun alpha(id: Int) = layers.node(id).alpha
+        // A paint draws every group untranslated, each scroller's rows where [painted] says ([Native.painted]).
+        fun repaint(painted: IntArray? = null) { layers.repainted(painted); at.shown.clear() }
+        fun paintedAt(scroller: Int, y: Float) = intArrayOf(scroller, 0f.toRawBits(), y.toRawBits())
+
+        // Painted at 0, then its group moved 200 px at 2x: 100 points. Scrolling has it at 110, 100 in the last stream;
+        // a driver takes it over with the finger's 20 px no stream has yet: 110 still, not where the group is.
+        take(7, track(1, 0f))
+        at.shown[1] = -200f
+        assertTrue(sample())
+        assertEquals(0.5f, alpha(7), 1e-4f)
+        at.live[1] = 110f; at.stream[1] = 100f; at.drawn[1] = 0f
+        assertTrue(sample())
+        assertEquals(0.55f, alpha(7), 1e-4f)
+        at.live.remove(1); at.own[1] = 10f
+        assertFalse(sample())
+        assertEquals(0.55f, alpha(7), 1e-4f)
+
+        // Moved to 100, then painted there with a new layer's track encoded at 100, then painted again with no track: a
+        // paint says where it drew the scroller, as exact2 sends a kept layer's track again only when it changes. Both
+        // layers stay at 100, and go on together.
+        take(8, track(2, 0f))
+        at.shown[2] = -200f
+        sample()
+        repaint(paintedAt(2, 100f))
+        take(9, track(2, 100f))
+        sample()
+        assertEquals(0.5f, alpha(8), 1e-4f)
+        repaint(paintedAt(2, 100f))
+        assertFalse(sample())
+        assertEquals(0.5f, alpha(8), 1e-4f)
+        assertEquals(0.5f, alpha(9), 1e-4f)
+        at.shown[2] = -100f
+        assertTrue(sample())
+        assertEquals(0.75f, alpha(8), 1e-4f)
+        assertEquals(0.75f, alpha(9), 1e-4f)
+
+        // Painted at 99.875, short of a zero-length range at 100. A move that rounds to the same pixel brings a track
+        // encoded at 100: every track that follows the scroller is there, past the step.
+        take(10, track(3, 99.875f, step = true))
+        sample()
+        assertEquals(0f, alpha(10), 1e-4f)
+        layers.inMove(moveOf(3, 0f), 2f) { take(11, track(3, 100f, step = true)) }
+        assertTrue(sample())
+        assertEquals(1f, alpha(10), 1e-4f)
+        assertEquals(1f, alpha(11), 1e-4f)
+
+        // The reader's own quarter pixel takes it there too, and the move that takes that scroll, translating the group
+        // no whole pixel, leaves it there. A move the painter's rounding of that offset does not give places it anew.
+        take(12, track(4, 99.875f, step = true))
+        at.own[4] = 0.125f
+        sample()
+        assertEquals(1f, alpha(12), 1e-4f)
+        layers.scrolled(4, 0f, 0.25f, 2f)
+        at.own[4] = 0f
+        assertFalse(sample())
+        assertEquals(1f, alpha(12), 1e-4f)
+        at.shown[4] = 2f
+        assertTrue(sample())
+        assertEquals(0f, alpha(12), 1e-4f)
+
+        // A move brings a track encoded at 100 for the first of scroller 5's layers. The next paint frees that layer and
+        // carries no track: it drew the scroller where the move put it.
+        take(13, track(5, 0f)); take(14, track(5, 0f))
+        layers.inMove(moveOf(5, -200f), 2f) { take(13, track(5, 100f)) }
+        at.shown[5] = -200f
+        sample()
+        assertEquals(0.5f, alpha(14), 1e-4f)
+        repaint(paintedAt(5, 100f))
+        layers.free(13)
+        assertFalse(sample())
+        assertEquals(0.5f, alpha(14), 1e-4f)
+
+        // A paint that moved scroller 10 from 0 to 90 points carries no track of it: it says where it drew the rows.
+        take(20, track(10, 0f))
+        sample()
+        assertEquals(0f, alpha(20), 1e-4f)
+        repaint(paintedAt(10, 90f))
+        assertTrue(sample())
+        assertEquals(0.45f, alpha(20), 1e-4f)
+
+        // A row waits from a paint that drew scroller 6 at 0. The next paint draws it at 100, and a move takes it 100 px
+        // on at 2x before the row is made: its layer shows where the move put the scroller, not where its track says.
+        repaint(paintedAt(6, 100f))
+        at.shown[6] = -100f
+        take(15, track(6, 0f), replayed = true)
+        sample()
+        assertEquals(0.75f, alpha(15), 1e-4f)
+        // Of a scroller whose rows no paint drew, a row made later is where its track says.
+        take(17, track(8, 100f), replayed = true)
+        sample()
+        assertEquals(0.5f, alpha(17), 1e-4f)
+        assertFalse(layers.playing())
+
+        // A move that does not place a track's scroller cannot carry it, whether or not the reader knows the scroller.
+        assertThrows(IllegalArgumentException::class.java) { layers.inMove(moveOf(3, 0f), 2f) { take(18, track(9, 0f)) } }
+        assertThrows(IllegalArgumentException::class.java) { layers.inMove(moveOf(3, 0f), 2f) { take(19, track(2, 0f)) } }
+    }
+
+    @Test fun followingAScrollAllocatesNothing() {
+        // Looking each layer's scroller up by a boxed id (every id over 127) was 1.6 KB a scroll for 100 layers.
+        val layers = Layers({ _, _, _, _, _, _ -> })
+        layers.clock(0, 0)
+        val words = identityLayer()
+        val track = scrollTrack(0, scroller = 200, axis = 0, rangeA = 0f, rangeB = 200f, initialOffset = 0f,
+            from = 0f, to = 1f)
+        for (id in 100 until 200) {
+            layers.set(id, IntBuffer.wrap(words), 0, words.size)
+            layers.tracks(id, IntBuffer.wrap(track), 0, track.size)
+        }
+        layers.sample(0L)
+        var y = 0f
+        val source = Layers.ScrollSource { _, at ->
+            at.live = true; at.shown[0] = y; at.own[0] = y; at.drawn[0] = Float.NaN
+            at.shown[1] = 0f; at.own[1] = 0f; at.drawn[1] = Float.NaN
+        }
+        // Past the interpreter's first runs, which allocate for themselves.
+        for (k in 0 until 2000) {
+            y = (k % 200).toFloat()
+            layers.sampleScrolls(2f, source, 0L)
+            layers.scroll(200, 0f, y + 1f, 0L)
+        }
+        val bean = java.lang.management.ManagementFactory.getThreadMXBean() as com.sun.management.ThreadMXBean
+        assertTrue(bean.isThreadAllocatedMemorySupported)
+        bean.isThreadAllocatedMemoryEnabled = true
+        y = 120f
+        val before = bean.currentThreadAllocatedBytes
+        assertTrue(layers.sampleScrolls(2f, source, 0L))
+        assertTrue(layers.scroll(200, 0f, 160f, 0L))
+        assertEquals(0L, bean.currentThreadAllocatedBytes - before)
+        assertEquals(0.8f, layers.node(150).alpha, 1e-4f)
+    }
+
+    @Test fun aScrollerNoLayerFollowsAnyMoreCostsAScrollNothing() {
+        // Layer 7 follows scroller 20 until an empty op 31 takes its only track: the reader lets the scroller go at
+        // once, though a paint draws its rows and a move moves them, and the scroll path asks nothing of it.
+        val layers = Layers({ _, _, _, _, _, _ -> })
+        layers.clock(0, 0)
+        val words = identityLayer()
+        layers.set(7, IntBuffer.wrap(words), 0, words.size)
+        val track = scrollTrack(0, scroller = 20, axis = 0, rangeA = 0f, rangeB = 200f, initialOffset = 0f, from = 0f, to = 1f)
+        layers.tracks(7, IntBuffer.wrap(track), 0, track.size)
+        var asked = 0
+        val source = Layers.ScrollSource { _, at -> asked++; at.group(0f, 0f, 0f, 0f) }
+        layers.sampleScrolls(2f, source, 0L)
+        assertEquals(1, asked)
+        val scrollers = Layers::class.java.getDeclaredField("scrollers").apply { isAccessible = true }
+        fun followed() = (scrollers.get(layers) as android.util.SparseArray<*>).size()
+        assertEquals(1, followed())
+        layers.tracks(7, IntBuffer.wrap(IntArray(0)), 0, 0)
+        assertEquals(0, followed())
+        assertFalse(layers.hasScrollTracks())
+        layers.repainted(intArrayOf(20, 0, 0))
+        layers.moved(IntBuffer.wrap(intArrayOf(22, 1, 20, 0, (-20f).toRawBits())), 2f)
+        layers.scrolled(20, 0f, 4f, 2f)
+        layers.sampleScrolls(2f, source, 0L)
+        assertEquals(1, asked)
+        assertEquals(0, followed())
+        // Followed again, it is asked again.
+        layers.tracks(7, IntBuffer.wrap(track), 0, track.size)
+        assertTrue(layers.hasScrollTracks())
+        layers.sampleScrolls(2f, source, 0L)
+        assertEquals(2, asked)
+    }
+
+    @Test fun movedAndStatedScrollerPreserveOffsetsAcrossRepaintAndTwoAxes() {
+        val layers = Layers({ _, _, _, _, _, _ -> })
+        val words = identityLayer()
+        layers.set(7, IntBuffer.wrap(words), 0, words.size)
+        layers.set(8, IntBuffer.wrap(words), 0, words.size)
+        layers.clock(0, 0)
+        val tY = scrollTrack(0, scroller = 1, axis = 0, rangeA = 0f, rangeB = 200f, initialOffset = 0f, from = 0f, to = 1f)
+        val tX = scrollTrack(0, scroller = 1, axis = 1, rangeA = 0f, rangeB = 200f, initialOffset = 0f, from = 0f, to = 1f)
+        layers.tracks(7, IntBuffer.wrap(tY), 0, tY.size)
+        layers.tracks(8, IntBuffer.wrap(tX), 0, tX.size)
+        // SHIFT folded before a paint rebases both axes cleanly when the paint omits unchanged tracks.
+        layers.moved(IntBuffer.wrap(intArrayOf(22, 1, 1, (-100f).toRawBits(), (-200f).toRawBits())), 2f)
+        layers.repainted(null)
+        val source = Layers.ScrollSource { _, at -> at.group(0f, 0f, 0f, 0f) }
+        assertTrue(layers.sampleScrolls(2f, source, 0L))
+        assertEquals(0.5f, layers.node(7).alpha, 1e-4f)
+        assertEquals(0.25f, layers.node(8).alpha, 1e-4f)
+        // statedScroller + scrolled carry both axes accurately even when the group stays untranslated.
+        layers.statedScroller(1, 80f, 120f, 160f, 240f, 2f)
+        layers.scrolled(1, 40f, 20f, 2f)
+        layers.repainted(null)
+        val pendingSource = Layers.ScrollSource { _, at -> at.group(0f, 0f, 20f, 10f) }
+        assertTrue(layers.sampleScrolls(2f, pendingSource, 0L))
+        assertEquals(0.7f, layers.node(7).alpha, 1e-4f)
+        assertEquals(0.6f, layers.node(8).alpha, 1e-4f)
+        assertFalse(layers.playing())
+    }
+
+    @Test fun clockTicksReuseCachedScrollTrackSamplesInCompositeOrder() {
+        val layers = Layers({ _, _, _, _, _, _ -> })
+        val words = identityLayer(alpha = 0.9f)
+        for (id in 7..9) layers.set(id, IntBuffer.wrap(words), 0, words.size)
+        layers.clock(0, 0)
+
+        // Layer 7: clock-driven opacity + scroll-driven translateX on scroller 10.
+        val mixed = simpleTrack(0, 0f, 1f, fill = 3) +
+            scrollTrack(1, scroller = 10, axis = 0, rangeA = 0f, rangeB = 100f, initialOffset = 25f, from = 0f, to = 200f)
+        layers.tracks(7, IntBuffer.wrap(mixed), 0, mixed.size)
+        val afterBind = layers.scrollSamples
+        assertEquals(1, afterBind)
+
+        // Repeated clock ticks advance opacity without re-sampling the stationary scroll track.
+        assertTrue(layers.sample(100_000_000L))
+        assertEquals(0.1f, layers.node(7).alpha, 1e-3f)
+        assertEquals(50f, layers.node(7).translationX, 1e-3f)
+        assertEquals(afterBind, layers.scrollSamples)
+        assertTrue(layers.sample(250_000_000L))
+        assertEquals(0.25f, layers.node(7).alpha, 1e-3f)
+        assertEquals(50f, layers.node(7).translationX, 1e-3f)
+        assertEquals(afterBind, layers.scrollSamples)
+        assertTrue(layers.sample(500_000_000L))
+        assertEquals(0.5f, layers.node(7).alpha, 1e-3f)
+        assertEquals(50f, layers.node(7).translationX, 1e-3f)
+        assertEquals(afterBind, layers.scrollSamples)
+
+        // Moving scroller 10 re-samples once, then subsequent clock ticks reuse the new cached value.
+        assertTrue(layers.scroll(10, 0f, 50f, 600_000_000L))
+        assertEquals(afterBind + 1, layers.scrollSamples)
+        assertEquals(100f, layers.node(7).translationX, 1e-3f)
+        assertTrue(layers.sample(750_000_000L))
+        assertEquals(0.75f, layers.node(7).alpha, 1e-3f)
+        assertEquals(100f, layers.node(7).translationX, 1e-3f)
+        assertEquals(afterBind + 1, layers.scrollSamples)
+        assertFalse(layers.scroll(10, 0f, 50f, 750_000_000L))
+        assertEquals(afterBind + 1, layers.scrollSamples)
+
+        // Re-binding op 31 with a new range at the same offset re-samples once and caches again.
+        val rebound = simpleTrack(0, 0f, 1f, fill = 3) +
+            scrollTrack(1, scroller = 10, axis = 0, rangeA = 0f, rangeB = 200f, initialOffset = 50f, from = 0f, to = 200f)
+        layers.tracks(7, IntBuffer.wrap(rebound), 0, rebound.size)
+        assertEquals(afterBind + 2, layers.scrollSamples)
+        assertTrue(layers.sample(800_000_000L))
+        assertEquals(0.8f, layers.node(7).alpha, 1e-3f)
+        assertEquals(50f, layers.node(7).translationX, 1e-3f)
+        assertEquals(afterBind + 2, layers.scrollSamples)
+
+        // CSS composite order on a shared property (opacity), both orders, including out-of-effect NaN cache entries:
+        // Layer 8: scroll opacity (0.4 cached) BEFORE clock opacity (fill: none, active 0..1s).
+        val scrollThenClock = scrollTrack(0, scroller = 11, axis = 0, rangeA = 0f, rangeB = 100f, initialOffset = 40f,
+            from = 0f, to = 1f, fill = 3) + simpleTrack(0, 0.2f, 0.8f, fill = 0)
+        // Layer 9: clock opacity BEFORE scroll opacity (fill: none, range 50..100 -> NaN at offset 20, 0.5 at offset 75).
+        val clockThenScroll = simpleTrack(0, 0.2f, 0.8f, fill = 3) +
+            scrollTrack(0, scroller = 12, axis = 0, rangeA = 50f, rangeB = 100f, initialOffset = 20f,
+                from = 0f, to = 1f, fill = 0)
+        layers.tracks(8, IntBuffer.wrap(scrollThenClock), 0, scrollThenClock.size)
+        layers.tracks(9, IntBuffer.wrap(clockThenScroll), 0, clockThenScroll.size)
+        val afterCompositeBind = layers.scrollSamples
+        assertEquals(afterBind + 4, afterCompositeBind)
+
+        // Mid-clock (0.5s): layer 8 clock overrides cached scroll (0.5); layer 9 cached NaN scroll lets clock show (0.5).
+        assertTrue(layers.sample(500_000_000L))
+        assertEquals(0.5f, layers.node(8).alpha, 1e-3f)
+        assertEquals(0.5f, layers.node(9).alpha, 1e-3f)
+        assertEquals(afterCompositeBind, layers.scrollSamples)
+
+        // Past clock end (1.5s): layer 8 clock is out of effect (fill:none) so cached scroll (0.4) wins; layer 9 clock
+        // holds 0.8 while cached scroll is still NaN.
+        assertFalse(layers.sample(1_500_000_000L))
+        assertEquals(0.4f, layers.node(8).alpha, 1e-3f)
+        assertEquals(0.8f, layers.node(9).alpha, 1e-3f)
+        assertEquals(afterCompositeBind, layers.scrollSamples)
+
+        // Scrolling scroller 12 into range (75 -> 0.5) re-samples layer 9's scroll track once and overrides the clock.
+        assertTrue(layers.scroll(12, 0f, 75f, 1_500_000_000L))
+        assertEquals(afterCompositeBind + 1, layers.scrollSamples)
+        assertEquals(0.5f, layers.node(9).alpha, 1e-3f)
+    }
+
+    @Test fun scrollBoundTransformTracksMoveScaleAndRotateWithoutRepaintingOrSpinning() {
+        val layers = Layers({ _, _, _, _, _, _ -> })
+        val scale = 2.5f
+        // Layer 10: progress bar scaling X 0 -> 1 at 2.5x device density with transform-origin (0, 4).
+        val barWords = intArrayOf(
+            scale.toRawBits(), 0, 0, scale.toRawBits(), 0, 0, 0f.toRawBits(), 4f.toRawBits(),
+            0, 0, 1f.toRawBits(), 0, 1f.toRawBits(), 0, 1f.toRawBits(), 1f.toRawBits(), -1,
+        ) + background
+        // Layer 11: parallax hero translating Y 0 -> 80 points at 2.5x density (0 -> 200 px).
+        val heroWords = intArrayOf(
+            scale.toRawBits(), 0, 0, scale.toRawBits(), 0, 0, 50f.toRawBits(), 50f.toRawBits(),
+            0, 0, 1f.toRawBits(), 0, 1f.toRawBits(), 0, 1f.toRawBits(), 1f.toRawBits(), -1,
+        ) + background
+        // Layer 12: view() entry card fading 0 -> 1, translating Y 40 -> 0 points, rotating 0 -> 90 deg.
+        val cardWords = heroWords.copyOf()
+        layers.set(10, IntBuffer.wrap(barWords), 0, barWords.size)
+        layers.place(10, android.graphics.Rect(0, 0, 400, 20))
+        layers.set(11, IntBuffer.wrap(heroWords), 0, heroWords.size)
+        layers.set(12, IntBuffer.wrap(cardWords), 0, cardWords.size)
+        layers.clock(0, 0)
+
+        val barTracks = scrollTrack(3, scroller = 42, axis = 0, rangeA = 0f, rangeB = 200f, initialOffset = 0f, from = 0f, to = 1f) +
+            scrollTrack(17, scroller = 42, axis = 0, rangeA = 0f, rangeB = 200f, initialOffset = 0f, from = 1f, to = 1f)
+        val heroTracks = scrollTrack(2, scroller = 42, axis = 0, rangeA = 0f, rangeB = 200f, initialOffset = 0f, from = 0f, to = 80f)
+        val cardTracks = scrollTrack(0, scroller = 42, axis = 0, rangeA = 100f, rangeB = 200f, initialOffset = 0f, from = 0f, to = 1f) +
+            scrollTrack(2, scroller = 42, axis = 0, rangeA = 100f, rangeB = 200f, initialOffset = 0f, from = 40f, to = 0f) +
+            scrollTrack(4, scroller = 42, axis = 0, rangeA = 100f, rangeB = 200f, initialOffset = 0f, from = 0f, to = 90f)
+        layers.tracks(10, IntBuffer.wrap(barTracks), 0, barTracks.size)
+        layers.tracks(11, IntBuffer.wrap(heroTracks), 0, heroTracks.size)
+        layers.tracks(12, IntBuffer.wrap(cardTracks), 0, cardTracks.size)
+
+        assertFalse(layers.sample(0L))
+        assertFalse(layers.playing())
+        assertEquals(0f, layers.node(10).scaleX, 0f)
+        assertEquals(1f, layers.node(10).scaleY, 0f)
+        assertEquals(0f, layers.node(10).pivotX, 1e-3f)
+        assertEquals(10f, layers.node(10).pivotY, 1e-3f)
+        assertFalse("scroll-bound scale never pins a blurry compositing layer", layers.node(10).useCompositingLayer)
+        assertEquals(0f, layers.node(11).translationY, 1e-3f)
+        assertEquals(0f, layers.node(12).alpha, 1e-4f)
+        assertEquals(100f, layers.node(12).translationY, 1e-3f)
+        assertEquals(0f, layers.node(12).rotationZ, 1e-3f)
+
+        assertTrue(layers.scroll(42, 0f, 150f, 16_000_000L))
+        assertFalse(layers.playing())
+        assertEquals(0.75f, layers.node(10).scaleX, 1e-4f)
+        assertEquals(1f, layers.node(10).scaleY, 1e-4f)
+        assertFalse(layers.node(10).useCompositingLayer)
+        assertEquals(150f, layers.node(11).translationY, 1e-3f)
+        assertEquals(0.5f, layers.node(12).alpha, 1e-4f)
+        assertEquals(50f, layers.node(12).translationY, 1e-3f)
+        assertEquals(45f, layers.node(12).rotationZ, 1e-3f)
+
+        assertTrue(layers.scroll(42, 0f, 200f, 32_000_000L))
+        assertEquals(1f, layers.node(10).scaleX, 1e-4f)
+        assertEquals(200f, layers.node(11).translationY, 1e-3f)
+        assertEquals(1f, layers.node(12).alpha, 1e-4f)
+        assertEquals(0f, layers.node(12).translationY, 1e-3f)
+        assertEquals(90f, layers.node(12).rotationZ, 1e-3f)
     }
 }

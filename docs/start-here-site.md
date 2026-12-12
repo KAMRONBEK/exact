@@ -106,8 +106,10 @@ component App
 
 A route's entry `e` (from `for e in stack(nav)`) has `e.name`, `e.id` and `e.params.id`;
 `top(nav)` is the page shown. `path("item", id)` writes a route's path, `go(nav, url)` follows
-a link, `replace(nav, url)` changes the location in place, `searchParam(top(nav), "q")` reads
-the query and `fragment(top(nav))` what follows `#`.
+a link (on the web, a link to a page beneath on the selected stack selects another tab whose
+top matches, or else pushes a new visit and history entry rather than stepping back),
+`replace(nav, url)` changes the location in place, `searchParam(top(nav), "q")` reads the query
+and `fragment(top(nav))` what follows `#`.
 
 An `href` such as `"about"` or `"./about"` points to `/about` from every page.
 If the site is mounted at `/app/`, both point to `/app/about`.
@@ -155,6 +157,11 @@ and Rust `data.fetch`: `credentials: 'include'` and default `same-origin`
 requests to the manifest's `app.origin`, normalized to its URL origin. Use explicit
 `include` for cookie endpoints when `app.origin` is unset; use `credentials: 'omit'`
 for public reads that send no cookies. See [web sessions](recipes/web-sessions.md).
+
+A render can send a public POST that reads settled inputs. The server holds a
+request with effects if its answer has already read a device fact, or if its
+inputs depend on device facts or are still unresolved. Once the render sends a
+request with effects, adoption keeps its answer without asking it again.
 
 A `render=build` page is rendered once at build time, at clock zero (`performanceNow()`
 reads 0, so the page holds no build date) and at the default viewport (390×844), so

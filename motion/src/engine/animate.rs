@@ -14,7 +14,7 @@
 //! plays and never samples them per frame.
 
 use super::{Engine, EngineError};
-use crate::animation::{Animation, Animations};
+use crate::animation::{composite, Animation, Animations};
 use crate::property::{Property, Value};
 
 /// One animation playing on a node: the entry and when it started.
@@ -64,6 +64,18 @@ impl AnimationPlay {
 
     fn live(&self, now: f64) -> bool {
         self.hold.is_none() && self.local(now) <= self.animation.end_time()
+    }
+
+    /// Whether the node's progress timeline seeks it: not an exit, which runs
+    /// on the clock, nor paused at a resolved time, which it keeps.
+    pub fn follows_timeline(&self) -> bool {
+        !self.exit && !self.paused_at_resolved_time()
+    }
+
+    /// Paused with a resolved hold: Web Animations 2's pause model keeps it
+    /// across timeline changes and progress updates.
+    pub(super) fn paused_at_resolved_time(&self) -> bool {
+        self.animation.paused && self.hold.is_some_and(|h| !h.is_nan())
     }
 
     /// Whether it animates a property the engine samples.
@@ -117,6 +129,13 @@ impl Engine {
         if old.is_empty() && animations.0.is_empty() {
             return Ok(());
         }
+        for play in &old {
+            for p in play.animation.keyframes.properties() {
+                if play.animation.applies(play.local(now), p) {
+                    self.replaced.insert((node, p));
+                }
+            }
+        }
         // CSS Animations 2 §4.3: walk the new list from its end, pairing each
         // name with the last unmatched old animation of that name, so two
         // entries of one name are two animations and a reorder restarts none.
@@ -125,7 +144,10 @@ impl Engine {
         // On a clock timeline a play that starts or resumes joins its phase
         // (LLP 1055.002 D4, D6), from now until the clock picks its start.
         let on_clock = self.animation_clock(node).is_some();
+        let drag_held =
+            self.timelines.held && matches!(timeline, Some(super::NamedTimeline::Source(_)));
         let mut joins = Vec::with_capacity(animations.0.len());
+        let mut paused_drag = Vec::with_capacity(animations.0.len());
         for a in animations.0.iter().rev() {
             let matched = old
                 .iter()
@@ -188,6 +210,7 @@ impl Engine {
                     };
                     let resumed = on_clock && !bound && prior.hold.is_some() && !a.paused;
                     joins.push(resumed.then_some(Join::Resumed));
+                    paused_drag.push(drag_held && !prior.animation.paused && a.paused);
                     AnimationPlay {
                         animation: a.clone(),
                         start,
@@ -202,6 +225,7 @@ impl Engine {
                 }
                 None => {
                     joins.push(on_clock.then_some(Join::Started));
+                    paused_drag.push(false);
                     AnimationPlay {
                         animation: a.clone(),
                         start: now,
@@ -219,6 +243,7 @@ impl Engine {
         }
         plays.reverse();
         joins.reverse();
+        paused_drag.reverse();
         // A resume from where it was held (an animation that waited for its
         // list row, LLP 1055 D13) shows what it showed: nothing to present.
         let resumed = !bound
@@ -244,9 +269,17 @@ impl Engine {
                 }
             }
         }
+        if !self.timelines.freshly_paused.is_empty() {
+            self.timelines.freshly_paused.retain(|&(n, _)| n != node);
+        }
         if plays.is_empty() {
             self.animating.remove(&node);
         } else {
+            for (i, paused) in paused_drag.into_iter().enumerate() {
+                if paused {
+                    self.timelines.freshly_paused.insert((node, i));
+                }
+            }
             let needs_clock_mark = !bound
                 && plays
                     .iter()
@@ -360,9 +393,8 @@ impl Engine {
         }
     }
 
-    /// One property's animated value over `underlying` now: the last entry
-    /// that applies wins (CSS's composite order, replace); one outside its
-    /// interval with no fill contributes nothing. `None` when none applies.
+    /// One property's animated value over `underlying` now, in CSS's
+    /// composite order ([`composite`]). `None` when no entry applies.
     pub fn animated(&self, node: u64, property: Property, underlying: Value) -> Option<Value> {
         (self.links.animated)(self, node, property, underlying)
     }
@@ -374,10 +406,25 @@ impl Engine {
         underlying: Value,
     ) -> Option<Value> {
         let now = self.sample_time();
-        self.animations.get(&node)?.iter().rev().find_map(|play| {
-            play.animation
-                .sample_in(play.local(now), property, underlying, play.dark)
+        composite(self.animations.get(&node)?, &underlying, |play, under| {
+            (play.animation).sample_over(play.local(now), property, *under, underlying, play.dark)
         })
+    }
+
+    /// Whether an animation on `node` has an effect on `property` now, or
+    /// had one in a play that `set_animations` replaced in this commit. A
+    /// change of the property's row then neither starts a transition nor
+    /// moves one running, as in Chromium, which reads the animations of the
+    /// style before the change and after it: CSS Transitions 1 §3 compares
+    /// values that include the animation's, which stands over both.
+    pub(super) fn animation_applies(&self, node: u64, property: Property) -> bool {
+        let now = self.sample_time();
+        self.replaced.contains(&(node, property))
+            || self.animations.get(&node).is_some_and(|plays| {
+                plays
+                    .iter()
+                    .any(|play| play.animation.applies(play.local(now), property))
+            })
     }
 
     /// Play a node's `-exact-exit-animation` as it leaves (LLP 1063), from the

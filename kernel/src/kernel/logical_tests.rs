@@ -146,6 +146,8 @@ fn a_capture_follows_an_inherited_direction() {
 #[test]
 fn start_and_end_read_back_and_round_trip_on_the_wire() {
     for name in [
+        "--exact-safe-area-inset-start",
+        "--exact-safe-area-inset-end",
         "--exact-keyboard-inset-start",
         "--exact-bar-inset-end",
         "--exact-native-2-safe-area-inset-end",
@@ -162,12 +164,11 @@ fn start_and_end_read_back_and_round_trip_on_the_wire() {
         let read = crate::style::calc::Comparison::decode(&mut r, StyleId::PaddingTop);
         assert_eq!(read.ok(), Some(c), "{name}");
     }
-    // `middle` is no side, and the box's own safe area takes no `start` or `end`: its name is
-    // the local inset, by edge, until activation
+    // `middle` is no side, and `bar` takes only `start` / `end`
     for name in [
         "--exact-keyboard-inset-middle",
         "--exact-bar-inset-left",
-        "--exact-safe-area-inset-start",
+        "--exact-safe-area-inset-middle",
     ] {
         let text = format!("var({name}, 2px)");
         assert_eq!(crate::style::Dimension::parse_calc(&text), None, "{name}");

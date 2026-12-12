@@ -257,6 +257,50 @@ fn field_ranges_read_the_presented_viewport_only_while_the_field_is_live() {
         answer
     );
     assert_eq!(reader.calls.get(), 2);
+    // Plain text input types reach the host; masked, numeric and non-text inputs are refused.
+    for (input_type, allowed) in [
+        ("text", true),
+        ("search", true),
+        ("email", true),
+        ("url", true),
+        ("tel", true),
+        ("password", false),
+        ("number", false),
+        ("color", false),
+    ] {
+        kernel
+            .apply(
+                0,
+                2,
+                &[Op::SetProp {
+                    id: 2,
+                    prop: PropId::Type,
+                    value: exact_kernel::PropValue::Str(input_type.into()),
+                }],
+            )
+            .unwrap();
+        let got = field_range_frame(&kernel, &scrolled, kernel_range_frame, 2, 2., 5.);
+        assert_eq!(
+            got,
+            if allowed {
+                answer
+            } else {
+                GeometryAnswer::UNAVAILABLE
+            },
+            "type={input_type}"
+        );
+    }
+    kernel
+        .apply(
+            0,
+            2,
+            &[Op::SetProp {
+                id: 2,
+                prop: PropId::Type,
+                value: exact_kernel::PropValue::Str("text".into()),
+            }],
+        )
+        .unwrap();
     for (view, start, end) in [
         (1, 2., 5.),
         (99, 2., 5.),
@@ -273,7 +317,7 @@ fn field_ranges_read_the_presented_viewport_only_while_the_field_is_live() {
     }
     assert_eq!(
         reader.calls.get(),
-        2,
+        7,
         "refused reads do not reach the presenter"
     );
     reader.answer.set(GeometryAnswer {
@@ -301,7 +345,7 @@ fn field_ranges_read_the_presented_viewport_only_while_the_field_is_live() {
         field_range_frame(&kernel, &scrolled, kernel_range_frame, 2, 2., 5.),
         GeometryAnswer::UNAVAILABLE
     );
-    assert_eq!(reader.calls.get(), 3);
+    assert_eq!(reader.calls.get(), 8);
 }
 
 #[test]
@@ -333,6 +377,7 @@ fn inline_paragraph_fragments_compose_through_paragraphs_client_map() {
     rot = "x 30deg"
   action set_rot90
     rot = "90deg"
+    sx = 1
   action set_collapse
     rot = "0deg"
     sx = 0
@@ -473,6 +518,34 @@ fn inline_paragraph_fragments_compose_through_paragraphs_client_map() {
         assert!((got - expected).abs() < 1e-9, "{got} vs {expected}");
     }
 
+    // Under a 90° rotation, a zero-width ligature tail has zero height under
+    // the exact quarter-turn matrix and stays excluded at every scroll offset;
+    // even with a floating-point `cos(90°)` residual, classifying by the linear
+    // part keeps width invariant across translations/scroll.
+    r.act("set_rot90", vec![]).unwrap();
+    *local.rects.borrow_mut() = vec![[10.0, 0.0, 0.0, 20.0], [0.0, 20.0, 40.0, 20.0]];
+    for scroll in [(0.0, 0.0), (0.0, 10.0), (0.0, 100.0), (35.0, -40.0)] {
+        scrolled.page = scroll;
+        let rot90_ligature = kernel_frame(r.kernel(), &scrolled, run);
+        assert!(!rot90_ligature.unavailable);
+        assert!((rot90_ligature.width - 20.0).abs() < 1e-9);
+        assert!((rot90_ligature.height - 40.0).abs() < 1e-9);
+    }
+    scrolled.page = (0.0, 0.0);
+    let (s90, c90) = 90.0_f64.to_radians().sin_cos();
+    let near90_at = |tx, ty| {
+        inline_frame::bound_rects(
+            [c90, s90, -s90, c90, tx, ty],
+            [[10.0, 0.0, 0.0, 20.0], [0.0, 20.0, 40.0, 20.0]],
+            false,
+        )
+    };
+    let near90_a = near90_at(0.0, 100.0);
+    let near90_b = near90_at(0.0, -10.0);
+    assert!((near90_a.width - near90_b.width).abs() < 1e-9);
+    assert!((near90_a.height - near90_b.height).abs() < 1e-9);
+    r.act("set_collapse", vec![]).unwrap();
+
     // Single zero-width empty run still answers its insertion height; all-empty keeps the first.
     *local.rects.borrow_mut() = vec![[16.0, 0.0, 0.0, 19.0]];
     let empty = kernel_frame(r.kernel(), &scrolled, run);
@@ -511,7 +584,7 @@ fn inline_paragraph_fragments_compose_through_paragraphs_client_map() {
 }
 
 #[test]
-fn page_scroll_metrics_link_forwards_any_view_while_kernel_link_stays_textarea_only() {
+fn scroll_metrics_links_forward_mounted_visible_views_and_filter_hidden_or_invalid() {
     use crate::{Delivery, ModuleLinks, Runner, RunnerLinks};
     use exact_plan::Value;
 
@@ -521,8 +594,22 @@ fn page_scroll_metrics_link_forwards_any_view_while_kernel_link_stays_textarea_o
         fn answer(&self, _: &Kernel, _: NodeKey, _: ViewId) -> InlineAnswer {
             InlineAnswer::Unavailable
         }
-        fn scroll_metrics(&self, _: &Kernel, _: ViewId, _: (f64, f64)) -> Option<[f64; 6]> {
-            Some([0.0, 10.0, 200.0, 600.0, 200.0, 100.0])
+        fn scroll_metrics(
+            &self,
+            kernel: &Kernel,
+            view: ViewId,
+            (x, y): (f64, f64),
+        ) -> Option<[f64; 6]> {
+            match kernel
+                .node(view)
+                .and_then(|n| n.props.str(exact_kernel::PropId::Id))
+            {
+                Some("feed" | "editor" | "pop-feed" | "dlg-feed") => {
+                    Some([x, y, 200.0, 600.0, 200.0, 100.0])
+                }
+                Some("bad") => Some([0.0, 0.0, -1.0, 600.0, 200.0, 100.0]),
+                _ => None,
+            }
         }
     }
 
@@ -530,10 +617,14 @@ fn page_scroll_metrics_link_forwards_any_view_while_kernel_link_stays_textarea_o
   state feed: number[] = []
   state field: number[] = []
   state bad: number[] = []
+  state pop: number[] = []
+  state dlg: number[] = []
   action read
     feed = match scrollMetrics("feed") { case some(m) => [m.scrollLeft, m.scrollTop, m.scrollWidth, m.scrollHeight, m.clientWidth, m.clientHeight], case none => [] }
     field = match scrollMetrics("editor") { case some(m) => [m.scrollLeft, m.scrollTop, m.scrollWidth, m.scrollHeight, m.clientWidth, m.clientHeight], case none => [] }
     bad = match scrollMetrics("bad") { case some(m) => [m.scrollLeft, m.scrollTop, m.scrollWidth, m.scrollHeight, m.clientWidth, m.clientHeight], case none => [] }
+    pop = match scrollMetrics("pop-feed") { case some(m) => [m.scrollLeft, m.scrollTop, m.scrollWidth, m.scrollHeight, m.clientWidth, m.clientHeight], case none => [] }
+    dlg = match scrollMetrics("dlg-feed") { case some(m) => [m.scrollLeft, m.scrollTop, m.scrollWidth, m.scrollHeight, m.clientWidth, m.clientHeight], case none => [] }
   view
     column
       scroll id="feed" width=200 height=100
@@ -541,10 +632,17 @@ fn page_scroll_metrics_link_forwards_any_view_while_kernel_link_stays_textarea_o
       textarea id="editor" width=200 height=60
       scroll id="bad" width=200 height=100
         box height=600
+      column id="pop" popover="auto"
+        scroll id="pop-feed" width=200 height=100
+          box height=600
+      dialog id="dlg"
+        scroll id="dlg-feed" width=200 height=100
+          box height=600
 "#;
     let plan = contract::compile(source).unwrap();
 
-    // Native KERNEL link keeps origin/main's textarea-only restriction.
+    // Native KERNEL link forwards any mounted, visible view to `InlineGeometry`,
+    // hides closed popovers/dialogs until reported open, and filters invalid metrics.
     let mut native = Runner::boot(
         plan.clone(),
         (),
@@ -553,23 +651,51 @@ fn page_scroll_metrics_link_forwards_any_view_while_kernel_link_stays_textarea_o
         "/",
     )
     .unwrap();
-    native.set_inline_geometry(Some(Rc::new(MetricsRead)));
     let root = native.roots()[0];
     native
         .kernel_mut()
         .compute_layout(root, Offer::definite(400.0, 400.0))
         .unwrap();
+    // Without an `InlineGeometry` reader (terminal host), every target answers `none`.
     native.act("read", vec![]).unwrap();
     assert_eq!(native.slot("feed"), Some(&Value::list(vec![])));
-    assert_eq!(
-        native.slot("field"),
-        Some(&Value::list(
-            [0.0, 10.0, 200.0, 600.0, 200.0, 100.0]
-                .into_iter()
-                .map(Value::Number)
-                .collect()
-        ))
+    assert_eq!(native.slot("field"), Some(&Value::list(vec![])));
+
+    native.set_inline_geometry(Some(Rc::new(MetricsRead)));
+    let feed_id = view_of(native.kernel(), "feed").unwrap();
+    native.scrolled(Some(feed_id), 0.0, 10.0);
+    native.act("read", vec![]).unwrap();
+    let expected_feed = Value::list(
+        [0.0, 10.0, 200.0, 600.0, 200.0, 100.0]
+            .into_iter()
+            .map(Value::Number)
+            .collect(),
     );
+    let expected_zero = Value::list(
+        [0.0, 0.0, 200.0, 600.0, 200.0, 100.0]
+            .into_iter()
+            .map(Value::Number)
+            .collect(),
+    );
+    assert_eq!(native.slot("feed"), Some(&expected_feed));
+    assert_eq!(native.slot("field"), Some(&expected_zero));
+    assert_eq!(native.slot("bad"), Some(&Value::list(vec![])));
+    assert_eq!(native.slot("pop"), Some(&Value::list(vec![])));
+    assert_eq!(native.slot("dlg"), Some(&Value::list(vec![])));
+
+    // Reporting the dialog open lets scrollers inside it answer, while keeping the
+    // scroller behind it readable too.
+    let dlg_id = view_of(native.kernel(), "dlg").unwrap();
+    native.kernel_mut().measure_dialog(dlg_id, true);
+    native
+        .kernel_mut()
+        .compute_layout(root, Offer::definite(400.0, 400.0))
+        .unwrap();
+    native.top_layer_frames(&[(dlg_id, [10.0, 10.0, 220.0, 120.0], None)], Some(0));
+    native.act("read", vec![]).unwrap();
+    assert_eq!(native.slot("dlg"), Some(&expected_zero));
+    assert_eq!(native.slot("feed"), Some(&expected_feed));
+    assert_eq!(native.slot("pop"), Some(&Value::list(vec![])));
 
     // Page link (used by web-geometry) forwards non-textarea views and filters invalid metrics.
     fn page_read(kernel: &Kernel, _: &Scrolled, view: ViewId) -> Option<[f64; 6]> {

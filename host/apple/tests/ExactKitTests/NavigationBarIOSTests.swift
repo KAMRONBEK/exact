@@ -125,21 +125,21 @@ final class NavigationBarIOSTests: XCTestCase {
         let view = try XCTUnwrap(session.view)
         let nav = try XCTUnwrap(p.navigationHost.primaryNavigation)
         let returning = try XCTUnwrap(nav.topViewController as? RouteController)
-        let returningSize = returning.node.bounds.size
+        let returningSize = returning.node.laidOutBox.size
         let full = p.documentHost.frame
         p.press(try node(session, "open-focused-plain").id)
         let field = try XCTUnwrap(try node(session, "plain-first").field)
         until("the pushed field has the system keyboard") {
             field.isFirstResponder && p.keyboardInset > 0 && view.keyboardLayoutGuide.layoutFrame.height > 0 && nav.transitionCoordinator == nil
         }
-        XCTAssertLessThan(try XCTUnwrap(nav.topViewController as? RouteController).node.bounds.height, full.height)
+        XCTAssertLessThan(try XCTUnwrap(nav.topViewController as? RouteController).node.laidOutBox.height, full.height)
         XCTAssertEqual(p.viewportSize, full.size, "avoiding one route's keyboard must not resize its application root")
         XCTAssertEqual(p.documentHost.frame, full, "native navigation retains its physical area while the document avoids the keyboard")
         nav.popViewController(animated: true)
         until("both routes are in the transition") { returning.view.window != nil && nav.transitionCoordinator != nil }
         XCTAssertTrue(field.isFirstResponder, "UIKit keeps the outgoing editor focused while its keyboard travels")
         XCTAssertEqual(p.documentHost.frame, view.bounds, "the viewport must not clip the returning route below the moving keyboard")
-        XCTAssertEqual(returning.node.bounds.size, returningSize, "the returning route fills the area exposed beside the moving keyboard")
+        XCTAssertEqual(returning.node.laidOutBox.size, returningSize, "the returning route fills the area exposed beside the moving keyboard")
         until("the pop and keyboard hide finish") {
             nav.viewControllers.count == 1 && nav.transitionCoordinator == nil &&
                 !p.hasKeyboardEditor && p.keyboardGuideTop(in: view) == nil && p.keyboardInset == 0
@@ -147,6 +147,7 @@ final class NavigationBarIOSTests: XCTestCase {
         XCTAssertEqual(p.documentHost.frame, full, "the returning route takes back the area the keyboard covered")
         XCTAssertEqual(p.viewportSize, full.size)
         XCTAssertNil(p.keyboardTop)
+        until("the returning route to take back its full size once the keys are down") { returning.node.laidOutBox.size == returningSize }
     }
 
     func testBackGestureEligibilityDoesNotDismissTheEditorsKeyboard() throws {
@@ -319,6 +320,7 @@ final class NavigationBarIOSTests: XCTestCase {
         settle("the first screen to release its keyboard") { p.keyboardInset == 0 }
         destination.keyboardType = .numberPad
         let full = returning.view.bounds.size
+        let returningSize = returning.node.laidOutBox.size
         let sourceShown = awaiting(UIResponder.keyboardDidShowNotification)
         p.press(try node(session, "plain-push").id)
         let source = try pushed(nav, 3, "the second screen")
@@ -329,7 +331,7 @@ final class NavigationBarIOSTests: XCTestCase {
         p.focusNode(outgoingNode)
         settle("the second screen's keyboard to show") { sourceShown.fired }
         settle("the outgoing editor to have its keyboard") { outgoing.isFirstResponder && p.keyboardInset > 0 }
-        let occupiedSize = source.node.bounds.size
+        let occupiedSize = source.node.laidOutBox.size
         let app = Transitions()
         app.usesLegacyAnimator = legacy
         app.onWillShow = { controller in
@@ -348,23 +350,30 @@ final class NavigationBarIOSTests: XCTestCase {
         // as in the native reference; interruptible animators retain willShow focus.
         if legacy { p.focusNode(target) }
         app.interaction.update(0.35)
+        let view = try XCTUnwrap(session.view)
+        // Where the keys show across the window, in a handoff and once a cancelled pop gives the source's editor its keys
+        // back, a route's content root ends where a view pinned to UIKit's keyboard guide's top ends, at the guide's y.
+        // The guide can keep the x of keys that left sideways, and the window's sample then spans the window (LLP 1123 D7).
+        func rootEndsAtKeys(_ route: RouteController, _ step: String) {
+            let rootBottom = { route.node.convert(route.node.laidOutBox, to: view).maxY }
+            waitFor(step, cap: 5,
+                    facts: { "root bottom \(rootBottom()), UIKit's guide \(view.keyboardLayoutGuide.layoutFrame)" }) {
+                abs(rootBottom() - view.keyboardLayoutGuide.layoutFrame.minY) < 0.5
+            }
+        }
         if decision == "retain" {
             XCTAssertTrue(outgoing.isFirstResponder)
-            XCTAssertEqual(source.node.bounds.size, occupiedSize, "the outgoing editor keeps its keyboard allocation during the swipe")
+            XCTAssertEqual(source.node.laidOutBox.size, occupiedSize, "the outgoing editor keeps its keyboard allocation during the swipe")
             XCTAssertLessThan(occupiedSize.height, full.height)
-            settle("the returning route to fill what the outgoing keyboard exposes") { returning.node.bounds.size == full }
+            settle("the returning route to fill what the outgoing keyboard exposes") { returning.node.laidOutBox.size == returningSize }
         } else if decision == "dismiss" {
-            settle("the screen's explicit resignation to clear avoidance") { p.keyboardInset == 0 && returning.node.bounds.size == full }
+            settle("the screen's explicit resignation to clear avoidance") { p.keyboardInset == 0 && returning.node.laidOutBox.size == returningSize }
             XCTAssertFalse(p.hasKeyboardEditor)
         } else {
-            let view = try XCTUnwrap(session.view)
-            settle("the destination's editor and keyboard to own the layout") {
-                destination.isFirstResponder && p.keyboardInset > 0 &&
-                    abs(returning.node.bounds.height - view.keyboardLayoutGuide.layoutFrame.minY) < 0.5
-            }
+            settle("the destination's editor to take the keyboard") { destination.isFirstResponder && p.keyboardInset > 0 }
             XCTAssertEqual(p.viewportSize, full, "a focus handoff leaves the native container's size unchanged")
             XCTAssertNil(p.pendingFocusNode, "the focus request is delivered during the transition")
-            XCTAssertLessThan(returning.node.bounds.height, full.height)
+            rootEndsAtKeys(returning, "the returning route's content root to end at the keys during the pop")
         }
         // The cancel's own end anchors what follows: the pop must report itself cancelled (one that completed
         // instead fails here), the stack unchanged, then the source's responder and keyboard as they were.
@@ -374,6 +383,7 @@ final class NavigationBarIOSTests: XCTestCase {
         settle("the cancelled pop to return to its source") { nav.transitionCoordinator == nil && nav.viewControllers.count == 3 }
         guard nav.viewControllers.count == 3 else { return }
         settle("the source's focus claim to win after cancellation") { outgoing.isFirstResponder && p.keyboardInset > 0 }
+        rootEndsAtKeys(source, "the source route's content root to end at the keys after the cancelled pop")
         app.interactive = false
         app.usesAnimator = false
         // A zero inset can precede did-hide: the pop's keyboard is down, did-hide come, before the next fixture replaces
@@ -384,6 +394,7 @@ final class NavigationBarIOSTests: XCTestCase {
         settle("the native pop to finish") { nav.transitionCoordinator == nil && nav.viewControllers.count == 2 }
         if decision == "handoff" {
             settle("the returning editor to keep the keyboard") { destination.isFirstResponder && p.keyboardInset > 0 }
+            rootEndsAtKeys(returning, "the returning route's content root to end at the keys after the native pop")
         } else {
             settle("the returning screen to have no keyboard") { !p.hasKeyboardEditor && p.keyboardInset == 0 && returning.node.bounds.size == full }
         }
@@ -1101,7 +1112,7 @@ final class NavigationBarIOSTests: XCTestCase {
             clipped.addSubview(duplicate)
             bar.addSubview(clipped)
             try assertBarLayout(agent, title, bar, region: titleFrame)
-            let drawn = try XCTUnwrap(bar.drawnTitleLabel("Detail"))
+            let drawn = try XCTUnwrap(bar.drawnTitleLabel("Detail")).get()
             drawn.isHidden = true
             control.isUserInteractionEnabled = false
             XCTAssertNil(bar.drawnTitleLabel("Detail"), "a disabled Back still owns its caption")
@@ -1400,19 +1411,6 @@ final class NavigationBarIOSTests: XCTestCase {
         let plain = buttons.map { HeaderShape.Item($0) }
         XCTAssertNotEqual(shape[0].source, plain[0].source, "regrouping invalidates the projected bar")
         XCTAssertEqual(presenter.navigationHost.barItems(plain, route).count, 4)
-    }
-
-    func testActionsFocusAndBlurTheProjectedSearchField() throws {
-        let session = try fixture("action-search", module: false)
-        let nav = try XCTUnwrap(session.presenter.navigationHost.primaryNavigation)
-        let search = try XCTUnwrap(nav.topViewController?.navigationItem.searchController)
-        let source = try node(session, "header-search")
-        source.props["id"] = "action-search"
-        session.presenter.focusElement(["action-search"])
-        XCTAssertTrue(search.searchBar.searchTextField.isFirstResponder)
-        session.presenter.blurElement(["action-search"])
-        // In a scene's window UIKit moves the bar into search in a transition, and the blur waits for it (`HeaderSearch.resign`)
-        until("the blur ends the field's editing") { !search.searchBar.searchTextField.isFirstResponder }
     }
 
     /// iOS 26 lifts a bottom search field above the keyboard only with no

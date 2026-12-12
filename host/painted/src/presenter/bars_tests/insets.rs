@@ -13,16 +13,27 @@ const ROUTE: &str = r#"component App
 
 #[test]
 fn a_covered_routes_content_clears_only_the_sides_it_leaves_to_the_host() {
-    for (style, clear_left, clear_right) in [
-        ("", true, true),
-        (r#"-exact-safe-area="left""#, false, true),
-        (r#"-exact-safe-area="right""#, true, false),
+    for (style, clear_left, clear_right, root_shifts) in [
+        ("", true, true, true),
         (
-            r#"padding-left="env(safe-area-inset-left)" padding-right="var(--exact-safe-area-inset-right)""#,
+            r#"-exact-safe-area-ignore="container left""#,
+            false,
             true,
             true,
         ),
-        (r#"navigationBar="none""#, true, true),
+        (
+            r#"-exact-safe-area-ignore="container right""#,
+            true,
+            false,
+            true,
+        ),
+        (
+            r#"-exact-safe-area-ignore="container left right" padding-left="var(--exact-safe-area-inset-left)" padding-right="var(--exact-safe-area-inset-right)""#,
+            true,
+            true,
+            false,
+        ),
+        (r#"navigationBar="none""#, true, true, true),
     ] {
         let source = ROUTE.replace("testId=\"route\"", &format!("testId=\"route\" {style}"));
         let (mut p, _) = barred(&source);
@@ -34,9 +45,18 @@ fn a_covered_routes_content_clears_only_the_sides_it_leaves_to_the_host() {
             };
             assert_eq!(p.set_window(window), None);
             let frame = |name| p.host().kernel().node(id(&p, name)).unwrap().frame;
-            assert_eq!((frame("route").x, frame("route").width), (0., 900.));
             let start = if clear_left { left } else { 0. };
             let end = if clear_right { right } else { 0. };
+            if root_shifts {
+                assert_eq!(
+                    (frame("route").x, frame("route").width),
+                    (start, 900. - start - end),
+                    "{style}, cutout {:?}",
+                    window.cutout
+                );
+            } else {
+                assert_eq!((frame("route").x, frame("route").width), (0., 900.));
+            }
             let card = frame("card");
             assert_eq!(
                 (card.x, card.width),
@@ -127,7 +147,7 @@ fn a_sheet_clears_only_the_cutout_that_reaches_its_sides() {
         );
         let k = p.host().kernel();
         let sheet = id(&p, "sheet");
-        assert_eq!(k.local_insets(sheet).unwrap()[3], clearance);
+        assert_eq!(k.owner_band(sheet).unwrap()[3], clearance);
         let child = k.node(id(&p, "child")).unwrap().frame;
         assert_eq!(child.x, clearance);
         assert_eq!(
@@ -240,7 +260,10 @@ component App
     );
 
     // Opting out of safe-area clearance lets content reach the window edges.
-    let opt_out = base.replace("EXTRA", r#"navigationBar="none" -exact-safe-area="none""#);
+    let opt_out = base.replace(
+        "EXTRA",
+        r#"navigationBar="none" -exact-safe-area-ignore="container""#,
+    );
     let (mut p, _) = barred(&opt_out);
     assert_eq!(p.rect_of(id(&p, "body-home")).unwrap().1, 0.);
     let button = p.rect_of(id(&p, "bottom-home")).unwrap();
@@ -277,7 +300,7 @@ component App
 "#;
 
     // Default `viewport-fit="auto"` with a navigation root covers the whole window while keeping
-    // `env(safe-area-inset-*)` at 0 and exposing the window safe area as `root_local` (LLP 1123 D1).
+    // `env(safe-area-inset-*)` at 0 and exposing the window safe area as `session_band` (LLP 1123 D1).
     let barless = base
         .replace("EXTRA", r#"navigationBar="none""#)
         .replace("          HEADER\n", "");
@@ -285,12 +308,9 @@ component App
     assert_eq!(p.viewport(), (412., 916.));
     let env = p.host().kernel().env();
     assert_eq!([env.top, env.right, env.bottom, env.left], [0.; 4]);
-    assert_eq!(env.root_local, Some([52., 0., 24., 0.]));
+    assert_eq!(p.host().kernel().session_band(), [52., 0., 24., 0.]);
     let home = id(&p, "route-home");
-    assert_eq!(
-        p.host().kernel().local_insets(home),
-        Some([52., 0., 24., 0.])
-    );
+    assert_eq!(p.host().kernel().owner_band(home), Some([52., 0., 24., 0.]));
     assert_eq!(p.rect_of(id(&p, "body-home")).unwrap().1, 52.);
     let bottom = p.rect_of(id(&p, "bottom-home")).unwrap();
     assert_eq!(bottom.1 + bottom.3, 916. - 24.);
@@ -304,16 +324,16 @@ component App
         None
     );
     assert_eq!(p.viewport(), (412., 916. - 300.));
-    assert_eq!(p.host().kernel().env().root_local, Some([52., 0., 0., 0.]));
+    assert_eq!(p.host().kernel().session_band(), [52., 0., 0., 0.]);
     let above_kb = p.rect_of(id(&p, "bottom-home")).unwrap();
     assert_eq!(above_kb.1 + above_kb.3, 916. - 300.);
 
-    // Opting out of top and bottom via `-exact-safe-area` lets a route run behind both system bars
-    // while keeping `local_insets` available to descendants reading `var(--exact-safe-area-inset-*)`.
+    // Opting out of top and bottom via `-exact-safe-area-ignore` lets a route run behind both system bars
+    // while keeping its owner band available to descendants reading `var(--exact-safe-area-inset-*)`.
     let opt_out_tb = base
         .replace(
             "EXTRA",
-            r#"navigationBar="none" -exact-safe-area="top bottom""#,
+            r#"navigationBar="none" -exact-safe-area-ignore="container top bottom""#,
         )
         .replace("          HEADER\n", "");
     let (mut p, _) = barred(&opt_out_tb);
@@ -321,11 +341,11 @@ component App
     let bottom = p.rect_of(id(&p, "bottom-home")).unwrap();
     assert_eq!(bottom.1 + bottom.3, 916.);
     assert_eq!(
-        p.host().kernel().local_insets(id(&p, "route-home")),
+        p.host().kernel().owner_band(id(&p, "route-home")),
         Some([52., 0., 24., 0.])
     );
-    // In landscape with a left cutout, `-exact-safe-area="top bottom"` still clears the left cutout,
-    // while `-exact-safe-area="none"` clears none of the four edges.
+    // In landscape with a left cutout, `-exact-safe-area-ignore="container top bottom"` still clears the left cutout,
+    // while `-exact-safe-area-ignore="container"` clears none of the four edges.
     let landscape = Window {
         size: (900., 400.),
         bars: [24., 0., 16., 0.],
@@ -337,7 +357,10 @@ component App
     assert_eq!(p.rect_of(id(&p, "body-home")).unwrap().1, 0.);
 
     let opt_out_all = base
-        .replace("EXTRA", r#"navigationBar="none" -exact-safe-area="none""#)
+        .replace(
+            "EXTRA",
+            r#"navigationBar="none" -exact-safe-area-ignore="container""#,
+        )
         .replace("          HEADER\n", "");
     let (mut p, _) = barred(&opt_out_all);
     assert_eq!(p.set_window(landscape), None);
@@ -347,7 +370,7 @@ component App
     assert_eq!(bottom.1 + bottom.3, 400.);
 
     // `navigationBar="transparent"` projects the top bar, leaves content at y = 0, and exposes
-    // the full status + bar top inset through `local_insets`.
+    // the full status + bar top inset through the owner's band.
     let transparent = base
         .replace("EXTRA", r#"navigationBar="transparent""#)
         .replace(
@@ -358,7 +381,7 @@ component App
     assert!(p.bar_plans().0.is_some());
     assert_eq!(p.rect_of(id(&p, "body-home")).unwrap().1, 0.);
     assert_eq!(
-        p.host().kernel().local_insets(id(&p, "route-home")),
+        p.host().kernel().owner_band(id(&p, "route-home")),
         Some([52. + top_height(), 0., 24., 0.])
     );
 }
@@ -404,8 +427,10 @@ component App
     );
 
     // Route inside tabpanel opting out of top clearance runs behind the status bar to y = 0.
-    let (mut p, _) =
-        barred(&base.replace("EXTRA", r#"navigationBar="none" -exact-safe-area="top""#));
+    let (mut p, _) = barred(&base.replace(
+        "EXTRA",
+        r#"navigationBar="none" -exact-safe-area-ignore="container top""#,
+    ));
     assert_eq!(p.rect_of(id(&p, "body")).unwrap().1, 0.);
 }
 
@@ -418,7 +443,7 @@ fn auto_page_without_navigation_root_stays_inset_in_safe_area() {
 "#;
     let (mut p, _) = barred(source);
     assert_eq!(p.viewport(), (412., 916. - 52. - 24.));
-    assert_eq!(p.host().kernel().env().root_local, None);
+    assert_eq!(p.host().kernel().session_band(), [0.; 4]);
     assert_eq!(p.brush.bands, [52., 0., 24., 0.]);
     assert_eq!(p.rect_of(id(&p, "card")).unwrap().1, 0.);
 }

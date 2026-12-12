@@ -64,15 +64,19 @@ fn a_fallback_stands_in_for_an_undefined_or_invalid_property() {
 
 #[test]
 fn a_capture_hands_an_outer_owners_inset_to_a_nested_owner() {
-    // 1 root, 2 an outer owner (inset 100) that captures its top, 3 an inner
-    // owner (inset 30) in it, 4 a box in 3 that pads by the capture, 5 in 4
+    // 1 root, 2 an outer owner (band 100) that ignores the container and captures its top,
+    // 3 an inner owner (band 30) in it, 4 a box in 3 that pads by the capture, 5 in 4
     let mut k = Kernel::with_monospace();
     let mut ops = create(1..=5);
     ops.push(style(1, &[(StyleId::Height, "844")]));
     ops.push(style(
         2,
-        &[(PROPERTIES, "--outer-top: var(--exact-safe-area-inset-top)")],
+        &[
+            (StyleId::SafeAreaIgnore, "container"),
+            (PROPERTIES, "--outer-top: var(--exact-safe-area-inset-top)"),
+        ],
     ));
+    ops.push(style(3, &[(StyleId::SafeAreaIgnore, "container")]));
     ops.push(style(4, &[(TOP, "var(--outer-top)")]));
     ops.push(style(5, &[(StyleId::Height, "10")]));
     ops.extend([
@@ -83,15 +87,26 @@ fn a_capture_hands_an_outer_owners_inset_to_a_nested_owner() {
     ]);
     ops.push(Op::AttachRoot { id: 1 });
     k.apply(0, 1, &ops).unwrap();
-    k.set_local_insets(2, Some([100.0, 0.0, 0.0, 0.0])).unwrap();
-    k.set_local_insets(3, Some([30.0, 0.0, 0.0, 0.0])).unwrap();
+    let block = crate::HostBlock {
+        tactic: Default::default(),
+        width: crate::BlockAxis::Is(390.0),
+        height: crate::BlockAxis::Is(844.0),
+    };
+    k.set_host_block(2, Some(block)).unwrap();
+    k.set_host_block(3, Some(block)).unwrap();
+    k.set_owner_band(2, Some([100.0, 0.0, 0.0, 0.0]), &[])
+        .unwrap();
+    k.set_owner_band(3, Some([30.0, 0.0, 0.0, 0.0]), &[])
+        .unwrap();
     assert_eq!(
         y(&mut k, 5),
         100.0,
         "the outer owner's, not the nearest one's 30"
     );
-    // The capture follows the outer owner's inset
-    assert!(k.set_local_insets(2, Some([64.0, 0.0, 0.0, 0.0])).unwrap());
+    // The capture follows the outer owner's band
+    assert!(k
+        .set_owner_band(2, Some([64.0, 0.0, 0.0, 0.0]), &[])
+        .unwrap());
     assert_eq!(y(&mut k, 5), 64.0);
 }
 

@@ -14,24 +14,25 @@ extension Agent {
               let parent = flat["parent"] as? UInt32, let host = presenter.views[parent],
               let x = flat["x"] as? Double, let y = flat["y"] as? Double,
               let w = flat["w"] as? Double, let h = flat["h"] as? Double else { return nil }
-        let origin = host.grid?.origin ?? .zero
+        let origin = host.contentGridOrigin
         let place = PixelGrid.place(CGRect(x: x, y: y, width: w, height: h),
                                     in: origin, scale: presenter.gridScale(under: origin))
-        return FlatBox(id: id, host: host, rect: place.drawn)
+        let shift = host.container === host ? host.laidOutOrigin : .zero
+        return FlatBox(id: id, host: host, rect: shift == .zero ? place.drawn : place.drawn.offsetBy(dx: shift.x, dy: shift.y))
     }
 
     func flatBoxForRequest(_ req: [String: Any]) -> FlatBox? {
-        guard let id = req["id"] as? Int, presenter.textHost(UInt32(id)) == nil,
+        guard let id = Agent.requestID(req), presenter.textHost(id) == nil,
               let data = session.agent("{\"op\":\"node\",\"id\":\(id)}").data(using: .utf8),
               let node = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
         return flatBox(node)
     }
 
-    func flatLayout(_ node: [String: Any]) -> [String: Any]? {
+    func flatLayout(_ node: [String: Any], scrolls: PresentedScrolls? = nil) -> [String: Any]? {
         guard let flat = flatBox(node) else { return nil }
         var node = node
         let holder = flat.host.container, frame = flat.rect
-        let shift = PresentedScrolls(presenter.viewport).shift(of: holder)
+        let shift = (scrolls ?? PresentedScrolls(presenter.viewport)).shift(of: holder)
         let b = box(holder, region: frame).offsetBy(dx: shift.x, dy: shift.y)
         func rect(_ r: CGRect) -> [String: Double] {
             ["x": Agent.r2(r.minX), "y": Agent.r2(r.minY), "w": Agent.r2(r.width), "h": Agent.r2(r.height)]

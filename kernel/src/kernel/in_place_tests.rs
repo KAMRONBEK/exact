@@ -8,10 +8,9 @@ use crate::txn::CommitReceipt;
 use crate::wire::Op;
 
 /// 1 the navigation root, 2 its stack's root route (the list), 3 the route above it (the detail), 4 a box in 3;
-/// the owner layout `on`, and the stack showing its detail in place.
-fn stack(on: bool) -> Kernel {
+/// the stack showing its detail in place.
+fn stack() -> Kernel {
     let mut k = Kernel::with_monospace();
-    k.set_owner_layout(on);
     let mut ops = create(1..=4);
     ops.extend([route(2), route(3)]);
     ops.extend([children(1, &[2, 3]), children(3, &[4])]);
@@ -56,7 +55,7 @@ fn block() -> Option<HostBlock> {
 /// layout after the block lays it out, and the next commit holds nothing more.
 #[test]
 fn a_route_in_place_of_another_waits_for_its_first_block() {
-    let mut k = stack(true);
+    let mut k = stack();
     let receipt = commit(&mut k, &[2, 5], 5, 6);
     assert_eq!(hold(&mut k, &receipt), vec![5]);
     assert!(k.inside_pending(5) && k.inside_pending(6));
@@ -74,21 +73,16 @@ fn a_route_in_place_of_another_waits_for_its_first_block() {
     );
 }
 
-/// Nothing waits with the owner layout off, in a stack that does not show its detail in place (a collapsed split,
+/// Nothing waits in a stack that does not show its detail in place (a collapsed split,
 /// where the detail arrives as a push), or for a route that has its block already.
 #[test]
 fn only_a_route_shown_in_place_without_a_block_waits() {
-    let mut off = stack(false);
-    let receipt = commit(&mut off, &[2, 5], 5, 6);
-    assert!(hold(&mut off, &receipt).is_empty());
-    assert!(!off.inside_pending(5));
-
-    let mut collapsed = stack(true);
+    let mut collapsed = stack();
     assert!(!collapsed.set_stack_in_place(2, false).unwrap());
     let receipt = commit(&mut collapsed, &[2, 5], 5, 6);
     assert!(hold(&mut collapsed, &receipt).is_empty());
 
-    let mut kept = stack(true);
+    let mut kept = stack();
     kept.set_host_block(3, block()).unwrap();
     let receipt = kept.apply(1, 1, &[children(1, &[2, 3])]).unwrap();
     assert!(
@@ -103,7 +97,7 @@ fn only_a_route_shown_in_place_without_a_block_waits() {
 /// root gone), since its host will place it no more.
 #[test]
 fn a_wait_lasts_while_its_route_stays_in_the_column() {
-    let mut k = stack(true);
+    let mut k = stack();
     let receipt = commit(&mut k, &[2, 5], 5, 6);
     assert_eq!(hold(&mut k, &receipt), vec![5]);
     let pushed = commit(&mut k, &[2, 5, 7], 7, 8);
@@ -124,7 +118,7 @@ fn a_wait_lasts_while_its_route_stays_in_the_column() {
     k.compute_layout(1, Offer::definite(800.0, 700.0)).unwrap();
     assert!(k.laid_out_frame(k.node(6).unwrap().key).is_some());
 
-    let mut k = stack(true);
+    let mut k = stack();
     let receipt = commit(&mut k, &[2, 5], 5, 6);
     assert_eq!(hold(&mut k, &receipt), vec![5]);
     let rootless = k.apply(1, 2, &[children(1, &[5])]).unwrap();
@@ -139,7 +133,7 @@ fn a_wait_lasts_while_its_route_stays_in_the_column() {
 /// now: it waits on for its block, as a presented owner does, and is never laid out in flow.
 #[test]
 fn a_wait_a_presentation_takes_over_lasts_until_the_block() {
-    let mut k = stack(true);
+    let mut k = stack();
     let receipt = commit(&mut k, &[2, 5], 5, 6);
     assert_eq!(hold(&mut k, &receipt), vec![5]);
     let mut ops = create([9]);
@@ -161,7 +155,7 @@ fn a_wait_a_presentation_takes_over_lasts_until_the_block() {
 /// and the call says so, since the next layout must lay the route out.
 #[test]
 fn a_stack_said_off_ends_its_wait() {
-    let mut k = stack(true);
+    let mut k = stack();
     let receipt = commit(&mut k, &[2, 5], 5, 6);
     assert_eq!(hold(&mut k, &receipt), vec![5]);
     assert!(k.set_stack_in_place(2, false).unwrap());
@@ -179,7 +173,7 @@ fn a_stack_said_off_ends_its_wait() {
 /// part of it, so under a new sheet only the new detail waits.
 #[test]
 fn each_route_of_a_column_made_with_its_base_waits() {
-    let mut k = stack(true);
+    let mut k = stack();
     let mut ops = create([5, 6]);
     ops.extend([route(5), route(6), children(1, &[2, 5, 6])]);
     let receipt = k.apply(1, 1, &ops).unwrap();
@@ -190,7 +184,7 @@ fn each_route_of_a_column_made_with_its_base_waits() {
         "a stack told off releases its whole column"
     );
 
-    let mut k = stack(true);
+    let mut k = stack();
     let mut ops = create([5, 7]);
     let modal = Op::SetProp {
         id: 7,
@@ -207,7 +201,7 @@ fn each_route_of_a_column_made_with_its_base_waits() {
 /// A later commit that changes its stack leaves it waiting: a presented route is never laid out in flow.
 #[test]
 fn a_presented_route_waits_for_its_block_and_never_lies_in_flow() {
-    let mut k = stack(true);
+    let mut k = stack();
     let mut ops = create([5, 6, 7]);
     ops.extend([
         route(5),
@@ -238,17 +232,11 @@ fn a_presented_route_waits_for_its_block_and_never_lies_in_flow() {
     assert!(k.laid_out_frame(k.node(6).unwrap().key).is_some());
 }
 
-/// Nothing waits with the owner layout off, nor a route no presentation presents, nor a presented route an earlier
+/// Nothing waits for a route no presentation presents, nor a presented route an earlier
 /// commit made.
 #[test]
-fn only_a_presented_route_a_commit_makes_waits_under_the_owner_layout() {
-    let mut off = stack(false);
-    let mut ops = create([5]);
-    ops.extend([route(5), presented(5), children(1, &[2, 3, 5])]);
-    let receipt = off.apply(1, 1, &ops).unwrap();
-    assert!(off.hold_presented(&receipt.created, false).is_empty());
-
-    let mut k = stack(true);
+fn only_a_presented_route_a_commit_makes_waits() {
+    let mut k = stack();
     let receipt = commit(&mut k, &[2, 3, 5], 5, 6);
     assert!(
         k.hold_presented(&receipt.created, false).is_empty(),
@@ -260,7 +248,7 @@ fn only_a_presented_route_a_commit_makes_waits_under_the_owner_layout() {
         "5 was made by an earlier commit"
     );
 
-    let mut fitted = stack(true);
+    let mut fitted = stack();
     let mut ops = create([5]);
     let detent = Op::SetProp {
         id: 5,
@@ -278,6 +266,27 @@ fn only_a_presented_route_a_commit_makes_waits_under_the_owner_layout() {
         vec![5],
         "or waits where its host measures it in a trial"
     );
+
+    let mut sized_fitted = stack();
+    let mut ops = create([5]);
+    let sizing = Op::SetProp {
+        id: 5,
+        prop: PropId::NavigationSizing,
+        value: "fitted".into(),
+    };
+    ops.extend([route(5), presented(5), sizing, children(1, &[2, 3, 5])]);
+    let receipt = sized_fitted.apply(1, 1, &ops).unwrap();
+    assert!(
+        sized_fitted
+            .hold_presented(&receipt.created, false)
+            .is_empty(),
+        "`navigationSizing=\"fitted\"` follows the same rule as `fit-content`"
+    );
+    assert_eq!(
+        sized_fitted.hold_presented(&receipt.created, true),
+        vec![5],
+        "and waits when its host measures it in a trial"
+    );
 }
 
 fn presented(id: ViewId) -> Op {
@@ -293,7 +302,7 @@ fn presented(id: ViewId) -> Op {
 /// one its host has not shown in the page, keep theirs
 #[test]
 fn a_route_presented_over_its_page_block_gives_it_back_and_waits() {
-    let mut k = stack(true);
+    let mut k = stack();
     let mut ops = create([5]);
     ops.extend([route(5), children(1, &[2, 3, 5])]);
     k.apply(1, 1, &ops).unwrap();
@@ -304,7 +313,7 @@ fn a_route_presented_over_its_page_block_gives_it_back_and_waits() {
     assert_eq!(k.host_block(5), None);
     assert!(k.inside_pending(5));
     // A route pushed above it in its column, which the page held too, waits with it
-    let mut column = stack(true);
+    let mut column = stack();
     let mut ops = create([5, 6]);
     ops.extend([route(5), route(6), children(1, &[2, 3, 5, 6])]);
     column.apply(1, 1, &ops).unwrap();
@@ -317,7 +326,7 @@ fn a_route_presented_over_its_page_block_gives_it_back_and_waits() {
     let receipt = column.apply(1, 2, &[presented(5)]).unwrap();
     assert_eq!(column.hold_newly_presented(&receipt.touched), vec![5, 6]);
     // And so does one the same commit makes above it, which has no block yet
-    let mut made = stack(true);
+    let mut made = stack();
     let mut ops = create([5]);
     ops.extend([route(5), children(1, &[2, 3, 5])]);
     made.apply(1, 1, &ops).unwrap();
@@ -329,7 +338,7 @@ fn a_route_presented_over_its_page_block_gives_it_back_and_waits() {
     ops.extend([route(6), children(1, &[2, 3, 5, 6])]);
     let receipt = made.apply(1, 2, &ops).unwrap();
     assert_eq!(made.hold_newly_presented(&receipt.touched), vec![5, 6]);
-    let mut own = stack(true);
+    let mut own = stack();
     let mut ops = create([5]);
     ops.extend([route(5), children(1, &[2, 3, 5])]);
     own.apply(1, 1, &ops).unwrap();

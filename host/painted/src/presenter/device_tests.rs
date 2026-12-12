@@ -4,9 +4,9 @@ use super::*;
 use exact_kernel::StyleId;
 
 /// An app that reads every preference a device sets, and sizes a box in `rem`.
-const READS: &str = "shape Media\n  prefersColorScheme: string\n  prefersReducedMotion: bool\n  prefersContrast: string\n  pointer: string\n  hover: string\ncomponent App\n  resource media = exactViewport() as shape Media\n  view\n    column width=300 height=300\n      text `${media.prefersColorScheme} ${media.prefersReducedMotion} ${media.prefersContrast} ${media.pointer} ${media.hover}` testId=\"facts\"\n      box testId=\"rem\" width=\"10rem\" height=\"1rem\"\n";
+pub(super) const READS: &str = "shape Media\n  prefersColorScheme: string\n  prefersReducedMotion: bool\n  prefersContrast: string\n  pointer: string\n  hover: string\ncomponent App\n  resource media = exactViewport() as shape Media\n  view\n    column width=300 height=300\n      text `${media.prefersColorScheme} ${media.prefersReducedMotion} ${media.prefersContrast} ${media.pointer} ${media.hover}` testId=\"facts\"\n      box testId=\"rem\" width=\"10rem\" height=\"1rem\"\n";
 
-fn boot(source: &str) -> Presenter<()> {
+pub(super) fn boot(source: &str) -> Presenter<()> {
     let (p, error) = Presenter::boot_with_fixture_fonts(
         &crate::test_plan(source),
         (),
@@ -21,7 +21,7 @@ fn boot(source: &str) -> Presenter<()> {
 }
 
 /// A phone as its owner left it out of the box.
-fn phone() -> Device {
+pub(super) fn phone() -> Device {
     Device {
         night: false,
         font_scale: 1.0,
@@ -41,7 +41,7 @@ fn phone() -> Device {
     }
 }
 
-fn facts(p: &Presenter<()>) -> String {
+pub(super) fn facts(p: &Presenter<()>) -> String {
     let kernel = p.host().kernel();
     let node = kernel
         .node_by_key(kernel.find_by_test_id("facts")[0])
@@ -49,7 +49,7 @@ fn facts(p: &Presenter<()>) -> String {
     node.props.str(PropId::Text).unwrap_or_default().to_owned()
 }
 
-fn width(p: &Presenter<()>, name: &str) -> f32 {
+pub(super) fn width(p: &Presenter<()>, name: &str) -> f32 {
     let kernel = p.host().kernel();
     kernel
         .node_by_key(kernel.find_by_test_id(name)[0])
@@ -439,6 +439,44 @@ fn a_touch_screen_alone_is_the_primary_pointer() {
     assert!(!touch_only(&[touchpad]));
     assert!(!touch_only(&[kvm]));
     assert!(!touch_only(&[]));
+    assert_eq!(
+        pointing_input(&[touch]),
+        (exact_runner::Pointer::Coarse, exact_runner::Hover::None, 0)
+    );
+    assert_eq!(
+        pointing_input(&[touch, mouse]),
+        (
+            exact_runner::Pointer::Fine,
+            exact_runner::Hover::Hover,
+            exact_runner::Preferences::EXTRA_COARSE
+        ),
+        "touch screen beside a mouse keeps coarse in anyPointer"
+    );
+    assert_eq!(
+        pointing_input(&[touch, touchpad]),
+        (
+            exact_runner::Pointer::Fine,
+            exact_runner::Hover::Hover,
+            exact_runner::Preferences::EXTRA_COARSE
+        ),
+        "touch screen beside a touchpad keeps coarse in anyPointer"
+    );
+    assert_eq!(
+        pointing_input(&[mouse]),
+        (exact_runner::Pointer::Fine, exact_runner::Hover::Hover, 0)
+    );
+    assert_eq!(
+        pointing_input(&[touchpad]),
+        (exact_runner::Pointer::Fine, exact_runner::Hover::Hover, 0)
+    );
+    assert_eq!(
+        pointing_input(&[kvm]),
+        (exact_runner::Pointer::Fine, exact_runner::Hover::Hover, 0)
+    );
+    assert_eq!(
+        pointing_input(&[]),
+        (exact_runner::Pointer::Fine, exact_runner::Hover::Hover, 0)
+    );
 }
 
 /// Android's shell tells its locale with the hour cycle the person forces

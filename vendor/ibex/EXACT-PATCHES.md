@@ -1493,3 +1493,82 @@ first write on a full pipe to panic with `EAGAIN` (exit 101).
 pins `--help` against a prefilled `O_NONBLOCK` stdout pipe through Exact's
 shared `contract/cli/tests/it/nonblocking_output.rs` helper. Replay on a
 refresh unless upstream clears `O_NONBLOCK` itself (expo/exact#3584).
+
+## Local patch 63, stateless bounded range read (`FsOp::ReadRange`)
+
+`stdlib/fs.rs` adds `MAX_READ_POSITION` (`2^53 - 1`), `FILE_CHANGED`,
+`FsOp::ReadRange` (under `fs.read`, `required() == (true, false)`),
+`admit_app_read_range` (over `stdlib/app_fs::parse_app_path` so hosts can
+validate `app:/` paths, grants, and byte caps before creating directories or
+falling back to empty agent stores), `parse_read_range`, `read_range_parsed`,
+and signed millisecond timestamp
+conversion (`Stat::modified_ms: i64`, `modified_ms_from_time`, `modified_ms`,
+`modified_ms_from_unix`, floor toward `-infinity`) shared by `stat`, `lstat`,
+and `read_range_parsed` so pre-epoch files round-trip `expect.modifiedMs`.
+`parse_read_range` parses `"<position> <length>"` or
+`"<position> <length> <modifiedMs> <size>"` (with signed safe-integer
+`modifiedMs`) immediately after grant admission and before path pinning or
+opening (`app_fs_unix.rs`, `fs.rs::run_native`, `fs_roots.rs::run_namespaced`,
+`app_fs_windows.rs`, `windows_fs.rs::run_native`, `documents.rs`), rejects unsafe integers with
+`InvalidInput`, and refuses `length` past the `RESULT_BUDGET` byte ceiling
+(`READ_BYTES = 12,582,900` by default) upfront with `RESULT_LIMIT` without
+shortening. `read_range_parsed` checks `is_dir`/`is_file` and optional
+`expect` (`modifiedMs`, `size`) on the opened handle's metadata (returning
+`FILE_CHANGED` on mismatch), returns empty bytes for `length == 0` without
+reading or allocating, and reads with a bounded 64 KiB stack chunk loop using
+`checked_add` and `FileExt::read_at` (Unix) or `FileExt::seek_read` (Windows)
+with `Interrupted` retry.
+
+`stdlib/app_fs_unix.rs` handles `FsOp::ReadRange` in `run_below` (with Local
+patch 42's `EISDIR` parity) and `document`, and extracts its unit tests to
+`stdlib/app_fs_unix_tests.rs` to stay under the 1,500-line file cap.
+`stdlib/windows_fs.rs` handles `FsOp::ReadRange` in `perform` via
+`Directory::open_read` (in `stdlib/windows_directory.rs`), returning typed
+`(filesystem code EISDIR)` for both pinned roots and opened subdirectories, and
+`stdlib/app_fs_windows.rs` handles it in `document`. `stdlib/documents.rs` validates `FsOp::ReadRange` arguments and
+the byte limit before document lookup, adds `DocumentErrorKind::Changed`
+(`"document ECHANGED: {path}"`), and maps `ErrorKind::InvalidInput` to
+`DocumentErrorKind::InvalidPath` (`"document EINVAL: {path}"`) using constant
+messages only so physical selected paths never leak. `host_opcodes.rs`,
+`boundary_abi.rs` (with async dispatch split into `boundary_abi_async.rs` and
+tests in `boundary_abi_tests.rs`), `bindings/install.cc`, and
+`bindings/storage.d.ts` expose `storage.fs.readRange` on async opcode 138
+(130..=137 belong to `intl_datetime`), validating JS number arguments before
+formatting. `stdlib/fs_read_range_tests.rs`,
+`boundary_abi::tests::read_range_validates_js_numbers_before_formatting`,
+`data/host/src/tests/read_range.rs`, and `js/tests/it/read_range.rs` pin the
+path matrix and bounds. Replay on a refresh unless upstream adds
+`FsOp::ReadRange` with the same bounds, `EISDIR`, and `ECHANGED` behavior
+(expo/exact#3640).
+
+## Cached statement validation and borrowed parameters in `ibex2-sqlite`
+
+`ibex2-sqlite` previously ran an uncached `Batch::new` prepare (`validate`)
+before every `prepare_cached`, executed `PRAGMA schema_version` before (and
+often after) every `execute` regardless of statement kind, and cloned every
+`Text`/`Blob` parameter into a freshly allocated `Vec<SqlValue>`. Each
+`Session` now keeps a bounded map of trimmed validated single-statement SQL
+strings (`MAX_VALIDATED_SQL == STATEMENT_CACHE_CAPACITY == 64`), flushed
+together with `connection`'s prepared statement cache so both stay in 1:1
+correspondence. Embedded NUL bytes are rejected upfront. `execute()` skips
+`PRAGMA schema_version` only when compile-time authorization observed at least
+one pure DML/SELECT action and zero non-DML actions (so no-op DDL such as
+`DROP TABLE IF EXISTS` for a missing table stays marked schema-changing).
+Parameters bind directly via `ToSqlOutput::Borrowed`, `foreign_keys` is enabled
+via `SQLITE_DBCONFIG_ENABLE_FKEY`, and `PRAGMA schema_version` and
+`ForeignKeys::Check` statements prepare uncached so internal or check-mode
+pragmas never enter the statement cache.
+`tests::cached_validation_preserves_single_statement_schema_and_authorizer_rules`
+and `tests::noop_ddl_whitespace_variants_and_nul_bytes_stay_accurate` cover
+empty/comment/multi-statement rejection, no-op DDL, trimmed cache keys, NUL
+rejection, cache eviction, and authorizer enforcement. Replay on a refresh.
+
+## Local patch 64, Hermes release downloads come from `expo/ibex2`
+
+`crates/hermes-lean-sys/build_support.rs` sets `DEFAULT_RELEASE_BASE_URL` to
+`https://github.com/expo/ibex2/releases/download`. The `hermes-vanilla-*`
+releases live in `expo/ibex2`; upstream still names `expo/ibex`, which is now a
+different repository whose releases do not include them, so the download returns
+404. The pinned digests in `PINNED_BUNDLES` are unchanged, so the installer
+accepts the same archives. `HERMES_LEAN_SYS_MIRROR` still overrides the base.
+Replay on a refresh until upstream names `expo/ibex2`.

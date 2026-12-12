@@ -15,6 +15,7 @@ fn attach_native_module(plan: &mut exact_plan::Plan, source_name: &str) {
     let package = push_str(plan, "@fixture/pkg");
     let declared = push_str(plan, source_name);
     let empty = push_str(plan, "");
+    let substitute = push_str(plan, "{}");
     plan.modules.push(exact_plan::ModulesRow {
         source: exact_plan::SourcesId(index as u32),
         extension,
@@ -24,7 +25,7 @@ fn attach_native_module(plan: &mut exact_plan::Plan, source_name: &str) {
         live: false,
         request: empty,
         sync: empty,
-        substitute: empty,
+        substitute,
     });
 }
 

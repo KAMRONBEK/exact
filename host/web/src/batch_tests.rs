@@ -85,6 +85,7 @@ fn cases() -> Vec<(&'static str, String)> {
                 b.router(&exact_runner::RouterChange {
                     top: 5,
                     url: "/tag/\"x\"?q=1".into(),
+                    external: false,
                     fragment: "moves".into(),
                     scroll: true,
                     activation: 3,
@@ -99,6 +100,10 @@ fn cases() -> Vec<(&'static str, String)> {
                     pattern: String::new(),
                     params: vec![],
                     due: false,
+                    traversed: None,
+                    delivery: None,
+                    previous: None,
+                    launched: vec![],
                 })
             }),
         ),
@@ -108,6 +113,7 @@ fn cases() -> Vec<(&'static str, String)> {
                 b.router(&exact_runner::RouterChange {
                     top: 18_446_744_073_709_551_615,
                     url: "/".into(),
+                    external: false,
                     fragment: String::new(),
                     scroll: false,
                     activation: 0,
@@ -119,9 +125,18 @@ fn cases() -> Vec<(&'static str, String)> {
                     pattern: String::new(),
                     params: vec![],
                     due: false,
+                    traversed: Some(exact_route::Traversed {
+                        delivery: 4,
+                        top: 18_446_744_073_709_551_615,
+                        rebound: vec![(2, 9), (3, 18_446_744_073_709_551_615)],
+                    }),
+                    delivery: Some(4),
+                    previous: Some((22, "/a?q=1#top".into())),
+                    launched: vec![],
                 })
             }),
         ),
+        ("traversal", one(|b| b.traversal_ran(4))),
         ("collections", one(|b| b.collections("[{\"view\":1}]"))),
         ("refuse", one(|b| b.refuse(9, "no \"way\"\n"))),
         ("abort", one(|b| b.abort(7))),
@@ -354,7 +369,11 @@ const GOLDEN: &[(&str, &str)] = &[
     ),
     (
         "router-removed",
-        r#"{"ops":[{"op":"router","top":18446744073709551615,"url":"/","fragment":"","scroll":false,"activation":0,"removed":[1,22,333],"visits":[[18446744073709551615,"/"]],"roots":[18446744073709551615],"tab":"","chain":[["/",""]]}],"timers":false,"clock":0,"error":null}"#,
+        r#"{"ops":[{"op":"router","top":18446744073709551615,"url":"/","fragment":"","scroll":false,"activation":0,"removed":[1,22,333],"visits":[[18446744073709551615,"/"]],"previous":[22,"/a?q=1#top"],"roots":[18446744073709551615],"tab":"","chain":[["/",""]],"traversed":{"delivery":4,"top":18446744073709551615,"rebound":[[2,9],[3,18446744073709551615]]},"delivery":4}],"timers":false,"clock":0,"error":null}"#,
+    ),
+    (
+        "traversal",
+        r#"{"ops":[{"op":"traversal","delivery":4}],"timers":false,"clock":0,"error":null}"#,
     ),
     (
         "collections",
@@ -600,6 +619,45 @@ fn an_idle_timeout_crosses_and_refuses_bad_terms_on_the_wasm_host() {
     );
 }
 
+#[test]
+fn keepalive_crosses_and_refuses_invalid_terms_on_the_wasm_host() {
+    let stream = |r: Request| match exact_runner::Answer::stream(r) {
+        exact_runner::Answer::Later(r) => r,
+        _ => unreachable!(),
+    };
+    let mut exact_64k = Request::post_json("https://example.test/beacon", "");
+    exact_64k.body = vec![b'a'; exact_runner::MAX_KEEPALIVE_BYTES];
+    let ok = exact_64k.keepalive().timeout(5_000);
+    assert_eq!(crate::batch::request_refusal(&ok), None);
+    let text = one(|b| b.request(&request(1, ok, false)));
+    assert!(
+        text.contains(r#","timeoutMs":5000,"#) && text.contains(r#","keepalive":true,"#),
+        "{text}"
+    );
+    let mut over_64k = Request::post_json("https://example.test/beacon", "");
+    over_64k.body = vec![b'a'; exact_runner::MAX_KEEPALIVE_BYTES + 1];
+    for bad in [
+        over_64k.keepalive(),
+        stream(Request::get("https://example.test/events")).keepalive(),
+        Request::post_json("https://example.test/b", "")
+            .body_from("app:/a")
+            .keepalive(),
+        Request::get("https://example.test/b")
+            .body_to("app:/a")
+            .keepalive(),
+        Request::storage(b"{}".to_vec()).keepalive(),
+        Request::get("ftp://example.test/x").keepalive(),
+    ] {
+        let why = bad.keepalive_refusal().unwrap();
+        assert_eq!(crate::batch::request_refusal(&bad), Some(why));
+        let text = one(|b| b.request(&request(2, bad, false)));
+        assert!(
+            text.contains(r#""op":"refuse""#) && text.contains(why),
+            "{text}"
+        );
+    }
+}
+
 /// LLP 1016.000 D10 on the web page: an upload's op says so (the page sends
 /// it with XMLHttpRequest, http-body.js `upload`), and the batch refuses, in
 /// the words of the native hosts, an upload they refuse.
@@ -795,6 +853,78 @@ fn stream_open_is_marked_and_refused_where_the_native_hosts_refuse_it() {
             "{text}"
         );
     }
+}
+
+#[test]
+fn router_launched_entries_serialize_preserving_holes_tabs_and_fragments() {
+    let text = one(|b| {
+        b.router(&exact_runner::RouterChange {
+            top: 3,
+            url: "/b".into(),
+            external: false,
+            fragment: String::new(),
+            scroll: false,
+            activation: 0,
+            removed: vec![],
+            visits: vec![
+                (0, "/".into()),
+                (1, "/a".into()),
+                (2, "/more".into()),
+                (3, "/b".into()),
+            ],
+            roots: vec![0, 2],
+            tab: "home".into(),
+            chain: vec![destination("/", "home"), destination("/b", "home")],
+            pattern: String::new(),
+            params: vec![],
+            due: false,
+            traversed: None,
+            delivery: None,
+            previous: None,
+            launched: vec![
+                Some(exact_runner::LaunchedEntry {
+                    id: 0,
+                    url: "/".into(),
+                    tab: "home".into(),
+                    beneath: vec![],
+                    under: vec![],
+                }),
+                None,
+                Some(exact_runner::LaunchedEntry {
+                    id: 1,
+                    url: "/a".into(),
+                    tab: "home".into(),
+                    beneath: vec![0],
+                    under: vec!["/".into()],
+                }),
+                Some(exact_runner::LaunchedEntry {
+                    id: 1,
+                    url: "/a#notes".into(),
+                    tab: "home".into(),
+                    beneath: vec![0],
+                    under: vec!["/".into()],
+                }),
+                Some(exact_runner::LaunchedEntry {
+                    id: 2,
+                    url: "/more".into(),
+                    tab: "more".into(),
+                    beneath: vec![],
+                    under: vec![],
+                }),
+            ],
+        })
+    });
+    let batch: serde_json::Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(
+        batch["ops"][0]["launched"],
+        serde_json::json!([
+            { "id": 0, "url": "/", "tab": "home", "beneath": [], "under": [] },
+            null,
+            { "id": 1, "url": "/a", "tab": "home", "beneath": [0], "under": ["/"] },
+            { "id": 1, "url": "/a#notes", "tab": "home", "beneath": [0], "under": ["/"] },
+            { "id": 2, "url": "/more", "tab": "more", "beneath": [], "under": [] }
+        ])
+    );
 }
 
 fn destination(url: &str, tab: &str) -> exact_route::Destination {

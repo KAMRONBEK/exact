@@ -52,6 +52,7 @@ impl<D: DataSource> Presenter<D> {
     /// Whether anything changed.
     pub fn poll_images(&mut self) -> bool {
         self.images.paint_with(self.brush.text.clone());
+        self.images.set_max_part_side(self.brush.max_image_side());
         let reports = self.images.poll();
         // A picture's time to ask again for a failed download has come: the
         // next paint's sync asks (`Images::sync_visible`).
@@ -95,7 +96,7 @@ impl<D: DataSource> Presenter<D> {
             }) && self.images.assignment(event.id) == Some(event.assignment);
             // Its `load`, or its `error` with the reason (as Apple sends it).
             let (kind, sent) = match event.error {
-                None => (EventKind::Load, Event::Load),
+                None => (EventKind::Load, Event::Load(None)),
                 Some(message) => (EventKind::Error, Event::Media(EventKind::Error, message)),
             };
             if !same || !(self.host.runner().handlers_of(event.id)).contains(&kind) {
@@ -111,12 +112,41 @@ impl<D: DataSource> Presenter<D> {
         loads
     }
 
-    /// Milliseconds until the pictures owe a turn: at once while a `load`
-    /// waits to be sent (a picture from the cache lands in a paint's sync,
-    /// with no decode to wake the loop), else when a picture on screen asks
-    /// again for a failed download.
+    fn has_image_load_handler(&self, event: &crate::image::LoadEvent) -> bool {
+        let kind = if event.error.is_none() {
+            EventKind::Load
+        } else {
+            EventKind::Error
+        };
+        self.host.runner().handlers_of(event.id).contains(&kind)
+    }
+
+    fn prune_unhandled_load_events(&mut self) {
+        if self.images.load_events.is_empty() {
+            return;
+        }
+        let runner = self.host.runner();
+        self.images.load_events.retain(|e| {
+            let kind = if e.error.is_none() {
+                EventKind::Load
+            } else {
+                EventKind::Error
+            };
+            runner.handlers_of(e.id).contains(&kind)
+        });
+    }
+
+    /// Milliseconds until the pictures owe a turn: at once while a handled
+    /// `load`/`error` waits to be sent (a picture from the cache lands in a
+    /// paint's sync, with no decode to wake the loop), else when a picture on
+    /// screen asks again for a failed download.
     pub(crate) fn image_turn_due_in_ms(&self) -> Option<f64> {
-        if !self.images.load_events.is_empty() {
+        if self
+            .images
+            .load_events
+            .iter()
+            .any(|e| self.has_image_load_handler(e))
+        {
             return Some(0.0);
         }
         self.images.retry_due_in().map(|d| d.as_secs_f64() * 1000.0)
@@ -172,22 +202,25 @@ impl<D: DataSource> Presenter<D> {
         // A poster's picture is no natural size, but it paints (LLP 1042.001 D5).
         let posters = !self.images.posters_changed.is_empty();
         if posters {
-            self.dirty = true;
+            self.picture_dirty = true;
             self.image_paint_pending = true;
         }
         let any = !reports.is_empty();
         if any {
-            if let Some(e) = self.host.set_intrinsics(reports) {
+            let (err, layout_changed) = self.host.set_intrinsics_changed(reports);
+            if let Some(e) = err {
                 eprintln!("exact: {e}");
             }
-        }
-        if any {
-            self.dirty = true;
             self.image_paint_pending = true;
-            self.clamp_scroll();
-            self.queue_collections();
-            if let Some(error) = self.refresh_transform_geometry() {
-                self.host.log(error);
+            if layout_changed {
+                self.dirty = true;
+                self.clamp_scroll();
+                self.queue_collections();
+                if let Some(error) = self.refresh_transform_geometry() {
+                    self.host.log(error);
+                }
+            } else {
+                self.picture_dirty = true;
             }
         }
         // After the sizes.
@@ -195,8 +228,8 @@ impl<D: DataSource> Presenter<D> {
         any || loads || posters
     }
 
-    /// Read-only geometry walk + ready-pixel acceptance + bounded 4 ms
-    /// reveal wait before a non-geometry frame paints (LLP 1145 D6).
+    /// Before a non-geometry frame paints, the pictures it shows take the
+    /// results ready for them, found by a read-only geometry walk (LLP 1145 D6).
     pub(crate) fn reveal_before_frame_paint(
         &mut self,
         override_scroll: Option<&BTreeMap<ViewId, (f32, f32)>>,
@@ -204,15 +237,20 @@ impl<D: DataSource> Presenter<D> {
         shows: &[ViewId],
         roots: &[ViewId],
     ) -> Vec<crate::image::Report> {
-        if let Some(cause) = self.host.reveal_cause.take() {
-            self.images.begin_reveal(cause);
+        let epoch = self.host.kernel().epoch();
+        if !self.dirty
+            && !self.images.has_parts()
+            && self.images.order.as_ref().is_some_and(|(e, _)| *e == epoch)
+        {
+            self.brush.set_part_ancestors(Default::default());
+            let reports = self.images.accept_ready_without_walk(self.brush.scale);
+            self.prune_unhandled_load_events();
+            return reports;
         }
         let walk = {
             let host = &self.host;
-            let hidden = |id: ViewId| match shows.is_empty() {
-                true => host.route_visibility(id).0,
-                false => host.route_hidden_but(id, shows),
-            };
+            let memo = std::cell::RefCell::new(crate::navigation::HiddenMemo::default());
+            let hidden = |id: ViewId| host.route_hidden_memo(id, shows, &mut memo.borrow_mut());
             let presented = |id: ViewId| host.presented(id);
             let clips = |id: ViewId| host.presented_clip(id);
             let scroll = override_scroll.unwrap_or(&self.scroll);
@@ -228,21 +266,15 @@ impl<D: DataSource> Presenter<D> {
             };
             crate::paint::reveal_walk::walk(&self.brush, &scene)
         };
-        let scrolling =
-            self.reader_dragging() || self.has_active_scroll_end() || self.has_active_wheel_snap();
-        let stage_moving = self.stage_moving();
-        let keep_open = self.collection.pending();
-        let (reports, journal) = self.images.prepare_reveal_before_paint(
-            self.host.kernel(),
-            &walk,
-            self.brush.scale,
-            scrolling,
-            stage_moving,
-            keep_open,
-        );
-        for note in journal {
-            self.host.log(note);
-        }
+        let reports =
+            self.images
+                .prepare_reveal_before_paint(self.host.kernel(), &walk, self.brush.scale);
+        (self.images).show_parts(self.host.kernel(), &walk, self.viewport, |id| {
+            drawn_off_box(&self.host, &self.zooms, &self.brush, id)
+        });
+        let ancestors = self.images.part_ancestors(self.host.kernel());
+        self.brush.set_part_ancestors(ancestors);
+        self.prune_unhandled_load_events();
         reports
     }
 
@@ -303,10 +335,8 @@ impl<D: DataSource> Presenter<D> {
         // out) keeps its pictures, as the painter draws it (`stage_shows`).
         let shows = self.stage_shows();
         let host = &self.host;
-        let hidden = |id: ViewId| match shows.is_empty() {
-            true => host.route_visibility(id).0,
-            false => host.route_hidden_but(id, &shows),
-        };
+        let memo = std::cell::RefCell::new(crate::navigation::HiddenMemo::default());
+        let hidden = |id: ViewId| host.route_hidden_memo(id, &shows, &mut memo.borrow_mut());
         let boxes = |id: &ViewId| {
             let index = index.get_or_init(|| {
                 let mut index = std::collections::HashMap::new();
@@ -358,14 +388,20 @@ impl<D: DataSource> Presenter<D> {
         let viewport = self.viewport;
         self.images.screen = (viewport.0 * self.brush.scale, viewport.1 * self.brush.scale);
         self.images.paint_with(self.brush.text.clone());
+        self.images.set_max_part_side(self.brush.max_image_side());
         // Where its painted box is in the viewport: None for a picture with no
         // painted box (not painted yet, or under `display: none`).
         let boot_visible_only = self.images.boot_visible_only;
         let status_sizes = self.images.status_sizes.clone();
         let bar_sizes = self.images.bar_sizes.clone();
         let has_picture_zoom = self.zooms.has_picture_zoom();
-        let placed = |id: ViewId| -> crate::image::order::Placement {
-            use crate::image::order::{score_rect, Placement, RANK_UNPLACED};
+        let boxes_stale = if self.display.attached() && !self.display.submitting() {
+            !self.display.boxes_current(epoch, viewport)
+        } else {
+            self.brush.paint_epoch != Some(epoch) || self.brush.viewport != viewport
+        };
+        let placed = |id: ViewId, was_visible: bool| -> crate::image::order::Placement {
+            use crate::image::order::{score_rect, Placement, Shown, RANK_UNPLACED};
             if status_sizes.get(&id).is_some_and(|&s| s > 0)
                 || bar_sizes.get(&id).is_some_and(|&(s, _)| s > 0)
             {
@@ -374,6 +410,7 @@ impl<D: DataSource> Presenter<D> {
                     on_screen: true,
                     rank: 1,
                     zoom: 1.,
+                    shown: Shown::None,
                 };
             }
             let zoom = if has_picture_zoom {
@@ -388,6 +425,7 @@ impl<D: DataSource> Presenter<D> {
                     on_screen: false,
                     rank: RANK_UNPLACED,
                     zoom,
+                    shown: Shown::None,
                 };
             }
             let Some((i, b)) = boxes(&id) else {
@@ -398,6 +436,7 @@ impl<D: DataSource> Presenter<D> {
                             on_screen: false,
                             rank: RANK_UNPLACED,
                             zoom,
+                            shown: Shown::None,
                         },
                         |n| {
                             let f = n.frame;
@@ -412,15 +451,25 @@ impl<D: DataSource> Presenter<D> {
                                 on_screen,
                                 rank,
                                 zoom,
+                                shown: Shown::None,
                             }
                         },
                     );
                 }
+                let shown = if boxes_stale
+                    && zoom == 1.
+                    && !drawn_off_box(host, &self.zooms, &self.brush, id)
+                {
+                    Shown::Stale
+                } else {
+                    Shown::None
+                };
                 return Placement {
                     visible: true,
                     on_screen: false,
                     rank: RANK_UNPLACED,
                     zoom,
+                    shown,
                 };
             };
             let (mut x, mut y, w, h) = b.rect;
@@ -444,8 +493,40 @@ impl<D: DataSource> Presenter<D> {
             }
             let travel = travel_for(id, i);
             let (on_screen, rank) = score_rect((x, y, w, h), clip, viewport, travel);
+            // What of it shows, which a part of it is decoded for
+            // (`image::parts`): of a box drawn where it was painted, and drawn
+            // at all (not under `visibility: hidden` or `opacity: 0`). When
+            // the painted boxes are from before a commit or resize, keep any
+            // held part until the paint walk checks coverage.
+            let shown = if zoom != 1. {
+                Shown::None
+            } else if boxes_stale {
+                if drawn_off_box(host, &self.zooms, &self.brush, id) {
+                    Shown::None
+                } else {
+                    Shown::Stale
+                }
+            } else if !b.visible || !b.on_pixel_grid() {
+                Shown::None
+            } else {
+                host.kernel()
+                    .node(id)
+                    .and_then(|n| {
+                        crate::image::order::shown_part(
+                            (x, y, w, h),
+                            clip,
+                            viewport,
+                            (n.frame.width, n.frame.height),
+                            zoom,
+                        )
+                    })
+                    .filter(|_| !drawn_off_box(host, &self.zooms, &self.brush, id))
+                    .map_or(Shown::None, Shown::Box)
+            };
             let visible = if initial_mounts || *AT_MOUNT {
                 true
+            } else if boxes_stale {
+                on_screen || was_visible
             } else {
                 on_screen
             };
@@ -454,6 +535,7 @@ impl<D: DataSource> Presenter<D> {
                 on_screen,
                 rank,
                 zoom,
+                shown,
             }
         };
         let reports = (self.images).sync_placed(host.kernel(), &live, self.brush.scale, &placed);
@@ -465,17 +547,76 @@ impl<D: DataSource> Presenter<D> {
         self.images.order = Some((order_epoch, live));
         let mut reports = reports;
         reports.extend(self.pictures_out());
-        let painted = !reports.is_empty() || !self.images.posters_changed.is_empty();
-        self.dirty |= painted;
-        self.image_paint_pending |= painted;
+        self.prune_unhandled_load_events();
+        let posters = !self.images.posters_changed.is_empty();
         self.images.settled = self.images.settled_at(epoch, reports.is_empty());
         if reports.is_empty() {
+            if posters {
+                self.picture_dirty = true;
+                self.image_paint_pending = true;
+            }
             return None;
         }
-        self.host.set_intrinsics(reports)
+        let (err, moved) = self.host.set_intrinsics_changed(reports);
+        self.image_paint_pending = true;
+        if moved {
+            self.dirty = true;
+        } else {
+            self.picture_dirty = true;
+        }
+        err
+    }
+
+    /// After a deferred display frame is acknowledged, refresh placement if any
+    /// part view was marked stale while its boxes were pending and schedule
+    /// paint if a deferred crop was promoted or a drawn part released.
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "android", test))]
+    pub(super) fn recheck_stale_parts(&mut self) {
+        if !self.images.has_stale_parts() {
+            return;
+        }
+        let epoch = self.host.kernel().epoch();
+        if !self.display.boxes_current(epoch, self.viewport) {
+            return;
+        }
+        if let Some(error) = self.sync_images() {
+            self.host.log(error);
+        }
     }
 }
 
 #[cfg(test)]
 #[path = "images_tests.rs"]
 mod tests;
+
+/// Whether a node's picture is drawn off the box the walk found for it (or not
+/// drawn at all): a filter above it reads past that box, a transform the reader
+/// plays (`host::lower`) or a zoom moves it, a content region's picture keeps
+/// it to replay where its scroll moves (`paint::region`), an active drag ghost
+/// paints it outside its list clip (`paint::lift`), a shared element's drawing
+/// flies apart from its clips (`paint::shared`), or a playing video hides its
+/// poster (`Painter::poster_hidden`).
+fn drawn_off_box<D: DataSource>(
+    host: &crate::host::Host<D>,
+    zooms: &super::zoom::Zooms,
+    brush: &crate::paint::Painter,
+    id: ViewId,
+) -> bool {
+    let moved = crate::host::lower::LOWER_TRANSFORM | crate::host::lower::LOWER_DRAG_TRANSFORM;
+    let region = host.content_region().map(|r| r.binding().content);
+    let ghost = brush.lift.ghost.map(|g| g.wrapper);
+    let k = host.kernel();
+    if k.node(id).is_some_and(|n| brush.poster_hidden(&n)) {
+        return true;
+    }
+    // Bounded by the tree's depth.
+    std::iter::successors(k.node(id), |n| k.node(n.parent?)).any(|n| {
+        !n.style.filter.is_none()
+            || host.presented_filter(n.id).is_some()
+            || host.layer_mask(n.key) & moved != 0
+            || zooms.zoomable(n.id, n.key)
+            || Some(n.key) == region
+            || Some(n.key) == ghost
+            || (n.props.str(PropId::SharedElement)).is_some_and(|name| !name.is_empty())
+    })
+}

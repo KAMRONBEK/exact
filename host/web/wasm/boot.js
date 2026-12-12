@@ -1,12 +1,26 @@
-import { host, loadAfterPaint, localAssetURL, agentMode, launchURL, now, collections, followOffset, readOut, root, log, pageNative, loadPageNative, pieces, mutate, REPLACE_SETTLE_MS, waiting, encoder, writeIn, loadStage, focus, ask, presence, arrange, motion, views, retiredViews, followedScrolls, followScroll, pendingScrolls, lists, messageFrames, messageViews, controllers, forgettable, inflight, heldAsks, pageFacts, loadGpuIfNeeded, moduleCall, rustImports, dataImports, t0, agentKeepsStore, decoder, assetNamespace, documentsGlue, AGENT_ADMITTED, httpHelpers, track } from "../glue.js";
+import { host, loadAfterPaint, localAssetURL, agentMode, launchURL, now, collections, followOffset, readOut, root, log, pageNative, loadPageNative, pieces, mutate, REPLACE_SETTLE_MS, replacementWaiting, encoder, writeIn, loadStage, focus, ask, presence, arrange, motion, views, retiredViews, followedScrolls, followScroll, pendingScrolls, lists, messageFrames, messageViews, controllers, forgettable, inflight, heldAsks, pageFacts, pageGeometry, loadGpuIfNeeded, moduleCall, rustImports, dataImports, t0, agentKeepsStore, pendingStore, decoder, assetNamespace, documentsGlue, AGENT_ADMITTED, httpHelpers, track } from "../glue.js";
 import { send, applyBatch, settleGeometry } from "./commit.js";
 import { navigation, shortcutKeyboard, launchLocation, launchVisits, reportTime, reportPlace, preferences, updateCode, orientationCode, anyInputCode, foldBits, appRootFontSize, releaseAssets, afterPaint, grantOrigins, modalLayers, inertAncestor, editMenu } from "../navigation.js";
-import { setInputReady } from "./input.js";
-import { WINDOW_STATE } from "../navigation/store.js";
+import { setInputReady, within } from "./input.js";
+import { pageEntries, statePrefix, storeName, wellFormed } from "../navigation/store.js";
 import { startClock } from "./flow.js";
 import { forgetList } from "./views.js";
 import { engagement } from "../engagement.js";
 import { loadOnce } from '../load-once.js';
+
+/** Plain `secret.keep` grant names baked into `compat.inputs.grantCeiling` (excluding presence-locked names). */
+export function plainSecretGrants(ceiling) {
+  const plain = new Set(), presence = new Set();
+  for (const raw of String(ceiling ?? "").split("\n")) {
+    const line = raw.trim();
+    if (!line || line.startsWith("#")) continue;
+    let words = line.split(/\s+/);
+    if (words[0] === "development") words = words.slice(1);
+    if (words[0] === "secret.keep" && words.length >= 2) (words.length === 2 ? plain : presence).add(words[1]);
+  }
+  for (const name of presence) plain.delete(name);
+  return [...plain];
+}
 
 // A trap leaves the module as it stopped (a Rust borrow held, a batch half
 // applied), so every later call traps again. The first one stops the page's
@@ -150,6 +164,7 @@ function commitFonts(faces) {
 }
 function activateData() {
   const batch = JSON.parse(readOut(host.wasm.exact_data_ready()));
+  replacements.changed();
   if (batch.error) {
     throw new Error(batch.error);
   }
@@ -165,6 +180,7 @@ function activateData() {
     collections.dataReady();
     root.dataset.moduleReady = "true";
     inputOpen();
+    if (host.pendingMenuKeys?.length && host.inputHandlers) host.inputHandlers.replayMenuKeys?.(host.pendingMenuKeys.splice(0));
     if (pageNative) {
       loadPageNative().then((native) => native.drain()).catch((error) => log(`native: ${error}`));
     }
@@ -245,6 +261,21 @@ export function reportColors() {
   probe.remove();
   host.wasm.exact_report_colors(writeIn(JSON.stringify(colors)));
 }
+// The page's first runner restores granted secrets and persisted states before the baked frame (LLP 1018 D6,
+// LLP 1116 D5), read with no task before its boot, so a peer's write or `forget` while the plan loaded is in it; a
+// replacement carries its runner's store. Called before the boot's input is written: this writes the input buffer.
+function restoreStore() {
+  if (host.incarnation || !agentKeepsStore) return;
+  const areas = [false, true].flatMap((windowScoped) => {
+    try {
+      return pageEntries(windowScoped);
+    } catch (e) {
+      console.warn(windowScoped ? "exact: window state" : "exact: store", String(e));
+      return [];
+    }
+  });
+  if (host.wasm.exact_store(writeIn(JSON.stringify(areas)))) console.warn("exact: store", "the runner could not read the page's snapshot");
+}
 async function bootNow(bytes, assets = host.devAssets, current = () => true, module = null, fresh = false, ticket) {
   const t = performance.now(), request = host.bootAttempt;
   // Decode and load private font faces while the live page keeps running.
@@ -271,7 +302,7 @@ async function bootNow(bytes, assets = host.devAssets, current = () => true, mod
   // asks again for what it has not settled (LLP 1029.000.002 D9, LLP 1007 §6).
   let left = [], timed = false, letGo = false;
   const requests = module && (() => {
-    if (letGo || !waiting().length && !host.wasm.exact_requests_pending()) return null;
+    if (letGo || !replacementWaiting().length && !(host.wasm.exact_holds_replacement?.() ?? host.wasm.exact_requests_pending())) return null;
     if (module.letGo && !timed) {
       timed = true;
       setTimeout(() => { letGo = true; replacements.changed(); }, REPLACE_SETTLE_MS);
@@ -310,6 +341,7 @@ async function bootNow(bytes, assets = host.devAssets, current = () => true, mod
   reportColors();
   let len, bootedFullscreen;
   host.wasm.exact_live_clock?.(agentMode ? 0 : 1);
+  host.wasm.exact_set_page_protocol?.(globalThis.location?.protocol === "https:" ? 2 : globalThis.location?.protocol === "http:" ? 1 : 0);
   // The page's clock owns time, the agent's when it drives (the timers RFC, D1); kept for every boot.
   if (module) {
     const id = module.rust ?? new TextEncoder().encode(JSON.stringify(module.realm.id));
@@ -320,11 +352,12 @@ async function bootNow(bytes, assets = host.devAssets, current = () => true, mod
     ptr = host.wasm.exact_in(payload.length);
     new Uint8Array(host.memory.buffer, ptr, payload.length).set(payload);
     if (module.letGo) {
-      left = waiting();
+      left = replacementWaiting();
     }
     // what this swap lets go, read at the swap: the stage load above yields
     len = host.wasm.exact_boot_module(plan.length, module.receipt.length, id.length, module.letGo ? 1 : 0);
   } else if (bytes) {
+    restoreStore();
     ptr = host.wasm.exact_in(bytes.length + launch.length);
     const payload = new Uint8Array(host.memory.buffer, ptr, bytes.length + launch.length);
     payload.set(bytes);
@@ -342,6 +375,7 @@ async function bootNow(bytes, assets = host.devAssets, current = () => true, mod
         : host.page.checkpoint;
       host.wasm.exact_checkpoint(writeIn(checkpoint));
     }
+    restoreStore();
     ptr = host.wasm.exact_in(launch.length);
     // a drive's clock starts at zero (page.rs)
     new Uint8Array(host.memory.buffer, ptr, launch.length).set(launch);
@@ -438,6 +472,7 @@ async function bootNow(bytes, assets = host.devAssets, current = () => true, mod
     el.exactResize?.();
     el.exactIntersect?.();
     el.exactPanRetire?.();
+    el.exactComposeClear?.();
   }
   if (HAS_PACKAGE_VIEWS) {
     host.packageViews?.dispose();
@@ -499,10 +534,15 @@ async function bootNow(bytes, assets = host.devAssets, current = () => true, mod
   }
   appRootFontSize("medium");
   if (host.wasm.exact_set_root_font_size) {
-    applyBatch(JSON.parse(readOut(host.wasm.exact_set_root_font_size(pageFacts.rootFontSize()))));
+    host.toldRoot = pageFacts.rootFontSize();
+    applyBatch(JSON.parse(readOut(host.wasm.exact_set_root_font_size(host.toldRoot))));
   }
   if (host.wasm.exact_set_display_scale) {
     applyBatch(JSON.parse(readOut(host.wasm.exact_set_display_scale(pageFacts.displayScale()))));
+  }
+  // Deliver document insets, segments, and active keyboard overlap to the newly booted runner (LLP 1039 D9)
+  if (host.wasm.exact_set_viewport_geometry && document.body) {
+    applyBatch(JSON.parse(readOut(host.wasm.exact_set_viewport_geometry(writeIn(pageGeometry())))));
   }
   // a new runner holds no app size (LLP 1069.000 D3), and is told the display's scale, which a hairline is one device pixel of (LLP 1115.000 D10.3)
   globalThis.exact?.gpu?.finishRestart();
@@ -536,6 +576,7 @@ export async function main() {
       views,
       log,
       early: host.page.early,
+      within,
       dispatch: (id, kind = 0, value = "", event = null) => {
         const outer = host.keyEvent;
         host.keyEvent = event;
@@ -652,33 +693,29 @@ export async function main() {
   } : null;
   setInputReady(false);
   // Every data executor activates after the baked first pixel.
-  // Restore granted secrets and persisted states before the baked frame (LLP 1018 D6, LLP 1116 D5).
   if (agentKeepsStore) {
-    if (agentMode) globalThis.__exactSeedStored?.("exact.state.", "exact.secret.");
-    const kept = [];
-    try {
-      for (let i = 0; i < localStorage.length; i++) {
-        const key = localStorage.key(i);
-        if (key?.startsWith("exact.secret.") && !key.slice("exact.secret.".length).startsWith(WINDOW_STATE)) {
-          kept.push(key.slice("exact.secret.".length), localStorage.getItem(key) ?? "");
-        } else if (key?.startsWith("exact.state.") && !key.startsWith(WINDOW_STATE)) {
-          kept.push(key, localStorage.getItem(key) ?? "");
-        }
+    if (agentMode) globalThis.__exactSeedStored?.(statePrefix(), "exact.secret.", plainSecretGrants(globalThis.exact.compat?.inputs?.grantCeiling));
+    // Another tab's write or `forget`, or another frame's in this tab's `sessionStorage` (LLP 1018 D2): the area as it
+    // is now, not the event's value, so two tabs that write at once end on the value the store holds, and the key the
+    // event names, whose slot takes the store's value even when it looks unchanged. Before the first boot there is
+    // nothing to tell: that boot reads the store (`bootNow`).
+    addEventListener("storage", (e) => {
+      if (!host.incarnation || host.trapped) return;
+      let entries, windowScoped, named = null;
+      try {
+        windowScoped = e.storageArea === sessionStorage ? true : e.storageArea === localStorage ? false : null;
+        if (windowScoped == null) return;
+        named = e.key == null ? null : storeName(e.key, windowScoped);
+        if (e.key != null && named == null) return;
+        pendingStore.heard(named, windowScoped);
+        entries = pageEntries(windowScoped, pendingStore.owed(windowScoped));
+      } catch (error) {
+        console.warn("exact: store", String(error));
+        return;
       }
-    } catch (e) {
-      console.warn("exact: store", String(e));
-    }
-    try {
-      for (let i = 0; i < sessionStorage.length; i++) {
-        const key = sessionStorage.key(i);
-        if (key?.startsWith(WINDOW_STATE)) kept.push(key, sessionStorage.getItem(key) ?? "");
-      }
-    } catch (e) {
-      console.warn("exact: window state", String(e));
-    }
-    if (kept.length) {
-      host.wasm.exact_store(writeIn(kept.join("\0")));
-    }
+      const change = JSON.stringify([named && wellFormed(named), entries]);
+      send(host.wasm.exact_store_changed(writeIn(change), windowScoped ? 1 : 0));
+    });
   }
   const first = await globalThis.exact.devFirst?.();
   // A data module's realm: beside the boot on a served document, whose first
@@ -772,6 +809,13 @@ export async function main() {
         documents: () => documentsGlue()
       });
       if (host.hasDropTarget) host.inputHandlers.guardDrop?.(root.ownerDocument ?? globalThis.document);
+      const replayMenu = items => {
+        if (!items?.length) return;
+        if (host.inputReady && host.inputHandlers) host.inputHandlers.replayMenuKeys?.(items);
+        else (host.pendingMenuKeys ??= []).push(...items);
+      };
+      replayMenu(globalThis.exact.menuKeys?.(replayMenu) ?? []);
+      if (host.pendingMenuKeys?.length && host.inputReady) host.inputHandlers.replayMenuKeys?.(host.pendingMenuKeys.splice(0));
     }).then(() => host.inputHandlers.arrive()).catch(console.error);
     // the stack as it stands, for the focus to follow (LLP 1115.000 D4.2)
     try {

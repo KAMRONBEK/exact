@@ -225,7 +225,7 @@ theorem map_state {records : List String} {s : Subst} {c : CComponent}
     (hacts : acts.map (·.1) = c.actions.map (·.name)) (hdv : ∀ p ∈ derives, p.1 ∈ c.derives.map (·.name))
     {st : StateDecl} (hst : st ∈ c.states) :
     (withDerives records (valueNames c) (insertAll m acts) derives).get st.name =
-      .some (.name (lifted st.name n)) := by
+      .some (.name (Expand.lifted st.name n)) := by
   simp only [baseMap, bind, Except.bind] at hm
   split at hm
   · cases hm
@@ -253,10 +253,10 @@ theorem map_state {records : List String} {s : Subst} {c : CComponent}
           simp only [List.mem_map] at hp; obtain ⟨r, hr, rfl⟩ := hp
           simp only at hpk
           exact hd.sr _ hsn (hpk ▸ List.mem_map_of_mem (List.mem_filter.mp hr).1))]
-      have hstates : ((c.states.map fun st => (st.name, Expr.var (lifted st.name n))).map (·.1)).Nodup := by
+      have hstates : ((c.states.map fun st => (st.name, Expr.var (Expand.lifted st.name n))).map (·.1)).Nodup := by
         simp only [List.map_map]
         exact hd.states
-      rw [get?_insertAll_mem _ _ hstates (List.mem_map_of_mem (f := fun st => (st.name, Expr.var (lifted st.name n))) hst)]
+      rw [get?_insertAll_mem _ _ hstates (List.mem_map_of_mem (f := fun st => (st.name, Expr.var (Expand.lifted st.name n))) hst)]
       rfl
 
 open CompSem ExpandInstance
@@ -303,7 +303,7 @@ theorem use_state {records : List String} {s : Subst} {c : CComponent}
     {ce : CEnv} {cname : String} {id : InstId} {binds : List (String × Expr × Frame × Locals)}
     (hC : ce.comp cname = .ok c) {fe : Env} {Lf : Locals}
     (hslot : ∀ v, (∃ sl, ce.store.find id = .some sl ∧ lookup st.name sl = .some v) ↔
-      ExpandSubst.Res fe Lf (lifted st.name n) v) :
+      ExpandSubst.Res fe Lf (Expand.lifted st.name n) v) :
     ∀ v, (∃ k, cvar k ce cname id binds st.name = .ok v) ↔
       Reads fe Lf (withDerives records (valueNames c) (insertAll m acts) derives) st.name v := by
   have hsn : st.name ∈ c.states.map (·.name) := List.mem_map_of_mem hst

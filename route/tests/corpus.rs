@@ -404,6 +404,69 @@ fn law_go_to_the_top_is_unchanged() {
         assert_eq!(success(go(t, r.clone(), &top(r).unwrap().location())), *r);
     });
 }
+/// `follow` is `go` wherever `go` does not pop: a location beneath the top
+/// adds a visit, or selects another tab whose top it is, and leaves the
+/// selected stack's visits as they were (LLP 1115.000 D4.3).
+#[test]
+fn follow_is_go_without_the_pop() {
+    let c = corpus();
+    for sequence in &c.sequences {
+        let t = &c.tables[&sequence.table];
+        for r in sequence.steps.iter().map(|step| &step.expected) {
+            for url in &c.law_locations[&sequence.table] {
+                let (followed, refusal) = follow(t, r.clone(), url);
+                let below = stack(r).split_last().map_or(&[][..], |(_, below)| below);
+                let beneath = below.iter().any(|e| e.url == canonical(url))
+                    && top(r).is_some_and(|e| e.url != canonical(url));
+                if !beneath {
+                    assert_eq!((followed, refusal), go(t, r.clone(), url), "{url} on {r:?}");
+                    continue;
+                }
+                assert_eq!(refusal, None, "{url} on {r:?}");
+                let other = r.tabs.iter().find(|tab| {
+                    tab.name != r.tab && tab.stack.last().is_some_and(|e| e.url == canonical(url))
+                });
+                match other {
+                    Some(tab) => {
+                        assert_eq!(followed.tab, tab.name, "{url} on {r:?}");
+                        let kept = |v: &Router| v.tabs.iter().find(|t| t.name == r.tab).cloned();
+                        assert_eq!(kept(&followed), kept(r), "{url} on {r:?}");
+                    }
+                    None => {
+                        assert_eq!(followed, success(push(t, r.clone(), url)), "{url} on {r:?}")
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_followed_link_to_a_visit_beneath_adds_one_where_go_returns() {
+    let t = &corpus().tables["plain"];
+    let mut r = success(Router::launch(t, "/"));
+    for url in ["/item/7", "/item/7/edit"] {
+        r = success(push(t, r, url));
+    }
+    let returned = success(go(t, r.clone(), "/"));
+    assert_eq!(
+        stack(&returned).iter().map(|e| e.id).collect::<Vec<_>>(),
+        [stack(&r)[0].id]
+    );
+    let followed = success(follow(t, r.clone(), "/item/7"));
+    let urls = stack(&followed)
+        .iter()
+        .map(|e| e.url.as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(urls, ["/", "/item/7", "/item/7/edit", "/item/7"]);
+    assert_eq!(top(&followed).unwrap().id, r.next);
+    // The top's own location stays, a new fragment riding on it, as `go`'s does
+    assert_eq!(success(follow(t, r.clone(), "/item/7/edit")), r);
+    assert_eq!(
+        success(follow(t, r.clone(), "/item/7/edit#notes")),
+        success(go(t, r, "/item/7/edit#notes"))
+    );
+}
 #[test]
 fn law_a_fragment_only_change_is_the_same_visit() {
     // @ref LLP 1153 D5 — identity is the path and query; the fragment rides.
@@ -1144,4 +1207,164 @@ fn external_route_policy_checks_admit_redirect_and_refuse() {
     let mut bad_none = table.clone();
     bad_none.routes[3].external_fallback = Some(4);
     assert!(bad_none.check().is_err());
+}
+
+/// The traversal a history entry for `visit` delivers from the top of `r`:
+/// `beneath` from `r`'s own stack in `tab` when it holds the visit, else as
+/// given.
+fn traversal(r: &Router, visit: u64, location: &str, tab: &str) -> Traversal {
+    let stack = &r.tabs.iter().find(|t| t.name == tab).unwrap().stack;
+    let at = stack
+        .iter()
+        .position(|e| e.id == visit)
+        .unwrap_or(stack.len());
+    Traversal {
+        delivery: 7,
+        source: top(r).unwrap().id,
+        visit: Some(visit),
+        tab: tab.to_owned(),
+        location: location.to_owned(),
+        beneath: stack[..at]
+            .iter()
+            .map(|e| (e.id, Some(e.url.clone())))
+            .collect(),
+    }
+}
+
+fn visits(r: &Router) -> Vec<(u64, &str, &str)> {
+    stack(r)
+        .iter()
+        .map(|e| (e.id, e.url.as_str(), e.fragment.as_str()))
+        .collect()
+}
+
+/// LLP 1038 §3, a traversal's `go`: with one location twice on the stack, a
+/// Back to the first returns to it, where `go` alone returns to the nearest.
+#[test]
+fn a_traversal_returns_to_the_stamped_visit_not_the_nearest_with_its_location() {
+    let table = &corpus().tables["interview"];
+    let mut r = success(Router::launch(table, "/"));
+    for location in ["/post/1#notes", "/notifications", "/post/1", "/people/7"] {
+        r = success(push(table, r, location));
+    }
+    let [home, first, _, second, _] = stack(&r).iter().map(|e| e.id).collect::<Vec<_>>()[..] else {
+        panic!("five visits")
+    };
+    let t = traversal(&r, first, "/post/1#notes", "home");
+    assert_eq!(
+        top(&success(go(table, r.clone(), "/post/1"))).unwrap().id,
+        second
+    );
+    // The entry's fragment is the visit's, whether the location says it or not
+    for location in ["/post/1", "/post/1#notes"] {
+        let (returned, traversed) = traverse(table, &r, &t, location).unwrap();
+        assert_eq!(
+            visits(&returned),
+            [(home, "/", ""), (first, "/post/1", "notes")]
+        );
+        assert_eq!(
+            traversed,
+            Traversed {
+                delivery: 7,
+                top: first,
+                rebound: vec![]
+            }
+        );
+    }
+    // An entry with no fragment clears the visit's
+    let plain = Traversal {
+        location: "/post/1".into(),
+        ..t.clone()
+    };
+    let (returned, _) = traverse(table, &r, &plain, "/post/1").unwrap();
+    assert_eq!(visits(&returned)[1], (first, "/post/1", ""));
+    // Another location, another fragment, or another top: an ordinary `go`
+    assert_eq!(traverse(table, &r, &t, "/notifications"), None);
+    assert_eq!(traverse(table, &r, &t, "/post/1#other"), None);
+    let moved = success(back(table, r.clone()));
+    assert_eq!(traverse(table, &moved, &t, "/post/1"), None);
+}
+
+/// A Back across tabs selects the entry's tab at the entry's visit, which
+/// that tab's stack then ends at, wherever the selected stack holds the same
+/// location.
+#[test]
+fn a_traversal_selects_the_entrys_tab_at_its_visit() {
+    let table = &corpus().tables["interview"];
+    let mut r = success(Router::launch(table, "/"));
+    r = success(push(table, r, "/post/1"));
+    r = success(push(table, r, "/notifications"));
+    r = success(select(table, r, "prompts"));
+    r = success(push(table, r, "/post/1"));
+    let home = &r.tabs.iter().find(|t| t.name == "home").unwrap().stack;
+    let (root, visit) = (home[0].id, home[1].id);
+    let t = traversal(&r, visit, "/post/1", "home");
+    let (returned, traversed) = traverse(table, &r, &t, "/post/1").unwrap();
+    assert_eq!((returned.tab.as_str(), traversed.top), ("home", visit));
+    assert_eq!(visits(&returned), [(root, "/", ""), (visit, "/post/1", "")]);
+    // The other tab keeps its stack
+    assert_eq!(stack(&success(select(table, returned, "prompts"))).len(), 2);
+}
+
+/// Forward to a visit Back dropped makes it again in its tab, above the
+/// visits beneath it that the tab still holds, the others made again first
+/// from their recorded locations; each fresh id is named beside the id it
+/// stands for.
+#[test]
+fn a_traversal_makes_a_dropped_visit_again_where_its_entry_recorded_it() {
+    let table = &corpus().tables["interview"];
+    let mut r = success(Router::launch(table, "/"));
+    for location in ["/post/1", "/notifications", "/post/2#top"] {
+        r = success(push(table, r, location));
+    }
+    let [home, post, mid, deep] = stack(&r).iter().map(|e| e.id).collect::<Vec<_>>()[..] else {
+        panic!("four visits")
+    };
+    let to_deep = traversal(&r, deep, "/post/2#top", "home");
+    let to_mid = traversal(&r, mid, "/notifications", "home");
+    r = success(back(table, success(back(table, r))));
+    let next = r.next;
+    let to_deep = Traversal {
+        source: post,
+        ..to_deep
+    };
+    let (forward, traversed) = traverse(table, &r, &to_deep, "/post/2").unwrap();
+    assert_eq!(
+        visits(&forward),
+        [
+            (home, "/", ""),
+            (post, "/post/1", ""),
+            (next, "/notifications", ""),
+            (next + 1, "/post/2", "top")
+        ]
+    );
+    assert_eq!(traversed.rebound, [(mid, next), (deep, next + 1)]);
+    assert_eq!(traversed.top, next + 1);
+    // One step: only the visit itself is made again
+    let to_mid = Traversal {
+        source: post,
+        ..to_mid
+    };
+    let (forward, traversed) = traverse(table, &r, &to_mid, "/notifications").unwrap();
+    assert_eq!(visits(&forward).len(), 3);
+    assert_eq!(traversed.rebound, [(mid, next)]);
+    // A visit beneath at an unknown location, or an unknown tab: an ordinary `go`
+    let unknown = Traversal {
+        source: home,
+        beneath: vec![
+            (home, Some("/".into())),
+            (post, Some("/post/1".into())),
+            (mid, None),
+        ],
+        ..to_deep.clone()
+    };
+    assert_eq!(
+        traverse(table, &success(back(table, r.clone())), &unknown, "/post/2"),
+        None
+    );
+    let nowhere = Traversal {
+        tab: "elsewhere".into(),
+        ..to_deep
+    };
+    assert_eq!(traverse(table, &r, &nowhere, "/post/2"), None);
 }

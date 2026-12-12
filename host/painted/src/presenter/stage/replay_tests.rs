@@ -609,7 +609,7 @@ fn canvas_rows_stay_inside_a_removed_sticky_containers_opacity() {
 
 fn sticky_rows(backend: Box<dyn Backend>, canvas: bool, filtered: bool) {
     let source = SWAP
-        .replace("background-color=\"#ff0000\"", "")
+        .replace("background-image=\"linear-gradient(#ff0000, #ff0000)\"", "")
         .replace("main navigationKey=", if filtered {
             if canvas {
                 "main filter=(second ? \"opacity(0.9) blur(0.1px)\" : \"none\") navigationKey="
@@ -702,16 +702,25 @@ fn filtered_rows(canvas: bool) {
 
 #[test]
 fn sticky_descendants_follow_a_surviving_scrollers_live_scroll() {
-    let source = SWAP.replace("main navigationKey=", "main testId=\"port\" overflow=\"scroll\" navigationKey=")
+    let source = SWAP
+        .replace(
+            "main navigationKey=",
+            "main testId=\"port\" overflow=\"scroll\" -exact-safe-area-ignore=\"container\" navigationKey=",
+        )
         .replace("height=\"100%\"", "height=400")
-        .replace("position=\"absolute\" left=40 top=100 right=0 bottom=0 background-color=\"#ff0000\"", "height=1000 position=\"relative\"")
-        .replace("          button press=swap", "          column position=\"sticky\" top=100 height=100 background-color=\"#ff0000\"\n          button press=swap")
-        .replace("      if second", "      column height=1000\n      if second");
+        .replace(
+            "      if !second\n        column navigationKey=\"a\" testId=\"original\" position=\"absolute\" left=40 top=100 right=0 bottom=0 background-image=\"linear-gradient(#ff0000, #ff0000)\"",
+            "      if !second\n        column role=\"tabpanel\" id=\"panel-a\" testId=\"branch\" height=1000 position=\"relative\"\n          column position=\"sticky\" top=100 height=100 background-color=\"#ff0000\"\n          column navigationKey=\"a\" testId=\"original\" position=\"absolute\" inset=0 -exact-safe-area-ignore=\"container\"",
+        )
+        .replace("          button press=swap", "            button press=swap")
+        .replace("            text \"Swap\"", "              text \"Swap\"")
+        .replace(
+            "      if second\n        column navigationKey=\"b\"",
+            "      column height=1000\n      if second\n        column role=\"tabpanel\" id=\"panel-b\" position=\"absolute\" inset=0\n          column navigationKey=\"b\"",
+        )
+        .replace("          text \"Second root\"", "            text \"Second root\"\n      row role=\"tablist\" position=\"absolute\" top=400 width=1 height=1 opacity=0\n        button role=\"tab\" aria-controls=\"panel-a\" aria-selected=(!second)\n          text \"A\"\n        button role=\"tab\" aria-controls=\"panel-b\" aria-selected=second\n          text \"B\"");
     for filter in ["", "filter=\"opacity(0.9)\""] {
-        let source = source.replace(
-            "testId=\"original\"",
-            &format!("testId=\"original\" {filter}"),
-        );
+        let source = source.replace("testId=\"branch\"", &format!("testId=\"branch\" {filter}"));
         let mut p = phone_source(&source);
         let port = id(&p, "port");
         p.scroll.insert(port, (0.0, 100.0));
@@ -734,18 +743,21 @@ fn sticky_replay_in_a_retained_row_follows_live_scroll() {
     let source = SWAP
         .replace("height=\"100%\"", "height=400")
         .replace(
-            "position=\"absolute\" left=40 top=100 right=0 bottom=0",
-            "position=\"sticky\" top=100 height=100 -exact-safe-area=\"top\"",
+            "      if !second\n        column navigationKey=\"a\" testId=\"original\" position=\"absolute\" left=40 top=100 right=0 bottom=0 background-image=\"linear-gradient(#ff0000, #ff0000)\"",
+            "      if !second\n        column role=\"tabpanel\" id=\"panel-a\" testId=\"branch\" position=\"sticky\" top=100 height=100 background-color=\"#ff0000\"\n          column navigationKey=\"a\" testId=\"original\" position=\"absolute\" inset=0 -exact-safe-area-ignore=\"container\"",
         )
+        .replace("          button press=swap", "            button press=swap")
+        .replace("            text \"Swap\"", "              text \"Swap\"")
         .replace(
-            "      if second",
-            "      column height=1000\n      if second",
-        );
+            "      if second\n        column navigationKey=\"b\"",
+            "      column height=1000\n      if second\n        column role=\"tabpanel\" id=\"panel-b\" position=\"absolute\" inset=0\n          column navigationKey=\"b\"",
+        )
+        .replace("          text \"Second root\"", "            text \"Second root\"\n      row role=\"tablist\" position=\"absolute\" top=400 width=1 height=1 opacity=0\n        button role=\"tab\" aria-controls=\"panel-a\" aria-selected=(!second)\n          text \"A\"\n        button role=\"tab\" aria-controls=\"panel-b\" aria-selected=second\n          text \"B\"");
     for canvas in [false, true] {
         let Some(backend) = backend(canvas) else {
             continue;
         };
-        let main = format!("main testId=\"port\" overflow=\"scroll\" filter=(second ? \"{}\" : \"none\") navigationKey=", opacity(canvas));
+        let main = format!("main testId=\"port\" overflow=\"scroll\" -exact-safe-area-ignore=\"container\" filter=(second ? \"{}\" : \"none\") navigationKey=", opacity(canvas));
         let mut p = phone_source(&source.replace("main navigationKey=", &main));
         p.brush.replace_backend(backend);
         let port = id(&p, "port");

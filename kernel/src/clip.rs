@@ -1,16 +1,17 @@
 //! CSS `clip-path`: basic shapes relative to the border box, `none`,
 //! `path([<fill-rule>,]? <string>)` in CSS pixels, or an SVG `clipPath` reference,
-//! `url(#id)` (LLP 1055.000 D10). The string is SVG path data in full, read
-//! by the SVG path parser (LLP 1055.000 addendum A); the parsed commands
+//! `url(#id)` (LLP 1055.000 D10). A box's clip is read by the grammar
+//! `@keyframes` share ([`ClipValue::parse`]), and a `path()`'s string by the
+//! SVG path parser in full (LLP 1055.000 addendum A); the parsed commands
 //! (absolute `M L C Z`) cross the Apple batch, so presenters parse no CSS.
 //! A `path()` also keeps its authored commands made absolute, each kept as
-//! its kind, which a `clip-path` transition interpolates as a `d` does (LLP
-//! 1003.003 D2) and which its CSS text carries.
+//! its kind, which a `clip-path` transition or keyframes interpolate as a `d`
+//! does (LLP 1003.003 D2) and which its CSS text carries.
 
 mod basic;
 use crate::generated::FillRule;
-use crate::svg::{parse_d_motion, parse_d_whole, Paint, PaintFallback, Seg};
-use basic::BasicShape;
+use crate::svg::{Paint, PaintFallback, Seg};
+use exact_motion::clip::ClipValue;
 
 /// A validated clipping path. The initial value has no clipping.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -18,8 +19,20 @@ pub struct ClipPath {
     commands: Vec<(char, Vec<f32>)>,
     rule: FillRule,
     url: Option<Box<str>>,
-    shape: Option<Box<BasicShape>>,
+    shape: Option<Box<ClipValue>>,
     absolute: Option<std::sync::Arc<exact_motion::PathValue>>,
+}
+
+/// Drawing segments as the commands the Apple batch carries.
+fn seg_commands(segs: Vec<Seg>) -> Vec<(char, Vec<f32>)> {
+    segs.into_iter()
+        .map(|seg| match seg {
+            Seg::Move(x, y) => ('M', vec![x, y]),
+            Seg::Line(x, y) => ('L', vec![x, y]),
+            Seg::Cubic(a, b, c, d, x, y) => ('C', vec![a, b, c, d, x, y]),
+            Seg::Close => ('Z', Vec::new()),
+        })
+        .collect()
 }
 
 impl ClipPath {
@@ -31,75 +44,76 @@ impl ClipPath {
         crate::style::effects::clip_path(css)
     }
 
-    /// [`Self::parse`]'s grammar.
+    /// [`Self::parse`]'s grammar: `url(#id)` for SVG elements, else
+    /// [`ClipValue::parse`]'s one shared box-clip parser.
     pub(crate) fn grammar(css: &str) -> Option<Self> {
         let css = css.trim();
-        if css.eq_ignore_ascii_case("none") {
-            return Some(Self::default());
-        }
         if let Some(Paint::Url(id, PaintFallback::Default)) = Paint::parse(css) {
             return Some(Self {
                 url: Some(id),
                 ..Self::default()
             });
         }
-        if let Some((shape, rule)) = BasicShape::parse(css) {
-            return Some(Self {
-                shape: Some(Box::new(shape)),
-                rule,
-                ..Self::default()
+        let clip = ClipValue::parse(css)?;
+        Self::from_motion(&clip)
+    }
+
+    /// The value a transition or `@keyframes` move (LLP 1003.003 D2): `none`, a
+    /// basic shape, or a `path()`'s fill rule and authored commands made
+    /// absolute. `None` for `url()`, an SVG element's alone, and for a basic
+    /// shape already resolved at a size ([`ClipPath::resolved`]).
+    pub fn motion(&self) -> Option<ClipValue> {
+        if self.url.is_some() {
+            return None;
+        }
+        if let Some(shape) = &self.shape {
+            return Some((**shape).clone());
+        }
+        if let Some(abs) = &self.absolute {
+            return Some(ClipValue::Path {
+                even_odd: self.rule == FillRule::Evenodd,
+                path: (**abs).clone(),
             });
         }
-        // The fill rule is a keyword, in any case; the path data keeps its
-        // case (`m` and `M` differ).
-        let inner = exact_color::function_args(css, "path")?.trim();
-        let (rule, inner) = match inner.split_once(',') {
-            Some((rule, rest)) if !rule.trim_start().starts_with(['"', '\'']) => (
-                FillRule::from_name(&rule.trim().to_ascii_lowercase())?,
-                rest.trim(),
-            ),
-            _ => (FillRule::Nonzero, inner),
+        self.commands.is_empty().then_some(ClipValue::None)
+    }
+
+    /// The clip a transition or `@keyframes` present, as the kernel draws it.
+    /// Built from the value, never from CSS text, so an artifact that links
+    /// no `clip-path` grammar (no `effects` capability: a plan whose rows
+    /// never clip) draws a clip its keyframes move.
+    pub fn from_motion(clip: &ClipValue) -> Option<Self> {
+        if !clip.is_finite() {
+            return None;
+        }
+        let rule = |even_odd: bool| {
+            if even_odd {
+                FillRule::Evenodd
+            } else {
+                FillRule::Nonzero
+            }
         };
-        let quote = inner.chars().next()?;
-        if quote != '\'' && quote != '"' {
-            return None;
-        }
-        let data = inner.strip_prefix(quote)?.strip_suffix(quote)?;
-        if data.contains(quote) {
-            return None;
-        }
-        let commands = parse_d_whole(data)?
-            .0
-            .into_iter()
-            .map(|seg| match seg {
-                Seg::Move(x, y) => ('M', vec![x, y]),
-                Seg::Line(x, y) => ('L', vec![x, y]),
-                Seg::Cubic(a, b, c, d, x, y) => ('C', vec![a, b, c, d, x, y]),
-                Seg::Close => ('Z', Vec::new()),
-            })
-            .collect();
-        Some(Self {
-            commands,
-            rule,
-            url: None,
-            shape: None,
-            absolute: parse_d_motion(data).map(std::sync::Arc::new),
+        Some(match clip {
+            ClipValue::None => Self::default(),
+            ClipValue::Path { even_odd, path } => Self {
+                commands: seg_commands(exact_motion::path::flatten(path)?),
+                rule: rule(*even_odd),
+                absolute: Some(std::sync::Arc::new(path.clone())),
+                ..Self::default()
+            },
+            ClipValue::Polygon { points, .. } if points.is_empty() => return None,
+            ClipValue::Polygon { even_odd, .. } => Self {
+                rule: rule(*even_odd),
+                shape: Some(Box::new(clip.clone())),
+                ..Self::default()
+            },
+            ClipValue::Inset { .. } | ClipValue::Circle { .. } | ClipValue::Ellipse { .. } => {
+                Self {
+                    shape: Some(Box::new(clip.clone())),
+                    ..Self::default()
+                }
+            }
         })
-    }
-
-    /// The `path()` as a transition moves it (LLP 1003.003 D2): its fill
-    /// rule and its authored commands made absolute. `None` for `none`, a
-    /// basic shape and `url()`, which interpolate with nothing.
-    pub fn motion(&self) -> Option<exact_motion::ClipValue> {
-        Some(exact_motion::ClipValue {
-            even_odd: self.rule == FillRule::Evenodd,
-            path: (**self.absolute.as_ref()?).clone(),
-        })
-    }
-
-    /// The clip a transition presents, as the kernel draws it.
-    pub fn from_motion(clip: &exact_motion::ClipValue) -> Option<Self> {
-        Self::grammar(&clip.to_css())
     }
 
     /// Whether the path draws no area, only moves (an arc whose ends meet
@@ -151,7 +165,7 @@ impl ClipPath {
 
     /// The numeric host payload's length, without allocating it.
     pub fn shape_value_count(&self) -> usize {
-        self.shape.as_ref().map_or(0, |s| s.value_count())
+        self.shape.as_deref().map_or(0, basic::value_count)
     }
 
     /// A basic shape's typed host payload: name and length pairs [px, percent].
@@ -159,27 +173,16 @@ impl ClipPath {
     /// circle/ellipse: center x/y, radii x/y. A radius [-1, 0] is closest-side,
     /// [-2, 0] farthest-side. All other radii are nonnegative.
     pub fn shape_data(&self) -> Option<(&'static str, Vec<f32>)> {
-        self.shape.as_ref().map(|s| s.data())
+        self.shape.as_deref().and_then(basic::data)
     }
 
     /// Resolve a basic shape at the current border-box size; pixel paths borrow.
     pub fn resolved(&self, width: f32, height: f32) -> std::borrow::Cow<'_, Self> {
-        let Some(shape) = &self.shape else {
+        let Some(shape) = self.shape.as_deref() else {
             return std::borrow::Cow::Borrowed(self);
         };
-        let commands = shape
-            .path(width, height)
-            .0
-            .into_iter()
-            .map(|seg| match seg {
-                Seg::Move(x, y) => ('M', vec![x, y]),
-                Seg::Line(x, y) => ('L', vec![x, y]),
-                Seg::Cubic(a, b, c, d, x, y) => ('C', vec![a, b, c, d, x, y]),
-                Seg::Close => ('Z', Vec::new()),
-            })
-            .collect();
         std::borrow::Cow::Owned(Self {
-            commands,
+            commands: seg_commands(basic::path(shape, width, height).0),
             rule: self.rule,
             ..Self::default()
         })
@@ -188,7 +191,7 @@ impl ClipPath {
     /// Canonical, validated CSS (also the wire representation).
     pub fn css(&self) -> String {
         if let Some(shape) = &self.shape {
-            return shape.css(self.rule);
+            return shape.to_css();
         }
         if let Some(id) = &self.url {
             return format!("url(#{id})");
@@ -405,14 +408,25 @@ mod tests {
         assert_eq!(full.rule(), crate::generated::FillRule::Evenodd);
         assert_eq!(full.css(), "path(evenodd, \"M10 10H30V30H10ZM0 0L5 5\")");
         let motion = full.motion().unwrap();
-        assert!(motion.even_odd);
-        assert_eq!(motion.path.to_d(), "M10 10H30V30H10ZM0 0L5 5");
+        assert!(matches!(
+            &motion,
+            exact_motion::ClipValue::Path { even_odd: true, path }
+                if path.to_d() == "M10 10H30V30H10ZM0 0L5 5"
+        ));
         assert_eq!(ClipPath::from_motion(&motion), Some(full.clone()));
-        assert_eq!(ClipPath::default().motion(), None, "none moves nothing");
         assert_eq!(
+            ClipPath::default().motion(),
+            Some(exact_motion::ClipValue::None),
+            "none is ClipValue::None"
+        );
+        assert!(matches!(
             ClipPath::parse("inset(10px)").unwrap().motion(),
+            Some(exact_motion::ClipValue::Inset { .. })
+        ));
+        assert_eq!(
+            ClipPath::parse("url(#c)").unwrap().motion(),
             None,
-            "nor does a basic shape"
+            "SVG url() clips are not box motion values"
         );
         assert_eq!(ClipPath::parse(&full.css()), Some(full));
         for data in [

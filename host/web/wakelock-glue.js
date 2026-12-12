@@ -6,6 +6,7 @@
 // lock (the spec releases it on `visibilitychange`), so it is asked again
 // when the page is visible while still wanted. Where the API is missing or a
 // request rejects, the journal says so once.
+import { onFold } from "./navigation.js";
 
 let want = false, sentinel = null, asking = false, said = false, listening = false, log = () => {};
 
@@ -67,6 +68,13 @@ export const granted = () => sentinel != null;
  * split's width. Once anything has asked for the lock, it follows. */
 export function projected(root) {
   if (listening) hold(holders(root).length > 0);
+}
+
+/** Refresh a lock on fold or resize after boot (`facts.js`, `navigation.connect`), unless navigation projects on fold. */
+export function watchFold(run) {
+  if (typeof globalThis.addEventListener === "function") queueMicrotask(() => {
+    if (!globalThis.exact?.navigationResizes) onFold(run);
+  });
 }
 
 // glue.js loads host pieces as scripts, navigation.js tells projections, and

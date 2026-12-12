@@ -142,6 +142,9 @@ component TabEdge
     authoredTabs = not authoredTabs
   action toggleSelecting
     selecting = not selecting
+  state ignoresKeys = false
+  action ignoreKeys
+    ignoresKeys = true
   state rows = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18", "19", "20", "21", "22", "23", "24", "25", "26", "27", "28", "29", "30"]
   action pick(name: string)
     nav = select(nav, name)
@@ -177,6 +180,7 @@ component TabEdge
               for e in t.stack key = e.id
                 column navigationKey=`${e.id}`
                   navigationScroll=`content-${e.id}`
+                  -exact-safe-area-ignore=(ignoresKeys ? "keyboard" : none)
                   testId=`route-${e.name}`
                   position="absolute"
                   inset=0
@@ -187,6 +191,8 @@ component TabEdge
                     if e.name == "grid" or e.name == "gridPushed"
                       button press=toggleSelecting testId="select-grid"
                         text (selecting ? "Done" : "Select")
+                      button press=ignoreKeys testId="ignore-keys"
+                        text "Ignore keys"
                       button press=openGrid testId="open-grid"
                         text "Open"
                       button press=insetSelectionBar testId="inset-bar"
@@ -289,11 +295,11 @@ component TabEdge
                           button press=open testId=`${e.name}-${r}`
                             text `Row ${r}`
                   if e.name == "scrolls"
-                    dialog id="confirm" role="alertdialog" aria-label="Open a row?" testId="confirm"
+                    dialog id=`confirm-${e.id}` role="alertdialog" aria-label="Open a row?" testId="confirm"
                       text "The first row opens."
-                      button commandfor="confirm" command="close"
+                      button commandfor=`confirm-${e.id}` command="close"
                         text "Cancel"
-                      button press=open commandfor="confirm" command="close"
+                      button press=open commandfor=`confirm-${e.id}` command="close"
                         text "Open"
               // A button beside the grid tab's routes, in its panel
               if fab and t.name == "grid"

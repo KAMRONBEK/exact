@@ -21,14 +21,14 @@
 //! declaring node leaves keeps its values until the next node there
 //! declares, which drops them.
 
-use super::owner::{self, OVERRIDES};
+use super::owner;
 use crate::arena::NodeArena;
 use crate::generated::{StyleId, StyleProps};
 use crate::id::IdHasher;
 use crate::sorted::SlotSet;
-use crate::style::calc::{self, EnvTerm, Node};
+use crate::style::calc::{self, Node};
 use crate::style::targets::Target;
-use crate::style::{Dimension, Edge};
+use crate::style::Dimension;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::hash::BuildHasherDefault;
@@ -37,12 +37,10 @@ use std::sync::Arc;
 
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Readers {
-    /// Nodes with a length that reads a local inset.
-    pub(crate) local: SlotSet,
     /// Nodes with a length that reads an author's custom property.
     pub(crate) properties: SlotSet,
-    /// Nodes with a length that reads an observation, of its safe area or
-    /// the keyboard.
+    /// Nodes with a length that reads an observation, of its safe area, the
+    /// keyboard or a layout region.
     pub(crate) observers: SlotSet,
     /// The components each observer reads, as
     /// [`calc::Comparison::observed_components`] gives them.
@@ -63,14 +61,10 @@ pub(crate) struct Readers {
     pub(crate) container: SlotSet,
     /// Nodes that declare a custom property.
     declaring: SlotSet,
-    /// Nodes that declare one whose value reads a local inset: captures.
-    captures: SlotSet,
-    /// Nodes that declare one whose value reads the node's own observation,
-    /// a keyboard reading or a layout region (LLP 1123 D5): captures that the readers'
-    /// solve measures, as it measures a length that reads one.
+    /// Nodes that declare one whose value reads the node's own observation
+    /// (LLP 1123 D5): captures that the readers' solve measures, as it
+    /// measures a length that reads one.
     observing: SlotSet,
-    /// Nodes that override a local inset.
-    overriding: SlotSet,
     /// Each declaration's value, by its node and name, as
     /// [`owner::properties_at`] substitutes it, `None` where it is invalid, and
     /// whether it read a raw observation.
@@ -79,22 +73,27 @@ pub(crate) struct Readers {
 
 impl Readers {
     /// Record what `slot`'s own style, now `style` and before `old`, reads
-    /// and declares.
-    pub(crate) fn update(&mut self, slot: u32, old: &StyleProps, style: &StyleProps) {
+    /// and declares, together with its state looks' container-unit reads.
+    pub(crate) fn update(
+        &mut self,
+        slot: u32,
+        old: &StyleProps,
+        style: &StyleProps,
+        looks: &[(u8, StyleProps)],
+    ) {
         let differs = |id| {
             old.mask.has(id) != style.mask.has(id)
                 || style.mask.has(id) && old.get(id) != style.get(id)
         };
-        if differs(StyleId::SafeAreaProperties) || OVERRIDES.into_iter().any(differs) {
+        if differs(StyleId::SafeAreaProperties) {
             self.invalidate();
         }
-        let (mut local, mut properties, mut container, mut observes) = (false, false, false, 0);
+        let (mut properties, mut container, mut observes) = (false, false, 0);
         let (mut targets, mut segments, mut logical) = (Vec::new(), false, false);
         for id in style.mask.intersect(owner::calc_rows()).iter() {
             let row = style.get(id);
             container |= calc::reads_plain_container(&row);
             for c in calc::in_row(row) {
-                local |= c.reads_local();
                 properties |= c.reads_custom();
                 container |= c.reads_container();
                 observes |= c.observed_components();
@@ -110,26 +109,24 @@ impl Readers {
                 .iter_specs()
                 .any(|(_, spec)| spec.is_container());
         }
-        let (declaring, captures, capture_components) =
-            if style.mask.has(StyleId::SafeAreaProperties) {
-                let own = owner::declarations(style);
-                // A capture of a native target's insets reads them where it is declared
-                targets.extend(own.iter().flat_map(|(_, value)| capture_targets(value)));
-                segments |= own.iter().any(|(_, value)| reads_segment(value));
-                logical |= own.iter().any(|(_, value)| reads_logical(value));
-                let captures = own.iter().any(|(_, value)| reads_local(value));
-                let capture_components = own
-                    .iter()
-                    .fold(0, |c, (_, value)| c | observed_components(value));
-                let declaring = own.iter().next().is_some();
-                (declaring, captures, capture_components)
-            } else {
-                (false, false, 0)
-            };
+        container |= looks_read_container(looks);
+        let (declaring, capture_components) = if style.mask.has(StyleId::SafeAreaProperties) {
+            let own = owner::declarations(style);
+            // A capture of a native target's insets reads them where it is declared
+            targets.extend(own.iter().flat_map(|(_, value)| capture_targets(value)));
+            segments |= own.iter().any(|(_, value)| reads_segment(value));
+            logical |= own.iter().any(|(_, value)| reads_logical(value));
+            let capture_components = own
+                .iter()
+                .fold(0, |c, (_, value)| c | observed_components(value));
+            let declaring = own.iter().next().is_some();
+            (declaring, capture_components)
+        } else {
+            (false, 0)
+        };
         observes |= capture_components;
         put(&mut self.segments, slot, segments);
         put(&mut self.logical, slot, logical);
-        put(&mut self.local, slot, local);
         put(&mut self.properties, slot, properties);
         put(&mut self.container, slot, container);
         put(&mut self.observers, slot, observes != 0);
@@ -154,22 +151,27 @@ impl Readers {
             }
         };
         put(&mut self.declaring, slot, declaring);
-        put(&mut self.captures, slot, captures);
         put(&mut self.observing, slot, capture_components != 0);
-        let overrides = OVERRIDES.iter().any(|&id| style.mask.has(id));
-        put(&mut self.overriding, slot, overrides);
+    }
+
+    /// Update `slot`'s container-reader membership after its state looks change.
+    pub(crate) fn update_looks(
+        &mut self,
+        slot: u32,
+        style: &StyleProps,
+        looks: &[(u8, StyleProps)],
+    ) {
+        let container = style_reads_container(style) || looks_read_container(looks);
+        put(&mut self.container, slot, container);
     }
 
     pub(crate) fn forget(&mut self, slot: u32) {
         for set in [
-            &mut self.local,
             &mut self.properties,
             &mut self.container,
             &mut self.observers,
             &mut self.declaring,
-            &mut self.captures,
             &mut self.observing,
-            &mut self.overriding,
             &mut self.segments,
             &mut self.logical,
         ] {
@@ -192,21 +194,9 @@ impl Readers {
         !self.declaring.is_empty()
     }
 
-    /// Whether any node overrides a local inset.
-    pub(crate) fn overrides(&self) -> bool {
-        !self.overriding.is_empty()
-    }
-
     /// A move: which declaration a name reads at a node can change.
     pub(crate) fn moved(&mut self) {
         if !self.declaring.is_empty() {
-            self.invalidate();
-        }
-    }
-
-    /// An owner's local insets changed, which a capture reads.
-    pub(crate) fn insets_changed(&mut self) {
-        if !self.captures.is_empty() {
             self.invalidate();
         }
     }
@@ -333,15 +323,6 @@ fn observed_components(value: &Dimension) -> crate::style::calc::Components {
     }
 }
 
-/// Whether a declared value reads a local inset.
-fn reads_local(value: &Dimension) -> bool {
-    match value {
-        Dimension::Compare(c) => c.reads_local(),
-        other => calc::tree_of(other)
-            .is_some_and(|t| t.any(&|n| matches!(n, Node::Env(EnvTerm::Local(_))))),
-    }
-}
-
 /// `read`, each target once, its edges merged.
 fn merged(mut read: Vec<(Target, u8)>) -> Vec<(Target, u8)> {
     read.sort_unstable_by(|a, b| a.0.cmp(&b.0));
@@ -353,132 +334,6 @@ fn merged(mut read: Vec<(Target, u8)>) -> Vec<(Target, u8)> {
         }
     }
     out
-}
-
-/// What a change of the local insets at `top` can reach, taken before it:
-/// each local-inset reader and capture in `top`'s region, with the insets
-/// it reads there. The region is `top`'s subtree, less the subtrees of
-/// owners below it whose hosts set insets of their own, which their nodes
-/// read instead ([`owner::local_at`]).
-pub(crate) struct InsetReaders {
-    top: u32,
-    local: Vec<(u32, [f32; 4])>,
-    captures: Vec<(u32, [f32; 4])>,
-}
-
-impl InsetReaders {
-    /// Each reader in `top`'s region, its inputs to be read as moved: what
-    /// gave them before is gone.
-    pub(crate) fn unknown(arena: &NodeArena, top: u32) -> Self {
-        let (local, captures) = region(arena, top);
-        let unknown = |s: u32| (s, [f32::NAN; 4]);
-        InsetReaders {
-            top,
-            local: local.into_iter().map(unknown).collect(),
-            captures: captures.into_iter().map(unknown).collect(),
-        }
-    }
-
-    pub(crate) fn before(arena: &NodeArena, top: u32) -> Self {
-        let (local, captures) = region(arena, top);
-        let mut insets = owner::LocalInsets::new(&arena.readers.captures);
-        let mut at = |slots: Vec<u32>| -> Vec<(u32, [f32; 4])> {
-            slots
-                .into_iter()
-                .map(|s| (s, insets.at(arena, s)))
-                .collect()
-        };
-        let captures = at(captures);
-        InsetReaders {
-            top,
-            local: at(local),
-            captures,
-        }
-    }
-
-    /// The readers whose inputs the change moved: each local-inset reader
-    /// whose lengths read an edge that changed where it is, and each reader
-    /// of a capture's names that read one, which change as a changed
-    /// declaration's do, read where each read is taken ([`owner::Depends`]).
-    pub(crate) fn moved(self, arena: &NodeArena) -> Vec<u32> {
-        let mut insets = owner::LocalInsets::new(&arena.readers.captures);
-        let mut changed = |s: u32, old: [f32; 4]| {
-            let now = insets.at(arena, s);
-            [0, 1, 2, 3].map(|e| now[e] != old[e])
-        };
-        let mut out: Vec<u32> = (self.local.into_iter())
-            .filter(|&(s, old)| {
-                let changed = changed(s, old);
-                changed.contains(&true) && reads_edges(arena, s, changed)
-            })
-            .map(|(s, _)| s)
-            .collect();
-        let mut moved = Vec::new();
-        for (capture, old) in self.captures {
-            let changed = changed(capture, old);
-            let defined = |name: &str| owner::defined_at(arena, capture, name);
-            for (name, value) in owner::own_declarations(arena, capture).iter() {
-                if value_reads_edges(value, changed, &defined) {
-                    moved.push((capture, name.into()));
-                }
-            }
-        }
-        if !moved.is_empty() {
-            let mut depends = owner::Depends::new(arena, moved, false);
-            let readers = below(arena, self.top, &arena.readers.properties);
-            out.extend(readers.into_iter().filter(|&s| depends.reader(s)));
-        }
-        out.sort_unstable();
-        out.dedup();
-        out
-    }
-}
-
-fn reads_edge(n: &Node, edges: [bool; 4]) -> bool {
-    matches!(n, Node::Env(EnvTerm::Local(e)) if edges[*e as usize])
-}
-
-/// Whether a declared value reads one of `edges` where it is read, a
-/// `var()` whose property is `defined` standing in for its fallback.
-fn value_reads_edges(value: &Dimension, edges: [bool; 4], defined: &dyn Fn(&str) -> bool) -> bool {
-    match value {
-        Dimension::Compare(c) => c
-            .tree(|t| read_where_taken(t, edges, defined))
-            .unwrap_or_else(|| (0..4).any(|e| edges[e] && c.reads_local_edge(Edge::ALL[e]))),
-        other => calc::tree_of(other).is_some_and(|t| read_where_taken(&t, edges, defined)),
-    }
-}
-
-/// Whether a length of `slot` reads one of `edges` of its local insets,
-/// where it reads them: not in the fallback of a custom property `slot`
-/// has, since the property's value stands there instead.
-fn reads_edges(arena: &NodeArena, slot: u32, edges: [bool; 4]) -> bool {
-    let style = arena.style(slot);
-    let resolved = match arena.readers.properties.contains(slot) {
-        true => owner::properties_at(arena, slot, style),
-        false => Default::default(),
-    };
-    let defined = |name: &str| resolved.get(name).is_some();
-    style.mask.iter().any(|id| {
-        if OVERRIDES.contains(&id) {
-            return false;
-        }
-        calc::in_row(style.get(id)).any(|c| {
-            let any = |e: usize| edges[e] && c.reads_local_edge(Edge::ALL[e]);
-            c.tree(|t| read_where_taken(t, edges, &defined))
-                .unwrap_or_else(|| (0..4).any(any))
-        })
-    })
-}
-
-/// Whether `node` reads one of `edges` where it is read: past the fallback
-/// of a `var()` whose property is `defined`.
-fn read_where_taken(node: &Node, edges: [bool; 4], defined: &dyn Fn(&str) -> bool) -> bool {
-    match node {
-        Node::Var(v) if defined(&v.name) => false,
-        n if reads_edge(n, edges) => true,
-        n => n.children().any(|c| read_where_taken(c, edges, defined)),
-    }
 }
 
 /// The nodes in `top`'s subtree whose lengths read a container unit, which a
@@ -497,48 +352,9 @@ fn below(arena: &NodeArena, top: u32, set: &SlotSet) -> Vec<u32> {
     match walk_down(arena, top, budget, |_| true) {
         Some(nodes) => nodes.into_iter().filter(|&s| set.contains(s)).collect(),
         None => (set.iter())
-            .filter(|&s| in_region(arena, &SlotSet::default(), top, s))
+            .filter(|&s| in_subtree(arena, top, s))
             .collect(),
     }
-}
-
-/// The local-inset readers and captures in `top`'s region. A walk down
-/// finds them where the region is small; it stops past two nodes for each
-/// member of either set, about what checking each member's ancestors
-/// costs, and then each member's ancestors are checked.
-fn region(arena: &NodeArena, top: u32) -> (Vec<u32>, Vec<u32>) {
-    let readers = &arena.readers;
-    region_within(
-        arena,
-        top,
-        2 * (readers.local.len() + readers.captures.len()) + 1,
-    )
-}
-
-/// [`region`], walking down past no more than `budget` nodes.
-fn region_within(arena: &NodeArena, top: u32, budget: usize) -> (Vec<u32>, Vec<u32>) {
-    let readers = &arena.readers;
-    let owners = arena.blocks.local_slots();
-    let member = |s: u32| (readers.local.contains(s), readers.captures.contains(s));
-    let walked = walk_down(arena, top, budget, |c| !owners.contains(c));
-    if let Some(nodes) = walked {
-        let (mut local, mut captures) = (Vec::new(), Vec::new());
-        for s in nodes {
-            let (l, c) = member(s);
-            if l {
-                local.push(s);
-            }
-            if c {
-                captures.push(s);
-            }
-        }
-        return (local, captures);
-    }
-    let inside = |s: &u32| in_region(arena, owners, top, *s);
-    (
-        readers.local.iter().filter(inside).collect(),
-        readers.captures.iter().filter(inside).collect(),
-    )
 }
 
 /// The nodes of `top`'s subtree, `top` first, that `enter` lets the walk
@@ -566,16 +382,12 @@ pub(crate) fn walk_down(
     Some(out)
 }
 
-/// Whether `slot` is in the region of the local insets at `top`, `owners`
-/// the nodes whose hosts set insets.
-fn in_region(arena: &NodeArena, owners: &SlotSet, top: u32, slot: u32) -> bool {
+/// Whether `slot` is in `top`'s subtree.
+fn in_subtree(arena: &NodeArena, top: u32, slot: u32) -> bool {
     let mut at = Some(slot);
     while let Some(s) = at {
         if s == top {
             return true;
-        }
-        if owners.contains(s) {
-            return false;
         }
         at = arena.parent(s);
     }
@@ -729,6 +541,26 @@ impl Changes {
         }
         Some(names)
     }
+}
+
+fn style_reads_container(style: &StyleProps) -> bool {
+    for id in style.mask.intersect(owner::calc_rows()).iter() {
+        let row = style.get(id);
+        if calc::reads_plain_container(&row) || calc::in_row(row).any(|c| c.reads_container()) {
+            return true;
+        }
+    }
+    !style.relative.is_empty()
+        && style
+            .relative
+            .iter_specs()
+            .any(|(_, spec)| spec.is_container())
+}
+
+fn looks_read_container(looks: &[(u8, StyleProps)]) -> bool {
+    looks.iter().any(|(_, p)| {
+        !p.relative.is_empty() && p.relative.iter_specs().any(|(_, spec)| spec.is_container())
+    })
 }
 
 #[cfg(test)]

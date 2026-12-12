@@ -204,3 +204,134 @@ fn a_reclaimed_transition_is_sampled_from_where_its_curve_is() {
     );
     assert!(!e.reclaim_transition(NODE, P), "it is no longer the host's");
 }
+
+#[test]
+fn updating_a_played_scalar_transition_under_a_lowered_animation_updates_resting_target() {
+    exact_motion::link_transitions();
+    exact_motion::link_animations();
+    let mut e = Engine::new();
+    e.set_lowered(true);
+    e.set_transitions(
+        NODE,
+        Transitions(vec![Transition::new(
+            TransitionProperty::Property(P),
+            2.0,
+            TimingFunction::Easing(Easing::Linear),
+        )]),
+    )
+    .unwrap();
+    observe(&mut e, 1.0);
+    e.frame();
+    observe(&mut e, 0.0);
+    assert!(e.play_transition(NODE, P).is_some());
+    e.frame();
+
+    e.advance(0.25).unwrap();
+    let fade = Keyframes::parse("from{opacity:0.2}to{opacity:0.6}").unwrap();
+    let mut row = Animations::parse("fade 0.5s linear").unwrap();
+    row.resolve(|name| (name == "fade").then_some(&fade));
+    e.set_animations(NODE, &row).unwrap();
+    e.frame();
+
+    e.advance(0.5).unwrap();
+    observe(&mut e, 0.8);
+    assert!(e.is_played(NODE, P), "the curve still runs to its old end");
+    assert_eq!(
+        e.value(NODE, P),
+        Some(Value::scalar(0.8)),
+        "host resting target must move to the new row"
+    );
+    let dirty: Vec<_> = e.frame();
+    assert!(
+        dirty
+            .iter()
+            .any(|p| p.node == NODE && p.property == P && p.value == Value::scalar(0.8)),
+        "host must be notified to paint the updated resting target: {dirty:?}"
+    );
+}
+
+#[test]
+fn a_played_list_transition_presents_none_refuses_diverged_handover_and_reclaims_on_divergence() {
+    exact_motion::link_transitions();
+    exact_motion::link_animations();
+    let clip = |d: &str| exact_motion::ClipValue::parse(d).unwrap();
+    let path_a = clip("path('M0 0H10V10H0Z')");
+    let path_b = clip("path('M0 0H20V20H0Z')");
+    let path_c = clip("path('M0 0H30V30H0Z')");
+    let hold_kf = Keyframes::parse("from{clip-path:inset(40px)}to{clip-path:inset(40px)}").unwrap();
+    let mut hold = Animations::parse("hold 1s linear").unwrap();
+    hold.resolve(|_| Some(&hold_kf));
+
+    // 1. Handed-over clip-path transition presents None (the row), not `end`.
+    let mut e = Engine::new();
+    e.set_transitions(NODE, Transitions::parse("clip-path 2s linear").unwrap())
+        .unwrap();
+    e.observe_clip(NODE, Some(path_a.clone()), true);
+    e.observe_clip(NODE, Some(path_b.clone()), false);
+    assert!(e.play_transition(NODE, Property::ClipPath).is_some());
+    assert_eq!(
+        e.presented_clip(NODE),
+        None,
+        "a host-played clip transition must present None so the host writes the model row"
+    );
+    assert!(e.played_clip(NODE).is_some());
+
+    // Same for `d`: a host-played path transition presents None.
+    let d_a = PathValue(vec![PathCommand {
+        verb: b'M',
+        args: [0.0; 7],
+    }]);
+    let d_b = PathValue(vec![PathCommand {
+        verb: b'M',
+        args: [10.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+    }]);
+    e.set_transitions(
+        NODE,
+        Transitions::parse("clip-path 2s linear, d 2s linear").unwrap(),
+    )
+    .unwrap();
+    e.observe_path(NODE, Some(d_a));
+    e.observe_path(NODE, Some(d_b));
+    assert!(e.play_transition(NODE, Property::D).is_some());
+    assert_eq!(e.presented_path(NODE), None);
+
+    // 2. If `target` diverged from `end` under an animation, `play_transition`
+    // must refuse handover once the animation stops.
+    let mut e = Engine::new();
+    e.set_transitions(NODE, Transitions::parse("clip-path 2s linear").unwrap())
+        .unwrap();
+    e.observe_clip(NODE, Some(path_a.clone()), true);
+    e.observe_clip(NODE, Some(path_b.clone()), false);
+    e.advance(0.25).unwrap();
+    e.set_animations(NODE, &hold).unwrap();
+    e.advance(0.5).unwrap();
+    e.observe_clip(NODE, Some(path_c.clone()), false);
+    e.advance(0.75).unwrap();
+    e.set_animations(NODE, &Animations::NONE).unwrap();
+    assert!(
+        e.play_transition(NODE, Property::ClipPath).is_none(),
+        "must not hand over a list transition whose target diverged from its curve end"
+    );
+    assert!(!e.quiescent(), "stays sampled until the curve finishes");
+
+    // 3. If a clip transition is already played and its row diverges under an
+    // animation, `observe_clip` reclaims it back to `running`.
+    let mut e = Engine::new();
+    e.set_lowered(true);
+    e.set_transitions(NODE, Transitions::parse("clip-path 2s linear").unwrap())
+        .unwrap();
+    e.observe_clip(NODE, Some(path_a), true);
+    e.observe_clip(NODE, Some(path_b), false);
+    assert!(e.play_transition(NODE, Property::ClipPath).is_some());
+    e.frame();
+    e.advance(0.25).unwrap();
+    e.set_animations(NODE, &hold).unwrap();
+    e.advance(0.5).unwrap();
+    e.observe_clip(NODE, Some(path_c), false);
+    assert!(
+        !e.is_played(NODE, Property::ClipPath),
+        "diverged row must reclaim the already-played list transition"
+    );
+    assert!(!e.quiescent(), "reclaimed transition is sampled again");
+    assert!(e.presented_clip(NODE).is_some());
+}

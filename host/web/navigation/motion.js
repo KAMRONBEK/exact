@@ -80,6 +80,7 @@ export function afterPaintPieces(load, o) {
   // from one `@keyframes` rule per name in a stylesheet the page owns. A name
   // CSS reserves as an identifier is a string, as `exact_web::css::keyframes_rule_name` writes it.
   const keyframes = (name, body) => {
+    if (/\bclip-path\s*:/i.test(body)) clipOwner().enable();
     const sheet = (document.getElementById("exact-keyframes") ?? document.head.appendChild(Object.assign(document.createElement("style"), { id: "exact-keyframes" }))).sheet;
     const prelude = /^(none|initial|inherit|unset|revert|revert-layer|default)$/i.test(name) ? `"${name}"` : CSS.escape(name);
     sheet.insertRule(`@keyframes ${prelude}{${body}}`, sheet.cssRules.length);
@@ -159,6 +160,7 @@ export function afterPaintPieces(load, o) {
   }
   collections.jump = call("collections", "jump");
   collections.restyled = () => live?.collections.restyled();
+  collections.reportRelativeScroll = (...args) => live?.collections.reportRelativeScroll(...args);
   collections.fireOwedScrolls = async () => await live?.collections.fireOwedScrolls() ?? {
     fired: false,
     owed: 0
@@ -276,12 +278,13 @@ export function animationClock(now, settled, synced, early = () => undefined) {
   // Only document-timed animations follow the clock: scroll/view-driven animations follow
   // scroll progress, and an unresolved named timeline has `timeline === null` (where Chromium
   // throws TypeError on numeric `currentTime`).
-  const isTimed = (a) => a.timeline instanceof DocumentTimeline;
+  const isTimed = (a) => a.timeline instanceof DocumentTimeline && !clipOwner().isShadow(a);
   const timed = () => document.getAnimations().filter(isTimed);
   return {
     register(t) {
       clocks.commit();
-      for (const a of timed()) {
+      const list = timed();
+      for (const a of list) {
         if (!starts.has(a)) {
           const at = early(a);
           starts.set(a, clocks.start(a, at ?? t) ?? at ?? t);
@@ -292,10 +295,13 @@ export function animationClock(now, settled, synced, early = () => undefined) {
           starts.set(a, clocks.start(a, t) ?? t - (a.currentTime ?? 0));
         }
       }
+      const clip = clipOwner();
+      clip.sync(list.some(clip.isClipTransition));
     },
     runs: a => isTimed(a) && (starts.has(a) ? !held.has(a) : a.playState !== "paused" || early(a) !== undefined),
     seek(to, sync = true) {
-      for (const a of timed()) {
+      const list = timed();
+      for (const a of list) {
         const timing = a.effect?.getComputedTiming();
         if (!timing || held.has(a)) {
           continue;
@@ -309,6 +315,8 @@ export function animationClock(now, settled, synced, early = () => undefined) {
           a.currentTime = to - start;
         }
       }
+      const clip = clipOwner();
+      clip.sync(clip.hasShadows() || list.some(clip.isClipTransition));
       if (sync) synced();
     },
     // A picture holds finite motion just before its end, without firing its end event (LLP 1116.003 D8).
@@ -320,6 +328,7 @@ export function animationClock(now, settled, synced, early = () => undefined) {
         const at = a.currentTime ?? 0, end = t.delay + t.activeDuration;
         if (at >= t.delay && at < end - 0.5) { a.currentTime = end - 0.5; n++; }
       }
+      clipOwner().sync();
       return n;
     },
     // The springs' engine knows its end; browser animations report theirs.
@@ -437,13 +446,15 @@ export function animationClocks(root) {
   return {
     start,
     commit,
+    before: () => clipOwner().before(),
     sync(now = document.timeline.currentTime) {
       commit();
+      clipOwner().sync();
       if (!root.querySelector("[style*=\"--exact-animation-clock\"]")) {
         return;
       }
       for (const a of document.getAnimations()) {
-        if (!(a.timeline instanceof DocumentTimeline)) {
+        if (!(a.timeline instanceof DocumentTimeline) || clipOwner().isShadow(a)) {
           continue;
         }
         const is = a.playState === "paused", was = paused.get(a), c = clockOf(a), had = clocked.get(a) ?? "";
@@ -473,4 +484,176 @@ export function animationClocks(root) {
       }
     }
   };
+}
+// Running `clip-path` transitions win over CSS `@keyframes` animations on the
+// same property (CSS Cascade 4's transition origin; LLP 1003.003 D4, LLP 1055
+// D5). Chromium's Web Animations effect stack places `CSSAnimation` above
+// `CSSTransition`, so while both run on an element a script `Animation`
+// mirrors the transition above the animation until the transition ends or is
+// cancelled. One window-scoped owner coordinates the page bundle and the agent
+// adapter (which bundle separate copies of `navigation.js`) so both share one
+// shadow map, cancel shadows before commit writes, and never create duplicates.
+function createClipPrecedence(doc) {
+  const shadows = new Map();
+  const shadowSet = new WeakSet();
+  const animTouches = new WeakMap();
+  const watched = new WeakSet();
+  let enabled = false, listening = false;
+
+  const isClipTransition = (a) =>
+    typeof CSSTransition !== "undefined" && a instanceof CSSTransition && a.transitionProperty === "clip-path";
+
+  const animTouchesClip = (a) => {
+    let touches = animTouches.get(a);
+    if (touches === undefined) {
+      touches = !!a.effect?.getKeyframes?.().some((k) => k.clipPath !== undefined);
+      animTouches.set(a, touches);
+    }
+    return touches;
+  };
+
+  const drop = (el) => {
+    const entry = shadows.get(el);
+    if (!entry) return;
+    shadows.delete(el);
+    entry.shadow.cancel();
+  };
+
+  const syncShadow = (tr, shadow) => {
+    if (tr.playState === "paused") {
+      if (shadow.playState !== "paused") shadow.pause();
+      if (tr.currentTime != null) shadow.currentTime = tr.currentTime;
+    } else if (tr.playState === "running") {
+      if (shadow.playState === "paused") shadow.play();
+      if (tr.startTime != null) {
+        shadow.startTime = tr.startTime;
+      } else {
+        if (tr.currentTime != null) shadow.currentTime = tr.currentTime;
+        tr.ready?.then(() => {
+          if (shadows.get(tr.effect?.target)?.shadow === shadow && tr.playState === "running" && tr.startTime != null) {
+            shadow.startTime = tr.startTime;
+          }
+        }, () => {});
+      }
+    }
+  };
+
+  const before = () => {
+    if (!shadows.size) return;
+    for (const entry of shadows.values()) entry.shadow.cancel();
+    shadows.clear();
+  };
+
+  const sync = (force = false) => {
+    if (typeof document === "undefined" || typeof document.getAnimations !== "function") return;
+    if (!force && !enabled && !shadows.size) return;
+    const transitions = new Map(), animations = new Map();
+    for (const a of document.getAnimations()) {
+      if (shadowSet.has(a)) continue;
+      const el = a.effect?.target;
+      if (!el?.isConnected) continue;
+      if (isClipTransition(a)) {
+        if (a.playState !== "idle" && a.playState !== "finished") {
+          transitions.set(el, a);
+        }
+      } else if (typeof CSSAnimation !== "undefined" && a instanceof CSSAnimation) {
+        const relevant = a.playState !== "idle" && (a.playState !== "finished" || a.effect?.getComputedTiming?.().progress !== null);
+        if (relevant && animTouchesClip(a)) {
+          let list = animations.get(el);
+          if (!list) animations.set(el, list = []);
+          list.push(a);
+        }
+      }
+    }
+    if (transitions.size) listen();
+    for (const el of [...shadows.keys()]) {
+      if (!transitions.has(el) || !animations.has(el)) drop(el);
+    }
+    for (const [el, tr] of transitions) {
+      const anims = animations.get(el);
+      if (!anims?.length) continue;
+      let entry = shadows.get(el);
+      if (!entry || entry.tr !== tr) {
+        drop(el);
+        const kf = tr.effect.getKeyframes().map((k) => ({ clipPath: k.clipPath, offset: k.offset, easing: k.easing }));
+        const t = tr.effect.getTiming();
+        if (kf.length < 2 || kf.some((k) => k.clipPath == null) || typeof t.duration !== "number") continue;
+        const shadow = el.animate(kf, {
+          duration: t.duration,
+          delay: t.delay,
+          endDelay: t.endDelay,
+          easing: t.easing,
+          fill: t.fill,
+          iterations: t.iterations,
+          iterationStart: t.iterationStart,
+          direction: t.direction,
+        });
+        shadow.id = "__exact_clip_shadow";
+        shadowSet.add(shadow);
+        entry = { tr, shadow };
+        shadows.set(el, entry);
+        if (!watched.has(tr)) {
+          watched.add(tr);
+          const onEnd = () => { if (shadows.get(el)?.tr === tr) drop(el); };
+          for (const ev of ["finish", "cancel", "remove"]) tr.addEventListener(ev, onEnd, { once: true });
+        }
+      }
+      for (const anim of anims) {
+        if (!watched.has(anim)) {
+          watched.add(anim);
+          for (const ev of ["finish", "cancel", "remove"]) anim.addEventListener(ev, () => sync(), { once: true });
+        }
+      }
+      syncShadow(tr, entry.shadow);
+    }
+  };
+
+  // Reconcile clip precedence when a `@media` query or CSS animation/transition
+  // event changes active animations without an Exact commit, before the next paint.
+  const onMedia = () => {
+    if (!enabled && !shadows.size) return;
+    before();
+    sync(true);
+  };
+  const onEvent = () => sync();
+
+  const listen = () => {
+    if (listening || typeof document === "undefined") return;
+    listening = true;
+    if (typeof addEventListener === "function") {
+      addEventListener("resize", onMedia, { passive: true });
+    }
+    if (typeof document.addEventListener === "function") {
+      for (const ev of ["animationstart", "animationend", "animationcancel", "transitionrun", "transitionend", "transitioncancel"]) {
+        document.addEventListener(ev, onEvent, true);
+      }
+    }
+  };
+
+  return {
+    doc,
+    enable: () => { enabled = true; listen(); },
+    before,
+    sync,
+    after: () => sync(),
+    isShadow: (a) => shadowSet.has(a),
+    isClipTransition,
+    hasShadows: () => shadows.size > 0,
+  };
+}
+
+function clipOwner() {
+  const doc = typeof document === "undefined" ? null : document;
+  if (!globalThis.__exactClipPrecedence || globalThis.__exactClipPrecedence.doc !== doc) {
+    globalThis.__exactClipPrecedence = createClipPrecedence(doc);
+  }
+  return globalThis.__exactClipPrecedence;
+}
+
+export function installClipPrecedence(before, after) {
+  if (globalThis.__exactRender || typeof document === "undefined") return;
+  const owner = clipOwner();
+  owner.enable();
+  if (!before.includes(owner.before)) before.push(owner.before);
+  if (!after.includes(owner.after)) after.push(owner.after);
 }

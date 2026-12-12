@@ -25,6 +25,300 @@ fn prop(r: &Runner<Source>, test_id: &str, id: PropId) -> Option<String> {
     node.props.str(id).map(str::to_string)
 }
 
+#[test]
+fn a_windowed_set_carries_each_authored_value() {
+    let source = r#"component App
+  state place = 5
+  view
+    column role="listbox" aria-label="Fruits"
+      text "Apple" role="option" aria-selected=false aria-posinset=place aria-setsize=100 testId="apple"
+      text "Pear" role="option" aria-setsize=-1 testId="pear"
+      text "Plum" role="option" aria-setsize=0 testId="plum"
+"#;
+    let r = boot(source);
+    let pair = |id| {
+        let props = r.kernel().node(view_of(&r, id)).unwrap().props;
+        [PropId::AccessibilityPosInSet, PropId::AccessibilitySetSize]
+            .map(|prop| props.get(prop).and_then(|value| value.as_int()))
+    };
+    assert_eq!(pair("apple"), [Some(5), Some(100)]);
+    assert_eq!(pair("pear"), [None, Some(-1)]);
+    assert_eq!(pair("plum"), [None, Some(0)]);
+    let app = crate::diagnostics::App::new("windowed-set-webjs");
+    let entry = app.write("app.contract", source);
+    let advised = contract::compile_path_advised(
+        &entry,
+        false,
+        contract_lower::Profile::Web,
+        contract_lower::MAX_WARNINGS,
+    );
+    assert!(advised.compiled.0.is_ok(), "{:?}", advised.compiled.0.err());
+    // Terminal surface refuses written set positions with the panel's message.
+    let term = contract::compile_path_advised(
+        &entry,
+        false,
+        contract_lower::Profile::Terminal,
+        contract_lower::MAX_WARNINGS,
+    )
+    .compiled
+    .0
+    .err()
+    .expect("terminal refused");
+    let msg = term
+        .iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        msg.contains("lower-set-position-host")
+            && msg.contains("aria-posinset")
+            && msg.contains("aria-setsize")
+            && msg.contains("terminal")
+            && msg.contains("accessibility tree")
+            && msg.contains("put it in the text"),
+        "{msg}"
+    );
+}
+
+#[test]
+fn set_positions_refuse_invalid_values_and_roles() {
+    for (attr, diagnostic, expected) in [
+        (
+            "aria-posinset=0",
+            "lower-attr-value",
+            "from 1 to 2147483647; given 0",
+        ),
+        (
+            "aria-posinset=-1",
+            "lower-attr-value",
+            "from 1 to 2147483647; given -1",
+        ),
+        (
+            "aria-posinset=1.5",
+            "lower-attr-value",
+            "from 1 to 2147483647; given 1.5",
+        ),
+        (
+            "aria-posinset=\"5\"",
+            "lower-attr-type",
+            "takes a whole number; this expression is `string`",
+        ),
+        (
+            "aria-setsize=-2",
+            "lower-attr-value",
+            "from -1 to 2147483647; given -2",
+        ),
+    ] {
+        let error = contract::compile(&format!(
+            "component App\n  view\n    text \"Option\" role=\"option\" {attr}\n"
+        ))
+        .unwrap_err()
+        .to_string();
+        assert!(
+            error.contains(diagnostic) && error.contains(expected),
+            "{attr}: {error}"
+        );
+    }
+    for bad in [
+        "component App\n  view\n    text \"Plain\" aria-posinset=5\n",
+        "component App\n  view\n    text \"Go\" role=\"button\" aria-posinset=5\n",
+        "component App\n  state r = \"option\"\n  view\n    text \"Dynamic\" role=r aria-posinset=5\n",
+        "component App\n  state ok = true\n  view\n    text \"Ternary\" role=(ok ? \"option\" : \"tab\") aria-setsize=10\n",
+    ] {
+        let error = contract::compile(bad).unwrap_err().to_string();
+        assert!(
+            error.contains("lower-set-position-role") && error.contains("a literal `role` of"),
+            "{bad}: {error}"
+        );
+    }
+    for (label, src, expect_line) in [
+        (
+            "child-literal",
+            "component App\n  view\n    Child()\ncomponent Child\n  view\n    text \"Apple\" role=\"option\" aria-posinset=0\n",
+            6,
+        ),
+        // A child's derive and a prop's argument are the literals expansion
+        // puts in their place, checked as any other number prop's are.
+        (
+            "child-derive-zero",
+            "component App\n  view\n    Child()\ncomponent Child\n  derive place = 0\n  view\n    text \"Apple\" role=\"option\" aria-posinset=place\n",
+            7,
+        ),
+        (
+            "child-prop-zero",
+            "component App\n  view\n    Child(place=0)\ncomponent Child\n  props\n    place: number\n  view\n    text \"Apple\" role=\"option\" aria-posinset=place\n",
+            8,
+        ),
+        (
+            "unused-posinset",
+            "component App\n  view\n    text \"Hi\"\ncomponent Unused\n  view\n    text \"Apple\" role=\"option\" aria-posinset=0\n",
+            6,
+        ),
+        (
+            "unused-setsize",
+            "component App\n  view\n    text \"Hi\"\ncomponent Unused\n  view\n    text \"Apple\" role=\"option\" aria-setsize=-2\n",
+            6,
+        ),
+        (
+            "unused-ternary-posinset",
+            "component App\n  view\n    text \"Hi\"\ncomponent Unused\n  state selected = true\n  view\n    text \"Apple\" role=\"option\" aria-posinset=(selected ? 0 : -1)\n",
+            7,
+        ),
+        (
+            "unused-ternary-setsize",
+            "component App\n  view\n    text \"Hi\"\ncomponent Unused\n  state selected = true\n  view\n    text \"Apple\" role=\"option\" aria-setsize=(selected ? 10 : -2)\n",
+            7,
+        ),
+        (
+            "unused-match-posinset",
+            "component App\n  view\n    text \"Hi\"\ncomponent Unused\n  props\n    maybe: option<number>\n  view\n    text \"Apple\" role=\"option\" aria-posinset=(match maybe { case some(v) => v, case none => 0 })\n",
+            8,
+        ),
+        (
+            "unused-fo-ternary-posinset",
+            "component App\n  view\n    text \"Hi\"\ncomponent Unused\n  state selected = true\n  view\n    svg width=100 height=100\n      foreignObject width=100 height=100\n        text \"A\" role=\"option\" aria-posinset=(selected ? 0 : -1)\n",
+            9,
+        ),
+    ] {
+        let err = contract::compile(src).unwrap_err();
+        assert_eq!(err.id, "lower-attr-value", "{label}: {err}");
+        assert_eq!(err.span.line, expect_line, "{label}: {err}");
+    }
+    // Unused components also check set-number literals on an outer `svg` root and under `foreignObject`.
+    for (label, src, expect_line) in [
+        (
+            "unused-svg-posinset",
+            "component App\n  view\n    text \"Hi\"\ncomponent Unused\n  view\n    svg role=\"option\" aria-posinset=0\n",
+            6,
+        ),
+        (
+            "unused-svg-setsize",
+            "component App\n  view\n    text \"Hi\"\ncomponent Unused\n  view\n    svg role=\"option\" aria-setsize=-2\n",
+            6,
+        ),
+        (
+            "unused-foreign-object-posinset",
+            "component App\n  view\n    text \"Hi\"\ncomponent Unused\n  view\n    svg width=100 height=100\n      foreignObject width=100 height=100\n        text \"A\" role=\"option\" aria-posinset=0\n",
+            8,
+        ),
+        (
+            "unused-g-foreign-object-setsize",
+            "component App\n  view\n    text \"Hi\"\ncomponent Unused\n  view\n    svg width=100 height=100\n      g\n        foreignObject width=100 height=100\n          column\n            text \"A\" role=\"option\" aria-setsize=-2\n",
+            10,
+        ),
+        (
+            "unused-foreign-object-nested-svg-posinset",
+            "component App\n  view\n    text \"Hi\"\ncomponent Unused\n  view\n    svg width=100 height=100\n      foreignObject width=100 height=100\n        svg role=\"option\" aria-posinset=0\n",
+            8,
+        ),
+    ] {
+        let err = contract::compile(src).unwrap_err();
+        assert_eq!(err.id, "lower-attr-value", "{label}: {err}");
+        assert_eq!(err.span.line, expect_line, "{label}: {err}");
+    }
+    // Set numbers in a `style` report the style refusal (and normal follow-on state/type diagnostics) with no panic.
+    for (label, src, expect_ids) in [
+        (
+            "style-plain-option",
+            "style Bad\n  aria-posinset=5\ncomponent App\n  view\n    text \"Apple\" role=\"option\" class=Bad\n",
+            &["lower-style-attr"][..],
+        ),
+        (
+            "style-plain-no-role",
+            "style Bad\n  aria-setsize=10\ncomponent App\n  view\n    text \"Apple\" class=Bad\n",
+            &["lower-style-attr"][..],
+        ),
+        (
+            "style-conditional-class",
+            "style Bad\n  aria-posinset=5\nstyle Good\n  padding=4\ncomponent App\n  state ok = true\n  view\n    text \"Apple\" role=\"option\" class=(ok ? Bad : Good)\n",
+            &["lower-style-attr"][..],
+        ),
+        (
+            "style-conditional-class-else",
+            "style Bad\n  aria-posinset=5\nstyle Good\n  padding=4\ncomponent App\n  state ok = true\n  view\n    text \"Apple\" role=\"option\" class=(ok ? Good : Bad)\n",
+            &["lower-style-attr"][..],
+        ),
+        (
+            "style-hover-set-number",
+            "style Bad\n  :hover\n    aria-posinset=5\ncomponent App\n  view\n    text \"Apple\" role=\"option\" class=Bad\n",
+            &["lower-style-attr", "lower-state-row"][..],
+        ),
+        (
+            "style-media-set-number",
+            "style Bad\n  @media (min-width: 600px)\n    aria-posinset=5\nstyle Good\n  padding=4\ncomponent App\n  state ok = true\n  view\n    text \"Apple\" role=\"option\" class=(ok ? Bad : Good)\n",
+            &["lower-media-attr"][..],
+        ),
+    ] {
+        let errs =
+            contract::compile_path_source_all(std::path::Path::new("app.contract"), src, false)
+                .err()
+                .expect("refused");
+        let ids: Vec<_> = errs.iter().map(|e| e.id.as_str()).collect();
+        assert_eq!(ids, expect_ids, "{label}: {errs:?}");
+    }
+    // Unrelated rejected style rows keep their follow-on lowering diagnostics.
+    let bad_disabled = contract::compile_path_source_all(
+        std::path::Path::new("app.contract"),
+        "style Bad\n  disabled=\"oops\"\ncomponent App\n  view\n    button \"Go\" class=Bad\n",
+        false,
+    )
+    .err()
+    .expect("refused");
+    let ids: Vec<_> = bad_disabled.iter().map(|e| e.id.as_str()).collect();
+    assert_eq!(
+        ids,
+        ["lower-style-attr", "lower-attr-type"],
+        "{bad_disabled:?}"
+    );
+    for (label, src, expected_journal) in [
+        (
+            "root-derive-zero",
+            "component App\n  derive place = 0\n  view\n    text \"Apple\" role=\"option\" aria-posinset=place testId=\"a\"\n",
+            "invalid accessibilityPosInSet value 0; unset",
+        ),
+        (
+            "child-state-zero",
+            "component App\n  view\n    Child()\ncomponent Child\n  state place = 0\n  view\n    text \"Apple\" role=\"option\" aria-posinset=place testId=\"a\"\n",
+            "invalid accessibilityPosInSet value 0; unset",
+        ),
+    ] {
+        let r = boot(src);
+        let props = r.kernel().node(view_of(&r, "a")).unwrap().props;
+        assert_eq!(props.get(PropId::AccessibilityPosInSet), None, "{label}");
+        assert!(
+            r.journal().any(|l| l.contains(expected_journal)),
+            "{label}: {:?}",
+            r.journal().collect::<Vec<_>>()
+        );
+    }
+    // Unused components with valid set numbers or unrelated CSS under `svg` → `foreignObject` build cleanly.
+    contract::compile(
+        "component App\n  view\n    text \"Hi\"\ncomponent Unused\n  state selected = true\n  derive place = 0\n  view\n    column\n      text \"A\" role=\"option\" aria-posinset=place\n      text \"B\" role=\"option\" aria-posinset=(selected ? 1 : 5) aria-setsize=(selected ? 10 : -1)\n      svg role=\"option\" aria-posinset=5 aria-setsize=100\n      svg width=100 height=100\n        foreignObject width=100 height=100\n          box transform=\"translateX(10%)\"\n          text \"C\" role=\"option\" aria-posinset=5 aria-setsize=100\n",
+    )
+    .expect("valid unused component builds");
+    // Beneath `foreignObject` in an unused component, only set-number literals are newly checked.
+    let fo_mixed = contract::compile_path_source_all(
+        std::path::Path::new("app.contract"),
+        "component App\n  view\n    text \"Hi\"\ncomponent Unused\n  view\n    svg width=100 height=100\n      foreignObject width=100 height=100\n        box transform=\"translateX(10%)\"\n        text \"A\" role=\"option\" aria-posinset=0\n",
+        false,
+    )
+    .err()
+    .expect("refused");
+    assert_eq!(fo_mixed.len(), 1, "{fo_mixed:?}");
+    assert_eq!(fo_mixed[0].id, "lower-attr-value");
+    assert_eq!(fo_mixed[0].span.line, 9);
+    // Unused components also refuse non-numeric literal set-position leaves with `lower-attr-type`.
+    let unused_str = contract::compile(
+        "component App\n  view\n    text \"Hi\"\ncomponent Unused\n  view\n    text \"Apple\" role=\"option\" aria-posinset=\"5\"\n",
+    )
+    .unwrap_err();
+    assert_eq!(unused_str.id, "lower-attr-type", "{unused_str}");
+    assert!(unused_str
+        .message
+        .contains("takes a whole number; this expression is `string`"));
+    assert_eq!(unused_str.span.line, 6);
+}
+
 /// `aria-pressed` makes a button a toggle button (ARIA 1.2): a bool is
 /// written as `true`/`false`, and `mixed` is the third state. The forest
 /// game's twelve toggle buttons were refused (`button has no attribute
@@ -280,14 +574,16 @@ fn an_unknown_aria_name_lists_the_carried_ones() {
         .unwrap_err()
         .to_string()
     };
-    let count = refused("aria-rowcount");
+    let relevant = refused("aria-relevant");
     assert!(
-        count.contains("`aria-rowcount` is ARIA's, and Contract does not carry it yet; Contract carries aria-actions, aria-activedescendant, aria-atomic, aria-busy, aria-checked, "),
-        "{count}"
+        relevant.contains("`aria-relevant` is ARIA's, and Contract does not carry it yet; Contract carries aria-actions, aria-activedescendant, aria-atomic, aria-busy, aria-checked, "),
+        "{relevant}"
     );
     assert!(
-        count.contains("aria-current") && count.contains("aria-sort"),
-        "{count}"
+        relevant.contains("aria-current")
+            && relevant.contains("aria-rowcount, aria-rowindex")
+            && relevant.contains("aria-sort"),
+        "{relevant}"
     );
     let typo = refused("aria-curent");
     assert!(
@@ -468,7 +764,7 @@ fn an_active_descendant_is_carried_on_any_element_and_follows_state() {
     assert_eq!(prop(&r, "box", id).as_deref(), Some("option-b"));
     let clear = view_of(&r, "clear");
     r.dispatch(clear, Event::Press).unwrap();
-    assert_eq!(prop(&r, "field", id).as_deref(), Some(""));
+    assert_eq!(prop(&r, "field", id).as_deref(), None);
 }
 
 #[test]
@@ -1044,7 +1340,7 @@ fn custom_action_targets_resolve_on_the_owners_conditional_arm() {
 
 /// Issue #2780 (landing 1): literal `""` is accepted for string-valued ARIA
 /// token attributes that omit empty on the web, while non-empty invalid words
-/// and deferred `aria-invalid=""` remain refused with `lower-attr-value`.
+/// and `aria-invalid=""` (which uses `option<bool>` `none`) remain refused with `lower-attr-value`.
 #[test]
 fn empty_literal_is_accepted_on_omitted_aria_token_attributes() {
     let r = boot(
@@ -1058,25 +1354,15 @@ fn empty_literal_is_accepted_on_omitted_aria_token_attributes() {
       text "Col" role="columnheader" aria-sort="" testId="sort"
 "#,
     );
-    assert_eq!(
-        prop(&r, "link", PropId::AccessibilityCurrent).as_deref(),
-        Some("")
-    );
-    assert_eq!(
-        prop(&r, "btn", PropId::AccessibilityPressed).as_deref(),
-        Some("")
-    );
-    assert_eq!(
-        prop(&r, "btn", PropId::AccessibilityHasPopup).as_deref(),
-        Some("")
-    );
-    assert_eq!(
-        prop(&r, "live", PropId::AccessibilityLive).as_deref(),
-        Some("")
-    );
-    assert_eq!(
-        prop(&r, "sort", PropId::AccessibilitySort).as_deref(),
-        Some("")
+    assert_eq!(prop(&r, "link", PropId::AccessibilityCurrent), None);
+    assert_eq!(prop(&r, "btn", PropId::AccessibilityPressed), None);
+    assert_eq!(prop(&r, "btn", PropId::AccessibilityHasPopup), None);
+    assert_eq!(prop(&r, "live", PropId::AccessibilityLive), None);
+    assert_eq!(prop(&r, "sort", PropId::AccessibilitySort), None);
+    assert!(
+        r.journal().all(|line| line.contains(" boot: ")),
+        "{:?}",
+        r.journal().collect::<Vec<_>>()
     );
 
     for (attr, value) in [
@@ -1094,5 +1380,38 @@ fn empty_literal_is_accepted_on_omitted_aria_token_attributes() {
         .unwrap_err()
         .to_string();
         assert!(e.contains("lower-attr-value"), "{attr}={value}: {e}");
+        if attr == "aria-invalid" {
+            assert!(
+                e.contains("option<bool>") && e.contains("`none` leaves the attribute out"),
+                "{attr}={value}: {e}"
+            );
+        }
+    }
+}
+
+#[test]
+fn many_inlined_aria_actions_missing_ids_cap_at_twenty_in_source_order() {
+    let app = crate::diagnostics::App::new("many-inlined-aria-actions");
+    let mut names = String::from("ok");
+    for i in 0..2_000 {
+        names.push_str(&format!(" m{i}"));
+    }
+    let uses = "      Part()\n".repeat(130);
+    let root = app.write(
+        "app.contract",
+        &format!(
+            "component App\n  state n = 0\n  action bump\n    n = n + 1\n  view\n    column\n      button \"ok\" id=\"ok\" press=bump\n{uses}component Part\n  view\n    box aria-actions=\"{names}\"\n"
+        ),
+    );
+    let Err(errors) = contract::compile_path_all(&root, false) else {
+        panic!("expected aria-actions refusals");
+    };
+    assert_eq!(errors.len(), contract::MAX_DIAGNOSTICS, "{errors:?}");
+    for (i, error) in errors.iter().enumerate() {
+        assert_eq!(error.id, "lower-aria-action-target", "{error:?}");
+        assert_eq!(
+            error.message,
+            format!("`aria-actions` id `m{i}` names no element in this view with that literal id")
+        );
     }
 }

@@ -1,11 +1,11 @@
-// @ref LLP 1123 D7 — fitted-sheet transaction on iOS under the owner layout.
+// @ref LLP 1123 D7 — fitted-sheet transaction on iOS.
 // UIKit stays in charge of the sheet: each sample it gives decides one candidate in D9's private
 // copy (`Kernel::step_owner_fit`), the custom detent's resolver reads only the cached value, and
 // publication sends the accepted stop's allocation, unsettled flag, and carried trial inputs once.
 #if os(iOS)
 import UIKit
 
-/// What `OwnersIOS.take()` should publish for a sheet owner under the owner layout (LLP 1123 D7).
+/// What `OwnersIOS.take()` should publish for a sheet owner (LLP 1123 D7).
 package enum FittedPublication {
     /// First presentation's transaction has not ended yet: keep pending (or keep last block if already placed).
     case waitFirst
@@ -377,74 +377,4 @@ package final class FittedSheetTransaction {
     }
 }
 
-extension OwnerUpdateIOS {
-    /// Translate a controller-root `OwnerUpdateIOS` into a scroller's already-inset content space
-    /// (for `<dialog>` sheets whose `UIScrollView` clears `inset` via `.always`), zeroing `band`,
-    /// subtracting the cleared safe area from `margins.root` when `insetsMarginsFromSafeArea` is set,
-    /// and shifting `bounds`, `keyboard`, `regions`, `segments`, `barRegions`, and `windowMap` into
-    /// the dialog block's coordinate space.
-    package mutating func insetContentSpace(
-        by inset: UIEdgeInsets,
-        size: CGSize,
-        insetsMarginsFromSafeArea: Bool
-    ) {
-        let rawBand = band ?? .zero
-        if band != nil { band = .zero }
-        if insetsMarginsFromSafeArea, var margins {
-            margins.root = UIEdgeInsets(
-                top: max(0, margins.root.top - rawBand.top),
-                left: max(0, margins.root.left - rawBand.left),
-                bottom: max(0, margins.root.bottom - rawBand.bottom),
-                right: max(0, margins.root.right - rawBand.right)
-            )
-            self.margins = margins
-        }
-        bounds = size
-        if case .shown(var keys) = keyboard {
-            keys.frame = keys.frame.offsetBy(dx: -inset.left, dy: -inset.top)
-            keyboard = .shown(keys)
-        }
-        if let regions {
-            let shifted = regions.map { r in
-                ReservedRegions.Region(
-                    id: r.id,
-                    kind: r.kind,
-                    frame: r.frame.offsetBy(dx: -inset.left, dy: -inset.top),
-                    margins: r.margins,
-                    active: r.active
-                )
-            }
-            self.regions = shifted
-            let dividers = shifted.filter { $0.kind == 0 && $0.active }.map(\.frame)
-            let fold = Segments.split(viewport: size, dividers: dividers)
-            segments = fold.cols * fold.rows > 1 ? fold : nil
-        } else {
-            segments = nil
-        }
-        if barRegions.count == 4 {
-            let edgeInsets = [inset.top, inset.right, inset.bottom, inset.left]
-            let sideInsets: [(CGFloat, CGFloat)] = [
-                (inset.left, inset.right),
-                (inset.top, inset.bottom),
-                (inset.left, inset.right),
-                (inset.top, inset.bottom),
-            ]
-            for i in 0..<4 {
-                if let r = barRegions[i] {
-                    barRegions[i] = BarRegion(
-                        distance: max(0, r.distance - edgeInsets[i]),
-                        sides: (max(0, r.sides.0 - sideInsets[i].0), max(0, r.sides.1 - sideInsets[i].1))
-                    )
-                }
-            }
-        }
-        if let m = windowMap {
-            windowMap = CGAffineTransform(
-                a: m.a, b: m.b, c: m.c, d: m.d,
-                tx: m.a * inset.left + m.c * inset.top + m.tx,
-                ty: m.b * inset.left + m.d * inset.top + m.ty
-            )
-        }
-    }
-}
 #endif

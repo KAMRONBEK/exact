@@ -18,8 +18,15 @@ pub(crate) struct Acts {
     marked: bool,
     open: bool,
     renewing: bool,
+    /// Whether the presenter settles what waits around an act's input: an advance that commits nothing is
+    /// then left for the act's end to finish.
+    pub(crate) settling: bool,
     /// The end of the last act or change, while the runner still holds it.
     held_end: Option<Arc<AtomicBool>>,
+    /// Synchronous commit/recovery servicing depth: dispatch directly without running due timers.
+    pub(crate) sync_dispatch: u8,
+    /// `dispatch_at_with` or `host_navigation_at` yielded on a focus commit while the input waits in `clock.held`.
+    pub(crate) dispatch_focus_yield: bool,
 }
 
 impl<D: DataSource> Host<D> {
@@ -120,6 +127,13 @@ impl<D: DataSource> Host<D> {
         }
     }
 
+    /// Whether a watched focus removal, unseen autofocus, or focus command awaits servicing.
+    pub(crate) fn has_focus_yield(&self) -> bool {
+        self.kernel().has_removed_focus()
+            || self.kernel().has_autofocus_yield()
+            || (self.kernel().watching_focus() && self.runner.has_focus_command())
+    }
+
     /// Deliver an event at the app's clock (milliseconds). A refusal is the
     /// error; the tree is untouched (as the kernel was).
     pub fn dispatch_at(&mut self, view: ViewId, event: Event, now_ms: f64) -> Option<String> {
@@ -161,10 +175,12 @@ impl<D: DataSource> Host<D> {
             self.log(refusal.clone());
             return Some(refusal);
         }
-        let reveal = discrete_reveal_cause(&event);
         // At the event's time: an action's `performanceNow()` is the host's (LLP 1096 D3).
         // The checks above read the event as it is; the person's act marks it for the runner.
         let event = event.acted(self.acts.open);
+        if self.acts.sync_dispatch > 0 && !pan && !pan_release && committed.is_none() {
+            return self.dispatch_now(view, event);
+        }
         let this_pan = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let a = crate::traced(c"exact dispatch", || {
             if pan || pan_release {
@@ -204,60 +220,22 @@ impl<D: DataSource> Host<D> {
             }
         });
         self.pan_dispatch = pan && this_pan.load(std::sync::atomic::Ordering::Relaxed);
+        self.acts.dispatch_focus_yield |= a.needs_apply && self.has_focus_yield();
         let err = self.commit(&a.receipts, a.error.map(|e| format!("{e:?}")));
         self.pan_dispatch = false;
-        if err.is_none() && !a.receipts.is_empty() {
-            if let Some(cause) = reveal {
-                self.reveal_cause = Some(cause);
-            }
-        }
         err
     }
 
     /// [`Self::dispatch_at`] with nothing the clock owes run first, for a target just
     /// checked (an image's `load`); the clock then moves to the commit's, as there.
     pub(crate) fn dispatch_now(&mut self, view: ViewId, event: Event) -> Option<String> {
-        let reveal = discrete_reveal_cause(&event);
         let event = self.document_value(view, event);
         let dispatched = crate::traced(c"exact dispatch", || self.runner.dispatch(view, event));
         self.now_ms = self.runner.now_ms().max(self.now_ms);
         let at_ms = self.now_ms;
         match dispatched {
-            Ok(receipt) => {
-                let err = self.commit(&[Timed { at_ms, receipt }], None);
-                if err.is_none() {
-                    if let Some(cause) = reveal {
-                        self.reveal_cause = Some(cause);
-                    }
-                }
-                err
-            }
+            Ok(receipt) => self.commit(&[Timed { at_ms, receipt }], None),
             Err(e) => self.commit(&[], Some(format!("{e:?}"))),
         }
-    }
-}
-
-/// Whether `event` is one of LLP 1145 D6's discrete person inputs (press, key,
-/// text input, focus change, drop) — never scroll, hover, timer, or reply.
-fn discrete_reveal_cause(event: &Event) -> Option<crate::image::reveal::RevealCause> {
-    use crate::image::reveal::RevealCause;
-    match event {
-        Event::Press
-        | Event::PressWith(_)
-        | Event::Dblclick
-        | Event::Atompress(_)
-        | Event::Contextmenu
-        | Event::ContextmenuAt(_)
-        | Event::Submit
-        | Event::Cancel => Some(RevealCause::Press),
-        Event::Key(_) | Event::Keycapture(_) | Event::Keyup(_) => Some(RevealCause::Key),
-        Event::Input(_) | Event::Change(_) | Event::BeforeInput(_, _, _) => {
-            Some(RevealCause::TextInput)
-        }
-        Event::Focus | Event::Blur | Event::Focusin { .. } | Event::Focusout { .. } => {
-            Some(RevealCause::Focus)
-        }
-        Event::Drop(_) | Event::ReorderDrop { .. } => Some(RevealCause::Drop),
-        _ => None,
     }
 }

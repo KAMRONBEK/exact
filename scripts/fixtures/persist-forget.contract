@@ -1,0 +1,36 @@
+component PersistForget
+  state theme = "light" persist
+  state draft = "blank" persist window
+  state a = 1
+  state b = a persist
+  state n = 0
+  action bump
+    n = n + 1
+  action dark
+    theme = "dark"
+  action light
+    theme = "light"
+  action resetTheme
+    forget theme
+  action editDraft
+    draft = "notes"
+  action resetDraft
+    forget draft
+  action bumpA
+    a = a + 1
+  action setB
+    b = 9
+  action resetB
+    forget b
+  view
+    column
+      text `${theme}:${draft}:${a}:${b}:${n}` testId="summary"
+      button "Bump" testId="bump" press=bump
+      button "Dark" testId="dark" press=dark
+      button "Light" testId="light" press=light
+      button "ResetTheme" testId="reset-theme" press=resetTheme
+      button "EditDraft" testId="edit-draft" press=editDraft
+      button "ResetDraft" testId="reset-draft" press=resetDraft
+      button "BumpA" testId="bump-a" press=bumpA
+      button "SetB" testId="set-b" press=setB
+      button "ResetB" testId="reset-b" press=resetB

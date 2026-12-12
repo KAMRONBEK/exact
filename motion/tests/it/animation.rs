@@ -184,8 +184,8 @@ fn duplicate_names_are_two_animations_and_a_reorder_restarts_none() {
     );
 }
 
-#[test]
-fn a_running_transition_wins_over_an_animation() {
+/// An engine whose opacity of 1 every property's 1s linear transition covers.
+fn transitioning() -> Engine {
     use exact_motion::{Easing, TimingFunction, Transition, TransitionProperty, Transitions};
     let mut e = Engine::new();
     observe(&mut e, Property::Opacity, 1.0);
@@ -198,9 +198,16 @@ fn a_running_transition_wins_over_an_animation() {
         )]),
     )
     .unwrap();
-    e.set_animations(NODE, &row("fade 10s linear")).unwrap();
-    e.frame();
+    e
+}
+
+/// A transition that runs when an animation starts is above it, as CSS
+/// cascades transitions over animations.
+#[test]
+fn a_running_transition_wins_over_an_animation() {
+    let mut e = transitioning();
     observe(&mut e, Property::Opacity, 0.0);
+    e.set_animations(NODE, &row("fade 10s linear")).unwrap();
     e.advance(0.5).unwrap();
     assert_eq!(
         opacity(&mut e),
@@ -213,6 +220,120 @@ fn a_running_transition_wins_over_an_animation() {
         Some(0.15),
         "the transition ended: the animation shows"
     );
+}
+
+/// A change under an animation starts no transition, as in Chromium: the
+/// values before and after it are the animation's.
+#[test]
+fn a_change_under_an_animation_starts_no_transition() {
+    let mut e = transitioning();
+    e.set_animations(NODE, &row("fade 1s linear")).unwrap();
+    e.frame();
+    observe(&mut e, Property::Opacity, 0.2);
+    assert!(!e.is_active(NODE, Property::Opacity));
+    e.advance(0.5).unwrap();
+    assert_eq!(opacity(&mut e), Some(0.5), "the animation");
+    e.advance(1.5).unwrap();
+    assert_eq!(opacity(&mut e), Some(0.2), "it ended: the row");
+}
+
+/// A change under an animation leaves a running transition as it was, as
+/// in Chromium: it ends when and where it would have, and the row it then
+/// settles at is the new one.
+#[test]
+fn a_change_under_an_animation_leaves_a_running_transition_as_it_was() {
+    let mut e = transitioning();
+    observe(&mut e, Property::Opacity, 0.0);
+    e.advance(0.25).unwrap();
+    e.set_animations(NODE, &row("fade 1s linear")).unwrap();
+    e.advance(0.5).unwrap();
+    observe(&mut e, Property::Opacity, 0.8);
+    e.advance(0.75).unwrap();
+    assert_eq!(opacity(&mut e), Some(0.25), "the transition, on its curve");
+    e.advance(1.0).unwrap();
+    assert_eq!(
+        opacity(&mut e),
+        Some(0.75),
+        "it ended on time: the animation"
+    );
+    e.advance(1.5).unwrap();
+    assert_eq!(
+        opacity(&mut e),
+        Some(0.8),
+        "the animation ended: the new row"
+    );
+}
+
+/// An angle-only keyframe turns about the node's own axis, not the axis of
+/// an animation below it: a keyframe's own value replaces what is below.
+#[test]
+fn an_angle_turns_about_the_nodes_axis_over_another_animation() {
+    exact_motion::link_animations();
+    let tilt = Keyframes::parse("from{rotate:x 10deg}to{rotate:x 30deg}").unwrap();
+    let turn = Keyframes::parse("from{rotate:20deg}to{rotate:60deg}").unwrap();
+    let mut both = Animations::parse("tilt 1s linear, turn 1s linear").unwrap();
+    let rules = |name: &str| match name {
+        "tilt" => Some(&tilt),
+        "turn" => Some(&turn),
+        _ => None,
+    };
+    assert!(both.resolve(rules).is_empty());
+    let mut e = Engine::new();
+    e.set_animations(NODE, &both).unwrap();
+    e.advance(0.5).unwrap();
+    let shown = e.sampled_value(NODE, Property::Rotate).unwrap();
+    assert_eq!(
+        (shown.x, shown.y),
+        (40.0, 0.0),
+        "40° in the plane: {shown:?}"
+    );
+}
+
+/// The next wake reads the axis as the sample does: an angle-only keyframe
+/// over another animation's `x` turns from that axis to the node's, so it
+/// moves in every frame.
+#[test]
+fn an_angle_over_another_axis_wakes_every_frame() {
+    exact_motion::link_animations();
+    let hold = Keyframes::parse("from{rotate:x 90deg}to{rotate:x 90deg}").unwrap();
+    let turn = Keyframes::parse("to{rotate:90deg}").unwrap();
+    let mut both = Animations::parse("hold 1s linear paused, turn 1s linear").unwrap();
+    let rules = |name: &str| match name {
+        "hold" => Some(&hold),
+        "turn" => Some(&turn),
+        _ => None,
+    };
+    assert!(both.resolve(rules).is_empty());
+    let mut e = Engine::new();
+    e.set_animations(NODE, &both).unwrap();
+    e.advance(0.1).unwrap();
+    let early = e.sampled_value(NODE, Property::Rotate).unwrap();
+    assert_eq!(e.next_change(), Some(0.1), "it moves now");
+    e.advance(0.5).unwrap();
+    let later = e.sampled_value(NODE, Property::Rotate).unwrap();
+    assert_ne!(early, later);
+}
+
+/// CSS's composite order (Web Animations 1, "The effect stack"): a later
+/// animation's missing `0%` is what the one below it makes, not the row.
+#[test]
+fn a_later_animation_moves_from_the_one_below_it() {
+    exact_motion::link_animations();
+    let hold = Keyframes::parse("from{opacity:0.4}to{opacity:0.4}").unwrap();
+    let rise = Keyframes::parse("to{opacity:0.8}").unwrap();
+    let mut both = Animations::parse("hold 1s linear, rise 1s linear").unwrap();
+    let rules = |name: &str| match name {
+        "hold" => Some(&hold),
+        "rise" => Some(&rise),
+        _ => None,
+    };
+    assert!(both.resolve(rules).is_empty());
+    let mut e = Engine::new();
+    observe(&mut e, Property::Opacity, 1.0);
+    e.set_animations(NODE, &both).unwrap();
+    e.advance(0.25).unwrap();
+    let shown = opacity(&mut e).unwrap();
+    assert!((shown - 0.5).abs() < 1e-9, "{shown}, not the row's 0.95");
 }
 
 /// Held to the browser (LLP 1002 D2, LLP 1055 §8): values read with
@@ -997,4 +1118,31 @@ fn paused_animation_on_inactive_scroller_samples_once_scroller_becomes_active() 
         .unwrap();
     inactive.frame();
     assert!((inactive.sampled_value(NODE, Property::Opacity).unwrap().x - 0.9).abs() < 1e-9);
+}
+
+#[test]
+fn restyle_after_overlapping_animation_ends_retargets_scalar_transition() {
+    exact_motion::link_transitions();
+    exact_motion::link_animations();
+    let mut e = Engine::new();
+    e.set_transitions(
+        NODE,
+        exact_motion::Transitions::parse("opacity 1s linear").unwrap(),
+    )
+    .unwrap();
+    observe(&mut e, Property::Opacity, 0.0);
+    observe(&mut e, Property::Opacity, 1.0);
+    e.advance(0.1).unwrap();
+    e.set_animations(NODE, &row("fade 200ms linear")).unwrap();
+    observe(&mut e, Property::Opacity, 0.8);
+    // Animation ends at 0.3s; at 0.5s the original transition is at 0.5.
+    e.advance(0.5).unwrap();
+    assert!((e.value(NODE, Property::Opacity).unwrap().x - 0.5).abs() < 1e-9);
+    // Restyling with the unchanged 0.8 row retargets 0.5 -> 0.8 over 1s.
+    observe(&mut e, Property::Opacity, 0.8);
+    e.advance(1.0).unwrap();
+    assert!(
+        (e.value(NODE, Property::Opacity).unwrap().x - 0.65).abs() < 1e-9,
+        "halfway from 0.5 to 0.8, not jumped to 0.8"
+    );
 }

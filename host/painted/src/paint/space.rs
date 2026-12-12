@@ -37,14 +37,30 @@ pub(crate) fn intersect(a: Rect4, b: Rect4) -> Rect4 {
     (x0, y0, (x1 - x0).max(0.0), (y1 - y0).max(0.0))
 }
 
-/// tiny-skia's axis-aligned inverse accepts a zero scale. Hit geometry
-/// needs an actual inverse, including when a collapsed box is rotated.
+/// Exact 2D affine inverse in `f64`, matching `is_singular_affine`'s zero-determinant
+/// rule without tiny-skia's `invert()` cutoff (CSS Transforms 1 §6).
 pub(crate) fn inverse_affine(ts: Transform) -> Option<Transform> {
-    let det = f64::from(ts.sx) * f64::from(ts.sy) - f64::from(ts.kx) * f64::from(ts.ky);
-    if det == 0. || !det.is_finite() {
+    let [a, b, c, d, e, f] = [ts.sx, ts.ky, ts.kx, ts.sy, ts.tx, ts.ty].map(f64::from);
+    let det = a * d - b * c;
+    if !ts.is_finite() || det == 0.0 || !det.is_finite() {
         return None;
     }
-    ts.invert().filter(Transform::is_finite)
+    let inv = 1.0 / det;
+    let out = Transform::from_row(
+        (d * inv) as f32,
+        (-b * inv) as f32,
+        (-c * inv) as f32,
+        (a * inv) as f32,
+        ((c * f - d * e) * inv) as f32,
+        ((b * e - a * f) * inv) as f32,
+    );
+    out.is_finite().then_some(out)
+}
+
+/// Whether `ts` has a zero or non-finite determinant or entry (CSS Transforms 1 §6).
+pub(crate) fn is_singular_affine(ts: Transform) -> bool {
+    let det = f64::from(ts.sx) * f64::from(ts.sy) - f64::from(ts.kx) * f64::from(ts.ky);
+    det == 0.0 || !det.is_finite() || !ts.is_finite()
 }
 
 /// A 4×4 matrix, row-major, acting on column vectors.
@@ -114,13 +130,28 @@ fn shadow_reach(node: &exact_kernel::NodeRef<'_>) -> (f32, f32, f32, f32) {
     out
 }
 
+const MAX_REACH_DEPTH: u8 = 64;
+
 /// How far past its border box `node` paints, left, top, right, bottom: its
 /// outer shadows' reach whole and, unless it clips, its descendants' painted
-/// boxes — each moved by its presented translate, grown to its diagonal
-/// when turned, scaled or in a plane of its own, and by its own shadows —
-/// bounded by `cap`, and whether that cap cut a descendant.
+/// boxes — each mapped through the same 2D or 3D spatial transform painting
+/// uses, and grown by its own shadows — bounded by `cap`, and whether that
+/// cap cut a descendant.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn reach(
+    painter: &Painter,
+    walk: &Walk<'_, '_>,
+    node: &exact_kernel::NodeRef<'_>,
+    rect: Rect4,
+    ts: Transform,
+    offset: PaintOffset,
+    cap: f32,
+) -> (Rect4, bool) {
+    reach_depth(painter, walk, node, rect, ts, offset, cap, 0)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn reach_depth(
     painter: &Painter,
     walk: &Walk<'_, '_>,
     node: &exact_kernel::NodeRef<'_>,
@@ -128,40 +159,105 @@ pub(super) fn reach(
     ts: Transform,
     offset: PaintOffset,
     cap: f32,
+    depth: u8,
 ) -> (Rect4, bool) {
     let mut out = (0.0f32, 0.0f32, 0.0f32, 0.0f32);
     let (ox, oy) = effective_overflow(node);
     if ox == Overflow::Visible && oy == Overflow::Visible {
-        let mut stack = node.children();
-        while let Some(id) = stack.pop() {
+        let mut stack: Vec<(ViewId, Transform)> = node
+            .children()
+            .into_iter()
+            .map(|id| (id, Transform::identity()))
+            .collect();
+        while let Some((id, parent_acc)) = stack.pop() {
             let Some(child) = walk.scene.kernel.node(id) else {
                 continue;
             };
+            if child.node_type.is_svg_element() {
+                continue;
+            }
             let q = (walk.scene.presented)(id);
+            if q.is_singular() {
+                continue;
+            }
             let (cx, cy, cw, ch) = paint_rect(child.frame, offset);
-            let (tx, ty) = q.translate_at(cw, ch);
-            let (mx, my) = (
-                cx + cw / 2.0 + tx + q.layout[0],
-                cy + ch / 2.0 + ty + q.layout[1],
-            );
-            let kx = (q.scale.0 * q.press).abs().max(1.0);
-            let ky = (q.scale.1 * q.press).abs().max(1.0);
-            let turned =
-                q.rotate % 360.0 != 0.0 || q.rotate_axis.is_3d() || child.style.translate_z != 0.0;
-            let (hw, hh) = if turned {
-                let d = (kx * cw).hypot(ky * ch);
-                (d, d)
-            } else {
-                (kx * cw / 2.0, ky * ch / 2.0)
-            };
+            let (_, _, sw, sh_h) = q.surface((cx, cy, cw, ch));
+            if q.rotate_axis.is_3d() || child.style.translate_z != 0.0 {
+                let child_cap =
+                    (2.0 * cw.max(ch).max(64.0)).max(painter.viewport.0.max(painter.viewport.1));
+                let ((cl, ct, cr, cb), _) = if depth < MAX_REACH_DEPTH {
+                    reach_depth(
+                        painter,
+                        walk,
+                        &child,
+                        (cx, cy, cw, ch),
+                        ts.pre_concat(parent_acc),
+                        offset,
+                        child_cap,
+                        depth + 1,
+                    )
+                } else {
+                    (shadow_reach(&child), false)
+                };
+                let island = (
+                    cx - cl,
+                    cy - ct,
+                    cw.max(sw) + cl + cr,
+                    ch.max(sh_h) + ct + cb,
+                );
+                let parent = painter.split_parent(walk.scene.kernel, &child);
+                let hom = crate::placement::compose(
+                    plane(&spatial_matrix(
+                        parent,
+                        &child,
+                        &q,
+                        (cx, cy, cw, ch),
+                        offset,
+                    )),
+                    parent_acc,
+                    0.0,
+                    0.0,
+                );
+                if let Some((bx, by, bw, bh)) = mapped_bounds(&hom, island).or_else(|| {
+                    let b = crate::placement::clipped_bounds(&hom, [[0., 0., 1.]; 2], island);
+                    (b.2 > 0.0 || b.3 > 0.0).then_some(b)
+                }) {
+                    if [bx, by, bw, bh].into_iter().all(f32::is_finite) {
+                        out.0 = out.0.max(x - bx);
+                        out.1 = out.1.max(y - by);
+                        out.2 = out.2.max(bx + bw - (x + w));
+                        out.3 = out.3.max(by + bh - (y + h));
+                    }
+                }
+                continue;
+            }
             let sh = shadow_reach(&child);
-            out.0 = out.0.max(x - (mx - hw - sh.0));
-            out.1 = out.1.max(y - (my - hh - sh.1));
-            out.2 = out.2.max(mx + hw + sh.2 - (x + w));
-            out.3 = out.3.max(my + hh + sh.3 - (y + h));
+            let child_acc = if q.moves() {
+                parent_acc.pre_concat(q.node_transform(&child, (cx, cy, cw, ch)))
+            } else {
+                parent_acc
+            };
+            let (bx, by, bw, bh) = bbox(
+                child_acc,
+                (
+                    cx - sh.0,
+                    cy - sh.1,
+                    cw.max(sw) + sh.0 + sh.2,
+                    ch.max(sh_h) + sh.1 + sh.3,
+                ),
+            );
+            if [bx, by, bw, bh].into_iter().all(f32::is_finite) {
+                out.0 = out.0.max(x - bx);
+                out.1 = out.1.max(y - by);
+                out.2 = out.2.max(bx + bw - (x + w));
+                out.3 = out.3.max(by + bh - (y + h));
+            }
             let (cox, coy) = effective_overflow(&child);
-            if cox == Overflow::Visible && coy == Overflow::Visible {
-                stack.extend(child.children());
+            if child.node_type != NodeType::Svg
+                && cox == Overflow::Visible
+                && coy == Overflow::Visible
+            {
+                stack.extend(child.children().into_iter().map(|cid| (cid, child_acc)));
             }
         }
         if let Some((rx, ry, rw, rh)) = painter.kept_bounds(walk, node, ts, offset) {
@@ -220,13 +316,25 @@ pub(super) fn spatial_matrix(
     let axis = p.rotate_axis.0;
     // The box's own transform about `transform-origin`, as CSS orders
     // the individual properties: translate, rotate, scale.
-    let (ox, oy) = s.transform_origin.resolve(w, h);
+    let (basis, (ox, oy)) = p.reference_box(node, (x, y, w, h));
     let (cx, cy) = (x + ox, y + oy);
     let [dx, dy, ..] = p.layout;
-    let (tx, ty) = p.translate_at(w, h);
+    let (tx, ty) = p.translate_at(basis.2, basis.3);
     let mut m = translate(cx + dx + tx, cy + dy + ty, s.translate_z);
     m = mul(&m, &rotate(axis, p.rotate));
     m = mul(&m, &scale(p.scale.0 * p.press, p.scale.1 * p.press));
+    if let Some(t) = p.transform {
+        let [a, b, c, d, e, f] = t.matrix.map(|v| v as f32);
+        m = mul(
+            &m,
+            &[
+                [a, c, 0., e],
+                [b, d, 0., f],
+                [0., 0., 1., 0.],
+                [0., 0., 0., 1.],
+            ],
+        );
+    }
     m = mul(&m, &translate(-cx, -cy, 0.0));
     // Its parent's `perspective`, about the parent's `perspective-origin`.
     if let Some((parent, frame)) = parent {
@@ -276,7 +384,7 @@ pub(super) fn mapping_at(
     if p.rotate_axis.is_3d() || node.style.translate_z != 0. {
         plane(&spatial_matrix(parent, node, p, rect, offset))
     } else {
-        let transform = p.transform(rect, node.style.transform_origin.resolve(rect.2, rect.3));
+        let transform = p.node_transform(node, rect);
         crate::placement::compose([1., 0., 0., 0., 1., 0., 0., 0., 1.], transform, 0., 0.)
     }
 }
@@ -285,6 +393,39 @@ pub(super) fn plane(m: &M4) -> [f32; 9] {
     [
         m[0][0], m[0][1], m[0][3], m[1][0], m[1][1], m[1][3], m[3][0], m[3][1], m[3][3],
     ]
+}
+
+/// CSS Transforms 2 §11.1 (`backface-visibility: hidden`): a plane is
+/// back-facing when the `(2, 2)` entry of the inverse accumulated 4×4 matrix
+/// is negative (`cofactor(2, 2) / det < 0`), so 2D reflections stay visible.
+pub(super) fn is_backface(ts: Transform, m: &M4) -> bool {
+    let affine = [
+        [f64::from(ts.sx), f64::from(ts.kx), 0., f64::from(ts.tx)],
+        [f64::from(ts.ky), f64::from(ts.sy), 0., f64::from(ts.ty)],
+        [0., 0., 1., 0.],
+        [0., 0., 0., 1.],
+    ];
+    let mut acc = [[0.0f64; 4]; 4];
+    for r in 0..4 {
+        for c in 0..4 {
+            acc[r][c] = (0..4).map(|k| affine[r][k] * f64::from(m[k][c])).sum();
+        }
+    }
+    let det3 = |r: [usize; 3], c: [usize; 3]| -> f64 {
+        acc[r[0]][c[0]] * (acc[r[1]][c[1]] * acc[r[2]][c[2]] - acc[r[1]][c[2]] * acc[r[2]][c[1]])
+            - acc[r[0]][c[1]]
+                * (acc[r[1]][c[0]] * acc[r[2]][c[2]] - acc[r[1]][c[2]] * acc[r[2]][c[0]])
+            + acc[r[0]][c[2]]
+                * (acc[r[1]][c[0]] * acc[r[2]][c[1]] - acc[r[1]][c[1]] * acc[r[2]][c[0]])
+    };
+    let c22 = det3([0, 1, 3], [0, 1, 3]);
+    let det = acc[0][2] * det3([1, 2, 3], [0, 1, 3]) - acc[1][2] * det3([0, 2, 3], [0, 1, 3])
+        + acc[2][2] * c22
+        - acc[3][2] * det3([0, 1, 2], [0, 1, 3]);
+    if !det.is_finite() || det == 0.0 {
+        return true;
+    }
+    (c22 / det) < 0.0
 }
 
 impl Painter {
@@ -350,12 +491,20 @@ impl Painter {
             return false;
         }
         let (x, y, w, h) = paint_rect(node.frame, offset);
-        if w <= 0.0 || h <= 0.0 {
+        if w <= 0.0 || h <= 0.0 || p.is_singular() {
             self.unpainted(walk, node);
             return true;
         }
         let parent = self.split_parent(walk.scene.kernel, node);
         let m = spatial_matrix(parent, node, p, (x, y, w, h), offset);
+        // Anchor geometry probes still walk hidden backfaces to recover the transformed box.
+        if !self.unculled_geometry
+            && s.backface_visibility == exact_kernel::BackfaceVisibility::Hidden
+            && is_backface(ts, &m)
+        {
+            self.unpainted(walk, node);
+            return true;
+        }
         let own = crate::placement::compose(plane(&m), ts, 0.0, 0.0);
         let (hit_ts, hit_clip) = walk.hit_space.unwrap_or((ts, clip));
         let mut hit_p = *p;
@@ -379,14 +528,6 @@ impl Painter {
         let island_origin = translate(ix, iy, 0.);
         let m = mul(&m, &island_origin);
         let plane = plane(&m);
-        // Turned away from the viewer: `backface-visibility: hidden` paints
-        // nothing (the plane's normal is its z column after the turn).
-        let facing = m[2][2] * if m[3][3] < 0.0 { -1.0 } else { 1.0 };
-        let turned = (m[0][0] * m[1][1] - m[0][1] * m[1][0]) * m[3][3] < 0.0 || facing < 0.0;
-        if turned && s.backface_visibility == exact_kernel::BackfaceVisibility::Hidden {
-            self.unpainted(walk, node);
-            return true;
-        }
         if let Some(inv) = self.native_plane(walk, node.id, own, island, clamped) {
             if self.backend.plane_begin(own) {
                 // The software pixmap clips even glyph overhang and affine
@@ -417,12 +558,14 @@ impl Painter {
             self.unpainted(walk, node);
             return true;
         };
-        let mut painter = Painter::new(
-            self.text.clone(),
-            self.scale,
-            Box::new(crate::raster::Raster::transparent()),
-        );
+        let offscreen: Box<dyn Backend> = if self.unculled_geometry {
+            Box::new(super::layer::Unpainted::<false>)
+        } else {
+            Box::new(crate::raster::Raster::transparent())
+        };
+        let mut painter = Painter::new(self.text.clone(), self.scale, offscreen);
         painter.dark = self.dark;
+        painter.unculled_geometry = self.unculled_geometry;
         painter.symbols = self.symbols;
         painter.split = self.split.clone();
         painter.placements = self.placements.clone();
@@ -461,9 +604,9 @@ impl Painter {
         let planes = [[0., 0., 1.]; 2];
         if let Ok(source) = painter.backend.finish() {
             if let Some((pixels, rect)) =
-                crate::placement::warp_soft(&source, device, planes, self.scale, self.warp_extent())
+                crate::placement::warp_soft(&source, device, planes, self.scale, self.pixel_space())
             {
-                self.backend.surface_image(Arc::new(pixels), rect);
+                self.backend.backing_image(Arc::new(pixels), rect);
             }
         }
         let hit_plane = self::plane(&mul(&hit_m, &island_origin));
@@ -694,152 +837,273 @@ pub(super) fn sticky_scroll(
     (x as f32, y as f32)
 }
 
+pub(crate) fn content_size_for(node: &NodeRef<'_>, kernel: &Kernel) -> (f32, f32) {
+    let (_, _, w, h) = content_extent_with(
+        node,
+        kernel,
+        &|id| {
+            kernel
+                .node(id)
+                .map_or(Presented::IDENTITY, |n| Presented::from_node(&n))
+        },
+        &Default::default(),
+    );
+    (w, h)
+}
+
+#[cfg(test)]
 pub(crate) fn content_size_with(
     node: &NodeRef<'_>,
     kernel: &Kernel,
     presented: &dyn Fn(ViewId) -> Presented,
-    scaled_presented: &std::collections::BTreeSet<ViewId>,
+    transformed_presented: &std::collections::BTreeSet<ViewId>,
 ) -> (f32, f32) {
-    let (_, _, w, h) = content_extent_with(node, kernel, presented, scaled_presented);
+    let (_, _, w, h) = content_extent_with(node, kernel, presented, transformed_presented);
     (w, h)
+}
+
+fn overflow_child(kernel: &Kernel, parent: ViewId, id: ViewId) -> Option<NodeRef<'_>> {
+    let child = kernel.node_unblocked(id)?;
+    (child.style.display != exact_kernel::Display::None
+        && (child.layout_position() != exact_kernel::PositionType::Fixed
+            || child.fixed_containing_block()
+                == Some(exact_kernel::FixedContainingBlock::Ancestor(parent))))
+    .then_some(child)
+}
+
+/// Scrollable overflow `(min_x, min_y, w, h)` of a scroller with a transformed
+/// descendant, as [`content_extent_with`] gives it (CSS Overflow 3 §2.2,
+/// Transforms 1 §2–3). A box's border box and what it holds reach its
+/// containing block through the box's own transform. As in Chromium, mapped
+/// bounds with no area add nothing, nor do a scroller child's that lie wholly
+/// before the scroll origin; an in-flow child also adds its margin box as laid
+/// out, signed margins included, and the end padding.
+fn transformed_overflow(
+    root: &NodeRef<'_>,
+    kernel: &Kernel,
+    presented: &dyn Fn(ViewId) -> Presented,
+) -> (f32, f32, f32, f32) {
+    let edges = |f: exact_kernel::Frame| [f.x, f.y, f.x + f.width, f.y + f.height];
+    // `bounds` holds the box's border box and its descendants' mapped bounds;
+    // with nothing scaled below, the kernel's `content` stands for the latter.
+    let map_box = |n: &NodeRef<'_>, p: &Presented, bounds: &mut [f32; 4], scaled_below: bool| {
+        let (ox, oy) = effective_overflow(n);
+        if !scaled_below {
+            if ox == Overflow::Visible {
+                bounds[2] = bounds[2].max(n.frame.x + n.content.0);
+            }
+            if oy == Overflow::Visible {
+                bounds[3] = bounds[3].max(n.frame.y + n.content.1);
+            }
+        }
+        let (bw, bh) = (bounds[2] - bounds[0], bounds[3] - bounds[1]);
+        let after = space::mapped_bounds(
+            &space::mapping(kernel, n, p),
+            (bounds[0], bounds[1], bw, bh),
+        )
+        .filter(|&(x, y, w, h)| [x, y, w, h].into_iter().all(f32::is_finite) && w > 0.0 && h > 0.0)
+        .map(|(x, y, w, h)| [x, y, x + w, y + h]);
+        (after, scaled_below || p.moves())
+    };
+    let f = root.frame;
+    // `(id, cb_index, accumulated_bounds, scaled_below)` in parent-before-child order.
+    let mut nodes = vec![(root.id, 0usize, edges(f), false)];
+    if root.node_type != NodeType::Svg {
+        let rfcb = root.is_fixed_containing_block() || kernel.host_block(root.id).is_some();
+        let racb = rfcb
+            || root.layout_position() != exact_kernel::PositionType::Static
+            || root.parent.is_none();
+        // `(nodes_idx, fixed_cb, abs_cb, clipped_both)` along the active DOM path.
+        let mut path = vec![(0usize, rfcb, racb, false)];
+        let mut stack: Vec<Option<ViewId>> = root.children().into_iter().rev().map(Some).collect();
+        while let Some(step) = stack.pop() {
+            let Some(id) = step else {
+                path.pop();
+                continue;
+            };
+            let Some(c) = kernel.node_unblocked(id) else {
+                continue;
+            };
+            if c.node_type.is_svg_element()
+                || c.style.display == exact_kernel::Display::None
+                || kernel
+                    .arena()
+                    .resolve(c.key)
+                    .is_some_and(|s| kernel.arena().flags(s).has(exact_kernel::NodeFlags::HIDDEN))
+            {
+                continue;
+            }
+            let pos = c.layout_position();
+            let Some(cb_anc) = (match pos {
+                exact_kernel::PositionType::Fixed => path.iter().rposition(|a| a.1),
+                exact_kernel::PositionType::Absolute => path.iter().rposition(|a| a.2),
+                _ => Some(path.len() - 1),
+            }) else {
+                continue;
+            };
+            let (cb_idx, cb_clipped) = (path[cb_anc].0, path[cb_anc].3);
+            let (ox, oy) = effective_overflow(&c);
+            let clipped = cb_clipped || (ox != Overflow::Visible && oy != Overflow::Visible);
+            let idx = if cb_clipped {
+                usize::MAX
+            } else {
+                debug_assert!(cb_idx < nodes.len());
+                nodes.push((id, cb_idx, edges(c.frame), false));
+                nodes.len() - 1
+            };
+            let children = if c.node_type == NodeType::Svg {
+                Vec::new()
+            } else {
+                c.children()
+            };
+            if children.is_empty() {
+                continue;
+            }
+            let fcb = c.is_fixed_containing_block();
+            let acb = fcb || pos != exact_kernel::PositionType::Static;
+            let esc = |own: bool, sel: fn(&(usize, bool, bool, bool)) -> bool| {
+                !own && path.iter().rev().find(|a| sel(a)).is_some_and(|a| !a.3)
+            };
+            if clipped && !esc(fcb, |a| a.1) && !esc(acb, |a| a.2) {
+                continue;
+            }
+            path.push((idx, fcb, acb, clipped));
+            stack.push(None);
+            stack.extend(children.into_iter().rev().map(Some));
+        }
+        debug_assert_eq!(path.len(), 1);
+    }
+    let (pl, pt, pr, pb) = kernel.layout_padding(root.key).unwrap_or_default();
+    let [rev_x, rev_y] = root.content_reversed();
+    let port = kernel.laid_out_scrollport(root.key).unwrap_or(f);
+    // Wholly before the scroll origin on either axis: no scroll position shows it.
+    let unreachable = |r: &[f32; 4]| {
+        (if rev_x {
+            r[0] >= port.x + port.width
+        } else {
+            r[2] <= port.x
+        }) || (if rev_y {
+            r[1] >= port.y + port.height
+        } else {
+            r[3] <= port.y
+        })
+    };
+    // On an axis that flows from its end, how far before the port's start the
+    // content reaches (`min_x`, `min_y`); on the other axes, measure from the
+    // padding box's start.
+    let (mut min_x, mut min_y, mut size) = (0.0f32, 0.0f32, (port.width, port.height));
+    let mut reach = |r: [f32; 4]| {
+        if rev_x {
+            min_x = min_x.min(r[0] - port.x);
+        } else {
+            size.0 = size.0.max(r[2] - port.x);
+        }
+        if rev_y {
+            min_y = min_y.min(r[1] - port.y);
+        } else {
+            size.1 = size.1.max(r[3] - port.y);
+        }
+    };
+    for i in (1..nodes.len()).rev() {
+        let (id, cb, mut bounds, scaled_below) = nodes[i];
+        let c = kernel.node(id).expect("visited node stays live");
+        let mut p = presented(id);
+        p.press = 1.;
+        p.press_translate = [0.; 4];
+        // An Arrange preview moves the wrapper's pixels only (LLP 1041 §8.25).
+        if c.props.get(PropId::ListItemKey).is_some() {
+            p.translate = (0., 0.);
+            p.translate_percent = (0., 0.);
+        }
+        let (after, scaled) = map_box(&c, &p, &mut bounds, scaled_below);
+        if cb == 0 {
+            if !c.layout_position().is_out_of_flow() {
+                let [mt, mr, mb, ml] = kernel.resolved_margins(c.key).unwrap_or([0.; 4]);
+                let b = edges(c.frame);
+                reach([
+                    b[0] - ml - pl,
+                    b[1] - mt - pt,
+                    b[2] + mr + pr,
+                    b[3] + mb + pb,
+                ]);
+            }
+            if let Some(r) = after.filter(|r| !unreachable(r)) {
+                reach(r);
+            }
+            continue;
+        }
+        nodes[cb].3 |= scaled;
+        // Only mapped bounds pass through an ancestor's transform; a
+        // wrapper never shears a descendant's layout box.
+        let Some(r) = after else {
+            continue;
+        };
+        let cn = kernel.node(nodes[cb].0).expect("cb node stays live");
+        let ((cx, cy), cb_b) = (effective_overflow(&cn), edges(cn.frame));
+        if (cx != Overflow::Visible && (r[2] <= cb_b[0] || r[0] >= cb_b[2]))
+            || (cy != Overflow::Visible && (r[3] <= cb_b[1] || r[1] >= cb_b[3]))
+        {
+            continue;
+        }
+        if cx == Overflow::Visible {
+            nodes[cb].2[0] = nodes[cb].2[0].min(r[0]);
+            nodes[cb].2[2] = nodes[cb].2[2].max(r[2]);
+        }
+        if cy == Overflow::Visible {
+            nodes[cb].2[1] = nodes[cb].2[1].min(r[1]);
+            nodes[cb].2[3] = nodes[cb].2[3].max(r[3]);
+        }
+    }
+    (min_x, min_y, size.0, size.1)
 }
 
 pub(crate) fn content_extent_with(
     node: &NodeRef<'_>,
     kernel: &Kernel,
     presented: &dyn Fn(ViewId) -> Presented,
-    scaled_presented: &std::collections::BTreeSet<ViewId>,
+    transformed_presented: &std::collections::BTreeSet<ViewId>,
 ) -> (f32, f32, f32, f32) {
-    fn overflow(
-        node: &NodeRef<'_>,
-        kernel: &Kernel,
-        presented: &dyn Fn(ViewId) -> Presented,
-    ) -> Option<(Rect4, bool)> {
-        let mut p = presented(node.id);
-        p.press = 1.;
-        if p.scale.0 == 0. || p.scale.1 == 0. {
-            return None;
-        }
-        let f = node.frame;
-        let border = (f.x, f.y, f.width, f.height);
-        let axes = effective_overflow(node);
-        let mut bounds = border;
-        let mut scaled_below = false;
-        for id in node.children() {
-            let Some(child) = kernel.node_unblocked(id) else {
-                continue;
-            };
-            scaled_below |= presented(id).scale != (1., 1.);
-            let Some((c, scaled)) = overflow(&child, kernel, presented) else {
-                continue;
-            };
-            scaled_below |= scaled;
-            let left = if axes.0 == Overflow::Visible {
-                bounds.0.min(c.0)
-            } else {
-                bounds.0
-            };
-            let top = if axes.1 == Overflow::Visible {
-                bounds.1.min(c.1)
-            } else {
-                bounds.1
-            };
-            let right = if axes.0 == Overflow::Visible {
-                (bounds.0 + bounds.2).max(c.0 + c.2)
-            } else {
-                bounds.0 + bounds.2
-            };
-            let bottom = if axes.1 == Overflow::Visible {
-                (bounds.1 + bounds.3).max(c.1 + c.3)
-            } else {
-                bounds.1 + bounds.3
-            };
-            bounds = (left, top, right - left, bottom - top);
-        }
-        // Keep layout overflow on branches whose descendants were not rescaled.
-        if !scaled_below {
-            bounds.2 = bounds.2.max(node.content.0);
-            bounds.3 = bounds.3.max(node.content.1);
-        }
-        let map = space::mapping(kernel, node, &p);
-        let after = space::mapped_bounds(&map, bounds).unwrap_or(border);
-        // CSS Transforms 1 section 3: keep the border box before and after
-        // its transform. Descendants pass through their ancestor's transform.
-        let left = border.0.min(after.0);
-        let top = border.1.min(after.1);
-        let right = (border.0 + border.2).max(after.0 + after.2);
-        let bottom = (border.1 + border.3).max(after.1 + after.3);
-        Some((
-            (left, top, right - left, bottom - top),
-            scaled_below || p.scale != (1., 1.),
-        ))
-    }
-    // Check the sparse scale sets through parent links. Unrelated swipe
-    // indicators must not make every scroller search its whole subtree.
-    let transformed = kernel.has_scaled_descendant(node.key)
-        || scaled_presented.iter().any(|&id| {
-            let mut parent = kernel.node(id).and_then(|n| n.parent);
-            while let Some(id) = parent {
-                let Some(ancestor) = kernel.node(id) else {
-                    break;
-                };
-                if ancestor.key == node.key {
-                    return true;
-                }
-                parent = ancestor.parent;
-            }
-            false
+    // An unrelated swipe indicator does not make every scroller search its subtree.
+    let transformed = kernel.has_scroll_transform_descendant(node.key)
+        || transformed_presented.iter().any(|&id| {
+            std::iter::successors(kernel.node(id).and_then(|n| n.parent), |&p| {
+                kernel.node(p)?.parent
+            })
+            .any(|p| kernel.node(p).is_some_and(|a| a.key == node.key))
         });
     let (pl, pt, pr, pb) = kernel.layout_padding(node.key).unwrap_or_default();
     let [rev_x, rev_y] = node.content_reversed();
     let port = kernel.laid_out_scrollport(node.key).unwrap_or(node.frame);
-    let (bl, bt) = (port.x - node.frame.x, port.y - node.frame.y);
+    let [client_width, client_height] = [port.width, port.height];
+    let layout_edges = |client: f32, content: f32, reversed| {
+        if reversed {
+            ((client - content).min(0.), client)
+        } else {
+            (0., client.max(content))
+        }
+    };
+    let (layout_x, layout_w) = layout_edges(client_width, node.content.0, rev_x);
+    let (layout_y, layout_h) = layout_edges(client_height, node.content.1, rev_y);
     if !transformed {
-        let mut min_x = if rev_x {
-            (port.width - node.content.0).min(0.0)
-        } else {
-            0.0
-        };
-        let mut min_y = if rev_y {
-            (port.height - node.content.1).min(0.0)
-        } else {
-            0.0
-        };
-        let mut size = (
-            if rev_x {
-                node.frame.width
-            } else {
-                node.frame.width.max(node.content.0)
-            },
-            if rev_y {
-                node.frame.height
-            } else {
-                node.frame.height.max(node.content.1)
-            },
-        );
+        let (mut min_x, mut min_y) = (layout_x, layout_y);
+        let mut size = (layout_w, layout_h);
         for id in node.children() {
-            if let Some(c) = kernel.node_unblocked(id) {
-                if c.layout_position() == exact_kernel::PositionType::Fixed
-                    && c.fixed_containing_block()
-                        != Some(exact_kernel::FixedContainingBlock::Ancestor(node.id))
-                {
-                    continue;
-                }
+            if let Some(c) = overflow_child(kernel, node.id, id) {
                 let out_of_flow = c.layout_position().is_out_of_flow();
                 let (l, t, r, b) = if out_of_flow {
                     (0.0, 0.0, 0.0, 0.0)
                 } else {
                     (pl, pt, pr, pb)
                 };
-                let cx = c.frame.x - node.frame.x;
-                let cy = c.frame.y - node.frame.y;
+                let cx = c.frame.x - port.x;
+                let cy = c.frame.y - port.y;
                 let [c_rev_x, c_rev_y] = c.content_reversed();
                 let (c_ox, c_oy) = effective_overflow(&c);
                 if rev_x {
-                    min_x = min_x.min(cx - bl - l);
+                    min_x = min_x.min(cx - l);
                     if c_ox == Overflow::Visible && c.content.0 > c.frame.width {
                         if c_rev_x {
-                            min_x = min_x.min(cx - bl + c.frame.width - c.content.0 - l);
+                            min_x = min_x.min(cx + c.frame.width - c.content.0 - l);
                         } else {
                             size.0 = size.0.max(cx + c.content.0 + r);
                         }
@@ -848,10 +1112,10 @@ pub(crate) fn content_extent_with(
                     size.0 = size.0.max(cx + c.frame.width + r);
                 }
                 if rev_y {
-                    min_y = min_y.min(cy - bt - t);
+                    min_y = min_y.min(cy - t);
                     if c_oy == Overflow::Visible && c.content.1 > c.frame.height {
                         if c_rev_y {
-                            min_y = min_y.min(cy - bt + c.frame.height - c.content.1 - t);
+                            min_y = min_y.min(cy + c.frame.height - c.content.1 - t);
                         } else {
                             size.1 = size.1.max(cy + c.content.1 + b);
                         }
@@ -863,39 +1127,7 @@ pub(crate) fn content_extent_with(
         }
         return (min_x, min_y, size.0, size.1);
     }
-    let mut min_x = 0.0f32;
-    let mut min_y = 0.0f32;
-    let mut size = (node.frame.width, node.frame.height);
-    for id in node.children() {
-        if let Some(child) = kernel.node_unblocked(id) {
-            if child.layout_position() == exact_kernel::PositionType::Fixed
-                && child.fixed_containing_block()
-                    != Some(exact_kernel::FixedContainingBlock::Ancestor(node.id))
-            {
-                continue;
-            }
-            let Some((r, _)) = overflow(&child, kernel, presented) else {
-                continue;
-            };
-            let out_of_flow = child.layout_position().is_out_of_flow();
-            let (l, t, pr, pb) = if out_of_flow {
-                (0.0, 0.0, 0.0, 0.0)
-            } else {
-                (pl, pt, pr, pb)
-            };
-            if rev_x {
-                min_x = min_x.min(r.0 - node.frame.x - bl - l);
-            } else {
-                size.0 = size.0.max(r.0 + r.2 - node.frame.x + pr);
-            }
-            if rev_y {
-                min_y = min_y.min(r.1 - node.frame.y - bt - t);
-            } else {
-                size.1 = size.1.max(r.1 + r.3 - node.frame.y + pb);
-            }
-        }
-    }
-    (min_x, min_y, size.0, size.1)
+    transformed_overflow(node, kernel, presented)
 }
 
 impl PaintedBox {
@@ -935,8 +1167,28 @@ impl PaintedBox {
             } else {
                 hit.affine = hit.affine.map(mapping);
             }
+            if let Some(played) = &mut hit.played {
+                played.translate(dx, dy);
+            }
         }
     }
+}
+
+/// CSS object-fit and object-position in the content box (LLP 1011 §4).
+pub fn object_fit(
+    natural: (u32, u32),
+    fit: exact_kernel::ObjectFit,
+    position: &exact_kernel::object::Position,
+    content: crate::paint::Rect4,
+    env: &exact_kernel::Env,
+) -> Option<crate::paint::Rect4> {
+    exact_kernel::object::placed(
+        (natural.0 as f32, natural.1 as f32),
+        fit,
+        position,
+        content,
+        env,
+    )
 }
 
 #[cfg(test)]
@@ -955,7 +1207,7 @@ mod tests {
     column
       list testId="port" width=120 height=120
         for row in range(1000) key=row
-          view width=160 height=20 translate="50px 70px"
+          view width=160 height=20
             view width=100 height=20
       list testId="other" width=120 height=120
         for row in range(1000) key=row
@@ -978,8 +1230,7 @@ mod tests {
             .node_by_key(kernel.find_by_test_id("port")[0])
             .unwrap();
         assert!(kernel.has_scale());
-        assert!(!kernel.has_scaled_descendant(node.key));
-        // Main uses layout overflow and immediate children, ignoring translate.
+        assert!(!kernel.has_scroll_transform_descendant(node.key));
         let expected = (160., 20_000.);
         let reads = Cell::new(0);
         let presented = |id| {
@@ -989,7 +1240,7 @@ mod tests {
         let start = Instant::now();
         for _ in 0..1000 {
             assert_eq!(
-                content_size_with(&node, kernel, &presented, p.host().scaled_presented()),
+                content_size_with(&node, kernel, &presented, p.host().transformed_presented()),
                 expected
             );
         }
@@ -1016,7 +1267,7 @@ mod tests {
                 .hold_update(held.token, exact_motion::Value::new(2., 0.5), 0.)
                 .unwrap();
             // The hold must reach the presented-scale set, or this section tests nothing.
-            assert!(p.host().scaled_presented().contains(&id));
+            assert!(p.host().transformed_presented().contains(&id));
             let kernel = p.host().kernel();
             let node = kernel.node(port).unwrap();
             assert_eq!(
@@ -1024,7 +1275,7 @@ mod tests {
                     &node,
                     kernel,
                     &|_| panic!("an unrelated or own scale must not enter the transform path"),
-                    p.host().scaled_presented(),
+                    p.host().transformed_presented(),
                 ),
                 expected
             );

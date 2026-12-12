@@ -11,24 +11,13 @@ package final class LentScrollIOS {
     package let view: UIScrollView
     private let layout: ((UIEdgeInsets) -> UIEdgeInsets)?
     /// The properties as the view had them before the host's first write, while the host holds them.
-    private var borrowed: Borrowed?
+    private var borrowed: ScrollInsetsIOS.Baseline?
     /// The list properties the host sets, each as the view had it before the host set it, while the
     /// host holds it.
     private var insetsContent: Bool?, followsReadable: Bool?
     private var sectionReference: UICollectionViewFlowLayout.SectionInsetReference?
     /// The flow layout `sectionReference` is held on, which gets its own back even after the view moves to another.
     private weak var sectionLayout: UICollectionViewFlowLayout?
-
-    private struct Borrowed {
-        let content, vertical, horizontal: UIEdgeInsets
-        let adjustment: UIScrollView.ContentInsetAdjustmentBehavior
-        let adjustsIndicators: Bool
-
-        init(_ v: UIScrollView) {
-            (content, vertical, horizontal) = (v.contentInset, v.verticalScrollIndicatorInsets, v.horizontalScrollIndicatorInsets)
-            (adjustment, adjustsIndicators) = (v.contentInsetAdjustmentBehavior, v.automaticallyAdjustsScrollIndicatorInsets)
-        }
-    }
 
     package init(view: UIScrollView, layout: ((UIEdgeInsets) -> UIEdgeInsets)?) {
         self.view = view
@@ -38,15 +27,17 @@ package final class LentScrollIOS {
     /// Write D14's insets to the lent view, a scroller of the owner whose view is `owner`, as
     /// `ScrollInsetsIOS.write` writes one, borrowing its properties first: its layout is told the
     /// container clearance it may take on each edge, in its own coordinates, and what it says it
-    /// cleared, at least 0 and at most that, is the consumed term. Activation supplies the terms and
-    /// rows (stage 5); tests give them.
+    /// cleared, at least 0 and at most that, is the consumed term. `NativeViews.syncSafeArea` gives the
+    /// terms and rows from the kernel's.
     package func write(in owner: UIView, terms: ScrollInsetsIOS.Terms, rows: ScrollInsetsIOS.Rows) {
         guard view.window != nil, view.isDescendant(of: owner) else { return }
-        if borrowed == nil { borrowed = Borrowed(view) }
-        let allowed = terms.container(band: ScrollInsetsIOS.band(of: view, in: owner))
+        if borrowed == nil { borrowed = ScrollInsetsIOS.Baseline(of: view) }
+        let band = owner.ordinaryBand.map { ScrollInsetsIOS.band(of: view, in: owner, insets: $0) }
+            ?? ScrollInsetsIOS.band(of: view, in: owner)
+        let allowed = terms.container(band: band)
         let said = layout.map { ScrollInsetsIOS.edges($0(ScrollInsetsIOS.edgeInsets(allowed))) } ?? [0, 0, 0, 0]
         let consumed = (0..<4).map { e in said[e].isFinite ? min(max(0, said[e]), allowed[e]) : 0 }
-        ScrollInsetsIOS.write(view, in: owner, terms: terms, rows: rows, consumed: consumed)
+        ScrollInsetsIOS.write(view, in: owner, terms: terms, rows: rows, consumed: consumed, lentBaseline: borrowed)
     }
 
     /// Set D15's list rows that `style` says, the style of the box whose scroll policy the view takes,
@@ -54,8 +45,7 @@ package final class LentScrollIOS {
     /// `cellLayoutMarginsFollowReadableWidth`, and a flow layout's `sectionInsetReference` from
     /// `-exact-list-section-insets-reference`. A row the box does not say gives the view's own value
     /// back. Returns the words a flow layout refuses, those it has no reference for, which are as
-    /// unsaid: its references are `content-inset`, `safe-area` and `layout-margins`. Activation
-    /// supplies the style (stage 5); tests give it.
+    /// unsaid: its references are `content-inset`, `safe-area` and `layout-margins`.
     @discardableResult
     package func list(_ style: NodeStyle) -> [String] {
         if let table = view as? UITableView {
@@ -96,11 +86,19 @@ package final class LentScrollIOS {
         list([:])
         guard let b = borrowed else { return }
         borrowed = nil
-        view.contentInsetAdjustmentBehavior = b.adjustment
-        view.automaticallyAdjustsScrollIndicatorInsets = b.adjustsIndicators
-        view.contentInset = b.content
-        view.verticalScrollIndicatorInsets = b.vertical
-        view.horizontalScrollIndicatorInsets = b.horizontal
+        SafeAreaSteps.stepping {
+            let before = view.adjustedContentInset, beforeOffset = view.contentOffset
+            let top = beforeOffset.y + before.top, left = beforeOffset.x + before.left
+            let free = view.activeScrollAxes(under: before)
+            view.contentInsetAdjustmentBehavior = b.adjustment
+            view.contentInset = b.content
+            view.verticalScrollIndicatorInsets = b.verticalIndicator
+            view.horizontalScrollIndicatorInsets = b.horizontalIndicator
+            view.automaticallyAdjustsScrollIndicatorInsets = b.indicatorsAdjust
+            let now = view.adjustedContentInset
+            let target = ScrollInsetsIOS.offsetForAxes(CGPoint(x: left - now.left, y: top - now.top), in: view, keeping: beforeOffset, free: free, clamped: true)
+            if !PixelGrid.same(view.contentOffset, target, in: view) { ScrollView.writingOffset { view.contentOffset = target } }
+        }
     }
 }
 

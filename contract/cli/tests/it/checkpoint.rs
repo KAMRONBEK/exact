@@ -6,6 +6,7 @@
 
 use crate::source::{boxed, Source};
 use exact_kernel::{Kernel, PropId};
+use exact_plan::PersistScope;
 use exact_runner::{
     Answer, Checkpoint, DataError, DataSource, Delivery, Event, Outcome, Request, Runner,
     RunnerError, Store, Value,
@@ -351,8 +352,12 @@ fn an_answer_that_only_drew_is_asked_again_by_no_store_change() {
     assert_eq!(*source.asks.borrow(), ["viewer"]);
     let source = Posts::default();
     let mut r = boot(&plan, source.clone(), &checkpoint, &[]).unwrap();
-    r.store_changed(vec![("token".into(), b"ada".to_vec())])
-        .unwrap();
+    r.store_changed(
+        vec![("token".into(), b"ada".to_vec())],
+        PersistScope::App,
+        None,
+    )
+    .unwrap();
     assert_eq!(*source.asks.borrow(), ["viewer"]);
 }
 
@@ -380,8 +385,12 @@ component Visits
     let source = Posts::default();
     let mut r = boot(&plan, source.clone(), &checkpoint, &[]).unwrap();
     assert_eq!(text_of(&r, "shown"), "drawn a,drawn b");
-    r.store_changed(vec![("token".into(), b"ada".to_vec())])
-        .unwrap();
+    r.store_changed(
+        vec![("token".into(), b"ada".to_vec())],
+        PersistScope::App,
+        None,
+    )
+    .unwrap();
     assert!(
         source.asks.borrow().is_empty(),
         "{:?}",
@@ -406,8 +415,12 @@ fn an_answer_that_read_the_store_is_a_store_readers() {
     let mut r = boot(&plan, source.clone(), &checkpoint, &[]).unwrap();
     assert_eq!(text_of(&r, "viewer"), "anonymous");
     assert!(source.asks.borrow().is_empty());
-    r.store_changed(vec![("token".into(), b"ada".to_vec())])
-        .unwrap();
+    r.store_changed(
+        vec![("token".into(), b"ada".to_vec())],
+        PersistScope::App,
+        None,
+    )
+    .unwrap();
     assert_eq!(text_of(&r, "viewer"), "ada");
     assert_eq!(*source.asks.borrow(), ["viewer"]);
 }

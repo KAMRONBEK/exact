@@ -107,7 +107,12 @@ pub(crate) fn refused(tag: &str, a: &Attr) -> Option<LowerError> {
         return None;
     }
     let what = match tags::attr(&a.name)? {
-        tags::AttrTarget::Styles(rows) => {
+        target @ (tags::AttrTarget::Styles(_) | tags::AttrTarget::Shorthand) => {
+            let rows = match target {
+                tags::AttrTarget::Styles(rows) => rows,
+                tags::AttrTarget::Shorthand => crate::shorthands::rows(&a.name),
+                _ => unreachable!(),
+            };
             let text = |r: &StyleId| {
                 r.affects_text()
                     || matches!(
@@ -118,6 +123,10 @@ pub(crate) fn refused(tag: &str, a: &Attr) -> Option<LowerError> {
                             | StyleId::TextDecorationColor
                             | StyleId::TextDecorationThickness
                             | StyleId::TextUnderlineOffset
+                            | StyleId::TextBoxTrim
+                            | StyleId::TextBoxEdge
+                            | StyleId::VerticalAlign
+                            | StyleId::BaselineShift
                     )
             };
             let control = |r: &StyleId| {
@@ -191,7 +200,7 @@ const MODULE_EVENTS: [&str; 9] = [
 /// The form-control props (LLP 1069.001, LLP 1069.002) a module's box has
 /// no use for. `checked` is refused on every tag but `input` before this
 /// runs (`controls::control`); it is listed so the set reads whole.
-pub const CONTROL_PROPS: [&str; 21] = [
+pub const CONTROL_PROPS: [&str; 22] = [
     "value",
     "placeholder",
     "autofocus",
@@ -211,6 +220,7 @@ pub const CONTROL_PROPS: [&str; 21] = [
     "writingsuggestions",
     "markup",
     "emojiPicker",
+    "keyboardDoneButton",
     "checked",
     "name",
 ];
@@ -292,13 +302,8 @@ impl Lowerer<'_> {
         for (key, a) in &keyed {
             let ty =
                 contract_types::infer(&a.value, scope, &self.types.shapes).unwrap_or(Ty::Unknown);
-            let literal = match &a.value {
-                contract_syntax::Expr::Str(v, _) => Some(v.as_str()),
-                _ => None,
-            };
             if let Some(decl) = view.props.get(*key).filter(|d| {
-                !crate::native_typed::fits(d, &ty)
-                    && !literal.is_some_and(|v| crate::native_typed::names_case(d, v))
+                !crate::native_typed::fits_expr(d, &a.value, &ty, scope, &self.types.shapes)
             }) {
                 return err(
                     "contract-view-prop",
@@ -393,6 +398,10 @@ mod tests {
             "text-align",
             "white-space",
             "text-decoration-line",
+            "text-decoration",
+            "font",
+            "text-box",
+            "vertical-align",
             "value",
             "placeholder",
             "autofocus",
@@ -433,6 +442,11 @@ mod tests {
             "background-color",
             "opacity",
             "border-radius",
+            "border",
+            "-exact-safe-area-ignore",
+            "-exact-safe-area-reach",
+            "-exact-safe-area-bar",
+            "-exact-scroll-edge-effect-style",
             "display",
             "position",
             "z-index",

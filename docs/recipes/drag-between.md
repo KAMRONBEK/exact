@@ -34,7 +34,9 @@ action addLandmarks(id: string, e: DragEvent)
 - **`dropReject` compares byte for byte**, and for the app's own drags holds
   even after the source's route is gone.
 - **`springload`** belongs on a `link`, a `button` or a `tab`, and works
-  through UIKit's and AppKit's spring loading; elsewhere it does nothing.
+  through UIKit's and AppKit's spring loading; elsewhere it does nothing. The
+  tile above paints its own hover from `dragenter`, so the platform adds no
+  spring-loading highlight over it (the grammar says where this holds).
 - **A browser's drag holds one value per type**, so on the web the first
   type `dropAccept` lists wins its one item, at `index` 0, and a test there
   gives each item its own type and runs in Chrome. Android, Linux and

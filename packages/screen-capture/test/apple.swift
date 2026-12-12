@@ -109,8 +109,15 @@ struct CaptureTests {
         module.later("getWindowAtPoint", ["x":-5.0, "y":0.0], preferred:nil) { window = $0 }
         let handle = window["handle"] as! String
         module.later("getFrontmostWindow", [:], preferred:nil) { precondition($0["handle"] as? String == handle) }
-        let shot = capture(args:["window":handle])["captures"] as! [[String: Any]]
+        let shot = capture(args:["window":handle, "point":["x":-5.0, "y":0.0]])["captures"] as! [[String: Any]]
         precondition(shot.count == 1 && (shot[0]["frame"] as? [String:Double])?["x"] == -80)
+        precondition((shot[0]["point"] as? [String:Double])?["x"] == 150 && (shot[0]["point"] as? [String:Double])?["y"] == 20)
+        precondition(capture(args:["window":handle, "point":["x":"bad", "y":0.0]])["error"] as? String == "TypeError")
+        let largePoint = capture(args:["window":handle, "point":["x":1e306, "y":0.0]])["captures"] as! [[String: Any]]
+        precondition((largePoint[0]["point"] as? [String:Double])?["x"] == 2e306)
+        let beforeOverflow = pictures.count
+        precondition(capture(args:["window":handle, "point":["x":1e308, "y":0.0]])["error"] as? String == "TypeError")
+        precondition(pictures.count == beforeOverflow, "overflowing point must publish no file")
         let real = ScreenCaptureModule(context: ExactPackageContext(agent: false, session: "status", changed: { _ in }, log: { _ in }, now: { 0 }))
         real.later("screenRecordingStatus", [:], preferred: nil) { status in
             precondition(status["available"] as? Bool == true)

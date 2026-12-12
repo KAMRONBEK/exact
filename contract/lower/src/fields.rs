@@ -15,8 +15,6 @@ pub enum Profile {
     /// The web and native GUI hosts.
     #[default]
     Web,
-    /// A GUI plan for the web JS executor.
-    WebJs,
     /// The terminal host (LLP 1101).
     Terminal,
     /// An app's watchOS entry (LLP 1126.002 D4): a GUI plan that the watch's
@@ -28,13 +26,16 @@ const TYPES: &[&str] = &[
     "text", "email", "password", "search", "tel", "url", "number",
 ];
 
-fn typed(value: &Expr) -> bool {
-    match value {
-        Expr::Str(t, _) => TYPES.iter().any(|k| t.eq_ignore_ascii_case(k)),
-        Expr::Ternary(_, a, b, _) => typed(a) && typed(b),
-        Expr::Let { body, .. } => typed(body),
-        _ => false,
-    }
+/// Whether `kind` is one of HTML's single-line text-field input types.
+pub(crate) fn is_text_type(kind: &str) -> bool {
+    TYPES.iter().any(|k| kind.eq_ignore_ascii_case(k))
+}
+
+/// Whether an `input`'s merged attributes resolve to a native text-field type
+/// (absent `type`, a text-field literal, or a choice whose reachable arms are
+/// all text-field literals).
+pub(crate) fn is_text_input<'a>(attrs: impl IntoIterator<Item = &'a Attr>) -> bool {
+    crate::controls::resolve_input_type(attrs) == crate::controls::ResolvedInputType::TextField
 }
 
 fn field(tag: &str, attrs: &[Attr]) -> bool {
@@ -43,7 +44,7 @@ fn field(tag: &str, attrs: &[Attr]) -> bool {
         "textarea" => {
             last("markup").is_none_or(|a| matches!(&a.value, Expr::Str(m, _) if m == "none"))
         }
-        "input" => last("type").is_none_or(|a| typed(&a.value)),
+        "input" => is_text_input(attrs),
         _ => false,
     }
 }
@@ -64,12 +65,11 @@ fn always_none(value: &Expr) -> bool {
 
 /// A part on an element that has none: `::placeholder`'s `color` (LLP 1104
 /// D3) colours a text field's placeholder, and only a text field has one;
-/// `::backdrop`'s `background-color` (LLP 1035.001 D11) is what lies beneath
-/// a modal `dialog`.
+/// `::backdrop` (LLP 1035.001 D11) is what lies beneath a modal `dialog`.
 pub(crate) fn part_refusal(name: &str, tag: &str, control: Option<&str>) -> Option<String> {
     if name.starts_with("::backdrop ") && tag != "dialog" {
         return Some(format!(
-            "`::backdrop` colours what lies beneath a modal `dialog`; `{tag}` has none"
+            "`::backdrop` is what lies beneath a modal `dialog`; `{tag}` has none"
         ));
     }
     let field = control == Some("field") || tag == "textarea";
@@ -81,7 +81,7 @@ pub(crate) fn part_refusal(name: &str, tag: &str, control: Option<&str>) -> Opti
 
 /// What an author may write in a part, and how to write a placeholder's
 /// colour (LLP 1104 D3): CSS's `::placeholder` block, and `color` alone in
-/// it; a backdrop's `background-color` alone (LLP 1035.001 D11).
+/// it; a backdrop's `background-color` and `backdrop-filter` (LLP 1035.001 D11).
 pub(crate) fn part_hint(name: &str) -> Option<String> {
     const BLOCK: &str = "`::placeholder` on its own line under the field (or in a `style`), then `color=\"#6b7280\"` indented beneath it, CSS's `::placeholder { color }`";
     if let Some(property) = name.strip_prefix("::placeholder ") {
@@ -90,17 +90,13 @@ pub(crate) fn part_hint(name: &str) -> Option<String> {
         ));
     }
     if let Some(property) = name.strip_prefix("::backdrop ") {
-        let form = match property {
-            "backdrop-filter" => {
-                "; for a blurred backdrop, cover the window with `dialog width=\"100%\" height=\"100%\" max-width=\"100%\" max-height=\"100%\" background-color=\"transparent\" border-radius=0`, set `background-color=\"transparent\"` in `::backdrop`, place the content in a `view position=\"relative\" z-index=1`, and put `backdrop-filter` on a `view position=\"absolute\" inset=0` beneath it (on macOS `backdrop-filter` samples only its parent's subtree, so the page outside the `dialog` stays sharp; use `::backdrop` `background-color` to dim there)"
-            }
-            "opacity" => {
-                "; the colour's alpha is the opacity (for example `background-color=\"rgba(0, 0, 0, 0.4)\"`)"
-            }
-            _ => "",
+        let form = if property == "opacity" {
+            "; the colour's alpha is the opacity (for example `background-color=\"rgba(0, 0, 0, 0.4)\"`)"
+        } else {
+            ""
         };
         return Some(format!(
-            "; `::backdrop` admits only `background-color`, not `{property}`{form}"
+            "; `::backdrop` admits only `background-color` and `backdrop-filter`, not `{property}`{form}"
         ));
     }
     matches!(
@@ -137,24 +133,6 @@ pub(crate) fn disables(id: StyleId) -> bool {
             | BorderRadiusBottomRight
             | BorderRadiusBottomLeft
     )
-}
-
-/// `appearance: textfield` (LLP 1116.007 D4) is CSS UI 4's compat keyword on
-/// a text field: the platform's field without a number field's stepper. On
-/// any other element it would be a quiet `none` to the hosts that read
-/// `auto` as the platform's control (a checkbox, a select, a date), so it is
-/// refused there with the word that does what its author meant.
-pub(crate) fn textfield_elsewhere(attrs: &[Attr]) -> Option<&Attr> {
-    attrs
-        .iter()
-        .rev()
-        .find(|a| a.name == "appearance")
-        .filter(|a| {
-            matches!(&a.value, Expr::Str(v, _) if v == "textfield")
-                || matches!(&a.value, Expr::Ternary(_, x, y, _)
-                if matches!(&**x, Expr::Str(v, _) if v == "textfield")
-                    || matches!(&**y, Expr::Str(v, _) if v == "textfield"))
-        })
 }
 
 impl Lowerer<'_> {
@@ -195,15 +173,9 @@ impl Lowerer<'_> {
             .filter(|&id| disables(id))
             .collect();
         if matches!(explicit, Some("auto" | "textfield")) {
-            let names = crate::vocab::attrs();
             for row in &rows {
-                let name = names
-                    .iter()
-                    .find_map(|(name, target)| {
-                        matches!(target, crate::tags::AttrTarget::Styles(ids) if *ids == [*row])
-                            .then_some(*name)
-                    })
-                    .expect("a disabling row has a CSS longhand");
+                let name =
+                    crate::vocab::style_longhand(*row).expect("a disabling row has a CSS longhand");
                 self.errors.push(LowerError {
                     id: "lower-appearance",
                     message: format!("`{}`: a native field draws its own background, border and corners; to draw your own, write `appearance=\"none\"`", name),

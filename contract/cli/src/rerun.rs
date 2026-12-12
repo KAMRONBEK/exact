@@ -51,6 +51,44 @@ fn same_entry(path: &Path, watch_path: &Path) -> bool {
         && (path == watch_path || watch_path.canonicalize().is_ok_and(|entry| entry == path))
 }
 
+/// For a build script: a file read for its existence that is not there yet.
+/// Cargo reruns a script whose path is missing on every build. The bake
+/// builder tracks the selected package's optional inputs by existence; a
+/// linked bake records them before Cargo. Dependencies and direct Cargo
+/// watch the existing parent so an unchanged package stays warm.
+pub fn rerun_if_appears(path: &Path) {
+    let managed = std::env::var_os("EXACT_BAKE_PACKAGE_DIR")
+        .zip(std::env::var_os("CARGO_MANIFEST_DIR"))
+        .is_some_and(|(selected, current)| {
+            std::fs::canonicalize(selected)
+                .ok()
+                .zip(std::fs::canonicalize(current).ok())
+                .is_some_and(|(selected, current)| selected == current)
+        });
+    let mut stdout = std::io::stdout().lock();
+    let _ = write_rerun_if_appears(path, managed, &mut stdout);
+}
+
+fn write_rerun_if_appears(
+    path: &Path,
+    managed: bool,
+    out: &mut impl std::io::Write,
+) -> std::io::Result<()> {
+    writeln!(out, "cargo:rerun-if-env-changed=EXACT_BAKE_INPUTS")?;
+    writeln!(out, "cargo:rerun-if-env-changed=EXACT_BAKE_PACKAGE_DIR")?;
+    writeln!(
+        out,
+        "cargo:metadata=exact-optional-input={}",
+        path.display()
+    )?;
+    if !managed {
+        if let Some(dir) = path.ancestors().skip(1).find(|dir| dir.is_dir()) {
+            writeln!(out, "cargo:rerun-if-changed={}", dir.display())?;
+        }
+    }
+    Ok(())
+}
+
 /// [`watch_sources`], for a build script that does not need the graph.
 pub fn rerun_if_changed(path: &Path) {
     watch_sources(path);
@@ -110,29 +148,21 @@ pub fn watch_sources(path: &Path) -> SourceGraph {
 }
 
 fn watch_graph(path: &Path, images: impl FnOnce(&File) -> Vec<String>) -> SourceGraph {
+    if !crate::manifest::cargo_directives_enabled() {
+        return crate::graph_base_for(path, None, images)
+            .map_or_else(|refused| *refused, |base| base.tail());
+    }
     // The builder also detects restored bytes whose mtime predates the bake.
     println!("cargo:rerun-if-env-changed=EXACT_BAKE_INPUTS");
     println!("cargo:rerun-if-env-changed=EXACT_BAKE_PACKAGE_DIR");
     println!("cargo:rerun-if-changed={}", path.display());
     let graph = crate::graph_base_for(path, None, images)
-        .map_or_else(|refused| refused, |base| base.tail());
+        .map_or_else(|refused| *refused, |base| base.tail());
     for source in &graph.sources {
         if source.path.is_absolute() {
             println!("cargo:rerun-if-changed={}", source.path.display());
         }
     }
-    // Cargo reruns a script whose path is missing on every build. The bake
-    // builder tracks its selected package's optional designs by existence;
-    // a linked bake records them before Cargo. Dependencies and direct Cargo
-    // watch the existing parent so an unchanged package stays warm.
-    let managed = std::env::var_os("EXACT_BAKE_PACKAGE_DIR")
-        .zip(std::env::var_os("CARGO_MANIFEST_DIR"))
-        .is_some_and(|(selected, current)| {
-            std::fs::canonicalize(selected)
-                .ok()
-                .zip(std::fs::canonicalize(current).ok())
-                .is_some_and(|(selected, current)| selected == current)
-        });
     for consulted in graph.consulted.iter().filter(|path| path.exists()) {
         println!("cargo:rerun-if-changed={}", consulted.display());
     }
@@ -144,15 +174,7 @@ fn watch_graph(path: &Path, images: impl FnOnce(&File) -> Vec<String>) -> Source
             .extension()
             .is_some_and(|e| e == "forma" || e.eq_ignore_ascii_case("svg"))
         {
-            println!(
-                "cargo:metadata=exact-optional-input={}",
-                consulted.display()
-            );
-            if !managed {
-                if let Some(dir) = consulted.ancestors().skip(1).find(|dir| dir.is_dir()) {
-                    println!("cargo:rerun-if-changed={}", dir.display());
-                }
-            }
+            rerun_if_appears(consulted);
             continue;
         }
         let Some(modules) = consulted
@@ -169,4 +191,32 @@ fn watch_graph(path: &Path, images: impl FnOnce(&File) -> Vec<String>) -> Source
         }
     }
     graph
+}
+
+#[cfg(test)]
+mod tests {
+    use super::write_rerun_if_appears;
+
+    #[test]
+    fn rerun_if_appears_watches_bake_env_and_omits_parent_when_managed() {
+        let dir = std::env::temp_dir().canonicalize().unwrap();
+        let missing = dir.join("exact-missing-optional-file.json");
+        let mut managed = Vec::new();
+        write_rerun_if_appears(&missing, true, &mut managed).unwrap();
+        let managed = String::from_utf8(managed).unwrap();
+        assert!(managed.contains("cargo:rerun-if-env-changed=EXACT_BAKE_INPUTS\n"));
+        assert!(managed.contains("cargo:rerun-if-env-changed=EXACT_BAKE_PACKAGE_DIR\n"));
+        assert!(managed.contains(&format!(
+            "cargo:metadata=exact-optional-input={}\n",
+            missing.display()
+        )));
+        assert!(!managed.contains("cargo:rerun-if-changed="));
+
+        let mut unmanaged = Vec::new();
+        write_rerun_if_appears(&missing, false, &mut unmanaged).unwrap();
+        let unmanaged = String::from_utf8(unmanaged).unwrap();
+        assert!(unmanaged.contains("cargo:rerun-if-env-changed=EXACT_BAKE_INPUTS\n"));
+        assert!(unmanaged.contains("cargo:rerun-if-env-changed=EXACT_BAKE_PACKAGE_DIR\n"));
+        assert!(unmanaged.contains(&format!("cargo:rerun-if-changed={}\n", dir.display())));
+    }
 }

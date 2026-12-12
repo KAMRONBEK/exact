@@ -17,7 +17,7 @@ use std::fmt::Write as _;
 use std::path::Path;
 
 mod sharing;
-pub use sharing::{sharing_context, SharedExpression, SharedRegion, SharingContext};
+pub use sharing::{sharing_context, SharedAction, SharedExpression, SharedRegion, SharingContext};
 
 mod components;
 pub use components::{lean_components, lean_components_path};
@@ -30,6 +30,17 @@ pub fn lean(src: &str, name: &str) -> Result<String, CompileError> {
 /// [`lean`] for a file, resolving its `use`s as `compile_path` does.
 pub fn lean_path(path: &Path, name: &str) -> Result<String, CompileError> {
     lean_file(path, name, true)
+}
+
+/// Emit `def <name> : Contract.Program` for a file already compiled and loaded.
+pub fn lean_loaded_file(path: &Path, file: &File, name: &str) -> Result<String, CompileError> {
+    emit_file(
+        file,
+        name,
+        strings_beside(path)?,
+        declared_views_beside(path)?,
+        true,
+    )
 }
 
 /// The component expansion before row-delete lowering, with its uses'
@@ -50,13 +61,19 @@ fn lean_source(src: &str, name: &str, ascribed: bool) -> Result<String, CompileE
     let mut file = contract_syntax::parse(src)?;
     contract_syntax::resolve_clock_timelines(&mut file)?;
     crate::params(&mut file)?;
-    emit_file(&file, name, None, ascribed)
+    emit_file(&file, name, None, Default::default(), ascribed)
 }
 
 fn lean_file(path: &Path, name: &str, ascribed: bool) -> Result<String, CompileError> {
     let src = read(path)?;
     crate::compile_path_source(path, &src)?;
-    emit_file(&load(path, &src)?, name, strings_beside(path)?, ascribed)
+    emit_file(
+        &load(path, &src)?,
+        name,
+        strings_beside(path)?,
+        declared_views_beside(path)?,
+        ascribed,
+    )
 }
 
 /// The strings tables beside the root source, as the compile reads them.
@@ -64,6 +81,26 @@ fn strings_beside(
     path: &Path,
 ) -> Result<Option<std::sync::Arc<contract_types::strings::Strings>>, CompileError> {
     crate::strings::load(&app_root(path)?, path).map_err(|mut all| all.swap_remove(0))
+}
+
+/// Package views declared for the app owning `path`, matching lowering's
+/// `split_declared` (`contract/lower/src/nodes.rs`).
+pub(super) fn declared_views_beside(
+    path: &Path,
+) -> Result<std::collections::BTreeMap<String, contract_lower::DeclaredView>, CompileError> {
+    let root = app_root(path)?;
+    let manifest = crate::reach::ManifestScope::resolve(path, &root, None)
+        .map_err(|mut all| all.swap_remove(0))?;
+    crate::package_views::declared(&manifest.dir)
+        .map(|views| views.into_iter().map(|(k, v)| (k, v.declared)).collect())
+        .map_err(|e| CompileError {
+            pass: "use",
+            id: e.id.into(),
+            message: e.message,
+            span: Span::default(),
+            file: Some(path.into()),
+            related: Box::new([]),
+        })
 }
 
 /// The file at `path` with its `use`s merged in, as `compile_path` loads it.
@@ -106,12 +143,13 @@ fn emit_file(
     file: &File,
     name: &str,
     strings: Option<std::sync::Arc<contract_types::strings::Strings>>,
+    declared_views: std::collections::BTreeMap<String, contract_lower::DeclaredView>,
     ascribed: bool,
 ) -> Result<String, CompileError> {
     let checked = contract_types::check_all(file, false, contract_lower::tags::style, strings)
         .map_err(|mut all| CompileError::from(all.swap_remove(0)))?;
     if ascribed {
-        emit_checked(&checked, name)
+        emit_checked_with(&checked, name, declared_views)
     } else {
         let mut e = Emitter {
             out: String::new(),
@@ -119,6 +157,7 @@ fn emit_file(
             root: checked.expanded.root.clone(),
             format_used: Default::default(),
             records: Default::default(),
+            declared_views,
         };
         e.program(name)?;
         Ok(e.out)
@@ -130,6 +169,14 @@ fn emit_file(
 /// expansion the checker refused, typed by the program it was mutated
 /// from, to give the Lean checker the mutant to judge.
 pub fn emit_checked(checked: &Checked, name: &str) -> Result<String, CompileError> {
+    emit_checked_with(checked, name, Default::default())
+}
+
+fn emit_checked_with(
+    checked: &Checked,
+    name: &str,
+    declared_views: std::collections::BTreeMap<String, contract_lower::DeclaredView>,
+) -> Result<String, CompileError> {
     // The same expansion, every prop's and inject's argument ascribed its
     // declared type: the checker's judgment of each use rides along.
     let (mut typed, _) = contract_syntax::expand_typed(checked.file);
@@ -140,6 +187,7 @@ pub fn emit_checked(checked: &Checked, name: &str) -> Result<String, CompileErro
         root: typed.root,
         format_used: Default::default(),
         records: Default::default(),
+        declared_views,
     };
     e.program(name)?;
     Ok(e.out)
@@ -155,6 +203,8 @@ struct Emitter<'a> {
     format_used: std::cell::Cell<bool>,
     /// [`Emitter::format_records`], once asked.
     records: std::cell::OnceCell<Option<Vec<(String, String)>>>,
+    /// Package views declared for the app (`contract/lower/src/nodes.rs` `split_declared`).
+    declared_views: std::collections::BTreeMap<String, contract_lower::DeclaredView>,
 }
 
 /// The name of the resolved locale's slot, as the plan names it.
@@ -313,7 +363,12 @@ impl Emitter<'_> {
         let _ = writeln!(
             o,
             "  tasks := {},",
-            self.tasks_list(root, &expanded.task_owners, &expanded.task_args)?
+            self.tasks_list(
+                root,
+                &expanded.task_owners,
+                &expanded.task_args,
+                &expanded.task_instances,
+            )?
         );
         let _ = writeln!(o, "  view := {},", self.nodes(&root.view)?);
         let _ = writeln!(o, "  routes := {},", self.routes_list());
@@ -333,6 +388,9 @@ impl Emitter<'_> {
                 &format!("{locale},\n    {}", self.format_state()),
                 1,
             );
+        }
+        if let Some(effects) = self.module_effects_list() {
+            let _ = writeln!(o, "  moduleEffects := {effects},");
         }
         let _ = writeln!(o, "  sources := {}", self.sources_list(ct));
         o.push_str("}\n");
@@ -726,11 +784,44 @@ impl Emitter<'_> {
         Ok(format!("[{}]", out.join(",\n    ")))
     }
 
+    /// The authored task declaration for expanded task `t`, resolved through its
+    /// declaring component instance so a prop that substituted to a literal
+    /// (`Child(ms=0)`) still classifies as a computed delay.
+    fn authored_task<'a>(
+        &'a self,
+        t: &'a contract_syntax::Task,
+        instance: Option<u32>,
+    ) -> &'a contract_syntax::Task {
+        let Some(inst) = instance else { return t };
+        let Some(comp) = self
+            .checked
+            .expanded
+            .instances
+            .get(inst as usize)
+            .and_then(|i| {
+                self.checked
+                    .file
+                    .components
+                    .iter()
+                    .find(|c| c.name == i.component)
+            })
+        else {
+            return t;
+        };
+        let authored = t.name.split('#').next().unwrap_or(&t.name);
+        comp.tasks
+            .iter()
+            .find(|at| at.name == authored && at.span == t.span)
+            .or_else(|| comp.tasks.iter().find(|at| at.name == authored))
+            .unwrap_or(t)
+    }
+
     fn tasks_list(
         &self,
         root: &Component,
         owners: &[contract_syntax::Owner],
         args: &[Vec<Expr>],
+        instances: &[u32],
     ) -> Result<String, CompileError> {
         let mut tasks = Vec::new();
         for (i, t) in root.tasks.iter().enumerate() {
@@ -759,6 +850,9 @@ impl Emitter<'_> {
             }
             if let Some(k) = &t.key {
                 gate += &format!(", key := .some ({})", self.expr(k)?);
+            }
+            if is_computed_delay(self.authored_task(t, instances.get(i).copied())) {
+                gate += ", computedDelay := true";
             }
             for (name, value, _) in &t.options {
                 match (name.as_str(), value) {
@@ -862,14 +956,16 @@ impl Emitter<'_> {
             Expr::Call(name, args, _) if self.is_text_call(name, args) => {
                 // `t("key", name=value, …)` as the compiler lowers it: the
                 // locale slot, the key, then each placeholder's name and its
-                // value as `toString` prints it.
+                // value as `toString` prints it. The value is a one-part
+                // template, which lowers as the compiler's does; a call of
+                // `toString` would reach an app's `fn` or action of that name.
                 let mut parts = vec![format!("(.var {})", string(LOCALE)), self.expr(&args[0])?];
                 for a in &args[1..] {
                     let Expr::NamedArg(n, v, _) = a else {
                         return Err(refuse("a placeholder is filled by name", a.span()));
                     };
                     parts.push(format!("(.str {})", string(n)));
-                    parts.push(format!("(.call \"toString\" [{}])", self.expr(v)?));
+                    parts.push(format!("(.template [{}])", self.expr(v)?));
                 }
                 format!("(.call \"t\" [{}])", parts.join(", "))
             }
@@ -1046,7 +1142,7 @@ impl Emitter<'_> {
             ),
             Stmt::Forget { target, span } => {
                 return Err(refuse(
-                    format!("`forget {target}` requires the web JS target"),
+                    format!("`forget {target}` is not modeled in the Lean semantics"),
                     *span,
                 ));
             }
@@ -1065,12 +1161,29 @@ impl Emitter<'_> {
                 then,
                 otherwise,
                 ..
-            } => format!(
-                "(.ifS {} {} {})",
-                self.expr(cond)?,
-                self.stmts(then)?,
-                self.stmts(otherwise)?
-            ),
+            } => {
+                let (mut c, mut t, mut o) = (cond, then.as_slice(), otherwise.as_slice());
+                let mut links = Vec::new();
+                let tail = loop {
+                    links.push((self.expr(c)?, self.stmts(t)?));
+                    if let [Stmt::If {
+                        cond: nc,
+                        then: nt,
+                        otherwise: no,
+                        ..
+                    }] = o
+                    {
+                        (c, t, o) = (nc, nt.as_slice(), no.as_slice());
+                    } else {
+                        break self.stmts(o)?;
+                    }
+                };
+                let mut it = links.into_iter().rev();
+                let (lc, lt) = it.next().expect("at least one link");
+                it.fold(format!("(.ifS {lc} {lt} {tail})"), |next, (c, t)| {
+                    format!("(.ifS {c} {t} [{next}])")
+                })
+            }
             Stmt::Match {
                 subject,
                 some,
@@ -1100,6 +1213,19 @@ impl Emitter<'_> {
             let Some(name) = contract_lower::vocab::swipe_row(tag, &a.name) else {
                 continue;
             };
+            // A prop a package declares for its view lowers to the module alone
+            // (`contract/lower/src/nodes.rs` `split_declared`), never as a box
+            // attribute (for instance `navigationKey` in `Contract.Tabs`).
+            if contract_lower::is_module_tag(tag)
+                && a.name != "class"
+                && !a.name.starts_with("data-")
+                && self
+                    .declared_views
+                    .get(tag)
+                    .is_some_and(|v| v.props.contains_key(&a.name))
+            {
+                continue;
+            }
             match contract_lower::tags::attr_valued(name, &a.value) {
                 Some(contract_lower::tags::AttrTarget::Handler(event)) => {
                     let event = if event == "swipe" {
@@ -1197,5 +1323,176 @@ impl Emitter<'_> {
             }
             Node::Children { span } => return Err(refuse("`children` was not expanded", *span)),
         })
+    }
+}
+
+/// Whether `e` is an authored unsigned or negated numeric literal (`500`, `-1`).
+fn is_numeric_literal(e: &Expr) -> bool {
+    match e {
+        Expr::Number(..) => true,
+        Expr::Unary(UnOp::Neg, inner, _) => matches!(inner.as_ref(), Expr::Number(..)),
+        _ => false,
+    }
+}
+
+/// Whether `t` was authored as a computed `after(expr, action)` delay (LLP 1092 D8).
+fn is_computed_delay(t: &contract_syntax::Task) -> bool {
+    t.kind == TaskKind::After
+        && (t.gate.is_some() || t.key.is_some())
+        && !is_numeric_literal(&t.timer.0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn check(src: &str) -> (File, contract_types::Types, contract_syntax::Expanded) {
+        let file = contract_syntax::parse(src).expect("parse");
+        let (types, expanded) = {
+            let checked =
+                contract_types::check_all(&file, false, contract_lower::tags::style, None)
+                    .expect("type check");
+            (checked.types, checked.expanded)
+        };
+        (file, types, expanded)
+    }
+
+    #[test]
+    fn flat_emitter_preserves_authored_computed_delay_when_prop_substitutes_to_literal() {
+        let src = "\
+component App
+  view
+    Child(ms=0)
+component Child
+  props
+    ms: number
+  state hits = 0
+  action hit
+    hits = hits + 1
+  task t when true
+    after(1, hit)
+  view
+    text `${ms}:${hits}`
+";
+        // Before mutating to an authored computed delay, an authored literal emits no flag.
+        let (lit_file, lit_types, lit_expanded) = check(src);
+        let lit_checked = Checked {
+            file: &lit_file,
+            types: lit_types,
+            expanded: lit_expanded,
+        };
+        let lit_flat = emit_checked(&lit_checked, "childLiteral").expect("emit literal program");
+        assert!(
+            !lit_flat.contains("computedDelay"),
+            "authored literal delay must not set computedDelay:\n{lit_flat}"
+        );
+
+        let (mut file, types, expanded) = check(src);
+        let span = file.components[1].tasks[0].timer.0.span();
+        // Simulate an authored `after(ms, hit)` whose prop substituted to `0` on expansion.
+        file.components[1].tasks[0].timer.0 = Expr::Ident("ms".into(), span);
+        let mut root = expanded.root.clone();
+        root.tasks[0].timer.0 = Expr::Number(0.0, span);
+        let checked = Checked {
+            file: &file,
+            types,
+            expanded,
+        };
+        let mut emitter = Emitter {
+            out: String::new(),
+            checked: &checked,
+            root,
+            format_used: Default::default(),
+            records: Default::default(),
+            declared_views: Default::default(),
+        };
+        emitter.program("childZero").expect("emit flat program");
+        assert!(
+            emitter.out.contains("ms := (.num 0x0000000000000000)"),
+            "expected substituted zero delay:\n{}",
+            emitter.out
+        );
+        assert!(
+            emitter.out.contains("computedDelay := true"),
+            "expected authored computedDelay flag:\n{}",
+            emitter.out
+        );
+
+        let comp_out = emitter
+            .components("childZeroComp")
+            .expect("emit component program");
+        assert!(
+            comp_out.contains("computedDelay := true"),
+            "expected computedDelay on authored component task:\n{comp_out}"
+        );
+    }
+
+    #[test]
+    fn emitter_classifies_computed_and_literal_task_delays() {
+        let root_computed = "\
+component App
+  state armed = false
+  state delay = 250
+  action hit
+    delay = delay + 1
+  task t when armed
+    after(delay, hit)
+  view
+    text `${delay}`
+";
+        let (file, types, expanded) = check(root_computed);
+        let checked = Checked {
+            file: &file,
+            types,
+            expanded,
+        };
+        let flat = emit_checked(&checked, "rootComputed").expect("emit");
+        assert!(
+            flat.contains("computedDelay := true"),
+            "expected computedDelay on root computed task:\n{flat}"
+        );
+
+        let literals = "\
+component App
+  state armed = false
+  state hits = 0
+  action hit
+    hits = hits + 1
+  task a when armed
+    after(25, hit)
+  task b when armed
+    every(25, hit)
+  task c when false
+    after(1, hit)
+  view
+    text `${hits}`
+";
+        let (mut file, types, expanded) = check(literals);
+        // Rewrite `task c`'s delay to `-1` (`.unary .neg (.num 1)`) so the test does not depend
+        // on whether the type checker accepts negative literal intervals before lowering.
+        let span = file.components[0].tasks[2].timer.0.span();
+        let neg_one = Expr::Unary(UnOp::Neg, Box::new(Expr::Number(1.0, span)), span);
+        file.components[0].tasks[2].timer.0 = neg_one.clone();
+        let mut root = expanded.root.clone();
+        root.tasks[2].timer.0 = neg_one;
+        let checked = Checked {
+            file: &file,
+            types,
+            expanded,
+        };
+        let mut emitter = Emitter {
+            out: String::new(),
+            checked: &checked,
+            root,
+            format_used: Default::default(),
+            records: Default::default(),
+            declared_views: Default::default(),
+        };
+        emitter.program("literals").expect("emit");
+        assert!(
+            !emitter.out.contains("computedDelay"),
+            "literal and signed-literal tasks must not set computedDelay:\n{}",
+            emitter.out
+        );
     }
 }

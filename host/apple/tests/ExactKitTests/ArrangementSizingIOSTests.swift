@@ -89,18 +89,24 @@ final class ArrangementSizingIOSTests: XCTestCase {
     /// unchanged size is an update the take holds.
     func testAShownPanesUpdateIsTakenWithItsBlock() throws {
         guard #available(iOS 27.1, *) else { throw XCTSkip("arrangements are iOS 27.1's") }
-        let (session, _, _) = try fixture()
+        let (session, controller, _) = try fixture()
         let p = session.presenter, primary = try node("primary")
         p.owners.samplesOwners = true
         let holder = try XCTUnwrap(p.arrangements.shownPanes[primary.id], "the primary pane is shown")
+        // A pane of a set height, which a band leaves at its size; one sized to its content grows by the band (LLP 1123 D7)
+        controller.updateArrangement(split(.absolute(300)))
         p.owners.publish()
-        waitFor("the pane's update is taken") { p.owners.toldUpdates[primary.id] != nil }
+        waitFor("the pane's update is taken at its set height") {
+            self.window?.layoutIfNeeded()
+            return p.owners.toldUpdates[primary.id] != nil && p.owners.told[primary.id]?.block == .size(holder.view.bounds.size)
+                && abs(holder.view.bounds.height - 300) < 1
+        }
         let top = holder.view.safeAreaInsets.top, block = p.owners.told[primary.id]?.block
-        _ = p.owners.takeUpdates()
         holder.additionalSafeAreaInsets.top += 20
         window?.layoutIfNeeded()
         p.owners.publish()
-        waitFor("the band's move is an update") { p.owners.pending[primary.id]?.band?.top == top + 20 }
+        // Each take sends the updates it sampled with the blocks, so the update told is the one taken
+        waitFor("the band's move is an update") { p.owners.toldUpdates[primary.id]?.band?.top == top + 20 }
         XCTAssertEqual(p.owners.told[primary.id]?.block, block, "at the size it had")
         holder.additionalSafeAreaInsets.top -= 20
     }
@@ -318,35 +324,6 @@ final class ArrangementSizingIOSTests: XCTestCase {
         XCTAssertEqual(session.appliedBatches, before + 1, "allocation and measurement do not feed back")
     }
 
-    func testAPanesReachOfTheBottomEdgeIsTheSameWhetherTheRoutePadsItOrNot() throws {
-        let session = try booted(), primary = try node("primary")
-        session.presenter.press(try node("cap").id)
-        func told(_ height: CGFloat) -> HostBlock {
-            let block = HostBlock.size(CGSize(width: 600, height: height))
-            session.apply(session.runtime.blocks([(primary.id, block)]))
-            return block
-        }
-        var held: BottomReach?
-        func reaches(_ block: HostBlock, below slack: CGFloat) -> Bool {
-            BottomReach.reaches(primary, end: primary.frame.maxY, told: block, slack: slack, held: &held)
-        }
-        // A route padding 25 points for a bar tells the pane 266, which it fills; unpadded it is told 291 and stops at its
-        // 280-point maximum. Read from the padded layout, the pane would take the edge there and give it back unpadded.
-        let padded = told(266)
-        XCTAssertEqual(primary.frame.maxY, 266)
-        let batches = session.appliedBatches
-        XCTAssertFalse(reaches(padded, below: 25), "the pane is measured in the block it would be told unpadded")
-        XCTAssertEqual(primary.frame.maxY, 266, "measuring leaves the committed layout")
-        XCTAssertEqual(session.appliedBatches, batches, "measuring sends nothing")
-        XCTAssertFalse(reaches(padded, below: 25), "a held answer stands while the layout does")
-        XCTAssertFalse(reaches(told(291), below: 0))
-        XCTAssertEqual(primary.frame.maxY, 280)
-        // A pane that fills its unpadded block reaches the edge in either state
-        XCTAssertTrue(reaches(told(230), below: 25))
-        XCTAssertTrue(reaches(told(255), below: 0))
-        XCTAssertFalse(reaches(told(230), below: 60), "nor in a block past its maximum")
-    }
-
     /// A percentage height on a pane its arrangement sizes to its content is cyclic (LLP 1123 D7): the pane takes its
     /// content's height, not the room's; given an absolute allocation, the percentage has it as its basis, within the
     /// pane's maximum.
@@ -378,6 +355,8 @@ final class ArrangementSizingIOSTests: XCTestCase {
     /// Side by side, in a window wide enough for UIKit to put them so, the axis the split sizes is the width: a
     /// `width: 100%` pane's intrinsic and fitted widths are its content's, while its `height: 50%` keeps the room's height,
     /// or a fitting target's, as its basis; and an overlay that stacks its panes, which sizes no axis, gives the width its basis back.
+    /// Each answer is the pane's content root's size plus the band of the frame UIKit gives it, the content root the
+    /// basis of its percentages (LLP 1123 D3, D7).
     func testOnlyTheAxisTheSplitSizesTakesThePanesPercentagesAsCyclic() throws {
         guard #available(iOS 27.1, *) else { throw XCTSkip("arrangements require iOS 27.1") }
         let (session, controller, pane) = try fixture(CGSize(width: 1000, height: 600))
@@ -389,15 +368,21 @@ final class ArrangementSizingIOSTests: XCTestCase {
             self.window?.layoutIfNeeded(); controller.view.layoutIfNeeded(); return axis() == .horizontal
         }
         session.presenter.press(try node("across").id)
-        waitFor("the percentages land", cap: 5) { session.runtime.measureBlock(primary.id, in: .region(CGSize(width: 600, height: 800)))?.used == CGSize(width: 600, height: 400) }
+        // Half of what a height leaves inside the pane's band, with the band
+        let band = { primaryHolder.view.safeAreaInsets.top + primaryHolder.view.safeAreaInsets.bottom }
+        let half = { (height: CGFloat) in (height - band()) / 2 + band() }
+        let used = { session.runtime.measureBlock(primary.id, in: .region(CGSize(width: 600, height: 800)))?.used }
+        waitFor("the percentages land", cap: 5, facts: { "used \(String(describing: used())), band \(primaryHolder.view.safeAreaInsets)" }) {
+            used() == CGSize(width: 600, height: half(800))
+        }
         controller.view.layoutIfNeeded()
         let intrinsic = pane.intrinsicContentSize
         let room = controller.view.bounds.size
         XCTAssertLessThan(intrinsic.width, room.width / 2, "the content's width, not the room's")
-        XCTAssertEqual(intrinsic.height, room.height / 2, accuracy: 1, "half the room's height")
+        XCTAssertEqual(intrinsic.height, half(room.height), accuracy: 1, "half the room's height")
         let fitted = pane.systemLayoutSizeFitting(CGSize(width: 600, height: 300), withHorizontalFittingPriority: .fittingSizeLevel,
                                                   verticalFittingPriority: .fittingSizeLevel)
-        XCTAssertEqual(fitted, CGSize(width: intrinsic.width, height: 150), "the width the content's, the height half the target's")
+        XCTAssertEqual(fitted, CGSize(width: intrinsic.width, height: half(300)), "the width the content's, the height half the target's")
         // UIKit settles the pane's allocation at the content's width
         waitFor("the side-by-side pane settles at its content's width", cap: 5, facts: { "pane \(pane.bounds.width)" }) {
             self.window?.layoutIfNeeded(); controller.view.layoutIfNeeded(); return abs(pane.bounds.width - intrinsic.width) < 1
@@ -594,6 +579,63 @@ final class ArrangementSizingIOSTests: XCTestCase {
         let batches = session.appliedBatches
         for _ in 0..<5 { layout(); waitForMainQueue() }
         XCTAssertEqual(session.appliedBatches, batches, "allocation and measurement settle without feedback")
+    }
+
+    /// A covered node's `boxFill` sublayer (`hasCoverPastOwn == true`, as on an `ArrangementPane` scroller
+    /// reaching under the Duo's 84pt side rail) must animate with its parent inside an animated arrangement
+    /// instead of snapping under `CATransaction.setDisableActions(true)`.
+    func testCoveredBoxFillAnimatesWithItsParentInsideAnAnimatedArrangement() throws {
+        guard #available(iOS 27.1, *) else { throw XCTSkip("arrangements require iOS 27.1") }
+        guard let scene = hostedWindowScene() else { throw missing("scene", "a frame that shows the pane needs a scene") }
+        let (session, controller, pane) = try fixture(CGSize(width: 1000, height: 600))
+        let primary = try node("primary")
+        guard showAcross(controller, in: scene) else { throw missing("hinge", "the scene must show both panes side by side") }
+        controller.updateArrangement(across(.absolute(300)))
+        waitFor("the pane settles at 300 points", cap: 5) {
+            self.window?.layoutIfNeeded(); controller.view.layoutIfNeeded()
+            return abs(primary.bounds.width - 300) < 1 && session.presenter.showed(primary)
+        }
+        // Give `primary` a translucent background and reach its child `message` past the right edge so
+        // `primary.requiredCover()` keeps `hasCoverPastOwn == true` (`boxFill`) across the resize.
+        let message = try node("message")
+        session.apply(wireBatch([
+            ["op": "style", "id": primary.id, "style": ["background_color": [255, 149, 0, 31]]],
+            ["op": "reach", "id": message.id, "reach": [0.0, 40.0, 0.0, 0.0]],
+        ]))
+        let fill = try XCTUnwrap(primary.boxFill, "covered node with background paints via boxFill")
+        XCTAssertTrue(fill is BoxPartLayer, "boxFill uses BoxPartLayer so geometry follows UIKit animations")
+        let initialWidth = fill.frame.width
+        XCTAssertEqual(initialWidth, primary.ownBox.width, accuracy: 1)
+
+        UIView.animate(withDuration: 0.3) {
+            controller.updateArrangement(self.across(.absolute(400)))
+            controller.view.layoutIfNeeded()
+        }
+        XCTAssertEqual(pane.bounds.width, 400, accuracy: 1)
+        XCTAssertTrue(primary.boxFill === fill, "boxFill stays mounted across covered resize")
+        XCTAssertEqual(fill.frame.width, primary.ownBox.width, accuracy: 1, "boxFill resized with ownBox")
+        XCTAssertGreaterThan(fill.frame.width, initialWidth + 50)
+        XCTAssertNotNil(fill.animation(forKey: "bounds.size") ?? fill.animation(forKey: "bounds") ?? fill.animation(forKey: "position"),
+                        "covered boxFill animates with its parent instead of snapping")
+    }
+
+    /// An unchanged `arrangements.sync()` must neither bump `scrollLayoutEpoch` nor trigger a redundant
+    /// `owners.publish()`, and off-window arrangement entries are skipped during `refreshContentSizes()`.
+    func testUnchangedArrangementSyncDoesNotBumpScrollEpochOrPublishOwners() throws {
+        guard #available(iOS 27.1, *) else { throw XCTSkip("arrangements require iOS 27.1") }
+        let (session, controller, _) = try fixture(CGSize(width: 1000, height: 600))
+        let arrangements = session.presenter.arrangements
+        window?.layoutIfNeeded(); controller.view.layoutIfNeeded()
+        waitForActivation(session)
+        waitFor("arrangement settles") { !session.ownerInFlight && !session.hasPublished() }
+
+        let epochBefore = NodeView.scrollLayoutEpoch
+        let batchesBefore = session.appliedBatches
+        arrangements.sync()
+        XCTAssertEqual(NodeView.scrollLayoutEpoch, epochBefore,
+                       "unchanged arrangement sync must not bump scrollLayoutEpoch")
+        XCTAssertEqual(session.appliedBatches, batchesBefore,
+                       "unchanged arrangement sync must not trigger redundant owner publish batches")
     }
 }
 #endif

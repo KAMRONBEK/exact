@@ -1,8 +1,9 @@
-// LLP 1123 D4, D9 (LocalInsetsIOSTests): a route whose scroller starts at
-// its top, under the navigation bar, opts its top out of the clearance
-// UIKit's inset would give it, so the scroller's first box, a hero with a
-// background, starts at the screen's top under the bar and pads its text
-// below it with the route's own inset. Its bottom keeps its clearance.
+// LLP 1123 D4, D9, D14 (LocalInsetsIOSTests): a scroller at a route's top
+// ignores its top edge, as a SwiftUI `ScrollView` that ignores the top safe
+// area does, so it takes the band under the navigation bar to its content
+// and no inset for it: its first box, a hero with a background, starts at
+// the screen's top under the bar and pads its text below it by the band it
+// observes there. Its bottom keeps its clearance.
 routes nav
   home "/"
 
@@ -10,10 +11,10 @@ component BarHero
   view
     main navigationKey=`${top(nav).id}` width="100%" height="100%"
       for e in stack(nav) key=e.id
-        column navigationKey=`${e.id}` -exact-safe-area="top" navigationScroll="list" testId="route" position="absolute" inset=0 display="flex" flex-direction="column"
+        column navigationKey=`${e.id}` navigationScroll="list" testId="route" position="absolute" inset=0 display="flex" flex-direction="column"
           header
             text "Inbox" role="heading" aria-level=1
-          scroll id="list" flex=1 min-height=0 testId="list"
+          scroll id="list" flex=1 min-height=0 -exact-safe-area-ignore="container top" testId="list"
             column padding-top="var(--exact-safe-area-inset-top)" background-color="-exact-system-orange" testId="hero"
               text "Hero" padding=16 testId="hero-text"
             for i in range(30) key=i

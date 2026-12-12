@@ -33,7 +33,11 @@ pub const VIEWPORT_SLOT: &str = "snapshot_viewport";
 /// holds the chosen values, initially the defaults, and the host replaces
 /// them with the person's choices at render.
 pub const CONFIGURATION_SLOT: &str = "snapshot_configuration";
-pub use entry::{compile, compile_entries, write_entries, Declaration, Entry};
+pub use entry::{
+    check_entry_trees, compile, compile_entries, entry_files, is_entry_file, write_entries,
+    Declaration, Entry,
+};
+pub(crate) use entry::{compile_entries_loaded, has_entries};
 
 use crate::CompileError;
 use contract_lower::tags::{attr_valued, AttrTarget};
@@ -104,6 +108,22 @@ fn expression(e: &Expr, file: &File, depth: usize, errors: &mut Vec<CompileError
 fn attrs(tag: &str, attrs: &[Attr], errors: &mut Vec<CompileError>) {
     for a in attrs {
         let fail = |id, edit: &str| refusal(id, format!("`{}` on `{tag}`: {edit}", a.name), a.span);
+        // A state part's row (LLP 1121 D8), as the watch's admission takes it:
+        // the runner's states fold into ordinary rows, checked as they are; a
+        // host state (`:active`, `:hover`, `:focus-visible`) is paint a
+        // snapshot never shows.
+        if let Some((state, row)) = contract_syntax::state::state_of(&a.name) {
+            if matches!(state, "disabled" | "checked") {
+                let plain = Attr {
+                    name: row.to_owned(),
+                    ..a.clone()
+                };
+                self::attrs(tag, std::slice::from_ref(&plain), errors);
+            } else {
+                errors.push(fail("snapshot-state", "a snapshot draws no pressed, hovered or focus paint; remove this state from the entry"));
+            }
+            continue;
+        }
         if a.name == "hatch" {
             errors.push(fail("snapshot-interactive", "a snapshot has no live interaction or native hatch; remove this attribute and use a link to open the app"));
             continue;
@@ -118,9 +138,11 @@ fn attrs(tag: &str, attrs: &[Attr], errors: &mut Vec<CompileError>) {
             Some(AttrTarget::Styles(_) | AttrTarget::Shorthand) => values::attribute(a, errors, false),
             Some(AttrTarget::Surface | AttrTarget::MediaMetadata) => errors.push(fail("snapshot-request", "render only supplied props; move this work into the refresh function and use an image")),
             Some(AttrTarget::DataTransfer) => errors.push(fail("snapshot-request", "a widget lifts nothing to drag; remove `dataTransfer` from the entry")),
-            Some(AttrTarget::Prop(p) | AttrTarget::InvertedBoolProp(p))
-                if !admits_prop(p) => {
-                errors.push(fail("snapshot-prop", "this prop requires a running host; remove it from the entry"));
+            Some(AttrTarget::Prop(p) | AttrTarget::InvertedBoolProp(p)) if !admits_prop(p) => {
+                let why = p.aria_number_refusal(Some(tag)).unwrap_or(
+                    "this prop requires a running host; remove it from the entry",
+                );
+                errors.push(fail("snapshot-prop", why));
             }
             _ => {}
         }
@@ -317,4 +339,36 @@ fn referenced_styles(file: &File) -> (HashSet<String>, Vec<CompileError>) {
         });
     }
     (styles, errors)
+}
+
+#[cfg(test)]
+mod aria_number_tests {
+    use super::{compile, tests};
+
+    #[test]
+    fn positions_and_counts_are_refused_with_the_reason_for_their_element() {
+        let src = tests::source(
+            "    column role=\"grid\" aria-rowcount=10\n      text title role=\"option\" aria-posinset=5 aria-setsize=100\n      text title role=\"row\" aria-rowindex=2\n    table aria-rowcount=10\n      tr aria-rowindex=2",
+            "",
+            "",
+        );
+        let errs = compile(&src, &tests::widget()).unwrap_err();
+        let props: Vec<_> = errs.iter().filter(|e| e.id == "snapshot-prop").collect();
+        let (snapshot, boxes) = (
+            "requires a running host",
+            "a grid built from boxes has no row numbers",
+        );
+        let expected = [
+            ("aria-rowcount", boxes),
+            ("aria-posinset", snapshot),
+            ("aria-setsize", snapshot),
+            ("aria-rowindex", boxes),
+            ("aria-rowcount", snapshot),
+            ("aria-rowindex", snapshot),
+        ];
+        assert_eq!(props.len(), expected.len(), "{errs:?}");
+        for (e, (name, why)) in props.iter().zip(expected) {
+            assert!(e.message.contains(name) && e.message.contains(why), "{e}");
+        }
+    }
 }

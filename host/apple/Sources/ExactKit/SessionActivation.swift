@@ -227,7 +227,7 @@ extension ExactSession {
             guard let self, state != .destroyed, generation == drawnGeneration else { return }
             presenter.collections.dataReady(); app.firstPixel(token)
         }
-        storeRefresh.record(batch)
+        recordStoreRefresh(batch)
         retryStoreActivation()
         notificationHost.deliverResponses(self)
         deliverModuleEvents() // a launching activation, once the module and the data are up (LLP 1133.004 D6)

@@ -67,9 +67,14 @@ impl<'a> Reader<'a> {
 
     /// A count that will be allocated from: bounded before it is trusted.
     pub fn count(&mut self) -> Result<usize, PlanError> {
+        self.count_for("count")
+    }
+
+    /// [`Reader::count`], naming the table or pool on refusal.
+    pub fn count_for(&mut self, table: &'static str) -> Result<usize, PlanError> {
         let n = self.u32()? as usize;
         if n > MAX_COUNT || n > self.remaining() {
-            return Err(PlanError::BadCount(n as u32));
+            return Err(PlanError::BadCount { table, count: n });
         }
         Ok(n)
     }
@@ -114,9 +119,19 @@ impl<'a> Reader<'a> {
         self.str().map(str::to_owned)
     }
 
+    /// [`Reader::string`], naming the table or field on a bad length.
+    pub fn string_for(&mut self, table: &'static str) -> Result<String, PlanError> {
+        self.str_for(table).map(str::to_owned)
+    }
+
     /// A length-prefixed UTF-8 string, borrowed from the input.
     pub fn str(&mut self) -> Result<&'a str, PlanError> {
-        let n = self.count()?;
+        self.str_for("string")
+    }
+
+    /// [`Reader::str`], naming the table or field on a bad length.
+    pub fn str_for(&mut self, table: &'static str) -> Result<&'a str, PlanError> {
+        let n = self.count_for(table)?;
         let bytes = self.bytes(n)?;
         std::str::from_utf8(bytes).map_err(|_| PlanError::BadUtf8)
     }
@@ -172,7 +187,18 @@ impl<'a> Sticky<'a> {
     /// [`Reader::count`]; zero after a failure.
     #[inline(never)]
     pub fn count(&mut self) -> usize {
-        self.read(Reader::count)
+        self.count_for("count")
+    }
+
+    /// [`Reader::count_for`]; zero after a failure.
+    #[inline(never)]
+    pub fn count_for(&mut self, table: &'static str) -> usize {
+        if self.error.is_some() {
+            return 0;
+        }
+        self.r
+            .count_for(table)
+            .unwrap_or_else(|error| self.fail(error, 0))
     }
 
     /// [`Reader::u8`].

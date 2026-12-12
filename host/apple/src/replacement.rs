@@ -119,6 +119,8 @@ impl<D: DataSource> Host<D> {
         let mut roots_changed = previous.is_none_or(|h| h.roots != self.roots);
         if let Some(old) = previous {
             batch.replaces_tree = true;
+            self.reach_sent
+                .seed_extensions(&old.reach_sent, &self.mirror, order);
             // Remove children before their parents. A projected view can
             // disappear while its inline or omitted kernel node survives.
             let mut removed = Batch::new();

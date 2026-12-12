@@ -175,10 +175,6 @@ pub trait CoreStyle {
     fn absolute_clearance(&self) -> Rect<f32> {
         Rect::ZERO
     }
-    /// EXACT PATCH 75: inset edges that clear the same safe area themselves.
-    fn inset_credit(&self) -> u8 {
-        0
-    }
     /// EXACT PATCH 81: whether the box is a bar, which its parent places rather than the
     /// absolute pass of its containing block.
     fn is_bar(&self) -> bool {
@@ -253,6 +249,18 @@ pub trait CoreStyle {
     #[inline(always)]
     fn contain(&self) -> Contain {
         Contain::NONE
+    }
+    /// EXACT PATCH 101: `align-self` for out-of-flow (`position: absolute` / `fixed`)
+    /// alignment and sizing inside the inset-modified containing block (CSS Position 3 §4.1, §5.1).
+    #[inline(always)]
+    fn absolute_align_self(&self) -> Option<AlignSelf> {
+        None
+    }
+    /// EXACT PATCH 101: `justify-self` for out-of-flow (`position: absolute` / `fixed`)
+    /// alignment and sizing inside the inset-modified containing block (CSS Position 3 §4.1, §5.1).
+    #[inline(always)]
+    fn absolute_justify_self(&self) -> Option<AlignSelf> {
+        None
     }
 }
 
@@ -1043,9 +1051,6 @@ impl<S: CheapCloneStr> CoreStyle for Style<S> {
     fn absolute_clearance(&self) -> Rect<f32> {
         self.rare.absolute_clearance
     }
-    fn inset_credit(&self) -> u8 {
-        self.rare.inset_credit
-    }
     fn is_bar(&self) -> bool {
         self.rare.bar.is_some()
     }
@@ -1096,6 +1101,14 @@ impl<S: CheapCloneStr> CoreStyle for Style<S> {
     #[inline(always)]
     fn fixed_viewport_fit(&self) -> [bool; 2] {
         self.rare.fixed_viewport_fit
+    }
+    #[inline(always)]
+    fn absolute_align_self(&self) -> Option<AlignSelf> {
+        self.align_self
+    }
+    #[inline(always)]
+    fn absolute_justify_self(&self) -> Option<AlignSelf> {
+        self.justify_self
     }
 }
 
@@ -1188,9 +1201,6 @@ impl<T: CoreStyle> CoreStyle for &'_ T {
     fn absolute_clearance(&self) -> Rect<f32> {
         (*self).absolute_clearance()
     }
-    fn inset_credit(&self) -> u8 {
-        (*self).inset_credit()
-    }
     fn is_bar(&self) -> bool {
         (*self).is_bar()
     }
@@ -1241,6 +1251,14 @@ impl<T: CoreStyle> CoreStyle for &'_ T {
     #[inline(always)]
     fn contain(&self) -> Contain {
         (*self).contain()
+    }
+    #[inline(always)]
+    fn absolute_align_self(&self) -> Option<AlignSelf> {
+        (*self).absolute_align_self()
+    }
+    #[inline(always)]
+    fn absolute_justify_self(&self) -> Option<AlignSelf> {
+        (*self).absolute_justify_self()
     }
 }
 

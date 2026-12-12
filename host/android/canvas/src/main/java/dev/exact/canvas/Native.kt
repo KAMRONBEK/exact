@@ -39,13 +39,17 @@ object Native {
     @JvmStatic external fun startAsync(width: Int, height: Int, scale: Float, dir: String, store: String, live: Boolean)
     /** Wait for [startAsync]'s host and run it on this thread from now on; whether it booted. */
     @JvmStatic external fun adopt(): Boolean
-    /** The device's settings, whole ([Device], LLP 1115.001 D3.1): before [start], from any thread, so the host boots
-     * with them, and again on the host's thread whenever one changes. */
+    /** The device's settings and secondary pointer capability bits, whole ([Device], LLP 1115.001 D3.1, LLP 1069.000 D1):
+     * before [start], from any thread, so the host boots with them, and again on the host's thread whenever one
+     * changes. Returns whether the report committed without refusal (or was queued before boot). */
     @JvmStatic external fun configure(
         night: Boolean, fontScale: Float, locale: String, rtl: Boolean, hour24: Boolean, noAnimations: Boolean,
         boldText: Boolean, highContrast: Boolean, touch: Boolean, tv: Boolean, touchSlop: Float, dates: String,
-        formatLocale: String, screenReader: Int, orientation: Int,
-    )
+        formatLocale: String, screenReader: Int, orientation: Int, finePointer: Int,
+    ): Boolean
+    /** Secondary pointer capability bits (`EXTRA_FINE`, `EXTRA_HOVER`; [Device.reportsFinePointer], LLP 1069.000 D1):
+     * on the host's thread whenever input devices change; whether a reader of `exactViewport()` committed. */
+    @JvmStatic external fun finePointer(bits: Int): Boolean
     /** The device's colours ([Palette], LLP 1115.001 D4): Material 3's colour roles as the reader resolved them for
      * this device, light then dark in ARGB, followed by the float bits of the system contrast level. Before [start],
      * from any thread, so the host boots resolving every colour role by them, and again on the host's thread whenever
@@ -120,30 +124,11 @@ object Native {
     /** A driver from outside scrolls the feed by [dy] px ([ExactActivity.drive]). A finger's scroll is the
      * calls below. */
     @JvmStatic external fun scroll(dy: Float)
-    /** What is under a point of the view (pixels), for the reader to decide what a drag from there is (LLP 1115.001
-     * D7.3) and whose a touch there is (D8): the axes exact2's own gestures there claim (bit 0 sideways, bit 1 up
-     * and down; bit 2: the latter is a sheet's drag alone, which a hosted view that disallows interception or declares
-     * [NativeModule.DRAG_VERTICAL] keeps, [Contacts]; bits 3 and 4: a nested sheet takes an upward or downward finger
-     * drag; bit 5: five nested-sheet words follow the scrollers; bit 6: a long press lifted a reorder row; bits 7 and 8:
-     * sideways or non-sheet vertical claims yield to a hosted view's [NativeModule.dragAxes]; bit 9: a second finger may
-     * pair with this one on a transform, which exact2 then decides alone ([paired])), a count, the hosted text field
-     * the touch is for (0: none; [Fields]), and eleven numbers a scroller,
-     * innermost first: its id, flags (bit 0 it takes a sideways drag from here, bit 1 one up or down, bit 2 its
-     * rows are a node the reader can move, bit 3 no scrollbar, bit 4 it hears `refresh`, bit 5 its `refreshing`
-     * is true, bits 6 and 7 its `keyboardDismissMode`), its revision, then as float bits its offset (x, y), its farthest offset
-     * (x, y) and the box it shows in (x, y, width, height). exact2 tells the reader of each of them from then on
-     * ([scrollers]). After the scrollers and a nested sheet's words (bit 5): the native module view under the point
-     * (0: none), then its painted border box x, y, width and height as float bits, in pixels, its allocation slot and generation, how many long
-     * presses a node has taken so far (wrapping), the session token's low and high words, its painted content origin
-     * x and y as float bits, and the node a long press there gives to, a context menu's or a drag's (0: none). Then
-     * each scroller's snap, in the same
-     * order (`host/painted/src/presenter/snap.rs`,
-     * `reader_snaps`): flags (bit 0 it snaps sideways, bit 1 up and down, bit 2 `mandatory`), then sideways and then up
-     * and down its snapport's length as float bits, a count, and per snap area the least and greatest offsets it rests
-     * at as float bits and 1 for `scroll-snap-stop: always`, in pixels; flag bit 3: a virtualized list, whose areas past
-     * these [snapsAround] tells. */
     @JvmStatic external fun readerSelection(action: Int, x: Float, y: Float): String?
-    @JvmStatic external fun under(x: Float, y: Float): IntArray
+    /** A hit in view pixels for the incoming [tool] (LLP 1115.001 D7.3, D8).
+     * `Presenter::reader_under` defines the wire layout. [TouchPolicy], scroller count and field precede
+     * the scrollers, optional sheet geometry, hosted allocation and content origin, and snaps. */
+    @JvmStatic external fun under(x: Float, y: Float, tool: Int): IntArray
     /** Position selected by the reader's settle in the touch's layout, in pixels. */
     @JvmStatic external fun snapTarget(id: Int, vertical: Boolean, target: Float, landing: Float)
     /** Virtualized list [id]'s snap areas up and down ([vertical]) or sideways, for a release at offset [release] whose
@@ -156,9 +141,9 @@ object Native {
      * takes no touch and no focus) and the scroller whose rows it was painted among (0: none); as float bits its
      * content box and the clip it shows through (x, y, width, height each; a negative clip width: none); the count
      * of the reader's edits that reached exact2 and the value the app shows as of it (a string: its bytes' count,
-     * then UTF-8 padded to whole words); its look, eighteen words (`Presenter::reader_fields` lists them), and five
-     * strings: its placeholder, its `autocomplete`, its font's file, its axes and its OpenType features. A field it
-     * leaves out is gone. */
+     * then UTF-8 padded to whole words); its look (`Fields.LOOK` words, which `Presenter::reader_fields` lists), and
+     * five strings: its placeholder, its `autocomplete`, its font's file, its axes and its OpenType features. A field
+     * it leaves out is gone. */
     @JvmStatic external fun fields(): IntArray?
     /** Hosted field [id], known at [generation], took the focus (a finger tapped it) or lost it. On the host's
      * thread, as every `field` call is; what one says of a generation exact2 has moved on from is dropped. */
@@ -168,11 +153,13 @@ object Native {
      * A state held on it (LLP 1122 D8) lets go. */
     @JvmStatic external fun fieldInput(id: Int, generation: Int, kind: Int)
     /** Hosted field [id] holds [value] after the person's edit number [seq], its selection at [start] to [end]
-     * (UTF-16 units). Composing text is part of the value: exact2 fires `input` as the text composes. */
-    @JvmStatic external fun fieldEdited(id: Int, generation: Int, seq: Int, value: String, start: Int, end: Int)
-    /** Hosted field [id] began to compose, holding [value], or its composition ended, committed or cancelled: told
-     * before the edit that began or ended it. While it composes exact2 holds a value the app writes and tells the
-     * field its own text; once it ends, the value the app then shows (LLP 1115.000 §5, ruling 6). */
+     * (UTF-16 units), [composing] when its text composes after the edit. Composing text is part of the value:
+     * exact2 fires `input` as the text composes. */
+    @JvmStatic external fun fieldEdited(id: Int, generation: Int, seq: Int, value: String, start: Int, end: Int, composing: Boolean)
+    /** Hosted field [id] began to compose, holding [value], told before the edit that began it; or its composition
+     * ended, committed, cancelled or finished where it stands, told after any edit that ended it. While it composes
+     * exact2 holds a value the app writes and tells the field its own text; once it ends, the value the app then
+     * shows (LLP 1115.000 §5, ruling 6). */
     @JvmStatic external fun fieldComposing(id: Int, generation: Int, composing: Boolean, value: String)
     /** Hosted field [id] moved its selection with no edit. */
     @JvmStatic external fun fieldScrolled(id: Int, generation: Int, x: Int, y: Int)
@@ -220,7 +207,10 @@ object Native {
     @JvmStatic external fun liftEnded(lift: Int, taken: Boolean)
     /** The drag, the app's own lift [lift] or another app's (0), was released at ([x], [y]) px before its items
      * arrive: the drop's number, 0 when nothing takes it. */
-    @JvmStatic external fun dropReleased(x: Float, y: Float, lift: Int): Int
+    @JvmStatic external fun claimDrop(x: Float, y: Float, lift: Int): Int
+    @JvmStatic external fun finishDropRelease()
+    /** Delivers the drag whose payload already arrived at ([x], [y]) px. */
+    @JvmStatic external fun dropReady(x: Float, y: Float, lift: Int, items: String): Boolean
     /** Who takes a drop Android gives field [id]'s view at ([x], [y]) px: -1 not the field (another node is painted
      * there, or the field takes no touch), else 0 the field, 1 its own node, 2 one above it. */
     @JvmStatic external fun fieldDrop(id: Int, x: Float, y: Float): Int
@@ -250,20 +240,22 @@ object Native {
      * moves on when the app scrolled it (a `scrollTop` write, a reveal): the reader then takes this offset and ends
      * its fling. A scroller the reader knew that is not among them is gone. */
     @JvmStatic external fun scrollers(): IntArray?
-    /** A touch (0 down, 1 up, 2 move, 3 cancel) at the view's pixels, and what touched: the event's tool type
-     * ([android.view.MotionEvent.getToolType]). A finger is reported to the app as a touch that hovers nothing and
-     * leaves no focus ring, a mouse as a mouse (LLP 1115.001 D7.4). Action 4 is no new touch: the one that is down
-     * has been held still for the system's long-press time ([android.view.ViewConfiguration.getLongPressTimeout]).
-     * A node with `draggable` nearer than any menu asks for its drag (request kind 23, LLP 1094.000 D7); else what
-     * names a context menu there opens it (D10), and a move past the touch slop then lifts the node's drag. That touch
-     * presses nothing when it lifts. [at] is the event time in uptime nanoseconds, or -1 for a reader action. A shared list release returns its
-     * id, offset speed in px/s and the x/y coefficients mapping view velocity to list velocity. The last
-     * three words are float bits. Every other touch returns null. */
-    @JvmStatic external fun touch(action: Int, x: Float, y: Float, tool: Int, at: Long): IntArray?
+    /** A touch (0 down, 1 up, 2 move, 3 cancel) at the view's pixels, and what touched: its down's tool type, a
+     * touchpad's click the mouse ([tool]), with bit 8 (`0x100`) on down marking an arrival-time `isPrimary` bit at
+     * bit 9 (`0x200`). A finger is reported to the app as a touch that hovers nothing and leaves no focus ring, a
+     * mouse as a mouse (LLP 1115.001 D7.4). Action 4 is no new touch: the one that is down has been held still for the
+     * system's long-press time ([android.view.ViewConfiguration.getLongPressTimeout]). A node with `draggable` nearer
+     * than any menu asks for its drag (request kind 23, LLP 1094.000 D7); else what names a context menu there opens
+     * it (D10), and a move past the touch slop then lifts the node's drag. That touch presses nothing when it lifts.
+     * [at] is the event time in uptime nanoseconds, or -1 for a reader action. A shared list release returns its id,
+     * offset speed in px/s and the x/y coefficients mapping view velocity to list velocity. The last three words are
+     * float bits. Every other touch returns null. A move's [crossing] carries its physical direction, plus bit 4 for a
+     * tie or unordered axes. Bit 5 alone marks slop crossed without an owner. Zero marks an ordinary sample. */
+    @JvmStatic external fun touch(action: Int, x: Float, y: Float, tool: Int, at: Long, crossing: Int): IntArray?
     /** A finger past the touch's first ([Fingers]): 0 down, 1 up, 2 move, 3 cancel, at the view's pixels, by its pointer
-     * [id] ([android.view.MotionEvent.getPointerId]). The canvas holding the touch takes it where it lands on that
-     * canvas. [peer] is another finger down and ([peerX], [peerY]) where it was at the same sample: -1 the touch's own,
-     * NaN none. A transform binding takes both positions from this event while both fingers are down. */
+     * [id] ([android.view.MotionEvent.getPointerId]); [tool] carries the same low-byte tool type and down primary bits
+     * as [touch]. The canvas holding the touch takes it where it lands; [peer] is another finger down and ([peerX],
+     * [peerY]) where it was at the same sample (-1 the touch's own, NaN none) for paired transform bindings. */
     @JvmStatic external fun finger(action: Int, id: Int, x: Float, y: Float, tool: Int, at: Long, peer: Int, peerX: Float, peerY: Float)
     /** After a finger's down, or a touch or finger while the reader waits on a pair on a transform: what exact2 made of
      * the pair, once, or null while it is undecided (`Presenter::note_pair`). Each way the pair ends is told, at the
@@ -274,16 +266,34 @@ object Native {
      * The reader reads it after each sample it sends while it waits, and so knows which sample decided ([Scrolling]). */
     @JvmStatic external fun paired(): IntArray?
     /** Whether a finger, a pen or a mouse button is down on the view: true at the touch's down, before the reader
-     * routes it, and false at its last lift or the system's cancel. A scroll, a field or a hosted view takes a touch
-     * that is still down, and exact2 then hears a cancel and no up ([touch]); a replacement waits for the finger
-     * itself (LLP 1029.000.002 D9). Whether one was waiting for this lift, and so wants a turn. */
-    @JvmStatic external fun touching(on: Boolean): Boolean
+     * routes it, with what touched ([tool], as [touch]'s), and false at its last lift or the system's cancel. A
+     * scroll, a field or a hosted view takes a touch that is still down, and exact2 then hears a cancel and no up
+     * ([touch]), or nothing of it; a replacement waits for the finger itself (LLP 1029.000.002 D9). A finger or a pen
+     * ends the hover of a mouse resting over the view, and a mouse or pen resting there hovers nothing until the touch
+     * lifts ([hover]); the mouse's own press keeps its hover. Whether a turn is wanted: for the hover that ended, or at
+     * the lift, for a replacement waiting for it or a pointer resting there. */
+    @JvmStatic external fun touching(on: Boolean, tool: Int): Boolean
+    /** A mouse or touchpad with no button down, or a pen above the screen ([pen]), moved over the view to ([x], [y]),
+     * the window's pixels, or left it ([left]) ([Hover], LLP 1055.000 D17): what is under it is hovered and hears it
+     * move, as under a desktop's mouse, with the pen's own `pointerType`. [at] is the sample time in uptime
+     * nanoseconds, or -1, so a stylus keeps one proximity identity across hover exit and touchdown. While a touch is
+     * down ([touching]) a move hovers nothing; once the touch lets go, what rests there is hovered. */
+    @JvmStatic external fun hover(x: Float, y: Float, pen: Boolean, left: Boolean, at: Long)
+    /** A mouse or pen hovering surface [serial]'s window at ([x], [y]) pixels from its top left, or leaving it. */
+    @JvmStatic external fun surfaceHover(serial: Int, x: Float, y: Float, pen: Boolean, left: Boolean, at: Long)
+    /** A mouse or pen hovering bar [which] at ([x], [y]) pixels from its top left, or leaving it. */
+    @JvmStatic external fun barHover(which: Int, x: Float, y: Float, pen: Boolean, left: Boolean, at: Long)
+    /** The [android.view.PointerIcon] type for the view to show under the mouse or pen, asked after each turn: the CSS
+     * `cursor` there; [Hover.HIDE] for `cursor: none` (`TYPE_NULL`); -1 for the platform's own (`auto`, over a view
+     * the page hosts, and once the pointer left); or [Hover.UNCHANGED] (0) while the view shows what it was last
+     * given. A hover, and a frame that moved what is under the pointer, change it. */
+    @JvmStatic external fun pointerIcon(): Int
     /** What happened in the window the reader made for surface [serial] of the top layer ([Surfaces], LLP 1115.001
      * D10), on the host's thread: a touch ([what] 0 down, 1 up, 2 move, 3 cancel) at ([x], [y]), pixels from the
      * window's own top left; the system dismissed the window (8: a tap outside a menu, Back, Escape); the reader
      * could not make it (9); a key (16 Enter, 17 Tab, 18 Shift+Tab, 19 to 22 the arrows up, down, left and right, 23
      * Space). What is said of a surface that is no longer the one open is dropped. */
-    @JvmStatic external fun surface(serial: Int, what: Int, x: Float, y: Float)
+    @JvmStatic external fun surface(serial: Int, what: Int, x: Float, y: Float, tool: Int)
     /** What exact2 tells the reader of its bars ([Bars], LLP 1115.001 D11), when that is not what this last returned
      * (else null): a route's header as Material's top app bar and the navigation root's tablist as its navigation
      * bar, each painted by exact2 and shown over the page. A count, then for each bar which it is (1 the top app
@@ -291,10 +301,10 @@ object Native {
      * many: its picture, an op stream of its own, whole. A bar a statement leaves out is gone. Taken with each
      * stream, so a bar and the page under it change in one frame. */
     @JvmStatic external fun bars(): IntArray?
-    /** What happened in bar [which] (1 the top app bar, 2 the navigation bar), on the host's thread: a touch ([what]
-     * 0 down, 1 up, 2 move, 3 cancel) at ([x], [y]), pixels from the bar's own top left. exact2 knows what is
-     * there: the Up arrow goes Back, a header's button and a destination are pressed. */
-    @JvmStatic external fun bar(which: Int, what: Int, x: Float, y: Float)
+    /** What happened in bar [which] (1 top, 2 bottom), on the host's thread: a touch ([what] 0 down, 1 up, 2 move,
+     * 3 cancel) at ([x], [y]) px, with `MotionEvent` tool type on down/up and active-tool mask (1 touch, 2 pen, 4 mouse;
+     * 0 unset) on moves/pointer changes. exact2 handles Up, header buttons, and tabs. */
+    @JvmStatic external fun bar(which: Int, what: Int, x: Float, y: Float, tool: Int)
     /** What exact2 tells the reader of the accessibility tree ([Access], LLP 1115.001 D13), when that is not what
      * this last returned (else null). Called only while an accessibility service is on; exact2 builds nothing
      * otherwise. [again]: the reader holds nothing of the tree (it was made again, or a service was just turned on)
@@ -399,7 +409,7 @@ object Native {
     @JvmStatic external fun activities(report: String)
     /** A package's picture for request [id] (LLP 1133.019 D11 item 1): [bitmap], software `ARGB_8888`, or why there is
      * none ([error]) when it is null. On the host's thread. */
-    @JvmStatic external fun picture(id: Int, bitmap: android.graphics.Bitmap?, error: String?)
+    @JvmStatic external fun picture(id: Int, bitmap: android.graphics.Bitmap?, naturalWidth: Int, naturalHeight: Int, error: String?)
     /** Picture [source] changed, so it is asked for again, or was [revoked]: every box showing it is emptied. On the
      * host's thread. */
     @JvmStatic external fun pictureChanged(source: String, revoked: Boolean)
@@ -467,6 +477,8 @@ object Native {
     @JvmStatic external fun removeAppTree(path: String): Boolean
     /** The running generation's asset directory when a signed update's is running, else null ([AssetRoot]). */
     @JvmStatic external fun assetRoot(): String?
+    /** This process's checked copy of an asset the running signed update lists, or null for none ([AssetRoot]). */
+    @JvmStatic external fun packageAsset(path: String): String?
     /** The app's directory [index] names: 0 `data`, 1 `cache`, 2 `tmp` ([ExtensionContext.data]). */
     @JvmStatic external fun appRoot(index: Int): String?
     /** Whether extension [name] is told it runs under the agent ([ExtensionContext.agent]). Any thread. */
@@ -483,6 +495,14 @@ object Native {
     /** Whether the page places a canvas of surface [name], as of the host's last turn ([ExtensionSurfaces]). Any
      * thread. */
     @JvmStatic external fun surfaceHas(name: String): Boolean
+    /** The location a push's tap opens, opening [navigate] as [open] does, when it opens one as it is; "" when not
+     * (LLP 1133.004 §9 P5). The thread that holds the host (exact2's, or the main thread with owner=0): "" on any
+     * other. */
+    @JvmStatic external fun pushLocation(navigate: String): String
+    /** The location of the visit the stream [frame] just returned shows ("" with no router), or null when that is what
+     * the reader was last told: asked with each stream, so the reader knows the visit of each frame on screen
+     * ([Presents.visit]). A stream whose visit changed comes though it draws what the reader shows. */
+    @JvmStatic external fun visit(): String?
     /** A package's sample for surface [surface]'s canvas input (LLP 1133.013 D6), or with [ended] its end: kept until
      * the host's next display frame delivers it to the canvas. [values] x, y, z and w; [at] the session clock's ms.
      * Any thread; it waits for nothing. Whether none waited before it: the host is then woken for a frame. */
@@ -518,4 +538,15 @@ object Native {
     /** The feed: the scroller a finger last moved up or down, or a driver's [scroll] found (its group's id in the
      * stream); 0 before either. */
     @JvmStatic external fun feed(): Int
+    /** The feed while a driver's [scroll] moves it, which [scrollers] does not tell: its id, then as float bits its
+     * offset down in points, where the last delivered paint drew its rows down in pixels ([streamScale]), the least
+     * and greatest offset down it scrolls to in points, and the vertical claim displacement the acknowledged picture
+     * painted it with in points (0 when unclaimed); null while there is none, or it is the page. */
+    @JvmStatic external fun driven(): IntArray?
+    /** Each scroll group's logical offset across and down in points for the stream [frame] last delivered (paint or
+     * move): per group, its id then x and y as float bits; null for none. */
+    @JvmStatic external fun painted(): IntArray?
+    /** The scale (device pixels a point) the stream [frame] last delivered was recorded at, which its translations
+     * and the pixels of [scrollers] and [driven] are in: a move's is its paint's. */
+    @JvmStatic external fun streamScale(): Float
 }

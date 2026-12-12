@@ -979,3 +979,416 @@ test('the agent clock delivers a show posted by a click at the same instant', as
     expect(result).toEqual({ before: ['click'], after: ['click', 0, 'click', 0] });
   } finally { await browser?.close(); server.stop(true); }
 });
+
+test('context.asset answers a file the generation has under assets/, by LLP 1067.001 D1, on the JS and wasm targets', async () => {
+  // The generation's asset files, which the build binds into modules.js (host/web-js/build.mjs).
+  // The trailing entries match URL/invalid forms so a missing file cannot make those rejections pass.
+  const shipped = ['x.png', 'sub/nested.png', 'assets/x.png', 'a'.repeat(128), 'my pin.png', 'a%2fsecret', '..%2fsecret', 'x.png?v=1#top',
+    'pins/store:night.png', 'data:,pin', 'app:/data/pin.png', 'pin:blue.png', 'data:image', 'assets\\x.png', 'é.png', 'a'.repeat(129), '.', 'sub/'];
+  const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch(request) {
+    const url = new URL(request.url), path = url.pathname;
+    if (path === '/') {
+      const base = url.searchParams.get('base');
+      return new Response(`${base ? `<base href="${base}">` : ''}<div id="exact-root"></div>`, { headers: { 'content-type': 'text/html' } });
+    }
+    if (path.endsWith('/names.js')) return new Response('export const sourceTypes = {};', { headers: { 'content-type': 'text/javascript' } });
+    if (path === '/host/web-js/modules.js') {
+      const source = readFileSync(resolve(root, 'host/web-js/modules.js'), 'utf8');
+      if (!source.includes('const APP_ASSETS = null;')) throw new Error('modules.js no longer declares APP_ASSETS');
+      return new Response(source.replace('const APP_ASSETS = null;', `const APP_ASSETS = ${JSON.stringify(shipped)};`), { headers: { 'content-type': 'text/javascript' } });
+    }
+    const local = resolve(root, '.' + path);
+    const file = existsSync(local) ? local : resolve(root, 'host/web', path.split('/').at(-1));
+    return existsSync(file) ? new Response(hostFixtureFile(file), { headers: { 'content-type': 'text/javascript' } }) : new Response('Not found', { status: 404 });
+  } });
+  let browser;
+  try {
+    browser = await suiteBrowser();
+    const cases = [
+      { base: null, prefix: '/' },
+      { base: '/.exact/root/web/releases/' + 'a'.repeat(64) + '/', prefix: './' },
+      { base: '/.exact/gen/' + 'b'.repeat(32) + '/', prefix: './' },
+    ];
+    for (const { base, prefix } of cases) {
+      const page = await browser.newPage();
+      await page.goto(base ? `${server.url.href}?base=${encodeURIComponent(base)}` : server.url.href);
+      const out = await page.evaluate(async () => {
+        const { modules } = await import('/host/web-js/modules.js');
+        let ctx;
+        modules(
+          { probe: ['assetprobe.probe', true, { implementation: true }, 's'] },
+          { assetprobe: async () => ({ implementation: context => { ctx = context; return { probe: () => 'ok' }; } }) },
+        );
+        await exact.extensions.call({ extension: 'assetprobe', send: 'probe' });
+        const nothing = [
+          '', 'assets/', '../secret', 'assets/../x', 'assets/sub/../x', 'assets/./x', '.', 'assets/.', '..%2fsecret', 'sub/', 'assets/sub/',
+          '/assets/x.png', '/etc/passwd', 'https://example.com/x.png', 'http://example.com/x.png', 'file:///etc/passwd',
+          'data:image/png;base64,AA==', 'data:,pin', 'assets/data:,pin', 'app:/data/pin.png', 'assets/app:/data/pin.png',
+          'pin:blue.png', 'assets/pin:blue.png', 'data:image', 'assets\\x.png', 'é.png', 'a'.repeat(129), 'a\0b', null, undefined,
+          // A directory, and a file the generation does not have.
+          'sub', 'assets/sub', 'missing.png', 'assets/missing.png',
+        ];
+        return {
+          bare: ctx.asset('x.png'),
+          prefixed: ctx.asset('assets/x.png'),
+          nested: ctx.asset('sub/nested.png'),
+          nestedPrefixed: ctx.asset('assets/sub/nested.png'),
+          doublePrefixed: ctx.asset('assets/assets/x.png'),
+          maxLen: ctx.asset('a'.repeat(128)),
+          spaced: ctx.asset('my pin.png'),
+          encodedSlash: ctx.asset('assets/a%2fsecret'),
+          queryLike: ctx.asset('assets/x.png?v=1#top'),
+          // Only a first segment's colon is a URL's scheme.
+          colon: [ctx.asset('pins/store:night.png'), ctx.asset('assets/pins/store:night.png')],
+          nothing: nothing.map(p => [String(p), ctx.asset(p)]),
+        };
+      });
+      await page.close();
+      expect(out.bare).toBe(`${prefix}assets/x.png`);
+      expect(out.prefixed).toBe(out.bare);
+      expect(out.nested).toBe(`${prefix}assets/sub/nested.png`);
+      expect(out.nestedPrefixed).toBe(out.nested);
+      expect(out.doublePrefixed).toBe(`${prefix}assets/assets/x.png`);
+      expect(out.maxLen).toBe(`${prefix}assets/${'a'.repeat(128)}`);
+      expect(out.spaced).toBe(`${prefix}assets/my%20pin.png`);
+      expect(out.encodedSlash).toBe(`${prefix}assets/a%252fsecret`);
+      expect(out.queryLike).toBe(`${prefix}assets/x.png%3Fv%3D1%23top`);
+      expect(out.colon).toEqual([`${prefix}assets/pins/store%3Anight.png`, `${prefix}assets/pins/store%3Anight.png`]);
+      for (const [label, value] of out.nothing) expect(value, label).toBeNull();
+    }
+
+    // The wasm target's package host: a development page's dev generation, else the files staged beside the page.
+    const wasmPage = await browser.newPage();
+    await wasmPage.goto(server.url.href);
+    const wasmOut = await wasmPage.evaluate(async () => {
+      const { packageHost } = await import('/host/web/wasm/package-views.js');
+      globalThis.exact = { assetURL: u => `/resolved${u}`, nativeHost: ({ packages }) => ({ packages }), compat: { inputs: { app: 'test.wasm' } } };
+      const answers = async devAssets => {
+        let ctx;
+        const host = { incarnation: 1, devAssets, packageViewOwners: { 'probe-view': 'probe' } };
+        const bound = { probe: async () => ({ implementation: context => { ctx = context; return {}; }, roster: { 'probe-view': { view: class {} } } }) };
+        const native = packageHost({ 'probe-view': ['probe', false, [], {}, 'probe'] }, bound, { host, generation: 1, agentMode: false, now: () => 0, foreground: () => true, changed: () => {} }, { log: () => {} }, true, ['built.png', 'data:,pin', 'app:/data/pin.png']);
+        await native.packages.make('probe-view', { element: document.createElement('div') });
+        const live = ['dev.png', 'assets/dev.png', '.pins/shop.png', 'assets/.pins/shop.png', '.hidden.png', 'built.png', 'missing.png', '../secret', 'https://example.com/x.png', 'data:,pin', 'app:/data/pin.png'].map(p => ctx.asset(p));
+        host.incarnation = 2;
+        if (devAssets) host.devAssets = new Map([['assets/next.png', { url: 'http://127.0.0.1/gen2/assets/next.png' }]]);
+        host.packageViews.dispose();
+        return { live, retired: ['dev.png', 'next.png', 'built.png'].map(p => ctx.asset(p)) };
+      };
+      return { dev: await answers(new Map([
+        ['assets/dev.png', { url: 'http://127.0.0.1/gen/assets/dev.png' }],
+        ['assets/.pins/shop.png', { url: 'http://127.0.0.1/gen/assets/.pins/shop.png' }],
+        ['assets/.hidden.png', { url: 'http://127.0.0.1/gen/assets/.hidden.png' }],
+        ['assets/data:,pin', { url: 'http://127.0.0.1/gen/assets/data%3A%2Cpin' }],
+        ['assets/app:/data/pin.png', { url: 'http://127.0.0.1/gen/assets/app%3A/data/pin.png' }],
+      ])), release: await answers(null) };
+    });
+    await wasmPage.close();
+    expect(wasmOut).toEqual({
+      dev: { live: ['/resolved/assets/dev.png', '/resolved/assets/dev.png', null, null, null, null, null, null, null, null, null], retired: [null, null, null] },
+      release: { live: [null, null, null, null, null, '/resolved/assets/built.png', null, null, null, null, null], retired: [null, null, null] },
+    });
+  } finally { await browser?.close(); server.stop(true); }
+});
+
+test('let-go data-code arrival write waiting on permission releases without replacing a live write', async () => {
+  const server = moduleServer();
+  let browser;
+  try {
+    browser = await suiteBrowser();
+    const page = await browser.newPage();
+    await page.goto(server.url.href);
+    const out = await page.evaluate(async () => {
+      const rt = await import('/host/web-js/rt.js');
+      const { modules } = await import('/host/web-js/modules.js');
+      rt.clock.agent = true;
+      const arrival = { field: 'field', from: 'tags', status: 'nfcStatus', scan: 'scan', write: 'write', lock: 'makeReadOnly', reading: 'reading', readingerror: 'readingerror' };
+      const sub = { permission: { name: 'nfc', status: 'nfcStatus', field: 'state', denied: 'NotAllowedError' }, arrival };
+      modules({ lockTag: ['nfc.makeReadOnly', true, sub, 's', 'always'], writeTag: ['nfc.write', true, sub, 's', 'always'] }, {}, {});
+      let droppedKept = true, liveResolved = null;
+      const livePromise = exact.extensions.call(
+        { extension: 'nfc', send: 'makeReadOnly', origin: 'app', args: {} },
+        () => true,
+      );
+      livePromise.then(v => { liveResolved = v; });
+      const droppedPromise = exact.extensions.call(
+        { extension: 'nfc', send: 'write', origin: 'app', args: { message: { records: [{ recordType: 'text', data: 'old' }] } } },
+        () => droppedKept,
+      );
+      const permTicket = exact.extensions.holds()[0].ticket;
+      droppedKept = false;
+      const ans = exact.extensions.answer({ op: 'tap', ticket: permTicket, choice: 'allow' });
+      const dropped = await droppedPromise;
+      await Promise.resolve();
+      const heldAfter = exact.extensions.holds().map(h => ({ name: h.name, request: h.device.args.request }));
+      return { ans, dropped, liveResolved, heldAfter };
+    });
+    expect(out.ans.error).toBeUndefined();
+    expect(out.dropped).toEqual({ error: 'AbortError' });
+    expect(out.liveResolved).toBeNull();
+    expect(out.heldAfter).toEqual([{ name: 'nfc.makeReadOnly', request: 'makeReadOnly' }]);
+  } finally { await browser?.close(); server.stop(true); }
+});
+
+test('package call lifecycle: withdrawal, unheard retry, native promise reactions, answer ownership, let-go/mapper refusal, deep arg snapshot, and settle accounting', async () => {
+  const server = moduleServer(`
+    import { Promise, answering, fetch } from '/host/web-js/ts-fetch.js';
+    const send = (name, args) => __exact_module({ extension: 'sensor', send: name, args });
+    export function answer(name, [arg]) {
+      if (name === 'stuckSecond') {
+        if (arg === 'b') return send('second', { target: { ctx: 'b' } }).then(v => String(v));
+        void send('stuck', { target: { ctx: 'stuck' } });
+        const second = send('second', { target: { ctx: 'queued' } });
+        fixture.stuckSecondReply = second;
+        return second.then(v => v?.error ?? String(v));
+      }
+      if (name === 'unheardPair') {
+        const first = send('first', { target: { ctx: arg } });
+        const second = send('second', { target: { ctx: arg } });
+        return Promise.all([first, second]).then(vs => vs.join(','));
+      }
+      if (name === 'nativeBlob') {
+        const first = send('first', { target: { ctx: 'blob1' } });
+        const after = new Blob(['x']).text().then(() => {
+          fixture.blobLoose = fixture.held.looseOut();
+          const f = fetch('https://example.invalid/').catch(() => 'denied');
+          fixture.blobFetchLoose = fixture.held.looseOut();
+          const second = send('second', { target: { ctx: 'blob2' } });
+          fixture.blobQueued = true;
+          return Promise.all([f, second]).then(([, s]) => s);
+        });
+        return Promise.all([first, after]).then(vs => vs.join(','));
+      }
+      if (name === 'untracedB') return arg === 'b1' ? fixture.bGate.promise.then(() => 'b1') : 'b2';
+      if (name === 'reactA') {
+        return Promise.resolve().then(() => {
+          const p = send('cancellable', { target: { ctx: 'A' } });
+          fixture.reactStarted = true;
+          return p.then(v => String(v));
+        });
+      }
+      if (name === 'lateEmpty') {
+        if (arg !== 'first') return 'replaced';
+        const gate = fixture.lateGate;
+        const call = answering.call;
+        return gate.promise.then(() => {
+          const prev = answering.call;
+          answering.call = call;
+          try { return send('second', { target: { ctx: 'after-let-go' } }); }
+          finally { answering.call = prev; }
+        }).then(v => { fixture.lateResult = v; return v?.error ?? String(v); });
+      }
+      if (name === 'snapshot') {
+        const target = { ctx: 'before' };
+        const p = send('snap', { target });
+        target.ctx = 'mutated';
+        return p.then(v => String(v));
+      }
+      if (name === 'earlyAsync') {
+        const first = send('first', { target: { ctx: 'early1' } });
+        const second = send('second', { target: { ctx: 'early2' } });
+        fixture.earlyCalls = Promise.all([first, second]);
+        return Promise.resolve('early');
+      }
+      if (name === 'earlySync') {
+        fixture.syncCall = send('first', { target: { ctx: 'sync' } });
+        return 'sync-early';
+      }
+      return 'ok';
+    }
+  `);
+  let browser;
+  try {
+    browser = await suiteBrowser();
+    const page = await browser.newPage();
+    await page.goto(server.url.href);
+    const out = await page.evaluate(async () => {
+      const rt = await import('/host/web-js/rt.js');
+      const held = await import('/host/web-js/held.js');
+      const tsf = await import('/host/web-js/ts-fetch.js');
+      const { install } = await import('/host/web-js/ts-link.js').then(() => import('/host/web-js/ts-data.js'));
+      const { modules } = await import('/host/web-js/modules.js');
+      rt.clock.agent = true;
+      install(rt.data);
+      const started = [], cancelled = [], seenCtx = [];
+      let firstGate = Promise.withResolvers(), cancelGate = Promise.withResolvers();
+      modules({
+        stuck: ['sensor.stuck', true, { implementation: true }, 'n'],
+        first: ['sensor.first', true, { implementation: true }, 'n'],
+        second: ['sensor.second', true, { implementation: true }, 'n'],
+        snap: ['sensor.snap', true, { implementation: true }, 'n'],
+        cancellable: ['sensor.cancellable', true, { implementation: true }, 'n'],
+      }, {
+        sensor: async () => ({ implementation: () => ({
+          stuck() { started.push('stuck'); return new Promise(() => {}); },
+          first({ target }) { started.push(`first:${target.ctx}`); return firstGate.promise.then(() => 1); },
+          second({ target }) { started.push(`second:${target.ctx}`); return 2; },
+          snap({ target }) { seenCtx.push(target.ctx); return 7; },
+          cancellable({ target }) { started.push(`cancellable:${target.ctx}`); return cancelGate.promise.then(() => 9); },
+          cancel(req) { cancelled.push(req); },
+        }) }),
+      });
+      const f = globalThis.fixture = { rt, held, lateGate: Promise.withResolvers(), bGate: Promise.withResolvers() };
+      const waitUntil = async (ok, label) => {
+        const end = performance.now() + 3000;
+        while (!ok()) {
+          if (performance.now() > end) throw new Error(`timed out waiting for ${label}`);
+          await new Promise(r => setTimeout(r, 5));
+        }
+      };
+
+      // 1. Waiting call behind a never-replying call withdraws immediately when a standing commit lets its answer go.
+      const arg1 = rt.sig('a');
+      let r1;
+      rt.mount(() => rt.scope(() => { r1 = rt.res('r1', 'stuckSecond', () => [arg1()], undefined, undefined, 's', ''); rt.effect(() => r1()); }));
+      await new Promise(r => setTimeout(r, 20));
+      rt.commit(() => rt.W(arg1, 'b'));
+      const withdrawn = await Promise.race([f.stuckSecondReply, new Promise((_, rej) => setTimeout(() => rej(new Error('timed out waiting for stuckSecondReply')), 3000))]);
+      await new Promise(r => setTimeout(r, 20));
+      const stuckResult = { withdrawn, landed: r1(), inflight: rt.inflight.n, started: [...started] };
+
+      // 2. Refused commit keeping an `unheard` answer does NOT withdraw its waiting package call before same-turn retry.
+      started.length = 0; firstGate = Promise.withResolvers();
+      const gate2 = rt.sig(false);
+      let r2, scope2;
+      rt.commit(() => {
+        scope2 = rt.scope(() => {
+          r2 = rt.res('r2', 'unheardPair', () => ['u'], undefined, undefined, 's', '');
+          rt.effect(() => { if (gate2()) r2(); });
+        });
+      });
+      rt.commit(() => { rt.W(gate2, true); r2(); throw new rt.Refusal('retry'); });
+      rt.commit(() => rt.W(gate2, true));
+      firstGate.resolve();
+      await waitUntil(() => r2() === '1,2', 'r2 unheardPair');
+      const unheardResult = { landed: r2(), started: [...started] };
+      rt.commit(() => rt.end(scope2));
+
+      // 3. Native browser promise (`new Blob(['x']).text().then(...)`) keeps its answer: package call waits behind
+      //    `first`, and `fetch` inside `.then` does not count as loose.
+      started.length = 0; firstGate = Promise.withResolvers();
+      let r3, scope3;
+      rt.commit(() => {
+        scope3 = rt.scope(() => { r3 = rt.res('r3', 'nativeBlob', () => ['x'], undefined, undefined, 's', ''); rt.effect(() => r3()); });
+      });
+      await waitUntil(() => f.blobQueued, 'blobQueued');
+      const blobBefore = [...started];
+      firstGate.resolve();
+      await waitUntil(() => r3() === '1,2', 'r3 nativeBlob');
+      const blobResult = { blobBefore, blobAfter: [...started], landed: r3(), blobLoose: f.blobLoose, blobFetchLoose: f.blobFetchLoose };
+      rt.commit(() => rt.end(scope3));
+
+      // 4. Package call in `.then` counts on its own answer A (not unrelated untraced B) and letting B go does not cancel A.
+      started.length = 0; cancelled.length = 0; cancelGate = Promise.withResolvers();
+      const argB = rt.sig('b1');
+      let rB, rA, scope4B, scope4A;
+      rt.Origin.as(rt.Origin.from('tool'), () => rt.commit(() => {
+        scope4B = rt.scope(() => {
+          rB = rt.res('rB', 'untracedB', () => [argB()], undefined, undefined, 's', '');
+          rt.effect(() => rB());
+        });
+      }));
+      rt.commit(() => {
+        scope4A = rt.scope(() => {
+          rA = rt.res('rA', 'reactA', () => ['a'], undefined, undefined, 's', '');
+          rt.effect(() => rA());
+        });
+      });
+      await waitUntil(() => f.reactStarted, 'reactStarted');
+      const callA = rA.r.ticket.call, callB = rB.r.ticket.call;
+      const countsBefore = { a: callA.plain ?? 0, b: callB.plain ?? 0 };
+      rt.commit(() => rt.W(argB, 'b2'));
+      await new Promise(r => setTimeout(r, 20));
+      const cancelledAfterB = [...cancelled];
+      cancelGate.resolve();
+      await waitUntil(() => rA() === '9', 'rA reactA');
+      const ownerResult = { countsBefore, cancelledAfterB, landedA: rA() };
+      f.bGate.resolve();
+      await waitUntil(() => rt.inflight.n === 0, 'step 4 inflight 0');
+      rt.commit(() => { rt.end(scope4B); rt.end(scope4A); });
+
+      // 5. Let-go answer with no prior calls is refused immediately, and a stream/socket mapper refuses `__exact_module`.
+      started.length = 0;
+      const arg5 = rt.sig('first');
+      let r5, scope5;
+      rt.commit(() => {
+        scope5 = rt.scope(() => { r5 = rt.res('r5', 'lateEmpty', () => [arg5()], undefined, undefined, 's', ''); rt.effect(() => r5()); });
+      });
+      rt.commit(() => rt.W(arg5, 'second'));
+      f.lateGate.resolve();
+      await waitUntil(() => f.lateResult !== undefined, 'lateResult');
+      tsf.answering.mapperCall = { mapper: true, settled: false };
+      const streamMapperErr = await __exact_module({ extension: 'sensor', send: 'second', args: { target: { ctx: 'm' } } }).then(() => null, e => e.message);
+      const blobMapperErr = await new Blob(['x']).text().then(() => __exact_module({ extension: 'sensor', send: 'second', args: { target: { ctx: 'm2' } } })).then(() => null, e => e.message);
+      tsf.answering.mapperCall = null;
+      tsf.answering.mapper = { owner: {} };
+      const socketMapperErr = await __exact_module({ extension: 'sensor', send: 'second', args: { target: { ctx: 's' } } }).then(() => null, e => e.message);
+      tsf.answering.mapper = null;
+      const refusalResult = { lateResult: f.lateResult, started: [...started], streamMapperErr, blobMapperErr, socketMapperErr };
+      rt.commit(() => rt.end(scope5));
+
+      // 6. Immediate (first) package call and direct `exact.extensions.call` deep-copy nested arguments at call time.
+      seenCtx.length = 0;
+      let r6, scope6;
+      rt.commit(() => {
+        scope6 = rt.scope(() => { r6 = rt.res('r6', 'snapshot', () => ['s'], undefined, undefined, 's', ''); rt.effect(() => r6()); });
+      });
+      const directTarget = { ctx: 'direct-before' };
+      const directP = exact.extensions.call({ extension: 'sensor', send: 'snap', args: { target: directTarget } });
+      directTarget.ctx = 'direct-mutated';
+      await directP;
+      await waitUntil(() => r6() === '7', 'r6 snapshot');
+      const snapResult = { seenCtx: [...seenCtx], landed: r6() };
+      rt.commit(() => rt.end(scope6));
+
+      // 7. `inflight.n` stays > 0 for package calls left behind by both async and sync answers until they finish.
+      firstGate = Promise.withResolvers();
+      let r7a, scope7a;
+      rt.commit(() => {
+        scope7a = rt.scope(() => { r7a = rt.res('r7a', 'earlyAsync', () => ['e'], undefined, undefined, 's', ''); rt.effect(() => r7a()); });
+      });
+      await waitUntil(() => r7a() === 'early', 'r7a early');
+      const asyncInflightWhileHeld = rt.inflight.n;
+      firstGate.resolve();
+      await f.earlyCalls;
+      await waitUntil(() => rt.inflight.n === 0, 'r7a inflight 0');
+      const asyncInflightAfter = rt.inflight.n;
+      rt.commit(() => rt.end(scope7a));
+
+      firstGate = Promise.withResolvers();
+      let r7s, scope7s;
+      rt.commit(() => {
+        scope7s = rt.scope(() => { r7s = rt.res('r7s', 'earlySync', () => ['e'], undefined, undefined, 's', ''); rt.effect(() => r7s()); });
+      });
+      const syncLanded = r7s(), syncInflightWhileHeld = rt.inflight.n;
+      firstGate.resolve();
+      await f.syncCall;
+      await waitUntil(() => rt.inflight.n === 0, 'r7s inflight 0');
+      const syncInflightAfter = rt.inflight.n;
+      rt.commit(() => rt.end(scope7s));
+
+      return { stuckResult, unheardResult, blobResult, ownerResult, refusalResult, snapResult,
+        settleResult: { asyncInflightWhileHeld, asyncInflightAfter, syncLanded, syncInflightWhileHeld, syncInflightAfter } };
+    });
+    expect(out.stuckResult).toEqual({
+      withdrawn: { error: 'AbortError', message: 'the call was let go' },
+      landed: '2', inflight: 0, started: ['stuck', 'second:b'],
+    });
+    expect(out.unheardResult).toEqual({ landed: '1,2', started: ['first:u', 'second:u'] });
+    expect(out.blobResult).toEqual({
+      blobBefore: ['first:blob1'], blobAfter: ['first:blob1', 'second:blob2'],
+      landed: '1,2', blobLoose: false, blobFetchLoose: false,
+    });
+    expect(out.ownerResult).toEqual({ countsBefore: { a: 1, b: 0 }, cancelledAfterB: [], landedA: '9' });
+    expect(out.refusalResult.lateResult).toEqual({ error: 'AbortError', message: 'the call was let go' });
+    expect(out.refusalResult.started).toEqual([]);
+    expect(out.refusalResult.streamMapperErr).toContain("stream's mapper");
+    expect(out.refusalResult.blobMapperErr).toContain("stream's mapper");
+    expect(out.refusalResult.socketMapperErr).toContain("socket's mapper");
+    expect(out.snapResult).toEqual({ seenCtx: ['before', 'direct-before'], landed: '7' });
+    expect(out.settleResult).toEqual({
+      asyncInflightWhileHeld: 1, asyncInflightAfter: 0,
+      syncLanded: 'sync-early', syncInflightWhileHeld: 1, syncInflightAfter: 0,
+    });
+  } finally { await browser?.close(); server.stop(true); }
+}, 40000);

@@ -4,9 +4,12 @@ import XCTest
 @testable import ExactKit
 
 /// Under `viewport-fit=cover` the page runs under the title bar, and so do
-/// a `scroll` node's content and the page's own. Their scrollers stop at the
-/// bar, as a hand-built AppKit window's do with a full-size content view,
-/// while the content keeps scrolling beneath it (#266).
+/// a `scroll` node's content and the page's own. A `scroll` node under the bar
+/// has it as its content inset, as AppKit's adjustment gives a hand-built
+/// window's scroll view with a full-size content view (LLP 1123 D14), so its
+/// rows start below the bar and its scrollers stop there; the page's own
+/// scrollers stop at the bar while CSS lays its content out (#266). The
+/// content keeps scrolling beneath the bar.
 @MainActor
 final class ScrollerChromeMacTests: XCTestCase {
     private static let plan: Result<Data, Error> = Result {
@@ -19,7 +22,7 @@ final class ScrollerChromeMacTests: XCTestCase {
           view
             main viewport-fit="cover" width="100%" height="100%" display="flex" flex-direction="column"
               scroll id="content" width="100%" flex=1 min-height=0 testId="content"
-                column padding-top="env(safe-area-inset-top)" gap=16
+                column gap=16
                   for n in rows key=n
                     text `Row ${n}` padding=12
               scroll id="foot" width="100%" height=60 testId="foot"
@@ -56,27 +59,31 @@ final class ScrollerChromeMacTests: XCTestCase {
         XCTAssertEqual(p.insets.top, bar, "the page is told the bar as its safe area")
 
         let content = try XCTUnwrap(try node("content").scroll)
-        XCTAssertEqual(content.scrollerInsets.top, bar, "the inner scroller is inset by the bar it runs under")
-        XCTAssertEqual(content.scrollerInsets.bottom, 0)
+        waitFor("the writer insets the inner scroller's content") { content.contentInsets.top == bar }
+        XCTAssertEqual(content.contentInsets.top, bar, "the inner scroller's content is inset by the bar it runs under")
+        XCTAssertEqual(content.contentInsets.bottom, 0)
+        XCTAssertEqual(content.scrollerInsets.top, 0, "its scrollers follow its content inset")
         let scroller = try XCTUnwrap(content.verticalScroller)
         XCTAssertEqual(scroller.convert(scroller.bounds, to: nil).maxY, window.contentLayoutRect.maxY, accuracy: 0.5, "it ends where the bar begins")
         XCTAssertEqual(content.contentView.frame.height, content.bounds.height, "the clip still runs under the bar")
-        XCTAssertTrue(content.contentInsets.top == 0 && content.contentInsets.bottom == 0, "the content is not inset: CSS lays it out")
-        XCTAssertEqual(p.viewport.scrollerInsets.top, bar, "the page's own scroller too")
+        XCTAssertEqual(p.viewport.scrollerInsets.top, bar, "the page's own scrollers stop at the bar")
+        XCTAssertEqual(p.viewport.contentInsets.top, 0, "and CSS lays the page's content out")
 
         content.contentView.scroll(to: NSPoint(x: 0, y: 20))
         content.reflectScrolledClipView(content.contentView)
         XCTAssertEqual(content.contentView.bounds.origin.y, 20, "the content scrolls beneath the bar")
-        XCTAssertEqual(content.scrollerInsets.top, bar)
+        XCTAssertEqual(content.contentInsets.top, bar)
 
         let foot = try XCTUnwrap(try node("foot").scroll)
         XCTAssertEqual(foot.scrollerInsets.top, 0, "a scroller clear of the bar is not inset")
+        XCTAssertEqual(foot.contentInsets.top, 0)
 
         // A window whose content starts below the bar has no scroller under it.
         window.styleMask.remove(.fullSizeContentView)
         view.syncInsets()
-        waitFor("the scroller's insets follow the bar") { content.scrollerInsets.top == 0 }
-        XCTAssertEqual(content.scrollerInsets.top, 0, "nothing of the window is over it")
+        waitFor("the scroller's insets follow the bar") { content.contentInsets.top == 0 }
+        XCTAssertEqual(content.contentInsets.top, 0, "nothing of the window is over it")
+        XCTAssertEqual(content.scrollerInsets.top, 0)
         XCTAssertEqual(p.viewport.scrollerInsets.top, 0)
     }
 }

@@ -13,6 +13,7 @@
 import { constants, closeSync, existsSync, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readSync, realpathSync, renameSync, rmSync, statfsSync, statSync, writeFileSync } from 'node:fs';
 import { spawn } from 'node:child_process';
 import { takeLock } from '../host/web/build-lock.mjs';
+import { assertOwnTarget } from './paths.mjs';
 import { platform } from 'node:os';
 import { basename, dirname, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -355,6 +356,45 @@ export async function sweep(target, now = Date.now()) {
 const APP_USE = '.exact-app-use.lock';
 const appUses = new Set();
 
+export const TARGET_SCOPE = Symbol('exact.targetScope');
+
+/** Validate an output directory and lock it when the caller first uses it. */
+export function appOutput(target, own, useOutput, env = process.env) {
+  if (own) assertOwnTarget(target, own, env);
+  let used = false;
+  return () => {
+    if (useOutput && !used) {
+      holdAppOutput(target);
+      used = true;
+    }
+    return target;
+  };
+}
+
+/** View of `app` scoping `target` to `env.CARGO_TARGET_DIR` through the same checkout validation and
+ * `holdAppOutput` locking path as `resolveApp`, preserving lazy getters and prototype views. */
+export function scopeAppTarget(app, env = process.env) {
+  if (!app || (!env?.CARGO_TARGET_DIR && !env?.CARGO_BUILD_BUILD_DIR)) return app;
+  const scope = app[TARGET_SCOPE];
+  const own = scope?.own ?? app.dir;
+  if (!env?.CARGO_TARGET_DIR) {
+    if (own) assertOwnTarget(app.target, own, env);
+    return app;
+  }
+  const hasOwnTarget = Object.hasOwn(app, 'target') && !Object.hasOwn(app, TARGET_SCOPE);
+  if (env === process.env && hasOwnTarget) return app;
+  const target = resolve(env.CARGO_TARGET_DIR);
+  if (scope && target === scope.target && !hasOwnTarget) {
+    if (own && env.CARGO_BUILD_BUILD_DIR) assertOwnTarget(target, own, env);
+    return app;
+  }
+  const useOutput = scope ? scope.useOutput : true;
+  return Object.create(app, {
+    [TARGET_SCOPE]: { value: { own, target, useOutput } },
+    target: { enumerable: true, get: appOutput(target, own, useOutput, env) },
+  });
+}
+
 /** Builds, drives and dev servers share a dedicated app target until their process exits.
  * Check the actual target: another app can select it through CARGO_TARGET_DIR or a symlink. */
 export function holdAppOutput(target) {
@@ -370,7 +410,7 @@ const REMADE = new Set(['apple-extension-module-cache', 'apple-modules', 'apple-
   'bake-input-hashes.json', 'bake-inputs', 'bake-metadata', 'dev-gpu', 'exact-filesystem-tool', 'metal-kept', 'module-dev',
   'native-reuse', 'native-runs', 'proof-web', 'proof-web-inputs.json', 'push-tools', 'rust-bake', 'rust-dev', 'rust-modules',
   'rust-sign', 'web-bakes', 'web-dist', 'web-dist-resident', 'web-dist-stages', 'web-js-gpu', 'web-js-modules', 'web-loops',
-  'web-opt', 'web-runs']);
+  'web-opt', 'web-plan-reuse', 'web-reuse', 'web-runs', 'web-test-cache']);
 const CARGO_CONTENTS = new Set([...OBSOLETE, 'build', 'examples', 'incremental']);
 const RECORDS = new Set(['traces', 'web-receipts', 'native-receipts']);
 // bakeOutput and appleArtifacts put the trust below these components. A Mac's assembled

@@ -10,6 +10,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::time::Duration;
 const HANG: Duration = Duration::from_secs(10);
+#[path = "launch_store_tests.rs"]
+mod store;
 
 #[test]
 fn request_ticket_order_keeps_ties_and_all_ticket_bits() {
@@ -293,7 +295,8 @@ fn factory(source: &Source) -> impl FnOnce() -> Source + Send + 'static {
 fn ready(launch: &LaunchPreloads) {
     launch.0.set.get().unwrap().control.wait_ready(1);
 }
-fn memory_endow(grants: &str, _: &str, _: bool) -> crate::store::Endowed {
+fn memory_endow(grants: &str, _: &str, fresh: bool) -> crate::store::Endowed {
+    store::count(grants, fresh);
     let grants = format!(
         "{}\nstorage.kv {}\nstorage.kv exact.state\nstorage.kv exact.watch",
         exact_runner::io_grants(grants),
@@ -310,8 +313,7 @@ fn memory_endow(grants: &str, _: &str, _: bool) -> crate::store::Endowed {
         snapshot: Vec::new(),
         unread_kept: Vec::new(),
         secrets: Some(Box::new(secrets)),
-        unbound: None,
-        presence: None,
+        ..crate::store::Endowed::none()
     }
 }
 struct Driven {

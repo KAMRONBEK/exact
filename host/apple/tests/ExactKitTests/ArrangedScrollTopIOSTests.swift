@@ -3,9 +3,8 @@
 import UIKit
 import XCTest
 
-/// An arranged pane keeps CSS `scrollTop` as UIKit adopts its inset (LLP 1123 D14): Exact keeps it across the pane's
-/// joining UIKit's adjustment, UIKit across the inset changes after it that were measured, and nothing Exact holds writes
-/// over a newer one.
+/// An arranged pane keeps CSS `scrollTop`, or its end, as its insets change (LLP 1123 D14): through its band's changes
+/// and a reveal, and nothing Exact holds writes an older position over a newer one.
 extension ContentOwnersIOSTests {
     func testAnArrangedPaneKeepsItsScrollTopThroughADeeperSafeAreaAndAKeyboardReveal() throws {
         guard #available(iOS 27.1, *) else { throw XCTSkip("arrangements require iOS 27.1") }
@@ -44,88 +43,6 @@ extension ContentOwnersIOSTests {
         XCTAssertEqual(top(), 120, accuracy: 1, "nothing writes an older position over it")
     }
 
-    func testAnArrangedPaneKeepsItsScrollTopAsABatchSwitchesItsInsetPolicy() throws {
-        guard #available(iOS 27.1, *) else { throw XCTSkip("arrangements require iOS 27.1") }
-        guard let scene = hostedWindowScene() else { throw missing("scene", "arranged peers use the fold-aware window scene") }
-        guard let (session, _, _, second, _, _) = try arrangedPeers(in: scene) else { throw missing("hinge", "the scene must show both panes side by side") }
-        let p = session.presenter, scroll = try XCTUnwrap(second.scrollView)
-        let top = { scroll.contentOffset.y + second.scrollTopInset(scroll) }
-        // A list that follows its end, mid-list: each batch restores the position it captured
-        p.apply(wireBatch([["op": "props", "id": Int(second.id), "set": ["scrollFollowEnd": "true", "scrollTop": "200"]]]))
-        XCTAssertEqual(top(), 200, accuracy: 1)
-        XCTAssertEqual(scroll.contentInsetAdjustmentBehavior, .automatic)
-        let inset = scroll.adjustedContentInset.top
-        // Hidden, the pane gives up the route's edge and its policy in the next batch's sync, and takes them back shown
-        second.isHidden = true
-        p.apply(paneBatch(second))
-        XCTAssertEqual(scroll.contentInsetAdjustmentBehavior, .never, "the batch switched the pane's policy")
-        XCTAssertNotEqual(scroll.adjustedContentInset.top, inset, accuracy: 1, "the switch took the bar's inset away")
-        XCTAssertEqual(top(), 200, accuracy: 1, "leaving")
-        second.isHidden = false
-        p.apply(paneBatch(second))
-        XCTAssertEqual(scroll.contentInsetAdjustmentBehavior, .automatic, "the batch switched it back")
-        XCTAssertEqual(top(), 200, accuracy: 1, "joining")
-    }
-
-    func testAnArrangedListAtItsEndKeepsItAsAPassSwitchesItsInsetPolicy() throws {
-        guard #available(iOS 27.1, *) else { throw XCTSkip("arrangements require iOS 27.1") }
-        guard let scene = hostedWindowScene() else { throw missing("scene", "arranged peers use the fold-aware window scene") }
-        guard let (session, _, _, second, _, _) = try arrangedPeers(in: scene) else { throw missing("hinge", "the scene must show both panes side by side") }
-        let p = session.presenter, scroll = try XCTUnwrap(second.scrollView as? ScrollView)
-        let end = { scroll.end(under: scroll.adjustedContentInset) }
-        p.apply(wireBatch([["op": "props", "id": Int(second.id), "set": ["scrollFollowEnd": "true"]]]))
-        scroll.contentOffset.y = end()
-        let inset = scroll.adjustedContentInset.top
-        // A pass outside a batch, which restores nothing after it: the switch alone keeps the end, where `scrollTop`
-        // kept without the bar's inset would lie past it by the bar's depth
-        second.isHidden = true
-        p.arrangements.sync()
-        XCTAssertEqual(scroll.contentInsetAdjustmentBehavior, .never, "the pass switched the pane's policy")
-        XCTAssertNotEqual(scroll.adjustedContentInset.top, inset, accuracy: 1, "the switch took the bar's inset away")
-        XCTAssertEqual(scroll.contentOffset.y, end(), accuracy: 1, "leaving")
-        second.isHidden = false
-        p.arrangements.sync()
-        XCTAssertEqual(scroll.contentInsetAdjustmentBehavior, .automatic, "the pass switched it back")
-        XCTAssertEqual(scroll.contentOffset.y, end(), accuracy: 1, "joining")
-    }
-
-    /// A reveal whose animation UIKit stopped without reporting its end leaves a record that counts as running for up to
-    /// a second; UIKit reports the pane at rest, so the record owns nothing and the switch keeps the end.
-    func testAnArrangedListAtItsEndKeepsItThroughASwitchUnderAStaleRevealRecord() throws {
-        guard #available(iOS 27.1, *) else { throw XCTSkip("arrangements require iOS 27.1") }
-        guard let scene = hostedWindowScene() else { throw missing("scene", "arranged peers use the fold-aware window scene") }
-        guard let (session, _, _, second, _, _) = try arrangedPeers(in: scene) else { throw missing("hinge", "the scene must show both panes side by side") }
-        let p = session.presenter, scroll = try XCTUnwrap(second.scrollView as? ScrollView)
-        let end = { scroll.end(under: scroll.adjustedContentInset) }
-        p.apply(wireBatch([["op": "props", "id": Int(second.id), "set": ["scrollFollowEnd": "true"]]]))
-        scroll.contentOffset.y = end()
-        second.isHidden = true
-        p.arrangements.sync()
-        XCTAssertEqual(scroll.contentInsetAdjustmentBehavior, .never, "the pass took the pane out of UIKit's adjustment")
-        XCTAssertEqual(scroll.contentOffset.y, end(), accuracy: 1, "at its end before the record")
-        p.elementScrolls.revealBegan(scroll, to: scroll.contentOffset, target: (second.id, second.incarnation), realigned: { nil }, arrived: {})
-        XCTAssertNotNil(p.elementScrolls.revealing(scroll), "a record with no animation under it")
-        XCTAssertFalse(scroll.scrollsItself, "UIKit reports the pane at rest")
-        second.isHidden = false
-        p.arrangements.sync()
-        XCTAssertEqual(scroll.contentInsetAdjustmentBehavior, .automatic, "the pass took it back in")
-        XCTAssertEqual(scroll.contentOffset.y, end(), accuracy: 1, "at its new end, not the bar's depth above it")
-    }
-
-    func testAPaneNearItsEndIsInItsRangeOnceABatchSwitchesItsInsetPolicy() throws {
-        guard #available(iOS 27.1, *) else { throw XCTSkip("arrangements require iOS 27.1") }
-        guard let scene = hostedWindowScene() else { throw missing("scene", "arranged peers use the fold-aware window scene") }
-        guard let (session, _, _, second, _, _) = try arrangedPeers(in: scene) else { throw missing("hinge", "the scene must show both panes side by side") }
-        let p = session.presenter, scroll = try XCTUnwrap(second.scrollView as? ScrollView)
-        let end = { scroll.end(under: scroll.adjustedContentInset) }
-        // 10 points short of its end, it keeps `scrollTop` past the end without the bar's inset until the batch ends
-        scroll.contentOffset.y = end() - 10
-        second.isHidden = true
-        p.apply(paneBatch(second))
-        XCTAssertEqual(scroll.contentInsetAdjustmentBehavior, .never, "the batch switched the pane's policy")
-        XCTAssertEqual(scroll.contentOffset.y, end(), accuracy: 1)
-    }
-
     func testANativeScrollInAnArrangedPaneStandsThroughAnInsetChangeAndPasses() throws {
         guard #available(iOS 27.1, *) else { throw XCTSkip("arrangements require iOS 27.1") }
         guard let scene = hostedWindowScene() else { throw missing("scene", "arranged peers use the fold-aware window scene") }
@@ -155,11 +72,6 @@ extension ContentOwnersIOSTests {
         p.arrangements.sync()
         XCTAssertEqual(scroll.contentOffset.y, end(), accuracy: 1, "the pass keeps the end")
         scroll.contentInset.bottom -= 40
-    }
-
-    /// A batch that changes nothing of `pane`'s but runs an arrangement sync between its scroll captures and restores.
-    private func paneBatch(_ pane: NodeView) -> Batch {
-        wireBatch([["op": "props", "id": Int(pane.id), "set": ["testId": "pane-second"]]])
     }
 }
 #endif

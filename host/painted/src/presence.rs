@@ -71,25 +71,53 @@ impl<D: DataSource> Host<D> {
     /// While a node declares a layout transition, the jump lays out at each
     /// due time, as real frames would; only a request stops it short of `to`,
     /// so these stops spend none of the agent's request stops.
-    pub(super) fn advance_in_layout_steps(&mut self, to: f64) -> Option<String> {
+    pub(crate) fn advance_in_layout_steps(&mut self, to: f64) -> (Option<String>, bool, bool) {
         if self.presence.layout.is_empty() {
             let a = self.runner.advance_until_request(to);
-            return self.advanced(a).0;
+            let (stopped, needs_apply) = (a.stopped_on_request, a.needs_apply);
+            return (self.advanced(a).0, stopped, needs_apply);
         }
         let mut error = None;
+        let mut stopped_on_request = false;
+        let mut needs_apply = false;
         for _ in 0..LAYOUT_STOPS {
             let due = self.runner.timer_due_ms().unwrap_or(to);
             let step = due.max(self.runner.now_ms()).min(to);
             let a = self.runner.advance_until_request(step);
             // A commit that sent stops the jump: the next send would drop
             // its reply (LLP 1016 D5).
+            stopped_on_request = a.stopped_on_request;
+            needs_apply = a.needs_apply;
             let stopped = a.error.is_some() || a.stopped_on_request || a.needs_apply || step >= to;
             error = error.or(self.advanced(a).0);
             if stopped || self.presence.layout.is_empty() {
                 break;
             }
         }
-        error
+        (error, stopped_on_request, needs_apply)
+    }
+
+    /// [`Host::set_intrinsics`], also reporting whether layout moved any box.
+    pub(crate) fn set_intrinsics_changed(
+        &mut self,
+        sizes: impl IntoIterator<Item = (ViewId, Option<(f32, f32)>)>,
+    ) -> (Option<String>, bool) {
+        let mut error = None;
+        let mut changed = false;
+        for (view, size) in sizes {
+            match self.runner.kernel_mut().set_intrinsic_size(view, size) {
+                Ok(owed) => changed |= owed,
+                Err(e) => error = error.or(Some(format!("intrinsic: {e:?}"))),
+            }
+        }
+        let mut laid = false;
+        if changed {
+            match self.layout_unauthored() {
+                Ok(moved) => laid = moved,
+                Err(e) => error = error.or(Some(e)),
+            }
+        }
+        (error, laid)
     }
 
     /// Lay out again for a host's fact and observe it: a box it moved takes

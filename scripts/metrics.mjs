@@ -247,12 +247,65 @@ if (process.argv.includes('--stress-url')) {
 // the starter's two were raised by 28 and 33 B and RealWorld's by 33 and 35 B. Hello's, the video player's and
 // Caltrain's measured smaller and do not move. These four moved by that change's own difference.
 // Page-relative anchors (#2781), including empty queries, raise each ceiling by its measured increase.
+// Web Back and Forward resolve by history entry visit identity (LLP 1038 §3, D7; navigation/history.js, router.js
+// `traverse_`, and `data-exact-visit` route bindings via `PropId::NavigationVisit`): the starter's two were raised by
+// 1,821 and 1,833 B, RealWorld's by 1,867 and 1,890 B, Caltrain's by 1,811 and 1,834 B, and the video player's by 89
+// and 87 B for rt.js's delivery tag; hello did not change. Measured on `origin/main` (35ae4d9d18) against this change.
+// On the web `go` outside a traversal follows without popping (`follow_` and `answers` in router.js, reconstructed
+// reload entry keys, tab verification on traversal and app-Back echo, and full stamps in navigation/history.js,
+// `data-exact-visit` on router-backed navigation roots and visit-aware route selection in navigation/routes.js,
+// retiring the JS-only rootless `rooted()` split): the starter's two rose by 405 and 407 B, RealWorld's by 431 and
+// 444 B, the video player's by 138 and 139 B, and Caltrain's by 447 and 440 B; hello links neither router.js nor
+// navigation.js and did not change. Measured on `origin/main` (2fd439320c) against this change.
+// Indexing route-pattern matching via a `WeakMap` and caching `validRouter` in `check(r)` and internal callers
+// (expo/exact#3692; route-pattern.js `indexOf`, router.js `isValid`): the starter's two rose by 104 and 91 B,
+// RealWorld's by 43 and 38 B, and Caltrain's by 115 and 135 B; hello and the video player link neither and did not
+// change. These six moved by that change's own difference.
+// Mutation reply capture and event ordering (#3336): the ceilings match the measured production builds
+// after merging origin/main (61f6d03e71) (LLP 1047.002 D5.1). The commit finishes its command batch before
+// releasing queued sends. View-transition input replay lives in the lazy shared module.
+// Web-bytes cuts and D5.1 tripwire reset on 911c2a693: moved `NAV_ROOTS` local to input-glue.js and gated
+// `backButton` (fixing the cross-chunk navigation retention in video-player), made top-level DOM/TextEncoder
+// descriptors lazy in navigation/ and drag-accept.js, gated `AUTOFOCUS` (focus.js), `DOCUMENTS`/`LISTS`/
+// `TASK_REGIONS` (mount.js, tree.js, rt.js, document.js), `MARKUP_EDITOR` (commands.js), and remaining
+// `SPLITS`/`SHEETS`/`BARS` branches (routes.js). These cuts save 3,048 B on hello (below the prior 11,391 B
+// ceiling), 12,112 / 12,329 B on video-player, and 1,238–1,545 B on starter, realworld, and caltrain. Every
+// ceiling is reset to the measured production size per LLP 1047.002 D5.1, lowering hello and taking in the
+// features landed since e5edfe3b8d (`Origin` provenance #710, `treeWatch` index, sliced adoption and boundary
+// marks, unmarked arm scrubbing, menu focus/hover, share/checkpoint URL normalization, served autofocus /
+// early focus capture, `env(keyboard-inset-*)`, `fitVisualViewport`, keepalive, and reverse-scroller scroll lock).
+// The detail's Back beside a live inspector column goes back past both (navigation/routes.js `appBack`, with one
+// `refusal` it shares with `pressBack`): RealWorld's two rose by 43 and 33 B and Caltrain's by 72 and 58 B. The
+// starter's measured 46 and 36 B smaller, and hello's and the video player's did not change; they do not move.
+// Measured on `origin/main` (10619843c9) against this change. Main was over all ten then, which these do not take in.
+// Web-bytes audit and D5.1 tripwire reset on dba67140b8: gated `LISTS`/`SCROLL_COMMANDS`/`FULLSCREEN_COMMAND` (rt.js,
+// dropping `served-keys.js` and `navigation.js` from hello), `SCROLL_DOCUMENT`/`MENU_ROLES` and list adoption checks
+// (tree.js, mount.js), and dev-only source-fault injection and fault-row checkpoint decoding on `!__exactProduction`
+// (resources.js, page-checkpoint.js). These cuts save 548–987 B across all five entries, lowering hello (-611 B),
+// starter (-104 B), video-player (-137 B) and caltrain (-387 B) below prior ceilings and absorbing the remaining
+// irreducible feature deltas since bf2bf720b6 (nested-commit settling, page-scroll ResizeObserver deferral, reload
+// launch entry-to-visit map, `:target` fragment sync, `data-exact-visit` scroll restore, dynamic native roles,
+// `sameViewportFacts`, app-scoped release secrets, SVG 2 symbol `viewBox`, and batched `syncUndisplayed`).
+// LLP 1213 D1: split stable runtime into its own content-hashed `runtime-<hash>.js` chunk (with modulepreload)
+// for plans >= 2 KiB, cutting repeat-visit transfer after a copy edit by 90.3%–96.5% (entry drops 85%–96%;
+// eager rises ~1.05%–1.76% from brotli cross-file window and ES export boundary; `hello` stays unsplit).
+// Gate `Origin` provenance and `Store` write/peer paths on plans that can reach them:
+// `PROVENANCE` / `TOOL_PROVENANCE` (clock.js) drop unused cause/tool/wake helpers, and
+// `STORE_WRITES` (rt.js, resources.js) drops late store-write commit logic when no data module is linked.
+// `hello` drops 1,218 B (-11.8%), `video-player` eager drops 1,598 B (-3.3%), `starter` eager drops 433 B,
+// `realworld` eager drops 399 B, and `caltrain` entry/eager drop 30 / 380 B; `starter` and `realworld`
+// entry chunks move by +17 and +32 B from runtime chunk filename hash churn alone (LLP 1047.002 D5.1).
+// Gating dev `retainedAnswer` and agent entropy drops all five eager closures (-14 to -236 B); `caltrain`
+// entry moves +13 B from runtime chunk filename hash churn.
+// Web runtime fixes (#2788 media translate, #2778 pointerup/offsets, #2782 link roles, package-call lifecycle, #2292
+// app:/ roots/refresh): starter eager drops 43 B; realworld/caltrain eager rise +76/+45 B and caltrain entry +2 B.
+// Covered route hiding (#4057), advance-refusal preservation, kept-key handles, and commit-parity/permits fixes: net -756 B eager across apps (`caltrain` entry +8 B from chunk-hash churn, eager -87 B; LLP 1047.002 D5.1).
 const JS_TARGET_BYTES = {
-  hello: { target: 14 * 1024, entry: 10754, eager: 10754 },
-  starter: { target: 45 * 1024, entry: 59283, eager: 73217 },
-  realworld: { target: 45 * 1024, entry: 80465, eager: 103402 },
-  'video-player': { target: 17 * 1024, entry: 35279, eager: 44111 },
-  caltrain: { target: 25 * 1024, entry: 74781, eager: 112509 },
+  hello: { target: 14 * 1024, entry: 9054, eager: 9054 },
+  starter: { target: 45 * 1024, entry: 3142, eager: 88140 },
+  realworld: { target: 45 * 1024, entry: 11591, eager: 119007 },
+  'video-player': { target: 17 * 1024, entry: 4868, eager: 45591 },
+  caltrain: { target: 25 * 1024, entry: 10819, eager: 135180 },
 };
 
 const brotli = (b) => brotliCompressSync(b, { params: { [constants.BROTLI_PARAM_QUALITY]: 11, [constants.BROTLI_PARAM_SIZE_HINT]: b.length } }).length;
@@ -266,10 +319,11 @@ const sizesOf = (file) => { const b = readFileSync(file); return { raw: b.length
 const jsTargetBytes = (name, target) => {
   const dist = resolve(ROOT, 'target/metrics-bytes', `${name}-js`), shipped = `${dist}-production`;
   const env = { ...process.env, EXACT_APP_DIR: target.dir, EXACT_WEB_DIST: dist };
-  const b = spawnSync(process.execPath, [resolve(ROOT, 'host/web/build.mjs'), target.crate('web')], { cwd: ROOT, env, stdio: ['ignore', 'ignore', 'pipe'], encoding: 'utf8' });
+  const b = spawnSync(process.execPath, [resolve(ROOT, 'host/web/build.mjs'), target.crate('web'), '--render', 'none'], { cwd: ROOT, env, stdio: ['ignore', 'ignore', 'pipe'], encoding: 'utf8' });
   if (b.status !== 0 || !existsSync(resolve(dist, builtFile(dist, 'app.js')))) return { js: { failed: b.status !== 0 ? failure(b) : 'no app.js: not a JS target build' } };
   const measured = { js_dev: sizesOf(resolve(dist, builtFile(dist, 'app.js'))) };
-  const p = spawnSync(process.execPath, [resolve(ROOT, 'host/web-js/build.mjs'), name, '--plan', resolve(dist, 'app.plan'), '--out', shipped, '--production'], { cwd: ROOT, env, stdio: ['ignore', 'ignore', 'pipe'], encoding: 'utf8' });
+  // The JS renderer keeps the shipped chunk graph and needs no app-native renderer build.
+  const p = spawnSync(process.execPath, [resolve(ROOT, 'host/web-js/build.mjs'), name, '--plan', resolve(dist, 'app.plan'), '--out', shipped, '--production', '--render', 'js'], { cwd: ROOT, env, stdio: ['ignore', 'ignore', 'pipe'], encoding: 'utf8' });
   const entry = resolve(shipped, builtFile(shipped, 'app.js'));
   if (p.status !== 0 || !existsSync(entry)) return { ...measured, js: { failed: p.status !== 0 ? failure(p) : 'no production app.js' } };
   measured.js = sizesOf(entry);

@@ -93,34 +93,22 @@ final class OwnerUpdateIOSTests: XCTestCase {
         }
     }
 
-    /// A session made with stage 5's owner layout lays out under it (LLP 1123, "stage 5, the switch"): an edge cover
-    /// on its route's root, an owner by its block, pads nothing, where in a session made without it the cover moves
-    /// the root's children down, as on main.
-    func testASessionMadeWithTheOwnerLayoutLaysOutUnderIt() throws {
-        var moved: [[UInt32]] = []
-        for on in [false, true] {
-            let session = try fixture(ownerLayout: on)
-            XCTAssertEqual(session.ownerLayout, on)
-            let (route, _) = try firstRoute(session)
-            let children = Set(route.node.subviews.compactMap { ($0 as? NodeView)?.id })
-            let batch = session.runtime.covers([(route.node.id, .edges(.init(top: 50, right: 0, bottom: 0, left: 0)))])
-            XCTAssertNil(batch.error)
-            moved.append(batch.ops.filter { $0.op == .frame && children.contains($0.id) }.map(\.id))
-            session.destroy()
-            sessions.removeAll { $0 === session }
-            window?.isHidden = true
-        }
-        XCTAssertFalse(moved[0].isEmpty, "the cover moves the root's children")
-        XCTAssertEqual(moved[1], [], "the owner's root takes no padding from its cover")
+    /// An edge cover on a route's root, an owner by its block, pads nothing (LLP 1123 D3).
+    func testAnOwnersRootTakesNoPaddingFromACover() throws {
+        let session = try fixture()
+        let (route, _) = try firstRoute(session)
+        let children = Set(route.node.subviews.compactMap { ($0 as? NodeView)?.id })
+        let batch = session.runtime.covers([(route.node.id, .edges(.init(top: 50, right: 0, bottom: 0, left: 0)))])
+        XCTAssertNil(batch.error)
+        XCTAssertEqual(batch.ops.filter { $0.op == .frame && children.contains($0.id) }.map(\.id), [], "the owner's root takes no padding from its cover")
     }
 
-    /// Under the owner layout each route's update goes with its block (LLP 1123 D2), so its content root clears the band
-    /// the update carries and its first box lies below the bars, where UIKit's safe area ends; with no update sent the
+    /// Each route's update goes with its block (LLP 1123 D2), so its content root clears the band the update carries and its first box lies below the bars, where UIKit's safe area ends; with no update sent the
     /// band is unavailable and the content root clears none of it.
-    func testUnderTheOwnerLayoutARoutesUpdateGoesWithItsBlock() throws {
+    func testARoutesUpdateGoesWithItsBlock() throws {
         var tops: [CGFloat] = []
         for sends in [true, false] {
-            let session = try fixture(ownerLayout: true, sends: sends)
+            let session = try fixture(sends: sends)
             let (route, view) = try firstRoute(session)
             let safe = view.safeAreaInsets.top
             XCTAssertGreaterThan(safe, 0, "the route lies under bars")
@@ -146,30 +134,23 @@ final class OwnerUpdateIOSTests: XCTestCase {
         XCTAssertLessThan(tops[1], tops[0], "with no update sent, the content root clears none of the band")
     }
 
-    /// Under the owner layout no cover pads a route or insets its scrollers, which its content root and D14's writer do
-    /// (LLP 1123, the amendment of 2026-11-29, "the insets model"); without it, a route under bars is covered.
-    func testUnderTheOwnerLayoutNoCoverPadsARoute() throws {
-        var covered: [Bool] = []
-        for on in [false, true] {
-            let session = try fixture(ownerLayout: on)
-            let (route, _) = try firstRoute(session)
-            let host = session.presenter.navigationHost
-            let ids = [route.node.id] + route.node.subviews.compactMap { ($0 as? NodeView)?.scrollView != nil ? ($0 as? NodeView)?.id : nil }
-            if on { RunLoop.main.run(until: Date().addingTimeInterval(0.5)) } else { until("the route under bars is covered") { host.covers[route.node.id] != nil } }
-            covered.append(ids.contains { host.covers[$0] != nil })
-            session.destroy()
-            sessions.removeAll { $0 === session }
-            window?.isHidden = true
-        }
-        XCTAssertEqual(covered, [true, false], "a cover without the owner layout, none under it")
+    /// No cover pads a route under bars or insets its scrollers, which its content root and D14's writer do (LLP 1123,
+    /// the amendment of 2026-11-29, "the insets model").
+    func testNoCoverPadsARoute() throws {
+        let session = try fixture()
+        let (route, _) = try firstRoute(session)
+        let host = session.presenter.navigationHost
+        let ids = [route.node.id] + route.node.subviews.compactMap { ($0 as? NodeView)?.scrollView != nil ? ($0 as? NodeView)?.id : nil }
+        RunLoop.main.run(until: Date().addingTimeInterval(0.5))
+        XCTAssertFalse(ids.contains { host.covers[$0] != nil }, "no cover pads the route or insets its scrollers")
     }
 
-    /// Under the owner layout a route's top scroller reaches under its bar, and D14's writer puts its content back below
+    /// A route's top scroller reaches under its bar, and D14's writer puts its content back below
     /// it from the kernel's terms: its scroll view runs to the route view's top, and its adjusted top inset is the band
     /// it lies under (LLP 1123 D13, D14).
-    func testUnderTheOwnerLayoutARoutesTopScrollerReachesUnderItsBarAndIsWritten() throws {
+    func testARoutesTopScrollerReachesUnderItsBarAndIsWritten() throws {
         ScrollInsetsIOS.foreignWrites = []
-        let session = try fixture(ownerLayout: true)
+        let session = try fixture()
         let (_, view) = try firstRoute(session)
         let written = { () -> UIScrollView? in
             session.presenter.views.values.compactMap { v -> UIScrollView? in
@@ -194,11 +175,11 @@ final class OwnerUpdateIOSTests: XCTestCase {
         ScrollInsetsIOS.foreignWrites = []
     }
 
-    /// Under the owner layout a scroller's rows are among its writer's inputs, so a new row writes it again with the terms
+    /// A scroller's rows are among its writer's inputs, so a new row writes it again with the terms
     /// it holds; and the writer lets the scroll view go as the kernel withdraws its terms, giving back what its first
     /// write found with CSS `scrollTop` kept, until the next terms claim it again (LLP 1123 D14).
-    func testUnderTheOwnerLayoutAScrollersRowsWriteItAgainAndAWithdrawalGivesItBack() throws {
-        let session = try fixture(ownerLayout: true)
+    func testAScrollersRowsWriteItAgainAndAWithdrawalGivesItBack() throws {
+        let session = try fixture()
         let (_, view) = try firstRoute(session)
         let p = session.presenter
         let written = {
@@ -233,12 +214,12 @@ final class OwnerUpdateIOSTests: XCTestCase {
         XCTAssertEqual(sv.contentOffset.y + sv.adjustedContentInset.top, scrollTop, accuracy: 0.5)
     }
 
-    /// Under the owner layout CSS `scrollTop` 0 is a written scroller's top at rest, past the inset D14's writer gives it:
+    /// CSS `scrollTop` 0 is a written scroller's top at rest, past the inset D14's writer gives it:
     /// an authored `scrollTop` scrolls its content that far past its start, measured as the writer keeps it, though the
     /// write collapses the large title the route's bar follows it with and the band it reaches under shrinks (LLP 1123
     /// D14).
-    func testUnderTheOwnerLayoutAnAuthoredScrollTopIsMeasuredFromTheScrollersStart() throws {
-        let session = try fixture(ownerLayout: true)
+    func testAnAuthoredScrollTopIsMeasuredFromTheScrollersStart() throws {
+        let session = try fixture()
         let (_, view) = try firstRoute(session)
         let p = session.presenter
         let written = {
@@ -256,11 +237,9 @@ final class OwnerUpdateIOSTests: XCTestCase {
         XCTAssertLessThan(sv.adjustedContentInset.top, band, "the large title collapsed with it")
     }
 
-    /// Under the owner layout the top indicator of the scroller a route collapses its large title with clears the title's
-    /// inline bar while the title is large (LLP 1123 D14, the title's part; `ScrollInsetsIOSTests` checks the inline
-    /// bar's height against UIKit's).
-    func testUnderTheOwnerLayoutALargeTitlesScrollerTakesItsInlineBarForItsTopIndicator() throws {
-        let session = try fixture(ownerLayout: true)
+    /// The title follows its scroller and UIKit places its indicator while the title is large (LLP 1123 D14).
+    func testUIKitOwnsALargeTitlesScrollIndicator() throws {
+        let session = try fixture()
         let (route, view) = try firstRoute(session)
         let node = try XCTUnwrap(route.collapseScroll, "the route collapses its title with a scroller")
         let sv = try XCTUnwrap(node.scrollView as? ScrollView)
@@ -270,14 +249,15 @@ final class OwnerUpdateIOSTests: XCTestCase {
         let depth = try XCTUnwrap(node.inlineTitleDepth)
         let barBottom = { bar.convert(bar.bounds, to: window).maxY - sv.convert(sv.bounds, to: window).minY }
         XCTAssertGreaterThan(barBottom(), depth + 1, "the title shows large, its bar deeper than the inline one")
-        XCTAssertEqual(sv.verticalScrollIndicatorInsets.top, depth, accuracy: 0.5, "the top indicator clears the inline bar")
+        XCTAssertTrue(sv.automaticallyAdjustsScrollIndicatorInsets)
+        XCTAssertEqual(sv.verticalScrollIndicatorInsets, .zero)
     }
 
     /// A call the runtime refuses changes nothing, so what it carried, blocks and updates, is told again at the next
     /// telling (LLP 1123 D2): here a view change the runtime refuses for its empty size, which carries every block, the
     /// owners' updates and the session's, as the first telling to a new runtime does.
     func testWhatARefusedCallCarriedIsToldAgain() throws {
-        let session = try fixture(ownerLayout: true)
+        let session = try fixture()
         let owners = session.presenter.owners
         owners.reset {}
         let records = owners.takeChanges(), told = owners.told.keys.sorted()
@@ -296,8 +276,8 @@ final class OwnerUpdateIOSTests: XCTestCase {
     /// The session's update is the session view's in the document's space (LLP 1123 D2): its band is the safe area
     /// where the document takes the whole view, as under the fixture's native container; its chain starts at the
     /// controller holding the session view, the window's root a relation; the keyboard and the regions are where a
-    /// person sees them, the page scrolled or not, their margins scaled with the viewport; it reports no window map; and
-    /// the kernel takes it.
+    /// person sees them, the page scrolled or not, their margins scaled with the viewport and kept where wider than the
+    /// region, as Split View clips one; it reports no window map; and the kernel takes it.
     func testTheSessionsUpdateIsTheSessionViewsInTheDocument() throws {
         let session = try fixture()
         let view = try XCTUnwrap(sessionView), p = session.presenter
@@ -339,6 +319,15 @@ final class OwnerUpdateIOSTests: XCTestCase {
         p.viewport.transform = .identity
         XCTAssertEqual(scaled.frame.size, CGSize(width: 120, height: 40))
         XCTAssertEqual(scaled.margins, .init(top: 4, right: 16, bottom: 12, left: 8))
+        // A region narrower than its margins keeps them, and the kernel takes it: iPhone Duo's Split View clips the
+        // division region at the window's edge, 13.5 points of it in the 469-point window with UIKit's margins of 20
+        let clipped = ReservedRegions.Region(id: 2, kind: 0, frame: CGRect(x: view.bounds.width - 13.5, y: 0, width: 13.5, height: view.bounds.height),
+                                             margins: UIEdgeInsets(top: 0, left: 20, bottom: 0, right: 20), active: false)
+        var split = update
+        split.regions = [p.documentRegion(clipped, of: view)]
+        XCTAssertEqual(split.regions?.first?.margins, .init(top: 0, right: 20, bottom: 0, left: 20))
+        let taken = session.runtime.ownerReports(session: split.encode())
+        XCTAssertFalse(taken.refused, taken.error ?? "")
         // A controller between the window's root and the session view holds it: its view begins the chain
         let child = UIViewController()
         host.addChild(child)
@@ -369,6 +358,19 @@ final class OwnerUpdateIOSTests: XCTestCase {
         // The agent's explicit size at half scale: the same safe area holds twice the document's points
         let scaled = CGRect(x: 0, y: 0, width: 800, height: 1600), safeScaled = scaled.inset(by: UIEdgeInsets(top: 80, left: 24, bottom: 60, right: 16))
         XCTAssertEqual(Presenter.band(document: scaled, safe: safeScaled), .init(top: 80, right: 16, bottom: 60, left: 24))
+    }
+
+    /// The session's margins are the band the page is fitted inside of (LLP 1123 D13): the safe area where the page is
+    /// its safe area, none where the page covers the view, and none at the foot where the keys end the page above the
+    /// home indicator under `resizes-content`, since reach past the page would go under the keys.
+    func testTheSessionsMarginsAreTheBandThePageIsFittedInside() {
+        let whole = CGRect(x: 0, y: 0, width: 400, height: 800), safe = whole.inset(by: UIEdgeInsets(top: 40, left: 12, bottom: 30, right: 8))
+        XCTAssertEqual(Presenter.margins(page: safe, whole: whole, safe: safe, scale: 3), .init(top: 40, right: 8, bottom: 30, left: 12))
+        XCTAssertEqual(Presenter.margins(page: whole, whole: whole, safe: safe, scale: 3), .zero)
+        let keyed = CGRect(x: safe.minX, y: safe.minY, width: safe.width, height: 400 - safe.minY)
+        XCTAssertEqual(Presenter.margins(page: keyed, whole: whole, safe: safe, scale: 3), .init(top: 40, right: 8, bottom: 0, left: 12))
+        let covered = CGRect(x: 0, y: 0, width: 400, height: 400)
+        XCTAssertEqual(Presenter.margins(page: covered, whole: whole, safe: safe, scale: 3), .zero)
     }
 
     func testTheKernelTakesAnEncodedUpdateAndRefusesATruncatedOne() throws {
@@ -666,7 +668,8 @@ final class OwnerUpdateIOSTests: XCTestCase {
         update.relations = [.init(relation: OwnerUpdateIOS.Relation.window, target: .init(id: 7, generation: 1, insets: UIEdgeInsets(top: 8, left: 0, bottom: 0, right: 0),
                                                                                        frame: CGRect(x: 0, y: 0, width: 402, height: 874)))]
         update.margins = .init(root: UIEdgeInsets(top: 9, left: 12, bottom: 11, right: 10), plain: UIEdgeInsets(top: 8, left: 8, bottom: 8, right: 8),
-                               minimum: UIEdgeInsets(top: 0, left: 16, bottom: 0, right: 16), readableWidth: 672)
+                               minimum: UIEdgeInsets(top: 0, left: 16, bottom: 0, right: 16), readableWidth: 672,
+                               corners: .init(size: CGSize(width: 402, height: 874), radii: [62, 62, 55, 8]))
         update.keyboard = .shown(.init(frame: CGRect(x: 0, y: 538, width: 402, height: 336), docked: true))
         update.barRegions = [nil, nil, .init(distance: 24, sides: (16, 8.5)), nil]
         update.chrome = .init(verticalBarEdge: 2, sidebarAvailable: false)
@@ -683,7 +686,7 @@ final class OwnerUpdateIOSTests: XCTestCase {
         u32(0)
         u32(1); u64(5); u64(6); w.append(0); w.append(0); w.append(1 << 2)
         u32(1); w.append(3); u64(7); u64(1); w.append(1); f(8, 0, 0, 0); w.append(1); f(0, 0, 402, 874)
-        w.append(1); f(9, 10, 11, 12); f(8, 8, 8, 8); w.append(1); f(0, 16, 0, 16); w.append(1); f(672)
+        w.append(1); f(9, 10, 11, 12); f(8, 8, 8, 8); w.append(1); f(0, 16, 0, 16); w.append(1); f(672); w.append(1); f(402, 874, 62, 62, 55, 8)
         w.append(2); f(0, 538, 402, 336); w.append(1)
         w.append(0)
         w += [0, 0, 1]; f(24, 16, 8.5); w.append(0)
@@ -733,6 +736,39 @@ final class OwnerUpdateIOSTests: XCTestCase {
         until("the update says the keyboard is dismissed") { OwnerUpdateIOS.sample(controller: route, view: view, session: sessionView).keyboard == .dismissed }
     }
 
+    /// An owner the session's viewport scrolls reads the keyboard where it lies at the page's scroll offset zero, so its
+    /// occupancy does not move with the page (LLP 1123 D3, "The session's allocation"; D7).
+    func testAnOwnerThePageScrollsReadsItsKeyboardAtThePagesStart() throws {
+        guard let scene = hostedWindowScene() else { throw missing("scene", "the software keyboard shows only for a scene window's editor") }
+        let window = UIWindow(windowScene: scene)
+        window.frame = scene.coordinateSpace.bounds
+        let host = UIViewController(), owner = UIViewController()
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        self.window = window
+        let page = Viewport(frame: host.view.bounds)
+        page.contentInsetAdjustmentBehavior = .never
+        page.contentSize = CGSize(width: page.bounds.width, height: 1600)
+        host.view.addSubview(page)
+        host.addChild(owner)
+        owner.view.frame = CGRect(x: 0, y: 0, width: page.bounds.width, height: 1600)
+        page.addSubview(owner.view)
+        owner.didMove(toParent: host)
+        let field = UITextField(frame: CGRect(x: 20, y: 80, width: 180, height: 40))
+        host.view.addSubview(field)
+        KeyboardSampleIOS.install(in: window)
+        XCTAssertTrue(field.becomeFirstResponder())
+        until("the keyboard shows and is sampled") { (KeyboardSampleIOS.existing(in: window)?.sample?.frame.minY ?? .infinity) < window.bounds.maxY - 100 }
+        let keys = { try XCTUnwrap(OwnerUpdateIOS.sample(controller: owner, view: owner.view, session: nil).keyboard.shown).frame }
+        let resting = try keys()
+        XCTAssertEqual(resting.minY, try XCTUnwrap(KeyboardSampleIOS.existing(in: window)?.sample).frame.minY, accuracy: 0.5)
+        for offset in [100.0, 300.0] {
+            page.contentOffset.y = offset
+            XCTAssertEqual(try keys(), resting, "an update at page offset \(offset) reads the keyboard as at offset zero")
+        }
+        field.resignFirstResponder()
+    }
+
     /// A sheet scaled behind the sheet over it reads the window's keyboard converted into its own view, where its own
     /// guide would end short of the keyboard (LLP 1123 D7, measured on the iPhone 18 Pro).
     func testAScaledSheetsKeyboardIsTheWindowsInItsView() throws {
@@ -767,12 +803,11 @@ final class OwnerUpdateIOSTests: XCTestCase {
         XCTAssertEqual(keyboard.frame.height, expected.height, accuracy: 0.5)
     }
 
-    /// LLP 1123 stage 5: under the owner layout, `Presenter.viewport` and `RouteController.contentViewport`
-    /// take their visual-viewport keyboard insets through D14's writer without writing legacy search-key
-    /// safe-area contributions; under legacy layout, both viewports stay unclaimed.
-    func testUnderTheOwnerLayoutImplicitViewportsUseD14WriterAndSkipSearchKeyContributions() throws {
+    /// `Presenter.viewport` and `RouteController.contentViewport` take their visual-viewport keyboard insets through
+    /// D14's writer, and the route writes no search-key safe-area contribution (LLP 1123 D7, D14).
+    func testImplicitViewportsUseD14WriterAndSkipSearchKeyContributions() throws {
         guard hostedWindowScene() != nil else { throw missing("scene", "implicit viewports lay out in a scene window") }
-        let ownerSession = try fixture(ownerLayout: true)
+        let ownerSession = try fixture()
         let ownerPresenter = ownerSession.presenter
         let ownerRoot = try XCTUnwrap(ownerPresenter.root.subviews.first as? NodeView)
         ownerPresenter.apply(wireBatch([["op": "props", "id": Int(ownerRoot.id), "set": ["interactiveWidget": "resizes-visual"]]]))
@@ -789,7 +824,7 @@ final class OwnerUpdateIOSTests: XCTestCase {
         // Session viewport (`Presenter.setKeyboardInset`) when not fixed to a native container mount.
         ownerPresenter.hostDocument(fixed: false)
         ownerPresenter.setKeyboardInset(220)
-        XCTAssertTrue(ownerPresenter.viewport.writtenWhole, "owner layout drives Presenter.viewport via D14's writer")
+        XCTAssertTrue(ownerPresenter.viewport.writtenWhole, "D14's writer drives Presenter.viewport")
         XCTAssertEqual(ownerPresenter.viewport.contentInset.bottom, 220, accuracy: 0.5)
         XCTAssertEqual(ownerPresenter.viewport.verticalScrollIndicatorInsets.bottom, 220, accuracy: 0.5)
         // Pinned reveal room on Presenter.viewport clears cleanly when fixing the document (`amount -> 0`).
@@ -811,8 +846,8 @@ final class OwnerUpdateIOSTests: XCTestCase {
         defer { editor.removeFromSuperview() }
         XCTAssertTrue(editor.becomeFirstResponder())
         ownerPresenter.keyboardTop = topInWindow
-        ownerRoute.fitContentViewport(in: ownerRouteView.bounds, editor: .some(editor))
-        XCTAssertTrue(scroll.writtenWhole, "owner layout drives RouteController.contentViewport via D14's writer")
+        ownerRoute.fitContentViewport(in: ownerRouteView.bounds)
+        XCTAssertTrue(scroll.writtenWhole, "D14's writer drives RouteController.contentViewport")
         XCTAssertEqual(scroll.contentInset.bottom, 240, accuracy: 1.0)
         XCTAssertEqual(scroll.verticalScrollIndicatorInsets.bottom, 240, accuracy: 1.0)
         ownerPresenter.pinnedRoom.grow(scroll, by: 40)
@@ -846,24 +881,24 @@ final class OwnerUpdateIOSTests: XCTestCase {
         XCTAssertTrue(editor.becomeFirstResponder())
         ownerPresenter.keyboardTop = topInWindow
         ownerPresenter.pinnedRoom.grow(contentScroll, by: 32)
-        ownerRoute.fitContentViewport(in: ownerRouteView.bounds, editor: .some(editor))
+        ownerRoute.fitContentViewport(in: ownerRouteView.bounds)
         XCTAssertEqual(contentScroll.contentInset.bottom, 32, accuracy: 0.5,
                        "resizes-content fitContentViewport must not wipe live unclaimed reveal room")
         ownerPresenter.keyboardTop = nil
-        ownerRoute.fitContentViewport(in: ownerRouteView.bounds, editor: .some(editor))
+        ownerRoute.fitContentViewport(in: ownerRouteView.bounds)
         XCTAssertEqual(contentScroll.contentInset.bottom, 0, accuracy: 0.5,
                        "clearing keyboardTop unwinds unclaimed route contentViewport reveal room")
         editor.resignFirstResponder()
         ownerRoute.usesPageViewport = false
         ownerRoute.mount()
 
-        // Under resizes-content with no route-owned editor, owner layout skips legacy `fitSearchKeys`
-        // (no `.keyboardInsets` safe-area contribution written on the route controller).
+        // Under resizes-content with no route-owned editor, no `.keyboardInsets` safe-area contribution is written on
+        // the route controller
         ownerPresenter.keyboardTop = topInWindow
         let keyContrib = ContributionsIOS.Identity(node: ownerRoute.node.id, operation: .keyboardInsets)
-        SafeAreaSteps.stepping { ownerRoute.fitContentViewport(in: ownerRouteView.bounds, editor: .some(nil)) }
+        SafeAreaSteps.stepping { ownerRoute.fitContentViewport(in: ownerRouteView.bounds) }
         XCTAssertEqual(ContributionsIOS.existing(on: ownerRoute)?.effect(of: keyContrib) ?? .zero, .zero,
-                       "owner layout writes no legacy fitSearchKeys safe-area contribution")
+                       "the route writes no search-key safe-area contribution")
         // Presenter.reset() releases any claimed session viewport.
         ownerPresenter.apply(wireBatch([["op": "props", "id": Int(ownerRoot.id), "set": ["interactiveWidget": "resizes-visual"]]]))
         ownerPresenter.hostDocument(fixed: false)
@@ -874,48 +909,10 @@ final class OwnerUpdateIOSTests: XCTestCase {
         #if EXACT_INSPECT
         XCTAssertEqual(ScrollInsetsIOS.foreignWrites, [])
         #endif
-
-        // Clean up first window before booting the legacy fixture.
-        window?.isHidden = true
-        window = nil
-
-        // Legacy layout stays neutral: implicit viewports remain unclaimed and `fitSearchKeys` still writes.
-        let legacySession = try fixture(ownerLayout: false)
-        let legacyPresenter = legacySession.presenter
-        let legacyRoot = try XCTUnwrap(legacyPresenter.root.subviews.first as? NodeView)
-        legacyPresenter.apply(wireBatch([["op": "props", "id": Int(legacyRoot.id), "set": ["interactiveWidget": "resizes-visual"]]]))
-        legacyPresenter.hostDocument(fixed: false)
-        legacyPresenter.setKeyboardInset(180)
-        XCTAssertFalse(legacyPresenter.viewport.writtenWhole, "legacy layout leaves Presenter.viewport unclaimed")
-        XCTAssertEqual(legacyPresenter.viewport.contentInset.bottom, 180, accuracy: 0.5)
-        let (legacyRouteSurface, legacyRouteView) = try firstRoute(legacySession)
-        let legacyRoute = try XCTUnwrap(legacyRouteSurface as? RouteController)
-        legacyRoute.usesPageViewport = true
-        legacyRoute.mount()
-        legacyRouteView.layoutIfNeeded()
-        let legacyScroll = try XCTUnwrap(legacyRoute.contentViewport)
-        let legacyWin = try XCTUnwrap(legacyRouteView.window)
-        let legacyEditor = UITextField(frame: CGRect(x: 10, y: 10, width: 100, height: 30))
-        legacyRouteView.addSubview(legacyEditor)
-        defer { legacyEditor.removeFromSuperview() }
-        XCTAssertTrue(legacyEditor.becomeFirstResponder())
-        legacyPresenter.keyboardTop = legacyRouteView.convert(CGPoint(x: 0, y: legacyRouteView.bounds.maxY - 200), to: legacyWin).y
-        legacyRoute.fitContentViewport(in: legacyRouteView.bounds, editor: .some(legacyEditor))
-        XCTAssertFalse(legacyScroll.writtenWhole, "legacy layout leaves RouteController.contentViewport unclaimed")
-        XCTAssertEqual(legacyScroll.contentInset.bottom, 200, accuracy: 1.0)
-        legacyEditor.resignFirstResponder()
-        legacyRoute.usesPageViewport = false
-        legacyRoute.mount()
-        legacyPresenter.apply(wireBatch([["op": "props", "id": Int(legacyRoot.id), "set": ["interactiveWidget": "resizes-content"]]]))
-        legacyPresenter.keyboardTop = legacyRouteView.convert(CGPoint(x: 0, y: legacyRouteView.bounds.maxY - 240), to: legacyWin).y
-        let legacyContrib = ContributionsIOS.Identity(node: legacyRoute.node.id, operation: .keyboardInsets)
-        SafeAreaSteps.stepping { legacyRoute.fitContentViewport(in: legacyRouteView.bounds, editor: .some(nil)) }
-        XCTAssertGreaterThan(ContributionsIOS.existing(on: legacyRoute)?.effect(of: legacyContrib).bottom ?? 0, 100,
-                             "legacy layout still applies fitSearchKeys so the owner-layout bypass assertion is non-vacuous")
     }
 
-    func testOwnerLayoutTransparentBarLeavesTopUnclearedAndUninsetWhileKeepingBottomBand() throws {
-        let session = try fixturePlan("EXACT_TRANSPARENT_BAR_PLAN", label: "owner-transparent-bar", ownerLayout: true, beforeItsWindow: true)
+    func testATransparentBarLeavesTopUnclearedAndUninsetWhileKeepingBottomBand() throws {
+        let session = try fixturePlan("EXACT_TRANSPARENT_BAR_PLAN", label: "owner-transparent-bar", beforeItsWindow: true)
         let nav = try XCTUnwrap(session.presenter.navigationHost.primaryNavigation)
         let route = try XCTUnwrap(nav.topViewController as? RouteController)
         XCTAssertFalse(nav.isNavigationBarHidden, "the transparent bar still shows")
@@ -960,8 +957,8 @@ final class OwnerUpdateIOSTests: XCTestCase {
         XCTAssertEqual(route.restingIncomingTop?.top, savedResting, "commit:false leaves live restingIncomingTop untouched")
     }
 
-    func testOwnerLayoutLargeTitleScrollOriginAndPullToRefreshStretchFilter() throws {
-        let session = try fixturePlan("EXACT_LARGE_TITLE_PLAN", label: "owner-large-title-refresh", ownerLayout: true)
+    func testLargeTitleScrollOriginAndPullToRefreshStretchFilter() throws {
+        let session = try fixturePlan("EXACT_LARGE_TITLE_PLAN", label: "owner-large-title-refresh")
         let view = try XCTUnwrap(session.view)
         let nav = try XCTUnwrap(session.presenter.navigationHost.primaryNavigation)
         let route = try XCTUnwrap(nav.topViewController as? RouteController)
@@ -1014,8 +1011,8 @@ final class OwnerUpdateIOSTests: XCTestCase {
         XCTAssertEqual(scroll.contentOffset.y + scroll.adjustedContentInset.top, 0, accuracy: 1.0)
     }
 
-    func testOwnerLayoutDepartingAndOrphanedRouteHoldsOwnerSampleUntilGone() throws {
-        let session = try fixturePlan("EXACT_NAVIGATION_BARS_PLAN", label: "owner-departing", ownerLayout: true)
+    func testDepartingAndOrphanedRouteHoldsOwnerSampleUntilGone() throws {
+        let session = try fixturePlan("EXACT_NAVIGATION_BARS_PLAN", label: "owner-departing")
         let nav = try XCTUnwrap(session.presenter.navigationHost.primaryNavigation)
         let host = try XCTUnwrap(window?.rootViewController)
 
@@ -1088,9 +1085,33 @@ final class OwnerUpdateIOSTests: XCTestCase {
                      "once removed from the window, the orphaned route releases its sample")
     }
 
-    func testOwnerLayoutDismissingModalHoldsOwnerSample() throws {
+    /// A take samples each shown route where its walk meets it and holds an offscreen route's last update: what it tells
+    /// is what each route shows, and a take with nothing changed tells nothing.
+    func testATakeTellsEachShownRoutesSampleAndAnOffscreenRoutesLastUpdate() throws {
+        let session = try fixturePlan("EXACT_NAVIGATION_BARS_PLAN", label: "owner-take-walk")
+        let nav = try XCTUnwrap(session.presenter.navigationHost.primaryNavigation)
+        let owners = session.presenter.owners, agent = Agent(session: session)
+        let home = try XCTUnwrap(nav.topViewController as? RouteController)
+        until("home has its owner sample") { owners.toldUpdates[home.node.id] != nil }
+        let homeTold = try XCTUnwrap(owners.toldUpdates[home.node.id])
+        XCTAssertNil(agent.tap(["id": Int(try node(session, "start-open-tall").id)])["error"], "push tall route")
+        until("tall pushed") { nav.viewControllers.count == 2 && nav.transitionCoordinator == nil && !agent.nativeInFlight() }
+        let tall = try XCTUnwrap(nav.topViewController as? RouteController)
+        home.additionalSafeAreaInsets.top += 10
+        tall.additionalSafeAreaInsets.top += 10
+        tall.view.layoutIfNeeded()
+        owners.publish()
+        XCTAssertEqual(owners.toldUpdates[home.node.id], homeTold, "the offscreen route keeps its last update")
+        XCTAssertEqual(owners.toldUpdates[tall.node.id], owners.sampleOwner(controller: tall, view: tall.surface),
+                       "the shown route's update is its sample")
+        let batches = session.appliedBatches
+        owners.publish()
+        XCTAssertEqual(session.appliedBatches, batches, "a take with nothing changed tells nothing")
+    }
+
+    func testDismissingModalHoldsOwnerSample() throws {
         guard hostedWindowScene() != nil else { throw missing("scene", "a sheet is presented from a window a scene holds") }
-        let session = try fixturePlan("EXACT_NAVIGATION_BARS_PLAN", label: "owner-dismissing-modal", ownerLayout: true)
+        let session = try fixturePlan("EXACT_NAVIGATION_BARS_PLAN", label: "owner-dismissing-modal")
         let openSheet = Agent(session: session).tap(["id": Int(try node(session, "start-open-sheet").id)])
         XCTAssertNil(openSheet["error"], "present modal sheet")
         until("modal sheet presented with owner sample") {
@@ -1114,11 +1135,11 @@ final class OwnerUpdateIOSTests: XCTestCase {
         try XCTUnwrap(session.presenter.views.values.first { $0.props["testId"] == testId }, "no \(testId)")
     }
 
-    private func fixturePlan(_ envVar: String, label: String, ownerLayout: Bool, beforeItsWindow: Bool = false) throws -> ExactSession {
+    private func fixturePlan(_ envVar: String, label: String, beforeItsWindow: Bool = false) throws -> ExactSession {
         let env = ProcessInfo.processInfo.environment
         let path = try XCTUnwrap(env[envVar], "build.mjs --test --ios compiles \(envVar)")
         let plan = try Data(contentsOf: URL(fileURLWithPath: path))
-        let session = ExactApp.shared.makeSession(label: label, ownerLayout: ownerLayout)
+        let session = ExactApp.shared.makeSession(label: label)
         sessions.append(session)
         let view = ExactView(session: session)
         sessionView = view
@@ -1149,12 +1170,223 @@ final class OwnerUpdateIOSTests: XCTestCase {
         XCTAssertTrue(done(), what)
     }
 
+    /// Repeated route layouts whose sampled owner state did not change skip full `OwnerBlocks.take`,
+    /// while a real input change (such as `additionalSafeAreaInsets`) still publishes.
+    func testUnchangedRouteLayoutSkipsRedundantOwnerTakeAndInputChangePublishes() throws {
+        let session = try fixture()
+        let (route, view) = try firstRoute(session)
+        let owners = session.presenter.owners
+        until("initial owner sample settled") {
+            owners.told[route.node.id] != nil && owners.toldUpdates[route.node.id] != nil && !Agent(session: session).nativeInFlight()
+        }
+        view.setNeedsLayout()
+        view.layoutIfNeeded()
+        waitForMainQueue()
+        waitForMainQueue()
+
+        let before = owners.testTakeCount
+        for _ in 0..<20 {
+            view.setNeedsLayout()
+            view.layoutIfNeeded()
+        }
+        waitForMainQueue()
+        XCTAssertEqual(owners.testTakeCount, before, "unchanged route layouts must not trigger full OwnerBlocks.take")
+
+        route.additionalSafeAreaInsets.top += 10
+        view.setNeedsLayout()
+        view.layoutIfNeeded()
+        waitForMainQueue()
+        XCTAssertGreaterThan(owners.testTakeCount, before, "changing an owner-sample input must publish")
+    }
+
+    /// Single-owner route publish shares `tell()`'s post-take `syncAfterTake()` tail on the
+    /// unchanged fast path (keeping native views and `webNodes` synced without full takes) and
+    /// falls back to full `publish()` when `ownerWritesDirty` is pending.
+    func testSingleOwnerPublishSyncsEmbeddedSafeAreasAndOwnerWrites() throws {
+        final class ObscureSpy: WebHosting {
+            let inner = NoWebViews()
+            var obscureCalls = 0
+            var session: ExactSession? { get { inner.session } set { inner.session = newValue } }
+            var status: String { inner.status }
+            func create(owner: NodeView) -> ExactWebPlatformView? { nil }
+            func update(_ owner: NodeView) {}
+            func obscure(_ owner: NodeView, top: CGFloat, left: CGFloat, bottom: CGFloat, right: CGFloat, configuration: UInt64?) { obscureCalls += 1 }
+            func reloadDocument(_ owner: NodeView) {}
+            func destroy(id: UInt32) {}
+            func hatched(_ id: UInt32) {}
+            func hasFrame(_ target: String) -> Bool { false }
+            func command(_ name: String, _ args: [Any]) {}
+            func postMessage(_ target: String, _ text: String) {}
+            func endSession() {}
+            func snapshots() -> [UInt32: ExactWebImage] { [:] }
+            func answered(_ reply: [String: Any], request: [String: Any]) -> Bool { false }
+            func tree(_ line: String) -> [String: Any] { inner.tree(line) }
+            func tap(_ owner: NodeView, request values: [String: Any], at: [Double]) -> [String: Any] { inner.tap(owner, request: values, at: at) }
+            func type(_ owner: NodeView, request values: [String: Any]) -> [String: Any] { inner.type(owner, request: values) }
+        }
+        let spy = ObscureSpy()
+        let prevMakeWeb = MediaLink.makeWeb
+        MediaLink.makeWeb = { spy }
+        defer { MediaLink.makeWeb = prevMakeWeb }
+
+        let session = try fixture()
+        let (route, view) = try firstRoute(session)
+        let owners = session.presenter.owners
+        until("initial owner sample settled") {
+            owners.told[route.node.id] != nil && owners.toldUpdates[route.node.id] != nil && !Agent(session: session).nativeInFlight()
+        }
+        view.setNeedsLayout()
+        view.layoutIfNeeded()
+        waitForMainQueue()
+
+        let baseline = owners.testTakeCount
+        let webView = UIView(frame: CGRect(x: 0, y: 0, width: 100, height: 100))
+        view.addSubview(webView)
+        route.node.web = webView
+        defer {
+            route.node.web = nil
+            webView.removeFromSuperview()
+        }
+        XCTAssertTrue(session.presenter.webNodes.contains(route.node.id))
+        let obscureBefore = spy.obscureCalls
+        owners.publish(route: route)
+        XCTAssertEqual(owners.testTakeCount, baseline, "active webNodes must keep single-owner fast path")
+        XCTAssertEqual(spy.obscureCalls, obscureBefore + 1, "single-owner fast path must sync webNodes via syncAfterTake")
+
+        let termsOp = wireBatch([[
+            "op": "nativeTerms",
+            "id": Int(route.node.id),
+            "scrollTerms": [
+                "reach": [0.0, 0.0, 0.0, 0.0],
+                "reserved": [0.0, 0.0, 0.0, 0.0],
+                "keyboard": [0.0, 0.0, 0.0, 0.0],
+                "bandReaches": [false, false, false, false],
+                "container": [false, false, false, false],
+            ],
+        ]]).ops[0]
+        let clearTermsOp = wireBatch([["op": "nativeTerms", "id": Int(route.node.id)]]).ops[0]
+        owners.applied(termsOp)
+        defer { owners.applied(clearTermsOp) }
+        XCTAssertTrue(owners.hasTouchedNativeTerms)
+        owners.publish(route: route)
+        XCTAssertEqual(owners.testTakeCount, baseline, "active nativeTerms must keep single-owner fast path")
+        XCTAssertFalse(owners.hasTouchedNativeTerms, "single-owner fast path must still run syncEmbeddedSafeAreas")
+
+        let writesOp = wireBatch([[
+            "op": "ownerWrites",
+            "id": Int(route.node.id),
+            "additional": [0.0, 0.0, 0.0, 0.0],
+            "padding": [0.0, 0.0, 0.0, 0.0],
+        ]]).ops[0]
+        owners.applied(writesOp)
+        XCTAssertTrue(owners.ownerWritesDirty)
+        owners.publish(route: route)
+        XCTAssertEqual(owners.testTakeCount, baseline + 1, "dirty ownerWrites must fall back to full publish")
+        XCTAssertFalse(owners.ownerWritesDirty, "fallback publish must clear ownerWritesDirty via syncOwnerWrites")
+    }
+
+    /// Non-spatial Core Animation keys on non-NodeView ancestors do not arm `NativeGeometry` on
+    /// `FrameClock`, whereas in-flight spatial animations (`position`, `bounds`, `transform`) do.
+    func testNonSpatialAncestorAnimationDoesNotArmNativeGeometryFrameClock() throws {
+        let session = try fixture()
+        let (_, view) = try firstRoute(session)
+        let presenter = session.presenter
+        until("initial owner sample settled") { !Agent(session: session).nativeInFlight() }
+        let ancestor = try XCTUnwrap(view.superview?.layer)
+        defer {
+            ancestor.removeAllAnimations()
+            presenter.nativeGeometry.changed()
+        }
+
+        let fade = CABasicAnimation(keyPath: "opacity")
+        fade.fromValue = 1.0
+        fade.toValue = 0.8
+        fade.duration = 5.0
+        ancestor.add(fade, forKey: "opacity")
+        presenter.nativeGeometry.changed()
+        waitForMainQueue()
+        waitForMainQueue()
+        waitForMainQueue()
+        XCTAssertFalse(FrameClock.shared.wants(presenter.nativeGeometry),
+                       "non-spatial ancestor animation must not arm NativeGeometry on FrameClock")
+        ancestor.removeAnimation(forKey: "opacity")
+
+        let slide = CABasicAnimation(keyPath: "position.y")
+        slide.fromValue = ancestor.position.y
+        slide.toValue = ancestor.position.y + 40
+        slide.duration = 5.0
+        ancestor.add(slide, forKey: "position.y")
+        presenter.nativeGeometry.changed()
+        until("in-flight spatial animation arms NativeGeometry on FrameClock") {
+            FrameClock.shared.wants(presenter.nativeGeometry)
+        }
+    }
+
+    /// `endViewChange()` publishes only when a `publish()` call was held while `viewChanges > 0`.
+    func testEndViewChangePublishesOnlyWhenPublishWasHeld() throws {
+        let session = try fixture()
+        let (route, _) = try firstRoute(session)
+        let owners = session.presenter.owners
+        until("initial owner sample settled") {
+            owners.told[route.node.id] != nil && !Agent(session: session).nativeInFlight()
+        }
+
+        let before = owners.testTakeCount
+        owners.beginViewChange()
+        owners.endViewChange()
+        XCTAssertEqual(owners.testTakeCount, before, "endViewChange without a held publish must not run OwnerBlocks.take")
+
+        owners.beginViewChange()
+        owners.beginViewChange()
+        owners.publish()
+        XCTAssertEqual(owners.testTakeCount, before, "publish while viewChanges > 0 is held")
+        owners.endViewChange()
+        XCTAssertEqual(owners.testTakeCount, before, "inner endViewChange keeps publish held until outermost ends")
+        owners.endViewChange()
+        XCTAssertEqual(owners.testTakeCount, before + 1, "outermost endViewChange flushes a held publish once")
+    }
+
+    /// Ending editing when only `holdsEditor` changes (keyboard guide overlap stays 0) publishes
+    /// `holdsEditor == false` synchronously in the current layout pass.
+    func testEndEditingChangingOnlyHoldsEditorPublishesInCurrentLayoutPass() throws {
+        guard hostedWindowScene() != nil else { throw missing("scene", "first responder tracking requires a hosted window scene") }
+        let session = try fixture()
+        let (route, routeView) = try firstRoute(session)
+        let exactView = try XCTUnwrap(session.view)
+        let owners = session.presenter.owners
+        until("initial owner sample settled") {
+            owners.told[route.node.id] != nil && owners.toldUpdates[route.node.id] != nil && !Agent(session: session).nativeInFlight()
+        }
+
+        let field = UITextField(frame: CGRect(x: 10, y: 10, width: 200, height: 34))
+        field.inputView = UIView()
+        routeView.addSubview(field)
+        defer { field.removeFromSuperview() }
+
+        XCTAssertTrue(field.becomeFirstResponder())
+        XCTAssertTrue(session.presenter.ownsKeyboard(in: routeView), "route must own keyboard when field is first responder")
+        exactView.layoutIfNeeded()
+        XCTAssertEqual(owners.toldUpdates[route.node.id]?.holdsEditor, true,
+                       "focusing an editor in the route must publish holdsEditor == true in the current layout pass")
+
+        // Ensure snapshot is settled with holdsEditor == true and guide overlap == 0.
+        exactView.layoutIfNeeded()
+
+        // Resign first responder: textDidEndEditingNotification marks ExactView needing layout
+        // in the current pass, and layoutIfNeeded() must publish holdsEditor == false synchronously
+        // without deferring to the next main-queue turn.
+        XCTAssertTrue(field.resignFirstResponder())
+        exactView.layoutIfNeeded()
+        XCTAssertEqual(owners.toldUpdates[route.node.id]?.holdsEditor, false,
+                       "ending editing must publish holdsEditor == false in the current layout pass")
+    }
+
     /// The native fixture booted in a window of the test host's scene, 402 by 874.
-    private func fixture(ownerLayout: Bool = false, sends: Bool = true) throws -> ExactSession {
+    func fixture(sends: Bool = true) throws -> ExactSession {
         let env = ProcessInfo.processInfo.environment
         let path = try XCTUnwrap(env["EXACT_FIXTURE_PLAN"], "build.mjs --test --ios compiles EXACT_FIXTURE_PLAN")
         let plan = try Data(contentsOf: URL(fileURLWithPath: path))
-        let session = ExactApp.shared.makeSession(label: "owner-update", ownerLayout: ownerLayout)
+        let session = ExactApp.shared.makeSession(label: "owner-update")
         if !sends { session.presenter.owners.samplesOwners = false }
         sessions.append(session)
         let view = ExactView(session: session)
@@ -1179,10 +1411,9 @@ final class OwnerUpdateIOSTests: XCTestCase {
     }
 
     /// The first route shown in a window, as its controller and its view.
-    private func firstRoute(_ session: ExactSession) throws -> (any RouteSurface & UIViewController, UIView) {
+    func firstRoute(_ session: ExactSession) throws -> (any RouteSurface & UIViewController, UIView) {
         let routes = session.presenter.navigation.routeSurfaces.values
-        let shown = routes.compactMap { $0 as? any RouteSurface & UIViewController }
-            .first { $0.surface.window != nil }
+        let shown = routes.first { $0.surface.window != nil }
         let route = try XCTUnwrap(shown, "the fixture shows a route")
         return (route, route.surface)
     }

@@ -9,14 +9,14 @@
 
 use super::stage::Item;
 use super::{
-    bbox, effective_overflow, field, fixed, grid, intersect, paints, space, PaintOffset, Painter,
+    bbox, effective_overflow, field, fixed, grid, intersect, space, PaintOffset, Painter,
     Presented, Rect4, Shape,
 };
 use crate::image::order::score_rect;
 use exact_kernel::clip::ClipPath;
 use exact_kernel::{
-    BackfaceVisibility, Dimension, Display, Kernel, NodeKey, NodeRef, NodeType, Overflow,
-    PositionType, PropId, ViewId,
+    BackfaceVisibility, Display, Kernel, NodeKey, NodeRef, NodeType, Overflow, PositionType,
+    PropId, ViewId,
 };
 use std::collections::BTreeMap;
 use tiny_skia::Transform;
@@ -43,15 +43,15 @@ pub(crate) struct VisiblePicture {
     pub on_screen: bool,
     pub rank: u32,
     pub zoom: f32,
-    pub decoding_sync: bool,
-    pub depends_on_natural_size: bool,
+    /// Axis-aligned and unscaled by the transforms above it: its box is
+    /// where the picture's pixels are drawn.
+    pub on_pixel_grid: bool,
 }
 
-/// Output of the read-only geometry walk, including wall-clock duration for §4.
+/// Output of the read-only geometry walk.
 #[derive(Debug, Default)]
 pub(crate) struct RevealWalk {
     pub pictures: Vec<VisiblePicture>,
-    pub walk_us: f64,
 }
 
 struct State<'a, 'b> {
@@ -67,14 +67,10 @@ struct State<'a, 'b> {
 }
 
 /// Walk the settled kernel tree read-only and return all non-symbol picture
-/// nodes with their viewport geometry, clip, visibility, and `decoding="sync"`.
+/// nodes with their viewport geometry, clip and visibility.
 pub(crate) fn walk(painter: &Painter, scene: &RevealScene<'_>) -> RevealWalk {
-    let started = std::time::Instant::now();
     if !scene.kernel.has_type(NodeType::Image) && !scene.kernel.has_type(NodeType::Video) {
-        return RevealWalk {
-            pictures: Vec::new(),
-            walk_us: started.elapsed().as_secs_f64() * 1e6,
-        };
+        return RevealWalk::default();
     }
     let grid = painter.pixel_grid.then_some(painter.scale);
     let mut state = State {
@@ -100,7 +96,6 @@ pub(crate) fn walk(painter: &Painter, scene: &RevealScene<'_>) -> RevealWalk {
     state.walk_alerts();
     RevealWalk {
         pictures: state.pictures,
-        walk_us: started.elapsed().as_secs_f64() * 1e6,
     }
 }
 
@@ -204,11 +199,7 @@ impl State<'_, '_> {
                     );
                     let list_clip =
                         Some(clip.map_or(bbox(ts, list), |c| intersect(c, bbox(ts, list))));
-                    let at = if s.list_block {
-                        (-f64::from(list.0), -f64::from(list.1))
-                    } else {
-                        offset
-                    };
+                    let at = (-f64::from(list.0), -f64::from(list.1));
                     self.walk_node_at(id, ts, at, list_clip, zoom);
                     if let Some(placeholder) = s.placeholder {
                         let pane_clip =
@@ -297,14 +288,14 @@ impl State<'_, '_> {
         // 3D spatial island: project its bounding box through the plane homography.
         if !flat && (p.rotate_axis.is_3d() || node.style.translate_z != 0.0) {
             let (x, y, w, h) = grid::paint_rect(node.frame, offset);
-            if w <= 0.0 || h <= 0.0 {
+            if w <= 0.0 || h <= 0.0 || p.is_singular() {
                 return;
             }
             let parent = self.painter.split_parent(self.scene.kernel, &node);
             let m = space::spatial_matrix(parent, &node, &p, (x, y, w, h), offset);
-            let facing = m[2][2] * if m[3][3] < 0.0 { -1.0 } else { 1.0 };
-            let turned = (m[0][0] * m[1][1] - m[0][1] * m[1][0]) * m[3][3] < 0.0 || facing < 0.0;
-            if turned && node.style.backface_visibility == BackfaceVisibility::Hidden {
+            if node.style.backface_visibility == BackfaceVisibility::Hidden
+                && space::is_backface(ts, &m)
+            {
                 return;
             }
             let own = crate::placement::compose(space::plane(&m), ts, 0.0, 0.0);
@@ -325,33 +316,36 @@ impl State<'_, '_> {
                     score_rect(pic.rect, pic.clip, self.scene.viewport, (0.0, 0.0));
                 pic.on_screen = on_screen;
                 pic.rank = rank;
+                pic.on_pixel_grid = false;
             }
             return;
         }
 
         let transformed = grid::leaves_grid(&node, &p);
         let rect = self.node_rect(&node, offset, &p);
-        let (x, y, w, h) = rect;
         let surface = p.surface(rect);
-        let origin = node.style.transform_origin.resolve(w, h);
         let ts = if p.moves() && !flat {
-            ts.pre_concat(p.transform((x, y, w, h), origin))
+            ts.pre_concat(p.node_transform(&node, rect))
         } else {
             ts
         };
+        if !flat && (p.is_singular() || space::is_singular_affine(ts)) {
+            return;
+        }
 
         // CSS clip-path: a clip that draws no area hides the whole box.
         let (_, _, sw, sh) = surface;
         let css = match (self.scene.clips)(node.id) {
-            Some(moving) => std::borrow::Cow::Owned(moving),
+            Some(moving) => std::borrow::Cow::Owned(moving.resolved(sw, sh).into_owned()),
             None => node.style.rare.clip_path.resolved(sw, sh),
         };
         if css.draws_nothing() {
             return;
         }
 
-        let paints_self = paints(self.scene.kernel, id, None);
-        if paints_self {
+        if matches!(node.node_type, NodeType::Image | NodeType::Video)
+            && super::visibility::paints_with(self.scene.kernel, self.scene.presented, id, None)
+        {
             self.record_if_picture(&node, rect, ts, clip_rect, zoom);
         }
 
@@ -554,7 +548,9 @@ impl State<'_, '_> {
                 .props
                 .str(PropId::ImageSource)
                 .is_some_and(crate::image::is_symbol),
-            NodeType::Video => node.props.str(PropId::Poster).is_some(),
+            NodeType::Video => {
+                node.props.str(PropId::Poster).is_some() && !self.painter.poster_hidden(node)
+            }
             _ => false,
         };
         if !is_picture {
@@ -562,9 +558,6 @@ impl State<'_, '_> {
         }
         let world_rect = bbox(ts, rect);
         let (on_screen, rank) = score_rect(world_rect, clip, self.scene.viewport, (0.0, 0.0));
-        let decoding_sync =
-            node.node_type == NodeType::Image && node.props.str(PropId::Decoding) == Some("sync");
-        let depends_on_natural_size = depends_on_natural_size(node);
         self.pictures.push(VisiblePicture {
             id: node.id,
             rect: world_rect,
@@ -572,21 +565,9 @@ impl State<'_, '_> {
             on_screen,
             rank,
             zoom,
-            decoding_sync,
-            depends_on_natural_size,
+            on_pixel_grid: !grid::changes_axes(ts),
         });
     }
-}
-
-/// Whether an unread-header image's box depends on its natural size (LLP 1145 D6).
-fn depends_on_natural_size(node: &NodeRef<'_>) -> bool {
-    if node.frame.width <= 0.0 || node.frame.height <= 0.0 {
-        return true;
-    }
-    let has_w = !matches!(node.style.width, Dimension::Auto) || node.style.flex_grow > 0.0;
-    let has_h = !matches!(node.style.height, Dimension::Auto) || node.style.flex_grow > 0.0;
-    let has_ar = node.style.rare.aspect_ratio.preferred().is_some();
-    !((has_w && has_h) || (has_ar && (has_w || has_h)))
 }
 
 fn project_rect(m: &[f32; 9], (x, y, w, h): Rect4) -> Rect4 {

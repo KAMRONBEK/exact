@@ -14,7 +14,7 @@ import UIKit
 import AppKit
 #endif
 
-package enum ScrollAnchoring {
+enum ScrollAnchoring {
     /// The spec's candidate examination (Chromium's `ScrollAnchor::Examine`).
     enum Verdict: Equatable { case skip, select, descend }
 
@@ -56,48 +56,16 @@ package enum ScrollAnchoring {
         "transform", "translate", "translate_percent", "translate_z", "rotate", "scale",
     ]
 
-    /// Paint-only style rows whose value change (with `"written"` unchanged) cannot move a box or alter bottom-edge eligibility.
-    static let paintOnlyStyleKeys: Set<String> = [
-        "background_color", "text_color", "tint_color", "accent_color", "caret_color", "placeholder_color", "backdrop_color",
-        "border_color_top", "border_color_right", "border_color_bottom", "border_color_left", "box_shadow", "opacity",
-        "border_radius_top_left", "border_radius_top_right", "border_radius_bottom_right", "border_radius_bottom_left",
-        "text_decoration_color", "text_decoration_line", "text_decoration_style", "text_decoration_thickness",
-        "text_underline_offset", "fill", "stroke", "fill_opacity", "stroke_opacity", "stop_color", "stop_opacity", "press_color",
-    ]
-
-    static func isPaintOnlyStyle(from old: NodeStyle, to new: NodeStyle) -> Bool {
-        func onlyPaint(_ a: NodeStyle, _ b: NodeStyle, allowSystem: Bool) -> Bool {
-            func ok(_ key: String) -> Bool {
-                guard a[key] != b[key] else { return true }
-                if allowSystem, key == "system_colors" {
-                    let map = { (v: BatchValue?) -> NodeStyle in if case .object(let m)? = v { return m }; return [:] }
-                    return onlyPaint(map(a[key]), map(b[key]), allowSystem: false)
-                }
-                return paintOnlyStyleKeys.contains(key)
-            }
-            return a.keys.allSatisfy(ok) && b.keys.allSatisfy(ok)
-        }
-        return onlyPaint(old, new, allowSystem: true)
-    }
-
     /// What a batch's style ops changed that suppresses anchoring.
-    package struct Changes {
+    struct Changes {
         /// Boxes whose layout properties changed.
         var layout: Set<UInt32> = []
         /// Boxes that became, or stopped being, out of flow. The spec suppresses
         /// for one anywhere in the scroller (§2.4, "becomes or stops being
         /// absolutely positioned"), not only on the anchor's chain.
         var positioned: Set<UInt32> = []
-        /// Nodes whose `.style` ops in this batch were strictly paint-only, vs any non-paint style change.
-        var paintOnlyStyle: Set<UInt32> = [], nonPaintStyle: Set<UInt32> = []
-        #if os(iOS) || os(tvOS)
-        /// Pre-presentation foot state for views whose transform `.present` ops ran in this batch.
-        package var footBefore: [UInt32: NodeView.FootState] = [:]
-        #endif
-        package func isPaintOnlyStyle(_ id: UInt32) -> Bool { paintOnlyStyle.contains(id) && !nonPaintStyle.contains(id) }
         mutating func note(_ id: UInt32, from old: NodeStyle, to new: NodeStyle, popover: Bool) {
             if ScrollAnchoring.layoutKeys.contains(where: { old[$0] != new[$0] }) { layout.insert(id) }
-            if ScrollAnchoring.isPaintOnlyStyle(from: old, to: new) { paintOnlyStyle.insert(id) } else { nonPaintStyle.insert(id) }
             // Out of flow is absolute or fixed (Chromium's `IsOutOfFlowPositioned`).
             let outOfFlow = { (s: NodeStyle) in ["absolute", "fixed"].contains(NodeView.layoutPosition(s, popover: popover)) }
             if outOfFlow(old) != outOfFlow(new) { positioned.insert(id) }
@@ -108,13 +76,7 @@ package enum ScrollAnchoring {
             let outOfFlow = { (popover: Bool) in ["absolute", "fixed"].contains(NodeView.layoutPosition(view.style, popover: popover)) }
             if outOfFlow(old) != outOfFlow(new) { positioned.insert(view.id) }
         }
-        mutating func reset() {
-            layout.removeAll(keepingCapacity: true); positioned.removeAll(keepingCapacity: true)
-            paintOnlyStyle.removeAll(keepingCapacity: true); nonPaintStyle.removeAll(keepingCapacity: true)
-            #if os(iOS) || os(tvOS)
-            footBefore.removeAll(keepingCapacity: true)
-            #endif
-        }
+        mutating func reset() { layout.removeAll(keepingCapacity: true); positioned.removeAll(keepingCapacity: true) }
     }
 
     /// Excluded subtrees (spec §2.3): `display: none`, a fixed or sticky box,
@@ -149,7 +111,7 @@ package enum ScrollAnchoring {
         // longer the presenter's: the DOM has removed it, so it is no candidate.
         let live = { (n: NodeView) in scroller.presenter?.views[n.id] === n }
         let roots = NodeView.committed(space.subviews)
-        let rect = { (n: NodeView) in n.convert(n.bounds, to: space) }
+        let rect = { (n: NodeView) in n.convert(n.laidOutBox, to: space) }
         let children = { (node: NodeView) -> [NodeView] in
             #if os(iOS) || os(tvOS)
             let scrolls = node.scrollView != nil
@@ -205,6 +167,6 @@ package enum ScrollAnchoring {
         // A box that became or stopped being absolutely positioned anywhere in
         // the scroller suppresses too.
         for id in changes.positioned where scroller.presenter?.views[id]?.isDescendant(of: space) == true { return nil }
-        return node.convert(node.bounds, to: space).minY - anchor.y
+        return node.convert(node.laidOutBox, to: space).minY - anchor.y
     }
 }

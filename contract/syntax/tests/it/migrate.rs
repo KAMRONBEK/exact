@@ -140,3 +140,54 @@ fn press_migration_keeps_indentation_positionals_and_line_endings() {
         assert_eq!(migrate(&after).unwrap(), after);
     }
 }
+
+#[test]
+fn safe_area_migration_writes_each_retired_form_as_its_replacement() {
+    let before = r#"style Inset
+  padding-left="max(env(-exact-layout-margins-inset-left), 16px)"
+component App
+  view
+    column navigationKey="home" -exact-safe-area="left right" -exact-scroll-edge-effect="soft"
+      column -exact-safe-area="none" -exact-scroll-edge-effect="none"
+        text "env(-exact-layout-margins-inset-left) stays in text"
+      column -exact-safe-area="auto" -exact-scroll-edge-effect="automatic" padding-top="env(-exact-readable-content-inset-top, 8px)"
+"#;
+    let after = migrate(before).unwrap();
+    for written in [
+        r#"padding-left="max(var(--exact-layout-margins-inset-left), 16px)""#,
+        r#"-exact-safe-area-ignore="container left right" -exact-scroll-edge-effect-style="top right bottom left soft""#,
+        r#"-exact-safe-area-ignore="container" -exact-scroll-edge-effect-hidden="top right bottom left""#,
+        r#"text "env(-exact-layout-margins-inset-left) stays in text""#,
+        r#"padding-top="var(--exact-readable-content-inset-top, 8px)""#,
+    ] {
+        assert!(after.contains(written), "{written} in\n{after}");
+    }
+    assert!(
+        !after.contains("-exact-safe-area=") && !after.contains("-exact-scroll-edge-effect="),
+        "{after}"
+    );
+    assert_eq!(migrate(&after).unwrap(), after);
+}
+
+#[test]
+fn safe_area_migration_removes_a_default_with_the_blanks_around_it() {
+    for (before, written) in [
+        ("    column -exact-safe-area=\"auto\" padding=\"8\"\n", "    column padding=\"8\"\n"),
+        ("    column padding=\"8\" -exact-safe-area=\"auto\" -exact-scroll-edge-effect=\"automatic\"\n", "    column padding=\"8\"\n"),
+        ("    column\n        -exact-safe-area=\"auto\"\n        padding=\"8\"\n", "    column\n        padding=\"8\"\n"),
+        ("    column\n        -exact-safe-area=\"auto\" -exact-scroll-edge-effect=\"automatic\" padding=\"8\"\n", "    column\n        padding=\"8\"\n"),
+    ] {
+        let after = migrate(&format!("component App\n  view\n{before}")).unwrap();
+        assert_eq!(after, format!("component App\n  view\n{written}"));
+    }
+}
+
+#[test]
+fn safe_area_migration_refuses_a_value_it_cannot_read() {
+    for before in [
+        "component App\n  state on = true\n  view\n    column -exact-safe-area=(on ? \"none\" : \"auto\")\n",
+        "component App\n  view\n    column -exact-scroll-edge-effect=\"top soft\"\n",
+    ] {
+        assert!(migrate(before).is_err(), "{before}");
+    }
+}

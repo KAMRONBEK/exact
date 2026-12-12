@@ -21,6 +21,7 @@ const MODULES = {
     'host/web/wasm/flow.js',
     'host/web/wasm/input.js',
     'host/web/wasm/views.js',
+    'host/web/dom-intrinsics.js',
     'host/web/drag-input.js',
     'host/web/symbol-geometry.js',
     'host/web/engagement.js',
@@ -34,6 +35,7 @@ const MODULES = {
     'host/web/navigation/facts.js',
     'host/web/navigation/focus.js',
     'host/web/navigation/grant-origins.js',
+    'host/web/navigation/history.js',
     'host/web/navigation/history-replace.js',
     'host/web/navigation/inputs.js',
     'host/web/navigation/layers.js',
@@ -49,24 +51,26 @@ const MODULES = {
     'host/web/navigation/scroll.js',
     'host/web/navigation/selection.js',
     'host/web/navigation/sheet-stack.js',
+    'host/web/navigation/split.js',
     'host/web/navigation/split-motion.js',
     'host/web/navigation/store.js',
     'host/web/navigation/symbol.js',
     'host/web/navigation/tab-bar.js',
     'host/web/navigation/type.js',
     'host/web/navigation/urls.js',
+    'host/web/navigation/watch.js',
     'host/web/grant-admission.js',
   ],
 };
 const ALLOWED = new Set([...Object.keys(MODULES), ...Object.values(MODULES).flat()]);
 // A served document may run exactly one inline script before its glue: the
 // host's capture script (LLP 1048.000 D6, 1048.001 D5; Charlie, 2026-09-23),
-// which records taps, once the page has painted starts an idle page's wasm
-// download, stops it when a link leaves, marks the page with its primary pointer
-// and restores the saved scheme; it holds no app logic. Pinned by hash and
-// byte-capped; changing it means changing this hash, in review.
+// which records taps, refreshes fragment and query links before adoption
+// (LLP 1007 §4), starts an idle page's wasm download after paint, and stops it
+// when a link leaves. It marks the primary pointer and restores the saved scheme.
+// Pinned by hash and byte-capped; changing it means changing this hash, in review.
 const CAPTURE = { path: 'host/web/capture.js', maxBytes: 1536,
-  sha256: '44f1894071261e2f15218b1f7591939a3d91f79e281c233ead39beb04ea3ddd9' };
+  sha256: '60197945203022a66136f163a85de90c63c88414202951b19057d03813015b42' };
 const ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)));
 const rootPath = path => relative(ROOT, path).replaceAll('\\', '/');
 

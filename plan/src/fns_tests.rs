@@ -193,11 +193,22 @@ fn wire_code_pool_limit_refuses_oversized_pool_on_validate() {
     oversized.code = std::borrow::Cow::Owned(pool);
     assert_eq!(
         oversized.validate(),
-        Err(PlanError::BadCount(MAX_COUNT as u32 + 1))
+        Err(PlanError::BadCount {
+            table: "code",
+            count: MAX_COUNT + 1,
+        })
+    );
+    let err = PlanBuilder::from_plan(oversized).finish().unwrap_err();
+    assert_eq!(
+        err,
+        PlanError::BadCount {
+            table: "code",
+            count: MAX_COUNT + 1,
+        }
     );
     assert_eq!(
-        PlanBuilder::from_plan(oversized).finish(),
-        Err(PlanError::BadCount(MAX_COUNT as u32 + 1))
+        err.to_string(),
+        "the plan's code pool comes to 67,108,865 bytes, over the plan format's limit of 67,108,864 bytes (MAX_COUNT)"
     );
 }
 
@@ -295,6 +306,63 @@ fn structure_distinguishes_overlapping_str_inside_number_operand() {
         blue.structure(),
         "changing a live string derive inside a Number operand must change structure()"
     );
+}
+
+#[test]
+fn structure_keeps_overlapping_str_that_shares_a_theme_value() {
+    // Regression for misaligned overlapping Code ranges when the hidden Str
+    // operand also supplies a theme value: the linear pool scan skips the
+    // embedded Str, so structure() must scan the misaligned Code range too.
+    let build = |text: &str, paper: &str, via_fn: bool| -> Plan {
+        let mut b = PlanBuilder::new(0, 0);
+        let num_ty = b.primitive(TypeKind::Number);
+        let str_ty = b.primitive(TypeKind::String);
+        let word = b.str(text);
+        b.theme_entry("ink", "", text);
+        b.theme_entry("paper", "", paper);
+        let mut payload = [0u8; 8];
+        payload[0] = Opcode::Str as u8;
+        payload[1..5].copy_from_slice(&word.0.to_le_bytes());
+        payload[5] = Opcode::Return as u8;
+        let mut num_asm = Asm::new();
+        num_asm.number(f64::from_le_bytes(payload));
+        let lit_code = b.code(num_asm);
+        b.derive("num", num_ty, lit_code);
+        let hidden = crate::Code {
+            offset: lit_code.offset + 1,
+            len: 6,
+        };
+        if via_fn {
+            let mut stub = Asm::new();
+            stub.number(0.0);
+            let fn_id = b.fn_row(0, true, &stub.finish());
+            let mut call_asm = Asm::new();
+            call_asm.call_fn(fn_id, 0);
+            let call_code = b.code(call_asm);
+            b.derive("word", str_ty, call_code);
+            let mut plan = b.finish().unwrap();
+            plan.fns[0].body = hidden;
+            Plan::decode(&plan.encode()).unwrap()
+        } else {
+            b.derive("word", str_ty, lit_code);
+            let mut plan = b.finish().unwrap();
+            plan.derives[1].body = hidden;
+            Plan::decode(&plan.encode()).unwrap()
+        }
+    };
+
+    for via_fn in [false, true] {
+        assert_ne!(
+            build("red", "#ffffff", via_fn).structure(),
+            build("blue", "#ffffff", via_fn).structure(),
+            "hidden Str sharing a theme value must distinguish structure() (via_fn={via_fn})",
+        );
+        assert_eq!(
+            build("red", "#ffffff", via_fn).structure(),
+            build("red", "#eeeeee", via_fn).structure(),
+            "unrelated theme edit still keeps equal structure() (via_fn={via_fn})",
+        );
+    }
 }
 
 #[test]

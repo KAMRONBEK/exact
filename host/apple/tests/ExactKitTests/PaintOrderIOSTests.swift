@@ -188,65 +188,6 @@ final class PaintOrderIOSTests: XCTestCase {
         XCTAssertEqual(order(), [above, panel, carrier, navigation, before, bar])
     }
 
-    /// LLP 1131 D3: a control bar goes over its sibling that holds its scroller as that sibling is placed:
-    /// beside the routes, both at the navigation rank, the later sibling's place is above its rank's, and the
-    /// bar goes over it there and takes the touch first.
-    func testAControlBarGoesOverItsSiblingAsTheSiblingIsPlaced() throws {
-        let p = fixture()
-        let mount = try XCTUnwrap(p.views[1]).container
-        let bar = try XCTUnwrap(p.views[2]), column = try XCTUnwrap(p.views[3])
-        for view in [bar, column] {
-            view.setRank(1)
-            view.navigationPaint = .besideRoutes
-        }
-        PaintOrder.changed(mount)
-        XCTAssertEqual(bar.paintZPosition, column.paintZPosition, accuracy: 1e-9, "beside the routes, equals share a place")
-        bar.bandOver = column
-        PaintOrder.changed(mount)
-        XCTAssertGreaterThan(bar.paintZPosition, column.paintZPosition, "the bar goes over its sibling's place")
-        XCTAssertTrue(NodeView.hitOrder(mount.subviews).first { $0 === bar || $0 === column } === bar, "and takes the touch first")
-        // What painted over the sibling stays over the bar: its equal after it in the tree, and a rank above
-        let later = try XCTUnwrap(p.views[4]), above = try XCTUnwrap(p.views[5])
-        later.setRank(1)
-        later.navigationPaint = .besideRoutes
-        above.setRank(2)
-        PaintOrder.changed(mount)
-        XCTAssertGreaterThan(bar.paintZPosition, column.paintZPosition)
-        XCTAssertGreaterThan(later.paintZPosition, bar.paintZPosition, "the sibling's later equal stays over the bar")
-        XCTAssertGreaterThan(above.paintZPosition, later.paintZPosition, "and a rank above stays over both")
-    }
-
-    /// LLP 1131 D3: bars lifted over one sibling share a place, so the later takes the touch first, as in tree
-    /// order; a bar after its sibling at the sibling's place is over it already and keeps its tree order over
-    /// them; and a bar ranked under the origin is lifted to under it, where native layers stay.
-    func testBarsOverOneSiblingShareAPlaceUnderTheOrigin() throws {
-        let p = fixture()
-        let mount = try XCTUnwrap(p.views[1]).container
-        let first = try XCTUnwrap(p.views[2]), second = try XCTUnwrap(p.views[3]), column = try XCTUnwrap(p.views[4])
-        for view in [first, second, column] { view.setRank(1) }
-        first.bandOver = column
-        second.bandOver = column
-        PaintOrder.changed(mount)
-        XCTAssertEqual(first.paintZPosition, second.paintZPosition, accuracy: 1e-9, "one place")
-        XCTAssertGreaterThan(first.paintZPosition, column.paintZPosition)
-        XCTAssertTrue(NodeView.hitOrder(mount.subviews).first { $0 === first || $0 === second } === second,
-                      "the later bar takes the touch first, as in tree order")
-        let foot = try XCTUnwrap(p.views[5])
-        foot.setRank(1)
-        foot.bandOver = column
-        PaintOrder.changed(mount)
-        XCTAssertGreaterThan(foot.paintZPosition, second.paintZPosition, "a bar after its sibling stays over the bars before it")
-        foot.bandOver = nil
-        // No child at the origin now: the bar and its sibling under it, the others over it
-        second.bandOver = nil
-        first.setRank(-2)
-        column.setRank(-2)
-        try XCTUnwrap(p.views[5]).setRank(1)
-        PaintOrder.changed(mount)
-        XCTAssertGreaterThan(first.paintZPosition, column.paintZPosition)
-        XCTAssertLessThan(first.paintZPosition, 0, "under the origin, where native layers stay")
-    }
-
     /// A long-pressed row's context menu: UIKit hides the row and adds its
     /// highlight to the route's mount (`LiftTarget.container`) after the route,
     /// at depth 0, under the positioned route's ½. It goes to the route's depth,
@@ -496,7 +437,7 @@ final class PaintOrderIOSTests: XCTestCase {
             alone.setRank(0)
             alone.setRank(1)
             XCTAssertEqual(alone.paintZPosition, 0)
-            let layer = CALayer()
+            let layer = asLeaf ? FlatLeafLayer() : CALayer()
             layer.frame = CGRect(x: 0, y: 0, width: 100, height: 100)
             layer.backgroundColor = UIColor.blue.cgColor
             if asLeaf { layer.flatHit = FlatHit(owner: root, frames: [layer.frame]) }
@@ -539,6 +480,8 @@ final class PaintOrderIOSTests: XCTestCase {
         let bytes = try XCTUnwrap(bitmap.bytes).assumingMemoryBound(to: UInt8.self)
         XCTAssertEqual(colour(Array(UnsafeBufferPointer(start: bytes + (25 * 100 + 50) * 4, count: 4))), "red",
                        "the capture paints the ranked child over the leaf")
+        XCTAssertEqual(colour(Array(UnsafeBufferPointer(start: bytes + (75 * 100 + 50) * 4, count: 4))), "blue",
+                       "and the leaf where the child is not")
     }
     #endif
 }

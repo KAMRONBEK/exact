@@ -156,8 +156,11 @@ fn env_with<'a>(plan: &'a Plan, slots: &'a [Value], strings: &'a crate::vm::Stri
         strings,
         slots,
         router: None,
+        traversal: None,
         lists: Some(&crate::instance::LISTS),
         format: None,
+        #[cfg(not(target_arch = "wasm32"))]
+        fold_accents: None,
         geometry: None,
         derives: &[],
         resources: (&[]).into(),
@@ -172,6 +175,7 @@ fn env_with<'a>(plan: &'a Plan, slots: &'a [Value], strings: &'a crate::vm::Stri
         failed_mutations: &[],
         store_dependent_derives: &[],
         store_dependent_resources: (&[]).into(),
+        child_derives: None,
     }
 }
 fn values(n: usize) -> Value {

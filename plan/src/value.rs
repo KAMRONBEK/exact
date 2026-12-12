@@ -427,7 +427,7 @@ impl Value {
             }
             1 => Value::Bool(r.u8()? != 0),
             2 => {
-                let s = r.str()?;
+                let s = r.str_for("value_string")?;
                 pool.unique = s.len() > Strings::SHORT;
                 return Ok(match InlineStr::new(s) {
                     Some(inline) => Value::InlineStr(inline),
@@ -442,7 +442,7 @@ impl Value {
                 return Ok(Value::Option(Some(inner)));
             }
             tag @ (6 | 7) => {
-                let n = r.count()?;
+                let n = r.count_for("value_items")?;
                 // The items gather on the pool's stack, then move into
                 // their object: no vector of their own (an allocation and
                 // a free per object, most of a decode's cost).

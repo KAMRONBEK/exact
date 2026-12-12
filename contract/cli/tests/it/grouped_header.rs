@@ -194,6 +194,16 @@ fn a_custom_headers_written_inline_padding_is_from_the_cards_edge() {
         (16.0, 386.0),
         "no card: from the list's edge"
     );
+    let reached_plain = Some(GroupedMargins {
+        card: [-48.0, 0.0],
+        cell: [68.0, 84.0],
+        width: Some(466.0),
+    });
+    assert_eq!(
+        ends("plain", "", reached_plain),
+        (68.0, 382.0),
+        "a plain header spanning a left reach keeps its text inside the cell margins"
+    );
 }
 
 #[test]

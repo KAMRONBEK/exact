@@ -91,7 +91,10 @@ impl Input {
         let parse = || -> Result<Self, PlanError> {
             let mut r = Reader::new(bytes);
             if r.u32()? != 3 {
-                return Err(PlanError::BadCount(0));
+                return Err(PlanError::BadCount {
+                    table: "count",
+                    count: 0,
+                });
             }
             let op = r.u32()?;
             let runtime = r.u64()?;
@@ -119,7 +122,10 @@ impl Input {
                 || bytes.len() != 176 + count * 32
                 || !(15..=22).contains(&op)
             {
-                return Err(PlanError::BadCount(count as u32));
+                return Err(PlanError::BadCount {
+                    table: "count",
+                    count,
+                });
             }
             let geometry = ReorderGeometry {
                 list: binding.list,

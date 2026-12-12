@@ -22,18 +22,18 @@ const abs = 'position:absolute;inset:0;display:flex;flex-direction:column';
 const page = '<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">' + style + `
 <div id="exact-root">
   <main id="nav" navigationKey="1" navigationBack="back" style="width:100%;height:100%;position:relative">
-    <div navigationKey="1" id="home" style="${abs}"><header><h1>Home</h1></header><button id="home-btn">Behind</button></div>
-    <div navigationKey="2" id="sheet" navigationPresentation="modal" data-navigationdetent="medium" style="${abs}">
+    <div navigationKey="1" data-exact-visit="1" id="home" style="${abs}"><header><h1>Home</h1></header><button id="home-btn">Behind</button></div>
+    <div navigationKey="2" data-exact-visit="2" id="sheet" navigationPresentation="modal" data-navigationdetent="medium" style="${abs}">
       <header><button id="back">Cancel</button><h2>Sheet</h2></header>
       <button id="inside-btn">Inside</button>
       <button id="open-pop" popovertarget="sheet-pop">Menu</button>
       <div id="sheet-pop" popover="auto" style="padding:12px">Popover item</div>
       <dialog id="sheet-dlg"><p>Modal dialog</p></dialog>
     </div>
-    <div navigationKey="3" id="pushed" style="${abs}"><header><button id="back">Back</button><h2>Pushed</h2></header></div>
-    <div navigationKey="4" id="over" navigationPresentation="modal" data-navigationdetent="300" style="${abs}"><header><button id="back">Close Over</button><h2>Over</h2></header></div>
-    <div navigationKey="5" id="full" navigationPresentation="fullscreen" style="${abs};background:black"><header><button id="back">Close Full</button><h2>Full</h2></header></div>
-    <div navigationKey="6" id="noback" navigationPresentation="modal" data-navigationdetent="medium" style="${abs}"><header><h2>No Back Button</h2></header></div>
+    <div navigationKey="3" data-exact-visit="3" id="pushed" style="${abs}"><header><button id="back">Back</button><h2>Pushed</h2></header></div>
+    <div navigationKey="4" data-exact-visit="4" id="over" navigationPresentation="modal" data-navigationdetent="300" style="${abs}"><header><button id="back">Close Over</button><h2>Over</h2></header></div>
+    <div navigationKey="5" data-exact-visit="5" id="full" navigationPresentation="fullscreen" style="${abs};background:black"><header><button id="back">Close Full</button><h2>Full</h2></header></div>
+    <div navigationKey="6" data-exact-visit="6" id="noback" navigationPresentation="modal" data-navigationdetent="medium" style="${abs}"><header><h2>No Back Button</h2></header></div>
   </main>
 </div>
 <script type="module">
@@ -49,6 +49,11 @@ const page = '<meta name="viewport" content="width=device-width, initial-scale=1
   document.getElementById('inside-btn').addEventListener('click', () => events.push('inside-btn'));
   for (const id of ['sheet', 'pushed', 'over', 'full']) {
     document.querySelector('#' + id + ' #back').addEventListener('click', () => { events.push('back:' + id); popTop(); });
+  }
+  for (const id of ['sheet', 'over', 'full', 'noback']) {
+    document.getElementById(id).addEventListener('cancel', (e) => {
+      if (e.target === e.currentTarget) events.push('cancel:' + id);
+    });
   }
   window.box = (id) => {
     const el = document.getElementById(id);
@@ -91,9 +96,13 @@ async function inChrome(test) {
       await call('Input.dispatchMouseEvent', { type: 'mouseMoved', x: x2, y: y2, buttons: 1 });
       await call('Input.dispatchMouseEvent', { type: 'mouseReleased', x: x2, y: y2, button: 'left', buttons: 0, clickCount: 1 });
     };
+    const key = async (name) => {
+      const code = name === 'Escape' ? 27 : 0;
+      for (const type of ['keyDown', 'keyUp']) await call('Input.dispatchKeyEvent', { type, key: name, code: name, windowsVirtualKeyCode: code });
+    };
     await size(390, 844);
     await readyPage(cdp, sessionId, `http://127.0.0.1:${server.address().port}/`);
-    await test({ evaluate, size, click, drag });
+    await test({ evaluate, size, click, drag, key });
   } finally {
     await suite.close();
     server.close();
@@ -146,17 +155,17 @@ check('closedby="none", disabled navigationBack, drag-out, drag-in, right-click,
   await click(outX, outY, 'right');
   expect(await evaluate(`[stack, events]`)).toEqual([['1', '2'], []]);
 
-  // closedby="none" refuses outside dismissal.
+  // closedby="none" refuses outside dismissal and fires cancel on the modal route.
   await evaluate(`document.getElementById('sheet').setAttribute('closedby', 'none')`);
   await click(outX, outY);
-  expect(await evaluate(`[stack, events]`)).toEqual([['1', '2'], []]);
-  await evaluate(`document.getElementById('sheet').removeAttribute('closedby')`);
+  expect(await evaluate(`[stack, events]`)).toEqual([['1', '2'], ['cancel:sheet']]);
+  await evaluate(`events = []; document.getElementById('sheet').removeAttribute('closedby')`);
 
-  // Disabled navigationBack control refuses outside dismissal.
+  // Disabled navigationBack control refuses outside dismissal and fires cancel on the modal route.
   await evaluate(`document.querySelector('#sheet #back').disabled = true`);
   await click(outX, outY);
-  expect(await evaluate(`[stack, events]`)).toEqual([['1', '2'], []]);
-  await evaluate(`document.querySelector('#sheet #back').disabled = false`);
+  expect(await evaluate(`[stack, events]`)).toEqual([['1', '2'], ['cancel:sheet']]);
+  await evaluate(`events = []; document.querySelector('#sheet #back').disabled = false`);
 
   // Fullscreen presentation never closes on outside click.
   await evaluate(`events = []; openStack(['1', '5'])`);
@@ -192,11 +201,53 @@ check('open popover or modal dialog takes the first outside click; stacked sheet
   await click(195, Math.round(over.y / 2));
   expect(await evaluate(`[stack, events]`)).toEqual([['1', '2'], ['back:over']]);
 
-  // Route pushed inside a modal sheet: clicking outside dismisses the whole sheet, unless the sheet is closedby="none".
+  // Route pushed inside a modal sheet: clicking outside dismisses the whole sheet, unless the sheet is closedby="none" (which fires cancel on the modal).
   await evaluate(`events = []; document.getElementById('sheet').setAttribute('closedby', 'none'); openStack(['1', '2', '3'])`);
   await click(195, 40);
-  expect(await evaluate(`[stack, events]`)).toEqual([['1', '2', '3'], []]);
-  await evaluate(`document.getElementById('sheet').removeAttribute('closedby')`);
+  expect(await evaluate(`[stack, events]`)).toEqual([['1', '2', '3'], ['cancel:sheet']]);
+  await evaluate(`events = []; document.getElementById('sheet').removeAttribute('closedby')`);
   await click(195, 40);
   expect(await evaluate(`[stack, events]`)).toEqual([['1'], ['back:pushed', 'back:sheet']]);
+}), 60000);
+
+check('Escape over a shadowed <form popover> and chooser Cancel visibility follow HTML reflected popover mode', () => inChrome(async ({ evaluate, size, key }) => {
+  await size(390, 844);
+  // #3617: a <form popover="auto|hint"> with <input name="popover"> shadows form.popover,
+  // yet Escape over a sheet dismisses only the popover; "bogus" reflects as "manual" and lets Escape close the sheet.
+  for (const [mode, blocksSheet] of [['auto', true], ['hint', true], ['bogus', false]]) {
+    const setup = await evaluate(`(() => {
+      events = []; openStack(['1', '2']);
+      const f = document.createElement('form');
+      f.id = 'shadow-form'; f.setAttribute('popover', ${JSON.stringify(mode)});
+      const inp = document.createElement('input'); inp.name = 'popover';
+      f.append(inp); document.getElementById('sheet').append(f);
+      f.showPopover();
+      document.getElementById('inside-btn').focus();
+      return [f.popover === inp, f.matches(':popover-open')];
+    })()`);
+    expect(setup, mode).toEqual([true, true]);
+    await key('Escape');
+    const got = await evaluate(`[document.getElementById('shadow-form').matches(':popover-open'), stack, events]`);
+    expect(got, mode).toEqual(blocksSheet ? [false, ['1', '2'], []] : [true, ['1'], ['back:sheet']]);
+    await evaluate(`document.getElementById('shadow-form').remove()`);
+  }
+
+  // #3617: chooser Cancel button is hidden only for light-dismiss reflected modes ("", "auto", "hint"),
+  // and stays visible for "manual" and invalid attribute values like "bogus" or " auto ".
+  await evaluate(`openStack(['1'])`);
+  for (const [attr, shown] of [['', false], ['auto', false], ['AUTO', false], ['hint', false], ['manual', true], ['MANUAL', true], ['bogus', true], [' auto ', true]]) {
+    const res = await evaluate(`(() => {
+      const c = document.createElement('div');
+      c.setAttribute('role', 'alertdialog');
+      c.setAttribute('popover', ${JSON.stringify(attr)});
+      const act = document.createElement('button'); act.setAttribute('data-exact-on', 'press'); act.textContent = 'Delete';
+      const cancel = document.createElement('button'); cancel.id = 'test-cancel'; cancel.textContent = 'Cancel';
+      c.append(act, cancel); document.getElementById('exact-root').append(c);
+      c.showPopover({ source: document.getElementById('home-btn') });
+      const out = [c.hasAttribute('data-exact-chooser'), cancel.getClientRects().length > 0];
+      c.remove();
+      return out;
+    })()`);
+    expect(res, `popover=${JSON.stringify(attr)}`).toEqual([true, shown]);
+  }
 }), 60000);

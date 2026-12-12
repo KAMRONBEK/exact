@@ -388,5 +388,80 @@ final class RouteSheetPushMacTests: XCTestCase {
         XCTAssertFalse(fresh.routeInert)
         XCTAssertFalse(f.presenter.navigationHost.keepsForExit(fresh.id))
     }
+
+    func testDismissingSheetWithPushedChildDuringChildClickStartsNeutral() throws {
+        clicksArriveAsInTheKeyWindow()
+        let f = try SheetFixture(page: """
+        routes nav
+          home "/"
+            modal "/modal"
+            detail "/detail"
+
+        component Proof
+          state log = ""
+          action open
+            nav = push(nav, "/modal")
+          action pushDetail
+            nav = push(nav, "/detail")
+          action cancel(e: MouseEvent)
+            log = `${log}cancel:${e.detail}:${e.pointerType}:${e.clientX},${e.clientY};`
+            nav = go(nav, "/")
+          action child(e: MouseEvent)
+            log = `${log}child:${e.detail}:${e.pointerType};`
+          view
+            column testId="root" navigationKey=`${top(nav).id}` navigationBack="back" width="100%" height="100%"
+              for e in stack(nav) key=e.id
+                column navigationKey=`${e.id}` navigationPresentation=(e.name == "modal" ? "modal" : "push") testId=e.name width=400
+                  if e.name == "home"
+                    button testId="open" press=open
+                      text "Open"
+                    text log testId="log"
+                  if e.name == "modal"
+                    header
+                      text "Modal" role="heading"
+                      button id="back" press=cancel
+                        text "Cancel"
+                    button testId="push" press=pushDetail
+                      text "Push"
+                  if e.name == "detail"
+                    header
+                      text "Detail" role="heading"
+                    button testId="child" appearance="none" press=child width=160 height=44
+                      text "Child"
+        """)
+        defer { f.close() }
+        try f.press("open"); try f.press("push")
+        let detail = try f.node("detail")
+        let child = try f.node("child")
+        let sheetWindow = try XCTUnwrap(child.window)
+
+        let original = f.presenter.onPress
+        defer { f.presenter.onPress = original }
+        var dismissed = false
+        f.presenter.onPress = { id in
+            original?(id)
+            if id == child.id, !dismissed {
+                dismissed = true
+                XCTAssertNil(f.presenter.navigationHost.dismiss(detail))
+                XCTAssertNotNil(f.presenter.pressClick, "scoped dismissal restores the enclosing click")
+            }
+        }
+
+        let at = child.convert(NSPoint(x: child.bounds.midX, y: child.bounds.midY), to: nil)
+        let t = ProcessInfo.processInfo.systemUptime
+        let down = try XCTUnwrap(NSEvent.mouseEvent(with: .leftMouseDown, location: at, modifierFlags: [], timestamp: t,
+                                                    windowNumber: sheetWindow.windowNumber, context: nil, eventNumber: 2, clickCount: 2, pressure: 1))
+        let up = try XCTUnwrap(NSEvent.mouseEvent(with: .leftMouseUp, location: at, modifierFlags: [], timestamp: t,
+                                                  windowNumber: sheetWindow.windowNumber, context: nil, eventNumber: 2, clickCount: 2, pressure: 0))
+        NSApp.postEvent(up, atStart: true)
+        NSApp.sendEvent(down)
+        if NSApp.nextEvent(matching: [.leftMouseUp], until: nil, inMode: .default, dequeue: true) != nil { NSApp.sendEvent(up) }
+        f.settle()
+
+        XCTAssertTrue(dismissed)
+        XCTAssertNil(f.window.attachedSheet, "hidden Back control still dismissed the sheet")
+        let logText = f.presenter.views.values.first { $0.props["testId"] == "log" }?.props["text"] ?? ""
+        XCTAssertEqual(logText, "child:2:mouse;cancel:0::0,0;")
+    }
 }
 #endif

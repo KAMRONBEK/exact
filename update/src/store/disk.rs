@@ -6,11 +6,13 @@
 
 use super::EmbeddedAsset;
 use crate::envelope::{resolve_url, sha256_hex, CohortReceipt, FileCard};
-use std::collections::BTreeSet;
+use sha2::{Digest as _, Sha256};
+use std::collections::{BTreeMap, BTreeSet};
 #[cfg(not(test))]
 use std::fs::hard_link;
 use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 #[cfg(test)]
 use tests::hard_link;
 
@@ -191,6 +193,22 @@ pub(super) fn regular_file(path: &Path) -> bool {
 }
 
 pub(super) fn read_bounded(path: &Path, max: u64) -> Result<Vec<u8>, String> {
+    let file = open_bounded(path, max)?;
+    let mut bytes = Vec::new();
+    file.take(max + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+    if bytes.len() as u64 > max {
+        return Err(format!(
+            "{} grew beyond {max} bytes while reading",
+            path.display()
+        ));
+    }
+    Ok(bytes)
+}
+
+/// `path` open to read: a regular file of at most `max` bytes before any is read.
+fn open_bounded(path: &Path, max: u64) -> Result<std::fs::File, String> {
     if !regular_file(path) {
         return Err(format!("{} is not a regular file", path.display()));
     }
@@ -215,37 +233,141 @@ pub(super) fn read_bounded(path: &Path, max: u64) -> Result<Vec<u8>, String> {
             metadata.len()
         ));
     }
-    let mut bytes = Vec::new();
-    file.take(max + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|e| format!("cannot read {}: {e}", path.display()))?;
-    if bytes.len() as u64 > max {
-        return Err(format!(
-            "{} grew beyond {max} bytes while reading",
-            path.display()
-        ));
-    }
-    Ok(bytes)
+    Ok(file)
 }
 
 pub(super) fn read_card(path: &Path, card: &FileCard) -> Result<Vec<u8>, String> {
     let bytes = read_bounded(path, card.bytes)?;
-    if bytes.len() as u64 != card.bytes {
+    check_card(card, bytes.len() as u64, &sha256_hex(&bytes))?;
+    Ok(bytes)
+}
+
+/// Refuse bytes whose count or SHA-256 is not what `card` declares.
+fn check_card(card: &FileCard, bytes: u64, digest: &str) -> Result<(), String> {
+    if bytes != card.bytes {
         return Err(format!(
-            "{} is {} bytes; the signed card declared {}",
-            card.name,
-            bytes.len(),
-            card.bytes
+            "{} is {bytes} bytes; the signed card declared {}",
+            card.name, card.bytes
         ));
     }
-    let digest = sha256_hex(&bytes);
     if digest != card.sha256 {
         return Err(format!(
             "{} hashes to {digest}; the signed card declared {}",
             card.name, card.sha256
         ));
     }
-    Ok(bytes)
+    Ok(())
+}
+
+/// One version of a file: its identity on its volume, its size and its modification time. A
+/// file rewritten in place or replaced has another.
+type Stamp = (u64, u64, u64, Option<std::time::SystemTime>);
+
+/// The stamp of the regular file at `path`, reached through no final symbolic link.
+fn stamp(path: &Path) -> Option<Stamp> {
+    let metadata = std::fs::symlink_metadata(path).ok()?;
+    metadata.is_file().then(|| stamp_of(&metadata))
+}
+
+fn stamp_of(metadata: &std::fs::Metadata) -> Stamp {
+    #[cfg(unix)]
+    let (dev, ino) = {
+        use std::os::unix::fs::MetadataExt as _;
+        (metadata.dev(), metadata.ino())
+    };
+    #[cfg(not(unix))]
+    let (dev, ino) = (0, 0);
+    (dev, ino, metadata.len(), metadata.modified().ok())
+}
+
+/// [`super::AssetSet::copier`]'s copier of `entry`'s files under `root`, which `cards` lists.
+pub(super) fn copier(
+    entry: String,
+    root: PathBuf,
+    cards: Arc<BTreeMap<String, FileCard>>,
+) -> impl Fn(&str, &Path) -> Result<Option<PathBuf>, String> + Send + Sync {
+    // Each name's copy and its stamp when made: no other file there is answered, nor this one changed.
+    let copies = Mutex::new(BTreeMap::new());
+    move |name, dir| {
+        let Some(card) = cards.get(name) else {
+            return Ok(None);
+        };
+        let to = dir.join(&entry).join(name);
+        let kept = copies
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(name)
+            .cloned();
+        if kept.is_some_and(|(at, stamped)| at == to && stamp(&to) == Some(stamped)) {
+            return Ok(Some(to));
+        }
+        let stamped = copy_card(&root.join(name), card, dir, &to)?;
+        let mut copies = copies.lock().unwrap_or_else(|e| e.into_inner());
+        copies.insert(name.to_owned(), (to.clone(), stamped));
+        debug_assert!(copies.len() <= cards.len(), "one copy per listed name");
+        Ok(Some(to))
+    }
+}
+
+/// Copy `card`'s file `from` to `to`, below `dir`, through a fixed-size buffer, hashing it on the
+/// way, and rename the copy into place only when its size and digest are the card's. The
+/// directories between are made one at a time and `dir` never is: a `dir` removed meanwhile
+/// fails the copy rather than come back without what its maker keeps in it. Answers the stamp.
+fn copy_card(from: &Path, card: &FileCard, dir: &Path, to: &Path) -> Result<Stamp, String> {
+    let parent = to.parent().expect("a copy is named below its directory");
+    let mut at = dir.to_path_buf();
+    for part in parent
+        .strip_prefix(dir)
+        .expect("below its directory")
+        .components()
+    {
+        at.push(part);
+        if let Err(e) = std::fs::create_dir(&at) {
+            if e.kind() != std::io::ErrorKind::AlreadyExists
+                || !std::fs::symlink_metadata(&at).is_ok_and(|m| m.is_dir())
+            {
+                return Err(format!("cannot make {}: {e}", at.display()));
+            }
+        }
+    }
+    let source = open_bounded(from, card.bytes)?;
+    let tmp = parent.join(temporary_name());
+    let mut sink = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&tmp)
+        .map_err(|e| format!("cannot write {}: {e}", tmp.display()))?;
+    let copied = (|| {
+        let mut hashing = Hashing(&mut sink, Sha256::new());
+        let bytes = std::io::copy(&mut source.take(card.bytes + 1), &mut hashing)
+            .map_err(|e| format!("cannot copy {} to {}: {e}", from.display(), tmp.display()))?;
+        check_card(card, bytes, &format!("{:x}", hashing.1.finalize()))?;
+        let metadata = sink
+            .metadata()
+            .map_err(|e| format!("cannot stat {}: {e}", tmp.display()))?;
+        std::fs::rename(&tmp, to)
+            .map_err(|e| format!("cannot put {} in place: {e}", to.display()))?;
+        Ok(stamp_of(&metadata))
+    })();
+    if copied.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    copied
+}
+
+/// A writer that hashes the bytes it passes on.
+struct Hashing<'a>(&'a mut std::fs::File, Sha256);
+
+impl std::io::Write for Hashing<'_> {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        let written = self.0.write(bytes)?;
+        self.1.update(&bytes[..written]);
+        Ok(written)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.0.flush()
+    }
 }
 
 /// Write a new file, making its directories, and sync it to disk before

@@ -14,9 +14,10 @@ pub(super) fn act(p: &mut Presenter<()>, name: &str, args: Vec<Value>) {
 
 #[test]
 fn split_refuses_a_content_box_percentage_width_once() {
-    let source = APP
-        .replace("SPLIT", "")
-        .replace("position=\"absolute\" inset=0", "width=\"100%\" height=800");
+    let source = APP.replace("SPLIT", "").replace(
+        "position=\"absolute\" inset=0",
+        "width=\"100%\" height=800 padding=16 box-sizing=\"content-box\"",
+    );
     let mut p = boot_source(1200., &source);
     let home = id(&p, "route-home");
     for width in [1200., 1400., 1000.] {
@@ -28,7 +29,7 @@ fn split_refuses_a_content_box_percentage_width_once() {
             assert_eq!(p.after_commit(), None);
             assert!(state(&mut p).is_null());
             assert_eq!(cover(&p, home), None);
-            assert_eq!(p.host.kernel().node(home).unwrap().frame.width, width);
+            assert_eq!(p.host.kernel().node(home).unwrap().frame.width, width + 32.);
         }
     }
     let logs = p.host.agent(r#"{"op":"logs"}"#);
@@ -607,7 +608,7 @@ fn split_list_padding_stays_inside_the_column() {
     let home = id(&p, "route-home");
     for _ in 0..3 {
         p.sync_split();
-        assert_eq!(cover(&p, home), Some(HostCover::Edges([0., 880., 0., 0.])));
+        assert_eq!(cover(&p, home), None);
         let rows = p.host.kernel().node(id(&p, "rows")).unwrap().frame;
         assert_eq!((rows.x, rows.x + rows.width), (18., 302.));
     }
@@ -926,23 +927,34 @@ fn a_split_refused_for_several_columns_tries_each_once() {
     let mut p = boot_source(1200., &source);
     p.sync_split();
     assert!(state(&mut p).is_null());
-    // A trial lays the split out and rolls it back, two layouts more than the request's own
-    let passes = |p: &Presenter<()>| p.host.kernel().layout_stamp().2;
-    let before = passes(&p);
+    // A trial weighs the list in a private copy (`measure_owner`),
+    // adding no extra live layout passes, and caches each refused column until the document changes.
+    let weighed = |p: &Presenter<()>| p.host.navigation.split.weighings;
+    let first = weighed(&p);
+    assert!(first > 0, "the 320 px column was weighed once");
+    p.sync_split();
+    assert_eq!(
+        weighed(&p),
+        first,
+        "the refused 320 px column is not weighed again"
+    );
     act(&mut p, "narrower", vec![]);
     p.sync_split();
-    let tried = passes(&p) - before;
+    let narrower = weighed(&p);
+    assert!(narrower > first, "the 250 px column is weighed once");
     assert!(state(&mut p).is_null());
-    let before = passes(&p);
+    p.sync_split();
+    assert_eq!(
+        weighed(&p),
+        narrower,
+        "nor is the refused 250 px column weighed again"
+    );
+    assert!(state(&mut p).is_null());
     act(&mut p, "default", vec![]);
     p.sync_split();
-    let back = passes(&p) - before;
-    assert!(back < tried, "the refused 320 px column is not tried again");
-    assert!(state(&mut p).is_null());
-    let before = passes(&p);
-    act(&mut p, "narrower", vec![]);
+    let back = weighed(&p);
     p.sync_split();
-    assert_eq!(passes(&p) - before, back, "nor the refused 250 px one");
+    assert_eq!(weighed(&p), back, "syncing again reuses the cached refusal");
     assert!(state(&mut p).is_null());
 }
 

@@ -248,3 +248,68 @@ fn native_timer_batches_keep_independent_windows_across_boots_and_delivery() {
     assert_eq!(batch["nativeTimers"], serde_json::json!([]));
     assert_eq!(ticks(&bridge), 2.0);
 }
+
+#[test]
+fn a_cleared_screen_restates_a_viewport_translate_at_the_presenters_clock() {
+    use exact_kernel::style::relative::TranslateLength::{Points, Viewport};
+    use exact_kernel::{Op, StyleId::Translate, StyleProps, ViewportUnit::Vh};
+    static NOW: AtomicU64 = AtomicU64::new(0);
+    extern "C" fn sample() -> f64 {
+        f64::from_bits(NOW.load(Ordering::SeqCst))
+    }
+    let plan = contract::compile(
+        r#"component App
+  view
+    view testId="mover" width=40 height=40 translate="0px 300px" transition="translate 1s linear"
+"#,
+    )
+    .unwrap()
+    .encode();
+    for standalone in [true, false] {
+        NOW.store(0f64.to_bits(), Ordering::SeqCst);
+        let mut bridge = Bridge::<NoData>::new();
+        bridge.set_live_clock(Some(sample));
+        bridge.boot(&plan, NoData, Hooks::none(), 400., 200.);
+        bridge.screen(400., 600.);
+        // `50vh`, 300 pt under the screen, in place of the 300 pt the compiler admits
+        let host = bridge.host.as_mut().unwrap();
+        let k = host.runner().kernel();
+        let id = k.node_by_key(k.find_by_test_id("mover")[0]).unwrap().id;
+        let mut patch = Box::new(StyleProps::default());
+        patch
+            .set_viewport_translate(Translate, [Points(0.), Viewport(Vh, 50.)])
+            .unwrap();
+        patch.written.set(Translate);
+        let next = k.epoch() + 1;
+        let kernel = host.runner_mut().kernel_mut();
+        kernel
+            .apply(0, next, &[Op::SetStyle { id, patch }])
+            .unwrap();
+        bridge.tick(1200.);
+        // Cleared at 1700 ms, the pane's 200 pt the basis: 300 pt toward 100 pt from then
+        NOW.store(1700f64.to_bits(), Ordering::SeqCst);
+        if standalone {
+            bridge.screen(0., 0.);
+        } else {
+            let words = [1u32]
+                .into_iter()
+                .chain([0f32; 8].map(f32::to_bits))
+                .chain([0]);
+            let wire: Vec<_> = words.flat_map(u32::to_le_bytes).collect();
+            let len = bridge.input_write(&wire);
+            bridge.view(len);
+        }
+        bridge.tick(1800.);
+        let batch: serde_json::Value = serde_json::from_slice(&bridge.output).unwrap();
+        let shown = batch["ops"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|o| o["op"] == "present" && o["id"] == id && o["property"] == "translate");
+        assert_eq!(
+            shown.unwrap()["y"],
+            280.,
+            "standalone={standalone}: {batch}"
+        );
+    }
+}

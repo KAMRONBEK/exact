@@ -141,8 +141,10 @@ impl<D: DataSource> Runner<D> {
     ) {
         if count_hit {
             self.faults.count_stream_hit(prefix, method, count_failure);
-            self.faults
-                .push_log(format!("stream answered (driver fixture): {url}"));
+            self.faults.push_log(format!(
+                "stream answered (driver fixture): {}",
+                super::super::faults::Faults::log_url(url)
+            ));
         } else if count_failure {
             self.faults.count_stream_failure(prefix, method);
         }
@@ -167,8 +169,7 @@ impl<D: DataSource> Runner<D> {
     ) -> Result<Vec<Timed>, RunnerError> {
         let Some(meta) = self
             .pending
-            .iter()
-            .find(|p| p.ticket == ticket)
+            .get(ticket)
             .and_then(|p| p.stream_meta.as_deref().cloned())
         else {
             if !self.holds(ticket) {
@@ -298,7 +299,7 @@ impl<D: DataSource> Runner<D> {
             return Ok(Vec::new());
         }
         let buffered_mode = *mode == StreamMode::Bytes && !meta.bytes;
-        if let Some(pending) = self.pending.iter_mut().find(|p| p.ticket == ticket) {
+        if let Some(pending) = self.pending.get_mut(ticket) {
             if let Some(m) = pending.stream_meta.as_deref_mut() {
                 m.fixture = true;
             }
@@ -691,9 +692,17 @@ impl<D: DataSource> Runner<D> {
             .faults
             .table()
             .iter()
-            .filter(|f| f.matches_stream(&request.url, &request.method))
-            .max_by_key(|f| f.priority())
-            .and_then(|f| Some((f.prefix.clone(), f.method.clone(), f.stream.clone()?)))?;
+            .filter_map(|f| {
+                f.match_priority(
+                    super::super::faults::FaultFamily::Stream,
+                    &request.url,
+                    &request.method,
+                    true,
+                )
+                .map(|p| (p, f))
+            })
+            .max_by_key(|(p, _)| *p)
+            .and_then(|(_, f)| Some((f.prefix.clone(), f.method.clone(), f.stream.clone()?)))?;
 
         if let Some(why) = request
             .body_from
@@ -707,6 +716,7 @@ impl<D: DataSource> Runner<D> {
             })
             .or_else(|| request.ceiling_refusal())
             .or_else(|| request.timeout_refusal())
+            .or_else(|| request.keepalive_refusal())
             .or_else(|| request.stream_open_refusal())
         {
             let message = why.to_string();
@@ -772,7 +782,10 @@ impl<D: DataSource> Runner<D> {
             }
             return Some(Dispatch::Run(Work::HttpResponse(Arc::new(move || {
                 faults.count_stream_hit(&prefix, method.as_deref(), response.status >= 400);
-                faults.push_log(format!("stream answered (driver fixture): {url}"));
+                faults.push_log(format!(
+                    "stream answered (driver fixture): {}",
+                    super::super::faults::Faults::log_url(&url)
+                ));
                 Outcome::Response(response.clone())
             }))));
         }
@@ -865,7 +878,7 @@ impl<D: DataSource> Runner<D> {
             }
         }
 
-        if let Some(pending) = self.pending.iter_mut().find(|p| p.ticket == r.ticket) {
+        if let Some(pending) = self.pending.get_mut(r.ticket) {
             if let Some(m) = pending.stream_meta.as_deref_mut() {
                 m.fixture = true;
             }
@@ -896,7 +909,10 @@ impl<D: DataSource> Runner<D> {
         Some(Dispatch::Run(Work::Later(Box::new(move |mut reply| {
             admitted.store(true, Ordering::Release);
             faults.count_stream_hit(&prefix, method.as_deref(), leading_failed);
-            faults.push_log(format!("stream answered (driver fixture): {url}"));
+            faults.push_log(format!(
+                "stream answered (driver fixture): {}",
+                super::super::faults::Faults::log_url(&url)
+            ));
             if let Some(end_outcome) = terminal {
                 for msg in leading {
                     reply.message(msg);

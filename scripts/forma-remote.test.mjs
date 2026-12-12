@@ -14,6 +14,7 @@ import { derInteger, openRemote, remoteArgs, selfSignedCertificate } from './for
 import { formaServer } from './forma-server.mjs';
 import { replaceBuild } from '../host/web/serve.mjs';
 import { fileURLToPath } from 'node:url';
+mkdirSync(join(import.meta.dir, '../target'), { recursive: true });
 
 /** A wire that records what it was asked and answers its own paths. */
 function recordingWire() {
@@ -952,7 +953,7 @@ test('no answer to a remote client names this machine\'s directories; authored t
     for (const [who, request] of asked) replies.push([request, await app.remote(who, request)]);
     const body = i => JSON.parse(replies[i][1].text);
     expect(body(0).ok.app).toBe(basename(dir));
-    expect(body(0).ok.protocol).toBe('forma/1.20');
+    expect(body(0).ok.protocol).toBe('forma/1.21');
     const sites = body(4).ok.sites;
     expect(sites.length).toBeGreaterThan(0);
     const linkedName = sites[0].file;

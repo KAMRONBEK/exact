@@ -57,7 +57,7 @@ async function inflated(bytes: Uint8Array, slice: number) {
   return total;
 }
 
-async function map(id: string, e: Event, socket?: Socket): Promise<string> {
+async function map(id: string, e: Event, socket?: Socket, storage?: any): Promise<string> {
   if (e.type === "open") return "open";
   if (e.type === "close") { await scheduler.yield(); log.push("close " + e.code); return log.join(" "); }
   if (e.type === "error") return "error " + e.message;
@@ -74,11 +74,13 @@ async function map(id: string, e: Event, socket?: Socket): Promise<string> {
   if (verb === "send") socket!.send("after " + label);
   if (verb === "fetch") await fetch("https://mapper.test/").catch(e => log.push((e as Error).message));
   if (verb === "timer") try { setTimeout(() => {}, 1); } catch (e) { log.push((e as Error).message); }
+  if (verb === "range-bad") await storage.fs.readRange("app:/data/x", -1, 4).catch((e: Error) => log.push(e.constructor.name));
+  if (verb === "range-ok") await storage.fs.readRange("app:/data/x", 0, 4).catch((e: Error) => log.push(e.message));
   log.push("end " + label);
   return log.join(" ");
 }
 
-function feed(id: string): unknown {
+function feed(id: string, storage?: any): unknown {
   if (id === "sync-detached") {
     return fetch("wss://mapper.test/" + id, {
       exactStream: (e: Event) => {
@@ -95,15 +97,15 @@ function feed(id: string): unknown {
       },
     } as RequestInit);
   }
-  return fetch("wss://mapper.test/" + id, { exactStream: (e: Event, socket?: Socket) => map(id, e, socket) } as RequestInit);
+  return fetch("wss://mapper.test/" + id, { exactStream: (e: Event, socket?: Socket) => map(id, e, socket, storage) } as RequestInit);
 }
 
 (globalThis as any).exact = {
   abi: 1,
   appId: "test.mapper",
   grants: "net.websocket wss://mapper.test\nnet.fetch https://mapper.test\n",
-  answer(source: string, args: unknown[]) {
-    if (source === "feed") return feed(String(args[0]));
+  answer(source: string, args: unknown[], _store: unknown, storage: unknown) {
+    if (source === "feed") return feed(String(args[0]), storage);
     if (source === "sent") {
       const [key, seq] = args;
       return fetch("https://mapper.test/upload", {

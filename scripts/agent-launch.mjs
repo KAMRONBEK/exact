@@ -19,11 +19,12 @@ import { types as utilTypes } from 'node:util';
 import { cacheLockRoot, filesystemLock } from './filesystem.mjs';
 import { RustMissing } from './tools.mjs';
 import { webPackageBindingChanged } from '../js/bake/src/package-config.mjs';
-import { boundSettings, isSettingInput, settingInputs, sourceInputChanges } from '../js/bake/src/__exact_env.mjs';
+import { boundSettings, buildHasTypescript, isSettingInput, settingInputs, sourceInputChanges, scanEmbeddedCompat, singleEmbeddedCompat } from '../js/bake/src/__exact_env.mjs';
 export { bakedSettingChanges, builtSettingLines } from '../js/bake/src/__exact_env.mjs';
 import { backendOriginSelection, literalBackendOrigin, selectBackendOrigin } from '../js/bake/src/typescript.mjs';
 import { besidePattern } from '../host/web/beside.mjs';
 import { chooseSimulator, phone, simulatorLaunch, simulatorTempDirectory } from '../host/apple/devices.mjs';
+import { selectedAppleBuild } from '../host/apple/link.mjs';
 import { androidDevice } from './agent-android.mjs';
 import { findLinuxBin } from './app-shells.mjs';
 import { bakeOutput, gpuModules, linuxBinary, moduleDirectory, pendingBuildInputs, readBuilds, resolveApp, windowsFile, shaderWatchRoots, webDist } from './app.mjs';
@@ -33,6 +34,7 @@ import { partitionWebRoots, webSourceRoots } from '../host/web/build.mjs';
 import { changedContractReads } from './web-build.mjs';
 import { CONFIG_JSON, DECLARATIONS, MODULE_FILE } from './module-graph.mjs';
 import { appModules, appSourceInputs } from './app-imports.mjs';
+import { ignoredPackageTest } from './file-dependencies.mjs';
 const ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)));
 /** Poll host I/O until ready; a bound only ends a hung load. Return its last observation for diagnostics. */
 export async function pollUntil(read, ready, { bound = 60_000, interval = 50, now = Date.now, pause = ms => new Promise(r => setTimeout(r, ms)) } = {}) {
@@ -281,7 +283,7 @@ export async function exclusiveNativeStore({ host, device, appId, storage }, lau
  * stale SingletonLock; the driver also records shells and Windows browsers.
  * An empty record is a spawn whose driver died before recording its PID: the
  * SingletonLock, read next, says whether that browser lives. */
-function refuseBrowserOwner(profile, lock, readOwner) {
+export function refuseBrowserOwner(profile, lock, readOwner) {
   const source = basename(lock);
   const refuse = why => { throw new Error(`Chrome profile ${profile}: ${why} (${lock}); close its browser or use another store name`); };
   let owner;
@@ -321,7 +323,7 @@ export async function exclusiveWebStore(options, launch) {
     throw new Error(`--storage ${options.storage}: profile lock failed (${error.message}); close any drive of this store or use another name`);
   }
   const unlock = async () => { release(); await holding; };
-  let recording = false, started = false;
+  let recording = false, started = false, exited = false;
   try {
     refuseBrowserOwner(store.profile, owner, path => readFileSync(path, 'utf8'));
     refuseBrowserOwner(store.profile, resolve(store.profile, 'SingletonLock'), readlinkSync);
@@ -332,14 +334,14 @@ export async function exclusiveWebStore(options, launch) {
       started = true;
       writeFileSync(owner, `${hostname()}-${child.pid}`);
       options.onProcess?.(child);
-    }}), close = carrier.close.bind(carrier);
+    }, onExitConfirmed: () => { exited = true; options.onExitConfirmed?.(); }}), close = carrier.close.bind(carrier);
     let closed;
     carrier.close = () => closed ??= (async () => {
       try { await close(); rmSync(owner, {force: true}); } finally { await unlock(); }
     })();
     return carrier;
   } catch (error) {
-    if (recording && !started) rmSync(owner, {force: true});
+    if (recording && (!started || exited)) rmSync(owner, {force: true});
     await unlock(); throw error;
   }
 }
@@ -519,11 +521,15 @@ export const webkitHome = home =>
   process.platform === 'darwin' ? { env: { ...process.env, CFFIXED_USER_HOME: home } } : {};
 
 const sharedCdpBrowsers = new Map();
-/** Close every shared browser, Playwright's and the CDP ones. */
-const closeSharedBrowsers = () => Promise.all([
+/** Close every shared browser, waiting for all closes before reporting any failure. */
+export async function closeSharedBrowsers(closers = [
   ...[...sharedBrowsers.values()].map(launching => launching.then(browser => browser.close(), () => {})),
   ...[...sharedCdpBrowsers.values()].map(shared => shared.close()),
-]);
+]) {
+  const failed = (await Promise.allSettled(closers)).filter(r => r.status === 'rejected').map(r => r.reason);
+  if (failed.length === 1) throw failed[0];
+  if (failed.length > 1) throw new AggregateError(failed, 'failed to close shared browsers');
+}
 // Bun's test runner exits without `beforeExit` or `exit`, so a test file's
 // shared browsers close in an `afterAll`. It is registered here, as the file
 // loads, so it runs when the file ends: registered inside `cdpBrowser`, it ran
@@ -534,7 +540,7 @@ const closeSharedBrowsers = () => Promise.all([
 // and nothing is registered.
 try {
   const { afterAll } = await import('bun:test');
-  afterAll(closeSharedBrowsers, 15000);
+  afterAll(() => closeSharedBrowsers(), 15000);
 } catch {}
 process.on('beforeExit', async () => {
   try { await closeSharedBrowsers(); }
@@ -624,7 +630,10 @@ export function parseFlags(argv) {
     }
     // A number, or what was typed, which `open` refuses by name (`--scale 1x`, a missing value).
     else if (argv[i] === '--scale') { const v = argv[++i] ?? ''; flags.scale = v.trim() !== '' && Number.isFinite(Number(v)) ? Number(v) : v; }
-    else if (argv[i] === '--test') flags.test = value();
+    else if (argv[i] === '--test') { const file = value(); flags.test ??= file; (flags.tests ??= []).push(file); }
+    else if (argv[i] === '--jobs') flags.jobs = value();
+    else if (argv[i] === '--workers') flags.workers = value();
+    else if (argv[i] === '--no-cache') flags.noCache = true;
     else if (argv[i] === '--session') flags.session = value();
     else if (argv[i] === '--open') (flags.open ??= []).push(resolve(value()));
     else if (argv[i] === '--url') flags.url = value();
@@ -930,10 +939,10 @@ export function newerThan(since, roots, skip = () => false) {
     let entries; try { entries = readdirSync(dir, { withFileTypes: true }); } catch { return; }
     for (const e of entries) {
       if (NOT_INPUT.test(e.name)) continue;
-      const path = resolve(dir, e.name);
-      if (skip(path)) continue;
-      if (e.isDirectory()) { if (deep) walk(path, true); }
-      else if (e.isFile() && statSync(path).mtimeMs > since) out.push(shown(path));
+      const path = resolve(dir, e.name), directory = e.isDirectory();
+      if (skip(path, directory)) continue;
+      if (directory) { if (deep) walk(path, true); }
+      else if (e.isFile() && (since === -Infinity || statSync(path).mtimeMs > since)) out.push(shown(path));
     }
   };
   for (const root of roots) {
@@ -997,7 +1006,7 @@ const SCRIPT_TREE = /^(logic|data|gpu|render|art|assets|deck|modules)(\/|$)/;
  * helper script outside a script tree, a gitignored file, or a picture, log,
  * note, export or saved world is not an input. */
 export function notBuildInput(dir, keep = [], contracts = null, imports) {
-  const ignored = gitIgnored(dir, keep);
+  const ignored = gitIgnored(dir, keep), pkgTest = ignoredPackageTest(dir);
   const under = (path, roots) => roots.some(p => within(p, path));
   let manifest = ''; try { manifest = readFileSync(resolve(dir, 'app.json'), 'utf8'); } catch {}
   const inputs = imports === undefined ? appSourceInputs(dir) : null;
@@ -1008,7 +1017,7 @@ export function notBuildInput(dir, keep = [], contracts = null, imports) {
   };
   return path => {
     const rel = slashRelative(dir, path);
-    if ((AGENT_TREE.test(rel) && !under(path, keep)) || TEST_FILE.test(rel) || rel === DECLARATIONS) return true;
+    if ((AGENT_TREE.test(rel) && !under(path, keep)) || TEST_FILE.test(rel) || rel === DECLARATIONS || pkgTest(path)) return true;
     const native = INPUT_TREE.test(rel) || under(path, keep) || inCrate(path) || manifest.includes(rel);
     if (graph && MODULE_FILE.test(rel) && !CONFIG_JSON.test(rel) && !native && !graph.has(path)) return true;
     if (contracts && rel.endsWith('.contract') && rel !== 'app.contract' && !native && !contracts.has(path)) return true;
@@ -1031,6 +1040,7 @@ const fileDigest = path => { try { return createHash('sha256').update(readFileSy
 /** A native bake must name the backend this drive selected before any app process starts. `command` is the rebuild
  * the refusal names. */
 export function refuseBackendOrigin(build, app, command = null) {
+  if (buildHasTypescript(build) === false) return;
   const source = resolve(app.dir, 'app.ts');
   if (!existsSync(source)) return;
   const literal = literalBackendOrigin(readFileSync(source, 'utf8'), createRequire(import.meta.url)('rolldown/utils').parseSync);
@@ -1047,7 +1057,7 @@ export function refuseBackendOrigin(build, app, command = null) {
  * to its bytes; an interrupted bake cannot authorize the executable left from the preceding build. A packaged
  * Windows directory carries its own receipt (host/windows/build.mjs `writePackagedReceipt`), since the bake cache
  * keeps only a target's latest build and a directory packaged before it would lose its record. */
-export function refuseBinaryBackend(bin, app, { receipt, packaged = false, command = packaged ? `bun host/windows/build.mjs ${app.crate('windows')}` : null } = {}) {
+export function refuseBinaryBackend(bin, app, { receipt, ordinary, packaged = false, command = packaged ? `bun host/windows/build.mjs ${app.crate('windows')}` : null } = {}) {
   let build = null;
   if (packaged) {
     let record = null;
@@ -1058,8 +1068,16 @@ export function refuseBinaryBackend(bin, app, { receipt, packaged = false, comma
       refuseStale('windows', bin, packagedProductChanges(build, dirname(bin), app), command);
     }
   } else if (receipt) {
-    if (existsSync(receipt)) build = JSON.parse(readFileSync(receipt, 'utf8')).build;
-  } else build = boundSettings(bin);
+    build = selectedAppleBuild(bin, [receipt], app.id);
+  } else {
+    build = boundSettings(bin, null, ordinary);
+    if (!build && existsSync(resolve(app.dir, 'app.ts')) && existsSync(bin)) {
+      try {
+        const { compat } = singleEmbeddedCompat(scanEmbeddedCompat(readFileSync(bin)), app.id);
+        if (compat && buildHasTypescript({ compat }) === false) build = { compat };
+      } catch { /* unreadable */ }
+    }
+  }
   refuseBackendOrigin(build, app, command);
   return build?.backendOrigin;
 }
@@ -1135,10 +1153,10 @@ export function receiptChanges(receipt, app, { hashed = false, launch, retained 
 export function webInputs(app, js, since = -Infinity, roots = webSourceRoots(app, js), sourceInputs) {
   const { active, skipTarget } = partitionWebRoots(roots);
   // Each package is a root of its own; an enclosing package does not consume its other nested crates.
-  const dependencies = () => newerThan(since, active, path => existsSync(resolve(path, 'Cargo.toml')) || skipTarget(path));
+  const dependencies = () => newerThan(since, active, (path, directory) => skipTarget(path) || (directory && existsSync(resolve(path, 'Cargo.toml'))));
   if (app.manifest?.game) {
     const files = proofInputFiles(ROOT, app.dir).map(file => resolve(ROOT, file));
-    const admitted = (since === -Infinity ? files : files.filter(file => statSync(file, {throwIfNoEntry:false})?.mtimeMs > since)).filter(file => !skipTarget(file));
+    const admitted = (since === -Infinity ? files : files.filter(file => Math.max(lstatSync(file, {throwIfNoEntry:false})?.mtimeMs ?? -Infinity, statSync(file, {throwIfNoEntry:false})?.mtimeMs ?? -Infinity) > since)).filter(file => !skipTarget(file));
     const extra = dependencies().map(file => resolve(ROOT, file));
     const all = [...new Set([...admitted, ...extra])];
     return {app:all.filter(file => within(app.dir, file)), shared:all.filter(file => !within(app.dir, file))};
@@ -1159,7 +1177,7 @@ export function webInputs(app, js, since = -Infinity, roots = webSourceRoots(app
   if (since === -Infinity || statSync(backend, { throwIfNoEntry: false })?.mtimeMs > since) appFiles.push(backend);
   return { app: [...new Set(appFiles)], shared: [...new Set(shared)] };
 }
-const contentDigest = path => { try { return createHash('sha1').update(readFileSync(resolve(ROOT, path))).digest('hex'); } catch { return null; } };
+const contentDigest = path => { const at = resolve(ROOT, path); try { return lstatSync(at).isSymbolicLink() && statSync(at).isDirectory() ? 'link:' + createHash('sha1').update(readlinkSync(at, { encoding: 'buffer' })).digest('hex') : createHash('sha1').update(readFileSync(at)).digest('hex'); } catch { return null; } };
 /** Input digests, including each declared setting's value and source (LLP 1153 D4). */
 export function webInputDigests(app, js, roots, sourceInputs) {
   const { app: own, shared } = webInputs(app, js, -Infinity, roots, sourceInputs);
@@ -1174,7 +1192,7 @@ export function webInputDigests(app, js, roots, sourceInputs) {
  * volume. */
 export function webInputPresent(app, path) {
   const at = resolve(ROOT, path), parts = relative(app.dir, at).split(sep);
-  if (!['assets', 'deck'].includes(parts[0])) return statSync(at, { throwIfNoEntry: false })?.isFile() ?? false;
+  if (!['assets', 'deck'].includes(parts[0])) { const t = statSync(at, { throwIfNoEntry: false }); return Boolean(t?.isFile() || (lstatSync(at, { throwIfNoEntry: false })?.isSymbolicLink() && t?.isDirectory())); }
   return parts.every((_, index) => lstatSync(resolve(app.dir, ...parts.slice(0, index + 1)), { throwIfNoEntry: false })?.[index < parts.length - 1 ? 'isDirectory' : 'isFile']() ?? false);
 }
 
@@ -1205,7 +1223,7 @@ export function webChanges(dist, app, sourceRoots = webSourceRoots) {
   if (contract) for (const path of changedContractReads(contract)) (within(app.dir, path) ? appChanges : shared).push(shown(path));
   for (const path of changedContractReads(built.reads?.cargo ?? {})) (within(app.dir, path) ? appChanges : shared).push(shown(path));
   // A file the build read that is no longer one it reads (webInputPresent) is a change too: absence is an input.
-  for (const path of Object.keys(built.inputs ?? {})) if (!byContractReceipt(path) && !['EXACT_BACKEND_ORIGIN', 'PORT'].includes(path) && !isSettingInput(path) && built.inputs[path] !== null && !appChanges.includes(path) && !webInputPresent(app, path)) (within(app.dir, resolve(ROOT, path)) ? appChanges : shared).push(path);
+  for (const path of Object.keys(built.inputs ?? {})) if (!byContractReceipt(path) && !['EXACT_BACKEND_ORIGIN', 'PORT'].includes(path) && !isSettingInput(path) && built.inputs[path] !== null && !appChanges.includes(path) && (!webInputPresent(app, path) || (typeof built.inputs[path] === 'string' && built.inputs[path].startsWith('link:') && built.inputs[path] !== contentDigest(path)))) (within(app.dir, resolve(ROOT, path)) ? appChanges : shared).push(path);
   if ((built.inputs?.EXACT_BACKEND_ORIGIN ?? null) !== (process.env.EXACT_BACKEND_ORIGIN ?? null)) appChanges.push('EXACT_BACKEND_ORIGIN');
   if ((built.inputs?.PORT ?? null) !== (process.env.PORT ?? null)) appChanges.push('PORT');
   const settings = settingInputs(app, process.env, appModules(app.dir, built.sourceInputs));

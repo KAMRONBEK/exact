@@ -768,3 +768,99 @@ fn a_rules_overridden_token_math_is_not_written_back() {
         assert!(!media.contains("gutter"), "{side}: {}", dev.css);
     }
 }
+
+/// Token math (`calc(...)`) inside `:hover` and `:focus-visible` look rows
+/// re-emits CSS `calc()` over the token's `var(--x-...)` instead of leaking
+/// the folded sentinel length.
+#[test]
+fn look_row_token_math_emits_css_calc_over_var() {
+    let plan = contract::compile(
+        "theme\n  gap = \"2px\"\n\ncomponent App\n  state n = 0\n  action go\n    n = n + 1\n  view\n    main\n      view press=go role=\"button\" tabindex=0\n        :hover\n          text-decoration = \"underline\"\n          text-decoration-thickness = \"calc(gap * 2)\"\n        :focus-visible\n          outline = \"calc(gap * 2) solid AccentColor\"\n          outline-offset = \"calc(gap * 2)\"\n        text \"Go\"\n",
+    )
+    .unwrap();
+    let dev = crate::emit::emit(&plan, false, true).unwrap();
+    assert!(
+        dev.css
+            .contains("text-decoration-thickness:calc((var(--x-gap)) * 2)!important;"),
+        "{}",
+        dev.css
+    );
+    assert!(
+        dev.css
+            .contains("outline-width:calc((var(--x-gap)) * 2)!important;"),
+        "{}",
+        dev.css
+    );
+    assert!(
+        dev.css
+            .contains("outline-offset:calc((var(--x-gap)) * 2)!important;"),
+        "{}",
+        dev.css
+    );
+    assert!(!dev.css.contains("1400000"), "{}", dev.css);
+}
+
+/// Issue #3623: a shared field style with `:hover` and `:focus-visible` emits
+/// one look bucket for both `input` and `select`, and an `appearance="none"`
+/// control emits state looks as an author-styled box.
+#[test]
+fn a_shared_field_style_emits_hover_and_focus_looks_on_select_and_bare_controls() {
+    let plan = contract::compile(
+        r##"style Field
+  border-radius=8
+  :hover
+    border-color="GrayText"
+  :focus-visible
+    border-color="AccentColor"
+
+component App
+  state kind = "a"
+  state on = false
+  action pick(x: string)
+    kind = x
+  action toggle(v: bool)
+    on = v
+  view
+    main
+      input class=Field aria-label="Name"
+      select class=Field value=kind change=pick aria-label="Kind"
+        option value="a"
+          text "A"
+        option value="b"
+          text "B"
+      input type="checkbox" appearance="none" checked=on change=toggle aria-label="Agree"
+        :hover
+          border-color="#ff0000"
+        :checked
+          background-color="#00ff00"
+"##,
+    )
+    .unwrap();
+    let out = crate::emit::emit(&plan, false, false).unwrap();
+    assert!(
+        out.js.matches("\"data-exact-looks\":\"1\"").count() == 2,
+        "input and select share one look rule bucket: {}",
+        out.js
+    );
+    assert!(
+        out.js.contains("\"data-exact-looks\":\"2\""),
+        "appearance=\"none\" checkbox keeps its own hover look: {}",
+        out.js
+    );
+    let hover = out
+        .css
+        .find("[data-exact-looks=\"1\"]:hover")
+        .expect(&out.css);
+    let focus = out
+        .css
+        .find("[data-exact-looks=\"1\"]:focus-visible")
+        .expect(&out.css);
+    assert!(hover < focus, "{}", out.css);
+    assert!(
+        out.css[hover..focus].contains("border-top-color:")
+            && out.css[focus..].contains("border-top-color:")
+            && out.css[focus..].contains("AccentColor"),
+        "{}",
+        out.css
+    );
+}

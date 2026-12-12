@@ -54,7 +54,7 @@ component ArrangementView
   action contentScroll(value: string)
     settings = ArrangementSettings(settings, contentScroll=value)
   view
-    column navigationKey=routeKey -exact-safe-area=(native ? "left right" : none) testId=`${prefix}-screen` data-title-display=settings.titleDisplay data-bar-minimization=settings.barMinimization data-safe-area-adjustment=settings.safeAreaAdjustment data-content-scroll=(settings.contentScroll == "automatic" ? "" : `${key}-${settings.contentScroll}`) position="absolute" inset=0
+    column navigationKey=routeKey testId=`${prefix}-screen` data-title-display=settings.titleDisplay data-bar-minimization=settings.barMinimization data-safe-area-adjustment=settings.safeAreaAdjustment data-content-scroll=(settings.contentScroll == "automatic" ? "" : `${key}-${settings.contentScroll}`) position="absolute" inset=0
       header class=Head testId=`${prefix}-header`
         text title role="heading" aria-level=2 flex=1 testId=`${prefix}-title`
         if native
@@ -142,9 +142,8 @@ component ArrangementPane
   view
     // Fill UIKit's allocation, which is the pane's containing block, or the CSS row, to scroll within it
     scroll id=id hatch="arrangement-pane" testId=name flex-grow=grow flex-shrink=1 flex-basis=(grow == 0 ? "auto" : "0%") width=width height=(lower ? "auto" : "100%") min-width=0 min-height=0 position=(lower ? "absolute" : "relative") top=top bottom=(lower ? "0px" : "auto") left=(lower ? "0px" : "auto") right=(lower ? "0px" : "auto") -exact-layout-transition=spring background-color=ground
-      // A native pane lies under the iPhone Duo's side bar, where its scroll indicator is, and its rows end at the bar
-      column margin-left=(native ? "var(--exact-safe-area-inset-left)" : "0px") margin-right=(native ? "var(--exact-safe-area-inset-right)" : "0px")
+      column
         for i in range(150) key=i
           column gap=4 padding="16px 20px" background-color=((i + 1) % 2 == 0 ? stripe : band) testId=`${name}-row-${i + 1}`
-            text `${label} ${rowNumber(i + 1)}` font="-exact-body"
+            text `${label} ${rowNumber(i + 1)}` font="-exact-body" font-variant-numeric="tabular-nums"
             text "Scroll this pane independently." font="-exact-subheadline" color="-exact-secondary-label"

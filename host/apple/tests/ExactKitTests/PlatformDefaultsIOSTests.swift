@@ -496,6 +496,21 @@ final class PlatformDefaultsIOSTests: XCTestCase {
         XCTAssertFalse(editors[0].isFirstResponder, "a tap on blank ground puts the keyboard away")
     }
 
+    /// A touch UIKit forwards to a scroller from its views of a controller in the scroller's content, as a bar's under an
+    /// authored scroller that holds the navigation (LLP 1115 D1), is no blank ground: the editing stays.
+    func testATouchFromAHostedControllersViewsIsNoBlankGround() throws {
+        let (p, _, editors) = try threeFields()
+        let controller = UIViewController(), bar = UIView(frame: CGRect(x: 0, y: 0, width: 400, height: 44))
+        controller.view.frame = CGRect(x: 0, y: 300, width: 400, height: 100)
+        controller.view.addSubview(bar)
+        p.root.addSubview(controller.view)
+        XCTAssertTrue(editors[0].becomeFirstResponder())
+        let touch = PointTouch(CGPoint(x: 300, y: 320), on: bar)
+        p.viewport.touchesBegan([touch], with: nil)
+        p.viewport.touchesEnded([touch], with: nil)
+        XCTAssertTrue(editors[0].isFirstResponder, "the field keeps the keyboard")
+    }
+
     /// LLP 1115.000 D9.1: with nothing written, a drag on any scroller, the
     /// page's own included, leaves the keyboard up, as UIKit's `.none` does on
     /// a hand-built scroll view. What the author wrote wins, and taking the
@@ -513,7 +528,7 @@ final class PlatformDefaultsIOSTests: XCTestCase {
         XCTAssertEqual(try mode(2), UIScrollView.KeyboardDismissMode.none, "unsaid: UIKit's")
         XCTAssertEqual(p.viewport.keyboardDismissMode, UIScrollView.KeyboardDismissMode.none, "the page's own scroller: UIKit's")
         XCTAssertEqual(try mode(5), .onDrag, "an authored on-drag wins")
-        XCTAssertEqual(RouteGeometry.ownedChanges(try XCTUnwrap(p.views[5]?.scroll), of: try XCTUnwrap(p.views[5]), insetByUIKit: false), [],
+        XCTAssertEqual(RouteGeometry.ownedChanges(try XCTUnwrap(p.views[5]?.scroll), of: try XCTUnwrap(p.views[5])), [],
                        "the authored mode is what Exact wrote, so the ownership check does not report it")
         p.apply(wireBatch([["op": "props", "id": 5, "set": [:], "clear": ["keyboardDismissMode"]],
                            ["op": "props", "id": 2, "set": ["keyboardDismissMode": "interactive"], "clear": []]]))

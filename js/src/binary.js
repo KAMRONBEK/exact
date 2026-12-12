@@ -29,26 +29,23 @@
     });
   }
   var BASE64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  var encodeBase64 = Uint8Array.prototype.toBase64;
   function toBase64(bytes) {
-    var out = [],
-      n = bytes.length,
-      i = 0,
-      v;
-    for (; i + 2 < n; i += 3) {
-      v = (bytes[i] << 16) | (bytes[i + 1] << 8) | bytes[i + 2];
-      out.push(BASE64[(v >> 18) & 63] + BASE64[(v >> 12) & 63] + BASE64[(v >> 6) & 63] + BASE64[v & 63]);
-    }
-    if (i < n) {
-      v = (bytes[i] << 16) | (i + 1 < n ? bytes[i + 1] << 8 : 0);
-      out.push(BASE64[(v >> 18) & 63] + BASE64[(v >> 12) & 63] + (i + 1 < n ? BASE64[(v >> 6) & 63] : "=") + "=");
+    if (encodeBase64) return encodeBase64.call(bytes);
+    var out = [], n = bytes.length;
+    for (var i = 0; i < n; i += 3) {
+      var v = (bytes[i] << 16) | (bytes[i + 1] << 8) | bytes[i + 2];
+      out.push(BASE64[v >> 18] + BASE64[(v >> 12) & 63] +
+        (i + 1 < n ? BASE64[(v >> 6) & 63] : "=") + (i + 2 < n ? BASE64[v & 63] : "="));
     }
     return out.join("");
   }
   // Native fetches copy the extracted body into the request while
   // admitting its metadata. The web's string door carries base64.
-  function sendRequest(host, ticket, wire, bytes) {
+  // `blob`: a page Blob body, which the page reads (js/src/fetch.js `pageBlob`).
+  function sendRequest(host, ticket, wire, bytes, blob) {
     if (door && bytes) door(11, ticket + " " + wire, slot(viewSlots[0], bytes));
-    else return host(1, String(ticket), wire);
+    else return host(1, String(ticket), wire, blob);
   }
   // A string's UTF-8 bytes as TextEncoder makes them: a pair is 4, a lone
   // surrogate its replacement character's 3.

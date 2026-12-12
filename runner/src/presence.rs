@@ -451,27 +451,34 @@ impl Backend {
 
     /// What a boot snapshot would report for `lines`, without mutating `vault`:
     /// used when preparing an uncommitted cold candidate so Keychain and KV
-    /// stay untouched until commit.
+    /// stay untouched until commit. Also whether every read of `vault`
+    /// succeeded: a name whose read failed is reported pending.
     pub fn preview_snapshot_entries(
         vault: &dyn Vault,
         lines: &[(String, Option<Presence>)],
         capable: bool,
-    ) -> Vec<(String, Vec<u8>)> {
+    ) -> (Vec<(String, Vec<u8>)>, bool) {
         let mut out = Vec::new();
+        let mut complete = true;
         for (name, presence) in lines {
             let Some(presence) = presence else {
                 continue;
             };
             let occupancy = preview_occupancy(vault, name, presence);
+            complete &= occupancy.is_some();
             out.push((
                 format!("{}{name}", crate::Store::PRESENCE),
-                occupancy.word().as_bytes().to_vec(),
+                occupancy
+                    .unwrap_or(Occupancy::Pending)
+                    .word()
+                    .as_bytes()
+                    .to_vec(),
             ));
         }
         if capable {
             out.push((crate::Store::PRESENCE.to_owned(), b"1".to_vec()));
         }
-        out
+        (out, complete)
     }
 
     /// Queue `op` on `name`'s queue; `id` names a call that waits for it.
@@ -1047,20 +1054,15 @@ fn let_go() -> Checked {
     Checked::Failed("SYSTEM_CANCEL".into(), "the call was let go".into())
 }
 
-fn preview_occupancy(vault: &dyn Vault, name: &str, presence: &Presence) -> Occupancy {
-    let Ok(raw_record) = vault.record(name) else {
-        return Occupancy::Pending;
-    };
-    let Ok(generations) = vault.generations(name) else {
-        return Occupancy::Pending;
-    };
-    let Ok(plain) = vault.plain(name).map(|v| v.is_some()) else {
-        return Occupancy::Pending;
-    };
+/// `name`'s occupancy, or `None` when a read of `vault` failed.
+fn preview_occupancy(vault: &dyn Vault, name: &str, presence: &Presence) -> Option<Occupancy> {
+    let raw_record = vault.record(name).ok()?;
+    let generations = vault.generations(name).ok()?;
+    let plain = vault.plain(name).ok()?.is_some();
     let record = raw_record.as_deref().and_then(Intent::decode);
     let words = presence.line_words();
     let changed = matches!(&record, Some(Intent::Locked(old)) if *old != words);
-    if !changed && !generations.is_empty() {
+    Some(if !changed && !generations.is_empty() {
         Occupancy::Locked
     } else if plain {
         if (!changed && matches!(record, Some(Intent::Locked(_)))) || !presence.optional {
@@ -1070,7 +1072,7 @@ fn preview_occupancy(vault: &dyn Vault, name: &str, presence: &Presence) -> Occu
         }
     } else {
         Occupancy::Absent
-    }
+    })
 }
 
 /// A vault in memory: a test's, or a host's with nowhere durable to keep

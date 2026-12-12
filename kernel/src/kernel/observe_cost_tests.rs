@@ -19,22 +19,11 @@ fn observation_cost() {
         all.sort();
         all[all.len() / 2]
     };
-    for (model, readers) in [false, true]
-        .into_iter()
-        .flat_map(|local| [0, 1, 100, 1_000].map(|n| (local, n)))
-    {
-        let leaf = move || match model {
-            // Main's model: the owner's local inset, which its subtree inherits
-            true => Node::Env(crate::style::calc::EnvTerm::Local(Edge::Left)),
-            false => observed(Edge::Left, None),
-        };
-        let set = move |k: &mut Kernel, left: f32| match model {
-            true => k
-                .set_local_insets(2, Some([0.0, 0.0, 0.0, left]))
-                .map(|_| ()),
-            false => k
-                .set_owner_band(2, Some([0.0, 0.0, 0.0, left]), &[])
-                .map(|_| ()),
+    for readers in [0, 1, 100, 1_000] {
+        let leaf = || observed(Edge::Left, None);
+        let set = |k: &mut Kernel, left: f32| {
+            k.set_owner_band(2, Some([0.0, 0.0, 0.0, left]), &[])
+                .map(|_| ())
         };
         let build = |readers: u32| {
             let mut ops = Vec::new();
@@ -88,11 +77,7 @@ fn observation_cost() {
         // The band set to what it is, and a change on an edge no reader reads
         let timed = |k: &mut Kernel, band: [f32; 4]| {
             let t = Instant::now();
-            if model {
-                k.set_local_insets(2, Some(band)).unwrap();
-            } else {
-                k.set_owner_band(2, Some(band), &[]).unwrap();
-            }
+            k.set_owner_band(2, Some(band), &[]).unwrap();
             lay_out(k);
             t.elapsed()
         };
@@ -103,13 +88,8 @@ fn observation_cost() {
         );
         let unread = (0..21).map(|run| timed(&mut k, [0.0, (run % 2) as f32 * 5.0, 0.0, 10.0]));
         let unread = median(unread.collect());
-        let name = if model {
-            "local-inset readers"
-        } else {
-            "observers"
-        };
         println!(
-            "{readers:>5} {name}: build+layout {:>9.2?}  steady layout {:>9.2?}  band change+layout {:>9.2?} ({rounds} rounds added)  same band {same:>9.2?}  unread edge {unread:>9.2?}",
+            "{readers:>5} observers: build+layout {:>9.2?}  steady layout {:>9.2?}  band change+layout {:>9.2?} ({rounds} rounds added)  same band {same:>9.2?}  unread edge {unread:>9.2?}",
             median(builds),
             median(steady),
             median(changes)
@@ -129,21 +109,20 @@ fn observation_cost() {
 fn observation_cost_of_many_owners() {
     use crate::style::targets::{ChainEntry, Kind, NativeTarget, NativeTargets};
     use std::time::Instant;
-    let models = ["observers", "raw readers", "local-inset readers"];
+    let models = ["observers", "raw readers"];
     for (name, owners) in models
         .into_iter()
         .flat_map(|m| [1u32, 10, 100].map(|o| (m, o)))
     {
         let leaf = move || match name {
             "observers" => observed(Edge::Left, None),
-            "raw readers" => observe(Target::Kind(Kind::Owner), Edge::Left, None),
-            _ => Node::Env(crate::style::calc::EnvTerm::Local(Edge::Left)),
+            _ => observe(Target::Kind(Kind::Owner), Edge::Left, None),
         };
         let set = move |k: &mut Kernel, root: u32, left: f32, right: f32| match name {
             "observers" => k
                 .set_owner_band(root, Some([0.0, right, 0.0, left]), &[])
                 .map(drop),
-            "raw readers" => {
+            _ => {
                 let target = NativeTarget {
                     id: u64::from(root),
                     generation: 1,
@@ -157,9 +136,6 @@ fn observation_cost_of_many_owners() {
                 };
                 k.set_owner_targets(root, report).map(drop)
             }
-            _ => k
-                .set_local_insets(root, Some([0.0, right, 0.0, left]))
-                .map(drop),
         };
         let mut k = Kernel::with_monospace();
         let mut ops = create(1..=1);

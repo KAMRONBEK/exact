@@ -86,3 +86,14 @@ export async function phasedAsync(what, command, args, options, own, log = conso
   if (status !== 0) failedPhase(`${what} did not build\n${tail}`, log);
   return { status, child };
 }
+/** Design diff batch and snapshot, or null when structure or token names differ. */
+export function designBatch(from, to) {
+  if (from.structure !== to.structure || from.tokens.length !== to.tokens.length || from.tokens.some((t, i) => t.name !== to.tokens[i].name)) return null;
+  const same = (a, b) => a.value === b.value && a.slices.length === b.slices.length && a.slices.every((s, i) => s === b.slices[i]);
+  return {
+    batch: { kind: 'forma-batch', structure: to.shape, base: from.digest, design: to.digest, tokens: to.tokens.filter((t, i) => !same(t, from.tokens[i])) },
+    snapshot: { kind: 'forma-snapshot', structure: to.shape, base: null, design: to.digest, tokens: to.tokens },
+  };
+}
+/** Scrub batch by shape, since TypeScript scrub designs are unbaked (LLP 1121 stage 4). */
+export const scrubBatch = (from, to) => (from.shape === to.shape ? designBatch({ ...from, structure: to.structure }, to) : null);

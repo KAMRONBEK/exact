@@ -352,7 +352,7 @@ fn calculated_grid_wire_refuses_excessive_trees_and_unsupported_units() {
         nested(512),
         format!("min({})", vec![nested(1); 33].join(", ")),
         format!("calc({})", vec!["1px"; 4096].join(" + ")),
-        "min(1cm, 20px)".into(),
+        "min(1em, 20px)".into(),
         "calc(env(safe-area-inset-top) + 10px)".into(),
     ] {
         assert!(exact_kernel::GridTracks::parse(&css).is_none());

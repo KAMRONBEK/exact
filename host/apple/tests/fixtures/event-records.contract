@@ -1,0 +1,70 @@
+component EventRecords
+  state pressLog = ""
+  state pointerLog = ""
+  state checkboxOn = false
+  state checkboxCoords = ""
+  state switchOn = false
+  state switchCoords = ""
+  state menuCoords = ""
+  action onPress(label: string, e: MouseEvent)
+    pressLog = `${pressLog}${label}:${e.detail}:${e.pointerType};`
+  action onMenuPress(label: string, e: MouseEvent)
+    pressLog = `${pressLog}${label}:${e.detail}:${e.pointerType};`
+    menuCoords = `${menuCoords}${e.clientX},${e.clientY};`
+  action onCheckboxPress(e: MouseEvent)
+    pressLog = `${pressLog}checkbox:${e.detail}:${e.pointerType};`
+    checkboxCoords = `${checkboxCoords}${e.clientX},${e.clientY};`
+  action onCheckboxChange(checked: bool)
+    checkboxOn = checked
+  action onSwitchPress(e: MouseEvent)
+    pressLog = `${pressLog}switch:${e.detail}:${e.pointerType};`
+    switchCoords = `${switchCoords}${e.clientX},${e.clientY};`
+  action onSwitchChange(checked: bool)
+    switchOn = checked
+  action onPointer(label: string, e: PointerEvent)
+    pointerLog = `${pointerLog}${label}:${e.pointerType}:${e.isPrimary};`
+  view
+    column testId="root" width="100%" height="100%" -exact-return-presses="descendants"
+      row role="toolbar" toolbarPlacement="window" aria-label="Window"
+        button id="tb-act" testId="toolbar-btn" aria-label="Act" press=onPress("toolbar")
+          image "symbol:star"
+      button testId="custom" appearance="none" press=onPress("custom") contextmenu=onPointer("ctx") pointerdown=onPointer("down") pointerup=onPointer("up") width=160 height=44
+        text "Custom"
+      button testId="native" press=onPress("native") width=160 height=44
+        text "Native"
+      row gap=24
+        input type="checkbox" testId="checkbox" aria-label="Check" checked=checkboxOn press=onCheckboxPress change=onCheckboxChange
+        input type="checkbox" switch testId="switch" aria-label="Toggle" checked=switchOn press=onSwitchPress change=onSwitchChange
+      row gap=8
+        button testId="opener" popovertarget="row-menu" press=onMenuPress("opener") width=110 height=44
+          text "Menu"
+        button testId="custom-opener" appearance="none" popovertarget="row-menu" press=onMenuPress("custom-opener") width=110 height=44
+          text "Custom Menu"
+        button testId="alert-opener" appearance="none" popovertarget="confirm" press=onPress("alert-opener") width=110 height=44
+          text "Delete"
+      column id="row-menu" testId="row-menu" popover="auto" role="menu"
+        button testId="menu-row" press=onMenuPress("menu")
+          text "Pick"
+        button testId="menu-custom" appearance="none" press=onMenuPress("menu-custom")
+          text "Custom Pick"
+        button testId="menu-confirm" appearance="none" popovertarget="confirm" press=onPress("menu-confirm")
+          text "Remove"
+      column id="confirm" testId="confirm" popover="auto" role="alertdialog"
+        text "Delete this item?"
+        button testId="confirm-ok" popovertarget="confirm" popovertargetaction="hide" press=onPress("confirm-ok")
+          text "OK"
+        button testId="confirm-cancel" popovertarget="confirm" popovertargetaction="hide"
+          text "Cancel"
+      row gap=8
+        column testId="pad-a" width=150 height=80 pointerdown=onPointer("a-down") pointermove=onPointer("a-move") pointerup=onPointer("a-up") pointercancel=onPointer("a-cancel")
+          text "A"
+        column testId="pad-b" width=150 height=80 pointerdown=onPointer("b-down") pointermove=onPointer("b-move") pointerup=onPointer("b-up") pointercancel=onPointer("b-cancel")
+          text "B"
+      text font-size=18
+        text "Tap "
+        text "#inline" press=onPress("inline") testId="inline-span"
+      text pressLog testId="press-log"
+      text pointerLog testId="pointer-log"
+      text checkboxCoords testId="checkbox-coords"
+      text switchCoords testId="switch-coords"
+      text menuCoords testId="menu-coords"

@@ -17,6 +17,7 @@ pub(crate) fn merged(
     attrs: &[Attr],
     scope: &Scope,
     shapes: &Shapes,
+    mut is_whole: impl FnMut(&Attr) -> bool,
 ) -> (Option<Attr>, Vec<LowerError>) {
     let mut errors = Vec::new();
     let mut parts: Vec<TemplatePart> = Vec::new();
@@ -33,20 +34,8 @@ pub(crate) fn merged(
             });
             continue;
         }
-        if let Some((literal, span)) = refused(&value) {
-            let mode = if is_color(&literal) {
-                crate::var_tokens::COLOR_MODE_HINT
-            } else {
-                ""
-            };
-            errors.push(LowerError {
-                id: "lower-attr-value",
-                message: format!(
-                    "`{}=\"{literal}\"`: a custom property's value is one length: px, rem, a percentage, a viewport unit, env() without a fallback, var(), or calc(), min(), max() or clamp() of these; a container unit (cqw, cqh, cqi, cqb, cqmin, cqmax) is not built in one yet{mode}",
-                    a.name
-                ),
-                span,
-            });
+        if let Some(e) = refusal(&a.name, &value, is_whole(a)) {
+            errors.push(e);
             continue;
         }
         first.get_or_insert(a);
@@ -95,6 +84,29 @@ fn is_color(literal: &str) -> bool {
         ..Default::default()
     };
     exact_forma::check_design(design, &crate::theme::vocab()).is_ok()
+}
+
+/// The refusal of the custom property `name` whose value, its tokens folded, has a literal in
+/// any arm that is no one length; the lint checks a written attribute by it as lowering does.
+pub(crate) fn refusal(name: &str, value: &Expr, is_whole: bool) -> Option<LowerError> {
+    let (literal, span) = refused(value)?;
+    if is_whole && matches!(value, Expr::Str(..)) {
+        if let Some(e) = crate::theme::custom_prop_token_error(name, &literal, span) {
+            return Some(e);
+        }
+    }
+    let mode = if is_color(&literal) {
+        crate::var_tokens::COLOR_MODE_HINT
+    } else {
+        ""
+    };
+    Some(LowerError {
+        id: "lower-attr-value",
+        message: format!(
+            "`{name}=\"{literal}\"`: a custom property's value is one length: px, rem, a percentage, a viewport unit, env() without a fallback, var(), or calc(), min(), max() or clamp() of these; a container unit (cqw, cqh, cqi, cqb, cqmin, cqmax) is not built in one yet{mode}"
+        ),
+        span,
+    })
 }
 
 /// The first literal of `value`, in any arm of a choice, that is no one

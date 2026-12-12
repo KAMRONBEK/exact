@@ -1,5 +1,6 @@
 #if os(iOS)
 @testable import ExactKit
+@testable import ExactGroupedLists
 import ExactCore
 import UIKit
 import XCTest
@@ -97,6 +98,9 @@ final class ScrollInsetsIOSTests: XCTestCase {
         // On an edge whose region it ignores, the consumed depth is none of the writer's either way
         let ignored = ScrollInsetsIOS.Terms(container: [true, false, true, true])
         XCTAssertEqual(ScrollInsetsIOS.insets(terms: ignored, rows: rows, band: side, platform: never, consumed: consumed).content.right, 0)
+        // A shallower reservation does not write a negative inset to undo what the layout already cleared
+        let shallower = ScrollInsetsIOS.Terms(reserved: [nil, 20, nil, nil])
+        XCTAssertEqual(ScrollInsetsIOS.insets(terms: shallower, rows: rows, band: side, platform: never, consumed: consumed).content.right, 0)
     }
 
     func testTheIndicatorsTakeTheOccupiedDepthUnlessTheirAdjustmentIsNone() {
@@ -183,6 +187,7 @@ final class ScrollInsetsIOSTests: XCTestCase {
                 rows.verticalIndicator = ScrollInsetsIOS.edges(written)
                 rows.horizontalIndicator = ScrollInsetsIOS.edges(written)
                 ScrollInsetsIOS.write(exact, in: root.view, terms: .init(), rows: rows)
+                XCTAssertEqual(exact.automaticallyAdjustsScrollIndicatorInsets, written == .zero)
                 window.layoutIfNeeded()
                 func bars(_ s: UIScrollView) throws -> (vertical: CGRect, horizontal: CGRect) {
                     s.flashScrollIndicators()
@@ -198,6 +203,23 @@ final class ScrollInsetsIOSTests: XCTestCase {
                 exact.removeFromSuperview(); uikit.removeFromSuperview()
             }
         }
+        // Check pure D14 indicator math across signed terms on bare-band edges, large-title inline
+        // collapse, and padding masks shallower and deeper than the obstruction (LLP 1123 D14)
+        var signedRows = ScrollInsetsIOS.Rows()
+        signedRows.verticalIndicator = [0, -10, -8, 0]
+        signedRows.horizontalIndicator = [0, -10, -8, 0]
+        let bareBand = ScrollInsetsIOS.insets(terms: .init(), rows: signedRows, band: [59, 0, 34, 0],
+                                              platform: [0, 0, 0, 0], device: [59, 0, 34, 0])
+        XCTAssertEqual(bareBand.verticalIndicator.bottom, -8, "negative authored term on bare band stays signed without adding device band")
+        let titleCollapsed = ScrollInsetsIOS.insets(terms: .init(), rows: .init(), band: [110, 0, 34, 0],
+                                                    platform: [0, 0, 0, 0], device: [59, 0, 34, 0], title: 54)
+        XCTAssertEqual(titleCollapsed.verticalIndicator.top, 0, "collapsed inline title within device band yields bare-band 0")
+        let shallowMask = ScrollInsetsIOS.insets(terms: .init(), rows: .init(), band: [96, 0, 34, 0],
+                                                 platform: [0, 0, 0, 0], device: [59, 0, 34, 0], mask: [20, 0, 0, 0])
+        XCTAssertEqual(shallowMask.verticalIndicator.top, 96, "mask shallower than obstruction keeps obstruction depth")
+        let deepMask = ScrollInsetsIOS.insets(terms: .init(), rows: .init(), band: [96, 0, 34, 0],
+                                              platform: [0, 0, 0, 0], device: [59, 0, 34, 0], mask: [120, 0, 0, 0])
+        XCTAssertEqual(deepMask.verticalIndicator.top, 120, "mask deeper than obstruction acts as floor")
     }
 
     func testTheTermsAndRowsAreReadAsTheKernelAndTheHostGiveThem() throws {
@@ -214,6 +236,12 @@ final class ScrollInsetsIOSTests: XCTestCase {
             let badReply = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(badJson.utf8)) as? [String: Any])
             XCTAssertNil(ScrollInsetsIOS.Terms(reply: badReply), "malformed pinnedDepth \(bad) must be rejected")
         }
+        let crossTrue = #"{"id":4,"scrollTerms":{"reach":[0,0,0,0],"reserved":[null,null,null,null],"keyboard":[0,0,0,0],"bandReaches":[true,true,true,true],"container":[true,true,true,true],"crossAxisX":true,"pinnedDepth":null}}"#
+        let crossTrueReply = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(crossTrue.utf8)) as? [String: Any])
+        XCTAssertTrue(try XCTUnwrap(ScrollInsetsIOS.Terms(reply: crossTrueReply)).crossAxisX)
+        let crossBad = #"{"id":4,"scrollTerms":{"reach":[0,0,0,0],"reserved":[null,null,null,null],"keyboard":[0,0,0,0],"bandReaches":[true,true,true,true],"container":[true,true,true,true],"crossAxisX":1}}"#
+        let crossBadReply = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(crossBad.utf8)) as? [String: Any])
+        XCTAssertNil(ScrollInsetsIOS.Terms(reply: crossBadReply), "non-boolean crossAxisX must be rejected")
         XCTAssertNil(ScrollInsetsIOS.Terms(reply: ["id": 3]))
         let style: NodeStyle = ["scroll_content_inset_top": .number(10), "scroll_content_inset_bottom": .number(-20),
                                 "scroll_inset_adjustment": .string("never"), "scroll_indicator_adjustment": .string("none"),
@@ -557,62 +585,9 @@ final class ScrollInsetsIOSTests: XCTestCase {
         XCTAssertEqual(reacting.seen, [scroll.adjustedContentInset])
     }
 
-    /// A scroll view's indicators take its own safe area while UIKit's adjustment, which adds the top and bottom
-    /// itself, is off: the top and bottom, and the horizontal indicator its sides. The vertical one takes no side:
-    /// UIKit's adjustment adds the side safe area again to a side inset written, and with none the vertical indicator
-    /// lies where UIKit's own scroll view's does, the adjustment on or off, outside the layout margins and never over
-    /// content that keeps to them. They follow the safe area, and D14's writer, which writes them whole, takes none.
-    func testAScrollViewsIndicatorsTakeTheSafeAreaUIKitsAdjustmentLeavesOut() throws {
-        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 466, height: 678)), root = UIViewController()
-        window.rootViewController = root
-        window.isHidden = false
-        defer { window.isHidden = true }
-        let strip = UIEdgeInsets(top: 20, left: 0, bottom: 34, right: 84)
-        root.additionalSafeAreaInsets = strip
-        // As Exact's own scrollers are, UIKit adjusting no content inset (`NodeView`), and beside it UIKit's own
-        let scroll = ScrollView(frame: root.view.bounds), uikit = UIScrollView(frame: root.view.bounds)
-        for s in [scroll, uikit] {
-            s.contentInsetAdjustmentBehavior = .never
-            s.contentSize = CGSize(width: root.view.bounds.width, height: 3000)
-            root.view.addSubview(s)
-        }
-        window.layoutIfNeeded()
-        let safe = scroll.safeAreaInsets
-        XCTAssertGreaterThanOrEqual(safe.right, 84)
-        XCTAssertEqual(scroll.verticalScrollIndicatorInsets, .zero, "UIKit adds the top and bottom itself")
-        XCTAssertEqual(scroll.horizontalScrollIndicatorInsets, .zero)
-        /// The vertical indicator as UIKit draws it, shown, in the root view.
-        func vertical(_ s: UIScrollView) throws -> CGRect {
-            s.flashScrollIndicators()
-            window.layoutIfNeeded()
-            let bars = s.subviews.filter { String(describing: type(of: $0)) == "_UIScrollViewScrollIndicator" }
-            for bar in bars { bar.layer.removeAllAnimations(); bar.alpha = 1 }
-            return try XCTUnwrap(bars.map { root.view.convert($0.bounds, from: $0) }.first { $0.height > $0.width }, "\(s.subviews)")
-        }
-        let margin = root.view.bounds.width - root.view.layoutMargins.right
-        for adjusted in [true, false] {
-            for s in [scroll, uikit] { s.automaticallyAdjustsScrollIndicatorInsets = adjusted }
-            let exact = try vertical(scroll), own = try vertical(uikit)
-            XCTAssertEqual(exact.minX, own.minX, accuracy: 0.5, "where UIKit's own lies, adjustment \(adjusted): \(exact), \(own)")
-            XCTAssertGreaterThanOrEqual(exact.minX, margin, "outside the layout margins, adjustment \(adjusted): \(exact)")
-        }
-        uikit.removeFromSuperview()
-        XCTAssertEqual(scroll.verticalScrollIndicatorInsets, UIEdgeInsets(top: safe.top, left: 0, bottom: safe.bottom, right: 0),
-                       "with UIKit's adjustment off, the safe area's top and bottom")
-        XCTAssertEqual(scroll.horizontalScrollIndicatorInsets, safe, "and the horizontal track keeps within its sides")
-        root.additionalSafeAreaInsets = .zero
-        window.layoutIfNeeded()
-        XCTAssertEqual(scroll.horizontalScrollIndicatorInsets, scroll.safeAreaInsets, "it follows the safe area")
-        root.additionalSafeAreaInsets = strip
-        window.layoutIfNeeded()
-        scroll.writtenWhole = true
-        XCTAssertEqual(scroll.verticalScrollIndicatorInsets, .zero, "D14's writer writes them whole")
-        XCTAssertEqual(scroll.horizontalScrollIndicatorInsets, .zero)
-    }
-
     /// LLP 1123 D15: a lent scroll view's layout is told the container clearance it may take, the
-    /// writer takes what it cleared from the content inset, held to that allowance, the indicators take
-    /// the whole band, and the five borrowed properties come back on release.
+    /// writer takes what it cleared from the content inset, held to that allowance. The module's indicator settings
+    /// apply while Exact needs no override, and the borrowed properties come back on release.
     func testALentScrollViewsLayoutTakesItsAllowanceAndItsPropertiesComeBack() throws {
         guard let scene = hostedWindowScene() else { throw missing("scene", "the band is a scene window's safe area") }
         let (scroll, owner) = try scrollView(in: scene)
@@ -621,7 +596,9 @@ final class ScrollInsetsIOSTests: XCTestCase {
         // The module's own settings, which the host borrows
         scroll.contentInset = UIEdgeInsets(top: 0, left: 0, bottom: 7, right: 0)
         scroll.contentInsetAdjustmentBehavior = .always
-        scroll.automaticallyAdjustsScrollIndicatorInsets = true
+        let moduleIndicator = UIEdgeInsets(top: 0, left: 3, bottom: 0, right: 0)
+        scroll.horizontalScrollIndicatorInsets = moduleIndicator
+        scroll.automaticallyAdjustsScrollIndicatorInsets = false
         var allowed: [UIEdgeInsets] = [], clears: CGFloat = 20
         let lent = LentScrollIOS(view: scroll) { allowance in
             allowed.append(allowance)
@@ -633,18 +610,25 @@ final class ScrollInsetsIOSTests: XCTestCase {
         lent.write(in: owner, terms: .init(), rows: rows)
         XCTAssertEqual(allowed.last?.left, band, "its allowance is the container term")
         XCTAssertEqual(scroll.contentInset.left, band - 20, "the band less what its layout cleared")
-        XCTAssertEqual(scroll.horizontalScrollIndicatorInsets.left, band, "its indicators take the whole band")
+        XCTAssertEqual(scroll.horizontalScrollIndicatorInsets, moduleIndicator)
+        XCTAssertFalse(scroll.automaticallyAdjustsScrollIndicatorInsets)
+        rows.horizontalIndicator[3] = 10
+        lent.write(in: owner, terms: .init(), rows: rows)
+        XCTAssertEqual(scroll.horizontalScrollIndicatorInsets.left, band + 10)
+        rows.horizontalIndicator[3] = 0
         // A layout that says it cleared more than it may is held to its allowance
         clears = 500
         lent.write(in: owner, terms: .init(), rows: rows)
         XCTAssertEqual(scroll.contentInset.left, 0)
+        XCTAssertEqual(scroll.horizontalScrollIndicatorInsets, moduleIndicator)
         // An edge it ignores gives its layout none to take
         lent.write(in: owner, terms: .init(container: [true, true, true, false]), rows: rows)
         XCTAssertEqual(allowed.last?.left, 0)
         lent.release()
         XCTAssertEqual(scroll.contentInset, UIEdgeInsets(top: 0, left: 0, bottom: 7, right: 0))
         XCTAssertEqual(scroll.contentInsetAdjustmentBehavior, .always)
-        XCTAssertTrue(scroll.automaticallyAdjustsScrollIndicatorInsets)
+        XCTAssertEqual(scroll.horizontalScrollIndicatorInsets, moduleIndicator)
+        XCTAssertFalse(scroll.automaticallyAdjustsScrollIndicatorInsets)
     }
 
     /// LLP 1123 D15: a lent table takes the table rows its box says and keeps its module's choice for
@@ -889,6 +873,537 @@ final class ScrollInsetsIOSTests: XCTestCase {
         XCTAssertEqual(collapsing.adjustedContentInset.top, baseTop2 + 40, accuracy: 0.5)
     }
 
+    /// A purely additive `bandExtra` term (such as a 58-point bar stacked under a hiding navigation bar) keeps
+    /// `contentInset.top` constant across every live UIKit band value without waiting for an async kernel layout,
+    /// while `inlineTitleDepth` still sets the indicator baseline cleanly.
+    func testBandExtraKeepsContentInsetConstantAcrossLiveBandCollapse() {
+        let rows = ScrollInsetsIOS.Rows()
+        let terms = ScrollInsetsIOS.Terms(reserved: [140, nil, nil, nil], bandExtra: [58, nil, nil, nil])
+        // Hiding navigation bar (82 -> 55 -> 24): contentInset.top stays constant 58 while indicator follows live occupied.
+        for bandTop: CGFloat in [82, 55, 24] {
+            let band: [CGFloat] = [bandTop, 0, 34, 0]
+            let result = ScrollInsetsIOS.insets(terms: terms, rows: rows, band: band, platform: band,
+                                                device: [24, 0, 34, 0])
+            XCTAssertEqual(result.content.top, 58, accuracy: 0.01, "contentInset.top stays constant at bandTop=\(bandTop)")
+            XCTAssertEqual(result.verticalIndicator.top, bandTop + 58, accuracy: 0.01, "indicator tracks live bar + bandExtra")
+        }
+        // Collapsing large title (134 -> 108 -> 82) with inline title depth 82: indicator pins to inline + bandExtra (140).
+        for bandTop: CGFloat in [134, 108, 82] {
+            let band: [CGFloat] = [bandTop, 0, 34, 0]
+            let result = ScrollInsetsIOS.insets(terms: terms, rows: rows, band: band, platform: band,
+                                                device: [24, 0, 34, 0], title: 82)
+            XCTAssertEqual(result.content.top, 58, accuracy: 0.01, "contentInset.top stays constant during large-title collapse")
+            XCTAssertEqual(result.verticalIndicator.top, 140, accuracy: 0.01, "title indicator baseline tracks inline + bandExtra")
+        }
+    }
+
+    /// During an active drag (`free == true`), `restoreScrollOffset` leaves `contentOffset` untouched when the
+    /// scrollport's screen origin did not move (e.g. Duo nav bar hide) and shifts it by the exact screen-origin delta
+    /// when the scrollport itself moves on screen so content stays glued under the finger.
+    func testFreeLiveDragMovePreservesVisualPositionAcrossFixedAndShiftedScrollport() throws {
+        guard let scene = hostedWindowScene() else { throw missing("scene", "scrollport screen origin requires a window") }
+        let p = Presenter()
+        presenter = p
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 320, height: 600)
+        let root = UIViewController()
+        window.rootViewController = root
+        window.makeKeyAndVisible()
+        self.window = window
+        p.viewport.frame = root.view.bounds
+        root.view.addSubview(p.viewport)
+        p.apply(wireBatch([
+            ["op": "create", "id": 1, "kind": "view", "style": ["overflow_y": "scroll"]],
+            ["op": "roots", "ids": [1]],
+            ["op": "frame", "id": 1, "x": 0.0, "y": 82.0, "w": 320.0, "h": 518.0],
+            ["op": "content", "id": 1, "w": 320.0, "h": 3000.0],
+        ]))
+        let node = try XCTUnwrap(p.views[1])
+        let dragged = Dragged(frame: node.laidOutBox)
+        dragged.contentSize = CGSize(width: 320, height: 3000)
+        dragged.contentOffset = CGPoint(x: 0, y: 200)
+        node.addSubview(dragged)
+        root.view.layoutIfNeeded()
+
+        // Case 1: scrollport screen origin stays fixed (reach shrinks top by 58 while node frame moves up by 58,
+        // as on Duo nav bar hide) -> contentOffset stays untouched (no ±58 pt snag/jump).
+        node.setReach(UIEdgeInsets(top: 82, left: 0, bottom: 0, right: 0))
+        dragged.frame = node.scrollFrame
+        dragged.contentOffset = CGPoint(x: 0, y: 200)
+        let beforeFixed = NodeView.scrollScreenOrigin(dragged)
+        p.apply(wireBatch([["op": "frame", "id": 1, "x": 0.0, "y": 24.0, "w": 320.0, "h": 576.0]]))
+        node.setReach(UIEdgeInsets(top: 24, left: 0, bottom: 0, right: 0))
+        dragged.frame = node.scrollFrame
+        node.restoreScrollOffset(dragged, top: 282, left: 0,
+                                 beforeOffset: CGPoint(x: 0, y: 200), beforeScreenOrigin: beforeFixed, free: (false, true))
+        XCTAssertEqual(dragged.contentOffset.y, 200, accuracy: 0.5, "fixed screen origin produces zero offset jump mid-drag")
+
+        // Case 2: scrollport screen origin shifts up by 58 pt (from y=82 to y=24) -> offset shifts by -58 so
+        // the document point at the finger stays at the same window y.
+        p.apply(wireBatch([["op": "frame", "id": 1, "x": 0.0, "y": 82.0, "w": 320.0, "h": 518.0]]))
+        node.setReach(.zero)
+        dragged.frame = node.scrollFrame
+        dragged.contentOffset = CGPoint(x: 0, y: 200)
+        let beforeShifted = NodeView.scrollScreenOrigin(dragged)
+        node.setReach(UIEdgeInsets(top: 58, left: 0, bottom: 0, right: 0))
+        dragged.frame = node.scrollFrame
+        node.restoreScrollOffset(dragged, top: 200, left: 0,
+                                 beforeOffset: CGPoint(x: 0, y: 200), beforeScreenOrigin: beforeShifted, free: (false, true))
+        XCTAssertEqual(dragged.contentOffset.y, 142, accuracy: 0.5, "shifted screen origin compensates by exact delta")
+    }
+
+    /// While UIKit drives a scroll (`isTracking` or `isDecelerating`), `ScrollInsetsIOS.write`,
+    /// `ScrollInsetsIOS.release`, and `restoreScrollOffset` keep the physical scroll position
+    /// (never shifting by inset deltas or clamping rubber-band overscroll) and do not quantize
+    /// or rewrite fractional deceleration offsets when insets and scrollport origin are unchanged.
+    func testFreeScrollWriteAndRestorePreserveFractionalOffsetWithoutQuantizing() throws {
+        guard let scene = hostedWindowScene() else { throw missing("scene", "insets write requires a window") }
+        let scroll = RecordingDeceleratingScroll()
+        let (_, owner) = try scrollView(in: scene, scroll)
+        let scale = max(1, scroll.traitCollection.displayScale)
+        let aligned = PixelGrid.round(142.4, scale: scale)
+        scroll.contentOffset = CGPoint(x: 0, y: aligned)
+
+        let terms = ScrollInsetsIOS.Terms()
+        var rows = ScrollInsetsIOS.Rows()
+        rows.authored = [12, 0, 0, 0]
+        XCTAssertTrue(ScrollInsetsIOS.write(scroll, in: owner, terms: terms, rows: rows))
+        XCTAssertEqual(scroll.contentOffset.y, aligned, accuracy: 0.001, "write keeps physical deceleration offset across inset change")
+
+        // Preserve exact fractional offset when insets are unchanged
+        let fractional: CGFloat = 142.41
+        scroll.bounds.origin = CGPoint(x: 0, y: fractional)
+        scroll.offsetWrites = 0
+        XCTAssertTrue(ScrollInsetsIOS.write(scroll, in: owner, terms: terms, rows: rows))
+        XCTAssertEqual(scroll.contentOffset.y, fractional, accuracy: 0.001, "steady-state write preserves fractional deceleration offset")
+        XCTAssertEqual(scroll.offsetWrites, 0, "steady-state write does not rewrite deceleration offset")
+
+        let beforeOrigin = NodeView.scrollScreenOrigin(scroll)
+        let p = Presenter()
+        presenter = p
+        let node = NodeView(id: 1, kind: "view", presenter: p)
+        scroll.offsetWrites = 0
+        node.restoreScrollOffset(scroll, top: fractional, left: 0,
+                                 beforeOffset: CGPoint(x: 0, y: fractional), beforeScreenOrigin: beforeOrigin, free: (false, true))
+        XCTAssertEqual(scroll.contentOffset.y, fractional, accuracy: 0.001, "restoreScrollOffset preserves fractional offset")
+        XCTAssertEqual(scroll.offsetWrites, 0, "restoreScrollOffset skips write when screen origin is unchanged")
+
+        // Preserve negative rubber-band overscroll across inset changes without clamping
+        scroll.contentOffset = CGPoint(x: 0, y: -35)
+        rows.authored = [24, 0, 0, 0]
+        XCTAssertTrue(ScrollInsetsIOS.write(scroll, in: owner, terms: terms, rows: rows))
+        XCTAssertEqual(scroll.contentOffset.y, -35, accuracy: 0.001, "write preserves rubber-band overscroll")
+
+        scroll.contentOffset = CGPoint(x: 0, y: aligned)
+        ScrollInsetsIOS.release(scroll)
+        XCTAssertEqual(scroll.contentOffset.y, aligned, accuracy: 0.001, "release keeps physical deceleration offset")
+    }
+
+    /// `ScrollView.settlePort()` keeps a scroller resting at its vertical start pinned to `-now.top`
+    /// when a bar inset grows, never yanks a scrolled list back to the top when safe areas change,
+    /// and `UIScrollView.scrollsItself` covers zoom gestures and zoom bounce.
+    func testSettlePortTracksStartRestExplicitlyAndScrollsItselfCoversZoom() throws {
+        guard #available(iOS 17.4, tvOS 17.4, *) else { throw XCTSkip("start-keeping requires iOS 17.4+") }
+        guard let scene = hostedWindowScene() else { throw missing("scene", "insets settlement requires a window") }
+        final class ZoomingScroll: ScrollView {
+            var fakeZooming = false, fakeZoomBouncing = false
+            override var isZooming: Bool { fakeZooming }
+            override var isZoomBouncing: Bool { fakeZoomBouncing }
+        }
+        let scroll = ZoomingScroll()
+        scroll.scrollsY = true
+        scroll.contentInsetAdjustmentBehavior = .never
+        let (_, owner) = try scrollView(in: scene, scroll)
+        scroll.contentInset = UIEdgeInsets(top: 60, left: 0, bottom: 0, right: 0)
+        scroll.contentOffset = CGPoint(x: 0, y: -60)
+        scroll.kept(under: scroll.adjustedContentInset)
+
+        // At rest at start: growing top inset moves offset to `-96`
+        scroll.contentInset = UIEdgeInsets(top: 96, left: 0, bottom: 0, right: 0)
+        owner.layoutIfNeeded()
+        XCTAssertEqual(scroll.contentOffset.y, -96, accuracy: 0.5, "start rest follows growing top inset")
+
+        // Scrolled away from start: changing top inset never yanks offset back to start
+        scroll.contentOffset = CGPoint(x: 0, y: 120)
+        scroll.contentInset = UIEdgeInsets(top: 44, left: 0, bottom: 0, right: 0)
+        owner.layoutIfNeeded()
+        XCTAssertEqual(scroll.contentOffset.y, 120, accuracy: 0.5, "scrolled list is never yanked back to top")
+
+        // Zoom and zoom-bounce states report `scrollsItself == true`
+        XCTAssertFalse(scroll.scrollsItself)
+        scroll.fakeZooming = true
+        XCTAssertTrue(scroll.scrollsItself)
+        scroll.fakeZooming = false
+        scroll.fakeZoomBouncing = true
+        XCTAssertTrue(scroll.scrollsItself)
+    }
+
+    /// A cross-passing vertical scroller clears side bands through its content view's bounds origin
+    /// rather than horizontal `contentInset` + `contentOffset.x`, so UIKit propagates side safe
+    /// areas natively to nested horizontal strips while headings and cards stay at their visible
+    /// window coordinates across fold/unfold, vertical top-bar changes do not rewrite nested
+    /// strips, and `scroll-inset-adjustment: always` keeps horizontal content insets.
+    func testCrossAxisVerticalScrollerClearsSideBandInLayoutAndPropagatesNativeSafeAreaToNestedStrips() throws {
+        guard let scene = hostedWindowScene() else { throw missing("scene", "cross-axis layout clearance requires a window") }
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 928, height: 844)
+        let root = UIViewController()
+        window.rootViewController = root
+        window.makeKeyAndVisible()
+        self.window = window
+        root.view.layoutIfNeeded()
+        let base = root.view.safeAreaInsets
+        let targetTop: CGFloat = 96, targetBottom: CGFloat = 34, side: CGFloat = 320
+        root.additionalSafeAreaInsets = UIEdgeInsets(
+            top: max(0, targetTop - base.top), left: max(0, side - base.left),
+            bottom: max(0, targetBottom - base.bottom), right: 0
+        )
+        root.view.layoutIfNeeded()
+        let safeMinX = root.view.safeAreaInsets.left
+        let safeMaxX = root.view.safeAreaInsets.right
+        let safeTop = root.view.safeAreaInsets.top
+        let safeBottom = root.view.safeAreaInsets.bottom
+        XCTAssertEqual(safeMinX, side, accuracy: 0.5)
+
+        let p = Presenter()
+        presenter = p
+        p.viewport.frame = root.view.bounds
+        root.view.addSubview(p.viewport)
+
+        let openW = root.view.bounds.width - safeMinX - safeMaxX
+        let openH = root.view.bounds.height - safeTop - safeBottom
+        func outerTerms(_ reachLeft: CGFloat, _ reachRight: CGFloat, _ top: CGFloat, _ bottom: CGFloat) -> [String: Any] {
+            [
+                "reach": [Double(top), Double(reachRight), Double(bottom), Double(reachLeft)],
+                "reserved": [NSNull(), NSNull(), NSNull(), NSNull()],
+                "keyboard": [0, 0, 0, 0],
+                "bandReaches": [true, true, true, true],
+                "container": [true, true, true, true],
+                "crossAxisX": true,
+            ]
+        }
+        func stripTerms(_ reachLeft: CGFloat, _ reachRight: CGFloat) -> [String: Any] {
+            [
+                "reach": [0, Double(reachRight), 0, Double(reachLeft)],
+                "reserved": [NSNull(), NSNull(), NSNull(), NSNull()],
+                "keyboard": [0, 0, 0, 0],
+                "bandReaches": [false, true, false, true],
+                "container": [true, true, true, true],
+                "crossAxisX": false,
+            ]
+        }
+
+        p.apply(wireBatch([
+            ["op": "create", "id": 1, "kind": "view", "handlers": ["scroll"], "style": ["overflow_y": "scroll", "overflow_x": "hidden"]],
+            ["op": "create", "id": 2, "kind": "view", "props": ["id": "column"], "style": [:]],
+            ["op": "create", "id": 3, "kind": "view", "props": ["id": "heading"], "style": [:]],
+            ["op": "create", "id": 4, "kind": "view", "style": ["overflow_x": "scroll", "overflow_y": "hidden"]],
+            ["op": "create", "id": 5, "kind": "view", "props": ["id": "one-card"], "style": [:]],
+            ["op": "create", "id": 6, "kind": "view", "style": ["overflow_x": "scroll", "overflow_y": "hidden"]],
+            ["op": "create", "id": 7, "kind": "view", "props": ["id": "resting-card"], "style": [:]],
+            ["op": "create", "id": 8, "kind": "view", "style": ["overflow_x": "scroll", "overflow_y": "hidden"]],
+            ["op": "create", "id": 9, "kind": "view", "props": ["id": "scrolled-card"], "style": [:]],
+            ["op": "create", "id": 10, "kind": "view", "style": ["background_color": [255, 0, 0, 255]]],
+            ["op": "create", "id": 11, "kind": "view", "style": ["background_color": [0, 122, 255, 255], "written": ["background_color"]]],
+            ["op": "children", "id": 1, "ids": [2, 10]],
+            ["op": "children", "id": 2, "ids": [3, 4, 6, 8, 11]],
+            ["op": "children", "id": 4, "ids": [5]],
+            ["op": "children", "id": 6, "ids": [7]],
+            ["op": "children", "id": 8, "ids": [9]],
+            ["op": "roots", "ids": [1]],
+            ["op": "frame", "id": 1, "x": Double(safeMinX), "y": Double(safeTop), "w": Double(openW), "h": Double(openH)],
+            ["op": "frame", "id": 2, "x": 0.0, "y": 0.0, "w": Double(openW), "h": 1400.0],
+            ["op": "frame", "id": 3, "x": 0.0, "y": 0.0, "w": Double(openW), "h": 30.0],
+            ["op": "frame", "id": 4, "x": 0.0, "y": 44.0, "w": Double(openW), "h": 220.0],
+            ["op": "frame", "id": 5, "x": 28.0, "y": 0.0, "w": 240.0, "h": 220.0],
+            ["op": "frame", "id": 6, "x": 0.0, "y": 280.0, "w": Double(openW), "h": 220.0],
+            ["op": "frame", "id": 7, "x": 28.0, "y": 0.0, "w": 240.0, "h": 220.0],
+            ["op": "frame", "id": 8, "x": 0.0, "y": 516.0, "w": Double(openW), "h": 220.0],
+            ["op": "frame", "id": 9, "x": 28.0, "y": 0.0, "w": 240.0, "h": 220.0],
+            ["op": "frame", "id": 10, "x": 12.0, "y": 760.0, "w": 200.0, "h": 24.0],
+            ["op": "frame", "id": 11, "x": 16.0, "y": 740.0, "w": 180.0, "h": 20.0],
+            ["op": "content", "id": 1, "w": Double(openW), "h": 1400.0],
+            ["op": "content", "id": 4, "w": 268.0, "h": 220.0],
+            ["op": "content", "id": 6, "w": 1100.0, "h": 220.0],
+            ["op": "content", "id": 8, "w": 1100.0, "h": 220.0],
+            ["op": "scrollTerms", "id": 1, "scrollTerms": outerTerms(safeMinX, safeMaxX, safeTop, safeBottom)],
+            ["op": "scrollTerms", "id": 4, "scrollTerms": stripTerms(safeMinX, safeMaxX)],
+            ["op": "scrollTerms", "id": 6, "scrollTerms": stripTerms(safeMinX, safeMaxX)],
+            ["op": "scrollTerms", "id": 8, "scrollTerms": stripTerms(safeMinX, safeMaxX)],
+        ]))
+        root.view.layoutIfNeeded()
+
+        let outer = try XCTUnwrap(p.views[1]?.scroll)
+        let heading = try XCTUnwrap(p.views[3])
+        let oneCardScroll = try XCTUnwrap(p.views[4]?.scroll)
+        let oneCard = try XCTUnwrap(p.views[5])
+        let restingScroll = try XCTUnwrap(p.views[6]?.scroll)
+        let restingCard = try XCTUnwrap(p.views[7])
+        let scrolledScroll = try XCTUnwrap(p.views[8]?.scroll)
+        let scrolledCard = try XCTUnwrap(p.views[9])
+
+        // Scroll strip 8 by 100 CSS px
+        scrolledScroll.contentOffset.x = 100 - scrolledScroll.adjustedContentInset.left
+        root.view.layoutIfNeeded()
+
+        func winX(_ v: UIView) -> CGFloat { v.convert(v.bounds, to: window).minX }
+
+        XCTAssertEqual(outer.contentOffset.x, 0, accuracy: 0.5, "cross-passing vertical scroll keeps contentOffset.x at 0")
+        XCTAssertEqual(outer.contentInset.left, 0, accuracy: 0.5, "cross-passing vertical scroll clears side band in layout, not contentInset")
+        XCTAssertEqual(oneCardScroll.safeAreaInsets.left, safeMinX, accuracy: 0.5, "UIKit natively propagates side safe area to 1-card strip")
+        XCTAssertEqual(restingScroll.safeAreaInsets.left, safeMinX, accuracy: 0.5, "UIKit natively propagates side safe area to 3-card strip")
+        XCTAssertEqual(scrolledScroll.safeAreaInsets.left, safeMinX, accuracy: 0.5, "UIKit natively propagates side safe area to scrolled strip")
+        XCTAssertEqual(winX(heading), safeMinX, accuracy: 0.5, "non-scrolling heading sits at safeMinX")
+        XCTAssertEqual(winX(oneCard), safeMinX + 28, accuracy: 0.5, "1-card strip card sits at safeMinX + 28")
+        XCTAssertEqual(winX(restingCard), safeMinX + 28, accuracy: 0.5, "resting 3-card strip card sits at safeMinX + 28")
+        XCTAssertEqual(winX(scrolledCard), safeMinX + 28 - 100, accuracy: 0.5, "scrolled 3-card strip card sits at safeMinX + 28 - scrollLeft")
+        let directChild = try XCTUnwrap(p.views[10])
+        XCTAssertEqual(winX(directChild), safeMinX + 12, accuracy: 0.5, "direct non-reached child in ScrollContent clears side band")
+        let column = try XCTUnwrap(p.views[2])
+        let flatLeaf = try XCTUnwrap(p.flats.leaves[11])
+        let flatWinX = column.layer.convert(flatLeaf.frame, to: window.layer).minX
+        XCTAssertEqual(flatWinX, safeMinX + 16, accuracy: 0.5, "flat leaf inside covered column clears side band")
+
+        // Vertical top-bar height change (`96 -> 44`) does not trigger rewrites on nested horizontal strips
+        var nestedRewrites = 0
+        let originalRewrite = oneCardScroll.rewrite
+        oneCardScroll.rewrite = { nestedRewrites += 1; originalRewrite?() }
+        root.additionalSafeAreaInsets.top = max(0, 44 - base.top)
+        root.view.layoutIfNeeded()
+        XCTAssertEqual(nestedRewrites, 0, "vertical bar collapse does not rewrite nested horizontal strips")
+        oneCardScroll.rewrite = originalRewrite
+
+        // Fold (`left: 320 -> 0`) and re-unfold (`0 -> 320`) keep every visible coordinate aligned
+        let foldedW: CGFloat = 390
+        window.frame = CGRect(x: 0, y: 0, width: foldedW, height: 844)
+        p.viewport.frame = root.view.bounds
+        root.additionalSafeAreaInsets = UIEdgeInsets(top: max(0, targetTop - base.top), left: 0, bottom: max(0, targetBottom - base.bottom), right: 0)
+        root.view.layoutIfNeeded()
+        let foldSafeX = root.view.safeAreaInsets.left
+        let foldSafeMaxX = root.view.safeAreaInsets.right
+        let foldOpenW = foldedW - foldSafeX - foldSafeMaxX
+        p.apply(wireBatch([
+            ["op": "frame", "id": 1, "x": Double(foldSafeX), "y": Double(safeTop), "w": Double(foldOpenW), "h": Double(openH)],
+            ["op": "frame", "id": 2, "x": 0.0, "y": 0.0, "w": Double(foldOpenW), "h": 1400.0],
+            ["op": "frame", "id": 3, "x": 0.0, "y": 0.0, "w": Double(foldOpenW), "h": 30.0],
+            ["op": "frame", "id": 4, "x": 0.0, "y": 44.0, "w": Double(foldOpenW), "h": 220.0],
+            ["op": "frame", "id": 6, "x": 0.0, "y": 280.0, "w": Double(foldOpenW), "h": 220.0],
+            ["op": "frame", "id": 8, "x": 0.0, "y": 516.0, "w": Double(foldOpenW), "h": 220.0],
+            ["op": "content", "id": 1, "w": Double(foldOpenW), "h": 1400.0],
+            ["op": "scrollTerms", "id": 1, "scrollTerms": outerTerms(foldSafeX, foldSafeMaxX, safeTop, safeBottom)],
+            ["op": "scrollTerms", "id": 4, "scrollTerms": stripTerms(foldSafeX, foldSafeMaxX)],
+            ["op": "scrollTerms", "id": 6, "scrollTerms": stripTerms(foldSafeX, foldSafeMaxX)],
+            ["op": "scrollTerms", "id": 8, "scrollTerms": stripTerms(foldSafeX, foldSafeMaxX)],
+        ]))
+        root.view.layoutIfNeeded()
+        XCTAssertEqual(winX(heading), foldSafeX, accuracy: 0.5, "folded heading sits at safeMinX")
+        XCTAssertEqual(winX(oneCard), foldSafeX + 28, accuracy: 0.5, "folded 1-card sits at safeMinX + 28")
+        XCTAssertEqual(winX(restingCard), foldSafeX + 28, accuracy: 0.5, "folded resting 3-card sits at safeMinX + 28")
+        XCTAssertEqual(winX(scrolledCard), foldSafeX + 28 - 100, accuracy: 0.5, "folded scrolled 3-card preserves scrollLeft")
+
+        // Unfold back to 928 with side band 320
+        window.frame = CGRect(x: 0, y: 0, width: 928, height: 844)
+        p.viewport.frame = root.view.bounds
+        root.additionalSafeAreaInsets = UIEdgeInsets(top: max(0, targetTop - base.top), left: max(0, side - base.left), bottom: max(0, targetBottom - base.bottom), right: 0)
+        root.view.layoutIfNeeded()
+        p.apply(wireBatch([
+            ["op": "frame", "id": 1, "x": Double(safeMinX), "y": Double(safeTop), "w": Double(openW), "h": Double(openH)],
+            ["op": "frame", "id": 2, "x": 0.0, "y": 0.0, "w": Double(openW), "h": 1400.0],
+            ["op": "frame", "id": 3, "x": 0.0, "y": 0.0, "w": Double(openW), "h": 30.0],
+            ["op": "frame", "id": 4, "x": 0.0, "y": 44.0, "w": Double(openW), "h": 220.0],
+            ["op": "frame", "id": 6, "x": 0.0, "y": 280.0, "w": Double(openW), "h": 220.0],
+            ["op": "frame", "id": 8, "x": 0.0, "y": 516.0, "w": Double(openW), "h": 220.0],
+            ["op": "content", "id": 1, "w": Double(openW), "h": 1400.0],
+            ["op": "scrollTerms", "id": 1, "scrollTerms": outerTerms(safeMinX, safeMaxX, safeTop, safeBottom)],
+            ["op": "scrollTerms", "id": 4, "scrollTerms": stripTerms(safeMinX, safeMaxX)],
+            ["op": "scrollTerms", "id": 6, "scrollTerms": stripTerms(safeMinX, safeMaxX)],
+            ["op": "scrollTerms", "id": 8, "scrollTerms": stripTerms(safeMinX, safeMaxX)],
+        ]))
+        root.view.layoutIfNeeded()
+        XCTAssertEqual(winX(heading), safeMinX, accuracy: 0.5, "re-unfolded heading sits at safeMinX")
+        XCTAssertEqual(winX(oneCard), safeMinX + 28, accuracy: 0.5, "re-unfolded 1-card sits at safeMinX + 28")
+        XCTAssertEqual(winX(restingCard), safeMinX + 28, accuracy: 0.5, "re-unfolded resting 3-card sits at safeMinX + 28")
+        XCTAssertEqual(winX(scrolledCard), safeMinX + 28 - 100, accuracy: 0.5, "re-unfolded scrolled 3-card preserves scrollLeft")
+
+        // Explicit `-exact-scroll-inset-adjustment: always` opts out of layout clearance, refits width,
+        // keeps zero horizontal range and CSS `scrollWidth == openW`, and round-trips back to `automatic`.
+        let outerNode = try XCTUnwrap(p.views[1])
+        var alwaysTerms = outerTerms(safeMinX, safeMaxX, safeTop, safeBottom)
+        alwaysTerms["crossAxisX"] = false // as the kernel gives an `always` scroller
+        p.apply(wireBatch([
+            ["op": "style", "id": 1, "style": ["overflow_y": "scroll", "overflow_x": "hidden", "scroll_inset_adjustment": "always"]],
+            ["op": "scrollTerms", "id": 1, "scrollTerms": alwaysTerms],
+        ]))
+        root.view.layoutIfNeeded()
+        XCTAssertFalse(outer.crossAxisX, "scroll-inset-adjustment: always disables crossAxisX layout clearance")
+        XCTAssertEqual(outer.adjustedContentInset.left, safeMinX, accuracy: 0.5)
+        XCTAssertEqual(outer.contentSize.width, openW, accuracy: 0.5, "leaving crossAxisX refits contentSize.width to cleared port")
+        XCTAssertLessThanOrEqual(outer.contentSize.width + outer.adjustedContentInset.left + outer.adjustedContentInset.right, outer.bounds.width + 0.5, "no phantom horizontal scroll range under always")
+        outerNode.lastScrollEvent = []; outerNode.sendScrollEvent()
+        XCTAssertEqual(outerNode.lastScrollEvent[2], Double(openW), accuracy: 0.5, "scrollWidth equals cleared port under always")
+        XCTAssertEqual(winX(heading), safeMinX, accuracy: 0.5, "heading still clears side band under always adjustment")
+        p.apply(wireBatch([
+            ["op": "style", "id": 1, "style": ["overflow_y": "scroll", "overflow_x": "hidden", "scroll_inset_adjustment": "automatic"]],
+            ["op": "scrollTerms", "id": 1, "scrollTerms": outerTerms(safeMinX, safeMaxX, safeTop, safeBottom)],
+        ]))
+        root.view.layoutIfNeeded()
+        XCTAssertTrue(outer.crossAxisX, "returning to automatic restores crossAxisX")
+        XCTAssertEqual(outer.contentSize.width, outer.bounds.width, accuracy: 0.5, "re-entering crossAxisX refits contentSize.width to bounds.width")
+        XCTAssertLessThanOrEqual(outer.contentSize.width + outer.adjustedContentInset.left + outer.adjustedContentInset.right, outer.bounds.width + 0.5, "no phantom horizontal scroll range after round-trip")
+        outerNode.lastScrollEvent = []; outerNode.sendScrollEvent()
+        XCTAssertEqual(outerNode.lastScrollEvent[2], Double(openW), accuracy: 0.5, "scrollWidth equals cleared port after round-trip")
+        XCTAssertEqual(winX(heading), safeMinX, accuracy: 0.5, "heading still clears side band after round-trip")
+    }
+
+    /// `ScrollInsetsIOS.write` clamps a stray out-of-bounds offset even when adjusted insets did not change,
+    /// clamping only the out-of-bounds axis so active `scrollsToTop` on `GroupedCollectionView` and active
+    /// `UIRefreshControl` holds on Y are preserved even while stray X is clamped.
+    func testWriterClampsStrayOffsetAndPreservesGroupedScrollToTopAndRefreshHolds() throws {
+        guard let scene = hostedWindowScene() else { throw missing("scene", "insets write requires a window") }
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 928, height: 600)
+        let root = UIViewController()
+        window.rootViewController = root
+        window.makeKeyAndVisible()
+        self.window = window
+        let side: CGFloat = 320
+        root.additionalSafeAreaInsets = UIEdgeInsets(top: 60, left: side, bottom: 0, right: 0)
+        root.view.layoutIfNeeded()
+        let safeMinX = root.view.safeAreaInsets.left
+        let safeMaxX = root.view.safeAreaInsets.right
+        let openW = root.view.bounds.width - safeMinX - safeMaxX
+
+        let p = Presenter()
+        presenter = p
+        p.viewport.frame = root.view.bounds
+        root.view.addSubview(p.viewport)
+        p.apply(wireBatch([
+            ["op": "create", "id": 1, "kind": "view", "style": ["overflow_x": "scroll", "overflow_y": "hidden"]],
+            ["op": "create", "id": 2, "kind": "view", "props": ["id": "one-card"], "style": [:]],
+            ["op": "children", "id": 1, "ids": [2]],
+            ["op": "roots", "ids": [1]],
+            ["op": "frame", "id": 1, "x": Double(safeMinX), "y": 60.0, "w": Double(openW), "h": 180.0],
+            ["op": "frame", "id": 2, "x": 28.0, "y": 0.0, "w": 240.0, "h": 180.0],
+            ["op": "content", "id": 1, "w": 268.0, "h": 180.0],
+            ["op": "scrollTerms", "id": 1, "scrollTerms": [
+                "reach": [0, Double(safeMaxX), 0, Double(safeMinX)],
+                "reserved": [NSNull(), NSNull(), NSNull(), NSNull()],
+                "keyboard": [0, 0, 0, 0],
+                "bandReaches": [false, true, false, true],
+                "container": [true, true, true, true],
+            ]],
+        ]))
+        root.view.layoutIfNeeded()
+
+        let stripNode = try XCTUnwrap(p.views[1])
+        let stripSV = try XCTUnwrap(stripNode.scroll)
+        let card = try XCTUnwrap(p.views[2])
+        func winX(_ v: UIView) -> CGFloat { v.convert(v.bounds, to: window).minX }
+
+        // Force a stray out-of-bounds offset (`0` when range is `[-320, -320]`): card sits 320 pt under the sidebar.
+        stripSV.bounds.origin.x = 0
+        XCTAssertEqual(winX(card), 28, accuracy: 0.5)
+        // Re-writing unchanged terms (`before == now`) must still clamp X and put the card back at `safeMinX + 28`,
+        // and nothing keeps the stray offset: a range that grows later leaves the card at its start.
+        XCTAssertTrue(stripNode.writeTerms())
+        XCTAssertEqual(winX(card), safeMinX + 28, accuracy: 0.5, "writer clamps stray out-of-bounds X even when insets did not change")
+        p.apply(wireBatch([["op": "frame", "id": 1, "x": Double(safeMinX), "y": 60.0, "w": 150.0, "h": 180.0]]))
+        root.view.layoutIfNeeded()
+        XCTAssertGreaterThan(stripSV.contentSize.width + stripSV.adjustedContentInset.right - stripSV.bounds.width,
+                             -stripSV.adjustedContentInset.left + 10, "the range grows")
+        XCTAssertEqual(winX(card), safeMinX + 28, accuracy: 0.5, "a range that grows after the correction leaves the card at its start")
+
+        // GroupedCollectionView under `scrollsToTop()` (`toTopBegan != nil`) keeps its Y hold while stray X clamps.
+        let groupedNode = NodeView(id: 90, kind: "list", presenter: p)
+        groupedNode.frame = CGRect(x: 0, y: 0, width: 320, height: 500)
+        root.view.addSubview(groupedNode)
+        let layout = UICollectionViewFlowLayout()
+        layout.itemSize = CGSize(width: 320, height: 44)
+        let grouped = GroupedCollectionView(frame: groupedNode.bounds, collectionViewLayout: layout)
+        grouped.listNode = groupedNode
+        groupedNode.addSubview(grouped)
+        groupedNode.mountNativeScrollView(grouped)
+        grouped.contentSize = CGSize(width: 320, height: 2000)
+        root.view.layoutIfNeeded()
+        var groupedRows = ScrollInsetsIOS.Rows()
+        groupedRows.adjustment = .never
+        let groupedTerms = ScrollInsetsIOS.Terms(reach: [0, 0, 0, 0], reserved: [60, nil, 0, 0],
+                                                 keyboard: [0, 0, 0, 0], bandReaches: [false, false, false, false],
+                                                 container: [true, false, false, false])
+        XCTAssertTrue(ScrollInsetsIOS.write(grouped, in: root.view, terms: groupedTerms, rows: groupedRows))
+        groupedNode.scrollsToTop()
+        grouped.bounds.origin = CGPoint(x: 40, y: -120)
+        XCTAssertTrue(ScrollInsetsIOS.write(grouped, in: root.view, terms: groupedTerms, rows: groupedRows))
+        XCTAssertEqual(grouped.contentOffset.x, 0, accuracy: 0.5, "stray X is clamped on GroupedCollectionView")
+        XCTAssertEqual(grouped.contentOffset.y, -120, accuracy: 0.5, "GroupedCollectionView scrollsToTop Y hold is preserved even while X clamps")
+        groupedNode.endScrollToTop()
+        groupedNode.removeFromSuperview()
+
+        // Active `UIRefreshControl` keeps its Y hold on `ScrollView` even while stray X clamps.
+        let refreshScroll = ScrollView(frame: CGRect(x: 0, y: 0, width: 320, height: 500))
+        refreshScroll.contentSize = CGSize(width: 320, height: 2000)
+        root.view.addSubview(refreshScroll)
+        let control = UIRefreshControl()
+        refreshScroll.refreshControl = control
+        root.view.layoutIfNeeded()
+        XCTAssertTrue(ScrollInsetsIOS.write(refreshScroll, in: root.view, terms: groupedTerms, rows: groupedRows))
+        control.beginRefreshing()
+        refreshScroll.bounds.origin = CGPoint(x: 40, y: -160)
+        XCTAssertTrue(ScrollInsetsIOS.write(refreshScroll, in: root.view, terms: groupedTerms, rows: groupedRows))
+        XCTAssertEqual(refreshScroll.contentOffset.x, 0, accuracy: 0.5, "stray X is clamped on refreshing ScrollView")
+        XCTAssertEqual(refreshScroll.contentOffset.y, -160, accuracy: 0.5, "refreshing Y hold is preserved even while X clamps")
+        control.endRefreshing()
+        refreshScroll.removeFromSuperview()
+    }
+
+    /// A scroller off a window, scrolled near its end, keeps its `scrollTop` as its reach grows into a band that
+    /// appeared meanwhile (a fold or a turn under a pushed route): back in a window, a card near the end is where it was.
+    func testAScrollerOffAWindowKeepsItsScrollTopAsItsReachGrows() throws {
+        guard let scene = hostedWindowScene() else { throw missing("scene", "the writer writes in a window") }
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 400, height: 800)
+        let root = UIViewController()
+        window.rootViewController = root
+        window.makeKeyAndVisible()
+        self.window = window
+        root.view.layoutIfNeeded()
+        let base = root.view.safeAreaInsets
+        func terms(_ bottom: CGFloat) -> [String: Any] {
+            ["reach": [0, 0, Double(bottom), 0], "reserved": [NSNull(), NSNull(), NSNull(), NSNull()],
+             "keyboard": [0, 0, 0, 0], "bandReaches": [true, true, true, true], "container": [true, true, true, true]]
+        }
+        let p = Presenter()
+        presenter = p
+        p.viewport.frame = root.view.bounds
+        root.view.addSubview(p.viewport)
+        p.apply(wireBatch([
+            ["op": "create", "id": 1, "kind": "view", "style": ["overflow_y": "scroll", "overflow_x": "hidden"]],
+            ["op": "create", "id": 2, "kind": "view", "props": ["id": "card"], "style": [:]],
+            ["op": "children", "id": 1, "ids": [2]],
+            ["op": "roots", "ids": [1]],
+            ["op": "frame", "id": 1, "x": 0.0, "y": 0.0, "w": 400.0, "h": 600.0],
+            ["op": "frame", "id": 2, "x": 0.0, "y": 2700.0, "w": 400.0, "h": 100.0],
+            ["op": "content", "id": 1, "w": 400.0, "h": 3000.0],
+            ["op": "scrollTerms", "id": 1, "scrollTerms": terms(0)],
+        ]))
+        root.view.layoutIfNeeded()
+        let sv = try XCTUnwrap(p.views[1]?.scroll)
+        let card = try XCTUnwrap(p.views[2])
+        func winY(_ v: UIView) -> CGFloat { v.convert(v.bounds, to: window).minY }
+        sv.contentOffset.y = 2350 - sv.adjustedContentInset.top
+        let before = winY(card)
+
+        // Off the window a 100-point band appears below the box, and the kernel reaches the scroller into it
+        p.viewport.removeFromSuperview()
+        root.additionalSafeAreaInsets.bottom = max(0, 200 - base.bottom)
+        p.apply(wireBatch([["op": "scrollTerms", "id": 1, "scrollTerms": terms(100)]]))
+        XCTAssertEqual(sv.bounds.height, 700, accuracy: 0.5, "the scroller reaches into the band")
+        root.view.addSubview(p.viewport)
+        root.view.layoutIfNeeded()
+        XCTAssertEqual(sv.adjustedContentInset.bottom, 100, accuracy: 0.5, "back in the window the band is its inset")
+        XCTAssertEqual(winY(card), before, accuracy: 0.5, "the card near the end is where it was")
+    }
+
     /// An Exact list following its end, filling the root view of a window of `scene`, 3000 tall,
     /// and the root view, the owner's view here.
     private func follower(in scene: UIWindowScene) throws -> (ScrollView, UIView) {
@@ -939,6 +1454,16 @@ private final class Reacting: UIScrollView {
 private final class Dragged: UIScrollView {
     override var isTracking: Bool { true }
     override var isDragging: Bool { true }
+}
+
+/// A decelerating scroll view that counts direct `contentOffset` writes.
+private final class RecordingDeceleratingScroll: ScrollView {
+    var offsetWrites = 0
+    override var isDecelerating: Bool { true }
+    override var contentOffset: CGPoint {
+        get { super.contentOffset }
+        set { offsetWrites += 1; super.contentOffset = newValue }
+    }
 }
 
 /// A scroll view that models UIKit's async `UIRefreshControl` collapse animation, where

@@ -1,6 +1,6 @@
 // PushedNoticeIOSTests (#2055): a pushed route whose row above navigationScroll
-// mounts while UIKit's push animation is still running, plus a permanent flat
-// leaf above navigationScroll and a level-1 large-title variant.
+// mounts while UIKit's push animation is still running, plus a permanent
+// banner above navigationScroll and a level-1 large-title variant.
 routes nav
   tab start "/"
     detail "/detail"
@@ -137,7 +137,7 @@ component FlatDetail
     column navigationKey=route navigationScroll="flat-list" position="absolute" inset=0 display="flex" flex-direction="column" background-color="#ffffff" testId="route-flat"
       header
         text "Flat" role="heading" aria-level=2
-      box height=24 flex-shrink=0 background-color="#ffd9b3"
+      box height=24 flex-shrink=0 background-color="#ffd9b3" testId="flat-banner"
       list id="flat-list" testId="flat-list" virtualized=true appearance="none" flex=1 min-height=0 estimated-item-height=44
         for r, i in rowNames() key=r
           row padding=12 border-bottom-width=1 border-bottom-style="solid" border-bottom-color="#dddddd" testId=`flat-row-${i}`

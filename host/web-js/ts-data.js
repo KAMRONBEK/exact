@@ -7,7 +7,7 @@
 // use); `openAuthSession` is auth.js.
 // The runtime's bindings load before the app's module and what it imports, so ts-fetch.js takes the page's own
 // functions before any app code runs.
-import { activeCall, answering, dropTimers, files as bodyFiles, letGo, Promise as AnswerPromise, SOCKET_AND_FETCH, useFetch } from './ts-fetch.js';
+import { activeCall, answering, dropTimers, files as bodyFiles, letGo, mapperRefusal, onRaw, Promise as AnswerPromise, SOCKET_AND_FETCH, useFetch } from './ts-fetch.js';
 // The sources' `fetch`: ts-fetch.js's, or ts-fetch-refused.js's where no source holds a network grant (the build names it).
 import { fetch as sourceFetch } from '__FETCH_MODULE__';
 import * as source from '__APP_TS__';
@@ -20,7 +20,7 @@ import { rt } from './rt-link.js';
 import { failureCode, failureReason, Shaped } from './shape.js';
 // What uploads a resource asks (uploads.js); with ts-fetch-refused.js no source can upload, and the build links none.
 import { ledger, requestKey } from './uploads.js';
-import { knownFolderPath } from './grant-admission.js';
+import { coversPath, knownFolderPath } from './grant-admission.js';
 import { loadOnce } from '../web/load-once.js';
 
 const moduleLoads = {};
@@ -268,45 +268,60 @@ const moduleWatched = new Map(); // module key -> sources
 // failed (LLP 1162 D2). Only a call's start waits: its arguments, its cause and whether input started its answer are
 // read as it is made. One whose turn comes after its answer was let go or given up (`call.abandoned`) is never made,
 // as the native prelude withdraws a request it has not handed over (js/src/prelude.js `__exact_forget`).
-const moduleQueues = new WeakMap(); // an answer's call with a package call out -> the turns of its calls that wait
-// A waiting call's arguments: copied whole, or their own fields alone where a value in them cannot be copied.
-const argumentsNow = args => { try { return structuredClone(args); } catch { return { ...args }; } };
-function nextModuleCall(owner) {
-  const waiting = moduleQueues.get(owner);
-  if (owner.abandoned || (!owner.settled && letGo(owner))) for (const turn of waiting.splice(0)) turn(false);
-  if (waiting.length) waiting.shift()(true); else moduleQueues.delete(owner);
+const moduleQueues = new WeakMap(), queuedOwners = new Set(), ABORT = { error: 'AbortError', message: 'the call was let go' };
+const moduleGone = o => !!o && (o.abandoned || (!o.settled && letGo(o)));
+const cloneArgs = a => { if (a == null) return a; try { return structuredClone(a); } catch { return { ...a }; } };
+const dropQueue = o => { queuedOwners.delete(o); for (const t of moduleQueues.get(o)?.splice(0) ?? []) t(0); };
+const pruneQueues = () => {
+  let retry;
+  for (const o of queuedOwners) {
+    const r = o.ticket?.r;
+    if ((r?.family ?? r)?.unheard?.some(([, a]) => a.call === o)) retry = 1;
+    else if (moduleGone(o)) dropQueue(o);
+  }
+  if (retry) queueMicrotask(pruneQueues);
+};
+function nextModuleCall(o) {
+  const w = moduleQueues.get(o);
+  if (!w) return;
+  if (moduleGone(o)) dropQueue(o);
+  const t = w.shift();
+  if (!w.length) queuedOwners.delete(o);
+  if (t) t(1); else moduleQueues.delete(o);
 }
-// Whether the answer that made the call still wants its reply is its call's `wanted`, its ticket's `held` (rt.js
-// `reply`), which a registration's reply reads (LLP 1133.011 D11).
 globalThis.__exact_module = body => {
-  const key = `${body.extension}.${body.source}${body.owner ? `#${body.owner}` : ''}`, call = activeCall(), before = answering.call;
+  const mapped = mapperRefusal();
+  if (mapped) return Promise.reject(mapped);
+  const key = `${body.extension}.${body.source}${body.owner ? `#${body.owner}` : ''}`, before = answering.call;
   if (body.source && watching) (moduleWatched.get(key) ?? moduleWatched.set(key, new Set()).get(key)).add(watching);
-  // Background work's context has no name and is no answer (ts-fetch.js `backgroundCall`).
   const context = answering.call ?? answering.promiseCall, owner = context?.name === undefined ? null : context;
+  if (moduleGone(owner)) return Promise.resolve(ABORT);
   const live = c => !!c && !c.settled && (c.turn || (c.wanted ? c.wanted() : true));
-  const startedByInput = context?.input === true && live(context);
-  const sent = !rt.Origin.dataCause && live(call) ? { ...body, origin: call.origin } : body;
-  const start = sent => {
-    const before = answering.call;
-    answering.call = call;
+  const startedByInput = context?.input === true && live(context), call = owner ?? (context ? null : activeCall());
+  const sent = { ...body, args: cloneArgs(body.args), ...(!rt.Origin.dataCause && live(call) ? { origin: call.origin } : null) };
+  const kept = () => !owner || (!owner.abandoned && (owner.settled || (owner.wanted?.() ?? true)));
+  const step = d => { if (owner) { owner.m = (owner.m | 0) + d; owner.recount?.(); } if ((!owner || owner.unticketed) && rt.inflight) rt.inflight.n += d; };
+  const start = s => {
+    const b = answering.call; answering.call = call;
     try {
-      const reply = rt.Origin.callData?.(sent, () => call?.wanted?.() ?? true, startedByInput, tsGrantSet) ?? Promise.resolve({ error: 'NotSupportedError' });
-      if (owner) { const next = () => nextModuleCall(owner); Promise.resolve(reply).then(next, next); }
+      const reply = rt.Origin.callData?.(s, kept, startedByInput, tsGrantSet) ?? Promise.resolve({ error: 'NotSupportedError' });
+      if (owner) onRaw(reply, () => nextModuleCall(owner));
       return reply;
-    } catch (e) { if (owner) nextModuleCall(owner); throw e; }
-    finally { answering.call = before; }
+    } catch (e) { if (owner) nextModuleCall(owner); throw e; } finally { answering.call = b; }
   };
   answering.call = call;
   try {
-    // Counted from when it is made, its wait included.
-    return ordinary(() => {
-      const waiting = owner && moduleQueues.get(owner);
-      if (!waiting) { if (owner) moduleQueues.set(owner, []); return start(sent); }
-      // What `callData` reads as a call starts, read now: its arguments, and its cause, since the answer or handler
-      // that made it may have ended by then. The start folds that cause with the ones in flight.
-      const later = { ...sent, args: argumentsNow(sent.args), cause: rt.Origin.dataCause?.(sent.cause ?? sent.origin) };
-      return new Promise(resolve => waiting.push(mine => resolve(mine ? new Promise(started => started(start(later))) : { error: 'AbortError', message: 'the call was let go' })));
+    const out = ordinary(() => {
+      const w = owner && moduleQueues.get(owner);
+      if (!w) { if (owner) moduleQueues.set(owner, []); return start(sent); }
+      const later = { ...sent, cause: rt.Origin.dataCause?.(sent.cause ?? sent.origin) };
+      return new Promise(r => {
+        w.push(m => r(m ? new Promise(s => s(start(later))) : ABORT));
+        queuedOwners.add(owner);
+      });
     });
+    step(1); onRaw(out, () => step(-1));
+    return out;
   } finally { answering.call = before; }
 };
 (globalThis.exact ??= {}).announceModule = topic => announce(topic, 'module');
@@ -323,7 +338,11 @@ const pageModule = () => loadOnce(moduleLoads, "page", () => load().then(m => m.
   changed: topic => announce(topic, 'native'),
 })));
 const native = Object.freeze({
-  get available() { return true; },
+  get available() {
+    const call = answering.call ?? answering.promiseCall;
+    if (globalThis.__exactRender && call) call.fact = true;
+    return true;
+  },
   call() { if (overlaying.on) throw inOverlay('native.call()'); throw new Error('native.call: the web has no synchronous module call; use native.later'); },
   watch(topic) { if (overlaying.on) throw inOverlay('native.watch()'); if (!watching) throw new Error('native.watch outside an answer'); watch(String(topic)); },
   // Counted on its answer as an ordinary fetch is (ts-fetch.js `ordinary`, LLP 1016.000 D9).
@@ -372,11 +391,15 @@ function landed(op, ok, value) {
 }
 // A stream's mapper has no storage in any turn of its call (LLP 1016.000 D7), refused in Hermes's words
 // (js/src/storage.js `storageCall`); null elsewhere.
-function inMapper(method) {
+function mapperError(method) {
   if (!answering.mapperCall) return null;
   const error = codedError(new Error(`storage.${method}() called in a stream's mapper: it was never run. Start storage inside an answer`));
   rt.journal.push(`t=${rt.clock.now} storage refused: ${error.message}`);
-  return Promise.reject(error);
+  return error;
+}
+function inMapper(method) {
+  const error = mapperError(method);
+  return error && Promise.reject(error);
 }
 function queued(what, run) {
   if (overlaying.on) return Promise.reject(inOverlay(`storage.${what.split(' ')[0]}()`)); // `what` is the method, then its path
@@ -411,7 +434,7 @@ function leftOpen() {
     rt.journal.push(`t=${rt.clock.now} storage: ${h.path} is still open after a failure in background work that opened it: if that work owns it, close it in a finally (finally { db.close() }), or the next open finds it locked (LLP 1097 D7)`);
   }
 }
-const FILE_METHODS = ['readFile', 'writeFile', 'atomicWriteFile', 'appendFile', 'readdir', 'mkdir', 'rm', 'stat', 'rename', 'copyFile', 'realpath'];
+const FILE_METHODS = ['readFile', 'readRange', 'writeFile', 'atomicWriteFile', 'appendFile', 'readdir', 'mkdir', 'rm', 'stat', 'rename', 'copyFile', 'realpath'];
 const DIRECTORIES = Object.freeze({ data: 'app:/data', cache: 'app:/cache', temporary: 'app:/tmp' });
 // A page rendered on the server has no storage (LLP 1048.000 D9): each call is
 // refused here, before any adapter loads, and never answers, so the answer that
@@ -455,8 +478,32 @@ function compressLimits(from, to, options) {
 const optionsRefusal = (...args) => { const out = imageOptions(...args); return out instanceof Error ? out : null; };
 const isDocument = args => args.slice(0, 2).some(p => typeof p === 'string' && p.startsWith('doc:/'));
 // A write's `expect` (LLP 1069.010.000 D2a) is the glue's, documents only.
-const expecting = (m, args) => ['writeFile', 'atomicWriteFile', 'appendFile'].includes(m) && args[2]?.expect;
-const expectRefusal = (m, args) => expecting(m, args) && !isDocument(args) ? new TypeError(`storage.fs.${m}(): expect is for doc:/ paths`) : null;
+const writesBytes = m => ['writeFile', 'atomicWriteFile', 'appendFile'].includes(m);
+const expectRefusal = (m, args) => writesBytes(m) && args[2]?.expect && !isDocument(args) ? new TypeError(`storage.fs.${m}(): expect is for doc:/ paths`) : null;
+const READ_BYTES = 12_582_900;
+const RESULT_LIMIT = 'storage result exceeds its byte limit';
+// Stateless bounded range-read arguments (#3640), checked and snapshotted once before queueing.
+function readRangeArgs(args) {
+  const api = 'storage.fs.readRange()', [path, position, length, options] = args;
+  const nonNegative = n => typeof n === 'number' && Number.isSafeInteger(n) && n >= 0;
+  const safeInt = n => typeof n === 'number' && Number.isSafeInteger(n);
+  if (typeof path !== 'string') throw new TypeError(`${api}: path must be a string`);
+  if (!nonNegative(position)) throw new TypeError(`${api}: position must be a non-negative safe integer`);
+  if (!nonNegative(length)) throw new TypeError(`${api}: length must be a non-negative safe integer`);
+  let expect;
+  if (options !== undefined) {
+    if (!options || typeof options !== 'object') throw new TypeError(`${api}: options must be an object`);
+    const raw = options.expect;
+    if (raw !== undefined) {
+      if (!raw || typeof raw !== 'object') throw new TypeError(`${api}: expect must be a stat (modifiedMs and size)`);
+      const modifiedMs = raw.modifiedMs, size = raw.size;
+      if (!safeInt(modifiedMs) || !nonNegative(size))
+        throw new TypeError(`${api}: expect must be a stat (modifiedMs and size)`);
+      expect = { modifiedMs, size };
+    }
+  }
+  return expect ? [path, position, length, { expect }] : [path, position, length];
+}
 // A page rendered on the server has no storage (LLP 1048.000 D9): a call is refused before any adapter loads and never
 // answers. Nothing was started, so nothing waits for it (held.js `answersAtWork`). The reader's page asks its source
 // again even if the source answered without waiting for storage. `owner`, the answer's call, is named in the
@@ -465,7 +512,8 @@ const expectRefusal = (m, args) => expecting(m, args) && !isDocument(args) ? new
 // call keeps its refusal, which lists that answer in `open` (checkpoint.js `answers`); a stream is listed by its ticket.
 function refuseInRender(api, owner, unavailable = 'storage') {
   rt.journal.push(`t=${rt.clock.now} ${unavailable} refused (render): ${owner?.name ?? owner?.streamName ?? 'background work'}: ${api}: a page rendered on the server has no ${unavailable}; the reader's page asks again`);
-  if (owner) { owner.refused = api; owner.recount?.(); }
+  if (owner) { owner.refused = api; owner.recount?.(); globalThis.__exactHttpChanged?.(); }
+  answering.onSettle?.();
   return new Promise(() => {});
 }
 // Set as this module loads, before any app module's code can make a file-body fetch (a prewarmed realm evaluates them
@@ -474,13 +522,45 @@ if (globalThis.__exactRender) {
   answering.refuseStorage = refuseInRender;
   answering.refuseFetch = (api, owner, unavailable = 'visitor credentials') => refuseInRender(api, owner, unavailable);
 }
+// False in a production page whose sources hold no `fs.read`, `fs.write` or `sqlite.open` grant (build.mjs
+// `storageGrants`, LLP 1047.002 D3): its bundle keeps the refusals below and drops what only a grant reaches, the
+// adapters, the SQLite handles and the topics a write tells the app's other tabs.
+const STORAGE_GRANTED = true;
+const hasStorageGrant = grants => ['fs-read', 'fs-write', 'sqlite-open'].some(kind => hasGrant(grants, kind));
 function renderStorage(owner) {
   // What the device rejects before asking storage it rejects here too, so a source that catches it answers alike.
   const refuse = (api, check = () => null) => (...args) => {
-    const error = check(...args);
+    let error;
+    try { error = check(...args); } catch (e) { return Promise.reject(e); }
     return error ? Promise.reject(error) : refuseInRender(api, answering.call ?? owner);
   };
-  const fs = Object.fromEntries([...FILE_METHODS.map(m => [m, refuse(`storage.fs.${m}()`, (...args) => expectRefusal(m, args))]),
+  const fs = Object.fromEntries([...FILE_METHODS.map(m => [m, refuse(`storage.fs.${m}()`, m === 'readRange'
+    ? (...args) => {
+        if (overlaying.on) return inOverlay('storage.readRange()');
+        const checked = readRangeArgs(args);
+        const mapper = mapperError('readRange');
+        if (mapper) return mapper;
+        if (knownFolderPath(checked[0])) {
+          return Object.assign(new Error('NotSupportedError: well-known folders are unavailable on this host'), { name: 'NotSupportedError', kind: 'Unavailable', code: 'failed' });
+        }
+        if (!(STORAGE_GRANTED && hasStorageGrant(tsGrantSet))) {
+          return Object.assign(new Error('denied: fs.readRange'), { kind: 'Unavailable', code: 'denied' });
+        }
+        if (checked[0].startsWith('app:/')) {
+          const parts = checked[0].slice(5).split('/').filter(Boolean);
+          if (!['data', 'cache', 'tmp'].includes(parts[0])) return Object.assign(new Error('filesystem: unknown app directory'), { kind: 'Unavailable', code: 'failed' });
+          if (parts.some(p => p === '.' || p === '..' || p.includes('\0'))) return Object.assign(new Error('filesystem: app path contains traversal or NUL'), { kind: 'Unavailable', code: 'failed' });
+          const normalized = `app:/${parts.join('/')}`;
+          if (!coversPath(tsGrantSet, 'fs.read', normalized)) return Object.assign(new Error(`denied: fs.read ${normalized}`), { kind: 'Unavailable', code: 'denied' });
+        } else if (checked[0].startsWith('doc:/')) {
+          if (!coversPath(tsGrantSet, 'fs.read', checked[0])) return Object.assign(new Error(`denied: fs.readRange ${checked[0]}: needs \`fs.read doc:/\``), { kind: 'Unavailable', code: 'denied' });
+        } else {
+          return Object.assign(new Error('filesystem: browser storage needs an app:/ path'), { kind: 'Unavailable', code: 'failed' });
+        }
+        if (checked[2] > READ_BYTES) return Object.assign(new Error(RESULT_LIMIT), { kind: 'Unavailable', code: 'failed' });
+        return null;
+      }
+    : (...args) => expectRefusal(m, args))]),
     ['compressImage', refuse('storage.fs.compressImage()', (from, to, options) => { const limits = compressLimits(from, to, options); return limits instanceof Error ? limits : optionsRefusal('compressImage', from, to, options, limits); })],
     ['transformImage', refuse('storage.fs.transformImage()', (from, to, options) => optionsRefusal('transformImage', from, to, options, {}))],
     ...['recentDocuments', 'forgetDocument'].map(m => [m, refuse(`storage.fs.${m}()`)])]);
@@ -497,15 +577,11 @@ function renderStorage(owner) {
   };
   return Object.freeze({ fs: Object.freeze({ directories: DIRECTORIES, ...fs, watch }), sqlite: Object.freeze({ open: refuse('storage.sqlite.open()') }), work: promise => Promise.resolve(promise) });
 }
-// False in a production page whose sources hold no `fs.read`, `fs.write` or `sqlite.open` grant (build.mjs
-// `storageGrants`, LLP 1047.002 D3): its bundle keeps the refusals below and drops what only a grant reaches, the
-// adapters, the SQLite handles and the topics a write tells the app's other tabs.
-const STORAGE_GRANTED = true;
 function storageOf(grants) {
   const storageLoads = {};
 
   const ordinary = start => answering.ordinary(start, true);
-  const admitted = STORAGE_GRANTED && ['fs-read', 'fs-write', 'sqlite-open'].some(kind => hasGrant(grants, kind));
+  const admitted = STORAGE_GRANTED && hasStorageGrant(grants);
 
   const key = () => import('./storage-environment.js').then(({ storageKey, agentStorageRefusal }) => {
     const k = appId ? storageKey(appId) : null;
@@ -519,7 +595,23 @@ function storageOf(grants) {
   });
   const refused = e => (e?.code === 'agent' ? tell() : Promise.resolve()).then(() => coded(e));
   // A refused read answers as an empty store would (storage-environment.js `emptyRead`).
-  const orEmpty = (m, path) => e => e?.code === 'agent' ? tell().then(env => { if (!env.agentReads.includes(m)) throw e; return env.emptyRead(m, path); }) : Promise.reject(e);
+  // For `readRange`, enforce grant admission and the byte cap before empty-store ENOENT.
+  const orEmpty = (m, args) => e => e?.code === 'agent' ? Promise.all([
+    import('./storage-environment.js'),
+    m === 'readRange' ? import(new URL('./storage-fs.js', import.meta.url).href) : null,
+  ]).then(([env, fsMod]) => {
+    if (!env.agentReads.includes(m)) {
+      if (!toldAgent) { toldAgent = true; rt.journal.push(`t=${rt.clock.now} storage refused (agent): ${env.agentStorageRefusal}`); }
+      throw e;
+    }
+    let target = args[0];
+    if (m === 'readRange') {
+      target = fsMod.authorize(grants, 'fs.read', args[0]);
+      if (args[2] > READ_BYTES) throw Object.assign(new Error(RESULT_LIMIT), { kind: 'Unavailable', code: 'failed' });
+    }
+    if (!toldAgent) { toldAgent = true; rt.journal.push(`t=${rt.clock.now} storage refused (agent): ${env.agentStorageRefusal}`); }
+    return env.emptyRead(m, target);
+  }) : Promise.reject(e);
   // The key's module, the adapter and the adapter's own imports are asked for together: an import is otherwise found
   // only as its importer arrives, a round trip each. A build's head names the same files (build.mjs `storagePreloads`).
   const files = () => loadOnce(storageLoads, "fs", () => Promise.all([key(), import(new URL('./storage-fs.js', import.meta.url).href),
@@ -578,16 +670,25 @@ function storageOf(grants) {
       recentDocuments: () => keptDocuments('fs.recentDocuments', d => d.recent(grants)), forgetDocument: path => keptDocuments(`fs.forgetDocument ${path}`, d => d.forget(path, grants)),
       transformImage: (from, to, options) => ordinary(() => image('transformImage', from, to, options, {})),
       ...Object.fromEntries(FILE_METHODS.map(m => [m, (...args) => ordinary(() => {
+        if (m === 'readRange') {
+          if (overlaying.on) return Promise.reject(inOverlay('storage.readRange()'));
+          try { args = readRangeArgs(args); } catch (e) { return Promise.reject(e); }
+          const mapper = inMapper('readRange');
+          if (mapper) return mapper;
+        }
         const wrongExpect = expectRefusal(m, args);
         if (wrongExpect) return Promise.reject(wrongExpect);
-        const captured = structuredClone(args);
+        const data = args[1];
+        const captured = writesBytes(m) && args.length === 2 && typeof args[0] === 'string' && ArrayBuffer.isView(data)
+          ? [args[0], new Uint8Array(data.buffer, data.byteOffset, data.byteLength).slice()]
+          : structuredClone(args);
         if (captured.slice(0, /^(rename|copyFile)$/.test(m) ? 2 : 1).some(knownFolderPath)) {
           return Promise.reject(Object.assign(new Error('NotSupportedError: well-known folders are unavailable on this host'), { name: 'NotSupportedError', code: 'failed' })).catch(refused);
         }
         // With no storage grant no tab of the app writes a file, so a refused call watches no topic and tells none.
-        if (!admitted) return denied(`fs.${m}`, isDocument(captured) && !copiesIn(m, captured)).catch(refused);
+        if (!admitted) return denied(`fs.${m}`, m === 'readRange' || (isDocument(captured) && !copiesIn(m, captured))).catch(refused);
         const run = () => copiesIn(m, captured) ? documents().then(files).then(f => globalThis.exact.documents.copyFile(captured[0], captured[1], grants, f))
-          : isDocument(captured) ? documents().then(f => f[m](...captured)) : files().then(f => f[m](...captured), orEmpty(m, captured[0]));
+          : isDocument(captured) ? documents().then(f => f[m](...captured)) : files().then(f => f[m](...captured), orEmpty(m, captured));
         const done = queued(`${m}${typeof args[0] === 'string' ? ` ${args[0]}` : ''}`, run).catch(refused);
         const topics = [...(m === 'copyFile' ? [] : fileTopics(captured[0])), ...(/^(rename|copyFile)$/.test(m) ? fileTopics(captured[1]) : [])];
         if (!FILE_WRITES.test(m)) { shared.watch(topics); return done; }
@@ -610,6 +711,7 @@ export function install(data, rustSources = null, modules = null) {
   // What an answer's timers run on (ts-fetch.js `arm`). Set once the app's module has run: a draw from then on
   // outside an answer is refused as outside one, not as during initialization (ts-fetch.js `answerOnly`).
   answering.page = { clock: rt.clock, journal: rt.journal, drive: rt.drive, time: rt.time, Origin: rt.Origin };
+  rt.LetGo?.push(pruneQueues);
   const clockWarned = new Set();
   // LLP 1195.000 D2.4 / Q2: mark clock-reading calls and warn once per app resource.
   answering.onClockRead = () => {
@@ -694,7 +796,9 @@ export function install(data, rustSources = null, modules = null) {
       if (!types || data.rustSources?.has(sourceName)) {
         continue;
       }
-      for (const [args, value] of answers) {
+      // A row a fault rule settled (page-checkpoint.js) holds the rule's answer or a stand-in, never the module's.
+      for (const [args, value, , , , fault] of answers) {
+        if (fault) continue;
         try { source.kept(sourceName, args.map((a, i) => named(a, types[0][i])), named(value, types[1])); } catch {}
       }
     }
@@ -750,7 +854,7 @@ export function install(data, rustSources = null, modules = null) {
       pendingAnswers++;
       // Once: an answer let go while its timers were armed never settles, and ends here (ts-fetch.js `dropTimers`).
       // `abandoned`: it ended without answering, let go or given up, so a package call it left waiting is not made.
-      const settle = abandoned => { if (call.settled) return; call.abandoned = abandoned === true || letGo(call); call.settled = true; dropTimers(call); answering.untraced.delete(call); pendingAnswers--; if (!pendingAnswers && owed) { owed = false; leftOpen(); } };
+      const settle = abandoned => { if (call.settled) return; call.abandoned = abandoned === true || letGo(call); call.settled = true; if (call.abandoned) dropQueue(call); dropTimers(call); answering.untraced.delete(call); call.recount?.(); pendingAnswers--; if (!pendingAnswers && owed) { owed = false; leftOpen(); } };
       call.abandon = () => settle(true);
       // A stream opened in a later turn (ts-fetch.js `stream`) is the answer, as one opened by its source is: its ticket
       // opens it (request-send.js `late`), and what the async function goes on to return is not the answer. An upload's
@@ -772,6 +876,7 @@ export function install(data, rustSources = null, modules = null) {
       return { promise: r.then(v => (settle(), conv(shaped(v), result, target_)), e => { settle(); leftOpen(); throw e; }), store: seen.read, clock: clocked, effects: [...(effects ?? []), stood], call, watches: call.watches, madeBy: call };
     }
     call.settled = true; dropTimers(call); answering.untraced.delete(call);
+    if (call.m > 0 && rt.inflight) { call.unticketed = true; rt.inflight.n += call.m; }
     let value;
     try { value = conv(shaped(r), result, target_); } catch (e) { answering.discardSocketOps?.(call.socketOps, e?.message ?? e); throw e; }
     return { v: value, store: seen.read, clock: clocked, effects, watches: call.watches, madeBy: call };
@@ -806,7 +911,7 @@ export function install(data, rustSources = null, modules = null) {
     if (typeof handler !== 'function') return null;
     const cause = rt.Origin.from ? rt.Origin.from(from) : null;
     const origin = cause ? cause.origin : (from ?? 'tool');
-    const before = answering.call, call = answering.call = { stream: null, mutation: true, name, turn: true, cause, origin };
+    const before = answering.call, call = answering.call = { stream: null, mutation: true, name, turn: true, cause, origin, unticketed: true };
     if (origin !== 'app') answering.untraced.add(call);
     const entry = cause ? { cause } : null;
     if (entry) rt.Origin.toolCauses?.add(entry);

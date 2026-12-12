@@ -23,6 +23,13 @@ impl<'a> crate::NodeRef<'a> {
     pub fn content_reversed(&self) -> [bool; 2] {
         self.arena.content_reversed(self.slot)
     }
+
+    /// This node's CSS transform reference box `(rx, ry, rw, rh)` in border-box space
+    /// (content box for `content-box`/`fill-box`, border box otherwise; CSS Transforms 1 §5).
+    pub fn transform_reference_box(&self, w: f32, h: f32) -> (f32, f32, f32, f32) {
+        self.arena
+            .transform_reference_box(self.slot, self.style, w, h)
+    }
 }
 
 impl crate::arena::NodeArena {
@@ -53,16 +60,16 @@ impl crate::arena::NodeArena {
         })
     }
 
-    /// `slot`'s composed 2D box transform in border-box space against its `transform-box`
+    /// `slot`'s CSS transform reference box `(rx, ry, rw, rh)` in border-box space
     /// (content box for `content-box`/`fill-box`, border box otherwise; CSS Transforms 1 §5).
-    pub fn box_transform(
+    pub fn transform_reference_box(
         &self,
         slot: u32,
         style: &crate::StyleProps,
         w: f32,
         h: f32,
-    ) -> crate::svg::transform::BoxTransform {
-        let r = match (style.transform_box, self.inset(slot)) {
+    ) -> (f32, f32, f32, f32) {
+        match (style.transform_box, self.inset(slot)) {
             (crate::TransformBox::ContentBox | crate::TransformBox::FillBox, Some(i)) => {
                 let ([bl, bt, br, bb], [pl, pt, pr, pb], [v, hb]) =
                     (i.border, i.padding, i.scrollbar);
@@ -74,8 +81,37 @@ impl crate::arena::NodeArena {
                 )
             }
             _ => (0.0, 0.0, w, h),
-        };
-        crate::svg::transform::box_transform(style, r)
+        }
+    }
+
+    /// `slot`'s composed 2D box transform in border-box space against its `transform-box`
+    /// (content box for `content-box`/`fill-box`, border box otherwise; CSS Transforms 1 §5).
+    /// On an SVG child element (`is_svg_element()`), `style.transform` belongs to its SVG scene,
+    /// while an outer `svg` viewport composes its own `transform` once onto its outer box.
+    pub fn box_transform(
+        &self,
+        slot: u32,
+        style: &crate::StyleProps,
+        w: f32,
+        h: f32,
+    ) -> crate::svg::transform::BoxTransform {
+        let r = self.transform_reference_box(slot, style, w, h);
+        let include_list = !self.node_type(slot).is_svg_element();
+        crate::svg::transform::box_transform_parts(style, r, include_list)
+    }
+
+    /// Like [`Self::box_transform`], preserving individual 3D `rotate` and
+    /// `translate_z` in CSS drawing order (`translate · rotate · scale · transform`).
+    pub(crate) fn projected_box_transform(
+        &self,
+        slot: u32,
+        style: &crate::StyleProps,
+        w: f32,
+        h: f32,
+    ) -> crate::svg::transform::ProjectedBoxTransform {
+        let r = self.transform_reference_box(slot, style, w, h);
+        let include_list = !self.node_type(slot).is_svg_element();
+        crate::svg::transform::projected_box_transform_parts(style, r, include_list)
     }
 }
 
@@ -112,11 +148,7 @@ impl Kernel {
 
     pub(super) fn laid_out_slot(&self, key: NodeKey) -> Option<u32> {
         let slot = self.arena.resolve(key)?;
-        if self.arena.is_inline_run(slot) || self.arena.flags(slot).has(NodeFlags::CREATED) {
-            return None;
-        }
-        self.root_above(slot)?;
-        Some(slot)
+        has_laid_out_slot(&self.arena, slot).then_some(slot)
     }
 
     /// A node's border box as if its `height` were `auto`, with presented
@@ -464,6 +496,25 @@ impl Kernel {
         Some(item)
     }
 
+    /// Whether a descendant can transform scrollable overflow: a `translate`,
+    /// `rotate`, `scale` or box `transform` list.
+    pub fn has_scroll_transform_descendant(&self, key: NodeKey) -> bool {
+        self.has_matching_descendant(key, self.arena.translated_or_rotated.iter())
+            || self.has_matching_descendant(key, self.arena.scaled.iter())
+    }
+    fn has_matching_descendant(&self, key: NodeKey, mut slots: impl Iterator<Item = u32>) -> bool {
+        slots.any(|slot| {
+            let mut parent = self.arena.parent(slot);
+            while let Some(at) = parent {
+                if self.arena.key(at) == key {
+                    return true;
+                }
+                parent = self.arena.parent(at);
+            }
+            false
+        })
+    }
+
     /// The CSS padding the last layout resolved, in points: left, top,
     /// right, bottom. A percentage is of the containing block's width, which
     /// in a multi-column container is the column's (CSS Multi-column §3.4).
@@ -492,6 +543,30 @@ impl Kernel {
         let tree = self.layout.as_deref().and_then(LayoutMirror::tree_ref)?;
         let margin = tree.layout(self.arena.taffy(slot)?).margin;
         Some([margin.top, margin.right, margin.bottom, margin.left])
+    }
+
+    /// The last layout's scrollable overflow of `slot`, `[left, top, right,
+    /// bottom]` in its border-box coordinates, as its parent's contribution
+    /// reads it; `None` for a box layout does not hold.
+    pub(crate) fn laid_overflow(&self, slot: u32) -> Option<[f32; 4]> {
+        let tree = self.layout.as_deref().and_then(LayoutMirror::tree_ref)?;
+        let l = tree.layout(self.arena.taffy(slot)?);
+        let (o, b) = (l.scrollable_overflow_rect.rect(), l.border);
+        Some([
+            o.left + b.left,
+            o.top + b.top,
+            o.right + b.left,
+            o.bottom + b.top,
+        ])
+    }
+
+    /// The in-flow bounds scroll container `slot`'s last layout padded at
+    /// their end (Taffy patch 101), `[left, top, right, bottom]` in its padding
+    /// box's frame.
+    pub(crate) fn inflow_bounds(&self, slot: u32) -> Option<[f32; 4]> {
+        let tree = self.layout.as_deref().and_then(LayoutMirror::tree_ref)?;
+        let b = tree.inflow_bounds(self.arena.taffy(slot)?)?;
+        Some([b.left, b.top, b.right, b.bottom])
     }
 
     /// A node's margins as its layout reads them under the kernel's
@@ -537,23 +612,7 @@ impl Kernel {
     /// containing block is laid out from the node that has it (LLP
     /// 1115.002 D8.2), whose flag says whether anything above hid it.
     fn root_above(&self, slot: u32) -> Option<u32> {
-        let mut top = slot;
-        let mut at = Some(slot);
-        while let Some(s) = at {
-            // A route waiting for its block has no geometry, nor has what it holds (LLP 1123)
-            if self.arena.flags(s).has(NodeFlags::HIDDEN) || self.arena.blocks.pending(s) {
-                return None;
-            }
-            top = s;
-            if self.arena.blocks.holds(s) {
-                while let Some(above) = self.arena.parent(top) {
-                    top = above;
-                }
-                return self.arena.is_root(top).then_some(s);
-            }
-            at = self.arena.parent(s);
-        }
-        self.arena.is_root(top).then_some(top)
+        root_above_in(&self.arena, slot)
     }
 
     /// Whether layout under `key` still stands in for a size a host reports
@@ -605,4 +664,30 @@ impl Kernel {
                 && self.arena.props(s).str(crate::PropId::SemanticTag) != Some("audio")
         })
     }
+}
+
+pub(super) fn has_laid_out_slot(arena: &crate::arena::NodeArena, slot: u32) -> bool {
+    !arena.is_inline_run(slot)
+        && !arena.flags(slot).has(NodeFlags::CREATED)
+        && root_above_in(arena, slot).is_some()
+}
+
+fn root_above_in(arena: &crate::arena::NodeArena, slot: u32) -> Option<u32> {
+    let mut top = slot;
+    let mut at = Some(slot);
+    while let Some(s) = at {
+        // A route waiting for its block has no geometry, nor has what it holds (LLP 1123)
+        if arena.flags(s).has(NodeFlags::HIDDEN) || arena.blocks.pending(s) {
+            return None;
+        }
+        top = s;
+        if arena.blocks.holds(s) {
+            while let Some(above) = arena.parent(top) {
+                top = above;
+            }
+            return arena.is_root(top).then_some(s);
+        }
+        at = arena.parent(s);
+    }
+    arena.is_root(top).then_some(top)
 }

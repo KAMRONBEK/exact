@@ -71,9 +71,16 @@ internal class Owner(private val hwbuf: Boolean, private val fast: Boolean, prio
     private var session: Boolean? = null
     private var lastDragBoost = 0L
 
-    /** A press, release or key arrived: the threads that answer it clocked up now. (A host library without these
-     * calls, an older exact2, goes without.) */
+    /** A press, release or key arrived: the moves and hovers queued before it are told before it ([endMoves]), and the
+     * threads that answer it clocked up now. */
     fun input() {
+        endMoves()
+        clockUp()
+    }
+
+    /** The threads that answer input clocked up now. (A host library without these calls, an older exact2, goes
+     * without.) */
+    private fun clockUp() {
         if (!boost || session == false) return
         try {
             val made = session ?: Native.hintSession(intArrayOf(thread.threadId, android.os.Process.myPid()), 4_000_000L).also { session = it }
@@ -85,7 +92,7 @@ internal class Owner(private val hwbuf: Boolean, private val fast: Boolean, prio
     fun dragInput() {
         held(true)
         val now = System.nanoTime()
-        if (now - lastDragBoost >= 100_000_000L) { lastDragBoost = now; input() }
+        if (now - lastDragBoost >= 100_000_000L) { lastDragBoost = now; clockUp() }
     }
 
     /** mainfast=0: the main thread wakes for a release where the scheduler puts it, to compare. Otherwise it is kept to
@@ -114,19 +121,31 @@ internal class Owner(private val hwbuf: Boolean, private val fast: Boolean, prio
     }
 
     /** A published stream: [ops] (a copy, the reader's), whether it only moves the last paint, the last scroll it
-     * includes, and the feed's group (0 before the first scroll). [scrollers]: what exact2 tells the reader of its
-     * scrollers as of this stream ([Native.scrollers]). A statement can acknowledge a rejected move without [ops].
+     * includes, the feed's group as of it (0 before the first scroll), and the scale it was recorded at (device
+     * pixels a point), which its translations and the scrolls it includes are in. [scrollers]: what exact2 tells the
+     * reader of its scrollers as of this stream ([Native.scrollers]). A statement can acknowledge a rejected move
+     * without [ops].
      * [fields]: what exact2 tells of the text fields the reader hosts as of this stream
      * ([Native.fields], LLP 1115.001 D8), null when that is what it last told. [bars]: what it tells of its bars as
      * of this stream ([Native.bars], D11), null likewise. [access]: what it tells of the accessibility tree
      * ([Native.access], D13), null likewise, and always while no accessibility service is on. */
     class Pub(
         val publication: Long,
-        val ops: IntBuffer?, val move: Boolean, val seq: Int, val feed: Int, val scrollers: IntArray?, val fields: IntArray?,
+        val ops: IntBuffer?, val move: Boolean, val seq: Int, val feed: Int, val scale: Float, val scrollers: IntArray?,
+        val fields: IntArray?,
         val bars: IntArray?, val access: IntArray?,
         /** The picture's token for its present ([Presents]), 0 for none. */
         val picture: Long = 0L,
-    )
+        /** Where exact2 has the feed a driver moves as of this publication, which [scrollers] does not tell
+         * ([Native.driven]). */
+        val driven: IntArray? = null,
+        /** Each scroll group's logical offset in points as of this stream, paint or move ([Native.painted]). */
+        val painted: IntArray? = null,
+        /** The location of the visit this stream shows ([Native.visit]), null when it is the last stream's. */
+        val visit: String? = null,
+    ) {
+        init { require(scale.isFinite() && scale > 0f) { "publication $publication at scale $scale" } }
+    }
 
     @Volatile var module: ModuleSession? = null
 
@@ -270,10 +289,18 @@ internal class Owner(private val hwbuf: Boolean, private val fast: Boolean, prio
     // Driver travel and gesture samples the exact thread has not taken.
     private val lock = Any()
     private var owedDy = 0f
+    private var owedDriven = false
     private var owedSeq = 0
     private var stepPosted = false
-    private class Moved(val id: Int, val dx: Float, val dy: Float, val rev: Int)
+    /** The steps posted: the last is the one that takes what is owed now, the reader's scrolls since it was posted. */
+    private var stepsPosted = 0
     private var owedMoves = ArrayList<Moved>()
+    /** What a step posted before a window change takes ([window]): what was owed when the window changed. */
+    private class Closed(val dy: Float, val driven: Boolean, val seq: Int, val moves: ArrayList<Moved>) {
+        init { require(driven || dy == 0f) { "closed scroll step carried $dy without a driver scroll" } }
+    }
+    /** Oldest first: each step takes the oldest, and with none, what is owed. */
+    private val closed = ArrayDeque<Closed>()
     /** lead=1: the velocity the window leads by (px/s, positive toward the end; otherwise none, a viewport each side).
      * Fast travel ([LEAD_ON] dp/s and on, until it slows below [LEAD_OFF]) leads by all exact2 allows (two viewports
      * more): a lead that followed the measured speed moved the window's far edge with each frame's jitter, mounting and
@@ -340,7 +367,11 @@ internal class Owner(private val hwbuf: Boolean, private val fast: Boolean, prio
                 // What was published or scrolled for the reader before this one is not this one's.
                 queue.clear(); made.clear(); seq = 0
                 accessAgain = true
-                synchronized(lock) { owedDy = 0f; owedSeq = 0 }
+                synchronized(lock) {
+                    owedDy = 0f; owedDriven = false; owedSeq = 0; owedMoves.clear()
+                    // Each step posted still runs, with nothing to take.
+                    for (k in closed.indices) closed[k] = Closed(0f, false, 0, ArrayList())
+                }
                 if (!watching) {
                     watching = true
                     // A reply, a picture, or a request exact2 queued with no frame to follow it; or an acquired image.
@@ -395,11 +426,15 @@ internal class Owner(private val hwbuf: Boolean, private val fast: Boolean, prio
         postMain { waiting.forEach { it(state > 0) } }
     }
 
-    /** The device's settings ([Device]): told before [boot] so the host boots with them (the library loads here, not on
-     * the main thread), and whenever they change, when the host takes them and publishes what they changed. */
-    fun configure(device: Device) {
-        handler.post { device.tell(); if (watching) produce() }
+    /** The device's settings and secondary pointer capability bits ([Device]): told before [boot] so the host boots
+     * with them (the library loads here, not on the main thread), and whenever they change, when the host takes both
+     * in one preferences update and publishes what they changed. */
+    fun configure(device: Device, finePointer: Int) {
+        val seq = PointerWatch.beginDevice(device)
+        handler.post { device.tell(finePointer, seq); if (watching) produce() }
     }
+    /** Secondary pointer capability bits ([Device.reportsFinePointer]): a frame follows only a commit. */
+    fun finePointer(bits: Int) { handler.post { if (Native.finePointer(bits) && watching) produce() } }
 
     /** The device's colours ([Palette]): told before [boot] so the host's first frame is in them, and whenever they
      * change, when the host paints the page again. */
@@ -525,6 +560,15 @@ internal class Owner(private val hwbuf: Boolean, private val fast: Boolean, prio
 
     fun window(width: Int, height: Int, scale: Float, insets: IntArray) {
         val number = ++windowSent
+        // exact2 takes a step's scrolls in the window it has when the step runs, dividing their pixels by its scale, and
+        // the reader sent each in the window it had then. So the step posted takes those sent before this window, and a
+        // scroll sent after it is the next step's, which runs once exact2 is told of this window.
+        synchronized(lock) {
+            if (stepPosted) {
+                closed.addLast(Closed(owedDy, owedDriven, owedSeq, owedMoves))
+                owedDy = 0f; owedDriven = false; owedMoves = ArrayList(); stepPosted = false
+            }
+        }
         handler.post {
             Native.window(width, height, scale, insets)
             windowRead = number
@@ -561,8 +605,8 @@ internal class Owner(private val hwbuf: Boolean, private val fast: Boolean, prio
         }
     }
 
-    /** A scroll of [dy] px, the main thread's [seq]th. */
-    fun scroll(dy: Float, seq: Int) {
+    /** A scroll of [dy] px, the main thread's [seq]th; the step that takes it ([PendingScrolls]). */
+    fun scroll(dy: Float, seq: Int): Int {
         val now = System.nanoTime()
         val dt = (now - lastScrollAt) / 1e9f
         lastScrollAt = now
@@ -573,32 +617,39 @@ internal class Owner(private val hwbuf: Boolean, private val fast: Boolean, prio
             val on = if (velocity != 0f) dp >= LEAD_OFF && Math.signum(measured) == Math.signum(velocity) else dp >= LEAD_ON
             velocity = if (on) Math.signum(measured) * LEAD_PX else 0f
         }
+        val posted: Int
         synchronized(lock) {
-            owedDy += dy; owedSeq = seq
-            if (stepPosted) return
+            owedDy += dy; owedDriven = true; owedSeq = seq
+            if (stepPosted) return stepsPosted
             stepPosted = true
+            posted = ++stepsPosted
         }
         handler.post(step)
+        return posted
     }
 
     /** The reader moved scroller [id] by ([dx], [dy]) px, knowing revision [rev] of it ([Scrolling]); the main
-     * thread's [seq]th scroll. exact2 applies each sample in order, as the reader did. */
-    fun scrolled(id: Int, dx: Float, dy: Float, rev: Int, seq: Int) {
+     * thread's [seq]th scroll. exact2 applies them in order, a run of one
+     * scroller's as one ([mergedMoves]). The step that takes it. */
+    fun scrolled(id: Int, dx: Float, dy: Float, rev: Int, seq: Int): Int {
+        val posted: Int
         synchronized(lock) {
             owedMoves.add(Moved(id, dx, dy, rev))
             owedSeq = seq
-            if (stepPosted) return
+            if (stepPosted) return stepsPosted
             stepPosted = true
+            posted = ++stepsPosted
         }
         handler.post(step)
+        return posted
     }
 
-    /** What is under a point of the view ([Native.under]), asked on the exact thread behind the touch that landed
-     * there. [done] on the main thread with the answer, after the statement of the scrollers it names is published,
+    /** What is under a point of the view ([Native.under]), asked on the exact thread.
+     * [done] on the main thread with the answer, after the statement of the scrollers it names is published,
      * so the reader knows where each is before it decides anything. */
-    fun under(x: Float, y: Float, done: (IntArray, Long) -> Unit) {
+    fun under(x: Float, y: Float, tool: Int, done: (IntArray, Long) -> Unit) {
         // With the publication last made before the answer was read, whose later claim records outrank it
-        handler.post { val u = Native.under(x, y); val at = timerReports.publication; produce(); postMain { done(u, at) } }
+        handler.post { val u = Native.under(x, y, tool); val at = timerReports.publication; produce(); postMain { done(u, at) } }
     }
 
     /** [Native.snapsAround], on the exact thread; [done] on the main thread with the answer. */
@@ -607,21 +658,32 @@ internal class Owner(private val hwbuf: Boolean, private val fast: Boolean, prio
     }
 
     private val step = Runnable {
-        val dy: Float; val s: Int
+        val dy: Float; val driven: Boolean; val s: Int
         val moves: List<Moved>
         synchronized(lock) {
-            dy = owedDy; s = owedSeq; owedDy = 0f; stepPosted = false
-            moves = owedMoves
-            owedMoves = ArrayList()
+            val c = closed.removeFirstOrNull()
+            if (c != null) {
+                dy = c.dy; driven = c.driven; s = c.seq; moves = c.moves
+            } else {
+                check(stepPosted) { "a scroll step ran with no step posted" }
+                dy = owedDy; driven = owedDriven; s = owedSeq
+                owedDy = 0f; owedDriven = false; stepPosted = false
+                moves = owedMoves
+                owedMoves = ArrayList()
+            }
         }
+        check(driven || dy == 0f) { "scroll step carried $dy without a driver scroll" }
+        if (moves.isEmpty() && !driven) return@Runnable
         traceSection("exact scroll") {
-            for (m in moves) Native.scrolled(m.id, m.dx, m.dy, m.rev)
-            if (moves.isEmpty() || dy != 0f) Native.scroll(dy)
+            for (m in mergedMoves(moves)) Native.scrolled(m.id, m.dx, m.dy, m.rev)
+            if (driven) Native.scroll(dy)
         }
         seq = s
         // A step of the reader's own moves whose frame would only move what it moved itself makes none, unless an
         // accessibility service is on (each frame tells it the scrollers' offsets). What follows a frame still runs.
-        if (running && !accessible && moves.isNotEmpty() && dy == 0f && Native.moved()) produced() else produce()
+        // A step that took a driver's scroll publishes though nothing moved: the publication says where exact2 stopped
+        // the feed ([Native.driven]), so the reader drops each step's scroll as exact2 clamped it.
+        if (running && !accessible && !driven && Native.moved()) produced() else produce(stepped = driven)
         // Every third step: the window's lead mounts, off the main thread.
         if (prefetch && ++steps % 3 == 0) { handler.removeCallbacks(refiner); handler.post(refiner) }
         if (led) { handler.removeCallbacks(settle); handler.postDelayed(settle, SETTLE_MS) }
@@ -648,31 +710,43 @@ internal class Owner(private val hwbuf: Boolean, private val fast: Boolean, prio
     }
 
     /** A move's point, and where the word for a pair that comes after it goes, with its sample ([Paired]). */
-    private class TouchSample(val x: Float, val y: Float, val tool: Int, val at: Long, val paired: Paired?, val h: Int)
+    private class TouchSample(val x: Float, val y: Float, val tool: Int, val at: Long, val paired: Paired?, val h: Int, val crossing: Int)
     /** The primary finger's moves queued for the exact thread as one batch, which the next move joins: null once the
-     * exact thread takes it or another touch event is queued after it, so no move is told before an event that came
-     * first. Guarded by [lock]; the main thread writes only the open batch. */
+     * exact thread takes it or another touch event or other input ([input]) is queued after it, so no move is told
+     * before an event that came first. Guarded by [lock]; the main thread writes only the open batch. */
     private var moves: ArrayList<TouchSample>? = null
-    private fun endMoves() = synchronized(lock) { moves = null }
+    /** One hover for the exact thread ([Native.hover]): a point, or the pointer leaving the view. */
+    private class Hovering(val kind: Int, val id: Int, val x: Float, val y: Float, val pen: Boolean, val left: Boolean, val at: Long)
+    /** The hovers queued for the exact thread ([hover]), in order. A point after a point replaces it, as a leave after a
+     * leave does, so the run alternates points and leaves: each time the pointer came over the view and left it is
+     * heard, however far behind the exact thread is. At most [HOVERS] wait; past that the oldest point and leave go, so
+     * what the pointer did last is heard. Null once the exact thread takes them or a touch event or other input is
+     * queued after them, as [moves]. Guarded by [lock]. */
+    private var hovered: ArrayDeque<Hovering>? = null
+    fun endMoves() = synchronized(lock) { moves = null; hovered = null }
 
     /** A touch: answered within [waitMs] if exact2 is free (as LLP 1072's events are synchronous, so the response is
      * in this frame), else published when it is. Whether it was answered. A move joins the batch still queued before
      * it: its points but the last are velocity samples (action 5), so one commit carries them. */
-    fun touch(action: Int, x: Float, y: Float, tool: Int, waitMs: Long, at: Long, history: MotionEvent?, released: ((IntArray) -> Unit)? = null, paired: Paired? = null): Boolean {
+    fun touch(action: Int, x: Float, y: Float, tool: Int, waitMs: Long, at: Long, history: MotionEvent?,
+        released: ((IntArray) -> Unit)? = null, paired: Paired? = null, crossing: Int = 0, crossingSample: Int = Int.MAX_VALUE): Boolean {
         if (action == 2) {
             val batch = ArrayList<TouchSample>()
             synchronized(lock) {
+                hovered = null
                 val open = moves
-                val to = open ?: batch.also { moves = it }
+                val to = open ?: batch.also { moves = it; hovered = null }
                 if (history != null) for (h in 0 until history.historySize)
-                    to.add(TouchSample(history.getHistoricalX(0, h), history.getHistoricalY(0, h), tool, history.historyNanos(h), paired, h))
-                to.add(TouchSample(x, y, tool, at, paired, -1))
+                    to.add(TouchSample(history.getHistoricalX(0, h), history.getHistoricalY(0, h), tool,
+                        history.historyNanos(h), paired, h, if (h == crossingSample) crossing else 0))
+                val current = if (crossingSample >= (history?.historySize ?: 0)) crossing else 0
+                to.add(TouchSample(x, y, tool, at, paired, -1, current))
                 if (open != null) return false
             }
             return answer(waitMs) {
                 synchronized(lock) { if (moves === batch) moves = null }
                 for ((i, s) in batch.withIndex()) {
-                    Native.touch(if (i == batch.lastIndex) 2 else 5, s.x, s.y, s.tool, s.at)
+                    Native.touch(if (i == batch.lastIndex) 2 else 5, s.x, s.y, s.tool, s.at, s.crossing)
                     pairTo(s.paired, s.h)
                 }
             }
@@ -681,8 +755,9 @@ internal class Owner(private val hwbuf: Boolean, private val fast: Boolean, prio
         // Android recycles the delivered event as soon as the reader returns.
         val batch = history?.let { MotionEvent.obtain(it) }
         return answer(waitMs) {
-            try { batch?.forwardHistory(tool) { h -> pairTo(paired, h) } } finally { batch?.recycle() }
-            val list = Native.touch(action, x, y, tool, at)
+            val current = if (crossingSample >= (batch?.historySize ?: 0)) crossing else 0
+            try { batch?.forwardHistory(tool, crossing, crossingSample) { h -> pairTo(paired, h) } } finally { batch?.recycle() }
+            val list = Native.touch(action, x, y, tool, at, current)
             if (list != null && released != null) main.post { released(list) }
             pairTo(paired, -1)
             if (action == 0 && ahead) { handler.removeCallbacks(aheadSlice); handler.post(aheadSlice) }
@@ -703,7 +778,44 @@ internal class Owner(private val hwbuf: Boolean, private val fast: Boolean, prio
 
     /** [Native.touching] on the exact thread, in order with the touch's own events and waiting for nothing: a
      * replacement the finger held applies in the frame this then produces. */
-    fun touching(on: Boolean) { endMoves(); handler.post { if (Native.touching(on)) produce() } }
+    fun touching(on: Boolean, tool: Int) { endMoves(); handler.post { if (Native.touching(on, tool)) produce() } }
+
+    /** A mouse's or a pen's hover ([Native.hover]) on the exact thread, in order with the touch's events and other
+     * input and waiting for nothing. It joins the hovers still queued ([hovered]), so a thread behind the display takes
+     * the pointer's latest point between its comings and goings, and one turn runs for each run of hovers between two
+     * touch events or other input. */
+    fun hover(x: Float, y: Float, pen: Boolean, left: Boolean, at: Long = -1L) = queueHover(0, 0, x, y, pen, left, at)
+    fun surfaceHover(serial: Int, x: Float, y: Float, pen: Boolean, left: Boolean, at: Long = -1L) = queueHover(1, serial, x, y, pen, left, at)
+    fun barHover(which: Int, x: Float, y: Float, pen: Boolean, left: Boolean, at: Long = -1L) = queueHover(2, which, x, y, pen, left, at)
+
+    private fun queueHover(kind: Int, id: Int, x: Float, y: Float, pen: Boolean, left: Boolean, at: Long) {
+        val told = Hovering(kind, id, x, y, pen, left, at)
+        val queued = ArrayDeque<Hovering>(HOVERS)
+        synchronized(lock) {
+            val open = hovered
+            val to = open ?: queued.also { hovered = it; moves = null }
+            val last = to.lastOrNull()
+            if (last != null && last.kind == kind && last.id == id && last.left == left) to.removeLast()
+            else if (to.size == HOVERS) { to.removeFirst(); to.removeFirst() }
+            to.addLast(told)
+            check(to.size <= HOVERS) { "${to.size} hovers queued" }
+            if (open != null) return
+        }
+        handler.post {
+            val run = synchronized(lock) { if (hovered === queued) hovered = null; queued.toList() }
+            check(run.isNotEmpty()) { "a queued hover with none" }
+            for (h in run) when (h.kind) {
+                1 -> Native.surfaceHover(h.id, h.x, h.y, h.pen, h.left, h.at)
+                2 -> Native.barHover(h.id, h.x, h.y, h.pen, h.left, h.at)
+                else -> Native.hover(h.x, h.y, h.pen, h.left, h.at)
+            }
+            produce()
+        }
+    }
+
+    /** Called on the main thread with the pointer icon exact2 names for the view ([Native.pointerIcon]) when that
+     * changed: asked after each turn, so a frame that moved what is under the pointer changes it too. */
+    @Volatile var pointerIcon: (Int) -> Unit = {}
 
     /** ahead=0: off. What the press of the touch that is down would open is laid out ahead of its release (exact2's
      * `ahead`: its text shaped, in a scratch tree; nothing shown or committed), a slice of at most [AHEAD_US] of
@@ -802,8 +914,14 @@ internal class Owner(private val hwbuf: Boolean, private val fast: Boolean, prio
      * ([ExactForma]). */
     fun <T> ask(f: () -> T): T = sync(publish = false, f = f)
 
-    /** exact2's next stream, if it has one: copied, queued, and the main thread told. */
-    private fun produce(vsync: Boolean = false) {
+    /** [ask] from a thread that must not wait long (Firebase's, for a push in front): [f]'s answer, or [none] when
+     * the exact thread has ended or has not run it within [waitMs] ([askOn]). */
+    fun <T> askWithin(waitMs: Long, none: T, f: () -> T): T = if (ended) none else askOn(handler, waitMs, waiters, none, f)
+
+    /** exact2's next stream, if it has one: copied, queued, and the main thread told. Without one, what else changed
+     * (the statements, the bars), or after a step that took a driver's scroll ([stepped]), that step, though nothing
+     * did. */
+    private fun produce(vsync: Boolean = false, stepped: Boolean = false) {
         // This frame does what a queued `again` was for.
         handler.removeCallbacks(again)
         if (!running) { schedule(); return }
@@ -821,17 +939,22 @@ internal class Owner(private val hwbuf: Boolean, private val fast: Boolean, prio
         val bars = Native.bars()
         // A host library without the call (an older exact2) is not asked again.
         val access = if (accessible) try { Native.access(accessAgain).also { accessAgain = false } } catch (e: UnsatisfiedLinkError) { accessible = false; null } else null
+        val publishing = fresh != null || stepped || told != null || fields != null || bars != null || access != null
+        val driven = if (publishing) Native.driven() else null
+        // A publication's translations and statements are in the last delivered stream's pixels, a queued one's too.
+        val pubScale = if (publishing) Native.streamScale() else 0f
         // The bindings ask again first, so a frame's colours read the new answers; every turn, as a token only
         // native code reads moves no paint (one inputs call per binding).
         Formas.turned()
-        if (fresh == null && (told != null || fields != null || bars != null || access != null)) {
+        if (fresh == null && publishing) {
             if (bars != null) {
                 val pics = Native.pendingPictures()
                 if (pics != null && pics.isNotEmpty()) traceSection("exact pictures") {
                     for (k in pics.indices step 3) if (!made.containsKey(pics[k])) made[pics[k]] = makePicture(pics[k], pics[k + 1], pics[k + 2], hwbuf)
                 }
             }
-            queue.add(Pub(timerReports.publish(), null, true, seq, 0, told, fields, bars, access))
+            queue.add(Pub(timerReports.publish(), null, true, seq, Native.feed(), pubScale, told, fields, bars, access,
+                driven = driven))
             Native.timerObservation(readerScrolling, readerSampling, true, false)
             if (!notifying.getAndSet(true)) postMain { notifying.set(false); published() }
         }
@@ -844,7 +967,10 @@ internal class Owner(private val hwbuf: Boolean, private val fast: Boolean, prio
                 for (k in pics.indices step 3) if (!made.containsKey(pics[k])) made[pics[k]] = makePicture(pics[k], pics[k + 1], pics[k + 2], hwbuf)
                 android.os.Trace.endSection()
             }
-            queue.add(Pub(timerReports.publish(), ints, ints.limit() > 0 && ints.get(0) == 22, seq, Native.feed(), told, fields, bars, access, picture))
+            val move = ints.limit() > 0 && ints.get(0) == 22
+            val visit = if (Setup.quietPush) Native.visit() else null
+            queue.add(Pub(timerReports.publish(), ints, move, seq, Native.feed(), pubScale, told,
+                fields, bars, access, picture, driven, Native.painted(), visit))
             Native.timerObservation(readerScrolling, readerSampling, true, false)
             if (!notifying.getAndSet(true)) postMain { notifying.set(false); published() }
         }
@@ -866,6 +992,8 @@ internal class Owner(private val hwbuf: Boolean, private val fast: Boolean, prio
                 }
             }
         } else if (c != null) postMain { chrome(c) }
+        val icon = Native.pointerIcon()
+        if (icon != Hover.UNCHANGED) postMain { pointerIcon(icon) }
         requests(if (cold != null) mainNow else main)
         schedule()
     }
@@ -959,6 +1087,9 @@ private const val LEAD_PX = 1e6f
 private const val SETTLE_MS = 100L
 /** A slice of laying a press's screen out ahead: the microseconds it may shape for. */
 private const val AHEAD_US = 1500
+/** The hovers queued for exact2's thread at most ([Owner.hover]): the last four times the pointer came over the view and
+ * left it. */
+private const val HOVERS = 8
 
 /** Calls the reader makes outside [ExactView]'s own (keys, Back, GPU surfaces): to the [Owner] when there is one. */
 internal object Exact {
@@ -1064,7 +1195,7 @@ internal object Exact {
      * what that changed. */
     var turned: () -> Unit = {}
 
-    private fun mainThreadTurned() {
+    internal fun mainThreadTurned() {
         turned()
         BackgroundAudio.reconcileOnMain()
     }
@@ -1102,8 +1233,8 @@ internal object Exact {
         field { Native.media(id, slot, generation, session, event, payload, state) }
 
     fun fieldFocused(id: Int, generation: Int, focused: Boolean) = field { Native.fieldFocused(id, generation, focused) }
-    fun fieldEdited(id: Int, generation: Int, seq: Int, value: String, start: Int, end: Int) =
-        field { Native.fieldEdited(id, generation, seq, value, start, end) }
+    fun fieldEdited(id: Int, generation: Int, seq: Int, value: String, start: Int, end: Int, composing: Boolean) =
+        field { Native.fieldEdited(id, generation, seq, value, start, end, composing) }
     fun fieldComposing(id: Int, generation: Int, composing: Boolean, value: String) =
         field { Native.fieldComposing(id, generation, composing, value) }
     fun fieldScrolled(id: Int, generation: Int, x: Int, y: Int) = field { Native.fieldScrolled(id, generation, x, y) }
@@ -1114,22 +1245,29 @@ internal object Exact {
     /** What happened in the window of surface [serial] of the top layer ([Surfaces], [Native.surface], LLP 1115.001
      * D10): told on exact2's thread, in order. exact2 answers with the surface painted again or closed (a request,
      * [Requests]) and with whatever a chosen row's handler changed in the page (a stream). */
-    fun surface(serial: Int, what: Int, x: Float, y: Float) {
+    fun surface(serial: Int, what: Int, x: Float, y: Float, tool: Int = 0) {
         val o = owner
         if (o != null) {
+            o.endMoves()
             if (what != 2) o.input()
-            val deliver = { Native.surface(serial, what, x, y) }
+            val deliver = { Native.surface(serial, what, x, y, tool) }
             if (what == Surfaces.DISMISSED && backHandoff != null) o.sync(f = deliver) else o.call(deliver)
         }
-        else { Native.surface(serial, what, x, y); mainThreadTurned() }
+        else { Native.surface(serial, what, x, y, tool); mainThreadTurned() }
     }
+
+    internal fun toolBit(tool: Int) = when (tool) { MotionEvent.TOOL_TYPE_STYLUS, MotionEvent.TOOL_TYPE_ERASER -> 2; MotionEvent.TOOL_TYPE_MOUSE -> 4; else -> 1 }
 
     /** What happened in bar [which] ([Bars], [Native.bar], LLP 1115.001 D11): told on exact2's thread, in order.
      * exact2 answers with the bar painted again (a target lit) and with whatever the press changed in the page. */
-    fun bar(which: Int, what: Int, x: Float, y: Float) {
+    fun bar(which: Int, what: Int, x: Float, y: Float, tool: Int = 0) {
         val o = owner
-        if (o != null) { if (what != 2) o.input(); o.call { Native.bar(which, what, x, y) } }
-        else { Native.bar(which, what, x, y); mainThreadTurned() }
+        if (o != null) {
+            o.endMoves()
+            if (what != 2) o.input()
+            o.call { Native.bar(which, what, x, y, tool) }
+        }
+        else { Native.bar(which, what, x, y, tool); mainThreadTurned() }
     }
 
     /** What an accessibility service asks of node [id] of the tree exact2 last told ([Access], [Native.accessAct],
@@ -1147,13 +1285,20 @@ internal object Exact {
     fun dragLeft() = dragged { Native.dragLeft() }
     fun dragDropped(x: Float, y: Float) = dragged { Native.dragDropped(x, y) }
 
-    /** The drag, the app's own lift [lift] or another app's (0), was released at ([x], [y]) px: the drop's number, 0
-     * when nothing there takes it. Waited for, since Android is answered with whether the window took the drop, and
-     * published after the answer. */
-    fun dropReleased(x: Float, y: Float, lift: Int): Int {
-        val o = owner ?: return Native.dropReleased(x, y, lift).also { mainThreadTurned() }
+    /** Capture the release at ([x], [y]) px before Android requests the read grant. The answer is the drop number,
+     * or 0 when nothing takes it. */
+    fun claimDrop(x: Float, y: Float, lift: Int): Int {
+        val o = owner ?: return Native.claimDrop(x, y, lift)
         o.input()
-        return o.sync(publish = false) { Native.dropReleased(x, y, lift) }.also { o.call {} }
+        return o.sync(publish = false) { Native.claimDrop(x, y, lift) }
+    }
+
+    fun finishDropRelease() = dragged { Native.finishDropRelease() }
+
+    fun dropReady(x: Float, y: Float, lift: Int, items: String): Boolean {
+        val o = owner ?: return Native.dropReady(x, y, lift, items).also { mainThreadTurned() }
+        o.input()
+        return o.sync(publish = false) { Native.dropReady(x, y, lift, items) }.also { o.call {} }
     }
 
     /** Who takes a drop Android gives field [id]'s view at ([x], [y]) px ([Native.fieldDrop]), asked once as it lands. */
@@ -1207,6 +1352,14 @@ internal object Exact {
     fun answer(id: Int, answer: String?) {
         val o = owner
         if (o != null) o.hand(OwnerReplies.Handed.Answer(id, answer))
+        else onMainHost { Extensions.finishPictureDelivery(id); Native.answer(id, answer) }
+    }
+
+    /** The answer to a request ordered behind earlier [open] calls on the owner's handler queue, rather than
+     * through [OwnerReplies] (which an in-flight agent turn drains ahead of posted handler jobs). */
+    fun answerQueued(id: Int, answer: String?) {
+        val o = owner
+        if (o != null) o.call { Extensions.finishPictureDelivery(id); Native.answer(id, answer) }
         else onMainHost { Extensions.finishPictureDelivery(id); Native.answer(id, answer) }
     }
 
@@ -1291,10 +1444,10 @@ internal object Exact {
     }
     fun bindExtensions(names: String) { val o = owner; if (o != null) o.call { Native.bindExtensions(names) } else Native.bindExtensions(names) }
     /** A package's picture for request [id] ([Native.picture]), or why there is none: on exact2's thread. */
-    fun picture(id: Int, bitmap: android.graphics.Bitmap?, error: String?) {
+    fun picture(id: Int, bitmap: android.graphics.Bitmap?, naturalWidth: Int = 0, naturalHeight: Int = 0, error: String? = null) {
         val o = owner
-        if (o != null) o.call { if (Extensions.finishPictureDelivery(id)) Native.picture(id, bitmap, error) }
-        else onMainHost { if (Extensions.finishPictureDelivery(id)) Native.picture(id, bitmap, error) }
+        if (o != null) o.call { if (Extensions.finishPictureDelivery(id)) Native.picture(id, bitmap, naturalWidth, naturalHeight, error) }
+        else onMainHost { if (Extensions.finishPictureDelivery(id)) Native.picture(id, bitmap, naturalWidth, naturalHeight, error) }
     }
     /** Picture [source] changed or was revoked ([Native.pictureChanged]): on exact2's thread, in order with what the
      * extensions tell ([changed]). */

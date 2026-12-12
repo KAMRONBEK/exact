@@ -129,7 +129,7 @@ fn property_cost() {
                 }
                 (Some(_), _) | (None, "var(--exact-safe-area-inset-top)") => {
                     let top = if flip { 9.0 } else { 8.0 };
-                    k.set_local_insets(1, Some([top, 0.0, 0.0, 0.0])).unwrap();
+                    k.set_session_band([top, 0.0, 0.0, 0.0]).unwrap();
                 }
                 _ => {
                     let ops: Vec<Op> = readers
@@ -201,8 +201,8 @@ fn property_cost_of_unseen_changes() {
     });
     report("an inset under literal readers", &mut k, &mut |k, flip| {
         let top = if flip { 9.0 } else { 8.0 };
-        k.set_local_insets(1, Some([top, 0.0, 0.0, 0.0])).unwrap();
-        // `set_local_insets` reports only whether any was
+        k.set_session_band([top, 0.0, 0.0, 0.0]).unwrap();
+        // `set_session_band` reports only whether any was
         None
     });
     // Each reader's chain declares --pad again at its top box

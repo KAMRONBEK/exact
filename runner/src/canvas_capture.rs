@@ -342,7 +342,8 @@ impl Request {
 /// A TypeScript source's `fetch(CANVAS_URL, …)` as the surface work it
 /// stands for; any other request is left as it is. A body that is not
 /// `{"surface", "path"}` strings names an empty surface, which is refused;
-/// its `type` and `quality` are optional.
+/// its `type` and `quality` are optional. Its deadlines and keepalive stay,
+/// so the rules every host applies refuse the surface work as they would the fetch.
 pub(crate) fn from_fetch(request: &mut Request) {
     if request.url != CANVAS_URL
         || request.surface.is_some()
@@ -365,6 +366,9 @@ pub(crate) fn from_fetch(request: &mut Request) {
         due_ms: request.due_ms,
         wake_ms: request.wake_ms,
         call: request.call,
+        timeout_ms: request.timeout_ms,
+        idle_timeout_ms: request.idle_timeout_ms,
+        keepalive: request.keepalive,
         ..converted
     };
 }
@@ -396,13 +400,42 @@ pub fn media_type_of(image: &[u8]) -> Option<&'static str> {
         "image/tiff"
     } else if at(0, b"BM") {
         "image/bmp"
-    } else if at(4, b"ftypavif") {
-        "image/avif"
-    } else if at(4, b"ftyp") && [&b"heic"[..], b"heix", b"mif1"].iter().any(|b| at(8, b)) {
-        "image/heic"
     } else {
-        return None;
+        return isobmff_media_type(image);
     })
+}
+
+/// Classify a leading ISO-BMFF `ftyp` box (ISO/IEC 14496-12 §4.3), giving AVIF
+/// precedence over HEIF across major and compatible brands.
+fn isobmff_media_type(image: &[u8]) -> Option<&'static str> {
+    const MAX_FTYP_BYTES: usize = 4096;
+    if image.len() < 12 || &image[4..8] != b"ftyp" {
+        return None;
+    }
+    let (hdr, end) = match u32::from_be_bytes(image[..4].try_into().ok()?) {
+        0 => (8usize, image.len()),
+        1 => {
+            let size = u64::from_be_bytes(image.get(8..16)?.try_into().ok()?);
+            (16, usize::try_from(size).ok()?)
+        }
+        n => (8, n as usize),
+    };
+    let start = hdr + 8;
+    if end < start || end > MAX_FTYP_BYTES || !(end - start).is_multiple_of(4) {
+        return None;
+    }
+    let major: [u8; 4] = image.get(hdr..hdr + 4)?.try_into().ok()?;
+    let compat = image.get(start..end.min(image.len())).unwrap_or(&[]);
+    let mut heic = false;
+    for brand in std::iter::once(&major).chain(compat.as_chunks::<4>().0.iter()) {
+        match brand {
+            b"avif" | b"avis" => return Some("image/avif"),
+            b"heic" | b"heix" | b"heim" | b"heis" | b"mif1" | b"hevc" | b"hevx" | b"hevm"
+            | b"hevs" | b"msf1" => heic = true,
+            _ => {}
+        }
+    }
+    heic.then_some("image/heic")
 }
 
 /// A refusal: `name` a DOM exception's, `message` the reason.
@@ -545,6 +578,64 @@ mod tests {
     }
 
     #[test]
+    fn isobmff_ftyp_gives_avif_precedence_over_heif() {
+        let ftyp = |major: &[u8; 4], compat: &[&[u8; 4]]| {
+            let size = (16 + compat.len() * 4) as u32;
+            let mut out = Vec::with_capacity(size as usize);
+            out.extend_from_slice(&size.to_be_bytes());
+            out.extend_from_slice(b"ftyp");
+            out.extend_from_slice(major);
+            out.extend_from_slice(&0u32.to_be_bytes());
+            for brand in compat {
+                out.extend_from_slice(*brand);
+            }
+            out
+        };
+
+        assert_eq!(
+            media_type_of(&ftyp(b"mif1", &[b"avif"])),
+            Some("image/avif")
+        );
+        assert_eq!(
+            media_type_of(&ftyp(b"mif1", &[b"heic", b"avif"])),
+            Some("image/avif")
+        );
+        assert_eq!(
+            media_type_of(&ftyp(b"msf1", &[b"avis"])),
+            Some("image/avif")
+        );
+        assert_eq!(
+            media_type_of(&ftyp(b"mif1", &[b"miaf", b"heic"])),
+            Some("image/heic")
+        );
+        assert_eq!(media_type_of(&ftyp(b"mp42", &[b"isom"])), None);
+
+        // Bytes after the `ftyp` box are never read as compatible brands.
+        let mut heic_with_mdat = ftyp(b"heic", &[b"mif1"]);
+        heic_with_mdat.extend_from_slice(b"\0\0\0\x0cmdatavif");
+        assert_eq!(media_type_of(&heic_with_mdat), Some("image/heic"));
+
+        // 64-bit extended-size `ftyp` box (ISO/IEC 14496-12 §4.2).
+        let mut ext = Vec::new();
+        ext.extend_from_slice(&1u32.to_be_bytes());
+        ext.extend_from_slice(b"ftyp");
+        ext.extend_from_slice(&28u64.to_be_bytes());
+        ext.extend_from_slice(b"mif1");
+        ext.extend_from_slice(&0u32.to_be_bytes());
+        ext.extend_from_slice(b"avif");
+        assert_eq!(media_type_of(&ext), Some("image/avif"));
+
+        // `size == 0` extends the `ftyp` box to EOF.
+        let mut eof = ftyp(b"mif1", &[b"avif"]);
+        eof[..4].copy_from_slice(&0u32.to_be_bytes());
+        assert_eq!(media_type_of(&eof), Some("image/avif"));
+
+        // Malformed `ftyp` sizes are refused.
+        assert_eq!(media_type_of(b"\0\0\0\x0aftypheic\0\0\0\0"), None);
+        assert_eq!(media_type_of(b"\0\0\0\x16ftypheic\0\0\0\0avif"), None);
+    }
+
+    #[test]
     fn conversion_keeps_the_fetch_and_its_continuation_times() {
         let mut request = Request::post_json(
             CANVAS_URL,
@@ -557,6 +648,34 @@ mod tests {
         assert_eq!(request.fetch, Some(42));
         assert_eq!(request.due_ms, Some(100));
         assert_eq!(request.wake_ms, Some(200));
+    }
+
+    #[test]
+    fn conversion_keeps_what_the_rules_every_host_applies_read() {
+        let fetched = || {
+            Request::post_json(
+                CANVAS_URL,
+                r#"{"surface":"sketch","path":"app:/tmp/a.png"}"#,
+            )
+        };
+        for (mut request, why) in [
+            (
+                fetched().keepalive(),
+                "keepalive: only HTTP takes keepalive",
+            ),
+            (fetched().timeout(5_000), "only HTTP takes a timeout"),
+            (
+                fetched().idle_timeout(5_000),
+                "only a WebSocket, event or byte stream takes an idle timeout",
+            ),
+        ] {
+            from_fetch(&mut request);
+            assert!(request.surface.is_some(), "{why}");
+            assert_eq!(
+                request.timeout_refusal().or(request.keepalive_refusal()),
+                Some(why)
+            );
+        }
     }
 
     #[test]

@@ -35,7 +35,7 @@ function injectDocuments(out, entry, script, source = out) {
 const jsBuild = (plan, out) => {
   const b = spawnSync(process.execPath, ['host/web-js/build.mjs', 'caltrain', '--plan', resolve(dir, plan), '--out', out, '--render', 'none'], { encoding: 'utf8' });
   if (b.status !== 0) throw new Error(`${plan}: its JS build failed: ${b.stderr}`);
-  injectDocuments(out, /<script type="module" data-entry src="[^"]*"><\/script>/, `<script>(${jsFixture})(${plan === 'fragment.plan'})</script>`);
+  injectDocuments(out, /<script type="module" data-entry src="[^"]*"><\/script>/, `<script>(${jsFixture})(${plan.startsWith('fragment')})</script>`);
   writeFileSync(out + '/navigation.js', navigationModule); // the host-seam cases import it
   // A bare plan has no bake to copy `manifest.json` from; the link-file case needs a file there.
   writeFileSync(out + '/manifest.json', '{}\n');
@@ -343,10 +343,9 @@ try {
   });
   await run('focused route teardown ignores retired blur but preserves live blur', async () => {
     await call('Emulation.setDeviceMetricsOverride', {width:800,height:1200,deviceScaleFactor:1,mobile:false});
-    // The JS target has no URL event: its route leaves by the browser's Back
-    // (history.back() moves no focus), so it pushes the route first.
-    if (js) { await fresh(); await tap('push-post'); await until(`location.pathname==='/post/42'`); }
-    else { await fresh('/post/42'); await until(`exact.root.getAttribute('aria-busy')==='false'`); }
+    // The route leaves by the browser's Back (history.back() moves no focus), which returns to a visit beneath on
+    // the web (LLP 1115.000 D4.3), so it pushes the route first.
+    await fresh(); await tap('push-post'); await until(`location.pathname==='/post/42'`);
     const beforeErrors = consoleErrors.length;
     const key = (await state()).navigation.route;
     await tap('editor');
@@ -354,10 +353,9 @@ try {
     await evaluate(`document.activeElement.blur()`);
     assert.equal((await state()).slots.blurPresses, 1, 'a live editor delivers blur');
     await tap('editor');
-    // A URL event leaves focus on the old editor until the route's ancestor
-    // is removed. Clicking a different control first would hide this bug.
-    if (js) await evaluate('history.back()');
-    else await evaluate(`(async()=>exact.agent({op:'type',id:(await exact.agent({op:'tree'})).roots[0],text:'/'}))()`);
+    // Back leaves focus on the old editor until the route's ancestor is
+    // removed. Clicking a different control first would hide this bug.
+    await evaluate('history.back()');
     await until(`location.pathname==='/'`);
     const landed = await state();
     assert.equal(landed.slots.blurPresses, 1, 'retired editor must not dispatch blur');
@@ -402,6 +400,20 @@ try {
     const reopened = await record('Forward reopens the programmatically popped route', '/post/43', n + 1, 2, 3);
     assert.equal(reopened.navigatePresses, 2, 'Forward dispatched another navigate');
     assert.equal(String(reopened.stamp.id), reopened.navigation.route);
+  });
+  // On the web a link to a visit beneath adds one, as a browser's link adds an entry; Back then steps through each
+  // page shown (LLP 1115.000 D4.3)
+  await run('a link to a visit beneath pushes a new one', async () => {
+    const n = await fresh(); await tap('push-post'); await tap('push-person');
+    await record('pages before the link', '/people/7', n + 2, 3, 0);
+    await tap('link-post'); await until(`location.pathname==='/post/42'`);
+    const linked = await record('a link to the visit beneath', '/post/42', n + 3, 4, 0);
+    followed(linked);
+    assert.deepEqual(linked.calls.filter(c => c.name === 'go'), []);
+    await historyTap(-1); await until(`location.pathname==='/people/7'`);
+    await record('Back from the linked page', '/people/7', n + 3, 3, 1);
+    await historyTap(-1); await until(`location.pathname==='/post/42'`);
+    await record('Back to the first visit', '/post/42', n + 3, 2, 2);
   });
   await run('same-origin links to routes are followed in place', async () => {
     const n = await fresh(), boot = await evaluate('fixtureBoot');
@@ -497,6 +509,44 @@ try {
     const go = await record('commit pops two written ids', '/', n + 2, 1, 0);
     assert.deepEqual(go.calls.filter(c => c.name === 'go').map(c => c.args[0]), [-2]);
   });
+  // LLP 1038 §3, a traversal's `go`: with one URL twice in history, a Back or Forward returns to its entry's visit
+  await run('a jump to the first of two visits at one URL returns to it, and Forward makes the dropped visits again', async () => {
+    const n = await fresh();
+    for (const [i, prefix] of ['push-post', 'push-person', 'push-post', 'push-person'].entries()) { await tap(prefix); await until(`history.length === ${n + i + 1}`); }
+    const [, first, person] = (await record('two visits at each URL', '/people/7', n + 4, 5, 0)).navigation.stack;
+    await historyTap(-3); await until(`location.pathname==='/post/42'`);
+    const back = await record('a jump to the first of two visits', '/post/42', n + 4, 2, 0);
+    followed(back);
+    assert.equal(back.navigation.route, first);
+    await historyTap(1); await until(`location.pathname==='/people/7'`);
+    const forward = await record('Forward makes the dropped visit again', '/people/7', n + 4, 3, 0);
+    assert.equal(String(forward.stamp.id), forward.navigation.route);
+    assert.notEqual(forward.navigation.route, person);
+    await historyTap(1); await until(`location.pathname==='/post/42'`);
+    await record('Forward again', '/post/42', n + 4, 4, 0);
+    await historyTap(-2); await until(`String(history.state?.id) === ${JSON.stringify(first)}`);
+    const jump = await record('a jump from the second to the first', '/post/42', n + 4, 2, 0);
+    assert.equal(jump.navigation.route, first);
+    assert.equal(jump.logs.lines.filter(l => l.includes('history:')).length, 0, 'nothing refused');
+  });
+  await run('with no navigate handler, a jump to the first of two visits at one URL restores it, and Forward makes the dropped visits again', async () => {
+    if (js) { served = dir + '/no-navigate'; jsBuild('no-navigate.plan', served); }
+    try {
+      const n = await fresh();
+      if (!js) await reload(noNavigate);
+      for (const [i, prefix] of ['push-post', 'push-person', 'push-post', 'push-person'].entries()) { await tap(prefix); await until(`history.length === ${n + i + 1}`); }
+      const [, first, person] = (await record('two visits at each URL, no handler', '/people/7', n + 4, 5, 0)).navigation.stack;
+      await historyTap(-3); await until(`location.pathname==='/post/42'`);
+      const back = await record('the router restores the first of two visits', '/post/42', n + 4, 2, 0);
+      assert.equal(back.navigation.route, first);
+      await historyTap(1); await until(`location.pathname==='/people/7'`);
+      const forward = await record('Forward makes the dropped visit again, no handler', '/people/7', n + 4, 3, 0);
+      assert.equal(String(forward.stamp.id), forward.navigation.route);
+      assert.notEqual(forward.navigation.route, person);
+      assert.equal(forward.navigatePresses, 0, 'no handler ran');
+      assert.equal(forward.logs.lines.filter(l => l.includes('history:')).length, 0, 'nothing refused');
+    } finally { served = dist; }
+  });
   await run('tabs retain ids and push history', async () => {
     const n = await fresh(); await tap('push-post'); await record('tab prelude', '/post/42', n + 1, 2, 0);
     await tap('select-prompts'); await record('tab switch', '/prompts', n + 2, 1, 0);
@@ -527,12 +577,12 @@ try {
     assert.deepEqual(back.calls.filter(c => c.name === 'go').map(c => c.args[0]), [-1], 'the traversal is accepted where it landed: no restoring go');
     assert.equal(back.logs.lines.filter(l => l.includes('refused')).length, 0);
   });
-  await run('Back from a route with no Back control and no navigate handler is the runner\'s own back', async () => {
+  await run('Back from a route with no Back control and no navigate handler is the router\'s own restore', async () => {
     const n = await fresh(); await tap('push-notifications');
     await reload(noNavigate);
     await record('no-control, no-handler prelude', '/notifications', n + 1, 2, 0);
     await historyTap(-1); await until(`location.pathname==='/'`);
-    const back = await record('Back without a control or a handler (LLP 1115 D5)', '/', n + 1, 1, 0, 'host back');
+    const back = await record('Back without a control or a handler restores the visit (LLP 1038 D7)', '/', n + 1, 1, 0, 'host go');
     assert.equal(back.navigatePresses, 0);
     assert.deepEqual(back.calls.filter(c => c.name === 'go').map(c => c.args[0]), [-1], 'accepted where it landed: no restoring go');
     assert.equal(back.logs.lines.filter(l => l.includes('history:')).length, 0, 'no Back refused');
@@ -582,6 +632,38 @@ try {
     assert.deepEqual(reloaded.navigation.stack, ['1','5','6']);
     assert.equal(reloaded.stamp.exact, 0);
   });
+  await run('reload with repeated URLs jumps to the right visit and keeps Forward on app Back', async () => {
+    // / -> /post/42 -> /people/7 -> /post/42 -> /notifications, reload, jump -3 to first /post/42, app Back to /, Forward all the way back.
+    const n0 = await fresh('/');
+    await record('reload dup prelude', '/', n0, 1, 0);
+    await tap('link-post'); await record('reload dup first post', '/post/42', n0 + 1, 2, 0);
+    await tap('link-person'); await record('reload dup person', '/people/7', n0 + 2, 3, 0);
+    await tap('link-post'); await record('reload dup second post', '/post/42', n0 + 3, 4, 0);
+    await tap('push-notifications'); await record('reload dup notifications', '/notifications', n0 + 4, 5, 0);
+    const n = await evaluate('history.length');
+    const before = await evaluate('fixtureBoot');
+    await call('Page.reload'); await until(`globalThis.fixtureBoot !== ${JSON.stringify(before)} && ${js ? "document.getElementById('exact-root')?.dataset.bootMs && globalThis.exact?.ready" : 'globalThis.exact?.root?.dataset.bootMs'}`); await evaluate('exact.ready');
+    if (js) await evaluate(`(exact.agent = exact.agentSettled, exact.root = document.getElementById('exact-root'), true)`);
+    since = 0;
+    const reloaded = await record('reload dup at /notifications', '/notifications', n, 5, 0);
+    assert.equal(reloaded.navigation.stack.length, 5);
+    await historyTap(-3);
+    const firstPost = await record('reload dup jump -3 to first /post/42', '/post/42', n, 2, 0);
+    assert.equal(firstPost.navigation.stack.length, 2, 'jump -3 must select the first /post/42 (depth 2), not the second (depth 4)');
+    await tap('back');
+    const atHome = await record('reload dup app Back to /', '/', n, 1, 1);
+    assert.equal(atHome.length, n, 'app Back from reconstructed visit must step back without truncating Forward');
+    for (const [label, wantPath, wantDepth] of [
+      ['reload dup forward 1', '/post/42', 2],
+      ['reload dup forward 2', '/people/7', 3],
+      ['reload dup forward 3', '/post/42', 4],
+      ['reload dup forward 4', '/notifications', 5],
+    ]) {
+      await historyTap(1);
+      const step = await record(label, wantPath, n, wantDepth, 1);
+      assert.equal(step.length, n);
+    }
+  });
   await run('notfound double slash stays a path on this origin', async () => {
     const n = await fresh(); await record('notfound prelude', '/', n, 1, 0);
     await tap('open-unknown');
@@ -620,7 +702,8 @@ try {
       await call('Input.dispatchMouseEvent', { type: 'mousePressed', button: 'left', clickCount: 1, ...at });
       await call('Input.dispatchMouseEvent', { type: 'mouseReleased', button: 'left', clickCount: 1, ...at });
       await until(`location.pathname === '/'`);
-      await record('Go Home opens the first screen', '/', n + 1, 1, 0);
+      // A link to the first screen beneath adds a visit on the web, as a browser's link adds an entry (LLP 1115.000 D4.3)
+      await record('Go Home opens the first screen', '/', n + 1, 3, 0);
     } finally { served = dist; }
   });
   // The same, where no navigation root draws a screen for it: the first screen opens, the refusal journaled (the runner's
@@ -652,13 +735,14 @@ try {
       const root={id:0,url:'/'}, post={id:5,url:'/post/42'}, person={id:6,url:'/people/7'};
       history.replaceState(null,'','/');history.pushState(null,'',post.url);history.pushState(null,'',person.url);
       let stack=[];
-      const emit=next=>{
+      // traversal: the Back or Forward a delivery answers, which its own change names (history.js applied)
+      const emit=(next,traversal)=>{
         const removed=stack.filter(e=>!next.some(n=>n.id===e.id)).map(e=>e.id);stack=next;
-        nav.replaceChildren(...next.map(e=>{const r=document.createElement('section');r.setAttribute('navigationKey',e.id);const b=document.createElement('button');b.id='back';b.textContent='Back';b.onclick=()=>emit(stack.slice(0,-1));r.append(b);return r;}));
+        nav.replaceChildren(...next.map(e=>{const r=document.createElement('section');r.setAttribute('navigationKey',e.id);r.setAttribute('data-exact-visit',e.id);const b=document.createElement('button');b.id='back';b.textContent='Back';b.onclick=e=>emit(stack.slice(0,-1),e.exactTraversal);r.append(b);return r;}));
         nav.setAttribute('navigationKey',next.at(-1).id);
-        m.apply({top:next.at(-1).id,url:next.at(-1).url,removed});m.project(host,s=>journals.push(s));
+        m.apply({top:next.at(-1).id,url:next.at(-1).url,removed,delivery:traversal?.delivery});m.project(host,s=>journals.push(s));
       };
-      m.connect(host,url=>{if(refuseNavigate){journals.push('navigate refused');return {};}emit([root,post,person].slice(0,[root,post,person].findIndex(e=>e.url===url)+1));},s=>journals.push(s));
+      m.connect(host,(url,traversal)=>{if(refuseNavigate){journals.push('navigate refused');return {};}emit([root,post,person].slice(0,[root,post,person].findIndex(e=>e.url===url)+1),traversal);},s=>journals.push(s));
       emit([root,post,person]);await m.travel(nav,-1);await m.travel(nav,-1);
       const before=history.length;emit([root,{id:7,url:'/post/43'}]);
       calls.length=0;nav.lastElementChild.firstElementChild.click();
@@ -790,10 +874,11 @@ try {
   // fragment shown, though the person scrolled since; never for a navigation a refused commit made, or one only
   // computed. Back to an entry whose router is the router shown puts back the place it had; a newer destination and the
   // app's own scrollIntoView win over the hold while a picture loads.
-  await run('a fragment scrolls once per navigation the router is assigned, and gives way to the person, the app and Back', async () => {
+  // With no `navigate` handler (`fragment-bare.plan`), the router restores each Back's and Forward's visit itself
+  for (const plan of ['fragment.plan', 'fragment-bare.plan']) await run(`a fragment scrolls once per navigation the router is assigned, and gives way to the person, the app and Back${plan === 'fragment.plan' ? '' : ', with no navigate handler'}`, async () => {
     let restore;
-    if (js) { served = dir + '/fragment'; jsBuild('fragment.plan', served); }
-    else { served = dist; restore = wasmFixture([...readFileSync(dir + '/fragment.plan')], true, process.env.EXACT_ROUTER_DIST); }
+    if (js) { served = dir + '/fragment'; jsBuild(plan, served); }
+    else { served = dist; restore = wasmFixture([...readFileSync(dir + '/' + plan)], true, process.env.EXACT_ROUTER_DIST); }
     try {
       assert.equal((await fetch(url + '/item/7', {headers: {accept: 'text/html'}, redirect: 'manual'})).status, 200, 'the launch is at a route the served plan declares');
       const port = () => evaluate(`document.querySelector('[data-testid="port"]').scrollTop`);

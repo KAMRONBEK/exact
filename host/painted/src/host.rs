@@ -61,6 +61,7 @@ mod presence;
 pub(crate) mod press;
 #[path = "scale.rs"]
 mod scale;
+pub(crate) use scale::ViewOutcome;
 #[path = "store_writer.rs"]
 mod store_writer;
 #[path = "system_support.rs"]
@@ -109,7 +110,7 @@ pub(super) const PAN_RELEASE_DONE: u8 = 2;
 /// One runner, one painter.
 pub struct Host<D: DataSource> {
     runner: Runner<D>,
-    acts: dispatch::Acts,
+    pub(crate) acts: dispatch::Acts,
     pub(crate) incoming_links: crate::app::IncomingLinks,
     secret_session: system::SecretSession,
     doc_watch: Option<crate::doc_watch::DocWatch>,
@@ -117,7 +118,7 @@ pub struct Host<D: DataSource> {
     pub(crate) engine: Engine,
     keys: BTreeMap<NodeKey, ViewId>,
     presented: BTreeMap<ViewId, Presented>,
-    scaled_presented: std::collections::BTreeSet<ViewId>,
+    transformed_presented: std::collections::BTreeSet<ViewId>,
     /// Paint motion's owners and the appearance they resolve by (LLP 1062).
     paint: PaintMotion,
     viewport: (f32, f32),
@@ -146,6 +147,15 @@ pub struct Host<D: DataSource> {
     /// Reader-owned [`lower::LOWERED`] animations and their change count.
     pub(crate) lowering: bool,
     lowered: std::collections::HashMap<u64, u8>,
+    /// Nodes whose plays the reader could play but for their tree or their
+    /// timeline, and what it would play: sampled until it can (`lower_timeline.rs`).
+    held: std::collections::HashMap<u64, u8>,
+    /// The transitions, by box and property, that keep a held node from a
+    /// reader layer while they run; `present` looks again when one ends
+    /// (`lower_playable.rs`).
+    awaited: Vec<(u64, exact_motion::Property)>,
+    /// `EXACT_ROWS=0`: no scroller has rows, so no stream says where one is.
+    rows_off: bool,
     /// Set by `dispatch_at_with_receipt` when `Event::Pan` commits or `Event::PanRelease` finishes.
     pub(super) pan_state: std::sync::Arc<std::sync::atomic::AtomicU8>,
     /// Count of queued `Event::PanRelease` dispatches awaiting their `InputCommit` callback.
@@ -185,6 +195,11 @@ pub struct Host<D: DataSource> {
     painted_press_generation: u64,
     /// Bumped when `Host::present` changes any presented value (`paint_motion.rs`).
     pub(crate) presented_generation: u64,
+    /// Bumped when an active presented `visibility` override changes (`paint_motion.rs`).
+    pub(crate) visibility_generation: u64,
+    /// Bumped when host-side presentation state read by SVG hit scenes changes
+    /// outside a kernel commit or `presented_generation` bump.
+    pub(crate) svg_hit_generation: u64,
     /// False until boot's initial presentation finishes, so boot restates seed without motion.
     pub(super) booted: bool,
     /// True once a display host acknowledges a picture or takes over presentation.
@@ -195,14 +210,13 @@ pub struct Host<D: DataSource> {
     canvas2d: crate::canvas2d::Canvases,
     /// Views commits renewed (LLP 1078) the presenter has yet to reset.
     renewed: Vec<ViewId>,
+    pops_renewed: u64,
     /// The commit each media session claimant mounted in (LLP 1098 D9).
     media_mounts: crate::media_session::Mounts,
     /// The `value`s the presenter keeps typed text against (LLP 1069.001 D4).
     pub(crate) values: value_watch::ValueWatch,
     /// The plan marks nodes `hatch` (`presenter/hatches.rs` says what follows).
     pub(crate) hatched: bool,
-    /// Discrete person input eligible to arm a D6 reveal wait on the next visible paint.
-    pub(crate) reveal_cause: Option<crate::image::reveal::RevealCause>,
 }
 
 impl<D: DataSource> Host<D> {
@@ -267,7 +281,7 @@ impl<D: DataSource> Host<D> {
         let plan = Plan::decode(plan_bytes).map_err(HostError::Plan)?;
         Self::boot_decoded(
             plan, data, measurer, width, height, carried, delivery, launch, region, None, None,
-            true, None,
+            true, None, None,
         )
     }
 
@@ -282,11 +296,12 @@ impl<D: DataSource> Host<D> {
         height: f32,
         carried: Option<&Carried>,
         delivery: Option<exact_runner::Delivery>,
+        fold: Option<exact_runner::AccentFold>,
     ) -> Result<(Host<D>, Option<String>), HostError> {
         let plan = Plan::decode(plan_bytes).map_err(HostError::Plan)?;
         Self::boot_decoded(
             plan, data, measurer, width, height, carried, delivery, "/", None, None, None, false,
-            None,
+            fold, None,
         )
     }
 
@@ -306,10 +321,12 @@ impl<D: DataSource> Host<D> {
         font_sync: Option<crate::text::Shared>,
         mut boot_images: Option<(&mut crate::image::Images, f32)>,
         commit_presence: bool,
+        fold_accents: Option<exact_runner::AccentFold>,
         boot_inbox: Option<
             std::sync::Arc<std::sync::Mutex<crate::presenter::requests::packages::ModuleInbox>>,
         >,
     ) -> Result<(Host<D>, Option<String>), HostError> {
+        error::check_supported(&plan)?;
         // @ref LLP 1075.003.000 §3.3 — whether the plan marks nodes for a hatch.
         let hatched = plan.bindings.iter().any(|b| {
             b.kind == exact_plan::BindingKind::Prop
@@ -322,14 +339,19 @@ impl<D: DataSource> Host<D> {
         exact_kernel::style::link_segments();
         exact_kernel::style::link_wide_colors();
         exact_kernel::timeline::link();
+        crate::text::markup::link_reader();
         let mut kernel = Kernel::new(measurer);
         // Under the neutral look a field and a button take the page's
         // type, as they do on the web (LLP 1104 D4; LLP 1115.000 D17), so
         // the host names no font of its own for them.
         let control_text_styles =
             (!crate::paint::look::neutral()).then(crate::paint::control::control_text_styles);
+        let field_fonts = control_text_styles
+            .as_ref()
+            .map(crate::paint::control::control_field_fonts);
         let env = exact_kernel::Env {
             control_text_styles,
+            field_fonts,
             ..kernel.env().clone()
         };
         kernel
@@ -357,9 +379,12 @@ impl<D: DataSource> Host<D> {
         );
         data.configure_secrets(secret_session.shared.clone())
             .map_err(|error| HostError::Layout(format!("shared secrets: {error:?}")))?;
+        let links = crate::runner_links(&plan, fold_accents)?;
         let mut runner = crate::PLATFORM
             .boot(|| {
-                Runner::boot_with_delivery(
+                Runner::boot_with_delivery_linked(
+                    links,
+                    exact_runner::ModuleLinks::ALL,
                     plan,
                     data,
                     kernel,
@@ -371,6 +396,7 @@ impl<D: DataSource> Host<D> {
                 )
             })
             .map_err(HostError::Runner)?;
+        runner.set_device_links(exact_runner::DeviceLinks::ALL);
         runner.set_install_id(crate::package_install_id());
         #[cfg(target_os = "macos")]
         drop(boot_trace);
@@ -394,7 +420,7 @@ impl<D: DataSource> Host<D> {
             engine: Engine::new(),
             keys: BTreeMap::new(),
             presented: BTreeMap::new(),
-            scaled_presented: Default::default(),
+            transformed_presented: Default::default(),
             paint: Default::default(),
             viewport: (width, height),
             now_ms: 0.0,
@@ -417,6 +443,9 @@ impl<D: DataSource> Host<D> {
             sound: crate::sound::Pending::default(),
             lowering: false,
             lowered: Default::default(),
+            held: Default::default(),
+            awaited: Vec::new(),
+            rows_off: false,
             pan_state: std::sync::Arc::new(std::sync::atomic::AtomicU8::new(0)),
             pending_pan_releases: std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0)),
             pan_dispatch: false,
@@ -438,15 +467,17 @@ impl<D: DataSource> Host<D> {
             press_generation: 0,
             painted_press_generation: 0,
             presented_generation: 0,
+            visibility_generation: 0,
+            svg_hit_generation: 0,
             booted: false,
             picture_acknowledged: false,
             restated_motion: false,
             canvas2d: Default::default(),
             renewed: Vec::new(),
+            pops_renewed: 0,
             media_mounts: Default::default(),
             values: Default::default(),
             hatched,
-            reveal_cause: None,
         };
         host.runner
             .set_canvas_limits(exact_runner::Limits::native(physical_memory(), false));
@@ -493,7 +524,6 @@ impl<D: DataSource> Host<D> {
             );
         }
         let mut error = crate::traced(c"boot first layout", || host.layout()).err();
-        host.reclaim_timeline_bound();
         host.observe_layout();
         #[cfg(any(windows, target_os = "macos"))]
         crate::app::boot_phase(c"layout-ready");
@@ -780,8 +810,12 @@ impl<D: DataSource> Host<D> {
         self.runner.roots()
     }
 
-    pub(crate) fn scaled_presented(&self) -> &std::collections::BTreeSet<ViewId> {
-        &self.scaled_presented
+    pub(crate) fn presented_map(&self) -> &BTreeMap<ViewId, Presented> {
+        &self.presented
+    }
+
+    pub(crate) fn transformed_presented(&self) -> &std::collections::BTreeSet<ViewId> {
+        &self.transformed_presented
     }
 
     /// A node's presentation values: the engine's, else the committed style's.
@@ -789,11 +823,12 @@ impl<D: DataSource> Host<D> {
         let Some(node) = self.runner.kernel().node(id) else {
             return Presented::IDENTITY;
         };
-        let mut shown = self
-            .presented
-            .get(&id)
-            .copied()
-            .unwrap_or_else(|| Presented::from_style(node.style));
+        let mut shown = match self.presented.get(&id).copied() {
+            Some(cached) => cached,
+            None => Presented::from_node(&node),
+        };
+        shown.transform = self.presented_box_transform(&node);
+        shown.svg_transform = self.presented_svg_transform(&node);
         // The node's own appearance, if it has one: a `color-scheme` it sets
         // (LLP 1034 §8), else a report for its view (LLP 1062 D4). The
         // painter carries it to the subtree, and the session's to the rest.
@@ -811,6 +846,15 @@ impl<D: DataSource> Host<D> {
         shown
     }
 
+    /// Whether any node currently carries active press feedback.
+    pub(crate) fn has_presses(&self) -> bool {
+        !self.presses.is_empty()
+    }
+
+    pub(crate) fn invalidate_svg_hit(&mut self) {
+        self.svg_hit_generation = self.svg_hit_generation.wrapping_add(1);
+    }
+
     /// Whether any node shows press feedback now.
     #[cfg(any(target_os = "android", test))]
     pub(crate) fn pressing(&self) -> bool {
@@ -821,9 +865,7 @@ impl<D: DataSource> Host<D> {
     /// time, and every node with press feedback now.
     pub(crate) fn take_row_dirty(&mut self) -> crate::paint::rows::Dirty {
         let mut dirty = std::mem::take(&mut self.row_dirty);
-        for key in self.presses.keys() {
-            dirty.node(*key);
-        }
+        self.add_press_dirty(&mut dirty);
         dirty
     }
 
@@ -997,7 +1039,7 @@ impl<D: DataSource> Host<D> {
     /// agent's jump ([`exact_runner::Runner::advance_until_request`]).
     /// While a node declares a layout transition, in steps (`presence.rs`).
     pub fn advance_until_request(&mut self, now_ms: f64) -> Option<String> {
-        self.advance_in_layout_steps(now_ms)
+        self.advance_in_layout_steps(now_ms).0
     }
 
     /// The `then`s an agent's input settled, the clock unmoved
@@ -1015,11 +1057,10 @@ impl<D: DataSource> Host<D> {
 
     /// A presented frame (LLP 1073 D2): the timers due by `now_ms`, then
     /// every frame task once at it; effects as [`Host::advance_effects`].
-    pub(crate) fn frame(&mut self, now_ms: f64) -> (Option<String>, bool) {
+    pub(crate) fn frame(&mut self, now_ms: f64) -> exact_runner::Advanced {
         // The frame source started: frame tasks are its, not the timers' (LLP 1073 D4).
         self.runner.present_frames(true);
-        let a = self.runner.frame(now_ms);
-        self.advanced(a)
+        self.runner.frame(now_ms)
     }
 
     pub(crate) fn advanced(&mut self, a: exact_runner::Advanced) -> (Option<String>, bool) {
@@ -1041,70 +1082,13 @@ impl<D: DataSource> Host<D> {
         std::mem::take(&mut self.renewed)
     }
 
-    /// The safe-area insets (top, right, bottom, left; points) that
-    /// `env(safe-area-inset-*)` resolves to, laid out again when a node
-    /// uses one. Whether anything changed.
-    pub fn set_safe_area(&mut self, [top, right, bottom, left]: [f32; 4]) -> Result<bool, String> {
-        let before = self.runner.kernel().env();
-        let env = exact_kernel::Env {
-            top,
-            right,
-            bottom,
-            left,
-            ..before.clone()
-        };
-        let mut restyled = self
-            .runner
-            .kernel_mut()
-            .set_env(env)
-            .map_err(|e| format!("safe area: {e:?}"))?;
-        if [top, right, bottom, left] != [before.top, before.right, before.bottom, before.left] {
-            self.safe_area.owner_snapshot = None;
-            if self.navigation.bars.room.is_some() {
-                restyled |= self.project_bars();
-            }
-        }
-        match self
-            .runner
-            .refresh_geometry()
-            .map_err(|e| format!("safe area: {e:?}"))?
-        {
-            Some(receipt) => {
-                self.presence.unauthored |= restyled;
-                match self.commit(
-                    &[Timed {
-                        at_ms: self.now_ms,
-                        receipt,
-                    }],
-                    None,
-                ) {
-                    Some(error) => Err(error),
-                    None => Ok(true),
-                }
-            }
-            None if restyled => self.layout_unauthored().map(|_| true),
-            None => Ok(false),
-        }
-    }
-
     /// Several nodes' natural sizes (pictures a sync decoded), then one
     /// layout, when any of them changed: not a layout per picture.
     pub fn set_intrinsics(
         &mut self,
         sizes: impl IntoIterator<Item = (ViewId, Option<(f32, f32)>)>,
     ) -> Option<String> {
-        let mut error = None;
-        let mut changed = false;
-        for (view, size) in sizes {
-            match self.runner.kernel_mut().set_intrinsic_size(view, size) {
-                Ok(owed) => changed |= owed,
-                Err(e) => error = error.or(Some(format!("intrinsic: {e:?}"))),
-            }
-        }
-        if changed {
-            error = error.or(self.layout_unauthored().err());
-        }
-        error
+        self.set_intrinsics_changed(sizes).0
     }
 
     /// A symbol picture (`symbol:<role>`) a commit made, renewed or touched
@@ -1223,11 +1207,7 @@ impl<D: DataSource> Host<D> {
 
     /// The display preferences (LLP 1061 D5): re-answer `exactViewport()` in one commit.
     pub fn set_preferences(&mut self, preferences: exact_runner::Preferences) -> Option<String> {
-        let was = self.runner.viewport().preferences.reduced_motion;
-        let answer = self.runner.set_preferences(preferences);
-        let error = self.told(answer, "preferences");
-        self.flights_restyled(error.is_none() && was != preferences.reduced_motion);
-        error
+        self.set_preferences_with_scheme(preferences, None, None)
     }
 
     /// The page's visibility, connectivity and share sheet (LLP 1069.000
@@ -1278,49 +1258,29 @@ impl<D: DataSource> Host<D> {
         let mut paint = error.is_some() || self.content_region.is_some();
         for t in receipts {
             let r = &t.receipt;
-            self.snap_changes.commit(self.runner.kernel(), r);
             self.navigation
                 .split
                 .renewed(self.runner.kernel(), &r.renewed);
-            self.flow_damage.commit(self.runner.kernel(), r);
-            self.row_dirty.commit(r, t.at_ms.min(self.now_ms));
             self.values.fields_committed(self.runner.kernel(), r);
             paint |= r.layout_invalidated
                 || !r.created.is_empty()
                 || !r.destroyed.is_empty()
                 || !r.touched.is_empty();
-            for key in &r.destroyed {
-                self.forget_height_handle(*key);
-                self.forget_transform_handle(*key);
-                if let Some(id) = self.keys.remove(key) {
-                    self.presented.remove(&id);
-                    self.scaled_presented.remove(&id);
-                    self.values.committed(id, |_| false);
-                }
-            }
-            for node in r
-                .touched
-                .iter()
-                .filter_map(|k| self.runner.kernel().node_by_key(*k))
-            {
-                self.values
-                    .committed(node.id, |at| crate::paint::control::bound_at(&node, at));
-            }
-            for key in &r.created {
-                if let Some(node) = self.runner.kernel().node_by_key(*key) {
-                    self.keys.insert(*key, node.id);
-                }
-            }
+            self.note_receipt(r, t.at_ms.min(self.now_ms));
+            self.values.sync_touched(self.runner.kernel(), r);
             // A renewed node is a new mount (LLP 1078): nothing presented
             // or pressed carries over; the presenter resets the rest.
+            if !r.renewed.is_empty() {
+                self.pops_renewed += 1;
+            }
             for key in &r.renewed {
                 self.cancel_press(*key);
                 if let Some(id) = self.keys.get(key).copied() {
                     self.presented.remove(&id);
-                    self.scaled_presented.remove(&id);
+                    self.transformed_presented.remove(&id);
                     self.renewed.push(id);
                     self.scroll_anchors.renewed(id, *key);
-                    self.values.committed(id, |_| false);
+                    self.values.replace(id);
                 }
             }
             self.media_mounts.commit(self.runner.kernel(), r);
@@ -1381,28 +1341,7 @@ impl<D: DataSource> Host<D> {
         let pan_release_done = pan_flags & PAN_RELEASE_DONE != 0;
         let receipt_count = receipts.len();
         for (idx, t) in receipts.iter().enumerate() {
-            // A pointer sample may advance presentation past an overdue timer.
-            // Keep runner due-time order, but never replay the engine backwards,
-            // nor run it past the host's clock: a live runner observes an
-            // input's commit at a sample after the input's time, and the
-            // gesture that follows (a release ending its hold) runs on at it.
-            let seek = self
-                .engine
-                .advance((t.at_ms.min(self.now_ms) / 1000.0).max(self.engine.now()));
-            debug_assert!(seek.is_ok(), "the clock never runs backwards here");
-            let first_frame = self.before_first_present();
-            self.runner
-                .kernel_mut()
-                .coalesce_restated(&t.receipt, &mut self.engine, first_frame);
-            let mut sync = self.runner.kernel().motion_sync(&t.receipt);
-            self.looks_shown
-                .motion
-                .apply(self.runner.kernel(), &mut sync);
-            self.promote_drag_layers(&sync, pan_commit && idx + 1 == receipt_count);
-            let applied = sync.apply(&mut self.engine);
-            debug_assert!(applied.is_ok(), "kernel rows are always valid engine input");
-            self.retire_svg_geometry(&sync.retired);
-            self.lower_eligibility(&sync);
+            self.sync_motion_receipt(&t.receipt, t.at_ms, pan_commit && idx + 1 == receipt_count);
             self.reconcile_drag_layers(&t.receipt);
             self.sync_paint(&t.receipt);
             self.start_flights(&t.receipt);
@@ -1411,6 +1350,9 @@ impl<D: DataSource> Host<D> {
                 paint = true;
             }
         }
+        // Restate viewport-relative translations before retiring holds so a
+        // cancelled transform drag targets the new viewport basis, not the stale one.
+        self.restate_translation();
         self.retire_height_binding();
         self.retire_transform_binding();
         let seek = self.engine.advance(self.now_ms / 1000.0);
@@ -1443,7 +1385,6 @@ impl<D: DataSource> Host<D> {
             }
         }
         self.observe_layout();
-        paint |= self.reclaim_timeline_bound();
         paint |= layout.as_ref().copied().unwrap_or(true);
         // Consume the final sample even when the seek has made motion quiescent.
         paint |= self.present();
@@ -1464,9 +1405,35 @@ impl<D: DataSource> Host<D> {
         self.navigation.hidden_but(self.runner.kernel(), id, shown)
     }
 
+    /// [`Host::route_hidden_but`] for the many nodes one walk asks about, the
+    /// tree unchanged while `memo` lives: what a walk's `hidden` answers.
+    pub(crate) fn route_hidden_memo(
+        &self,
+        id: ViewId,
+        shown: &[ViewId],
+        memo: &mut crate::navigation::HiddenMemo,
+    ) -> bool {
+        self.navigation
+            .hidden_but_memo(self.runner.kernel(), id, shown, memo)
+    }
+
     pub(crate) fn route_visibility_to(&self, id: ViewId, roots: &[ViewId]) -> (bool, bool) {
         self.navigation
             .visibility_to(self.runner.kernel(), id, true, roots)
+    }
+
+    pub(crate) fn route_visibility_parts(
+        &self,
+        id: ViewId,
+        roots: &[ViewId],
+    ) -> (bool, bool, bool) {
+        self.navigation
+            .visibility_parts(self.runner.kernel(), id, true, roots)
+    }
+
+    /// Whether `id` lies inside an arriving route whose entrance still holds input.
+    pub(crate) fn arriving(&self, id: ViewId) -> bool {
+        self.route_visibility_parts(id, &[]).2
     }
 
     /// The first navigation root's stack as its key last named it: its
@@ -1478,6 +1445,35 @@ impl<D: DataSource> Host<D> {
     /// A shell presents the top layer (`presenter/top.rs`), or none does.
     pub(crate) fn top_layer(&mut self, on: bool) {
         self.navigation.top_layer = on;
+    }
+
+    /// Active presented `visibility` override for `key`, if any.
+    pub(crate) fn presented_visibility(&self, key: NodeKey) -> Option<exact_kernel::Visibility> {
+        self.keys
+            .get(&key)
+            .and_then(|v| self.presented.get(v)?.visibility)
+    }
+
+    /// Whether `id` paints, honouring active `visibility` motion.
+    pub(crate) fn paints(&self, id: ViewId) -> bool {
+        self.runner
+            .kernel()
+            .effective_visibility(id, |k| self.presented_visibility(k))
+            == exact_kernel::Visibility::Visible
+    }
+
+    /// Whether `id` is hidden by effective `visibility` or `display: none`.
+    pub(crate) fn css_hidden(&self, id: ViewId, shown: &[ViewId]) -> bool {
+        self.runner
+            .kernel()
+            .css_hidden_with(id, shown, |k| self.presented_visibility(k))
+    }
+
+    /// Whether `id` loses focus under HTML's focus fixup, honouring `visibility` motion.
+    pub(crate) fn focus_lost(&self, id: ViewId, keep_disabled: bool, shown: &[ViewId]) -> bool {
+        self.runner
+            .kernel()
+            .focus_lost_with(id, keep_disabled, shown, |k| self.presented_visibility(k))
     }
 
     /// Every live node in preorder.

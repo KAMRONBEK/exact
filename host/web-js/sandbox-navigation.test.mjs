@@ -53,10 +53,11 @@ test('a sandboxed frame completes route changes and traverses the entries it wro
         const page = await browser.newPage();
         await page.goto(new URL('embed', server.url).href);
         const frame = page.frames().find(f => f.parentFrame());
-        const shown = frame.getByTestId('shown'), open = frame.getByText('Open detail', { exact: true });
+        const shown = frame.locator('[data-testid=shown]:visible');
+        const open = frame.getByRole('link', { name: 'Open detail', exact: true });
         const at = async (url, name) => {
           await frame.waitForFunction(url => history.state?.url === url, url, { timeout: 5000 });
-          expect(await frame.locator('[data-testid=shown]:visible').allTextContents()).toEqual(name ? [name] : []);
+          expect(await shown.allTextContents()).toEqual(name ? [name] : []);
           expect(await open.isVisible()).toBe(!name);
         };
         await at('/detail', 'detail');
@@ -69,28 +70,30 @@ test('a sandboxed frame completes route changes and traverses the entries it wro
           } catch { return false; }
         });
         expect(await frame.evaluate(() => [self.origin, location.pathname])).toEqual(['null', canRewrite ? '/detail' : '/detail/']);
-        await frame.getByText('Home', { exact: true }).click();
+        await frame.getByRole('link', { name: 'Home', exact: true }).click();
         await at('/', null);
         await open.click();
         await at('/detail', 'detail');
-        await frame.getByText('Section', { exact: true }).click();
+        await frame.getByRole('link', { name: 'Section', exact: true }).click();
         await at('/detail#section', 'detail');
         expect(await frame.evaluate(() => location.pathname + location.hash)).toBe(canRewrite ? '/detail#section' : '/detail/');
         await frame.evaluate(() => history.back());
         await at('/detail', 'detail');
         await frame.evaluate(() => history.forward());
         await at('/detail#section', 'detail');
-        await frame.getByText('Replace', { exact: true }).click();
+        await frame.getByRole('button', { name: 'Replace', exact: true }).click();
         await at('/other', 'other');
-        await frame.getByText('Back', { exact: true }).click();
+        await frame.getByRole('button', { name: 'Back', exact: true }).click();
         await open.waitFor();
         expect(await shown.isVisible()).toBe(false);
 
         await page.goto(new URL('root', server.url).href);
-        const root = page.frames().find(f => f.parentFrame()), link = root.getByText('Open detail', { exact: true });
+        const root = page.frames().find(f => f.parentFrame());
+        const link = root.getByRole('link', { name: 'Open detail', exact: true });
+        const rootShown = root.locator('[data-testid=shown]:visible');
         await root.waitForFunction(() => !!history.state);
         await link.click();
-        await root.getByTestId('shown').waitFor();
+        await rootShown.waitFor();
         await root.evaluate(() => history.back());
         await link.waitFor();
         await Promise.all([root.waitForNavigation(), root.evaluate(() => location.reload())]);
@@ -98,7 +101,7 @@ test('a sandboxed frame completes route changes and traverses the entries it wro
         await root.evaluate(() => exact.ready);
         await root.locator('body').click({ position: { x: 1, y: 1 } });
         await root.evaluate(() => history.forward());
-        await root.getByTestId('shown').waitFor({ timeout: 5000 });
+        await rootShown.waitFor({ timeout: 5000 });
         expect(await link.isVisible()).toBe(false);
 
         // Some History failures also refuse a stamp with no URL. Drive both halves of the app's stack then.
@@ -107,18 +110,19 @@ test('a sandboxed frame completes route changes and traverses the entries it wro
         });
         await page.goto(new URL('memory', server.url).href);
         const memory = page.frames().find(f => f.parentFrame());
-        const home = memory.getByText('Open detail', { exact: true }), detail = memory.getByTestId('shown');
+        const home = memory.getByRole('link', { name: 'Open detail', exact: true });
+        const detail = memory.locator('[data-testid=shown]:visible');
         await memory.waitForFunction(() => !!globalThis.exact?.agentSettled);
         await home.click();
         await detail.waitFor();
         expect(await home.isVisible()).toBe(false);
         const travel = delta => memory.evaluate(async history => (await exact.agentSettled({ op: 'tap', history })).delivery, delta);
-        await memory.getByText('Back', { exact: true }).click();
+        await memory.getByRole('button', { name: 'Back', exact: true }).click();
         await home.waitFor();
         expect(await travel(1)).toBe('memory');
         await detail.waitFor();
         // The link to the frame's unchanged address still goes Home from the route shown.
-        await memory.getByText('Home', { exact: true }).click();
+        await memory.getByRole('link', { name: 'Home', exact: true }).click();
         await home.waitFor();
         expect(await detail.isVisible()).toBe(false);
       } finally { await browser.close(); }

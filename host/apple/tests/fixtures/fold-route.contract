@@ -1,6 +1,7 @@
 // FoldRouteIOSTests: a route that says it has no bar, moved to the lower segment of a laptop fold by the window's
 // segment facts, its header the column's first child and a box at its foot. The column has a height of its own
-// until `Pin` places it by `bottom` instead.
+// until `Pin` places it by `bottom` instead. Two boxes in it read their own top observation, one as padding and one as a
+// height.
 routes nav
   start "/"
 
@@ -16,4 +17,6 @@ component FoldRoute
             text "Lower" role="heading" aria-level=1
           button press=pin testId="pin"
             text "Pin"
+          view testId="reads-padding" padding-top="var(--exact-safe-area-inset-top)"
+          view testId="reads-height" height="var(--exact-safe-area-inset-top)"
           view testId="foot" position="absolute" left=0 right=0 bottom=0 height=1

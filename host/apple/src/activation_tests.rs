@@ -13,6 +13,9 @@ type Wake = Box<dyn FnOnce() + Send>;
 #[path = "activation_native_tests.rs"]
 mod native;
 
+#[path = "activation_hold_tests.rs"]
+mod hold;
+
 /// Prepares in the background until `ready`; keeps the wakes it is given.
 struct Loading {
     ready: Arc<AtomicBool>,
@@ -399,9 +402,14 @@ fn peer_store_refresh_reasks_readers_and_restores_persisted_slots_in_every_sessi
     for host in &mut hosts {
         host.refresh_store();
         assert_eq!(
-            host.runner.persisted("starred"),
-            Some(Value::Bool(false)),
+            host.runner.slot("starred"),
+            Some(&Value::Bool(false)),
             "a peer deletion restores the initializer"
+        );
+        assert_eq!(
+            host.runner.persisted("starred"),
+            None,
+            "a peer deletion does not write the initializer back"
         );
         let asks_before = asks.lock().unwrap().len();
         assert!(host.refresh_store().contains("\"unchanged\":true"));
@@ -496,20 +504,25 @@ fn app_side_writes_publish_without_reasking_a_time_varying_reader() {
     .unwrap();
     crate::store::PLATFORM.with(|p| *p.borrow_mut() = None);
     host.activate_data();
-    let before = asks.load(Ordering::SeqCst);
-    let receipt = host.runner.act("star", vec![]).unwrap();
-    host.commit(&[Timed { at_ms: 0., receipt }], None);
-    let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
     let counter = || {
         std::fs::read_to_string(root.join("widget-store-generation"))
             .ok()
             .and_then(|v| v.parse::<u64>().ok())
             .unwrap_or(0)
     };
-    while counter() < 2 && std::time::Instant::now() < until {
+    assert_eq!(
+        counter(),
+        0,
+        "untouched persisted state publishes nothing at boot"
+    );
+    let before = asks.load(Ordering::SeqCst);
+    let receipt = host.runner.act("star", vec![]).unwrap();
+    host.commit(&[Timed { at_ms: 0., receipt }], None);
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while counter() < 1 && std::time::Instant::now() < until {
         std::thread::sleep(std::time::Duration::from_millis(50));
     }
-    assert!(counter() >= 2, "boot and action publications reached disk");
+    assert!(counter() >= 1, "action publication reached disk");
     for _ in 0..3 {
         host.refresh_store();
     }
@@ -1379,5 +1392,85 @@ fn a_refresh_keeps_a_failed_write_the_disk_has_not_superseded() {
     let receipt = host.runner.act("keep", vec![]).unwrap();
     host.commit(&[Timed { at_ms: 0., receipt }], None);
     assert_eq!(values.lock().unwrap()["exact.state.count"], b"1");
+    assert!(host.pending_store_writes.is_empty());
+}
+
+#[test]
+fn forget_removes_from_store_and_retries_a_failed_removal() {
+    struct Disk {
+        values: Arc<Mutex<std::collections::BTreeMap<String, Vec<u8>>>>,
+        refusing: Arc<AtomicBool>,
+    }
+    impl crate::store::KeptStore for Disk {
+        fn snapshot(&self, _: Vec<(String, Vec<u8>)>) -> crate::store::StoreRead {
+            crate::store::StoreRead {
+                values: self.values.lock().unwrap().clone().into_iter().collect(),
+                omitted: vec![],
+                complete: true,
+            }
+        }
+        fn write(&self, write: &exact_runner::StoreWrite) -> Result<(), String> {
+            if write.name == "exact.state.theme" && self.refusing.load(Ordering::SeqCst) {
+                return Err("injected removal refusal".into());
+            }
+            let mut values = self.values.lock().unwrap();
+            match &write.value {
+                Some(value) => values.insert(write.name.clone(), value.clone()),
+                None => values.remove(&write.name),
+            };
+            Ok(())
+        }
+        fn kept_failures(&self) -> Vec<String> {
+            vec![]
+        }
+    }
+    let plan = contract::compile(
+        "component App\n  state theme = \"light\" persist\n  state other = 0\n  action dark\n    theme = \"dark\"\n  action reset\n    forget theme\n  action bump\n    other = other + 1\n  view\n    text theme\n",
+    )
+    .unwrap()
+    .encode();
+    let values = Arc::new(Mutex::new(std::collections::BTreeMap::new()));
+    let refusing = Arc::new(AtomicBool::new(false));
+    let (mut host, _) = Host::boot(
+        &plan,
+        ChangingReader {
+            asks: Arc::new(AtomicUsize::new(0)),
+        },
+        Box::new(MonospaceMeasurer::default()),
+        300.,
+        200.,
+    )
+    .unwrap();
+    host.activate_data();
+    host.secrets = Some(Box::new(Disk {
+        values: values.clone(),
+        refusing: refusing.clone(),
+    }));
+    host.persist();
+    assert!(
+        values.lock().unwrap().is_empty(),
+        "untouched state is absent"
+    );
+
+    let receipt = host.runner.act("dark", vec![]).unwrap();
+    host.commit(&[Timed { at_ms: 0., receipt }], None);
+    assert_eq!(values.lock().unwrap()["exact.state.theme"], br#""dark""#);
+
+    refusing.store(true, Ordering::SeqCst);
+    let receipt = host.runner.act("reset", vec![]).unwrap();
+    host.commit(&[Timed { at_ms: 0., receipt }], None);
+    assert_eq!(host.runner.slot("theme"), Some(&Value::str("light")));
+    assert_eq!(host.pending_store_writes.len(), 1);
+    assert_eq!(values.lock().unwrap()["exact.state.theme"], br#""dark""#);
+
+    // Refresh sees the disk still at the pre-removal base, so the removal stays owed.
+    host.refresh_store();
+    assert_eq!(host.runner.slot("theme"), Some(&Value::str("light")));
+    assert_eq!(host.pending_store_writes.len(), 1);
+
+    refusing.store(false, Ordering::SeqCst);
+    let receipt = host.runner.act("bump", vec![]).unwrap();
+    host.commit(&[Timed { at_ms: 0., receipt }], None);
+    assert!(!values.lock().unwrap().contains_key("exact.state.theme"));
     assert!(host.pending_store_writes.is_empty());
 }

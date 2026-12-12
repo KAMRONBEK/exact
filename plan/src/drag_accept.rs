@@ -516,7 +516,7 @@ pub struct OfferItem {
     /// A folder has none.
     pub file_name: Option<String>,
     /// True when the item is a file whose name the host cannot read until drop
-    /// (HTML protected mode, UIKit without `suggestedName`, AppKit file promise).
+    /// (HTML protected mode, a UIKit item provider, an AppKit file promise).
     /// Matches ending tokens only.
     pub unknown_file_name: bool,
     /// Validated `x-exact/<name>` custom types verified by D1's carrier-kind

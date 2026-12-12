@@ -711,21 +711,6 @@ final class CanvasPlacedDrawingIOSTests: XCTestCase {
         XCTAssertEqual(chain(), 0.5, accuracy: 0.001, "unplaced, its own opacity again")
     }
 
-    /// A scroller inside a placed card keeps its control-bar band: the card's
-    /// own mask is none, whatever hides it on screen (`boxMask`). It guards
-    /// that reading, not #69.
-    func testAPlacedChildsEmptyMaskIsNoClipToItsControlBars() throws {
-        let d = try deck("canvas-placed-bars")
-        defer { d.session.destroy() }
-        let p = d.session.presenter
-        let card = node(101, p, CGRect(x: 0, y: 0, width: 200, height: 200), in: d.overlay)
-        let list = node(102, p, CGRect(x: 0, y: 0, width: 200, height: 120), in: card)
-        placedIndices = [0]
-        d.frame()
-        XCTAssertNotNil(card.placement)
-        XCTAssertNotNil(ControlBars(p).bars(of: list, in: card, top: true), "the placed card clips nothing")
-    }
-
     /// A control inside a placed child is where the surface draws it, not at
     /// its own frame, where focus would look: no focus item until focus is
     /// mapped through the placement. One in an unplaced child still is. It

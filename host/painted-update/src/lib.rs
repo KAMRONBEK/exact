@@ -79,13 +79,13 @@ impl Store for Updates {
 
 /// A pinned generation with lazy reads and a full check for path-based readers.
 fn selection(prepared: exact_update::PreparedSelection) -> Selection {
-    let assets = prepared.assets.clone();
+    let (assets, copy) = (prepared.assets.clone(), prepared.assets.copier());
     Selection {
         entry: prepared.generation.entry,
         seq: prepared.generation.seq,
         plan: prepared.plan,
         names: prepared.assets.names(),
-        dir: Some(prepared.assets.root().to_path_buf()),
+        dir: Some((prepared.assets.root().to_path_buf(), Arc::new(copy))),
         verify_assets: Box::new(move || assets.verify()),
         assets: Arc::new(move |name| prepared.assets.resolve(name)),
     }

@@ -41,12 +41,12 @@ use super::*;
 enum Back {
     /// Press this authored control.
     Press(ViewId),
-    /// Deliver this location to this navigation root's `navigate`.
-    Navigate(ViewId, String),
+    /// Deliver System Back from this visit to this navigation root's `navigate`.
+    Navigate(ViewId, u64),
     /// The runner's `back` of the router, from this visit.
     Pop(u64),
     /// The route declares a Back control that does not resolve.
-    Refused,
+    Refused(ViewId),
 }
 
 /// The open Exact layers and the selected sheet, if the route presents one.
@@ -57,6 +57,7 @@ pub(crate) struct BackLayers {
     pub(crate) stacked_sheets: Vec<ViewId>,
     pub(crate) popover: ViewId,
     pub(crate) menu: ViewId,
+    menu_serial: u32,
     pub(crate) window: u32,
     opening: Vec<(i32, u32)>,
 }
@@ -81,13 +82,18 @@ impl BackLayers {
 
     fn target(&self) -> (i32, u32) {
         if let Some(&opening) = self.opening.last() {
-            opening
-        } else if self.window != 0 {
-            (5, self.window)
-        } else if self.menu != 0 {
-            (4, self.menu)
-        } else if self.popover != 0 {
-            (3, self.popover)
+            return opening;
+        }
+        let top_surface = [
+            (self.window != 0).then_some((self.window, 5, self.window)),
+            (self.menu != 0).then_some((self.menu_serial, 4, self.menu)),
+            (self.popover != 0).then_some((self.popover, 3, self.popover)),
+        ]
+        .into_iter()
+        .flatten()
+        .max_by_key(|&(serial, kind, _)| (serial, kind));
+        if let Some((_, kind, id)) = top_surface {
+            (kind, id)
         } else if self.sheet != 0 {
             (2, self.sheet)
         } else if self.route {
@@ -107,6 +113,8 @@ impl<D: DataSource> Presenter<D> {
     /// The navigation root that shows: the first node in tree order that
     /// carries `navigationBack` (lowering gives the first root with a
     /// `navigationKey` one, empty where the author named no control).
+    /// Authored `inert` on the root does not hide it from Back delivery;
+    /// `inert` applies to pressing controls (`authored_visibility`).
     pub(super) fn navigation_root(&self) -> Option<ViewId> {
         let kernel = self.host.kernel();
         if !kernel.has_prop(PropId::NavigationBack) {
@@ -117,7 +125,7 @@ impl<D: DataSource> Presenter<D> {
                 props.str(PropId::NavigationBack).is_some()
             })
             .into_iter()
-            .find(|id| !self.host.route_visibility(*id).1)
+            .find(|id| self.host.navigation_root_active(*id))
     }
 
     /// How Back goes from the selected route now, resolved at use.
@@ -175,17 +183,16 @@ impl<D: DataSource> Presenter<D> {
             return Some(Back::Press(control));
         }
         let visit = selected.parse::<u64>().ok()?;
-        let beneath = self
-            .host
+        self.host
             .runner()
             .location_beneath(visit)
             .filter(|location| !location.is_empty())?;
         if !declared.is_empty() {
-            return Some(Back::Refused);
+            return Some(Back::Refused(route));
         }
         let hears = (self.host.runner().handlers_of(root)).contains(&EventKind::Navigate);
         Some(match hears {
-            true => Back::Navigate(root, beneath),
+            true => Back::Navigate(root, visit),
             false => Back::Pop(visit),
         })
     }
@@ -215,6 +222,10 @@ impl<D: DataSource> Presenter<D> {
     /// repeats go back no further. With nowhere to go back to nothing
     /// happens: a desktop app is not left by its Back key.
     pub(crate) fn back_key_down(&mut self, name: &str, code: &str, repeat: bool, now_ms: f64) {
+        self.defer_role_recovery(|p| p.back_key_down_inner(name, code, repeat, now_ms));
+    }
+
+    fn back_key_down_inner(&mut self, name: &str, code: &str, repeat: bool, now_ms: f64) {
         let kernel = self.host.kernel();
         // With nothing focused the root's handlers hear it (`key_event`).
         let hears = self.focus.is_none_or(|id| {
@@ -267,12 +278,26 @@ impl<D: DataSource> Presenter<D> {
         }
         let target = self.host.runner().tab_back_target()?;
         let root = self.navigation_root()?;
-        let node = self.host.kernel().node(root)?;
+        let kernel = self.host.kernel();
+        let node = kernel.node(root)?;
         if node.node_type == NodeType::WebView {
             return None;
         }
         let selected = node.props.str(PropId::NavigationKey)?;
-        if selected.parse::<u64>().ok() != Some(target.from) {
+        if selected.is_empty() {
+            return None;
+        }
+        // A root with no keyed child routes renders the router directly
+        // (`main navigationKey="app" navigate=follow`); use the runner's target.
+        // With keyed child routes, require the selected route key to match the
+        // router's visit so non-router modal routes stay out of tab-Back.
+        let has_routes = kernel
+            .preorder_where(&[root], |_, props| {
+                props.str(PropId::NavigationKey).is_some()
+            })
+            .into_iter()
+            .any(|id| id != root);
+        if has_routes && selected.parse::<u64>().ok() != Some(target.from) {
             return None;
         }
         Some((root, target.from))
@@ -335,13 +360,19 @@ impl<D: DataSource> Presenter<D> {
             || self.tab_root_back().is_some();
         let (stacked_sheets, selected) = self.back_sheets();
         let sheet = selected.filter(|_| route);
+        debug_assert!(self.menu.is_none() || self.top.menu_serial != 0);
         BackLayers {
             route,
             sheet: sheet.unwrap_or_default(),
             stacked_sheets,
             popover: self.dismissible_alert().map_or(0, |open| open.serial),
             menu: self.menu.unwrap_or_default(),
-            window: self.surface().map_or(0, |window| window.serial),
+            menu_serial: self.menu.map_or(0, |_| self.top.menu_serial),
+            window: if self.manual_surface() {
+                0
+            } else {
+                self.surface().map_or(0, |window| window.serial)
+            },
             opening: self.requests.opening_back_layers.clone(),
         }
     }
@@ -361,23 +392,20 @@ impl<D: DataSource> Presenter<D> {
     pub(crate) fn agent_back(&mut self, now_ms: f64) -> Option<serde_json::Value> {
         self.live_painted_menu();
         let (what, refused) = if self.surface_takes_back() {
-            let layer = (
-                self.menu,
-                self.surface_mark().0,
-                self.dismissible_alert().map(|a| a.serial),
-            );
+            debug_assert!(self.requests.opening_back_layers.is_empty());
+            let target = self.back_layers().target();
             self.system_back(now_ms);
-            let stayed_open = match layer {
-                (Some(menu), _, _) => self.menu == Some(menu),
-                (_, Some(window), _) => self.surface_mark().0 == Some(window),
-                (_, _, Some(alert)) => self.alerts.iter().any(|a| a.serial == alert),
+            let stayed_open = match target {
+                (3, alert) => self.alerts.iter().any(|a| a.serial == alert),
+                (4, menu) => self.menu == Some(menu),
+                (5, window) => self.surface_mark().0 == Some(window),
                 _ => unreachable!("a surface takes Back"),
             };
             let reason = "the surface stayed open: its closedby is \"none\", it is a manual \
                           popover, or a `cancel` handler prevented the close";
             ("dialog", stayed_open.then_some(reason))
         } else if let Some(back) = self.back() {
-            let refused = matches!(back, Back::Refused);
+            let refused = matches!(back, Back::Refused(_));
             self.system_back(now_ms);
             (
                 "route",
@@ -385,7 +413,7 @@ impl<D: DataSource> Presenter<D> {
                     "the route's navigationBack control is disabled or has no press handler",
                 ),
             )
-        } else if self.remote_back_target().is_none() && self.tab_root_back().is_some() {
+        } else if self.remote_back_target().is_some() || self.tab_root_back().is_some() {
             self.system_back(now_ms);
             ("route", None)
         } else {
@@ -401,14 +429,22 @@ impl<D: DataSource> Presenter<D> {
     /// System Back at `now_ms`: whether the app took it. `false` is the
     /// shell's to act on (Android finishes the activity).
     pub fn system_back(&mut self, now_ms: f64) -> bool {
+        self.system_back_with(now_ms, false)
+    }
+
+    pub(super) fn system_back_with(&mut self, now_ms: f64, pointer: bool) -> bool {
+        self.advance_overdue(now_ms);
         // D6 step 2: an open select's menu, or an open surface of the top
         // layer (D10), closes before any route is asked, where its own rule
         // lets Back close it.
         self.live_painted_menu();
-        if self.close_menu() || self.dismiss_surface(now_ms) {
+        if self.alert_above_surface() {
+            return self.alert_close_request(now_ms);
+        }
+        if self.close_painted_menu() || self.dismiss_surface(now_ms) {
             return true;
         }
-        self.route_back(now_ms)
+        self.route_back(now_ms, pointer)
     }
 
     /// A stale callback may finish its own preview, but cannot start or move another layer's.
@@ -448,15 +484,16 @@ impl<D: DataSource> Presenter<D> {
             return -1;
         }
         let taken = match kind {
-            1 | 2 => self.route_back(now_ms),
-            3 | 5 => self.dismiss_surface(now_ms),
-            4 => self.close_menu(),
+            1 | 2 => self.route_back(now_ms, false),
+            3 => self.alert_close_request(now_ms),
+            4 => self.close_painted_menu(),
+            5 => self.dismiss_shape_surface(now_ms),
             _ => unreachable!(),
         };
         i32::from(taken)
     }
 
-    fn route_back(&mut self, now_ms: f64) -> bool {
+    fn route_back(&mut self, now_ms: f64, pointer: bool) -> bool {
         let Some(back) = self.back() else {
             // A TV's remote has no Escape key: its Back is one (LLP 1115.001.003 D3).
             if self.remote_back(now_ms) {
@@ -478,30 +515,68 @@ impl<D: DataSource> Presenter<D> {
         };
         let error = match back {
             Back::Press(control) => {
-                self.activate_with(control, now_ms, false);
+                self.activate_with(control, now_ms, pointer);
                 None
             }
             // A Back by the root's `navigate` or a pop starts no work of the person's (LLP 1123
             // D6); the authored control's press above is theirs
-            Back::Navigate(root, location) => self.not_the_persons(|p| {
+            Back::Navigate(root, visit) => self.not_the_persons(|p| {
                 (p.host)
-                    .dispatch_at(root, Event::Navigate(location), now_ms)
+                    .host_back_navigate(root, visit, now_ms)
                     .or(p.after_commit())
             }),
             Back::Pop(visit) => self.not_the_persons(|p| match p.host.host_back(visit, now_ms) {
                 Ok(_) => p.after_commit(),
                 Err(error) => Some(error),
             }),
-            Back::Refused => Some(
-                "system Back refused: the route's navigationBack control is disabled or has no press handler"
-                    .into(),
-            ),
+            Back::Refused(route) => {
+                self.host.log(
+                    "system Back refused: the route's navigationBack control is disabled or has no press handler",
+                );
+                self.dispatch_modal_route_cancel(route, now_ms);
+                None
+            }
         };
         if let Some(error) = error {
             self.host.log(error);
         }
         self.stage_back_done(now_ms);
         true
+    }
+
+    /// The selected route when its declared Back control currently refuses Back.
+    pub(super) fn route_back_refused(&self) -> Option<ViewId> {
+        match self.back() {
+            Some(Back::Refused(route)) => Some(route),
+            _ => None,
+        }
+    }
+
+    /// Dispatches `Event::Cancel` on a presented route (`modal`, `popover`,
+    /// `fullscreen`) whose dismissal attempt was refused.
+    pub(super) fn dispatch_modal_route_cancel(&mut self, route: ViewId, now_ms: f64) {
+        let presented = self.host.kernel().node(route).is_some_and(|n| {
+            matches!(
+                n.props.str(PropId::NavigationPresentation),
+                Some("modal" | "popover" | "fullscreen")
+            )
+        });
+        if !presented
+            || !self
+                .host
+                .runner()
+                .handlers_of(route)
+                .contains(&EventKind::Cancel)
+        {
+            return;
+        }
+        let error = self
+            .host
+            .dispatch_at(route, Event::Cancel, now_ms)
+            .or_else(|| self.after_commit());
+        if let Some(error) = error {
+            self.host.log(error);
+        }
     }
 
     /// The platform's Forward (LLP 1115.000 D5.5): to the location Back
@@ -511,6 +586,7 @@ impl<D: DataSource> Presenter<D> {
     /// it went: not with nothing ahead, nor while a surface of the top
     /// layer is open, which Forward does not close.
     pub fn system_forward(&mut self, now_ms: f64) -> bool {
+        self.advance_overdue(now_ms);
         if self.surface_takes_back() {
             return false;
         }
@@ -533,3 +609,295 @@ impl<D: DataSource> Presenter<D> {
 #[cfg(test)]
 #[path = "back_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+mod duplicate_url_tests {
+    use super::*;
+
+    #[test]
+    fn system_back_pops_duplicate_url_after_push_and_replace() {
+        let src = r#"routes nav
+  home "/"
+    detail "/detail"
+component App
+  derive d = depth(nav)
+  derive topId = top(nav).id
+  action pushDetail
+    nav = push(nav, "/detail")
+  action replaceHome
+    nav = replace(nav, "/")
+  action follow(url: string)
+    nav = go(nav, url)
+  view
+    main navigationKey=`${top(nav).id}` navigate=follow width="100%" height="100%"
+      for e in stack(nav) key=e.id
+        column navigationKey=`${e.id}` position="absolute" inset=0
+          text `${e.id}:${e.url}`
+      button press=pushDetail testId="push"
+        text "Push"
+      button press=replaceHome testId="replace"
+        text "Replace"
+"#;
+        let (mut p, error) = Presenter::boot_with(
+            &crate::test_plan(src),
+            (),
+            (400., 600.),
+            1.,
+            std::path::PathBuf::new(),
+            crate::presenter::PainterChoice::Cpu,
+        )
+        .unwrap();
+        assert!(error.is_none(), "{error:?}");
+        let tap = |p: &mut Presenter<()>, test_id: &str| {
+            let k = p.host().kernel();
+            let id = k.node_by_key(k.find_by_test_id(test_id)[0]).unwrap().id;
+            p.dispatch_press(id, 0., false);
+        };
+        let derive_num = |p: &Presenter<()>, name: &str| match p.host().runner().derive(name) {
+            Some(exact_runner::Value::Number(n)) => *n,
+            other => panic!("derive {name}: {other:?}"),
+        };
+        let root_id = derive_num(&p, "topId");
+        assert!(!p.back_goes());
+        tap(&mut p, "push");
+        tap(&mut p, "replace");
+        assert_eq!(derive_num(&p, "d"), 2.0);
+        assert_ne!(derive_num(&p, "topId"), root_id);
+        assert!(p.back_goes(), "Back enabled with two visits on stack");
+
+        assert!(p.system_back(10.), "System Back handled by route navigate");
+        assert_eq!(
+            derive_num(&p, "d"),
+            1.0,
+            "System Back popped the duplicate top visit"
+        );
+        assert_eq!(derive_num(&p, "topId"), root_id);
+        assert!(!p.back_goes(), "Back disabled once back at the root visit");
+    }
+
+    fn boot_android(src: &str) -> Presenter<()> {
+        let (mut p, error) = Presenter::boot_with(
+            &crate::test_plan(src),
+            (),
+            (400., 600.),
+            1.,
+            std::path::PathBuf::new(),
+            crate::presenter::PainterChoice::Cpu,
+        )
+        .unwrap();
+        assert!(error.is_none(), "{error:?}");
+        p.serve_android_back(true);
+        p
+    }
+
+    fn tap_id(p: &mut Presenter<()>, test_id: &str) {
+        let k = p.host().kernel();
+        let id = k.node_by_key(k.find_by_test_id(test_id)[0]).unwrap().id;
+        p.dispatch_press(id, 0., false);
+    }
+
+    /// Shape 1 (#3187): a direct-router root (`main navigationKey="app" navigate=follow`)
+    /// with no keyed child routes uses the runner's tab-Back target.
+    #[test]
+    fn android_tab_back_handles_direct_router_root_without_child_routes() {
+        let src = r#"routes nav
+  tab today "/"
+    detail "/detail"
+  tab history "/history"
+component App
+  action pick(name: string)
+    nav = select(nav, name)
+  action follow(url: string)
+    nav = go(nav, url)
+  view
+    main navigationKey="app" navigate=follow width="100%" height="100%"
+      text top(nav).url testId="url"
+      button press=pick("history") testId="go-history"
+        text "History"
+"#;
+        let mut p = boot_android(src);
+        assert!(!p.back_goes(), "first tab root leaves");
+        tap_id(&mut p, "go-history");
+        assert_eq!(p.host().runner().selected_tab().as_deref(), Some("history"));
+        assert!(p.back_goes(), "direct-router root enables Android tab-Back");
+        assert!(
+            !p.back_previewable(),
+            "cross-tab return does not draw a single-stack pop preview"
+        );
+        assert!(p.system_back(10.));
+        assert_eq!(p.host().runner().selected_tab().as_deref(), Some("today"));
+        assert!(!p.back_goes(), "back on first tab root disables Back");
+    }
+
+    /// Shape 2 (#3187): `inert=true` on `main` while saving still resolves Back
+    /// delivery against `main` so `navigate` can keep the tab, while `inert`
+    /// still prevents pressing an authored Back control.
+    #[test]
+    fn android_tab_back_delivers_to_inert_main_while_blocking_inert_controls() {
+        let src = r#"routes nav
+  tab today "/"
+    detail "/detail"
+  tab history "/history"
+component App
+  state saving = false
+  state backCalls = 0
+  state pressedBack = 0
+  action pick(name: string)
+    nav = select(nav, name)
+  action pushDetail
+    nav = push(nav, "/detail")
+  action toggleSaving
+    saving = not saving
+  action pressBack
+    pressedBack = pressedBack + 1
+    nav = back(nav)
+  action follow(url: string)
+    backCalls = backCalls + 1
+    if not saving
+      nav = go(nav, url)
+  view
+    main inert=saving navigationKey=`${top(nav).id}` navigationBack="back" navigate=follow width="100%" height="100%"
+      for e in stack(nav) key=e.id
+        column navigationKey=`${e.id}` position="absolute" inset=0
+          text e.url
+          if e.name == "detail"
+            button id="back" press=pressBack testId="back-btn"
+              text "Back"
+      button press=pick("history") testId="go-history"
+        text "History"
+      button press=pushDetail testId="push-detail"
+        text "Detail"
+      button press=toggleSaving testId="toggle-saving"
+        text "Save"
+"#;
+        let slot_num = |p: &Presenter<()>, name: &str| match p.host().runner().slot(name) {
+            Some(exact_runner::Value::Number(n)) => *n,
+            other => panic!("slot {name}: {other:?}"),
+        };
+
+        // At History's root with `inert=true`: Back delivers to `navigate` which keeps History.
+        let mut p = boot_android(src);
+        tap_id(&mut p, "go-history");
+        tap_id(&mut p, "toggle-saving");
+        assert!(p.back_goes(), "inert main still enables tab-Back delivery");
+        assert!(p.system_back(10.), "Back delivered instead of leaving app");
+        assert_eq!(slot_num(&p, "backCalls"), 1.0);
+        assert_eq!(
+            p.host().runner().selected_tab().as_deref(),
+            Some("history"),
+            "navigate kept History while saving"
+        );
+
+        // On a pushed route with an authored Back control and `inert=true`: control is NOT pressed.
+        let mut q = boot_android(src);
+        tap_id(&mut q, "push-detail");
+        tap_id(&mut q, "toggle-saving");
+        assert!(q.back_goes());
+        assert!(q.system_back(10.));
+        assert_eq!(
+            slot_num(&q, "pressedBack"),
+            0.0,
+            "inert Back control must not be pressed"
+        );
+        assert_eq!(
+            slot_num(&q, "backCalls"),
+            0.0,
+            "declared Back control refuses rather than bypassing to navigate"
+        );
+    }
+
+    /// Shape 3 (#3187): inline `go(nav, "/history")` and `derive stay = go(nav, "/history")`
+    /// behave identically during tab-Back when both tabs share the `"/history"` URL.
+    #[test]
+    fn android_tab_back_matches_inline_and_derived_go_when_tabs_share_url() {
+        let make = |use_derive: bool| {
+            let (derive_line, assign_line) = if use_derive {
+                (
+                    "  derive stay = go(nav, \"/history\")\n",
+                    "      nav = stay",
+                )
+            } else {
+                ("", "      nav = go(nav, \"/history\")")
+            };
+            format!(
+                r#"routes nav
+  tab today "/"
+  tab history "/history"
+component App
+{derive_line}  action openSharedOnToday
+    nav = push(nav, "/history")
+  action pick(name: string)
+    nav = select(nav, name)
+  action follow(url: string)
+    if url == "/history"
+{assign_line}
+  view
+    main navigationKey=`${{top(nav).id}}` navigate=follow width="100%" height="100%"
+      for e in stack(nav) key=e.id
+        column navigationKey=`${{e.id}}` position="absolute" inset=0
+          text e.url
+      button press=openSharedOnToday testId="push-shared"
+        text "Shared"
+      button press=pick("history") testId="go-history"
+        text "History"
+"#
+            )
+        };
+        for use_derive in [false, true] {
+            let mut p = boot_android(&make(use_derive));
+            tap_id(&mut p, "push-shared");
+            tap_id(&mut p, "go-history");
+            assert_eq!(p.host().runner().selected_tab().as_deref(), Some("history"));
+            assert!(p.system_back(10.), "use_derive={use_derive}");
+            assert_eq!(
+                p.host().runner().selected_tab().as_deref(),
+                Some("today"),
+                "use_derive={use_derive}: both inline and derive go(nav, \"/history\") select first tab"
+            );
+        }
+    }
+
+    #[test]
+    fn agent_back_on_android_tv_presses_escape_shortcut_at_route_root() {
+        let mut p = boot_android(
+            r#"routes nav
+  home "/"
+component App
+  state escaped = 0
+  action onEscape
+    escaped = escaped + 1
+  view
+    main navigationKey=`${top(nav).id}` width="100%" height="100%"
+      button "Close" press=onEscape aria-keyshortcuts="Escape" testId="esc" width=100 height=40
+"#,
+        );
+        let device = Device {
+            night: false,
+            font_scale: 1.0,
+            orientation: None,
+            screen_reader: exact_runner::ScreenReader::Unknown,
+            locale: "en-US".into(),
+            rtl: false,
+            hour24: false,
+            reduced_motion: false,
+            bold_text: false,
+            high_contrast: false,
+            touch: false,
+            tv: true,
+            touch_slop: 8.0,
+            dates: String::new(),
+            format_locale: String::new(),
+        };
+        assert!(p.set_device(&device).is_none());
+        p.boxes();
+        let reply = p
+            .agent_back(10.)
+            .expect("TV agent_back must take route-root Escape shortcut");
+        assert_eq!(reply["back"], "route");
+        assert!(reply.get("refused").is_none());
+        assert_eq!(
+            p.host().runner().slot("escaped"),
+            Some(&exact_runner::Value::Number(1.))
+        );
+    }
+}

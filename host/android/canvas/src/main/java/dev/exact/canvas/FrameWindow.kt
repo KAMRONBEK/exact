@@ -23,6 +23,9 @@ internal class FrameWindow {
     private val point = FloatArray(2)
     var placed = false
         private set
+    /** Whether an accessibility service can see the view: not once [place] found it hidden or wholly clipped, where
+     * [toReader] gives the reader no rectangle for it. Unplaced, it is taken as seen. */
+    val reaches get() = !placed || !clip.isEmpty
 
     fun reset() { placed = false }
 

@@ -12,6 +12,7 @@ struct CaptureScreen {
     var pointer: CGPoint?
     var crop: CGRect?
     var windowFrame: CGRect?
+    var mappedPoint: CGPoint?
     var filter: SCContentFilter?
     var windowID: CGWindowID?
 
@@ -97,11 +98,27 @@ final class CaptureSources {
         guard (!given("window") || window != nil), (!given("screen") || screen != nil),
               (!given("rect") || rect != nil), (!given("cursor") || ["always","never"].contains(args["cursor"] as? String ?? "")) else { throw invalid }
         guard rect == nil || screen != nil, screen == nil || window == nil else { throw invalid }
+        var mappedPoint: CGPoint?
+        if given("point") {
+            guard let p = args["point"] as? [String: Any],
+                  let px = p["x"] as? Double, let py = p["y"] as? Double,
+                  px.isFinite, py.isFinite else { throw invalid }
+            mappedPoint = CGPoint(x: px, y: py)
+        }
         if let window {
             guard let content else {
                 guard window == fixtureHandle, var target = fixtureScreen(screens) else { throw missing }
                 target.pointer = CGPoint(x: target.width / 2, y: target.height / 2)
                 target.windowFrame = target.bounds
+                if let mappedPoint, target.bounds.width > 0, target.bounds.height > 0 {
+                    let scale = (target.record["devicePixelRatio"] as? NSNumber)?.doubleValue ?? 1
+                    target.mappedPoint = try mapPoint(
+                        mappedPoint,
+                        originX: target.bounds.minX,
+                        originY: target.bounds.minY,
+                        scaleX: scale,
+                        scaleY: scale)
+                }
                 return [target]
             }
             let candidates = windows(content)
@@ -118,6 +135,14 @@ final class CaptureSources {
             target.width = try dimension(frame.width * scale)
             target.height = try dimension(frame.height * scale)
             target.windowFrame = frame
+            if let mappedPoint, frame.width > 0, frame.height > 0 {
+                target.mappedPoint = try mapPoint(
+                    mappedPoint,
+                    originX: frame.minX,
+                    originY: frame.minY,
+                    scaleX: Double(scale),
+                    scaleY: Double(scale))
+            }
             target.windowID = native.windowID
             target.filter = filter
             return [target]
@@ -132,14 +157,31 @@ final class CaptureSources {
         }
         return try selected.map { original in
             var target = original
+            let scaleX = content == nil
+                ? ((original.record["devicePixelRatio"] as? NSNumber)?.doubleValue ?? 1)
+                : (original.bounds.width > 0 ? Double(original.width) / Double(original.bounds.width) : 0)
+            let scaleY = content == nil
+                ? ((original.record["devicePixelRatio"] as? NSNumber)?.doubleValue ?? 1)
+                : (original.bounds.height > 0 ? Double(original.height) / Double(original.bounds.height) : 0)
             if let rect {
                 guard let x = rect["x"] as? Double, let y = rect["y"] as? Double,
                       let w = rect["width"] as? Double, let h = rect["height"] as? Double,
                       x >= 0, y >= 0, w > 0, h > 0, x + w <= target.bounds.width,
                       y + h <= target.bounds.height else { throw invalid }
                 target.crop = CGRect(x: x, y: y, width: w, height: h)
-                target.width = try dimension(w * Double(target.width) / target.bounds.width)
-                target.height = try dimension(h * Double(target.height) / target.bounds.height)
+                target.width = try dimension(w * scaleX)
+                target.height = try dimension(h * scaleY)
+            }
+            if let mappedPoint {
+                let region = target.crop ?? CGRect(origin: .zero, size: target.bounds.size)
+                if region.width > 0, region.height > 0, scaleX > 0, scaleY > 0 {
+                    target.mappedPoint = try mapPoint(
+                        mappedPoint,
+                        originX: target.bounds.minX + region.minX,
+                        originY: target.bounds.minY + region.minY,
+                        scaleX: scaleX,
+                        scaleY: scaleY)
+                }
             }
             if content == nil, original.index == fixtureScreen(screens)?.index {
                 let region = target.crop ?? CGRect(origin: .zero, size: target.bounds.size)
@@ -157,6 +199,13 @@ final class CaptureSources {
             }
             return target
         }
+    }
+
+    private func mapPoint(_ point: CGPoint, originX: CGFloat, originY: CGFloat, scaleX: Double, scaleY: Double) throws -> CGPoint {
+        let x = (Double(point.x) - Double(originX)) * scaleX
+        let y = (Double(point.y) - Double(originY)) * scaleY
+        guard x.isFinite, y.isFinite else { throw invalid }
+        return CGPoint(x: x, y: y)
     }
 
     private func dimension(_ value: Double) throws -> Int {

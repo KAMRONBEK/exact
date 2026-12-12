@@ -50,10 +50,10 @@ pub struct CommitReceipt {
     /// batch: each one a children op detached and kept, each one it brought
     /// from elsewhere into or out of being rendered (any it brought once the
     /// batch had changed what renders), and roots attached; a leaf the batch
-    /// made is synced whole as created instead. Motion observes the clips
-    /// below each as the commit leaves them (LLP 1003.003 D6); one that stays
-    /// rendered keeps what runs, as DOM's `moveBefore()` keeps state. Sorted,
-    /// without duplicates.
+    /// made is synced whole as created instead. Motion observes the animations
+    /// and clips below each as the commit leaves them (LLP 1003.003 D6); one
+    /// that stays rendered keeps what runs, as DOM's `moveBefore()` keeps
+    /// state. Sorted, without duplicates.
     pub reparented: Vec<NodeKey>,
     /// Consumers whose `animation-timeline` name resolves to another
     /// timeline after this commit, beyond those it created or touched (LLP

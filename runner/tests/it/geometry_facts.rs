@@ -210,6 +210,50 @@ fn a_band_in_a_session_report_waits_for_a_layout() {
 }
 
 #[test]
+fn a_report_owes_the_facts_a_layout_only_while_a_geometry_resource_is_awake() {
+    // A band no style reads owes no layout, and no host lays out for the facts while no geometry
+    // resource is awake. The kernel keeps the wait, so the resource that wakes after the report
+    // owes the layout, and is compared once it stands
+    use exact_kernel::SessionUpdate;
+    let mut r = boot(
+        "component App
+  state open = false
+  action toggle
+    open = !open
+  resource g = exactGeometry(\"hero\") when open as shape Hero
+  view
+    column
+      column id=\"hero\" width=120 height=40
+",
+    )
+    .unwrap();
+    lay_out(&mut r);
+    assert!(r.refresh_geometry().unwrap().is_none());
+    let banded = SessionUpdate {
+        band: [20.0, 0.0, 0.0, 0.0],
+        ..SessionUpdate::default()
+    };
+    assert!(!r.kernel_mut().update_session(banded).unwrap());
+    assert!(r.kernel().facts_await_layout());
+    assert!(!r.facts_owe_layout(), "no resource is awake to compare");
+    r.act("toggle", vec![]).unwrap();
+    assert!(r.kernel().facts_await_layout(), "the wait is kept");
+    assert!(r.facts_owe_layout(), "the resource that woke owes it");
+    assert!(r.refresh_geometry().unwrap().is_none());
+    lay_out(&mut r);
+    assert!(!r.facts_owe_layout());
+    r.refresh_geometry().unwrap();
+    assert_eq!(shown(&r), (120.0, 1.0, 20.0));
+    r.act("toggle", vec![]).unwrap();
+    let wider = SessionUpdate {
+        band: [30.0, 0.0, 0.0, 0.0],
+        ..SessionUpdate::default()
+    };
+    r.kernel_mut().update_session(wider).unwrap();
+    assert!(!r.facts_owe_layout(), "asleep again");
+}
+
+#[test]
 fn a_report_that_changes_only_what_a_fact_reads_is_compared_at_the_same_layout() {
     // A window map is read as its host gave it: a report that moves an owner's map, or
     // withdraws it, reaches the fact with no layout after it, at the same layout count, and the
@@ -822,4 +866,152 @@ component App
         ],
     );
     assert!(refused.is_err());
+}
+
+#[test]
+fn geometry_exposes_scroll_corners_and_keyboard_tracking_and_refuses_source_fault() {
+    use exact_kernel::{
+        BlockAxis, HostBlock, Keyboard, KeyboardReport, KeyboardTracking, OwnerMargins,
+        OwnerUpdate, ScrollGeometry, WindowCorners, WindowMap,
+    };
+    let mut r = boot(
+        "shape Edges
+  top: bool
+  right: bool
+  bottom: bool
+  left: bool
+shape Radii
+  topLeft: number
+  topRight: number
+  bottomRight: number
+  bottomLeft: number
+shape Scroll
+  adjustedContentInset: Insets
+  frameLayoutGuide: Rect
+  contentLayoutGuide: Rect
+shape Keyboard
+  near: option<Edges>
+  away: option<Edges>
+shape G
+  available: bool
+  cornerInsets: option<Insets>
+  cornerRadii: option<Radii>
+  scroll: option<Scroll>
+  keyboard: option<Keyboard>
+component App
+  resource g = exactGeometry(\"list\") as shape G
+  view
+    column
+      column id=\"route\" width=390 height=844
+        scroll id=\"list\" width=390 height=844
+          column height=1200
+",
+    )
+    .unwrap();
+    let route = r
+        .kernel()
+        .arena()
+        .local_id(r.kernel().find_by_id("route")[0].index);
+    let list = r
+        .kernel()
+        .arena()
+        .local_id(r.kernel().find_by_id("list")[0].index);
+    r.kernel_mut()
+        .set_host_block(
+            route,
+            Some(HostBlock {
+                tactic: Default::default(),
+                width: BlockAxis::Is(390.0),
+                height: BlockAxis::Is(844.0),
+            }),
+        )
+        .unwrap();
+    r.kernel_mut().set_display_scale(3.0).unwrap();
+    let update = OwnerUpdate {
+        band: Some([47.0, 0.0, 34.0, 0.0]),
+        margins: Some(OwnerMargins {
+            root: [47.0, 16.0, 34.0, 16.0],
+            plain: [8.0; 4],
+            minimum: None,
+            readable_width: None,
+            corners: Some(WindowCorners {
+                origin: [0.0, 0.0],
+                size: [390.0, 844.0],
+                radii: [62.0, 62.0, 62.0, 62.0],
+            }),
+        }),
+        window_map: Some(WindowMap([1.0, 0.0, 0.0, 1.0, 0.0, 0.0])),
+        keyboard: KeyboardReport::Shown(Keyboard {
+            frame: [0.0, 500.0, 390.0, 344.0],
+            docked: true,
+        }),
+        keyboard_tracking: Some(KeyboardTracking {
+            near: [false, false, true, false],
+            away: [true, false, false, false],
+        }),
+        scroll_facts: vec![(
+            list,
+            ScrollGeometry {
+                adjusted_content_inset: [47.0, 0.0, 34.0, 0.0],
+                frame_layout_guide: [0.0, 0.0, 390.0, 844.0],
+                content_layout_guide: [0.0, 0.0, 390.0, 1200.0],
+            },
+        )],
+        ..OwnerUpdate::default()
+    };
+    r.kernel_mut().update_owner(route, update).unwrap();
+    lay_out(&mut r);
+    r.refresh_geometry().unwrap();
+    let f = fields(&r, "g");
+    // `list` starts at y=47 (route's top safe area), so its top concentric radius is 62 - 47 = 15
+    // and its top corner inset at 3x scale is round(15 * (1 - 1/sqrt(2)) * 3) / 3 = 13/3
+    assert!((number(&some(&f[1])[0]) - 13.0 / 3.0).abs() < 1e-4);
+    assert_eq!(number(&some(&f[2])[0]), 15.0);
+    assert_eq!(number(&some(&f[2])[3]), 62.0);
+    let scroll = some(&f[3]);
+    let adj = match &scroll[0] {
+        Value::Record(v) => v.to_vec(),
+        other => panic!("insets: {other:?}"),
+    };
+    assert_eq!((number(&adj[0]), number(&adj[2])), (47.0, 34.0));
+    let kb = some(&f[4]);
+    assert_eq!(some(&kb[0])[2], Value::Bool(true));
+    assert_eq!(some(&kb[1])[0], Value::Bool(true));
+    let reply = agent::handle(
+        &r,
+        r#"{"op":"prefer","faults":{"failSource":"exactGeometry"}}"#,
+    );
+    assert!(reply.contains("geometry fact"), "{reply}");
+}
+
+#[test]
+fn geometry_feedback_names_repeating_cycle_and_drift() {
+    // Alternating width oscillates in a 2-step cycle; drifting width never repeats
+    let mut cycle = hero("(last == 100 ? 120 : 100)", "");
+    cycle.admit_live(None);
+    for _ in 0..9 {
+        lay_out(&mut cycle);
+        let _ = cycle.refresh_geometry().unwrap();
+    }
+    let alerts: Vec<&str> = cycle.journal().collect();
+    assert!(
+        alerts
+            .iter()
+            .any(|a| a.contains("geometry-feedback") && a.contains("2-step cycle")),
+        "{alerts:?}"
+    );
+
+    let mut drift = hero("(last + 1)", "");
+    drift.admit_live(None);
+    for _ in 0..9 {
+        lay_out(&mut drift);
+        let _ = drift.refresh_geometry().unwrap();
+    }
+    let alerts: Vec<&str> = drift.journal().collect();
+    assert!(
+        alerts
+            .iter()
+            .any(|a| a.contains("geometry-feedback") && a.contains("drifting")),
+        "{alerts:?}"
+    );
 }

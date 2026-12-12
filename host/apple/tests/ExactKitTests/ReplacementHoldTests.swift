@@ -47,6 +47,8 @@ final class ReplacementHoldTests: XCTestCase {
         hold(false)
         _ = app.replacements.interactionHold
         #endif
+        // A hold the session of an earlier test left would keep every candidate here waiting: name it
+        XCTAssertNil(app.replacements.interactionHold, "an earlier test left a hold; its live sessions: \(app.sessions.filter { $0.state != .destroyed }.map(\.label))")
         let before = try fixturePlan("REPLACEMENT_HOLD")
         saved = app.lifecycle
         app.lifecycle = life
@@ -686,9 +688,10 @@ final class ReplacementHoldTests: XCTestCase {
     /// A remote's or a controller's button is a press with no touch
     /// (`UIPressesEvent`; tvOS's Select). It holds a replacement until it
     /// ends, heard at the app's window and, in an embedder's window, by the
-    /// session view's recognizer.
+    /// window's recognizer.
     func testAButtonPressWithNoTouchHoldsAReplacement() throws {
-        let recognizers = session.presenter.viewport.gestureRecognizers ?? []
+        let recognizers = (session.presenter.viewport.window?.gestureRecognizers ?? []).filter { $0 is ReplacementContact }
+        XCTAssertEqual(recognizers.count, 1, "the embedder's window has one")
         for (embedded, plan, shows) in [(false, try after(), "after"), (true, try fixturePlan("REPLACEMENT_HOLD"), "before")] {
             let press = Press(), event = Presses()
             event.all = [press]
