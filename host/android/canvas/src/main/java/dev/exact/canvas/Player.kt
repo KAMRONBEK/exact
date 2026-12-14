@@ -1309,7 +1309,7 @@ internal class Player(private val fonts: Map<Int, Font>) {
                     } else if (!strokePolyline(c, b, pathAt) && (shader != null || !icon(c, b, pathAt, i, stroke))) c.drawPath(path, stroke)
                     dash = null; stroke.shader = null; shader = null
                 }
-                43 -> { shader = Shaders.read(b, i, shaderMatrix, shaderValues); i += 2 + b.get(i + 1) }
+                43 -> { shader = Shaders.read(b, i, shaderMatrix, shaderValues, image); i += 2 + b.get(i + 1) }
                 44 -> { glyphBlur = f(b, i + 1); i += 2 }
                 25 -> {
                     val n = b.get(i + 2)

@@ -1,5 +1,7 @@
 package dev.exact.canvas
 
+import android.graphics.Bitmap
+import android.graphics.BitmapShader
 import android.graphics.LinearGradient
 import android.graphics.Matrix
 import android.graphics.RadialGradient
@@ -8,13 +10,19 @@ import android.graphics.SweepGradient
 import java.nio.IntBuffer
 
 /**
- * A `SHADER` op (43, `canvas/gradient.rs`): a box's or an SVG shape's gradient, which the next RRECT, PATH or STROKE
- * paints with in place of its colour. `[43, len, kind, spread, g×6, m×6, n, (offset, ARGB)×n]`.
+ * A `SHADER` op (43, `canvas/gradient.rs`): a box's or an SVG shape's gradient or an SVG pattern, which the next
+ * RRECT, PATH or STROKE paints with in place of its colour. `[43, len, kind, spread, g×6, m×6, n, (offset, ARGB)×n]`;
+ * for a pattern (kind 3), `g`'s first word is its tile's picture and there are no stops.
  */
 internal object Shaders {
-    /** The shader the op at [i] describes, or null for a malformed one. */
-    fun read(b: IntBuffer, i: Int, local: Matrix = Matrix(), values: FloatArray = FloatArray(9)): Shader? {
+    /** The shader the op at [i] describes, or null for a malformed one or a pattern whose tile [image] does not have. */
+    fun read(b: IntBuffer, i: Int, local: Matrix = Matrix(), values: FloatArray = FloatArray(9),
+             image: (Int) -> Bitmap? = { null }): Shader? {
         fun f(k: Int) = java.lang.Float.intBitsToFloat(b.get(i + k))
+        if (b.get(i + 2) == PATTERN) {
+            val tile = image(b.get(i + 4)) ?: return null
+            return BitmapShader(tile, Shader.TileMode.REPEAT, Shader.TileMode.REPEAT).also { place(it, b, i, local, values) }
+        }
         val n = b.get(i + 16)
         if (n < 1) return null
         val offsets = FloatArray(n) { f(17 + 2 * it) }
@@ -30,14 +38,22 @@ internal object Shaders {
             2 -> SweepGradient(f(4), f(5), inks, stops)
             else -> return null
         }
-        // a b c d e f, as MATRIX: x' = a x + c y + e, y' = b x + d y + f.
+        place(shader, b, i, local, values)
+        return shader
+    }
+
+    /** The op's `m` as [shader]'s local matrix: a b c d e f, as MATRIX: x' = a x + c y + e, y' = b x + d y + f. */
+    private fun place(shader: Shader, b: IntBuffer, i: Int, local: Matrix, values: FloatArray) {
+        fun f(k: Int) = java.lang.Float.intBitsToFloat(b.get(i + k))
         values[0] = f(10); values[1] = f(12); values[2] = f(14)
         values[3] = f(11); values[4] = f(13); values[5] = f(15)
         values[6] = 0f; values[7] = 0f; values[8] = 1f
         local.setValues(values)
         shader.setLocalMatrix(local)
-        return shader
     }
+
+    /** `SHADER`'s kind for an SVG pattern's tile. */
+    const val PATTERN = 3
 
     private fun IntArray.toLongs() = LongArray(size) { android.graphics.Color.pack(this[it]) }
 }

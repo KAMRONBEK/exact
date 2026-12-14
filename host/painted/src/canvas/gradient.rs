@@ -10,6 +10,15 @@
 //! e f, as `MATRIX`) maps gradient space to the shape's coordinates. The
 //! next RRECT, PATH or STROKE paints with it and opaque black; its own colour
 //! word is that black.
+//!
+//! Kind 3 is an SVG pattern (LLP 1055.000 D7): its tile, rendered as every
+//! painted host renders it, is a picture (`IMAGE_DEF`) whose id is `g`'s
+//! first word, an integer; the reader repeats it (`BitmapShader`, REPEAT
+//! both ways) under `m`, which maps the tile's pixels to the shape's
+//! coordinates. There are no stops (`n` 0), and the shape's colour word is
+//! black at the paint's opacity, which the reader's paint applies to the
+//! shader as a whole.
+use super::picture::Picture;
 use super::{Recorder, Shape, RRECT};
 use crate::paint::{GradientPaint, Ink};
 use exact_kernel::gradient::{premultiplied_ramp, Geometry};
@@ -97,9 +106,19 @@ impl Recorder {
                 self.shader(kind, spread, g, *transform, stops);
                 Some(SHADED)
             }
-            Ink::Pattern { .. } => {
-                skipped_once("an SVG pattern");
-                None
+            Ink::Pattern {
+                tile,
+                transform,
+                opacity,
+            } => {
+                let id = self.image_id(&Picture::Canvas(tile.clone()));
+                self.ops.extend([SHADER, 15, PATTERN, 1, id]);
+                for v in [0.0; 5].into_iter().chain(*transform) {
+                    self.f(v);
+                }
+                self.ops.push(0);
+                let alpha = (opacity.clamp(0.0, 1.0) * 255.0).round() as u32;
+                Some(alpha << 24)
             }
         }
     }
@@ -127,21 +146,13 @@ impl Recorder {
 
 const IDENTITY: [f32; 6] = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
 
-/// Say once per process that a paint went undrawn here, rather than drawing
-/// nothing silently.
-pub(super) fn skipped_once(what: &'static str) {
-    use std::collections::HashSet;
-    use std::sync::Mutex;
-    static SAID: Mutex<Option<HashSet<&'static str>>> = Mutex::new(None);
-    let mut said = SAID.lock().unwrap_or_else(|e| e.into_inner());
-    if said.get_or_insert_with(HashSet::new).insert(what) {
-        eprintln!("exact: the Android Canvas host does not paint {what}; it is skipped");
-    }
-}
+/// `SHADER`'s kind for an SVG pattern's tile.
+const PATTERN: u32 = 3;
 
 #[cfg(test)]
 mod tests {
     use super::super::stream::drawing;
+    use super::super::IMAGE_DEF;
     use super::*;
     use crate::paint::Backend;
     use exact_kernel::Color;
@@ -212,15 +223,46 @@ mod tests {
     }
 
     #[test]
-    fn a_pattern_ink_is_skipped_and_draws_nothing() {
+    fn a_pattern_ink_shades_with_its_tile_as_a_picture() {
         let mut r = recorder();
-        let tile = std::sync::Arc::new(tiny_skia::Pixmap::new(2, 2).unwrap());
+        let tile = std::sync::Arc::new(tiny_skia::Pixmap::new(4, 2).unwrap());
+        let m = [0.5, 0.0, 0.0, 0.5, 3.0, 7.0];
         let ink = Ink::Pattern {
-            tile,
-            transform: IDENTITY,
-            opacity: 1.0,
+            tile: tile.clone(),
+            transform: m,
+            opacity: 0.5,
         };
-        assert_eq!(r.ink(&ink), None);
-        assert!(!r.ops.contains(&SHADER));
+        assert_eq!(
+            r.ink(&ink),
+            Some(0x8000_0000),
+            "black at the paint's opacity"
+        );
+        let def = r
+            .ops
+            .iter()
+            .position(|&w| w == IMAGE_DEF)
+            .expect("the tile's picture");
+        let id = r.ops[def + 1];
+        assert_eq!(r.ops[def + 2..def + 4], [4, 2], "the tile's pixels");
+        let at = r.ops.iter().position(|&w| w == SHADER).expect("a shader");
+        assert!(
+            def < at,
+            "the picture is defined before the shader names it"
+        );
+        assert_eq!(r.ops[at + 1..at + 5], [15, PATTERN, 1, id]);
+        let words: Vec<f32> = r.ops[at + 10..at + 16]
+            .iter()
+            .map(|&w| f32::from_bits(w))
+            .collect();
+        assert_eq!(words, m);
+        assert_eq!(r.ops[at + 16], 0, "no stops");
+        assert_eq!(r.ops.len(), at + 17);
+        // The same tile again is the same picture, defined once.
+        let again = r.ink(&ink);
+        assert_eq!(again, Some(0x8000_0000));
+        assert_eq!(r.ops.iter().filter(|&&w| w == IMAGE_DEF).count(), 1);
+        let (ops, definitions) = drawing(&r.ops).expect("a walkable stream");
+        assert!(definitions);
+        assert!(!ops.contains(&IMAGE_DEF));
     }
 }
