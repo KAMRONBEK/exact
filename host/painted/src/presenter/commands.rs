@@ -354,8 +354,9 @@ impl<D: DataSource> Presenter<D> {
                 Some(id) => self.show_picker(id),
                 _ => eprintln!("exact: showPicker requires an element id"),
             },
-            // @ref LLP 1069.010 D3 — no save panel here: refused with
-            // `cancel`, or held for the agent like every host.
+            // @ref LLP 1069.010 D3 — the shell's save dialog where it has
+            // one (Windows, Android's create-document picker); else refused
+            // with `cancel`, or held for the agent like every host.
             "saveFile" => self.save_file(&c.args),
             // @ref LLP 1069.010 D2 — no picker here either: refused with
             // `cancel`, or held for the agent.

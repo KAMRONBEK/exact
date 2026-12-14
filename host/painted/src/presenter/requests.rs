@@ -300,6 +300,7 @@ pub(super) struct State {
     /// Whether a shell takes requests ([`Presenter::serve_requests`]).
     shell: bool,
     pub(super) file_dialogs: bool,
+    pub(super) save_dialogs: bool,
     pub(super) agent_turn: Option<AgentTurn>,
     /// The last id given; ids start at 1 and are never reused.
     last: u32,
@@ -459,7 +460,11 @@ fn encode(id: u32, request: &Request, out: &mut Vec<i32>) {
                 string(out, mime);
             }
         }
-        Request::FileDialog(dialog) => string(out, &dialog.picker.summary()),
+        // Its kind (0 open, 1 directory, 2 save), then the picker's summary.
+        Request::FileDialog(dialog) => {
+            out.push(dialog.picker.kind as i32);
+            string(out, &dialog.picker.summary());
+        }
         Request::WindowTitle(title) => {
             if let Some(title) = title {
                 string(out, title);
@@ -1124,6 +1129,7 @@ impl<D: DataSource> Presenter<D> {
             return true;
         }
         let Some(waiting) = self.requests.waiting.remove(&id) else {
+            super::file_dialog::release_stale(answer);
             return false;
         };
         match waiting {
@@ -1183,7 +1189,8 @@ impl<D: DataSource> Presenter<D> {
             Waiting::Files(view) => self.files_chosen(id, view, answer),
             Waiting::Export(_) => unreachable!("exports complete on their worker"),
             Waiting::FileDialog(waiting) => {
-                self.finish_file_dialog(id, waiting, super::file_dialog::Outcome::Cancelled)
+                let outcome = super::file_dialog::Outcome::answered(answer);
+                self.finish_file_dialog(id, waiting, outcome)
             }
         }
         true
@@ -1195,7 +1202,8 @@ impl<D: DataSource> Presenter<D> {
     /// reader belong to the process and survive reader recreation. A picker
     /// belongs to the activity, which answers it as it closes (`Requests.destroy`);
     /// a reader made again over the same activity leaves it up.
-    /// File pickers use the process-owned activity-result callback across recreation.
+    /// File pickers and the save dialog use the process-owned activity-result
+    /// callback across recreation.
     /// A URL is answered by the main thread, even with the activity detached.
     pub(super) fn requests_reset(&mut self) {
         (self.requests.back, self.requests.back_at) = (None, None);
@@ -1212,6 +1220,7 @@ impl<D: DataSource> Presenter<D> {
                         | Waiting::Pick(_)
                         | Waiting::Files(_)
                         | Waiting::Export(_)
+                        | Waiting::FileDialog(_)
                         | Waiting::Auth { opened: true, .. }
                 )
             })

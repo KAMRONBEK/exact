@@ -475,3 +475,89 @@ fn overlapping_exports_publish_whole_files_and_keep_the_view_busy() {
     assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+/// A save dialog's request as the reader reads it (tests hold `saveFile`
+/// for the agent, so it is queued as `save_file` queues it): its id, its
+/// kind word and its summary.
+fn save_dialog(p: &mut Presenter<()>, text: &str) -> (u32, i32, String) {
+    request_save(p, "", Some(text));
+    let words = p.take_requests().expect("the dialog is asked");
+    let mut at = 0;
+    while words[at] != 21 {
+        at += 3 + words[at + 2] as usize;
+    }
+    let bytes: Vec<u8> = (0..words[at + 4] as usize)
+        .map(|k| (words[at + 5 + k / 4] >> (8 * (k % 4))) as u8)
+        .collect();
+    let summary = String::from_utf8(bytes).unwrap();
+    (words[at + 1] as u32, words[at + 3], summary)
+}
+
+fn android_presenter() -> (Presenter<()>, std::sync::mpsc::Receiver<()>) {
+    let (mut p, woken) = presenter();
+    p.serve_requests();
+    p.serve_save_dialogs();
+    (p, woken)
+}
+
+fn journaled(p: &Presenter<()>, line: &str) -> bool {
+    p.host.runner().journal().any(|l| l.contains(line))
+}
+
+/// Android's create-document picker answers with a descriptor it opened for
+/// the document the person named: the export goes into it, and `change`
+/// carries the name the provider gave it.
+#[cfg(unix)]
+#[test]
+fn a_save_dialog_answered_with_a_document_writes_into_it() {
+    use std::os::fd::IntoRawFd;
+    let (mut p, woken) = android_presenter();
+    let (id, kind, summary) = save_dialog(&mut p, "saved through a descriptor");
+    assert_eq!(kind, 2, "a save dialog");
+    assert!(
+        summary.contains(r#""suggestedName":"export.txt""#),
+        "{summary}"
+    );
+    // A reader made again while the picker is up (a rotation) keeps the wait:
+    // the picker's result reaches the process, not the activity.
+    p.requests_reset();
+    let dir = directory();
+    let to = dir.join("document");
+    let fd = std::fs::File::create(&to).unwrap().into_raw_fd();
+    assert!(p.answer_request(id, Some(&format!("fd:{fd}:export (1).txt"))));
+    settle(&mut p, &woken, id);
+    assert_eq!(std::fs::read(&to).unwrap(), b"saved through a descriptor");
+    let result = p.host.runner().slot("result").unwrap();
+    assert_eq!(result.as_str(), Some("export (1).txt"));
+    assert!(journaled(&p, "saveFile: saved"));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_dismissed_or_refused_save_dialog_cancels() {
+    let (mut p, _) = android_presenter();
+    let (id, ..) = save_dialog(&mut p, "never written");
+    assert!(p.answer_request(id, None));
+    assert!(journaled(&p, "saveFile: cancelled"));
+    let (id, ..) = save_dialog(&mut p, "never written");
+    assert!(p.answer_request(id, Some("no app creates documents")));
+    assert!(journaled(&p, "saveFile: refused: no app creates documents"));
+    assert_eq!(p.host.runner().slot("result").unwrap().as_str(), Some(""));
+}
+
+/// A document answered after its dialog stopped waiting is closed, not
+/// leaked: the descriptor's peer reads the end of the stream.
+#[cfg(unix)]
+#[test]
+fn a_document_for_no_waiting_dialog_is_closed() {
+    use std::io::Read;
+    use std::os::{fd::IntoRawFd, unix::net::UnixStream};
+    let (mut p, _) = android_presenter();
+    let (ours, mut peer) = UnixStream::pair().unwrap();
+    let fd = ours.into_raw_fd();
+    assert!(!p.answer_request(999, Some(&format!("fd:{fd}:late.txt"))));
+    peer.set_read_timeout(Some(std::time::Duration::from_secs(5)))
+        .unwrap();
+    let mut rest = Vec::new();
+    assert_eq!(peer.read_to_end(&mut rest).unwrap(), 0);
+}

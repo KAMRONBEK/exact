@@ -506,7 +506,7 @@ impl<D: DataSource> Presenter<D> {
             self.host.runner_mut(),
             request,
             agent,
-            self.requests.file_dialogs,
+            self.requests.file_dialogs || self.requests.save_dialogs,
         ) {
             Arm::Refused(reason, view) => {
                 self.not_carried("saveFile", &reason);

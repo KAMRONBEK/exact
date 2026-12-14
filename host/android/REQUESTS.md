@@ -49,6 +49,7 @@ through.
 | 18 | a file input's `showPicker` (LLP 1069.002) | the input node, `multiple` (1 or 0), the count of `accept` types, then each type as a string | the system photo picker when its filters fit and it is available, otherwise `ACTION_OPEN_DOCUMENT`; offers HEIC/HEIF for conversion as below and copies the selected URIs into the app's cache off the UI thread (`FilePicker`) | a JSON array of `{path, name, type, extension, extensions, converted, name_type}` records: staging path, display name, nullable MIME type and storage extension, the chooser's mapping of extension tokens to MIME types, whether conversion occurred, and Android's MIME for the display-name suffix. Null or an empty array cancels; other text is a refusal reason. The presenter copies into `app:/tmp/picked/`, removes the reader's copies, and fires `change` or journals the refusal and fires `cancel` |
 | 19 | end an auth wait | one word: the request id from kind 17 | removes the wait; the browser owns its tab | none |
 | 20 | a signed update activated with its own assets (LLP 1030.006 D1, D5) | the generation's asset directory as a string, empty for the APK's | opens every video and page again, and the next sound batch its files, under `Native.assetRoot()` (`AssetRoot`); calls `Native.drew()` after its next drawing, which makes the new generation's boot good | none |
+| 21 | a file dialog: on Android only `saveFile`'s (LLP 1069.010 D3) | its kind (0 open, 1 directory, 2 save), then a string: the picker's summary as JSON (`id`, `suggestedName`, `startIn`) | for a save, the create-document picker (`ACTION_CREATE_DOCUMENT`, typed by the suggested name's extension, `SaveDialog`), then opens the document the provider created for writing (`wt`, else `w`) off the main thread and copies a pipe into it; any other kind is refused | `fd:<descriptor>:<name>`, the pipe's writing end detached for exact2 to own and the provider's name for the document; null when dismissed; other text is why it could not be shown. exact2 writes the export into the pipe on its export worker and closes it, then fires `change` with the name, or journals `saveFile: cancelled` or `saveFile: refused: …` and fires `cancel` |
 | 22 | the active `head` title (LLP 1048.003 D1) | a string, including an empty string, or no words when no active `head` sets a title | sets the activity's window title, restoring the activity's original label when no title is set | none |
 | 23 | a node's drag out of the app (LLP 1094.000 D7) | the node; its box (x, y, width, height) and the finger (x, y) in the view's pixels; 1 when an assistive service started it, else 0; two strings, text and URL; the files' count, then each file as the node names it (a shipped `assets/` name or an `app:/` path) and the name it is offered under; its formatted text, a string; its pictures' count and each, a string; then the lift's number (LLP 1094.000 D16) | `DragOut`: each readable file as a content URI of `Files` (with formatted text (`DragOut.clip`, LLP 1094.000 D19), each file's item also carries its assigned part as a `Spanned` and `htmlText`, if any; with no file, one item carries all of the formatted text with the first readable picture as its URI and each later readable picture as its own item, and the drag's `text` then makes no item), then the URL and, without formatted text, the text as `text/plain` items, in `View.startDragAndDrop` with `DRAG_FLAG_GLOBAL`, `DRAG_FLAG_GLOBAL_URI_READ` and, for a service's drag, `DRAG_FLAG_ACCESSIBILITY_ACTION`; the shadow is the window's picture of the box (falling back to a plain translucent card where the window cannot be copied), or one blank pixel for a service's drag | none by id: `Native.liftBegan` once the platform began the drag, and `Native.liftEnded` when it ended or was refused, each by the lift's number; a file it cannot read and a drag the platform refuses are journaled |
 | 24 | a live activity's send or the source's first read (LLP 1126 D13) | a string: `{"ticket", "command", "args"}` as the runner wrote its `exact-activity:` body, or `{"enumerate": true}` | `Activities`: posts, replaces or cancels the activity's ongoing notification (its tag the activity id), which asks to be promoted to a Live Update | `Native.activities` with `{"ticket", "status", "body": {"id"}}` or `{"ticket", "status": 400, "error"}`, then the list `{"activities", "frequentPushesEnabled"}`, never by the request's id |
@@ -64,7 +65,7 @@ these statements are read during a scroll's own frames.
 **With no activity** (the last one is destroyed and the process runs on, so `Owner.asked` is null) the queue
 goes to `Requests.detached`. No UI can open, so a request that needs an activity is settled at once: a link is
 `failed`, a sign-in `cancelled`, a share and a `showFile` are refused as `activity unavailable` (`share:
-refused: activity unavailable`) and a file input as `file picker: activity unavailable`, a picker is
+refused: activity unavailable`) and a file input as `file picker: activity unavailable`, a save dialog as `activity unavailable`, a picker is
 dismissed, a drag is refused and journaled, and a video's picture in picture is its `pictureinpictureerror`.
 Module calls, presence checks and live activities' sends go on to code that outlives the activity and answers
 in its own time: one that needs an activity says so in its answer. What exact2 only tells is dropped.
@@ -163,7 +164,18 @@ picker](https://developer.android.com/training/data-storage/shared/photo-picker)
 [ImageDecoder](https://developer.android.com/reference/android/graphics/ImageDecoder) and [document
 intents](https://developer.android.com/guide/components/intents-common#Storage).
 
-**Not on it yet:** `saveFile` and the document-handle pickers (`showOpenFilePicker`, `showDirectoryPicker`,
+**Saving a file.** `saveFile` asks for kind 21 with kind word 2. The person names the document and its place in
+the create-document picker, and the provider creates it. A content URI has no path, so the reader hands exact2 the
+writing end of a pipe and copies it into the document's own descriptor, which it closes once exact2 closes its end:
+the provider learns from that close that the write is whole (the media store measures the file then, a cloud
+provider uploads it), and a document's descriptor handed off with `detachFd` would tell it before anything was
+written. A document that fails to take the copy is closed with the error, which the reader logs; exact2 has already
+journaled `saveFile: saved` by then, as it hears only that the pipe took everything. No copy is staged in the app's storage and no persistable permission is
+taken: the export is the result's one write. `startIn` is not applied, since `EXTRA_INITIAL_URI` takes a document
+URI and a `saveFile` holds none. Under the agent the request is held, as on every host. A reader made again while
+the picker is up keeps the wait: the result reaches the process's own callback (`Extensions.activityResult`).
+
+**Not on it yet:** the document-handle pickers (`showOpenFilePicker`, `showDirectoryPicker`,
 `showSaveFilePicker`) are still refused, and the journal then says the channel does not carry them yet.
 Accessibility events (D13) will take it too.
 

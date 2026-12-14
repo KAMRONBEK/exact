@@ -115,6 +115,49 @@ pub enum Outcome {
     Cancelled,
     /// No dialog could be shown or its result could not be read.
     Refused(String),
+    /// Where to write a document the shell created, and its display name:
+    /// Android's Storage Access Framework hands out a content URI, never a
+    /// path, and the reader hands exact2 the writing end of a pipe it copies
+    /// into the document.
+    Document(std::fs::File, String),
+}
+
+impl Outcome {
+    /// The reader's answer to a file dialog (request kind 21): null when the
+    /// person dismissed it, `fd:<descriptor>:<name>` for a document to write
+    /// through that descriptor, which this process now owns, or why the
+    /// dialog could not be shown.
+    pub(super) fn answered(answer: Option<&str>) -> Self {
+        let Some(answer) = answer else {
+            return Self::Cancelled;
+        };
+        match document(answer) {
+            Some((file, name)) => Self::Document(file, name),
+            None => Self::Refused(answer.to_owned()),
+        }
+    }
+}
+
+/// Close the descriptor of a document answer whose dialog no longer waits.
+pub(super) fn release_stale(answer: Option<&str>) {
+    drop(answer.and_then(document));
+}
+
+#[cfg(unix)]
+#[allow(unsafe_code)]
+fn document(answer: &str) -> Option<(std::fs::File, String)> {
+    use std::os::fd::{FromRawFd, OwnedFd};
+    let (fd, name) = answer.strip_prefix("fd:")?.split_once(':')?;
+    let fd: i32 = fd.parse().ok().filter(|fd| *fd >= 0)?;
+    // SAFETY: the reader detached this descriptor from its
+    // `ParcelFileDescriptor` for this answer alone, so nothing else owns it.
+    let owned = unsafe { OwnedFd::from_raw_fd(fd) };
+    Some((std::fs::File::from(owned), name.to_owned()))
+}
+
+#[cfg(not(unix))]
+fn document(_: &str) -> Option<(std::fs::File, String)> {
+    None
 }
 
 /// The two Windows starting-folder policies (LLP 1173 D2).
@@ -177,6 +220,20 @@ impl Export {
         }
     }
 
+    /// Write into a document the shell opened, already empty, through the
+    /// descriptor it handed over: a pipe, which can be neither measured nor
+    /// truncated.
+    pub(super) fn write_into(self, mut to: std::fs::File) -> Result<(), String> {
+        use std::io::Write;
+        let copied = match self {
+            Self::Text(text) => to.write_all(text.as_bytes()),
+            Self::File(mut from) => std::io::copy(&mut from, &mut to).map(drop),
+        };
+        copied
+            .and_then(|()| to.flush())
+            .map_err(|error| error.to_string())
+    }
+
     pub(super) fn write(self, to: &std::path::Path) -> Result<(), String> {
         if to.to_str().is_none() {
             return Err("a chosen path is not Unicode".into());
@@ -219,6 +276,13 @@ impl<D: DataSource> Presenter<D> {
     /// The window has file dialogs. Headless hosts leave them unavailable.
     pub fn serve_file_dialogs(&mut self) {
         self.requests.file_dialogs = true;
+    }
+
+    /// The shell answers a `saveFile`'s dialog (request kind 21) with a
+    /// document it opened ([`Outcome::Document`]): Android's create-document
+    /// picker. Its other file dialogs stay unavailable.
+    pub fn serve_save_dialogs(&mut self) {
+        self.requests.save_dialogs = true;
     }
 
     pub(super) fn queue_file_dialog(&mut self, dialog: FileDialog, view: ViewId, route: Route) {
@@ -293,6 +357,15 @@ impl<D: DataSource> Presenter<D> {
             Route::Import => "picker",
             Route::Export(_) => "saveFile",
         };
+        let outcome = match (outcome, &waiting.route) {
+            (Outcome::Document(file, name), Route::Export(_)) => {
+                let source = waiting.source.unwrap();
+                self.export_chosen(id, view, PathBuf::from(name), source, Some(file));
+                return;
+            }
+            (Outcome::Document(..), _) => Outcome::Refused("the shell answered a document".into()),
+            (outcome, _) => outcome,
+        };
         let paths = match outcome {
             Outcome::Chosen(paths) if !paths.is_empty() => paths,
             outcome => {
@@ -310,12 +383,21 @@ impl<D: DataSource> Presenter<D> {
             }
             Route::Import => self.borrowed_files_chosen(id, view, paths),
             Route::Export(_) => {
-                self.export_chosen(id, view, paths[0].clone(), waiting.source.unwrap())
+                self.export_chosen(id, view, paths[0].clone(), waiting.source.unwrap(), None)
             }
         }
     }
 
-    fn export_chosen(&mut self, id: u32, view: ViewId, to: PathBuf, source: Export) {
+    /// Copy `source` to `to` on a worker, or into `document` when the shell
+    /// opened one, `to` then being only its display name.
+    fn export_chosen(
+        &mut self,
+        id: u32,
+        view: ViewId,
+        to: PathBuf,
+        source: Export,
+        document: Option<std::fs::File>,
+    ) {
         if to.to_str().is_none() {
             self.finish_save(view, &to, Err("a chosen path is not Unicode".into()));
             return;
@@ -328,7 +410,10 @@ impl<D: DataSource> Presenter<D> {
         let started = std::thread::Builder::new()
             .name("exact-file-export".into())
             .spawn(move || {
-                let copied = source.write(&to);
+                let copied = match document {
+                    Some(document) => source.write_into(document),
+                    None => source.write(&to),
+                };
                 inbox
                     .lock()
                     .unwrap_or_else(|e| e.into_inner())

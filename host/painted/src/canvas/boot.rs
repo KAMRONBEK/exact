@@ -146,6 +146,7 @@ impl<D: DataSource + Default> CanvasHost<D> {
         // The reader takes what the presenter asks of the platform (D5),
         // and makes the top layer's windows (D10) and the bars (D11).
         p.serve_requests();
+        p.serve_save_dialogs();
         p.serve_frame_partitions(super::frame_partitions::kept);
         surface::serve(&mut p);
         if let Some(colors) = &palette {

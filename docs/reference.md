@@ -7607,6 +7607,7 @@ component Capture
 | Web (Chromium) | Passed as is; `screenshots` is `pictures` | The handle |
 | Linux desktop | The portal's `current_folder`, from `user-dirs.dirs`; `screenshots` is the pictures folder's `Screenshots` | `current_folder` |
 | Windows | The shell's known folder, including a redirected folder; `screenshots` is its Screenshots folder. Used as a default only when Windows has no last-used folder | The held document's folder, overriding the last-used folder |
+| Android (`saveFile`) | Ignored: the create-document picker opens where it last saved | Ignored: it takes only a document URI |
 
 A name that does not resolve here (Linux's Downloads disabled, the Screenshot
 app saving to the Clipboard), a value that is neither a name nor a `doc:` path,
@@ -7616,6 +7617,8 @@ On Windows a held folder whose path is longer than MAX_PATH, or holds a reserved
 name or a component that ends in a dot or a space, is refused the same way, with
 the reason in the journal line.
 Linux's `saveFile` has no panel, so `startIn` there reaches only the pickers.
+Android's `saveFile` asks the create-document picker and its document pickers are
+refused, so `startIn` reaches nothing there.
 Under the agent the held picker's `args` carry `startIn`.
 
 **A change on disk asks the answer again** (LLP 1069.010.000 D1). An answer

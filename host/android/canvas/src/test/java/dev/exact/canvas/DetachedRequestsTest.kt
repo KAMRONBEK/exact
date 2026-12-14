@@ -18,8 +18,8 @@ import org.robolectric.annotation.Implements
 /**
  * Holds [Requests]'s wire constants to `Request::kind` in `host/painted/src/presenter/requests.rs`,
  * and verifies that with no activity ([Requests.detached]), exact2 still hears back about every
- * kind it waits on. [asked] has a row for every kind exact2 writes (except desktop-only
- * `FileDialog`) and sends each row using the presenter's wire number.
+ * kind it waits on. [asked] has a row for every kind exact2 writes and sends each row using
+ * the presenter's wire number.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [31], manifest = Config.NONE, shadows = [DetachedRequestsTest.Host::class])
@@ -77,6 +77,8 @@ class DetachedRequestsTest {
         "Open" to Ask("OPEN", string("https://example.com/"), "answer $ID: failed"),
         "Share" to Ask("SHARE", intArrayOf(0b010) + string("") + string("A note") + string(""), "answer $ID: activity unavailable"),
         "ShowFile" to Ask("SHOW_FILE", string("app:/data/report.pdf") + string("Report"), "answer $ID: activity unavailable"),
+        // A save dialog (kind word 2) and its picker's summary.
+        "FileDialog" to Ask("FILE_DIALOG", intArrayOf(2) + string("""{"id":"result","suggestedName":"notes.txt"}"""), "answer $ID: activity unavailable"),
         // A picker is cancelled when it is dismissed: any text would be the control's new value.
         "Pick" to Ask("PICK", intArrayOf(7) + string("date") + string("2026-12-04") + string("") + string("") + string("") + intArrayOf(0, 0), "cancel $ID"),
         "Files" to Ask("FILES", intArrayOf(7, 0, 0), "answer $ID: file picker: activity unavailable"),
@@ -112,7 +114,7 @@ class DetachedRequestsTest {
     )
 
     @Test fun everyKindExact2WaitsOnIsAnsweredWithNoActivity() {
-        val presenterKinds = parseRequestKinds(File("../../painted/src/presenter/requests.rs").readText()) - "FileDialog"
+        val presenterKinds = parseRequestKinds(File("../../painted/src/presenter/requests.rs").readText())
         assertEquals("every kind exact2 writes has a row in `asked`", presenterKinds.keys.sorted(), asked.keys.sorted())
 
         val readerKinds = Requests::class.java.declaredFields

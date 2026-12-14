@@ -120,6 +120,7 @@ internal class Requests(private val activity: ExactActivity) {
                     }
                     SHARE -> share(id, words, body, i)
                     SHOW_FILE -> showFile(id, words, body)
+                    FILE_DIALOG -> fileDialog(id, words, body)
                     BACK -> back(words[body] != 0)
                     PAD_INPUT -> padInput = words[body] != 0
                     // The second word, from D8 on: the hosted field the keyboard is for (0: one exact2 paints).
@@ -210,6 +211,13 @@ internal class Requests(private val activity: ExactActivity) {
             type
         }
         FilePicker.show(activity, accept, words[body + 1] != 0) { Exact.answer(id, it) }
+    }
+
+    /** A file dialog: `saveFile`'s, the only one exact2 asks of this reader ([SaveDialog]). */
+    private fun fileDialog(id: Int, words: IntArray, body: Int) {
+        if (words[body] != SaveDialog.SAVE) return Exact.answer(id, "the channel does not carry this picker yet")
+        val summary = org.json.JSONObject(string(words, body + 1).first)
+        SaveDialog.show(activity, summary.getString("suggestedName")) { Exact.answer(id, it) }
     }
 
     /** Web links open in a browser or the app that claims them. Mail and messages open a composer,
@@ -369,7 +377,7 @@ internal class Requests(private val activity: ExactActivity) {
                 if (i > words.size) return
                 when (kind) {
                     OPEN -> Exact.answer(id, "failed")
-                    SHARE, SHOW_FILE -> Exact.answer(id, UNAVAILABLE)
+                    SHARE, SHOW_FILE, FILE_DIALOG -> Exact.answer(id, UNAVAILABLE)
                     // exact2 sets any text as the control's value: null leaves the control as it was.
                     PICK -> Exact.answer(id, null)
                     FILES -> Exact.answer(id, "file picker: $UNAVAILABLE")
@@ -446,6 +454,7 @@ internal class Requests(private val activity: ExactActivity) {
         const val AUTH_END = 19
         const val FILES = 18
         const val ASSETS = 20
+        const val FILE_DIALOG = 21
         const val WINDOW_TITLE = 22
         const val DRAG = 23
         const val ACTIVITY = 24
