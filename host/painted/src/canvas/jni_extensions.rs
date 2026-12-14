@@ -190,6 +190,33 @@ macro_rules! canvas_jni_extensions {
             with(|h| h.press_live(id as u64)).unwrap_or(false) as jboolean
         }
 
+        /// An AppFunctions caller's call of a tool, its poll or its
+        /// cancellation (`Tools.kt`): the runner's answer, or `{"error"}`.
+        #[no_mangle]
+        pub unsafe extern "system" fn Java_dev_exact_canvas_Native_tool(
+            env: *mut JNIEnv,
+            _class: jclass,
+            request: jstring,
+        ) -> jstring {
+            let request = string(env, request);
+            let reply =
+                with(|h| h.tool(&request)).unwrap_or_else(|| r#"{"error":"no session"}"#.into());
+            $crate::canvas::field::java(env, &reply)
+        }
+
+        /// The `android` door's unavailable tools when they changed, or
+        /// null (`Tools.kt`).
+        #[no_mangle]
+        pub unsafe extern "system" fn Java_dev_exact_canvas_Native_toolsWithdrawn(
+            env: *mut JNIEnv,
+            _class: jclass,
+        ) -> jstring {
+            match with(|h| h.tools_withdrawn()).flatten() {
+                Some(names) => $crate::canvas::field::java(env, &names),
+                None => std::ptr::null_mut(),
+            }
+        }
+
         /// A line for the session's journal (`Exact.journal`).
         #[no_mangle]
         pub unsafe extern "system" fn Java_dev_exact_canvas_Native_journal(

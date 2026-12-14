@@ -148,6 +148,8 @@ pub(in crate::runner) struct Calls {
     /// What the host's build offers of each control, by kind; none: it
     /// offers none.
     placements: Option<Json>,
+    /// What [`Runner::tools_withdrawn_changed`] answered last.
+    withdrawn: Option<Vec<String>>,
 }
 
 impl<D: DataSource> Runner<D> {
@@ -157,6 +159,33 @@ impl<D: DataSource> Runner<D> {
     pub fn press_live(&mut self, id: u64) -> bool {
         self.sample();
         self.live_press(id).is_some()
+    }
+
+    /// The faced tools that `door` offers and whose `available when` reads
+    /// false now, by name: a door that withdraws an unavailable tool reads
+    /// this after a turn (AppFunctions' enabled state, LLP 1133.023 D8).
+    pub fn tools_withdrawn(&self, door: &str) -> Vec<String> {
+        (self.plan.tools.iter())
+            .filter(|t| {
+                let off = t.available.and_then(|d| self.derive_at(d.0 as usize));
+                matches!(off, Some(exact_plan::Value::Bool(false)))
+            })
+            .filter(|t| {
+                let face: Json = serde_json::from_str(self.plan.str(t.face)).unwrap_or_default();
+                (face["doors"].as_array()).is_some_and(|d| d.iter().any(|d| d == door))
+            })
+            .map(|t| self.plan.str(t.name).to_owned())
+            .collect()
+    }
+
+    /// [`Runner::tools_withdrawn`] when it differs from what this asked
+    /// last, which a host asks after each turn; the first ask answers.
+    pub fn tools_withdrawn_changed(&mut self, door: &str) -> Option<Vec<String>> {
+        let now = self.tools_withdrawn(door);
+        (self.calls.withdrawn.as_ref() != Some(&now)).then(|| {
+            self.calls.withdrawn = Some(now.clone());
+            now
+        })
     }
 
     /// The call `id` while it runs uncancelled within its bound.

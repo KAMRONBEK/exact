@@ -222,6 +222,44 @@ fn the_tool_line_is_the_plans_tools_row() {
     }
 }
 
+/// A door that withdraws an unavailable tool (AppFunctions' enabled state)
+/// reads the faced tools it offers whose `available when` is false now.
+#[test]
+fn a_door_reads_its_withdrawn_tools() {
+    let text = APP
+        .replacen("  state size = 1", "  state size = 1\n  state open = true", 1)
+        .replacen(
+            "  action bump",
+            "  tool shut reads \"Shut.\" = close\n    available when open\n  tool webOnly reads \"Web.\" = close\n    available when open\n  action close\n    open = false\n  action bump",
+            1,
+        );
+    let mut plan = contract::compile(&text).unwrap_or_else(|e| panic!("{e:?}"));
+    for (i, doors) in [(2, r#"["android","apple"]"#), (3, r#"["web"]"#)] {
+        plan.set_tool_face(i, &format!(r#"{{"doors":{doors}}}"#));
+    }
+    let mut r = Runner::boot(
+        plan,
+        boxed(Later(Arc::new(AtomicU64::new(0)))),
+        exact_kernel::Kernel::with_monospace(),
+        Default::default(),
+        "/",
+    )
+    .unwrap();
+    assert!(r.tools_withdrawn("android").is_empty());
+    assert_eq!(r.tools_withdrawn_changed("android"), Some(Vec::new()));
+    assert_eq!(r.tools_withdrawn_changed("android"), None);
+    r.act("close", Vec::new()).unwrap();
+    by(&mut r, 0.0);
+    assert_eq!(r.tools_withdrawn("android"), ["shut"]);
+    assert_eq!(
+        r.tools_withdrawn_changed("android"),
+        Some(vec!["shut".to_owned()])
+    );
+    assert_eq!(r.tools_withdrawn_changed("android"), None);
+    assert_eq!(r.tools_withdrawn("web"), ["webOnly"]);
+    assert!(r.tools_withdrawn("apple").contains(&"shut".to_owned()));
+}
+
 /// D7: the call's commit, the `add` it sends and the `counter` re-ask its
 /// refresh makes are its own; it ends when they have landed, with what
 /// `returns` reads then.
