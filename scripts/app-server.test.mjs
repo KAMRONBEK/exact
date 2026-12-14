@@ -294,6 +294,13 @@ test('the app\'s server: its entry, the URL app.ts calls, and why it cannot be r
 
 // A real child records its arguments and environment. The port lock, HTTP readiness and process listing are stubbed,
 // in a separate process so Bun's module mock cannot replace the lock for other tests.
+/** A case that drives the POSIX supervisor's own mechanism: a process group and its keeper (`pgrep`, a negative pid,
+ * `lsof`), a signal a server handles or dies of (SIGTERM, exit 128 + n), or a stand-in for `process.kill` on the group.
+ * Windows has none of them: its supervisor keeps the server in a job, ended in one call, and a killed process exits 1.
+ * Its counterparts are the `Windows …` cases below, over a substituted job table, and `processes.test.mjs`'s
+ * Windows cases, over real jobs. */
+const posixOnly = test.skipIf(process.platform === 'win32');
+
 function stubServerRun(body) {
   const dir = mkdtempSync(resolve(tmpdir(), 'exact-server-command-'));
   const script = `
@@ -325,27 +332,43 @@ function stubServerRun(body) {
     });
     const children = [], spawn = Bun.spawn, groups = new Map();
     const processes = await import('node:child_process'), spawnSyncReal = processes.spawnSync;
-    // Each handle is the server's supervisor; its child, the keeper, has the pid that is the server's group's id.
-    const keeperOf = (child) => Number(spawnSyncReal('pgrep', ['-P', String(child.pid)], { encoding: 'utf8' }).stdout.trim().split('\\n')[0]) || null;
+    // Each handle is the server's supervisor; its child, the keeper, has the pid that is the server's group's id. On
+    // Windows the supervisor keeps the server itself, in the job its launch token names (processes.mjs \`jobName\`).
+    const windows = process.platform === 'win32', jobOf = new Map(), real = await import(resolve(scripts, 'processes.mjs'));
+    const keeperOf = (child) => windows ? child.pid : Number(spawnSyncReal('pgrep', ['-P', String(child.pid)], { encoding: 'utf8' }).stdout.trim().split('\\n')[0]) || null;
+    // The job's processes but the supervisor and the console hosts Windows starts in it, the server first.
+    const jobPids = (child) => {
+      const job = jobOf.get(child);
+      if (!job) return [];
+      const { dlopen } = import.meta.require('bun:ffi');
+      const k = dlopen('kernel32.dll', { QueryInformationJobObject: { args: ['u64', 'i32', 'ptr', 'u32', 'ptr'], returns: 'i32' } }).symbols;
+      const list = new Uint8Array(8 + 8 * 64);
+      if (!k.QueryInformationJobObject(job, 3, list, list.length, null)) return [];
+      const view = new DataView(list.buffer);
+      const pids = Array.from({ length: view.getUint32(4, true) }, (_, i) => Number(view.getBigUint64(8 + 8 * i, true))).filter((pid) => pid !== child.pid);
+      const hosts = spawnSyncReal('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', \`Get-CimInstance Win32_Process | Where-Object { @(\${pids.join(',') || 0}) -contains $_.ProcessId -and $_.Name -eq 'conhost.exe' } | ForEach-Object { $_.ProcessId }\`], { encoding: 'utf8' }).stdout.split(/\\s+/).filter(Boolean).map(Number);
+      return pids.filter((pid) => !hosts.includes(pid));
+    };
     const groupOf = (child) => { if (!groups.get(child)) groups.set(child, keeperOf(child)); return groups.get(child); };
     spyOn(Bun, 'spawn').mockImplementation((...args) => {
       const child = spawn(...args);
       if (args[0][2] !== 'supervise') return child;
       children.push(child);
+      if (windows) (async () => { while (!jobOf.get(child) && child.exitCode === null && child.signalCode === null) { jobOf.set(child, real.openJob(real.jobName(args[0][5]))); await Bun.sleep(5); } })();
       (async () => { while (!groups.get(child) && child.exitCode === null && child.signalCode === null) { groups.set(child, keeperOf(child)); await Bun.sleep(5); } })();
       return child;
     });
     mock.module('node:child_process', () => ({ ...processes, spawnSync: (command, args, options) => command === 'ps' && args.includes('command=') && children.some((child) => child.pid === Number(args.at(-1)))
       ? { stdout: 'bun server.ts' } : spawnSyncReal(command, args, options) }));
     const { appServer, startServer, withAppServer, driveServer } = await import(resolve(scripts, 'verify.mjs'));
-    const groupAlive = (child) => { try { process.kill(-groupOf(child), 0); return true; } catch (e) { return e.code !== 'ESRCH'; } };
-    const serverPid = (child = children.at(-1)) => Number(spawnSyncReal('pgrep', ['-g', String(groupOf(child))], { encoding: 'utf8' }).stdout.trim().split('\\n')[0]);
+    const groupAlive = (child) => { if (windows) return !!jobOf.get(child) && real.jobActive(jobOf.get(child)) > 0; try { process.kill(-groupOf(child), 0); return true; } catch (e) { return e.code !== 'ESRCH'; } };
+    const serverPid = (child = children.at(-1)) => windows ? jobPids(child)[0] : Number(spawnSyncReal('pgrep', ['-g', String(groupOf(child))], { encoding: 'utf8' }).stdout.trim().split('\\n')[0]);
     // Ended: a killed process the supervisor held is a zombie until its new parent reaps it, after the supervisor exits.
     const ended = async (pid) => { for (let i = 0; i < 100; i++) { try { process.kill(pid, 0); } catch (e) { if (e.code === 'ESRCH') return true; } await Bun.sleep(20); } return false; };
     const crash = async (running, signal) => { process.kill(serverPid(), signal); while (running.exited() == null) await Bun.sleep(10); };
     process.env.DB = resolve(dir, 'inherited.db');
     try { ${body} }
-    finally { for (const child of children) { for (const pid of [-groupOf(child), groupOf(child), child.pid]) try { if (pid) process.kill(pid, 'SIGKILL'); } catch {} await child.exited; } }
+    finally { for (const child of children) { if (windows) { const job = jobOf.get(child); if (job) { try { real.endJob(job); } catch {} real.closeJob(job); } } else for (const pid of [-groupOf(child), groupOf(child), child.pid]) try { if (pid) process.kill(pid, 'SIGKILL'); } catch {} await child.exited; } }
     writeFileSync(resolve(dir, 'completed'), 'yes');
   `;
   try {
@@ -612,7 +635,7 @@ test('an agent drive passes server arguments without DB or a scratch database', 
 });
 
 // A drive's server has no owner process to stop its supervisor.
-test('a drive server\'s supervisor ends once the server and its group have', () => {
+posixOnly('a drive server\'s supervisor ends once the server and its group have', () => {
   stubServerRun(`
     const running = await driveServer(dir, 'one', () => {});
     process.kill(serverPid(), 'SIGKILL');
@@ -622,7 +645,7 @@ test('a drive server\'s supervisor ends once the server and its group have', () 
   `);
 });
 
-test('fixture drives isolate checkouts, refuse foreign servers and clean overlapping ports', async () => {
+posixOnly('fixture drives isolate checkouts, refuse foreign servers and clean overlapping ports', async () => {
   const parent = mkdtempSync(resolve(tmpdir(), 'exact-fixture-checkouts-')), running = [], fixturePids = new Map();
   const { backendOriginSelection } = await import('../js/bake/src/typescript.mjs');
   const env = { ...process.env }; delete env.PORT; delete env.EXACT_BACKEND_ORIGIN;
@@ -754,7 +777,7 @@ test('stopping a memory server leaves verify’s report directory available afte
 
 
 // Delay delivery of SIGKILL to a real descendant so the cleanup race is deterministic.
-test('shutdown waits for a delayed descendant before clearing storage or launching again', () => {
+posixOnly('shutdown waits for a delayed descendant before clearing storage or launching again', () => {
   stubServerRun(`
     delete manifest.server; save();
     writeFileSync(resolve(dir, 'worker.ts'), "import { writeFileSync } from 'node:fs';\\nprocess.on('SIGTERM', () => {});\\nwriteFileSync(process.env.DB, 'held');\\nwriteFileSync('ready.json', '{}');\\nsetInterval(() => {}, 1000);\\n");
@@ -831,7 +854,7 @@ test.each(['127.0.0.1', '::1'])('shutdown keeps storage and ownership until the 
   `);
 });
 
-test('a shutdown that cannot finish refuses cleanup and can be retried', () => {
+posixOnly('a shutdown that cannot finish refuses cleanup and can be retried', () => {
   stubServerRun(`
     delete manifest.server; save();
     writeFileSync(resolve(dir, 'server.ts'), "import { writeFileSync } from 'node:fs'; process.on('SIGTERM', () => {}); writeFileSync(process.env.DB, 'held');\\n" + serving);
@@ -853,7 +876,7 @@ test('a shutdown that cannot finish refuses cleanup and can be retried', () => {
   `);
 }, 30000);
 
-test('failed initial startup retains the port turn when shutdown also fails', () => {
+posixOnly('failed initial startup retains the port turn when shutdown also fails', () => {
   stubServerRun(`
     delete manifest.server; save();
     // It never answers, and its group outlives SIGKILL.
@@ -884,7 +907,7 @@ test('shutdown probes only the managed address when another address holds the sa
   `);
 });
 
-test('a signal exit fails the current test and is reported by exited', () => {
+posixOnly('a signal exit fails the current test and is reported by exited', () => {
   stubServerRun(`
     const running = await startServer(dir, appServer(dir), 'test');
     await crash(running, 'SIGTERM');
@@ -898,7 +921,7 @@ test('a signal exit fails the current test and is reported by exited', () => {
   `);
 });
 
-test('a signal exit during startup reports death without waiting for the readiness deadline', () => {
+posixOnly('a signal exit during startup reports death without waiting for the readiness deadline', () => {
   stubServerRun(`
     writeFileSync(resolve(dir, 'server.ts'), 'process.kill(process.pid, "SIGTERM");');
     const started = Date.now();
@@ -1041,7 +1064,7 @@ test('Windows shutdown that a job member outlives keeps the database, owner and 
   `);
 });
 
-test('shutdown stops a worker the server forks while handling SIGTERM, after the server exits', () => {
+posixOnly('shutdown stops a worker the server forks while handling SIGTERM, after the server exits', () => {
   stubServerRun(`
     delete manifest.server; save();
     writeFileSync(resolve(dir, 'worker.ts'), "import { writeFileSync } from 'node:fs'; process.on('SIGTERM', () => {}); writeFileSync(process.env.DB, 'worker'); setInterval(() => {}, 1000);\\n");
@@ -1059,7 +1082,7 @@ test('shutdown stops a worker the server forks while handling SIGTERM, after the
   `);
 }, 30_000);
 
-test('a server group outlives its exited leader under its supervisor, and is refused without one', () => {
+posixOnly('a server group outlives its exited leader under its supervisor, and is refused without one', () => {
   stubServerRun(`
     delete manifest.server; save();
     // The launcher exits once its worker answers, leaving the worker in its group.
@@ -1096,7 +1119,7 @@ test('a server group outlives its exited leader under its supervisor, and is ref
   `);
 }, 30_000);
 
-test('shutdown stops a launcher that respawns its worker, and the worker of a parent that exited at once', () => {
+posixOnly('shutdown stops a launcher that respawns its worker, and the worker of a parent that exited at once', () => {
   stubServerRun(`
     delete manifest.server; save();
     const keep = "process.on('SIGTERM', () => {}); setInterval(() => {}, 1000);";
@@ -1164,7 +1187,7 @@ const ownerProcess = `
     const worker = () => Number(readFileSync(resolve(dir, 'worker.pid'), 'utf8'));
 `;
 
-test('a test server ends when its owner\'s whole process group is killed, and the next run starts clean', () => {
+posixOnly('a test server ends when its owner\'s whole process group is killed, and the next run starts clean', () => {
   stubServerRun(ownerProcess + `
     delete manifest.server; save();
     writeFileSync(resolve(dir, 'server.ts'), "const db = process.env.DB;\\nBun.spawn([process.execPath, 'worker.ts'], { stdio: ['ignore', 'ignore', 'inherit'] });\\n" + serving);
@@ -1182,7 +1205,7 @@ test('a test server ends when its owner\'s whole process group is killed, and th
 }, 30_000);
 
 // Unrecorded only on Linux: on macOS the keeper holds nothing outside the group, so no record is asked for.
-test.each(process.platform === 'linux' ? ['recorded', 'unrecorded'] : ['recorded'])('a drive\'s server outlives its drive\'s killed process group; the next drive stops it, its end %s', (record) => {
+posixOnly.each(process.platform === 'linux' ? ['recorded', 'unrecorded'] : ['recorded'])('a drive\'s server outlives its drive\'s killed process group; the next drive stops it, its end %s', (record) => {
   stubServerRun(ownerProcess + `
     // The listener lets the next drive prove the server is this checkout's (lsof, the group, the keeper's cwd).
     writeFileSync(resolve(dir, 'server.ts'), "Bun.serve({ hostname: '127.0.0.1', port: Number(process.env.PORT), fetch: () => new Response('ok') });\\nBun.spawn([process.execPath, 'worker.ts'], { stdio: ['ignore', 'ignore', 'inherit'] });\\n" + serving);
@@ -1225,7 +1248,7 @@ test('an agent drive retains its server record until its address is free', () =>
 });
 
 
-test('unexpected server exits survive later healthy restarts and intentional stops', () => {
+posixOnly('unexpected server exits survive later healthy restarts and intentional stops', () => {
   stubServerRun(`
     const running = await startServer(dir, appServer(dir), 'verify');
     try {
@@ -1245,7 +1268,7 @@ test('unexpected server exits survive later healthy restarts and intentional sto
   `);
 });
 
-test('withAppServer fails after a crash even when its replacement passes', () => {
+posixOnly('withAppServer fails after a crash even when its replacement passes', () => {
   stubServerRun(`
     let running;
     const code = await withAppServer(dir, async (server) => {
@@ -1265,7 +1288,7 @@ test('withAppServer fails after a crash even when its replacement passes', () =>
 
 // The public command, compiler, runner and HTTP server run. A beforeTest wrapper triggers the crash;
 // host I/O and evidence writes are substituted.
-test('agent --test reports a crash between passing tests on a replacement server', () => {
+posixOnly('agent --test reports a crash between passing tests on a replacement server', () => {
   const dir = mkdtempSync(resolve(tmpdir(), 'exact-agent-server-crash-')), script = resolve(dir, 'stub.mjs');
   const probe = Bun.serve({hostname:'127.0.0.1',port:0,fetch:()=>new Response('reserved')});
   const port = probe.port; probe.stop(true);
@@ -1315,7 +1338,7 @@ test('agent --test reports a crash between passing tests on a replacement server
 }, 30_000);
 
 
-test.each(['SIGTERM', 'exit'])('a throwing server cleanup cannot interrupt %s', (event) => {
+posixOnly.each(['SIGTERM', 'exit'])('a throwing server cleanup cannot interrupt %s', (event) => {
   const dir = mkdtempSync(resolve(tmpdir(), 'exact-server-signal-'));
   try {
     const script = resolve(dir, 'test.mjs');
@@ -1335,7 +1358,7 @@ test.each(['SIGTERM', 'exit'])('a throwing server cleanup cannot interrupt %s', 
   } finally {rmSync(dir,{recursive:true,force:true});}
 });
 
-test('driveServer stop preserves concurrent leases, kills unrecorded servers on write failure, and fails closed on starting lock errors', () => {
+posixOnly('driveServer stop preserves concurrent leases, kills unrecorded servers on write failure, and fails closed on starting lock errors', () => {
   stubServerRun(`
     delete manifest.server; save();
     writeFileSync(resolve(dir, 'server.ts'), "import { writeFileSync } from 'node:fs';\\nprocess.on('SIGTERM', () => {});\\nwriteFileSync(process.env.DB, 'db');\\n" + serving);
@@ -1388,7 +1411,7 @@ test('driveServer stop preserves concurrent leases, kills unrecorded servers on 
   `);
 }, 30_000);
 
-test('parallel server runs on distinct ports isolate their runDir, db, and owner files (LLP 1156.008.000 D9.3)', async () => {
+posixOnly('parallel server runs on distinct ports isolate their runDir, db, and owner files (LLP 1156.008.000 D9.3)', async () => {
   const { startServer, heldLine } = await import('./app-server.mjs');
   const dir = mkdtempSync(resolve(tmpdir(), 'exact-server-ports-'));
   const probe = () => { const s = Bun.serve({ port: 0, fetch: () => new Response('') }); const p = s.port; s.stop(true); return p; };
