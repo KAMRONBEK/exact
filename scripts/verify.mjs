@@ -376,12 +376,6 @@ export async function reloadEnd(s, t, persisted = []) {
 async function checkHere(s, { screen, sizes = [null], shot, state, ax = true }) {
   const [{ checkOp }, { axHere }] = await Promise.all([import('./agent-check.mjs'), import('./verify-ax.mjs')]);
   const failed = Object.entries(state?.failed ?? {}).map(([name, why]) => `  failed   resource ${name}: ${why}; the screen shows its placeholder or last value`);
-  // The Windows host has no `check` observation yet: the screen's capture alone, `unchecked`, its failed resources still said.
-  if (s.host === 'windows') {
-    const vp = (await s.layout().catch(() => null))?.viewport ?? {}, kept = shot?.(vp, 'light');
-    if (kept) await s.screenshot(kept);
-    return [{ screen, size: [vp.w, vp.h], scheme: 'light', unchecked: true, ...(kept ? { shot: kept } : {}), findings: [], accepted: [], lines: failed, hidden: 0, advice: [] }];
-  }
   const read = ax ? await axHere(s, screen, ACCEPT) : null;
   const runs = [];
   for (const size of sizes) {
@@ -523,7 +517,7 @@ export async function largestText(s, screen, { baseline = null, manifest, record
       for (const a of obs.advice ?? []) if (a.kind === 'menu') omit(a.id);
       const before = found.size;
       const compared = { ...obs, items: (obs.items ?? []).filter(it => !projected.has(it.id) && !projected.has(it.of)) };
-      for (const f of judge(compared, null, { host: web ? 'web' : android ? 'android' : 'ios' })) {
+      for (const f of judge(compared, null, { host: web ? 'web' : android ? 'android' : s.host === 'windows' ? 'windows' : 'ios' })) {
         const key = `${f.kind} ${f.id} ${f.detail?.axis ?? ''}`;
         if (LARGE_KINDS.has(f.kind) && !accepts(ACCEPT, f, nodes) && !found.has(key)) found.set(key, f);
       }
@@ -953,8 +947,7 @@ export function report({ host, built, compiler = [], server, tested, checks, ax 
     broken++;
     out.push(`check ${e.label ?? `${screenOf(e)} · ${schemeOf(e)}`}: ${e.error ? `could not drive: ${firstLine(e.error)}` : `incomplete: ${firstLine(e.incomplete)}`}`);
   }
-  const runs = checks.filter((c) => !c.error && !c.incomplete && !c.unchecked);
-  for (const l of new Set(checks.filter((c) => c.unchecked).flatMap((c) => c.lines))) { out.push(l); findings++; counted('failed resource'); }
+  const runs = checks.filter((c) => !c.error && !c.incomplete);
   if (runs.length) {
     const shown = distinctFindings(runs), count = shown.length + Math.max(0, ...runs.map((r) => r.hidden));
     const kept = runs.some((r) => r.asked && r.asked !== r.scheme) ? '; the app keeps its own scheme' : '';
