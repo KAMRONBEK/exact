@@ -125,6 +125,11 @@ impl WeakPicture {
 pub(super) const IMAGE_TINT: u32 = 47;
 /// The next image's CSS sampling mode, in schema vocabulary order.
 pub(super) const IMAGE_RENDERING: u32 = 49;
+/// The next image's CSS `mix-blend-mode`, in schema vocabulary order. The
+/// reader composites it with `Paint.setBlendMode` onto what is drawn below it
+/// in the same layer, so a blend reaches past its SVG as on the web (LLP
+/// 1055.000 D19), and an opacity group or `isolation` keeps it inside.
+pub(super) const IMAGE_BLEND: u32 = 56;
 
 impl Recorder {
     pub(super) fn image_style(
@@ -137,6 +142,9 @@ impl Recorder {
         }
         if rendering != exact_kernel::ImageRendering::Auto {
             self.ops.extend([IMAGE_RENDERING, rendering as u32]);
+        }
+        if self.blend != 0 {
+            self.ops.extend([IMAGE_BLEND, u32::from(self.blend)]);
         }
     }
 

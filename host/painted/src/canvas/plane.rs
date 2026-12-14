@@ -81,8 +81,65 @@ mod tests {
         FINISHED.with(|f| f.borrow_mut().take()).unwrap()
     }
 
+    /// Each picture the stream blends (`IMAGE_BLEND` before it), in order:
+    /// its mode, its pixels and where it is drawn, rows entered.
+    fn blended(ops: &[u32]) -> Vec<(u32, Arc<Pixmap>, [f32; 4])> {
+        let mut pictures = HashMap::new();
+        let (mut at, mut mode, mut out) = (0, None, Vec::new());
+        while at < ops.len() {
+            match ops[at] {
+                ROW_BEGIN => {
+                    at += 6;
+                    continue;
+                }
+                IMAGE_DEF => {
+                    if let Some(Picture::Canvas(p)) = with_pending(|p| p.remove(&ops[at + 1])) {
+                        pictures.insert(ops[at + 1], p);
+                    }
+                }
+                picture::IMAGE_BLEND => mode = Some(ops[at + 1]),
+                IMAGE | IMAGE_RRECT => {
+                    if let Some(mode) = mode.take() {
+                        let dst = std::array::from_fn(|i| f32::from_bits(ops[at + 2 + i]));
+                        out.push((mode, pictures[&ops[at + 1]].clone(), dst));
+                    }
+                }
+                _ => {}
+            }
+            at = stream::end(ops, at).unwrap();
+        }
+        out
+    }
+
+    /// The pixel of `picture`, drawn at `dst` at scale 1, under page point `(x, y)`.
+    fn under(picture: &Pixmap, dst: [f32; 4], (x, y): (f32, f32)) -> [u8; 4] {
+        let (px, py) = ((x - dst[0]) as u32, (y - dst[1]) as u32);
+        let c = picture.pixel(px, py).expect("inside the picture");
+        [c.red(), c.green(), c.blue(), c.alpha()]
+    }
+
+    /// The colours of the stream's filled paths, rows entered.
+    fn fills(ops: &[u32]) -> Vec<u32> {
+        let (mut at, mut colors) = (0, Vec::new());
+        while at < ops.len() {
+            if ops[at] == ROW_BEGIN {
+                at += 6;
+                continue;
+            }
+            if matches!(ops[at], PATH | RRECT) {
+                colors.push(ops[at + 1]);
+            }
+            at = stream::end(ops, at).unwrap();
+        }
+        colors
+    }
+
+    const PINK: [u8; 4] = [253, 47, 124, 255];
+
+    /// A blended element's island is cut to the window, so one far larger
+    /// than it is still drawn and blended.
     #[test]
-    fn svg_blend_area_limit_falls_back_before_allocating() {
+    fn a_huge_blended_element_is_cut_to_the_window() {
         let ops = record_at_scale(
             r##"component App
   view
@@ -93,19 +150,14 @@ mod tests {
             (200., 200.),
             3.,
         );
-        let mut at = 0;
-        let mut colors = Vec::new();
-        while at < ops.len() {
-            assert_ne!(
-                ops[at], IMAGE_DEF,
-                "the 144-million-pixel island is refused"
-            );
-            if ops[at] == PATH {
-                colors.push(ops[at + 1]);
-            }
-            at = stream::end(&ops, at).unwrap();
-        }
-        assert_eq!(colors, [0xff34f1ec, 0xfffd2f7c]);
+        assert_eq!(fills(&ops), [0xff34f1ec], "the backdrop is drawn as itself");
+        let blended = blended(&ops);
+        assert_eq!(blended.len(), 1);
+        let (mode, picture, dst) = &blended[0];
+        assert_eq!(*mode, 1, "multiply");
+        assert!(picture.width() <= 600 && picture.height() <= 600);
+        assert_eq!(dst[..2], [0., 0.]);
+        assert_eq!(&picture.data()[..4], &PINK);
     }
 
     #[test]
@@ -118,32 +170,16 @@ mod tests {
 "##,
             (80., 80.),
         );
-        let mut at = 0;
-        let mut picture = None;
-        let mut destination = None;
-        while at < ops.len() {
-            if ops[at] == IMAGE_DEF {
-                picture = with_pending(|p| p.remove(&ops[at + 1]));
-            }
-            if matches!(ops[at], IMAGE | IMAGE_RRECT) {
-                destination = Some(
-                    ops[at + 2..at + 6]
-                        .iter()
-                        .map(|v| f32::from_bits(*v))
-                        .collect::<Vec<_>>(),
-                );
-            }
-            at = stream::end(&ops, at).unwrap();
-        }
-        let p = picture.unwrap();
-        let d = destination.unwrap();
-        for (x, y) in [(-2., 10.), (10., -2.), (42., 30.), (30., 42.)] {
+        let blended = blended(&ops);
+        assert_eq!(blended.len(), 1);
+        let (_, p, d) = &blended[0];
+        // The caps reach past the SVG's box; those inside the window are drawn.
+        for at in [(42., 30.), (30., 42.)] {
             assert!(
-                x >= d[0] && y >= d[1] && x < d[0] + d[2] && y < d[1] + d[3],
+                at.0 < d[0] + d[2] && at.1 < d[1] + d[3],
                 "cap outside bitmap: {d:?}"
             );
-            let i = (((y - d[1]) as usize) * p.width() as usize + (x - d[0]) as usize) * 4;
-            assert_eq!(&p.as_ref()[i..i + 4], &[253, 47, 124, 255]);
+            assert_eq!(under(p, *d, at), PINK);
         }
     }
 
@@ -172,41 +208,36 @@ component App
         )
         .unwrap();
         assert!(error.is_none(), "{error:?}");
+        // The element alone, premultiplied, at its source's opacity.
         for (time, expected) in [
-            (0., [52, 44, 115, 255]),
-            (250., [52, 84, 139, 255]),
-            (500., [52, 123, 163, 255]),
+            (0., PINK),
+            (250., [202, 38, 99, 204]),
+            (500., [152, 28, 74, 153]),
         ] {
             p.tick(time);
             p.frame();
             let ops = FINISHED.with(|f| f.borrow_mut().take()).unwrap();
-            let mut at = 0;
-            let mut found = false;
-            while at < ops.len() {
-                if ops[at] == ROW_BEGIN {
-                    at += 6;
-                    continue;
-                }
-                if ops[at] == IMAGE_DEF {
-                    let image = with_pending(|p| p.remove(&ops[at + 1])).unwrap();
-                    let i = (50 * image.width() as usize + 50) * 4;
-                    for (actual, expected) in image.as_ref()[i..i + 4].iter().zip(expected) {
-                        assert!(
-                            actual.abs_diff(expected) <= 2,
-                            "{time}: {:?}",
-                            &image.as_ref()[i..i + 4]
-                        );
-                    }
-                    found = true;
-                }
-                at = stream::end(&ops, at).unwrap();
+            let blended = blended(&ops);
+            assert_eq!(
+                blended.len(),
+                1,
+                "consumer's retained row needs new pixels at {time}"
+            );
+            let (_, picture, _) = &blended[0];
+            let c = picture.pixel(50, 50).unwrap();
+            for (actual, expected) in [c.red(), c.green(), c.blue(), c.alpha()]
+                .iter()
+                .zip(expected)
+            {
+                assert!(actual.abs_diff(expected) <= 2, "{time}: {c:?}");
             }
-            assert!(found, "consumer's retained row needs new pixels at {time}");
         }
     }
 
+    /// The backdrop is drawn as itself and the stroke as a picture the
+    /// reader multiplies onto it: composited so, the SVG is Chrome's.
     #[test]
-    fn svg_multiply_overprint_records_its_backdrop_in_one_picture() {
+    fn svg_multiply_overprint_blends_its_stroke_onto_the_drawn_backdrop() {
         let ops = record(
             r##"component App
   view
@@ -217,30 +248,39 @@ component App
 "##,
             (200., 120.),
         );
-        let mut at = 0;
-        let mut pictures = Vec::new();
-        while at < ops.len() {
-            if ops[at] == IMAGE_DEF {
-                pictures.push(with_pending(|p| p.remove(&ops[at + 1])).unwrap());
-            }
-            at = stream::end(&ops, at).unwrap();
-        }
-        assert_eq!(pictures.len(), 1);
-        let picture = &pictures[0];
-        let at = (48 * picture.width() as usize + 60) * 4;
-        assert_eq!(&picture.as_ref()[at..at + 4], &[52, 44, 115, 255]);
+        assert_eq!(fills(&ops), [0xfff6f2e9, 0xff34f1ec]);
+        let blended = blended(&ops);
+        assert_eq!(blended.len(), 1);
+        let (mode, picture, dst) = &blended[0];
+        assert_eq!(*mode, 1);
+        let mut page = Pixmap::new(200, 120).unwrap();
+        page.fill(tiny_skia::Color::from_rgba8(0xf6, 0xf2, 0xe9, 255));
+        let mut teal = tiny_skia::Paint::default();
+        teal.set_color_rgba8(0x34, 0xf1, 0xec, 255);
+        let strip = tiny_skia::Rect::from_xywh(20., 40., 160., 16.).unwrap();
+        page.fill_rect(strip, &teal, Transform::identity(), None);
+        let multiply = tiny_skia::PixmapPaint {
+            blend_mode: tiny_skia::BlendMode::Multiply,
+            ..Default::default()
+        };
+        let (x, y) = (dst[0] as i32, dst[1] as i32);
+        page.draw_pixmap(
+            x,
+            y,
+            picture.as_ref().as_ref(),
+            &multiply,
+            Transform::identity(),
+            None,
+        );
+        assert_eq!(
+            page.pixel(60, 48).map(|c| [c.red(), c.green(), c.blue()]),
+            Some([52, 44, 115])
+        );
         let web = Pixmap::decode_png(include_bytes!(
             "../../../apple/tests/ExactKitTests/ColorFixtures/svg-overprint.png"
         ))
         .unwrap();
-        assert_eq!(
-            (picture.width(), picture.height()),
-            (web.width(), web.height())
-        );
-        let worst = picture
-            .as_ref()
-            .iter()
-            .zip(web.data())
+        let worst = (page.data().iter().zip(web.data()))
             .map(|(a, b)| a.abs_diff(*b))
             .max()
             .unwrap();
@@ -248,7 +288,7 @@ component App
     }
 
     #[test]
-    fn svg_overprint_with_text_and_clipped_large_paths_records_one_picture() {
+    fn svg_overprint_with_text_and_clipped_large_paths_blends_one_picture() {
         for artwork in [
             r##"rect x=20 y=40 width=160 height=16 fill="#34f1ec"
       path d="M60 0 V120" fill="none" stroke="#fd2f7c" stroke-width=16 mix-blend-mode="multiply"
@@ -276,39 +316,15 @@ component App
                 ),
                 (200., 120.),
             );
-            let mut at = 0;
-            let mut pictures = Vec::new();
-            let mut destination = None;
-            while at < ops.len() {
-                if ops[at] == IMAGE_DEF {
-                    pictures.push(with_pending(|p| p.remove(&ops[at + 1])).unwrap());
-                }
-                if matches!(ops[at], IMAGE | IMAGE_RRECT) {
-                    destination = Some(
-                        ops[at + 2..at + 6]
-                            .iter()
-                            .map(|v| f32::from_bits(*v))
-                            .collect::<Vec<_>>(),
-                    );
-                }
-                at = stream::end(&ops, at).unwrap();
-            }
-            assert_eq!(pictures.len(), 1, "{artwork}");
-            let picture = &pictures[0];
-            let destination = destination.unwrap();
-            let x = (60. - destination[0]) as usize;
-            let y = (48. - destination[1]) as usize;
-            let pixel = (y * picture.width() as usize + x) * 4;
-            assert_eq!(&picture.as_ref()[pixel..pixel + 4], &[52, 44, 115, 255]);
+            let blended = blended(&ops);
+            assert_eq!(blended.len(), 1, "{artwork}");
+            let (mode, picture, dst) = &blended[0];
+            assert_eq!(*mode, 1);
+            assert_eq!(under(picture, *dst, (60., 48.)), PINK, "{artwork}");
             if artwork.contains("text") {
-                assert!(
-                    picture
-                        .as_ref()
-                        .as_chunks::<4>()
-                        .0
-                        .contains(&[17, 17, 17, 255]),
-                    "the label is painted too"
-                );
+                assert!(tags(&ops).contains(&GLYPHS), "the label is drawn as text");
+            } else {
+                assert!(dst[1] >= 39. && dst[3] <= 18., "cut to the clip: {dst:?}");
             }
         }
     }
@@ -347,23 +363,16 @@ component App
                     continue;
                 }
                 ROW_END => row = None,
-                IMAGE_DEF => {
-                    let picture = with_pending(|p| p.remove(&first[at + 1])).unwrap();
-                    assert!(
-                        picture
-                            .as_ref()
-                            .as_chunks::<4>()
-                            .0
-                            .contains(&[52, 44, 115, 255]),
-                        "the retained picture contains the crossing 700 points below the window"
-                    );
-                    ink_row = row;
-                }
+                picture::IMAGE_BLEND => ink_row = row,
                 _ => (),
             }
             at = stream::end(&first, at).unwrap();
         }
-        let ink_row = ink_row.expect("the SVG was recorded inside a retained row");
+        let blended = blended(&first);
+        assert_eq!(blended.len(), 1);
+        // Recorded in the row's own coordinates, 700 points below the window.
+        assert!(blended[0].1.data().as_chunks::<4>().0.contains(&PINK));
+        let ink_row = ink_row.expect("the blended element was recorded inside a retained row");
         let key = p.host().kernel().find_by_test_id("scroll")[0];
         let scroll = p.host().kernel().node_by_key(key).unwrap().id;
         assert_eq!(p.scroll_to(scroll, (0., 700.)), Some((0., 700.)));
@@ -384,43 +393,10 @@ component App
         assert!(reused, "scrolling reveals the already recorded SVG row");
     }
 
+    /// A blended element wider than the largest island the painter makes is
+    /// drawn smaller and stretched over the window, still blended.
     #[test]
-    fn svg_blend_keeps_a_wide_masked_backdrop() {
-        let ops = record(
-            r##"component App
-  view
-    svg width=200 height=100 overflow="visible"
-      defs
-        mask id="wide" maskUnits="userSpaceOnUse" x=0 y=0 width=5000 height=100
-          rect width=5000 height=100 fill="white"
-      rect width=5000 height=100 fill="#34f1ec" mask="url(#wide)"
-      rect x=40 width=40 height=100 fill="#fd2f7c" mix-blend-mode="multiply"
-"##,
-            (200., 100.),
-        );
-        let mut at = 0;
-        let mut pictures = Vec::new();
-        while at < ops.len() {
-            if ops[at] == IMAGE_DEF {
-                pictures.push(with_pending(|p| p.remove(&ops[at + 1])).unwrap());
-            }
-            at = stream::end(&ops, at).unwrap();
-        }
-        assert_eq!(pictures.len(), 1);
-        let picture = &pictures[0];
-        assert_eq!((picture.width(), picture.height()), (5000, 100));
-        for (x, expected) in [
-            (20, [52, 241, 236, 255]),
-            (60, [52, 44, 115, 255]),
-            (4990, [52, 241, 236, 255]),
-        ] {
-            let pixel = (50 * picture.width() as usize + x) * 4;
-            assert_eq!(&picture.as_ref()[pixel..pixel + 4], &expected);
-        }
-    }
-
-    #[test]
-    fn svg_blend_allocation_failure_keeps_every_shape() {
+    fn a_blended_element_past_the_largest_island_still_blends() {
         let ops = record(
             r##"component App
   view
@@ -430,20 +406,12 @@ component App
 "##,
             (crate::raster::MAX_FRAME_SIDE as f32 + 1., 100.),
         );
-        let mut colors = Vec::new();
-        let mut at = 0;
-        while at < ops.len() {
-            if ops[at] == PATH {
-                colors.push(ops[at + 1]);
-            }
-            assert_ne!(ops[at], IMAGE_DEF);
-            at = stream::end(&ops, at).unwrap();
-        }
-        assert_eq!(
-            colors,
-            [0xff34f1ec, 0xfffd2f7c],
-            "both shapes draw unblended"
-        );
+        assert_eq!(fills(&ops), [0xff34f1ec]);
+        let blended = blended(&ops);
+        assert_eq!(blended.len(), 1);
+        let (_, picture, dst) = &blended[0];
+        assert!(picture.width() <= crate::raster::MAX_FRAME_SIDE);
+        assert!(dst[2] > crate::raster::MAX_FRAME_SIDE as f32, "{dst:?}");
     }
 
     #[test]
@@ -458,32 +426,11 @@ component App
 "##,
             (40., 300.),
         );
-        let mut at = 0;
-        let mut found = false;
-        let mut destination = None;
-        while at < ops.len() {
-            if ops[at] == IMAGE_DEF {
-                let picture = with_pending(|p| p.remove(&ops[at + 1])).unwrap();
-                assert_eq!((picture.width(), picture.height()), (40, 40));
-                assert!(picture
-                    .as_ref()
-                    .as_chunks::<4>()
-                    .0
-                    .contains(&[52, 44, 115, 255]));
-                found = true;
-            }
-            if matches!(ops[at], IMAGE | IMAGE_RRECT) {
-                destination = Some(
-                    ops[at + 2..at + 6]
-                        .iter()
-                        .map(|v| f32::from_bits(*v))
-                        .collect::<Vec<_>>(),
-                );
-            }
-            at = stream::end(&ops, at).unwrap();
-        }
-        assert!(found);
-        assert_eq!(destination, Some(vec![0., 200., 40., 40.]));
+        let blended = blended(&ops);
+        assert_eq!(blended.len(), 1);
+        let (_, picture, dst) = &blended[0];
+        assert!((199.0..=200.).contains(&dst[1]), "{dst:?}");
+        assert_eq!(under(picture, *dst, (10., 220.)), PINK);
     }
 
     #[test]
@@ -500,22 +447,10 @@ component App
 "##,
             (80., 80.),
         );
-        let mut at = 0;
-        let mut pictures = Vec::new();
-        while at < ops.len() {
-            if ops[at] == IMAGE_DEF {
-                pictures.push(with_pending(|p| p.remove(&ops[at + 1])).unwrap());
-            }
-            at = stream::end(&ops, at).unwrap();
-        }
-        assert_eq!(
-            pictures.len(),
-            1,
-            "the marker and backdrop share one picture"
-        );
-        let p = &pictures[0];
-        let at = (40 * p.width() as usize + 40) * 4;
-        assert_eq!(&p.as_ref()[at..at + 4], &[52, 44, 115, 255]);
+        assert_eq!(fills(&ops), [0xff34f1ec]);
+        let blended = blended(&ops);
+        assert_eq!(blended.len(), 1, "the marker is blended onto the backdrop");
+        assert_eq!(under(&blended[0].1, blended[0].2, (40., 40.)), PINK);
     }
 
     #[test]
@@ -571,22 +506,12 @@ component App
         assert!(p.stage_moving());
         p.frame();
         let ops = FINISHED.with(|f| f.borrow_mut().take()).unwrap();
-        let mut at = 0;
-        let mut crossing = false;
-        while at < ops.len() {
-            if ops[at] == IMAGE_DEF {
-                let picture = with_pending(|p| p.remove(&ops[at + 1])).unwrap();
-                crossing |= picture
-                    .as_ref()
-                    .as_chunks::<4>()
-                    .0
-                    .contains(&[52, 44, 115, 255]);
-            }
-            at = stream::end(&ops, at).unwrap();
-        }
+        let blended = blended(&ops);
         assert!(
-            crossing,
-            "the retained route still contains the multiplied crossing during Back"
+            blended
+                .iter()
+                .any(|(mode, p, _)| *mode == 1 && p.data().as_chunks::<4>().0.contains(&PINK)),
+            "the departing route still blends its element during Back"
         );
     }
 

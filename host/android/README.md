@@ -558,10 +558,9 @@ The cut was the smallest one. Left in the reader:
 
 ## Not done
 
-- **Blending outside one SVG.** Put the ink and its backdrop inside the same `svg`: the shared CPU painter
-  composites them before the Android stream records one picture. A blend cannot read a box or another surface
-  outside that SVG. If its picture cannot be composited, the SVG draws unblended with a `style-undrawn` note.
-  Canvas 2D's `globalCompositeOperation = "multiply"` also blends within its own surface. Animated island
+- **`mix-blend-mode` on a box.** A blended SVG element is drawn alone into a picture that the reader blends
+  onto what is below it (op 56, `Paint.setBlendMode`), boxes and other SVGs included, as the web does; an
+  opacity group or `isolation` keeps it inside. A box's own `mix-blend-mode` is not drawn. Animated island
   costs on an Android device remain unmeasured (`QUEUE.md`, "Android's island pictures").
 - **Most of LLP 1115.001.** The controls have the desktop painter's shapes, and a sheet or a chooser is
   refused. What is built of it:

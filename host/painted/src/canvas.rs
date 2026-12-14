@@ -56,6 +56,8 @@
 //! - `46 MASK_LAYER` — save a layer composited through destination-in at its RESTORE
 //! - `47 IMAGE_TINT color` — the next IMAGE or IMAGE_RRECT uses this colour through the image's alpha
 //! - `49 IMAGE_RENDERING mode` — the next image samples as auto (0), crisp-edges (1), or pixelated (2)
+//! - `56 IMAGE_BLEND mode` — the next image blends onto what is below it by CSS `mix-blend-mode`, in
+//!   schema order (1 multiply … 15 luminosity; `canvas/picture.rs`)
 //! - `48 MATRIX3 a b c d e f g h i` — a row-major projective matrix, in device pixels
 //! - `25 DASH phase n d×n` — the next STROKE is dashed: `n` (even) on/off lengths and the
 //!   offset into them, in the stroke's own units (SVG `stroke-dasharray`, `stroke-dashoffset`)
@@ -279,7 +281,7 @@ mod slot;
 pub(crate) mod stream;
 #[path = "canvas/undrawn.rs"]
 mod undrawn;
-use undrawn::{path_bounds, undrawn};
+use undrawn::path_bounds;
 #[cfg(target_os = "android")]
 #[path = "canvas/forma.rs"]
 mod forma;
@@ -398,6 +400,8 @@ pub struct Recorder {
     shared: shared::Shared,
     /// The blur the next glyphs are drawn through, local units (`glyphs.rs`).
     blur: f32,
+    /// The `mix-blend-mode` the next picture is drawn with (`picture.rs`).
+    blend: u8,
 }
 
 /// A picture slot recording: its id, the row's ops so far, the row's matrix,
@@ -467,6 +471,7 @@ impl Recorder {
             layers: Default::default(),
             shared: Default::default(),
             blur: 0.0,
+            blend: 0,
         }
     }
 
@@ -773,22 +778,16 @@ impl Backend for Recorder {
     }
 
     /// A picture the paint walk rasterised itself (an SVG filter, a text
-    /// shadow or stroke, `background-clip: text`), placed as a canvas's is.
-    /// The stream has no blend, so a blended island draws over what is below
-    /// it, and says so once (LLP 1159.000 D1).
+    /// shadow or stroke, `background-clip: text`, a blended SVG element),
+    /// placed as a canvas's is; the reader blends it by `mode`.
     fn supports_island_image(&self) -> bool {
         true
     }
 
-    fn supports_blend(&self) -> bool {
-        false
-    }
-
     fn island_image(&mut self, pixels: Arc<Pixmap>, dst: Rect4, ts: Transform, mode: u8) {
-        if mode != 0 {
-            undrawn("`mix-blend-mode` with a backdrop outside its SVG; put the backdrop inside the same SVG or Canvas 2D surface");
-        }
+        self.blend = mode.min(15);
         self.canvas(&pixels, dst, &[], ts);
+        self.blend = 0;
     }
 
     /// A canvas child its surface placed (`paint/placed.rs`), already warped.

@@ -10613,11 +10613,11 @@ differently (`differs`) is said by `vocab` alone.
 
 For overprint with `mix-blend-mode="multiply"`, put the background and all
 crossing shapes inside one `svg`. iOS and tvOS composite that SVG in Core
-Graphics; Android rasterizes it with tiny-skia before sending the picture to
-its reader. macOS keeps its public Core Animation layer blend, including the
-backdrop outside the SVG. The other CSS blend modes are supported there too. Blending with
-boxes or a different surface outside that SVG remains unsupported on iOS and
-Android. Canvas 2D's `globalCompositeOperation = "multiply"` also draws on both:
+Graphics. macOS keeps its public Core Animation layer blend, and Android's
+reader blends the element's picture onto what is drawn below it, both
+including the backdrop outside the SVG. The other CSS blend modes are
+supported there too. Blending with boxes or a different surface outside that
+SVG remains unsupported on iOS. Canvas 2D's `globalCompositeOperation = "multiply"` also draws on both:
 draw the backdrop and foreground into the same canvas. It does not blend the
 canvas with the page beneath it.
 

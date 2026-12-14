@@ -56,6 +56,7 @@ internal class Player(private val fonts: Map<Int, Font>) {
     private var imageTint: Int? = null
     private var imageRendering = 0
     private var imageMode = 0
+    private var imageBlend = 0
     private val clipUnion = Path()
     private val maskPaint = Paint().apply {
         xfermode = android.graphics.PorterDuffXfermode(android.graphics.PorterDuff.Mode.DST_IN)
@@ -68,6 +69,8 @@ internal class Player(private val fonts: Map<Int, Font>) {
             android.graphics.PorterDuffColorFilter(it, android.graphics.PorterDuff.Mode.SRC_IN)
         }
         imageTint = null
+        imagePaint.blendMode = mixBlendMode(imageBlend)
+        imageBlend = 0
     }
     private val imagePaint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
     private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
@@ -973,6 +976,7 @@ internal class Player(private val fonts: Map<Int, Font>) {
         tint = 1f; tintEnd = -1
         imageTint = null
         imageRendering = 0
+        imageBlend = 0
         val base = canvas.save()
         val matrixBase = matrixDepth
         val savedShiftX = shiftX; val savedShiftY = shiftY
@@ -1195,6 +1199,7 @@ internal class Player(private val fonts: Map<Int, Font>) {
                 }
                 47 -> { imageTint = b.get(i + 1); i += 2 }
                 49 -> { imageRendering = b.get(i + 1); i += 2 }
+                56 -> { imageBlend = b.get(i + 1); i += 2 }
                 6 -> {
                     if (i == tintEnd) { tint = 1f; tintEnd = -1 }
                     if (clipNodes.isTop(matrixDepth)) {

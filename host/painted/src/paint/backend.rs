@@ -268,10 +268,6 @@ pub trait Backend {
     /// Whether this backend places a CPU island: the walk makes none it
     /// would not (a text stroke's band).
     fn supports_island_image(&self) -> bool;
-    /// Whether an island can blend with previously painted pixels.
-    fn supports_blend(&self) -> bool {
-        true
-    }
     /// The largest side, in device pixels, of an SVG island it is handed: a
     /// blended element's ([`Self::island_image`]) or a mask's
     /// ([`Self::surface_image`]). The painter scales a larger one down.

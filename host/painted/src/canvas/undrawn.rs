@@ -1,20 +1,6 @@
-//! What the recorder says when the paint walk asks for something the
-//! reader's stream has no op for (LLP 1159.000 D1), and the bounds of a
-//! path it does record.
+//! The bounds of a path the recorder records, and how it places a picture
+//! the paint walk rasterised itself.
 use super::*;
-
-/// Say, once a process for each, what the recorder was asked to draw and its
-/// stream cannot carry: the author's style is not drawn on Android.
-pub(super) fn undrawn(what: &'static str) {
-    static SAID: std::sync::Mutex<Vec<&'static str>> = std::sync::Mutex::new(Vec::new());
-    let mut said = SAID.lock().unwrap_or_else(|e| e.into_inner());
-    if !said.contains(&what) {
-        said.push(what);
-        eprintln!(
-            "exact canvas: {what} is not drawn on Android: the reader's stream has no op for it"
-        );
-    }
-}
 
 /// The bounds of a path's points (control points included).
 pub(super) fn path_bounds(ops: &[PathOp]) -> Option<Rect4> {
@@ -64,7 +50,27 @@ mod tests {
         // The walk asks before it makes a text stroke's band.
         assert!(Recorder::new().supports_island_image());
         assert_ne!(ops, record(Transform::from_translate(12.0, 9.0), 0));
-        // A blended island is still placed, unblended.
-        assert!(placed(&record(Transform::identity(), 1)));
+        // A blended island is placed after the blend word that names its mode,
+        // and the next picture draws normally.
+        let starts = |ops: &[u32]| {
+            let mut at = 0;
+            let mut starts = Vec::new();
+            while at < ops.len() {
+                starts.push(at);
+                at = stream::end(ops, at).unwrap();
+            }
+            starts
+        };
+        let blended = |ops: &[u32]| {
+            starts(ops)
+                .into_iter()
+                .find(|&at| ops[at] == picture::IMAGE_BLEND)
+        };
+        let ops = record(Transform::identity(), 1);
+        assert!(placed(&ops));
+        let at = blended(&ops).expect("a blend word");
+        assert_eq!(ops[at + 1], 1);
+        assert!(matches!(ops[at + 2], IMAGE | IMAGE_RRECT));
+        assert_eq!(blended(&record(Transform::identity(), 0)), None);
     }
 }

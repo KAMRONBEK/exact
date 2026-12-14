@@ -712,7 +712,6 @@ impl Painter {
             return;
         }
         // An unclipped SVG's shapes can paint past its box into the port.
-        let mut unclipped_bounds = None;
         if !clips && self.rows.recording() {
             let origin = ts.pre_translate(content.rect.0, content.rect.1);
             let space = origin.pre_concat(affine(scene.view.unwrap()));
@@ -729,61 +728,6 @@ impl Painter {
                 }
                 Some(_) => {}
                 None => self.row_refuse(),
-            }
-            unclipped_bounds = Some(computed);
-        }
-        // Android's stream places pictures without a blend operator. Keep
-        // the backdrop and every blended element in one CPU-rendered SVG.
-        fn blends(item: &Item) -> bool {
-            item.blend != 0
-                || match &item.kind {
-                    Kind::Group(c) | Kind::Viewport { children: c, .. } => c.iter().any(blends),
-                    Kind::Shape(shape) => shape.markers.iter().any(blends),
-                    _ => false,
-                }
-        }
-        if !self.backend.supports_blend() && scene.items.iter().any(blends) {
-            let origin = ts.pre_translate(content.rect.0, content.rect.1);
-            let space = origin.pre_concat(affine(scene.view.unwrap()));
-            let area = if clips {
-                Some(island::bounds(ts, content.rect))
-            } else {
-                unclipped_bounds
-                    .unwrap_or_else(|| island::blend_bounds(self, &scene.items, space, origin))
-            };
-            // Snap outward without clipping to the window: retained row pictures
-            // also hold content that a later scroll can reveal.
-            let rect = area.map(|(x, y, w, h)| {
-                let s = self.scale;
-                let left = (x * s).floor() / s;
-                let top = (y * s).floor() / s;
-                (
-                    left,
-                    top,
-                    ((x + w) * s).ceil() / s - left,
-                    ((y + h) * s).ceil() / s - top,
-                )
-            });
-            if let Some((rect, pixels)) = rect.and_then(|rect| {
-                // Bound the area before Raster allocates either the scene or
-                // its blended source. Keep recording-space bounds for scroll.
-                let w = (rect.2 * self.scale).ceil();
-                let h = (rect.3 * self.scale).ceil();
-                if ![rect.0, rect.1, w, h].iter().all(|v| v.is_finite())
-                    || w <= 0.
-                    || h <= 0.
-                    || w * h > 16_777_216.
-                {
-                    return None;
-                }
-                self.island(rect, |p, shift| {
-                    p.paint_svg(scene, clips, content, shift.pre_concat(ts), focus);
-                })
-                .map(|pixels| (rect, pixels))
-            }) {
-                self.backend
-                    .surface_image(std::sync::Arc::new(pixels), rect);
-                return;
             }
         }
         let prev_clip = self.svg_clip;
@@ -978,12 +922,6 @@ impl Painter {
             self.layer_close(layer);
             let mut plain = item.clone();
             plain.blend = 0;
-            if !self.backend.supports_blend() {
-                static SAID: std::sync::Once = std::sync::Once::new();
-                SAID.call_once(|| eprintln!("exact style-undrawn: mix-blend-mode could not composite its SVG picture; the SVG draws unblended"));
-                self.svg_item(&plain, ts, origin);
-                return;
-            }
             // @ref LLP 1055.000 D19 — a blended element is drawn alone into
             // an island, then blended onto what is below it. An island covers
             // what its element can show, in the painter's space: its paint
