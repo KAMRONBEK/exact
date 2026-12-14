@@ -1918,7 +1918,11 @@ attributes. On the web JS target the two are literals: the page's HTML fixes the
 viewport policy before the app runs, so the build refuses a computed value.
 `exactViewport` also carries `prefersReducedMotion`,
 `prefersReducedTransparency`, `prefersContrast` and `prefersColorScheme`: facts
-for the app to honor, not automatic engine policy. `displayMode: string` reads
+for the app to honor, not automatic engine policy. On Android
+`prefersReducedMotion` is true while the animator duration scale is 0, which
+Remove animations, Developer options and some battery savers set. Where an
+app's motion does not play on a phone, read the scale first:
+`adb shell settings get global animator_duration_scale`. `displayMode: string` reads
 CSS's current `display-mode`: the browser's media query on the web (in Chrome,
 an agent's `prefer display-mode` replaces the reading and leaves the query
 alone). macOS, Windows and desktop Linux windows report `fullscreen` while the
