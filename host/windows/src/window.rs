@@ -533,6 +533,7 @@ impl<D: DataSource + Default + 'static> App<D> {
         }
         p.run_commands(D::default);
         crate::orientation::apply(p);
+        crate::wakelock::apply(p);
         // The hatches' turn: what they asked of elements runs, then the
         // moments this turn's commits and the window's new size caused; an
         // overlay published here is in the frame painted below.

@@ -100,9 +100,34 @@ fn a_host_with_no_shell_journals_it_once() {
         .iter()
         .filter(|l| l.contains("wakelock: unavailable"))
         .count();
-    assert_eq!(said, 1, "{journal:?}");
+    // The Windows host holds the lock itself (`host/windows/src/wakelock.rs`).
+    assert_eq!(said, usize::from(!cfg!(windows)), "{journal:?}");
     p.tell_shell();
     assert_eq!(p.take_requests(), None);
+}
+
+/// A host that holds the lock itself reads each change once. The presses
+/// run no turn, whose journal line would read the change first off Windows.
+#[test]
+fn a_host_that_holds_the_lock_reads_each_change() {
+    let mut p = boot();
+    let press = |p: &mut Presenter<Nothing>, name: &str| {
+        let kernel = p.host().kernel();
+        let view = kernel
+            .node_by_key(kernel.find_by_test_id(name)[0])
+            .unwrap()
+            .id;
+        p.tap(view).unwrap();
+    };
+    assert_eq!(p.wakelock_held(), Some(true));
+    assert_eq!(p.wakelock_held(), None, "nothing changed");
+    press(&mut p, "flip");
+    press(&mut p, "hide");
+    assert_eq!(p.wakelock_held(), Some(false));
+    press(&mut p, "flip");
+    assert_eq!(p.wakelock_held(), None, "hidden: still released");
+    press(&mut p, "hide");
+    assert_eq!(p.wakelock_held(), Some(true));
 }
 
 fn unavailable(p: &Presenter<Nothing>) -> usize {

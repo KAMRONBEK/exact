@@ -65,6 +65,9 @@ mod touch;
 mod tray;
 #[cfg(windows)]
 mod url;
+#[cfg(any(windows, test))]
+#[cfg_attr(not(windows), allow(dead_code))]
+mod wakelock;
 #[cfg(windows)]
 mod web;
 #[cfg(any(windows, test))]

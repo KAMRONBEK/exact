@@ -940,12 +940,16 @@ impl<D: DataSource> Presenter<D> {
         })
     }
 
-    /// A host with no shell (desktop Linux, Windows, a headless run) keeps no
-    /// display awake: the first time an element holds the wake lock, the
-    /// journal says so (LLP 1125 D11). Asked as a loop's turn runs its
-    /// commands (`run_commands`), which Android's reader serves before.
+    /// A host with no shell (desktop Linux, a headless run) keeps no display
+    /// awake: the first time an element holds the wake lock, the journal
+    /// says so (LLP 1125 D11). Asked as a loop's turn runs its commands
+    /// (`run_commands`), which Android's reader serves before. The Windows
+    /// host holds the lock itself ([`Presenter::wakelock_held`]).
     pub(super) fn wakelock_unavailable(&mut self) {
-        if self.requests.shell || self.requests.wakelock_said || self.wakelock_moved() != Some(true)
+        if self.requests.shell
+            || cfg!(windows)
+            || self.requests.wakelock_said
+            || self.wakelock_moved() != Some(true)
         {
             return;
         }
@@ -987,6 +991,12 @@ impl<D: DataSource> Presenter<D> {
             self.host
                 .log("orientationlock: this host has no screen orientation");
         }
+    }
+
+    /// Whether a displayed element holds the wake lock, when that changed
+    /// since the last call, for a host that holds it itself (Windows).
+    pub fn wakelock_held(&mut self) -> Option<bool> {
+        self.wakelock_moved()
     }
 
     /// The session's orientation lock when it changed since the last call,
