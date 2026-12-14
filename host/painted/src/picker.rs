@@ -366,8 +366,16 @@ pub(crate) struct AppFileStamp {
     ctime_sec: i64,
     #[cfg(unix)]
     ctime_nsec: i64,
-    #[cfg(not(unix))]
-    modified: Option<std::time::SystemTime>,
+    /// The volume's serial number and the file's 128-bit id on it
+    /// (`FILE_ID_INFO`), then its last write and change times.
+    #[cfg(windows)]
+    volume: u64,
+    #[cfg(windows)]
+    id: [u8; 16],
+    #[cfg(windows)]
+    written: i64,
+    #[cfg(windows)]
+    changed: i64,
 }
 
 impl AppFileStamp {
@@ -395,22 +403,16 @@ impl AppFileStamp {
 
 /// Identity and modification stamp of the regular `app:/` file `path` names,
 /// without following symbolic links; `None` if missing or not a regular file.
+/// On Windows it is the stamp of the file [`open`] reaches, through the same
+/// directory handles a read takes.
 pub(crate) fn stamp(path: &str) -> Option<AppFileStamp> {
     #[cfg(unix)]
     {
         unix::stamp_from(path, roots())
     }
-    #[cfg(not(unix))]
+    #[cfg(windows)]
     {
-        let resolved = resolve(path)?;
-        let meta = std::fs::symlink_metadata(resolved).ok()?;
-        if !meta.is_file() {
-            return None;
-        }
-        Some(AppFileStamp {
-            size: meta.len(),
-            modified: meta.modified().ok(),
-        })
+        windows::stamp(&open(path)?)
     }
 }
 

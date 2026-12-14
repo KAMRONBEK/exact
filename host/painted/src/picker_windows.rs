@@ -56,9 +56,141 @@ pub(super) fn bases(local: &Path, app: &str) -> Result<(PathBuf, PathBuf), DataE
     Ok((base.join("data"), base))
 }
 
+/// An open file's identity and modification stamp, read from its handle
+/// ([`GetFileInformationByHandleEx`](https://learn.microsoft.com/windows/win32/api/winbase/nf-winbase-getfileinformationbyhandleex)):
+/// the file id tells a replacement renamed over the name from the file that
+/// was there, whatever its size and times, and the change time moves with
+/// a rewrite in place even where the write time is set back. `None` for a
+/// directory or where Windows answers neither.
+pub(crate) fn stamp(file: &std::fs::File) -> Option<super::AppFileStamp> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{
+        FileBasicInfo, FileIdInfo, FileStandardInfo, GetFileInformationByHandleEx, FILE_BASIC_INFO,
+        FILE_ID_INFO, FILE_STANDARD_INFO,
+    };
+    fn read<T>(file: &std::fs::File, class: i32) -> Option<T> {
+        let mut info = std::mem::MaybeUninit::<T>::zeroed();
+        // SAFETY: the handle is the open file's; `info` is the class's
+        // structure, as large as the size passed, and written on success.
+        let ok = unsafe {
+            GetFileInformationByHandleEx(
+                file.as_raw_handle(),
+                class,
+                info.as_mut_ptr().cast(),
+                std::mem::size_of::<T>() as u32,
+            )
+        };
+        // SAFETY: plain data, zeroed before the call wrote it.
+        (ok != 0).then(|| unsafe { info.assume_init() })
+    }
+    let standard: FILE_STANDARD_INFO = read(file, FileStandardInfo)?;
+    if standard.Directory {
+        return None;
+    }
+    let id: FILE_ID_INFO = read(file, FileIdInfo)?;
+    let basic: FILE_BASIC_INFO = read(file, FileBasicInfo)?;
+    Some(super::AppFileStamp {
+        volume: id.VolumeSerialNumber,
+        id: id.FileId.Identifier,
+        size: standard.EndOfFile as u64,
+        written: basic.LastWriteTime,
+        changed: basic.ChangeTime,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_replacement_or_rewrite_with_the_same_size_and_write_time_has_a_new_stamp() {
+        let dir = crate::TestDir::new("exact-painted-windows-stamp");
+        let (name, next) = (dir.join("avatar.png"), dir.join("avatar.png.next"));
+        let stamp_of = |path: &Path| stamp(&std::fs::File::open(path).unwrap()).unwrap();
+        std::fs::write(&name, b"aaaa").unwrap();
+        let first = stamp_of(&name);
+        assert_eq!(first, stamp_of(&name), "unchanged");
+        let written = std::fs::metadata(&name).unwrap().modified().unwrap();
+
+        // Renamed over the name with the first's size and write time: the
+        // file id differs.
+        std::fs::write(&next, b"bbbb").unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(&next)
+            .unwrap()
+            .set_modified(written)
+            .unwrap();
+        std::fs::rename(&next, &name).unwrap();
+        let replaced = stamp_of(&name);
+        assert_eq!(
+            (replaced.size, replaced.written),
+            (first.size, first.written)
+        );
+        assert_ne!(replaced.id, first.id);
+
+        // Rewritten in place, then its write time set back as a copy tool
+        // does: the change time moves. (Windows takes the times at a coarse
+        // tick, so the rewrite waits for a new one.)
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        std::fs::write(&name, b"cccc").unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(&name)
+            .unwrap()
+            .set_modified(written)
+            .unwrap();
+        let rewritten = stamp_of(&name);
+        assert_eq!(
+            (rewritten.id, rewritten.size, rewritten.written),
+            (replaced.id, replaced.size, replaced.written)
+        );
+        assert_ne!(rewritten.changed, replaced.changed);
+
+        // FILE_FLAG_BACKUP_SEMANTICS, without which a folder does not open.
+        let folder = std::os::windows::fs::OpenOptionsExt::custom_flags(
+            std::fs::File::options().read(true),
+            0x0200_0000,
+        )
+        .open(&*dir)
+        .unwrap();
+        assert!(stamp(&folder).is_none(), "a folder");
+    }
+
+    #[test]
+    fn an_app_file_has_the_stamp_of_the_file_a_read_reaches() {
+        if !crate::own_process() {
+            return;
+        }
+        let dir = crate::TestDir::new("exact-painted-windows-walk-stamp");
+        let (cache, outside) = (dir.join("cache"), dir.join("outside"));
+        std::fs::create_dir_all(&cache).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        crate::picker::set_roots(dir.join("data"), cache.clone(), dir.join("tmp"));
+        std::fs::write(cache.join("avatar.png"), b"pixels").unwrap();
+        let path = "app:/cache/avatar.png";
+        let reached = crate::picker::open(path).unwrap();
+        assert_eq!(crate::picker::stamp(path), stamp(&reached));
+        assert_eq!(crate::picker::stamp(path).unwrap().size, 6);
+        drop(reached);
+        std::fs::remove_file(cache.join("avatar.png")).unwrap();
+        assert_eq!(crate::picker::stamp(path), None, "removed");
+
+        // A junction in the app's folder: the joined path's metadata
+        // follows it, a read does not, and neither does the stamp.
+        std::fs::write(outside.join("elsewhere.png"), b"pixels").unwrap();
+        let made = std::process::Command::new("cmd")
+            .args(["/c", "mklink", "/J"])
+            .arg(cache.join("linked"))
+            .arg(&outside)
+            .output()
+            .unwrap();
+        assert!(made.status.success(), "{made:?}");
+        assert!(cache.join("linked/elsewhere.png").is_file());
+        let path = "app:/cache/linked/elsewhere.png";
+        assert!(crate::picker::open(path).is_none());
+        assert_eq!(crate::picker::stamp(path), None);
+    }
 
     #[test]
     fn known_folder_is_absolute_and_does_not_need_home() {
